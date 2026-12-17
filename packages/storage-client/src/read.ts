@@ -185,7 +185,7 @@ export function createReadOperations(fetch: AuthFetch, root: string, shapeOf: Sh
         headers,
         opts.signal,
         opts.range !== undefined,
-        false,
+        opts.revalidate,
         opts.headers,
         opts.maxBytes,
       );
@@ -198,18 +198,20 @@ export function createReadOperations(fetch: AuthFetch, root: string, shapeOf: Sh
       validateMaxBytes(opts.maxBytes);
       const headers: Record<string, string> = { Accept: RDF_ACCEPT };
       if (opts.ifNoneMatch !== undefined) headers["If-None-Match"] = opts.ifNoneMatch;
-      const result = await get(url, headers, opts.signal).catch((error: unknown) => {
-        // RDF negotiation can fail with 406, or CSS's 501 when no converter is available.
-        if (error instanceof StorageError && (error.status === 406 || error.status === 501)) {
-          throw new StorageError("not-rdf", {
-            status: error.status,
-            url: error.url,
-            method: error.method,
-            problem: error.problem,
-          });
-        }
-        throw error;
-      });
+      const result = await get(url, headers, opts.signal, false, opts.revalidate).catch(
+        (error: unknown) => {
+          // RDF negotiation can fail with 406, or CSS's 501 when no converter is available.
+          if (error instanceof StorageError && (error.status === 406 || error.status === 501)) {
+            throw new StorageError("not-rdf", {
+              status: error.status,
+              url: error.url,
+              method: error.method,
+              problem: error.problem,
+            });
+          }
+          throw error;
+        },
+      );
       if (result.status === 304) {
         return {
           url: result.url,

@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 import { afterEach, expect, it, vi } from "vitest";
 import { signReceipt } from "../src/feedback/receipts";
+import { webm } from "./feedback-audio-fixtures";
 import { feedbackGithub } from "./helpers/feedback-github";
 
 const env = {
@@ -45,7 +46,7 @@ async function client() {
         new Request(`https://suite.test/api/feedback/audio?submissionId=${submissionId}`, {
           method: "POST",
           headers: { Origin: "https://suite.test", "Content-Type": "audio/webm" },
-          body: new Uint8Array([0x1a, 0x45, 0xdf, 0xa3, 0, 0, 0, 0, 0, 0, 0, 0]),
+          body: webm,
         }),
       ),
   };

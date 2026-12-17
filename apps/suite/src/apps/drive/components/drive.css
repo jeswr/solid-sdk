@@ -641,6 +641,11 @@ tr:focus .drv-star {
 .drv-details-location a {
   color: inherit;
 }
+.drv-account-id {
+  display: block;
+  color: var(--foreground-muted);
+  font-size: var(--text-xs);
+}
 .drv-address {
   display: flex;
   align-items: center;

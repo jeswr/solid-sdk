@@ -56,6 +56,7 @@ test("exports every ADR-002 vocabulary IRI with its exact namespace", () => {
   });
   expect(vocab.ACP).toEqual({
     accessControl: "http://www.w3.org/ns/solid/acp#accessControl",
+    AccessControlResource: "http://www.w3.org/ns/solid/acp#AccessControlResource",
   });
   expect(vocab.SSD).toEqual({
     SolidNotificationService: "https://jeswr.org/ns/solid-sd#SolidNotificationService",

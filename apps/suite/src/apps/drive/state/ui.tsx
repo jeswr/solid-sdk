@@ -48,6 +48,7 @@ import { hrefFor, openHrefFor } from "../lib/files/urls";
 import type { FolderColour } from "../lib/model/prefs";
 import { docsHref, isDocsDocument } from "../lib/open-with/docs";
 import {
+  type BatchResult,
   childUrl,
   copyItem,
   createFolder,
@@ -61,6 +62,14 @@ import {
   trashFolderOf,
   trashItems,
 } from "../lib/operations/operations";
+import {
+  mergeBatches,
+  purgeOnServer,
+  restoreOnServer,
+  splitTrashEntries,
+  trashOnServer,
+  unavailable,
+} from "../lib/operations/server-trash";
 import type { TrashEntry } from "../lib/operations/trash-index";
 import { loadSharing } from "../lib/sharing/adapter";
 import { isPrivate } from "../lib/view/sharing-summary";
@@ -69,6 +78,7 @@ import { useDrive } from "./drive-context";
 import { claimNativeSave, releaseNativeSave } from "./native-save";
 import { useDriveOutbox } from "./outbox";
 import { type DrivePreferences, pruneDeleted, withFolderColour } from "./prefs";
+import { discoverStorageServices } from "./storage-services";
 import { moveWithValidator } from "./undo";
 import { carryHistory, dropHistory } from "./versions";
 import { startZipDownload } from "./zip-downloads";
@@ -648,10 +658,22 @@ export function useDriveActions() {
         await navigator.clipboard.writeText(link);
         const snapshot = await loadSharing(session, item.url).catch(() => undefined);
         // 04-drive §4.13: a link nobody else can open offers Share straight away.
-        if (snapshot && !snapshot.contentsDiffer && isPrivate(snapshot.state, session.webId))
+        // Sharing is requiresOnline (04-drive §6): offline, the toast offers no Share.
+        if (
+          snapshot &&
+          !snapshot.contentsDiffer &&
+          isPrivate(snapshot.state, session.webId) &&
+          navigator.onLine !== false
+        )
           toast("Link copied", {
             description: "Only you can open this link",
-            action: { label: "Share", onClick: () => openDialog({ kind: "share", item }) },
+            action: {
+              label: "Share",
+              onClick: () => {
+                if (navigator.onLine === false) toast.error("Sharing needs a connection");
+                else openDialog({ kind: "share", item });
+              },
+            },
           });
         else
           toast("Link copied", {
@@ -916,10 +938,26 @@ export function useDriveActions() {
           client,
           invalidate,
           entries.flatMap((entry) => [entry.url, entry.original]),
-          (tracked) => restoreItems(tracked, driveRoot, entries),
+          async (tracked) => {
+            const { app, server } = splitTrashEntries(entries, trashFolderOf(driveRoot));
+            const empty = { done: [], failed: [] };
+            const fromServer = server.length
+              ? await discoverStorageServices(session).then(({ trashBatch }) =>
+                  trashBatch ? restoreOnServer(trashBatch(), server) : unavailable<never>(server),
+                )
+              : empty;
+            const fromApp =
+              app.length || !server.length ? await restoreItems(tracked, driveRoot, app) : empty;
+            return mergeBatches<{ entry: TrashEntry; url: string; renamed: boolean }>(
+              fromApp,
+              fromServer,
+            );
+          },
           (result) =>
             retargetDetails(result.done.map(({ entry, url }) => ({ from: entry.url, to: url }))),
         );
+        // On LWS the server restores under a new identifier: refresh where it landed (L7).
+        for (const { entry, url } of result.done) if (url !== entry.original) invalidate(url);
         for (const warning of result.warnings ?? [])
           toast.error(errorMessage(warning, warning.message));
         await followHistory(result.done.map(({ entry, url }) => ({ from: entry.url, to: url })));
@@ -937,7 +975,7 @@ export function useDriveActions() {
         return undefined;
       }
     },
-    [client, driveRoot, invalidate, retargetDetails, followHistory],
+    [client, driveRoot, invalidate, retargetDetails, followHistory, session],
   );
 
   const trash = useCallback(
@@ -958,7 +996,13 @@ export function useDriveActions() {
           client,
           invalidate,
           [...items.map((item) => item.url), trashFolderOf(driveRoot)],
-          (tracked) => trashItems(tracked, driveRoot, items, { webId: session.webId }),
+          async (tracked) => {
+            // The storage's own TrashService when it has one (04-drive §6 `trash`).
+            const { trash: server } = await discoverStorageServices(session);
+            return server
+              ? trashOnServer(tracked, server, items, { webId: session.webId })
+              : trashItems(tracked, driveRoot, items, { webId: session.webId });
+          },
         );
         // A new file at the old URL must not inherit this history; it stays with the trashed copy.
         await followHistory(result.done.map((entry) => ({ from: entry.original, to: entry.url })));
@@ -995,16 +1039,7 @@ export function useDriveActions() {
         toast.error(errorMessage(error, "Couldn't move to trash"));
       }
     },
-    [
-      client,
-      driveRoot,
-      invalidate,
-      restore,
-      session.webId,
-      session.storageUrl,
-      openDialog,
-      followHistory,
-    ],
+    [client, driveRoot, invalidate, restore, session, openDialog, followHistory],
   );
 
   const removeForever = useCallback(
@@ -1014,7 +1049,18 @@ export function useDriveActions() {
         client,
         invalidate,
         entries.map((entry) => entry.url),
-        (tracked) => deleteForever(tracked, driveRoot, entries),
+        async (tracked): Promise<BatchResult<TrashEntry>> => {
+          const { app, server } = splitTrashEntries(entries, trashFolderOf(driveRoot));
+          const empty = { done: [], failed: [] };
+          const fromServer = server.length
+            ? await discoverStorageServices(session).then(({ trashBatch }) =>
+                trashBatch ? purgeOnServer(trashBatch(), server) : unavailable<TrashEntry>(server),
+              )
+            : empty;
+          const fromApp =
+            app.length || !server.length ? await deleteForever(tracked, driveRoot, app) : empty;
+          return mergeBatches(fromApp, fromServer);
+        },
       );
       for (const warning of result.warnings ?? [])
         toast.error(errorMessage(warning, warning.message));
@@ -1031,7 +1077,7 @@ export function useDriveActions() {
       if (result.done.length > 0) toast.success("Deleted for ever");
       return result;
     },
-    [client, driveRoot, invalidate, updatePrefs, forgetHistory],
+    [client, driveRoot, invalidate, updatePrefs, forgetHistory, session],
   );
 
   const removeSourcesForever = useCallback(

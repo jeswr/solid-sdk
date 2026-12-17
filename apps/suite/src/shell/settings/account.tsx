@@ -5,6 +5,7 @@ import { AccountAvatar, AccountCard } from "../account/account-card";
 import { useSuiteEnvironment } from "../environment";
 import { useAccounts } from "../session/accounts-provider";
 import { useDisplayPreferences } from "./display";
+import { NativeUnlockSetting } from "./native-unlock";
 
 export function AccountSettings() {
   const { active, accounts } = useAccounts();
@@ -31,6 +32,7 @@ export function AccountSettings() {
       {active.kind !== "extension" && (
         <section aria-labelledby="settings-security">
           <h2 id="settings-security">Account security</h2>
+          <NativeUnlockSetting />
           <p>Passkeys and password are managed by your provider.</p>
           {provider && (
             <a href={provider} rel="noopener noreferrer">

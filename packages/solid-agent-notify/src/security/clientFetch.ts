@@ -4,6 +4,7 @@ import {
   type DnsLookup,
   GuardError,
   isWithinPodScope,
+  RedirectRefusedError,
   refuseRedirects,
   SsrfError,
 } from "@jeswr/guarded-fetch";
@@ -12,6 +13,17 @@ import { isDirectChild, isReadMarker } from "../inbox.js";
 /** Exact loopback hostname policy shared by discovery, transport and app opt-ins. */
 export function isLoopbackHostname(hostname: string): boolean {
   return hostname === "localhost" || hostname === "127.0.0.1" || hostname === "[::1]";
+}
+
+/** `localhost`, `*.localhost` (RFC 6761) and mDNS `*.local` (RFC 6762), trailing dot ignored. */
+function isSpecialUseName(hostname: string): boolean {
+  const name = hostname.toLowerCase().replace(/\.$/, "");
+  return (
+    name === "localhost" ||
+    name.endsWith(".localhost") ||
+    name === "local" ||
+    name.endsWith(".local")
+  );
 }
 
 /** Caller-owned authenticated transport. Node hostname targets require explicit DNS pinning. */
@@ -108,6 +120,17 @@ export function clientFetch(
           isDirectChild(destination, options.ownInboxUrl) &&
           (method === "DELETE" || (method === "PUT" && isReadMarker(expected.href)))));
     let dispatched = false;
+    // The guard reports a refused hop as its own error; keep the refusal (with its sanitised
+    // Location) so a caller can decide whether a same-origin hop is worth a fresh request.
+    let refusedRedirect: RedirectRefusedError | undefined;
+    const observed: typeof fetch = async (hopInput, hopInit) => {
+      try {
+        return await bounded(hopInput, hopInit);
+      } catch (error) {
+        if (error instanceof RedirectRefusedError) refusedRedirect = error;
+        throw error;
+      }
+    };
     const policy = {
       beforeDispatch: () => {
         dispatched = true;
@@ -120,7 +143,7 @@ export function clientFetch(
       maxRedirects: 0,
       maxBytes: MAX_RESPONSE_BYTES,
       timeoutMs: 8_000,
-      ...(options.pinningFetch ? { pinningFetch: bounded } : { fetch: bounded }),
+      ...(options.pinningFetch ? { pinningFetch: observed } : { fetch: observed }),
     };
     if (
       !loopback &&
@@ -128,6 +151,11 @@ export function clientFetch(
       (!host.includes(".") || host.split(".").some((label) => label === ""))
     ) {
       throw new NotifyTargetError("Expected a host with non-empty DNS labels");
+    }
+    // Special-use names are refused by name in every runtime. The guard's DNS branch classifies
+    // only resolved addresses, so a pinned Node resolver could otherwise admit them (615-F3).
+    if (!loopback && isSpecialUseName(host)) {
+      throw new NotifyTargetError("Special-use host names are not notification destinations");
     }
     const guarded = refuseRedirects(createGuardedFetch(policy));
     let response: Response;
@@ -137,7 +165,7 @@ export function clientFetch(
       if (!dispatched && (error instanceof SsrfError || error instanceof GuardError)) {
         throw new NotifyTargetError("Unsafe notification destination");
       }
-      throw error;
+      throw refusedRedirect ?? error;
     }
     const actual = new URL(response.url || expected.href);
     actual.hash = "";

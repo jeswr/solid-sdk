@@ -45,7 +45,7 @@ For nominal Solid document destinations whose parents may be missing, use root
 `createOwnerOnlyDestinationVerifier({ podRoot, ownerWebId, openStorage, signal?, acpDialect? })` (without
 `acpDialect` ACP pods always refuse; `'detect'` uses `checkOwnerOnlyAuto`; a refusal or a rejection other than a
 guard refusal removes the empty containers it created). Opt-in `checkPresetAccess` (judged under the pod's own
-model) and root `checkAudienceWithin` (a source container's members-only grants never count) only add refusals
+model) and root `checkAudienceWithin` (members-only source grants never count; non-CSS source denials stay undecided) only add refusals
 (README). It returns an async boolean verifier, lazily opens the selected storage, and may create empty parents
 at exact URLs before checking each parent and an existing target's own policy. For a session guard, use the
 verifier's `beforeWrite(url, guard)` variant. It checks the guard immediately before each missing container is
@@ -156,8 +156,8 @@ refuse redirects. Node hostname targets require an authenticated `pinningFetch` 
 ordinary auth fetch as DNS-pinned); browsers keep the guard's DNS limitation. Parse via fetch-rdf
 with remote contexts refused.
 
-`createInboxReader({ fetch, pinningFetch?, clock?, maxItems?, onTruncated? })` wraps the client
-reader. `inbox(webId)` returns the owner's inbox or null (LWS too). `list(inboxUrl, { signal? })`
+`createInboxReader({ fetch, pinningFetch?, clock?, maxItems?, onTruncated?, remember? })` wraps the
+client reader (`remember` pages unread children across listings). `inbox(webId)` returns the owner's inbox or null (LWS too). `list(inboxUrl, { signal? })`
 returns `InboxNotification[]` newest first, undated last, deterministic URL ties. Reuse the shared
 pure scope/parser/ordering helpers and discovery cache; never import the Node transport into the
 client entry. Fetch at most maxItems children (default 50, maximum 500; sidecars excluded), six
@@ -171,6 +171,9 @@ valid untyped dates stay readable. Require an ActivityStreams property or an `as
 (unrelated RDF is skipped; unknown types with recognizable properties are kept).
 `createNotifyFetch(options)` guards notification-linked foreign resources alike, rejecting a changed
 final URL if the transport ignored manual redirects.
+`createInboxDiscovery({ fetch, webId?, ownStorageRoots? })(webId)` returns `{ inbox, reason?, status? }`
+so an app can tell an unreadable profile (`profile-unreadable`, `network`) from a missing inbox.
+Pass the session `webId` to readers: it partitions the shared ten-minute discovery cache by account.
 
 `createInboxManager({ webId, storageRoots, fetch, pinningFetch?, clock?, maxItems? })` returns null
 unless the discovered inbox is strictly below a trusted active storage root (from the authenticated
@@ -202,7 +205,7 @@ only, any port. Never propagate a development-discovered cache entry into a stri
 
 `notificationKind(n)`: Announce share summaries, then Announce targets, Create targets and Offer map
 to share/assignment/mention/invitation; all else is other. Keep wrapper/builder coverage 100%.
-`readInvitations` (inbox projection, de-duplication, capping) and `withAbortSignal` (request
+`projectInbox` (inbox projection, de-duplication, capping) and `withAbortSignal` (request
 deadline plus caller lifetime; use it rather than copying transport wrappers) are specified in the
 README. With `createInboxReader`, discovery failures read as no inbox (empty); listing 404 is empty;
 listing 401/403, 5xx and network failures reject. Fence every await; reuse the reader.
@@ -496,5 +499,4 @@ nobody. Dropped WAC rules (here and in `replaceWac`) take the blank nodes only t
 referenced rule keeps its non-WAC statements, the document's own subject (seal, securing mark) is never removed, and only
 IRIs count as principals. In `commentsContainer` a seal removes only the Append of commenters it drops. Conditional or conjoined rules are refused unchanged. Every call then returns
 `checkOwnerOnly`'s verdict on the effective policy, so inherited owner-only ACP member policies
-pass and any other grant, untyped rule or unknown model refuses. Existing members keep their
-own ACL/ACR: write only new member names. The dialect defaults to CSS (ESS fails closed).
+pass and any other grant, untyped rule or unknown model refuses. Existing members keep their own ACL/ACR: write only new member names. The dialect defaults to CSS (ESS fails closed).

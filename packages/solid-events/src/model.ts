@@ -52,8 +52,8 @@ export function guestListAvailable(
 /** Cross-field policy is separate from generated property access. */
 export function validateEvent(data: EventData): void {
   const parsed = entities.Event.parse(
-    "https://validation.example/event",
-    entities.Event.build("https://validation.example/event", data),
+    "https://validation.invalid/event",
+    entities.Event.build("https://validation.invalid/event", data),
   );
   if (!parsed || !data.name.trim())
     throw new TypeError("An event needs a name, start time and invitation settings");
@@ -75,8 +75,8 @@ export function validateEvent(data: EventData): void {
 
 export function validateRsvp(reply: RsvpData): void {
   const parsed = entities.Rsvp.parse(
-    "https://validation.example/reply",
-    entities.Rsvp.build("https://validation.example/reply", reply),
+    "https://validation.invalid/reply",
+    entities.Rsvp.build("https://validation.invalid/reply", reply),
   );
   if (!parsed || (!reply.agent && (!reply.displayName?.trim() || !reply.guestKey?.trim())))
     throw new TypeError("A reply needs a WebID or a guest name and guest key");
@@ -88,8 +88,8 @@ export function validateInvitee(invitee: InviteeData): void {
   if (
     (!invitee.webId && !invitee.displayName?.trim()) ||
     !entities.Invitee.parse(
-      "https://validation.example/invitee",
-      entities.Invitee.build("https://validation.example/invitee", invitee),
+      "https://validation.invalid/invitee",
+      entities.Invitee.build("https://validation.invalid/invitee", invitee),
     )
   )
     throw new TypeError("An invitee needs a WebID or name");

@@ -11,6 +11,7 @@ const state = vi.hoisted(() => ({
   failure: undefined as string | undefined,
   truncated: undefined as { limit: number } | undefined,
   remove: vi.fn(),
+  restore: vi.fn(),
   refresh: vi.fn(),
 }));
 vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams("app=docs") }));
@@ -79,7 +80,65 @@ it("Home shows the latest five with real links and the shared page filters and r
       ?.click(),
   );
   expect(state.remove).toHaveBeenCalledWith(state.items[5]?.url);
-  expect(view.host.textContent).toContain("Removed from Shared with me");
+  expect(view.host.textContent).toContain("Removed Plan 5 from Shared with me");
+  await view.unmount();
+});
+
+// 504-F9: focus, announcements and Undo after Remove.
+it("moves focus after Remove, announces each removal and offers Undo for a local hide", async () => {
+  const removeFirst = () => {
+    const removed = state.items.shift() as SharedItem;
+    return removed;
+  };
+  state.remove.mockImplementation(() => {
+    removeFirst();
+    return true;
+  });
+  const view = await mount(h(SharedPage));
+  const status = () => view.host.querySelector('.shared-removed [role="status"]');
+  const removeButton = () =>
+    [...view.host.querySelectorAll("button")].find((b) => b.textContent === "Remove");
+  await act(async () => removeButton()?.click());
+  await view.render(h(SharedPage));
+  expect(status()?.textContent).toBe("Removed Plan 0 from Shared with me");
+  // The row that took the removed one's place has focus, not the page body.
+  expect(document.activeElement?.textContent).toBe("Plan 1");
+  const first = status()?.firstElementChild;
+  await act(async () => removeButton()?.click());
+  await view.render(h(SharedPage));
+  // A new node each time, so a screen reader announces a repeated message too.
+  expect(status()?.firstElementChild).not.toBe(first);
+  expect(status()?.textContent).toBe("Removed Plan 1 from Shared with me");
+  const undo = [...view.host.querySelectorAll("button")].find((b) => b.textContent === "Undo");
+  await act(async () => undo?.click());
+  expect(state.restore).toHaveBeenCalledWith("https://bob.example/docs/1.ttl");
+  expect(status()?.textContent).toBe("Restored Plan 1");
+  // A Tasks project removal is not a hide: no Undo. The last row's removal focuses the status.
+  state.items = [state.items[0] as SharedItem];
+  state.remove.mockImplementation(() => {
+    removeFirst();
+    return false;
+  });
+  await view.render(h(SharedPage));
+  await act(async () => removeButton()?.click());
+  await view.render(h(SharedPage));
+  expect([...view.host.querySelectorAll("button")].some((b) => b.textContent === "Undo")).toBe(
+    false,
+  );
+  expect(document.activeElement).toBe(status()?.parentElement);
+  await view.unmount();
+});
+
+it("never renders a row link without an accessible name", async () => {
+  state.items = [
+    { ...(state.items[0] as SharedItem), name: "  ", url: "https://bob.example/docs/notes.ttl" },
+    { ...(state.items[1] as SharedItem), name: "", url: "https://bob.example/docs/%20" },
+  ];
+  const view = await mount(h(SharedCard));
+  expect([...view.host.querySelectorAll("a.shared-name")].map((a) => a.textContent)).toEqual([
+    "notes.ttl",
+    "bob.example",
+  ]);
   await view.unmount();
 });
 

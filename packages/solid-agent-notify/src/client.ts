@@ -1,8 +1,15 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+
 import { serialize } from "@jeswr/rdf-serialize";
 import { DataFactory } from "n3";
 import { buildActivity, serializeTurtle } from "./activity.js";
 import { httpsIri, inboxDiscovery } from "./client-discovery.js";
+
+export type { InboxDiscovery, InboxDiscoveryOptions } from "./client-discovery.js";
+export {
+  inboxDiscovery as createInboxDiscovery,
+  MAX_PROFILE_REDIRECTS,
+} from "./client-discovery.js";
 
 export type { InboxNotification } from "./inbox.js";
 export { isDirectChild as isInboxChild, isReadMarker, READ_SUFFIX } from "./inbox.js";
@@ -49,6 +56,11 @@ export interface NotifyOptions extends ClientTransportOptions {
   /** Authenticated session identity; activities cannot assert a different actor. */
   webId: string;
   clock?: () => number;
+  /**
+   * The sender's trusted storage roots (inherited from the transport options). Besides the
+   * own-storage port exception, a recipient inbox inside them is refused as `invalid-target`.
+   */
+  ownStorageRoots?: readonly string[];
   /** The RECIPIENT's known protocol, independent of the sender's storage protocol. */
   recipientProtocol?: (agentWebId: string) => "solid" | "lws" | Promise<"solid" | "lws">;
 }
@@ -57,6 +69,49 @@ export interface NotifyOptions extends ClientTransportOptions {
 export type Notify = (agentWebId: string, activity: NotifyActivity) => Promise<NotifyResult>;
 
 const VERBS = new Set(["Announce", "Offer", "Accept", "Reject", "Create", "Invite", "Update"]);
+
+const UNRESERVED_ESCAPE = /%(2[DdEe]|3\d|[46][1-9A-Fa-f]|[57][0-9Aa]|5[Ff]|7[Ee])/g;
+const ENCODED_DELIMITER = /%(2[Ff]|5[Cc])/;
+
+/** Path with unreserved escapes decoded, other escapes upper-cased, dot segments removed. */
+function canonicalPath(url: URL): string {
+  const decoded = url.pathname
+    .replace(UNRESERVED_ESCAPE, (code) => String.fromCharCode(Number.parseInt(code.slice(1), 16)))
+    .replace(/%[0-9a-f]{2}/gi, (code) => code.toUpperCase());
+  // Re-parse so that any dot segment produced by decoding is removed as well, then collapse
+  // repeated slashes, which some servers merge (`//alice/` would otherwise sort outside `/alice/`).
+  return new URL(`${url.origin}${decoded}`).pathname.replace(/\/{2,}/g, "/");
+}
+
+/** Origin with a trailing dot on the host removed (`example.org.` names `example.org`). */
+function canonicalOrigin(url: URL): string {
+  const host = url.hostname.endsWith(".") ? url.hostname.slice(0, -1) : url.hostname;
+  return `${url.protocol}//${host}${url.port === "" ? "" : `:${url.port}`}`;
+}
+
+/**
+ * Deny-list test for the own-storage refusal: `false` only when `inbox` is certainly outside
+ * `root`. Unlike the allow-list `isWithinPodScope`, every doubt answers `true` (refuse): an
+ * unparseable URL, or an encoded `/` or `\` in an inbox path on the storage's origin, which a
+ * server that decodes before normalising would alias into the storage. Unreserved
+ * percent-escapes (`%61` for `a`) are decoded on both sides before the paths are compared.
+ */
+function mayBeWithinStorage(root: string, inbox: string): boolean {
+  let rootUrl: URL;
+  let inboxUrl: URL;
+  try {
+    rootUrl = new URL(root);
+    inboxUrl = new URL(inbox);
+  } catch {
+    return true;
+  }
+  if (canonicalOrigin(rootUrl) !== canonicalOrigin(inboxUrl)) return false;
+  if (ENCODED_DELIMITER.test(inboxUrl.pathname)) return true;
+  const rootPath = canonicalPath(rootUrl);
+  const inboxPath = canonicalPath(inboxUrl);
+  const base = rootPath.endsWith("/") ? rootPath : `${rootPath}/`;
+  return inboxPath === base.slice(0, -1) || inboxPath.startsWith(base);
+}
 
 /**
  * Create a session-scoped LDN sender. Profile RDF is parsed by fetch-rdf over the supplied
@@ -92,6 +147,15 @@ export function createNotifyClient(options: NotifyOptions): Notify {
       const discovery = await discover(agentWebId);
       inbox = discovery.inbox;
       if (inbox === null) return { delivered: false, ...discovery };
+      // Another agent's inbox inside the sender's own storage would make the sender write into
+      // their own pod on a recipient's say-so (615-F6). Sending to oneself stays allowed.
+      const target = inbox;
+      if (
+        agentWebId !== webId &&
+        options.ownStorageRoots?.some((root) => mayBeWithinStorage(root, target))
+      ) {
+        return { delivered: false, inbox, reason: "invalid-target" };
+      }
       let response = await fetcher(inbox, {
         method: "POST",
         headers: { "content-type": "text/turtle" },

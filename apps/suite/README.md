@@ -84,8 +84,8 @@ the native artifact checker rejects an exported `api/` directory.
 
 Recordings upload individually to `POST /api/feedback/audio` as soon as they stop, with
 one automatic retry (except during a storage cooldown) and a visible saving state. The server
-validates the MIME and magic bytes,
-creates a Git blob in the private feedback repo, and returns `{ submissionId, sha, size, ext, sig }`.
+validates the MIME, the magic bytes and the container header (WebM EBML header, first Ogg
+page, MP4 box layout; codec data is not decoded), creates a Git blob in the private feedback repo, and returns `{ submissionId, sha, size, ext, sig }`.
 The client creates a random submission UUID when the interview starts and sends it as the
 `submissionId` query parameter on every audio upload.
 The signature contains the expiry as `expiry.hmac`; HMAC-SHA256 authenticates
@@ -195,6 +195,18 @@ The file option accepts WHOOP's Data Export ZIP or an individual CSV and
 uses the shared pod-connectors adapter. See that package's README for input caps,
 metric coverage and unsupported scores. Imports keep the connector container layout;
 the Health app's current fixed storage root and metric catalogue are unchanged.
+
+## Home cards
+
+Home shows one card per record in a document. A record is a named subject local to the
+document that carries `prov:wasGeneratedBy` or `prov:wasAttributedTo` and has a type Home
+classifies; the document's primary subject (`#it`, `#this`, else the subject with the most
+statements) is added beside them unless it is a provenance activity or agent. A hand-made
+document holding several records with no provenance shows only its primary subject's card,
+and Home offers no Delete for it, because deleting the document would remove the other
+records. Each document shows at most 200 records (the newest), and one refresh at most 1,000,
+shared fairly across documents; cards kept from a document that could not be read take their
+share like fresh ones.
 
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
 ## Groups and family (sst-581h)

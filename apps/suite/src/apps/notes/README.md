@@ -26,6 +26,8 @@ images that could not be updated. An unreadable image policy never blocks openin
 Share or revoking note access. It disables granting controls until all listed image
 policies can be verified; additions, role upgrades and opening general access fail closed.
 Other images, including Docs assets, are not granted access by Notes sharing.
+`NoteSharingAdapter` is the shell's `DependentSharingAdapter` (`shell/share/dependent-adapter.ts`)
+configured with the note as target and its `notes/media/` images as dependents.
 
 Labels and reminders remain in the note's RDF. On a shared note, collaborators
 can see and edit its labels and reminders. Pin and colour remain local preferences.
@@ -101,20 +103,27 @@ The editor's single More note actions menu holds Version history, Copy to Docs a
 Docs (trashed and view-only notes keep a menu with only Version history).
 
 Copy and Move to Docs check the destination with `@jeswr/pod-access` before writing anything:
-the Docs folder and the new document's assets folder must verify as owner-only. A private note
-is refused (with a message, nothing written, no ACL changed) when Docs is shared, public or
-cannot be verified; only a note proven public-readable, whose embedded Notes images are each
-proven public-readable too, may go to a looser Docs. Source images are read through a 20 MB
-streaming cap. In the demo pod, which has no storage description,
-the check cannot be established and the copy is refused.
+the Docs folder and the new document's assets folder must verify as owner-only. Every check
+detects the access model and ACP dialect from each access document (`acpDialect: "detect"`;
+anything undecided refuses), and an access document already set up for the new document must
+be owner-only too (`checkPresetAccess`). A Docs that is not owner-only is still accepted in two
+cases: the note and each of its embedded Notes images is proven public-readable, or (for a note
+shared with specific people) everyone the Docs folder lets in already holds the same modes on
+the note and on each embedded image (`checkAudienceWithin`, which reads both audiences
+conservatively; groups match by IRI only). Otherwise the copy is refused with a message,
+nothing written and no ACL changed. Source images are read through a 20 MB streaming cap. In
+the demo pod, which has no storage description, the check cannot be established and the copy
+is refused.
 
 After the write, unless the note and its images are proven public, the new document and each
 image the copy created are confirmed owner-only again at the ETag written
-(`confirmPrivateWrite`). If that fails, the document is removed with its images and folders and
-the copy is refused; a Move keeps the note. The document is removed only with If-Match on the
-strong ETag its own write returned: a fresh HEAD could name someone else's later write, so
-without that ETag nothing is deleted and the copy is reported as not removed. If the document
-cannot be removed, the message says so and links to it.
+(`confirmPrivateWrite`), or else, for each such file, the file and its folder are confirmed to
+let in nobody the note and its images do not (a read-time comparison, not bound to the ETag).
+If that fails, the document is removed with its images and folders and the copy is refused; a
+Move keeps the note. The document is removed only with If-Match on the strong ETag its own
+write returned: a fresh HEAD could name someone else's later write, so without that ETag
+nothing is deleted and the copy is reported as not removed. If the document cannot be removed,
+the message says so and links to it.
 
 A copy that fails or is abandoned removes what it reserved in Docs. So that a reload, a closed
 tab or a lost response cannot orphan it, each unfinished copy keeps a record in this browser's
@@ -130,7 +139,16 @@ Last-Modified; drafts and age are checked again immediately before each delete. 
 HEAD response carries no strong ETag is kept and counted in the scan result, since its delete
 cannot be conditional; the other unused images are still offered. Docs version
 snapshots, update logs and the Drive trash (`.trash/`) are searched by file name, and any
-location that cannot be listed, read or bounded stops the scan with a message. A missing
+location that cannot be listed, read or bounded stops the scan with a message. The bounds are
+2,000 files, 8 MiB per file and 64 MiB in all; a file served as a picture (not SVG), video or
+sound cannot name an image, so it is skipped without counting (up to 20,000 of them), and a
+large trash of photos no longer blocks clean-up. A missing
 `notes/` folder next to existing media is a fault. A malformed `img src` protects an image
 it names instead of blocking, and an unreadable file in a notes folder is named in the error.
-Not covered: notes moved by Drive elsewhere in the pod, and offline outbox copies.
+While the shell outbox (signed-in accounts) holds a waiting write or create in the pod whose
+body may be text (not a delete, not a picture, video or sound file), the scan is refused with
+a message and the delete step keeps every remaining image: those bytes cannot be read here.
+Not covered: notes and Docs moved by Drive to another folder (not its trash), and drafts kept
+on another device for more than a day (only the 24-hour window protects those). Notes created or
+changed offline on this device are covered: the capture queue is read like a draft, and the
+change queue holds only moves and labels.

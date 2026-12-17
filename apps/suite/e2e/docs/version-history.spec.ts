@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
-import { expect, test } from "@playwright/test";
+import AxeBuilder from "@axe-core/playwright";
+import { expect, type Page, test } from "@playwright/test";
 import { seedDemoSession } from "../demo-session";
 
 test.beforeEach(async ({ page }) => {
@@ -22,7 +23,19 @@ test.beforeEach(async ({ page }) => {
   });
   await page.unroute("**/__docs-history-reset");
 });
-async function historyMenu(page: import("@playwright/test").Page) {
+/** Zero axe violations at any impact, as the Docs accessibility suite requires (sst-eb46). */
+async function accessible(page: Page) {
+  await expect(page).toHaveTitle(/\S/);
+  const { violations } = await new AxeBuilder({ page }).analyze();
+  expect(
+    violations.map(({ id, impact, nodes }) => ({
+      id,
+      impact,
+      nodes: nodes.map(({ target, failureSummary }) => ({ target, failureSummary })),
+    })),
+  ).toEqual([]);
+}
+async function historyMenu(page: Page) {
   const file = page.getByRole("menuitem", { name: "File", exact: true });
   await file.focus();
   await file.press("ArrowDown");
@@ -104,6 +117,8 @@ test("opens version history as a page, keeps the selection in the address and re
   // A reload of the address opens the same version.
   await page.reload();
   await expect(preview).toContainText("Named text");
+  // The history route, with a version previewed, passes axe (sst-eb46).
+  await accessible(page);
   const versions = panel.getByRole("button", { name: /Milestone|Autosaved|Before restore/ });
   const before = await versions.count();
   await panel.getByRole("button", { name: "Restore this version", exact: true }).click();

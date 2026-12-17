@@ -49,6 +49,10 @@ vi.mock("@jeswr/suite-ui", async (original) => {
   };
 });
 const publicFetch = vi.fn() as unknown as typeof fetch;
+const sharing = vi.hoisted(() => ({
+  available: false,
+  granted: vi.fn(async (): Promise<boolean | undefined> => true),
+}));
 vi.mock("../../src/apps/tasks/state/tasks-context", () => ({
   useTasks: () => ({
     ...useSyncExternalStore(cache.subscribe, cache.getSnapshot),
@@ -56,6 +60,8 @@ vi.mock("../../src/apps/tasks/state/tasks-context", () => ({
     webId,
     groupSession: { webId, displayName: "Alice", mode: "solid", publicFetch, fetch: vi.fn() },
     inboxUrl: cache.inboxUrl,
+    sharingAvailable: sharing.available,
+    shareAdapter: () => ({ granted: sharing.granted }),
     createTask: cache.createTask.bind(cache),
     updateTask: cache.updateTask.bind(cache),
     updateProject: cache.updateProject.bind(cache),
@@ -71,7 +77,10 @@ beforeEach(async () => {
   cache = frame.cache;
   await cache.syncProjectMember(frame.inbox, bob, true);
 });
-afterEach(() => vi.clearAllMocks());
+afterEach(() => {
+  vi.clearAllMocks();
+  sharing.available = false;
+});
 
 function Detail({ url }: { url: string }) {
   const snapshot = useSyncExternalStore(cache.subscribe, cache.getSnapshot);
@@ -113,4 +122,29 @@ it("keeps the hint when the notice cannot be delivered", async () => {
   await pick();
   expect(notify).toHaveBeenCalledTimes(1);
   expect(host.textContent).toContain(HINT);
+});
+
+it("tells a manager's assignee only while the access rules grant them", async () => {
+  notify.mockResolvedValue({ delivered: true, inbox: "https://bob.example/inbox/" });
+  sharing.available = true;
+  sharing.granted.mockResolvedValueOnce(false);
+  const task = await cache.createTask(frame.inbox, { title: "Pay rent" });
+  if (!task) throw new Error("Missing task");
+  const { host } = await mount(h(Detail, { url: task.url }));
+  await pick();
+  expect(sharing.granted).toHaveBeenCalledWith(bob);
+  expect(notify).not.toHaveBeenCalled();
+  expect(host.textContent).toContain(HINT);
+});
+
+it("still tells the assignee when this account cannot read the access rules", async () => {
+  notify.mockResolvedValue({ delivered: true, inbox: "https://bob.example/inbox/" });
+  sharing.available = true;
+  sharing.granted.mockResolvedValueOnce(undefined);
+  const task = await cache.createTask(frame.inbox, { title: "Pay rent" });
+  if (!task) throw new Error("Missing task");
+  const { host } = await mount(h(Detail, { url: task.url }));
+  await pick();
+  expect(notify).toHaveBeenCalledTimes(1);
+  expect(host.textContent).not.toContain(HINT);
 });

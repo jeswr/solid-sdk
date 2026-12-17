@@ -1,0 +1,75 @@
+// AUTHORED-BY Claude Opus 5.5
+// DRV-10 (sst-gjv): 04-drive §9 scenario 14 (usage without a reported limit) and the
+// requiresOnline parts of scenario 13 (Share and Empty trash need a connection), and the
+// invalid-reference part of scenario 15.
+import { expect, type Page, test } from "@playwright/test";
+import { seedDemoSession } from "../demo-session";
+
+test.beforeEach(({ page }) => seedDemoSession(page));
+
+const OFFLINE = "You're offline. This needs a connection.";
+
+async function trashNotes(page: Page) {
+  await page.goto("/drive");
+  const notes = page
+    .locator("tr[data-url]")
+    .filter({ has: page.getByText("notes.md", { exact: true }) });
+  await notes.focus();
+  await page.keyboard.press("Space");
+  await page.keyboard.press("Delete");
+  await expect(
+    page.locator("[data-sonner-toast]").filter({ hasText: "Moved notes.md to trash" }),
+  ).toBeVisible();
+}
+
+test("PodMeter reports usage with no limit once measured (scenario 14, quota=false)", async ({
+  page,
+}) => {
+  await page.goto("/drive");
+  const meter = page.getByRole("region", { name: "Storage", exact: true });
+  // "Calculating…" first; the walk never blocks the listing.
+  await expect(meter.getByRole("status")).toHaveText(/^[\d.,]+ \w+ used \(no limit reported\)$/, {
+    timeout: 30_000,
+  });
+  // No storage reports a quota yet, so there is no meter element with a maximum.
+  await expect(meter.getByRole("meter")).toHaveCount(0);
+});
+
+test("offline, Share and Empty trash are disabled with the reconnect reason (scenario 13)", async ({
+  page,
+  context,
+}) => {
+  await trashNotes(page);
+  // Offline navigations fail, so each check goes offline on an already loaded page.
+  await context.setOffline(true);
+  try {
+    const photos = page
+      .locator("tr[data-url]")
+      .filter({ has: page.getByText("Photos", { exact: true }) });
+    await photos.click({ button: "right" });
+    const share = page.getByRole("menuitem", { name: /^Share/ });
+    await expect(share).toBeDisabled();
+    await expect(share).toContainText(OFFLINE);
+    await page.keyboard.press("Escape");
+  } finally {
+    await context.setOffline(false);
+  }
+  await page.goto("/drive/trash");
+  const empty = page.getByRole("button", { name: "Empty trash", exact: true });
+  await expect(empty).toBeEnabled();
+  await context.setOffline(true);
+  try {
+    await expect(empty).toBeDisabled();
+    await expect(page.getByRole("group", { name: OFFLINE, exact: true })).toBeVisible();
+  } finally {
+    await context.setOffline(false);
+  }
+  await expect(empty).toBeEnabled();
+});
+
+test("an invalid folder reference shows the not-found page (scenario 15)", async ({ page }) => {
+  await page.goto("/drive/f/not%20a%20ref");
+  await expect(
+    page.getByRole("heading", { level: 1, name: "We couldn't find that page", exact: true }),
+  ).toBeVisible();
+});

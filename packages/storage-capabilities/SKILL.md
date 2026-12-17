@@ -161,7 +161,25 @@ clone the bundled data for each load, and never fetch contexts at run time (SSD-
 Guarded fetch remains responsible for SSRF and credential destination policy. Do not add a private-IP guard.
 
 `probe(root, fetch, { signal?, now? })` tries OPTIONS, then HEAD on a transport/HTTP failure, and
-records one response through `parseProbeHeaders`. Never invoke it automatically for LWS.
+records one response through `parseProbeHeaders`. When a successful OPTIONS carries no
+access-control link (CSS 7.2 sends Link headers on HEAD/GET only), a HEAD of the root may add its
+`rel="acl"` / `acp:accessControl` links and their Link evidence; nothing else from HEAD replaces
+the OPTIONS observation, and several distinct `rel="acl"` targets on HEAD (without an ACP link)
+add nothing. Never invoke it automatically for LWS.
+`rel="acl"` names a WAC ACL and, on CSS 7, an ACP ACR alike, so for a single `rel="acl"` link
+without an `acp:accessControl` link the probe sends HEAD to a same-origin target and sets
+`aclLinkType` (sst-2c9b): `acr` when the response carries
+`Link: <acp:AccessControlResource>; rel="type"` for the target (CSS sends it even on 401), `acl`
+for a 2xx/401/403 without it, `unverified` otherwise (another origin, non-HTTP target, redirect,
+transport failure, other status such as 404/405/5xx). Several distinct `rel="acl"` targets are
+`ambiguous` and nothing is requested. The classification only adds certainty: feature derivation
+reads `acr` as ACP, `ambiguous` as `unknown` (WAC-Allow does not settle it), and `acl`,
+`unverified` or no classification as WAC, exactly as a `rel="acl"` link read before sst-2c9b.
+Exception: a link only the supplementary HEAD supplied (OPTIONS had no access link and no
+WAC-Allow) is dropped when `unverified`, so OPTIONS decides (`unknown`); the probe, and so that
+`unknown`, is cached with the description until it expires.
+ACP is never derived without the ACR type link or an `acp:accessControl` link. Parsed-cache
+version 4 drops probes cached before this classification.
 
 Cache factories store the public description and optional probe. Prefix lookup matches the longest
 normalised root with origin/path boundaries; get/set copy metadata. Deleting a record invalidates
@@ -203,7 +221,7 @@ the state: `<source>:<TypeLocalName>[:<endpoint>]`, `<source>:absent:<TypeLocalN
 | `serverSearch` | `ssd:SparqlQueryService` endpoint with the ACQ profile; the root ACQ predicate implies it. |
 | `typeIndex` | `mode: 'server'` (LWS, both TypeIndex and TypeSearch services) or `'client'` (Solid profile type indexes). |
 | `accessRequests` / `accessGrants` | LWS services on either protocol (legacy `ssd:` aliases still read). At least one listed profile must be `lws:AccessProfile`. |
-| `accessControl` | `odrl-grants` / `none` on LWS. On Solid: the `ssd:AccessControl` capability, else the probe (ACP link beats acl link beats WAC-Allow). |
+| `accessControl` | `odrl-grants` / `none` on LWS. On Solid: the `ssd:AccessControl` capability, else the probe (ACP link, then `rel="acl"`: ACP when its target answered as an ACR, `unknown` when several distinct targets are linked, otherwise WAC; then WAC-Allow). |
 | `versioning` / `trash` | `ssd:VersioningService` / `ssd:TrashService` endpoints. |
 | `move` | LWS `MoveResource` (`native: true`, `containers`, `preservesIdentifier`). On Solid it is always available as copy+delete emulation that changes the URL. |
 | `patch` | `formats` maps a resource media type to patch media types. LWS always includes JSON Patch for `application/json` and linksets. Solid uses the `ssd:PatchSupport` capability, else Accept-Patch, else N3 Patch. |

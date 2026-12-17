@@ -8,6 +8,7 @@ import { Suspense, useEffect } from "react";
 import { NativePreviewCleanup } from "@/components/native-preview-cleanup";
 import { NativeShareLaunch } from "@/components/native-share-launch";
 import { FeedbackDraftCleanup } from "@/feedback/draft-cleanup";
+import { AppDraftCleanup } from "@/lib/session/app-draft-cleanup";
 import { accountFixtureProps } from "@/shell/account/test-backends";
 import { SuiteEnvironmentContext } from "@/shell/environment";
 import { SuiteI18nProvider } from "@/shell/i18n";
@@ -49,6 +50,7 @@ export function Providers({
         <AccountsProvider {...accountFixtureProps()}>
           <RememberedPagesAccountGuard />
           <FeedbackDraftCleanup />
+          <AppDraftCleanup />
           <NativePushProvider>
             <Suspense>
               <NativeShareLaunch />

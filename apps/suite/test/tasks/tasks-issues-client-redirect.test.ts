@@ -1,20 +1,32 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
+import { createRequire } from "node:module";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { h, mount } from "../drive-ui-dom";
 
-const route = vi.hoisted(() => ({ pathname: "/" }));
-vi.mock("next/navigation", () => ({ usePathname: () => route.pathname }));
-// Issues resolves its own Next instance (its dev peers differ from the suite's), so mock that copy too.
-vi.mock("../../../issues/node_modules/next/navigation", () => ({
-  usePathname: () => route.pathname,
-}));
+const { route, navigation } = vi.hoisted(() => {
+  const route = { pathname: "/" };
+  return { route, navigation: () => ({ usePathname: () => route.pathname }) };
+});
+vi.mock("next/navigation", navigation);
+// Issues may resolve its own Next instance (its dev peers differ from the suite's). Mock the
+// module that Issues' `next/navigation` specifier resolves to, deduplicated or not (sst-cg9i).
+vi.doMock(
+  createRequire(new URL("../../../issues/package.json", import.meta.url)).resolve(
+    "next/navigation",
+  ),
+  navigation,
+);
 
-import { SuiteRedirect } from "../../../issues/src/components/suite-redirect";
+const { SuiteRedirect } = await import("../../../issues/src/components/suite-redirect");
 
 afterEach(() => vi.unstubAllEnvs());
 
 describe("Issues browser redirect before sign-in", () => {
-  it.each(["1", ""])("redirects the root with its exact query in export=%s", async (mode) => {
+  it.each([
+    "1",
+    "",
+  ])("redirects the root forwarding only its tracker in export=%s", async (mode) => {
     vi.stubEnv("APP_STATIC_EXPORT", mode);
     vi.stubEnv("SUITE_ORIGIN", "https://suite.example/");
     vi.resetModules();

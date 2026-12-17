@@ -13,9 +13,15 @@ export interface RefreshTokenGrant {
   grant: string;
 }
 
+/** Structurally `@jeswr/pod-auth`'s `RefreshTokenReadOptions`. */
+export interface RefreshTokenReadOptions {
+  /** pod-auth's restore cancellation: on abort the read is abandoned and its prompt dismissed. */
+  signal?: AbortSignal;
+}
+
 /** Structurally `@jeswr/pod-auth`'s `RefreshTokenStore`; pass it as `refreshTokens`. */
 export interface RefreshTokenStore {
-  get(grant: RefreshTokenGrant): Promise<string | null>;
+  get(grant: RefreshTokenGrant, options?: RefreshTokenReadOptions): Promise<string | null>;
   set(grant: RefreshTokenGrant, token: string): Promise<void>;
   delete(grant: RefreshTokenGrant): Promise<void>;
 }
@@ -130,6 +136,11 @@ interface Entry {
  *   therefore makes no extra bridge call after the issuer has already rotated the token.
  *   `regate()` decides it again and rewrites the tokens held in memory under it.
  * - Operations on one key run one at a time. Errors are `SecureStoreError`s; none deletes data.
+ * - `get`'s `options.signal` (pod-auth passes its restore's) abandons the read when it aborts: a
+ *   read still waiting behind another for its key rejects `cancelled` and never reaches native
+ *   code; one already asking to unlock dismisses that prompt (`SecureStore.get`'s signal) and
+ *   rejects `cancelled`. Nothing is wiped or remembered for an abandoned read: the stored token
+ *   stays, and the next read asks again.
  */
 export function createRefreshTokenStore(
   store: SecureStore,
@@ -169,10 +180,10 @@ export function createRefreshTokenStore(
       throw error;
     }
   };
-  const load = async (key: string): Promise<Entry> => {
+  const load = async (key: string, signal?: AbortSignal): Promise<Entry> => {
     const known = entries.get(key);
     if (known !== undefined) return known;
-    const { value, version } = await store.get(key);
+    const { value, version } = await store.get(key, signal);
     // Anything but a non-empty token reads as none (S8: native values are never trusted).
     const entry = { version, token: value === "" ? null : value };
     entries.set(key, entry);
@@ -180,11 +191,33 @@ export function createRefreshTokenStore(
   };
 
   return {
-    async get(grant) {
+    async get(grant, options) {
+      const signal = options?.signal;
       const key = await refreshTokenGrantKey(grant);
+      if (signal?.aborted) throw new SecureStoreError("cancelled");
       // Decide the gating policy before any refresh can need it.
       void policy().catch(() => {});
-      return await serial(key, async () => (await load(key)).token);
+      const read = serial(key, async () => {
+        // Abandoned while it waited for its turn: never prompt for it.
+        if (signal?.aborted) throw new SecureStoreError("cancelled");
+        return (await load(key, signal)).token;
+      });
+      if (!signal) return await read;
+      // Stop waiting at once on abort, also while queued behind another read of this key. The
+      // queued work then sees the abort and makes no native call; it never cancels another
+      // read's prompt.
+      let stop!: () => void;
+      const aborted = new Promise<never>((_resolve, reject) => {
+        stop = () => reject(new SecureStoreError("cancelled"));
+        signal.addEventListener("abort", stop, { once: true });
+      });
+      try {
+        return await Promise.race([read, aborted]);
+      } finally {
+        signal.removeEventListener("abort", stop);
+        // The abandoned read settles on its own; its outcome is nobody's to observe now.
+        read.catch(() => undefined);
+      }
     },
 
     async set(grant, token) {

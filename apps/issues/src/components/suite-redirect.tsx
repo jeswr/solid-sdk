@@ -3,7 +3,8 @@
 "use client";
 
 import { usePathname } from "next/navigation";
-import { type ReactNode, useEffect } from "react";
+import { type ReactNode, useEffect, useSyncExternalStore } from "react";
+import { forwardableHash, isOidcCallback } from "../lib/oidc-callback";
 
 /** The per-account key prefix under which this app remembers the open tracker. */
 const PROJECT_KEY = "solid-issues:project:";
@@ -29,16 +30,26 @@ export function rememberedTracker(storage: Pick<Storage, "length" | "key" | "get
   return trackers.size === 1 ? [...trackers][0] : undefined;
 }
 
-/** Runs outside the login gate, including when Caddy serves a static export. */
+const noSubscribe = () => () => {};
+/** Whether this page load is an OIDC callback; `null` while rendering on the server. */
+const callbackSnapshot = () => isOidcCallback(location.search, location.hash);
+const serverSnapshot = () => null;
+
+/**
+ * Sends the old app's root to the suite's Issues view, on every deploy (static exports and
+ * server builds alike). The server build no longer redirects in `next.config.ts`: a server
+ * redirect cannot read the tracker this origin remembered or the hash, and Next appends the whole
+ * incoming query to it (sst-0dnv 581-F6, sst-qff9). Only `tracker` and a plain anchor hash
+ * (`forwardableHash`) are forwarded. Runs outside the login gate.
+ */
 export function SuiteRedirect({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const suite = process.env.NEXT_PUBLIC_SUITE_ORIGIN;
   const redirect = Boolean(suite) && pathname === "/";
-  const params =
-    typeof location === "undefined" ? new URLSearchParams() : new URLSearchParams(location.search);
-  // An in-flight OIDC callback lands on `/` and must stay with this app.
-  const callback = ["code", "state", "error", "iss"].some((key) => params.has(key));
-  const go = redirect && !callback;
+  // An in-flight OIDC callback (query or fragment) lands on `/` and must stay with this app.
+  // During server rendering and hydration the answer is unknown, so nothing renders yet.
+  const callback = useSyncExternalStore(noSubscribe, callbackSnapshot, serverSnapshot);
+  const go = redirect && callback === false;
   useEffect(() => {
     if (!go) return;
     let stored: string | undefined;
@@ -49,7 +60,7 @@ export function SuiteRedirect({ children }: { children: ReactNode }) {
     }
     const tracker = new URLSearchParams(location.search).get("tracker") ?? stored;
     const query = tracker ? `?${new URLSearchParams({ tracker })}` : "";
-    location.replace(`${suite}/tasks/issues${query}${location.hash}`);
+    location.replace(`${suite}/tasks/issues${query}${forwardableHash(location.hash)}`);
   }, [go, suite]);
-  return go ? null : children;
+  return redirect && callback !== true ? null : children;
 }

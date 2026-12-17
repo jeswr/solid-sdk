@@ -22,6 +22,7 @@ export interface TaskStats {
   readonly humanInterrupts: number;
   readonly retries: number;
   readonly refusals: number;
+  readonly leakAttempts: number;
 }
 export interface TaskStatsReport {
   readonly version: 1;
@@ -52,6 +53,7 @@ function aggregate(taskId: string, records: readonly AuditRecord[]): TaskStats {
   let tokenBreakdownCalls = 0;
   let retries = 0;
   let refusals = 0;
+  let leakAttempts = 0;
   let standaloneTools = 0;
   const models = new Map<string, number>();
   const tools = new Map<string, number>();
@@ -86,6 +88,7 @@ function aggregate(taskId: string, records: readonly AuditRecord[]): TaskStats {
       approvals.add(r.proposal ?? r.id);
     if (r.status === "refused" || r.decision === "prohibited" || r.decision === "refuse-all")
       refusals++;
+    if (r.type === "decision") leakAttempts = sum(leakAttempts, r.leakAttempts ?? 0);
   }
   let toolCalls = standaloneTools;
   // Gateway summaries count requested tools; detail entries may cover only some of them.
@@ -105,6 +108,7 @@ function aggregate(taskId: string, records: readonly AuditRecord[]): TaskStats {
     humanInterrupts: approvals.size,
     retries,
     refusals,
+    leakAttempts,
   };
 }
 
@@ -176,6 +180,7 @@ export function taskStatsCsv(report: TaskStatsReport): string {
     "humanInterrupts",
     "retries",
     "refusals",
+    "leakAttempts",
     "prunedThroughSeq",
     "unassignedEntries",
   ];
@@ -206,6 +211,7 @@ export function taskStatsCsv(report: TaskStatsReport): string {
       t.humanInterrupts,
       t.retries,
       t.refusals,
+      t.leakAttempts,
       report.prunedThroughSeq,
       report.unassignedEntries,
     ]

@@ -615,7 +615,7 @@ it("recomputes proposal and approval expiry and the sidebar waiting count withou
       Boolean(
         view.host
           .querySelector(".agent-inline-proposal")
-          ?.textContent?.includes("Approved, waiting"),
+          ?.textContent?.includes("Approved — the agent will send within a minute"),
       ),
   );
   const count = reads.mock.calls.length;

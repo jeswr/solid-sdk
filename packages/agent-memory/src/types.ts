@@ -28,6 +28,12 @@ export interface RememberClaim {
   readonly fact: Fact;
   readonly categories: readonly string[];
   readonly origin: RememberOrigin;
+  /**
+   * Makes staging idempotent: the same key (per owner and agent) names the same pending
+   * resource, so a caller that replays after a crash gets the memory it staged before instead
+   * of a second one. 1 to 256 characters; without it every call stages a new memory.
+   */
+  readonly idempotencyKey?: string;
 }
 /** Render the supplied TriG to the owner; its exact bytes and destination are approval-bound. */
 export interface RememberProposal {

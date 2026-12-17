@@ -49,6 +49,7 @@ export {
   assertWithinPodScope,
   createPodScopedFetch,
   isContainerUrl,
+  isWithinPodRoot,
   isWithinPodScope,
   normalizePodBase,
   type PodScopedFetchOptions,

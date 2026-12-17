@@ -13,7 +13,6 @@ import { Inbox as InboxIcon, Loader2, MailCheck, Send, Trash2, X } from "lucide-
  * without polling. All content links render through `safeLinkHref`.
  */
 import { useState } from "react";
-import { toast } from "sonner";
 import { ItemRowSkeleton } from "@/components/item-row";
 import {
   Badge,
@@ -21,6 +20,7 @@ import {
   Input,
   Label,
   Textarea,
+  toast,
 } from "@jeswr/suite-ui";
 import { PeoplePicker } from "@/components/people-picker";
 import { useSession } from "@/components/session-provider";

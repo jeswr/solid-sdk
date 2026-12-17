@@ -1,6 +1,6 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-09-c)
-// AUTHORED-BY Claude Opus 5.5 (L1 train 1: Node-release-independent oracle)
+// AUTHORED-BY Claude Opus 5.5
 import { expect, it, vi } from "vitest";
 import * as browser from "../../src/platform/browser.js";
 import * as node from "../../src/platform/index.js";
@@ -33,14 +33,22 @@ const cases = Array.from({ length: samples }, () => {
   return { bytes, hostile, unicode };
 });
 
-// Node's decoding of a UTF-16 unit above 0xff in hex and base64 text differs between Node 24
-// releases, and CI resolves "24" to either: 24.22.3 decodes the unit's low byte, 24.24.0 treats
-// the unit as a character outside the alphabet (hex stops, base64 skips it). The shim follows
-// 24.24.0. The oracle gets the text with each such unit spelled as what 24.24.0 makes of it,
-// which every release decodes the same way.
+/**
+ * The oracle input for one encoding. Node changed how it decodes UTF-16 units above 0xff in
+ * hex and base64 text between 24.22 and 24.24 (it used to decode their low byte), and CI runners
+ * carry both. The shim follows 24.24: such a unit ends a hex decode and is skipped by base64. The
+ * oracle sees the Latin-1 text that means the same thing on every Node version.
+ */
 function oracleText(input: string, encoding: (typeof encodings)[number]) {
   if (encoding === "utf8") return input;
-  return input.replace(/[\u0100-\uffff]/g, encoding === "hex" ? "!" : "");
+  if (encoding === "hex") {
+    const cut = input.split("").findIndex((char) => char.charCodeAt(0) > 0xff);
+    return cut < 0 ? input : input.slice(0, cut - (cut % 2));
+  }
+  return input
+    .split("")
+    .filter((char) => char.charCodeAt(0) <= 0xff)
+    .join("");
 }
 
 function bytesOf(bytes: Uint8Array) {
@@ -212,13 +220,6 @@ it("matches Node's Buffer byte construction, sizes, comparisons and shared views
     new TypeError(unsupported),
   );
   expect(() => actual.toString("ascii" as "utf8")).toThrowError(new TypeError(unsupported));
-});
-
-it("treats a UTF-16 unit above 0xff as outside the hex and base64 alphabets", () => {
-  expect(bytesOf(browser.Buffer.from("ff\u0141B", "hex"))).toBe("ff");
-  expect(bytesOf(browser.Buffer.from("\u0141fab", "hex"))).toBe("");
-  expect(bytesOf(browser.Buffer.from("QQ\u0141QQ", "base64"))).toBe("410410");
-  expect(bytesOf(browser.Buffer.from("QQ\u013dQQ", "base64url"))).toBe("410410");
 });
 
 it("matches SHA-256 and HMAC across seeded encodings and chunk boundaries", () => {

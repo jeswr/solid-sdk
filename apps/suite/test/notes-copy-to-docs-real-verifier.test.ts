@@ -168,3 +168,55 @@ it("confirms a stored owner-only document with or without the written ETag (sst-
   expect(await f.dependencies.confirmPrivateWrite(document.url)).toBe(true);
   expect(await f.dependencies.confirmPrivateWrite(document.url, '"stale"')).toBe(false);
 });
+
+// sst-37f3: a note shared with specific people may go to a Docs folder whose audience is within
+// the note's (and each embedded image's), compared by pod-access checkAudienceWithin.
+const ALICE = "https://friend.example/profile#me";
+const BOB = "https://other.example/profile#me";
+const owner = (resource: string, inherit = false) =>
+  `<#o> a <${ACL}Authorization>; <${ACL}agent> <${WEBID}>; <${ACL}accessTo> <${resource}>;${inherit ? ` <${ACL}default> <${resource}>;` : ""} <${ACL}mode> <${ACL}Read>, <${ACL}Write>, <${ACL}Control>.`;
+async function shareWith(
+  f: Awaited<ReturnType<typeof fixture>>,
+  resource: string,
+  agent: string,
+  inherit = false,
+) {
+  const response = await f.dependencies.fetchImpl(`${resource}.acl`, {
+    method: "PUT",
+    headers: { "content-type": "text/turtle" },
+    body: `${wac(resource, `acl:agent <${agent}>`, "acl:Read")}\n${owner(resource, inherit)}`,
+  });
+  expect(response.ok).toBe(true);
+}
+
+it("copies a note shared with Alice into a Docs folder shared with Alice only (sst-37f3)", async () => {
+  const f = await fixture(
+    `${wac(`${ROOT}docs/`, `acl:agent <${ALICE}>`, "acl:Read")}\n${owner(`${ROOT}docs/`, true)}`,
+  );
+  await shareWith(f, note.url, ALICE);
+  // The embedded image is still owner-only: refused, and nothing reaches Docs.
+  await expect(createNoteDocsConverter()(note, "copy", f.dependencies)).rejects.toBeInstanceOf(
+    CopyToDocsPrivacyError,
+  );
+  expect(f.stored().filter((url) => /\/docs\/[^/]+\.ttl$/.test(url))).toEqual([]);
+  await shareWith(f, SOURCE, ALICE);
+  const result = await createNoteDocsConverter()(note, "move", f.dependencies);
+  expect(result.url).toMatch(/\/docs\/[^/]+\.ttl$/);
+  expect(f.stored()).toContain(result.url);
+  expect(f.dependencies.trash).toHaveBeenCalledTimes(1);
+});
+
+it("refuses a note shared with Alice when the Docs folder lets Bob in (sst-37f3)", async () => {
+  const f = await fixture(
+    `${wac(`${ROOT}docs/`, `acl:agent <${BOB}>`, "acl:Read")}\n${owner(`${ROOT}docs/`, true)}`,
+  );
+  await shareWith(f, note.url, ALICE);
+  await shareWith(f, SOURCE, ALICE);
+  const before = f.stored();
+  const written = f.writes().length;
+  await expect(createNoteDocsConverter()(note, "copy", f.dependencies)).rejects.toBeInstanceOf(
+    CopyToDocsPrivacyError,
+  );
+  expect(f.writes()).toHaveLength(written);
+  expect(f.stored()).toEqual(before);
+});

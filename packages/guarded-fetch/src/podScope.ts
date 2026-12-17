@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Fable 5
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5 (isWithinPodRoot, the shared strict pod-root check)
 /**
  * The POD-SCOPE guard — the suite's ONE reviewed home for "is this URL within the
  * configured pod (sub-)container?", consolidating the ~8 bespoke `assertWithinBase` /
@@ -272,6 +273,41 @@ export function podScopedUrl(
   } catch {
     return undefined;
   }
+}
+
+/**
+ * Strict boolean check for an ABSOLUTE address read from untrusted pod data (a Type-Index
+ * registration, a profile link) that the caller goes on to use AS GIVEN: `true` iff `url`
+ * is the pod root or lies under it. It is {@link isWithinPodScope} plus the refusals the
+ * suite's discovery wrappers each added on top of it:
+ *
+ *   - a relative reference is refused (it is not resolved against the root: discovered
+ *     addresses are absolute, and a caller that later uses the raw string would not
+ *     resolve it either);
+ *   - the root written WITHOUT its trailing slash is refused (it names a different
+ *     resource to a server that does not alias the two);
+ *   - a percent-encoded dot (`%2e`) left in the path is refused (a server that decodes
+ *     before dot-segment removal would walk out of the root);
+ *   - the address as parsed on its own must be the address that was checked (same origin
+ *     and path), so a spelling that means one thing alone and another against the root is
+ *     refused even if {@link assertWithinPodScope} ever stops catching it.
+ *
+ * Fail-closed: an invalid root or any doubt returns `false`.
+ */
+export function isWithinPodRoot(podRoot: string, url: string, options?: PodScopeOptions): boolean {
+  if (typeof url !== "string" || !URL.canParse(url)) return false;
+  const scoped = podScopedUrl(podRoot, url, options);
+  if (scoped === undefined) return false;
+  // Both parse: `url` passed `URL.canParse`, and `scoped` / the root were validated above.
+  const given = new URL(url);
+  const checked = new URL(scoped);
+  const rootPath = new URL(normalizePodBase(podRoot)).pathname;
+  return (
+    given.origin === checked.origin &&
+    given.pathname === checked.pathname &&
+    checked.pathname.startsWith(rootPath) &&
+    !/%2e/i.test(checked.pathname)
+  );
 }
 
 /** True iff `url` is a container address (LDP convention: the path ends with `/`). */

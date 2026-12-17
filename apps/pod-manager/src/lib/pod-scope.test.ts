@@ -30,6 +30,17 @@ describe("isWithinPod", () => {
     expect(isWithinPod("https://alice.pod.example/other/x", root)).toBe(false);
   });
 
+  it("rejects encoded path delimiters, which a decoding server could resolve outside the pod", () => {
+    expect(isWithinPod("https://alice.pod.example/storage/..%2Fmallory/r.ttl", root)).toBe(false);
+    expect(isWithinPod("https://alice.pod.example/storage/..%2fmallory/r.ttl", root)).toBe(false);
+    expect(isWithinPod("https://alice.pod.example/storage/..%5Cmallory/r.ttl", root)).toBe(false);
+    expect(isWithinPod("https://alice.pod.example/storage/a%5cb", root)).toBe(false);
+    // An encoded spelling of the root itself fails the prefix test (allow-list: refused).
+    expect(isWithinPod("https://alice.pod.example/%73torage/x", root)).toBe(false);
+    // Other escapes inside the pod are unaffected.
+    expect(isWithinPod("https://alice.pod.example/storage/a%20b.ttl", root)).toBe(true);
+  });
+
   it("rejects non-http(s) and unparseable targets", () => {
     expect(isWithinPod("javascript:alert(1)", root)).toBe(false);
     expect(isWithinPod("file:///etc/passwd", root)).toBe(false);

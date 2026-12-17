@@ -61,8 +61,13 @@ storage's origin, where no segment of the owner pod's path is named `sheets`. On
 Sheets asks the owner pod, with one anonymous, redirect-refusing HEAD, whether it is a storage
 root (`Link: <http://www.w3.org/ns/pim/space#Storage>; rel="type"`). A storage is accepted at
 any depth; a container with other types is refused. Without a typed answer (a private or
-untyped pod root, or a failed request) the owner pod must sit at the reader's pod depth, which
-on a server that mixes depths can still admit a non-workbook path or refuse a real workbook.
+untyped pod root, or a failed request) Sheets asks each container between the origin root and
+the owner pod the same way: storages never overlap, so an ancestor that is a storage means the
+"owner pod" is only a folder inside a pod, and the link is refused (`/` itself is not asked,
+since some servers mark it as a storage above their per-user pods). With no answer there
+either, the owner pod must sit at the reader's pod depth, which on a server that mixes depths
+and keeps every pod root private can still admit a non-workbook path or refuse a real workbook
+(sst-57a3).
 The answer is kept for the session's service and reused by the log, history and grants. The
 server's access control still decides what a grant can read. Public workbooks open anonymously. For a private workbook (401 or 403),
 a Solid account can choose "Open with your account" (sst-imb.57.1). The prompt names
@@ -70,8 +75,9 @@ a Solid account can choose "Open with your account" (sst-imb.57.1). The prompt n
 reopens the workbook view-only. Switching accounts requires fresh consent. If the
 account is denied, Sheets revokes both grants and asks the reader to contact the owner.
 Any other failed account read (missing workbook, network error) also revokes both grants.
-Grants are not reference-counted: if another feature already holds a grant covering the
-workbook, Sheets reuses it, and this revoke ends it for that feature as well.
+If another feature already holds a grant covering the workbook, pod-auth returns that grant;
+the Solid session counts its holders (sst-3f71), so this revoke lets go of Sheets' handles only
+and the other feature's grant stays until it lets go too.
 Cross-origin links, credentials in URLs, ambiguous paths and redirects are refused with an
 explanation. Reads stay within the validated workbook;
 mutations remain restricted to the user's own Sheets container. Shared views never acquire a
@@ -243,14 +249,28 @@ cell/row patches are replaced by references to each command's Yjs undo item. Thi
 undo attached to the original rows after remote insertions and prevents undo of a remotely
 replaced edit from consuming an earlier command. Sheet-list and other snapshot operations
 retain their native history. Chart and comment undo checkpoints also retain stable row/column
-IDs and resolve them against the current merged structure. CSV import retains its existing replacement behavior.
+IDs and resolve them against the current merged structure. CSV import retains its existing replacement behavior. The whole
+editor (header menus, ribbon, grid and side panels) carries `data-undo-scope="native"`, so the
+suite shell's undo tray never takes Ctrl/Cmd+Z from it (sst-vl7p); portalled dialogs and menus
+are outside that scope.
 
 A log retires when `workbook.json` names another instance or is gone. Appends reuse a
 positive currency check for two seconds, then the check repeats, also at teardown. Deletion
 removes `workbook.json` first, so other tabs retire from its first request. A tab whose
 appends raced a deletion (the server recreates the containers around a PUT) deletes those
 appends and then any empty log, `collab/` and workbook containers; a container that still
-holds anything else is left. A replaced workbook's log is never cleaned up this way.
+holds anything else is left. A replaced workbook's log is never cleaned up this way. After a
+restore publishes, the restoring tab deletes the superseded `collab/<oldId>/` log, best effort
+(`WorkbookService.discardLog`, sst-kk7a): nothing reads it again, and it would otherwise keep
+every earlier cell value readable by the sharing audience. It deletes only when
+`workbook.json` names another instance; other open clients check currency before touching
+their log, so they retire rather than fail. A failed delete leaves the log, as before. Who may
+read the current log and version history is a separate, open decision (sst-v9xh).
+
+A grid is bound to a collaboration built for the workbook's real access, never for a
+UI-only lock. If Write arrives while a viewer's grid is mounted, the grid remounts, so the
+writable open path (create-only seed, offline mirror) runs instead of unlocking a viewer's
+collaboration that skipped both (sst-bp7e F6).
 
 Scoped pod notifications, window focus, reconnection and a 30-second poll while visible
 call `sync()`. View-only grids receive and render updates without writing the log or snapshot.
@@ -326,9 +346,19 @@ capture at most once per 30 minutes. Failed saves retain their safety snapshot f
 Automatic capture failures allow the save to continue and retry capture on the next save;
 baseline conflicts still stop the save. After a captured version is acknowledged and the
 save has finished, cleanup runs in the background and conditionally deletes older automatic
-versions, keeping the newest 50; the version the same save just captured is never deleted,
-even when a skewed device clock dates it oldest. Naming a
-version protects it from cleanup. Interrupted uploads or cleanup may leave unlisted JSON
+versions, keeping the newest 50 or, when fewer, the newest that fit in 512 MiB (each sidecar
+records its snapshot's size; an older sidecar without one is sized by a HEAD); the version the
+same save just captured is never deleted, even when a skewed device clock dates it oldest.
+Naming a version protects it from cleanup and keeps it out of the budget. The account's own
+history lists the newest 5,000 sidecars by name (six reads at a time), so a named version
+drops out only past that, and copies up to 64 MiB, so a workbook over 32 MiB still gets
+versions and can be restored. The cap is lower than the largest workbook Sheets accepts on
+purpose: Editors of a shared workbook can write under `versions/` and a sidecar's author is
+only a claim, so snapshots this account authored cannot be told apart from others, and one
+cap bounds both a capture's transient memory and each copy (review M6, security L5). A larger
+workbook gets no versions. A capture decodes the body as it streams and validates the parsed
+snapshot without serialising it again. Another pod's view-only history lists the newest 500
+sidecars by name and reads snapshots up to 32 MiB (sst-sdmh). Interrupted uploads or cleanup may leave unlisted JSON
 files; cleanup is best effort and never fails a published workbook save. Each cleanup also
 removes up to twenty such orphans: a file named as a capture names its snapshot, with no
 sidecar in the listing or on a second look, whose name and `Last-Modified` are both at least

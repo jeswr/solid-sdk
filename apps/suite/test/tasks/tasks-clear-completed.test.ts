@@ -42,6 +42,7 @@ import { toast } from "@jeswr/suite-ui";
 import { DeleteCompletedButton } from "../../src/apps/tasks/components/delete-completed";
 import { TasksSidebar } from "../../src/apps/tasks/components/sidebar";
 import { CompletedView } from "../../src/apps/tasks/components/views/completed-view";
+import { pendingDeletes } from "../../src/apps/tasks/state/actions";
 import { deleteCompletedTasks } from "../../src/apps/tasks/state/bulk-actions";
 
 const success = vi.mocked(toast.success);
@@ -341,6 +342,25 @@ it.each([
   expect(notice(error).description).toContain(
     change === "reopen" ? "Kept 1 open sub-task" : "Kept 2 changed tasks",
   );
+});
+
+it("counts a batch that deliberately kept a changed task as finished on account switch (dec16 L3)", async () => {
+  const solo = await create("Solo");
+  deleteCompletedTasks(project, api());
+  const closing = notice();
+  // Reopened elsewhere during the Undo window: the refreshed batch keeps it.
+  await cache.store.updateTask(solo, (task) => {
+    task.state = "open";
+  });
+  let settled: boolean | undefined;
+  await act(async () => {
+    closing.onAutoClose?.();
+    settled = await pendingDeletes(cache).settle();
+  });
+  expect(pod.files.has(solo.url)).toBe(true);
+  expect(notice().description).toContain("Kept 1 changed task");
+  expect(error).not.toHaveBeenCalled();
+  expect(settled).toBe(true);
 });
 
 it("deletes a completed subtree in descendant order", async () => {

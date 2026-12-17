@@ -14,32 +14,38 @@ async function discard(stream: { cancel(): Promise<void> } | null) {
   }
 }
 
-/** Read a body under a byte cap: Content-Length first, then while streaming, never after. */
-export async function readCappedText(response: Response, max: number): Promise<string> {
+/**
+ * Read a body under a byte cap: Content-Length first, then while streaming, never after.
+ * Each chunk is decoded as it arrives, so the bytes are never held twice (review M6).
+ */
+export async function readCappedBody(
+  response: Response,
+  max: number,
+): Promise<{ text: string; bytes: number }> {
   const declared = Number(response.headers.get("content-length"));
   if (Number.isFinite(declared) && declared > max) {
     await discard(response.body);
     throw new BodyTooLargeError(max);
   }
   const reader = response.body?.getReader();
-  if (!reader) return "";
-  const chunks: Uint8Array[] = [];
-  let total = 0;
+  if (!reader) return { text: "", bytes: 0 };
+  const decoder = new TextDecoder();
+  const parts: string[] = [];
+  let bytes = 0;
   for (;;) {
     const { done, value } = await reader.read();
     if (done) break;
-    total += value.byteLength;
-    if (total > max) {
+    bytes += value.byteLength;
+    if (bytes > max) {
       await discard(reader);
       throw new BodyTooLargeError(max);
     }
-    chunks.push(value);
+    parts.push(decoder.decode(value, { stream: true }));
   }
-  const bytes = new Uint8Array(total);
-  let offset = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return new TextDecoder().decode(bytes);
+  parts.push(decoder.decode());
+  return { text: parts.join(""), bytes };
+}
+
+export async function readCappedText(response: Response, max: number): Promise<string> {
+  return (await readCappedBody(response, max)).text;
 }

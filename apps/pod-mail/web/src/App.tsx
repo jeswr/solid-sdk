@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 4.8 (Fable unavailable) — re-review/upgrade candidate
 // AUTHORED-BY Claude Fable 5.2 (fallback reasons; no raw error text)
+// AUTHORED-BY Claude Opus 5.5
 //
 // App — shared sign-in and chrome around the local Inbox. Pod reads receive
 // pod-auth's bounded fetch explicitly; global fetch stays public. Mailbox discovery
@@ -42,6 +43,8 @@ export function App() {
   const discovery = useSessionResource(
     session,
     async (s): Promise<Discovery> => {
+      // No storage address: nothing is shown and nothing is read (sst-u4mu).
+      if (s.podRootIsFallback) return { mailbox: conventionalMailbox(s.podRoot), failed: false };
       // Read the profile and Type Index through the session credential boundary.
       const { dataset } = await fetchRdf(s.webId, { fetch });
       // An index is read with the session fetch only inside a storage verified for this account.
@@ -73,33 +76,40 @@ export function App() {
           feedback={{ repo: FEEDBACK_REPO, appVersion: __APP_VERSION__ }}
           session={session}
           onSignOut={logout}
-          storageNote={{ product: "Mail", kind: "messages" }}
+          // Without a storage address Mail has no mailbox of the person's to open: it shows
+          // nothing rather than reading the WebID's origin and then asking a signed-in person
+          // to log in (sst-u4mu).
+          storageNote={{ product: "Mail", kind: "messages", requiresStorage: true }}
         >
-          {/* One note at a time: when discovery threw, the alert already explains the
-          conventional-location fallback. */}
-          {mailbox?.isFallback && !discoveryError ? <FallbackNote mailbox={mailbox} /> : null}
-          {discoveryError ? (
-            <p className="app-note app-note-error" role="alert">
-              Mail could not look up your mailbox; reading the conventional inbox location
-              {mailbox ? (
-                <>
-                  {" "}
-                  (<code>{mailbox.mailboxUrl}</code>)
-                </>
+          {session.podRootIsFallback ? null : (
+            <>
+              {/* One note at a time: when discovery threw, the alert already explains
+                  the conventional-location fallback. */}
+              {mailbox?.isFallback && !discoveryError ? <FallbackNote mailbox={mailbox} /> : null}
+              {discoveryError ? (
+                <p className="app-note app-note-error" role="alert">
+                  Mail could not look up your mailbox; reading the conventional inbox location
+                  {mailbox ? (
+                    <>
+                      {" "}
+                      (<code>{mailbox.mailboxUrl}</code>)
+                    </>
+                  ) : null}
+                  .
+                </p>
               ) : null}
-              .
-            </p>
-          ) : null}
-          <AppMain value={mailbox} loading={<Loading label="Locating your mailbox…" />}>
-            {(mailbox) => (
-              <Inbox
-                key={session.webId}
-                mailboxUrl={mailbox.mailboxUrl}
-                title="Your inbox"
-                fetch={fetch}
-              />
-            )}
-          </AppMain>
+              <AppMain value={mailbox} loading={<Loading label="Locating your mailbox…" />}>
+                {(mailbox) => (
+                  <Inbox
+                    key={session.webId}
+                    mailboxUrl={mailbox.mailboxUrl}
+                    title="Your inbox"
+                    fetch={fetch}
+                  />
+                )}
+              </AppMain>
+            </>
+          )}
         </AppFrame>
       )}
     </SessionGate>

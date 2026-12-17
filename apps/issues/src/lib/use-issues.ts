@@ -5,7 +5,7 @@
 import { RdfFetchError } from "@jeswr/fetch-rdf";
 import { isLoopbackHostname } from "@jeswr/pod-access/notify";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { toast } from "sonner";
+import { toast } from "@jeswr/suite-ui";
 import { Announcer } from "@/lib/announce";
 import type { OpenBlocker } from "@/lib/dependencies";
 import { ConflictError } from "@/lib/errors";

@@ -11,7 +11,9 @@ export async function sessionCapabilitiesCache(
   // fixture's discovery cache; real pods still require advertised discovery.
   if (session.mode === "demo") {
     await cache.set(session.storageUrl, {
-      version: 3,
+      // Must equal storage-capabilities' parsed-cache version, or the resolver drops the
+      // seed and rediscovers the fixture (version 4 since sst-2c9b).
+      version: 4,
       // The built-in demo pod advertises these WAC links on HEAD; its OPTIONS
       // response has no discovery headers. This is feature metadata only:
       // checkOwnerOnly still reads and validates every governing ACL.

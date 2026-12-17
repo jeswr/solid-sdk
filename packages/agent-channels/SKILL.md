@@ -21,7 +21,8 @@ keyed handle hashes. See the README for the supported row and dispatch contracts
 
 A-025 implements `./graph-teams` (`createGraphTeamsReader`, `ORIGINS`) and the
 executor-only `./graph-teams/send` (`createGraphTeamsSend`). Ingest uses Graph-only
-bounded collection paging with resumable, account-scoped pending messages; channel
+bounded collection paging with resumable, account-scoped pending messages and
+per-conversation `lastModifiedDateTime` watermarks (commit only once drained; see README); channel
 403s degrade the RDF descriptor without disabling chats. Use a reader per tenant/account.
 Share HTML projection and envelope codecs. `teams-card/0.1` carries the envelope
 in Adaptive Card `data.envelope`, with matching visible text, an escaped HTML body
@@ -92,8 +93,10 @@ A read-only Matrix room-state preflight is not a send dispatch; errors after an 
 send dispatch retain their provider/uncertain meaning. Read-only ingest needs no fence.
 Credential release alone is not continuing send authority.
 Matrix transmit's room-state preflight also uses only the executor's io.tokens.send;
-the construction-time read provider is exclusively for lookup. Refuse encrypted or
-unreadable rooms. Export typed provider refusals through ./provider/send so the executor
+the construction-time read provider is exclusively for lookup. Refuse unreadable rooms,
+and encrypted rooms when no crypto adapter is configured; with one, send only a
+validated Megolm m.room.encrypted under the same txnId, never plaintext. Matrix key
+requests (keys upload/query/claim, sendToDevice) are not send dispatch. Export typed provider refusals through ./provider/send so the executor
 can preserve definitive non-delivery without importing any reader.
 Exception: the read-only GitHub binding (A-033) delegates authentication entirely
 to `gh auth` and never consumes a TokenProvider. Keep its executable, host, GET

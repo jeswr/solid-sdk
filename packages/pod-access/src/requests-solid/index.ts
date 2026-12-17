@@ -12,6 +12,13 @@ export type {
   RequestDecision,
 } from "./approval.js";
 export { decide, deriveGrantId, previewDecision } from "./approval.js";
+export type {
+  ApprovalAudit,
+  ApprovalAuditFinding,
+  ApprovalAuditReason,
+  ApprovalAuditTarget,
+} from "./audit.js";
+export { auditClassApprovals, MAX_AUDIT_RECORDS } from "./audit.js";
 export { accmAliases, accmTerm, canonicalizeAccmDataset } from "./canonical-vocab.js";
 export { ApprovalRevokedError, DecisionPreviewConflictError } from "./errors.js";
 export {
@@ -28,7 +35,7 @@ export type {
   RequestMode,
   RequestStatus,
 } from "./inbox.js";
-export { listRequests } from "./listing.js";
+export { listRequests, requestsInbox } from "./listing.js";
 export type { ReceiptGrantSnapshot, ReceiptOptions } from "./receipts.js";
 export { MAX_RECEIPT_RECORDS, MAX_RECORD_READS, readGrantsWithReceipts } from "./receipts.js";
 export type {

@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { toast } from "sonner";
 import { Repository } from "@/lib/repository";
 import {
   FIELD_TYPES,
@@ -32,6 +31,7 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
+  toast,
 } from "@jeswr/suite-ui";
 import { Boxes, GaugeCircle, Loader2, Milestone, Plus, SlidersHorizontal, X } from "lucide-react";
 

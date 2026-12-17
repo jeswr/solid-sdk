@@ -147,7 +147,7 @@ export function DriveShareDialog(props: DriveShareDialogProps) {
       }}
       selfWebId={session.webId}
       {...(snapshot?.needsSave && snapshot.canManage
-        ? { additionalAction: { label: "Save", run: () => adapter.repair(item.url) } }
+        ? { additionalAction: { label: "Save", run: (signal) => adapter.repair(item.url, signal) } }
         : {})}
       notice={
         <div className="su-stack">

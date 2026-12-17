@@ -70,9 +70,16 @@ export function createImportSession(
   if (attribution) {
     attribution = { iri: attribution.iri, label: attribution.label };
     const iri = safeIri(attribution.iri);
-    if (!iri || !/^https:\/\/[^/?#]/i.test(iri))
-      throw new IntegrationSyncError(id, "Demo agent must use an absolute HTTPS IRI.");
-    const url = new URL(iri);
+    // An IRI the pattern admits may still not be a WHATWG URL (for example `https://[x`);
+    // that must be the same typed refusal. Not URL.parse: older WebViews lack it.
+    let url: URL | undefined;
+    if (iri && /^https:\/\/[^/?#]/i.test(iri))
+      try {
+        url = new URL(iri);
+      } catch {
+        url = undefined;
+      }
+    if (!url) throw new IntegrationSyncError(id, "Demo agent must use an absolute HTTPS IRI.");
     if (url.username || url.password)
       throw new IntegrationSyncError(id, "Demo agent IRI must not contain credentials.");
     if (typeof attribution.label !== "string" || !attribution.label.trim())
@@ -247,6 +254,9 @@ export function createImportSession(
       document.derivedFrom.add(origin);
       item.generatedBy.clear();
       item.generatedBy.add(activityUrl);
+      // Only a declared carriedForward subject escapes the mark: an unattributed stored
+      // subject re-emitted unchanged may itself be demo data written before the marker
+      // existed, and the pod records no evidence that it is live.
       if (attribution && subject !== url && !carried.has(subject)) {
         item.attributedTo.add(attribution.iri);
         marked = true;

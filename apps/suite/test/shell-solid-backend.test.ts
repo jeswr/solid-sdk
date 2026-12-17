@@ -531,6 +531,35 @@ describe("native Solid shell over pod-auth", () => {
         expect(nativeBindings.secureStore.setUnlockPreference).not.toHaveBeenCalled();
       });
 
+      it.each([
+        [
+          "no screen lock",
+          async () => ({ available: true, userPresence: false, hardwareBacked: true }),
+        ],
+        [
+          "no secure store",
+          async () => ({ available: false, userPresence: true, hardwareBacked: false }),
+        ],
+        [
+          "an unreadable status",
+          async () => {
+            throw new Error("status failed");
+          },
+        ],
+      ])("reports unlock unavailable on a device with %s (sst-e090)", async (_label, status) => {
+        vi.stubGlobal("window", {});
+        nativeBindings.secureStore.status.mockImplementationOnce(status);
+        nativeBindings.preference.enabled = true;
+        try {
+          await expect(nativeHarness().backend.nativeUnlock()).resolves.toEqual({
+            enabled: true,
+            available: false,
+          });
+        } finally {
+          nativeBindings.preference.enabled = false;
+        }
+      });
+
       it("turning unlock on re-gates the tokens this run holds, without a prompt", async () => {
         vi.stubGlobal("window", {});
         nativeBindings.secureItems.clear();
@@ -539,11 +568,11 @@ describe("native Solid shell over pod-auth", () => {
         await tokens.set(grant, "refresh-token");
         const key = await refreshTokenGrantKey(grant);
         expect(nativeBindings.secureItems.get(key)?.userPresence).toBe(false);
-        expect(await h.backend.nativeUnlock()).toBe(false);
+        expect(await h.backend.nativeUnlock()).toEqual({ enabled: false, available: true });
         const reads = nativeBindings.secureStore.get.mock.calls.length;
         try {
           await h.backend.setNativeUnlock(true);
-          expect(await h.backend.nativeUnlock()).toBe(true);
+          expect(await h.backend.nativeUnlock()).toEqual({ enabled: true, available: true });
           expect(nativeBindings.secureItems.get(key)).toMatchObject({
             value: "refresh-token",
             userPresence: true,
@@ -570,7 +599,7 @@ describe("native Solid shell over pod-auth", () => {
           );
           const error = await h.backend.setNativeUnlock(false).catch((caught: unknown) => caught);
           expect(isUnlockRefused(error)).toBe(true);
-          expect(await h.backend.nativeUnlock()).toBe(true);
+          expect(await h.backend.nativeUnlock()).toEqual({ enabled: true, available: true });
           expect(
             nativeBindings.secureItems.get(await refreshTokenGrantKey(grant))?.userPresence,
           ).toBe(true);
@@ -589,7 +618,7 @@ describe("native Solid shell over pod-auth", () => {
         );
         try {
           await expect(h.backend.setNativeUnlock(true)).resolves.toBeUndefined();
-          expect(await h.backend.nativeUnlock()).toBe(true);
+          expect(await h.backend.nativeUnlock()).toEqual({ enabled: true, available: true });
         } finally {
           nativeBindings.preference.enabled = false;
         }
@@ -651,7 +680,7 @@ describe("native Solid shell over pod-auth", () => {
       expect(h.manager.add).not.toHaveBeenCalled();
     });
 
-    it("a refused unlock at start-up for one account never logs in over it while another is live", async () => {
+    it("a refused unlock at start-up for one account never logs in over it while another is live (manager without single-account restore)", async () => {
       vi.stubGlobal("window", {});
       vi.stubGlobal("localStorage", { getItem: () => null });
       nativeBindings.secureItems.clear();
@@ -722,6 +751,100 @@ describe("native Solid shell over pod-auth", () => {
       };
     }
 
+    /** pod-auth's single-account restore (sst-ab8d) over Bob's stored grant; Alice untouched. */
+    function restoreBob(h: ReturnType<typeof harness>, bobGrant: typeof grant) {
+      const restore = vi.fn<NonNullable<AccountManager["restore"]>>(async (webId) => {
+        if (webId !== bob.webId) throw new UnknownAccountError(webId);
+        const token = await h
+          .config()
+          .refreshTokens?.get(bobGrant)
+          .catch(() => null);
+        if (!token) return null;
+        h.held.set(bob.webId, bob);
+        h.emitChange();
+        return bob;
+      });
+      Object.assign(h.manager, { restore });
+      h.manager.restoreAll.mockClear();
+      return restore;
+    }
+
+    it("an account unlocked after a refused start-up restores alone, without a new login (sst-ab8d)", async () => {
+      const { bobGrant, start } = lockedBob();
+      const h = await start();
+      const restore = restoreBob(h, bobGrant);
+      // "Sign in again" retries Bob's restore, which asks to unlock; a refusal cancels.
+      nativeBindings.secureStore.get.mockRejectedValueOnce(
+        Object.assign(new Error("lockout"), { code: "lockout" }),
+      );
+      await expect(h.backend.signIn({ webId: bob.webId })).rejects.toMatchObject({
+        code: "locked-out",
+      });
+      expect(restore).toHaveBeenCalledExactlyOnceWith(bob.webId);
+      expect(h.manager.add).not.toHaveBeenCalled();
+      expect(nativeBindings.secureItems.size).toBe(1);
+      // Unlocked now: the stored grant restores. No login replaces it, and Alice's live core is
+      // never restored again behind her back.
+      expect((await h.backend.signIn({ webId: bob.webId })).webId).toBe(bob.webId);
+      expect(h.manager.add).not.toHaveBeenCalled();
+      expect(h.manager.restoreAll).not.toHaveBeenCalled();
+      expect(restore).toHaveBeenCalledTimes(2);
+      expect(h.held.has(alice.webId)).toBe(true);
+    });
+
+    it("signing in retries the single restore once the recorded grant is unlocked (sst-ab8d)", async () => {
+      const { bobGrant, start } = lockedBob();
+      const h = await start();
+      const restore = restoreBob(h, bobGrant);
+      // The first retry fails before it reads the grant (offline, say); unlocking then restores.
+      restore.mockResolvedValueOnce(null);
+      const reads = nativeBindings.secureStore.get.mock.calls.length;
+      expect((await h.backend.signIn({ webId: bob.webId })).webId).toBe(bob.webId);
+      expect(restore).toHaveBeenCalledTimes(2);
+      expect(h.manager.add).not.toHaveBeenCalled();
+      // One prompt: the restore after the unlock reads the token the unlock kept in memory.
+      expect(nativeBindings.secureStore.get.mock.calls.length).toBe(reads + 1);
+    });
+
+    it("an unlocked grant that still cannot restore signs in anew (sst-ab8d)", async () => {
+      const { bobGrant, start } = lockedBob();
+      const h = await start();
+      const restore = restoreBob(h, bobGrant);
+      restore.mockResolvedValue(null);
+      h.manager.add.mockImplementationOnce(async () => h.commit(bob));
+      expect((await h.backend.signIn({ webId: bob.webId })).webId).toBe(bob.webId);
+      expect(restore).toHaveBeenCalledTimes(2);
+      expect(h.manager.add).toHaveBeenCalledOnce();
+    });
+
+    it("cancelling a sign-in dismisses the single restore's unlock prompt (sst-ab8d, sst-nmgf)", async () => {
+      const { bobGrant, start } = lockedBob();
+      const h = await start();
+      const restore = restoreBob(h, bobGrant);
+      const prompting = deferred<void>();
+      let dismiss = () => {};
+      nativeBindings.secureStore.get.mockImplementationOnce(() => {
+        prompting.resolve();
+        return new Promise((_resolve, reject) => {
+          dismiss = () => reject(Object.assign(new Error("cancelled"), { code: "cancelled" }));
+        });
+      });
+      nativeBindings.secureStore.cancel.mockClear();
+      nativeBindings.secureStore.cancel.mockImplementationOnce(async () => {
+        dismiss();
+        return {};
+      });
+      const cancel = new AbortController();
+      const signingIn = h.backend.signIn({ webId: bob.webId }, { signal: cancel.signal });
+      await prompting.promise;
+      cancel.abort();
+      await expect(signingIn).rejects.toMatchObject({ code: "cancelled" });
+      expect(nativeBindings.secureStore.cancel).toHaveBeenCalledOnce();
+      expect(restore).toHaveBeenCalledOnce();
+      expect(h.manager.add).not.toHaveBeenCalled();
+      expect(nativeBindings.secureItems.size).toBe(1);
+    });
+
     it("cancelling a sign-in dismisses its repeated unlock prompt (sst-nmgf)", async () => {
       const h = await lockedBob().start();
       const prompting = deferred<void>();
@@ -753,6 +876,36 @@ describe("native Solid shell over pod-auth", () => {
         code: "cancelled",
       });
       expect(h.manager.add).not.toHaveBeenCalled();
+    });
+
+    it("pod-auth's read signal reaches the secure store; an abandoned read is no refusal (sst-nmgf)", async () => {
+      vi.stubGlobal("window", {});
+      vi.stubGlobal("localStorage", { getItem: () => null });
+      nativeBindings.secureItems.clear();
+      await storeOf(nativeHarness({ unlockEnabled: () => true })).set(grant, "refresh-token");
+      const h = nativeHarness({ unlockEnabled: () => true });
+      // The start-up restore is abandoned (pod-auth aborted its signal) before it read Alice's grant.
+      h.manager.restoreAll.mockImplementation(async () => {
+        await h
+          .config()
+          .refreshTokens?.get(grant, { signal: AbortSignal.abort() })
+          .catch(() => null);
+        return [];
+      });
+      nativeBindings.secureStore.get.mockClear();
+      // A provider sign-in is not cancelled by it, as it would be by a refused unlock.
+      h.manager.add.mockImplementationOnce(async () => h.commit(bob));
+      expect((await h.backend.signIn({ issuer: alice.issuer })).webId).toBe(bob.webId);
+      expect(nativeBindings.secureStore.get).not.toHaveBeenCalled();
+      // Alice's grant is still unread, so signing in as Alice asks to unlock it before any login.
+      nativeBindings.secureStore.get.mockRejectedValueOnce(
+        Object.assign(new Error("cancelled"), { code: "cancelled" }),
+      );
+      await expect(h.backend.signIn({ webId: alice.webId })).rejects.toMatchObject({
+        code: "cancelled",
+      });
+      expect(h.manager.add).toHaveBeenCalledOnce();
+      expect(nativeBindings.secureItems.size).toBe(1);
     });
 
     it("a lockout during the start-up restore of a sign-in says so", async () => {
@@ -817,6 +970,91 @@ describe("native Solid shell over pod-auth", () => {
       expect((await h.backend.signIn({ webId: bob.webId })).webId).toBe(bob.webId);
       // No second unlock prompt: the record was cleared by the write.
       expect(nativeBindings.secureStore.get.mock.calls.length).toBe(reads);
+    });
+
+    describe("refusals outside the attempt's account (sst-c9cf)", () => {
+      const carol = {
+        ...alice,
+        grantId: "carol-grant",
+        webId: "https://pod.example/carol/profile#me",
+        subject: "carol",
+        storages: ["https://pod.example/carol/"],
+      } satisfies Identity;
+      const aliceGrant = { ...grant, grant: "a".repeat(64) };
+      /** Bob locked and Alice live; while the attempt resolves its target, one read is refused. */
+      async function refusedDuring(refusedGrant: typeof grant, lands: Identity = carol) {
+        const h = await lockedBob().start();
+        h.resolveTarget.mockImplementationOnce(async (input) => {
+          nativeBindings.secureStore.get.mockRejectedValueOnce(
+            Object.assign(new Error("cancelled"), { code: "cancelled" }),
+          );
+          await h
+            .config()
+            .refreshTokens?.get(refusedGrant)
+            .catch(() => null);
+          return input.includes("profile")
+            ? { kind: "webid", webId: input }
+            : { kind: "issuer", issuer: input };
+        });
+        h.manager.add.mockImplementationOnce(async () => h.commit(lands));
+        return h;
+      }
+
+      it.each([
+        ["a provider address", { issuer: carol.issuer }],
+        ["a WebID", { webId: carol.webId }],
+      ])("a refused refresh of a live account does not cancel signing in with %s", async (_label, hint) => {
+        const h = await refusedDuring(aliceGrant);
+        expect((await h.backend.signIn(hint)).webId).toBe(carol.webId);
+        expect(h.manager.add).toHaveBeenCalledOnce();
+      });
+
+      it("a provider-address login that lands in the live account it refused to unlock is cancelled", async () => {
+        const h = await refusedDuring(aliceGrant, alice);
+        await expect(h.backend.signIn({ issuer: alice.issuer })).rejects.toMatchObject({
+          code: "cancelled",
+        });
+        expect(h.manager.add).toHaveBeenCalledOnce();
+      });
+
+      it("a WebID sign-in is not cancelled by another account's refusal", async () => {
+        const h = await refusedDuring(lockedBob().bobGrant);
+        expect((await h.backend.signIn({ webId: carol.webId })).webId).toBe(carol.webId);
+      });
+
+      it("a provider-address sign-in is cancelled by a refusal for an account that is not live", async () => {
+        const h = await refusedDuring(lockedBob().bobGrant);
+        await expect(h.backend.signIn({ issuer: carol.issuer })).rejects.toMatchObject({
+          code: "cancelled",
+        });
+        expect(h.manager.add).not.toHaveBeenCalled();
+      });
+
+      it("a locked record whose grant another tab replaced clears on its next read, without a prompt", async () => {
+        const h = await lockedBob().start();
+        // Another tab signed Bob in afresh: pod-auth deleted the old grant's key.
+        nativeBindings.secureItems.clear();
+        const bobAccount = {
+          id: `solid:${bob.webId}`,
+          kind: "solid" as const,
+          webId: bob.webId,
+          storageUrl: "https://pod.example/bob/",
+          name: bob.webId,
+        };
+        // Isolate the clear-on-read path: the login fails, so no token write can clear the record.
+        const before = nativeBindings.secureStore.get.mock.calls.length;
+        const writes = nativeBindings.secureStore.set.mock.calls.length;
+        h.manager.add.mockRejectedValueOnce(new Error("login failed"));
+        await expect(h.backend.signIn({ webId: bob.webId })).rejects.toBeDefined();
+        expect(h.manager.add).toHaveBeenCalledOnce();
+        // Exactly one read of the recorded grant: it answered missing (no prompt, no refusal).
+        expect(nativeBindings.secureStore.get.mock.calls.length).toBe(before + 1);
+        expect(nativeBindings.secureStore.set.mock.calls.length).toBe(writes);
+        // That read cleared the record: signing out reads no locked grant first.
+        const reads = nativeBindings.secureStore.get.mock.calls.length;
+        await h.backend.signOut(bobAccount);
+        expect(nativeBindings.secureStore.get.mock.calls.length).toBe(reads);
+      });
     });
 
     it("a provider-address sign-in is an explicit new login even for a locked account", async () => {
@@ -973,6 +1211,81 @@ describe("native Solid shell over pod-auth", () => {
         expect(await h.backend.signOut(bobAccount)).toBe(lockedSignOut);
         expect(h.manager.remove).toHaveBeenCalledOnce();
         expect(nativeBindings.secureItems.size).toBe(1);
+      });
+      describe("with single-account restore and forget (sst-cf30)", () => {
+        async function notLiveBob() {
+          vi.stubGlobal("window", {});
+          vi.stubGlobal("localStorage", { getItem: () => null });
+          nativeBindings.secureItems.clear();
+          const bobGrant = { ...grant, webId: bob.webId, grant: "d".repeat(64) };
+          await storeOf(nativeHarness({ unlockEnabled: () => true })).set(bobGrant, "bob-token");
+          const h = nativeHarness({ unlockEnabled: () => true });
+          h.manager.restoreAll.mockImplementation(async () => {
+            h.held.set(alice.webId, alice);
+            return [alice];
+          });
+          await h.backend.restoreAll();
+          h.manager.restoreAll.mockClear();
+          const read = () =>
+            h
+              .config()
+              .refreshTokens?.get(bobGrant)
+              .catch(() => null);
+          const restore = vi.fn<NonNullable<AccountManager["restore"]>>(async () => {
+            if (!(await read())) return null;
+            h.held.set(bob.webId, bob);
+            return bob;
+          });
+          // pod-auth's logout of the remembered scope reads the token to revoke it.
+          const forget = vi.fn<NonNullable<AccountManager["forget"]>>(async () => {
+            await read();
+            nativeBindings.secureItems.clear();
+          });
+          Object.assign(h.manager, { restore, forget });
+          return { h, restore, forget };
+        }
+
+        it("a refusal during sign-out's own single restore keeps the grant", async () => {
+          const { h, restore, forget } = await notLiveBob();
+          nativeBindings.secureStore.get.mockRejectedValueOnce(
+            Object.assign(new Error("cancelled"), { code: "cancelled" }),
+          );
+          expect(await h.backend.signOut(bobAccount)).toBe(lockedSignOut);
+          expect(restore).toHaveBeenCalledExactlyOnceWith(bob.webId);
+          expect(forget).not.toHaveBeenCalled();
+          expect(h.manager.restoreAll).not.toHaveBeenCalled();
+          expect(h.held.has(alice.webId)).toBe(true);
+          expect(nativeBindings.secureItems.size).toBe(1);
+        });
+
+        it("restores the one account and removes it, leaving the others alone", async () => {
+          const { h, restore, forget } = await notLiveBob();
+          await expect(h.backend.signOut(bobAccount)).resolves.toBeUndefined();
+          expect(restore).toHaveBeenCalledExactlyOnceWith(bob.webId);
+          expect(h.manager.remove).toHaveBeenLastCalledWith(bob.webId);
+          expect(forget).not.toHaveBeenCalled();
+          expect(h.manager.restoreAll).not.toHaveBeenCalled();
+          expect(h.held.has(alice.webId)).toBe(true);
+        });
+
+        it("a refusal while forgetting an unrestorable grant says it was not ended", async () => {
+          const { h, restore, forget } = await notLiveBob();
+          restore.mockResolvedValueOnce(null);
+          nativeBindings.secureStore.get.mockRejectedValueOnce(
+            Object.assign(new Error("cancelled"), { code: "cancelled" }),
+          );
+          expect(await h.backend.signOut(bobAccount)).toBe(refusedSignOut);
+          expect(forget).toHaveBeenCalledExactlyOnceWith(bob.webId);
+        });
+
+        it("an unreadable grant while forgetting is reported as not ended", async () => {
+          const { h, restore } = await notLiveBob();
+          restore.mockResolvedValueOnce(null);
+          nativeBindings.secureStore.get.mockRejectedValueOnce(
+            Object.assign(new Error("failed"), { code: "failed" }),
+          );
+          expect(await h.backend.signOut(bobAccount)).toBe(unrevokedSignOut);
+        });
       });
     });
 
@@ -1501,6 +1814,163 @@ describe("Solid shell over the account manager", () => {
     expect(revokeResource).not.toHaveBeenCalled();
     replacement.revoke();
     expect(revokeResource).toHaveBeenCalledExactlyOnceWith(current);
+  });
+
+  it("counts holders of a shared covering grant: a failed read in one feature keeps another's (sst-3f71)", async () => {
+    const h = harness();
+    const account = await h.backend.signIn({ issuer: alice.issuer });
+    // Drive shared a folder; Sheets then asks for a workbook inside it. pod-auth returns the
+    // identical covering grant to both.
+    const covering = {
+      root: "https://pod.example/bob/shared/",
+      origin: "https://pod.example",
+      created: 1,
+    };
+    const revokeResource = vi.fn(() => true);
+    Object.assign(h.core, {
+      grantResource: async () => covering,
+      grants: () => [covering],
+      revokeResource,
+    });
+    const drive = await h.backend.grantResource(account, covering.root);
+    const sheets = await h.backend.grantResource(account, `${covering.root}budget/`);
+    // Sheets' account read failed: it lets go, and Drive's share stays open.
+    sheets.revoke();
+    sheets.revoke();
+    expect(revokeResource).not.toHaveBeenCalled();
+    drive.revoke();
+    expect(revokeResource).toHaveBeenCalledExactlyOnceWith(covering);
+    drive.revoke();
+    expect(revokeResource).toHaveBeenCalledOnce();
+    // A later holder counts from zero again.
+    const again = await h.backend.grantResource(account, covering.root);
+    again.revoke();
+    expect(revokeResource).toHaveBeenCalledTimes(2);
+  });
+
+  it("the last holder of a grant pod-auth already ended revokes nothing (sst-3f71)", async () => {
+    const h = harness();
+    const account = await h.backend.signIn({ issuer: alice.issuer });
+    const grant = { root: "https://pod.example/bob/x/", origin: "https://pod.example", created: 1 };
+    const revokeResource = vi.fn(() => true);
+    Object.assign(h.core, { grantResource: async () => grant, grants: () => [], revokeResource });
+    (await h.backend.grantResource(account, grant.root)).revoke();
+    expect(revokeResource).not.toHaveBeenCalled();
+  });
+
+  describe("with pod-auth's single-account restore and forget (sst-ab8d, sst-cf30)", () => {
+    const bobAccount = {
+      id: `solid:${bob.webId}`,
+      kind: "solid" as const,
+      webId: bob.webId,
+      issuer: bob.issuer,
+      storageUrl: "https://pod.example/bob/",
+      name: bob.webId,
+    };
+    function single(h: ReturnType<typeof harness>) {
+      const restore = vi.fn<NonNullable<AccountManager["restore"]>>(async (webId) => {
+        const identity = h.remembered.get(webId);
+        if (!identity) throw new UnknownAccountError(webId);
+        h.held.set(webId, identity);
+        h.emitChange();
+        return identity;
+      });
+      const forget = vi.fn<NonNullable<AccountManager["forget"]>>(async (webId) => {
+        if (!h.remembered.delete(webId)) throw new UnknownAccountError(webId);
+        h.held.delete(webId);
+        h.emitChange();
+      });
+      Object.assign(h.manager, { restore, forget });
+      return { restore, forget };
+    }
+    /** Alice live; Bob remembered but not restored (offline at start-up, or another tab's). */
+    async function aliceLiveBobRemembered() {
+      const h = harness();
+      await h.backend.signIn({ webId: alice.webId });
+      h.remembered.set(bob.webId, bob);
+      h.manager.restoreAll.mockClear();
+      h.manager.add.mockClear();
+      return { h, ...single(h) };
+    }
+
+    it("revives a remembered account while another is live, restoring only that one", async () => {
+      const { h, restore } = await aliceLiveBobRemembered();
+      expect((await h.backend.signIn({ webId: bob.webId })).webId).toBe(bob.webId);
+      expect(restore).toHaveBeenCalledExactlyOnceWith(bob.webId);
+      expect(h.manager.restoreAll).not.toHaveBeenCalled();
+      expect(h.manager.add).not.toHaveBeenCalled();
+    });
+
+    it("authorizes a WebID the manager does not remember", async () => {
+      const { h, restore } = await aliceLiveBobRemembered();
+      h.remembered.delete(bob.webId);
+      h.manager.add.mockImplementationOnce(async () => h.commit(bob));
+      expect((await h.backend.signIn({ webId: bob.webId })).webId).toBe(bob.webId);
+      expect(restore).toHaveBeenCalledOnce();
+      expect(h.manager.add).toHaveBeenCalledOnce();
+    });
+
+    it("never restores a grant whose session ended in this tab", async () => {
+      const h = harness();
+      const { restore } = single(h);
+      const account = await h.backend.signIn({ webId: alice.webId });
+      h.resourceFetch.mockResolvedValueOnce(new Response(null, { status: 401 }));
+      await h.backend.fetchFor(account)(`${account.storageUrl}x`);
+      h.held.delete(alice.webId);
+      restore.mockClear();
+      h.manager.add.mockImplementationOnce(async () => h.commit({ ...alice, grantId: "renewed" }));
+      await h.backend.signIn({ webId: alice.webId });
+      expect(restore).not.toHaveBeenCalled();
+      expect(h.manager.add).toHaveBeenCalledTimes(2);
+    });
+
+    it("signs out of a non-live account by restoring it alone, then removing it", async () => {
+      const { h, restore, forget } = await aliceLiveBobRemembered();
+      await expect(h.backend.signOut(bobAccount)).resolves.toBeUndefined();
+      expect(restore).toHaveBeenCalledExactlyOnceWith(bob.webId);
+      expect(h.manager.remove).toHaveBeenLastCalledWith(bob.webId);
+      expect(forget).not.toHaveBeenCalled();
+      expect(h.manager.restoreAll).not.toHaveBeenCalled();
+      expect(h.remembered.has(bob.webId)).toBe(false);
+      expect(h.held.has(alice.webId)).toBe(true);
+    });
+
+    it("forgets a remembered account that cannot restore, so it does not come back", async () => {
+      const { h, restore, forget } = await aliceLiveBobRemembered();
+      restore.mockResolvedValueOnce(null);
+      await expect(h.backend.signOut(bobAccount)).resolves.toBeUndefined();
+      expect(forget).toHaveBeenCalledExactlyOnceWith(bob.webId);
+      expect(h.remembered.has(bob.webId)).toBe(false);
+      expect(h.held.has(alice.webId)).toBe(true);
+      // A failing restore is the same: nothing restorable, so the pointer is forgotten.
+      h.remembered.set(bob.webId, bob);
+      restore.mockRejectedValueOnce(new Error("offline"));
+      await expect(h.backend.signOut(bobAccount)).resolves.toBeUndefined();
+      expect(h.remembered.has(bob.webId)).toBe(false);
+    });
+
+    it("signs out of an account nothing remembers without error", async () => {
+      const { h, forget } = await aliceLiveBobRemembered();
+      h.remembered.delete(bob.webId);
+      await expect(h.backend.signOut(bobAccount)).resolves.toBeUndefined();
+      expect(forget).toHaveBeenCalledOnce();
+    });
+
+    it("a failed revocation while forgetting fails the sign-out", async () => {
+      const { h, restore, forget } = await aliceLiveBobRemembered();
+      restore.mockResolvedValueOnce(null);
+      forget.mockRejectedValueOnce(new Error("revocation failed"));
+      await expect(h.backend.signOut(bobAccount)).rejects.toThrow("revocation failed");
+    });
+
+    it("without forget, an unrestorable pointer keeps its record", async () => {
+      const { h, restore } = await aliceLiveBobRemembered();
+      Object.assign(h.manager, { forget: undefined });
+      restore.mockResolvedValueOnce(null);
+      await expect(h.backend.signOut(bobAccount)).resolves.toBeUndefined();
+      expect(h.remembered.has(bob.webId)).toBe(true);
+      expect(h.manager.restoreAll).not.toHaveBeenCalled();
+    });
   });
 
   it("cancels login with a signal, closes the popup, and keeps other accounts", async () => {

@@ -93,6 +93,12 @@ export interface ParsedRequest {
   dataset: DatasetCore;
   etag: string | null;
   targets: string[];
+  /**
+   * `modesByType` as releases before sst-03f1 projected it, where a rule on any target other than
+   * a declared class applied to every declared class. Only the approval audit reads it, to find
+   * decision records pinned under that rule; never use it to grant.
+   */
+  legacyModesByType: Record<string, RequestMode[]>;
 }
 
 // The ODRL reader picks the first policy, action and target. Reject ambiguous documents
@@ -123,6 +129,7 @@ export function project(id: string, dataset: DatasetCore, etag: string | null): 
     dataset,
     etag,
     targets: [],
+    legacyModesByType: {},
   };
   try {
     if (ambiguousOffer(dataset)) return unreadable;
@@ -187,12 +194,20 @@ export function project(id: string, dataset: DatasetCore, etag: string | null): 
     const declared = new Set(declaredDataTypes.map(canonicalize));
     const dataTypes = declaredDataTypes.length ? [...declaredDataTypes] : [...allTargets];
     const modesByType: Record<string, RequestMode[]> = {};
+    const legacyModesByType: Record<string, RequestMode[]> = {};
     for (const type of dataTypes) {
       const canonical = canonicalize(type);
       const own = new Set<RequestMode>();
-      // Resource permissions are display-only. Never spread them across a class's instances.
-      for (const rule of rules) if (canonical === rule.target) own.add(rule.mode);
+      const legacy = new Set<RequestMode>();
+      for (const rule of rules) {
+        // Resource permissions are display-only. Never spread them across a class's instances.
+        if (canonical === rule.target) own.add(rule.mode);
+        // The old rule (audit only): with declared classes, any other target's rule spread.
+        if (canonical === rule.target || (declared.size > 0 && !declared.has(rule.target)))
+          legacy.add(rule.mode);
+      }
       if (own.size > 0) modesByType[type] = [...own];
+      if (legacy.size > 0) legacyModesByType[type] = [...legacy];
     }
     const entry: AccessRequestEntry = {
       id,
@@ -216,7 +231,7 @@ export function project(id: string, dataset: DatasetCore, etag: string | null): 
         decidedAt: values(dataset, id, `${ACCM.ns}decidedAt`)[0],
       }),
     };
-    return { entry, dataset, etag, targets: allTargets };
+    return { entry, dataset, etag, targets: allTargets, legacyModesByType };
   } catch {
     return unreadable;
   }

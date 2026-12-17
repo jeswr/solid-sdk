@@ -164,7 +164,8 @@ test("8: registry accounts stay private, show conflicts and write verified owner
     expect(html).not.toContain(privateValue);
   await inspect(page, `accounts-${info.project.name}`);
   await card.getByRole("button", { name: "Connect…", exact: true }).click();
-  const sheet = page.getByRole("dialog");
+  // Scoped by name: at narrow widths the account detail is itself a dialog.
+  const sheet = page.getByRole("dialog", { name: /^Connect / });
   await expect(sheet).toContainText(
     "Accounts are connected on the computer where your agent runs, so this app never sees your passwords or tokens.",
   );
@@ -310,7 +311,8 @@ test("12: account details show account-specific scopes and copy the exact host c
   const connect = page.getByRole("button", { name: "Connect…", exact: true });
   await connect.focus();
   await page.keyboard.press("Enter");
-  const sheet = page.getByRole("dialog");
+  // Scoped by name: at narrow widths the account detail is itself a dialog.
+  const sheet = page.getByRole("dialog", { name: /^Connect / });
   await expect(sheet.locator("code")).toHaveText("awp login test-profile");
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await sheet.getByRole("button", { name: "Copy command", exact: true }).click();

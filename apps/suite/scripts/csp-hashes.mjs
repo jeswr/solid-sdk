@@ -6,6 +6,7 @@ import { filesUnder } from "./route-manifest.mjs";
 
 const origins = ["https://localhost", "capacitor://localhost"];
 const staticSources = origins.map((origin) => `${origin}/_next/static/`).join(" ");
+const unsafeScriptKeywords = new Set(["'unsafe-eval'", "'unsafe-inline'", "'unsafe-hashes'"]);
 const hash = (body) => `'sha256-${createHash("sha256").update(body).digest("base64")}'`;
 
 function inlineBodies(html, tag) {
@@ -26,13 +27,26 @@ export function assertCspHashes(html) {
     html,
   )?.[1];
   if (!policy) throw new Error("Missing Content-Security-Policy meta");
-  const scripts = /(?:^|;)\s*script-src\s+([^;]+)/.exec(policy)?.[1]?.split(/\s+/) ?? [];
+  const scripts = /(?:^|;)\s*script-src\s+([^;]+)/i.exec(policy)?.[1]?.split(/\s+/) ?? [];
   // The attribute parser must account for every script start tag; anything it cannot parse
   // would otherwise go unhashed and unchecked.
   const starts = html.match(/<script\b/gi)?.length ?? 0;
   const closed =
     html.match(/<script\b((?:[^"'<>]|"[^"]*"|'[^']*')*)>[\s\S]*?<\/script\s*>/gi)?.length ?? 0;
   if (starts !== closed) throw new Error("Unparseable script element");
+  // Hashes lock inline script; these keywords would reopen eval or inline script whatever
+  // the hashes say. CSP names and keywords are case-insensitive, and every occurrence of a
+  // script directive is checked (fail closed, though browsers honour only the first), as is
+  // default-src, the fallback whenever a script directive is absent.
+  for (const [, directive, value] of policy.matchAll(
+    /(?:^|;)\s*(script-src(?:-elem|-attr)?|default-src)\s+([^;]+)/gi,
+  )) {
+    if (value.split(/\s+/).some((source) => unsafeScriptKeywords.has(source.toLowerCase())))
+      throw new Error(`Unsafe script keyword in ${directive.toLowerCase()}`);
+  }
+  // addCsp emits exactly one script-src; without it scripts fall back to default-src unhashed.
+  if (policy.match(/(?:^|;)\s*script-src\s/gi)?.length !== 1)
+    throw new Error("Native CSP needs exactly one script-src");
   for (const body of inlineBodies(html, "script")) {
     if (!scripts.includes(hash(body))) throw new Error("Missing inline-script CSP hash");
   }
@@ -50,8 +64,10 @@ export function addCsp(html) {
     .join(" ");
   const policy = [
     "default-src 'none'",
-    // The pod store and other Rust libraries ship as WebAssembly glue in static chunks; compiling
-    // their modules needs 'wasm-unsafe-eval', which still refuses JavaScript eval and inline code.
+    // The only WebAssembly in the build is sparq's pod store (static/media/sparq_wasm_bg.*.wasm,
+    // loaded by its wasm-bindgen glue chunk); compiling it needs 'wasm-unsafe-eval', which still
+    // refuses JavaScript eval and inline code. Drop the keyword when sparq_wasm_bg leaves the
+    // native bundle; writeCsp fails while the keyword outlives the module.
     `script-src ${staticSources} 'wasm-unsafe-eval' ${scriptHashes}`,
     "script-src-attr 'none'",
     `worker-src ${staticSources}`,
@@ -81,8 +97,14 @@ export function addCsp(html) {
   return result;
 }
 
+export const wasmModule = /(?:^|[\\/])sparq_wasm_bg[^\\/]*\.wasm$/;
+
 export async function writeCsp(exportDir) {
-  for (const path of await filesUnder(exportDir)) {
+  const paths = await filesUnder(exportDir);
+  // 'wasm-unsafe-eval' exists only for this module: once it is gone, remove the keyword.
+  if (!paths.some((path) => wasmModule.test(path)))
+    throw new Error("No sparq_wasm_bg module in the export: drop 'wasm-unsafe-eval'");
+  for (const path of paths) {
     if (!path.endsWith(".html")) continue;
     await writeFile(path, addCsp(await readFile(path, "utf8")));
   }

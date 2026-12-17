@@ -27,9 +27,11 @@ import { purgeNativePodCache } from "@/lib/session/native-pod-cache";
 import { clearAccountPreferences } from "../lib/account-storage";
 import {
   ACCOUNTS_KEY,
+  type AccountDisplay,
   type AccountsAction,
   type AccountsState,
   accountsReducer,
+  applyAccountDisplay,
   emptyAccounts,
   parseAccounts,
   serializeAccounts,
@@ -44,6 +46,7 @@ import { ExtensionBackend } from "./extension-backend";
 import { beforeSignOut } from "./sign-out-cleanup";
 import { SolidBackend } from "./solid-backend";
 import {
+  type NativeUnlockControl,
   type SessionBackend,
   type SessionResourceGrant,
   type SessionStatus,
@@ -238,6 +241,23 @@ export interface AccountsContextValue {
   fetch: typeof fetch;
   /** Present when the active account can open resources shared from other storages. */
   grantResource?(url: string): Promise<SessionResourceGrant>;
+  /** The native unlock preference (sst-e090); absent when no backend keeps one. */
+  nativeUnlock?: NativeUnlockControl;
+  /** Show a name or photo the person just saved to their profile (sst-6d96). Display only. */
+  updateAccountDisplay?(id: string, display: AccountDisplay): void;
+}
+
+/** The first backend that keeps a native unlock preference, as Settings' control. */
+function nativeUnlockOf(backends: readonly SessionBackend[]): NativeUnlockControl | undefined {
+  const backend = backends.find((each) => each.nativeUnlock && each.setNativeUnlock);
+  return (
+    backend && {
+      get: async () => await backend.nativeUnlock?.(),
+      set: async (enabled) => {
+        await backend.setNativeUnlock?.(enabled);
+      },
+    }
+  );
 }
 
 export function AccountsProvider({
@@ -250,6 +270,7 @@ export function AccountsProvider({
   const [backends] = useState<readonly SessionBackend[]>(
     () => supplied ?? [new DemoBackend(), new SolidBackend(), new ExtensionBackend()],
   );
+  const [nativeUnlock] = useState(() => nativeUnlockOf(backends));
   const [state, setState] = useState<AccountsState>(emptyAccounts);
   const [status, setStatus] = useState<SessionStatus>("loading");
   const current = useRef(state);
@@ -695,6 +716,7 @@ export function AccountsProvider({
         signInDemo,
         signInWith,
         backendKinds: backends.map((backend) => backend.kind),
+        ...(nativeUnlock ? { nativeUnlock } : {}),
         add: signIn,
         // Not a generation change: a sign-in still in progress completes and is recorded.
         switchTo: (id) => {
@@ -725,6 +747,18 @@ export function AccountsProvider({
         reauth,
         fetch: authenticatedFetch,
         ...(grantResource && { grantResource }),
+        updateAccountDisplay: (id, display) => {
+          const value = applyAccountDisplay(current.current, id, display);
+          if (value === current.current) return;
+          // Not a session change: no status, version or reminder side effects.
+          current.current = value;
+          setState(value);
+          try {
+            localStorage.setItem(ACCOUNTS_KEY, serializeAccounts(value));
+          } catch {
+            /* Memory-only when browser storage is blocked. */
+          }
+        },
       }}
     >
       {children}

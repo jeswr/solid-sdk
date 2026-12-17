@@ -1,6 +1,7 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6.1-Sol
 
+import { checkPresetAccess } from "@jeswr/pod-access";
 import { ensurePrivateContainerAccess, verifyPrivateDemoAccess } from "@jeswr/pod-access/roles";
 import { createPodClient } from "@jeswr/storage-client";
 import { type FamilySpace, ownerOnlyAccess } from "@jeswr/suite-groups";
@@ -52,6 +53,17 @@ export function familySpaces(
                       })
                     ).private
                   : privateAccess(container, session.webId),
+              // The album document does not exist yet: an access document already set up for it
+              // (which would govern it once written) must be absent or owner-only, as Photos'
+              // own presetGuard checks (review L7). The demo pod has none of its own.
+              verifyNewDocument: async (url) =>
+                mode === "demo" ||
+                checkPresetAccess({
+                  storage: (await client()).storage,
+                  url,
+                  ownerWebId: session.webId,
+                  acpDialect: "css",
+                }),
             }),
             "Family",
             new Date().toISOString(),

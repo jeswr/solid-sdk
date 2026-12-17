@@ -12,7 +12,7 @@ const mocks = vi.hoisted(() => ({
   trusted: vi.fn(),
   replace: vi.fn(),
   caps: {} as Record<string, boolean>,
-  toast: { success: vi.fn(), info: vi.fn(), error: vi.fn() },
+  toast: { success: vi.fn(), info: vi.fn(), error: vi.fn(), warning: vi.fn() },
 }));
 vi.mock("../src/apps/home/components/home-app", () => ({ useHomeSession: () => mocks.session }));
 vi.mock("../src/apps/home/lib/permissions/history", async (original) => ({
@@ -134,6 +134,8 @@ beforeEach(() => {
     stillHeld: [],
     keptForOther: [],
     endedForOther: [],
+    unfinished: [],
+    insideOther: [],
   });
   mocks.trusted.mockResolvedValue(undefined);
 });
@@ -205,6 +207,8 @@ it("says which places another approval still gives the recipient (sst-1ugk)", as
     stillHeld: [],
     keptForOther: [`${ROOT}health/sleep/`],
     endedForOther: [],
+    unfinished: [],
+    insideOther: [],
   });
   const view = await mount(h(HistoryPage));
   const row = view.host.querySelector('[aria-label="Access shared with maracoach.example"]');
@@ -224,6 +228,8 @@ it("says which places lost the weaker access another approval gave (PR 865 revie
     stillHeld: [],
     keptForOther: [],
     endedForOther: [`${ROOT}activity/`],
+    unfinished: [],
+    insideOther: [],
   });
   const view = await mount(h(HistoryPage));
   const row = view.host.querySelector('[aria-label="Access shared with maracoach.example"]');
@@ -232,6 +238,32 @@ it("says which places lost the weaker access another approval gave (PR 865 revie
   const message = String(mocks.toast.success.mock.calls.at(-1)?.[0]);
   expect(message).toContain("Another approval gave maracoach.example less access to 1 place");
   expect(message).toContain("share it again in Permissions if maracoach.example should keep it.");
+});
+
+it("keeps a revoke that left copies inside a folder on screen, naming them (sst-56ff, sst-ce28)", async () => {
+  mocks.revoke.mockResolvedValue({
+    removed: [`${ROOT}activity/`],
+    alreadyGone: [],
+    copiesRemoved: [],
+    stillHeld: [],
+    keptForOther: [],
+    endedForOther: [],
+    unfinished: [`${ROOT}activity/run.ttl`],
+    insideOther: [`${ROOT}health/`],
+  });
+  const view = await mount(h(HistoryPage));
+  const row = view.host.querySelector('[aria-label="Access shared with maracoach.example"]');
+  await click(button(row as Element, "Remove access"));
+  await click(button(confirmDialog(), "Remove access"));
+  expect(mocks.toast.success).not.toHaveBeenCalled();
+  const [message, options] = mocks.toast.warning.mock.calls.at(-1) ?? [];
+  expect(options).toEqual({ duration: Infinity });
+  expect(message).toContain(
+    "Copies of this access may be left at 1 place inside: activity/run.ttl. Check for leftover access in History",
+  );
+  expect(message).toContain(
+    "Another approval still gives maracoach.example places inside health/, so copies of this access in there were left.",
+  );
 });
 
 it("says exactly what removing does, and names the recipient by full WebID", async () => {

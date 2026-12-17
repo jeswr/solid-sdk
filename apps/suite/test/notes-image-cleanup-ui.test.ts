@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5
 import { beforeEach, expect, it, vi } from "vitest";
 import type {
   NoteImageCleanupPlan,
@@ -12,7 +13,9 @@ const mocks = vi.hoisted(() => ({
   online: true,
   scan: vi.fn(),
   remove: vi.fn(),
+  outbox: null as null | { outbox: { ready: Promise<void>; pending: () => unknown[] } },
 }));
+vi.mock("../src/shell/sync/outbox-session", () => ({ useOutboxSession: () => mocks.outbox }));
 vi.mock("../src/apps/notes/state/notes-context", () => ({ useNotesContext: () => mocks.context }));
 vi.mock("../src/shell/sync/connection-state", () => ({
   useConnectionState: () => (mocks.online ? "online" : "offline"),
@@ -41,10 +44,11 @@ async function open() {
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.online = true;
+  mocks.outbox = null;
   mocks.scan.mockResolvedValue(plan);
   mocks.remove.mockResolvedValue({ deleted: 1, kept: 0, failed: 0 });
   mocks.context = {
-    session: { webId: "https://pod.example/profile/card#me" },
+    session: { webId: "https://pod.example/profile/card#me", mode: "demo" },
     labels: [],
     persistLabels: vi.fn(),
     store: { imageCleanup: { scan: mocks.scan, delete: mocks.remove } },
@@ -68,7 +72,10 @@ it("opens from maintenance actions, previews count and total size, then requires
     plan,
     expect.any(Function),
     expect.any(Function),
+    expect.any(Function),
   );
+  // No shell outbox session (demo): nothing is waiting.
+  expect(await mocks.remove.mock.calls[0]?.[3]()).toEqual([]);
   expect(text()).toContain("Deleted 1 image. Kept 0 images. Failed 0 images.");
   await click(button("Close"));
   await vi.waitFor(() => expect(document.activeElement).toBe(trigger));
@@ -227,4 +234,24 @@ it("says why images added in the last day were kept, and surfaces the cause of a
   );
   await click(button("Scan again"));
   expect(document.querySelector('[role="alert"]')?.textContent).toContain("notes/stray.txt");
+});
+
+it("passes the shell outbox's waiting changes to the scan (sst-3nlb)", async () => {
+  const item = { op: "write", url: "https://pod.example/notes/a.ttl" };
+  mocks.outbox = { outbox: { ready: Promise.resolve(), pending: () => [item] } };
+  await mount(h(NotesSidebar));
+  await open();
+  expect(await mocks.scan.mock.calls.at(-1)?.[1]()).toEqual([item]);
+});
+
+it("blocks a signed-in account whose outbox session has not opened (M3)", async () => {
+  mocks.context = {
+    ...mocks.context,
+    session: { webId: "https://pod.example/profile/card#me", mode: "solid" },
+  };
+  await mount(h(NotesSidebar));
+  await open();
+  await expect(mocks.scan.mock.calls.at(-1)?.[1]()).rejects.toMatchObject({
+    name: "ImageCleanupBlockedError",
+  });
 });

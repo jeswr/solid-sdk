@@ -186,10 +186,13 @@ export class DriveSharingAdapter implements SharingAdapter {
     });
   }
 
-  /** Save the shown access as it is, e.g. to make an item's parts match. */
-  async repair(url: string): Promise<void> {
+  /**
+   * Save the shown access as it is, e.g. to make an item's parts match. `signal` (the dialog
+   * stopped waiting) aborts the save's requests, so a timed-out repair stops writing.
+   */
+  async repair(url: string, signal?: AbortSignal): Promise<void> {
     const snapshot = this.current(url);
-    await this.write(url, snapshot, snapshot.state);
+    await this.write(url, snapshot, snapshot.state, signal);
   }
 
   private current(url: string): SharingSnapshot {
@@ -200,10 +203,31 @@ export class DriveSharingAdapter implements SharingAdapter {
     return snapshot;
   }
 
-  private async write(url: string, snapshot: SharingSnapshot, selection: SharingSelection) {
+  private async write(
+    url: string,
+    snapshot: SharingSnapshot,
+    selection: SharingSelection,
+    signal?: AbortSignal,
+  ) {
     this.writes += 1;
+    const session = this.session;
     try {
-      const fresh = await (this.options.apply ?? applySharing)(this.session, snapshot, selection);
+      const fresh = await (this.options.apply ?? applySharing)(
+        signal
+          ? {
+              ...session,
+              fetch: (input, init) => {
+                signal.throwIfAborted();
+                return session.fetch(input, {
+                  ...init,
+                  signal: AbortSignal.any([signal, init?.signal ?? signal]),
+                });
+              },
+            }
+          : session,
+        snapshot,
+        selection,
+      );
       this.store(url, fresh);
       if (fresh !== snapshot) this.options.onChanged?.("saved");
     } catch (reason) {

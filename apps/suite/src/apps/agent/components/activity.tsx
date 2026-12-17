@@ -27,6 +27,7 @@ import {
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ShareDialog } from "../../../shell/share";
 import {
   AUDIT_KINDS,
   AUDIT_SCOPE,
@@ -51,6 +52,7 @@ import {
   readControl,
   readProposals,
 } from "../lib/readers";
+import { AUDIT_SHARE_ROLES, auditShareCapabilities, auditSharingAdapter } from "../lib/share-audit";
 import { createAgentVerifier } from "../lib/verify";
 import { ExpiredApprovalRequests } from "./expired-approvals";
 import { useMobileSheet } from "./responsive-sheet";
@@ -447,6 +449,45 @@ function RecordDetail({ entry, entries }: { entry: AuditEntry; entries: AuditEnt
     </>
   );
 }
+/**
+ * AUTHORED-BY Claude Opus 5.5: "Share with an auditor" (A-021) through the suite's share dialog.
+ * One dialog grants view access on the four containers an audit reads, and removes all four.
+ */
+function AuditorShare({ onClose }: { onClose: () => void }) {
+  const { client, session } = useAgentWorkspace();
+  const adapter = useMemo(() => auditSharingAdapter(session, client.paths), [session, client]);
+  return (
+    <ShareDialog
+      open
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+      url={adapter.url}
+      name="your agent's records with an auditor"
+      kind="folder"
+      adapter={adapter}
+      caps={auditShareCapabilities}
+      roles={AUDIT_SHARE_ROLES}
+      suiteHref={adapter.url}
+      selfWebId={session.webId}
+      notice={
+        <div className="su-stack">
+          <p>
+            An auditor you add here can read your agent's activity records, its permissions, the
+            proposals it prepared and your approvals. They can view these, not change them, and they
+            can't act for your agent. They check the records with the audit tool, signed in with
+            their own account.
+          </p>
+          <p>
+            This includes the full text of every message your agent proposed and who each was for,
+            and every approval and denial you gave, including ones made after you share.
+          </p>
+          <p>Removing an auditor removes all of this access. Only share with someone you trust.</p>
+        </div>
+      }
+    />
+  );
+}
 export function ActivityScreen({ seq }: { seq?: string }) {
   const { client, session } = useAgentWorkspace();
   const router = useRouter();
@@ -457,7 +498,6 @@ export function ActivityScreen({ seq }: { seq?: string }) {
   const [until, setUntil] = useState("");
   const [limit, setLimit] = useState(500);
   const [share, setShare] = useState(false);
-  const [auditor, setAuditor] = useState("");
   const [check, setCheck] = useState<{ rows: unknown; result: RangeCheck }>();
   const query = useAgentQuery(client.paths.audit, async (c) =>
     readAudit(c, {
@@ -669,27 +709,7 @@ export function ActivityScreen({ seq }: { seq?: string }) {
           )}
         </SheetContent>
       </Sheet>
-      <Sheet open={share} onOpenChange={setShare}>
-        <SheetContent side={mobile ? "bottom" : "right"} className="agent-app agent-detail-sheet">
-          <SheetTitle>Share with an auditor</SheetTitle>
-          <SheetDescription>
-            Give an auditor read access to activity records and permissions.
-          </SheetDescription>
-          <p>
-            This grants read access to audit/ and mandates/, including their records. Only share
-            with someone you trust.
-          </p>
-          <label htmlFor="agent-auditor">Auditor account ID</label>
-          <Input
-            id="agent-auditor"
-            type="url"
-            value={auditor}
-            onChange={(e) => setAuditor(e.target.value)}
-            placeholder="https://example.org/profile#me"
-          />
-          <Button disabled>Sharing arrives with the suite share dialog</Button>
-        </SheetContent>
-      </Sheet>
+      {share && <AuditorShare onClose={() => setShare(false)} />}
     </Screen>
   );
 }

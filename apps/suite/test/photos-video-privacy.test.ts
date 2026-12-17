@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2-Astra
+// AUTHORED-BY Claude Opus 5.5
 import { describe, expect, it, vi } from "vitest";
 import {
   type ImageEncoder,
@@ -1482,6 +1483,57 @@ describe("fail-closed video refusals", () => {
     const other = colr(text("abcd"), Uint8Array.of(1, 2));
     const before = other.slice();
     expect(stripVideoLocation(other)).toEqual(before);
+  });
+});
+
+describe("sdtp and the timecode media information keep only their fields (sst-8edd)", () => {
+  const tail = new Uint8Array(5).fill(0xcd);
+  const filled = (length: number, value = 0xab) => new Uint8Array(length).fill(value);
+  const Font = text("Helvetica Secret");
+  const sdtpFile = (sdtp: Uint8Array) => {
+    const build = (base: number) =>
+      movie(track(1, { sizes: [2, 3], offsets: [base, base + 2], tableExtra: [sdtp] }));
+    const base = build(0).length + 8;
+    return join(build(base), box("mdat", text("VIDEO")));
+  };
+  it("keeps one flags byte per sample and zeroes what follows", () => {
+    const bytes = sdtpFile(box("sdtp", full(), Uint8Array.of(0x10, 0x20), GPS));
+    const flags = Buffer.from(bytes).indexOf("sdtp") + 4;
+    scrub(bytes, GPS);
+    expect([...bytes.slice(flags, flags + 6)]).toEqual([0, 0, 0, 0, 0x10, 0x20]);
+    expect(bytes.slice(flags + 6, flags + 6 + GPS.length).every((byte) => byte === 0)).toBe(true);
+  });
+  it("keeps an exact sdtp, and one shorter than its samples, unchanged; refuses a truncated one", () => {
+    for (const flags of [Uint8Array.of(0x10, 0x20), Uint8Array.of(0x10)]) {
+      const bytes = sdtpFile(box("sdtp", full(), flags));
+      const before = bytes.slice();
+      expect(stripVideoLocation(bytes)).toEqual(before);
+    }
+    refusesUnchanged(sdtpFile(box("sdtp", Uint8Array.of(0, 0))));
+  });
+  const timecode = (...children: Uint8Array[]) =>
+    movie(track(1, { minfExtra: [box("gmhd", box("gmin", new Uint8Array(16)), ...children)] }));
+  // FullBox header, font, face, size, reserved, text and background colours; then the name.
+  const style = join(full(), uint(0, 2), uint(1, 2), uint(12, 2), uint(0, 2), filled(12, 0x7f));
+  it("zeroes the tcmi font name and anything after it, keeping the text style", () => {
+    const tcmi = box("tcmi", style, uint(Font.length, 1), Font);
+    const bytes = timecode(box("tmcd", tcmi, tail));
+    const start = Buffer.from(bytes).indexOf("tcmi") - 4;
+    const before = bytes.slice();
+    scrub(bytes, Font);
+    const expected = before.slice();
+    expected.fill(0, start + 32, start + tcmi.length + tail.length);
+    expect(bytes).toEqual(expected);
+  });
+  it.each([
+    ["a short tcmi", box("tcmi", style)],
+    ["another box", box("abcd", Font)],
+    ["loose bytes", Font],
+  ])("zeroes a timecode media information holding %s whole", (_name, payload) => {
+    const bytes = timecode(box("tmcd", payload));
+    const start = Buffer.from(bytes).lastIndexOf("tmcd") + 4;
+    scrub(bytes, payload.subarray(payload.length - 4));
+    expect(bytes.slice(start, start + payload.length).every((byte) => byte === 0)).toBe(true);
   });
 });
 

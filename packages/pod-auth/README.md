@@ -738,6 +738,12 @@ The DPoP key pair is validated before reading a token for refresh or revocation.
 `remembered()` nor the restore presence check reads a migrated token, so a refused unlock
 prompts at most once per restore.
 
+During `restore()`, `get(grant, { signal })` receives the restore's cancellation signal. It aborts
+once every caller waiting on the restore has cancelled (`restore({ signal })`), or the instance is
+disposed or signs out; a store that shows an unlock prompt should dismiss it and reject. Reads
+outside a restore (refresh on a request, revocation at logout) pass no second argument. A store
+that ignores the signal is still safe: a cancelled restore publishes no identity.
+
 Records that still carry a token (written before the option was set) are moved once per instance,
 before the first read (presence checks included). The move covers every catalogued grant, including
 superseded grants and other login contexts that are never restored, so no token stays beside its

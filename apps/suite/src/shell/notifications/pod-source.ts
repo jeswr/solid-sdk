@@ -4,7 +4,7 @@ import {
   createInboxReader,
   type InboxNotification,
   notificationKind,
-  readInvitations,
+  projectInbox,
   withAbortSignal,
 } from "@jeswr/pod-access/notify";
 import { invitationRoomTarget as invitationRoom } from "../../lib/chat-invitation-room";
@@ -98,13 +98,14 @@ export function createPodNotificationSource({
 }): NotificationSource & { dispose(): void } {
   const lifetime = new AbortController();
   const fetch = withAbortSignal(authenticatedFetch, lifetime.signal);
-  const reader = createInboxReader({ fetch, ...(clock ? { clock } : {}) });
+  // Each refresh reads only inbox children this reader has not read (#600 F11).
+  const reader = createInboxReader({ fetch, remember: true, ...(clock ? { clock } : {}) });
   return {
     id: "pod-inbox",
     async list(requestSignal) {
       const signal = AbortSignal.any([lifetime.signal, requestSignal]);
       signal.throwIfAborted();
-      return readInvitations({
+      return projectInbox({
         reader,
         webId,
         signal,

@@ -307,7 +307,17 @@ export function deriveFeatures(d: StorageDescription, probe?: ProbeResult): Feat
     } else if (probe?.acpLink !== undefined) {
       accessControl = feature("available", "header:Link", { model: "acp" });
     } else if (probe?.aclLink !== undefined) {
-      accessControl = feature("available", "header:Link", { model: "wac" });
+      // rel="acl" names a WAC ACL and (on CSS 7) an ACP ACR alike. The probe's classification
+      // of the target only adds certainty: a target that answered as an ACP ACR is ACP; several
+      // distinct rel="acl" targets decide nothing (and WAC-Allow does not settle them); any other
+      // single rel="acl" link (classified acl, unverified, or not classified) stays WAC, as
+      // before the classification existed (sst-2c9b).
+      accessControl =
+        probe.aclLinkType === "acr"
+          ? feature("available", "header:Link", { model: "acp" })
+          : probe.aclLinkType === "ambiguous"
+            ? feature("unknown", "header:Link", { model: "none" })
+            : feature("available", "header:Link", { model: "wac" });
     } else if (probe?.wacAllow !== undefined) {
       accessControl = feature("available", "header:WAC-Allow", { model: "wac" });
     } else {

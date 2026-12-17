@@ -493,3 +493,37 @@ it("returns focus to Chat's sole details toggle after closing the narrow sheet",
   // Radix restores focus on a later macrotask, which act() does not wait for.
   await vi.waitFor(() => expect(document.activeElement).toBe(toggle));
 });
+
+it("drops Chat's details toggle once the room view is left (PR 620 F5)", async () => {
+  const client = setup();
+  const room = await client.createRoom({ name: "Left behind", members: [] });
+  const view = await mount(shell(h(ChatApp, { children: h(RoomView, { url: room.url }) })));
+  expect(view.host.querySelector('[aria-label="Toggle details pane"]')).not.toBeNull();
+  await view.render(shell(h(ChatApp, { children: h("p", null, "New chat") })));
+  await vi.waitFor(() =>
+    expect(view.host.querySelector('[aria-label="Toggle details pane"]')).toBeNull(),
+  );
+});
+
+it("keeps Drive's AppSession states: preview sentence, sign-in link under the shell, no Retry (PR 620 F16)", async () => {
+  setup();
+  mocks.podStatus = "signed-out";
+  const drive = () =>
+    h(AppSession, {
+      name: "Drive",
+      className: "drv-boot",
+      signedOut: h("p", null, "Sign-in is not available in this preview build."),
+      children: () => h("p", null, "Drive"),
+    });
+  const preview = await mount(drive());
+  expect(preview.host.querySelector("h1")?.textContent).toBe("Sign in to open your Drive");
+  expect(preview.host.textContent).toContain("not available in this preview build");
+  mocks.podStatus = "error";
+  await preview.render(drive());
+  expect(preview.host.querySelector('[role="alert"]')?.textContent).toContain("demo pod");
+  expect(preview.host.querySelector("button")).toBeNull();
+  mocks.podStatus = "signed-out";
+  const inShell = await mount(shell(drive()));
+  expect(inShell.host.querySelector('a[href="/signin"]')?.textContent).toBe("Sign in");
+  expect(inShell.host.textContent).not.toContain("preview build");
+});

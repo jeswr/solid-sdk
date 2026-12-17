@@ -364,6 +364,11 @@ public class ShareStoreTest {
         assertEquals("shared-file", ShareStore.sanitiseName(" .. "));
         assertEquals("a_b_c", ShareStore.sanitiseName("a/b\\c"));
         assertEquals("x_y", ShareStore.sanitiseName("x\u0000y"));
+        // Java trims only ASCII spaces; the e2e mirror (bundled-checks.ts nativeShareName) pins
+        // the same vectors, so Unicode spaces survive on both sides (sst-tp82 L9).
+        assertEquals("a b", ShareStore.sanitiseName(" . a b  "));
+        assertEquals("\u00a0name\u00a0", ShareStore.sanitiseName("\u00a0name\u00a0"));
+        assertEquals("\u2028x\ufeff", ShareStore.sanitiseName(".\u2028x\ufeff"));
         assertEquals(255, ShareStore.sanitiseName(new String(new char[300]).replace('\0', 'n')).length());
         assertEquals("image/png", ShareStore.sanitiseMime("IMAGE/PNG"));
         assertEquals("application/octet-stream", ShareStore.sanitiseMime("text/html; charset=utf-8"));

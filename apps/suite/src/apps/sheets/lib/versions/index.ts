@@ -7,9 +7,9 @@ import { readContainerMembers } from "@jeswr/ldp-container";
 import { z } from "zod";
 import { validateCommentSnapshot } from "../comments/anchors";
 import { WorkbookConflictError } from "../contract";
-import { deserializeSnapshot, type Snapshot, serializeSnapshot } from "../model/snapshot";
+import { assertSnapshot, deserializeSnapshot, type Snapshot } from "../model/snapshot";
 import { assertVersionsNotWider } from "./access";
-import { readCappedText } from "./capped";
+import { readCappedBody, readCappedText } from "./capped";
 
 export { VersionAccessError } from "./access";
 
@@ -17,6 +17,8 @@ const metadataSchema = z.object({
   created: z.iso.datetime(),
   author: z.string().optional(),
   name: z.string().trim().min(1).max(200).optional(),
+  /** The snapshot's size as captured; pruning budgets on it (a claim, like `author`). */
+  bytes: z.number().int().nonnegative().optional(),
 });
 type Metadata = z.infer<typeof metadataSchema>;
 export interface SheetVersion extends Metadata {
@@ -34,9 +36,36 @@ export interface VersionHistory {
 
 /** Sidecars are tiny; snapshots are whole workbooks. Foreign pods control both on the shared path. */
 const MAX_SIDECAR_BYTES = 16 * 1024;
-const MAX_SNAPSHOT_BYTES = 32 * 1024 * 1024;
-/** Sidecar fetches per listing. Names start with a timestamp, so these are the newest. */
-const MAX_VERSIONS = 500;
+/** A version snapshot read from another pod's (view-only) history. */
+const MAX_SHARED_SNAPSHOT_BYTES = 32 * 1024 * 1024;
+/**
+ * A snapshot in the account's own history (sst-sdmh, review M6 / security L5). Editors of a
+ * shared workbook can write under `versions/` too, and a sidecar's `author` is only a claim,
+ * so a snapshot this account authored cannot be told apart: one cap covers them all. 64 MiB
+ * keeps a capture's transient memory and each copy bounded; a larger workbook gets no
+ * versions. The workbook itself is read uncapped by the model storage.
+ */
+const MAX_OWN_SNAPSHOT_BYTES = 64 * 1024 * 1024;
+/**
+ * Sidecar fetches per listing of another pod's history. Names start with a timestamp, so these
+ * are the newest.
+ */
+const MAX_SHARED_VERSIONS = 500;
+/**
+ * Sidecar fetches per listing of the account's own history, newest first: high enough that a
+ * named version does not drop out in practice (sst-sdmh), bounded so an Editor who floods
+ * `versions/` cannot make the owner's listing unbounded (security L5).
+ */
+const MAX_OWN_VERSIONS = 5000;
+/** Automatic versions kept: the newest 50, or fewer when they would exceed the byte budget. */
+const MAX_AUTOMATIC_VERSIONS = 50;
+/**
+ * Bytes of automatic versions kept (review M6). The newest copies are kept while they fit;
+ * older ones are pruned. Named versions are never pruned and do not count.
+ */
+const MAX_AUTOMATIC_BYTES = 512 * 1024 * 1024;
+/** Sidecars read at once while listing. */
+const SIDECAR_READS_AT_ONCE = 6;
 /** A snapshot name exactly as `capture` writes it: `<epoch ms>-<UUID>.json`. */
 const SNAPSHOT_NAME = /^(\d{1,16})-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\.json$/;
 /**
@@ -67,6 +96,7 @@ export function createVersionHistory(options: {
   verifyAccess?: boolean;
 }) {
   const container = new URL(options.container).href;
+  const maxSnapshotBytes = options.readOnly ? MAX_SHARED_SNAPSHOT_BYTES : MAX_OWN_SNAPSHOT_BYTES;
   if (!container.endsWith("/")) throw new TypeError("Expected a workbook container");
   const root = new URL("versions/", container).href;
   const http = createPodScopedFetch(container, { fetch: refuseRedirects(options.fetch) });
@@ -121,15 +151,20 @@ export function createVersionHistory(options: {
   async function list(members?: string[]): Promise<SheetVersion[]> {
     const versions: SheetVersion[] = [];
     let urls = (members ?? (await memberUrls())).filter(isMetadataUrl);
-    if (urls.length > MAX_VERSIONS)
-      urls = urls.sort((a, b) => b.localeCompare(a)).slice(0, MAX_VERSIONS);
-    for (const url of urls) {
-      try {
-        versions.push(await readMetadata(url));
-      } catch {
-        // Malformed, foreign, vanished and unreadable entries do not hide valid versions.
+    const limit = options.readOnly ? MAX_SHARED_VERSIONS : MAX_OWN_VERSIONS;
+    if (urls.length > limit) urls = urls.sort((a, b) => b.localeCompare(a)).slice(0, limit);
+    let cursor = 0;
+    const worker = async () => {
+      while (cursor < urls.length) {
+        const url = urls[cursor++] as string;
+        try {
+          versions.push(await readMetadata(url));
+        } catch {
+          // Malformed, foreign, vanished and unreadable entries do not hide valid versions.
+        }
       }
-    }
+    };
+    await Promise.all(Array.from({ length: SIDECAR_READS_AT_ONCE }, worker));
     return versions.sort(
       (a, b) => Date.parse(b.created) - Date.parse(a.created) || b.url.localeCompare(a.url),
     );
@@ -141,7 +176,8 @@ export function createVersionHistory(options: {
     value = validateCommentSnapshot(value);
     if (value.charts !== undefined)
       value = (await import("../charts/spec")).validateChartSnapshot(value);
-    serializeSnapshot(value);
+    // Validate only: the body itself is what gets stored, never a second serialisation.
+    assertSnapshot(value);
     return value;
   }
   async function capture(name?: string, expected?: string) {
@@ -149,7 +185,7 @@ export function createVersionHistory(options: {
     const response = await request(new URL("workbook.json", container).href);
     const etag = response.headers.get("etag");
     if (expected !== undefined && etag !== expected) throw new WorkbookConflictError(container);
-    const body = await readCappedText(response, MAX_SNAPSHOT_BYTES);
+    const { text: body, bytes } = await readCappedBody(response, maxSnapshotBytes);
     await decode(body);
     // A copy of the workbook must never reach anyone the workbook itself does not (pr564 F4).
     if (options.verifyAccess) {
@@ -169,6 +205,7 @@ export function createVersionHistory(options: {
       created: new Date(time).toISOString(),
       author: options.author,
       name,
+      bytes,
     });
     // PUT below versions/ creates its parent on Solid pods, inheriting workbook acl:default.
     // Publish metadata last: an interrupted upload never advertises an incomplete snapshot.
@@ -227,12 +264,35 @@ export function createVersionHistory(options: {
       }
     }
   }
+  /** A version's snapshot size: its sidecar's claim, else the snapshot's Content-Length. */
+  async function sizeOf(version: SheetVersion): Promise<number> {
+    if (version.bytes !== undefined) return version.bytes;
+    try {
+      const head = await request(version.url.replace(".meta.json", ".json"), { method: "HEAD" });
+      const length = Number(head.headers.get("content-length"));
+      return Number.isFinite(length) && length >= 0 ? length : 0;
+    } catch {
+      // An unreadable size is counted as nothing: the count limit still applies.
+      return 0;
+    }
+  }
   async function pruneExcept(isProtected: (url: string) => boolean) {
     const members = await memberUrls();
     const automatic = (await list(members)).filter((version) => version.name === undefined);
     const candidates = automatic.filter((version) => !isProtected(version.url));
-    // The protected copies still count towards the fifty automatic versions kept.
-    const keep = Math.max(0, 50 - (automatic.length - candidates.length));
+    // The protected copies count towards the fifty kept and the byte budget, and stay.
+    let kept = automatic.length - candidates.length;
+    let budget = MAX_AUTOMATIC_BYTES;
+    for (const version of automatic) if (isProtected(version.url)) budget -= await sizeOf(version);
+    // Newest first: keep while both limits hold, then prune everything older.
+    let keep = 0;
+    while (keep < candidates.length && kept < MAX_AUTOMATIC_VERSIONS) {
+      const size = await sizeOf(candidates[keep] as SheetVersion);
+      if (size > budget) break;
+      budget -= size;
+      ++kept;
+      ++keep;
+    }
     for (const version of candidates.slice(keep)) {
       try {
         const url = version.url.replace(".meta.json", ".json");
@@ -256,7 +316,7 @@ export function createVersionHistory(options: {
     list: () => list(),
     async load(url: string) {
       const response = await request(metadataUrl(url).replace(".meta.json", ".json"));
-      return decode(await readCappedText(response, MAX_SNAPSHOT_BYTES));
+      return decode(await readCappedText(response, maxSnapshotBytes));
     },
     async name(version: SheetVersion, name: string) {
       writable();

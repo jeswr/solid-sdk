@@ -15,6 +15,8 @@ import { Info } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { AppFrame, AppHeading } from "@/shell/app-frame";
 import { AppSession } from "@/shell/app-session";
+import { useCreateIntent } from "@/shell/create-intent";
+import { useOnline } from "@/shell/lib/use-online";
 import { measureUsage, purgeExpired, trashFolderOf } from "../lib/operations/operations";
 import { DriveFocusBoundary } from "../state/app-focus";
 import { DriveProvider, DriveRootDiscoveryError, useDrive } from "../state/drive-context";
@@ -69,10 +71,12 @@ function DriveChrome({ children }: { children: ReactNode }) {
   const [newOpen, setNewOpen] = useState(false);
   const { setDetailsOpen, requestUpload, openDialog, currentFolder } = ui;
   const [docksClearance, docksRef] = useDocksClearance();
+  const online = useOnline();
 
   // Once per session: purge trash older than 30 days (04-drive §4.9).
   useEffect(() => {
-    if (!driveRoot || !claimPurge(driveRoot)) return;
+    // Never while offline (requiresOnline): this effect runs again on reconnect and purges then.
+    if (!driveRoot || !online || !claimPurge(driveRoot)) return;
     void purgeExpired(client, driveRoot)
       .then(
         (result) => {
@@ -92,7 +96,7 @@ function DriveChrome({ children }: { children: ReactNode }) {
       // Purge can finish deletes before its bookkeeping fails. Refresh every
       // Trash subscriber on settlement, including pods without notifications.
       .finally(() => invalidate(trashFolderOf(driveRoot)));
-  }, [client, driveRoot, invalidate]);
+  }, [client, driveRoot, invalidate, online]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: usageAttempt retries the complete measurement
   useEffect(() => {
@@ -156,6 +160,19 @@ function DriveChrome({ children }: { children: ReactNode }) {
     addEventListener("keydown", onKey);
     return () => removeEventListener("keydown", onKey);
   }, [currentFolder, requestUpload, openDialog, setDetailsOpen]);
+  // The launcher's Upload file and New folder (`?create=…`) act once a folder is open.
+  useCreateIntent({
+    upload: () => {
+      if (!currentFolder) return false;
+      requestUpload(false);
+      return true;
+    },
+    folder: () => {
+      if (!currentFolder) return false;
+      openDialog({ kind: "new-folder", parent: currentFolder });
+      return true;
+    },
+  });
 
   return (
     <AppFrame

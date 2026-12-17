@@ -4,6 +4,7 @@
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-c) -->
 <!-- AUTHORED-BY Codex GPT-6 (Review round 5) -->
 <!-- AUTHORED-BY Claude Opus 5.5 (Brief 60-80d) -->
+<!-- AUTHORED-BY Claude Opus 5.5 (L2 S1) -->
 
 # @jeswr/app-agent-daemon
 
@@ -705,6 +706,140 @@ finished on the pod after its approval expired, and whose local `approved` recor
 not written, asks the owner again; the daemon does not read memory to detect it. Memory outcomes never fence outbound effects: failed and
 quarantined records are logged as a count, without record content.
 
+#### The owner's `/remember` command
+
+`createRememberCommand({ memory, ownerWebId })` returns `handle(turn)`, the DESIGN §7
+path by which an owner's typed `/remember <fact>` becomes a pending `remember`
+proposal. `turn` is `{ url, author, text }`: the conversation turn's resource URL, the
+writer the host verified (never a value read from the turn's own content) and its
+text. `handle`:
+
+- returns `undefined` unless `author` is exactly `ownerWebId` and `text` starts with
+  `/remember` followed by whitespace or the end of the text (no leading space;
+  `/rememberance` is not the command);
+- rejects, writing nothing, when no visible character follows the command (whitespace,
+  zero-width and other format characters do not count); when the fact holds a control
+  character other than tab, carriage return or line feed, or a bidirectional override or
+  isolate (U+202A–U+202E, U+2066–U+2069); or when the trimmed fact is longer than
+  `MAX_REMEMBER_FACT_LENGTH` (300) code points, the limit `@jeswr/pkg-memory` puts on the
+  origin quote, which is the whole fact;
+- otherwise calls `memory.proposeRemember` with a `preference` fact
+  (`propertyID: "note"`, the trimmed text after the command), category
+  `pd:Preference` (the default recall scope) and origin
+  `{ kind: "owner-conversation", source: turn.url, quote: <the same text> }`, so the
+  nanopublication is `pkg:SelfReportedExplicit`. The proposal is staged in
+  `memory/pending/` and queued through `createAgentMemory`'s `queueApproval`; it is
+  promoted only by the settlement above;
+- returns the first proposal for a repeated turn URL, including a concurrent one,
+  and rejects the same URL with different text. The record lives in the process and
+  keeps the most recent `maxTurns` settled URLs (default 1024; a proposal still in
+  flight is never evicted): across a restart the host must not hand the same turn over
+  again (keep a checkpoint, as ingest does).
+
+Failures. `createAgentMemory` writes the pending resource first and then calls
+`queueApproval`, with no rollback. `handle` passes no `idempotencyKey`, so the file name
+is random: a queue failure leaves a staged resource that no queue record points at, and
+a retry of the turn would stage a second one. (A keyed call, as the daemon's
+conversation watcher makes, finds the resource it staged before instead.) Build the memory with `queueApproval: guardRememberQueue(queue)`: the guard
+turns a queue rejection into a `RememberNotQueuedError` whose `pending` names the staged
+resource (`proposal` is the full proposal, `cause` the queue's error). `handle` keeps that
+rejection, so a repeat of the turn rejects with the same error and stages nothing; the
+host queues the named proposal again or deletes the resource. Any other failure is
+forgotten so the host can retry the turn. Without the guard a queue failure is not
+recognised and a retry stages a second pending resource.
+
+`ownerWebId` must be the value `createAgentMemory` was built with. Memory does not expose
+its owner, so the command cannot check: a host that passed two different values would
+gate on one identity and write `pkg:SelfReportedExplicit` claims about the other. Build
+both from one configuration field.
+
+Only the host calls `handle`, with turns it read from the owner's conversation. Model
+output, tool arguments and inbound messages must never reach it.
+
+The daemon's conversation watcher ([Owner conversations](#owner-conversations-a-018))
+answers `/remember` turns itself rather than through `handle`, because it keeps its own
+per-turn replay record. It uses the same helpers from `src/remember-command.ts`: `checkRememberFact` for the
+checks above (a refused fact gets a reply saying why, and nothing is staged) and
+`rememberClaim` for the claim (`propertyID: "note"`), adding the owner turn's result key
+as `idempotencyKey`. No production host constructs `createAgentMemory` yet, so the
+one-time `importCommunicationRules` call (idempotent, restart- and concurrency-safe in
+`@jeswr/agent-memory`) waits for the host that does.
+
+## Owner conversations (A-018)
+
+The suite's conversation view writes owner turns as numbered, immutable resources
+(`agent/conversations/<id>/<n>.ttl`, created with `If-None-Match: *`). When the gateway
+offers `proposer.converse` (as `createGateway` does), the daemon answers them in its main
+loop, after the account passes and before the outbox runs, under the same lease and gate
+ordering as channel ingest. The notification subscription includes `conversations/`; a
+change notified there ends the loop's pause. Solid container notifications cover membership
+only, so a new conversation wakes the loop at once, but a follow-up turn in an existing
+conversation changes `conversations/<id>/`, not `conversations/`, and is picked up by the
+next poll (at most 30 seconds) unless the server reports it.
+
+- **Which turns.** Only turns stored at their own URL in their own conversation inside the
+  owner-only workspace, attributed to the owner WebID in the `owner` role, are answered.
+  Agent turns count as context only when attributed to the agent WebID in the `agent` role.
+  Every other record (another attribution, a role it may not take, a moved or malformed
+  resource) is neither context nor answered. A conversation is answered when its newest kept
+  turn is an owner turn.
+- **Authority.** Turn text is a request to the model, never authority. The model gets the
+  last 20 kept turns (earlier ones cut to 2,000 characters) through `proposer.converse`,
+  which has the Proposer's tools (`pod_read`, `pod_search`, `memory_recall`, `propose`) plus
+  a `reply` tool. Its proposals take exactly the channel path: gate release, projection,
+  preview and terms checks, refusal decisions, publication under `proposals/` and audit.
+  An `ingest` audit record names the owner turn's digest and the conversation, by digest
+  (`urn:sha256:…` of its URL) as channel threads are, so a shared audit trail does not
+  reveal conversation ids.
+- **Reply.** One agent turn per owner turn, written at the next free number with
+  `refersToProposal` listing the published (not refused) proposals. A model failure writes
+  no turn and no cached result; its call counters are audited, and the turn is retried at
+  most three times in a five-minute window. Once those attempts are spent, a
+  `conversation` audit record (`status: not-sent`, `reason: retry-budget-exhausted`)
+  records the give-up; five minutes after the first failure the budget is renewed and the
+  turn is tried again, for at most four windows (twelve model calls); after that the turn
+  is left until a new owner turn or a restart. Calls whose output fails validation are
+  audited before the error is raised. A give-up in a later window repeats the same record
+  id, which the audit treats as a replay.
+- **Failure isolation.** A failure in one conversation (a pod read, a publication
+  invariant, a malformed name) is logged, counted against that turn's three attempts (or,
+  before a turn is known, the conversation listing's, also renewed after five minutes) and
+  does not stop the pass or the outbox that follows it. Audit and gate failures (gate
+  release, its audit record, the projection that signs, a projection whose terms differ
+  from the released proposal) still end the session.
+- **Polling cost.** The result cache is checked before any context turn is read. A
+  conversation with nothing left to do is remembered with its newest turn number and its
+  container's modified time: while the listing shows the same time (trusted only when it
+  was at least 2 seconds old when seen), it is skipped without a request, for up to five
+  minutes; otherwise its turns are listed, and read only if a new one appeared. A change
+  notification or resync stops trusting the remembered time. A newest turn that read as
+  missing or malformed is not remembered, so it is read again. At most 32 conversations are
+  listed per pass: never-seen ones first, then changed ones (newest first), then the rest,
+  least recently checked first, so on a server whose listings give no modified times every
+  conversation is still listed within a few passes.
+- **Idempotency.** The reply is cached with the proposal result (`ProposalResults`, keyed
+  by the owner turn's URL and digest) before any proposal, audit record or turn escapes, and
+  marked written afterwards, so a crash replays without a second model call. A 412 on the
+  numbered name re-lists the conversation, as the suite's `appendOwnerTurn` does.
+  `/remember` passes the same key to `proposeRemember` as its idempotency key, so a crash
+  between staging and caching the result finds the staged memory on replay instead of
+  staging a second one. If a newer
+  owner turn appeared meanwhile, the stale reply is not written (its proposals stay in the
+  approvals queue) and the newer turn is answered on the next pass with the older one as
+  context.
+- **Halt.** Nothing is answered while the executor reports `stopped`, and the status is
+  checked again after the model returns (before any proposal is released) and right before
+  each turn is written.
+- **Commands.** `/remember <text>` makes no model call. It applies the `/remember`
+  command's checks (`checkRememberFact`: something visible, no control or bidirectional
+  override characters, at most 300 code points) and replies with the reason when one
+  fails. Otherwise it stages the command's claim (`rememberClaim`: a `preference` fact with
+  `propertyID: "note"`, `pd:Preference`, origin `owner-conversation` quoting the fact)
+  through `DaemonOptions.conversationMemory.proposeRemember`, whose `queueApproval` should
+  be the `createRememberApprovals` queue above, and replies that it awaits approval.
+  Without `conversationMemory` it replies that memory is not set up. `/propose <text>` tells the model
+  a proposal is expected. `/stop` is not answered: the suite signs the Halt itself.
+
 ## Stop and resume
 
 The settings button and status menu write an owner-signed Halt to `agent/control/`.
@@ -896,6 +1031,10 @@ docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges a
 The [D-2 spending-limit demo](demos/README.md) exercises hostile email and A2A
 fixtures, Transfer prohibition, cumulative GBP 30/day soft caps and printed audit
 evidence against local CSS. Run it with `pnpm --filter @jeswr/app-agent-daemon run demo:d2`.
+The [D-1 mortgage demo](demos/README.md#d-1-structured-bindings-vs-a-browser-agent-a-039--sst-8ru)
+runs the same synthetic quote-and-booking task over A2A and email-MIME bindings and through
+a scripted Playwright browser agent, then compares their `awp stats` exports. Run it with
+`pnpm --filter @jeswr/app-agent-daemon run demo:d1`. Its fake-provider numbers are not measurements.
 
 <!-- AUTHORED-BY Codex GPT-6 -->
 

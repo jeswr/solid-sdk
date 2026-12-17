@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Sonnet 5.5
+// AUTHORED-BY Claude Opus 5.5
 import { checkOwnerOnly, checkOwnerOnlyAuto } from "@jeswr/pod-access";
 import { expect, test } from "vitest";
 import { container, text } from "../src/case-helpers.js";
@@ -7,8 +8,8 @@ import { cssAcpTarget } from "../src/targets/css.js";
 // Opt-in, socket-based. CSS in its ACP configuration advertises ACRs with rel="acl" too and
 // accepts any RDF there. A WAC-shaped "owner only" document in a note's ACR grants nothing,
 // while an ancestor's public member policy still applies: the note is publicly readable and
-// must never be reported private. CSS-ACP sends no WAC-Allow header, which is why it cannot be
-// mistaken for a WAC server.
+// must never be reported private. Discovery reports ACP for this pod, and the WAC-shaped document
+// itself shows no WAC evidence, so neither route can mistake it for a WAC server.
 test("a WAC-shaped owner-only ACR under a public member policy is never private", async () => {
   const running = await cssAcpTarget.start();
   try {
@@ -51,9 +52,21 @@ test("a WAC-shaped owner-only ACR under a public member policy is never private"
     const auto = await checkOwnerOnlyAuto(options);
     expect(auto.private).toBe(false);
     expect(auto.detected).toEqual({ model: "undecided", reason: "no-wac-evidence" });
-    expect(await checkOwnerOnly({ ...options, accessModel: "wac" })).toMatchObject({
+    // Discovery classifies CSS's rel="acl" target as an ACR (sst-2c9b), so a caller that insists
+    // on WAC contradicts the pod: a typed error, never a private verdict.
+    expect(running.storage.features.accessControl).toMatchObject({
+      state: "available",
+      detail: { model: "acp" },
+    });
+    await expect(checkOwnerOnly({ ...options, accessModel: "wac" })).rejects.toMatchObject({
+      name: "OwnerOnlyConflictError",
+      aspect: "model",
+    });
+    // The discovered model without a dialect cannot be read; with the CSS dialect the
+    // public member policy is found. Neither route reports the note private.
+    expect(await checkOwnerOnly(options)).toMatchObject({ private: false });
+    expect(await checkOwnerOnly({ ...options, acpDialect: "css" })).toMatchObject({
       private: false,
-      reasons: [{ reason: "no-wac-evidence" }],
     });
   } finally {
     await running.stop();

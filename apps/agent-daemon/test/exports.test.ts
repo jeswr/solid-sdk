@@ -35,8 +35,10 @@ it.each(entries)("resolves implemented %s exports", (subpath, target) => {
     subpath === "."
       ? [
           "HEARTBEAT_MS",
+          "MAX_REMEMBER_FACT_LENGTH",
           "POLL_MS",
           "PodWorkspace",
+          "RememberNotQueuedError",
           "TaskRecorder",
           "addTrustRegister",
           "addTrustRoot",
@@ -54,7 +56,9 @@ it.each(entries)("resolves implemented %s exports", (subpath, target) => {
           "createLocalState",
           "createProcessLease",
           "createRememberApprovals",
+          "createRememberCommand",
           "createRuntimeMemory",
+          "guardRememberQueue",
           "initGate",
           "installLaunchd",
           "launchdPlist",

@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 "use client";
+import { useT } from "@jeswr/suite-i18n/react";
 import { digestGroupKey } from "@jeswr/suite-sdk/digest";
 import { Button } from "@jeswr/suite-ui";
 import { useId } from "react";
@@ -27,6 +28,7 @@ export function summaryItems(
 }
 
 export function SummaryCard() {
+  const t = useT();
   const digest = useNotificationDigest();
   const { items, markRead, markManyRead } = useNotifications();
   const id = useId();
@@ -36,11 +38,11 @@ export function SummaryCard() {
   const byId = new Map(included.map((n) => [n.id, n]));
   return (
     <section className={styles.summary} aria-labelledby={id}>
-      <h3 id={id}>Summary</h3>
+      <h3 id={id}>{t("notifications.summary")}</h3>
       <p>{digest.headline}</p>
       {digest.sections.map((section) => (
         <div key={section.app}>
-          <h4>{section.app === "agent" ? "Your agent" : section.app}</h4>
+          <h4>{section.app === "agent" ? t("notifications.yourAgent") : section.app}</h4>
           <ul>
             {section.items.map((item) => {
               const target = item.notificationIds.find((key) => byId.has(key));
@@ -58,14 +60,14 @@ export function SummaryCard() {
           </ul>
         </div>
       ))}
-      {digest.omitted > 0 && <p>{digest.omitted} more notifications in the tray</p>}
+      {digest.omitted > 0 && <p>{t("notifications.omitted", { count: digest.omitted })}</p>}
       <Button
         variant="outline"
         size="sm"
         disabled={!included.some((n) => !n.read)}
         onClick={() => void markManyRead(included.map((n) => n.id))}
       >
-        Mark all as read
+        {t("notifications.summaryMarkAll")}
       </Button>
     </section>
   );

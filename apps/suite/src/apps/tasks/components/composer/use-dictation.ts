@@ -1,14 +1,25 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5
 "use client";
 import { useLayoutEffect, useRef, useState } from "react";
 import {
+  dictationSupported,
   type LocalRecognizer,
   localDictation,
   type SpeechWindow,
 } from "../../lib/compose/dictation";
 
+const UNAVAILABLE = "Dictation is unavailable. Try again or type your task.";
+export const DICTATION_UNSUPPORTED =
+  "Dictation isn't available for your language on this device. Type your task.";
+
 export function useDictation(onTranscript: (text: string) => void) {
-  const [create, setCreate] = useState<() => LocalRecognizer>();
+  const [supported, setSupported] = useState(false);
+  const create = useRef<() => LocalRecognizer>(undefined);
+  const starting = useRef(false);
+  const mounted = useRef(true);
+  // Bumped by cancel, so a probe that resolves after Escape or saving starts nothing.
+  const epoch = useRef(0);
   const [listening, setListening] = useState(false);
   const [message, setMessage] = useState("");
   const active = useRef<LocalRecognizer>(null);
@@ -17,34 +28,52 @@ export function useDictation(onTranscript: (text: string) => void) {
     receive.current = onTranscript;
   }, [onTranscript]);
   useLayoutEffect(() => {
-    if (process.env.NEXT_PUBLIC_SUITE_TARGET === "native") return;
-    let mounted = true;
-    void localDictation(window as SpeechWindow, navigator.language).then((factory) => {
-      if (mounted && factory) setCreate(() => factory);
-    });
+    mounted.current = true;
+    // No probe here: only a synchronous check that an on-device recogniser exists.
+    if (process.env.NEXT_PUBLIC_SUITE_TARGET !== "native")
+      setSupported(dictationSupported(window as SpeechWindow));
     return () => {
-      mounted = false;
+      mounted.current = false;
       const recognition = active.current;
       active.current = null;
       recognition?.abort();
     };
   }, []);
   function cancel() {
+    epoch.current++;
     const recognition = active.current;
     active.current = null;
     recognition?.abort();
     setListening(false);
     setMessage("");
   }
-  function toggle() {
-    if (!create) return;
-    try {
-      if (active.current) {
+  async function toggle() {
+    if (!supported || starting.current) return;
+    if (active.current) {
+      try {
         active.current.stop();
+      } catch {
+        cancel();
+        setMessage(UNAVAILABLE);
+      }
+      return;
+    }
+    setMessage("");
+    if (!create.current) {
+      starting.current = true;
+      const started = epoch.current;
+      const factory = await localDictation(window as SpeechWindow, navigator.language);
+      starting.current = false;
+      if (!mounted.current || started !== epoch.current) return;
+      if (!factory) {
+        setSupported(false);
+        setMessage(DICTATION_UNSUPPORTED);
         return;
       }
-      setMessage("");
-      const recognition = create();
+      create.current = factory;
+    }
+    try {
+      const recognition = create.current();
       active.current = recognition;
       setListening(true);
       recognition.onresult = ({ results }) => {
@@ -74,8 +103,14 @@ export function useDictation(onTranscript: (text: string) => void) {
       recognition.start();
     } catch {
       cancel();
-      setMessage("Dictation is unavailable. Try again or type your task.");
+      setMessage(UNAVAILABLE);
     }
   }
-  return { available: Boolean(create), listening, message, toggle, cancel };
+  return {
+    available: supported,
+    listening,
+    message,
+    toggle: () => void toggle(),
+    cancel,
+  };
 }

@@ -101,7 +101,9 @@ describe("onboarding profile editor", () => {
   it("uploads a photo beside the profile and links it", async () => {
     const f = server();
     const editor = await loadProfileEditor(account, f.fetch, { now: () => 42 });
-    await editor.uploadPhoto?.(new File(["x"], "me.png", { type: "image/png" }));
+    await expect(
+      editor.uploadPhoto?.(new File(["x"], "me.png", { type: "image/png" })),
+    ).resolves.toMatch(/photo-/);
     expect(f.puts[0]?.url).toBe("https://pods.example/sam/profile/photo-42.png");
     expect(f.puts[0]?.headers.get("if-none-match")).toBe("*");
     const quads = await written(f.puts[1]);

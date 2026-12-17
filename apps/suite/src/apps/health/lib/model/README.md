@@ -40,8 +40,9 @@ read aliases come from `@jeswr/suite-vocab`. The original deployable is unchange
   parent for container writes). After every document write the stored version is confirmed
   with `confirmPrivateWrite`, bound to the write's strong ETag; on refusal only a file this
   write created (201) is deleted, with If-Match. Refusals are `HealthPrivacyError` (`unwritten`
-  before a write, `removed` after one). A missing resource's own pre-provisioned ACL is read
-  only after the write, by the confirmation. Each mutation uses `If-None-Match: *` or a strong ETag. Conflicts surface as
+  before a write, `removed` after one). A missing resource's own pre-provisioned ACL, named the
+  way its container names its own, must be absent or owner-only before the write too
+  (`checkPresetAccess`, sst-88cf); the confirmation still checks the stored version. Each mutation uses `If-None-Match: *` or a strong ETag. Conflicts surface as
   `HealthIoError` with status 412; read errors retain `RdfFetchError` status. Missing list/shard
   documents are empty; other errors propagate. `write()` is the low-level conditional writer for
   existing paths and caller-batched documents; initialize containers before creating documents.

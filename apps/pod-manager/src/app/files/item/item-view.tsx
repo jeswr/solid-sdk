@@ -23,7 +23,6 @@ import {
   Loader2,
   Trash2,
 } from "lucide-react";
-import { toast } from "sonner";
 import {
   asContainerUrl,
   breadcrumbs,
@@ -44,6 +43,7 @@ import {
   Badge,
   Button,
   Skeleton,
+  toast,
 } from "@jeswr/suite-ui";
 
 export function FileItemView() {

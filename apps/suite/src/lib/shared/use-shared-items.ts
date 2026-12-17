@@ -3,22 +3,43 @@
 "use client";
 import {
   mergeSharedItems,
-  readSharedInbox,
-  type SharedInboxFailure,
   type SharedItem,
   sharedHiddenAt,
   sharedItemsFromInbox,
   visibleSharedItems,
 } from "@jeswr/suite-sdk/shared";
 import { NS } from "@jeswr/suite-vocab";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { drivePreferencesKey, useDrivePreferences } from "@/apps/drive/state/prefs";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useDrivePreferences } from "@/apps/drive/state/prefs";
 import { removeSharedProjectForAccount, sharedProjectsKey } from "@/apps/tasks/state/preferences";
 import { parseSharedProjects } from "@/apps/tasks/state/preferences-reducer";
 import type { PodSession } from "@/lib/session/pod-session";
-import { useHiddenSharedItems } from "./hidden";
+import { clearHiddenSharedForAccount, useHiddenSharedItems } from "./hidden";
+import { sharedInboxStore } from "./inbox-store";
 import { openedSharedItems } from "./items";
 
+function sharedProjects(webId: string): SharedItem[] {
+  try {
+    return parseSharedProjects(localStorage.getItem(sharedProjectsKey(webId))).map(
+      (project): SharedItem => ({
+        url: project.url,
+        name: project.title,
+        app: "tasks",
+        kind: "task-list",
+        source: "app",
+        rdfTypes: [`${NS.WF}Tracker`],
+      }),
+    );
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Shared with me for one session: the session's single inbox read (`sharedInboxStore`), Drive's
+ * opened shares and Tasks' shared projects, less local hides. Tasks project changes are local
+ * preferences and never re-read the inbox.
+ */
 export function useSharedItems(session: PodSession) {
   const active = useRef<PodSession | null>(null);
   useLayoutEffect(() => {
@@ -29,98 +50,38 @@ export function useSharedItems(session: PodSession) {
   }, [session]);
   const [prefs] = useDrivePreferences(session.webId);
   const { hidden, remove } = useHiddenSharedItems(session.webId);
-  const [version, setVersion] = useState(0);
-  const [snapshot, setSnapshot] = useState<{
-    session: PodSession;
-    items: SharedItem[];
-    projects: SharedItem[];
-    /** Why the inbox could not be read; absent when it was read (even if empty). */
-    failure?: SharedInboxFailure;
-    /** The inbox is larger than the bound read: older announcements may be missing. */
-    truncated?: { limit: number };
-  }>();
+  const store = sharedInboxStore(session);
+  const read = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
+  const [projectsVersion, setProjectsVersion] = useState(0);
   useEffect(() => {
-    void version;
-    const controller = new AbortController();
-    const transport =
-      (fetchImpl: typeof fetch): typeof fetch =>
-      (input, init) => {
-        controller.signal.throwIfAborted();
-        const signal = init?.signal
-          ? AbortSignal.any([controller.signal, init.signal])
-          : controller.signal;
-        return fetchImpl(input, { ...init, signal });
-      };
-    // Credentials only reach the user's storage; a WebID elsewhere is read credential-free.
-    const publicFetch = session.mode === "demo" ? undefined : session.publicFetch;
-    let generation = 0;
-    const load = async () => {
-      const current = ++generation;
-      const projects = (() => {
-        try {
-          return parseSharedProjects(localStorage.getItem(sharedProjectsKey(session.webId))).map(
-            (project): SharedItem => ({
-              url: project.url,
-              name: project.title,
-              app: "tasks",
-              kind: "task-list",
-              source: "app",
-              rdfTypes: [`${NS.WF}Tracker`],
-            }),
-          );
-        } catch {
-          return [];
-        }
-      })();
-      try {
-        const result = await readSharedInbox({
-          webId: session.webId,
-          storageUrl: session.storageUrl,
-          fetch: transport(session.fetch),
-          ...(publicFetch ? { publicFetch: transport(publicFetch) } : {}),
-          signal: controller.signal,
-        });
-        const items =
-          result.status === "ok"
-            ? sharedItemsFromInbox(result.notifications, { storageUrl: session.storageUrl })
-            : [];
-        if (!controller.signal.aborted && current === generation)
-          setSnapshot({
-            session,
-            items,
-            projects,
-            ...(result.status === "failed" ? { failure: result.reason } : {}),
-            ...(result.status === "ok" && result.truncated
-              ? { truncated: { limit: result.limit } }
-              : {}),
-          });
-      } catch {
-        if (!controller.signal.aborted && current === generation)
-          setSnapshot({ session, items: [], projects, failure: "network" });
-      }
-    };
-    void load();
-    const refresh = () => {
-      void load();
-    };
-    const unsubscribe = session.subscribe(refresh);
+    const bump = () => setProjectsVersion((value) => value + 1);
     const storageChange = (event: StorageEvent) => {
-      if (
-        event.key === sharedProjectsKey(session.webId) ||
-        event.key === drivePreferencesKey(session.webId)
-      )
-        refresh();
+      if (event.key === sharedProjectsKey(session.webId)) bump();
     };
     window.addEventListener("storage", storageChange);
-    window.addEventListener("suite-shared-change", refresh);
+    window.addEventListener("suite-shared-change", bump);
     return () => {
-      controller.abort();
-      unsubscribe();
       window.removeEventListener("storage", storageChange);
-      window.removeEventListener("suite-shared-change", refresh);
+      window.removeEventListener("suite-shared-change", bump);
     };
-  }, [session, version]);
-  const current = snapshot?.session === session ? snapshot : undefined;
+  }, [session.webId]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the version marks a Tasks change.
+  const projects = useMemo(() => sharedProjects(session.webId), [session.webId, projectsVersion]);
+  const items = useMemo(
+    () =>
+      read?.status === "ok"
+        ? sharedItemsFromInbox(read.notifications, { storageUrl: session.storageUrl })
+        : [],
+    [read, session.storageUrl],
+  );
+  const current = read
+    ? {
+        items,
+        projects,
+        ...(read.status === "failed" ? { failure: read.reason } : {}),
+        ...(read.status === "ok" && read.truncated ? { truncated: { limit: read.limit } } : {}),
+      }
+    : undefined;
   const merged = mergeSharedItems(
     current?.items ?? [],
     openedSharedItems(prefs.openedShared),
@@ -133,14 +94,24 @@ export function useSharedItems(session: PodSession) {
     failure: current?.failure,
     truncated: current?.truncated,
     storageUrl: session.storageUrl,
-    remove: (url: string) => {
-      if (active.current !== session) return;
+    /** True when the removal was a local hide, which `restore` can undo. */
+    remove: (url: string): boolean => {
+      if (active.current !== session) return false;
       // Tasks owns the forget + preference removal flow for its own Shared with me list only;
       // every other record, whatever its app label, is a local hide.
-      if (current?.projects.some((project) => project.url === url))
+      if (current?.projects.some((project) => project.url === url)) {
         removeSharedProjectForAccount(session.webId, url);
-      else remove(url, sharedHiddenAt(merged.find((item) => item.url === url)));
+        return false;
+      }
+      remove(url, sharedHiddenAt(merged.find((item) => item.url === url)));
+      return true;
     },
-    refresh: () => setVersion((value) => value + 1),
+    /** Undo a local hide (a Tasks project's removal is Tasks' own flow and is not undone here). */
+    restore: (url: string) => {
+      if (active.current === session) clearHiddenSharedForAccount(session.webId, url);
+    },
+    refresh: () => {
+      void store.refresh();
+    },
   };
 }

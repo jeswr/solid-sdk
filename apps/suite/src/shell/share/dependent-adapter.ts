@@ -176,9 +176,9 @@ export class DependentSharingAdapter implements SharingAdapter {
     for (const [url, current] of states) {
       for (const reader of readers)
         if (!current.people.some((person) => person.webId === reader.webId))
-          await this.access.setPerson(url, reader.webId, "viewer");
+          await this.access.setPerson(url, reader.webId, "viewer", { signal });
       if (target.general.mode === "link" && current.general.mode === "restricted")
-        await this.access.setGeneral(url, { mode: "link", role: "viewer" });
+        await this.access.setGeneral(url, { mode: "link", role: "viewer" }, { signal });
     }
   }
 
@@ -251,7 +251,9 @@ export class DependentSharingAdapter implements SharingAdapter {
     this.assertReady(url);
     if ((role !== null && !listedRole(role)) || opts?.expires || opts?.purpose)
       throw new ShareError("unsupported");
-    const signal = newSignal();
+    // A cancelled grant stops before its next write. A revocation, once its target write has
+    // started, still narrows every dependent so no linked access is left behind.
+    const signal = opts?.signal ?? newSignal();
     const state = await this.loadTarget(url, signal);
     const existing = state.people.find((person) => person.webId === webId);
     if (existing?.role === "owner" || existing?.inherited) throw new ShareError("forbidden");
@@ -261,12 +263,12 @@ export class DependentSharingAdapter implements SharingAdapter {
       if (opts?.narrowOnly) throw new ShareError("would-grant");
       const people = state.people.filter((person) => person.webId !== webId);
       await this.widenDependents({ ...state, people: [...people, { webId, role }] }, signal);
-      await this.access.setPerson(url, webId, role);
+      await this.access.setPerson(url, webId, role, { signal });
       return;
     }
     await this.narrow(
       `person:${webId}`,
-      () => this.access.setPerson(url, webId, role, { narrowOnly: true }),
+      () => this.access.setPerson(url, webId, role, { narrowOnly: true, signal }),
       (current) => {
         const person = current.people.find((entry) => entry.webId === webId);
         return !person || (role !== null && shareRoleRank[person.role] <= shareRoleRank[role]);
@@ -280,7 +282,7 @@ export class DependentSharingAdapter implements SharingAdapter {
     const roleOk = general.role === undefined || listedRole(general.role as ShareRole);
     if ((general.mode !== "restricted" && general.mode !== "link") || !roleOk)
       throw new ShareError("unsupported");
-    const signal = newSignal();
+    const signal = opts?.signal ?? newSignal();
     const state = await this.loadTarget(url, signal);
     const rank = (access: SharingState["general"]) => shareRoleRank[access.role ?? "viewer"];
     const widens =
@@ -289,12 +291,12 @@ export class DependentSharingAdapter implements SharingAdapter {
     if (widens) {
       if (opts?.narrowOnly) throw new ShareError("would-grant");
       await this.widenDependents({ ...state, general }, signal);
-      await this.access.setGeneral(url, general);
+      await this.access.setGeneral(url, general, { signal });
       return;
     }
     await this.narrow(
       "general",
-      () => this.access.setGeneral(url, general, { narrowOnly: true }),
+      () => this.access.setGeneral(url, general, { narrowOnly: true, signal }),
       (current) =>
         current.general.mode === "restricted" ||
         (general.mode === "link" &&

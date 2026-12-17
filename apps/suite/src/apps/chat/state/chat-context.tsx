@@ -74,7 +74,10 @@ interface ChatContextValue {
   details: boolean;
   setDetails: (open: boolean) => void;
   currentRoom: string | undefined;
-  setCurrentRoom: (url: string | undefined) => void;
+  /** Also takes an updater, so a room view clears only its own URL on unmount (#620 F5). */
+  setCurrentRoom: (
+    url: string | undefined | ((current: string | undefined) => string | undefined),
+  ) => void;
 }
 const Context = createContext<ChatContextValue | null>(null);
 export function ChatProvider({ session, children }: { session: ChatSession; children: ReactNode }) {

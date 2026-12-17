@@ -105,12 +105,14 @@ test("recent searches and hint dismissal persist and can be cleared", async ({ p
   await expect(page.getByText("Searching your saved copies", { exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Dismiss search hint" })).toHaveCount(0);
   await input.fill("");
-  // Recent searches belong to the signed-in (demo) account, never to the device.
+  // The component fixture renders search with no signed-in account, so the list has the
+  // unscoped key; the shell, which shows search only when signed in, keys it per account
+  // (test/shell-settings-effects.test.ts).
   const recentKeys = () =>
     page.evaluate(() =>
       Object.keys(localStorage).filter((key) => key.startsWith("suite.recentSearches.v1")),
     );
-  expect(await recentKeys()).toEqual(["suite.recentSearches.v1.demo"]);
+  expect(await recentKeys()).toEqual(["suite.recentSearches.v1"]);
   await page.getByRole("button", { name: "Clear recent searches" }).click();
   expect(await recentKeys()).toEqual([]);
   await expect(page.getByRole("listbox")).toHaveCount(0);

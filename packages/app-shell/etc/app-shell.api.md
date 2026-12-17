@@ -50,6 +50,7 @@ export interface AppFrameProps {
         product: string;
         kind: string;
         podRootAsCode?: boolean;
+        requiresStorage?: boolean;
     };
 }
 

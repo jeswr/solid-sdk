@@ -5,7 +5,16 @@
 import { randomUUID } from "node:crypto";
 import { accessible, cssAccount, expect, signedOutTest as test } from "./fixtures";
 
+// next dev compiles a route on its first visit; the hand-off to /onboarding is a client
+// navigation that otherwise waits on that cold compile inside the test's budget.
+test.beforeAll(async ({ request }) => {
+  for (const path of ["/signup", "/onboarding"])
+    expect((await request.get(path)).status()).toBe(200);
+});
+
 test("scenario 3: signup creates a real account and reaches onboarding", async ({ page }) => {
+  // Account creation, a provider login popup, two axe checks and three navigations.
+  test.setTimeout(180_000);
   const { issuer } = cssAccount("alice");
   const username = `new-${randomUUID().slice(0, 8)}`;
   const password = "signup-css-password-123!";

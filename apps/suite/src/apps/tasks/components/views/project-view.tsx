@@ -33,6 +33,7 @@ import { NoTaskMatches } from "../view-search";
 import { projectHref, useViewMode } from "../view-toggle";
 import { GroupedTasks } from "./grouped-tasks";
 import { ProjectError } from "./project-error";
+import { ProjectForbidden } from "./project-forbidden";
 
 export function ProjectView({
   projectUrl,
@@ -178,11 +179,8 @@ export function ProjectView({
                 if (url) void tasks.cache.retryProject(url);
               }}
             >
-              {classifyError(load.error) === "forbidden" && (
-                <>
-                  <p>You no longer have access to {title}</p>
-                  <p>Ask the owner to share this project</p>
-                </>
+              {classifyError(load.error) === "forbidden" && url && (
+                <ProjectForbidden url={url} title={title} />
               )}
             </ProjectError>
           ) : !project && tasks.status === "ready" ? (

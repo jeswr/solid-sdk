@@ -130,6 +130,16 @@ function GrantDetails({
   );
 }
 
+const UNSUPPORTED = "This storage doesn't support changing access here yet";
+const LWS_REMOVAL =
+  "Removing access granted on this storage isn't available here yet; you can change when it ends";
+
+/** Why a line's access can't be removed from this page at all, or "". */
+function removalBlocked(line: PermissionLine): string {
+  if (line.resources.some((r) => r.system === "acp")) return UNSUPPORTED;
+  return line.resources.some((r) => r.system === "lws") ? LWS_REMOVAL : "";
+}
+
 /** Shared by the list and full-page detail, including the exact switch label. */
 export function PermissionLines({
   row,
@@ -157,12 +167,14 @@ export function PermissionLines({
         const accessLabel = `${label}${scopeLabel ? ` · ${scopeLabel}` : ""} for ${name}`;
         // Offline and unsupported lines are truly disabled. A save in flight only marks
         // controls aria-disabled, so the focused switch or Undo keeps keyboard focus.
-        const blocked = !binding.online
-          ? "Reconnect to change access"
-          : line.resources.some((r) => r.system === "acp")
-            ? "This storage doesn't support changing access here yet"
-            : "";
+        const offline = !binding.online ? "Reconnect to change access" : "";
+        const blocked = offline || removalBlocked(line);
         const reason = blocked || (binding.busy ? "Saving access changes" : "");
+        // An LWS line can't be removed here, but its end date can still change.
+        const durationReason =
+          offline ||
+          (line.resources.some((r) => r.system === "acp") ? UNSUPPORTED : "") ||
+          (binding.busy ? "Saving access changes" : "");
         return (
           <section className="hm-permission-line" key={line.key} aria-label={accessLabel}>
             <div className="hm-permission-line-main">
@@ -179,7 +191,7 @@ export function PermissionLines({
                     label={label}
                     name={name}
                     caps={binding.caps}
-                    reason={reason}
+                    reason={durationReason}
                     onChange={binding.changeDuration}
                   />
                 )}
@@ -271,12 +283,9 @@ export function PermissionAccessRow({
   }, []);
   const name = agentName(row);
   const pseudo = row.kind === "public" || row.kind === "authenticated";
-  const unsupported = row.lines.some((line) => line.resources.some((r) => r.system === "acp"));
   const blocked = !binding.online
     ? "Reconnect to change access"
-    : unsupported
-      ? "This storage doesn't support changing access here yet"
-      : "";
+    : (row.lines.map(removalBlocked).find(Boolean) ?? "");
   const reason = blocked || (binding.busy ? "Saving access changes" : "");
   const active = row.lines.filter((line) => !binding.removed[line.key]);
   const allCopy = revokeCopy({ ...row, lines: active }, storage);

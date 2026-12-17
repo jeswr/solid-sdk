@@ -1,11 +1,73 @@
 // AUTHORED-BY GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 import { discardBody, httpUrl, request } from "./http.js";
+import { parseLinkHeaders } from "./link.js";
 import { parseProbeHeaders } from "./probe-headers.js";
 import type { ProbeResult, ResolveOptions } from "./types.js";
+import { ACP } from "./vocab.js";
+
+type Transport = Pick<ResolveOptions, "fetch" | "signal">;
+
+/** Parse one response's capability headers and release its body. */
+async function observe(url: string, response: Response, now: () => number) {
+  const headers: [string, string][] = [];
+  response.headers.forEach((value, name) => {
+    headers.push([name, value]);
+  });
+  const result = parseProbeHeaders(url, headers, now());
+  await discardBody(response);
+  return result;
+}
+
+const hasAccessLink = (result: ProbeResult) =>
+  result.aclLink !== undefined || result.acpLink !== undefined;
 
 /**
- * Probe a Solid root with OPTIONS, falling back to HEAD if OPTIONS is unsupported
- * or its transport fails. Reads permission headers even on a denied HEAD response.
+ * Classify a `rel="acl"` target by its own HEAD response (sst-2c9b). CSS 7 links an ACP ACR with
+ * `rel="acl"`, as WAC servers link an ACL; the ACR answers (even 401) with
+ * `Link: <acp:AccessControlResource>; rel="type"`. Fails closed: a target on another origin is
+ * never requested, and a redirect, transport failure or unexpected status leaves it unverified.
+ */
+async function classifyAclTarget(
+  probed: string,
+  target: string,
+  transport: Transport,
+): Promise<NonNullable<ProbeResult["aclLinkType"]>> {
+  let url: URL;
+  try {
+    url = httpUrl(target);
+  } catch {
+    return "unverified";
+  }
+  if (url.origin !== new URL(probed).origin) return "unverified";
+  let response: Response;
+  try {
+    response = await request(url.href, transport, { method: "HEAD" });
+  } catch (error) {
+    if (transport.signal?.aborted) throw error;
+    return "unverified";
+  }
+  await discardBody(response);
+  const typed = parseLinkHeaders(response.headers.get("link"), url.href).some(
+    (link) =>
+      link.context === url.href &&
+      link.rel.includes("type") &&
+      link.target === ACP.AccessControlResource,
+  );
+  if (typed) return "acr";
+  const { status } = response;
+  return (status >= 200 && status < 300) || status === 401 || status === 403 ? "acl" : "unverified";
+}
+
+/**
+ * Probe a Solid root with OPTIONS, falling back to HEAD if OPTIONS is unsupported or its
+ * transport fails. When a successful OPTIONS carries no access-control link (CSS 7.2 sends Link
+ * headers on HEAD/GET only), a HEAD's unambiguous `rel="acl"` / `acp:accessControl` links (and
+ * their Link evidence) are added to the OPTIONS observation; nothing else from HEAD replaces it.
+ * Reads permission headers even on a denied HEAD response. A single `rel="acl"` link without an
+ * ACP `acp:accessControl` link is classified by requesting its target (see `aclLinkType`). A
+ * `rel="acl"` link that only that supplementary HEAD supplied (OPTIONS had no WAC-Allow either)
+ * and whose target is `unverified` is dropped again: the OPTIONS observation alone decides.
  * LWS descriptions are authoritative; callers must only invoke this for Solid.
  */
 export async function probe(
@@ -15,21 +77,58 @@ export async function probe(
 ): Promise<ProbeResult> {
   const url = httpUrl(root).href;
   const transport = { fetch, signal: options.signal };
+  const now = options.now ?? Date.now;
   let response: Response | undefined;
   try {
     response = await request(url, transport, { method: "OPTIONS" });
   } catch (error) {
     if (options.signal?.aborted) throw error;
   }
-  if (!response?.ok) {
+  let result: ProbeResult;
+  // The OPTIONS observation, kept while a link that only HEAD supplied is still unclassified.
+  let fallback: ProbeResult | undefined;
+  if (response?.ok) {
+    result = await observe(url, response, now);
+    if (!hasAccessLink(result)) {
+      try {
+        const head = await observe(url, await request(url, transport, { method: "HEAD" }), now);
+        // HEAD may only add certainty: the OPTIONS observation stands, and only HEAD's
+        // access-control links (with their Link evidence) join it. Several distinct rel="acl"
+        // targets without an acp:accessControl link add nothing.
+        if (
+          head.acpLink !== undefined ||
+          (head.aclLink !== undefined && head.aclLinkType !== "ambiguous")
+        ) {
+          if (result.wacAllow === undefined) fallback = result;
+          result = {
+            ...result,
+            ...(head.aclLink !== undefined && { aclLink: head.aclLink }),
+            ...(head.aclLinkType !== undefined && { aclLinkType: head.aclLinkType }),
+            ...(head.acpLink !== undefined && { acpLink: head.acpLink }),
+            evidence: [
+              ...result.evidence,
+              ...head.evidence.filter((entry) => entry.header.toLowerCase() === "link"),
+            ],
+          };
+        }
+      } catch (error) {
+        // The OPTIONS observation stands; only an abort ends the probe.
+        if (options.signal?.aborted) throw error;
+      }
+    }
+  } else {
     if (response) await discardBody(response);
-    response = await request(url, transport, { method: "HEAD" });
+    result = await observe(url, await request(url, transport, { method: "HEAD" }), now);
   }
-  const headers: [string, string][] = [];
-  response.headers.forEach((value, name) => {
-    headers.push([name, value]);
-  });
-  const result = parseProbeHeaders(url, headers, (options.now ?? Date.now)());
-  await discardBody(response);
+  if (result.aclLink !== undefined && result.acpLink === undefined && !result.aclLinkType) {
+    result = {
+      ...result,
+      aclLinkType: await classifyAclTarget(url, result.aclLink, transport),
+    };
+    // A link only HEAD supplied, after an OPTIONS with no access link and no WAC-Allow, adds
+    // certainty only when its target was checked: unverified, the OPTIONS observation decides
+    // (dec16 delta N2), so a CSS 7.2 ACP pod whose ACR check failed is not read as WAC.
+    if (fallback !== undefined && result.aclLinkType === "unverified") return fallback;
+  }
   return result;
 }

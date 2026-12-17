@@ -101,8 +101,9 @@ Solid memory creation matches this with 412 and message `name taken` for an exac
 target; resource/container path collisions retain 409, distinct from an exact-name replay.
 The helper never retries or overwrites an existing resource.
 
-`head`, `list`, and `listAll` accept `{ revalidate: true }` to revalidate cached HTTP
-responses before using them (`cache: 'no-cache'`). `listAll` applies it to every page.
+`head`, `read`, `readRdf`, `list`, and `listAll` accept `{ revalidate: true }` to revalidate
+cached HTTP responses before using them (`cache: 'no-cache'`). `listAll` applies it to every page.
+Use it whenever an ETag read now must describe the server's current representation.
 Omitting the option preserves the transport's default cache behavior.
 
 `list` and `listAll` also accept `{ maxBytes }`: a non-negative safe integer limiting

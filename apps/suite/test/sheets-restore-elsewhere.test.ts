@@ -465,7 +465,11 @@ it("deletes workbook.json first, so other tabs retire from the deletion's first 
   expect(deletes.filter((url) => url.endsWith("workbook.json"))).toHaveLength(1);
 });
 
-it("never removes a replaced workbook's log, even after a raced append", async () => {
+// AUTHORED-BY Claude Opus 5.5
+// Since sst-kk7a a superseded log is discarded after a restore, so a raced append into it is
+// an orphan (review M5): the tab deletes its own append, then tries the log folder, which a
+// DELETE refuses while other members remain. The workbook and collab/ are never touched.
+it("removes only its own raced append from a replaced workbook's log, never the workbook", async () => {
   const pod = await setup();
   const { book } = pod;
   const other = createWorkbookService(pod.options);
@@ -485,7 +489,13 @@ it("never removes a replaced workbook's log, even after a raced append", async (
   await tab.flush();
   await vi.waitFor(() => expect(tab.isRetired).toBe(true), { timeout: 5000 });
   const log = new URL(`collab/${book.snapshot.id}/`, book.container).href;
-  expect(pod.calls.filter((call) => call.method === "DELETE")).toEqual([]);
+  const deletes = pod.calls.filter((call) => call.method === "DELETE").map((call) => call.url);
+  expect(deletes.length).toBeGreaterThan(1);
+  expect(deletes.at(-1)).toBe(log);
+  for (const url of deletes.slice(0, -1)) expect(url.startsWith(log)).toBe(true);
+  expect(deletes).not.toContain(book.container);
+  expect(deletes).not.toContain(new URL("collab/", book.container).href);
+  // Earlier members remain, so the log folder itself stays until the discard.
   expect((await pod.pod.fetch(log, {})).status).toBe(200);
 });
 
@@ -653,5 +663,49 @@ it("locks a clean editor's grid while it reloads after a restore elsewhere (sst-
   release();
   await vi.waitFor(() => expect(mocks.mount).toHaveBeenCalledTimes(2));
   expect(mocks.mount.mock.calls[1]?.[1].readOnly).toBe(false);
+  await editor.unmount();
+});
+
+// AUTHORED-BY Claude Opus 5.5
+it("remounts a viewer's grid when Write arrives, so the log is opened writable (sst-bp7e F6)", async () => {
+  const pod = await setup();
+  const { book } = pod;
+  const open = vi.spyOn(pod.service, "open");
+  open.mockImplementationOnce(async (container) => ({
+    ...(await pod.service.open(container)),
+    readOnly: true,
+  }));
+  const collaborate = vi.spyOn(pod.service, "collaborate" as never) as unknown as ReturnType<
+    typeof vi.fn
+  >;
+  const editor = await mount(h(SheetEditor, { container: book.container }));
+  await act(async () => {
+    await vi.waitFor(() => expect(mocks.mount).toHaveBeenCalledTimes(1));
+  });
+  expect(collaborate.mock.calls.map((call) => call[2])).toEqual([true]);
+  // Write is restored on the mounted workbook: the grid remounts with a writable log.
+  await act(async () => {
+    pendingSaves.get(book.container)?.setReadOnly(false);
+  });
+  await act(async () => {
+    await vi.waitFor(() => expect(mocks.mount).toHaveBeenCalledTimes(2));
+  });
+  expect(collaborate.mock.calls.map((call) => call[2])).toEqual([true, false]);
+  await editor.unmount();
+});
+
+// AUTHORED-BY Claude Opus 5.5
+it("keeps Ctrl/Cmd+Z for the spreadsheet across the whole editor, not only the grid (sst-vl7p)", async () => {
+  const { book } = await setup();
+  const editor = await mount(h(SheetEditor, { container: book.container }));
+  await act(async () => {
+    await vi.waitFor(() => expect(mocks.mount).toHaveBeenCalledTimes(1));
+  });
+  const { NATIVE_UNDO_SELECTOR } = await import("../src/shell/undo/shortcuts");
+  for (const selector of [".sht-editor", ".sht-context", ".sht-grid-region"])
+    expect(document.querySelector(selector)?.matches(NATIVE_UNDO_SELECTOR)).toBe(true);
+  // The Sheets menus in the header and the side panels sit inside a native scope.
+  const back = document.querySelector<HTMLElement>(".sht-back");
+  expect(back?.closest(NATIVE_UNDO_SELECTOR)).not.toBeNull();
   await editor.unmount();
 });

@@ -11,7 +11,6 @@ import { useSession } from "@/components/session-provider";
 import { useMemo, useState } from "react";
 import Link from "next/link";
 import { ChevronRight, Loader2, ListTree, Lock, Plus, Trash2, Globe2 } from "lucide-react";
-import { toast } from "sonner";
 import { useTypeIndex } from "@/components/use-type-index";
 import {
   addRegistration,
@@ -40,6 +39,7 @@ import {
   Input,
   Label,
   Skeleton,
+  toast,
 } from "@jeswr/suite-ui";
 
 /** Last path segment of a class IRI, for a compact label. */

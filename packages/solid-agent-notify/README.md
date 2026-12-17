@@ -44,6 +44,19 @@ On HTTP 415, the client retries once with `application/ld+json`, serialized from
 RDF dataset by the existing rdf-serialize dependency, retaining `@id: "#it"` so receivers can
 reference the activity relative to the stored notification URL; no remote contexts are emitted. A
 second 415 is returned with its status.
+Discovery follows at most three same-origin redirects of the WebID document (for example
+`/alice` to `/alice/profile/card`): each hop is a fresh request through the same guarded transport.
+The hop uses the guard's sanitised `Location`, so its query is dropped; a malformed or non-HTTP(S)
+`Location` is not followed.
+Cross-origin hops, port or scheme changes and browser opaque redirects (which carry no `Location`)
+stay refused. Recipient inboxes must use port 443; a recipient whose inbox listens on another
+port cannot be notified (the guard's production port gate is deliberately not loosened for
+foreign hosts). When the sender passes `ownStorageRoots`, another agent's inbox that may lie inside
+them is refused as `invalid-target`; notifying oneself is unaffected. The comparison is a
+deny-list and refuses on doubt: unreserved percent-escapes (`%61` for `a`) are decoded and
+repeated slashes merged on both sides, an inbox on a storage origin whose path holds an encoded
+`/` or `\` (`%2F`, `%5C`) is refused, and an unparseable root refuses every inbox. It covers
+the roots the sender passes; a storage the sender does not list is not protected.
 The session `webId` binds the actor; mismatches return `invalid-actor`. Non-HTTPS optional
 object/target links are omitted. Reasons are `no-inbox`, `forbidden` (inbox 401/403),
 `lws-no-ldn`, `invalid-target`, `profile-unreadable`, and `network`. HTTP failures retain `status`.
@@ -67,7 +80,13 @@ development build before opting in. Discovery caches isolate these policies.
 
 Known LWS recipients can be short-circuited with `recipientProtocol(webId) => 'lws'`; LWS profile
 media types also return `lws-no-ldn`. The sender's protocol never determines the recipient's.
-Use a fresh transport wrapper on account/session changes so caches cannot cross identities. The SDK wrapper and builders live in
+Use a fresh transport wrapper on account/session changes so caches cannot cross identities.
+The discovery cache is also partitioned by the session `webId` (always set on a notifier,
+optional on `createInboxReader`), and a reader over the bare global fetch with no `webId` keeps a
+private cache, because an auth library may patch the global fetch for whoever is signed in.
+`createInboxDiscovery(options)(webId)` returns the discovery outcome with its reason
+(`no-inbox`, `invalid-target`, `lws-no-ldn`, `profile-unreadable` with `status`, or `network`),
+so an app can show an unreadable profile as an error rather than as "no inbox". The SDK wrapper and builders live in
 `@jeswr/pod-access/notify`; the React hook lives in `@jeswr/suite-sdk`.
 
 ## Caller-fetch inbox reader
@@ -80,7 +99,7 @@ const inbox = await reader.inbox(ownerWebId); // string | null (including LWS pr
 const items = inbox ? await reader.list(inbox, { signal }) : [];
 ```
 
-`createInboxReader({ fetch, pinningFetch?, clock?, maxItems?, onTruncated? })` shares the notifier's exact
+`createInboxReader({ fetch, pinningFetch?, clock?, maxItems?, onTruncated?, remember? })` shares the notifier's exact
 WebID discovery implementation and ten-minute cache when **fetch, pinningFetch and clock**
 identities match (omitted clock uses Date.now). Recreate session transports on account changes.
 Discovery failures return null; transient failures are retried. The cache holds at most 256 WebIDs.
@@ -108,14 +127,26 @@ Listing byte overflow retains complete Turtle/N-Triples statements and returns `
 preserve RDF/JS identity; missing/unknown types and repeated malformed publication dates do
 not hide otherwise readable notifications.
 
-`onTruncated(listed, read)` is an optional reader-level callback, called once per `list` or
+`onTruncated(listed, read, cut)` is an optional reader-level callback, called once per `list` or
 `listPage` whose listing was truncated: either the container holds more eligible direct children
 (read sidecars excluded) than `maxItems` (it is not called when the count equals `maxItems`), or
 the listing exceeded its byte budget, in which case `listed` counts only the children parsed
-before the cut (`0, 0` when nothing could be parsed). Either way the unread remainder can be
-reported. It belongs to the reader, not to a call:
+before the cut (`0, 0` when nothing could be parsed). `cut` is `"items"` or `"bytes"`
+accordingly. Either way the unread remainder can be reported. It belongs to the reader, not to a call:
 overlapping `list` calls on one reader cannot be told apart, so run them one at a time when the
 flag matters. A callback that throws fails that `list` or `listPage`.
+
+`remember: true` keeps, per inbox and for the reader's lifetime, what each child read: its
+notification, "not a notification" or "unreadable". A later `list`/`listPage` returns remembered
+children without a request and spends `maxItems` on children it has not read yet, in listing
+order, so an inbox with more children than `maxItems` is read one page per listing and a poster
+cannot hide later children permanently by flooding the first ones, up to the listing's byte
+budget: children past a `"bytes"` cut are never listed, so no number of listings reaches them
+(`truncated` and `onTruncated` then count children never read, and unreadable children not yet
+retried). Unreadable children are retried with a tenth of `maxItems` (rounded up) plus any budget
+new children leave over, so neither they nor a flood of new children can starve the other. Children that leave the listing are
+forgotten. Children are treated as immutable, as LDN receivers create them once; use a new
+reader (as on every session change) to read everything again.
 
 ## Node API
 

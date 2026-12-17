@@ -2,7 +2,7 @@
 // AUTHORED-BY Claude Fable 5.2 (storage confinement through guarded-fetch, fallback reasons,
 // discovery fetch over the verified storages)
 import type { DerivedSession } from "@jeswr/app-session";
-import { normalizePodBase, podScopedUrl } from "@jeswr/guarded-fetch";
+import { isWithinPodRoot } from "@jeswr/guarded-fetch";
 import type { MusicStore } from "@jeswr/pod-music";
 
 /** The resolved music library container `base` + how it was discovered. */
@@ -23,26 +23,14 @@ export interface MusicBase {
 }
 
 /**
- * Whether a discovered container lies in the session's pod root. The decision is guarded-fetch's
- * `podScopedUrl` (same HTTP(S) origin, path prefix on a segment boundary after dot segments are
- * resolved, no credentials, no percent-encoded separator). Three refusals this check always made
- * are kept on top of it: a relative reference, the root written without its trailing slash, and
- * a percent-encoded dot left in the path.
+ * Whether a discovered container lies in the session's pod root. The decision is
+ * guarded-fetch's `isWithinPodRoot`, the suite's one strict pod-root check for an absolute
+ * address read from pod data: same HTTP(S) origin, path prefix on a segment boundary after dot
+ * segments are resolved, no credentials, no percent-encoded separator or dot, no relative
+ * reference, no slashless root, and the address parsed alone must be the address checked.
  */
 export function isUnderPodRoot(container: string, podRoot: string): boolean {
-  const scoped = URL.canParse(container) ? podScopedUrl(podRoot, container) : undefined;
-  if (scoped === undefined) return false;
-  // `https:other.example/x` parses alone as another host but resolves against the root as a
-  // relative path. The address callers go on to use is the one parsed alone, so it must be the
-  // address that was checked.
-  const given = new URL(container);
-  const { origin, pathname } = new URL(scoped);
-  return (
-    given.origin === origin &&
-    given.pathname === pathname &&
-    pathname.startsWith(new URL(normalizePodBase(podRoot)).pathname) &&
-    !/%2e/i.test(pathname)
-  );
+  return isWithinPodRoot(podRoot, container);
 }
 
 /**

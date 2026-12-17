@@ -815,6 +815,10 @@ describe("WAC revocation and inverse plans", () => {
     await expect(pod.apply({ changes: [change({ system: "acp" })] })).rejects.toBeInstanceOf(
       UnsupportedAccessError,
     );
+    // An LWS grant is a record in the grants service, never a rule in a document (sst-65b3).
+    await expect(pod.apply({ changes: [change({ system: "lws" })] })).rejects.toBeInstanceOf(
+      UnsupportedAccessError,
+    );
     for (const subject of [
       { kind: "client", clientId: "urn:client" },
       { kind: "group", group: "urn:group" },

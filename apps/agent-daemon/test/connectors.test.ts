@@ -490,7 +490,8 @@ it("passes the host's private-destination checks to settings, state and every ru
   const state = `${ROOT}integrations/spotify/state.json`;
   expect(verify).toHaveBeenCalledWith(`${ROOT}integrations/connections.json`);
   expect(verify).toHaveBeenCalledWith(state);
-  expect(confirm).toHaveBeenCalledWith(state, expect.anything(), expect.any(Function));
+  // No ETag observer: a refused create is only ever deleted under the ETag its own write returned.
+  expect(confirm).toHaveBeenCalledWith(state, expect.anything(), undefined);
   // The run's writer carries the per-run checks, bound to the run's signal.
   expect(checks).toHaveBeenCalledWith(expect.any(AbortSignal));
   expect(writer?.verifyPrivateDestination).toBe(verify);

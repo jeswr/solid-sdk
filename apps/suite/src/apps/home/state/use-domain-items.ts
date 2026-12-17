@@ -16,8 +16,6 @@ import {
   type DomainItems,
   discoverDomainItems,
   domainItemKey,
-  MAX_RECORDS_PER_DOCUMENT,
-  MAX_RECORDS_PER_REFRESH,
   type RecordLimit,
   sortItems,
 } from "../lib/model/discovery";
@@ -84,7 +82,10 @@ function countItems(items: readonly DomainItem[]) {
   );
 }
 
-/** Fresh cards win; retain a saved card only where a transient failure prevented its read. */
+/**
+ * Fresh cards win; retain a saved card only where a transient failure prevented its read.
+ * The record caps are applied afterwards, to fresh and retained cards alike.
+ */
 function reconcileItems(
   previous: readonly DomainItem[],
   result: DomainItems,
@@ -96,17 +97,8 @@ function reconcileItems(
    * the item and discard it, which says nothing about whether it still exists.
    */
   visitedFor: (item: DomainItem) => ReadonlyMap<string, string | null>,
-  /** Documents read in full but cut by the record budget: their earlier cards stay. */
-  cut: ReadonlySet<string> = new Set(),
 ): DomainItem[] {
   const items = new Map(result.items.map((item) => [domainItemKey(item), item]));
-  const perDocument = new Map<string, number>();
-  let records = 0;
-  for (const item of items.values()) {
-    if (item.dataType?.id === "files") continue;
-    records++;
-    perDocument.set(item.url, (perDocument.get(item.url) ?? 0) + 1);
-  }
   for (const item of previous) {
     // A successful read of the item's own document is authoritative: an ancestor
     // listing failure must not bring back a record that document no longer holds.
@@ -119,17 +111,10 @@ function reconcileItems(
         result.listings.get(item.containerUrl)?.has(item.url));
     if (
       !items.has(domainItemKey(item)) &&
-      (failedRead || unvisited || cut.has(item.url)) &&
+      (failedRead || unvisited) &&
       !unavailable.some((url) => affectsItem(url, item))
-    ) {
-      if (item.dataType?.id !== "files") {
-        const count = perDocument.get(item.url) ?? 0;
-        if (records >= MAX_RECORDS_PER_REFRESH || count >= MAX_RECORDS_PER_DOCUMENT) continue;
-        records++;
-        perDocument.set(item.url, count + 1);
-      }
+    )
       items.set(domainItemKey(item), item);
-    }
   }
   return sortItems([...items.values()]);
 }
@@ -233,19 +218,13 @@ function createDomainStore(session: HomeSession) {
             }),
           ),
         );
-        // The refresh-wide record budget is shared in a stable document order, once every
-        // scan has finished, so response order never decides which cards appear.
-        const capped = capRecords(
-          [
+        const result: DomainItems = {
+          items: [
             ...new Map(
               domains.flatMap((domain) => domain.items).map((i) => [domainItemKey(i), i]),
             ).values(),
           ],
-          new Map(domains.flatMap((domain) => [...domain.limited])),
-        );
-        const result: DomainItems = {
-          items: capped.items,
-          limited: capped.limited,
+          limited: new Map(domains.flatMap((domain) => [...domain.limited])),
           failures: [
             ...new Map(
               domains.flatMap((domain) => domain.failures).map((failure) => [failure.url, failure]),
@@ -271,7 +250,7 @@ function createDomainStore(session: HomeSession) {
             freshIndexes.set(url, source);
           }
         }
-        const items = reconcileItems(
+        const reconciled = reconcileItems(
           snapshot.items,
           result,
           failures,
@@ -287,8 +266,21 @@ function createDomainStore(session: HomeSession) {
           (item) =>
             domains[scanned.findIndex((domain) => domain.id === item.domain.id)]?.etags ??
             result.etags,
-          capped.cut,
         );
+        // The refresh-wide record budget is shared in a stable document order once every
+        // scan has finished, so response order never decides which cards appear. Cards kept
+        // from an unread document take their share like fresh ones, so a full budget never
+        // drops them wholesale; a kept document's earlier limit still describes it.
+        const capped = capRecords(
+          reconciled,
+          new Map([
+            ...[...snapshot.limited].filter(
+              ([url]) => !result.etags.has(url) && reconciled.some((item) => item.url === url),
+            ),
+            ...result.limited,
+          ]),
+        );
+        const items = sortItems(capped.items);
         const used = await usage;
         const views = new Map(
           await Promise.all(

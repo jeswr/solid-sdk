@@ -78,7 +78,7 @@ function native() {
       return {};
     }),
     clear: async () => ({}),
-    cancel: async () => ({}),
+    cancel: vi.fn(async () => ({})),
     unlockPreference: async () => ({ enabled: false }),
     setUnlockPreference: async ({ enabled }: { enabled: boolean }) => ({ enabled }),
   } satisfies SecureStorePlugin;
@@ -326,6 +326,92 @@ describe("createRefreshTokenStore", () => {
     expect(await code(s.tokens.set(grantA, ""))).toBe("invalid");
     expect(await code(s.tokens.set(grantA, 1 as unknown as string))).toBe("invalid");
     expect(s.plugin.set).not.toHaveBeenCalled();
+  });
+});
+
+describe("cancellable reads (sst-nmgf)", () => {
+  /** A gated token whose next native read waits on the prompt until answered or cancelled. */
+  async function prompting() {
+    const s = setup();
+    await s.tokens.set(grantA, "token-a");
+    const reader = s.open();
+    let answer!: (refused: boolean) => void;
+    let asked!: () => void;
+    const askedPromise = new Promise<void>((resolve) => {
+      asked = resolve;
+    });
+    s.plugin.get.mockImplementationOnce(
+      async ({ key }) =>
+        await new Promise((resolve, reject) => {
+          asked();
+          answer = (refused) =>
+            refused
+              ? reject(Object.assign(new Error("native"), { code: "cancelled" }))
+              : resolve({ value: "token-a", version: s.items.get(key)?.version ?? 0 });
+        }),
+    );
+    s.plugin.cancel.mockImplementation(async () => {
+      answer(true);
+      return {};
+    });
+    return { ...s, reader, asked: askedPromise, answer: (refused: boolean) => answer(refused) };
+  }
+
+  test("an already aborted read never reaches native code and wipes nothing", async () => {
+    const s = setup();
+    await s.tokens.set(grantA, "token-a");
+    const reader = s.open();
+    s.plugin.get.mockClear();
+    expect(await code(reader.get(grantA, { signal: AbortSignal.abort() }))).toBe("cancelled");
+    expect(s.plugin.get).not.toHaveBeenCalled();
+    expect((await s.raw(grantA))?.value).toBe("token-a");
+    expect(await reader.get(grantA)).toBe("token-a");
+  });
+
+  test("aborting dismisses the unlock prompt, keeps the token, and the next read asks again", async () => {
+    const s = await prompting();
+    const controller = new AbortController();
+    const reading = s.reader.get(grantA, { signal: controller.signal });
+    await s.asked;
+    controller.abort();
+    expect(await code(reading)).toBe("cancelled");
+    expect(s.plugin.cancel).toHaveBeenCalledOnce();
+    expect((await s.raw(grantA))?.value).toBe("token-a");
+    // Nothing was remembered for the abandoned read: the next one reads (and prompts) again.
+    const prompts = s.state.prompts;
+    expect(await s.reader.get(grantA)).toBe("token-a");
+    expect(s.state.prompts).toBe(prompts + 1);
+  });
+
+  test("a read abandoned while queued behind another never prompts or cancels that one", async () => {
+    const s = await prompting();
+    const first = s.reader.get(grantA);
+    await s.asked;
+    const controller = new AbortController();
+    const listening = vi.spyOn(controller.signal, "addEventListener");
+    const second = s.reader.get(grantA, { signal: controller.signal });
+    // Abort only once the read is queued (it listens after joining the key's queue).
+    await vi.waitFor(() => expect(listening).toHaveBeenCalled());
+    controller.abort();
+    expect(await code(second)).toBe("cancelled");
+    expect(s.plugin.cancel).not.toHaveBeenCalled();
+    // The first read is refused; the abandoned one, now at the head of the queue, stays silent.
+    s.answer(true);
+    expect(await code(first)).toBe("cancelled");
+    await s.reader.get(grantB);
+    expect(s.plugin.get).toHaveBeenCalledTimes(3);
+    expect(s.plugin.cancel).not.toHaveBeenCalled();
+  });
+
+  test("a read with a signal that never aborts returns the token", async () => {
+    const s = await prompting();
+    const controller = new AbortController();
+    const reading = s.reader.get(grantA, { signal: controller.signal });
+    await s.asked;
+    s.answer(false);
+    expect(await reading).toBe("token-a");
+    controller.abort();
+    expect(s.plugin.cancel).not.toHaveBeenCalled();
   });
 });
 

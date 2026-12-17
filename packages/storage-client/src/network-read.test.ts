@@ -306,6 +306,30 @@ describe.each(factories)("$protocol observation revalidation", ({ create, protoc
       expect(fetch.mock.calls.at(-1)?.[0]).toBe(`${ROOT}?page=2&opaque=a%2Fb`);
     }
   });
+
+  test.each([
+    undefined,
+    false,
+    true,
+  ])("forwards revalidate=%s to read and readRdf", async (revalidate) => {
+    const signal = new AbortController().signal;
+    const fetch = vi.fn<AuthFetch>(
+      async () =>
+        new Response("<#a> <#b> <#c> .", {
+          headers: { "content-type": "text/turtle", etag: '"1"' },
+        }),
+    );
+    const storage = create({ root: ROOT, fetch });
+    await (await storage.read(NOTE, { signal, revalidate })).text();
+    const rdf = await storage.readRdf(NOTE, { signal, revalidate });
+    expect(rdf.dataset.size).toBe(1);
+    expect(fetch).toHaveBeenCalledTimes(2);
+    for (const [, init] of fetch.mock.calls) {
+      expect(init?.cache).toBe(revalidate ? "no-cache" : undefined);
+      expect(init?.signal).toBe(signal);
+      expect(init?.method).toBe("GET");
+    }
+  });
 });
 
 describe.each(factories)("$protocol request scope", ({ create, protocol }) => {

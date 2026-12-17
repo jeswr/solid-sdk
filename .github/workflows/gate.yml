@@ -103,6 +103,11 @@ jobs:
       # suite-coverage job below.
       SUITE_TEST_SHARD: ${{ matrix.suiteShard }}
       AFFECTED: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && ' ' || '--affected' }}
+      # AUTHORED-BY Claude Opus 5.5
+      # Demo D-1's run B (apps/agent-daemon/demos/d1-mortgage.test.ts) drives Chromium. On the
+      # agents shard a missing browser fails the test instead of skipping it, and the test
+      # checks that it launched the workspace's pinned Playwright.
+      D1_REQUIRE_BROWSER: ${{ matrix.name == 'agents' && '1' || '' }}
     steps:
       # Two commits are enough for `--affected`: a pull request is checked out as its merge
       # with the base, so the base is HEAD^1.
@@ -133,6 +138,14 @@ jobs:
           key: turbo-${{ matrix.name }}-${{ github.sha }}
           restore-keys: turbo-${{ matrix.name }}-
       - run: pnpm install --frozen-lockfile
+      # The Chromium of the agent daemon's pinned playwright devDependency, which D-1's
+      # browser loader imports (apps/agent-daemon/demos/d1/browser.ts). If the apt mirrors
+      # are unreachable, fall back to the browser download alone.
+      - name: Install the pinned Chromium (agents shard, D-1 run B)
+        if: matrix.name == 'agents'
+        run: |
+          timeout 600 pnpm --filter @jeswr/app-agent-daemon exec playwright install --with-deps chromium \
+            || { echo "::warning::playwright --with-deps failed; installing Chromium without system deps"; pnpm --filter @jeswr/app-agent-daemon exec playwright install chromium; }
       # The root checks and every affected package's lint run once, on `rest`. `--only`
       # (below) stops each lint task from running `//#lint:root` a second time.
       - name: Root checks
@@ -157,6 +170,17 @@ jobs:
         run: >-
           pnpm exec turbo run test ${{ matrix.root && 'test:root' || '' }}
           $AFFECTED ${{ matrix.filter }} --concurrency=2
+      # AUTHORED-BY Claude Opus 5.5
+      # sst-0563: storage-conformance's live suite (storage-client discovery, notification
+      # delivery and reconnects) on a disposable in-process CSS 7.2 and a loopback LWS relay.
+      # It needs only loopback sockets, no secrets. Runs when storage-conformance is affected.
+      - name: Storage conformance live suite (disposable local CSS)
+        if: matrix.root && matrix.only != 'build'
+        run: |
+          count=$(pnpm exec turbo ls $AFFECTED --filter=@jeswr/storage-conformance --output=json 2>/dev/null | jq '.packages.count')
+          if [ "$count" = "0" ]; then echo "storage-conformance not affected"; exit 0; fi
+          pnpm exec turbo run build --filter=@jeswr/storage-conformance --concurrency=4
+          pnpm --filter @jeswr/storage-conformance run test:live
       # A Suite shard's blob report (test results and coverage) for suite-coverage.
       - name: Upload the Suite shard's blob report
         if: matrix.suiteShard

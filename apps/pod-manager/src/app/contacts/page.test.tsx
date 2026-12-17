@@ -2,7 +2,7 @@
 // @vitest-environment jsdom
 import { buildPerson, parsePerson } from "@jeswr/solid-task-model/contacts";
 import { act } from "react";
-import { toast } from "sonner";
+import { toast } from "@jeswr/suite-ui";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
 import { contactsStore, type Contact } from "@/lib/contacts";
@@ -24,7 +24,10 @@ vi.mock("@/components/use-productivity", () => ({
   useItem: () => ({ data: item, loading: false }),
   useItems: () => ({ data: [item], loading: false }),
 }));
-vi.mock("sonner", () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
+vi.mock("@jeswr/suite-ui", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@jeswr/suite-ui")>()),
+  toast: { error: vi.fn(), success: vi.fn() },
+}));
 
 it("renders a DAV organization, edits it and clears it without leaving a placeholder", async () => {
   const card = { name: "Ada", organization: "Research", note: "Keep", emails: ["mailto:a@example.org"] };

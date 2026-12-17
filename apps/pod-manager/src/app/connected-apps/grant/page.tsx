@@ -13,12 +13,10 @@
  * - no consent wall — declining writes nothing and returns to the app cleanly;
  * - the persistent assurance that everything is revocable in Connected apps.
  */
-import { useSession } from "@/components/session-provider";
 import { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { AppWindow, ShieldCheck } from "lucide-react";
-import { toast } from "sonner";
 import { categoryIcon } from "@/components/category-icon";
 import { EmptyState, ErrorState } from "@/components/states";
 import {
@@ -38,6 +36,7 @@ import {
   Button,
   Checkbox,
   Skeleton,
+  toast,
 } from "@jeswr/suite-ui";
 
 const VALID_MODES: readonly AccessMode[] = ["read", "append", "write", "control"];
@@ -52,7 +51,6 @@ export default function GrantPage() {
 }
 
 function GrantScreen() {
-  const { podFetch } = useSession();
   const permissionsBackend = usePermissionsBackend();
   const params = useSearchParams();
   const router = useRouter();
@@ -74,13 +72,15 @@ function GrantScreen() {
   useEffect(() => {
     if (!clientId) return;
     let cancelled = false;
-    fetchAppIdentity(clientId, podFetch).then((id) => {
+    // The `client` value comes from the link, so its identity is read without the session's
+    // credential (fetchAppIdentity's default public fetch), even when it names the user's pod.
+    fetchAppIdentity(clientId).then((id) => {
       if (!cancelled) setIdentity(id);
     });
     return () => {
       cancelled = true;
     };
-  }, [clientId, podFetch]);
+  }, [clientId]);
 
   if (!clientId) {
     return (

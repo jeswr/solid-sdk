@@ -53,7 +53,7 @@ export class RestoreConflictError extends AclConflictError {
 }
 export interface RevokeChange {
   source: string;
-  system: "wac" | "acp" | "unknown";
+  system: "wac" | "acp" | "lws" | "unknown";
   node: string;
   subject: Subject;
   resource: string;
@@ -759,7 +759,8 @@ export async function applyRevoke(
     });
   const documents = new Map<string, RevokeChange[]>();
   for (const change of plan.changes) {
-    if (change.system === "acp") throw new UnsupportedAccessError();
+    // LWS grants are records in the grants service, not rules in a document: not revoked here.
+    if (change.system === "acp" || change.system === "lws") throw new UnsupportedAccessError();
     assertWithinPodScope(options.storage, change.source);
     assertWithinPodScope(options.storage, change.resource);
     const group = documents.get(change.source) ?? [];

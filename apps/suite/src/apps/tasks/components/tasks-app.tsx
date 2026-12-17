@@ -20,12 +20,14 @@ import { TemplateLauncher } from "@/components/templates/template-picker";
 import { decodeRef, encodeRef } from "@/lib/refs";
 import { useRouteParams, useRoutePathname } from "@/lib/route-params";
 import { PodSessionProvider, usePodSessionState } from "@/lib/session/pod-session";
+import { useCreateIntent } from "../../../shell/create-intent";
 import { useNeedsConnection } from "../../../shell/sync/requires-online";
 import { parseQuickAdd } from "../lib/compose/quick-add";
 import { classifyError } from "../lib/model/errors";
 import { replaceQuery } from "../lib/route/replace-query";
 import { savedFilters } from "../lib/views/filter-query";
 import { isEditing, openAddTask } from "../state/add-focus";
+import { useLiveUpdates } from "../state/live-updates";
 import { useTasksPreferences } from "../state/preferences";
 import { useReminderScheduler } from "../state/reminders";
 import { TasksProvider, useTasks } from "../state/tasks-context";
@@ -89,6 +91,7 @@ function TasksChrome({ children }: { children: ReactNode }) {
     /* The project route renders its own not-found state. */
   }
   const activeProject = tasks.projects.find((project) => project.url === projectUrl);
+  useLiveUpdates(projectUrl);
   const projectLoad = projectUrl ? tasks.tasks[projectUrl] : undefined;
   // Navigating to a project may reopen one removed from Shared with me; a re-render on the
   // same route may not, so a project removed while it is showing stays removed.
@@ -254,6 +257,14 @@ function TasksChrome({ children }: { children: ReactNode }) {
     addEventListener("tasks:quick-add", open);
     return () => removeEventListener("tasks:quick-add", open);
   }, []);
+  // The launcher's New task (`?create=task`) opens the composer once the lists are ready.
+  useCreateIntent({
+    task: () => {
+      if (tasks.status !== "ready") return false;
+      openAddTask();
+      return true;
+    },
+  });
   // biome-ignore lint/correctness/useExhaustiveDependencies: navigation closes the overlay.
   useEffect(() => {
     setQuickAdd(false);

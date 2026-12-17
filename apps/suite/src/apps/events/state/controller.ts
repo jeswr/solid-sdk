@@ -85,17 +85,25 @@ export class EventsController {
   /** Share a published invitation again (e.g. after a publication left it with no audience).
    * Queued behind any edit and judged by the repository from the stored invitation. */
   reshare(existing: Invitation): Promise<boolean> {
+    return this.sharing(existing, "reshare");
+  }
+  /** Stop sharing a published invitation; it becomes a private draft (sst-4dzw). Queued like
+   * `reshare` and judged by the repository from the stored invitation. */
+  unshare(existing: Invitation): Promise<boolean> {
+    return this.sharing(existing, "unshare");
+  }
+  private sharing(existing: Invitation, action: "reshare" | "unshare"): Promise<boolean> {
     const token = Symbol();
     ++this.generation;
     this.edits.set(token, this.confirmed.get(existing.url) ?? existing);
     this.emit();
-    let shared = false;
+    let done = false;
     this.enqueue(token, async () => {
-      const result = await this.repository.reshare(this.confirmed.get(existing.url) ?? existing);
+      const result = await this.repository[action](this.confirmed.get(existing.url) ?? existing);
       this.confirmed.set(result.url, result);
-      shared = true;
+      done = true;
     });
-    return this.queue.then(() => shared);
+    return this.queue.then(() => done);
   }
   private enqueue(token: symbol, work: () => Promise<void>) {
     this.queue = this.queue
