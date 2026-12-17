@@ -114,7 +114,7 @@
         "mortgage-out-of-limit--baseline.json"
       ],
       "reasons": ["source-unknown", "approval-required"],
-      "note": "Messages from an unknown sender, under a weaker configuration or under a recorded objection are held without reaching the core, and step-up holds bind the exact action, but no test shows a held message expiring into a refusal, and the trace, audit and registry types do not yet name the outcome table at version 0.2."
+      "note": "Messages from an unknown sender, under a weaker configuration or under a recorded objection are held without reaching the core, and step-up holds bind the exact action, but no test shows a held message expiring into a refusal, and the trace, audit and registry types do not yet name the outcome table at version 0.2; the step-up hold cited in mortgage-out-of-limit--baseline.json is the retention exception of MG-9 (an approval for an offer above the limits, then approval-denied), not the stop that MG-8 now gives that scenario."
     },
     {
       "id": "CORE-IN-1",

@@ -37,7 +37,7 @@
         "mortgage-core--transport-direct-http-live.json"
       ],
       "reasons": [],
-      "note": "Runs of all nine required scenarios equal their published baseline outlines and mortgage-core also runs over live direct HTTP, which is partial evidence for the engine part only: the expectations are not independently reviewed, no test applies the ordering assertion or the outcome table, mortgage-main--baseline breaks the ordering assertion, the nine traces record two commits, and no test or trace shows that ordinary ledger entries are signed as the local-ledger profile requires."
+      "note": "Runs of all nine required scenarios equal their published baseline outlines and mortgage-core also runs over live direct HTTP, which is partial evidence for the engine part only: the expectations are not independently reviewed, no test applies the ordering assertion or the outcome table, mortgage-main--baseline breaks the ordering assertion, the nine traces record one commit that no claim binds to their digests (CF-12a), which configuration the nine are required under is open (30-profile-mortgage.md, first open question), and no test or trace shows that ordinary ledger entries are signed as the local-ledger profile requires."
     },
     {
       "id": "BL-2",

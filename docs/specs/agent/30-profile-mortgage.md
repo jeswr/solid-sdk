@@ -163,7 +163,8 @@ outside them (SM-8, CORE-L-16).
 **How this meets the baseline and the conformance document on 15 December 2026.** Not
 normative. BL-1 and the conformance document list the nine mortgage scenarios as run under
 `baseline/0.1`. MG-5 puts every exchange that carries a mortgage purpose outside
-`baseline/0.1`. The two cannot both hold, and this document cannot settle it alone. Until
+`baseline/0.1`. The two cannot both hold, and this document cannot settle it alone: the
+first open question below states the choice. Until
 the baseline and the conformance document state a rule for a configuration that adds a
 domain's vocabulary to `baseline/0.1`, including which variants that rule covers, no
 claim that names `baseline/0.1` can rest on a mortgage scenario, and no claim can name
@@ -383,6 +384,20 @@ against its clause, MG-6 and MG-10.
 
 ## Open questions
 
+- **Which configuration the nine mortgage scenarios are required under** (a decision for the
+  maintainer). BL-1 and section 3 of the conformance document require them under
+  `baseline/0.1`. MG-5 and MG-10 put every exchange that carries a mortgage purpose under
+  `baseline-mortgage/0.1`, or `public-read-mortgage/0.1` for the product index. One of the
+  two must change. Either the mortgage configurations are separate configurations, and BL-1
+  and section 3 of the conformance document require the nine under them and state a rule for
+  a configuration made from `baseline/0.1` by adding a domain's vocabulary; or the nine stay
+  under `baseline/0.1`, and MG-5 and MG-10 change. The choice is not about vocabulary alone:
+  MG-4 also replaces `odrl-rules/0.1` and `register-chain/0.1` with version 0.2, a change in
+  two layers, so CF-18 cannot compare a mortgage run with a baseline run, and no committed
+  trace is evidence for the mortgage configurations. If the mortgage configurations are
+  kept, the same answer says whether they also take version 0.2 of `mandate-signed`,
+  `signed-offer-acceptance` and `local-ledger`, whose status, agreement-state and
+  record-policy rules the mortgage flow relies on.
 - Whether a sector body would publish claims at this grain or coarser ("affordability
   passed").
 - Joint applicants, where two principals each have an agent and a mandate.

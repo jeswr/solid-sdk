@@ -604,7 +604,7 @@
       ],
       "traces": ["flat-share--baseline.json", "mortgage-out-of-limit--baseline.json"],
       "reasons": [],
-      "note": "The runtime holds messages and actions for the principal or a named approver and re-evaluates after a yes, but no test shows a held message being refused when no answer arrives, and stored records do not yet carry the question and answer as fields."
+      "note": "The runtime holds messages and actions for the principal or a named approver and re-evaluates after a yes, but no test shows a held message being refused when no answer arrives, and stored records do not yet carry the question and answer as fields; the step-up hold cited in mortgage-out-of-limit--baseline.json is the retention exception of MG-9 (an approval for an offer above the limits, then approval-denied), not the stop that MG-8 now gives that scenario."
     },
     {
       "id": "CORE-S-1",
