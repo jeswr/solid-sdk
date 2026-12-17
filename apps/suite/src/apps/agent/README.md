@@ -64,7 +64,7 @@ removal, is tracked as a follow-up bead rather than built here.
 
 ## Sharing with an auditor (`lib/share-audit.ts`)
 
-Decision (lead, 2026-12-16; review dec16-L2 M4): "Share with an auditor" grants view access to
+Decision (lane lead, 2026-12-16; review dec16-L2 M4; awaiting maintainer confirmation in tracker bead sst-dw2r): "Share with an auditor" grants view access to
 `proposals/` and `approvals/` as well as the `audit/` and `mandates/` containers named in spec
 §10.6, because the audit tool's chain walk starts from a proposal and checks the approval that
 released it; without them an auditor can't verify the trail. Proposals hold the rendered message
