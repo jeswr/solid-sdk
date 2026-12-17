@@ -22,24 +22,41 @@ const fixture = vi.hoisted(() => ({
   state: "online" as "online" | "offline" | "reconnecting",
   listeners: new Set<() => void>(),
   remember: vi.fn(),
+  options: undefined as undefined | import("../src/shell/lib/connectivity").ConnectivityOptions,
+  browser: { online: vi.fn(), offline: vi.fn() },
+  probe: vi.fn(async () => true),
+  session: null as null | { storage: unknown; adapter?: unknown },
+  toast: vi.fn(),
 }));
 vi.mock("../src/shell/session/accounts-provider", () => ({ useAccounts: () => fixture.account }));
 vi.mock("../src/shell/settings/preferences", () => ({ useAllPreferences: () => fixture.settings }));
 vi.mock("next/navigation", () => ({ usePathname: () => fixture.pathname }));
 vi.mock("../src/shell/sync/service-worker", () => ({ rememberPage: fixture.remember }));
+vi.mock("../src/shell/sync/outbox-session", () => ({ useOutboxSession: () => fixture.session }));
+vi.mock("@jeswr/suite-ui", async (original) => ({
+  ...(await original<Record<string, unknown>>()),
+  toast: fixture.toast,
+}));
 vi.mock("../src/shell/lib/connectivity", async (original) => ({
   ...(await original<typeof import("../src/shell/lib/connectivity")>()),
-  createConnectivity: () => ({
-    getState: () => fixture.state,
-    subscribe: (listener: () => void) => {
-      fixture.listeners.add(listener);
-      return () => fixture.listeners.delete(listener);
-    },
-  }),
+  probeReachable: fixture.probe,
+  createConnectivity: (options: import("../src/shell/lib/connectivity").ConnectivityOptions) => {
+    fixture.options = options;
+    return {
+      ...fixture.browser,
+      getState: () => fixture.state,
+      subscribe: (listener: () => void) => {
+        fixture.listeners.add(listener);
+        return () => fixture.listeners.delete(listener);
+      },
+    };
+  },
 }));
 
 import { createLocalOutbox, type Outbox } from "../src/shell/lib/outbox";
 import {
+  localOutboxFactory,
+  OFFLINE_HINT,
   OfflineProvider,
   OutboxFactoryContext,
   useOutbox,
@@ -67,6 +84,11 @@ beforeEach(() => {
   fixture.settings.ready = true;
   fixture.pathname = "/drive/my";
   fixture.remember.mockClear();
+  fixture.session = null;
+  fixture.toast.mockClear();
+  fixture.settings.update.mockClear();
+  fixture.settings.preferences.offlineHintSeen = true;
+  fixture.account.active.kind = "demo";
   document.title = "Drive · Solid Suite";
 });
 afterEach(() => {
@@ -313,4 +335,150 @@ it("passes unreadable records and the last sync to the sheet, (sst-07e9)", async
   await binding?.retryAll();
   await binding?.resolve("c", "mine");
   expect(resolve).toHaveBeenCalledWith("c", "mine");
+});
+
+// sst-e596: the remaining paths of offline-provider.tsx.
+const storage = (key: string | null) => Object.assign(new Event("storage"), { key });
+it("wires the shell monitor to browser events, its probe and window timers", async () => {
+  render(h(OfflineProvider, { children: h(Snapshot) }));
+  const options = fixture.options;
+  if (!options) throw new Error("Expected the connectivity monitor");
+  window.dispatchEvent(new Event("online"));
+  window.dispatchEvent(new Event("offline"));
+  expect(fixture.browser.online).toHaveBeenCalled();
+  expect(fixture.browser.offline).toHaveBeenCalled();
+  const previous = Reflect.get(globalThis, "location");
+  vi.stubGlobal("location", { origin: "https://suite.example" });
+  await expect(options.probe()).resolves.toBe(true);
+  vi.stubGlobal("location", previous);
+  expect(fixture.probe).toHaveBeenCalled();
+  const callback = vi.fn();
+  const handle = options.timers.setTimeout(callback, 10);
+  options.timers.clearTimeout(handle);
+  options.timers.setTimeout(callback, 10);
+  await tick(10);
+  expect(callback).toHaveBeenCalledOnce();
+  expect(options.timers.now()).toBe(Date.now());
+});
+
+it("is inert outside the provider", async () => {
+  let binding: ReturnType<typeof useOutbox> | undefined;
+  function Outside() {
+    binding = useOutbox();
+    useRecentTitle("Lonely page");
+    useRecentTitle(undefined);
+    return null;
+  }
+  render(h(Outside));
+  expect(binding?.snapshot).toMatchObject({ pending: [], conflicts: [] });
+  expect(binding?.enqueue({ label: "Note", where: "/" })).toBeNull();
+  await expect(binding?.retry("x")).resolves.toBeUndefined();
+  await expect(binding?.retryAll()).resolves.toBeUndefined();
+  await expect(binding?.resolve("x", "mine")).resolves.toBeUndefined();
+});
+
+it("gives demo accounts one local outbox each and reloads it from other tabs", async () => {
+  let binding: ReturnType<typeof useOutbox> | undefined;
+  function Probe() {
+    binding = useOutbox();
+    return null;
+  }
+  fixture.account.active.id = "local-demo";
+  const view = render(h(OfflineProvider, { children: h(Probe) }));
+  const outbox = localOutboxFactory("local-demo");
+  expect(localOutboxFactory("local-demo")).toBe(outbox);
+  expect(binding?.enqueue({ label: "Note", where: "/notes" })).toEqual(expect.any(String));
+  const reload = vi.spyOn(outbox, "reload");
+  window.dispatchEvent(storage("unrelated"));
+  expect(reload).not.toHaveBeenCalled();
+  window.dispatchEvent(storage(null));
+  expect(reload).toHaveBeenCalledOnce();
+  view.unmount();
+  window.dispatchEvent(storage(null));
+  expect(reload).toHaveBeenCalledOnce();
+});
+
+it("keeps a local outbox in memory when browser storage is blocked", () => {
+  const storage = vi.spyOn(window, "localStorage", "get").mockImplementation(() => {
+    throw new Error("blocked");
+  });
+  try {
+    const outbox = localOutboxFactory("blocked-demo");
+    expect(outbox.enqueue({ label: "Note", where: "/" })).toEqual(expect.any(String));
+  } finally {
+    storage.mockRestore();
+  }
+});
+
+it("uses the signed-in session's outbox and flushes it only once its storage is known", async () => {
+  const adapter = createLocalOutbox({
+    storage: null,
+    key: "solid",
+    now: () => new Date(),
+    newId: () => "id",
+  });
+  const reconnected = vi.spyOn(adapter, "reconnected");
+  fixture.account.active.kind = "solid";
+  fixture.session = { storage: undefined, adapter };
+  let binding: ReturnType<typeof useOutbox> | undefined;
+  function Probe() {
+    binding = useOutbox();
+    return null;
+  }
+  const view = render(h(OfflineProvider, { children: h(Probe) }));
+  expect(binding?.enqueue({ label: "Note", where: "/" })).toBe("id");
+  expect(reconnected).not.toHaveBeenCalled();
+  fixture.session = { storage: {}, adapter };
+  view.rerender(h(OfflineProvider, { children: h(Probe) }));
+  expect(reconnected).toHaveBeenCalledOnce();
+  fixture.session = null;
+  view.rerender(h(OfflineProvider, { children: h(Probe) }));
+  expect(binding?.enqueue({ label: "Note", where: "/" })).toBeNull();
+});
+
+it("explains offline use once per account, the first time it goes offline", async () => {
+  fixture.settings.preferences.offlineHintSeen = false;
+  const view = render(h(OfflineProvider, { children: h(Snapshot) }));
+  expect(fixture.toast).not.toHaveBeenCalled();
+  await connection("offline");
+  expect(fixture.toast).toHaveBeenCalledWith(OFFLINE_HINT, { duration: 8000 });
+  expect(fixture.settings.update).toHaveBeenCalledWith("offlineHintSeen", true);
+  // The preference write may lag: this tab never repeats the hint for the same account.
+  await connection("online");
+  await connection("offline");
+  view.rerender(h(OfflineProvider, { children: h(Snapshot) }));
+  expect(fixture.toast).toHaveBeenCalledOnce();
+  fixture.settings.preferences.offlineHintSeen = true;
+  fixture.account.active.id = "two";
+  view.rerender(h(OfflineProvider, { children: h(Snapshot) }));
+  expect(fixture.toast).toHaveBeenCalledOnce();
+});
+
+it("keeps a later page name when an earlier one unmounts, and absorbs a failed flush", async () => {
+  document.title = "Solid Suite";
+  fixture.pathname = "/notifications";
+  const failing = createLocalOutbox({
+    storage: null,
+    key: "failing",
+    now: () => new Date(),
+    newId: () => "id",
+  });
+  const reconnected = vi.spyOn(failing, "reconnected").mockRejectedValue(new Error("cancelled"));
+  const tree = (first: boolean) =>
+    h(OutboxFactoryContext.Provider, {
+      value: () => failing,
+      children: h(OfflineProvider, {
+        children: [
+          first && h(Named, { key: "a", title: "First name" }),
+          h(Named, { key: "b", title: "Second name" }),
+        ],
+      }),
+    });
+  const view = render(tree(true));
+  view.rerender(tree(false));
+  await tick();
+  expect(reconnected).toHaveBeenCalled();
+  expect(JSON.parse(localStorage.getItem("suite.recent.v1.one") ?? "[]")).toMatchObject([
+    { href: "/notifications", title: "Second name" },
+  ]);
 });

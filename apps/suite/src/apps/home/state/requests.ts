@@ -20,6 +20,7 @@ import {
 } from "@jeswr/pod-access/requests-solid";
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import type { PodSession } from "@/lib/session/pod-session";
+import { sharedInboxStore } from "@/lib/shared/inbox-store";
 import { useSuiteEnvironment } from "@/shell/environment";
 import { useHomeSession } from "../components/home-app";
 import { discoverDomainItems } from "../lib/model/discovery";
@@ -100,7 +101,8 @@ function load(store: RequestsStore, session: PodSession): Promise<void> {
   const generation = ++store.generation;
   const loading = (async () => {
     try {
-      const { entries, shares } = await listInboxRequests(requestOptions(session));
+      const shared = sharedInboxStore(session);
+      const { entries, shares } = await listInboxRequests(requestOptions(session), shared.current);
       if (generation === store.generation) publish(store, { status: "ready", entries, shares });
     } catch {
       // A failed refresh keeps the requests already shown.

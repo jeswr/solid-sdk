@@ -14,7 +14,6 @@ import { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { AppWindow, ChevronRight, ShieldCheck } from "lucide-react";
-import { toast } from "sonner";
 import { categoryIcon } from "@/components/category-icon";
 import { EmptyState, ErrorState } from "@/components/states";
 import { AppHomepageLink, ModeBadges } from "@/components/permissions-ui";
@@ -38,6 +37,7 @@ import {
   CardHeader,
   CardTitle,
   Skeleton,
+  toast,
 } from "@jeswr/suite-ui";
 
 /** A refusal explains itself; anything else is most likely the network. */

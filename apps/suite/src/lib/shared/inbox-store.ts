@@ -1,0 +1,124 @@
+// AUTHORED-BY Claude Opus 5.5
+"use client";
+/**
+ * One Shared with me inbox read per session (504-F8): Home's card, the Shared page and the
+ * Requests listing share it instead of each reading the inbox. A newer read aborts the one it
+ * supersedes. Change events reload it only when they concern the inbox or the profile that names
+ * it; a revalidation of an enclosing container (the extension signals its storage root on window
+ * focus) reloads it at most once a minute; a failed read is retried on the next of these.
+ */
+
+import { isWithinPodScope } from "@jeswr/guarded-fetch";
+import { readSharedInbox, type SharedInboxRead } from "@jeswr/suite-sdk/shared";
+import type { PodSession } from "@/lib/session/pod-session";
+
+/** Container revalidations and remounts reuse a read younger than this. */
+export const INBOX_REFRESH_MS = 60_000;
+const CHANGE_DEBOUNCE_MS = 300;
+
+export interface SharedInboxStore {
+  /** The latest settled read; undefined until the first read settles. */
+  getSnapshot(): SharedInboxRead | undefined;
+  /** The first listener starts a read unless a recent one is cached, and attaches change events. */
+  subscribe(listener: () => void): () => void;
+  /** Read now, aborting a read in flight. */
+  refresh(): Promise<SharedInboxRead>;
+  /** The read in flight, else a read younger than {@link INBOX_REFRESH_MS}, else a new read. */
+  current(): Promise<SharedInboxRead>;
+}
+
+const stores = new WeakMap<PodSession, SharedInboxStore>();
+
+export function sharedInboxStore(session: PodSession): SharedInboxStore {
+  let store = stores.get(session);
+  if (!store) {
+    store = createStore(session);
+    stores.set(session, store);
+  }
+  return store;
+}
+
+function within(base: string, url: string): boolean {
+  return base.endsWith("/") && isWithinPodScope(base, url);
+}
+
+function createStore(session: PodSession): SharedInboxStore {
+  let snapshot: SharedInboxRead | undefined;
+  let readAt = 0;
+  let pending: { controller: AbortController; promise: Promise<SharedInboxRead> } | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let detach: (() => void) | undefined;
+  const listeners = new Set<() => void>();
+  const profileUrl = session.webId.split("#")[0];
+  // Credentials only reach the user's storage; a WebID elsewhere is read credential-free.
+  const publicFetch = session.mode === "demo" ? undefined : session.publicFetch;
+
+  const load = (): Promise<SharedInboxRead> => {
+    pending?.controller.abort();
+    const controller = new AbortController();
+    const transport =
+      (fetchImpl: typeof fetch): typeof fetch =>
+      (input, init) => {
+        controller.signal.throwIfAborted();
+        const signal = init?.signal
+          ? AbortSignal.any([controller.signal, init.signal])
+          : controller.signal;
+        return fetchImpl(input, { ...init, signal });
+      };
+    const promise = readSharedInbox({
+      webId: session.webId,
+      storageUrl: session.storageUrl,
+      fetch: transport(session.fetch),
+      ...(publicFetch ? { publicFetch: transport(publicFetch) } : {}),
+      signal: controller.signal,
+    })
+      .catch((): SharedInboxRead => ({ status: "failed", reason: "network" }))
+      .then((read) => {
+        // A superseded read never replaces the snapshot of the read that superseded it.
+        if (pending?.controller === controller) {
+          pending = undefined;
+          snapshot = read;
+          readAt = Date.now();
+          for (const listener of listeners) listener();
+        }
+        return read;
+      });
+    pending = { controller, promise };
+    return promise;
+  };
+  // A failed read is never reused: remounts, revalidations and current() read again.
+  const fresh = () =>
+    snapshot !== undefined &&
+    snapshot.status !== "failed" &&
+    Date.now() - readAt < INBOX_REFRESH_MS;
+  const later = () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => void load(), CHANGE_DEBOUNCE_MS);
+  };
+  const changed = (url: string) => {
+    const inbox = snapshot?.status === "ok" ? snapshot.inbox : undefined;
+    if (url === profileUrl || (inbox !== undefined && (url === inbox || within(inbox, url))))
+      later();
+    else if (within(url, inbox ?? session.storageUrl) && !fresh()) later();
+  };
+  return {
+    getSnapshot: () => snapshot,
+    subscribe(listener) {
+      listeners.add(listener);
+      if (listeners.size === 1) {
+        detach = session.subscribe(changed);
+        if (!pending && !fresh()) void load();
+      }
+      return () => {
+        listeners.delete(listener);
+        if (listeners.size) return;
+        detach?.();
+        detach = undefined;
+        clearTimeout(timer);
+      };
+    },
+    refresh: load,
+    current: () =>
+      pending?.promise ?? (fresh() ? Promise.resolve(snapshot as SharedInboxRead) : load()),
+  };
+}

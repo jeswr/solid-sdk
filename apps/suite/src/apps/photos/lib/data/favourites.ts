@@ -1,10 +1,12 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5
 import { createPodScopedFetch } from "@jeswr/guarded-fetch";
 import {
   PhotoIoError,
   PrivateDestinationError,
   setFavourite,
   type VerifyDestination,
+  type VerifyNewDocument,
 } from "../model";
 import { requireEtag } from "./shared";
 
@@ -17,11 +19,15 @@ export interface PreferenceStore {
   read(): Promise<Preferences>;
   write(value: Preferences): Promise<void>;
 }
-/** `verifyDestination` (required) must show the Photos folder owner-only before each write. */
+/**
+ * `verifyDestination` (required) must show the Photos folder owner-only before each write;
+ * `verifyNewDocument`, when given, must pass before the preferences file is first created.
+ */
 export function preferenceStore(
   fetch: typeof globalThis.fetch,
   storage: string,
   verifyDestination: VerifyDestination,
+  verifyNewDocument?: VerifyNewDocument,
 ): PreferenceStore {
   // Fail closed: a caller that bypasses types and omits the check gets no writer.
   if (typeof verifyDestination !== "function")
@@ -54,7 +60,9 @@ export function preferenceStore(
     async write(value) {
       let ok = false;
       try {
-        ok = await verifyDestination(root);
+        ok =
+          (await verifyDestination(root)) &&
+          (value.exists || !verifyNewDocument || (await verifyNewDocument(url)));
       } catch {
         /* An unreadable policy is a refusal. */
       }

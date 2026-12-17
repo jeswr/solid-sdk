@@ -7,7 +7,6 @@
  */
 import { useMemo, useState } from "react";
 import { Loader2, Trash2, Users, UsersRound } from "lucide-react";
-import { toast } from "sonner";
 import { PeoplePicker } from "@/components/people-picker";
 import { useFriends } from "@/components/use-friends";
 import { useStore, useItems } from "@/components/use-productivity";
@@ -26,6 +25,7 @@ import {
   Input,
   Label,
   Skeleton,
+  toast,
 } from "@jeswr/suite-ui";
 import type { StoredItem } from "@/lib/productivity-store";
 

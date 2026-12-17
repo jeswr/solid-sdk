@@ -705,6 +705,61 @@ finished on the pod after its approval expired, and whose local `approved` recor
 not written, asks the owner again; the daemon does not read memory to detect it. Memory outcomes never fence outbound effects: failed and
 quarantined records are logged as a count, without record content.
 
+#### The owner's `/remember` command
+
+`createRememberCommand({ memory, ownerWebId })` returns `handle(turn)`, the DESIGN §7
+path by which an owner's typed `/remember <fact>` becomes a pending `remember`
+proposal. `turn` is `{ url, author, text }`: the conversation turn's resource URL, the
+writer the host verified (never a value read from the turn's own content) and its
+text. `handle`:
+
+- returns `undefined` unless `author` is exactly `ownerWebId` and `text` starts with
+  `/remember` followed by whitespace or the end of the text (no leading space;
+  `/rememberance` is not the command);
+- rejects, writing nothing, when no visible character follows the command (whitespace,
+  zero-width and other format characters do not count); when the fact holds a control
+  character other than tab, carriage return or line feed, or a bidirectional override or
+  isolate (U+202A–U+202E, U+2066–U+2069); or when the trimmed fact is longer than
+  `MAX_REMEMBER_FACT_LENGTH` (300) code points, the limit `@jeswr/pkg-memory` puts on the
+  origin quote, which is the whole fact;
+- otherwise calls `memory.proposeRemember` with a `preference` fact
+  (`propertyID: "note"`, the trimmed text after the command), category
+  `pd:Preference` (the default recall scope) and origin
+  `{ kind: "owner-conversation", source: turn.url, quote: <the same text> }`, so the
+  nanopublication is `pkg:SelfReportedExplicit`. The proposal is staged in
+  `memory/pending/` and queued through `createAgentMemory`'s `queueApproval`; it is
+  promoted only by the settlement above;
+- returns the first proposal for a repeated turn URL, including a concurrent one,
+  and rejects the same URL with different text. The record lives in the process and
+  keeps the most recent `maxTurns` settled URLs (default 1024; a proposal still in
+  flight is never evicted): across a restart the host must not hand the same turn over
+  again (keep a checkpoint, as ingest does).
+
+Failures. `createAgentMemory` writes the pending resource first and then calls
+`queueApproval`, with no rollback and a random file name, so a queue failure leaves a
+staged resource that no queue record points at, and a retry of the turn would stage a
+second one. Build the memory with `queueApproval: guardRememberQueue(queue)`: the guard
+turns a queue rejection into a `RememberNotQueuedError` whose `pending` names the staged
+resource (`proposal` is the full proposal, `cause` the queue's error). `handle` keeps that
+rejection, so a repeat of the turn rejects with the same error and stages nothing; the
+host queues the named proposal again or deletes the resource. Any other failure is
+forgotten so the host can retry the turn. Without the guard a queue failure is not
+recognised and a retry stages a second pending resource.
+
+`ownerWebId` must be the value `createAgentMemory` was built with. Memory does not expose
+its owner, so the command cannot check: a host that passed two different values would
+gate on one identity and write `pkg:SelfReportedExplicit` claims about the other. Build
+both from one configuration field.
+
+Only the host calls `handle`, with turns it read from the owner's conversation. Model
+output, tool arguments and inbound messages must never reach it.
+
+The daemon does not read the owner's conversation yet, so nothing calls `handle` in
+production: the host that adds conversation ingestion wires it. No production host
+constructs `createAgentMemory` either, so the one-time `importCommunicationRules` call
+(idempotent, restart- and concurrency-safe in `@jeswr/agent-memory`) also waits for
+that host.
+
 ## Stop and resume
 
 The settings button and status menu write an owner-signed Halt to `agent/control/`.
@@ -896,6 +951,10 @@ docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges a
 The [D-2 spending-limit demo](demos/README.md) exercises hostile email and A2A
 fixtures, Transfer prohibition, cumulative GBP 30/day soft caps and printed audit
 evidence against local CSS. Run it with `pnpm --filter @jeswr/app-agent-daemon run demo:d2`.
+The [D-1 mortgage demo](demos/README.md#d-1-structured-bindings-vs-a-browser-agent-a-039--sst-8ru)
+runs the same synthetic quote-and-booking task over A2A and email-MIME bindings and through
+a scripted Playwright browser agent, then compares their `awp stats` exports. Run it with
+`pnpm --filter @jeswr/app-agent-daemon run demo:d1`. Its fake-provider numbers are not measurements.
 
 <!-- AUTHORED-BY Codex GPT-6 -->
 

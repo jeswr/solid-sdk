@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
+// AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Sonnet 5.5
 // AUTHORED-BY Claude Fable 5.2
@@ -145,6 +146,47 @@ function publicationMessage(withdrawn: boolean, restored: boolean): string {
   if (withdrawn)
     return "Couldn't publish the invitation. Sharing was withdrawn. Reload to check if the invitation is still marked published.";
   return `Couldn't publish the invitation, and couldn't confirm that sharing was withdrawn.${restored ? "" : " It also couldn't be set back to a private draft."} Check its sharing settings.`;
+}
+/** An edit that would close replies was not saved, but replies were already closed: narrowing
+ * runs before the conditional write so it can never lag behind a committed cancellation. The
+ * stored invitation is unchanged; if it should still accept replies, `reshare` reopens them. */
+export class RepliesClosedError extends Error {
+  constructor(cause: unknown) {
+    // Only a 412 proves the write did not land; any other failure (a lost response) may have
+    // committed it, so the message hedges.
+    super(
+      isConflict(cause)
+        ? "Couldn't save your change because the invitation changed elsewhere, so it wasn't updated, but it has stopped accepting replies. Reload to see the latest version; if it should still accept replies, share it again."
+        : "Couldn't confirm that your change was saved, so the invitation may not have been updated, but it has stopped accepting replies. Reload to see the latest version; if it should still accept replies, share it again.",
+      { cause },
+    );
+    this.name = "RepliesClosedError";
+  }
+}
+function isConflict(cause: unknown): boolean {
+  return cause instanceof StorageError && cause.code === "precondition-failed";
+}
+/** Stopping sharing failed. `sharingWithdrawn` true: the audience's access was withdrawn, but the
+ * invitation could not then be marked as a private draft (e.g. another writer changed it); it may
+ * still say it is shared until it is reloaded. `sharingWithdrawn` false: the withdrawal (or a check
+ * before it) could not be confirmed. `drafted` is true when the invitation was nevertheless marked
+ * as a private draft (a second withdrawal after that write failed); otherwise nothing was written. */
+export class UnshareError extends Error {
+  readonly sharingWithdrawn: boolean;
+  readonly drafted: boolean;
+  constructor(sharingWithdrawn: boolean, cause: unknown, drafted = false) {
+    super(
+      sharingWithdrawn
+        ? "Sharing was withdrawn from the invitation's audience, but it couldn't be marked as a private draft. Reload to see its latest version."
+        : drafted
+          ? "The invitation was marked as a private draft, but couldn't confirm that sharing was withdrawn. Check its sharing settings."
+          : "Couldn't confirm that sharing was withdrawn. The invitation wasn't changed. Check its sharing settings and try again.",
+      { cause },
+    );
+    this.name = "UnshareError";
+    this.sharingWithdrawn = sharingWithdrawn;
+    this.drafted = drafted;
+  }
 }
 export interface EventsRepositoryOptions {
   fetch: typeof globalThis.fetch;
@@ -706,19 +748,30 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
       );
       // Narrowing is safe before the commit: close replies, and withdraw any public guest-list
       // Read an earlier version granted on a link invitation.
-      if (data.eventStatus !== EVENT_STATUS.scheduled && existing.publication === "published")
-        await closeReplies(storage, existing.url, owner, acpDialect);
+      const narrowing =
+        data.eventStatus !== EVENT_STATUS.scheduled && existing.publication === "published";
+      // Only an edit away from scheduled closes replies that were open (L5): an edit to an
+      // already cancelled invitation closes nothing new, and reshare would not reopen them.
+      const closing = narrowing && existing.eventStatus === EVENT_STATUS.scheduled;
+      if (narrowing) await closeReplies(storage, existing.url, owner, acpDialect);
       if (existing.publication === "published" && existing.visibility === "link")
         await withdrawReplyRead(storage, existing.url, data, acpDialect);
-      const published = await storage.write(existing.url, body, {
-        contentType: "text/turtle",
-        ifMatch: existing.etag,
-      });
+      let published: Awaited<ReturnType<StorageClient["write"]>>;
+      try {
+        published = await storage.write(existing.url, body, {
+          contentType: "text/turtle",
+          ifMatch: existing.etag,
+        });
+      } catch (cause) {
+        // Replies were closed for an edit that was not saved (e.g. another writer won the
+        // race). That fails safe, but tell the organiser how to reopen them (sst-9j7g).
+        if (closing) throw new RepliesClosedError(cause);
+        throw cause;
+      }
       // A reshare that read the scheduled state before this write may have re-granted reply
       // Append after the first close and finished before the write. Close again now that the
       // new status is committed (a reshare that reads after the write revokes by itself).
-      if (data.eventStatus !== EVENT_STATUS.scheduled && existing.publication === "published")
-        await closeReplies(storage, existing.url, owner, acpDialect);
+      if (narrowing) await closeReplies(storage, existing.url, owner, acpDialect);
       if (!publishing) return readInvitation(fetch, existing.url);
       // The published state is committed; widen access only now and revoke on any failure.
       let result: Invitation | undefined;
@@ -772,6 +825,56 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
         result = again;
       });
       return result as Invitation;
+    },
+    /** Stop sharing a published invitation after creation (sst-4dzw): withdraw the audience's
+     * access and confirm it is gone, then record the invitation as a private draft. Explicit and
+     * organiser-only, judged from the stored invitation. A draft can be published again later. */
+    async unshare(existing: Invitation): Promise<Invitation> {
+      existing = { ...existing };
+      assertWithinPodScope(base, existing.url);
+      if (existing.organizer !== owner)
+        throw new TypeError("Only the organiser can stop sharing this invitation");
+      if (!existing.etag) throw new Error("A version is required to stop sharing this invitation");
+      const { storage } = await getClient();
+      const fresh: typeof globalThis.fetch = (input, init) =>
+        fetch(input, { ...init, cache: "no-store" });
+      const stored = await readInvitation(fresh, existing.url);
+      if (stored.etag !== existing.etag)
+        throw new StorageError("precondition-failed", {
+          url: existing.url,
+          method: "PUT",
+          status: 412,
+        });
+      if (stored.organizer !== owner)
+        throw new TypeError("Only the organiser can stop sharing this invitation");
+      if (stored.publication !== "published") throw new Error("This invitation isn't shared");
+      const { url, etag, ...data } = stored;
+      // Narrow first: once access is confirmed withdrawn, a failed state write only leaves an
+      // invitation that says it is shared while its audience can't open it (Share again repairs
+      // it). A check that refuses before the withdrawal is reported the same way, as nothing
+      // was changed (L4).
+      try {
+        const invitees = await readInvitees(url, storage);
+        await preflightAccess(storage, session, url, data, acpDialect);
+        await revokeAccess(storage, url, data, invitees, acpDialect);
+      } catch (cause) {
+        throw new UnshareError(false, cause);
+      }
+      const { body } = await prepareInvitation(url, { ...data, publication: "draft" });
+      try {
+        await storage.write(url, body, { contentType: "text/turtle", ifMatch: etag as string });
+      } catch (cause) {
+        throw new UnshareError(true, cause);
+      }
+      // A reshare that read the published state before the draft write may have granted access
+      // again after the first withdrawal and finished before the write: withdraw again now that
+      // the draft is committed (a reshare that reads after the write refuses by itself) (L3).
+      try {
+        await revokeAccess(storage, url, data, await readInvitees(url, storage), acpDialect);
+      } catch (cause) {
+        throw new UnshareError(false, cause, true);
+      }
+      return readInvitation(fetch, url);
     },
     invitees: async (event: Invitation) => readInvitees(event.url, (await getClient()).storage),
     async notify(event: Invitation, webIds: readonly string[]) {

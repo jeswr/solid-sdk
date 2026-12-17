@@ -140,11 +140,26 @@ it("shares the 1,000-record refresh cap across domain scans, in document order, 
   expect(snapshot.views.size).toBe(1_000);
   expect(snapshot.counts.get("media")).toBeGreaterThan(0);
   expect(snapshot.counts.get("documents")).toBeGreaterThan(0);
-  // Retained cards from a failed document must fit within the same refresh cap.
-  fixtures[`${STORAGE}history-0.ttl`] = 503;
+  const failed = `${STORAGE}history-0.ttl`;
+  const shown = snapshot.items
+    .filter((item) => item.url === failed)
+    .map(domainItemKey)
+    .sort();
+  expect(shown.length).toBeGreaterThan(100);
+  // Retained cards from a failed document fit within the same refresh cap, and take their
+  // share of it: the other documents' fresh records do not crowd them out (sst-i67q).
+  fixtures[failed] = 503;
   await store.refresh();
-  expect(store.getSnapshot().items).toHaveLength(1_000);
-  expect(store.getSnapshot().views.size).toBe(1_000);
+  const after = store.getSnapshot();
+  expect(after.items).toHaveLength(1_000);
+  expect(after.views.size).toBe(1_000);
+  expect(
+    after.items
+      .filter((item) => item.url === failed)
+      .map(domainItemKey)
+      .sort(),
+  ).toEqual(shown);
+  expect(after.limited.get(failed)).toEqual(snapshot.limited.get(failed));
 });
 
 it("keeps every card of a small document when large imports exceed the shared budget", async () => {

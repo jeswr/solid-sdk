@@ -3,6 +3,7 @@
 export { DependentSharingAdapter, type DependentSharingOptions } from "./dependent-adapter";
 export { MemorySharingAdapter } from "./memory-adapter";
 export { RequestAccess } from "./request-access";
+export { accessRequestProps } from "./request-props";
 export { ShareDialog, type ShareDialogProps, type ShareSaveEvent } from "./share-dialog";
 export {
   type ShareCapabilities,

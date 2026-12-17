@@ -30,6 +30,7 @@ import {
   type GrantRecord,
   type WalkedAccess,
 } from "../src/apps/home/lib/permissions";
+import { LwsExpiryChangeError } from "../src/apps/home/lib/permissions/lws";
 import type { PermissionsBinding } from "../src/apps/home/state/permissions";
 import { DEMO_ROOT } from "../src/lib/demo-pod/constants";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
@@ -795,4 +796,98 @@ it("disables Change duration with a reason when no writer exists for a supported
       '[aria-label="Changing how long access lasts isn\'t available here yet"]',
     ),
   ).not.toBeNull();
+});
+
+const lwsRow: AgentRow = {
+  ...dated,
+  lines: dated.lines.map((line) => ({
+    ...line,
+    resources: line.resources.map((resource) => ({
+      ...resource,
+      isContainer: false,
+      url: "https://pod.test/drive/Work/a.txt",
+      source: "https://pod.test/grants/1",
+      node: "https://pod.test/grants/1",
+      system: "lws" as const,
+    })),
+  })),
+};
+
+it("explains that LWS access can't be removed here while its end date can still change", async () => {
+  const state = binding();
+  const changeDuration = vi.fn(async () => {});
+  const view = await mount(
+    h(PermissionAccessRow, {
+      row: lwsRow,
+      binding: { ...state, caps: { grantExpiry: true }, changeDuration },
+      storage: "https://pod.test/",
+      view: "overview",
+      technical: false,
+      alwaysExpanded: true,
+    }),
+  );
+  const copy =
+    "Removing access granted on this storage isn't available here yet; you can change when it ends";
+  const toggle = view.host.querySelector<HTMLButtonElement>(".hm-permission-line [role=switch]");
+  expect(toggle?.disabled).toBe(true);
+  expect(view.host.querySelectorAll(`[aria-label="${copy}"]`).length).toBeGreaterThanOrEqual(2);
+  const all = [...view.host.querySelectorAll<HTMLButtonElement>("button")].find(
+    (button) => button.textContent === "Revoke all",
+  );
+  expect(all?.disabled).toBe(true);
+  if (toggle) await click(toggle);
+  expect(state.revoke).not.toHaveBeenCalled();
+  const change = view.host.querySelector<HTMLButtonElement>(
+    '[aria-label="Change duration of Files for Bob"]',
+  );
+  expect(change?.disabled).toBe(false);
+});
+
+it("says what holds when an LWS duration change stopped part-way", async () => {
+  const { toast } = await import("@jeswr/suite-ui");
+  const error = vi.spyOn(toast, "error").mockImplementation(() => "");
+  const failure = new LwsExpiryChangeError(
+    "https://pod.test/drive/Work/a.txt",
+    "both",
+    [],
+    1,
+    new Error("boom"),
+  );
+  const changeDuration = vi
+    .fn<(line: unknown, expiresAt: string | undefined) => Promise<void>>()
+    .mockRejectedValueOnce(failure)
+    .mockRejectedValueOnce(new Error("offline"));
+  const view = await mount(
+    h(PermissionAccessRow, {
+      row: lwsRow,
+      binding: { ...binding(), caps: { grantExpiry: true }, changeDuration },
+      storage: "https://pod.test/",
+      view: "overview",
+      technical: false,
+      alwaysExpanded: true,
+    }),
+  );
+  const save = async () => {
+    const change = view.host.querySelector<HTMLButtonElement>(
+      '[aria-label="Change duration of Files for Bob"]',
+    );
+    if (!change) throw new Error("Missing Change duration");
+    await click(change);
+    const dialog = document.querySelector('[role="dialog"]') as HTMLElement;
+    const button = [...dialog.querySelectorAll("button")].find((b) => b.textContent === "Save");
+    if (!button) throw new Error("Missing Save");
+    await click(button);
+  };
+  await save();
+  expect(error).toHaveBeenLastCalledWith("Couldn't change access for Bob", {
+    duration: Number.POSITIVE_INFINITY,
+    description: failure.message,
+  });
+  expect(failure.message).toContain("both the old and the new grant may now exist");
+  await act(async () => key(document.activeElement as HTMLElement, "Escape"));
+  await save();
+  expect(error).toHaveBeenLastCalledWith("Couldn't change access for Bob", {
+    duration: Number.POSITIVE_INFINITY,
+  });
+  error.mockRestore();
 });

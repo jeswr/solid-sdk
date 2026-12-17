@@ -509,6 +509,21 @@ describe("shell layout", () => {
       ),
     );
   });
+  it("sends focus to the page, not the toggle, when navigation closes the drawer (#620 F2)", async () => {
+    desktop = false;
+    render(<Frame />);
+    fireEvent.click(screen.getByRole("button", { name: "Toggle sidebar" }));
+    fireEvent.click(screen.getByRole("link", { name: "Work" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(document.activeElement?.id).toBe("main-content"));
+    // A drawer the person closes still returns focus to its toggle.
+    fireEvent.click(screen.getByRole("button", { name: "Toggle sidebar" }));
+    fireEvent.click(screen.getByRole("button", { name: "Close drive sections" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByRole("button", { name: "Toggle sidebar" })),
+    );
+  });
   // AUTHORED-BY Claude Opus 5.5
   it("keeps one effective sheet when saved preferences open both regions on a narrow viewport", async () => {
     desktop = false;

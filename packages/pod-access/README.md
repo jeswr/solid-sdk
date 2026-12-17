@@ -544,7 +544,7 @@ pin DNS and use guarded-fetch's browser policy. Activity IRIs currently require 
 React applications can use `useNotify()` from `@jeswr/suite-sdk` under `PodAuthProvider`; it
 supplies the current actor/fetch and resets the cache on identity changes.
 
-`createInboxReader({ fetch, pinningFetch?, clock?, maxItems?, onTruncated? })` at the same `./notify` subpath
+`createInboxReader({ fetch, pinningFetch?, clock?, maxItems?, onTruncated?, remember? })` at the same `./notify` subpath
 is a thin browser-safe reader wrapper. `inbox(webId)` discovers the owner's inbox or returns
 null (including LWS profiles). `list(inboxUrl, { signal? })` returns `InboxNotification[]`,
 newest first with undated items last and URL ties deterministic. Items carry `url`, `type`
@@ -566,7 +566,9 @@ encoded-slash members are never dereferenced; unreadable members are skipped. Co
 404 or RDF parse failures return `[]`; 401/403 and other container failures reject. Abort rejects
 with `AbortError` and stops new work. `onTruncated(listed, read)` is called once per `list` or
 `listPage` whose container holds more eligible children than `maxItems`. `createNotifyFetch({ fetch, pinningFetch? })` exposes
-the same transport for notification-linked foreign resources. It also refuses a final response
+the same transport for notification-linked foreign resources.
+`remember: true` makes later listings fetch only children the reader has not read, `maxItems` at a
+time, so a large inbox is read a page per listing (see solid-agent-notify's README). It also refuses a final response
 URL different from the requested document if a caller transport ignored manual redirects.
 `createInboxDiscovery({ fetch, webId?, ownStorageRoots? })(webId)` returns `{ inbox, reason?, status? }`
 so an app can tell an unreadable profile (`profile-unreadable`, `network`) from a missing inbox.
@@ -628,12 +630,12 @@ summary starting `Shared with you as `), `assignment` (Announce with target), `m
 (Create with target), `invitation` (Offer), or `other`. Share summaries take precedence
 when an Announce also has a target. React consumers use `useInbox()` from suite-sdk.
 
-`readInvitations<T>({ reader, webId, kind?, normalise, exclude?, limit?, signal? })` shares
+`projectInbox<T>({ reader, webId, kind?, normalise, limit?, signal? })` shares
 inbox discovery, kind filtering, projection and newest-first de-duplication. `normalise(item)`
 returns `{ key, value }`, where the key identifies the offered resource; null, empty keys and
-validation exceptions discard malformed items. `exclude` contains accepted resource keys.
-Omitting `kind` makes it a generic inbox projection, as the shell's mixed tray uses it; the
-name and the "Invalid invitation limit" error reflect its first consumer. A `normalise` that
+validation exceptions discard malformed items, and a normaliser drops resources the caller has
+already accepted. Omitting `kind` projects every notification kind, as the shell's mixed tray
+does; Chat passes `kind: "invitation"`. A `normalise` that
 throws drops that item by design, programming errors included, so keep projections small and
 tested. The reader's ordering decides duplicate winners. `limit` defaults to 50 and must be a
 non-negative safe integer; zero performs no I/O. Missing inboxes return empty. With this

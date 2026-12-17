@@ -22,12 +22,17 @@ import {
   SECURING_RACE,
   SETTINGS_UNSAFE,
   SETTINGS_UNVERIFIED,
+  type UnverifiedFolder,
 } from "../src/index.js";
 
+/** The previewed version of each shown document, as the Suite passes it. */
+function versionsOf(shown: UnverifiedFolder | undefined) {
+  return Object.fromEntries((shown?.contents ?? []).map((content) => [content.url, content.etag]));
+}
 /** Keep exactly the documents the owner was shown for `kind`. */
 async function keep(directory: GroupDirectory, kind: GroupFolder) {
   const shown = (await directory.unverified()).find((found) => found.folder === kind);
-  return directory.verifyFolder(kind, "keep", shown?.documents ?? []);
+  return directory.verifyFolder(kind, "keep", shown?.documents ?? [], versionsOf(shown));
 }
 const root = "https://pod.example/owner/";
 const owner = "https://pod.example/profile#me";
@@ -158,6 +163,38 @@ describe("groups folder and documents with real ACLs", () => {
         (grant) => grant.agent.type === "group",
       ),
     ).toMatchObject({ agent: { type: "group", id: group.id }, role: "editor" });
+  });
+  it("stops a group share when its signal aborts: no further grant or notification", async () => {
+    const { directory, storage, fetch, acls, notify } = await pod();
+    const group = await directory.create("Team", [bob]);
+    const first = await storage.create(root, "x", { name: "a.txt", contentType: "text/plain" });
+    const second = await storage.create(root, "x", { name: "b.txt", contentType: "text/plain" });
+    const controller = new AbortController();
+    const seen: (AbortSignal | null | undefined)[] = [];
+    const base = vi.mocked(fetch).getMockImplementation() as typeof globalThis.fetch;
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      if (init?.method === "PUT") seen.push(init.signal);
+      const response = await base(input, init);
+      // Abort once the first resource's grant is written.
+      if (init?.method === "PUT") controller.abort();
+      return response;
+    });
+    await expect(
+      directory.share(group.id, [first.url, second.url], "viewer", {
+        signal: controller.signal,
+      }),
+    ).rejects.toThrow();
+    expect(acls.get(`${first.url}.acl`)?.body).toContain(group.id);
+    expect(acls.get(`${second.url}.acl`)).toBeUndefined();
+    expect(notify).not.toHaveBeenCalled();
+    // The grant's write carried a signal that the share's abort aborted.
+    expect(seen).toHaveLength(1);
+    expect(seen[0]?.aborted).toBe(true);
+    // An already aborted share writes nothing.
+    await expect(
+      directory.share(group.id, second.url, "viewer", { signal: controller.signal }),
+    ).rejects.toThrow();
+    expect(acls.get(`${second.url}.acl`)).toBeUndefined();
   });
   it.each([
     ["the review probe on both scopes", probe()],
@@ -362,6 +399,7 @@ describe("settings written under an earlier untrusted policy (review round 2)", 
           {
             url: settings,
             inherits: true,
+            etag: expect.any(String),
             kind: "settings",
             family: group.id,
             spaces: [{ group: group.id, urls: [`${root}private/`] }],
@@ -413,7 +451,12 @@ describe("a groups folder whose seal an external editor dropped (review round 5,
           { url: doc(team.id), name: "Team", members: [mallory] },
         ]
           .sort((a, b) => a.url.localeCompare(b.url))
-          .map((preview) => ({ ...preview, kind: "group", inherits: true })),
+          .map((preview) => ({
+            ...preview,
+            kind: "group",
+            inherits: true,
+            etag: expect.any(String),
+          })),
         planted: false,
         keepable: true,
       },
@@ -771,6 +814,7 @@ describe("leftovers of an interrupted securing pass are never kept (review round
           {
             url: settings,
             inherits: true,
+            etag: expect.any(String),
             kind: "settings",
             family: null,
             spaces: [{ group: group.id, urls: [`${root}private/`] }],

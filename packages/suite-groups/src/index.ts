@@ -70,7 +70,12 @@ export type GroupFolder = "groups" | "settings";
  * `inherits` says whether it inherits its folder's access; one with its own access document can
  * only be removed.
  */
-export type UnverifiedContent = { url: string; inherits: boolean } & (
+export type UnverifiedContent = {
+  url: string;
+  inherits: boolean;
+  /** The version that was read for this preview; "keep" is bound to it. Null when unknown. */
+  etag: string | null;
+} & (
   | { kind: "group"; name: string; members: string[] }
   | { kind: "settings"; family: string | null; spaces: SettingsSpaces[] }
   | { kind: "unreadable" }
@@ -106,6 +111,8 @@ export const GROUP_TARGET =
   "Groups can't be given access to your whole pod, your settings or the groups folder. Choose a specific item.";
 /** Delivery receipts kept in the private settings: the newest, oldest dropped first. */
 export const NOTICE_LIMIT = 2000;
+/** The private settings document is read with this byte cap (C-24); larger settings fail closed. */
+export const SETTINGS_MAX_BYTES = 4 * 1024 * 1024;
 /** Unverified documents read for the owner's preview, per folder. */
 export const PREVIEW_LIMIT = 500;
 export const SETTINGS_UNSAFE = "Group settings must be owner-only before they can be used";
@@ -121,6 +128,8 @@ export const SECURING_INTERRUPTED =
   "These files were added by someone else while this folder was being secured, so they can't be kept. Remove them to continue";
 export const UNVERIFIED_UNREADABLE =
   "A file in this folder can't be read, so it can't be kept. Remove it to continue";
+export const UNVERIFIED_UNVERSIONED =
+  "A file in this folder has no exact version from your pod, so it can't be kept. Remove it to continue";
 export const UNVERIFIED_CHANGED =
   "This folder's files are not the ones you were shown, so they can't be kept. Review them again, or remove them to continue";
 export const GROUP_UNSAFE =
@@ -242,9 +251,19 @@ export class GroupDirectory {
     this.settingsUrl = new URL("state.json", this.settingsContainer).href;
     this.notify = notify ?? createNotify({ fetch: session.fetch, webId: session.webId });
   }
-  private options(url: string) {
+  private options(url: string, signal?: AbortSignal) {
+    const fetch = this.session.fetch;
     return {
-      fetch: this.session.fetch,
+      fetch: signal
+        ? (((input, init) => {
+            signal.throwIfAborted();
+            // Keep a request's own signal too (pod-access sends none today).
+            return fetch(input, {
+              ...init,
+              signal: AbortSignal.any([signal, init?.signal ?? signal]),
+            });
+          }) satisfies typeof globalThis.fetch)
+        : fetch,
       webId: this.session.webId,
       root: this.session.storage.root,
       model: "wac" as const,
@@ -315,10 +334,13 @@ export class GroupDirectory {
       throw error;
     }
   }
-  /** Direct entries that are not access or metadata documents. */
+  /**
+   * Direct entries that are not access or metadata documents. Always revalidated: securing,
+   * discarding and keeping decide on this listing, so it must not come from the HTTP cache.
+   */
   private async entries(url: string) {
     const found: string[] = [];
-    for await (const entry of this.session.storage.listAll(url))
+    for await (const entry of this.session.storage.listAll(url, { revalidate: true }))
       if (!auxiliary(entry.url)) found.push(entry.url);
     return found;
   }
@@ -438,26 +460,40 @@ export class GroupDirectory {
    * What an unverified document says, for the owner's decision only: read with the same parsers
    * as the readers, but nothing is trusted, granted or written because of it.
    */
-  private async preview(kind: GroupFolder, url: string): Promise<UnverifiedContent> {
+  private async preview(
+    kind: GroupFolder,
+    url: string,
+    revalidate = false,
+  ): Promise<UnverifiedContent> {
     const { url: folder, verdict } = this.folder(kind);
     // A document whose access can't be read (one that shuts the owner out, say) never inherits.
     const inherits = await this.inherits(url, folder, verdict).catch(() => false);
+    let etag: string | null = null;
     try {
       if (kind === "settings") {
-        const data = parseSettings(await (await this.session.storage.read(url)).text());
+        const read = await this.session.storage.read(url, {
+          maxBytes: SETTINGS_MAX_BYTES,
+          revalidate,
+        });
+        etag = read.etag;
+        const data = parseSettings(await read.text());
         return {
           url,
           inherits,
+          etag,
           kind,
           family: data.family ?? null,
           spaces: settingsSpaces(data.spaces),
         };
       }
-      const data = parseGroup(url, (await this.session.storage.readRdf(url)).dataset);
+      const read = await this.session.storage.readRdf(url, { revalidate });
+      etag = read.etag;
+      const data = parseGroup(url, read.dataset);
       if (data)
         return {
           url,
           inherits,
+          etag,
           kind: "group",
           name: data.name,
           members: (data.members ?? []).map(memberWebId),
@@ -465,7 +501,7 @@ export class GroupDirectory {
     } catch {
       // Shown as unreadable, which can only be removed.
     }
-    return { url, inherits, kind: "unreadable" };
+    return { url, inherits, etag, kind: "unreadable" };
   }
   /**
    * Safe folders holding documents written while they were unsealed, for the owner to keep or
@@ -509,10 +545,18 @@ export class GroupDirectory {
    * (`UNVERIFIED_UNREADABLE`). "keep" is bound to what the owner was shown: `documents` must be
    * the folder's `UnverifiedFolder.documents` as previewed (at most `PREVIEW_LIMIT`), and the
    * folder's documents must still be exactly that list, or nothing is kept (`UNVERIFIED_CHANGED`).
+   * `versions` binds "keep" to the documents' content too: for every document, the `etag` of its
+   * previewed `UnverifiedContent`; a document replaced under the same name since the preview, or
+   * one whose version is unknown, is not kept (`UNVERIFIED_CHANGED`).
    * "discard" deletes what the folder holds and ignores `documents`. Either way the folder is
    * then made owner-managed and sealed. A sealed, safe folder is left as it is.
    */
-  verifyFolder(kind: GroupFolder, decision: "keep" | "discard", documents?: readonly string[]) {
+  verifyFolder(
+    kind: GroupFolder,
+    decision: "keep" | "discard",
+    documents?: readonly string[],
+    versions?: Readonly<Record<string, string | null>>,
+  ) {
     const { url, publicRead, verdict, readable, unsafe } = this.folder(kind);
     const listed: readonly unknown[] = Array.isArray(documents) ? documents : [];
     const shown = [...new Set(listed)].sort();
@@ -545,9 +589,14 @@ export class GroupDirectory {
         if (current.length !== shown.length || current.some((entry, i) => entry !== shown[i]))
           throw new Error(UNVERIFIED_CHANGED);
         for (const entry of current) {
-          const content = await this.preview(kind, entry);
+          // Revalidated: a cached copy would repeat the shown ETag after a replacement.
+          const content = await this.preview(kind, entry, true);
           if (!content.inherits) throw new Error(unsafe);
           if (content.kind === "unreadable") throw new Error(UNVERIFIED_UNREADABLE);
+          // A weak ETag does not identify exact bytes, so it cannot bind what the owner saw.
+          if (content.etag?.startsWith("W/")) throw new Error(UNVERIFIED_UNVERSIONED);
+          const shownVersion = versions && Object.hasOwn(versions, entry) ? versions[entry] : null;
+          if (!content.etag || content.etag !== shownVersion) throw new Error(UNVERIFIED_CHANGED);
         }
       }
       await sealAccess(url, options);
@@ -583,7 +632,9 @@ export class GroupDirectory {
   }
   private async settings(): Promise<{ data: Settings; etag: string | null }> {
     try {
-      const read = await this.session.storage.read(this.settingsUrl);
+      const read = await this.session.storage.read(this.settingsUrl, {
+        maxBytes: SETTINGS_MAX_BYTES,
+      });
       const data = parseSettings(await read.text());
       // Trust needs the folder sealed (verified empty when it was secured) and owner-only, and
       // the document inheriting it: who could create, replace or delete it, and who wrote it.
@@ -822,7 +873,17 @@ export class GroupDirectory {
       return results;
     });
   }
-  async share(id: string, resource: string | readonly string[], role: "viewer" | "editor") {
+  /**
+   * Grant the group `role` on each resource, then notify its members once. AUTHORED-BY Claude
+   * Opus 5.5: `signal` stops the grant writes (each request is aborted) and the notifications
+   * that would follow; grants already written stay, so callers reload after an abort.
+   */
+  async share(
+    id: string,
+    resource: string | readonly string[],
+    role: "viewer" | "editor",
+    { signal }: { signal?: AbortSignal } = {},
+  ) {
     this.document(id);
     if (role !== "viewer" && role !== "editor")
       throw new Error("Groups can be given Viewer or Editor access only");
@@ -831,14 +892,17 @@ export class GroupDirectory {
     if (!target) throw new Error("Choose a resource to share");
     for (const url of resources) this.target(url);
     if (!(await this.list()).some((group) => group.id === id)) throw new Error("Group not found");
-    for (const url of resources)
+    for (const url of resources) {
+      signal?.throwIfAborted();
       check(
         await addGrant(
           [url],
           { agent: { type: "group", id }, role, inherited: false, source: "" },
-          this.options(url),
+          this.options(url, signal),
         ),
       );
+    }
+    signal?.throwIfAborted();
     return this.notifyOnce(id, target, shareNotification(target, role).summary as string);
   }
   /**

@@ -296,3 +296,47 @@ it("offers the organiser a Share again action for a published invitation only (s
   );
   expect(button()).toBeUndefined();
 });
+it("offers the organiser Stop sharing for a published invitation only (sst-4dzw)", async () => {
+  const unshare = vi.fn().mockResolvedValue(true);
+  context.value = {
+    session: { mode: "solid", fetch: vi.fn(), webId: event.organizer },
+    controller: {
+      repository: { invitees: vi.fn().mockResolvedValue([]) },
+      reshare: vi.fn(),
+      unshare,
+    },
+  };
+  const view = await mount(h(OrganiserDetail, { event, onBack: vi.fn() }));
+  const button = () =>
+    [...view.host.querySelectorAll("button")].find((b) => b.textContent === "Stop sharing");
+  const inDialog = (label: string) => {
+    const found = [...view.host.querySelectorAll('[role="dialog"] button')].find(
+      (b) => b.textContent === label,
+    );
+    if (!found) throw new Error(`Missing ${label}`);
+    return found;
+  };
+  const stop = button();
+  if (!stop) throw new Error("Missing Stop sharing");
+  // One click only asks, saying what guests lose (review L8); Keep sharing withdraws nothing.
+  await click(stop);
+  expect(unshare).not.toHaveBeenCalled();
+  expect(view.host.querySelector('[role="dialog"]')?.textContent).toContain(
+    "Everyone you invited loses access",
+  );
+  await click(inDialog("Keep sharing"));
+  expect(view.host.querySelector('[role="dialog"]')).toBeNull();
+  expect(unshare).not.toHaveBeenCalled();
+  await click(stop);
+  await click(inDialog("Stop sharing"));
+  expect(unshare).toHaveBeenCalledWith(event);
+  expect(view.host.querySelector('[role="dialog"]')).toBeNull();
+  unshare.mockResolvedValueOnce(false);
+  await click(stop);
+  await click(inDialog("Stop sharing"));
+  expect(unshare).toHaveBeenCalledTimes(2);
+  await view.render(
+    h(OrganiserDetail, { event: { ...event, publication: "draft" }, onBack: vi.fn() }),
+  );
+  expect(button()).toBeUndefined();
+});

@@ -28,7 +28,6 @@ import {
   ShieldCheck,
   TriangleAlert,
 } from "lucide-react";
-import { toast } from "sonner";
 import { CheckStatusLine, DnsRecordRow, DomainBindingBadge, DomainsErrorState } from "@/components/domains-ui";
 import { EmptyState } from "@/components/states";
 import { useDomain } from "@/components/use-domains";
@@ -48,6 +47,7 @@ import {
   CardHeader,
   CardTitle,
   Skeleton,
+  toast,
 } from "@jeswr/suite-ui";
 import {
   bindingBadge,

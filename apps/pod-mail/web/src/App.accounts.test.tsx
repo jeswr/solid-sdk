@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY Claude Opus 5.5
 //
 // Account switch and discovery notices, with the real shared session provider and gate.
 import { publicFetch } from "@jeswr/app-session";
@@ -53,8 +54,8 @@ const found = (root: string): DiscoveredMailbox => ({
   source: "type-index",
 });
 
-function mount(fake = fakePodAuth()) {
-  fake.auth.restore.mockResolvedValue(identity);
+function mount(fake = fakePodAuth(), signedIn = identity) {
+  fake.auth.restore.mockResolvedValue(signedIn);
   render(
     <SessionProvider
       appName="Pod Mail"
@@ -188,4 +189,16 @@ it("offers the session fetch nowhere when the core verified no storage, the pod 
     publicFetch,
     [],
   );
+});
+
+it("shows no mailbox and reads nothing when the profile lists no storage", async () => {
+  const fake = mount(fakePodAuth(), { ...identity, storages: [] });
+  const note = await screen.findByRole("note");
+  expect(note).toHaveTextContent("Mail has nowhere to keep your messages");
+  expect(note).not.toHaveTextContent("public");
+  expect(screen.queryByTestId("inbox")).toBeNull();
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(seams.profile).not.toHaveBeenCalled();
+  expect(seams.discover).not.toHaveBeenCalled();
+  expect(fake.auth.fetch).not.toHaveBeenCalled();
 });

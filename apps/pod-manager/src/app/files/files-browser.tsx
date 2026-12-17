@@ -20,7 +20,6 @@ import { Suspense, useCallback, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { ChevronRight, FolderOpen, FilePlus, Loader2, UploadCloud } from "lucide-react";
-import { toast } from "sonner";
 import { RdfFetchError } from "@jeswr/fetch-rdf";
 import { asContainerUrl, breadcrumbs, type Crumb } from "@/lib/files";
 import { useFilesScope, useFolder } from "@/components/use-files";
@@ -30,6 +29,7 @@ import { EmptyState, ErrorState } from "@/components/states";
 import { ItemRowSkeleton } from "@/components/item-row";
 import {
   Skeleton,
+  toast,
 } from "@jeswr/suite-ui";
 
 export function FilesBrowser() {

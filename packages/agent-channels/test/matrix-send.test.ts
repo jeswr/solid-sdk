@@ -353,7 +353,14 @@ it("never treats unavailable event IDs, misses, unreadable or mismatched events 
 });
 
 it("verifies decrypted lookup content and refuses undecryptable encrypted copies", async () => {
-  const crypto = { receiveSync: vi.fn(), decrypt: vi.fn() };
+  const crypto = {
+    receiveSync: vi.fn(),
+    decrypt: vi.fn(),
+    outgoing: vi.fn(async () => []),
+    markSent: vi.fn(),
+    shareRoomKey: vi.fn(),
+    encrypt: vi.fn(),
+  };
   const s = sender([{ ...event("$sent"), type: "m.room.encrypted" }], { crypto });
   const wire = await render(s);
   crypto.decrypt.mockResolvedValue(event("$sent", JSON.parse(wire.bytes).content));

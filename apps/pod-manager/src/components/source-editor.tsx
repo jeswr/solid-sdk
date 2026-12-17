@@ -21,7 +21,6 @@
 import { useSession } from "@/components/session-provider";
 import { useEffect, useRef, useState } from "react";
 import { Loader2, Save, RotateCcw, TriangleAlert, CheckCircle2 } from "lucide-react";
-import { toast } from "sonner";
 import {
   checkTurtleSyntax,
   isTurtleEditable,
@@ -37,6 +36,7 @@ import {
   Button,
   Skeleton,
   Textarea,
+  toast,
 } from "@jeswr/suite-ui";
 
 type SaveState =

@@ -5,7 +5,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PodAuth } from "@jeswr/pod-auth";
 import { resolveLoginTarget } from "@jeswr/pod-auth/directory";
-import { toast } from "sonner";
+import { toast } from "@jeswr/suite-ui";
 import { issuesStore } from "@/lib/issues";
 import { publicFetch } from "@/lib/source-fetch";
 import { IssuerChoiceRequiredError } from "@/lib/sign-in";
@@ -21,7 +21,10 @@ import { SessionProvider, useSession, type Session } from "./session-provider";
 
 const runtime = vi.hoisted(() => ({ getPodAuth: vi.fn(), popupHolder: { current: null } }));
 vi.mock("@/lib/pod-auth", () => runtime);
-vi.mock("sonner", () => ({ toast: { warning: vi.fn() } }));
+vi.mock("@jeswr/suite-ui", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@jeswr/suite-ui")>()),
+  toast: { warning: vi.fn() },
+}));
 vi.mock("@/lib/source-fetch", () => ({ publicFetch: vi.fn(), sourceFetch: vi.fn() }));
 vi.mock("@jeswr/pod-auth/directory", async (original) => ({
   ...(await original<typeof import("@jeswr/pod-auth/directory")>()),

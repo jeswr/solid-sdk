@@ -27,9 +27,11 @@ import { purgeNativePodCache } from "@/lib/session/native-pod-cache";
 import { clearAccountPreferences } from "../lib/account-storage";
 import {
   ACCOUNTS_KEY,
+  type AccountDisplay,
   type AccountsAction,
   type AccountsState,
   accountsReducer,
+  applyAccountDisplay,
   emptyAccounts,
   parseAccounts,
   serializeAccounts,
@@ -241,6 +243,8 @@ export interface AccountsContextValue {
   grantResource?(url: string): Promise<SessionResourceGrant>;
   /** The native unlock preference (sst-e090); absent when no backend keeps one. */
   nativeUnlock?: NativeUnlockControl;
+  /** Show a name or photo the person just saved to their profile (sst-6d96). Display only. */
+  updateAccountDisplay?(id: string, display: AccountDisplay): void;
 }
 
 /** The first backend that keeps a native unlock preference, as Settings' control. */
@@ -743,6 +747,18 @@ export function AccountsProvider({
         reauth,
         fetch: authenticatedFetch,
         ...(grantResource && { grantResource }),
+        updateAccountDisplay: (id, display) => {
+          const value = applyAccountDisplay(current.current, id, display);
+          if (value === current.current) return;
+          // Not a session change: no status, version or reminder side effects.
+          current.current = value;
+          setState(value);
+          try {
+            localStorage.setItem(ACCOUNTS_KEY, serializeAccounts(value));
+          } catch {
+            /* Memory-only when browser storage is blocked. */
+          }
+        },
       }}
     >
       {children}

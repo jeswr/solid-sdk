@@ -165,6 +165,7 @@ export const es = {
     automatic: "Usar idioma del navegador",
     saved: "Guardado",
     visitOnly: "Los cambios solo se guardan para esta visita",
+    legacyReview: "Revisa tu plan de legado",
   },
   appearance: {
     theme: "Tema",
@@ -248,6 +249,11 @@ export const es = {
     earlier: "Anteriores",
     unread: "{count, plural, one {Notificaciones, # sin leer} other {Notificaciones, # sin leer}}",
     "new": "{count, plural, one {# nueva notificación} other {# nuevas notificaciones}}",
+    summary: "Resumen",
+    yourAgent: "Tu agente",
+    omitted:
+      "{count, plural, one {# notificación más en la bandeja} other {# notificaciones más en la bandeja}}",
+    summaryMarkAll: "Marcar todo como leído",
   },
   navigation: {
     apps: "Aplicaciones",
@@ -285,6 +291,17 @@ export const es = {
   startup: {
     title: "Actualización necesaria",
     body: "Al visor web de este dispositivo le faltan funciones que Solid Suite necesita para proteger tu inicio de sesión. Actualiza el sistema (y, en Android, Android System WebView) y vuelve a abrir la aplicación.",
+    signInAgain: "Vuelve a iniciar sesión para continuar",
+  },
+  shortcuts: {
+    title: "Atajos de teclado",
+    description:
+      "Los atajos se pausan mientras escribes. Los atajos de comandos funcionan en todas partes.",
+    find: "Buscar un atajo",
+    action: "Acción",
+    keys: "Teclas",
+    empty: "No hay atajos que coincidan",
+    characterKeys: "Usar atajos de una sola tecla (como / y g seguida de d)",
   },
   common: {
     loading: "Cargando…",

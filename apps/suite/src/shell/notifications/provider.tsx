@@ -42,6 +42,10 @@ type AccountPodSource = {
   requests?: NotificationSource | undefined;
 };
 
+/** AUTHORED-BY Claude Opus 5.5: never sends the session's cookies or credentials. */
+const credentialFreeFetch: typeof globalThis.fetch = (input, init) =>
+  globalThis.fetch(input, { ...init, credentials: "omit" });
+
 /** Only this producer remounts on session changes; editors below the provider keep their state. */
 function PodNotificationSource({
   account,
@@ -102,6 +106,8 @@ function PodNotificationSource({
               webId: account.webId,
               storageUrl: account.storageUrl,
               fetch,
+              // Requesters' and owners' profiles hosted outside the storage (sst-cfb6).
+              publicFetch: credentialFreeFetch,
             })
           : undefined,
     });

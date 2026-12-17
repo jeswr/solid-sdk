@@ -18,6 +18,7 @@ import type { DatasetCore } from '@rdfjs/types';
 import type { Store } from 'n3';
 import { listContainer } from '../pod/container.js';
 import { OutOfScopeError } from '../pod/errors.js';
+import type { VerifyOwnerOnly } from '../pod/owner-only.js';
 import {
   deleteResource,
   ensureContainer,
@@ -69,6 +70,7 @@ export class PodStore<T> {
     private readonly podRoot: string,
     private readonly webId: string,
     private readonly fetchImpl?: typeof fetch,
+    private readonly verifyOwnerOnly?: VerifyOwnerOnly,
   ) {
     this.containerUrl = new URL(cfg.containerSlug, podRoot).toString();
     this.extension = cfg.extension ?? '.ttl';
@@ -197,21 +199,33 @@ export class PodStore<T> {
     await deleteResource(url, this.fetchImpl);
   }
 
-  /** Register this app's container in the user's Type Index (idempotent). */
+  /**
+   * Register this app's container in the user's private Type Index (idempotent). The index is
+   * first shown to be the owner's alone (the store's `verifyOwnerOnly`, by default pod-access's
+   * check), else `TypeIndexNotPrivateError` is thrown and nothing is registered; `create`
+   * then writes nothing either.
+   */
   async ensureRegistered(): Promise<void> {
     await ensureTypeRegistrations({
       webId: this.webId,
       podRoot: this.podRoot,
       registrations: [{ forClass: this.cfg.forClass, container: this.containerUrl }],
       ...(this.fetchImpl !== undefined ? { fetchImpl: this.fetchImpl } : {}),
+      verifyOwnerOnly: this.verifyOwnerOnly,
     });
   }
 }
 
+/** Where a store writes, how, and how its private Type Index is shown owner-only. */
+export interface StoreOptions {
+  podRoot: string;
+  webId: string;
+  fetchImpl?: typeof fetch;
+  /** Defaults to `@jeswr/pod-access`'s owner-only check (see `ownerOnlyVerifier`). */
+  verifyOwnerOnly?: VerifyOwnerOnly;
+}
+
 /** Build a typed store for an app surface, bound to the active pod + WebID. */
-export function createStore<T>(
-  cfg: StoreConfig<T>,
-  opts: { podRoot: string; webId: string; fetchImpl?: typeof fetch },
-): PodStore<T> {
-  return new PodStore(cfg, opts.podRoot, opts.webId, opts.fetchImpl);
+export function createStore<T>(cfg: StoreConfig<T>, opts: StoreOptions): PodStore<T> {
+  return new PodStore(cfg, opts.podRoot, opts.webId, opts.fetchImpl, opts.verifyOwnerOnly);
 }

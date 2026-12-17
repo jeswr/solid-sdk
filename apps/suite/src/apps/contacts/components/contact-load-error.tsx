@@ -21,16 +21,21 @@ export function ContactLoadError({ error, onRetry }: { error: unknown; onRetry()
     },
     [],
   );
-  // The explanation comes before Retry in reading and focus order (PR 562 review F6), so Retry
-  // is the app's own button rather than ErrorState's actions row, which renders above children.
+  // The explanation is ErrorState's body, between the title and the actions, and the alert is
+  // described by it (PR 562 review F6). Retry is the app's own button after it: ErrorState offers
+  // Retry only for connection failures, and Contacts offers it for every failed load.
   const connection = category === "unreachable" || category === "offline";
   return (
-    <ErrorState error={connection ? "unreachable" : category}>
-      <p>
-        {connection
-          ? "We couldn't load your contacts. Check your connection and try again."
-          : "We couldn't load your contacts."}
-      </p>
+    <ErrorState
+      error={connection ? "unreachable" : category}
+      body={
+        <p>
+          {connection
+            ? "We couldn't load your contacts. Check your connection and try again."
+            : "We couldn't load your contacts."}
+        </p>
+      }
+    >
       <Button onClick={onRetry}>Retry</Button>
     </ErrorState>
   );

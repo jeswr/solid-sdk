@@ -1,8 +1,15 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createInstallPromptStore, useInstallPrompt } from "./pwa.js";
+import {
+  createInstallPromptStore,
+  EARLY_INSTALL_PROMPT_KEY,
+  INSTALL_PROMPT_BOOT_SCRIPT,
+  useInstallPrompt,
+} from "./pwa.js";
 
 let store: ReturnType<typeof createInstallPromptStore>;
 let stop: () => void;
@@ -227,5 +234,62 @@ describe("install prompt store", () => {
       promptEvent();
     });
     expect(element.textContent).toBe("available");
+  });
+
+  describe("prompts that fire before hydration", () => {
+    const holder = () => window as unknown as Record<string, unknown>;
+    const boot = () => new Function(INSTALL_PROMPT_BOOT_SCRIPT)();
+    beforeEach(() => stop());
+    afterEach(() => {
+      delete holder()[EARLY_INSTALL_PROMPT_KEY];
+    });
+
+    it("keeps the head script importable from a server layout", () => {
+      const source = readFileSync(join(process.cwd(), "src", "pwa-boot.ts"), "utf8");
+      expect(source).not.toMatch(/"use client"|from "react"/);
+    });
+
+    it("hands an early prompt to the store, which then owns every later event", async () => {
+      boot();
+      const { event, prompt } = promptEvent("accepted");
+      expect(event.defaultPrevented).toBe(true);
+      const early = createInstallPromptStore();
+      expect(early.getSnapshot().status).toBe("unavailable");
+      const stopEarly = early.start(window);
+      expect(holder()[EARLY_INSTALL_PROMPT_KEY]).toBeUndefined();
+      expect(early.getSnapshot().status).toBe("available");
+      expect(await early.install()).toBe("accepted");
+      expect(prompt).toHaveBeenCalledOnce();
+      stopEarly();
+      // The head script stopped listening once the store took over.
+      const later = createInstallPromptStore();
+      const stopLater = later.start(window);
+      expect(later.getSnapshot().status).toBe("unavailable");
+      stopLater();
+    });
+
+    it("drops a held prompt when the app is installed before hydration", () => {
+      boot();
+      promptEvent();
+      window.dispatchEvent(new Event("appinstalled"));
+      const early = createInstallPromptStore();
+      const stopEarly = early.start(window);
+      expect(early.getSnapshot().status).toBe("unavailable");
+      stopEarly();
+    });
+
+    it("starts normally with no early event or a foreign holder value", () => {
+      boot();
+      const empty = createInstallPromptStore();
+      const stopEmpty = empty.start(window);
+      expect(empty.getSnapshot().status).toBe("unavailable");
+      stopEmpty();
+      holder()[EARLY_INSTALL_PROMPT_KEY] = { take: "not a function" };
+      const foreign = createInstallPromptStore();
+      const stopForeign = foreign.start(window);
+      expect(foreign.getSnapshot().status).toBe("unavailable");
+      expect(holder()[EARLY_INSTALL_PROMPT_KEY]).toBeUndefined();
+      stopForeign();
+    });
   });
 });

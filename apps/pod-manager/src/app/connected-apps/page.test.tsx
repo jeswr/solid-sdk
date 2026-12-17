@@ -46,7 +46,10 @@ const state = () => ({
   data: apps, app: apps[0], ctx: renderedCtx, loading: false, revalidating: false, error, reload, getFreshModel,
 });
 vi.mock("next/navigation", () => ({ useSearchParams: () => params, useRouter: () => router }));
-vi.mock("sonner", () => ({ toast }));
+vi.mock("@jeswr/suite-ui", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@jeswr/suite-ui")>()),
+  toast,
+}));
 vi.mock("@/components/session-provider", () => ({ useSession: () => ({ podFetch }) }));
 vi.mock("@/components/use-permissions", () => ({
   useConnectedApps: () => state(),

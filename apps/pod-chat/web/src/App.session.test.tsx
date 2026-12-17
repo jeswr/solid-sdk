@@ -1,4 +1,5 @@
 // AUTHORED-BY GPT-6.1 Sol
+// AUTHORED-BY Claude Opus 5.5
 import type { Profile } from "@jeswr/app-session";
 import { SessionProvider } from "@jeswr/app-session/react";
 import {
@@ -214,4 +215,15 @@ it("stops a multi-step send started by the first account once another account is
   expect(bobs).not.toBe(alices);
   await bobs(`${BOB_ROOT}pod-chat/rooms/`);
   expect(fake.auth.fetch).toHaveBeenCalledTimes(2);
+});
+
+it("shows no rooms, and says why, when the profile lists no storage", async () => {
+  const fake = fakePodAuth();
+  fake.auth.restore.mockResolvedValue({ ...identity, storages: [] });
+  renderChat(fake.auth, async () => ({ ...profile, storages: [] }));
+  const note = await screen.findByRole("note");
+  expect(note).toHaveTextContent("Chat has nowhere to keep your rooms");
+  expect(note).not.toHaveTextContent("public");
+  expect(chatRooms).not.toHaveBeenCalled();
+  expect(fake.auth.fetch).not.toHaveBeenCalled();
 });

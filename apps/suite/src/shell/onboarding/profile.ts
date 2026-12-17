@@ -19,7 +19,8 @@ import type { SuiteAccount } from "../session/types";
 export interface ProfileEditor {
   writable: boolean;
   saveName?(name: string): Promise<void>;
-  uploadPhoto?(file: File): Promise<void>;
+  /** Resolves with the new photo's address. */
+  uploadPhoto?(file: File): Promise<string>;
 }
 
 export const READ_ONLY_PROFILE: ProfileEditor = { writable: false };
@@ -126,8 +127,8 @@ export async function loadProfileEditor(
     dataset = applyFieldEdits(dataset, account.webId, fields, values);
     etag = result.etag;
   };
-  let queue: Promise<void> = Promise.resolve();
-  const serial = (task: () => Promise<void>) => {
+  let queue: Promise<unknown> = Promise.resolve();
+  const serial = <T>(task: () => Promise<T>) => {
     const next = queue.then(task);
     queue = next.catch(() => {});
     return next;
@@ -156,6 +157,7 @@ export async function loadProfileEditor(
         void response.body?.cancel().catch(() => {});
         if (!response.ok) throw new ProfileWriteError("We couldn't upload that photo.");
         await save([PHOTO_FIELD], { [PHOTO_FIELD.id]: target });
+        return target;
       }),
   };
 }

@@ -11,7 +11,6 @@ import { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { ChevronRight, Eye, Loader2, Pencil, Save, Trash2 } from "lucide-react";
-import { toast } from "sonner";
 import { notesStore, type Note } from "@/lib/notes";
 import { useStore, useItem } from "@/components/use-productivity";
 import { ErrorState } from "@/components/states";
@@ -23,6 +22,7 @@ import {
   Label,
   Skeleton,
   Textarea,
+  toast,
 } from "@jeswr/suite-ui";
 
 export default function NoteEditorPage() {

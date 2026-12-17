@@ -453,7 +453,12 @@ it("shows legacy differences and saves them through the document plan", async ()
   fireEvent.click(screen.getByRole("button", { name: /^Save$/ }));
   await waitFor(() => expect(screen.queryByRole("button", { name: /^Save$/ })).toBeNull());
   expect(screen.queryByRole("note")).toBeNull();
-  expect(applySharing).toHaveBeenCalledWith(session, expect.anything(), snapshot().state);
+  // The repair runs over the session's fetch bound to the dialog's abort signal (L5).
+  expect(applySharing).toHaveBeenCalledWith(
+    { ...session, fetch: expect.any(Function) },
+    expect.anything(),
+    snapshot().state,
+  );
 });
 
 it("reports an incomplete document plan, then shows the legacy repair action", async () => {

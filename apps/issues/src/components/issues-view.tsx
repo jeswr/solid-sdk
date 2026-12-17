@@ -2,7 +2,6 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { toast } from "sonner";
 import { useSolidSession } from "@/lib/session-context";
 import { useIssues, type IssueRecord, type ActivityRecord } from "@/lib/use-issues";
 import { Repository } from "@/lib/repository";
@@ -66,6 +65,7 @@ import {
   SelectTrigger,
   SelectValue,
   Skeleton,
+  toast,
 } from "@jeswr/suite-ui";
 import {
   AlertCircle,

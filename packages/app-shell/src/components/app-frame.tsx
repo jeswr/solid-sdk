@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Sonnet 5.5
+// AUTHORED-BY Claude Opus 5.5
 import type { ReactNode } from "react";
 import { AppHeader } from "./app-header.js";
 import type { FeedbackButtonProps } from "./feedback.js";
@@ -20,8 +21,17 @@ export interface AppFrameProps {
   feedback: Pick<FeedbackButtonProps, "repo" | "appVersion">;
   session: AppFrameSession;
   onSignOut: () => void;
-  /** Wording for the "no storage address" note: "<product> can only show public <kind> at <podRoot>". */
-  storageNote: { product: string; kind: string; podRootAsCode?: boolean };
+  /**
+   * Wording for the "no storage address" note: "<product> can only show public <kind> at
+   * <podRoot>". With `requiresStorage` (an app that cannot work from public data, and so shows
+   * nothing then) it says instead that <product> has nowhere to keep the person's <kind>.
+   */
+  storageNote: {
+    product: string;
+    kind: string;
+    podRootAsCode?: boolean;
+    requiresStorage?: boolean;
+  };
   /** Body rendered after the header and the storage note (extra notes, `<main>`). */
   children?: ReactNode;
 }
@@ -48,11 +58,19 @@ export function AppFrame({
         }}
       />
       {session.podRootIsFallback ? (
-        <p className="app-note" role="note">
-          Your profile doesn't list a storage address, so {storageNote.product} can only show public{" "}
-          {storageNote.kind} at{" "}
-          {storageNote.podRootAsCode ? <code>{session.podRoot}</code> : session.podRoot}.
-        </p>
+        storageNote.requiresStorage ? (
+          <p className="app-note" role="note">
+            Your profile doesn't list a storage address, so {storageNote.product} has nowhere to
+            keep your {storageNote.kind}. Add your pod's storage address to your profile, then sign
+            in again.
+          </p>
+        ) : (
+          <p className="app-note" role="note">
+            Your profile doesn't list a storage address, so {storageNote.product} can only show
+            public {storageNote.kind} at{" "}
+            {storageNote.podRootAsCode ? <code>{session.podRoot}</code> : session.podRoot}.
+          </p>
+        )
       ) : null}
       {children}
     </div>
