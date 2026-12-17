@@ -23,7 +23,8 @@ import org.json.JSONException;
 /**
  * Keeps the main frame on the exact app origin; other http(s)/mailto/tel links open outside. In
  * bundled mode (no server.url) it also serves every request to the local origin from the bundle
- * itself (MOB-P3 E4), and lets device files through only as sandboxed media (E5).
+ * itself (MOB-P3 E4), and lets device files through only as sandboxed media (E5). In both modes a
+ * device file is never loaded as a document.
  */
 public class SuiteWebViewClient extends BridgeWebViewClient {
 
@@ -59,6 +60,15 @@ public class SuiteWebViewClient extends BridgeWebViewClient {
 
     private boolean isLocal(Uri url) {
         return appOrigin != null && appOrigin.equals(NavigationPolicy.origin(url.toString()));
+    }
+
+    /**
+     * The app origin or any origin on Capacitor's local hostname: both can reach its device-file
+     * handler, so neither may load a device file as a document.
+     */
+    private boolean isLocalHost(Uri url) {
+        String host = url.getHost();
+        return isLocal(url) || (localHost != null && host != null && host.equalsIgnoreCase(localHost));
     }
 
     /**
@@ -128,11 +138,21 @@ public class SuiteWebViewClient extends BridgeWebViewClient {
             return new WebResourceResponse("text/plain", "utf-8", 403, "Forbidden",
                 Collections.emptyMap(), new ByteArrayInputStream(new byte[0]));
         }
-        if (bundled != null && isOtherLocalOrigin(request.getUrl())) return forbidden();
-        if (bundled != null && isLocal(request.getUrl())) {
+        Uri url = request.getUrl();
+        if (bundled != null && isOtherLocalOrigin(url)) return forbidden();
+        // Device files are never a document, in either mode; remote-mode subresources pass as before.
+        switch (BundledServer.nativeFileAction(url.getPath(), isLocalHost(url), bundled != null,
+                isDocumentRequest(request))) {
+            case REFUSE:
+                return forbidden();
+            case SANDBOX:
+                return serveNativeFile(view, request);
+            default:
+                break;
+        }
+        if (bundled != null && isLocal(url)) {
             // Capacitor's local server is never reached for the local origin except for device files.
-            if (BundledServer.isNativeFilePath(request.getUrl().getPath())) return serveNativeFile(view, request);
-            String path = request.getUrl().getEncodedPath();
+            String path = url.getEncodedPath();
             return toWebResponse(bundled.serve(request.getMethod(), path == null || path.isEmpty() ? "/" : path));
         }
         return super.shouldInterceptRequest(view, request);
@@ -142,9 +162,9 @@ public class SuiteWebViewClient extends BridgeWebViewClient {
     public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
         Uri url = request.getUrl();
         String target = url.toString();
-        // No frame may navigate to a device file at the local origin (E5).
+        // No frame may navigate to a device file at a local origin, in either mode (E5).
         if (bundled != null && isOtherLocalOrigin(url)) return true;
-        if (bundled != null && isLocal(url) && BundledServer.isNativeFilePath(url.getPath())) return true;
+        if (isLocalHost(url) && BundledServer.isNativeFilePath(url.getPath())) return true;
         if (request.isForMainFrame() && !policy.staysInApp(target) && !policy.isErrorPage(target)) {
             if (policy.mayOpenExternally(target)) {
                 try {

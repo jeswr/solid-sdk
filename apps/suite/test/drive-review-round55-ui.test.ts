@@ -76,7 +76,9 @@ async function setup() {
   await vi.waitFor(async () => {
     await act(async () => {});
     expect(drive.driveRoot).toBe(DRIVE);
-    expect(view.host.querySelector(".drv-usage")?.textContent).toMatch(/used$/);
+    expect(view.host.querySelector(".drv-usage")?.textContent).toMatch(
+      /used \(no limit reported\)$/,
+    );
   });
   return { f, view };
 }

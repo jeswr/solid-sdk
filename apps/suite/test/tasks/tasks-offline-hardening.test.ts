@@ -398,3 +398,43 @@ it("a landed write is not reported failed when its cached listing cannot be upda
   f.connect(false);
   await expect(f.offline.fetch(folder)).rejects.toThrow("Not available offline");
 });
+
+it("over the storage quota, still saves the replay state and this device's unsent documents (int10 591-F12)", async () => {
+  const f = await setup();
+  const values = new Map<string, string>();
+  let limit = Number.POSITIVE_INFINITY;
+  const storageArea = {
+    getItem: (key: string) => values.get(key) ?? null,
+    setItem: (key: string, value: string) => {
+      if (value.length > limit) throw new DOMException("Quota exceeded", "QuotaExceededError");
+      values.set(key, value);
+    },
+    removeItem: (key: string) => {
+      values.delete(key);
+    },
+  };
+  const offline = new TasksOffline({ ...f.offlineOptions, storage: storageArea });
+  const record = () => JSON.parse(values.get(cacheKey) ?? "null");
+  const remote = `${storage}tasks/remote.ttl`;
+  const body = await serialize(createTask(remote, { title: "Big".repeat(2000), state: "open" }));
+  f.pod.seed(remote, body);
+  await offline.fetch(remote);
+  expect(Object.keys(record().documents)).toEqual([remote]);
+  // A full quota: the cached read no longer fits, but this device's unsent document does.
+  const documents = (offline as unknown as { documents: Map<string, unknown> }).documents;
+  const local = `${storage}tasks/local.ttl`;
+  documents.set(local, { body: "<#it> a <#Task>.", etag: '"tasks-offline-1"', local: true });
+  limit = 1000;
+  offline.confirm(`${storage}tasks/x.ttl`, '"tasks-offline-1"', '"7"');
+  expect(record().validators).toEqual({ [`${storage}tasks/x.ttl\u0000"tasks-offline-1"`]: '"7"' });
+  expect(Object.keys(record().documents)).toEqual([local]);
+  // The local document no longer fits either: the replay state lands alone.
+  documents.set(local, { body: "L".repeat(2000), etag: '"tasks-offline-2"', local: true });
+  offline.confirm(`${storage}tasks/y.ttl`, '"tasks-offline-2"', '"8"');
+  expect(Object.keys(record().validators)).toHaveLength(2);
+  expect(record().documents).toEqual({});
+  // Nothing fits at all: the save is skipped without throwing.
+  limit = 0;
+  expect(() => offline.markApplied("entry-1")).not.toThrow();
+  expect(record().applied).toEqual([]);
+});

@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5
 "use client";
 import {
   AlertDialog,
@@ -590,7 +591,7 @@ export function Composer({
             {parseFailure}
           </p>
         )}
-        {dictation.available && (
+        {(dictation.available || dictation.message) && (
           <span role="status" className="tsk-composer-note">
             {dictation.listening ? "Listening…" : dictation.message}
           </span>

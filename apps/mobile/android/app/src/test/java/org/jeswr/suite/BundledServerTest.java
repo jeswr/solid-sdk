@@ -107,6 +107,26 @@ public class BundledServerTest {
     }
 
     @Test
+    public void refusesDeviceFileDocumentsInBothModes() {
+        String content = "/_capacitor_content_/other.app.provider/x.html";
+        for (boolean bundledMode : new boolean[] {true, false}) {
+            assertEquals(BundledServer.NativeFileAction.REFUSE,
+                BundledServer.nativeFileAction(content, true, bundledMode, true));
+            assertEquals(BundledServer.NativeFileAction.REFUSE,
+                BundledServer.nativeFileAction("/_capacitor_file_/data/x", true, bundledMode, true));
+            assertEquals(BundledServer.NativeFileAction.NONE,
+                BundledServer.nativeFileAction("/drive/my/", true, bundledMode, true));
+            assertEquals(BundledServer.NativeFileAction.NONE,
+                BundledServer.nativeFileAction(content, false, bundledMode, true));
+        }
+        assertEquals(BundledServer.NativeFileAction.SANDBOX,
+            BundledServer.nativeFileAction("/_capacitor_file_/data/a.png", true, true, false));
+        assertEquals(BundledServer.NativeFileAction.PASS,
+            BundledServer.nativeFileAction("/_capacitor_file_/data/a.png", true, false, false));
+        assertEquals(BundledServer.NativeFileAction.NONE, BundledServer.nativeFileAction(null, true, false, true));
+    }
+
+    @Test
     public void allowsDeviceFilesOnlyAsMedia() {
         assertTrue(BundledServer.nativeFileTypeAllowed("image/png"));
         assertTrue(BundledServer.nativeFileTypeAllowed("Video/MP4; codecs=x"));

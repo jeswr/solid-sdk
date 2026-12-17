@@ -216,7 +216,8 @@ test("shares profile discovery with the notifier for ten minutes, including conc
         ? new Response(null, { status: 201 })
         : turtle(`<${webId}> <http://www.w3.org/ns/ldp#inbox> <${inbox}>.`),
     );
-  const reader = createInboxReader({ fetch, clock });
+  // The reader names the same session WebID as the notifier, so they share discovery.
+  const reader = createInboxReader({ fetch, clock, webId });
   const notify = createNotifyClient({ fetch, clock, webId });
   await Promise.all([
     reader.inbox(webId),

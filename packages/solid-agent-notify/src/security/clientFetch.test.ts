@@ -4,6 +4,13 @@ import { clientFetch } from "./clientFetch.js";
 
 afterEach(() => vi.unstubAllGlobals());
 
+const publicLookup = async () => [{ address: "8.8.8.8", family: 4 as const }];
+
+function stubBrowser(): void {
+  vi.stubGlobal("window", globalThis);
+  vi.stubGlobal("document", {});
+}
+
 test.each([
   undefined,
   null,
@@ -93,9 +100,21 @@ test.each([
   "https://router/inbox/",
   "https://intranet:8080/inbox/",
 ])("refuses Pod Manager's former blocked targets before authenticated I/O: %s", async (url) => {
+  // A pinned resolver that answers every name with a public address, so a hostname row is
+  // refused for its name, never because Node lacks a pinning transport (int10 615-F3).
   const fetch = vi.fn<typeof globalThis.fetch>();
-  await expect(clientFetch({ fetch })(url)).rejects.toThrow();
+  await expect(
+    clientFetch({ fetch, pinningFetch: fetch, dnsLookup: publicLookup })(url),
+  ).rejects.toThrow();
   expect(fetch).not.toHaveBeenCalled();
+});
+
+test("the former rejection matrix's Node policy admits a public hostname (control row)", async () => {
+  const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(new Response(null));
+  await expect(
+    clientFetch({ fetch, pinningFetch: fetch, dnsLookup: publicLookup })("https://example.org/x"),
+  ).resolves.toHaveProperty("status", 200);
+  expect(fetch).toHaveBeenCalledOnce();
 });
 
 test("accepts Request inputs while preserving method, headers and final URL checks", async () => {
@@ -127,6 +146,15 @@ test.each([
   "https://[fd00::1]/x",
   "https://user:pass@example.org/x",
   "https://example.org:8443/x",
+  // Denylisted and special-use names must be refused by name in the browser too (615-F3).
+  "https://foo.localhost/x",
+  "https://localhost:3000/x",
+  "https://printer.local./x",
+  "https://metadata.google.internal/computeMetadata/",
+  "https://metadata.google.internal./computeMetadata/",
+  "https://metadata.goog/computeMetadata/",
+  "https://service.internal/x",
+  "https://x.metadata.google.internal/x",
 ])("refuses unsafe browser destination with dnsLookup:null: %s", async (url) => {
   vi.stubGlobal("window", globalThis);
   vi.stubGlobal("document", {});
@@ -171,6 +199,8 @@ test.each([
   "https://foo.localhost/x",
   "http://localhost./x",
 ])("development does not admit non-loopback targets: %s", async (url) => {
+  // Browser mode: on Node a hostname would be refused for lacking DNS pinning (615-F3).
+  stubBrowser();
   const fetch = vi.fn<typeof globalThis.fetch>();
   await expect(clientFetch({ fetch, dnsLookup: null, devLoopback: true })(url)).rejects.toThrow();
   expect(fetch).not.toHaveBeenCalled();
@@ -349,4 +379,25 @@ test("own-inbox port exception permits only scoped marker PUT and child DELETE",
   ])
     await expect(request(url, { method })).rejects.toThrow();
   expect(fetch).toHaveBeenCalledTimes(3);
+});
+
+test.each([
+  "GET",
+  "POST",
+])("refuses a browser opaque redirect (no Location) for %s", async (method) => {
+  stubBrowser();
+  const fetch = vi.fn<typeof globalThis.fetch>().mockImplementation(async () => {
+    const response = new Response(null, { status: 200 });
+    Object.defineProperty(response, "type", { value: "opaqueredirect" });
+    Object.defineProperty(response, "status", { value: 0 });
+    return response;
+  });
+  await expect(
+    clientFetch({ fetch, dnsLookup: null })("https://pod.example/inbox/", {
+      method,
+      ...(method === "POST" ? { body: "x", headers: { "content-type": "text/turtle" } } : {}),
+    }),
+  ).rejects.toThrow(/redirect/i);
+  expect(fetch).toHaveBeenCalledOnce();
+  expect(fetch.mock.calls[0]?.[1]?.redirect).toBe("manual");
 });

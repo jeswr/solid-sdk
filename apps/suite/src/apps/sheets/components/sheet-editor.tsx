@@ -175,6 +175,16 @@ function Grid({
   useEffect(() => {
     if (engineRef.current) applyLock(engineRef.current, readOnly, locked || held);
   }, [readOnly, locked, held, engineRef]);
+  // A collaboration built for a viewer never seeded an empty log nor opened the local mirror.
+  // If Write arrives while it is mounted, remount: the new collaboration takes the writable
+  // open path (create-only seed, offline mirror) instead of unlocking the viewer's (sst-bp7e F6).
+  const builtReadOnly = useRef<boolean | undefined>(undefined);
+  useEffect(() => {
+    if (!readOnly && builtReadOnly.current === true) {
+      builtReadOnly.current = undefined;
+      setAttempt((value) => value + 1);
+    }
+  }, [readOnly]);
   useEffect(() => {
     dark.current = resolvedTheme === "dark";
     engineRef.current?.setDark(dark.current);
@@ -197,10 +207,18 @@ function Grid({
     void (async () => {
       const mount = await loadEngine();
       if (!live || !host.current) return;
+      const viewer = access.current;
       collaboration =
         collaborative && !stored.current
-          ? await service.collaborate?.(container, latestSnapshot.current.snapshot, access.current)
+          ? await service.collaborate?.(container, latestSnapshot.current.snapshot, viewer)
           : undefined;
+      // A superseded mount that resolves late must not overwrite the live mount's value.
+      if (live) builtReadOnly.current = collaboration ? viewer : undefined;
+      // Write arrived while the viewer's collaboration was opening.
+      if (live && viewer && collaboration && !access.current) {
+        builtReadOnly.current = undefined;
+        setAttempt((value) => value + 1);
+      }
       if (!live) {
         await collaboration?.destroy();
         return;
@@ -578,7 +596,7 @@ export function SheetEditor({ container }: { container: string }) {
       app="sheets"
       sidebar={<SheetsSidebar />}
       context={
-        <div className="sht-context">
+        <div className="sht-context" data-undo-scope="native">
           <Link className="sht-back" href="/sheets" aria-label="Back to spreadsheets">
             <ArrowLeft size={20} className="suite-rtl-mirror" aria-hidden="true" />
           </Link>
@@ -705,7 +723,10 @@ export function SheetEditor({ container }: { container: string }) {
         </div>
       }
     >
-      <div className="sht-editor">
+      {/* The whole editor, not just the grid, keeps Ctrl/Cmd+Z for the spreadsheet's own
+          undo (sst-vl7p): focus on the toolbar or a side panel no longer hands the key to the
+          shell's undo tray. */}
+      <div className="sht-editor" data-undo-scope="native">
         {templateSession && (
           <TemplatePicker
             session={templateSession}

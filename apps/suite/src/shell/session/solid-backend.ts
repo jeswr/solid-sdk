@@ -42,6 +42,7 @@ import { DataFactory } from "n3";
 import { CLIENT_ID_URL } from "@/lib/urls";
 import { openSolidLoginPopup, type SolidLoginPopup } from "./solid-popup";
 import {
+  type NativeUnlockState,
   type SessionBackend,
   type SessionResourceGrant,
   SignInError,
@@ -306,10 +307,10 @@ export class SolidBackend implements SessionBackend {
   readonly #options: SolidBackendOptions;
   readonly #publicFetch: typeof fetch;
   readonly #native: boolean;
-  /** Count of refresh-token reads the user refused to unlock (MOB-P4 S12). */
-  #unlockRefusals = 0;
-  /** How the latest refused unlock was refused. */
-  #lastRefusal: UnlockRefusal = "cancelled";
+  /** Numbers refused unlocks in order (MOB-P4 S12), so a sign-in sees only its own. */
+  #refusalCount = 0;
+  /** Per WebID, the number and kind of the latest refused unlock of one of its grants. */
+  readonly #refusals = new Map<string, { at: number; refusal: UnlockRefusal }>();
   /** The native secure store under the refresh-token adapter, to dismiss a pending unlock. */
   #secureStore: SecureStore | undefined;
   /** The adapter itself, to re-gate held tokens when the unlock preference changes. */
@@ -379,8 +380,8 @@ export class SolidBackend implements SessionBackend {
             throw error;
           }
           if (refusal) {
-            this.#unlockRefusals += 1;
-            this.#lastRefusal = refusal;
+            this.#refusalCount += 1;
+            this.#refusals.set(grant.webId, { at: this.#refusalCount, refusal });
             this.#locked.set(grant.webId, grant);
             failures.refused += 1;
           } else {
@@ -451,12 +452,23 @@ export class SolidBackend implements SessionBackend {
 
   /**
    * Whether refresh tokens are gated behind Face ID, a fingerprint or the passcode, as the
-   * native preference holds it (sst-72th); undefined outside the native app.
+   * native preference holds it (sst-72th), and whether the device can check user presence at all
+   * (`status().userPresence`, sst-e090): without a screen lock nothing is gated whatever the
+   * preference says. A status that cannot be read counts as unavailable. Undefined outside the
+   * native app.
    */
-  async nativeUnlock(): Promise<boolean | undefined> {
+  async nativeUnlock(): Promise<NativeUnlockState | undefined> {
     if (!this.#native) return undefined;
     this.#accounts();
-    return await (this.#secureStore as SecureStore).unlockPreference();
+    const store = this.#secureStore as SecureStore;
+    const [enabled, available] = await Promise.all([
+      store.unlockPreference(),
+      store.status().then(
+        (status) => status.available && status.userPresence,
+        () => false,
+      ),
+    ]);
+    return { enabled, available };
   }
 
   /**
@@ -866,7 +878,10 @@ export class SolidBackend implements SessionBackend {
         attempt.signal.addEventListener("abort", cancelRestore, { once: true });
         if (attempt.signal.aborted) cancelRestore();
       });
-      const refusals = this.#unlockRefusals;
+      // sst-c9cf: only a refusal for the account this attempt may land in cancels it. A refused
+      // refresh of an account that was already live here (its own prompt) is not about it.
+      const since = this.#refusalCount;
+      const liveAtStart = new Set([...this.#live.values()].map(({ identity }) => identity.webId));
       try {
         await Promise.race([this.restoreAll(), cancelled]);
       } catch (error) {
@@ -877,12 +892,18 @@ export class SolidBackend implements SessionBackend {
       }
       attempt.signal.throwIfAborted();
       // MOB-P4 S12: the manager restores each core quietly, so a refused unlock surfaces only
-      // as a count. Refusing unlock cancels the sign-in and keeps the stored grant for a later
-      // unlock, instead of replacing it with a new login.
-      const refused = () => {
-        if (this.#unlockRefusals !== refusals) throw refusedUnlock(this.#lastRefusal);
+      // in the store's record. Refusing unlock cancels the sign-in and keeps the stored grant for
+      // a later unlock, instead of replacing it with a new login. A WebID sign-in checks its own
+      // WebID; a provider address could land in any account that was not live when it began.
+      const refused = (webId?: string) => {
+        for (const [refusedId, { at, refusal }] of this.#refusals)
+          if (
+            at > since &&
+            (webId === undefined ? !liveAtStart.has(refusedId) : refusedId === webId)
+          )
+            throw refusedUnlock(refusal);
       };
-      refused();
+      refused("issuer" in hint ? undefined : hint.webId);
       let target: Awaited<ReturnType<typeof resolveLoginTarget>>;
       try {
         target = await (this.#options.resolveTarget ?? resolveLoginTarget)(input, {
@@ -901,11 +922,12 @@ export class SolidBackend implements SessionBackend {
         // Switching to an account whose session is still valid needs no authorization.
         const live = this.#live.get(accountId(target.webId));
         if (live && this.#holds(live.identity)) return live.account;
+        refused(target.webId);
         // A remembered session that did not restore at start-up (offline, say) may still renew.
         const revived = await this.#revive(target.webId, attempt.signal);
         if (revived) return revived;
         attempt.signal.throwIfAborted();
-        refused();
+        refused(target.webId);
         // An account whose unlock was refused earlier asks again here. Once unlocked, its stored
         // grant restores (sst-ab8d) instead of being replaced by a new login; only a manager
         // without single-account restore, while another account is live, still needs one.
@@ -913,12 +935,14 @@ export class SolidBackend implements SessionBackend {
           attempt.signal.throwIfAborted();
           const unlocked = await this.#revive(target.webId, attempt.signal);
           if (unlocked) return unlocked;
-          refused();
+          refused(target.webId);
         }
         attempt.signal.throwIfAborted();
       }
       // A provider-address sign-in is an explicit new login: it may land in an account whose
-      // unlock was refused and replace that grant, as signing in from scratch always has.
+      // unlock was refused and replace that grant, as signing in from scratch always has. Only
+      // a refusal during this attempt (a start-up restore it raced, say) cancels it.
+      if (target.kind === "issuer") refused();
       this.#authorizing = attempt;
       const identity = await manager.add(
         target.kind === "webid" ? { webId: target.webId } : { issuer: target.issuer },
@@ -928,6 +952,11 @@ export class SolidBackend implements SessionBackend {
       // Display metadata is best effort and cannot abandon an already committed session.
       options.signal?.removeEventListener("abort", onAbort);
       this.#authorizing = undefined;
+      // A provider address could not know its account in advance, so an account that was live
+      // when the attempt began was exempt above. If the login landed in an account whose unlock
+      // the user refused during this attempt, that refusal still wins: the sign-in reports it
+      // instead of surfacing a session over the grant the user just declined to unlock.
+      if (target.kind === "issuer" && identity.webId) refused(identity.webId);
       return await this.#accept(identity, this.#epoch(identity.webId ?? ""));
     } catch (error) {
       throw signInFailure(error);

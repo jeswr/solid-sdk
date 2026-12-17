@@ -47,6 +47,7 @@ import { SectionEnd, SectionHeader } from "../task-list";
 import { TaskProgress } from "../tree-controls";
 import { NoTaskMatches } from "../view-search";
 import { ProjectError } from "../views/project-error";
+import { ProjectForbidden } from "../views/project-forbidden";
 import "./board.css";
 import { setDocumentTitle } from "../../../../shell/lib/document-title";
 
@@ -389,10 +390,7 @@ export function BoardView({ projectUrl }: { projectUrl: string }) {
               }}
             >
               {classifyError(load.error) === "forbidden" && (
-                <>
-                  <p>You no longer have access to {title}</p>
-                  <p>Ask the owner to share this project</p>
-                </>
+                <ProjectForbidden url={projectUrl} title={title} />
               )}
             </ProjectError>
           ) : !project && tasks.status === "ready" ? (

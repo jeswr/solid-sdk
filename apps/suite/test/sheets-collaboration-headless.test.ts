@@ -999,7 +999,7 @@ it("imports workbook sheets into the real engine and seeds their collaborative s
 });
 
 // AUTHORED-BY Claude Opus 5.5
-it("does not rewrite a peer's sanitised unsafe link cell on every reconcile (pr540 M2)", async () => {
+it("does not rewrite a peer's sanitised unsafe link cell on every reconcile (pr540 M2, pr554 F3)", async () => {
   const doc = new Y.Doc();
   doc.transact(() => seedSheets(doc, initial()));
   const sheet = sheetStates(doc).get("data") as Parameters<typeof cells>[0];

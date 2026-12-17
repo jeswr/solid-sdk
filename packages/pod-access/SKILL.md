@@ -171,6 +171,9 @@ valid untyped dates stay readable. Require an ActivityStreams property or an `as
 (unrelated RDF is skipped; unknown types with recognizable properties are kept).
 `createNotifyFetch(options)` guards notification-linked foreign resources alike, rejecting a changed
 final URL if the transport ignored manual redirects.
+`createInboxDiscovery({ fetch, webId?, ownStorageRoots? })(webId)` returns `{ inbox, reason?, status? }`
+so an app can tell an unreadable profile (`profile-unreadable`, `network`) from a missing inbox.
+Pass the session `webId` to readers: it partitions the shared ten-minute discovery cache by account.
 
 `createInboxManager({ webId, storageRoots, fetch, pinningFetch?, clock?, maxItems? })` returns null
 unless the discovered inbox is strictly below a trusted active storage root (from the authenticated

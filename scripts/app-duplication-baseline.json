@@ -12,8 +12,8 @@
         },
         {
           "file": "apps/pod-photos/src/ui/PhotoGallery.tsx",
-          "startLine": 59,
-          "endLine": 87,
+          "startLine": 149,
+          "endLine": 177,
           "tokens": 150
         }
       ]
@@ -161,12 +161,6 @@
           "tokens": 121
         },
         {
-          "file": "apps/pod-manager/src/lib/issues.ts",
-          "startLine": 173,
-          "endLine": 199,
-          "tokens": 121
-        },
-        {
           "file": "apps/pod-photos/src/photos/photograph.ts",
           "startLine": 128,
           "endLine": 147,
@@ -251,19 +245,19 @@
         {
           "file": "apps/pod-chat/src/rdf-io.ts",
           "startLine": 79,
-          "endLine": 111,
+          "endLine": 112,
           "tokens": 148
         },
         {
           "file": "apps/pod-manager/src/lib/pod-data.ts",
-          "startLine": 199,
-          "endLine": 222,
+          "startLine": 214,
+          "endLine": 237,
           "tokens": 148
         },
         {
           "file": "apps/pod-photos/src/pod/rdf.ts",
-          "startLine": 77,
-          "endLine": 106,
+          "startLine": 78,
+          "endLine": 107,
           "tokens": 148
         }
       ]
@@ -273,8 +267,8 @@
       "locations": [
         {
           "file": "apps/pod-manager/src/lib/forms/subject-edit.ts",
-          "startLine": 101,
-          "endLine": 143,
+          "startLine": 103,
+          "endLine": 145,
           "tokens": 216
         },
         {
@@ -472,12 +466,6 @@
           "tokens": 140
         },
         {
-          "file": "apps/pod-manager/src/lib/issues.ts",
-          "startLine": 152,
-          "endLine": 174,
-          "tokens": 140
-        },
-        {
           "file": "apps/pod-manager/src/lib/notes.ts",
           "startLine": 59,
           "endLine": 78,
@@ -485,8 +473,8 @@
         },
         {
           "file": "apps/pod-manager/src/lib/schedule.ts",
-          "startLine": 198,
-          "endLine": 219,
+          "startLine": 199,
+          "endLine": 220,
           "tokens": 140
         },
         {
@@ -571,12 +559,6 @@
           "tokens": 125
         },
         {
-          "file": "apps/pod-manager/src/lib/contacts.ts",
-          "startLine": 74,
-          "endLine": 105,
-          "tokens": 217
-        },
-        {
           "file": "apps/pod-manager/src/lib/profile-edit.ts",
           "startLine": 77,
           "endLine": 129,
@@ -584,8 +566,8 @@
         },
         {
           "file": "apps/pod-manager/src/lib/schedule.ts",
-          "startLine": 118,
-          "endLine": 134,
+          "startLine": 119,
+          "endLine": 135,
           "tokens": 125
         },
         {
@@ -667,8 +649,8 @@
       "locations": [
         {
           "file": "apps/pod-manager/src/lib/schedule.ts",
-          "startLine": 206,
-          "endLine": 225,
+          "startLine": 207,
+          "endLine": 226,
           "tokens": 144
         },
         {
@@ -739,40 +721,6 @@
           "startLine": 384,
           "endLine": 410,
           "tokens": 148
-        }
-      ]
-    },
-    "36c67b7b171cd4b8ca5f78d8a5f214db38b92fec70f502410c4162e90391e867": {
-      "tokens": 177,
-      "locations": [
-        {
-          "file": "apps/pod-manager/src/lib/forms/edit-map.ts",
-          "startLine": 60,
-          "endLine": 74,
-          "tokens": 177
-        },
-        {
-          "file": "apps/suite/src/apps/home/lib/forms/edit-map.ts",
-          "startLine": 65,
-          "endLine": 79,
-          "tokens": 177
-        }
-      ]
-    },
-    "37f4004be14e5cf35fe6b2cd817c34f8ddf681f705c19fe2d922626e6c013ee8": {
-      "tokens": 139,
-      "locations": [
-        {
-          "file": "apps/pod-chat/src/errors.ts",
-          "startLine": 9,
-          "endLine": 52,
-          "tokens": 139
-        },
-        {
-          "file": "apps/pod-docs/src/errors.ts",
-          "startLine": 9,
-          "endLine": 52,
-          "tokens": 139
         }
       ]
     },
@@ -977,8 +925,8 @@
       "locations": [
         {
           "file": "apps/pod-manager/src/lib/productivity-store.ts",
-          "startLine": 98,
-          "endLine": 145,
+          "startLine": 107,
+          "endLine": 154,
           "tokens": 142
         },
         {
@@ -1176,12 +1124,6 @@
           "tokens": 140
         },
         {
-          "file": "apps/pod-manager/src/lib/issues.ts",
-          "startLine": 166,
-          "endLine": 193,
-          "tokens": 140
-        },
-        {
           "file": "packages/pod-connectors/src/core/vocab.ts",
           "startLine": 567,
           "endLine": 587,
@@ -1269,12 +1211,6 @@
       "tokens": 353,
       "locations": [
         {
-          "file": "apps/pod-manager/src/lib/contacts.ts",
-          "startLine": 77,
-          "endLine": 103,
-          "tokens": 169
-        },
-        {
           "file": "apps/pod-manager/src/lib/profile-edit.ts",
           "startLine": 80,
           "endLine": 127,
@@ -1357,14 +1293,14 @@
       "locations": [
         {
           "file": "apps/pod-manager/src/lib/pod-data.ts",
-          "startLine": 202,
-          "endLine": 223,
+          "startLine": 217,
+          "endLine": 238,
           "tokens": 123
         },
         {
           "file": "apps/pod-photos/src/pod/rdf.ts",
-          "startLine": 80,
-          "endLine": 107,
+          "startLine": 81,
+          "endLine": 108,
           "tokens": 123
         }
       ]
@@ -1431,12 +1367,6 @@
           "tokens": 140
         },
         {
-          "file": "apps/pod-manager/src/lib/issues.ts",
-          "startLine": 159,
-          "endLine": 185,
-          "tokens": 140
-        },
-        {
           "file": "packages/pod-connectors/src/core/vocab.ts",
           "startLine": 113,
           "endLine": 133,
@@ -1464,52 +1394,6 @@
           "startLine": 124,
           "endLine": 155,
           "tokens": 133
-        }
-      ]
-    },
-    "69edb45ebf49f74a2292876a367a8571fd58ba768e9085e46b6da70d5d6a61b3": {
-      "tokens": 161,
-      "locations": [
-        {
-          "file": "apps/pod-manager/src/lib/forms/edit-map.ts",
-          "startLine": 36,
-          "endLine": 50,
-          "tokens": 161
-        },
-        {
-          "file": "apps/pod-manager/src/lib/forms/edit-map.ts",
-          "startLine": 58,
-          "endLine": 68,
-          "tokens": 161
-        },
-        {
-          "file": "apps/suite/src/apps/home/lib/forms/edit-map.ts",
-          "startLine": 41,
-          "endLine": 55,
-          "tokens": 161
-        },
-        {
-          "file": "apps/suite/src/apps/home/lib/forms/edit-map.ts",
-          "startLine": 63,
-          "endLine": 73,
-          "tokens": 161
-        }
-      ]
-    },
-    "6c60db0561a4e38210f7313447975a692e43cd4399dd8bdbd7ca85baffae8c0e": {
-      "tokens": 124,
-      "locations": [
-        {
-          "file": "apps/pod-music/src/lib/model.ts",
-          "startLine": 150,
-          "endLine": 173,
-          "tokens": 124
-        },
-        {
-          "file": "packages/solid-listening/src/nodes.ts",
-          "startLine": 151,
-          "endLine": 176,
-          "tokens": 124
         }
       ]
     },
@@ -1557,15 +1441,9 @@
           "tokens": 122
         },
         {
-          "file": "apps/pod-manager/src/lib/contacts.ts",
-          "startLine": 70,
-          "endLine": 90,
-          "tokens": 122
-        },
-        {
           "file": "apps/pod-manager/src/lib/schedule.ts",
-          "startLine": 114,
-          "endLine": 132,
+          "startLine": 115,
+          "endLine": 133,
           "tokens": 122
         },
         {
@@ -1650,12 +1528,6 @@
           "tokens": 121
         },
         {
-          "file": "apps/pod-manager/src/lib/contacts.ts",
-          "startLine": 71,
-          "endLine": 103,
-          "tokens": 213
-        },
-        {
           "file": "apps/pod-manager/src/lib/profile-edit.ts",
           "startLine": 80,
           "endLine": 127,
@@ -1663,8 +1535,8 @@
         },
         {
           "file": "apps/pod-manager/src/lib/schedule.ts",
-          "startLine": 115,
-          "endLine": 132,
+          "startLine": 116,
+          "endLine": 133,
           "tokens": 121
         },
         {
@@ -1768,12 +1640,6 @@
           "tokens": 122
         },
         {
-          "file": "apps/pod-manager/src/lib/issues.ts",
-          "startLine": 163,
-          "endLine": 188,
-          "tokens": 122
-        },
-        {
           "file": "packages/pod-connectors/src/core/vocab.ts",
           "startLine": 117,
           "endLine": 134,
@@ -1798,8 +1664,8 @@
         },
         {
           "file": "apps/pod-manager/src/lib/schedule.ts",
-          "startLine": 120,
-          "endLine": 136,
+          "startLine": 121,
+          "endLine": 137,
           "tokens": 120
         },
         {
@@ -1831,12 +1697,6 @@
     "78537594159bb9c6a4c66ddb80fa09d6c965b89a33c7bed9c900c42edb893ce6": {
       "tokens": 367,
       "locations": [
-        {
-          "file": "apps/pod-manager/src/lib/contacts.ts",
-          "startLine": 76,
-          "endLine": 101,
-          "tokens": 183
-        },
         {
           "file": "apps/pod-manager/src/lib/profile-edit.ts",
           "startLine": 79,
@@ -1900,23 +1760,6 @@
           "startLine": 37,
           "endLine": 62,
           "tokens": 126
-        }
-      ]
-    },
-    "79355f8208514940ae7bebecf3c830982ed2d4694e0b54b32b560a6e1ebd8e98": {
-      "tokens": 250,
-      "locations": [
-        {
-          "file": "apps/pod-manager/src/lib/forms/edit-map.ts",
-          "startLine": 57,
-          "endLine": 75,
-          "tokens": 250
-        },
-        {
-          "file": "apps/suite/src/apps/home/lib/forms/edit-map.ts",
-          "startLine": 62,
-          "endLine": 80,
-          "tokens": 250
         }
       ]
     },
@@ -2128,23 +1971,6 @@
         }
       ]
     },
-    "806895f257835752fec8701af5b267f4ea1d8c84979b636935213b20c240d1a0": {
-      "tokens": 188,
-      "locations": [
-        {
-          "file": "apps/pod-manager/src/lib/forms/edit-map.ts",
-          "startLine": 67,
-          "endLine": 90,
-          "tokens": 188
-        },
-        {
-          "file": "apps/suite/src/apps/home/lib/forms/edit-map.ts",
-          "startLine": 72,
-          "endLine": 95,
-          "tokens": 188
-        }
-      ]
-    },
     "8312342714eeb0cddd70fc5c5e1165961cd2c0ee795da2d327ffb102ca6eb47d": {
       "tokens": 136,
       "locations": [
@@ -2228,35 +2054,6 @@
           "startLine": 599,
           "endLine": 649,
           "tokens": 214
-        }
-      ]
-    },
-    "870c1532c057b0db2f4f4b6cb4e68463d136094bde645f06c9a50e5ec2559c1d": {
-      "tokens": 120,
-      "locations": [
-        {
-          "file": "apps/pod-manager/src/lib/contacts.ts",
-          "startLine": 88,
-          "endLine": 109,
-          "tokens": 120
-        },
-        {
-          "file": "packages/pod-connectors/src/core/vocab.ts",
-          "startLine": 160,
-          "endLine": 180,
-          "tokens": 120
-        },
-        {
-          "file": "packages/pod-connectors/src/core/vocab.ts",
-          "startLine": 222,
-          "endLine": 248,
-          "tokens": 120
-        },
-        {
-          "file": "packages/pod-connectors/src/core/vocab.ts",
-          "startLine": 427,
-          "endLine": 449,
-          "tokens": 120
         }
       ]
     },
@@ -2387,12 +2184,6 @@
           "tokens": 138
         },
         {
-          "file": "apps/pod-manager/src/lib/issues.ts",
-          "startLine": 180,
-          "endLine": 201,
-          "tokens": 138
-        },
-        {
           "file": "apps/pod-photos/src/photos/photograph.ts",
           "startLine": 130,
           "endLine": 149,
@@ -2416,12 +2207,6 @@
       "tokens": 138,
       "locations": [
         {
-          "file": "apps/pod-manager/src/lib/issues.ts",
-          "startLine": 147,
-          "endLine": 171,
-          "tokens": 138
-        },
-        {
           "file": "apps/pod-manager/src/lib/notes.ts",
           "startLine": 54,
           "endLine": 75,
@@ -2429,8 +2214,8 @@
         },
         {
           "file": "apps/pod-manager/src/lib/schedule.ts",
-          "startLine": 194,
-          "endLine": 216,
+          "startLine": 195,
+          "endLine": 217,
           "tokens": 138
         },
         {
@@ -2480,18 +2265,6 @@
           "tokens": 140
         },
         {
-          "file": "apps/pod-manager/src/lib/contacts.ts",
-          "startLine": 65,
-          "endLine": 87,
-          "tokens": 140
-        },
-        {
-          "file": "apps/pod-manager/src/lib/issues.ts",
-          "startLine": 145,
-          "endLine": 169,
-          "tokens": 140
-        },
-        {
           "file": "apps/pod-manager/src/lib/notes.ts",
           "startLine": 51,
           "endLine": 73,
@@ -2499,14 +2272,14 @@
         },
         {
           "file": "apps/pod-manager/src/lib/schedule.ts",
-          "startLine": 109,
-          "endLine": 129,
+          "startLine": 110,
+          "endLine": 130,
           "tokens": 140
         },
         {
           "file": "apps/pod-manager/src/lib/schedule.ts",
-          "startLine": 192,
-          "endLine": 214,
+          "startLine": 193,
+          "endLine": 215,
           "tokens": 140
         },
         {
@@ -2529,42 +2302,13 @@
         }
       ]
     },
-    "8fc23a52d415e6e412cebbc76010899da82f06e26b28354c36d9a0a3e6eb120f": {
-      "tokens": 251,
-      "locations": [
-        {
-          "file": "apps/pod-manager/src/lib/forms/edit-map.ts",
-          "startLine": 35,
-          "endLine": 44,
-          "tokens": 130
-        },
-        {
-          "file": "apps/pod-manager/src/lib/forms/edit-map.ts",
-          "startLine": 57,
-          "endLine": 75,
-          "tokens": 251
-        },
-        {
-          "file": "apps/suite/src/apps/home/lib/forms/edit-map.ts",
-          "startLine": 40,
-          "endLine": 49,
-          "tokens": 130
-        },
-        {
-          "file": "apps/suite/src/apps/home/lib/forms/edit-map.ts",
-          "startLine": 62,
-          "endLine": 80,
-          "tokens": 251
-        }
-      ]
-    },
     "8fe5da916efec99c17efacf3c937915192935466878871891c0b159d85b31ec5": {
       "tokens": 120,
       "locations": [
         {
           "file": "apps/pod-chat/src/errors.ts",
-          "startLine": 11,
-          "endLine": 53,
+          "startLine": 30,
+          "endLine": 72,
           "tokens": 120
         },
         {
@@ -2585,15 +2329,9 @@
       "tokens": 122,
       "locations": [
         {
-          "file": "apps/pod-manager/src/lib/issues.ts",
-          "startLine": 156,
-          "endLine": 180,
-          "tokens": 122
-        },
-        {
           "file": "apps/pod-manager/src/lib/schedule.ts",
-          "startLine": 203,
-          "endLine": 220,
+          "startLine": 204,
+          "endLine": 221,
           "tokens": 122
         },
         {
@@ -2633,8 +2371,8 @@
         },
         {
           "file": "apps/pod-manager/src/lib/schedule.ts",
-          "startLine": 120,
-          "endLine": 136,
+          "startLine": 121,
+          "endLine": 137,
           "tokens": 120
         },
         {
@@ -2748,12 +2486,6 @@
       "tokens": 140,
       "locations": [
         {
-          "file": "apps/pod-drive/src/ui/useDriveListing.ts",
-          "startLine": 118,
-          "endLine": 162,
-          "tokens": 140
-        },
-        {
           "file": "apps/pod-money/src/ui/useAccountsLedger.ts",
           "startLine": 129,
           "endLine": 174,
@@ -2761,8 +2493,8 @@
         },
         {
           "file": "apps/pod-photos/src/ui/usePhotoGallery.ts",
-          "startLine": 115,
-          "endLine": 169,
+          "startLine": 120,
+          "endLine": 174,
           "tokens": 140
         }
       ]
@@ -2852,8 +2584,8 @@
       "locations": [
         {
           "file": "apps/issues/src/lib/issue.ts",
-          "startLine": 1736,
-          "endLine": 1757,
+          "startLine": 1758,
+          "endLine": 1779,
           "tokens": 139
         },
         {
@@ -2947,12 +2679,6 @@
           "file": "apps/pod-manager/src/lib/calendar.ts",
           "startLine": 77,
           "endLine": 95,
-          "tokens": 136
-        },
-        {
-          "file": "apps/pod-manager/src/lib/issues.ts",
-          "startLine": 172,
-          "endLine": 199,
           "tokens": 136
         },
         {
@@ -3060,18 +2786,6 @@
           "tokens": 120
         },
         {
-          "file": "apps/pod-manager/src/lib/contacts.ts",
-          "startLine": 65,
-          "endLine": 83,
-          "tokens": 120
-        },
-        {
-          "file": "apps/pod-manager/src/lib/issues.ts",
-          "startLine": 145,
-          "endLine": 165,
-          "tokens": 120
-        },
-        {
           "file": "apps/pod-manager/src/lib/notes.ts",
           "startLine": 51,
           "endLine": 70,
@@ -3123,12 +2837,6 @@
     "ac8e368ffa62b20b214664514fba28672f559291236970adbc7b5dd706ae1799": {
       "tokens": 120,
       "locations": [
-        {
-          "file": "apps/pod-manager/src/lib/contacts.ts",
-          "startLine": 88,
-          "endLine": 106,
-          "tokens": 120
-        },
         {
           "file": "apps/pod-manager/src/lib/profile-edit.ts",
           "startLine": 113,
@@ -3182,12 +2890,6 @@
           "tokens": 122
         },
         {
-          "file": "apps/pod-manager/src/lib/issues.ts",
-          "startLine": 151,
-          "endLine": 172,
-          "tokens": 122
-        },
-        {
           "file": "apps/pod-manager/src/lib/notes.ts",
           "startLine": 58,
           "endLine": 76,
@@ -3195,8 +2897,8 @@
         },
         {
           "file": "apps/pod-manager/src/lib/schedule.ts",
-          "startLine": 197,
-          "endLine": 217,
+          "startLine": 198,
+          "endLine": 218,
           "tokens": 122
         },
         {
@@ -3258,12 +2960,6 @@
           "tokens": 132
         },
         {
-          "file": "apps/pod-manager/src/lib/contacts.ts",
-          "startLine": 73,
-          "endLine": 104,
-          "tokens": 224
-        },
-        {
           "file": "apps/pod-manager/src/lib/profile-edit.ts",
           "startLine": 76,
           "endLine": 128,
@@ -3271,8 +2967,8 @@
         },
         {
           "file": "apps/pod-manager/src/lib/schedule.ts",
-          "startLine": 117,
-          "endLine": 133,
+          "startLine": 118,
+          "endLine": 134,
           "tokens": 132
         },
         {
@@ -3394,12 +3090,6 @@
           "tokens": 122
         },
         {
-          "file": "apps/pod-manager/src/lib/contacts.ts",
-          "startLine": 74,
-          "endLine": 100,
-          "tokens": 168
-        },
-        {
           "file": "apps/pod-manager/src/lib/profile-edit.ts",
           "startLine": 77,
           "endLine": 124,
@@ -3407,8 +3097,8 @@
         },
         {
           "file": "apps/pod-manager/src/lib/schedule.ts",
-          "startLine": 118,
-          "endLine": 136,
+          "startLine": 119,
+          "endLine": 137,
           "tokens": 122
         },
         {
@@ -3489,26 +3179,9 @@
         },
         {
           "file": "apps/pod-photos/src/pod/rdf.ts",
-          "startLine": 75,
-          "endLine": 86,
+          "startLine": 76,
+          "endLine": 87,
           "tokens": 129
-        }
-      ]
-    },
-    "be634a6437af37c041cd5d215dfcaae4644b3b5765acb5f8652750458fd3b070": {
-      "tokens": 183,
-      "locations": [
-        {
-          "file": "apps/pod-manager/src/lib/forms/edit-map.ts",
-          "startLine": 24,
-          "endLine": 44,
-          "tokens": 183
-        },
-        {
-          "file": "apps/suite/src/apps/home/lib/forms/edit-map.ts",
-          "startLine": 29,
-          "endLine": 49,
-          "tokens": 183
         }
       ]
     },
@@ -3535,29 +3208,6 @@
         }
       ]
     },
-    "c0c62114f782a44d860857397c8310bf2ef1de42934077301f104cecffed5a73": {
-      "tokens": 141,
-      "locations": [
-        {
-          "file": "apps/pod-photos/src/photos/photograph.ts",
-          "startLine": 133,
-          "endLine": 153,
-          "tokens": 141
-        },
-        {
-          "file": "apps/suite/src/apps/drive/lib/operations/trash-index.ts",
-          "startLine": 108,
-          "endLine": 126,
-          "tokens": 141
-        },
-        {
-          "file": "packages/pod-connectors/src/core/vocab.ts",
-          "startLine": 217,
-          "endLine": 243,
-          "tokens": 141
-        }
-      ]
-    },
     "c6fc31795982e82e5c7a921303b0ab646cd7b3122f5133adac7a470489032e8d": {
       "tokens": 122,
       "locations": [
@@ -3580,8 +3230,8 @@
       "locations": [
         {
           "file": "apps/pod-health/src/gpx.ts",
-          "startLine": 154,
-          "endLine": 250,
+          "startLine": 168,
+          "endLine": 264,
           "tokens": 519
         },
         {
@@ -3635,23 +3285,6 @@
           "startLine": 419,
           "endLine": 457,
           "tokens": 141
-        }
-      ]
-    },
-    "c945431120254b921a189a77bc16c756c23e06816e8d087d2194b9f93cecc4e8": {
-      "tokens": 140,
-      "locations": [
-        {
-          "file": "apps/pod-photos/src/photos/album.ts",
-          "startLine": 56,
-          "endLine": 77,
-          "tokens": 140
-        },
-        {
-          "file": "apps/suite/src/apps/drive/lib/operations/trash-index.ts",
-          "startLine": 71,
-          "endLine": 88,
-          "tokens": 140
         }
       ]
     },
@@ -3713,31 +3346,25 @@
       ]
     },
     "cdb59a8f3f00604d537995bd1a133f4c3314c7b09ae8542c9e91ae12fb7813e1": {
-      "tokens": 122,
+      "tokens": 144,
       "locations": [
-        {
-          "file": "apps/pod-manager/src/lib/issues.ts",
-          "startLine": 181,
-          "endLine": 204,
-          "tokens": 122
-        },
         {
           "file": "apps/pod-photos/src/photos/photograph.ts",
           "startLine": 131,
-          "endLine": 150,
-          "tokens": 122
+          "endLine": 153,
+          "tokens": 144
         },
         {
           "file": "apps/suite/src/apps/drive/lib/operations/trash-index.ts",
           "startLine": 106,
-          "endLine": 123,
-          "tokens": 122
+          "endLine": 126,
+          "tokens": 144
         },
         {
           "file": "packages/pod-connectors/src/core/vocab.ts",
           "startLine": 215,
-          "endLine": 240,
-          "tokens": 122
+          "endLine": 243,
+          "tokens": 144
         }
       ]
     },
@@ -3788,19 +3415,19 @@
       ]
     },
     "d5cbeb1051c6558e7ac958142fc877dab42126a98c6029320e8a2e97e3646c84": {
-      "tokens": 164,
+      "tokens": 160,
       "locations": [
         {
           "file": "apps/pod-chat/src/type-index.ts",
           "startLine": 165,
-          "endLine": 202,
-          "tokens": 164
+          "endLine": 208,
+          "tokens": 160
         },
         {
           "file": "apps/pod-photos/src/pod/type-index.ts",
           "startLine": 171,
-          "endLine": 208,
-          "tokens": 164
+          "endLine": 210,
+          "tokens": 160
         }
       ]
     },
@@ -3830,23 +3457,6 @@
           "startLine": 89,
           "endLine": 108,
           "tokens": 141
-        }
-      ]
-    },
-    "d83ff70667d8764fb9a3445b1c669c514d6cb1003905dc9ce3861b472c1b2b61": {
-      "tokens": 135,
-      "locations": [
-        {
-          "file": "apps/pod-chat/src/rdf-io.ts",
-          "startLine": 122,
-          "endLine": 148,
-          "tokens": 135
-        },
-        {
-          "file": "apps/pod-photos/src/pod/rdf.ts",
-          "startLine": 139,
-          "endLine": 164,
-          "tokens": 135
         }
       ]
     },
@@ -3894,15 +3504,9 @@
           "tokens": 120
         },
         {
-          "file": "apps/pod-manager/src/lib/contacts.ts",
-          "startLine": 70,
-          "endLine": 89,
-          "tokens": 120
-        },
-        {
           "file": "apps/pod-manager/src/lib/schedule.ts",
-          "startLine": 114,
-          "endLine": 131,
+          "startLine": 115,
+          "endLine": 132,
           "tokens": 120
         },
         {
@@ -3942,23 +3546,6 @@
         }
       ]
     },
-    "dfd9be599f9fac92c60657133887ef865c08c07a101afa345aad305297068c59": {
-      "tokens": 124,
-      "locations": [
-        {
-          "file": "apps/pod-manager/src/lib/issues.ts",
-          "startLine": 159,
-          "endLine": 183,
-          "tokens": 124
-        },
-        {
-          "file": "packages/pod-connectors/src/core/vocab.ts",
-          "startLine": 113,
-          "endLine": 131,
-          "tokens": 124
-        }
-      ]
-    },
     "e0b552586c1843c3edfdc89cb5679986198db2be2a24fd817d2f28d5f7a2b040": {
       "tokens": 137,
       "locations": [
@@ -3969,15 +3556,9 @@
           "tokens": 137
         },
         {
-          "file": "apps/pod-manager/src/lib/contacts.ts",
-          "startLine": 67,
-          "endLine": 88,
-          "tokens": 137
-        },
-        {
           "file": "apps/pod-manager/src/lib/schedule.ts",
-          "startLine": 111,
-          "endLine": 130,
+          "startLine": 112,
+          "endLine": 131,
           "tokens": 137
         },
         {
@@ -3985,23 +3566,6 @@
           "startLine": 80,
           "endLine": 102,
           "tokens": 137
-        }
-      ]
-    },
-    "e169556685f2ccc43f2c1351c7c7b654b3b6c9c1bf82538b8e3f1de9534123d3": {
-      "tokens": 257,
-      "locations": [
-        {
-          "file": "apps/pod-manager/src/lib/forms/edit-map.ts",
-          "startLine": 38,
-          "endLine": 65,
-          "tokens": 257
-        },
-        {
-          "file": "apps/suite/src/apps/home/lib/forms/edit-map.ts",
-          "startLine": 43,
-          "endLine": 70,
-          "tokens": 257
         }
       ]
     },
@@ -4023,25 +3587,19 @@
       ]
     },
     "e4914e59044be60c204052a04f75de8fc26b3edb7ed75deed5763958b28800ea": {
-      "tokens": 120,
+      "tokens": 141,
       "locations": [
-        {
-          "file": "apps/pod-manager/src/lib/issues.ts",
-          "startLine": 158,
-          "endLine": 180,
-          "tokens": 120
-        },
         {
           "file": "apps/pod-photos/src/photos/album.ts",
           "startLine": 56,
-          "endLine": 72,
-          "tokens": 120
+          "endLine": 77,
+          "tokens": 141
         },
         {
           "file": "apps/suite/src/apps/drive/lib/operations/trash-index.ts",
           "startLine": 71,
-          "endLine": 87,
-          "tokens": 120
+          "endLine": 88,
+          "tokens": 141
         }
       ]
     },
@@ -4056,14 +3614,8 @@
         },
         {
           "file": "packages/solid-listening/src/nodes.ts",
-          "startLine": 80,
-          "endLine": 104,
-          "tokens": 126
-        },
-        {
-          "file": "packages/solid-listening/src/nodes.ts",
-          "startLine": 147,
-          "endLine": 176,
+          "startLine": 78,
+          "endLine": 102,
           "tokens": 126
         }
       ]
@@ -4195,8 +3747,8 @@
         },
         {
           "file": "packages/pod-access/src/rdf.ts",
-          "startLine": 45,
-          "endLine": 65,
+          "startLine": 46,
+          "endLine": 66,
           "tokens": 140
         }
       ]
@@ -4206,20 +3758,14 @@
       "locations": [
         {
           "file": "apps/pod-chat/src/rdf-io.ts",
-          "startLine": 132,
-          "endLine": 149,
+          "startLine": 134,
+          "endLine": 151,
           "tokens": 120
         },
         {
           "file": "apps/pod-manager/src/lib/pod-data.ts",
-          "startLine": 240,
-          "endLine": 257,
-          "tokens": 120
-        },
-        {
-          "file": "apps/pod-photos/src/pod/rdf.ts",
-          "startLine": 148,
-          "endLine": 165,
+          "startLine": 255,
+          "endLine": 272,
           "tokens": 120
         }
       ]
@@ -4572,23 +4118,6 @@
           "startLine": 424,
           "endLine": 457,
           "tokens": 121
-        }
-      ]
-    },
-    "ff5e421c2f0d55468cd2c08a83a43c1bf9a4c02f08d88ff232dd9d300b4342d0": {
-      "tokens": 146,
-      "locations": [
-        {
-          "file": "apps/pod-drive/src/ui/useDriveListing.ts",
-          "startLine": 105,
-          "endLine": 158,
-          "tokens": 146
-        },
-        {
-          "file": "apps/pod-money/src/ui/useAccountsLedger.ts",
-          "startLine": 116,
-          "endLine": 170,
-          "tokens": 146
         }
       ]
     }

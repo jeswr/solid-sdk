@@ -4,12 +4,30 @@ name: Mobile real-suite Android E2E
 
 on:
   # The emulator run takes up to an hour (it first passed in CI on PR #771), so pull requests start
-  # it only when they change the mobile host itself. Suite, auth and lockfile changes reach it on
-  # main and by manual dispatch; widening these paths is a separate decision.
+  # it only when they change the native build's own inputs: the mobile host, the native export
+  # pipeline (build, staging, route manifest, CSP and bundle checks), native-only suite source,
+  # and the packages the native shell and its session are built on (sst-fe8d). Other suite,
+  # package and lockfile changes reach it on main and by manual dispatch.
   pull_request:
     paths:
       - "apps/mobile/**"
       - "packages/suite-native/**"
+      - "packages/pod-auth/**"
+      - "apps/suite/package.json"
+      - "apps/suite/next.config.ts"
+      - "apps/suite/scripts/build-native.mjs"
+      - "apps/suite/scripts/stage-native.mjs"
+      - "apps/suite/scripts/check-native.mjs"
+      - "apps/suite/scripts/csp-hashes.mjs"
+      - "apps/suite/scripts/native-settings.mjs"
+      - "apps/suite/scripts/route-manifest.mjs"
+      - "apps/suite/scripts/route-resolver.mjs"
+      - "apps/suite/src/lib/native/**"
+      - "apps/suite/src/lib/session/native-*"
+      - "apps/suite/src/components/native-*"
+      - "apps/suite/src/apps/*/components/native-*"
+      - "apps/suite/src/apps/*/state/native-*"
+      - "apps/suite/src/shell/push/**"
       - ".github/workflows/mobile-real-suite.yml"
   push:
     branches: [main]

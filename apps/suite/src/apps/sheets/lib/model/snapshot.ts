@@ -10,7 +10,11 @@ export type JsonValue =
 export type Snapshot = { [key: string]: JsonValue };
 
 /** Validate rather than silently dropping undefined, non-finite values or engine class instances. */
-export function serializeSnapshot(snapshot: Snapshot): string {
+/**
+ * Check that a snapshot is acyclic plain JSON with valid comment anchors, without building
+ * its serialised string (a whole workbook can be tens of MiB).
+ */
+export function assertSnapshot(snapshot: Snapshot): void {
   const ancestors = new Set<object>();
   function visit(value: unknown): void {
     if (value === null || typeof value === "string" || typeof value === "boolean") return;
@@ -37,11 +41,15 @@ export function serializeSnapshot(snapshot: Snapshot): string {
   }
   visit(snapshot);
   if (snapshot.commentAnchors !== undefined) commentAnchorsSchema.parse(snapshot.commentAnchors);
+}
+
+export function serializeSnapshot(snapshot: Snapshot): string {
+  assertSnapshot(snapshot);
   return JSON.stringify(snapshot);
 }
 
 export function deserializeSnapshot(json: string): Snapshot {
   const value: Snapshot = JSON.parse(json);
-  serializeSnapshot(value);
+  assertSnapshot(value);
   return value;
 }

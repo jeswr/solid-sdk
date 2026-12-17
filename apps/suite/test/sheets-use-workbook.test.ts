@@ -48,6 +48,37 @@ describe("workbook editor lifecycle", () => {
     await editor.unmount();
   });
 
+  // AUTHORED-BY Claude Opus 5.5
+  it("discards the superseded co-editing log after a published restore (sst-kk7a)", async () => {
+    const { book, service } = await setup();
+    const editor = await mount(h(Editor, { container: book.container }));
+    const discard = vi.spyOn(service, "discardLog").mockRejectedValueOnce(new Error("offline"));
+    const restored = { ...snapshot("Restored"), id: crypto.randomUUID() };
+    await act(async () => {
+      await state.restore(restored);
+    });
+    expect(discard).toHaveBeenCalledWith(book.container, book.snapshot.id);
+    // Restoring under the same instance id keeps its log.
+    await act(async () => {
+      await state.restore({ ...snapshot("Again"), id: restored.id });
+    });
+    expect(discard).toHaveBeenCalledTimes(1);
+    // A service without discardLog restores all the same.
+    const { discardLog: _, ...rest } = service;
+    context.service = rest as WorkbookService;
+    await editor.unmount();
+    const again = await mount(h(Editor, { container: book.container }));
+    const id = state.workbook?.snapshot.id;
+    await act(async () => {
+      await expect(
+        state.restore({ ...snapshot("Third"), id: crypto.randomUUID() }),
+      ).resolves.toBeUndefined();
+    });
+    expect(state.workbook?.snapshot.id).not.toBe(id);
+    expect(discard).toHaveBeenCalledTimes(1);
+    await again.unmount();
+  });
+
   it("opens and reloads a shared route using the recipient's distinct storage root", async () => {
     const { book, options, service } = await setup(false);
     const ownerEntry = pendingSaves.acquire(service, book);

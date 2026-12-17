@@ -3,7 +3,9 @@
 
 import { createPodClient } from "@jeswr/storage-client";
 import { createVersionsClient, type VersionsClient } from "@jeswr/storage-client/versions";
+import { toast } from "@jeswr/suite-ui";
 import type { PodSession } from "../../../lib/session/pod-session";
+import { nameOf } from "../lib/files/paths";
 import { canKeepVersions, moveHistory, purgeHistory, saveAppVersion } from "../lib/versions";
 
 type Session = Pick<PodSession, "mode" | "fetch" | "storageUrl" | "webId">;
@@ -62,6 +64,46 @@ export async function keepVersionBeforeReplace(
     console.debug("Drive couldn't keep a version before replacing a file", error);
     return false;
   }
+}
+
+/** What {@link keepVersionAgainst} did before a conditional replace. */
+export type KeptVersion = "kept" | "lost" | "conflict";
+
+/**
+ * Before a save that replaces `url` with `If-Match: ifMatch`, keep the content it replaces,
+ * read once (review dec16 M4). When that read's ETag is not `ifMatch`, the file changed
+ * since it was opened: nothing is kept and the result is `"conflict"`, so the caller reports
+ * the conflict instead of writing. `"lost"` means a copy should have been kept and was not;
+ * the caller tells the user only once its own write has succeeded.
+ */
+export async function keepVersionAgainst(
+  context: {
+    readonly client: Parameters<typeof saveAppVersion>[0];
+    readonly driveRoot: string | undefined;
+    readonly session: Session;
+  },
+  url: string,
+  ifMatch: string,
+): Promise<KeptVersion> {
+  const { client, driveRoot, session } = context;
+  if (!driveRoot || !canKeepVersions(driveRoot, url)) return "kept";
+  try {
+    if (await discoverServerVersions(session)) return "kept";
+    const captured = await client.readVersion(url);
+    if (captured.etag !== ifMatch) return captured.etag === undefined ? "lost" : "conflict";
+    await saveAppVersion(client, driveRoot, url, { webId: session.webId, captured });
+    return "kept";
+  } catch (error) {
+    console.debug("Drive couldn't keep a version before replacing a file", error);
+    return "lost";
+  }
+}
+
+/** Tell the user a replaced file's previous content is not in its version history. */
+export function reportVersionLost(url: string): void {
+  toast.error(`Couldn't keep the previous version of ${nameOf(url)}`, {
+    description: "The file was still replaced. Its version history has no copy of it.",
+  });
 }
 
 type HistoryContext = {

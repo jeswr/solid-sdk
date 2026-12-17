@@ -757,7 +757,8 @@ describe("workbook save hooks", () => {
         return new Response("{}", { headers: { "content-length": String(1 << 30) } });
     });
     await expect(h.history.capture("Huge")).rejects.toThrow("exceeds");
-    // Listing only fetches the newest 500 well-formed sidecars; other members are never read.
+    // Another pod's history only fetches the newest 500 well-formed sidecars; other members
+    // are never read.
     const members = Array.from({ length: 600 }, (_, i) => ({
       url: `${h.root}${String(1000 + i)}-a.meta.json`,
       container: false,
@@ -767,11 +768,167 @@ describe("workbook save hooks", () => {
         return listing(h.root, [...members, { url: `${h.root}note.txt`, container: false }]);
       return new Response("{}", { status: 404 });
     });
+    const shared = createVersionHistory({
+      ...h.options,
+      container: h.book.container,
+      readOnly: true,
+    });
     h.calls.length = 0;
-    expect(await h.history.list()).toEqual([]);
+    expect(await shared.list()).toEqual([]);
     const fetched = h.calls.filter((call) => call.url.endsWith(".meta.json"));
     expect(fetched).toHaveLength(500);
     expect(fetched[0]?.url).toBe(`${h.root}1599-a.meta.json`);
     expect(h.calls.some((call) => call.url.endsWith("note.txt"))).toBe(false);
+    // The account's own history reads every sidecar (sst-sdmh).
+    h.calls.length = 0;
+    expect(await h.history.list()).toEqual([]);
+    expect(h.calls.filter((call) => call.url.endsWith(".meta.json"))).toHaveLength(600);
+  });
+
+  // AUTHORED-BY Claude Opus 5.5
+  it("keeps the oldest named version listed past 500 sidecars in the account's own history (sst-sdmh)", async () => {
+    const h = await fixture();
+    const sidecar = (i: number, name?: string) =>
+      JSON.stringify({ created: new Date(Date.UTC(2026, 0, 1) + i * 1000).toISOString(), name });
+    const members = Array.from({ length: 520 }, (_, i) => ({
+      url: `${h.root}${String(1000 + i)}-a.meta.json`,
+      container: false,
+    }));
+    h.setHook((call) => {
+      if (call.url === h.root) return listing(h.root, members);
+      const match = /(\d+)-a\.meta\.json$/.exec(call.url);
+      if (match && call.method === "GET") {
+        const i = Number(match[1]) - 1000;
+        return new Response(sidecar(i, i === 0 ? "Oldest named" : undefined), {
+          headers: { etag: `"${i}"`, "content-type": "application/json" },
+        });
+      }
+    });
+    const versions = await h.history.list();
+    expect(versions).toHaveLength(520);
+    expect(versions.at(-1)).toMatchObject({
+      name: "Oldest named",
+      url: `${h.root}1000-a.meta.json`,
+    });
+    // Another pod's history still stops at the newest 500.
+    const shared = createVersionHistory({
+      ...h.options,
+      container: h.book.container,
+      readOnly: true,
+    });
+    expect((await shared.list()).some((version) => version.name === "Oldest named")).toBe(false);
+  });
+
+  // AUTHORED-BY Claude Opus 5.5
+  it("captures and restores own workbooks over 32 MiB; another pod's history keeps the 32 MiB cap (sst-sdmh)", async () => {
+    const h = await fixture();
+    await h.history.capture("Valid");
+    const [valid] = await h.history.list();
+    const stem = required(valid).url.replace(".meta.json", "");
+    const body = JSON.stringify(h.book.snapshot);
+    const declared = String(40 * 1024 * 1024);
+    h.setHook((call) => {
+      if (call.url === `${stem}.json` && call.method === "GET")
+        return new Response(body, { headers: { "content-length": declared } });
+    });
+    // The declared length passes the own cap; the real body is the snapshot.
+    await expect(h.history.load(required(valid).url)).resolves.toEqual(h.book.snapshot);
+    const shared = createVersionHistory({
+      ...h.options,
+      container: h.book.container,
+      readOnly: true,
+    });
+    await expect(shared.load(required(valid).url)).rejects.toThrow("exceeds");
+  });
+
+  // AUTHORED-BY Claude Opus 5.5
+  it("captures an own workbook over 32 MiB and records its size; over 64 MiB gets no version (review M6, security L5)", async () => {
+    const h = await fixture();
+    const workbook = `${h.book.container}workbook.json`;
+    let declared = String(40 * 1024 * 1024);
+    h.setHook(async (call) => {
+      if (call.url !== workbook || call.method !== "GET") return;
+      const real = await h.pod.fetch(workbook, {});
+      const headers = new Headers(real.headers);
+      headers.set("content-length", declared);
+      return new Response(await real.text(), { headers });
+    });
+    await h.history.capture("Large");
+    const [large] = await h.history.list();
+    const body = JSON.stringify(h.book.snapshot);
+    expect(large).toMatchObject({ name: "Large", bytes: new TextEncoder().encode(body).length });
+    expect(await h.history.load(required(large).url)).toEqual(h.book.snapshot);
+    // Over the own cap: refused before the body is read, and nothing is written.
+    declared = String(64 * 1024 * 1024 + 1);
+    await expect(h.history.capture("Too large")).rejects.toThrow("exceeds");
+    expect(await h.history.list()).toHaveLength(1);
+  });
+
+  // AUTHORED-BY Claude Opus 5.5
+  it("lists at most the newest 5,000 sidecars of the account's own history (security L5)", async () => {
+    const h = await fixture();
+    const members = Array.from({ length: 5010 }, (_, i) => ({
+      url: `${h.root}${String(10000 + i)}-a.meta.json`,
+      container: false,
+    }));
+    h.setHook((call) => {
+      if (call.url === h.root) return listing(h.root, members);
+      return new Response("{}", { status: 404 });
+    });
+    h.calls.length = 0;
+    expect(await h.history.list()).toEqual([]);
+    const fetched = h.calls.filter((call) => call.url.endsWith(".meta.json"));
+    expect(fetched).toHaveLength(5000);
+    expect(fetched[0]?.url).toBe(`${h.root}15009-a.meta.json`);
+    expect(fetched.some((call) => call.url === `${h.root}10009-a.meta.json`)).toBe(false);
+  });
+
+  // AUTHORED-BY Claude Opus 5.5
+  it("prunes automatic versions past a 512 MiB budget as well as past fifty (review M6)", async () => {
+    const h = await fixture();
+    await h.history.capture("Named");
+    for (let i = 0; i < 10; i++) {
+      h.setDate(new Date(NOW.getTime() + i * 1000));
+      (await h.history.beforeSave(h.book.version.snapshotEtag, true))();
+    }
+    const automatic = (await h.history.list()).filter((version) => !version.name);
+    expect(automatic).toHaveLength(10);
+    const MiB = 1024 * 1024;
+    const unsized = required(automatic[2]).url;
+    const unreadable = required(automatic[3]).url;
+    const unknown = required(automatic[0]).url;
+    h.setHook(async (call) => {
+      const real = await h.pod.fetch(call.url, call.init);
+      if (call.method === "GET" && call.url.endsWith(".meta.json")) {
+        const metadata = JSON.parse(await real.text());
+        // Old sidecars carry no size; the named version's size never counts.
+        if ([unsized, unreadable, unknown].includes(call.url)) delete metadata.bytes;
+        else if (!metadata.name) metadata.bytes = 100 * MiB;
+        return new Response(JSON.stringify(metadata), { headers: real.headers });
+      }
+      if (call.method === "HEAD" && call.url === unsized.replace(".meta.json", ".json")) {
+        const headers = new Headers(real.headers);
+        headers.set("content-length", String(100 * MiB));
+        return new Response(null, { headers });
+      }
+      if (call.method === "HEAD" && call.url === unknown.replace(".meta.json", ".json")) {
+        const headers = new Headers(real.headers);
+        headers.set("content-length", "unknown");
+        return new Response(null, { headers });
+      }
+      if (call.method === "HEAD" && call.url === unreadable.replace(".meta.json", ".json"))
+        return new Response(null, { status: 500 });
+      return real;
+    });
+    // The newest (protected, no usable length) counts 0, then 100 + 100 (by HEAD) +
+    // 0 (unreadable) + 100 + 100 + 100 fit in 512 MiB; the eighth would not, so it and the
+    // two older ones go.
+    await h.history.prune();
+    h.setHook(() => undefined);
+    const left = await h.history.list();
+    expect(left.filter((version) => version.name)).toHaveLength(1);
+    expect(left.filter((version) => !version.name).map((version) => version.url)).toEqual(
+      automatic.slice(0, 7).map((version) => version.url),
+    );
   });
 });

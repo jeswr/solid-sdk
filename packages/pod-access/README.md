@@ -578,6 +578,9 @@ the same transport for notification-linked foreign resources.
 `remember: true` makes later listings fetch only children the reader has not read, `maxItems` at a
 time, so a large inbox is read a page per listing (see solid-agent-notify's README). It also refuses a final response
 URL different from the requested document if a caller transport ignored manual redirects.
+`createInboxDiscovery({ fetch, webId?, ownStorageRoots? })(webId)` returns `{ inbox, reason?, status? }`
+so an app can tell an unreadable profile (`profile-unreadable`, `network`) from a missing inbox.
+Pass the session `webId` to readers: it partitions the shared ten-minute discovery cache by account.
 
 `createInboxManager({ webId, storageRoots, fetch, pinningFetch?, clock?, maxItems? })`
 discovers the owner's inbox, returning `null` if absent or outside the active storage roots

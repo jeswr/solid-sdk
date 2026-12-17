@@ -113,8 +113,13 @@ gated behind Face ID, a fingerprint or the passcode when the device supports use
 the native unlock preference is on (default off). The preference lives in the native plugin, not
 in `localStorage`, and native code gates every write while it is on, so a page script cannot
 downgrade it; turning it off asks the device owner to confirm (sst-72th). `nativeUnlock()` and
-`setNativeUnlock(enabled)` are the backend's API for a Settings toggle (none ships yet); a change
-re-gates the tokens held in memory at once.
+`setNativeUnlock(enabled)` are the backend's API for the toggle under Settings > Account >
+Account security, which the accounts context offers as `nativeUnlock` and which shows only in the
+native app (sst-e090); a change re-gates the tokens held in memory at once. `nativeUnlock()`
+answers `{ enabled, available }`: `available` is the secure store's `status().userPresence`
+(false when the status cannot be read). Without a screen lock nothing is gated whatever the
+preference says, so Settings shows the toggle off and disabled with "Set a screen lock on this
+device to use this." instead of claiming protection the device cannot give.
 
 Signing out of an account whose grant stayed locked asks to unlock it first, because pod-auth
 purges a grant it cannot read without revoking it at the issuer. A refused unlock keeps the
@@ -132,4 +137,10 @@ refusal rejects with `cancelled` (or `locked-out`) and never falls through to a 
 stored grant. Once unlocked, the stored grant is restored alone (sst-ab8d) instead of being
 replaced by a new login; only a manager without single-account restore, while another account
 is live, still needs one. A provider-address sign-in that races a refused start-up restore is
-cancelled too.
+cancelled too. Only a refusal during the attempt for the account it may land in cancels it: the
+WebID being signed in, or for a provider address any account that was not live when the attempt
+began. A refused refresh of a live account prompts for that account, not for the sign-in
+(sst-c9cf), unless the provider login then lands in that same account: a refusal during the
+attempt for the WebID the login returns cancels it before the session is accepted. A recorded
+grant that another tab has since replaced reads as missing on its next read, and that read
+clears the record.

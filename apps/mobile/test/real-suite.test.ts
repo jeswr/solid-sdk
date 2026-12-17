@@ -10,9 +10,12 @@ import {
   checkPrivateRead,
   checkShare,
   checkShareSlices,
+  DEEP_LINK_PREFIX,
+  deepLinkPath,
   isCssClientDocumentRead,
   type LoginEvidence,
   ORIGIN,
+  pushTapIntent,
   REAL_SUITE_STEPS,
   redactLogcat,
   reportStatus,
@@ -21,6 +24,7 @@ import {
   senderIntent,
   sendIntent,
   serverExitLabel,
+  viewIntent,
 } from "../e2e/real-suite-checks.ts";
 
 const login: LoginEvidence = {
@@ -57,7 +61,7 @@ describe("real-suite authentication evidence", () => {
     expect(checkPrivateRead({} as LoginEvidence, 401, body, body)).toHaveLength(5);
   });
   test("partial, running, deferred and timed-out reports never pass", () => {
-    expect(REAL_SUITE_STEPS).toBe(14);
+    expect(REAL_SUITE_STEPS).toBe(17);
     const passed = Array.from({ length: REAL_SUITE_STEPS }, () => ({ status: "passed" }));
     expect(reportStatus(passed)).toBe("passed");
     expect(reportStatus([])).toBe("failed");
@@ -300,5 +304,103 @@ describe("test-only share sender project", () => {
     for (const file of ["../android/settings.gradle", "../android/app/build.gradle"])
       expect(read(file)).not.toContain("share-sender");
     expect(read("../android/app/src/main/AndroidManifest.xml")).not.toContain("sharesender");
+  });
+});
+
+// AUTHORED-BY Claude Opus 5.5
+describe("deep links and push taps (sst-gths)", () => {
+  const vectors = JSON.parse(
+    readFileSync(new URL("./vectors/deep-links.json", import.meta.url), "utf8"),
+  ) as { appUrl: string; cases: [string, string | null][] };
+
+  test("mirrors DeepLink.path on the shared vectors", () => {
+    expect(vectors.cases.length).toBeGreaterThan(20);
+    for (const [link, expected] of vectors.cases)
+      expect([link, deepLinkPath(link)]).toEqual([link, expected]);
+    const long = `${DEEP_LINK_PREFIX}/`.padEnd(2048, "a");
+    expect(deepLinkPath(long)).toBe(long.slice(DEEP_LINK_PREFIX.length));
+    expect(deepLinkPath(`${long}a`)).toBeNull();
+  });
+
+  test("the manifest filter and DeepLink agree on the scheme and host", () => {
+    const manifest = readFileSync(
+      new URL("../android/app/src/main/AndroidManifest.xml", import.meta.url),
+      "utf8",
+    );
+    const java = readFileSync(
+      new URL("../android/app/src/main/java/org/jeswr/suite/DeepLink.java", import.meta.url),
+      "utf8",
+    );
+    expect(manifest).toContain(
+      '<data android:scheme="org.jeswr.suite.link" android:host="open" />',
+    );
+    expect(manifest).not.toContain("android:autoVerify");
+    expect(java).toContain('SCHEME = "org.jeswr.suite.link"');
+    expect(java).toContain('HOST = "open"');
+    expect(DEEP_LINK_PREFIX).toBe("org.jeswr.suite.link://open");
+  });
+
+  test("builds an implicit VIEW intent that the device shell quotes as one argument", () => {
+    const link = `${DEEP_LINK_PREFIX}/chat/r/a?x=1&y=$(id)`;
+    const args = viewIntent(link);
+    expect(args.slice(0, 9)).toEqual([
+      "am",
+      "start",
+      "-W",
+      "-a",
+      "android.intent.action.VIEW",
+      "-c",
+      "android.intent.category.BROWSABLE",
+      "-d",
+      link,
+    ]);
+    expect(args.at(-1)).toBe("org.jeswr.suite");
+    expect(args).not.toContain("-n");
+    expect(quoteAndroidShell(link)).toBe(`'${link}'`);
+    // Hostile links are still sent (the shell must refuse them), but only printable ones.
+    expect(viewIntent("org.jeswr.suite.link://evil.example/")).toContain(
+      "org.jeswr.suite.link://evil.example/",
+    );
+    for (const bad of ["https://localhost/", "org.jeswr.suite.link://open/a b", "x"])
+      expect(() => viewIntent(bad)).toThrow();
+  });
+
+  test("builds the notification tap intent the push service sends", () => {
+    expect(pushTapIntent({ registration: "reg_1", topic: 3 })).toEqual([
+      "am",
+      "start",
+      "-W",
+      "-n",
+      "org.jeswr.suite/.MainActivity",
+      "-f",
+      "0x24000000",
+      "-d",
+      "suite-push:suite-generic",
+      "--es",
+      "suitePushRegistration",
+      "reg_1",
+      "--ei",
+      "suitePushTopic",
+      "3",
+    ]);
+    expect(pushTapIntent({ renewal: true }).slice(-4)).toEqual([
+      "suite-push:renewal",
+      "--ez",
+      "suitePushRenewal",
+      "true",
+    ]);
+    const service = readFileSync(
+      new URL(
+        "../android/app/src/main/java/org/jeswr/suite/SuitePushService.java",
+        import.meta.url,
+      ),
+      "utf8",
+    );
+    // 0x24000000 = FLAG_ACTIVITY_CLEAR_TOP | FLAG_ACTIVITY_SINGLE_TOP, the service's own flags.
+    expect(0x04000000 | 0x20000000).toBe(0x24000000);
+    expect(service).toContain("Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP");
+    expect(service).toContain(
+      'putExtra("suitePushRegistration", registration).putExtra("suitePushTopic", topic)',
+    );
   });
 });

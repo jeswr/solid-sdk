@@ -231,12 +231,13 @@ export class WorkbookCollaboration {
   }
 
   /**
-   * The workbook was deleted while this client appended: remove what it wrote since its
-   * last confirmed check, then the log, collab/ and workbook containers the server may have
-   * recreated around those writes. A container DELETE fails while anything else is in it,
+   * The workbook was deleted (or restored under another instance) while this client
+   * appended: remove what it wrote since its last confirmed check, then the log, collab/
+   * and workbook containers the server may have recreated around those writes (for a
+   * replaced workbook, the log folder alone). A container DELETE fails while anything else is in it,
    * so a workbook that still holds other resources is never touched. Best effort.
    */
-  private async removeOrphans() {
+  private async removeOrphans(containers: boolean) {
     await Promise.allSettled([...this.appending]);
     const written = this.unverified.splice(0);
     if (!written.length || !this.instance) return;
@@ -245,6 +246,12 @@ export class WorkbookCollaboration {
       return response.ok || response.status === 404 || response.status === 410;
     };
     for (const url of written) await remove(url);
+    // A replaced workbook still exists: only the superseded log folder goes, and only
+    // when empty (a peer's append may have recreated it after the discard).
+    if (!containers) {
+      await remove(this.container);
+      return;
+    }
     const workbook = new URL(this.instance.workbook).href;
     const chain: string[] = [];
     for (let url = this.container; url.startsWith(workbook); url = new URL("../", url).href) {
@@ -469,7 +476,9 @@ export class WorkbookCollaboration {
       const mirror = this.mirror;
       this.mirror = undefined;
       try {
-        if (currency === "missing") await this.removeOrphans().catch(() => {});
+        // Deleted or replaced, appends made inside the currency cache period are orphans:
+        // a replaced log is discarded, so they must not outlive (or recreate) it (M5).
+        await this.removeOrphans(currency === "missing").catch(() => {});
         if (mirror && this.webId) {
           await mirror.destroy();
           await retireLocalMirror(

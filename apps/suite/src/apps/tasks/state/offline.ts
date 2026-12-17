@@ -268,14 +268,28 @@ export class TasksOffline {
   }
   private save() {
     if (this.cleared) return;
-    try {
+    const record = this.replayRecord();
+    const write = (documents: Iterable<[string, Saved]>) =>
       this.options.storage?.setItem(
         this.key,
-        JSON.stringify({ ...this.replayRecord(), documents: Object.fromEntries(this.documents) }),
+        JSON.stringify({ ...record, documents: Object.fromEntries(documents) }),
       );
-    } catch {
-      /* Read caching is best effort; writes are durable in the shell outbox. */
-    }
+    // Read caching is best effort; writes are durable in the shell outbox. Over the storage
+    // quota, the replay state queued changes need still lands (int10 591-F12): first with this
+    // device's own unsent documents, then alone. Other cached reads stay in memory only, and
+    // the smaller record replaces the previous one on disk: after one over-quota save, a cold
+    // offline start has only the unsent documents, a deliberate trade for replay safety.
+    for (const documents of [
+      () => this.documents,
+      () => [...this.documents].filter(([, saved]) => saved.local),
+      () => [],
+    ])
+      try {
+        write(documents());
+        return;
+      } catch {
+        /* Try a smaller record. */
+      }
   }
   /**
    * Drop the cached documents. The replay state of queued changes stays in storage: the shell

@@ -9,12 +9,14 @@
 
 import { visibleSharedItems } from "@jeswr/suite-sdk/shared";
 import { Alert, AlertDescription, Button, FileTypeIcon, IconButton } from "@jeswr/suite-ui";
+import { OnlineGate } from "@jeswr/suite-ui/sync";
 import { Clock, FolderOpen, HardDrive, Search, Star, Trash2, Users } from "lucide-react";
 import { notFound, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { decodeRef, InvalidRefError } from "@/lib/refs";
 import { useHiddenSharedItems } from "@/lib/shared/hidden";
 import { AppHeading } from "@/shell/app-frame";
+import { useOnline } from "@/shell/lib/use-online";
 import { usePageRouteParams } from "../../../lib/route-params";
 import { workbookHref } from "../../sheets/lib/routes";
 import { groupRecentByDay } from "../lib/activity";
@@ -37,6 +39,7 @@ import { pruneDeleted } from "../state/prefs";
 import { withHydratedMetadata } from "../state/resource";
 import { latestShared, sharedContentType, useRecordSharedOpen } from "../state/shared";
 import { useSharedInbox } from "../state/shared-inbox";
+import { type AllTrash, listAllTrash } from "../state/storage-services";
 import { useDriveActions, useDriveUi } from "../state/ui";
 import { Breadcrumbs } from "./breadcrumbs";
 import { type BrowserItem, FileBrowser } from "./file-browser";
@@ -544,12 +547,17 @@ function WorkbookRedirect({ url }: { url: string }) {
 }
 
 export function TrashView() {
-  const { client, driveRoot, changes } = useDrive();
+  const { client, driveRoot, changes, session } = useDrive();
   const ui = useDriveUi();
+  const online = useOnline();
   const [snapshot, setSnapshot] = useState<{
     client: DriveClient;
     root: string;
     entries?: TrashEntry[];
+    /** The storage's own TrashService lists (and keeps) some entries. */
+    server?: boolean;
+    /** The storage's trash could not be listed (or checked); Drive's own entries still show. */
+    serverFailed?: boolean;
     failed?: boolean;
   }>();
   const generation = useRef(0);
@@ -559,21 +567,28 @@ export function TrashView() {
   const load = useCallback(() => {
     const request = ++generation.current;
     if (!driveRoot) return;
-    const accept = (entries: TrashEntry[]) => {
-      if (request === generation.current) setSnapshot({ client, root: driveRoot, entries });
+    const accept = ({ entries, server, serverFailed }: AllTrash) => {
+      if (request === generation.current)
+        setSnapshot({
+          client,
+          root: driveRoot,
+          entries,
+          ...(server ? { server } : {}),
+          ...(serverFailed ? { serverFailed } : {}),
+        });
     };
-    listTrash(client, driveRoot).then(accept, () => {
+    listAllTrash(session, driveRoot, () => listTrash(client, driveRoot)).then(accept, () => {
       if (request !== generation.current) return;
       setSnapshot((previous) => ({
         client,
         root: driveRoot,
         ...(previous?.client === client && previous.root === driveRoot && previous.entries
-          ? { entries: previous.entries }
+          ? { entries: previous.entries, ...(previous.server ? { server: true } : {}) }
           : {}),
         failed: true,
       }));
     });
-  }, [client, driveRoot]);
+  }, [client, driveRoot, session]);
   useEffect(() => {
     load();
     return () => {
@@ -591,6 +606,8 @@ export function TrashView() {
   const focusAfterRemoval = (removedUrls: readonly string[]) => {
     const removed = new Set(removedUrls);
     if (removed.size === 0) return;
+    // The server's trash sends Drive no change events: list it again.
+    if (current?.server) load();
     setSelected((current) => new Set([...current].filter((url) => !removed.has(url))));
     listingFocus.focusAfterRemoval(removedUrls);
   };
@@ -611,7 +628,13 @@ export function TrashView() {
       </div>
       <Alert className="drv-banner">
         <Trash2 aria-hidden="true" size={16} />
-        <AlertDescription>Items in the trash are deleted for ever after 30 days.</AlertDescription>
+        <AlertDescription>
+          {current?.server
+            ? "Your storage decides how long items stay in the trash."
+            : current?.serverFailed
+              ? "Items Drive moved to the trash are deleted for ever after 30 days."
+              : "Items in the trash are deleted for ever after 30 days."}
+        </AlertDescription>
       </Alert>
       <div
         className="drv-toolbar"
@@ -626,20 +649,25 @@ export function TrashView() {
             <Button size="sm" variant="outline" onClick={() => void restoreEntries(chosen)}>
               Restore
             </Button>
-            <Button size="sm" variant="outline" onClick={() => confirmDelete(chosen)}>
-              Delete for ever
-            </Button>
+            <OnlineGate online={online}>
+              <Button size="sm" variant="outline" onClick={() => confirmDelete(chosen)}>
+                Delete for ever
+              </Button>
+            </OnlineGate>
           </>
         ) : null}
         <div className="drv-toolbar-end">
-          <Button
-            size="sm"
-            variant="destructive"
-            disabled={!entries || entries.length === 0}
-            onClick={() => entries && confirmDelete(entries, true)}
-          >
-            Empty trash
-          </Button>
+          {/* 04-drive §6: Empty trash is requiresOnline. */}
+          <OnlineGate online={online}>
+            <Button
+              size="sm"
+              variant="destructive"
+              disabled={!entries || entries.length === 0}
+              onClick={() => entries && confirmDelete(entries, true)}
+            >
+              Empty trash
+            </Button>
+          </OnlineGate>
         </div>
       </div>
       <div
@@ -653,6 +681,13 @@ export function TrashView() {
         {current?.failed ? (
           <div role="alert">
             <p>Couldn't refresh Trash. Your recovery items are kept. Try again.</p>
+            <Button variant="outline" onClick={load}>
+              Retry
+            </Button>
+          </div>
+        ) : current?.serverFailed ? (
+          <div role="alert">
+            <p>Couldn't check your storage's trash. Items it keeps may be missing here.</p>
             <Button variant="outline" onClick={load}>
               Retry
             </Button>
@@ -678,7 +713,7 @@ export function TrashView() {
             onKeyDown={(event) => {
               // 04-drive §8: Shift+Delete in Trash deletes the selected entries for ever.
               if (event.defaultPrevented || event.key !== "Delete" || !event.shiftKey) return;
-              if (chosen.length === 0) return;
+              if (chosen.length === 0 || !online) return;
               event.preventDefault();
               confirmDelete(chosen);
             }}
@@ -764,16 +799,26 @@ export function TrashView() {
                       })}
                     </td>
                     <td className="drv-cell-menu">
-                      {menu.map((action) => (
-                        <IconButton
-                          key={action.id}
-                          label={`${action.label}: ${entry.name}`}
-                          variant="ghost"
-                          onClick={action.onSelect}
-                        >
-                          <action.icon aria-hidden="true" size={16} />
-                        </IconButton>
-                      ))}
+                      {menu.map((action) => {
+                        const button = (
+                          <IconButton
+                            key={action.id}
+                            label={`${action.label}: ${entry.name}`}
+                            variant="ghost"
+                            onClick={action.onSelect}
+                          >
+                            <action.icon aria-hidden="true" size={16} />
+                          </IconButton>
+                        );
+                        // 04-drive §6: deleting for ever is requiresOnline.
+                        return action.id === "delete" ? (
+                          <OnlineGate key={action.id} online={online}>
+                            {button}
+                          </OnlineGate>
+                        ) : (
+                          button
+                        );
+                      })}
                     </td>
                   </tr>
                 );

@@ -76,7 +76,11 @@ export function createPushInbox(options: {
       return 404;
     const id = route[1] as string;
     const secret = route[2] as string;
-    const registration = await options.transaction((state) => state.registrations.get(id));
+    // An expired registration reads as absent; the sweep and the push routes remove it.
+    const registration = await options.transaction((state, at) => {
+      const live = state.registrations.get(id);
+      return live && live.expiresAt > at ? live : undefined;
+    });
     const matches = matchesHash(secret, registration?.inboxSecretHash ?? absentSecretHash);
     if (!registration || !matches) return 404;
     const body = await pushBody(
@@ -147,7 +151,13 @@ export function createPushInbox(options: {
     const payloadId = randomBytes(16).toString("hex");
     const delivery = await options.transaction((state, at) => {
       const live = state.registrations.get(id);
-      if (!live || binding(live) !== binding(registration) || topic.expiresAt <= at) return;
+      if (
+        !live ||
+        live.expiresAt <= at ||
+        binding(live) !== binding(registration) ||
+        topic.expiresAt <= at
+      )
+        return;
       if (unauthenticated) live.unauthenticated = true;
       const installation = state.installations.get(live.installationId);
       if (!installation?.activated) return;

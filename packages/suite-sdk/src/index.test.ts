@@ -353,3 +353,57 @@ test.each([
     expect(fetch).toHaveBeenCalledTimes(4);
   }
 });
+
+// int10 615-F7: every transport option in the hook's type reaches the notifier.
+test("forwards ownStorageRoots and keys the session on their contents, not array identity", async () => {
+  const { auth, fetch } = fakeAuth();
+  options = { ownStorageRoots: ["https://8.8.4.4/"] };
+  await mount(auth);
+  const first = action;
+  options = { ownStorageRoots: ["https://8.8.4.4/"] };
+  await act(update);
+  expect(action).toBe(first);
+  // The recipient's inbox lies inside the sender's own storage, so delivery is refused.
+  expect(await action(recipient, roomInvitation("https://pod.example/room/"))).toEqual({
+    delivered: false,
+    inbox,
+    reason: "invalid-target",
+  });
+  expect(fetch.mock.calls.some(([, init]) => init?.method === "POST")).toBe(false);
+  options = { ownStorageRoots: ["https://8.8.4.4/other/"] };
+  await act(update);
+  expect(action).not.toBe(first);
+  expect(await action(recipient, roomInvitation("https://pod.example/room/"))).toEqual({
+    delivered: true,
+    inbox,
+  });
+});
+
+test("forwards devLoopback and dnsLookup so local development recipients can be notified", async () => {
+  const local = "http://localhost:3000/profile#me";
+  const localInbox = "http://localhost:3000/inbox/";
+  const { auth, fetch } = fakeAuth();
+  fetch.mockImplementation(async (_input, init) =>
+    init?.method === "POST"
+      ? new Response(null, { status: 201 })
+      : new Response(`<${local}> <http://www.w3.org/ns/ldp#inbox> <${localInbox}>.`, {
+          headers: { "content-type": "text/turtle" },
+        }),
+  );
+  await mount(auth);
+  const draft = roomInvitation("https://pod.example/room/");
+  expect(await action(local, draft)).toMatchObject({ delivered: false, reason: "invalid-target" });
+  options = { devLoopback: true, dnsLookup: null };
+  await act(update);
+  expect(await action(local, draft)).toEqual({ delivered: true, inbox: localInbox });
+});
+
+test("forwards ownInboxUrl to the notifier's transport policy", async () => {
+  const { auth } = fakeAuth();
+  options = { ownInboxUrl: "https://alice.example/inbox/" };
+  await mount(auth);
+  const first = action;
+  options = { ownInboxUrl: "https://alice.example/other-inbox/" };
+  await act(update);
+  expect(action).not.toBe(first);
+});
