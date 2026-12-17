@@ -11,7 +11,7 @@ choice, what the gap costs, and what closing it would take.
 
 ## 1. Sign the graph, not the bytes
 
-**Built.** The baseline authenticity suite is `jws` (MW-15). A message, a statement or a
+**Built.** The baseline authenticity profile is `jws` (MW-15). A message, a statement or a
 mandate is a JSON-LD document, canonicalized with the JSON Canonicalization Scheme and
 signed as a compact JWS. The signature covers the bytes of one JSON object. Reading those
 bytes as a graph is sound only because MW-9 to MW-11 fix the context inside the signed
@@ -25,15 +25,15 @@ query and re-serialize what it was sent, in JSON-LD, TriG or N-Quads, with names
 order, and the proof still verifies. The same canonical dataset is what a proof system
 takes as its input (DER-13), so a derived answer and its sources are signed in one form.
 
-**What is built toward it.** The reference implementation already has the ideal suite as an
+**What is built toward it.** The reference implementation already has the ideal profile in an
 alternative configuration, `authenticity-data-integrity`, using the `eddsa-rdfc-2022`
 cryptosuite. Eleven of the recorded runs use it, including one where the receiver reorders
 the graph before verifying (`mortgage-main--graph-reordered`). Two things keep it from
 being the baseline. Statements embedded in a message keep their issuers' original JWS
-signatures even under this suite. And a developer can check a JWS with ordinary JSON
+signatures even under this profile. And a developer can check a JWS with ordinary JSON
 tooling, while a Data Integrity proof needs RDF canonicalization, which fewer stacks ship
 today.
 
-**What closing the gap takes.** Make `data-integrity` the baseline suite, have issuers sign
-statements as Data Integrity credentials, and keep `jws` as the suite for parties without
+**What closing the gap takes.** Make `data-integrity` the baseline profile, have issuers sign
+statements as Data Integrity credentials, and keep `jws` as the profile for parties without
 linked-data tooling. MW-18 already ensures that one conversation uses one canonical form.
