@@ -514,7 +514,16 @@ segment when reading an instance opened for recovery.
 
 The store ontology and SHACL shapes are published in `vocab/answerable-stores.ttl`
 and `vocab/answerable-stores.shacl.ttl`. The separately pinned
-`vocab/context/store-v1.jsonld` context is for display. The engine keeps the scenario
+`vocab/context/store-v1.1.jsonld` context is for display. It imports
+`vocab/context/store-v1.jsonld`, which is unchanged so that views written before it read the
+same, and adds the gate attribution terms (awp's `recordAction` is `recordActionId` there,
+because store/v1 protects `recordAction` as `odrl:action`). Both are pinned by SHA-256 in
+`src/wire/store-contexts.ts`; changing a definition needs a new version. Gate rows record
+the clause (`recordRule`) apart from the rule or policy applied (`recordAppliedRule` when it
+is an IRI, `recordAppliedRuleId` otherwise), what their digest is a digest of
+(`recordDigestBasis`), and the configuration the recording agent had in force, from its own
+state, never from an unverified message (`configuration-state/none-selected` when it had
+none). The engine keeps the scenario
 ledger in memory and builds record graphs only when a consumer requests them.
 
 The closed lists of the specification (reason codes, verdicts, outcomes, message kinds,

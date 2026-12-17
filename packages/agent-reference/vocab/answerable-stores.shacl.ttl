@@ -46,7 +46,14 @@ awp:WithheldRecordEntryShape a sh:NodeShape;
     sh:property [ sh:path awp:record; sh:name "record"; sh:maxCount 0; sh:nodeKind sh:IRI ].
 
 awp:GateRecordAttributionShape a sh:NodeShape;
-    sh:property [ sh:path awp:recordRule; sh:name "recordRule"; sh:minCount 1; sh:maxCount 1; sh:datatype xsd:string; sh:minLength 1 ];
+    sh:property [ sh:path awp:recordRule; sh:name "recordRule"; sh:minCount 1; sh:maxCount 1; sh:datatype xsd:string; sh:pattern "^(?:[A-Z]+-)+[0-9]+[a-z]?$" ];
+    sh:property [ sh:path awp:recordAppliedRule; sh:name "recordAppliedRule"; sh:maxCount 1; sh:nodeKind sh:IRI ];
+    sh:property [ sh:path awp:recordAppliedRuleId; sh:name "recordAppliedRuleId"; sh:maxCount 1; sh:datatype xsd:string; sh:minLength 1 ];
+    sh:not [ sh:and (
+        [ sh:property [ sh:path awp:recordAppliedRule; sh:minCount 1 ] ]
+        [ sh:property [ sh:path awp:recordAppliedRuleId; sh:minCount 1 ] ]
+    ) ];
+    sh:property [ sh:path awp:recordDigestBasis; sh:name "recordDigestBasis"; sh:minCount 1; sh:maxCount 1 ];
     sh:property [ sh:path awp:recordConfiguration; sh:name "recordConfiguration"; sh:minCount 1; sh:maxCount 1; sh:nodeKind sh:IRI ];
     sh:property [ sh:path awp:recordMessage; sh:name "recordMessage"; sh:maxCount 1; sh:nodeKind sh:IRI ];
     sh:property [ sh:path awp:recordMessageDigest; sh:name "recordMessageDigest"; sh:maxCount 1; sh:datatype xsd:string; sh:pattern "^sha-256:[a-f0-9]{64}$" ];
@@ -56,11 +63,13 @@ awp:GateRecordAttributionShape a sh:NodeShape;
         [ sh:property [ sh:path awp:recordMessage; sh:minCount 1 ];
           sh:property [ sh:path awp:recordMessageDigest; sh:minCount 1 ];
           sh:property [ sh:path awp:recordAction; sh:maxCount 0 ];
-          sh:property [ sh:path awp:recordActionDigest; sh:maxCount 0 ] ]
+          sh:property [ sh:path awp:recordActionDigest; sh:maxCount 0 ];
+          sh:property [ sh:path awp:recordDigestBasis; sh:in ( <https://w3id.org/jeswr/awp#digest-basis/message-object> <https://w3id.org/jeswr/awp#digest-basis/wire-bytes> <https://w3id.org/jeswr/awp#digest-basis/frame> <https://w3id.org/jeswr/awp#digest-basis/document> <https://w3id.org/jeswr/awp#digest-basis/statement> <https://w3id.org/jeswr/awp#digest-basis/statement-batch> <https://w3id.org/jeswr/awp#digest-basis/access-pointer> <https://w3id.org/jeswr/awp#digest-basis/observation> ) ] ]
         [ sh:property [ sh:path awp:recordAction; sh:minCount 1 ];
           sh:property [ sh:path awp:recordActionDigest; sh:minCount 1 ];
           sh:property [ sh:path awp:recordMessage; sh:maxCount 0 ];
-          sh:property [ sh:path awp:recordMessageDigest; sh:maxCount 0 ] ]
+          sh:property [ sh:path awp:recordMessageDigest; sh:maxCount 0 ];
+          sh:property [ sh:path awp:recordDigestBasis; sh:in ( <https://w3id.org/jeswr/awp#digest-basis/action-intent> <https://w3id.org/jeswr/awp#digest-basis/action-input> <https://w3id.org/jeswr/awp#digest-basis/attempt> ) ] ]
     ).
 
 awp:GateCheckRecordShape a sh:NodeShape;

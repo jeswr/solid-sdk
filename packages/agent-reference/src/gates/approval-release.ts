@@ -24,6 +24,7 @@ export function checkApprovalRelease(input: {
   binding: ApprovalReleaseBinding;
   termsDigest?: string;
   paymentMatches?: boolean;
+  /** The digest of the message's signed document under its configuration's suite. */
   messageDigest?: string;
   sink?: TraceSink;
 }): boolean {
@@ -55,7 +56,9 @@ export function checkApprovalRelease(input: {
     input.paymentMatches !== false;
   if (!valid) {
     const recordSubject = {
-      ...messageSubject(input.messageDigest ?? digestOf(m), m.id),
+      ...(input.messageDigest
+        ? messageSubject(input.messageDigest, "document", m.id)
+        : messageSubject(digestOf(m), "message-object", m.id)),
       configuration: m.configuration,
     };
     input.sink?.emit({

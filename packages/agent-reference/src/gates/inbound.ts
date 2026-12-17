@@ -70,7 +70,11 @@ import { certifiedQuality } from "../suites/reliance-certificate.js";
 import { confidenceFitness } from "../suites/reliance-confidence.js";
 import { corroborateIncome } from "../suites/reliance-corroboration.js";
 import { checkIndexReceipt } from "../suites/trust-index.js";
-import { type GateSubject, messageSubject } from "../trace/gate-subject.js";
+import {
+  type GateSubject,
+  type MessageDigestBasis,
+  messageSubject,
+} from "../trace/gate-subject.js";
 import { memoryLink, termsLinks } from "../trace/linked.js";
 import { checkCarriageSize } from "../wire/attachments.js";
 import {
@@ -476,6 +480,12 @@ export class InboundGate {
     else sink.emit(input, observation);
   }
 
+  /** Integrity verified the message under this accepted configuration: records cite it. */
+  bindVerifiedConfiguration(configuration: string): void {
+    if (this.recordSubject && "messageId" in this.recordSubject)
+      this.recordSubject = { ...this.recordSubject, configuration };
+  }
+
   /** A wire unit arrived over the carriage. Opens its admission. */
   arrive(
     wire: unknown,
@@ -483,20 +493,27 @@ export class InboundGate {
     peek: AnyMessage | undefined,
     digests: { verified?: string; frame?: string } = {},
   ): Admission {
-    const digest = digests.verified ?? this.replayDigest(wire) ?? digests.frame;
+    const replay = digests.verified ? undefined : this.replayDigest(wire);
+    const [digest, basis]: [string | undefined, MessageDigestBasis] = digests.verified
+      ? [digests.verified, "message-object"]
+      : replay
+        ? [replay, "wire-bytes"]
+        : digests.frame
+          ? [digests.frame, "frame"]
+          : [undefined, "observation"];
     const observed = digest ?? digestOf({ binding, input: wire === null ? "null" : typeof wire });
     const id = peek?.id;
-    const message = {
-      ...messageSubject(
-        observed,
-        typeof id === "string" && id.length <= this.deps.limits.maxStringLength && isIri(id)
-          ? id
-          : digest
-            ? undefined
-            : `urn:awp:message-observation:${observed}`,
-      ),
-      configuration: peek?.configuration,
-    };
+    // The message's configuration is its unverified claim here. passIntegrity binds it once
+    // verification has shown it is the configuration the receiver evaluated under.
+    const message = messageSubject(
+      observed,
+      basis,
+      typeof id === "string" && id.length <= this.deps.limits.maxStringLength && isIri(id)
+        ? id
+        : digest
+          ? undefined
+          : `urn:awp:message-observation:${observed}`,
+    );
     this.recordSubject = message;
     this.activePaymentDocument = peek ? paymentDocumentIn(peek) : undefined;
     if (this.deps.gate.sink && peek && typeof peek === "object" && peek.kind) {
@@ -3173,6 +3190,19 @@ export class InboundGate {
    */
   async admitStatements(
     items: readonly { readonly jws: string; readonly format?: string }[],
+    opts: Parameters<InboundGate["admitStatementBatch"]>[1],
+  ): Promise<{ admitted: number; refused: number; reason?: ReasonCode }> {
+    // The batch's subjects are its own; the message being admitted is attributed again after.
+    const previous = this.recordSubject;
+    try {
+      return await this.admitStatementBatch(items, opts);
+    } finally {
+      this.recordSubject = previous;
+    }
+  }
+
+  private async admitStatementBatch(
+    items: readonly { readonly jws: string; readonly format?: string }[],
     opts: {
       readonly subject?: Iri;
       readonly expectedSubject?: Iri;
@@ -3198,8 +3228,8 @@ export class InboundGate {
     let refused = 0;
     const reference = opts.reference;
     const batchSubject = reference
-      ? messageSubject(digestOf(reference.pointer), reference.pointer.id)
-      : messageSubject(digestOf(items.map(({ jws }) => digestBytes(jws))));
+      ? messageSubject(digestOf(reference.pointer), "access-pointer", reference.pointer.id)
+      : messageSubject(digestOf(items.map(({ jws }) => digestBytes(jws))), "statement-batch");
     this.recordSubject = batchSubject;
     const refuseReference = (check: InboundCheck, reason: ReasonCode, detail: string) => {
       this.verdictEvent(check, "fail", detail, { reason });
@@ -3287,7 +3317,7 @@ export class InboundGate {
       const checked = new Map<string, ClaimAssessment>();
       const termsOk = new Map<string, boolean>();
       const r = await assess(ev);
-      const statement = messageSubject(digestBytes(ev.value), r.claim?.id);
+      const statement = messageSubject(digestBytes(ev.value), "statement", r.claim?.id);
       this.recordSubject = statement;
       const refusedStatement = { kind: "refused-statement" as const, evidence: ev, claim: r.claim };
       checked.set(ev.value, r);
@@ -3613,6 +3643,7 @@ export class Admission {
     this.done.add("integrity");
     this.signedBy = result.signedBy;
     const m = result.message;
+    this.gate.bindVerifiedConfiguration(m.configuration);
     const signer = result.signedBy
       ? `signed with ${this.name(result.signedBy.subject)}'s pinned key (${result.signedBy.alg})`
       : "unsigned, which its configuration allows for this kind";

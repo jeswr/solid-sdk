@@ -70,6 +70,7 @@
  * four different records; none implies another.
  */
 
+import { isSafeAbsoluteIri } from "@jeswr/model-runtime";
 import type { JWK } from "jose";
 import { emailEnvelopeSchema, emailPinSchema } from "../bindings/email.js";
 import { isAgentDescriptionAddress } from "../bindings/email-mime.js";
@@ -164,6 +165,7 @@ import {
   GateMemory,
   PASS_CODE,
   resolutionTrace,
+  SPEC_CLAUSE,
 } from "../gates/common.js";
 import {
   type Admission,
@@ -264,10 +266,10 @@ import { mandateDataset, policySubject } from "../model/store/policy.js";
 import { AsyncLocalStorage, Buffer, randomBytes } from "../platform/index.js";
 import {
   alternativeWireId,
-  CONFIG_ED25519,
   CONFIG_ENTRY_EMAIL,
   CONFIG_TRANSPORT_DIRECT_HTTP_LIVE,
   CONFIG_WEBID,
+  CONFIGURATION_NONE_SELECTED,
   CONFIGURATION_PREFERENCE,
   CONFIGURATIONS,
   configurationAtLeast,
@@ -950,7 +952,14 @@ export class AgentRuntime {
     this.presentationSink = originalSink;
     const recordChecks: Record<
       string,
-      { digest: string; subjectId: string; configuration: string; reason: string; rule: string }[]
+      {
+        digest: string;
+        subjectId: string;
+        configuration: string;
+        reason: string;
+        rule: string;
+        applied: { appliedRule?: string; appliedRuleId?: string };
+      }[]
     > = {};
     const gateRuns = { "inbound-gate": 1, "outbound-gate": 1 };
     const auditSink = {
@@ -984,20 +993,29 @@ export class AgentRuntime {
           const attribution: GateSubject =
             event.recordSubject ??
             (event.messageDigest
-              ? messageSubject(event.messageDigest, event.messageId)
+              ? messageSubject(event.messageDigest, "message-object", event.messageId)
               : event.actionDigest
                 ? actionSubject(event.actionDigest)
                 : attemptSubject(`evaluate:${event.part}`, event.messageId ?? this.identity.actor));
           const { configuration: subjectConfiguration, ...subject } = attribution;
           const subjectId = "messageId" in subject ? subject.messageId : subject.actionId;
+          // The configuration in force is the receiver's own (PR 885 review H1): the
+          // conversation's selection, the gate's configuration, or the one accepted. A
+          // message's claim counts only once integrity verified it and the receiver accepts
+          // it. Nothing selected is recorded as such, never as a default.
+          const conversation =
+            this.state.conversations[event.actionScope?.conversation ?? ""]?.configuration;
+          const receiverAccepts = (id: string | undefined) =>
+            !!id && (options.accepted.includes(id) || id === conversation);
           const configuration =
             [
-              subjectConfiguration,
-              this.state.conversations[event.actionScope?.conversation ?? ""]?.configuration,
-              this.carriage,
+              receiverAccepts(subjectConfiguration) ? subjectConfiguration : undefined,
+              conversation,
               options.gates?.configuration?.pilotConfiguration,
-              ...options.accepted,
-            ].find((id) => id && configurationById(id)?.status === "executable") ?? CONFIG_ED25519;
+              event.part === "inbound-gate" ? undefined : this.carriage,
+              options.accepted.length === 1 ? options.accepted[0] : undefined,
+            ].find((id) => id && configurationById(id)?.status === "executable") ??
+            CONFIGURATION_NONE_SELECTED;
           const checks = recordChecks[event.part] ?? [];
           const reason =
             event.reason ??
@@ -1006,27 +1024,40 @@ export class AgentRuntime {
               : event.outcome === "admit"
                 ? "fit-for-use"
                 : "evidence-complete");
+          // The clause and the applied rule are separate fields (PR 885 review M4).
+          const ruleId = event.rule?.id;
+          const ruleClause = ruleId && SPEC_CLAUSE.test(ruleId) ? ruleId : undefined;
+          const matched = event.reason
+            ? checks.findLast(
+                (check) =>
+                  check.reason === event.reason &&
+                  check.subjectId === subjectId &&
+                  check.configuration === configuration,
+              )
+            : undefined;
           const rule =
-            event.rule?.id ??
+            ruleClause ??
             (event.check ? CHECK_CLAUSE[event.check] : undefined) ??
-            (event.reason
-              ? checks.findLast(
-                  (check) =>
-                    check.reason === event.reason &&
-                    check.subjectId === subjectId &&
-                    check.configuration === configuration,
-                )?.rule
-              : undefined) ??
+            matched?.rule ??
             (event.part === "inbound-gate"
               ? "CORE-IN-16"
               : event.part === "outbound-gate"
                 ? "CORE-OUT-9"
                 : "CORE-R-5");
+          const applied =
+            ruleId && !ruleClause && ruleId !== configuration && ruleId !== subjectConfiguration
+              ? isSafeAbsoluteIri(ruleId)
+                ? { appliedRule: ruleId }
+                : { appliedRuleId: ruleId }
+              : event.kind === "decision" && !ruleId
+                ? (matched?.applied ?? {})
+                : {};
           const record = {
             agent: this.identity.actor,
             gate: event.part,
             ...subject,
             rule,
+            ...applied,
             configuration,
             reason,
             at: this.now(),
@@ -1039,7 +1070,14 @@ export class AgentRuntime {
               verdict: event.verdict,
             };
             this.record(check);
-            checks.push({ digest: digestOf(check), subjectId, configuration, reason, rule });
+            checks.push({
+              digest: digestOf(check),
+              subjectId,
+              configuration,
+              reason,
+              rule,
+              applied,
+            });
             recordChecks[event.part] = checks;
           } else {
             entry = this.record({
@@ -3440,8 +3478,8 @@ export class AgentRuntime {
           ? digestContent(text)
           : undefined;
       let subject: GateSubject = digest
-        ? messageSubject(digest)
-        : messageSubject(digestOf({ carriage: "email", input: typeof text }));
+        ? messageSubject(digest, "wire-bytes")
+        : messageSubject(digestOf({ carriage: "email", input: typeof text }), "observation");
       const emitGate = (event: import("../trace/types.js").TraceEventInput) =>
         sink?.emit({ ...event, recordSubject: subject });
       const fail = (reason: ReasonCode) => {
@@ -3510,7 +3548,7 @@ export class AgentRuntime {
       }
       const id = this.newId(),
         task = this.options.gates.taskId ?? "*";
-      subject = messageSubject(digest, id);
+      subject = messageSubject(digest, "wire-bytes", id);
       emitGate({
         part: "inbound-gate",
         kind: "check",
@@ -4452,7 +4490,10 @@ export class AgentRuntime {
         check: "evidence",
         verdict: "pass",
         reason: "evidence-complete",
-        recordSubject: actionSubject(digestOf({ request: input.request, method: input.method })),
+        recordSubject: actionSubject(
+          digestOf({ request: input.request, method: input.method }),
+          "action-input",
+        ),
         rule: { id: "DER-23", text: "The receiver verifies this evidence now." },
         caption: cached
           ? "The proof was generated earlier from exactly the same query, policy, nonce and credential digests; the receiver verifies it now."
@@ -5999,7 +6040,10 @@ export class AgentRuntime {
       const sink = this.ledgerAuditTrusted ? this.options.gates?.sink : this.presentationSink;
       const at = this.now();
       const head = this.trustedAuditHead();
-      const recordSubject = actionSubject(digestOf({ action: "audit-record", head }));
+      const recordSubject = actionSubject(
+        digestOf({ action: "audit-record", head }),
+        "action-input",
+      );
       const audit = await auditReleases(
         this.auditEntries(),
         (action, when, mandate) => {
@@ -10115,6 +10159,7 @@ export class AgentRuntime {
     if (work.some((d) => d.missedAt)) {
       const recordSubject = actionSubject(
         digestOf(work.filter((d) => d.missedAt).map((d) => ({ id: d.id, missedAt: d.missedAt }))),
+        "action-input",
       );
       this.options.gates?.sink?.emit({
         part: "outbound-gate",

@@ -59,7 +59,9 @@ import {
   actionSubject,
   attemptSubject,
   type GateSubject,
+  type MessageDigestBasis,
   messageSubject,
+  subjectIs,
 } from "../trace/gate-subject.js";
 import { termsLinks } from "../trace/linked.js";
 import { decodeJws } from "../wire/inspect.js";
@@ -336,11 +338,24 @@ export class OutboundGate {
   private activeAction: Pick<TraceEventInput, "actionDigest" | "actionScope"> = {};
   private recordSubject?: GateSubject;
 
-  bindMessage(message: AnyMessage, digest: string = digestOf(message)): void {
+  bindMessage(
+    message: AnyMessage,
+    digest: string = digestOf(message),
+    basis: MessageDigestBasis = "message-object",
+  ): void {
     this.recordSubject = {
-      ...messageSubject(digest, message.id),
+      ...messageSubject(digest, basis, message.id),
       configuration: message.configuration,
     };
+  }
+
+  /**
+   * A stop helper records the subject it was given (PR 885 review M3): the bound subject is
+   * kept only when it is that subject; otherwise the record names an attempt on the argument.
+   */
+  private bindStopSubject(subject: string, conversation?: Iri): void {
+    if (!subjectIs(this.recordSubject, subject))
+      this.recordSubject = attemptSubject("evaluate-release", subject, conversation);
   }
 
   clearRecordSubject(): void {
@@ -512,7 +527,7 @@ export class OutboundGate {
       );
     } catch (error) {
       if (error instanceof SettlementError) {
-        this.recordSubject = actionSubject(key);
+        this.recordSubject = actionSubject(key, "action-intent");
         this.emit({
           part: "outbound-gate",
           kind: "check",
@@ -853,7 +868,7 @@ export class OutboundGate {
     },
     contributionSession?: FixedJointSession,
   ): boolean {
-    this.recordSubject = actionSubject(digestOf(input));
+    this.recordSubject = actionSubject(digestOf(input), "action-input");
     const verdicts: CheckVerdict[] = [];
     this.verdict(
       verdicts,
@@ -1475,6 +1490,7 @@ export class OutboundGate {
 
   /** Check 5 of a stopped release. The earlier checks retain their own verdicts. */
   stopForPrincipal(subject: string, conversation?: Iri, verdicts: CheckVerdict[] = []): void {
+    this.bindStopSubject(subject, conversation);
     const reason = "stopped-by-principal";
     const text = "This action stopped because the principal stopped the agent.";
     this.verdict(verdicts, subject, "limits-approval", "fail", text, {
@@ -3445,6 +3461,7 @@ export class OutboundGate {
 
   /** The message, its action intent and its conversation name different purposes. */
   stopPurposeConflict(subject: string, verdicts: CheckVerdict[] = []): void {
+    this.bindStopSubject(subject);
     this.verdict(
       verdicts,
       subject,
@@ -3461,6 +3478,7 @@ export class OutboundGate {
   }
 
   stopEvidence(subject: string, reason = "evidence-invalid", verdicts: CheckVerdict[] = []): void {
+    this.bindStopSubject(subject);
     const structured = reason === "structured-form-required";
     this.verdict(
       verdicts,
@@ -3485,6 +3503,7 @@ export class OutboundGate {
     );
   }
   stopAgreementCredential(subject: string, reason: string): void {
+    this.bindStopSubject(subject);
     this.verdict(
       [],
       subject,
@@ -3529,6 +3548,7 @@ export class OutboundGate {
   }
 
   stopLimit(subject: string, reason: "round-limit"): void {
+    this.bindStopSubject(subject);
     this.verdict(
       [],
       subject,
@@ -3629,6 +3649,7 @@ export class OutboundGate {
       terms: opts.knownTerms,
     };
     const digest = opts.documentDigest ?? digestOf(message);
+    const digestBasis: MessageDigestBasis = opts.documentDigest ? "document" : "message-object";
     const body = message.body as unknown as JsonObject;
     const released = releasePurpose(
       opts.intent?.purpose,
@@ -3654,7 +3675,7 @@ export class OutboundGate {
     };
     const verdicts: CheckVerdict[] = [];
     this.setAction(opts.approved ? intent : (opts.intent ?? intent));
-    this.bindMessage(message, digest);
+    this.bindMessage(message, digest, digestBasis);
     const finish = (outcome: OutboundOutcome, reason?: string) => ({
       outcome,
       reason,
@@ -3668,7 +3689,7 @@ export class OutboundGate {
     // Brief 31 §2.1: an undecided use of the principal's own statement is held for them.
     const holdForPrincipal = (what: string) => {
       this.setAction(intent);
-      this.bindMessage(message, digest);
+      this.bindMessage(message, digest, digestBasis);
       this.decide(
         "ask-principal",
         `No rule decides this use, so the reply is held for ${this.owner}.`,
@@ -4771,6 +4792,7 @@ export class OutboundGate {
   }
 
   stopDisclosure(subject: string, reason = "excessive-scope"): void {
+    this.bindStopSubject(subject);
     this.verdict(
       [],
       subject,

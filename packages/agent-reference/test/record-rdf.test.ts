@@ -13,6 +13,8 @@ import ShaclValidator from "rdf-validate-shacl";
 import { fileURLToPath } from "url";
 import { expect, it } from "vitest";
 import { digestBytes, digestOf } from "../src/core/canonical.js";
+import { GateMemory } from "../src/gates/common.js";
+import { OutboundGate } from "../src/gates/outbound.js";
 import { entities } from "../src/generated/model.js";
 import { NamedValuesNode, scopedId } from "../src/model/named-values.js";
 import { StoreNode } from "../src/model/store/common.js";
@@ -23,7 +25,14 @@ import {
   recordEntryFrom,
   recordGraphIri,
 } from "../src/model/store/record.js";
-import { CONFIG_ED25519 } from "../src/profile/configurations.js";
+import {
+  CONFIG_ED25519,
+  CONFIG_P256,
+  CONFIG_PAYMENT,
+  CONFIG_PUBLIC,
+  CONFIGURATION_NONE_SELECTED,
+} from "../src/profile/configurations.js";
+import { craftSigned } from "../src/scenarios/common.js";
 import {
   LEDGER_GENESIS,
   legacyApprovalRedaction,
@@ -33,7 +42,14 @@ import {
   verifyLedgerAtHead,
   verifyLedgerRange,
 } from "../src/store/ledger.js";
+import {
+  ACTION_DIGEST_BASES,
+  attemptSubject,
+  DIGEST_BASES,
+  MESSAGE_DIGEST_BASES,
+} from "../src/trace/gate-subject.js";
 import { TraceRecorder } from "../src/trace/recorder.js";
+import type { TraceEventInput } from "../src/trace/types.js";
 import { storeDocumentLoader } from "../src/wire/store-contexts.js";
 import { linkedView, linkedViewOfProjection, storeProjection } from "../src/wire/store-document.js";
 import { readNQuads, writeNQuads } from "../src/wire/store-quads.js";
@@ -52,6 +68,7 @@ const gateCheck = {
   verdict: "pass",
   messageId: "urn:message:fixture",
   messageDigest: digest,
+  digestBasis: "message-object",
   rule: "CORE-IN-1",
   configuration: CONFIG_ED25519,
   reason: "intact",
@@ -67,7 +84,9 @@ const records = [
     checks: [digest, digestOf("second"), digest],
     actionId: `urn:awp:action:${digest}`,
     actionDigest: digest,
+    digestBasis: "action-intent",
     rule: "CORE-OUT-9",
+    appliedRule: "urn:policy:fixture",
     configuration: CONFIG_ED25519,
     reason: "evidence-complete",
     at,
@@ -197,6 +216,7 @@ it("reconstructs an inbound decision and its checks from the stored record alone
   const subject = {
     messageId: message.id,
     messageDigest: digestOf(message),
+    digestBasis: "message-object",
     configuration: message.configuration,
   };
   expect(inbound).toMatchObject({
@@ -214,8 +234,9 @@ it("reconstructs an inbound decision and its checks from the stored record alone
     type: "gate-check",
     check: "integrity",
     verdict: "pass",
-    rule: CONFIG_ED25519,
+    rule: "CORE-IN-1",
   });
+  expect(checks[0]).not.toHaveProperty("appliedRule");
   expect(checks.every((check) => check?.messageId === message.id)).toBe(true);
   await fixture.start(runtime);
   const action = fixture.ledger
@@ -228,15 +249,20 @@ it("reconstructs an inbound decision and its checks from the stored record alone
 });
 
 it("requires complete gate attribution in SHACL while preserving older sealed rows", async () => {
-  const { messageId, messageDigest, rule, configuration, reason, ...old } = gateCheck;
+  const { messageId, messageDigest, digestBasis, rule, configuration, reason, ...old } = gateCheck;
   const validator = await shapes();
+  const full = { ...old, messageId, messageDigest, digestBasis, rule, configuration, reason };
   for (const missing of [
     old,
-    { ...old, rule, configuration, reason, messageId },
-    { ...old, rule, configuration, reason, messageDigest },
-    { ...old, rule, reason, messageId, messageDigest },
-    { ...old, configuration, reason, messageId, messageDigest },
-    { ...old, rule, configuration, messageId, messageDigest },
+    { ...old, rule, configuration, reason, messageId, digestBasis },
+    { ...old, rule, configuration, reason, messageDigest, digestBasis },
+    { ...old, rule, reason, messageId, messageDigest, digestBasis },
+    { ...old, configuration, reason, messageId, messageDigest, digestBasis },
+    { ...old, rule, configuration, messageId, messageDigest, digestBasis },
+    { ...old, rule, configuration, reason, messageId, messageDigest },
+    { ...full, digestBasis: "action-intent" },
+    { ...full, actionId: "urn:awp:action:fixture", actionDigest: digest },
+    { ...full, appliedRule: "urn:policy:fixture", appliedRuleId: "fixture" },
   ]) {
     const entry = new MemoryLedger().append(missing, at);
     const graph = recordGraphIri(entry.hash);
@@ -638,4 +664,164 @@ it("keeps fragment escapes distinct across views and recorder keys", async () =>
   expect(Object.keys(recorder.linkedViews() ?? {})).toEqual(keys);
   expect(views[0]?.jsonld).not.toBe(views[1]?.jsonld);
   expect(views[0]?.turtle).not.toBe(views[1]?.turtle);
+});
+
+// PR 885 review H1: the configuration "in force" is the receiver's, never the message's claim.
+const gateRows = (ledger: { entries(): readonly { record: Record<string, unknown> }[] }) =>
+  ledger
+    .entries()
+    .map(({ record }) => record)
+    .filter(({ type }) => type === "gate-check" || type === "gate-decision");
+const resign = (jws: string, payload: object) => {
+  const [header, , signature] = jws.split(".");
+  return {
+    format: "awp-jws-compact/0.1",
+    jws: [header, Buffer.from(JSON.stringify(payload)).toString("base64url"), signature].join("."),
+  };
+};
+
+it.each([
+  ["a bad signature claiming payment-local", CONFIG_PAYMENT, false],
+  ["a bad signature claiming signed-p256", CONFIG_P256, false],
+  ["a valid signature claiming an unknown configuration", "urn:not-a-config", true],
+])("records the receiver's configuration, not the claim, for %s", async (_, claim, valid) => {
+  const fixture = await controlsFixture();
+  const runtime = await fixture.make({ gates: {}, accepted: [CONFIG_ED25519, CONFIG_PUBLIC] });
+  const claimed = { ...fixture.message(1), configuration: claim };
+  const wire = valid
+    ? await craftSigned(fixture.peer, claimed)
+    : resign((await fixture.signed(1)).jws, claimed);
+  await runtime.receive(wire).catch(() => undefined);
+  const rows = gateRows(fixture.ledger);
+  expect(rows.length).toBeGreaterThan(0);
+  for (const row of rows) {
+    // A reply the receiver sends is under its own choice; the inbound rows have none.
+    if (row.gate === "inbound-gate") expect(row.configuration).toBe(CONFIGURATION_NONE_SELECTED);
+    else expect([CONFIG_ED25519, CONFIG_PUBLIC]).toContain(row.configuration);
+    expect(JSON.stringify(row)).not.toContain(claim);
+  }
+  expect(rows.find(({ type }) => type === "gate-check")).toMatchObject({
+    check: "integrity",
+    verdict: valid ? "pass" : "fail",
+    rule: "CORE-IN-1",
+  });
+});
+
+it("records a verified, accepted configuration and the receiver's sole configuration", async () => {
+  const fixture = await controlsFixture();
+  const runtime = await fixture.make({ gates: {}, accepted: [CONFIG_ED25519] });
+  const tampered = resign((await fixture.signed(1)).jws, {
+    ...fixture.message(1),
+    configuration: CONFIG_PAYMENT,
+  });
+  await runtime.receive(tampered).catch(() => undefined);
+  for (const row of gateRows(fixture.ledger)) expect(row.configuration).toBe(CONFIG_ED25519);
+});
+
+// PR 885 review M2 and M4: the digest says what it digests; the clause and applied rule differ.
+it("marks each gate row's digest basis and keeps clauses apart from applied rules", async () => {
+  const fixture = await controlsFixture();
+  const runtime = await fixture.make({ gates: {} });
+  await runtime.receive(await fixture.signed(1));
+  await fixture.start(runtime);
+  const rows = gateRows(fixture.ledger);
+  const clause = /^(?:[A-Z]+-)+\d+[a-z]?$/;
+  for (const row of rows) {
+    expect(row.rule, JSON.stringify(row)).toMatch(clause);
+    expect(DIGEST_BASES).toContain(row.digestBasis);
+    expect("messageDigest" in row ? MESSAGE_DIGEST_BASES : ACTION_DIGEST_BASES).toContain(
+      row.digestBasis,
+    );
+  }
+  const integrity = rows.find(({ check }) => check === "integrity");
+  expect(integrity).toMatchObject({ digestBasis: "message-object", rule: "CORE-IN-1" });
+  expect(integrity).not.toHaveProperty("appliedRule");
+  expect(rows.some(({ digestBasis }) => digestBasis === "action-intent")).toBe(true);
+  const entry = fixture.ledger.entries().find(({ record }) => record === integrity)!;
+  const graph = recordGraphIri(entry.hash);
+  const dataset = recordEntryDataset(entry);
+  const [payload] = dataset.getObjects(graph, awp + "record", graph);
+  expect(dataset.getObjects(payload!, awp + "recordDigestBasis", graph)).toEqual([
+    namedNode(`${awp}digest-basis/message-object`),
+  ]);
+  const report = await (await shapes()).validate(storeProjection(dataset, graph) as never);
+  expect(report.conforms).toBe(true);
+});
+
+it("writes an applied rule as an IRI when it is one and as an identifier otherwise", async () => {
+  const validator = await shapes();
+  for (const [applied, property] of [
+    [{ appliedRule: "urn:policy:fixture" }, "recordAppliedRule"],
+    [{ appliedRuleId: "default-terms" }, "recordAppliedRuleId"],
+  ] as const) {
+    const entry = new MemoryLedger().append(
+      { ...gateCheck, digestBasis: "message-object", ...applied },
+      at,
+    );
+    const graph = recordGraphIri(entry.hash);
+    const dataset = recordEntryDataset(entry);
+    const [payload] = dataset.getObjects(graph, awp + "record", graph);
+    const [value] = dataset.getObjects(payload!, awp + property, graph);
+    expect(value?.termType).toBe(property === "recordAppliedRule" ? "NamedNode" : "Literal");
+    expect(recordEntryFrom(readNQuads(writeNQuads(dataset)), graph)).toEqual(entry);
+    expect((await validator.validate(storeProjection(dataset, graph) as never)).conforms).toBe(
+      true,
+    );
+  }
+  const bad = new MemoryLedger().append(
+    { ...gateCheck, digestBasis: "message-object", rule: CONFIG_ED25519 },
+    at,
+  );
+  const graph = recordGraphIri(bad.hash);
+  expect(
+    (await validator.validate(storeProjection(recordEntryDataset(bad), graph) as never)).conforms,
+  ).toBe(false);
+});
+
+// PR 885 review M3: a stop helper attributes its record to the subject it was given.
+it("attributes a stop to the helper's own subject, not the subject bound before it", () => {
+  const events: TraceEventInput[] = [];
+  const gate = new OutboundGate({
+    identity: { actor: "urn:actor", party: "urn:party" },
+    now: () => at,
+    mandate: () => undefined,
+    memory: new GateMemory(),
+    gate: { sink: { agent: "urn:actor", emit: (event: TraceEventInput) => events.push(event) } },
+    isReplyTo: () => true,
+    offerTerms: () => undefined,
+  } as unknown as ConstructorParameters<typeof OutboundGate>[0]);
+  const message = { id: "urn:message:bound", configuration: CONFIG_ED25519 } as never;
+  const stops = [
+    (subject: string) => gate.stopDisclosure(subject),
+    (subject: string) => gate.stopEvidence(subject),
+    (subject: string) => gate.stopLimit(subject, "round-limit"),
+    (subject: string) => gate.stopPurposeConflict(subject),
+    (subject: string) => gate.stopForPrincipal(subject),
+    (subject: string) => gate.stopAgreementCredential(subject, "evidence-invalid"),
+  ];
+  for (const stop of stops) {
+    gate.bindMessage(message, digest);
+    events.length = 0;
+    stop("urn:message:other");
+    expect(events.length).toBeGreaterThan(0);
+    for (const event of events)
+      expect(event.recordSubject).toEqual(attemptSubject("evaluate-release", "urn:message:other"));
+    gate.bindMessage(message, digest);
+    events.length = 0;
+    stop("urn:message:bound");
+    for (const event of events)
+      expect(event.recordSubject).toMatchObject({
+        messageId: "urn:message:bound",
+        messageDigest: digest,
+        digestBasis: "message-object",
+      });
+  }
+});
+
+it("compacts every gate attribution term in a record's linked view", async () => {
+  for (const record of [records[0]!, records[1]!]) {
+    const entry = new MemoryLedger().append(record, at);
+    const view = await linkedView(recordEntryDataset(entry), recordGraphIri(entry.hash), "record");
+    expect(view.jsonld).not.toMatch(/"https:\/\/w3id\.org\/jeswr\/awp#record[A-Za-z]*"\s*:/);
+  }
 });

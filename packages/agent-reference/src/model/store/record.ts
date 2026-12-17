@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43b)
+// AUTHORED-BY Claude Opus 5.5 (PR 885 review H1, M2, M4)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38e)
@@ -19,6 +20,7 @@ import model, { entities } from "../../generated/model.js";
 import { packageText } from "../../platform/index.js";
 import { AWP, ODRL, PROV } from "../../profile/vocabulary.js";
 import type { LedgerEntry, LedgerRangeEntry } from "../../store/ledger.js";
+import { DIGEST_BASES } from "../../trace/gate-subject.js";
 import { INBOUND_CHECKS, OUTBOUND_CHECKS } from "../../trace/types.js";
 import { CoreNode, type Field, registerModel } from "../core-node.js";
 import { IndexedStore } from "../indexed-store.js";
@@ -107,7 +109,12 @@ const gateAttribution = {
   messageDigest: text("recordMessageDigest", true),
   actionId: iri("recordAction", true),
   actionDigest: text("recordActionDigest", true),
+  // What the digest above is a digest of (PR 885 review M2). Older rows omit it.
+  digestBasis: enumeration("recordDigestBasis", "digest-basis", DIGEST_BASES, true),
+  // The specification clause. The applied rule or policy is separate (PR 885 review M4).
   rule: text("recordRule", true),
+  appliedRule: iri("recordAppliedRule", true),
+  appliedRuleId: text("recordAppliedRuleId", true),
   configuration: iri("recordConfiguration", true),
 };
 const representationStatuses = new Map<string, readonly [string, string]>([

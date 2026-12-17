@@ -1,3 +1,4 @@
+// AUTHORED-BY Claude Opus 5.5 (store/v1.1)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29l)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29e)
@@ -16,14 +17,27 @@ import {
   VC_CONTEXT,
 } from "./contexts.js";
 
-export const STORE_CONTEXT = "https://w3id.org/jeswr/awp/context/store/v1";
+/**
+ * store/v1 is immutable: views written before gate attribution cite it and must read the
+ * same. store/v1.1 imports it and adds the attribution terms, each under one key; awp's
+ * recordAction is `recordActionId` because v1 protects `recordAction` (odrl:action).
+ */
+export const STORE_CONTEXT_V1 = "https://w3id.org/jeswr/awp/context/store/v1";
+export const STORE_CONTEXT_V1_SHA256 =
+  "aaf66ff803817027047e6168c1e403ff9ba72666bf507fe594a07b577a638e2c";
+/** The context new store views are written with. */
+export const STORE_CONTEXT = "https://w3id.org/jeswr/awp/context/store/v1.1";
 export const STORE_CONTEXT_SHA256 =
-  "8048817b332defacd2aea5a883d81a7ea572904a2f2f9278bca7ddcbdd0a59d7";
+  "2bf9325ca8073f70b20dc0a340442c4e45ff9afded63f72871ddff08c5a52df8";
 export const SCENARIO_CONTEXT = "https://w3id.org/jeswr/awp/context/scenario/v1";
 export const SCENARIO_CONTEXT_SHA256 =
   "8f471c4472c2fbefa8d0fc39b6788cf7f681c440bbdbba97291b6b9d68c3a663";
 
-let storeContext: Record<string, unknown> | undefined;
+const storeContexts = new Map<string, Record<string, unknown>>();
+const STORE_FILES = new Map<string, readonly [string, string]>([
+  [STORE_CONTEXT_V1, ["vocab/context/store-v1.jsonld", STORE_CONTEXT_V1_SHA256]],
+  [STORE_CONTEXT, ["vocab/context/store-v1.1.jsonld", STORE_CONTEXT_SHA256]],
+] as const);
 let scenario: Record<string, unknown> | undefined;
 
 export function scenarioContext(iri: string): Record<string, unknown> {
@@ -53,12 +67,12 @@ export async function scenarioJsonLdLoader(iri: string) {
 
 export const storeDocumentLoader: DocumentLoader = {
   async load(iri) {
-    if (iri === STORE_CONTEXT) {
-      storeContext ??= readPinnedContext(
-        packageText("vocab/context/store-v1.jsonld"),
-        STORE_CONTEXT_SHA256,
-      );
-      return structuredClone(storeContext);
+    const pinned = STORE_FILES.get(iri);
+    if (pinned) {
+      const [file, hash] = pinned;
+      const context = storeContexts.get(iri) ?? readPinnedContext(packageText(file), hash);
+      storeContexts.set(iri, context);
+      return structuredClone(context);
     }
     if (iri === ODRL_CONTEXT || iri === VC_CONTEXT) return bundledContext(iri);
     throw new DocumentError("context-not-accepted");
