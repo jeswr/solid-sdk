@@ -85,6 +85,9 @@ Tool results are JSON-serialized into text blocks. Supply only results the model
   token per UTF-8 byte of the serialized upstream request plus 1,024 tokens for framing and model
   overhead. Costs round up to the nearest integer microdollar.
 - The shared budget returns 429 when the reservation would cross `dailyCapMicroDollars`.
+  With `addressDailyCapMicroDollars` set, each address (IPv4 address or IPv6 /48) first
+  reserves against its own UTC-day budget under the store key `<day>:address:<digest>`; the
+  proxy returns that share if the global reservation fails and settles both on completion.
   `maxInFlight` also bounds concurrent admitted requests across IPs and sessions in each proxy
   instance, including streams that are still being metered. Valid usage settles against the
   original UTC day, even if the request ends after midnight. An upstream 4xx refunds the full

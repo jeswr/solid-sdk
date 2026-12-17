@@ -59,6 +59,18 @@ function deployed(env: NodeJS.ProcessEnv): boolean {
   );
 }
 
+/** An optional integer setting: the default when unset, otherwise within [minimum, maximum]. */
+function optionalInteger(
+  value: string | undefined,
+  fallback: number,
+  minimum: number,
+  maximum: number,
+) {
+  if (value === undefined) return fallback;
+  const number = integer(value, minimum);
+  return number <= maximum ? number : invalidConfiguration();
+}
+
 function configureStores(env: NodeJS.ProcessEnv, fetch: FetchTransport) {
   const redisUrl = env.UPSTASH_REDIS_REST_URL;
   const redisToken = env.UPSTASH_REDIS_REST_TOKEN;
@@ -107,6 +119,14 @@ function configure(env: NodeJS.ProcessEnv) {
       return undefined;
 
     const dailyCapMicroDollars = integer(env.ERRAND_MODEL_DAILY_CAP_MICRODOLLARS, 1);
+    // One address (IPv4 address or IPv6 /48) may hold at most this share of the day's budget.
+    const addressDailyCapMicroDollars = optionalInteger(
+      env.ERRAND_MODEL_ADDRESS_DAILY_CAP_MICRODOLLARS,
+      Math.max(1, Math.floor(dailyCapMicroDollars / 10)),
+      1,
+      dailyCapMicroDollars,
+    );
+    const maxRequests = optionalInteger(env.ERRAND_MODEL_RATE_PER_MINUTE, 10, 1, 60);
     // A zero rate would leave that usage unpriced; the proxy also rejects cache writes priced
     // below input.
     const input = integer(env.ERRAND_MODEL_INPUT_PRICE, 1);
@@ -140,10 +160,15 @@ function configure(env: NodeJS.ProcessEnv) {
         store: stores.rateLimitStore,
         ipHeader: "x-vercel-forwarded-for",
         windowMs: 60_000,
-        maxRequests: 20,
+        maxRequests,
         ipv6PrefixLimit: 100,
       },
-      spend: { store: stores.spendStore, dailyCapMicroDollars, prices },
+      spend: {
+        store: stores.spendStore,
+        dailyCapMicroDollars,
+        addressDailyCapMicroDollars,
+        prices,
+      },
     });
   } catch {
     // Parser exceptions and store initialization errors stay in the server process.

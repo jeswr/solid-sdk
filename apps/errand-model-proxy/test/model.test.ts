@@ -131,8 +131,8 @@ it.each([
   expect(context.waitUntil.mock.contexts).toEqual([context]);
   await context.waitUntil.mock.calls[0]?.[0];
 
-  const [rate, prefix, reserve, upstream, settle] = fetch.mock.calls;
-  expect(fetch).toHaveBeenCalledTimes(5);
+  const [rate, prefix, addressReserve, reserve, upstream, settle, addressSettle] = fetch.mock.calls;
+  expect(fetch).toHaveBeenCalledTimes(7);
   expect(JSON.parse(String(rate?.[1].body)).slice(2)).toEqual([
     "1",
     'errand:model:rate:["2001:db8:0:0::/64"]',
@@ -152,6 +152,18 @@ it.each([
     "259200",
   ]);
   expect(JSON.parse(String(settle?.[1].body)).slice(4)).toEqual([
+    String(2 * 3 + 3 * 15 - reservation),
+  ]);
+  // Review finding M1 on #845: each address (IPv6 /48) also has a default cap of 10%.
+  const addressKey = JSON.parse(String(addressReserve?.[1].body))[3];
+  expect(addressKey).toMatch(/^errand:model:spend:\d{4}-\d{2}-\d{2}:address:[0-9a-f]{32}$/);
+  expect(JSON.parse(String(addressReserve?.[1].body)).slice(4)).toEqual([
+    String(reservation),
+    "100000",
+    "259200",
+  ]);
+  expect(JSON.parse(String(addressSettle?.[1].body)).slice(3)).toEqual([
+    addressKey,
     String(2 * 3 + 3 * 15 - reservation),
   ]);
 });
@@ -179,7 +191,7 @@ it("fails closed before contacting upstream when the Vercel lifetime hook is mis
 });
 
 it.each([
-  ["rate", "/64", 21],
+  ["rate", "/64", 11],
   ["rate", "/48", 101],
   ["spend", "", 0],
 ] as const)("blocks an exhausted %s counter (%s) before calling Anthropic", async (counter, suffix, count) => {
@@ -208,22 +220,27 @@ it("enforces the per-IP memory rate limit and opens a new window after one minut
   expect((await OPTIONS(preflight())).status).toBe(204);
 
   const body = { ...message, stream: false };
-  for (let i = 0; i < 20; i++) expect((await POST(post(body))).status).toBe(200);
+  // Review finding M1 on #845: the default per-address rate is 10 a minute.
+  for (let i = 0; i < 10; i++) expect((await POST(post(body))).status).toBe(200);
   const limited = await POST(post(body, "2001:db8::2"));
   expect(limited.status).toBe(429);
   expect(await limited.json()).toEqual({ error: "Model rate limit reached." });
-  expect(fetch).toHaveBeenCalledTimes(20);
+  expect(fetch).toHaveBeenCalledTimes(10);
   expect((await POST(post(body, "192.0.2.1"))).status).toBe(200);
 
   vi.advanceTimersByTime(60_000);
   expect((await POST(post(body))).status).toBe(200);
   expect(fetch.mock.calls.map(([url]) => url)).toEqual(
-    Array(22).fill("https://api.anthropic.com/v1/messages"),
+    Array(12).fill("https://api.anthropic.com/v1/messages"),
   );
 });
 
 it("enforces the UTC daily memory budget across IPs in the same instance", async () => {
-  stubConfig({ ...memoryConfig, ERRAND_MODEL_DAILY_CAP_MICRODOLLARS: "40000" });
+  stubConfig({
+    ...memoryConfig,
+    ERRAND_MODEL_DAILY_CAP_MICRODOLLARS: "40000",
+    ERRAND_MODEL_ADDRESS_DAILY_CAP_MICRODOLLARS: "40000",
+  });
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date("2026-12-08T23:59:59Z"));
   // The first request fits. Its actual cost plus the next reservation exceeds the cap.
@@ -382,5 +399,45 @@ it.each([
   expect(error).toHaveBeenCalledWith(
     expect.stringContaining("In-memory quota stores are refused on a deployed instance"),
   );
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+it("applies configured per-address rate and daily caps", async () => {
+  stubConfig({
+    ...memoryConfig,
+    ERRAND_MODEL_RATE_PER_MINUTE: "3",
+    ERRAND_MODEL_ADDRESS_DAILY_CAP_MICRODOLLARS: "50000",
+  });
+  const fetch = stubUpstreams(() =>
+    Response.json({ usage: { input_tokens: 1000, output_tokens: 1000 } }),
+  );
+  const { POST } = await import("../api/model.ts");
+  const body = { ...message, stream: false };
+  // Each settled call costs 18,000; the next reservation (about 35,000) must also fit.
+  expect((await POST(post(body))).status).toBe(200);
+  const spent = await POST(post(body));
+  expect(spent.status).toBe(429);
+  expect(await spent.json()).toEqual({ error: "Daily model budget for this address reached." });
+  expect((await POST(post(body, "192.0.2.1"))).status).toBe(200);
+  expect((await POST(post(body, "192.0.2.1"))).status).toBe(429);
+  expect((await POST(post(body, "192.0.2.1"))).status).toBe(429);
+  const limited = await POST(post(body, "192.0.2.1"));
+  expect(await limited.json()).toEqual({ error: "Model rate limit reached." });
+  expect(fetch).toHaveBeenCalledTimes(2);
+});
+
+it.each([
+  ["ERRAND_MODEL_ADDRESS_DAILY_CAP_MICRODOLLARS", ["", "0", "1.5", "-1", "1000001"]],
+  ["ERRAND_MODEL_RATE_PER_MINUTE", ["", "0", "x", "1.5", "61"]],
+])("fails closed for a malformed optional %s", async (name, values) => {
+  const fetch = vi.fn();
+  vi.stubGlobal("fetch", fetch);
+  for (const value of values) {
+    stubConfig({ [name]: value });
+    vi.resetModules();
+    const { modelConfigured, POST } = await import("../api/model.ts");
+    expect(modelConfigured).toBe(false);
+    expect((await POST(post())).status).toBe(503);
+  }
   expect(fetch).not.toHaveBeenCalled();
 });

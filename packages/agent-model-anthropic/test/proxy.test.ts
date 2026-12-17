@@ -664,6 +664,79 @@ function stalledStream() {
 }
 
 describe("createModelProxy accounting and upstream isolation", () => {
+  // Review finding M1 on #845: one address could reserve the whole daily budget.
+  it("caps each address's daily reservations below the global cap", async () => {
+    const store = trackedStore();
+    const { proxy, transport } = fixture({
+      spend: { store, prices, dailyCapMicroDollars: 1_000_000, addressDailyCapMicroDollars: 4_000 },
+    });
+    // A gateway error without provider evidence keeps the whole reservation in place.
+    transport.mockResolvedValueOnce(new Response("", { status: 502 }));
+    expect((await proxy(request())).status).toBe(502);
+    const reservation = reserved(store);
+    expect(reservation).toBeGreaterThan(2_000);
+    const [addressDay] = store.reserve.mock.calls[0] ?? [];
+    expect(addressDay).toMatch(/^2\d{3}-\d{2}-\d{2}:address:[0-9a-f]{32}$/);
+    expect(addressDay).not.toContain("192.0.2.10");
+
+    const limited = await proxy(request());
+    expect(limited.status).toBe(429);
+    expect(await limited.json()).toEqual({ error: "Daily model budget for this address reached." });
+    expect(transport).toHaveBeenCalledOnce();
+    expect((await proxy(request(payload, { "x-client-ip": "192.0.2.11" }))).status).toBe(200);
+  });
+
+  it("shares the address budget across an IPv6 /48 and refunds it on settlement", async () => {
+    const store = trackedStore();
+    const { proxy, transport } = fixture({
+      spend: { store, prices, dailyCapMicroDollars: 1_000_000, addressDailyCapMicroDollars: 4_000 },
+    });
+    const from = (ip: string) => request(payload, { "x-client-ip": ip });
+    // Settled requests return all but their actual cost to the address budget.
+    for (let i = 0; i < 5; i++) expect((await proxy(from(`2001:db8:1:${i}::1`))).status).toBe(200);
+    transport.mockResolvedValueOnce(new Response("", { status: 502 }));
+    expect((await proxy(from("2001:db8:1:9::1"))).status).toBe(502);
+    expect((await proxy(from("2001:db8:1:a::1"))).status).toBe(429);
+    expect((await proxy(from("2001:db8:2::1"))).status).toBe(200);
+    const addressDays = new Set(
+      store.reserve.mock.calls.map(([day]) => day).filter((day) => day.includes(":address:")),
+    );
+    expect(addressDays.size).toBe(2);
+  });
+
+  it("returns the address reservation when the global budget refuses", async () => {
+    const store = trackedStore();
+    const { proxy, transport } = fixture({
+      now: () => new Date("2026-12-03T12:00:00Z"),
+      spend: { store, prices, dailyCapMicroDollars: 10_000, addressDailyCapMicroDollars: 10_000 },
+    });
+    // Other addresses have already reserved most of the day's budget.
+    expect(await store.reserve("2026-12-03", 9_000, 10_000)).toBe(true);
+    store.reserve.mockClear();
+    const response = await proxy(request());
+    expect(response.status).toBe(429);
+    expect(await response.json()).toEqual({ error: "Daily model budget reached." });
+    const [addressDay, amount] = store.reserve.mock.calls[0] ?? [];
+    expect(String(addressDay)).toContain(":address:");
+    expect(store.adjust).toHaveBeenCalledWith(addressDay, -Number(amount));
+    expect(transport).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    0, -1, 1.5, 1_000_001,
+  ])("rejects an address cap of %s outside 1..dailyCap", (addressDailyCapMicroDollars) => {
+    expect(() =>
+      fixture({
+        spend: {
+          store: createMemorySpendStore(),
+          prices,
+          dailyCapMicroDollars: 1_000_000,
+          addressDailyCapMicroDollars,
+        },
+      }),
+    ).toThrow(/^Invalid model proxy configuration\.$/);
+  });
+
   it("reserves against the UTC day using the serialized request, maximum input price and configured output cap", async () => {
     let now = new Date("2026-12-03T23:59:59Z");
     const store = trackedStore();
