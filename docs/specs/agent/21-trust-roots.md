@@ -1,9 +1,10 @@
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-42) -->
 <!-- AUTHORED-BY Codex GPT-6 (Brief 60-42b) -->
 <!-- AUTHORED-BY Claude Opus 5.5 (merge of main, suite to profile) -->
+<!-- AUTHORED-BY Claude Opus 5.5 (consistency with Decision Semantics of 17 December 2026) -->
 # Trust roots (draft)
 
-Draft 0.1, 2 December 2026. Normative once adopted. This document states the
+Draft 0.1, 2 December 2026, revised 17 December 2026. Normative once adopted. This document states the
 proposed trust-root configuration version. Until it is adopted, the existing clauses in 01, 06, 12,
 15, 16, 16b, 19, 20 and 40 remain in force, and no existing configuration, profile id or trace
 changes.
@@ -15,6 +16,43 @@ Five decisions remain open in `sst-ans.342`.
 3. What first-contact approval adds and what its retry can use.
 4. What evidence is kept for checking a recorded item after rotation.
 5. How configurations are versioned and legacy bindings migrated.
+
+The review of 16 December 2026 found further design gaps. This draft states no rule for
+them yet. Each is an open question.
+
+6. **Key continuity.** With roots only, authenticating a WebID or `did:web` root comes down
+   to the HTTPS origin, and a pin is only a cache entry. A lapsed and re-registered
+   domain, a DNS takeover or a mis-issued certificate can then replace a root's or a
+   direct contact's key without the gate noticing. What a gate does with a key that changes
+   without an authenticated statement of supersession is not settled, nor whether a root
+   entry may constrain how it is authenticated. This is the main decision left within
+   question 1. The `pinned-key` paragraph of [Identity](12-identity.md) keys an approval pin
+   by both the party and the exact key, which treats a pin as a stored fact. Which reading
+   wins, that one or this draft's (§2, TA-6), is part of this question.
+7. **A bound on revocation delay.** TA-7 ends reuse at the earliest expiry on the path or the
+   local freshness limit, but nothing requires a profile to set that limit, and a `did:web`
+   document or a WebID profile carries no expiry. A revoked key is then honoured for as long
+   as the cache entry lives, and longer under TA-8 if an attacker can make the lookup
+   unavailable. Whether a profile must state a maximum cache lifetime for each kind of
+   evidence, and so a worst-case revocation delay, is open.
+8. **Route downgrade.** TA-10 asks a profile to order its routes but does not say what
+   happens when the preferred route is unreachable and a weaker one answers. Whether an
+   unreachable route counts as absent is open. Configuration downgrade is the subject of
+   BL-9 in [Baseline](20-baseline.md).
+9. **Fetch before integrity.** For a direct party or a first contact, the identifier in the
+   message is the address fetched before any proof is checked. That is a request chosen by
+   an unauthenticated sender, which can point inside the receiver's network, makes the
+   receiver do work before CORE-IN-18's limits apply, and tells the sender's host that the
+   message arrived. Which addresses resolution may fetch, when resolution for an identifier
+   no accepted root covers may happen, how it is rate-limited, and what each lookup reveals
+   (TF-9) are open.
+10. **What first-contact approval accepts.** The prompt of TA-11 shows a verified
+    fingerprint, but the root added is the identifier, and later messages verify against
+    whatever key the identifier then resolves to. How the prompt says this ties to question 6.
+11. **A lookup that failed at integrity.** A message refused because a lookup was down
+    (`indeterminate` with `lookup-failed`) would, under CORE-IN-2a of
+    [Decision Semantics](06-decision-semantics.md), be an identical retry when sent again and
+    so never be evaluated again. Whether such a message records a replay key is open.
 
 Each recommendation is marked `Proposed` with its open question number in the clause that
 depends on it. Clause ids in this draft start with `TA-` (trust anchor).
@@ -58,7 +96,11 @@ The agent's own keys are held in separate local key custody.
   principal's current accepted roots and apply the profiles and domain profile in force. TA-11 permits
   a provisional root only for the exact retry. TA-13 governs re-checking a recorded item.
   The profile MUST bound retrieval, including the number of hops, time and response size, and
-  define permitted endpoints and redirects. Roots, including provisional roots, resolution
+  define permitted endpoints and redirects. For the delegations of a register lookup the
+  bound is the profile's own: `register-chain` version 0.2 caps a lookup at three signed
+  replies, counted from the root's delegation to the answer about the party, and a
+  configuration cannot change that cap. A lookup that would need a fourth reply gives
+  `indeterminate` with `lookup-failed`, never acceptance (TF-7). Roots, including provisional roots, resolution
   caches, pending holds and first-contact approvals MUST be isolated between principals.
 - **TA-2. Authenticating the root.** **Proposed** (open question 1). A profile MUST state how it
   authenticates each supported kind of root. For WebID or `did:web`, it MUST authenticate the
@@ -116,7 +158,8 @@ The agent's own keys are held in separate local key custody.
 
   | Outcome | Verdict and reason |
   |---|---|
-  | The gate establishes that no route from an accepted root covers the party and scope. | `fail` with `source-unknown`. The inbound rules govern a first-contact prompt or a request for replacement evidence. |
+  | The gate establishes that no route from an accepted root covers the party and scope, and the domain profile does not let the principal decide. | `fail` with `source-unknown`. The inbound rules govern a request for replacement evidence. |
+  | The gate establishes that no route from an accepted root covers the sender, and the domain profile lets the principal decide (CORE-IN-19). | `ask-principal` with `source-unknown` on the trust framework check. The run ends in a hold under CORE-C-7, and TA-11 applies. |
   | A required lookup is unavailable and the gate has no usable current evidence. | `indeterminate` with `lookup-failed`. |
   | The identity path cannot establish the requested key, or the fetched binding is invalid. | `fail` with `unknown-key` for an unestablished key, or `sender-key-mismatch` when the authenticated identity binding contradicts the claimed signer. Use `evidence-invalid` for invalid delegation or authority evidence. |
   | An authenticated answer denies the requested authority or shows it was withdrawn. | `fail` with `source-not-authoritative` for a denial or `status-withdrawn` for withdrawal. Apply `prohibited` for a current policy veto. |
@@ -126,7 +169,7 @@ The agent's own keys are held in separate local key custody.
   rules, the check MUST give `indeterminate` with `indeterminate-policy`. When required resolution
   fails or is indeterminate, the gate MUST withhold the affected content from the core and memory
   and prevent admission or release that depends on it. Inbound integrity must pass for later
-  checks to run (CORE-C-1).
+  checks to run (CORE-C-1 in Decision Semantics).
 
 The TF-7 matrix entry in `conformance/16-trust-framework.json` records an unreachable register
 as failed integrity followed by refusal. Under this draft, a required lookup with a cold or stale
@@ -136,13 +179,20 @@ reason codes cover these cases.
 
 ## 6. First contact
 
-- **TA-11. First-contact approval.** **Proposed** (open question 3). When there is no accepted
-  route for the sender, the gate MAY offer first-contact review only if the domain profile permits it and
-  the gate can establish control of the identifier independently of the held message. The gate MUST
-  verify the held message's proof using that independently established method. It MUST keep the
-  message from the core and memory and show the principal the identifier, verified fingerprint,
-  provenance, requested scope and expiry. The record MUST name `source-unknown` and the question
-  put to the principal.
+- **TA-11. First-contact approval.** **Proposed** (open question 3). First contact is the hold
+  of CORE-IN-19, and the hold rules of CORE-C-7 in
+  [Decision Semantics](06-decision-semantics.md) and CORE-E-14 in [Core](01-core.md) apply to
+  it unchanged: the message is held and reaches neither the core nor memory, the gate builds
+  the question, the hold ends when no answer arrives in the time allowed with the same
+  result as a no, and the retry judges everything as it stands when it starts, so a held
+  message whose time window has closed is refused with `expired`. This clause adds only the
+  following. The gate MAY offer first-contact review only if the gate can establish control
+  of the identifier independently of the held message, and MUST verify the held message's
+  proof using that independently established method. The question shows the principal the
+  identifier, the verified fingerprint, the expiry, and the scope the principal is asked to
+  accept. Where the scope or any description of the sender comes from the held message, the
+  question shows it as what the sender says (CORE-C-7). The record MUST name
+  `source-unknown` and the question put to the principal.
 
   The gate MUST authenticate the approval as coming from the receiving principal. The approval
   MUST bind that principal, the sender's actor and party, the held message digest, the verified
@@ -151,11 +201,12 @@ reason codes cover these cases.
   with that scope and expiry for the exact retry only. The fingerprint is evidence only for
   that approval and retry.
 
-  On retry the gate MUST resolve the method afresh under the current rules, confirm all approval
-  bindings, check that the approval is unexpired and rerun every check from the start. The gate
-  MUST commit the successful retry, consume the approval and publish the root to the receiving
-  principal's store in one atomic operation. A failed retry consumes nothing and adds no root.
-  A refusal by the principal ends the hold. Where the domain profile requires regulated authority, the
+  On retry, in a new gate run (CORE-C-7), the gate MUST resolve the method afresh under the
+  current rules, confirm all approval bindings, check that the approval is unexpired and rerun
+  every check from the start. The gate MUST commit the successful retry, consume the approval
+  and publish the root to the receiving principal's store in one atomic operation. A failed
+  retry consumes nothing and adds no root. A refusal by the principal, or no answer in the
+  time allowed, ends the hold with a refusal and `approval-denied`, as CORE-C-7 says. Where the domain profile requires regulated authority, the
   gate MUST still establish it through the applicable framework.
 - **TA-12. Evidence issuers.** A prompt about an unknown evidence issuer MUST be separate from
   sender enrollment. It MUST identify the issuer and the claim at issue. Permission to rely on
@@ -197,10 +248,12 @@ reason codes cover these cases.
 
 | Clause id(s) | Document | Change when adopted |
 |---|---|---|
-| CORE-IN-19, section 6, CORE-K-1 to CORE-K-4 | [Core](01-core.md) and [Decision Semantics](06-decision-semantics.md) | First contact binds authenticated approval to the receiving principal, sender's actor and party, held digest, verified fingerprint, exact scope and expiry. The successful retry consumes the approval and publishes the root atomically. K-1 scopes direct roots. K-2 separates verified lookup evidence from its reuse in a cache. K-3 puts party and route vetoes in policy. K-4 extends principal isolation to roots, caches, pending holds and first-contact approvals. |
-| CORE-IN-1, CORE-IN-3 to CORE-IN-7, CORE-OUT-3, CORE-S-1 and CORE-S-2, section 9 | [Core](01-core.md) and [Decision Semantics](06-decision-semantics.md) | Integrity resolves the signer independently and keeps failed content from the core and memory. Source acceptance is decided for each claim, subject and purpose, and acceptance cannot carry to another kind of claim. Records show both paths and their freshness and the key used. Mandate issuers and actual outbound recipients use the same binding rules. Status, expiry and policy changes govern evidence and reuse. The reasons distinguish no route, missing key, unavailable or invalid resolution, and verified denial or withdrawal. |
+| Section 6, CORE-K-1 to CORE-K-4, CORE-E-14 | [Core](01-core.md) | K-1 scopes direct roots. K-2 separates verified lookup evidence from its reuse in a cache. K-3 puts party and route vetoes in policy. K-4 extends principal isolation to roots, caches, pending holds and first-contact approvals. The hold of a first-contact message is a hold under CORE-E-14; this draft adds the approval bindings of TA-11 to it. |
+| CORE-E-1, CORE-E-4, CORE-S-1 and CORE-S-2, section 9 | [Core](01-core.md) | What is established before content is admitted or an action is taken includes the resolved signer and its path. Status, expiry and policy changes govern evidence and reuse. The reasons distinguish no route, missing key, unavailable or invalid resolution, and verified denial or withdrawal. |
+| CORE-IN-19, CORE-IN-22, CORE-C-7 | [Decision Semantics](06-decision-semantics.md) | First contact is the hold of CORE-IN-19 under CORE-C-7. Its approval binds the receiving principal, sender's actor and party, held digest, verified fingerprint, exact scope and expiry. The successful retry consumes the approval and publishes the root atomically. A hold under CORE-IN-22 adds no root. |
+| CORE-IN-1, CORE-IN-3 to CORE-IN-7, CORE-OUT-3, CORE-C-1 | [Decision Semantics](06-decision-semantics.md) | Integrity resolves the signer independently and keeps failed content from the core and memory. Source acceptance is decided for each claim, subject and purpose, and acceptance cannot carry to another kind of claim. Records show both paths and their freshness and the key used. Mandate issuers and actual outbound recipients use the same binding rules. |
 | TF-2 to TF-7, opening definition, checks and profiles | [Trust framework](16-trust-framework.md) | TF-2 records scoped direct-party roots. TF-3 authenticates root identifiers. TF-4 authenticates each delegation and discovers the next method. TF-5 binds the signed party, scope, status, validity and method. An authenticated register may serve a method under the profile. TF-6 records identity and authority evidence and freshness per hop. TF-7 covers conflict, outage and cache use. The register-chain steps and North Bank example follow the register's binding to the bank's key. The new direct-contact profile replaces `pinned-list` in the new configuration. Presented federation chains use the same root bootstrap. For `trusted-index`, the index signs for its own properties and each source signature has its own path. |
-| ID-1 to ID-5, `pinned-key`, `webid`, `did`, `email-endpoint` | [Identity](12-identity.md) | Parties are named by identifiers, with `kid` selecting a method within an authenticated binding. The new baseline uses resolvable methods and their validity history. Exact historical items use local receipt time and current key blocks. First-contact fingerprint evidence applies to one approval and retry. Record-key delegations have independently verified provisioning records. For legacy undated Turtle and JSON, the verifier checks the signer at local load time and logs a setup warning. The profiles state accepted DID methods, WebID retrieval rules and evidence that binds a mailbox to an identity. |
+| ID-1 to ID-5, ID-8, `pinned-key`, `webid`, `did`, `email-endpoint` | [Identity](12-identity.md) | The `pinned-key` paragraph on what is keyed by the party's address and what by the key's thumbprint keys an approval pin by both; whether that pin is a stored fact or a cache entry is open question 6. Parties are named by identifiers, with `kid` selecting a method within an authenticated binding. The new baseline uses resolvable methods and their validity history. Exact historical items use local receipt time and current key blocks. First-contact fingerprint evidence applies to one approval and retry. Record-key delegations have independently verified provisioning records. For legacy undated Turtle and JSON, the verifier checks the signer at local load time and logs a setup warning. The profiles state accepted DID methods, WebID retrieval rules and evidence that binds a mailbox to an identity. |
 | AY-4 and AY-7, introduction, `jws`, `data-integrity`, `origin-hosted` | [Authenticity](15-authenticity.md) | Results include the resolved method and evidence path, fingerprint and verification time. Unavailable resolution and invalid bindings have distinct outcomes. JWS and Data Integrity resolve keys independently of message-supplied keys or URLs. Origin-hosted verification fetches the address authenticated by the register and records that path. |
 | RL-8 and the certifier example | [Reliance](16b-reliance.md) | A direct contact is accepted within the approved scope. Approval to rely on a particular statement still covers one action. A certifier's authority comes from the applicable framework path. |
 | AC-10 and AC-14, witnessed ranges and ledger inputs | [Accountability](19-accountability.md) | The forum independently resolves role-bound methods for the witness, subject actor, dedicated gate key and segment proofs. Ledger inputs identify the resolution evidence. The verifier keeps historical key and delegation evidence for ranges checked after ordinary rotation. Witness independence and actor and party checks still apply. |
