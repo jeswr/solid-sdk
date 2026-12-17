@@ -181,6 +181,8 @@ interface Audience {
    * source, whose audience must never be overstated; a destination keeps them (erring wider).
    */
   own?: boolean;
+  /** The ACP dialect the audience was read in; absent for WAC. Only CSS denials are decided. */
+  dialect?: "css" | "ess" | undefined;
 }
 
 interface Inspection {
@@ -536,8 +538,9 @@ function covers(source: Subject, target: Subject): boolean {
  * single-principal grants (public, authenticated agents, a WebID, a group IRI) without
  * exclusions; each destination grant counts in full, and a destination clause is covered when
  * one of its principals is (a conjunction admits no more than any of its parts). Groups match
- * only the same group IRI: membership is never read. A source with (CSS ACP) denials is decided
- * by the symbolic `assertNotWider` proof instead (sst-c8a7).
+ * only the same group IRI: membership is never read. A source with denials is decided by the
+ * symbolic `assertNotWider` proof (sst-c8a7) only in the CSS ACP dialect; with any other dialect
+ * (ESS) it is `undecided`.
  * Anything that cannot be read to a verdict, including an owner-only check's refusals such as a
  * missing WAC-Allow, is `undecided`. A read-time comparison, not a lock; it never throws except
  * with an aborted `signal`'s reason.
@@ -555,7 +558,12 @@ export async function checkAudienceWithin(options: {
     const source = await read(options.source, true);
     const destination = source && (await read(options.destination, false));
     if (!destination) return { within: false, reason: "undecided" };
-    if (source.denials.length) return proveWithin(source, destination, options.ownerWebId);
+    if (source.denials.length)
+      // ESS deny semantics are not established (sst-c8a7 proved only the CSS engine's), so an
+      // ESS or other non-CSS source with denials stays undecided.
+      return source.dialect === "css"
+        ? proveWithin(source, destination, options.ownerWebId)
+        : { within: false, reason: "undecided" };
     const certain = source.grants.filter((grant) => !grant.except.length);
     for (const grant of destination.grants)
       for (const clause of grant.who) {
@@ -624,7 +632,7 @@ async function audienceOf(
         : "none";
   if (storage.protocol !== "solid" || (model !== "wac" && model !== "acp")) return undefined;
   if (model === "acp" && !dialect) return undefined;
-  const audience: Audience = { grants: [], denials: [], own };
+  const audience: Audience = { grants: [], denials: [], own, ...(model === "acp" && { dialect }) };
   try {
     const { result } = await inspect(options, model, dialect, acpDialect === "detect", audience);
     if (!result.private && result.reasons.some((entry) => entry.reason !== "non-owner"))

@@ -131,8 +131,9 @@ without exclusions; every destination grant counts,
 and a destination clause is covered when one of its principals is (an app- or client-restricted
 grant to a person the source admits is within). Public covers everyone, authenticated agents
 cover any WebID or group, and groups match only the same group IRI (membership is never read).
-A source with ACP denials that the strict reader represents (the CSS dialect; ESS denials are
-unrepresentable and `undecided`) is decided instead by the symbolic `assertNotWider` proof: the
+A source with ACP denials is decided only in the CSS dialect, whose deny semantics the proof
+models; a source with denials in any other dialect (ESS, even a deny-only policy the strict reader
+accepts) is `undecided`. A CSS source is decided by the symbolic `assertNotWider` proof: the
 source's grants minus every denial found in the documents read (ancestors' and the source's own,
 whatever their scope, which can only narrow it) against every destination grant, ignoring
 destination denials and the exact owner. A counterexample, or a proof too complex to finish, is
@@ -1421,11 +1422,20 @@ projection, so `legacy: true` means it was pinned under the old rule. Each targe
 `grantedRole`, the `allowedRole` its classes' own rules give (null for none), the
 `excessModes`, the requester's `currentModes` from the roles layer, and `status`:
 `widened` (excess still held, or current access unreadable), `narrowed` (excess no longer
-held) or `unaffected`. `narrowTo` proposes the narrowest direct role that keeps every other
-verified, unrevoked approval for the same requester on that URL (null: none needed); it
-does not consider shares made outside access requests. A record that does not validate,
+held) or `unaffected`; a record that names no requester leaves every target `widened` with
+`currentModes: null`. `narrowTo` proposes the narrowest direct role that keeps every other
+verified, unrevoked, completed (`approved`, not `approving`) approval for the same requester
+on that URL (null: none needed); it does not consider shares made outside access requests,
+and still counts an approval whose access the owner removed outside History. A record that does not validate,
 whose request is gone, unreadable or changed, or a legacy record without per-target class
-provenance is `unverifiable` with a `reason`: all its granted modes count as excess. Grant
+provenance is `unverifiable` with a `reason`: all its granted modes count as excess. Records
+keep the granted modes, their classes and the decision time, but not what each class asked (nor
+which projection produced it), so the old-or-current match and `allowedRole` rest on the request
+as it reads at audit time. The audit therefore trusts a request only while nobody but the owner
+holds Write, Append or Control on it, or Write or Control on its container (which could delete and
+recreate it); otherwise, or when that access cannot be read, the record is `unverifiable` with
+`reason: 'request-writable'`. A request the owner rewrote is still trusted. A grant or receipt
+record that cannot be read makes only its own approval `unverifiable` (`grant-unreadable`). Grant
 and receipt records marked revoked are reported (`revoked: true`) and add nothing to
 `narrowTo`. The audit changes no access. Applying a narrowing (with `removeGrant` and
 `addGrant` from `./roles`) is an owner decision the audit leaves to the app.

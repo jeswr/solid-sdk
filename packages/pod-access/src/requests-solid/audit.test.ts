@@ -4,10 +4,12 @@ import type { Term } from "@rdfjs/types";
 import { DataFactory, Parser, Store } from "n3";
 import { describe, expect, it } from "vitest";
 import {
+  BOB,
   buildPod,
   CONTACTS_CLASS,
   decisionUrl,
   grantIdFor,
+  INBOX,
   OWNER,
   POD,
   RECORDS,
@@ -276,6 +278,132 @@ describe("auditClassApprovals (sst-2b0c)", () => {
     });
   });
 
+  // dec16 review M1: the requester rewrites (or appends to) their request so that today's
+  // projection equals what the old rule spread; the record then matches the current-rule slot.
+  const Rewritten: [string, string[]][] = [
+    [REPORT, ["write"]],
+    [CONTACTS_CLASS, ["read", "write"]],
+    [CALENDAR, ["write"]],
+  ];
+  const requestAcl = (extra: string) =>
+    `<#owner> a <${ACL.Authorization}>; <${ACL.agent}> <${OWNER}>; <${ACL.accessTo}> <${REQUEST}>; <${ACL.mode}> <${ACL.Read}>, <${ACL.Write}>, <${ACL.Control}> .\n${extra}`;
+
+  it("reports an approval unverifiable while anyone but the owner can change its request", async () => {
+    const { pod } = await legacyApproval();
+    pod.seed(REQUEST, await offer(Rewritten, [CONTACTS_CLASS, CALENDAR]));
+    // Owner-only, the rewritten request is trusted: only the owner could have rewritten it.
+    const trusted = (await auditClassApprovals(opts(pod))).findings[0];
+    expect(trusted).toMatchObject({ status: "unaffected", legacy: false });
+    const grants = [
+      `<#req> a <${ACL.Authorization}>; <${ACL.agent}> <${REQUESTER}>; <${ACL.accessTo}> <${REQUEST}>; <${ACL.mode}> <${ACL.Append}> .`,
+      `<#req> a <${ACL.Authorization}>; <${ACL.agentClass}> <http://xmlns.com/foaf/0.1/Agent>; <${ACL.accessTo}> <${REQUEST}>; <${ACL.mode}> <${ACL.Read}>, <${ACL.Write}> .`,
+      `<#req> a <${ACL.Authorization}>; <${ACL.agent}> <${BOB}>; <${ACL.accessTo}> <${REQUEST}>; <${ACL.mode}> <${ACL.Control}> .`,
+    ];
+    for (const grant of grants) {
+      pod.seed(`${REQUEST}.acl`, requestAcl(grant));
+      const [finding] = (await auditClassApprovals(opts(pod))).findings;
+      expect(finding).toMatchObject({
+        status: "unverifiable",
+        reason: "request-writable",
+        requester: REQUESTER,
+        legacy: false,
+      });
+      // Treated as fully widened, and nothing it pinned raises narrowTo.
+      expect(finding?.targets.map((t) => [t.url, t.allowedRole, t.narrowTo, t.status])).toEqual([
+        [ALICE, null, null, "widened"],
+        [CAROL, null, null, "widened"],
+        [REPORT, null, null, "widened"],
+      ]);
+    }
+    // Owner-only again, but anyone may delete and recreate it through the inbox.
+    pod.seed(`${REQUEST}.acl`, requestAcl(""));
+    pod.seed(
+      `${INBOX}.acl`,
+      `<#owner> a <${ACL.Authorization}>; <${ACL.agent}> <${OWNER}>; <${ACL.accessTo}> <${INBOX}>; <${ACL.default}> <${INBOX}>; <${ACL.mode}> <${ACL.Read}>, <${ACL.Write}>, <${ACL.Control}> .
+<#public> a <${ACL.Authorization}>; <${ACL.agentClass}> <http://xmlns.com/foaf/0.1/Agent>; <${ACL.accessTo}> <${INBOX}>; <${ACL.mode}> <${ACL.Write}> .`,
+    );
+    expect((await auditClassApprovals(opts(pod))).findings[0]).toMatchObject({
+      reason: "request-writable",
+    });
+    // A public Append on the inbox only creates new notifications: the request stays trusted.
+    pod.seed(
+      `${INBOX}.acl`,
+      (pod.body(`${INBOX}.acl`) as string).replace(
+        `<${ACL.mode}> <${ACL.Write}> .`,
+        `<${ACL.mode}> <${ACL.Append}> .`,
+      ),
+    );
+    expect((await auditClassApprovals(opts(pod))).findings[0]).toMatchObject({
+      status: "unaffected",
+    });
+  });
+
+  it("reports the reviewer's widened approval unverifiable once the requester can rewrite it", async () => {
+    const { pod } = await legacyApproval();
+    pod.seed(
+      `${REQUEST}.acl`,
+      requestAcl(
+        `<#req> a <${ACL.Authorization}>; <${ACL.agent}> <${REQUESTER}>; <${ACL.accessTo}> <${REQUEST}>; <${ACL.mode}> <${ACL.Read}>, <${ACL.Write}> .`,
+      ),
+    );
+    pod.seed(REQUEST, await offer(Rewritten, [CONTACTS_CLASS, CALENDAR]));
+    // Before the fix this read `unaffected`, legacy: false, narrowTo Editor on every target.
+    const [finding] = (await auditClassApprovals(opts(pod))).findings;
+    expect(finding?.status).toBe("unverifiable");
+    expect(finding?.targets.every((t) => t.narrowTo === null && t.status === "widened")).toBe(true);
+  });
+
+  it("reports an approval unverifiable when its request's access can't be read", async () => {
+    const { pod } = await legacyApproval();
+    pod.intercept = (method, url) =>
+      method === "GET" && url === `${REQUEST}.acl`
+        ? new Response("boom", { status: 500 })
+        : undefined;
+    expect((await auditClassApprovals(opts(pod))).findings[0]).toMatchObject({
+      status: "unverifiable",
+      reason: "request-writable",
+    });
+  });
+
+  it("reports a record whose grant or receipt record can't be read unverifiable, and keeps auditing (dec16 L1)", async () => {
+    const { pod, grantId } = await legacyApproval();
+    // A second approval, decided today, must still be reported.
+    const second = `${POD}inbox/request-2.ttl`;
+    pod.seed(second, await offer([[CONTACTS_CLASS, ["write", "read"]]], [CONTACTS_CLASS], second));
+    const typeIndex = new Store();
+    const reg = properties(DataFactory.blankNode(), typeIndex);
+    reg.add(RDF.type, "http://www.w3.org/ns/solid/terms#TypeRegistration");
+    reg.add("http://www.w3.org/ns/solid/terms#forClass", CONTACTS_CLASS);
+    reg.add("http://www.w3.org/ns/solid/terms#instance", ALICE);
+    await decide({ id: second }, { approve: true }, { ...opts(pod), typeIndex });
+    const grant = `${RECORDS}grant-${grantId}.ttl`;
+    const receipt = `${RECORDS}receipt-${grantId}.ttl`;
+    for (const broken of [
+      () => pod.seed(grant, "this is not turtle <"),
+      () => {
+        pod.delete(grant);
+        pod.intercept = (method, url) =>
+          method === "GET" && url === receipt ? new Response("boom", { status: 500 }) : undefined;
+      },
+    ]) {
+      broken();
+      const { findings } = await auditClassApprovals(opts(pod));
+      expect(findings).toHaveLength(2);
+      const legacy = findings.find((f) => f.requestId === REQUEST);
+      expect(legacy).toMatchObject({
+        status: "unverifiable",
+        reason: "grant-unreadable",
+        legacy: true,
+        grantUrl: grant,
+      });
+      expect(legacy?.revoked).toBeUndefined();
+      expect(legacy?.targets.every((t) => t.allowedRole === null && t.status === "widened")).toBe(
+        true,
+      );
+      expect(findings.find((f) => f.requestId === second)).toMatchObject({ status: "unaffected" });
+    }
+  });
+
   it("fails closed on legacy records without per-target class provenance", async () => {
     const { pod } = await legacyApproval(buildPod(), {
       snapshotChange: { targetDataTypes: undefined },
@@ -371,9 +499,10 @@ describe("auditClassApprovals (sst-2b0c)", () => {
     const [finding] = (await auditClassApprovals({ ...opts(pod), storage: POD.slice(0, -1) }))
       .findings;
     expect(finding).toMatchObject({ status: "unaffected", legacy: true, outcome: "approving" });
+    // dec16 review nit: an unfinished approval keeps no role in narrowTo.
     expect(finding?.targets.map((t) => [t.allowedRole, t.narrowTo, t.currentModes])).toEqual([
-      ["viewer", "viewer", null],
-      ["viewer", "viewer", null],
+      ["viewer", null, null],
+      ["viewer", null, null],
     ]);
   });
 
@@ -422,6 +551,10 @@ describe("auditClassApprovals (sst-2b0c)", () => {
       expect(finding).toMatchObject({ status: "unverifiable", reason: "request-missing" });
       expect(finding?.requester).toBeUndefined();
       expect(finding?.targets.map((t) => t.url)).toEqual(listed);
+      // dec16 review L2: without a requester nothing shows the excess gone.
+      expect(finding?.targets.every((t) => t.status === "widened" && t.currentModes === null)).toBe(
+        true,
+      );
     }
   });
 

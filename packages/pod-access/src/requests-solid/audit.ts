@@ -41,8 +41,9 @@ export interface ApprovalAuditTarget {
    */
   allowedRole: ApprovalRole | null;
   /**
-   * The narrowest direct role that keeps every other verified, unrevoked approval for the same
-   * requester on this URL; null means no approval needs a direct role here. A proposal only:
+   * The narrowest direct role that keeps every other verified, unrevoked, completed (`approved`)
+   * approval for the same requester on this URL; null means none needs a direct role here. Access
+   * the owner removed outside History still counts. A proposal only:
    * other shares of the same URL are not considered and nothing is written.
    */
   narrowTo: ApprovalRole | null;
@@ -62,12 +63,18 @@ export interface ApprovalAuditTarget {
   status: "unaffected" | "widened" | "narrowed";
 }
 
-/** Why an approval could not be checked against the current rule. */
+/**
+ * Why an approval could not be checked against the current rule. `request-writable`: someone
+ * other than the owner may change the request (or its container), or its access can't be read.
+ * `grant-unreadable`: the grant or receipt record that would mark it revoked can't be read.
+ */
 export type ApprovalAuditReason =
   | "invalid-record"
   | "request-missing"
   | "request-unreadable"
   | "request-changed"
+  | "request-writable"
+  | "grant-unreadable"
   | "no-provenance";
 
 export interface ApprovalAuditFinding {
@@ -108,7 +115,7 @@ function roleOf(modes: Iterable<RequestMode>): ApprovalRole | null {
 
 interface Checked {
   finding: ApprovalAuditFinding;
-  /** Verified, unrevoked approvals: the role their own rules allow per target URL. */
+  /** Verified, unrevoked, completed approvals: the role their own rules allow per target URL. */
   allowed?: Map<string, ApprovalRole | null>;
 }
 
@@ -118,8 +125,9 @@ interface Checked {
  * must be owner-only exactly as `decide()` requires (otherwise this rejects); a records folder that
  * is not sealed holds no decision record and yields no findings. Each record is matched to its
  * request by recomputing the record's address under the old and the current projection; records
- * that match neither, whose request is gone or unreadable, or that lack per-target class provenance
- * are reported `unverifiable`, never as safe. Cancellation propagates.
+ * that match neither, whose request is gone or unreadable, whose request (or its container) anyone
+ * but the owner can change or whose access cannot be read, or that lack per-target class
+ * provenance are reported `unverifiable`, never as safe. Cancellation propagates.
  */
 export async function auditClassApprovals(
   options: Pick<DecideOptions, "fetch" | "webId" | "storage" | "signal">,
@@ -223,6 +231,11 @@ async function checkRecord(
   if (resource === null) return unchecked("request-missing");
   const parsed = resource && project(requestId, resource.dataset, resource.etag);
   if (!parsed || parsed.entry.status === "unreadable") return unchecked("request-unreadable");
+  // Records keep the granted modes but not what each class asked, so both the legacy match and
+  // the allowed roles rest on the request as it reads now: trust it only while no one but the
+  // owner can change it (dec16 review M1).
+  if (!(await ownerWritesOnly(requestId, owner, storage, fetchFn, signal)))
+    return unchecked("request-writable");
   const entry = parsed.entry as RequestEntry;
   const requester = entry.requester;
   const current = JSON.stringify(entry.modesByType);
@@ -248,7 +261,16 @@ async function checkRecord(
     return unchecked("invalid-record", legacy);
   }
   const { grantUrl, receiptUrl } = urls(storage, snapshot.grantId);
-  const revoked = await isRevoked({ grantUrl, receiptUrl }, fetchFn, true);
+  let revoked: boolean;
+  try {
+    revoked = await isRevoked({ grantUrl, receiptUrl }, fetchFn, true);
+  } catch {
+    // One unreadable grant or receipt record must not hide every other finding (dec16 L1).
+    signal?.throwIfAborted();
+    const checked = await unchecked("grant-unreadable", legacy);
+    checked.finding.grantUrl = grantUrl;
+    return checked;
+  }
   const finding: ApprovalAuditFinding = {
     record,
     ...base,
@@ -284,7 +306,37 @@ async function checkRecord(
     finding.targets.push(target(url, granted, role, [...types], excess));
   }
   await liveCheck(finding, storage, fetchFn, snapshot.model ?? "wac", signal);
-  return { finding, ...(!revoked && { allowed }) };
+  // Only a completed approval keeps roles in narrowTo: an `approving` one may never finish.
+  return { finding, ...(!revoked && outcome === "approved" && { allowed }) };
+}
+
+/**
+ * Whether only the owner can change the request: no one else holds Write, Append or Control on
+ * it, nor Write or Control on its container (which could delete and recreate it). False when
+ * either cannot be read.
+ */
+async function ownerWritesOnly(
+  url: string,
+  owner: string,
+  storage: string,
+  fetchFn: typeof fetch,
+  signal: AbortSignal | undefined,
+): Promise<boolean> {
+  const others = async (resource: string, modes: readonly Mode[]) =>
+    (await readAccessModes(resource, { fetch: fetchFn, root: storage })).resource.some(
+      (row) =>
+        !(row.agent.type === "webid" && row.agent.id === owner) &&
+        row.modes.some((mode) => modes.includes(mode)),
+    );
+  try {
+    return (
+      !(await others(url, ["write", "append", "control"])) &&
+      !(await others(new URL(".", url).href, ["write", "control"]))
+    );
+  } catch {
+    signal?.throwIfAborted();
+    return false;
+  }
 }
 
 function target(
@@ -306,7 +358,10 @@ function target(
   };
 }
 
-/** Read the requester's current own modes on each target with excess; unreadable stays widened. */
+/**
+ * Read the requester's current own modes on each target with excess; unreadable stays widened,
+ * and so does every target of a record that names no requester (dec16 L2).
+ */
 async function liveCheck(
   finding: ApprovalAuditFinding,
   storage: string,
@@ -315,7 +370,7 @@ async function liveCheck(
   signal: AbortSignal | undefined,
 ): Promise<void> {
   for (const entry of finding.targets) {
-    if (entry.excessModes.length === 0) continue;
+    if (entry.excessModes.length === 0 || finding.requester === undefined) continue;
     try {
       const snapshot = await readAccessModes(entry.url, { fetch: fetchFn, root: storage, model });
       const modes = new Set<Mode>();

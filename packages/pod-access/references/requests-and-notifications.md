@@ -29,5 +29,6 @@ mixed-offer resource URLs to the approvable classes. Reject ambiguous policies a
 action values on one permission. Deduplicate repeated rules for display.
 Approvals pinned before that rule (sst-03f1) may be wider than asked: find them with the
 read-only `auditClassApprovals` (README "Auditing approvals made under the old rule"). Keep
-it read-only and fail-closed: unmatched, unvalidated or provenance-less records and
-unreadable current access always report as possibly widened. Never narrow automatically.
+it read-only and fail-closed: unmatched, unvalidated or provenance-less records, requests
+anyone but the owner can change, and unreadable access always report as possibly widened.
+Never narrow automatically.
