@@ -2,7 +2,6 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { toast } from "sonner";
 import { OPERATOR_IRI } from "@jeswr/solid-odrl";
 import { Repository } from "@/lib/repository";
 import {
@@ -31,6 +30,7 @@ import {
   SelectTrigger,
   SelectValue,
   Switch,
+  toast,
 } from "@jeswr/suite-ui";
 import { Loader2, Plus, X, Zap } from "lucide-react";
 

@@ -2,7 +2,7 @@
 import type { Entry, Page, PageCursor } from "@jeswr/storage-client";
 import { defaultRailPins } from "@jeswr/suite-ui";
 import { describe, expect, it, vi } from "vitest";
-import { createLinks, withCreateActions } from "../src/shell/lib/registry";
+import { createLinks, withCreateActions, withoutCreateParam } from "../src/shell/lib/registry";
 import {
   clearRecentSearches,
   recentSearchesKeyFor,
@@ -232,20 +232,34 @@ describe("command palette sources", () => {
   it("builds create actions that navigate to real routes", () => {
     const navigate = vi.fn();
     const actions = paletteCreateActions(navigate);
-    expect(actions.map((action) => action.label)).toEqual(["New document"]);
+    expect(actions.map((action) => action.label)).toEqual([
+      "New document",
+      "New task",
+      "Upload file",
+      "New folder",
+    ]);
     actions[0]?.run();
     expect(navigate).toHaveBeenCalledWith("/docs/new");
+    actions[3]?.run();
+    expect(navigate).toHaveBeenCalledWith("/drive/my?create=folder");
   });
   it("attaches create links to the matching launcher app only", () => {
     const navigate = vi.fn();
-    const [docs, drive] = withCreateActions(
-      [{ slug: "docs" }, { slug: "drive" }] as const,
+    const [docs, drive, mail] = withCreateActions(
+      [{ slug: "docs" }, { slug: "drive" }, { slug: "mail" }] as const,
       navigate,
     );
     expect(docs?.create?.map((action) => action.label)).toEqual(["New document"]);
-    expect(drive).not.toHaveProperty("create");
+    expect(drive?.create?.map((action) => action.label)).toEqual(["Upload file", "New folder"]);
+    expect(mail).not.toHaveProperty("create");
     docs?.create?.[0]?.onSelect();
     expect(navigate).toHaveBeenCalledWith(createLinks[0]?.href);
+  });
+  it("strips only the create request from an address (sst-239c)", () => {
+    expect(withoutCreateParam("/drive/my", "create=folder")).toBe("/drive/my");
+    expect(withoutCreateParam("/tasks/inbox", "task=abc&create=task")).toBe(
+      "/tasks/inbox?task=abc",
+    );
   });
 });
 

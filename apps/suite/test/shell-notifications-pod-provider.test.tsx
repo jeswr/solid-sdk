@@ -2,6 +2,7 @@
 import { createRequire } from "node:module";
 import { createInboxReader, type InboxNotification } from "@jeswr/pod-access/notify";
 import { buildDigest } from "@jeswr/suite-sdk/digest";
+import { CapabilityProvider } from "@jeswr/suite-ui/sync";
 import { act, useEffect, useState } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { SuiteNotification } from "../src/shell/lib/notifications-model";
@@ -17,6 +18,7 @@ import { readDigest, saveDigest } from "../src/shell/notifications/digest-store"
 import { addLocalNotification } from "../src/shell/notifications/local-store";
 import { createPodNotificationSource } from "../src/shell/notifications/pod-source";
 import { NotificationsProvider, useNotifications } from "../src/shell/notifications/provider";
+import { createAccessRequestSource } from "../src/shell/notifications/request-source";
 import type { AccountsContextValue } from "../src/shell/session/accounts-provider";
 import type { SessionStatus, SuiteAccount } from "../src/shell/session/types";
 import { deferred, h } from "./drive-ui-dom";
@@ -41,6 +43,10 @@ vi.mock("../src/shell/notifications/pod-source", async (original) => {
   const actual = await original<typeof import("../src/shell/notifications/pod-source")>();
   return { ...actual, createPodNotificationSource: vi.fn(actual.createPodNotificationSource) };
 });
+
+vi.mock("../src/shell/notifications/request-source", () => ({
+  createAccessRequestSource: vi.fn(() => ({ id: "requests-fixture", list: async () => [] })),
+}));
 
 // Agent reader behavior is covered independently; these tests isolate the inbox/session seam.
 vi.mock("../src/shell/notifications/agent-source", () => ({
@@ -393,4 +399,23 @@ it("keeps local notifications available when the pod source fails", async () => 
   expect(screen.getByTestId("error").textContent).toBe(
     "Couldn't load all notifications. Try again.",
   );
+});
+
+it("reads access requests with a credential-free fetch for profiles outside the storage (sst-cfb6)", async () => {
+  render(
+    h(CapabilityProvider, {
+      capabilities: { accessRequests: true },
+      children: tree(),
+    }),
+  );
+  await waitFor(() => expect(createAccessRequestSource).toHaveBeenCalled());
+  const options = vi.mocked(createAccessRequestSource).mock.calls.at(-1)?.[0];
+  expect(options).toMatchObject({ webId: alice.webId, storageUrl: alice.storageUrl });
+  const network = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response());
+  await options?.publicFetch?.("https://profiles.example/owner", { method: "GET" });
+  expect(network).toHaveBeenCalledExactlyOnceWith("https://profiles.example/owner", {
+    method: "GET",
+    credentials: "omit",
+  });
+  expect(options?.publicFetch).not.toBe(options?.fetch);
 });

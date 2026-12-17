@@ -63,7 +63,15 @@ export class WacSharingAdapter implements SharingAdapter {
   /** The comments ACL belongs to one document, so an adapter with one serves only that URL. */
   private boundUrl: string | undefined;
   private queue: Promise<unknown> = Promise.resolve();
-  constructor(private options: { fetch?: typeof fetch; webId: string; commentsUrl?: string }) {
+  constructor(
+    private options: {
+      fetch?: typeof fetch;
+      webId: string;
+      commentsUrl?: string;
+      /** Credential-free reads of an owner profile or inbox outside the resource's storage. */
+      publicFetch?: typeof fetch | undefined;
+    },
+  ) {
     this.fetch = refuseRedirects(options.fetch ?? globalThis.fetch);
     // Commenter Append is safe only on a container whose members inherit Read alone.
     if (options.commentsUrl !== undefined && !isContainerUrl(this.url(options.commentsUrl)))
@@ -80,6 +88,7 @@ export class WacSharingAdapter implements SharingAdapter {
     return createAccessRequestSender({
       fetch: this.fetch,
       webId: this.options.webId,
+      publicFetch: this.options.publicFetch,
     })(url, req);
   }
   private url(value: string) {
@@ -194,7 +203,10 @@ export class WacSharingAdapter implements SharingAdapter {
     select: (selection: SharingSelection) => SharingSelection,
     opts?: ShareWriteOptions,
   ) {
+    const signal = opts?.signal;
     const pending = this.queue.then(async () => {
+      // A write the dialog gave up on while it waited in the queue never starts.
+      signal?.throwIfAborted();
       const snapshot = this.snapshots.get(url);
       if (!snapshot) throw new ShareError("unsupported");
       if (snapshot.state.readOnly === "offline") throw new ShareError("network");
@@ -263,10 +275,12 @@ export class WacSharingAdapter implements SharingAdapter {
       );
       try {
         for (const { doc, body } of writes) {
+          signal?.throwIfAborted();
           const response = await this.fetch(doc.source, {
             method: "PUT",
             headers: { "content-type": "text/turtle", "if-match": doc.etag as string },
             body,
+            ...(signal ? { signal } : {}),
           });
           if (response.status === 412) throw new ShareError("conflict");
           await this.check(response);

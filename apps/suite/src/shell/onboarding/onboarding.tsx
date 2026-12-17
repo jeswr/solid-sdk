@@ -225,9 +225,10 @@ const THEMES = [
 
 function YoursStep({ account, profile }: { account: SuiteAccount; profile: ProfileEditor }) {
   const theme = usePreferences("theme");
+  const { updateAccountDisplay } = useAccounts();
   const [name, setName] = useState(account.name);
   const [status, setStatus] = useState("");
-  const save = async (task: Promise<void> | undefined, done: string) => {
+  const save = async (task: Promise<unknown> | undefined, done: string) => {
     if (!task) return;
     setStatus("Saving…");
     try {
@@ -254,7 +255,13 @@ function YoursStep({ account, profile }: { account: SuiteAccount; profile: Profi
             onBlur={() => {
               const trimmed = name.trim();
               if (trimmed && trimmed !== account.name)
-                void save(profile.saveName?.(trimmed), "Name saved");
+                void save(
+                  // The account menu shows the new name at once, not after the next sign-in.
+                  profile
+                    .saveName?.(trimmed)
+                    .then(() => updateAccountDisplay?.(account.id, { name: trimmed })),
+                  "Name saved",
+                );
             }}
           />
           <Label htmlFor="onboarding-photo">Photo</Label>
@@ -264,7 +271,13 @@ function YoursStep({ account, profile }: { account: SuiteAccount; profile: Profi
             accept="image/*"
             onChange={(event) => {
               const file = event.target.files?.[0];
-              if (file) void save(profile.uploadPhoto?.(file), "Photo saved");
+              if (file)
+                void save(
+                  profile
+                    .uploadPhoto?.(file)
+                    .then((photoUrl) => updateAccountDisplay?.(account.id, { photoUrl })),
+                  "Photo saved",
+                );
             }}
           />
         </div>

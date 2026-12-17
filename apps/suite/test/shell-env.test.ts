@@ -115,6 +115,38 @@ describe("shell environment", () => {
       expect((error as SuiteEnvError).fields).toEqual(Object.keys(record));
     }
   });
+  it("allows a loopback plain-HTTP identity provider in development only (sst-6d96)", () => {
+    for (const idp of [
+      "http://localhost:3000/",
+      "http://127.0.0.1:3000/",
+      "http://[::1]:3000/",
+      "http://css.localhost/",
+    ]) {
+      expect(
+        parseSuiteEnv({ NEXT_PUBLIC_SUITE_IDP: idp }, { development: true }).NEXT_PUBLIC_SUITE_IDP,
+      ).toBe(idp);
+      expect(() => parseSuiteEnv({ NEXT_PUBLIC_SUITE_IDP: idp })).toThrow(SuiteEnvError);
+    }
+    expect(
+      parseSuiteEnv({ NEXT_PUBLIC_SUITE_IDP: "https://id.example.org/" }, { development: true })
+        .NEXT_PUBLIC_SUITE_IDP,
+    ).toBe("https://id.example.org/");
+    for (const idp of ["http://example.org/", "http://localhost.example.org/", "ftp://localhost/"])
+      expect(() => parseSuiteEnv({ NEXT_PUBLIC_SUITE_IDP: idp }, { development: true })).toThrow(
+        SuiteEnvError,
+      );
+  });
+  it("reads the development flag from NODE_ENV", async () => {
+    vi.stubEnv("NODE_ENV", "development");
+    vi.stubEnv("NEXT_PUBLIC_SUITE_IDP", "http://localhost:3000/");
+    const dev = await import("../src/shell/lib/env");
+    expect(dev.suiteEnv().NEXT_PUBLIC_SUITE_IDP).toBe("http://localhost:3000/");
+    vi.resetModules();
+    vi.stubEnv("NODE_ENV", "production");
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const prod = await import("../src/shell/lib/env");
+    expect(prod.suiteEnv().NEXT_PUBLIC_SUITE_IDP).toBeUndefined();
+  });
   it("reads literal environment variables once", async () => {
     vi.stubEnv("NEXT_PUBLIC_SUITE_IDP", "https://id.example.org/");
     vi.stubEnv("NEXT_PUBLIC_SUITE_DEMO", "0");

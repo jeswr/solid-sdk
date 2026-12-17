@@ -9,7 +9,6 @@ import { Suspense, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { ChevronRight, ExternalLink, Eye, Loader2, ShieldCheck, Trash2 } from "lucide-react";
-import { toast } from "sonner";
 import { categoryById } from "@/lib/categories";
 import { deleteResource, nameFromUrl } from "@/lib/pod-data";
 import { ResourceDeleteError } from "@/lib/errors";
@@ -27,6 +26,7 @@ import {
   Card,
   CardContent,
   Skeleton,
+  toast,
 } from "@jeswr/suite-ui";
 
 export function ItemView({ categoryId }: { categoryId: string }) {

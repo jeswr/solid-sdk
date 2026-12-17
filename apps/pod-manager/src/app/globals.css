@@ -85,7 +85,8 @@
   --accent-foreground: oklch(0.31 0.05 215);
   --destructive: oklch(0.55 0.2 27);
   --border: oklch(0.91 0.012 220);
-  --input: oklch(0.9 0.012 220);
+  /* Control boundaries: at least 3:1 against background, card, popover and muted. */
+  --input: oklch(0.6 0.012 220);
   --ring: oklch(0.52 0.094 205);
   /* Category accents — derived hues for the data taxonomy, AA on their tints */
   --chart-1: oklch(0.56 0.1 200);
@@ -129,7 +130,7 @@
   --accent-foreground: oklch(0.94 0.02 200);
   --destructive: oklch(0.7 0.18 22);
   --border: oklch(1 0 0 / 10%);
-  --input: oklch(1 0 0 / 15%);
+  --input: oklch(1 0 0 / 40%);
   --ring: oklch(0.7 0.1 200);
   --chart-1: oklch(0.7 0.11 200);
   --chart-2: oklch(0.72 0.12 150);

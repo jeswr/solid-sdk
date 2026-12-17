@@ -37,23 +37,29 @@ interface LanguageChoice {
 const LanguageContext = createContext<LanguageChoice | null>(null);
 
 /**
- * A language picked on a signed-out page, kept for this tab only until an account signs in
- * here. It is separate from the device key, which also mirrors accounts, so that only a choice
- * the person made themselves while signed out can be adopted by an account.
+ * A language picked on a signed-out page, kept until an account signs in on this device (in this
+ * tab or another, such as the tab a sign-up link opens) and for at most half an hour. It is
+ * separate from the device key, which also mirrors accounts, so that only a choice the person
+ * made themselves while signed out can be adopted by an account.
  */
-export const SIGNED_OUT_LOCALE_KEY = "suite.locale.signed-out.v1";
+export const SIGNED_OUT_LOCALE_KEY = "suite.locale.signed-out.v2";
+export const SIGNED_OUT_PICK_MS = 30 * 60_000;
 function readSignedOutChoice(): Choice {
   try {
-    const stored = sessionStorage.getItem(SIGNED_OUT_LOCALE_KEY);
-    return isLocale(stored) ? stored : "";
+    const stored: unknown = JSON.parse(localStorage.getItem(SIGNED_OUT_LOCALE_KEY) ?? "null");
+    if (!stored || typeof stored !== "object") return "";
+    const { locale, at } = stored as { locale?: unknown; at?: unknown };
+    const age = typeof at === "number" ? Date.now() - at : Number.NaN;
+    return age >= 0 && age < SIGNED_OUT_PICK_MS && isLocale(locale) ? locale : "";
   } catch {
     return "";
   }
 }
 function writeSignedOutChoice(next: Choice): void {
   try {
-    if (next) sessionStorage.setItem(SIGNED_OUT_LOCALE_KEY, next);
-    else sessionStorage.removeItem(SIGNED_OUT_LOCALE_KEY);
+    if (next)
+      localStorage.setItem(SIGNED_OUT_LOCALE_KEY, JSON.stringify({ locale: next, at: Date.now() }));
+    else localStorage.removeItem(SIGNED_OUT_LOCALE_KEY);
   } catch {
     /* Blocked storage: the choice still applies to the signed-out page. */
   }
@@ -89,20 +95,27 @@ function DocumentLocale({ resolved }: { resolved: boolean }) {
  * before paint. A signed-in account's own preference is the only thing that decides its
  * language: an explicit choice wins, and an account that never chose (or chose Automatic)
  * follows the browser, never another account's choice. The one exception is a language the
- * person picked in this tab while signed out: an account that never chose adopts it once, at
- * sign-in. The device key is the signed-out and pre-hydration default only. It mirrors the
+ * person picked on this device while signed out, in the last half hour: an account that never
+ * chose adopts it once, when it signs in in a tab that was signed out (the sign-in page, or the
+ * tab a sign-up link opens). The device key is the signed-out and pre-hydration default only. It mirrors the
  * persisted active account's resolved choice (removed for Automatic), is rewritten on every
  * account switch, is ignored by cross-tab events while an account is active, and is cleared
  * when the last account signs out.
  */
 export function SuiteI18nProvider({ children }: { children: ReactNode }) {
   const { preferences, ready, update } = useAllPreferences();
-  const accountId = useAccounts().active?.id ?? "";
+  const accounts = useAccounts();
+  const accountId = accounts.active?.id ?? "";
   const [device, setDevice] = useState<Choice>("");
   const [languages, setLanguages] = useState<readonly string[]>([]);
   const [resolved, setResolved] = useState(false);
   const signedIn = useRef(false);
   signedIn.current = Boolean(accountId);
+  // Only a sign-in in this tab consumes a signed-out pick: a tab that settled signed out and then
+  // resolves an account. A reload or switch in a signed-in tab restores (loading, then ready)
+  // without ever being signed out, so it leaves a pick meant for a sign-in elsewhere alone.
+  const sawSignedOut = useRef(false);
+  if (!accountId && accounts.status === "signed-out") sawSignedOut.current = true;
   useLayoutEffect(() => {
     const browser = () =>
       setLanguages(navigator.languages ?? (navigator.language ? [navigator.language] : []));
@@ -133,9 +146,12 @@ export function SuiteI18nProvider({ children }: { children: ReactNode }) {
     if (account === null) return;
     // A choice made on the sign-in page is used once: adopted by an account that never chose,
     // dropped for one that has. The adopted value arrives as `account` and is mirrored then.
-    const picked = readSignedOutChoice();
-    writeSignedOutChoice("");
-    if (picked && account === "") return adopt.current(picked);
+    if (sawSignedOut.current) {
+      sawSignedOut.current = false;
+      const picked = readSignedOutChoice();
+      writeSignedOutChoice("");
+      if (picked && account === "") return adopt.current(picked);
+    }
     const tag = `${accountId}\n${account}`;
     if (tag === mirrored.current) return;
     mirrored.current = tag;

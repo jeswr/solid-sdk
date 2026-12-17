@@ -2,7 +2,7 @@
 // AUTHORED-BY Codex GPT-6
 "use client";
 import { useT } from "@jeswr/suite-i18n/react";
-import type { AppSlug } from "@jeswr/suite-ui";
+import { type AppSlug, LoadingSkeleton } from "@jeswr/suite-ui";
 import { type ComponentProps, lazy, type ReactNode, Suspense } from "react";
 import {
   SearchBox,
@@ -61,7 +61,8 @@ export function PodSessionGate({
 }: {
   loading: ReactNode;
   signedOut: ReactNode;
-  error: (cause: unknown) => ReactNode;
+  /** `mode` names the session kind that failed to open (demo pod or extension). */
+  error: (cause: unknown, mode: PodSession["mode"]) => ReactNode;
   children: (session: PodSession) => ReactNode;
 }) {
   const state = usePodSessionState();
@@ -71,7 +72,7 @@ export function PodSessionGate({
     case "signed-out":
       return signedOut;
     case "error":
-      return error(state.error);
+      return error(state.error, state.mode);
     case "ready":
       return children(state.session);
   }
@@ -90,7 +91,8 @@ export function AppFrame({
   if (!accounts) return <SuiteFrame {...props} />;
   const title = pageTitle ?? t(`apps.${props.app}`);
   return (
-    <Suspense>
+    // A cold load paints a placeholder while the shell chunk arrives (#620 F14).
+    <Suspense fallback={<LoadingSkeleton preset="list" label={t("common.loading")} />}>
       <Shell
         app={props.app}
         pageTitle={title}

@@ -139,9 +139,11 @@ it("shows approved waiting immediately, then rolls back if the signed approval c
   const view = await mount(f.tree(h(ApprovalsScreen, { id: "send-reply" })));
   await until(() => Boolean(view.host.querySelector("pre")));
   await act(() => click(button(view.host, "Approve")));
-  await until(() => Boolean(view.host.textContent?.includes("Approved (waiting for agent)")));
+  await until(() =>
+    Boolean(view.host.textContent?.includes("Approved — the agent will send within a minute")),
+  );
   expect(view.host.querySelector('[role="status"]')?.textContent).toContain(
-    "Approved (waiting for agent)",
+    "Approved — the agent will send within a minute",
   );
   expect(view.host.textContent?.match(/Approved/g)).toHaveLength(1);
   expect(button(view.host, "Stop the agent")).toBeDefined();
@@ -153,7 +155,7 @@ it("shows approved waiting immediately, then rolls back if the signed approval c
       (el) => el.textContent === "Approve" && !el.disabled,
     ),
   );
-  expect(view.host.textContent).not.toContain("Approved (waiting for agent)");
+  expect(view.host.textContent).not.toContain("Approved — the agent will send within a minute");
 });
 
 it("moves an expired request to Activity on the clock without writing audit records", async () => {

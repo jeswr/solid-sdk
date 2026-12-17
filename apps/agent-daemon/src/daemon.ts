@@ -3,6 +3,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-c)
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-80b)
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-80f)
+// AUTHORED-BY Claude Opus 5.5 (L2 S1)
 import { AuditHeadChangedError, type AuditRecord, verifyLedger } from "@jeswr/agent-audit";
 import { linkedGateHead } from "@jeswr/agent-audit/verify";
 import {
@@ -34,6 +35,7 @@ import { createNotifications, type Subscription, type Timers } from "@jeswr/pod-
 import { createPodClient } from "@jeswr/storage-client";
 import { z } from "zod";
 import { createConnectorsJob } from "./connectors.js";
+import { createConversationWatcher } from "./conversations.js";
 import {
   type Gate,
   type GateVerdict,
@@ -203,7 +205,17 @@ export function createDaemon(o: DaemonOptions): Daemon {
   )
     throw new Error("Invalid ingest bounds");
   const identity = { owner: o.ownerWebId, agent: o.agentWebId };
-  const append = async (record: AuditRecord) => {
+  /** Audit and gate failures: they end the session even where other errors are contained. */
+  const fatalErrors = new WeakSet<object>();
+  const fatal = (error: unknown) => {
+    if (typeof error === "object" && error !== null) fatalErrors.add(error);
+    return error;
+  };
+  const append = (record: AuditRecord) =>
+    appendAudit(record).catch((error) => {
+      throw fatal(error);
+    });
+  const appendAudit = async (record: AuditRecord) => {
     const evidence = { ...record, ...identity };
     const existing = o.audit
       .entries()
@@ -375,6 +387,135 @@ export function createDaemon(o: DaemonOptions): Daemon {
       }
     });
   }
+  /**
+   * Gate, project, audit and publish one cached result's proposals: the single path for every
+   * proposal, whether it came from a channel message or an owner conversation turn.
+   * Returns the finalised result, which is durable before any proposal or audit is published.
+   */
+  async function publish(
+    key: string,
+    cached: ProposalResult,
+    task: TaskContext,
+    gate: SessionGate,
+  ): Promise<ProposalResult> {
+    let result = cached;
+    const entries = [];
+    const refused = [...(result.refused ?? [])];
+    for (const proposal of result.proposals) {
+      let entry: Awaited<ReturnType<DaemonOptions["project"]>>;
+      let signed: ReturnType<Gate["release"]> | undefined;
+      let audited: ReturnType<Gate["release"]> | undefined;
+      let gateRelease: Extract<ProposalRelease, { ok: true }> | undefined;
+      // Private copies: the projector can mutate every object it is handed.
+      const draft = structuredClone(proposal);
+      let released: ProposalRelease | undefined;
+      const keep = (result: ProposalRelease) => {
+        released ??= structuredClone(result);
+      };
+      const taskFields = { taskId: task.taskId, conversation: task.conversation };
+      const recordRelease = (result: Awaited<ReturnType<Gate["release"]>>) =>
+        recordGate(gate, { ...outboundAuditDecision(proposal, result), ...taskFields }).then(
+          () => result,
+        );
+      gate.setReleaseAudit?.({
+        proposalDigest: digestOf(proposal),
+        task: taskFields,
+        record(result) {
+          if (audited) throw new Error("Outbox gate release mismatch");
+          keep(result);
+          audited = recordRelease(result);
+          return audited;
+        },
+      });
+      const sign = () => {
+        signed ??= inGateOrder(async () => {
+          const result = await gate.release(proposal);
+          keep(result);
+          return audited ?? recordRelease(result);
+        }).then((result) => structuredClone(result));
+        return signed;
+      };
+      try {
+        // Snapshot the entry before any await lets the projector change it.
+        entry = structuredClone(await o.project(proposal, sign));
+        await signed;
+        await audited;
+        const release = released as ProposalRelease | undefined;
+        if (!release?.ok || entry.renderable.compactJws !== release.renderable.compactJws)
+          throw new Error("Outbox gate release mismatch");
+        gateRelease = release;
+      } catch (error) {
+        // Surface a failed audit even if a projector converts it to a typed refusal.
+        try {
+          await signed;
+          await audited;
+        } catch (failure) {
+          throw fatal(failure);
+        }
+        // Gate release, its audit and the projection that signs stay fatal.
+        if (!(error instanceof ProposalRefusedError)) throw fatal(error);
+        refused.push({ id: proposal.id, reason: error.reason });
+        continue;
+      } finally {
+        gate.setReleaseAudit?.(undefined);
+      }
+      // The projector supplies only the preview and the terms digest. The intent (binding,
+      // target, recipient, amount, purpose) and validity are the ones the gate released.
+      // Fatal like the release mismatch above: a projector that changes released terms after
+      // the gate signed is a broken host, not a pod blip to retry.
+      if (canonicalJson(projectedTerms(entry.proposal)) !== canonicalJson(projectedTerms(draft)))
+        throw fatal(new Error("Outbox proposal mismatch"));
+      if (entry.proposal.intent.termsDigest !== digestOf(proposalApprovalTerms(entry)))
+        throw fatal(new Error("Outbox terms digest mismatch"));
+      // CORE-OUT-7: the owner approves the gate's own summary and the exact channel preview
+      // on every channel, including plain channels that carry no signed envelope.
+      const preview =
+        gateRelease && (await expectedPreview(entry, gateRelease).catch(() => undefined));
+      if (preview === undefined || preview !== entry.proposal.renderedPreview) {
+        refused.push({ id: proposal.id, reason: "preview-mismatch" });
+        continue;
+      }
+      entries.push(entry);
+    }
+    result = checkedProposalResult({
+      calls: result.calls,
+      proposals: entries.map((entry) => entry.proposal),
+      ...(refused.length > 0 && { refused }),
+      ...(result.reply && { reply: result.reply }),
+    });
+    // Publish only the finalized proposals returned by the trusted outbox projection.
+    // Keep the original result durable until this replacement succeeds, so retries
+    // retain model-call and proposal identities even if projection or fsync fails.
+    await o.proposalResults.put(key, result);
+    const proposalIds = [...result.proposals, ...refused].map(({ id }) => id);
+    await calls(result.calls, task, proposalIds.length === 1 ? proposalIds[0] : undefined);
+    for (const { id, reason } of refused) {
+      await append({
+        type: "decision",
+        id: `urn:sha256:${digestOf({ proposal: id, task: task.taskId, event: "gate-refusal" }).slice(8)}`,
+        proposal: id,
+        status: "refused",
+        reason: /^[a-z][a-z0-9-]{0,63}$/.test(reason) ? reason : "gate-refused",
+        ...task,
+      });
+    }
+    for (const entry of entries) {
+      const proposal = entry.proposal;
+      if (o.workspace.proposalLocation(proposal.id) === proposal.id)
+        await o.workspace.proposal(proposal);
+      else await o.workspace.confirmLegacyProposal(proposal);
+      const terms = proposalApprovalTerms(entry);
+      await append({
+        type: "proposal",
+        id: proposal.id,
+        proposal: proposal.id,
+        terms,
+        termsDigest: digestOf(terms),
+        ...task,
+      });
+    }
+    return result;
+  }
   async function accountPass(account: DaemonAccount, gate: SessionGate) {
     const cursor = await o.checkpoints.get(account.id);
     const batch = await account.binding.ingest.list({ id: account.id }, cursor, limits);
@@ -543,113 +684,7 @@ export function createDaemon(o: DaemonOptions): Daemon {
         // No proposal or model-call evidence may escape before its replay data is durable.
         await o.proposalResults.put(key, result);
       }
-      const entries = [];
-      const refused = [...(result.refused ?? [])];
-      for (const proposal of result.proposals) {
-        let entry: Awaited<ReturnType<DaemonOptions["project"]>>;
-        let signed: ReturnType<Gate["release"]> | undefined;
-        let audited: ReturnType<Gate["release"]> | undefined;
-        let gateRelease: Extract<ProposalRelease, { ok: true }> | undefined;
-        // Private copies: the projector can mutate every object it is handed.
-        const draft = structuredClone(proposal);
-        let released: ProposalRelease | undefined;
-        const keep = (result: ProposalRelease) => {
-          released ??= structuredClone(result);
-        };
-        const taskFields = { taskId: task.taskId, conversation: task.conversation };
-        const recordRelease = (result: Awaited<ReturnType<Gate["release"]>>) =>
-          recordGate(gate, { ...outboundAuditDecision(proposal, result), ...taskFields }).then(
-            () => result,
-          );
-        gate.setReleaseAudit?.({
-          proposalDigest: digestOf(proposal),
-          task: taskFields,
-          record(result) {
-            if (audited) throw new Error("Outbox gate release mismatch");
-            keep(result);
-            audited = recordRelease(result);
-            return audited;
-          },
-        });
-        const sign = () => {
-          signed ??= inGateOrder(async () => {
-            const result = await gate.release(proposal);
-            keep(result);
-            return audited ?? recordRelease(result);
-          }).then((result) => structuredClone(result));
-          return signed;
-        };
-        try {
-          // Snapshot the entry before any await lets the projector change it.
-          entry = structuredClone(await o.project(proposal, sign));
-          await signed;
-          await audited;
-          const release = released as ProposalRelease | undefined;
-          if (!release?.ok || entry.renderable.compactJws !== release.renderable.compactJws)
-            throw new Error("Outbox gate release mismatch");
-          gateRelease = release;
-        } catch (error) {
-          // Surface a failed audit even if a projector converts it to a typed refusal.
-          await signed;
-          await audited;
-          if (!(error instanceof ProposalRefusedError)) throw error;
-          refused.push({ id: proposal.id, reason: error.reason });
-          continue;
-        } finally {
-          gate.setReleaseAudit?.(undefined);
-        }
-        // The projector supplies only the preview and the terms digest. The intent (binding,
-        // target, recipient, amount, purpose) and validity are the ones the gate released.
-        if (canonicalJson(projectedTerms(entry.proposal)) !== canonicalJson(projectedTerms(draft)))
-          throw new Error("Outbox proposal mismatch");
-        if (entry.proposal.intent.termsDigest !== digestOf(proposalApprovalTerms(entry)))
-          throw new Error("Outbox terms digest mismatch");
-        // CORE-OUT-7: the owner approves the gate's own summary and the exact channel preview
-        // on every channel, including plain channels that carry no signed envelope.
-        const preview =
-          gateRelease && (await expectedPreview(entry, gateRelease).catch(() => undefined));
-        if (preview === undefined || preview !== entry.proposal.renderedPreview) {
-          refused.push({ id: proposal.id, reason: "preview-mismatch" });
-          continue;
-        }
-        entries.push(entry);
-      }
-      result = checkedProposalResult({
-        calls: result.calls,
-        proposals: entries.map((entry) => entry.proposal),
-        ...(refused.length > 0 && { refused }),
-      });
-      // Publish only the finalized proposals returned by the trusted outbox projection.
-      // Keep the original result durable until this replacement succeeds, so retries
-      // retain model-call and proposal identities even if projection or fsync fails.
-      await o.proposalResults.put(key, result);
-      const proposalIds = [...result.proposals, ...refused].map(({ id }) => id);
-      await calls(result.calls, task, proposalIds.length === 1 ? proposalIds[0] : undefined);
-      for (const { id, reason } of refused) {
-        await append({
-          type: "decision",
-          id: `urn:sha256:${digestOf({ proposal: id, task: task.taskId, event: "gate-refusal" }).slice(8)}`,
-          proposal: id,
-          status: "refused",
-          reason: /^[a-z][a-z0-9-]{0,63}$/.test(reason) ? reason : "gate-refused",
-          ...task,
-        });
-      }
-      for (const entry of entries) {
-        const proposal = entry.proposal;
-        if (o.workspace.proposalLocation(proposal.id) === proposal.id)
-          await o.workspace.proposal(proposal);
-        else await o.workspace.confirmLegacyProposal(proposal);
-        const terms = proposalApprovalTerms(entry);
-        await append({
-          type: "proposal",
-          id: proposal.id,
-          proposal: proposal.id,
-          terms,
-          termsDigest: digestOf(terms),
-          ...task,
-        });
-      }
+      await publish(key, result, task, gate);
     }
     await o.checkpoints.put(account.id, batch.next);
   }
@@ -675,6 +710,15 @@ export function createDaemon(o: DaemonOptions): Daemon {
       : connectorController.signal;
     let connectorTask: Promise<void> = Promise.resolve();
     const disposers: (() => void)[] = [];
+    let conversations: ReturnType<typeof createConversationWatcher> | undefined;
+    // A conversation notification ends the loop's pause early, so a turn waits for no poll.
+    let woken = false;
+    let wakeUp: (() => void) | undefined;
+    const wake = () => {
+      if (!conversations) return;
+      woken = true;
+      wakeUp?.();
+    };
     /** One connectors pass, bounded by the job's run limit (it cannot hold the lease). */
     const connectorPass = async (job: NonNullable<DaemonOptions["connectors"]>) => {
       if (signal?.aborted) return;
@@ -766,22 +810,52 @@ export function createDaemon(o: DaemonOptions): Daemon {
       await o.workspace.initialize();
       recordingGate = gate;
       await o.workspace.introduce(o.agentWebId);
+      // Owner conversation turns, answered in the loop so their proposals stay in gate order.
+      const converse = o.gateway.proposer.converse?.bind(o.gateway.proposer);
+      conversations =
+        converse &&
+        createConversationWatcher({
+          workspace: o.workspace,
+          ownerWebId: o.ownerWebId,
+          agentWebId: o.agentWebId,
+          converse,
+          proposerContext,
+          results: o.proposalResults,
+          ...(o.conversationMemory && { memory: o.conversationMemory }),
+          running: async () => (await o.executor.status()) !== "stopped",
+          publish: (key, result, task) => publish(key, result, task, gate),
+          recordCalls: (records, task) => calls(records, task),
+          append,
+          now,
+          ...(o.log && { log: o.log }),
+          fatal: (error) => typeof error === "object" && error !== null && fatalErrors.has(error),
+        });
       if (signal) {
         try {
           subscription = await o.notifications.subscribe(
-            [o.workspace.url("control/"), o.workspace.url("approvals/")],
+            [
+              o.workspace.url("control/"),
+              o.workspace.url("approvals/"),
+              ...(conversations ? [o.workspace.url("conversations/")] : []),
+            ],
             { pollIntervalMs: POLL_MS, signal },
           );
           disposers.push(
             subscription.on("change", (change) => {
               if (o.workspace.within(change.object, "approvals/")) invalidate("approval");
               if (o.workspace.within(change.object, "control/")) invalidate("control");
+              if (o.workspace.within(change.object, "conversations/")) {
+                conversations?.invalidate(change.object);
+                wake();
+              }
             }),
           );
           disposers.push(
             subscription.on("resync", () => {
               invalidate("control");
               invalidate("approval");
+              conversations?.invalidate();
+              wake();
             }),
           );
           disposers.push(
@@ -816,6 +890,8 @@ export function createDaemon(o: DaemonOptions): Daemon {
           await accountPass(account, gate);
           due.set(account.id, now() + pollInterval(account.category));
         }
+        woken = false;
+        if (conversations && !fault && !signal?.aborted) await conversations.pass();
         await authority;
         await sealing;
         if (fault) throw sealFailure ?? new Error("Authority reconciliation failed");
@@ -835,7 +911,12 @@ export function createDaemon(o: DaemonOptions): Daemon {
           ),
           signal,
           timers,
+          (finish) => {
+            wakeUp = woken ? undefined : finish;
+            if (woken) finish();
+          },
         );
+        wakeUp = undefined;
       } while (!signal.aborted);
     } finally {
       stopped = true;
@@ -869,7 +950,12 @@ export function createDaemon(o: DaemonOptions): Daemon {
   }
   return { once: (signal) => session(false, signal), run: (signal) => session(true, signal) };
 }
-function pause(ms: number, signal: AbortSignal, timers: Timers): Promise<void> {
+function pause(
+  ms: number,
+  signal: AbortSignal,
+  timers: Timers,
+  onWake?: (finish: () => void) => void,
+): Promise<void> {
   return new Promise((resolve) => {
     const finish = () => {
       timers.clearTimeout(handle);
@@ -878,6 +964,7 @@ function pause(ms: number, signal: AbortSignal, timers: Timers): Promise<void> {
     };
     const handle = timers.setTimeout(finish, ms);
     signal.addEventListener("abort", finish, { once: true });
+    onWake?.(finish);
     if (signal.aborted) finish();
   });
 }

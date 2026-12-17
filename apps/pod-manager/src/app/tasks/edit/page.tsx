@@ -12,7 +12,6 @@ import { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { ChevronRight, Loader2, Save, Trash2 } from "lucide-react";
-import { toast } from "sonner";
 import { tasksStore, type Task, type TaskPriority } from "@/lib/tasks";
 import { useStore, useItem } from "@/components/use-productivity";
 import { ErrorState } from "@/components/states";
@@ -25,6 +24,7 @@ import {
   Label,
   Skeleton,
   Textarea,
+  toast,
 } from "@jeswr/suite-ui";
 
 const PRIORITIES: { value: TaskPriority; label: string }[] = [

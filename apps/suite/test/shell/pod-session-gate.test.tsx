@@ -80,7 +80,7 @@ describe("PodSessionGate", () => {
     const cause = new Error("Cannot open pod");
     state.current = { status: "error", mode: "solid", error: cause };
     rerender(view());
-    expect(error).toHaveBeenCalledWith(cause);
+    expect(error).toHaveBeenCalledWith(cause, "solid");
     expect(screen.getByText("Error: Cannot open pod")).toBeTruthy();
     const session = { displayName: "Fictional account" } as PodSession;
     state.current = { status: "ready", session };

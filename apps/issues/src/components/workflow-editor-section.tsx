@@ -2,7 +2,6 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { toast } from "sonner";
 import { Repository } from "@/lib/repository";
 import type { WorkflowDef } from "@/lib/issue";
 import {
@@ -38,6 +37,7 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
+  toast,
 } from "@jeswr/suite-ui";
 import { AlertTriangle, ArrowDown, ArrowUp, Check, GitBranch, Loader2, Plus, X } from "lucide-react";
 

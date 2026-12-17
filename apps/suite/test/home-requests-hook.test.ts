@@ -11,11 +11,13 @@ const mocks = vi.hoisted(() => ({
   decide: vi.fn(),
   shares: vi.fn(),
   preview: vi.fn(),
+  inbox: vi.fn(),
 }));
 vi.mock("../src/apps/home/components/home-app", () => ({ useHomeSession: () => mocks.session }));
 vi.mock("@jeswr/pod-access/requests-solid", async (original) => ({
   ...(await original<Record<string, unknown>>()),
   listRequests: mocks.list,
+  requestsInbox: mocks.inbox,
   decide: mocks.decide,
   previewDecision: mocks.preview,
 }));
@@ -77,6 +79,7 @@ function session(overrides: Partial<PodSession> = {}): PodSession {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.inbox.mockResolvedValue(`${ROOT}inbox/`);
   mocks.session = session();
   mocks.list.mockResolvedValue([pending, decided, { id: `${ROOT}inbox/x`, status: "unreadable" }]);
   mocks.shares.mockResolvedValue(new Set());
@@ -92,6 +95,7 @@ it("lists with the session's fetch and splits pending, decided and unreadable", 
     fetch: mocks.session.fetch,
     webId: `${ROOT}profile#me`,
     storage: ROOT,
+    inbox: `${ROOT}inbox/`,
   });
 });
 

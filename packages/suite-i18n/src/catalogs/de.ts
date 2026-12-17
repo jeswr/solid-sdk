@@ -165,6 +165,7 @@ export const de = {
     automatic: "Browsersprache verwenden",
     saved: "Gespeichert",
     visitOnly: "Änderungen werden nur für diesen Besuch gespeichert",
+    legacyReview: "Nachlassplan prüfen",
   },
   appearance: {
     theme: "Design",
@@ -249,6 +250,11 @@ export const de = {
     unread:
       "{count, plural, one {Benachrichtigungen, # ungelesen} other {Benachrichtigungen, # ungelesen}}",
     "new": "{count, plural, one {# neue Benachrichtigung} other {# neue Benachrichtigungen}}",
+    summary: "Zusammenfassung",
+    yourAgent: "Dein Agent",
+    omitted:
+      "{count, plural, one {# weitere Benachrichtigung in der Ablage} other {# weitere Benachrichtigungen in der Ablage}}",
+    summaryMarkAll: "Alle als gelesen markieren",
   },
   navigation: {
     apps: "Apps",
@@ -285,6 +291,16 @@ export const de = {
   startup: {
     title: "Update erforderlich",
     body: "Der Web-Ansicht dieses Geräts fehlen Funktionen, die Solid Suite für eine sichere Anmeldung braucht. Aktualisiere das System (und unter Android auch Android System WebView) und öffne die App dann erneut.",
+    signInAgain: "Melde dich erneut an, um fortzufahren",
+  },
+  shortcuts: {
+    title: "Tastenkürzel",
+    description: "Tastenkürzel pausieren, während du tippst. Befehlskürzel funktionieren überall.",
+    find: "Tastenkürzel suchen",
+    action: "Aktion",
+    keys: "Tasten",
+    empty: "Keine passenden Tastenkürzel",
+    characterKeys: "Einzeltasten-Kürzel verwenden (etwa / und g, dann d)",
   },
   common: {
     loading: "Wird geladen…",

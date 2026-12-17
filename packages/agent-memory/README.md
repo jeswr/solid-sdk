@@ -29,6 +29,10 @@ const proposal = await memory.proposeRemember({
     kind: "owner-conversation", source: conversationTurnUrl,
     quote: "I prefer afternoon meetings.",
   },
+  // Optional: the same key stages the same pending resource, so a caller that
+  // replays after a crash gets back what it staged (approval re-queued) instead
+  // of a second memory. Without it every call stages a new one.
+  idempotencyKey: ownerTurnDigest,
 });
 // The UI renders proposal.trig and signs proposal.id + proposal.termsDigest
 // with agent-mandate.issueApproval. The daemon then calls:

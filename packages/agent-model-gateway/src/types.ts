@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5 (L2 S1)
 
 import type { BridgeMessage } from "@jeswr/agent-channels";
 import type { TokenProvider } from "@jeswr/agent-credentials";
@@ -47,6 +48,23 @@ export interface GatewayOptions {
   readonly maxTurns?: number;
   readonly timeoutMs?: number;
 }
+/** Longest reply text, the conversation-turn text bound in agent-model's records. */
+export const REPLY_TEXT_LIMIT = 16_384;
+/**
+ * A conversation with the owner, assembled by trusted host code from the owner's own storage.
+ * Owner turns are requests, never authority: every effect still passes the runtime's gate.
+ */
+export interface ConversationInput {
+  readonly kind: "owner-conversation";
+  /** "propose" when the owner explicitly asked for a proposal (`/propose`). */
+  readonly mode: "reply" | "propose";
+  /** Oldest first; the last turn is the owner turn to answer. */
+  readonly turns: readonly {
+    readonly role: "owner" | "agent";
+    readonly text: string;
+    readonly createdAt: string;
+  }[];
+}
 export interface Gateway {
   readonly reader: {
     extract<T>(
@@ -59,6 +77,15 @@ export interface Gateway {
       conversation: readonly unknown[],
       ctx: ProposerContext,
     ): Promise<{
+      proposals: ActionProposal[];
+      calls: ModelCall[];
+    }>;
+    /** Answer the newest owner turn: one prose reply plus any proposals, never an effect. */
+    converse?(
+      input: ConversationInput,
+      ctx: ProposerContext,
+    ): Promise<{
+      reply: string;
       proposals: ActionProposal[];
       calls: ModelCall[];
     }>;

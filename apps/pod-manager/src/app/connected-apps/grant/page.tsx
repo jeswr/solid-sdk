@@ -17,7 +17,6 @@ import { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { AppWindow, ShieldCheck } from "lucide-react";
-import { toast } from "sonner";
 import { categoryIcon } from "@/components/category-icon";
 import { EmptyState, ErrorState } from "@/components/states";
 import {
@@ -37,6 +36,7 @@ import {
   Button,
   Checkbox,
   Skeleton,
+  toast,
 } from "@jeswr/suite-ui";
 
 const VALID_MODES: readonly AccessMode[] = ["read", "append", "write", "control"];

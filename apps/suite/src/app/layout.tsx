@@ -1,5 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
+
+import { INSTALL_PROMPT_BOOT_SCRIPT } from "@jeswr/suite-sdk/pwa-boot";
 import { onest, sourceCode, sourceSerif } from "@jeswr/suite-ui/fonts";
 import { oklchToHex, tokens } from "@jeswr/suite-ui/tokens";
 import type { Metadata, Viewport } from "next";
@@ -42,6 +44,13 @@ export const metadata: Metadata = {
 /** Sets lang/dir before hydration; the native build hashes this inline script into its CSP. */
 // biome-ignore lint/style/useNamingConvention: React's raw-HTML prop shape.
 const LOCALE_BOOT = { __html: LOCALE_BOOT_SCRIPT };
+/**
+ * Holds a `beforeinstallprompt` that fires before hydration for the providers' install-prompt
+ * store. Web only: the native app is installed already and never receives the event.
+ */
+// biome-ignore lint/style/useNamingConvention: React's raw-HTML prop shape.
+const INSTALL_PROMPT_BOOT = { __html: INSTALL_PROMPT_BOOT_SCRIPT };
+const native = process.env.NEXT_PUBLIC_SUITE_TARGET === "native";
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   const app = (
     <Providers environment={suiteEnv()}>
@@ -61,9 +70,13 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       <head>
         {/* biome-ignore lint/security/noDangerouslySetInnerHtml: a constant script from suite-i18n, no user input. */}
         <script dangerouslySetInnerHTML={LOCALE_BOOT} />
+        {native ? null : (
+          // biome-ignore lint/security/noDangerouslySetInnerHtml: a constant script from suite-sdk, no user input.
+          <script dangerouslySetInnerHTML={INSTALL_PROMPT_BOOT} />
+        )}
       </head>
       <body>
-        {process.env.NEXT_PUBLIC_SUITE_TARGET === "native" ? (
+        {native ? (
           // No provider (and so no session restore or pod-auth) runs before the startup check.
           <NativeStartupGate>{app}</NativeStartupGate>
         ) : (

@@ -1,5 +1,5 @@
 // AUTHORED-BY Claude Opus 5.5
-import type { AgentMemory, RememberProposal } from "@jeswr/agent-memory";
+import type { AgentMemory, RememberClaim, RememberProposal } from "@jeswr/agent-memory";
 import { isIri } from "@jeswr/agent-reference";
 
 /**
@@ -54,6 +54,33 @@ function refused(fact: string): boolean {
 }
 // At least one character that is not whitespace, a separator, a control or a format character.
 const VISIBLE = /[^\p{White_Space}\p{Z}\p{Cc}\p{Cf}]/u;
+
+/** Why a `/remember` fact is refused before anything is staged. */
+export type RememberFactRefusal = "empty" | "control" | "too-long";
+
+/**
+ * Check the trimmed text after `/remember`: `undefined` when it may be staged, otherwise why
+ * not (nothing visible, control or bidirectional-override characters, over
+ * MAX_REMEMBER_FACT_LENGTH code points). Every owner `/remember` path uses this check.
+ */
+export function checkRememberFact(fact: string): RememberFactRefusal | undefined {
+  if (!VISIBLE.test(fact)) return "empty";
+  if (refused(fact)) return "control";
+  if ([...fact].length > MAX_REMEMBER_FACT_LENGTH) return "too-long";
+  return undefined;
+}
+
+/**
+ * The claim an owner's `/remember <fact>` turn at `source` stages: a self-reported
+ * preference with property id `note`. Call only with a fact `checkRememberFact` accepted.
+ */
+export function rememberClaim(source: string, fact: string): RememberClaim {
+  return {
+    fact: { template: "preference", value: { propertyID: "note", value: fact } },
+    categories: ["pd:Preference"],
+    origin: { kind: "owner-conversation", source, quote: fact },
+  };
+}
 
 /**
  * A remember proposal was written to `memory/pending/` but the host's approval queue
@@ -127,19 +154,16 @@ export function createRememberCommand(options: RememberCommandOptions): Remember
         if (previous.text !== text) throw new Error("Turn text changed since it was remembered");
         return previous.proposal;
       }
-      const fact = FACT.exec(text)?.[1]?.trim();
-      if (!fact || !VISIBLE.test(fact)) throw new TypeError("Nothing to remember after /remember");
-      if (refused(fact))
+      const fact = FACT.exec(text)?.[1]?.trim() ?? "";
+      const refusal = checkRememberFact(fact);
+      if (refusal === "empty") throw new TypeError("Nothing to remember after /remember");
+      if (refusal === "control")
         throw new TypeError("A remembered fact must not contain control characters");
-      if ([...fact].length > MAX_REMEMBER_FACT_LENGTH)
+      if (refusal === "too-long")
         throw new RangeError(
           `A remembered fact must be at most ${MAX_REMEMBER_FACT_LENGTH} characters`,
         );
-      const proposal = memory.proposeRemember({
-        fact: { template: "preference", value: { propertyID: "note", value: fact } },
-        categories: ["pd:Preference"],
-        origin: { kind: "owner-conversation", source: url, quote: fact },
-      });
+      const proposal = memory.proposeRemember(rememberClaim(url, fact));
       const entry = { text, proposal, settled: false };
       seen.set(url, entry);
       proposal.then(

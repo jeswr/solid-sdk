@@ -32,7 +32,13 @@ export type {
   NotifyResult,
 } from "solid-agent-notify/client";
 
-export { createNotifyFetch, isLoopbackHostname, MAX_INBOX_ITEMS } from "solid-agent-notify/client";
+export {
+  createNotifyFetch,
+  /** The one direct-child rule for inbox members and other LDP container children. */
+  isInboxChild,
+  isLoopbackHostname,
+  MAX_INBOX_ITEMS,
+} from "solid-agent-notify/client";
 
 /** A reusable activity template. Supply the authenticated sender's WebID as actor at delivery. */
 export type NotificationDraft = Omit<NotifyActivity, "actor">;

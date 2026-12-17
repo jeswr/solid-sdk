@@ -15,13 +15,14 @@ import {
   Kbd,
   toast,
 } from "@jeswr/suite-ui";
+import { useCapabilities } from "@jeswr/suite-ui/sync";
 import { useEditor } from "@tiptap/react";
 import { BubbleMenu } from "@tiptap/react/menus";
 import { ySyncPluginKey } from "@tiptap/y-tiptap";
 import { ArrowLeft, ImagePlus, Star } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ChipEditorTools, suiteChipExtension } from "@/components/chips";
 import { SuiteFrame } from "@/components/interim-shell/suite-frame";
 import { SaveTemplateDialog } from "@/components/templates/save-template-dialog";
@@ -29,6 +30,8 @@ import { TemplatePicker } from "@/components/templates/template-picker";
 import { encodeRef } from "@/lib/refs";
 import type { PodSession } from "@/lib/session/pod-session";
 import { setDocumentTitle } from "../../../shell/lib/document-title";
+import { RequestAccess } from "../../../shell/share/request-access";
+import { accessRequestProps } from "../../../shell/share/request-props";
 import { editorActions } from "../editor/actions";
 import { copyDocument } from "../editor/copy";
 import { documentScopedFetch } from "../editor/document-fetch";
@@ -100,6 +103,13 @@ export function DocumentEditor({
   historyRoute?: boolean;
 }) {
   const { runtime, error, recover } = useDocument(session, resource);
+  // AUTHORED-BY Claude Opus 5.5: a 403 offers Request access only with the accessRequests
+  // capability (sst-cfb6); one adapter per session and document keeps the form's state.
+  const capabilities = useCapabilities();
+  const request = useMemo(
+    () => (resource ? accessRequestProps(session, resource, capabilities) : undefined),
+    [session, resource, capabilities],
+  );
   if (error) {
     const forbidden = error instanceof Error && "status" in error && error.status === 403;
     const missing =
@@ -117,6 +127,7 @@ export function DocumentEditor({
           }
         >
           {!missing && !forbidden && <Button onClick={recover}>Open last saved copy</Button>}
+          {forbidden && request?.caps.accessRequests && <RequestAccess {...request} />}
           <Button asChild variant="outline">
             <Link href="/docs">Go to Documents</Link>
           </Button>

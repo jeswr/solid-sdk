@@ -114,6 +114,15 @@ The owner must grant public read to the audit, mandate, approval, status and
 WebID key documents for anonymous verification. An auditor-specific private
 transport can instead be injected through the library API.
 
+The suite's "Share with an auditor" dialog takes the second route: it gives one
+auditor's account `acl:Read` (nothing more) on `agent/audit/`, `agent/mandates/`,
+`agent/proposals/` and `agent/approvals/`, and the auditor passes
+`runAuditCli(args, print, { fetch })` a transport signed in as their own account.
+The walk needs no agent or owner credential; the WebID profile stays public as
+usual. `test/css.test.ts` runs exactly that against an in-memory Community Solid
+Server: the audit fails for the auditor before the grant, passes after it, and
+still fails anonymously, for another account, and with one container unshared.
+
 `auditArtifact({ fetch, root, proposal, at?, ownerWebId?, webIdKeyResolver?,
 statusResolver? })` exposes the same walk. The optional owner pin is independent
 of trace assertions; otherwise the report identifies the verified issuer.
