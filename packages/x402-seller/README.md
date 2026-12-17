@@ -15,3 +15,14 @@ Set `confirmOnChain({ expected, txHash? })` to require independent evidence befo
 Shop receipts are Ed25519 compact JWSs under the `x402-onchain` v0.1 sketch. The receipt is an Answerable message in the JSON response body and echoes the signed order correlation. When available, `PAYMENT-RESPONSE` carries the standard unsigned facilitator response. The payer verifies the pinned shop signature and canonical USDC call independently of that response. Allowed confirmation depths are 1, 3, 6, 12 and 32, including the inclusion block. Base Sepolia sequencer depth does not establish L1 finality.
 
 Run `pnpm exec turbo run build --filter=@jeswr/x402-seller...` from the workspace root, then `pnpm --filter @jeswr/x402-seller test --maxWorkers=2`.
+
+## Known limit: one transfer, one order (test use only)
+
+The replay store is per instance. When an instance has no record of a signed
+authorization that has already settled, it confirms the transfer on chain and
+fulfils the order it was asked for. A payer who re-signs the order message with a
+new `orderId` and sends it to another instance can therefore receive a second
+order and receipt for the same transfer. A third party cannot do this, and the
+test shop sells nothing of value, so this is accepted for testnet use. Before any
+use with real money, bind the order id into what the payment authorizes or keep
+the replay store in shared storage.
