@@ -677,14 +677,13 @@ export function verifyDerivation(
   const declared = new Set(leaves(rule));
   if (d.inputs.some((input) => !declared.has(String((input as JsonObject).claimType))))
     return { ok: false, reason: "derivation-not-verified" };
-  if (
-    !qualifiersHold(
+  // Checked after who may derive, so a refused deriver keeps its own reason.
+  const qualified = () =>
+    qualifiersHold(
       rule,
       { period: statement.period, currency: statement.currency },
       (d.inputs as JsonObject[]).map((input) => input.currency),
-    )
-  )
-    return { ok: false, reason: "derivation-not-verified" };
+    );
   if (d.assurance === "attested") {
     if (
       !options.attestedDerivers?.some(
@@ -693,7 +692,7 @@ export function verifyDerivation(
       )
     )
       return { ok: false, reason: "source-not-authoritative" };
-    return digestOf(statement.value) === d.outputDigest
+    return digestOf(statement.value) === d.outputDigest && qualified()
       ? { ok: true, statement, inputs: [] }
       : { ok: false, reason: "derivation-not-verified" };
   }
@@ -710,7 +709,7 @@ export function verifyDerivation(
       )
     )
       return { ok: false, reason: "deriver-not-accepted" };
-    return digestOf(statement.value) === d.outputDigest
+    return digestOf(statement.value) === d.outputDigest && qualified()
       ? { ok: true, statement, inputs: [] }
       : { ok: false, reason: "derivation-not-verified" };
   }

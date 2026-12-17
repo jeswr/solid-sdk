@@ -303,6 +303,13 @@ it("by-source requires the source itself and the receiver's accepted rule", asyn
       ok: false,
       reason: "derivation-not-verified",
     });
+  // A refused deriver keeps its own reason, whatever the qualifiers.
+  expect(
+    verifyDerivation(
+      { ...without(result.statement, "currency"), issuer: "urn:someone-else" },
+      { ...options, rules },
+    ),
+  ).toMatchObject({ ok: false, reason: "deriver-not-accepted" });
 });
 
 it("an attested annualised figure keeps the period and currency its inputs declare", async () => {
