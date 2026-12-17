@@ -65,7 +65,9 @@ async function classifyAclTarget(
  * headers on HEAD/GET only), a HEAD's unambiguous `rel="acl"` / `acp:accessControl` links (and
  * their Link evidence) are added to the OPTIONS observation; nothing else from HEAD replaces it.
  * Reads permission headers even on a denied HEAD response. A single `rel="acl"` link without an
- * ACP `acp:accessControl` link is classified by requesting its target (see `aclLinkType`).
+ * ACP `acp:accessControl` link is classified by requesting its target (see `aclLinkType`). A
+ * `rel="acl"` link that only that supplementary HEAD supplied (OPTIONS had no WAC-Allow either)
+ * and whose target is `unverified` is dropped again: the OPTIONS observation alone decides.
  * LWS descriptions are authoritative; callers must only invoke this for Solid.
  */
 export async function probe(
@@ -83,6 +85,8 @@ export async function probe(
     if (options.signal?.aborted) throw error;
   }
   let result: ProbeResult;
+  // The OPTIONS observation, kept while a link that only HEAD supplied is still unclassified.
+  let fallback: ProbeResult | undefined;
   if (response?.ok) {
     result = await observe(url, response, now);
     if (!hasAccessLink(result)) {
@@ -95,6 +99,7 @@ export async function probe(
           head.acpLink !== undefined ||
           (head.aclLink !== undefined && head.aclLinkType !== "ambiguous")
         ) {
+          if (result.wacAllow === undefined) fallback = result;
           result = {
             ...result,
             ...(head.aclLink !== undefined && { aclLink: head.aclLink }),
@@ -120,6 +125,10 @@ export async function probe(
       ...result,
       aclLinkType: await classifyAclTarget(url, result.aclLink, transport),
     };
+    // A link only HEAD supplied, after an OPTIONS with no access link and no WAC-Allow, adds
+    // certainty only when its target was checked: unverified, the OPTIONS observation decides
+    // (dec16 delta N2), so a CSS 7.2 ACP pod whose ACR check failed is not read as WAC.
+    if (fallback !== undefined && result.aclLinkType === "unverified") return fallback;
   }
   return result;
 }

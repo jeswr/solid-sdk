@@ -8,6 +8,8 @@
 //   • PUT with `If-Match` (mismatch → 412) and `If-None-Match: *`
 //     (already-exists → 412); every successful PUT bumps the ETag
 //   • DELETE
+//   • `Last-Modified` from a stub clock that moves one second forward on every write (seed or
+//     PUT), so a later write always reads as newer, as on a server with one-second precision
 //   • `Link: <...>; rel="acl"` advertised on every non-.acl resource
 //   • auto-generated ldp:contains listings for container URLs (trailing "/")
 //     so ContainerDataset-based walks see a real tree
@@ -16,6 +18,8 @@ interface StoredResource {
   body: string;
   contentType: string;
   version: number;
+  /** Stub-clock time of the last write, in milliseconds. */
+  modified: number;
 }
 
 export interface PodStub {
@@ -65,6 +69,11 @@ function containerListing(url: string, resources: Map<string, StoredResource>): 
 export function createPodStub(initial: Record<string, string> = {}): PodStub {
   const resources = new Map<string, StoredResource>();
   const log: { method: string; url: string }[] = [];
+  let clock = Date.UTC(2026, 11, 1);
+  const tick = () => {
+    clock += 1000;
+    return clock;
+  };
 
   const stub: PodStub = {
     log,
@@ -74,6 +83,7 @@ export function createPodStub(initial: Record<string, string> = {}): PodStub {
         body: turtle,
         contentType,
         version: (existing?.version ?? 0) + 1,
+        modified: tick(),
       });
     },
     body: (url) => resources.get(url)?.body,
@@ -105,6 +115,7 @@ export function createPodStub(initial: Record<string, string> = {}): PodStub {
         if (r) {
           h.etag = makeEtag(r);
           h["content-type"] = r.contentType;
+          h["last-modified"] = new Date(r.modified).toUTCString();
         }
         if (!url.endsWith(".acl")) h.link = `<${url}.acl>; rel="acl"`;
         return h;
@@ -130,6 +141,7 @@ export function createPodStub(initial: Record<string, string> = {}): PodStub {
               body: listing,
               contentType: "text/turtle",
               version: 1,
+              modified: clock,
             };
             return new Response(method === "HEAD" ? null : listing, {
               status: 200,
@@ -159,6 +171,7 @@ export function createPodStub(initial: Record<string, string> = {}): PodStub {
           body,
           contentType: headers.get("content-type") ?? "text/turtle",
           version: (existing?.version ?? 0) + 1,
+          modified: tick(),
         };
         resources.set(url, next);
         return new Response(null, { status: existing ? 204 : 201, headers: baseHeaders(next) });

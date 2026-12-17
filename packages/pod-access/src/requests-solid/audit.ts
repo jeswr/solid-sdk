@@ -5,7 +5,11 @@
 // instances than their own rules asked for. This read-only audit finds the owner's decision records
 // pinned under that rule and says, per target, which role the class's own rules allow.
 
+import type { DatasetCore } from "@rdfjs/types";
+import { DataFactory } from "n3";
+import { ACL as ACL_NS, RDF as RDF_NS, RdfNode } from "../rdf.js";
 import { readAccessModes } from "../roles/client.js";
+import { readAccessDocuments } from "../roles/http.js";
 import type { Mode } from "../types.js";
 import { ROLE_MODES, recordsKey } from "./acl.js";
 import {
@@ -64,9 +68,13 @@ export interface ApprovalAuditTarget {
 }
 
 /**
- * Why an approval could not be checked against the current rule. `request-writable`: someone
- * other than the owner may change the request (or its container), or its access can't be read.
- * `grant-unreadable`: the grant or receipt record that would mark it revoked can't be read.
+ * Why an approval could not be checked against the current rule. `request-changed`: the request
+ * no longer matches the record, or the server does not show it is no newer than the record (its
+ * `Last-Modified` is later than the record's, or either is missing or unparsable), so it may have
+ * been rewritten, or deleted and re-created at its old URL, after the decision. `request-writable`:
+ * someone other than the owner may change the request (or its container), or its access can't
+ * be read. `grant-unreadable`: the grant or receipt record that would mark it revoked can't be
+ * read.
  */
 export type ApprovalAuditReason =
   | "invalid-record"
@@ -126,8 +134,10 @@ interface Checked {
  * is not sealed holds no decision record and yields no findings. Each record is matched to its
  * request by recomputing the record's address under the old and the current projection; records
  * that match neither, whose request is gone or unreadable, whose request (or its container) anyone
- * but the owner can change or whose access cannot be read, or that lack per-target class
- * provenance are reported `unverifiable`, never as safe. Cancellation propagates.
+ * but the owner can change or whose access cannot be read, whose request the server does not show
+ * as no newer than the record (`Last-Modified`), or that lack per-target class provenance are
+ * reported `unverifiable`, never as safe. Server timestamps are assumed honest. Cancellation
+ * propagates.
  */
 export async function auditClassApprovals(
   options: Pick<DecideOptions, "fetch" | "webId" | "storage" | "signal">,
@@ -193,9 +203,13 @@ async function checkRecord(
   let outcome: "approving" | "approved";
   // Validated before use; until then only what a fail-closed report can list is read from it.
   let snapshot: Snapshot;
+  // The server's time of the record's last write: for an `approved` record that is after the
+  // request's last write by decide() (the Approved status), which settles the record last.
+  let decided: number;
   try {
     const doc = await read(record, fetchFn);
     if (!doc) return undefined;
+    decided = httpTime(doc.headers);
     requestId = scoped(storage, values(doc.dataset, record, ACCM.requestRef)[0] ?? "");
     const stored = await readRecord(record, requestId, fetchFn);
     if (!stored || stored.outcome === "denied") return undefined;
@@ -236,6 +250,13 @@ async function checkRecord(
   // owner can change it (dec16 review M1).
   if (!(await ownerWritesOnly(requestId, owner, storage, fetchFn, signal)))
     return unchecked("request-writable");
+  // Who can write it now says nothing about the past: a request deleted (by the owner) and then
+  // re-created at its old URL by an agent with Append on the inbox, or written while someone else
+  // briefly could, would read as owner-only. Trust only a request the server shows is no newer
+  // than the decision record (dec16 delta review N1); a later, missing or unparsable time fails
+  // closed.
+  const changed = httpTime((resource as NonNullable<typeof resource>).headers);
+  if (!(changed <= decided)) return unchecked("request-changed");
   const entry = parsed.entry as RequestEntry;
   const requester = entry.requester;
   const current = JSON.stringify(entry.modesByType);
@@ -310,10 +331,18 @@ async function checkRecord(
   return { finding, ...(!revoked && outcome === "approved" && { allowed }) };
 }
 
+/** A response's `Last-Modified` in milliseconds; NaN when missing or unparsable. */
+function httpTime(headers: Headers): number {
+  const value = headers.get("last-modified");
+  return value === null ? Number.NaN : Date.parse(value);
+}
+
 /**
  * Whether only the owner can change the request: no one else holds Write, Append or Control on
- * it, nor Write or Control on its container (which could delete and recreate it). False when
- * either cannot be read.
+ * it, nor Write or Control on its container (which could delete and recreate it), nor Control at
+ * any scope in a WAC document either walk reads (which could grant them the rest). False when
+ * any of these cannot be read, when a WAC rule-shaped node lacks `rdf:type acl:Authorization`
+ * (a server that honours untyped rules would apply it unseen), or when no model is detected.
  */
 async function ownerWritesOnly(
   url: string,
@@ -328,15 +357,48 @@ async function ownerWritesOnly(
         !(row.agent.type === "webid" && row.agent.id === owner) &&
         row.modes.some((mode) => modes.includes(mode)),
     );
+  const controlled = async (resource: string) => {
+    const { model, documents } = await readAccessDocuments(resource, {
+      fetch: fetchFn,
+      root: storage,
+    });
+    if (model === "unknown") return true;
+    // ACP documents hold no `acl:` predicates; their effective rules are checked above.
+    return documents.some((document) => !ownerControlsOnly(document.dataset, owner));
+  };
+  const container = new URL(".", url).href;
   try {
     return (
       !(await others(url, ["write", "append", "control"])) &&
-      !(await others(new URL(".", url).href, ["write", "control"]))
+      !(await others(container, ["write", "control"])) &&
+      !(await controlled(url)) &&
+      !(await controlled(container))
     );
   } catch {
     signal?.throwIfAborted();
     return false;
   }
+}
+
+/**
+ * Whether a WAC document gives Control, at any scope, to no one but the owner (by WebID), and
+ * holds no rule-shaped node (any subject of an `acl:` predicate) without `rdf:type
+ * acl:Authorization`. A non-IRI agent value throws, which the caller reads as not owner-only.
+ */
+function ownerControlsOnly(dataset: DatasetCore, owner: string): boolean {
+  for (const quad of dataset) {
+    if (!quad.predicate.value.startsWith(ACL_NS)) continue;
+    const rule = new RdfNode(quad.subject, dataset, DataFactory);
+    if (!rule.iris(`${RDF_NS}type`).includes(`${ACL_NS}Authorization`)) return false;
+    if (!rule.iris(`${ACL_NS}mode`).includes(`${ACL_NS}Control`)) continue;
+    if (
+      rule.iris(`${ACL_NS}agentClass`).length > 0 ||
+      rule.iris(`${ACL_NS}agentGroup`).length > 0 ||
+      rule.iris(`${ACL_NS}agent`).some((agent) => agent !== owner)
+    )
+      return false;
+  }
+  return true;
 }
 
 function target(

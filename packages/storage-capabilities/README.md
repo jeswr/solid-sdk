@@ -114,7 +114,12 @@ same-origin target (`aclLinkType`). The classification only adds certainty: an
 `acp:AccessControlResource` type link on the target makes the model ACP (CSS 7.2 with ACP); a
 2xx/401/403 without one (`acl`), or a target that could not be checked (`unverified`: another
 origin, a redirect, a transport failure or another status such as 404/405/5xx), keeps the WAC
-reading a `rel="acl"` link always had. Only several distinct `rel="acl"` targets (`ambiguous`)
+reading a `rel="acl"` link always had, except for a link that only the supplementary HEAD supplied
+after an OPTIONS with neither an access link nor WAC-Allow: an `unverified` target drops that link
+again, so the OPTIONS observation decides (`unknown`), as before HEAD was consulted. A CSS 7.2 ACP
+pod whose ACR check fails is therefore `unknown`, never WAC; `capabilities()` caches that probe with
+the description until the description expires (its `Cache-Control` max-age, else one hour; a 304
+revalidation keeps it). Several distinct `rel="acl"` targets (`ambiguous`) also
 leave the model `unknown`. ACP is never reported without the type link or an `acp:accessControl`
 link. Denied HEAD responses can still supply observations. Run it only for Solid; LWS
 descriptions are authoritative. See "Feature flags" below for `deriveFeatures` and `capabilities()`.

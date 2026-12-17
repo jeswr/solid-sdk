@@ -171,7 +171,9 @@ export interface ProbeResult {
    * response named several distinct `rel="acl"` targets (none is requested). Absent when
    * nothing classified the link. Feature derivation reads `acr` as ACP and `ambiguous` as
    * unknown; every other value, or none, keeps the WAC reading of a `rel="acl"` link, so the
-   * classification only ever adds certainty.
+   * classification only ever adds certainty. A link that only the supplementary HEAD supplied
+   * (OPTIONS had no access link and no WAC-Allow) is dropped when `unverified`, so neither field
+   * is set and the OPTIONS observation alone decides.
    */
   readonly aclLinkType?: "acr" | "acl" | "unverified" | "ambiguous";
   /** Absolute target of Link rel="http://www.w3.org/ns/solid/acp#accessControl". */
