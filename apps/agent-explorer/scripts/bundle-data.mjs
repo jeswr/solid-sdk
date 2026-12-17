@@ -457,7 +457,7 @@ for (const f of readdirSync(dirname(outPath))) {
 }
 const contextDir = join(dirname(outPath), "contexts");
 mkdirSync(contextDir, { recursive: true });
-for (const file of ["v1.jsonld", "store-v1.jsonld", "odrl-v1.jsonld", "scenario-v1.jsonld"]) {
+for (const file of ["v1.jsonld", "store-v1.jsonld", "store-v1.1.jsonld", "odrl-v1.jsonld", "scenario-v1.jsonld"]) {
   copyFileSync(join(referenceRoot, "vocab/context", file), join(contextDir, file));
 }
 writeFileSync(outPath, out);

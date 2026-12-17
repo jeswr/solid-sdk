@@ -456,7 +456,7 @@ function bundleFixture(t) {
   }
   const contextPath = "packages/agent-reference/vocab/context";
   mkdirSync(join(repo, contextPath), { recursive: true });
-  for (const file of ["v1.jsonld", "store-v1.jsonld", "odrl-v1.jsonld", "scenario-v1.jsonld"]) {
+  for (const file of ["v1.jsonld", "store-v1.jsonld", "store-v1.1.jsonld", "odrl-v1.jsonld", "scenario-v1.jsonld"]) {
     copyFileSync(join(root, "../..", contextPath, file), join(repo, contextPath, file));
   }
   writeFileSync(join(repo, "packages/agent-reference/scenario-runs.json"), '{"paths":[]}');

@@ -53,21 +53,6 @@
       "@type": "@id"
     },
     "recordGate": "https://w3id.org/jeswr/awp#recordGate",
-    "recordMessage": {
-      "@id": "https://w3id.org/jeswr/awp#recordMessage",
-      "@type": "@id"
-    },
-    "recordMessageDigest": "https://w3id.org/jeswr/awp#recordMessageDigest",
-    "recordAction": {
-      "@id": "https://w3id.org/jeswr/awp#recordAction",
-      "@type": "@id"
-    },
-    "recordActionDigest": "https://w3id.org/jeswr/awp#recordActionDigest",
-    "recordRule": "https://w3id.org/jeswr/awp#recordRule",
-    "recordConfiguration": {
-      "@id": "https://w3id.org/jeswr/awp#recordConfiguration",
-      "@type": "@id"
-    },
     "recordChecks": {
       "@id": "https://w3id.org/jeswr/awp#recordChecks",
       "@type": "@id"
