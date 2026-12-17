@@ -5,6 +5,7 @@ import {
   createModelProxy,
   createUpstashStores,
   type FetchTransport,
+  type ModelParams,
 } from "@jeswr/agent-model-anthropic/proxy";
 
 export const modelPath = "/api/model";
@@ -26,6 +27,16 @@ function waitUntil(promise: Promise<void>) {
   if (typeof context?.waitUntil === "function") context.waitUntil(promise);
   else if (onVercel) throw new Error("Model proxy unavailable");
 }
+
+/**
+ * Server-owned thinking per model. claude-sonnet-5-5 runs adaptive thinking when the field is
+ * omitted; `between_tools` turns off up-front thinking within the 2,048-token output cap. The
+ * model still returns progress-update thinking blocks between tool calls, which the client
+ * echoes back and the proxy admits.
+ */
+const modelParams: Readonly<Record<string, ModelParams>> = {
+  "claude-sonnet-5-5": { thinking: { type: "between_tools" } },
+};
 
 function invalidConfiguration(): never {
   throw new Error("Model proxy unavailable");
@@ -88,6 +99,7 @@ function configure(env: NodeJS.ProcessEnv) {
       },
     };
 
+    const params = Object.hasOwn(modelParams, model) ? modelParams[model] : undefined;
     const fetch = globalThis.fetch.bind(globalThis);
     const stores = configureStores(env, fetch);
     if (!stores) return undefined;
@@ -98,6 +110,7 @@ function configure(env: NodeJS.ProcessEnv) {
       waitUntil,
       allowedOrigins,
       allowedModels: [model],
+      ...(params ? { modelParams: { [model]: params } } : {}),
       maxBodyBytes,
       maxTokensCap: 2048,
       maxInFlight: 8,

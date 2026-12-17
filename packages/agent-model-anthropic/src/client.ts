@@ -37,7 +37,7 @@ export type SampleFn = (
 ) => Promise<{ text: string }>;
 
 /** Default Anthropic Messages model. The hosting proxy must allow the selected model. */
-export const DEFAULT_MODEL = "claude-sonnet-4-6";
+export const DEFAULT_MODEL = "claude-sonnet-5-5";
 
 export interface ProxySampleOptions {
   endpoint: string | URL;
@@ -112,6 +112,17 @@ async function readStream(response: Response, emit: EmitText, signal?: AbortSign
           block.text = textIn(block) + event.delta.text;
           emit(event.delta.text);
         }
+        // Thinking blocks go back unchanged in the next turn, so keep text and signature.
+        if (event.delta.type === "thinking_delta" && block.type === "thinking") {
+          if (typeof event.delta.thinking !== "string" || typeof block.thinking !== "string")
+            return invalidMessage();
+          block.thinking += event.delta.thinking;
+        }
+        if (event.delta.type === "signature_delta" && block.type === "thinking") {
+          if (typeof event.delta.signature !== "string" || typeof block.signature !== "string")
+            return invalidMessage();
+          block.signature += event.delta.signature;
+        }
         if (event.delta.type === "input_json_delta" && block.type === "tool_use") {
           if (typeof event.delta.partial_json !== "string") return invalidMessage();
           fragments.push(event.delta.partial_json);
@@ -125,6 +136,8 @@ async function readStream(response: Response, emit: EmitText, signal?: AbortSign
         const block = content[index];
         if (!fragments || !block) return invalidMessage();
         if (fragments.length > 0) block.input = JSON.parse(fragments.join(""));
+        if (block.type === "thinking" && (typeof block.signature !== "string" || !block.signature))
+          return invalidMessage();
         open.delete(index);
         break;
       }
@@ -185,7 +198,8 @@ export function createProxySample(options: ProxySampleOptions): SampleFn {
     endpoint,
     model = DEFAULT_MODEL,
     system,
-    maxTokens = 1024,
+    // Thinking counts toward max_tokens; the Errand proxy caps requests at 2,048.
+    maxTokens = 2048,
     maxTurns = 8,
     stream = true,
     sessionToken,

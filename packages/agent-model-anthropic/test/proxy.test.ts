@@ -7,7 +7,7 @@ import {
   type FetchTransport,
   type ModelProxyConfig,
 } from "../src/proxy.js";
-import { deferred, sseFrame, sseResponse } from "./fixtures.js";
+import { deferred, sonnetToolTurn, sseFrame, sseResponse } from "./fixtures.js";
 
 const secret = "mock-project-key";
 const origin = "https://errand.example";
@@ -219,6 +219,93 @@ describe("createModelProxy admission", () => {
     expect(JSON.parse(String(transport.mock.calls[0]?.[1].body))).toEqual(body);
   });
 
+  it("admits the pinned model's two-turn tool exchange with thinking blocks echoed unchanged", async () => {
+    const { proxy, transport } = fixture({ maxBodyBytes: 8192 });
+    const body = {
+      ...payload,
+      tools: [allowedTool],
+      messages: [
+        { role: "user", content: "Find a sticker." },
+        { role: "assistant", content: sonnetToolTurn },
+        {
+          role: "user",
+          content: [{ type: "tool_result", tool_use_id: "toolu_01", content: "sticker" }],
+        },
+      ],
+    };
+    expect((await proxy(request(body))).status).toBe(200);
+    expect(JSON.parse(String(transport.mock.calls[0]?.[1].body))).toEqual(body);
+  });
+
+  const signed = { type: "thinking", thinking: "", signature: "sig" };
+  const assistantWith = (...content: unknown[]) => ({
+    messages: [
+      { role: "user", content: "Run" },
+      { role: "assistant", content },
+    ],
+  });
+  it.each([
+    { messages: [{ role: "user", content: [signed] }] },
+    { messages: [{ role: "user", content: [{ type: "redacted_thinking", data: "x" }] }] },
+    assistantWith({ type: "thinking", thinking: "" }),
+    assistantWith({ ...signed, signature: "" }),
+    assistantWith({ ...signed, signature: 1 }),
+    assistantWith({ ...signed, thinking: null }),
+    assistantWith({ ...signed, extra: true }),
+    assistantWith({ ...signed, cache_control: { type: "ephemeral" } }),
+    assistantWith({ ...signed, signature: "s".repeat(32 * 1024 + 1) }),
+    assistantWith({ ...signed, thinking: "t".repeat(32 * 1024 + 1) }),
+    assistantWith({ type: "redacted_thinking" }),
+    assistantWith({ type: "redacted_thinking", data: "" }),
+    assistantWith({ type: "redacted_thinking", data: "x", signature: "y" }),
+    assistantWith({ type: "redacted_thinking", data: "d".repeat(32 * 1024 + 1) }),
+  ])("rejects malformed or misplaced thinking blocks before spending (%#)", async (override) => {
+    const store = trackedStore();
+    const { proxy, transport } = fixture({
+      maxBodyBytes: 128 * 1024,
+      spend: { store, prices, dailyCapMicroDollars: 8_000_000 },
+    });
+    expect((await proxy(request({ ...payload, ...override }))).status).toBe(400);
+    expect(store.reserve).not.toHaveBeenCalled();
+    expect(transport).not.toHaveBeenCalled();
+  });
+
+  it("sets server-owned thinking and effort for the model and ignores the caller's", async () => {
+    const store = trackedStore();
+    const { proxy, transport } = fixture({
+      maxBodyBytes: 8192,
+      modelParams: { [model]: { thinking: { type: "between_tools" }, effort: "high" } },
+      spend: { store, prices, dailyCapMicroDollars: 1_000_000 },
+    });
+    const body = {
+      ...payload,
+      thinking: { type: "adaptive", display: "summarized" },
+      output_config: { effort: "max", format: { type: "json_schema" } },
+    };
+    expect((await proxy(request(body))).status).toBe(200);
+    const sent = String(transport.mock.calls[0]?.[1].body);
+    expect(JSON.parse(sent)).toEqual({
+      ...payload,
+      thinking: { type: "between_tools" },
+      output_config: { effort: "high" },
+    });
+    // The reservation prices the body actually sent upstream, server fields included.
+    expect(reserved(store)).toBe((new TextEncoder().encode(sent).byteLength + 1024) * 3 + 64 * 2);
+  });
+
+  it.each([
+    { other: { thinking: { type: "between_tools" } } },
+    { [model]: { thinking: { type: "disabled" } } },
+    { [model]: { thinking: { type: "between_tools" }, effort: "max" } },
+    { [model]: { effort: "extreme" } },
+    { [model]: { thinking: { type: "adaptive", display: "summarized" } } },
+    { [model]: { extra: true } },
+  ])("rejects invalid server-owned model parameters (%j)", (modelParams) => {
+    expect(() => fixture({ modelParams } as unknown as Partial<ModelProxyConfig>)).toThrow(
+      /^Invalid model proxy configuration\.$/,
+    );
+  });
+
   it.each([
     { tool_choice: null },
     { tool_choice: "auto" },
@@ -228,15 +315,15 @@ describe("createModelProxy admission", () => {
     { tool_choice: { type: "tool" } },
     { tool_choice: { type: "tool", name: "missing" } },
     { tool_choice: { type: "tool", name: "look", extra: true } },
+    // The pinned models reject forced tool use with a 400; refuse it before spending.
+    { tool_choice: { type: "any" } },
+    { tool_choice: { type: "tool", name: "look" } },
     { tool_choice: { type: "any" }, tools: [] },
     { tool_choice: { type: "tool", name: "look" }, tools: undefined },
     { metadata: [] },
     { metadata: { user_id: 1 } },
     { metadata: { user_id: "local", extra: "field" } },
     { metadata: { user_id: "a".repeat(257) } },
-    { temperature: "0.5" },
-    { temperature: -0.1 },
-    { temperature: 5 },
     { stop_sequences: "stop" },
     { stop_sequences: [1] },
     { stop_sequences: [""] },
@@ -256,9 +343,8 @@ describe("createModelProxy admission", () => {
 
   it.each([
     { type: "auto", disable_parallel_tool_use: false },
-    { type: "any" },
+    { type: "auto" },
     { type: "none" },
-    { type: "tool", name: "look", disable_parallel_tool_use: true },
   ])("forwards valid optional Messages fields with tool choice %j", async (toolChoice) => {
     const { proxy, transport } = fixture({ maxBodyBytes: 8192 });
     const body = {
@@ -266,7 +352,6 @@ describe("createModelProxy admission", () => {
       tools: [allowedTool],
       tool_choice: toolChoice,
       metadata: { user_id: "a".repeat(256) },
-      temperature: 1,
       stop_sequences: Array.from({ length: 16 }, (_, index) => String(index).padEnd(256, "!")),
     };
     expect((await proxy(request(body))).status).toBe(200);
@@ -351,7 +436,6 @@ describe("createModelProxy admission", () => {
       tools: [allowedTool],
       tool_choice: { type: "auto" },
       stream: false,
-      temperature: 0,
       stop_sequences: ["!"],
       metadata: { user_id: "local" },
     });

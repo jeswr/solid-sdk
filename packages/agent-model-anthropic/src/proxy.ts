@@ -19,9 +19,11 @@ import {
 import {
   customTool,
   inlineText,
+  type ModelParams,
   validCacheControl,
   validMessage,
   validMessageOptions,
+  validModelParams,
 } from "./proxy-request.js";
 import { type FinishSpend, meteredStream } from "./proxy-stream.js";
 
@@ -33,6 +35,7 @@ export {
   type SpendStore,
 } from "./budget.js";
 export type { FetchTransport } from "./protocol.js";
+export type { ModelParams } from "./proxy-request.js";
 export { createUpstashStores, type UpstashStoreConfig } from "./upstash.js";
 
 export interface ProxyRateLimit {
@@ -56,6 +59,11 @@ export interface ModelProxyConfig {
   apiKey: string;
   allowedOrigins: readonly string[];
   allowedModels: readonly string[];
+  /**
+   * Server-owned `thinking` and `output_config.effort` per allowed model. Callers can never
+   * set either field; a model without an entry runs with the API's defaults.
+   */
+  modelParams?: Readonly<Record<string, ModelParams>>;
   maxTokensCap: number;
   maxToolsPerRequest: number;
   maxBodyBytes: number;
@@ -81,7 +89,6 @@ const allowedFields = [
   "tool_choice",
   "max_tokens",
   "stream",
-  "temperature",
   "stop_sequences",
   "metadata",
 ] as const;
@@ -240,6 +247,7 @@ export function createModelProxy(
     apiKey,
     allowedOrigins,
     allowedModels,
+    modelParams = {},
     maxTokensCap,
     maxToolsPerRequest,
     maxBodyBytes,
@@ -291,6 +299,15 @@ export function createModelProxy(
     const price = Object.hasOwn(spend.prices, model) ? spend.prices[model] : undefined;
     if (!model || !validPrice(price)) return invalidConfig();
     prices.set(model, { ...price });
+  }
+  const serverParams = new Map<string, Record<string, unknown>>();
+  if (!isRecord(modelParams)) return invalidConfig();
+  for (const [model, params] of Object.entries(modelParams)) {
+    if (!prices.has(model) || !validModelParams(params)) return invalidConfig();
+    serverParams.set(model, {
+      ...(params.thinking ? { thinking: { type: params.thinking.type } } : {}),
+      ...(params.effort ? { output_config: { effort: params.effort } } : {}),
+    });
   }
 
   let blockedThroughDay = "";
@@ -355,7 +372,7 @@ export function createModelProxy(
     ) {
       return errorResponse(headers, 400, "Invalid or too many model tools.");
     }
-    if (!validMessageOptions(body, body.tools ?? [])) {
+    if (!validMessageOptions(body)) {
       return errorResponse(headers, 400, "Invalid model request.");
     }
 
@@ -368,6 +385,7 @@ export function createModelProxy(
         allowedFields.filter((name) => Object.hasOwn(body, name)).map((name) => [name, body[name]]),
       );
       admitted.max_tokens = Math.min(body.max_tokens, maxTokensCap);
+      Object.assign(admitted, serverParams.get(body.model as string));
 
       let day: string;
       let reserved: number;

@@ -12,20 +12,24 @@ import { createProxySample } from "@jeswr/agent-model-anthropic/client";
 
 const sample = createProxySample({
   endpoint: "https://model.errand.example/api/model",
-  model: "claude-sonnet-4-6",
+  model: "claude-sonnet-5-5",
   system: "Propose actions through the gate-backed tools.",
   fetch: globalThis.fetch.bind(globalThis),
 });
 ```
 
 The package exports `SampleFn`, `SampleMessage`, `SampleTool`, `SampleOptions`,
-`ProxySampleOptions`, and `DEFAULT_MODEL` (`claude-sonnet-4-6`). The proxy's allowlist must
+`ProxySampleOptions`, and `DEFAULT_MODEL` (`claude-sonnet-5-5`). The proxy's allowlist must
 include the selected model. Supply the host's Fetch implementation with the `fetch` option.
 The client defaults to eight Messages requests per sample with
-`maxTokens: 1024` per request. A tool request in the last allowed turn raises a limit error before
+`maxTokens: 2048` per request (thinking counts toward it). A tool request in the last allowed turn raises a limit error before
 any tool in that turn runs. `stream: false` requests JSON. With streaming enabled by default,
 `onText({ text })` receives deltas across turns and the returned `text` contains the final turn's
 text. The client also accepts a JSON fallback and emits its text blocks via the same callback.
+Each assistant turn goes back to the model unchanged, as the Messages API requires during tool
+use: the client accumulates streamed `thinking_delta` and `signature_delta` events, keeps
+`redacted_thinking` blocks, and rejects a thinking block that ends without a signature. Thinking
+text is never passed to `onText`.
 
 Set `cache: true` in the sample call to add ephemeral breakpoints to the final tool definition
 and the system block, when present. The client sends JSON and an optional
@@ -43,14 +47,21 @@ Tool results are JSON-serialized into text blocks. Supply only results the model
 
 - Exact origins and POST-only CORS govern browser admission. `maxBodyBytes` limits transport
   bytes. Messages admit inline text, custom tool calls, and results containing only strings or
-  text blocks. System prompts admit strings and text blocks. Images, documents, external sources
+  text blocks. Assistant messages also admit the `thinking` (`type`, `thinking`, `signature`)
+  and `redacted_thinking` (`type`, `data`) blocks the model returned, each field at most 32 KiB
+  and without cache markers; their bytes count toward the reservation like any other input. System prompts admit strings and text blocks. Images, documents, external sources
   and provider-hosted tools are rejected. Ephemeral cache markers on admitted blocks and tool
   definitions may use the default TTL or `5m`.
-- Optional Messages fields are validated before a spend reservation. Tool choices are
-  `auto`, `any`, `none`, or `tool`. The `any` choice requires tools, and `tool` must name a
-  supplied tool. Metadata accepts an optional `user_id` of at most 256 UTF-16 code units.
-  Temperature must be a number from 0 to 1. Stop sequences allow up to 16 nonempty strings,
-  each at most 256 UTF-16 code units.
+- Optional Messages fields are validated before a spend reservation. Tool choices are `auto`
+  or `none`: the current models reject forced tool use. Metadata accepts an optional `user_id`
+  of at most 256 UTF-16 code units. Stop sequences allow up to 16 nonempty strings, each at
+  most 256 UTF-16 code units. `temperature`, `thinking`, `output_config` and other fields are
+  dropped.
+- `modelParams` fixes `thinking` (`adaptive` or `between_tools`) and `output_config.effort`
+  (`low`, `medium` or `high`) per allowed model; callers cannot set either. For
+  `claude-sonnet-5-5`, `{ thinking: { type: "between_tools" } }` turns off up-front thinking;
+  the model still returns progress-update `thinking` blocks between tool calls, which the
+  client sends back.
 - Set `rateLimit.ipHeader` to the header your ingress populates from trusted connection data.
   The first IP in that header identifies the bucket. IPv4-mapped addresses share their
   native IPv4 bucket. Other IPv6 addresses share a bucket per /64. Set

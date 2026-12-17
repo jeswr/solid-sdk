@@ -6,7 +6,13 @@ import {
   type FetchTransport,
   type SampleTool,
 } from "../src/client.js";
-import { deferred, sseFrame, sseResponse } from "./fixtures.js";
+import {
+  deferred,
+  sonnetToolTurn,
+  sonnetToolTurnEvents,
+  sseFrame,
+  sseResponse,
+} from "./fixtures.js";
 
 const endpoint = "https://proxy.example/api/model";
 const input = [{ role: "user", content: "Find a sticker." }] as const;
@@ -123,9 +129,56 @@ describe("createProxySample", () => {
     expect(JSON.parse(String(options?.body))).toEqual({
       model: DEFAULT_MODEL,
       messages: input,
-      max_tokens: 1024,
+      max_tokens: 2048,
       stream: true,
     });
+    expect(DEFAULT_MODEL).toBe("claude-sonnet-5-5");
+  });
+
+  it.each([
+    "stream",
+    "json",
+  ])("echoes thinking, signatures and redacted thinking unchanged from a %s tool turn", async (mode) => {
+    const first =
+      mode === "stream"
+        ? sseResponse(sonnetToolTurnEvents)
+        : Response.json({ content: sonnetToolTurn, stop_reason: "tool_use" });
+    const transport = vi
+      .fn<FetchTransport>()
+      .mockResolvedValueOnce(first)
+      .mockResolvedValueOnce(Response.json({ content: [text("Done.")], stop_reason: "end_turn" }));
+    const look = vi.fn(async () => ({ item: "sticker" }));
+    const onText = vi.fn();
+    await expect(
+      createProxySample({ endpoint, fetch: transport })([...input], {
+        tools: [tool("look", look)],
+        onText,
+      }),
+    ).resolves.toEqual({ text: "Done." });
+    expect(look).toHaveBeenCalledWith({ query: "sticker" });
+    // Thinking text is never shown as the reply.
+    expect(onText.mock.calls).toEqual([[{ text: "Done." }]]);
+    const followUp = JSON.parse(String(transport.mock.calls[1]?.[1]?.body));
+    expect(followUp.messages.at(-2)).toEqual({ role: "assistant", content: sonnetToolTurn });
+  });
+
+  it("rejects a streamed thinking block that never receives its signature", async () => {
+    const unsigned = sonnetToolTurnEvents.filter(
+      (event) =>
+        !(
+          event.type === "content_block_delta" &&
+          (event.delta as { type?: string }).type === "signature_delta" &&
+          event.index === 0
+        ),
+    );
+    const transport = vi.fn<FetchTransport>().mockResolvedValue(sseResponse(unsigned));
+    const look = vi.fn(async () => "ok");
+    await expect(
+      createProxySample({ endpoint, fetch: transport })([...input], {
+        tools: [tool("look", look)],
+      }),
+    ).rejects.toThrow("Invalid model response.");
+    expect(look).not.toHaveBeenCalled();
   });
 
   it("emits text as deltas arrive and reconstructs a streamed tool call", async () => {

@@ -327,3 +327,36 @@ it.each([
   }
   expect(upstream).toHaveBeenCalledTimes(2);
 });
+
+it("turns off up-front thinking for claude-sonnet-5-5 and admits its echoed thinking blocks", async () => {
+  // Review finding H1 on #845: the pinned model returns thinking blocks between tool calls.
+  stubConfig({ ERRAND_MODEL_ID: "claude-sonnet-5-5" });
+  const upstream = vi.fn(() => Response.json({ usage: { input_tokens: 2, output_tokens: 3 } }));
+  const fetch = stubUpstreams(upstream);
+  const { POST } = await import("../api/model.ts");
+  const body = {
+    ...message,
+    model: "claude-sonnet-5-5",
+    stream: false,
+    thinking: { type: "adaptive" },
+    tools: [{ name: "look", input_schema: { type: "object" } }],
+    messages: [
+      { role: "user", content: "Find a sticker." },
+      {
+        role: "assistant",
+        content: [
+          { type: "thinking", thinking: "", signature: "EqMBCkYICxIMplaceholder" },
+          { type: "thinking", thinking: "Searching first.", signature: "Es8CCkYICxIMplaceholder" },
+          { type: "tool_use", id: "toolu_01", name: "look", input: { query: "sticker" } },
+        ],
+      },
+      { role: "user", content: [{ type: "tool_result", tool_use_id: "toolu_01", content: "ok" }] },
+    ],
+  };
+  expect((await POST(post(body))).status).toBe(200);
+  const sent = fetch.mock.calls.find(([url]) => String(url).startsWith("https://api.anthropic"));
+  const forwarded = JSON.parse(String(sent?.[1].body));
+  expect(forwarded.thinking).toEqual({ type: "between_tools" });
+  expect(forwarded.messages).toEqual(body.messages);
+  expect(upstream).toHaveBeenCalledOnce();
+});
