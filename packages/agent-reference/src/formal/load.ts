@@ -1,6 +1,10 @@
 // AUTHORED-BY Codex GPT-6.3 Astra
+// AUTHORED-BY Claude Opus 5.5
 import { parseRdfSync } from "@jeswr/fetch-rdf";
 import type { Store } from "n3";
+
+/** A subject as n3 accepts it: an RDF/JS term or an IRI. */
+type Subject = NonNullable<Parameters<Store["getObjects"]>[0]>;
 
 const ns = "https://answerableagents.org/ns/";
 const ans = "https://answerableagents.org/ns#";
@@ -29,11 +33,33 @@ export interface Clause extends ProseClause {
   carriedBy: string[];
 }
 export type Direction = "inbound" | "outbound";
+export interface Phase {
+  checks: string[];
+  requiresEarlier?: string;
+}
+export interface VerdictRestriction {
+  verdict: string;
+  checks: string[];
+  endsRun: boolean;
+  allowedBy: string[];
+}
+export interface OutcomeRow {
+  name: string;
+  outcome: string;
+  hold: boolean;
+  allowedBy: string[];
+  only: boolean;
+}
 export interface Gate {
+  /** The order of first verdicts, as the tables of sections 5.2 and 5.3 give it. */
   order: string[];
+  /** The ordering assertion of CORE-C-1c. */
+  phases: Phase[];
   requiresPass?: string;
   verdicts: string[];
+  restrictions: VerdictRestriction[];
   outcomes: string[];
+  rows: OutcomeRow[];
 }
 export interface Conditions {
   curable?: boolean;
@@ -91,23 +117,26 @@ export function loadGraph(read: ReadText) {
 export function loadSemantics(read: ReadText) {
   const { data, shapes } = loadGraph(read);
   const lists = data.extractLists();
-  const values = (subject: string, predicate: string) =>
-    data.getObjects(subject, predicate, null).map((n) => n.value);
+  const nodes = (subject: Subject, predicate: string) => data.getObjects(subject, predicate, null);
+  const values = (subject: Subject, predicate: string) =>
+    nodes(subject, predicate).map((n) => n.value);
   const subjects = (predicate: string, object: string) =>
     data.getSubjects(predicate, object, null).map((n) => n.value);
   const instances = (name: string) => subjects(type, ans + name);
   const members = (scheme: string) => subjects(`${skos}inScheme`, ns + scheme);
-  function one(subject: string, predicate: string) {
+  function one(subject: Subject, predicate: string) {
     const found = values(subject, predicate);
     if (found.length !== 1) throw new Error(`Expected one ${predicate} on ${subject}`);
     return found[0] as string;
   }
-  function list(subject: string, property: string) {
+  function listTerms(subject: Subject, property: string) {
     const items = lists[one(subject, ans + property)];
-    if (!items) throw new Error(`Invalid list ${property} on ${subject}`);
-    return items.map((item) => item.value);
+    if (!items) throw new Error(`Invalid list ${property} on ${String(subject)}`);
+    return items;
   }
-  const optionalBoolean = (subject: string, name: string) => {
+  const list = (subject: Subject, property: string) =>
+    listTerms(subject, property).map((item) => item.value);
+  const optionalBoolean = (subject: Subject, name: string) => {
     const flag = values(subject, ans + name)[0];
     return flag === undefined ? undefined : flag === "true" || flag === "1";
   };
@@ -124,15 +153,34 @@ export function loadSemantics(read: ReadText) {
     }
     return notation(iri);
   }
-  const codes = (iri: string, prop: string, scheme: string) =>
+  const codes = (iri: Subject, prop: string, scheme: string) =>
     values(iri, ans + prop).map((item) => code(item, scheme));
+  const clauseIds = (node: Subject) =>
+    values(node, `${ans}allowedBy`).map((iri) => one(iri, `${ans}clauseId`));
   const gate = (name: Direction): Gate => {
     const iri = `${ns}checks/${name}`;
     return {
       order: list(iri, "checkOrder").map((item) => code(item, "checks")),
+      phases: listTerms(iri, "phases").map((phase) => ({
+        checks: codes(phase, "phaseCheck", "checks"),
+        requiresEarlier: codes(phase, "requiresEarlier", "checks")[0],
+      })),
       requiresPass: codes(iri, "requiresPass", "checks")[0],
       verdicts: codes(iri, "allowedVerdict", "verdicts"),
+      restrictions: nodes(iri, `${ans}verdictRestriction`).map((node) => ({
+        verdict: code(one(node, `${ans}verdict`), "verdicts"),
+        checks: codes(node, "atCheck", "checks"),
+        endsRun: optionalBoolean(node, "endsRun") ?? false,
+        allowedBy: clauseIds(node),
+      })),
       outcomes: codes(iri, "allowedOutcome", "outcomes"),
+      rows: nodes(iri, `${ans}outcomeRow`).map((node) => ({
+        name: one(node, `${skos}prefLabel`),
+        outcome: code(one(node, `${ans}outcome`), "outcomes"),
+        hold: optionalBoolean(node, "hold") ?? false,
+        allowedBy: clauseIds(node),
+        only: optionalBoolean(node, "only") ?? false,
+      })),
     };
   };
   const gates = { inbound: gate("inbound"), outbound: gate("outbound") };
@@ -147,7 +195,7 @@ export function loadSemantics(read: ReadText) {
     }));
   const verdicts = members("verdicts").map((iri) => ({
     id: notation(iri),
-    meaning: one(iri, `${skos}definition`),
+    meaning: values(iri, `${ans}tableMeaning`)[0] ?? one(iri, `${skos}definition`),
     result: code(one(iri, `${skos}broader`), "results"),
     requiresGroup: values(iri, `${ans}requiresGroup`)[0],
   }));
@@ -155,7 +203,6 @@ export function loadSemantics(read: ReadText) {
     .filter((iri) => values(iri, `${skos}broader`).length)
     .map((iri) => ({
       id: notation(iri),
-      name: one(iri, `${ans}outcomeName`),
       verdict: code(one(iri, `${ans}decisionVerdict`), "verdicts"),
     }));
   const rules: DecisionRule[] = instances("DecisionRule").map((iri) => {
@@ -209,7 +256,14 @@ export function loadSemantics(read: ReadText) {
         ] as const;
       }),
   );
-  const replaceable = new Set(codes(`${ns}rule/items`, "replaceableReason", "reason-codes"));
+  const candidates = new Set(codes(`${ns}rule/items`, "candidateReason", "reason-codes"));
+  const reasonOrders = data
+    .getSubjects(`${ans}reasonOrder`, null, null)
+    .map((n) => n.value)
+    .map((iri) => ({
+      iri,
+      codes: list(iri, "reasonOrder").map((item) => code(item, "reason-codes")),
+    }));
   const clauses: Clause[] = instances("Clause").map((iri) => ({
     iri,
     id: one(iri, `${ans}clauseId`),
@@ -239,7 +293,8 @@ export function loadSemantics(read: ReadText) {
     rules,
     groups,
     reasons,
-    replaceable,
+    candidates,
+    reasonOrders,
     definitions,
     undefinedReferences,
     requiresReason: optionalBoolean(`${ns}rule/reasons`, "requiresReason"),

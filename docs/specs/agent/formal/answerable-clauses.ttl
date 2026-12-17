@@ -1,4 +1,8 @@
 # AUTHORED-BY Codex GPT-6.3 Astra
+# AUTHORED-BY Claude Opus 5.5
+# Clause text, section and level are generated from the Markdown:
+# node packages/agent-reference/scripts/check-formal.mjs --write-clauses
+# Edit only the formalisation status, its links and its reason by hand.
 @prefix ans: <https://answerableagents.org/ns#>.
 @prefix c: <https://answerableagents.org/ns/clause/>.
 @prefix level: <https://answerableagents.org/ns/level/>.
@@ -8,40 +12,50 @@
 @prefix awp: <https://w3id.org/jeswr/awp#>.
 @prefix dcterms: <http://purl.org/dc/terms/>.
 @prefix skos: <http://www.w3.org/2004/02/skos/core#>.
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#>.
+@prefix vs: <http://www.w3.org/2003/06/sw-vocab-status/ns#>.
 
 ans:Formalised a ans:FormalisationStatus;
     dcterms:description "The linked rules express the clause given its stated inputs.".
+
 ans:PartlyFormalised a ans:FormalisationStatus;
     dcterms:description "The linked rules or shapes express a portion of the clause.".
+
 ans:ProseOnly a ans:FormalisationStatus;
     dcterms:description "The obligation is retained as text.".
 
 <https://answerableagents.org/ns/levels> a skos:ConceptScheme;
     skos:prefLabel "BCP 14 keywords and clauses without a keyword".
+
 level:MUST a skos:Concept;
+    skos:prefLabel "MUST";
     skos:inScheme <https://answerableagents.org/ns/levels>;
-    skos:notation "MUST";
-    skos:prefLabel "MUST".
+    skos:notation "MUST".
+
 level:MUST-NOT a skos:Concept;
+    skos:prefLabel "MUST NOT";
     skos:inScheme <https://answerableagents.org/ns/levels>;
-    skos:notation "MUST NOT";
-    skos:prefLabel "MUST NOT".
+    skos:notation "MUST NOT".
+
 level:SHOULD a skos:Concept;
+    skos:prefLabel "SHOULD";
     skos:inScheme <https://answerableagents.org/ns/levels>;
-    skos:notation "SHOULD";
-    skos:prefLabel "SHOULD".
+    skos:notation "SHOULD".
+
 level:SHOULD-NOT a skos:Concept;
+    skos:prefLabel "SHOULD NOT";
     skos:inScheme <https://answerableagents.org/ns/levels>;
-    skos:notation "SHOULD NOT";
-    skos:prefLabel "SHOULD NOT".
+    skos:notation "SHOULD NOT".
+
 level:MAY a skos:Concept;
+    skos:prefLabel "MAY";
     skos:inScheme <https://answerableagents.org/ns/levels>;
-    skos:notation "MAY";
-    skos:prefLabel "MAY".
+    skos:notation "MAY".
+
 level:informative a skos:Concept;
+    skos:prefLabel "informative";
     skos:inScheme <https://answerableagents.org/ns/levels>;
-    skos:notation "informative";
-    skos:prefLabel "informative".
+    skos:notation "informative".
 
 c:CORE-D-1 a ans:Clause;
     ans:clauseId "CORE-D-1";
@@ -186,7 +200,7 @@ c:CORE-M-10 a ans:Clause;
     dcterms:isPartOf <https://answerableagents.org/ns/spec/core/0.7>;
     ans:section "4.3 How content can travel";
     ans:level level:MUST;
-    ans:text "A message sent by an agent MUST say that it was sent by an automated agent,\n  and for whom, in the signed header and in any copy meant for a person to read.";
+    ans:text "A message sent by an agent MUST say that it was sent by an automated agent,\n  and for whom, in the signed header and in any copy meant for a person to read. A public\n  request is the exception: it has no signed header and names no one (CORE-M-13).";
     ans:formalisation ans:ProseOnly;
     ans:proseOnlyBecause "The human-readable copy is outside the outline.".
 
@@ -210,6 +224,15 @@ c:CORE-M-12 a ans:Clause;
     ans:formalisedBy awp:IndeterminateBodyShape, awp:RefuseBodyShape, awp:UnsupportedBodyShape;
     ans:proseOnlyBecause "The sender and offer exception require the conversation history.".
 
+c:CORE-M-13 a ans:Clause;
+    ans:clauseId "CORE-M-13";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/core/0.7>;
+    ans:section "4.3 How content can travel";
+    ans:level level:MUST;
+    ans:text "A public request. A configuration MAY name kinds of request that may be\n  sent without a proof. A message of such a kind, sent without a proof under such a\n  configuration, is a **public request**. It MUST carry the header fields of CORE-M-2 and\n  CORE-M-3. It MUST NOT name a sender, a principal or an operator. It MUST NOT carry an\n  authority part or evidence, or anything of a principal's. It asks only for what the\n  receiver offers to everyone. No other message travels without a proof. A message of a\n  listed kind that does carry a proof is an ordinary message, and CORE-M-1 applies to it.";
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "What a configuration lists and what an unsigned message carries are not in a trace.".
+
 c:CORE-E-1 a ans:Clause;
     ans:clauseId "CORE-E-1";
     dcterms:isPartOf <https://answerableagents.org/ns/spec/core/0.7>;
@@ -219,6 +242,16 @@ c:CORE-E-1 a ans:Clause;
     ans:formalisation ans:PartlyFormalised;
     ans:formalisedBy gate:inbound;
     ans:proseOnlyBecause "Whether the inputs establish each answer depends on the profiles and the task.".
+
+c:CORE-E-1a a ans:Clause;
+    ans:clauseId "CORE-E-1a";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/core/0.7>;
+    ans:section "5.1 Before content is admitted";
+    ans:level level:MUST;
+    ans:text "Public requests. A public request (CORE-M-13) is the one case in which an\n  agent admits content from a message that has no proof. Before it does, it MUST establish\n  that the configuration the header names allows a request of this kind without a proof,\n  that the message meets CORE-M-13, that it is inside its time window, that it is meant for\n  this agent or for anyone, and that it is not a changed copy of a message already seen.\n  That is all the integrity of a public request means. Nothing is established about who\n  sent it or whether it was altered on the way, and no key is involved. The result is\n  recorded with the code `unsigned-public-request` and never with `intact`. What is\n  admitted is a question and nothing else. The agent MUST NOT keep any of it as a fact,\n  rely on it as a claim, or treat it as made on anyone's behalf, and MUST NOT give in\n  answer anything it does not offer to everyone. The questions of source, terms and\n  fitness do not arise, and neither does representation (CORE-E-8). The answer is a\n  verifiable message with a proof, meant for anyone. A message without a proof that does\n  not meet this clause is refused. The reason follows one order of precedence, and the\n  first that applies is given. A message that cannot be read, or whose header lacks a\n  field of CORE-M-2 or CORE-M-3, fails as any message does, with the code for that\n  failure. A message that is not eligible, because the configuration does not list its\n  kind or because it names or carries what CORE-M-13 forbids, is refused with\n  `unsigned-not-allowed`. An eligible request meant for another agent is refused with\n  `wrong-audience`. One outside its time window is refused with `expired`. One that\n  reuses an identifier with different content is refused with `replay-conflict`. A\n  conformance test asserts `expired` for a public request that is late and otherwise\n  eligible, and `unsigned-not-allowed` for a late request of a kind that is not listed.";
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:public-request;
+    ans:proseOnlyBecause "The configuration’s list of kinds and the header are not in a trace, and unsigned-public-request is not yet in the registry.".
 
 c:CORE-E-2 a ans:Clause;
     ans:clauseId "CORE-E-2";
@@ -236,8 +269,9 @@ c:CORE-E-3 a ans:Clause;
     ans:section "5.1 Before content is admitted";
     ans:level level:MUST;
     ans:text "When data that needs terms arrives with none, the agent MUST treat it under\n  the default set by the domain profile. When the domain profile sets none, the default is:\n  use for the purpose of the current interaction only, no onward sharing, delete when that\n  purpose ends.";
-    ans:formalisation ans:Formalised;
-    ans:formalisedBy rule:default-terms, rule:restricted.
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:default-terms, rule:restricted;
+    ans:proseOnlyBecause "The default terms are stated in prose; the graph keeps only the order in which they apply.".
 
 c:CORE-E-10 a ans:Clause;
     ans:clauseId "CORE-E-10";
@@ -293,7 +327,7 @@ c:CORE-E-5 a ans:Clause;
     dcterms:isPartOf <https://answerableagents.org/ns/spec/core/0.7>;
     ans:section "5.2 Before an action is taken";
     ans:level level:MUST-NOT;
-    ans:text "CORE-E-4 applies to every action, whichever part of the agent proposed it,\n  and to the action as it would be carried out, not as it was described. Sending a message\n  is an action, whether or not the message asks for anything. A read that contacts another\n  party is an action. An agent MUST NOT have an effect outside itself in any other way.\n  A public read is treated more lightly in two respects only. A public read is a read that\n  has no effect beyond asking and carries nothing of the principal's, including in its\n  address. It is made on no one's behalf, so it needs no mandate (CORE-E-8), whether or not\n  the party read from is established. It MAY also go to a party that is not established.\n  What comes back is content, not instruction. Everything else in CORE-E-4 applies to a\n  public read as to any action: it is not made after the principal has stopped the agent,\n  the decision to make it is written to the record before it goes, and the result after. A\n  request that has any other effect, or that carries anything of the principal's, is not a\n  public read. A lookup against a public service under the public read configuration is\n  the usual case.";
+    ans:text "CORE-E-4 applies to every action, whichever part of the agent proposed it,\n  and to the action as it would be carried out, not as it was described. Sending a message\n  is an action, whether or not the message asks for anything. A read that contacts another\n  party is an action. An agent MUST NOT have an effect outside itself in any other way.\n  A public read is treated more lightly in two respects only. A public read is a read that\n  has no effect beyond asking and carries nothing of the principal's, including in its\n  address. It is made on no one's behalf, so it needs no mandate (CORE-E-8), whether or not\n  the party read from is established. It MAY also go to a party that is not established.\n  What comes back is content, not instruction. Everything else in CORE-E-4 applies to a\n  public read as to any action: it is not made after the principal has stopped the agent,\n  the decision to make it is written to the record before it goes, and the result after. A\n  request that has any other effect, or that carries anything of the principal's, is not a\n  public read. A lookup against a public service under the public read configuration is\n  the usual case. Under a configuration that allows it, a public read MAY be sent as a\n  public request, without a proof (CORE-M-13). The agent that receives one applies\n  CORE-E-1a.";
     ans:formalisation ans:PartlyFormalised;
     ans:formalisedBy rule:contact, rule:outgoing;
     ans:proseOnlyBecause "A public read and the absence of other effects require inspecting the actual request and execution.".
@@ -336,6 +370,16 @@ c:CORE-E-9 a ans:Clause;
     ans:formalisation ans:PartlyFormalised;
     ans:formalisedBy rule:challenge, rule:integrity, rule:refuse, rule:replace;
     ans:proseOnlyBecause "Whether a remedy exists and which reply details may be disclosed depend on the parties and evidence.".
+
+c:CORE-E-14 a ans:Clause;
+    ans:clauseId "CORE-E-14";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/core/0.7>;
+    ans:section "5.3 A question that is not decided";
+    ans:level level:MUST;
+    ans:text "Holds. An agent MAY hold a message, as it may hold an action, while its\n  own principal or an approver decides. It MAY do so only where a profile or a rule in\n  force says that person decides. The hold of an action is the outcome step-up\n  authorization. The hold of a message is not an outcome: a message has no outcome until\n  its evaluation ends in admit, ask for more or refuse. A held message is not admitted\n  and has no effect (CORE-E-2), and a held action is not taken. The question put to the\n  person is built as CORE-E-7 requires of an approval request, and it counts as one. The\n  record MUST show the hold, the question, who was asked and the answer. After a yes,\n  everything CORE-E-1 or CORE-E-4 requires is established again before the message is\n  admitted or the action is taken. That includes the time window of a held message, judged when the\n  answer arrives. After a no, or when no answer arrives in the time\n  allowed, the message is refused or the action is stopped. So the outcomes recorded for\n  a held action are step-up authorization and then go or stop, in that order, and the\n  outcome recorded for a held message is the one its evaluation ends in after the answer. An action that is not taken\n  because another party could supply what it lacks is stopped. The agent MAY then ask that\n  party, and the request is a new action.";
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy gate:inbound, gate:outbound;
+    ans:proseOnlyBecause "Who decides, the question, the answer and the time allowed are not in a trace.".
 
 c:CORE-S-1 a ans:Clause;
     ans:clauseId "CORE-S-1";
@@ -407,8 +451,8 @@ c:CORE-R-1 a ans:Clause;
     ans:level level:MUST;
     ans:text "The agent MUST write one entry for every question it takes up about a\n  message or an action (section 5), whether the result is established, not established or\n  not decided, and one for every outcome, every request to its principal and the reply,\n  every action taken and every result observed.";
     ans:formalisation ans:PartlyFormalised;
-    ans:formalisedBy ans:RecordEntries;
-    ans:proseOnlyBecause "The evaluation accounts for verdicts and outcomes only, while the record also covers requests and effects.".
+    ans:formalisedBy rule:record;
+    ans:proseOnlyBecause "Record entries are not in a trace; the graph keeps only where the decision is written.".
 
 c:CORE-R-2 a ans:Clause;
     ans:clauseId "CORE-R-2";
@@ -417,8 +461,8 @@ c:CORE-R-2 a ans:Clause;
     ans:level level:MUST;
     ans:text "Each entry MUST state the time, the message or action it concerns by\n  identifier and digest, the question, its result, the reason code, the rule\n  applied, and the configuration in force.";
     ans:formalisation ans:PartlyFormalised;
-    ans:formalisedBy ans:Verdicts, rule:reasons;
-    ans:proseOnlyBecause "The projection omits the rule, identifiers, time, digests and configuration.".
+    ans:formalisedBy rule:reasons;
+    ans:proseOnlyBecause "The fields of a record entry are not in a trace.".
 
 c:CORE-R-3 a ans:Clause;
     ans:clauseId "CORE-R-3";
@@ -680,18 +724,57 @@ c:CORE-C-1 a ans:Clause;
     dcterms:isPartOf <https://answerableagents.org/ns/spec/decision-semantics/0.1>;
     ans:section "5.1 Verdicts and outcomes";
     ans:level level:MUST;
-    ans:text "Checks MUST run in the order given in sections 5.2 and 5.3. The outbound\n  mandate check runs in two parts, as section 5.3 states: its limits part runs after the\n  conditions of use check and before the accountability check. A later check MUST NOT run on\n  a message whose integrity check did not pass.";
+    ans:text "Checks MUST run in the order given in sections 5.2 and 5.3, as CORE-C-1a\n  to CORE-C-1c make precise. The outbound mandate check runs in two parts, as section 5.3\n  states: its limits part runs after the conditions of use check and before the\n  accountability check. A later check MUST NOT run on a message whose integrity check did\n  not pass.";
     ans:formalisation ans:Formalised;
     ans:formalisedBy gate:inbound, gate:outbound.
+
+c:CORE-C-1a a ans:Clause;
+    ans:clauseId "CORE-C-1a";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/decision-semantics/0.1>;
+    ans:section "5.1 Verdicts and outcomes";
+    ans:level level:MUST-NOT;
+    ans:text "The two stages of an outbound evaluation. An outbound evaluation has an\n  **action stage** and a **message stage**. The action stage evaluates the action as\n  proposed: mandate, recipient, disclosure, conditions of use, then the limits part of the\n  mandate check. The message stage evaluates the message the gate has built to carry the\n  action out: disclosure and conditions of use on what that message actually carries, then\n  accountability. The message stage MUST NOT run unless every verdict of the action stage\n  is `pass` or `not-applicable`. It MUST evaluate the content that will be signed, not a\n  description of it. In the message stage the disclosure and conditions of use checks give\n  a verdict for each item the built message carries that the action stage did not evaluate\n  as that item, and for the payload as a whole when the action stage could not see it.\n  Where there is no such item, they MAY give no further verdict, and their action-stage\n  verdicts stand. An action that sends no message has a message stage of the accountability\n  check alone. Both stages belong to one evaluation and end in one outcome.";
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy gate:outbound;
+    ans:proseOnlyBecause "Which items the action stage evaluated and whether the message stage saw the content that will be signed are not in a trace.".
+
+c:CORE-C-1b a ans:Clause;
+    ans:clauseId "CORE-C-1b";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/decision-semantics/0.1>;
+    ans:section "5.1 Verdicts and outcomes";
+    ans:level level:MAY;
+    ans:text "More than one verdict from one check. A check MAY give more than one\n  verdict in one evaluation: one for each item it evaluates, and, outbound, one in each\n  stage. A message-stage verdict is recorded under the same check id as the action-stage\n  verdict of that check. Every verdict is recorded with its own reason code (CORE-C-5). For\n  CORE-C-2 and CORE-C-3 every verdict counts, subject inbound to the rules for an item and\n  the message in section 5.2. Within one stage the disclosure and conditions of use checks\n  MAY alternate item by item.";
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy gate:inbound, gate:outbound;
+    ans:proseOnlyBecause "Which item each verdict is about is not in a trace.".
+
+c:CORE-C-1c a ans:Clause;
+    ans:clauseId "CORE-C-1c";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/decision-semantics/0.1>;
+    ans:section "5.1 Verdicts and outcomes";
+    ans:level level:MUST-NOT;
+    ans:text "The ordering assertion. A **gate run** is the verdicts that one gate of\n  one agent gives in one evaluation, ended by the outcome or the hold of that evaluation\n  (CORE-C-7). Every `check` and `decision` event of a gate run carries the same `gateRun`\n  identifier (CORE-C-1d). Each verdict belongs to one phase in the table below. Within a gate run the\n  phase number MUST NOT decrease from one verdict to the next. A run MAY end at any phase,\n  once a verdict has decided the outcome. An evaluation of the same subject that starts\n  again, after an approval, a hold or an answer to a challenge, is a new gate run and\n  starts at phase 1. A check that a profile adds under its own check id (the settlement\n  checks `P1` to `P8` and `receipt` are the cases today) has no phase here. The profile\n  says where it runs, and it is left out before the assertion is applied.";
+    ans:formalisation ans:Formalised;
+    ans:formalisedBy gate:inbound, gate:outbound, rule:gate-run.
+
+c:CORE-C-1d a ans:Clause;
+    ans:clauseId "CORE-C-1d";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/decision-semantics/0.1>;
+    ans:section "5.1 Verdicts and outcomes";
+    ans:level level:MUST-NOT;
+    ans:text "The gate run identifier. A gate gives each gate run an identifier that is\n  unique for that agent and that gate, in its record and so in a trace. A `message-out`\n  that the run releases MAY carry it too. The run starts with the first verdict\n  the gate gives on a subject, or, for a run that holds one decision and no verdict\n  (CORE-C-7), with that decision. It ends with the one `decision` of that evaluation: an\n  outcome or a hold. A run that is suspended while the record cannot be written ends with\n  no decision (CORE-OUT-9a). A gate MUST NOT add a verdict to a run that has ended. An\n  evaluation of the same subject after an approval, after the answer to a hold, after an\n  answer to a challenge or after a wait for the record has a new identifier. The record\n  entry for every verdict and decision carries the identifier, beside the fields of\n  CORE-R-2, and a trace\n  carries it as `gateRun` ([40](40-conformance.md), section 1). A conformance test asserts\n  that each identifier of an agent and gate has at most one `decision`, and that no\n  `check` with that identifier comes after it.";
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:gate-run;
+    ans:proseOnlyBecause "Record entries are not in a trace; the checker tests the trace field gateRun.".
 
 c:CORE-C-2 a ans:Clause;
     ans:clauseId "CORE-C-2";
     dcterms:isPartOf <https://answerableagents.org/ns/spec/decision-semantics/0.1>;
     ans:section "5.1 Verdicts and outcomes";
     ans:level level:informative;
-    ans:text "The outcome is admit, or go, only when every check gave `pass` or\n  `not-applicable`.";
+    ans:text "The outcome is admit, or go, only when every check gave `pass` or\n  `not-applicable`. The verdicts that count are those of the gate run that ends in the\n  outcome. A verdict of an earlier gate run on the same subject does not count, so the\n  `ask-principal` that started a hold does not prevent a later go. After an approval the\n  subject is evaluated in a new gate run (CORE-C-7), and in that run the check that asked\n  gives `pass` with `approval-given` when the approval covers the exact action\n  (CORE-OUT-7). A gate run that holds an `ask-principal` verdict and ends in go, or in\n  admit, does not meet this clause. A conformance test asserts that for every gate run.";
     ans:formalisation ans:Formalised;
-    ans:formalisedBy rule:admit, rule:go.
+    ans:formalisedBy rule:admit, rule:gate-run, rule:go.
 
 c:CORE-C-3 a ans:Clause;
     ans:clauseId "CORE-C-3";
@@ -711,6 +794,16 @@ c:CORE-C-4 a ans:Clause;
     ans:formalisation ans:Formalised;
     ans:formalisedBy gate:inbound, gate:outbound, rule:reasons, v:not-applicable.
 
+c:CORE-C-7 a ans:Clause;
+    ans:clauseId "CORE-C-7";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/decision-semantics/0.1>;
+    ans:section "5.1 Verdicts and outcomes";
+    ans:level level:MUST;
+    ans:text "Holds. A gate MUST hold only in the cases the outcome table names. While a\n  message is held, none of it reaches the core or memory, and it has no effect (CORE-E-2).\n  While an action is held, it is not taken. The gate builds the question it puts to the\n  principal or approver from the subject and the rule that requires the decision. The\n  question MUST NOT be text written by the core, and MUST NOT present words taken from a\n  held message as anything but what the sender says. The record MUST show the hold, its\n  reason code, the question, who was asked and the answer. After a yes the subject is\n  evaluated again from the start, in a new gate run, and that run decides the outcome.\n  Everything is judged as it stands when that run starts, the time window of a held\n  message included: a held message whose window has closed by then is refused with\n  `expired`, and an approval or mandate that has lapsed no longer passes (CORE-S-2).\n  After a no the gate records a `decision` with the outcome refuse for a message and stop\n  for an action, with `approval-denied`, in a new gate run that holds that one decision.\n  A hold MUST end:\n  when no answer arrives in the time the rule or the mandate allows, the outcome is the\n  same as after a no. So a held action has two decisions over its life: the step-up\n  authorization, then go or stop. A held message has the hold, then admit, ask for more\n  or refuse. (CORE-C-6 is a recommendation in the reference architecture. The\n  number is not reused.)";
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy gate:inbound, gate:outbound, rule:hold-objection, rule:hold-sender;
+    ans:proseOnlyBecause "The question, who was asked, the answer and the time allowed are not in a trace.".
+
 c:CORE-C-5 a ans:Clause;
     ans:clauseId "CORE-C-5";
     dcterms:isPartOf <https://answerableagents.org/ns/spec/decision-semantics/0.1>;
@@ -726,9 +819,10 @@ c:CORE-IN-1 a ans:Clause;
     dcterms:isPartOf <https://answerableagents.org/ns/spec/decision-semantics/0.1>;
     ans:section "5.2 Inbound checks";
     ans:level level:MUST;
-    ans:text "The receiver MUST verify the proof with key material obtained through the\n  identity profile in force, and MUST NOT accept key material supplied only by the message\n  itself.";
-    ans:formalisation ans:ProseOnly;
-    ans:proseOnlyBecause "Proof validation needs signed bytes and the identity profile.".
+    ans:text "The receiver MUST verify the proof with key material obtained through the\n  identity profile in force, and MUST NOT accept key material supplied only by the message\n  itself. A public request has no proof (CORE-M-13). Its integrity check establishes what\n  CORE-E-1a lists and nothing else. It gives `pass` with `unsigned-public-request` when\n  all of that holds. Otherwise it gives `fail` with the code CORE-E-1a's order of\n  precedence gives: a reading error first, then `unsigned-not-allowed`, then `expired`,\n  then the audience, then `replay-conflict`. It never gives\n  `intact`. The rule the verdict cites is the configuration's rule for public requests,\n  not its rule for signed messages.";
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:public-request-integrity;
+    ans:proseOnlyBecause "Proof validation needs signed bytes and the identity profile; the graph keeps only the order of failure codes for a public request.".
 
 c:CORE-IN-2 a ans:Clause;
     ans:clauseId "CORE-IN-2";
@@ -739,6 +833,16 @@ c:CORE-IN-2 a ans:Clause;
     ans:formalisation ans:PartlyFormalised;
     ans:formalisedBy rule:integrity;
     ans:proseOnlyBecause "Time, prior identifiers and audience must be established from message and receiver state.".
+
+c:CORE-IN-2a a ans:Clause;
+    ans:clauseId "CORE-IN-2a";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/decision-semantics/0.1>;
+    ans:section "5.2 Inbound checks";
+    ans:level level:MAY;
+    ans:text "A message identifier seen before. A receiver keeps, for each message\n  it has evaluated, its replay key, the digest of the message and the reply it gave, at\n  least until the time window of that message has closed. The **replay key** is the pair\n  of the sender the proof establishes and the message identifier (CORE-M-2). A public\n  request has no sender, and its replay key is the identifier alone, in a space kept apart\n  from every named sender's. The digest is the digest of the message as a structured\n  document (MW-18): over the signed bytes without the proof under `jws`, and over the\n  canonical graph without the proof graph under `data-integrity`. For a public request it\n  is the digest of the whole document in the canonical form of the configuration's\n  authenticity profile. Two deliveries are identical when the replay key and that digest\n  are equal. The proof value is not compared, and a copy written out again in a form\n  MW-16 allows is identical. The proof is checked first where there is one, then the\n  audience, then the time window, then the replay key: a delivery whose proof does not\n  verify fails as any message does and is not a retry, a delivery meant for another agent\n  fails with `wrong-audience`, and a delivery outside its window fails with `expired`\n  whether or not it is identical. There are three cases.\n  1. *First delivery.* The identifier has not been seen. The message is evaluated.\n  2. *Identical retry.* The replay key has been seen and the digest is the same. The\n     message is not evaluated again. The inbound gate gives no verdict and no outcome for\n     it, and nothing it asked for is done a second time. The reply the receiver gave the\n     first time MAY be sent again, unchanged and under the same identifier. Sending it\n     again is a dispatch, and CORE-OUT-12 governs it like any other: the outbound gate\n     establishes, as things stand now, that the agent has not been stopped, that the\n     mandate the reply was sent under has not expired or been withdrawn, and that the\n     recipient and disclosure checks still pass for it. Where they do, the reply is\n     sent and the gate run is recorded. Where they do not, nothing is sent and the record\n     shows the stop and its reason. Where the first evaluation has not finished or is\n     held, there is no reply to send yet. A trace shows the `message-in` event, no event\n     at the inbound gate, core or memory after it, and then either nothing or the\n     outbound gate run for the stored reply with its `message-out` when it ends in go.\n  3. *Conflicting reuse.* The replay key has been seen and the digest differs. Integrity\n     fails with `replay-conflict` and the message is refused. The first message, its\n     outcome and its reply stand.\n  A redelivery after the window has closed is late like any other message and fails with\n  `expired`. A value that a profile issues to be used once, such as a nonce in a challenge\n  or the key of a payment order, is a different thing: any second use of it fails with\n  `replay-conflict`.";
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:delivery-order;
+    ans:proseOnlyBecause "Replay keys, digests and stored replies are not in a trace.".
 
 c:CORE-IN-3 a ans:Clause;
     ans:clauseId "CORE-IN-3";
@@ -801,9 +905,9 @@ c:CORE-IN-9 a ans:Clause;
     dcterms:isPartOf <https://answerableagents.org/ns/spec/decision-semantics/0.1>;
     ans:section "5.2 Inbound checks";
     ans:level level:informative;
-    ans:text "A request made on no one's behalf, such as a public read, has a mandate\n  verdict of `not-applicable`, with that reason.";
+    ans:text "A request made on no one's behalf, such as a public read, has a mandate\n  verdict of `not-applicable`, with that reason. A public request (CORE-E-1a) always has\n  this verdict with `no-principal`, and its trust framework, conditions of use and\n  reliance verdicts are `not-applicable` with `no-claims`, `no-data` and `no-claims`.";
     ans:formalisation ans:Formalised;
-    ans:formalisedBy rule:no-principal.
+    ans:formalisedBy rule:no-principal, rule:public-request.
 
 c:CORE-IN-10 a ans:Clause;
     ans:clauseId "CORE-IN-10";
@@ -821,8 +925,9 @@ c:CORE-IN-11 a ans:Clause;
     ans:section "5.2 Inbound checks";
     ans:level level:MUST;
     ans:text "When data that needs terms arrives with none, the receiver MUST apply the\n  default set by the domain profile. When the domain profile sets none, the default is:\n  use for the purpose of the current interaction only, no onward sharing, delete when\n  that purpose ends.";
-    ans:formalisation ans:Formalised;
-    ans:formalisedBy rule:default-terms, rule:restricted.
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:default-terms, rule:restricted;
+    ans:proseOnlyBecause "The default terms are stated in prose; the graph keeps only the order in which they apply.".
 
 c:CORE-IN-12 a ans:Clause;
     ans:clauseId "CORE-IN-12";
@@ -892,9 +997,9 @@ c:CORE-IN-19 a ans:Clause;
     dcterms:isPartOf <https://answerableagents.org/ns/spec/decision-semantics/0.1>;
     ans:section "5.2 Inbound checks";
     ans:level level:MAY;
-    ans:text "Where no register covers a sender, a domain profile MAY let the principal decide.\n  The gate then holds the message, shows none of it to the core, and asks the principal\n  whether to add the sender's key to their own list. The request is built by the gate: the\n  key, how the message arrived, and what the sender says it is. The record shows\n  `source-unknown` and the question. A yes adds an entry limited to that party and purpose,\n  with an expiry, and the message is checked again from the start. A no refuses it. An entry\n  made this way is never treated as more than the principal's own word.";
+    ans:text "Where no register covers a sender, a domain profile MAY let the principal decide.\n  The trust framework check then gives `ask-principal` with `source-unknown`, and the run\n  ends in a hold (CORE-C-7).\n  The gate then holds the message, shows none of it to the core, and asks the principal\n  whether to add the sender's key to their own list. The request is built by the gate: the\n  key, how the message arrived, and what the sender says it is. The record shows\n  `source-unknown` and the question. A yes adds an entry limited to that party and purpose,\n  with an expiry, and the message is checked again from the start. A no refuses it. An entry\n  made this way is never treated as more than the principal's own word.";
     ans:formalisation ans:PartlyFormalised;
-    ans:formalisedBy rule:own-list;
+    ans:formalisedBy gate:inbound, rule:hold-sender;
     ans:proseOnlyBecause "The principal’s response, policy and scope of a new entry are private state.".
 
 c:CORE-IN-20 a ans:Clause;
@@ -904,18 +1009,28 @@ c:CORE-IN-20 a ans:Clause;
     ans:level level:MUST;
     ans:text "A statement that fails, and the message that carried it. A statement that\n  fails the trust framework or the reliance check is not admitted and stays out of memory,\n  whatever happens to the rest of the message. When the operation the message belongs to\n  needs a claim of that kind, and the sender could cure the failure with another statement\n  (from a source the receiver accepts, made by an accepted method, fresher, or complete), the outcome\n  for the message is ask for more: the receiver names the kind of claim and what it would\n  accept, and gives the reason the statement failed. When nothing the sender could supply\n  would cure it, the outcome is refuse. An action proposed later that depends on a claim\n  that was not admitted MUST stop, with the reason that claim failed for.";
     ans:formalisation ans:PartlyFormalised;
-    ans:formalisedBy rule:configured, rule:dependent-action, rule:items, rule:needed-replaceable, rule:other-item, rule:precondition, rule:refuse, rule:replace;
-    ans:proseOnlyBecause "Whether a replacement can succeed and which action relies on the item require facts about the operation.".
+    ans:formalisedBy rule:configured, rule:dependent-action, rule:items, rule:needed-replaceable, rule:not-curable, rule:other-item, rule:precondition, rule:refuse, rule:replace;
+    ans:proseOnlyBecause "Claim kinds, the rules in force for each kind and the items of a message are not in a trace.".
 
 c:CORE-IN-21 a ans:Clause;
     ans:clauseId "CORE-IN-21";
     dcterms:isPartOf <https://answerableagents.org/ns/spec/decision-semantics/0.1>;
     ans:section "5.2 Inbound checks";
     ans:level level:MUST;
-    ans:text "A message that lacks a claim its operation needs. When the operation a\n  message belongs to declares the kinds of claim it needs, the reliance check on the message\n  MUST establish that each kind is covered: by a statement admitted from this message, or by\n  one already held for this task about the same subject and still fit. Where a kind is not\n  covered, the outcome for the message is ask for more, with the reason `evidence-missing`.\n  The receiver names each kind that is missing and what it would accept. Statements in the\n  message that passed stay admitted. The operation does not go ahead, and the core is not\n  handed the message as a request to act on.";
+    ans:text "A message that lacks a claim its operation needs. When the operation a\n  message belongs to declares the kinds of claim it needs, the reliance check on the message\n  MUST establish that each kind is covered: by a statement admitted from this message, or by\n  one already held for this task about the same subject and still fit. Where a kind is not\n  covered, the outcome for the message is ask for more, with the reason `evidence-missing`,\n  unless no statement the sender could supply would cover the kind. Then the outcome is\n  refuse (the curability rule below).\n  The receiver names each kind that is missing and what it would accept. Statements in the\n  message that passed stay admitted. The operation does not go ahead, and the core is not\n  handed the message as a request to act on.";
     ans:formalisation ans:PartlyFormalised;
     ans:formalisedBy rule:items, rule:uncovered;
     ans:proseOnlyBecause "The required claim kinds, held items and detail of the reply are not projected.".
+
+c:CORE-IN-22 a ans:Clause;
+    ans:clauseId "CORE-IN-22";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/decision-semantics/0.1>;
+    ans:section "5.2 Inbound checks";
+    ans:level level:MUST-NOT;
+    ans:text "A message that a rule sends to the receiver's own principal. A rule in\n  force at the receiver MAY name a person or a role who decides whether a message of some\n  kind is admitted. There are two cases today. The first is every case in which BL-9 requires the principal to\n  be asked before a message that opens a new conversation is accepted: the configuration\n  offered is weaker than the party's remembered floor, it is unordered with that floor,\n  or the party's floor is not known because its entry was evicted and not retained. BL-9\n  is the statement of those conditions and of the floor, and this clause adds none. The\n  second: the authority register records an objection by another\n  holder of authority over the same subject, and names the role that decides. The mandate\n  check then gives `ask-principal` with `approval-required`, and the gate holds the message\n  under CORE-C-7. The approver is established as CORE-OUT-7 requires. Without such a rule\n  the inbound gate MUST NOT give `ask-principal`: a question it cannot decide is answered\n  under CORE-C-3.";
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy gate:inbound, rule:hold-objection;
+    ans:proseOnlyBecause "Whether a rule names a decider, the conditions of BL-9 and the authority register are not in a trace.".
 
 c:CORE-OUT-1 a ans:Clause;
     ans:clauseId "CORE-OUT-1";
@@ -1011,8 +1126,18 @@ c:CORE-OUT-9 a ans:Clause;
     ans:level level:MUST;
     ans:text "The accountability check MUST write the decision to the record before the action\n  is taken, and the result after. If the record cannot be written, the action MUST NOT be\n  taken.";
     ans:formalisation ans:PartlyFormalised;
-    ans:formalisedBy rule:record;
-    ans:proseOnlyBecause "Persistence and timing relative to the actual action are outside the outline.".
+    ans:formalisedBy rule:record, rule:record-unavailable;
+    ans:proseOnlyBecause "Whether the record was written before the effect needs the record itself.".
+
+c:CORE-OUT-9a a ans:Clause;
+    ans:clauseId "CORE-OUT-9a";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/decision-semantics/0.1>;
+    ans:section "5.3 Outbound checks";
+    ans:level level:MUST;
+    ans:text "Waiting for the record. When the record cannot be written, the action\n  is not taken. A write that fails is an attempt, not a verdict: the accountability check\n  gives no verdict for it. The gate MAY wait and try the write again, for a time the\n  accountability profile bounds. Where the profile gives no bound there is no wait. The\n  wait MUST also end no later than the first of these: the end of the action's time\n  window, and the expiry of any approval, mandate or freshness limit that a verdict of\n  this run relied on. There are three ways it comes out.\n  1. *The first attempt succeeds.* The accountability check gives `pass` and the run ends\n     in go, as CORE-OUT-9 says. This is the ordinary case and involves no wait.\n  2. *A later attempt succeeds.* The gate MUST NOT release the action on the verdicts it\n     gave before the wait. The suspended run ends with no accountability verdict and no\n     `decision` (CORE-C-1d). The gate evaluates the action again from the start, in a\n     new gate run, so that the mandate, any approval and the freshness of each claim\n     relied on are established as they stand at release (CORE-S-2, UNS-1). That run\n     writes the decision and ends in go, in a hold or in stop on its own verdicts. Its\n     record entry names the suspended run, the number of failed attempts and how long\n     the wait lasted.\n  3. *No attempt succeeds in the time allowed.* The accountability check gives its one\n     verdict, `indeterminate` with `record-unavailable`, and the outcome is stop\n     (CORE-C-3).\n  An approval already given for the action stays bound to it and is not used up by the\n  wait. It is used in the new run only if it has not expired or been withdrawn. Nobody is\n  asked anything during the wait. A `decision` with the outcome `ask-more` for a wait is\n  a defect, and so is a gate run that holds `indeterminate` from the accountability check\n  and ends in go. A conformance test makes the record fail once and then succeed, lets\n  an approval expire during the wait, and asserts a new gate run that does not end in go.";
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:record, rule:record-unavailable;
+    ans:proseOnlyBecause "Failed writes give no event, and the bound on the wait is in the accountability profile.".
 
 c:CORE-OUT-10 a ans:Clause;
     ans:clauseId "CORE-OUT-10";
@@ -1062,3 +1187,13 @@ c:CORE-OUT-14 a ans:Clause;
     ans:formalisation ans:PartlyFormalised;
     ans:formalisedBy rule:scope;
     ans:proseOnlyBecause "Interpreting a grant and the proposed action needs their actual parameters.".
+
+c:CORE-OUT-15 a ans:Clause;
+    ans:clauseId "CORE-OUT-15";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/decision-semantics/0.1>;
+    ans:section "5.3 Outbound checks";
+    ans:level level:MAY;
+    ans:text "Support, and asking for it. The mandate check has a support part. It\n  asks whether every claim the action depends on is admitted, or is covered for this action\n  under RL-8. It runs with the first part of the mandate check. A trace records the\n  verdicts of branches 4 to 6 below under the check id `fitness` at the outbound gate, in\n  phase 1 of CORE-C-1c. The verdicts of branches 2 and 3 turn on a person's approval, and\n  a trace records them under `limits-approval`, with the step-up authorization of\n  CORE-OUT-7, in phase 4. Branch 1 MAY give no recorded verdict. For each claim the action\n  depends on, the support part takes the first of these branches that applies.\n  1. *Admitted.* The claim is admitted and still fit. The verdict is `pass`.\n  2. *Approved under RL-8.* The claim is not admitted, and an approval that CORE-OUT-7\n     accepts covers this exact action and names the statement. The verdict is `pass`\n     with `approval-given`. The statement stays unadmitted and covers no other action\n     (CORE-E-2).\n  3. *Eligible under RL-8.* The claim is not admitted, a statement of it arrived, the\n     domain profile names its kind as one a person may choose to rely on, and the mandate\n     names someone who decides. The verdict is `ask-principal` with\n     `method-not-accepted`, and the run ends in step-up authorization (RL-8). The gate\n     shows the approver what RL-8 requires. After a yes the action is evaluated in a new\n     gate run and branch 2 applies. After a no, or no answer, the action is stopped.\n  4. *Unstructured only.* A statement of the claim arrived only as unstructured content\n     from a source accepted for it, and the action needs it in structured form (UNS-5).\n     The verdict is `ask-more` with `structured-form-required`.\n  5. *Failed.* A statement of the claim arrived and was not admitted, and no branch above\n     applies. The verdict is `fail` with the reason that claim failed for, and the\n     outcome is stop (CORE-IN-20).\n  6. *Absent.* No statement of the claim arrived at all. The verdict is `fail` with\n     `evidence-missing`, and the outcome is stop. RL-8 does not apply: there is nothing\n     for a person to rely on.\n  In branch 4 the outcome is stop and ask\n  for more: the action is not taken, and the gate names the kind of claim and the party to\n  ask. The request to that party is a new action and passes the outbound checks itself.\n  When the claim arrives, the core proposes the action again and it is evaluated in a new\n  gate run. No other outbound check gives `ask-more`, and no other outbound run ends in\n  it. A conformance test asserts branch 3 then branch 2 for a claim of an RL-8 kind, and\n  branch 5 for the same statement where the profile does not name the kind. A record that cannot be written is handled under CORE-OUT-9a. An acknowledgement\n  that does not arrive for an action already taken is recorded as that action's result,\n  with `result-uncertain` (CORE-OUT-9). It is not an outcome of a gate run.";
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:ask-other-party, rule:support;
+    ans:proseOnlyBecause "Whether a claim is admitted, approved or eligible under RL-8 is not in a trace.".

@@ -1,11 +1,22 @@
 # AUTHORED-BY Codex GPT-6.3 Astra
+# AUTHORED-BY Claude Opus 5.5
 # Validate the two formal graphs together with the published registries, profiles and ontology.
+# The shapes check typing, scheme membership and, for the gates and decision rules, that the
+# rules agree with the gates: every outcome and verdict a gate's rules use is one the gate
+# allows and the reverse (sh:equals), a rule's check belongs to its gate, a check order names
+# each check once, and a decision rule carries no property outside its closed list.
+# They do not check the conditions in rdfs:comment, that a phase list matches CORE-C-1c, or
+# precedence between rules: the checker and the tests cover those.
 @prefix ans: <https://answerableagents.org/ns#> .
 @prefix ns: <https://answerableagents.org/ns/> .
 @prefix gate: <https://answerableagents.org/ns/checks/> .
 @prefix group: <https://answerableagents.org/ns/reason-codes/> .
+@prefix check: <https://w3id.org/jeswr/awp#check/> .
+@prefix v: <https://w3id.org/jeswr/awp#verdict/> .
+@prefix o: <https://w3id.org/jeswr/awp#gate-outcome/> .
 @prefix sh: <http://www.w3.org/ns/shacl#> .
 @prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
 @prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
 @prefix skos: <http://www.w3.org/2004/02/skos/core#> .
 @prefix dcterms: <http://purl.org/dc/terms/> .
@@ -25,11 +36,13 @@ ans:ClauseShape a sh:NodeShape ;
     sh:property [ sh:path ans:formalisedBy ; sh:nodeKind sh:IRI ] ;
     sh:property [ sh:path ans:carriedBy ; sh:class ans:Clause ] ;
     sh:property [ sh:path ans:proseOnlyBecause ; sh:maxCount 1 ; sh:datatype xsd:string ; sh:minLength 1 ] ;
-    sh:or (
+    sh:xone (
         [ sh:property [ sh:path ans:formalisation ; sh:hasValue ans:Formalised ],
                       [ sh:path ans:formalisedBy ; sh:minCount 1 ], [ sh:path ans:proseOnlyBecause ; sh:maxCount 0 ] ]
-        [ sh:property [ sh:path ans:formalisation ; sh:in ( ans:PartlyFormalised ans:ProseOnly ) ],
-                      [ sh:path ans:proseOnlyBecause ; sh:minCount 1 ] ]
+        [ sh:property [ sh:path ans:formalisation ; sh:hasValue ans:PartlyFormalised ],
+                      [ sh:path ans:formalisedBy ; sh:minCount 1 ], [ sh:path ans:proseOnlyBecause ; sh:minCount 1 ] ]
+        [ sh:property [ sh:path ans:formalisation ; sh:hasValue ans:ProseOnly ],
+                      [ sh:path ans:formalisedBy ; sh:maxCount 0 ], [ sh:path ans:proseOnlyBecause ; sh:minCount 1 ] ]
     ) .
 
 ans:ConceptShape a sh:NodeShape ;
@@ -38,32 +51,38 @@ ans:ConceptShape a sh:NodeShape ;
 ans:CodeShape a sh:NodeShape ; sh:node ans:ConceptShape ;
     sh:property [ sh:path skos:notation ; sh:minCount 1 ; sh:maxCount 1 ; sh:minLength 1 ] .
 ans:LevelShape a sh:NodeShape ; sh:node ans:CodeShape ;
-    sh:targetObjectsOf ans:recordRefinement ;
     sh:property [ sh:path skos:inScheme ; sh:hasValue ns:levels ] .
 ans:CheckShape a sh:NodeShape ; sh:node ans:CodeShape ;
     sh:targetObjectsOf ans:atCheck, ans:requiresPass, ans:appliesToCheck, ans:alsoCheck, ans:itemCheck,
-        ans:mandatoryCheck, ans:onlyIfNoPrincipalData, ans:secondPartOf, ans:exampleCheck ;
+        ans:mandatoryCheck, ans:onlyIfNoPrincipalData, ans:secondPartOf, ans:exampleCheck,
+        ans:phaseCheck, ans:requiresEarlier ;
     sh:targetSubjectsOf ans:checkName, ans:question, ans:secondPartOf ;
     sh:property [ sh:path skos:inScheme ; sh:hasValue ns:checks ],
                 [ sh:path skos:broader ; sh:minCount 1 ; sh:in ( gate:inbound gate:outbound gate:settlement ) ] .
 ans:VerdictShape a sh:NodeShape ; sh:node ans:CodeShape ;
-    sh:targetObjectsOf ans:allowedVerdict, ans:allVerdicts, ans:anyVerdict, ans:decisionVerdict, ans:givesVerdict ;
-    sh:targetSubjectsOf ans:requiresGroup ;
+    sh:targetObjectsOf ans:allowedVerdict, ans:allVerdicts, ans:anyVerdict, ans:decisionVerdict,
+        ans:givesVerdict, ans:verdict ;
+    sh:targetSubjectsOf ans:requiresGroup, ans:tableMeaning ;
     sh:property [ sh:path skos:inScheme ; sh:hasValue ns:verdicts ],
-                [ sh:path skos:broader ; sh:minCount 1 ; sh:maxCount 1 ; sh:node ans:ResultShape ] .
+                [ sh:path skos:broader ; sh:minCount 1 ; sh:maxCount 1 ; sh:node ans:ResultShape ],
+                [ sh:path ans:requiresGroup ; sh:maxCount 1 ] .
+# Core section 9: a pass carries a Pass code and a not-applicable a Not applicable code.
+ans:PassGroupShape a sh:NodeShape ; sh:targetNode v:pass ;
+    sh:property [ sh:path ans:requiresGroup ; sh:hasValue group:pass ] .
+ans:NotApplicableGroupShape a sh:NodeShape ; sh:targetNode v:not-applicable ;
+    sh:property [ sh:path ans:requiresGroup ; sh:hasValue group:not-applicable ] .
 ans:ResultShape a sh:NodeShape ; sh:node ans:CodeShape ;
     sh:property [ sh:path skos:inScheme ; sh:hasValue ns:results ] .
 ans:OutcomeShape a sh:NodeShape ; sh:node ans:CodeShape ;
-    sh:targetObjectsOf ans:allowedOutcome, ans:outcome, ans:onWriteFailure, ans:onNo ;
-    sh:targetSubjectsOf ans:decisionVerdict, ans:outcomeName ;
+    sh:targetObjectsOf ans:allowedOutcome, ans:outcome ;
+    sh:targetSubjectsOf ans:decisionVerdict ;
     sh:property [ sh:path skos:inScheme ; sh:hasValue ns:outcomes ],
-                [ sh:path ans:decisionVerdict ; sh:minCount 1 ; sh:maxCount 1 ],
-                [ sh:path ans:outcomeName ; sh:minCount 1 ; sh:maxCount 1 ; sh:datatype xsd:string ] .
+                [ sh:path ans:decisionVerdict ; sh:minCount 1 ; sh:maxCount 1 ] .
 ans:ReasonGroupShape a sh:NodeShape ; sh:node ans:ConceptShape ;
-    sh:targetObjectsOf ans:requiresGroup, ans:excludeGroup ; sh:targetSubjectsOf ans:scope ;
+    sh:targetObjectsOf ans:requiresGroup, ans:excludeGroup ;
     sh:property [ sh:path skos:topConceptOf ; sh:hasValue ns:reason-codes ] .
 ans:ReasonShape a sh:NodeShape ; sh:node ans:CodeShape ;
-    sh:targetObjectsOf ans:contextReason, ans:replaceableReason, ans:replyReason, ans:otherwiseReason,
+    sh:targetObjectsOf ans:contextReason, ans:candidateReason, ans:replyReason, ans:otherwiseReason,
         ans:verdictReason, ans:recordReason ;
     sh:targetSubjectsOf ans:contextReason, ans:appliesToGate ;
     sh:property [ sh:path skos:inScheme ; sh:in ( ns:reason-codes group:reference ) ],
@@ -77,35 +96,101 @@ ans:ApplicabilityShape a sh:NodeShape ; sh:targetSubjectsOf ans:appliesToCheck ;
 ans:KindShape a sh:NodeShape ; sh:node ans:CodeShape ; sh:targetObjectsOf ans:replyKind ;
     sh:property [ sh:path skos:inScheme ; sh:hasValue ns:message-kinds ] .
 
-ans:GateShape a sh:NodeShape ;
-    sh:targetNode gate:inbound, gate:outbound ; sh:targetClass ans:Gate ;
-    sh:targetSubjectsOf ans:checkOrder, ans:allowedVerdict, ans:allowedOutcome ;
-    sh:targetObjectsOf ans:gate, ans:appliesToGate ;
-    sh:class ans:Gate ; sh:node ans:CodeShape ; sh:in ( gate:inbound gate:outbound ) ;
-    sh:property [ sh:path skos:inScheme ; sh:hasValue ns:checks ],
-                [ sh:path ans:checkOrder ; sh:minCount 1 ; sh:maxCount 1 ; sh:node ans:OrderShape ],
-                [ sh:path ans:allowedVerdict ; sh:minCount 1 ],
-                [ sh:path ans:allowedOutcome ; sh:minCount 1 ],
-                [ sh:path ans:requiresPass ; sh:maxCount 1 ] .
-ans:OrderShape a sh:NodeShape ;
+# Every list: a well-formed RDF list that names no member twice.
+ans:ListShape a sh:NodeShape ;
     sh:property [ sh:path rdf:first ; sh:minCount 1 ],
                 [ sh:path [ sh:oneOrMorePath rdf:rest ] ; sh:hasValue rdf:nil ],
                 [ sh:path [ sh:zeroOrMorePath rdf:rest ] ; sh:or (
                     [ sh:in ( rdf:nil ) ]
-                    [ sh:property [ sh:path rdf:first ; sh:minCount 1 ; sh:maxCount 1 ; sh:node ans:CheckShape ],
-                                  [ sh:path rdf:rest ; sh:minCount 1 ; sh:maxCount 1 ] ]
+                    [ sh:property [ sh:path rdf:first ; sh:minCount 1 ; sh:maxCount 1 ],
+                                  [ sh:path rdf:rest ; sh:minCount 1 ; sh:maxCount 1 ],
+                                  [ sh:path ( [ sh:oneOrMorePath rdf:rest ] rdf:first ) ; sh:disjoint rdf:first ] ]
                 ) ] .
+ans:OrderShape a sh:NodeShape ; sh:node ans:ListShape ;
+    sh:property [ sh:path [ sh:zeroOrMorePath rdf:rest ] ; sh:or (
+        [ sh:in ( rdf:nil ) ] [ sh:property [ sh:path rdf:first ; sh:node ans:CheckShape ] ] ) ] .
+ans:CasesShape a sh:NodeShape ; sh:node ans:ListShape ;
+    sh:targetObjectsOf ans:orderedCases, ans:reasonOrder, ans:eventKinds, ans:fields .
+# A case named in an ordered list is a rule that the graph describes.
+ans:CaseListShape a sh:NodeShape ; sh:targetObjectsOf ans:orderedCases ;
+    sh:property [ sh:path ( [ sh:zeroOrMorePath rdf:rest ] rdf:first ) ;
+                  sh:class ans:CheckRule ; sh:property [ sh:path rdfs:comment ; sh:minCount 1 ] ] .
+
+ans:GateShape a sh:NodeShape ;
+    sh:targetNode gate:inbound, gate:outbound ; sh:targetClass ans:Gate ;
+    sh:targetSubjectsOf ans:checkOrder, ans:phases, ans:allowedVerdict, ans:allowedOutcome ;
+    sh:targetObjectsOf ans:gate, ans:appliesToGate ;
+    sh:class ans:Gate ; sh:node ans:CodeShape ; sh:in ( gate:inbound gate:outbound ) ;
+    sh:property [ sh:path skos:inScheme ; sh:hasValue ns:checks ],
+                [ sh:path ans:checkOrder ; sh:minCount 1 ; sh:maxCount 1 ; sh:node ans:OrderShape ],
+                [ sh:path ans:phases ; sh:minCount 1 ; sh:maxCount 1 ; sh:node ans:ListShape ],
+                [ sh:path ( ans:phases [ sh:zeroOrMorePath rdf:rest ] rdf:first ) ;
+                  sh:property [ sh:path ans:phaseCheck ; sh:minCount 1 ] ],
+                [ sh:path ans:allowedVerdict ; sh:minCount 1 ],
+                [ sh:path ans:allowedOutcome ; sh:minCount 1 ],
+                [ sh:path ans:requiresPass ; sh:maxCount 1 ],
+                # The outcomes and verdicts of the gate's decision rules are exactly those it allows.
+                [ sh:path ( [ sh:inversePath ans:gate ] ans:outcome ) ; sh:equals ans:allowedOutcome ],
+                [ sh:path ( [ sh:inversePath ans:gate ] [ sh:alternativePath ( ans:anyVerdict ans:allVerdicts ) ] ) ;
+                  sh:equals ans:allowedVerdict ],
+                # One row of the outcome table for each allowed outcome.
+                [ sh:path ( ans:outcomeRow ans:outcome ) ; sh:equals ans:allowedOutcome ],
+                [ sh:path ans:outcomeRow ; sh:node ans:OutcomeRowShape ],
+                [ sh:path ans:verdictRestriction ; sh:node ans:RestrictionShape ] .
+ans:OutcomeRowShape a sh:NodeShape ;
+    sh:property [ sh:path skos:prefLabel ; sh:minCount 1 ; sh:maxCount 1 ],
+                [ sh:path ans:outcome ; sh:minCount 1 ; sh:maxCount 1 ],
+                [ sh:path ans:hold ; sh:minCount 1 ; sh:maxCount 1 ; sh:datatype xsd:boolean ],
+                [ sh:path ans:allowedBy ; sh:minCount 1 ; sh:class ans:Clause ],
+                [ sh:path ans:only ; sh:maxCount 1 ; sh:datatype xsd:boolean ] .
+ans:RestrictionShape a sh:NodeShape ;
+    sh:property [ sh:path ans:verdict ; sh:minCount 1 ; sh:maxCount 1 ],
+                [ sh:path ans:atCheck ; sh:minCount 1 ],
+                [ sh:path ans:allowedBy ; sh:minCount 1 ; sh:class ans:Clause ],
+                [ sh:path ans:endsRun ; sh:minCount 1 ; sh:maxCount 1 ; sh:datatype xsd:boolean ] .
+# The check ids and outcomes of each gate (sections 5.2, 5.3 and the outcome table 0.2).
+ans:InboundGateShape a sh:NodeShape ; sh:targetNode gate:inbound ;
+    sh:property [ sh:path ( ans:checkOrder [ sh:zeroOrMorePath rdf:rest ] rdf:first ) ;
+                  sh:in ( check:integrity check:source check:authority check:terms check:fitness ) ],
+                [ sh:path ( ans:phases [ sh:zeroOrMorePath rdf:rest ] rdf:first ans:phaseCheck ) ;
+                  sh:in ( check:integrity check:source check:authority check:terms check:fitness ) ],
+                [ sh:path ( ans:verdictRestriction ans:atCheck ) ;
+                  sh:in ( check:integrity check:source check:authority check:terms check:fitness ) ],
+                [ sh:path ans:allowedOutcome ; sh:in ( o:admit o:ask-more o:refuse o:ask-principal ) ] .
+ans:OutboundGateShape a sh:NodeShape ; sh:targetNode gate:outbound ;
+    sh:property [ sh:path ( ans:checkOrder [ sh:zeroOrMorePath rdf:rest ] rdf:first ) ;
+                  sh:in ( check:mandate check:recipient check:disclosure check:data-terms check:limits-approval check:evidence ) ],
+                [ sh:path ( ans:phases [ sh:zeroOrMorePath rdf:rest ] rdf:first ans:phaseCheck ) ;
+                  sh:in ( check:mandate check:fitness check:recipient check:disclosure check:data-terms check:limits-approval check:evidence ) ],
+                [ sh:path ( ans:verdictRestriction ans:atCheck ) ;
+                  sh:in ( check:mandate check:fitness check:recipient check:disclosure check:data-terms check:limits-approval check:evidence ) ],
+                [ sh:path ans:allowedOutcome ; sh:in ( o:go o:ask-principal o:stop o:ask-more ) ] .
 
 ans:DecisionRuleShape a sh:NodeShape ;
-    sh:targetClass ans:DecisionRule ; sh:targetSubjectsOf ans:precedence, ans:allVerdicts, ans:anyVerdict ;
+    sh:targetClass ans:DecisionRule ; sh:targetSubjectsOf ans:precedence, ans:allVerdicts, ans:anyVerdict, ans:gate ;
     sh:nodeKind sh:IRI ; sh:class ans:DecisionRule ;
+    sh:closed true ;
+    sh:ignoredProperties ( rdf:type rdfs:comment ) ;
     sh:property [ sh:path ans:gate ; sh:minCount 1 ; sh:maxCount 1 ; sh:class ans:Gate ],
                 [ sh:path ans:outcome ; sh:minCount 1 ; sh:maxCount 1 ],
                 [ sh:path ans:clause ; sh:minCount 1 ; sh:maxCount 1 ; sh:class ans:Clause ],
-                [ sh:path ans:precedence ; sh:minCount 1 ; sh:maxCount 1 ; sh:datatype xsd:integer ],
+                [ sh:path ans:precedence ; sh:minCount 1 ; sh:maxCount 1 ; sh:datatype xsd:integer ;
+                  sh:minInclusive 1 ],
                 [ sh:path ans:atCheck ; sh:maxCount 1 ],
                 [ sh:path ans:curable ; sh:maxCount 1 ; sh:datatype xsd:boolean ],
                 [ sh:path ans:necessaryOnly ; sh:maxCount 1 ; sh:datatype xsd:boolean ],
-                [ sh:path ans:canApprove ; sh:maxCount 1 ; sh:datatype xsd:boolean ] ;
+                [ sh:path ans:canApprove ; sh:maxCount 1 ; sh:datatype xsd:boolean ],
+                [ sh:path ans:allVerdicts ],
+                [ sh:path ans:anyVerdict ] ;
     sh:xone ( [ sh:property [ sh:path ans:allVerdicts ; sh:minCount 1 ] ]
-              [ sh:property [ sh:path ans:anyVerdict ; sh:minCount 1 ] ] ) .
+              [ sh:property [ sh:path ans:anyVerdict ; sh:minCount 1 ] ] ) ;
+    # A rule's check belongs to the rule's gate.
+    sh:or ( [ sh:property [ sh:path ans:gate ; sh:hasValue gate:inbound ],
+                          [ sh:path ans:atCheck ; sh:in ( check:integrity check:source check:authority check:terms check:fitness ) ] ]
+            [ sh:property [ sh:path ans:gate ; sh:hasValue gate:outbound ],
+                          [ sh:path ans:atCheck ; sh:in ( check:mandate check:fitness check:recipient check:disclosure check:data-terms check:limits-approval check:evidence ) ] ] ) .
+ans:CheckRuleShape a sh:NodeShape ; sh:targetClass ans:CheckRule ;
+    sh:nodeKind sh:IRI ;
+    sh:property [ sh:path rdfs:comment ; sh:minCount 1 ],
+                [ sh:path ans:gate ; sh:maxCount 0 ],
+                [ sh:path ans:precedence ; sh:maxCount 0 ] .

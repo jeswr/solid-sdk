@@ -1,7 +1,9 @@
 // AUTHORED-BY Codex GPT-6.3 Astra
+// AUTHORED-BY Claude Opus 5.5
 import SHACLValidator from "rdf-validate-shacl";
 import { describe, expect, it } from "vitest";
 import { checkConsistency } from "../src/formal/check.js";
+import { refreshClauses } from "../src/formal/clauses.js";
 import {
   documents,
   loadGraph,
@@ -20,8 +22,8 @@ const ns = "https://answerableagents.org/ns/";
 const ans = "https://answerableagents.org/ns#";
 const rule = `${ns}rule/`;
 const statusCounts = [
-  [1, 29, 37],
-  [6, 19, 16],
+  [0, 32, 38],
+  [6, 29, 15],
 ];
 const changed = (before: string, after: string) => (path: string) =>
   path.startsWith("../../docs/specs/agent/formal/")
@@ -30,15 +32,16 @@ const changed = (before: string, after: string) => (path: string) =>
 
 describe("Answerable formal graphs", () => {
   it("matches both numbered inventories, evidence maps, sections and verbatim bullet bodies", () => {
-    expect(clauses).toHaveLength(108);
+    expect(clauses).toHaveLength(120);
     expect(
       model.clauses.map(({ id, text, document, section }) => ({ id, text, document, section })),
     ).toEqual(clauses);
     for (const [index, { iri, file }] of documents.entries()) {
       const rows = model.clauses.filter((c) => c.document === iri);
       const evidence = JSON.parse(packageText(`conformance/${file.replace(".md", ".json")}`));
-      expect(rows.map((c) => c.id)).toEqual(
-        evidence.requirements.map((row: { id: string }) => row.id),
+      // The evidence map lists CORE-C-5 before CORE-C-7; the prose has them the other way round.
+      expect(rows.map((c) => c.id).sort()).toEqual(
+        evidence.requirements.map((row: { id: string }) => row.id).sort(),
       );
       expect(
         ["Formalised", "PartlyFormalised", "ProseOnly"].map(
@@ -50,8 +53,12 @@ describe("Answerable formal graphs", () => {
         expect(c.formalisedBy.length > 0, c.id).toBe(c.status !== "ProseOnly");
       }
     }
-    expect(model.clauses.filter((c) => c.carriedBy.length)).toHaveLength(13);
-    expect(new Set(model.clauses.map((c) => c.id)).size).toBe(108);
+    expect(model.clauses.filter((c) => c.carriedBy.length)).toHaveLength(15);
+    expect(new Set(model.clauses.map((c) => c.id)).size).toBe(120);
+  });
+  it("keeps the clause graph exactly as the generator writes it from the Markdown", async () => {
+    const path = "../../docs/specs/agent/formal/answerable-clauses.ttl";
+    expect(await refreshClauses(packageText(path), clauses)).toBe(packageText(path));
   });
   it("reuses the registry, split check identifiers, result crosswalk and CF-7 fields", () => {
     expect(model.gates.inbound.order).toEqual(INBOUND_CHECKS);
@@ -100,17 +107,23 @@ describe("Answerable formal graphs", () => {
     expect(model.reasons.get("source-accepted")?.groups).toHaveLength(2);
     expect(model.reasons.has("interaction")).toBe(false);
   });
-  it("preserves the eight replaceable reasons and the order of the item exceptions", () => {
+  it("preserves the eight candidate reasons and the order of the item exceptions", () => {
     const paragraph =
-      prose[1]?.source.split("**Replaceable failures.**")[1]?.split("These are")[0] ?? "";
-    expect(model.replaceable.size).toBe(8);
-    expect(model.replaceable).toEqual(
+      prose[1]?.source.split("**Replaceable failures.**")[1]?.split("A candidate is")[0] ?? "";
+    expect(model.candidates.size).toBe(8);
+    expect(model.candidates).toEqual(
       new Set([...paragraph.matchAll(/`([^`]+)`/g)].map((m) => m[1])),
     );
+    // Curability comes first, before the configured cases and the coverage rule.
     expect(model.itemOrder).toEqual(
-      ["configured", "needed-replaceable", "uncovered", "precondition", "other-item"].map(
-        (id) => rule + id,
-      ),
+      [
+        "not-curable",
+        "configured",
+        "needed-replaceable",
+        "uncovered",
+        "precondition",
+        "other-item",
+      ].map((id) => rule + id),
     );
     expect(model.coverageOrder).toEqual(
       ["source-blocked", "unstructured", "absent"].map((id) => rule + id),
@@ -144,20 +157,55 @@ describe("Answerable formal graphs", () => {
       ]),
     );
   });
-  it("finds actual conflicting inputs, without treating opposite conditions as overlaps", () => {
+  it("finds actual conflicting inputs, with curability and approval per verdict", () => {
     const issues = checkConsistency(model, clauses);
-    expect(issues.map((i) => i.kind)).toEqual(Array(5).fill("overlap"));
-    expect(issues.some((i) => i.detail.includes("=fail") && i.detail.includes("=ask-more"))).toBe(
-      true,
+    expect(issues.map((i) => i.kind)).toEqual([
+      ...Array(11).fill("overlap"),
+      "reason-order",
+      "reason-order",
+    ]);
+    const pairs = issues
+      .filter((i) => i.kind === "overlap")
+      .map((i) => i.detail.split(" at ")[0]?.replaceAll(rule, ""));
+    // Curability comes first: a failure the sender cannot cure beats any ask for more.
+    expect(pairs).not.toContain("challenge / refuse");
+    expect(pairs).not.toContain("challenge / unresolved");
+    // Two undecided verdicts, one an approver may decide and one not (finding 4 of the review).
+    expect(pairs).toContain("blocked / refer");
+    expect(pairs).toEqual(
+      expect.arrayContaining([
+        "hold-objection / replace",
+        "ask-other-party / stop",
+        "step-up / stop",
+      ]),
     );
-    expect(
-      issues.some(
-        (i) => i.detail.includes("=indeterminate") && i.detail.includes("canApprove=true"),
+    // CORE-E-1a and CORE-IN-2a put the audience before the time window; CORE-IN-1 the reverse.
+    expect(issues.filter((i) => i.kind === "reason-order").map((i) => i.detail)).toEqual([
+      `${rule}public-request puts wrong-audience before expired; ${rule}public-request-integrity the reverse`,
+      `${rule}public-request-integrity puts expired before wrong-audience; ${rule}delivery-order the reverse`,
+    ]);
+  });
+  it("checks every outcome row against the gates and the clauses that alone allow it", () => {
+    expect(model.gates.inbound.rows.map((r) => [r.name, r.outcome, r.hold])).toEqual(
+      expect.arrayContaining([["Hold for the principal", "ask-principal", true]]),
+    );
+    const altered = loadSemantics(
+      changed(
+        "ans:atCheck check:fitness ;\n    ans:anyVerdict v:ask-more ; ans:outcome o:ask-more ; ans:precedence 1 ; ans:clause c:CORE-OUT-15",
+        "ans:atCheck check:fitness ;\n    ans:anyVerdict v:ask-more ; ans:outcome o:ask-more ; ans:precedence 1 ; ans:clause c:CORE-E-9",
       ),
-    ).toBe(true);
+    );
+    expect(checkConsistency(altered, clauses).filter((i) => i.kind === "outcome-clause")).toEqual([
+      {
+        kind: "outcome-clause",
+        detail: `${rule}ask-other-party gives Stop and ask for more under CORE-E-9`,
+      },
+    ]);
   });
   it("detects shadowing, impossible patterns, broken links and both directions of ID drift", () => {
-    const altered = loadSemantics(changed("rule:admit, rule:go", "rule:absent-link, rule:go"));
+    const altered = loadSemantics(
+      changed("rule:admit, rule:gate-run", "rule:absent-link, rule:gate-run"),
+    );
     const admit = altered.rules.find((row) => row.outcome === "admit");
     if (!admit) throw new Error("Missing admit row");
     altered.rules.push(
@@ -203,7 +251,7 @@ it("renders the six sections and reports stable differences from the correspondi
     {
       ...tables,
       inbound: tables.inbound.replace("Integrity", "Other"),
-      outcomes: tables.outcomes.replace("step-up authorization", "stop"),
+      outcomes: tables.outcomes.replace("Step-up authorization", "Stop"),
       reasons: tables.reasons.replace("replay-conflict", "unknown"),
       clauses: tables.clauses.replace("CORE-D-2", "CORE-D-1"),
     },

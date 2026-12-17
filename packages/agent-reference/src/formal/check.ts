@@ -1,36 +1,41 @@
 // AUTHORED-BY Codex GPT-6.3 Astra
+// AUTHORED-BY Claude Opus 5.5
 import type { OutlineEntry } from "../trace/types.js";
 import type { Conditions, DecisionRule, Direction, Gate, ProseClause, Semantics } from "./load.js";
 
-interface Observation {
+/** One verdict. Curability and approval belong to the verdict, not to the evaluation. */
+interface Observation extends Conditions {
   check?: string;
   verdict?: string;
 }
-type Entry = OutlineEntry & { readonly outcome?: string };
+type Entry = OutlineEntry & { readonly outcome?: string; readonly gateRun?: number };
 export type Outline = readonly Entry[] | { readonly entries: readonly Entry[] };
+type Flag = keyof Conditions;
+const flags: Flag[] = ["curable", "canApprove"];
 
-function matchingRules(
-  model: Semantics,
-  direction: Direction,
-  checks: readonly Observation[],
-  facts: Conditions,
-) {
+function witnesses(rule: DecisionRule, item: Observation) {
+  return (
+    item.verdict !== undefined &&
+    rule.verdicts.includes(item.verdict) &&
+    (!rule.atCheck || item.check === rule.atCheck) &&
+    flags.every((flag) => rule[flag] === undefined || item[flag] === rule[flag])
+  );
+}
+
+function matchingRules(model: Semantics, direction: Direction, checks: readonly Observation[]) {
   return model.rules.filter((rule) => {
-    if (
-      rule.gate !== direction ||
-      (rule.curable !== undefined && facts.curable !== rule.curable) ||
-      (rule.canApprove !== undefined && facts.canApprove !== rule.canApprove)
-    )
-      return false;
+    if (rule.gate !== direction) return false;
+    if (rule.quantifier === "any") return checks.some((item) => witnesses(rule, item));
     const inputs = rule.atCheck ? checks.filter((item) => item.check === rule.atCheck) : checks;
-    const accepts = ({ verdict }: Observation) =>
-      verdict !== undefined && rule.verdicts.includes(verdict);
-    if (rule.quantifier === "any") return inputs.some(accepts);
     // A successful prefix alone cannot justify admit/go (CORE-C-2).
     const complete =
       rule.atCheck ||
       model.gates[direction].order.every((id) => checks.some((item) => item.check === id));
-    return Boolean(complete) && inputs.length > 0 && inputs.every(accepts);
+    return (
+      Boolean(complete) &&
+      inputs.length > 0 &&
+      inputs.every(({ verdict }) => verdict !== undefined && rule.verdicts.includes(verdict))
+    );
   });
 }
 
@@ -38,21 +43,64 @@ function highest(matches: DecisionRule[]) {
   return Math.max(...matches.map((r) => r.precedence));
 }
 
-/** CF-7 gives neither the sender's capabilities nor the mandate's exception policy.
- * Rank rows separately for each possible completion of the unknown facts. */
+/** The conditions some rule of this gate puts on this verdict. */
+function conditionsFor(model: Semantics, direction: Direction, verdict?: string): Flag[] {
+  return flags.filter((flag) =>
+    model.rules.some(
+      (rule) =>
+        rule.gate === direction &&
+        rule[flag] !== undefined &&
+        verdict !== undefined &&
+        rule.verdicts.includes(verdict),
+    ),
+  );
+}
+
+function product<T>(options: T[][]): T[][] {
+  return options.reduce<T[][]>(
+    (done, choices) => done.flatMap((prefix) => choices.map((choice) => [...prefix, choice])),
+    [[]],
+  );
+}
+
+/** CF-7 and traces give neither the sender's capabilities nor the mandate's exception
+ * policy. Complete them for each verdict, and rank the rows separately for each
+ * completion. Verdicts with the same check and verdict are a group: with two or more of
+ * them the group may hold both values. Facts that are given fix every verdict. */
 function possibleRules(
   model: Semantics,
   direction: Direction,
   checks: readonly Observation[],
   facts: Conditions = {},
 ): DecisionRule[] {
+  const groups = new Map<string, Observation[]>();
+  for (const item of checks) {
+    const key = `${item.check} ${item.verdict}`;
+    groups.set(key, [...(groups.get(key) ?? []), item]);
+  }
+  const choices = [...groups.values()].map((members) => {
+    const sample = members[0] as Observation;
+    const open = conditionsFor(model, direction, sample.verdict).filter(
+      (flag) => facts[flag] === undefined,
+    );
+    const sets = (): boolean[][] =>
+      members.length > 1 ? [[true], [false], [true, false]] : [[true], [false]];
+    return product(open.map(sets)).map((assignment) =>
+      product(assignment).map((values) => {
+        const item: Observation = { check: sample.check, verdict: sample.verdict, ...facts };
+        open.forEach((flag, index) => {
+          item[flag] = values[index];
+        });
+        return item;
+      }),
+    );
+  });
   const rules = new Set<DecisionRule>();
-  for (const curable of facts.curable === undefined ? [false, true] : [facts.curable])
-    for (const canApprove of facts.canApprove === undefined ? [false, true] : [facts.canApprove]) {
-      const matches = matchingRules(model, direction, checks, { curable, canApprove });
-      const priority = highest(matches);
-      for (const rule of matches) if (rule.precedence === priority) rules.add(rule);
-    }
+  for (const completion of product(choices)) {
+    const matches = matchingRules(model, direction, completion.flat());
+    const priority = highest(matches);
+    for (const rule of matches) if (rule.precedence === priority) rules.add(rule);
+  }
   return [...rules];
 }
 
@@ -63,6 +111,20 @@ export function possibleOutcomes(
   facts: Conditions = {},
 ): string[] {
   return [...new Set(possibleRules(model, direction, checks, facts).map((rule) => rule.outcome))];
+}
+
+/** The phase of a verdict at this check (CORE-C-1c): the latest phase that lists the
+ * check and whose condition on earlier verdicts of the run holds. */
+export function phaseOf(gate: Gate, check: string, earlier: readonly string[]) {
+  let found: number | undefined;
+  gate.phases.forEach((phase, index) => {
+    if (
+      phase.checks.includes(check) &&
+      (!phase.requiresEarlier || earlier.includes(phase.requiresEarlier))
+    )
+      found = index;
+  });
+  return found;
 }
 
 export interface Violation {
@@ -76,16 +138,21 @@ export interface Violation {
 interface Run {
   checks: Entry[];
   ordered: string[];
+  phase: number;
   start: number;
-  blocked: boolean;
+  barrier?: "after-integrity" | "after-hold";
 }
 
-/** A decision closes the pending checks of one agent at one gate. Neither message
- * events nor another agent's work supply a new subject key in this projection. */
+/**
+ * A gate run is the verdicts one gate of one agent gives in one evaluation (CORE-C-1c).
+ * Where events carry `gateRun` (CORE-C-1d) the run is keyed by it; an outline without
+ * it falls back to "the checks of one agent at one gate until its next decision".
+ */
 export function checkOutline(outline: Outline, model: Semantics): Violation[] {
   const entries: readonly Entry[] = "length" in outline ? outline : outline.entries;
   const violations: Violation[] = [];
   const pending = new Map<string, Run>();
+  const ended = new Set<string>();
   for (const [index, event] of entries.entries()) {
     const { agent, part, kind, check, verdict, reason } = event;
     const report = (kind: string, detail: string, order?: Violation["order"]) =>
@@ -109,35 +176,45 @@ export function checkOutline(outline: Outline, model: Semantics): Violation[] {
       part === "inbound-gate" ? "inbound" : part === "outbound-gate" ? "outbound" : undefined;
     if (!direction) continue;
     const gate = model.gates[direction];
-    const key = `${part}/${agent}`;
-    const run: Run = pending.get(key) ?? { checks: [], ordered: [], start: index, blocked: false };
+    const key =
+      event.gateRun === undefined ? `${part}/${agent}` : `${part}/${agent}/${event.gateRun}`;
+    if (event.gateRun !== undefined && ended.has(key))
+      report("run-reused", `${kind} after the decision of run ${event.gateRun}`);
+    const run: Run = pending.get(key) ?? { checks: [], ordered: [], phase: 0, start: index };
     if (kind === "check") {
       pending.set(key, run);
       run.checks.push(event);
+      const restriction = gate.restrictions.find((r) => r.verdict === verdict);
       if (!verdict || !gate.verdicts.includes(verdict))
         report("verdict-direction", `${check} ${verdict}`);
-      if (run.blocked) report("after-integrity", String(check));
+      else if (restriction && !restriction.checks.includes(String(check)))
+        report("verdict-check", `${check} ${verdict}`);
+      if (run.barrier) report(run.barrier, String(check));
       if (gate.requiresPass && check === gate.requiresPass && verdict !== "pass")
-        run.blocked = true;
+        run.barrier = "after-integrity";
+      if (restriction?.endsRun && restriction.checks.includes(String(check)))
+        run.barrier = "after-hold";
       // Settlement has its own check family. Its reasons and verdicts still count.
       if (model.checks.some((item) => item.id === check && item.settlement)) continue;
-      if (!check || !gate.order.includes(check)) {
+      const phase = check ? phaseOf(gate, check, run.ordered) : undefined;
+      if (phase === undefined) {
         report("wrong-check", String(check));
         continue;
       }
-      const prior = run.ordered.at(-1);
-      const backwards = prior && gate.order.indexOf(prior) > gate.order.indexOf(check);
-      if (backwards || run.ordered.includes(check))
-        report(
-          backwards ? "check-order" : "repeated-check",
-          backwards ? `${check} after ${prior}` : check,
-          { start: run.start, check, preceding: [...run.ordered] },
-        );
-      run.ordered.push(check);
+      if (phase < run.phase)
+        report("check-order", `${check} after ${run.ordered.at(-1)}`, {
+          start: run.start,
+          check: String(check),
+          preceding: [...run.ordered],
+        });
+      // Measure the next verdict from here, so that one restart is reported once.
+      run.phase = phase;
+      run.ordered.push(String(check));
       continue;
     }
 
     pending.delete(key);
+    if (event.gateRun !== undefined) ended.add(key);
     const projected = model.outcomes.filter((o) => o.verdict === verdict);
     const inferred =
       projected.find((o) => gate.outcomes.includes(o.id)) ??
@@ -150,8 +227,10 @@ export function checkOutline(outline: Outline, model: Semantics): Violation[] {
       ? gate.order.length
       : Math.max(-1, ...run.ordered.map((item) => gate.order.indexOf(item))) + 1;
     const missing = gate.order.slice(0, last).filter((item) => !run.ordered.includes(item));
-    if (missing.length) report("missing-check", missing.join(", "));
-    if (!run.checks.length) report("no-checks", "decision without checks");
+    if (missing.length && run.checks.length) report("missing-check", missing.join(", "));
+    // CORE-C-7: after a no, or no answer, a new gate run holds that one decision.
+    if (!run.checks.length && reason !== "approval-denied")
+      report("no-checks", "decision without checks");
     if (!outcome) {
       report("unprojected-outcome", verdict ?? "no decision verdict");
       continue;
@@ -160,8 +239,13 @@ export function checkOutline(outline: Outline, model: Semantics): Violation[] {
       report("outcome-direction", outcome);
       continue;
     }
-    if (event.outcome && verdict && inferred?.id !== outcome)
-      report("decision-verdict", `${verdict} / ${outcome}`);
+    const row = gate.rows.find((r) => r.outcome === outcome);
+    if (
+      event.outcome &&
+      verdict &&
+      model.outcomes.find((o) => o.id === outcome)?.verdict !== verdict
+    )
+      report("decision-verdict", `${verdict} / ${outcome}${row ? ` (${row.name})` : ""}`);
     if (!run.checks.length) continue;
     const matches = possibleRules(model, direction, run.checks);
     if (matches.some((rule) => rule.outcome === outcome)) continue;
@@ -193,26 +277,62 @@ export interface Finding {
   detail: string;
 }
 
-/** Exhaust the finite product of the gate's verdicts and the two boolean
- * conditions. An integrity barrier ends the vector before any later check.
- * A rule is reachable iff it wins (possibly tied) on at least one legal input. */
-function enumerate(gate: Gate, visit: (checks: Observation[], conditions: Conditions) => void) {
+/** Exhaust the gate's legal verdict vectors: one verdict per check id in phase order,
+ * restricted verdicts only at their checks, and both values of every condition a rule
+ * puts on a verdict. The integrity barrier and a verdict that ends the run stop the
+ * vector. A rule is reachable iff it wins (possibly tied) on at least one input. */
+function enumerate(model: Semantics, direction: Direction, visit: (checks: Observation[]) => void) {
+  const gate = model.gates[direction];
+  const sequence = [...new Set(gate.phases.flatMap((phase) => phase.checks))];
+  const domain = sequence.map((check) =>
+    gate.verdicts
+      .filter((verdict) => {
+        const restriction = gate.restrictions.find((r) => r.verdict === verdict);
+        return !restriction || restriction.checks.includes(check);
+      })
+      .flatMap((verdict) => {
+        const open = conditionsFor(model, direction, verdict);
+        return product(open.map(() => [true, false])).map((values) => {
+          const item: Observation = { check, verdict };
+          open.forEach((flag, index) => {
+            item[flag] = values[index];
+          });
+          return item;
+        });
+      }),
+  );
   const checks: Observation[] = [];
   function step() {
-    const check = gate.order[checks.length];
     const last = checks.at(-1);
-    if (!check || (last && gate.requiresPass === last.check && last.verdict !== "pass")) {
-      for (const curable of [false, true])
-        for (const canApprove of [false, true]) visit(checks, { curable, canApprove });
+    const stops =
+      last &&
+      ((gate.requiresPass === last.check && last.verdict !== "pass") ||
+        gate.restrictions.some(
+          (r) => r.endsRun && r.verdict === last.verdict && r.checks.includes(String(last.check)),
+        ));
+    const choices = domain[checks.length];
+    if (!choices || stops) {
+      visit(checks);
       return;
     }
-    for (const verdict of gate.verdicts) {
-      checks.push({ check, verdict });
+    for (const item of choices) {
+      checks.push(item);
       step();
       checks.pop();
     }
   }
   step();
+}
+
+function describe(checks: Observation[]) {
+  return checks
+    .map((c) => {
+      const conditions = flags
+        .filter((flag) => c[flag] !== undefined)
+        .map((flag) => `${flag}=${c[flag]}`);
+      return `${c.check}=${c.verdict}${conditions.length ? `(${conditions.join(",")})` : ""}`;
+    })
+    .join(" ");
 }
 
 export function checkConsistency(model: Semantics, prose: ProseClause[]): Finding[] {
@@ -241,21 +361,27 @@ export function checkConsistency(model: Semantics, prose: ProseClause[]): Findin
   const conflicts = new Set<string>();
   for (const direction of ["inbound", "outbound"] as const) {
     const gate = model.gates[direction];
-    enumerate(gate, (checks, facts) => {
-      const matches = matchingRules(model, direction, checks, facts);
+    const rowOutcomes = gate.rows.map((r) => r.outcome).sort();
+    if (rowOutcomes.join() !== [...gate.outcomes].sort().join())
+      report("outcome-table", `${direction}: rows ${rowOutcomes.join(", ")}`);
+    for (const row of gate.rows.filter((r) => r.only))
+      for (const rule of rules.filter((r) => r.gate === direction && r.outcome === row.outcome)) {
+        const id = clauses.find((c) => c.iri === rule.clause)?.id;
+        if (!id || !row.allowedBy.includes(id))
+          report("outcome-clause", `${rule.iri} gives ${row.name} under ${id ?? rule.clause}`);
+      }
+    enumerate(model, direction, (checks) => {
+      const matches = matchingRules(model, direction, checks);
       const priority = highest(matches);
       for (const [index, rule] of matches.entries()) {
         if (rule.precedence === priority) reached.add(rule);
+        if (rule.precedence !== priority) continue;
         for (const other of matches.slice(index + 1)) {
           if (other.precedence !== rule.precedence || other.outcome === rule.outcome) continue;
           const pair = [rule.iri, other.iri].sort().join(" / ");
           if (conflicts.has(pair)) continue;
           conflicts.add(pair);
-          const witness = checks.map((c) => `${c.check}=${c.verdict}`).join(" ");
-          report(
-            "overlap",
-            `${pair} at ${rule.precedence} (${witness}, curable=${facts.curable}, canApprove=${facts.canApprove})`,
-          );
+          report("overlap", `${pair} at ${rule.precedence} (${describe(checks)})`);
         }
       }
     });
@@ -269,5 +395,14 @@ export function checkConsistency(model: Semantics, prose: ProseClause[]): Findin
     )
       report("rule-direction", rule.iri);
   }
+  // Two orders of precedence that rank the same two codes differently.
+  for (const [index, first] of model.reasonOrders.entries())
+    for (const second of model.reasonOrders.slice(index + 1))
+      for (const [i, a] of first.codes.entries())
+        for (const b of first.codes.slice(i + 1)) {
+          const [ia, ib] = [second.codes.indexOf(a), second.codes.indexOf(b)];
+          if (ia >= 0 && ib >= 0 && ia > ib)
+            report("reason-order", `${first.iri} puts ${a} before ${b}; ${second.iri} the reverse`);
+        }
   return findings;
 }

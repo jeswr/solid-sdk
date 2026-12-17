@@ -1,14 +1,23 @@
 // AUTHORED-BY Codex GPT-6.3 Astra
+// AUTHORED-BY Claude Opus 5.5
 // Node 24 reads the internal TypeScript sources directly, including before a package build.
 import SHACLValidator from "rdf-validate-shacl";
 import { checkConsistency, checkOutline } from "../src/formal/check.ts";
+import { refreshClauses } from "../src/formal/clauses.ts";
 import { loadSemantics, proseClauses, readProse } from "../src/formal/load.ts";
 import { compareTables, renderMarkdown, renderTables } from "../src/formal/render.ts";
-import { packageText, process, readdirSync } from "../src/platform/index.ts";
+import { packageText, process, readdirSync, writeFileSync } from "../src/platform/index.ts";
 
-const model = loadSemantics(packageText);
 const prose = readProse(packageText);
 const clauses = proseClauses(prose);
+if (process.argv.includes("--write-clauses")) {
+  const path = "../../docs/specs/agent/formal/answerable-clauses.ttl";
+  const text = await refreshClauses(packageText(path), clauses);
+  writeFileSync(new URL(`../${path}`, import.meta.url), text);
+  console.log(`Wrote ${clauses.length} clauses`);
+  process.exit(0);
+}
+const model = loadSemantics(packageText);
 if (process.argv.includes("--markdown")) {
   console.log(renderMarkdown(renderTables(model)));
 } else if (process.argv.includes("--compare")) {
@@ -22,38 +31,38 @@ if (process.argv.includes("--markdown")) {
     `Model: ${model.clauses.length} clauses, ${model.rules.length} decision rules, ${model.reasons.size} reason codes`,
   );
   summarize(checkConsistency(model, clauses));
-  const files = readdirSync(new URL("../outlines/", import.meta.url))
+  // Traces carry the gate run identifier (CORE-C-1d) and the outcome of each decision,
+  // which the CF-7 outlines leave out.
+  const files = readdirSync(new URL("../traces/", import.meta.url))
     .filter((name) => name.endsWith(".json"))
     .sort();
   const findings = [];
-  const lateRuns = new Set();
-  const secondDisclosure = new Set();
   let decisions = 0;
+  let runs = 0;
   let affected = 0;
   for (const file of files) {
-    const outline = JSON.parse(packageText(`outlines/${file}`));
-    const entries = Array.isArray(outline) ? outline : outline.entries;
-    decisions += entries.filter((e) => e.kind === "decision" && e.part.endsWith("-gate")).length;
-    const issues = checkOutline(outline, model);
+    const trace = JSON.parse(packageText(`traces/${file}`));
+    const entries = trace.events ?? [];
+    const gateEvents = entries.filter((e) => e.part?.endsWith("-gate"));
+    decisions += gateEvents.filter((e) => e.kind === "decision").length;
+    runs += new Set(gateEvents.map((e) => `${e.agent}/${e.part}/${e.gateRun}`)).size;
+    const issues = checkOutline(entries, model);
     if (issues.length) affected++;
-    for (const issue of issues) {
-      const order = issue.order;
-      if (order?.check === "disclosure" && order.preceding.includes("limits-approval")) {
-        const count = order.preceding.filter((check) => check === "disclosure").length;
-        if (count) lateRuns.add(`${file}[${order.start}]`);
-        if (count === 1) secondDisclosure.add(`${file}[${order.start}]`);
-      }
+    for (const issue of issues)
       findings.push({ ...issue, location: `${file}[${issue.index}] ${issue.agent} ${issue.part}` });
-    }
   }
   console.log(
-    `Outlines: ${files.length} files, ${decisions} gate decisions, ${affected} files with findings`,
+    `Traces: ${files.length} files, ${runs} gate runs, ${decisions} gate decisions, ${affected} files with findings`,
   );
   summarize(findings);
-  console.log(
-    `Repeated disclosure after limits-approval: ${lateRuns.size} runs, including ${secondDisclosure.size} with the second disclosure after limits-approval`,
-  );
-  for (const kind of ["check-order", "verdict-direction", "outcome-direction", "context-reason"]) {
+  for (const kind of [
+    "check-order",
+    "verdict-direction",
+    "verdict-check",
+    "outcome-direction",
+    "outcome-conflict",
+    "context-reason",
+  ]) {
     const details = new Map();
     for (const f of findings.filter((f) => f.kind === kind))
       details.set(f.detail, (details.get(f.detail) ?? 0) + 1);

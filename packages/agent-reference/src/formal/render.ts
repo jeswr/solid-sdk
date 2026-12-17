@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.3 Astra
+// AUTHORED-BY Claude Opus 5.5
 import type { Direction, Prose, ProseClause, Semantics } from "./load.js";
 
 const code = (value: string) => `\`${value}\``;
@@ -36,12 +37,15 @@ export function renderTables(model: Semantics) {
       }),
     ),
     outcomes: table(
-      ["Gate", "Code", "Outcome"],
+      ["Gate", "Name", "`outcome`", "`verdict` on the decision", "Hold", "Allowed by"],
       Object.entries(model.gates).flatMap(([name, gate]) =>
-        gate.outcomes.map((id) => [
-          name,
-          code(id),
-          model.outcomes.find((o) => o.id === id)?.name ?? "",
+        gate.rows.map((row) => [
+          `${name.charAt(0).toUpperCase()}${name.slice(1)}`,
+          row.name,
+          code(row.outcome),
+          code(model.outcomes.find((o) => o.id === row.outcome)?.verdict ?? ""),
+          row.hold ? "yes" : "no",
+          `${row.allowedBy.join(", ")}${row.only ? " only" : ""}`,
         ]),
       ),
     ),
@@ -89,7 +93,8 @@ const codes = (text = "") =>
 const normalize = (text: string) => text.replace(/\s+/g, " ").trim();
 
 /** Compare the rendered Markdown, not a second view of the model. Only the check
- * tables have normative row order. §5.1 lists outcomes in sentences, not pipes. */
+ * tables have normative row order. Outcomes compare gate, name, code and decision
+ * verdict with the outcome table of §5.1 (version 0.2). */
 export function compareTables(tables: Tables, prose: Prose, clauses: ProseClause[]) {
   const [core, decision] = prose.map((p) => p.source);
   if (!core || !decision) throw new Error("Both specifications are required");
@@ -130,17 +135,9 @@ export function compareTables(tables: Tables, prose: Prose, clauses: ProseClause
   }
   const verdictRows = (text: string) => rows(text, "| Verdict |").map((cells) => cells.join(" | "));
   compare("verdicts", verdictRows(decision), verdictRows(tables.verdicts));
-  const outcomeRows: string[] = [];
-  for (const [, direction, names] of normalize(decision).matchAll(
-    /A run of (inbound|outbound) checks ends in one of three outcomes: (.*?)\./g,
-  ))
-    for (const [, name] of (names ?? "").matchAll(/\*\*(.+?)\*\*/g))
-      outcomeRows.push(`${direction} ${name}`);
-  compare(
-    "outcomes",
-    outcomeRows,
-    rows(tables.outcomes, "| Gate |").map(([gate, , name]) => `${gate} ${name}`),
-  );
+  const outcomeRows = (text: string) =>
+    rows(text, "| Gate | Name |").map((cells) => normalize(cells.slice(0, 4).join(" | ")));
+  compare("outcomes", outcomeRows(decision), outcomeRows(tables.outcomes));
   const groups = (text: string) =>
     rows(text, "| Group |").map(([name, items]) => `${name} ${codes(items)}`);
   compare("reasons", groups(core), groups(tables.reasons));

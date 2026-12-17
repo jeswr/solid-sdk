@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.3 Astra
+// AUTHORED-BY Claude Opus 5.5
 import { describe, expect, it } from "vitest";
 import { checkOutline, possibleOutcomes } from "../src/formal/check.js";
 import { loadSemantics } from "../src/formal/load.js";
@@ -28,6 +29,7 @@ const outbound = [
   check("evidence", "pass", "evidence-complete"),
 ].map((e) => ({ ...e, part: "outbound-gate" as const }));
 const go = { ...decision("pass"), part: "outbound-gate" as const };
+const out = (index: number) => outbound[index] as OutlineEntry;
 
 describe("CF-7 gate runs", () => {
   it("separates agents and directions, closes at decisions and accepts both file forms", () => {
@@ -44,12 +46,37 @@ describe("CF-7 gate runs", () => {
     expect(checkOutline(entries, model)).toEqual([]);
     expect(checkOutline({ entries }, model)).toEqual([]);
   });
-  it("reports the late disclosure at its own position even with a good final check", () => {
-    const violations = checkOutline(
-      [...outbound.slice(0, 5), ...outbound.slice(2, 3), ...outbound.slice(5), go],
-      model,
-    );
-    expect(violations).toMatchObject([{ kind: "check-order", index: 5 }]);
+  it("accepts the message stage and repeated verdicts, and reports a phase that goes back", () => {
+    // CORE-C-1a to 1c: disclosure and conditions of use again after limits-approval.
+    const stages = [...outbound.slice(0, 5), out(2), out(3), out(3), out(5), go];
+    expect(checkOutline(stages, model)).toEqual([]);
+    const violations = checkOutline([...outbound, out(2), go], model);
+    expect(violations).toMatchObject([{ kind: "check-order", index: 6 }]);
+    // The support part of the mandate check is recorded under fitness, in phase 1.
+    const support = { ...out(0), check: "fitness" as const, reason: "fit-for-use" };
+    expect(checkOutline([support, ...outbound, go], model)).toEqual([]);
+    expect(
+      checkOutline([...outbound.slice(0, 2), support, ...outbound.slice(2), go], model),
+    ).toMatchObject([{ kind: "check-order", index: 2 }]);
+  });
+  it("keys gate runs by gateRun, allows a decision-only run after a no, and ends a run at a hold", () => {
+    const run = (n: number) => (e: OutlineEntry) => ({ ...e, gateRun: n });
+    const first = [...inbound, decision("pass")].map(run(1));
+    expect(
+      checkOutline([...first, ...inbound.map(run(2)), run(2)(decision("pass"))], model),
+    ).toEqual([]);
+    expect(
+      checkOutline([...first, run(1)(inbound[0]), run(1)(decision("pass"))], model).map(
+        (v) => v.kind,
+      ),
+    ).toContain("run-reused");
+    const refused = { ...decision("fail"), reason: "approval-denied", gateRun: 3 };
+    expect(checkOutline([refused], model)).toEqual([]);
+    const hold = [inbound[0], check("source", "ask-principal", "source-unknown")];
+    expect(checkOutline([...hold, decision("ask-principal")], model)).toEqual([]);
+    expect(
+      checkOutline([...hold, inbound[2], decision("ask-principal")], model).map((v) => v.kind),
+    ).toContain("after-hold");
   });
   it("rejects skipping checks, crossing gates and continuing after integrity", () => {
     const failed = check("integrity", "fail", "expired");
@@ -65,17 +92,25 @@ describe("CF-7 gate runs", () => {
     ).toContain("wrong-check");
   });
   it("checks direction on check verdicts and projected or explicit outcomes separately", () => {
+    // Inbound ask-principal only at the trust framework and mandate checks (CORE-IN-19, 22).
     const entries = [
-      inbound[0],
-      check("source", "ask-principal", "source-unknown"),
+      ...inbound.slice(0, 3),
+      check("terms", "ask-principal", "approval-required"),
       decision("ask-principal"),
     ];
     expect(checkOutline(entries, model).map((v) => v.kind)).toEqual([
-      "verdict-direction",
-      "outcome-direction",
+      "verdict-check",
+      "unexplained-outcome",
     ]);
+    // Outbound ask-more only from the support part of the mandate check (CORE-OUT-15).
+    const late = { ...out(5), verdict: "ask-more" as const, reason: "evidence-missing" };
     expect(
-      checkOutline([...outbound, { ...go, outcome: "ask-more" }], model).map((v) => v.kind),
+      checkOutline([...outbound.slice(0, 5), late, { ...go, verdict: "ask-more" }], model).map(
+        (v) => v.kind,
+      ),
+    ).toEqual(["verdict-check", "unexplained-outcome"]);
+    expect(
+      checkOutline([...outbound, { ...go, outcome: "admit" }], model).map((v) => v.kind),
     ).toContain("outcome-direction");
     expect(
       checkOutline([...outbound, { ...go, verdict: "ask-principal" }], model).map((v) => v.kind),
@@ -130,11 +165,17 @@ describe("CF-7 gate runs", () => {
     expect(possibleOutcomes(model, "inbound", run).sort()).toEqual(["ask-more", "refuse"]);
     expect(possibleOutcomes(model, "inbound", run, { curable: false })).toEqual(["refuse"]);
     expect(possibleOutcomes(model, "inbound", run, { curable: true })).toEqual(["ask-more"]);
-    const undecided = [check("evidence", "indeterminate", "record-unavailable")];
+    const undecided = [check("limits-approval", "indeterminate", "lookup-failed")];
     expect(possibleOutcomes(model, "outbound", undecided, { canApprove: true })).toEqual([
       "ask-principal",
     ]);
     expect(possibleOutcomes(model, "outbound", undecided, { canApprove: false })).toEqual(["stop"]);
+    // CORE-OUT-9a: a record that cannot be written stops, whatever the mandate allows.
+    const record = [check("evidence", "indeterminate", "record-unavailable")];
+    expect(possibleOutcomes(model, "outbound", record, { canApprove: true })).toEqual(["stop"]);
+    // Approval is a property of each verdict: two undecided verdicts can differ.
+    const two = [...undecided, check("data-terms", "indeterminate", "lookup-failed")];
+    expect(possibleOutcomes(model, "outbound", two).sort()).toEqual(["ask-principal", "stop"]);
     expect(
       possibleOutcomes(model, "inbound", [check("integrity", "fail", "expired")], {
         curable: true,
@@ -149,7 +190,19 @@ describe("CF-7 gate runs", () => {
           check("fitness", "ask-more", "evidence-missing"),
         ],
         { curable: false },
-      ).sort(),
-    ).toEqual(["ask-more", "refuse"]);
+      ),
+    ).toEqual(["refuse"]);
+    // Curability comes first only for a failure the sender cannot cure.
+    expect(
+      possibleOutcomes(
+        model,
+        "inbound",
+        [
+          check("source", "fail", "source-unknown"),
+          check("fitness", "ask-more", "evidence-missing"),
+        ],
+        { curable: true },
+      ),
+    ).toEqual(["ask-more"]);
   });
 });
