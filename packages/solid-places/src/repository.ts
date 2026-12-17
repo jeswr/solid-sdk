@@ -15,11 +15,13 @@ import {
 import placesModel from "./generated/model.js";
 import {
   entities,
+  type JourneyData,
   PLACE_CLASS,
   type PlaceData,
   type PlacesSnapshot,
   type RecordValue,
   serializeRecord,
+  type VisitData,
 } from "./model.js";
 import type { TimelineImport } from "./timeline.js";
 
@@ -36,6 +38,41 @@ export async function importId(key: string): Promise<string> {
   if (key.length > 4096) throw new RangeError("Import identifier is too long");
   const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(key));
   return [...new Uint8Array(hash)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+type RecordKind = "Place" | "Visit" | "Journey";
+type AnyRecord = PlaceData | VisitData | JourneyData;
+const DERIVED_NAME = /^[0-9a-f]{64}\.ttl$/;
+const time = (value: Date) => value.getTime();
+/** Whether a stored record is the same imported item as `next`, by the fields its timeline import
+ * key is built from. Used only for records a server stored under a name of its own choosing. */
+export function sameImportedRecord(kind: RecordKind, stored: AnyRecord, next: AnyRecord): boolean {
+  if (kind === "Place") {
+    const [a, b] = [stored as PlaceData, next as PlaceData];
+    if (a.externalId || b.externalId) return a.externalId === b.externalId;
+    return (
+      a.latitude.toFixed(5) === b.latitude.toFixed(5) &&
+      a.longitude.toFixed(5) === b.longitude.toFixed(5) &&
+      a.name.toLowerCase() === b.name.toLowerCase()
+    );
+  }
+  if (kind === "Visit") {
+    const [a, b] = [stored as VisitData, next as VisitData];
+    return (
+      a.place === b.place &&
+      time(a.startTime) === time(b.startTime) &&
+      time(a.endTime) === time(b.endTime)
+    );
+  }
+  const [a, b] = [stored as JourneyData, next as JourneyData];
+  return (
+    time(a.startTime) === time(b.startTime) &&
+    time(a.endTime) === time(b.endTime) &&
+    a.activityType === b.activityType &&
+    a.startLatitude === b.startLatitude &&
+    a.startLongitude === b.startLongitude &&
+    a.endLatitude === b.endLatitude &&
+    a.endLongitude === b.endLongitude
+  );
 }
 type Head = Awaited<ReturnType<StorageClient["head"]>>;
 type Read = Awaited<ReturnType<StorageClient["read"]>>;
@@ -452,6 +489,31 @@ export function createPlacesRepository(
     const year = await folder(new URL(`${kind}/`, base).href, date.slice(0, 4));
     return folder(year, date.slice(5, 7));
   }
+  // Records stored under a server-chosen name, per parent and kind, for the current import only.
+  let renamedCache = new Map<string, Promise<{ url: string; data: AnyRecord }[]>>();
+  function renamedRecords(parent: string, kind: RecordKind) {
+    const key = `${kind} ${parent}`;
+    let found = renamedCache.get(key);
+    if (!found) {
+      found = (async () => {
+        const records: { url: string; data: AnyRecord }[] = [];
+        for await (const entry of storage.listAll(parent, { maxBytes: 4 * 1024 * 1024 })) {
+          const name = new URL(entry.url).pathname.split("/").pop() as string;
+          if (entry.kind === "container" || !name.endsWith(".ttl") || DERIVED_NAME.test(name))
+            continue;
+          try {
+            const data = entities[kind].parse(entry.url, (await resource(entry.url)).dataset);
+            if (data) records.push({ url: entry.url, data });
+          } catch {
+            // An unreadable or shared file is not a match; load() reports it as skipped.
+          }
+        }
+        return records;
+      })();
+      renamedCache.set(key, found);
+    }
+    return found;
+  }
   async function createRecord(
     parent: string,
     id: string,
@@ -471,6 +533,10 @@ export function createPlacesRepository(
         throw new Error("Import identifier conflicts with existing data");
       return url;
     }
+    // A server that chose its own name for an earlier import leaves nothing at the derived name.
+    const renamed = await renamedRecords(parent, kind);
+    const earlier = renamed.find((record) => sameImportedRecord(kind, record.data, data));
+    if (earlier) return earlier.url;
     const serialize = (target: string) =>
       kind === "Place"
         ? serializeRecord(kind, target, data as PlaceData)
@@ -529,6 +595,7 @@ export function createPlacesRepository(
           });
         throw error;
       }
+      renamed.push({ url: assigned, data });
       return assigned;
     } catch (error) {
       if (!(error instanceof StorageError && error.code === "conflict")) throw error;
@@ -545,6 +612,7 @@ export function createPlacesRepository(
   ) {
     ready();
     forgetProofs();
+    renamedCache = new Map();
     let done = 0;
     const total = input.places.length + input.visits.length + input.journeys.length;
     const placeUrls = new Map<string, string>();

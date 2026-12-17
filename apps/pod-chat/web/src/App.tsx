@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 4.8 (Fable unavailable) — re-review/upgrade candidate
 // AUTHORED-BY Claude Fable 5.2 (account-pinned fetch)
+// AUTHORED-BY Claude Opus 5.5
 //
 // App — the host shell's router-free root: logged out → <LoginScreen>; logged in
 // → a @jeswr/app-shell header (FeedbackButton + ThemeToggle + AccountControl) over
@@ -50,20 +51,25 @@ export function App() {
           feedback={{ repo: "jeswr/pod-chat", appVersion: __APP_VERSION__ }}
           session={session}
           onSignOut={logout}
-          storageNote={{ product: "Chat", kind: "rooms" }}
+          // Chat keeps rooms in the person's own storage and has no public view: without a
+          // storage address it shows nothing, rather than trying the WebID's origin and then
+          // telling a signed-in person to log in (sst-u4mu).
+          storageNote={{ product: "Chat", kind: "rooms", requiresStorage: true }}
         >
           <main className="app-main">
             {/* podRoot + webId only — ChatStore derives the pod-chat/rooms/ +
                 pod-chat/messages/ containers from the pod root (and registers them in
                 the user's private Type Index for cross-app discovery). Pod reads and
                 writes use the session's bounded, account-pinned fetch. */}
-            <ChatRooms
-              key={JSON.stringify([session.webId, session.podRoot])}
-              podRoot={session.podRoot}
-              webId={session.webId}
-              fetch={accountFetch}
-              title="Your chat"
-            />
+            {session.podRootIsFallback ? null : (
+              <ChatRooms
+                key={JSON.stringify([session.webId, session.podRoot])}
+                podRoot={session.podRoot}
+                webId={session.webId}
+                fetch={accountFetch}
+                title="Your chat"
+              />
+            )}
           </main>
         </AppFrame>
       )}

@@ -7,11 +7,9 @@ import { fileURLToPath } from "node:url";
 import AxeBuilder from "@axe-core/playwright";
 import { roomInvitation } from "@jeswr/pod-access/notify";
 import { expect, type Page, type TestInfo, test } from "@playwright/test";
-// solid-agent-notify is pod-access's transport; its activity module has no demo-pod imports.
-import {
-  buildActivity,
-  serializeTurtle,
-} from "../../../../packages/solid-agent-notify/src/activity";
+// solid-agent-notify is pod-access's transport (a declared dev dependency, so Turbo reruns
+// this suite when it changes).
+import { buildActivity, serializeTurtle } from "solid-agent-notify";
 import { createRoom, resetChatDemo, send } from "./helpers";
 
 const BOB = "https://bob.example.org/profile/card#me";

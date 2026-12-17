@@ -137,6 +137,21 @@ describe("DiaryStore", () => {
     expect(pending.symptoms[0].error).toBe("offline");
   });
 
+  it("tells subscribers after each write, and stops once unsubscribed", async () => {
+    const s = store();
+    const meal = newMealRecord({ storageRoot: ROOT, items: [{ name: "Toast" }] });
+    let calls = 0;
+    const unsubscribe = s.subscribe(() => {
+      calls += 1;
+    });
+    await s.putMeal(meal);
+    await s.markMealSync(meal.ulid, "error", "403");
+    expect(calls).toBe(2);
+    unsubscribe();
+    await s.markMealSync(meal.ulid, "synced");
+    expect(calls).toBe(2);
+  });
+
   it("stores + updates a protocol in place, and lists conclusions", async () => {
     const s = store();
     const proto = {

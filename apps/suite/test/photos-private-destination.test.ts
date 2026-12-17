@@ -438,3 +438,70 @@ describe("recent owner-only results across per-file uploads (N12)", () => {
     expect(verify).toHaveBeenLastCalledWith(container, { created: true });
   });
 });
+
+describe("pre-set access of each new document (sst-88cf)", () => {
+  function preset(allow: (url: string) => boolean | Promise<boolean>) {
+    const pod = createDemoPod({ root: ROOT });
+    const writes: string[] = [];
+    const fetch: typeof globalThis.fetch = async (input, init) => {
+      if (init?.method === "PUT" && !String(input).endsWith("/")) writes.push(String(input));
+      return pod.fetch(input, init);
+    };
+    const checked = vi.fn(async (url: string) => allow(url));
+    const io = photoDataStorage(fetch, ROOT, {
+      verifyDestination: ownerOnly,
+      verifyNewDocument: checked,
+    });
+    return { io, fetch, writes, checked };
+  }
+  it("checks the original, thumbnail and item of each upload before writing any of them", async () => {
+    const { io, writes, checked } = preset(() => true);
+    const results = await uploadFiles(io, files, options(ownerOnly));
+    expect(results.every((result) => result.ok)).toBe(true);
+    expect(checked).toHaveBeenCalledTimes(6);
+    expect(new Set(checked.mock.calls.map(([url]) => url))).toEqual(new Set(writes));
+  });
+  it.each([
+    ["admits someone else", async () => false],
+    [
+      "cannot be read",
+      async () => {
+        throw new Error("unreadable");
+      },
+    ],
+  ])("refuses an upload when a pre-set access document %s, writing nothing", async (_, allow) => {
+    const { io, writes } = preset(allow);
+    const results = await uploadFiles(io, files, options(ownerOnly));
+    for (const result of results)
+      expect(!result.ok && result.error).toBeInstanceOf(PrivateDestinationError);
+    expect(writes).toEqual([]);
+  });
+  it("checks a created RDF document, but not a replacement of one that exists", async () => {
+    const { io, writes, checked } = preset(() => true);
+    const url = `${ROOT}photos/items/a.ttl`;
+    const { etag } = await io.savePhoto(url, photo, { create: true });
+    expect(checked.mock.calls).toEqual([[url]]);
+    await io.savePhoto(url, photo, { etag: etag as string });
+    expect(checked).toHaveBeenCalledTimes(1);
+    expect(writes).toEqual([url, url]);
+  });
+  it("refuses an album whose document has a pre-set access document that is not owner-only", async () => {
+    const { io, writes } = preset(() => false);
+    await expect(createAlbum(io, "Holiday", NOW)).rejects.toBeInstanceOf(PrivateDestinationError);
+    expect(writes).toEqual([]);
+  });
+  it("checks the favourites file only when it is first created", async () => {
+    const { fetch, writes } = preset(() => true);
+    const refused = preferenceStore(fetch, ROOT, ownerOnly, async () => false);
+    await expect(
+      setFavourites(refused, [`${ROOT}photos/items/a.ttl#it`], true),
+    ).rejects.toBeInstanceOf(PrivateDestinationError);
+    expect(writes).toEqual([]);
+    const check = vi.fn(async () => true);
+    const store = preferenceStore(fetch, ROOT, ownerOnly, check);
+    await setFavourites(store, [`${ROOT}photos/items/a.ttl#it`], true);
+    await setFavourites(store, [`${ROOT}photos/items/b.ttl#it`], true);
+    expect(check.mock.calls).toEqual([[`${ROOT}photos/preferences.json`]]);
+    expect(writes).toEqual([`${ROOT}photos/preferences.json`, `${ROOT}photos/preferences.json`]);
+  });
+});

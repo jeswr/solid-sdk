@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Sonnet 5.5
+// AUTHORED-BY Claude Opus 5.5
 import { render, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
@@ -55,5 +56,26 @@ describe("AppFrame", () => {
       "Your profile doesn't list a storage address, so Test can only show public things at https://alice.example/.",
     );
     expect(note?.querySelector("code")).toHaveTextContent("https://alice.example/");
+  });
+
+  it("says the app has nowhere to keep data when it requires a storage", () => {
+    const { container } = render(
+      <AppFrame
+        {...base}
+        storageNote={{ ...base.storageNote, requiresStorage: true }}
+        session={{
+          webId: "https://alice.example/#me",
+          podRoot: "https://alice.example/",
+          podRootIsFallback: true,
+        }}
+      />,
+      { wrapper: wrap },
+    );
+    const note = container.querySelector("p.app-note");
+    expect(note).toHaveAttribute("role", "note");
+    expect(note?.textContent).toBe(
+      "Your profile doesn't list a storage address, so Test has nowhere to keep your things. Add your pod's storage address to your profile, then sign in again.",
+    );
+    expect(note?.querySelector("code")).toBeNull();
   });
 });

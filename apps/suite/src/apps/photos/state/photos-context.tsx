@@ -29,6 +29,7 @@ import { createKeywordWriter, type LibraryPhoto, listLibrary } from "../lib/data
 import {
   destinationConfirmer,
   destinationGuard,
+  presetGuard,
   rememberVerifiedDestinations,
 } from "../lib/data/private-destination";
 import { type Failure, statusOf } from "../lib/data/shared";
@@ -80,14 +81,20 @@ function usePhotosState(session: PodSession) {
     [session],
   );
   const confirmWrite = useMemo(() => destinationConfirmer(session), [session]);
-  // Album, trash, restore and keyword writes check their container first (Photos N8).
+  // Album, trash, restore and keyword writes check their container first (Photos N8); every
+  // new document's pre-set access is checked too (sst-88cf).
+  const verifyNewDocument = useMemo(() => presetGuard(session), [session]);
   const io = useMemo(
-    () => photoDataStorage(session.fetch, session.storageUrl, { verifyDestination }),
-    [session, verifyDestination],
+    () =>
+      photoDataStorage(session.fetch, session.storageUrl, {
+        verifyDestination,
+        verifyNewDocument,
+      }),
+    [session, verifyDestination, verifyNewDocument],
   );
   const preferences = useMemo(
-    () => preferenceStore(session.fetch, session.storageUrl, verifyDestination),
-    [session, verifyDestination],
+    () => preferenceStore(session.fetch, session.storageUrl, verifyDestination, verifyNewDocument),
+    [session, verifyDestination, verifyNewDocument],
   );
   const writeKeywords = useMemo(() => createKeywordWriter(io), [io]);
   const writeAlbum = useMemo(() => createAlbumWriter(io), [io]);

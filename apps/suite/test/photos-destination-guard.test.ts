@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Sonnet 5.5
+// AUTHORED-BY Claude Opus 5.5
 import { createMemoryStorage } from "@jeswr/storage-client/memory";
 import { createSolidBackend } from "@jeswr/storage-client/solid";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -9,7 +10,7 @@ vi.mock("@jeswr/storage-client", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@jeswr/storage-client")>()),
   createPodClient: opened.open,
 }));
-const { destinationConfirmer, destinationGuard } = await import(
+const { destinationConfirmer, destinationGuard, presetGuard } = await import(
   "../src/apps/photos/lib/data/private-destination"
 );
 
@@ -192,5 +193,44 @@ describe("destinationConfirmer (after-write) against a stubbed pod", () => {
     expect(await destinationConfirmer(session)(file, {})).toBe(false);
     opened.open.mockRejectedValue(new Error("discovery failed"));
     expect(await destinationConfirmer(session)(`${originals}b.jpg`, {})).toBe(false);
+  });
+});
+
+describe("presetGuard (a new document's pre-set access) against a stubbed pod", () => {
+  const file = `${originals}new.jpg`;
+  const base = { [`${root}.acl`]: wac(root, `acl:agent <${owner}>`, ownerAll) };
+  const own = (modes: string, agent: string) =>
+    `[] a acl:Authorization; acl:accessTo <${file}>; ${agent}; acl:mode ${modes}.\n`;
+  it("passes when no access document is set up for the document, and never writes", async () => {
+    const { session, requests } = pod(base);
+    expect(await presetGuard(session)(file)).toBe(true);
+    expect(requests.map(({ url }) => url)).toContain(`${file}.acl`);
+    expect(writes(requests)).toEqual([]);
+  });
+  it("passes a pre-set access document held only by the owner", async () => {
+    const { session } = pod({ ...base, [`${file}.acl`]: own(ownerAll, `acl:agent <${owner}>`) });
+    expect(await presetGuard(session)(file)).toBe(true);
+  });
+  it("refuses a pre-set access document that admits anyone else", async () => {
+    const { session } = pod({
+      ...base,
+      [`${file}.acl`]:
+        own(ownerAll, `acl:agent <${owner}>`) + own("acl:Read", "acl:agentClass foaf:Agent"),
+    });
+    expect(await presetGuard(session)(file)).toBe(false);
+  });
+  it("refuses when the check cannot run, and recovers once the pod opens", async () => {
+    const { session } = pod(base);
+    const { storage } = await opened.open();
+    opened.open.mockReset();
+    opened.open.mockRejectedValueOnce(new Error("discovery failed")).mockResolvedValue({ storage });
+    const guard = presetGuard(session);
+    expect(await guard(file)).toBe(false);
+    expect(await guard(file)).toBe(true);
+  });
+  it("passes the demo pod without opening storage", async () => {
+    const demo = { mode: "demo", storageUrl: root, webId: owner } as unknown as PodSession;
+    expect(await presetGuard(demo)(file)).toBe(true);
+    expect(opened.open).not.toHaveBeenCalled();
   });
 });

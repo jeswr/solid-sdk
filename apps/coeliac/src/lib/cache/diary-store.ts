@@ -264,6 +264,9 @@ export class DiaryStore {
    */
   private readonly pendingWrites = new Set<Promise<unknown>>();
 
+  /** Told after every write that reached the cache; see {@link subscribe}. */
+  private readonly listeners = new Set<() => void>();
+
   constructor(
     private readonly kv: Kv,
     /** WebID (or another per-account key) — namespaces all keys. */
@@ -310,6 +313,20 @@ export class DiaryStore {
   private async write(op: () => Promise<void>): Promise<void> {
     if (this.purged) return;
     await this.trackWrite(op());
+    for (const listener of this.listeners) listener();
+  }
+
+  /**
+   * Be told after every write that reached the cache, sync-state changes included, so a
+   * view of the outbox (the pending-writes banner) re-reads when a write is queued,
+   * fails or syncs on the current page (sst-8taf follow-up, review M3). Returns the
+   * unsubscribe function. Listeners must not throw.
+   */
+  subscribe(listener: () => void): () => void {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
   }
 
   /**

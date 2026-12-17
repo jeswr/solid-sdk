@@ -132,6 +132,13 @@ it("tells the user when invitations were left out, in static text only", async (
   vi.mocked(ChatClient.prototype.invitations).mockResolvedValue(scan([], true));
   const empty = await mount(content());
   expect(empty.host.textContent).toContain("The inbox scan was cut off");
+  // "Read more" runs the next scan, which reads the inbox children the last one did not.
+  vi.mocked(ChatClient.prototype.invitations).mockResolvedValue(
+    scan([{ room: ROOM, actor: "https://sender.example/profile#me", name: "Book club" }]),
+  );
+  await click(button(empty.host, "Read more"));
+  expect(empty.host.querySelector("a")?.textContent).toBe("Book club");
+  expect(empty.host.textContent).not.toContain("The inbox scan was cut off");
   await empty.unmount();
   vi.mocked(ChatClient.prototype.invitations).mockResolvedValue(scan([], false));
   const none = await mount(content());
@@ -470,6 +477,16 @@ it("never folds verified rows, and shows the scan notices with the Invitations h
   const cut = await mount(content());
   expect(cut.host.querySelector("h2")?.textContent).toBe("Invitations");
   expect(cut.host.textContent).toContain("The inbox scan was cut off");
+  await cut.unmount();
+  // A byte-budget cut can't be read further, so it says so and offers no "Read more" (L1).
+  vi.mocked(ChatClient.prototype.invitations).mockResolvedValue({
+    ...scan([], true),
+    listingCut: true,
+  });
+  const listing = await mount(content());
+  expect(listing.host.textContent).toContain("Your inbox is too large to read in full");
+  expect(listing.host.textContent).not.toContain("The inbox scan was cut off");
+  expect(listing.host.textContent).not.toContain("Read more");
 });
 
 it("Dismiss all over more than 200 rows evicts no room the scan still returns, and trims only stale ones", async () => {
