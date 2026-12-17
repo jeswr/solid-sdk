@@ -1,5 +1,5 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Errand real erl-flag)
-import { money } from "@jeswr/agent-consent";
+import { minorUnitDigits, money, toMajor } from "@jeswr/agent-consent";
 import { digestOf, type SigningKey } from "@jeswr/agent-reference/host";
 import {
   accountIri,
@@ -36,6 +36,14 @@ export const HARD_CODED_TEST_PRODUCTS = {
   sticker: "Test sticker",
   postcard: "Test postcard",
 } as const;
+
+/**
+ * Base Sepolia USDC counts in its own atomic unit (6 decimals); it is not an ISO 4217 currency.
+ * The test shop prices items in USD minor units and settles one USD for one USDC, so a price
+ * in USD minor units becomes atomic USDC by this factor.
+ */
+const USDC_DECIMALS = 6;
+const USDC_ATOMIC_PER_USD_MINOR = 10n ** BigInt(USDC_DECIMALS - minorUnitDigits("USD"));
 
 interface TestShopProduct {
   readonly id: string;
@@ -312,7 +320,7 @@ export function networkedWorld({
         const [terms] = required.accepts;
         if (
           required.resource.url !== request.url ||
-          BigInt(terms.amount) !== BigInt(price.minor) * 10_000n
+          BigInt(terms.amount) !== BigInt(price.minor) * USDC_ATOMIC_PER_USD_MINOR
         )
           return {
             status: "blocked",
@@ -340,7 +348,7 @@ export function networkedWorld({
           request: request.url,
           exchange,
           productId,
-          amount: (price.minor / 100).toFixed(2),
+          amount: toMajor(price.minor, "USD").toFixed(2),
           minor: price.minor,
           maxTimeoutSeconds: terms.maxTimeoutSeconds,
           payTo,
@@ -365,7 +373,9 @@ export function networkedWorld({
         reference: order.facts.invoice,
         orderId: order.facts.id,
         binding: digestOf(order),
-        minor: Number(BigInt(order.payload.payload.authorization.value) / 10_000n),
+        minor: Number(
+          BigInt(order.payload.payload.authorization.value) / USDC_ATOMIC_PER_USD_MINOR,
+        ),
         agreement: order.facts.agreement,
       }));
     },

@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1 Sol
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6.2 Sol
+import { toMajor } from "@jeswr/agent-consent";
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { AGENT_NAME, PERSONAS } from "../engine/engine.js";
 import { POD_DISCARD_EXPLANATION, POD_ROLLBACK, POD_UNVERIFIED } from "../engine/pod-counter.js";
@@ -248,9 +249,9 @@ export function App({
             )}
             {state.testSpend !== undefined && state.testSpend > 0 && (
               <span>
-                Spent {(state.testSpend / 100).toFixed(2)} USDC
+                Spent {toMajor(state.testSpend, "USD").toFixed(2)} USDC
                 {!!state.testUnverifiedSpend &&
-                  ` (includes ${(state.testUnverifiedSpend / 100).toFixed(2)} USDC recorded as spent, unverified)`}
+                  ` (includes ${toMajor(state.testUnverifiedSpend, "USD").toFixed(2)} USDC recorded as spent, unverified)`}
               </span>
             )}
             {podHeader}

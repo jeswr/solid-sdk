@@ -750,7 +750,7 @@ export class EngineHost {
   get notices(): readonly string[] {
     if (import.meta.env.MODE === "real" && this.#realHolds.size) {
       const minor = [...this.#realHolds.values()].reduce((total, hold) => total + hold.minor, 0);
-      const amount = (minor / 100).toFixed(2);
+      const amount = toMajor(minor, "USD").toFixed(2);
       return [
         ...this.#notices,
         `A test payment of ${amount} USDC is unconfirmed. Reconcile it before spending again.`,
