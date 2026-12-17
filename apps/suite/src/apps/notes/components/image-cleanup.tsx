@@ -46,7 +46,7 @@ export function ImageCleanup() {
   const outboxRef = useRef(outbox);
   outboxRef.current = outbox;
   // Read only once the outbox has loaded; fails closed for a signed-in account without one.
-  const waiting = outboxWaiting(() => outboxRef.current, session.mode === "demo");
+  const waiting = outboxWaiting(() => outboxRef.current, session?.mode === "demo");
   const [phase, setPhase] = useState<Phase>({ kind: "scanning" });
   const request = useRef(0);
   // In-memory drafts of this tab, including any whose durable copy could not be written.
