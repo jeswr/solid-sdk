@@ -61,3 +61,15 @@ permissions are granted again).
 
 A signed removal record, which would let verifiers keep honouring statements made before the
 removal, is tracked as a follow-up bead rather than built here.
+
+## Sharing with an auditor (`lib/share-audit.ts`)
+
+Decision (lane lead, 2026-12-16; review dec16-L2 M4; awaiting maintainer confirmation in tracker bead sst-dw2r): "Share with an auditor" grants view access to
+`proposals/` and `approvals/` as well as the `audit/` and `mandates/` containers named in spec
+§10.6, because the audit tool's chain walk starts from a proposal and checks the approval that
+released it; without them an auditor can't verify the trail. Proposals hold the rendered message
+text and its recipients, which §5 keeps out of the audit trail itself, and the grant is inherited
+(`acl:default`), so it also covers proposals and approvals made later. The share dialog says so
+in plain words before anyone is added. The grant is view-only on all four containers; a failed
+grant rolls back by narrowing only (it never re-issues a wider role), and the owner's own access
+is never changed from this dialog.

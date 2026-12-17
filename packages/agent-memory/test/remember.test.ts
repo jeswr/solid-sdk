@@ -253,3 +253,32 @@ it("rejects unscoped containers, missing shapes, unsupported backends and invali
     createAgentMemory({ ...h.options, storage: { ...h.storage, protocol: "lws" } }),
   ).toThrow("scoped");
 });
+
+// AUTHORED-BY Claude Opus 5.5 (L2 fixd)
+it("stages one memory per idempotency key, re-queuing it on replay", async () => {
+  const h = await harness();
+  const keyed = { ...claim, idempotencyKey: "sha-256:turn-one" };
+  const first = await h.memory.proposeRemember(keyed);
+  h.queue.proposals.clear();
+  // A replay after a crash finds the staged memory and queues its approval again.
+  const again = await createAgentMemory(h.options).proposeRemember(keyed);
+  expect(again).toEqual(first);
+  expect([...h.queue.proposals.keys()]).toEqual([first.id]);
+  let staged = 0;
+  for await (const entry of h.storage.listAll(`${CONTAINER}pending/`))
+    if (entry.kind === "resource") staged++;
+  expect(staged).toBe(1);
+  // Approved meanwhile: the replay returns the approved memory and queues nothing.
+  await h.memory.approveRemember(first.id, await h.sign(first));
+  h.queue.proposals.clear();
+  expect((await h.memory.proposeRemember(keyed)).id).toBe(first.id);
+  expect(h.queue.proposals.size).toBe(0);
+  // Another key, or none, stages another memory.
+  const other = await h.memory.proposeRemember({ ...claim, idempotencyKey: "sha-256:turn-two" });
+  expect(other.id).not.toBe(first.id);
+  expect((await h.memory.proposeRemember(claim)).id).not.toBe(first.id);
+  for (const idempotencyKey of ["", "x".repeat(257), 7 as unknown as string])
+    await expect(h.memory.proposeRemember({ ...claim, idempotencyKey })).rejects.toThrow(
+      "Invalid memory idempotency key",
+    );
+});

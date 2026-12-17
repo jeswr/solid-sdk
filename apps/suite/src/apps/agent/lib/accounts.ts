@@ -15,6 +15,45 @@ export {
   accountDescriptorConflict,
 } from "@jeswr/agent-model";
 
+const PROVIDER_NAMES: Record<string, string> = {
+  google: "Google",
+  google_workspace: "Google Workspace",
+  gmail: "Gmail",
+  microsoft: "Microsoft",
+  "graph-mail": "Microsoft Mail",
+  "graph-teams": "Microsoft Teams",
+  microsoft_teams: "Microsoft Teams",
+  email: "Email",
+  matrix: "Matrix",
+  matrix_bot: "Matrix bot",
+  matrix_bridge: "Matrix bridge",
+  phone_messages: "Messages",
+  github_notifications: "GitHub",
+  atproto: "Bluesky",
+  email_proxy: "Email notifications",
+};
+/** The owner-facing name of a provider or channel; unknown identifiers are humanised, never echoed raw. */
+export function providerName(value: string) {
+  return (
+    (Object.hasOwn(PROVIDER_NAMES, value) ? PROVIDER_NAMES[value] : undefined) ??
+    (/^[a-z][a-z0-9_-]*$/i.test(value)
+      ? value.replaceAll(/[_-]/g, " ").replace(/^./, (c) => c.toUpperCase())
+      : "Other")
+  );
+}
+/** One distinct label per provider, in order: a later provider sharing a name gets a number. */
+export function providerTabLabels(providers: readonly string[]) {
+  const seen = new Map<string, number>();
+  return new Map(
+    [...new Set(providers)].map((provider) => {
+      const name = providerName(provider);
+      const count = (seen.get(name) ?? 0) + 1;
+      seen.set(name, count);
+      return [provider, count === 1 ? name : `${name} (${count})`] as const;
+    }),
+  );
+}
+
 /** Only a plain profile name is placed in a command; secret-store references never leave the model. */
 export function accountLoginCommand(account: Pick<Account, "id" | "channel" | "credentialRef">) {
   const plain = account.credentialRef?.replace(/^profile:/, "");

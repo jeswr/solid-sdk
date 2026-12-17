@@ -1,9 +1,10 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5 (L2 S1)
 import { type ActionProposal, podRecordSchema } from "@jeswr/agent-model";
 import { createPodToolRegistry } from "@jeswr/solid-mcp";
 import { z } from "zod";
-import type { ProposerContext } from "./types.js";
+import { type ProposerContext, REPLY_TEXT_LIMIT } from "./types.js";
 
 export interface Tool {
   name: string;
@@ -75,6 +76,22 @@ export function proposerTools(ctx: ProposerContext, proposals: ProposalDraft[]):
       },
     },
   ];
+}
+const replyInput = z.strictObject({ text: z.string().trim().min(1).max(REPLY_TEXT_LIMIT) });
+/** The conversation-only reply tool. The first reply is kept; a second one fails the tool. */
+export function replyTool(sink: { text?: string }): Tool {
+  return {
+    name: "reply",
+    description:
+      "Answer the owner's newest turn in plain text. Call exactly once. A reply is shown to the owner only; it grants no authority and executes nothing.",
+    schema: replyInput,
+    async run(input) {
+      const { text } = replyInput.parse(input);
+      if (sink.text !== undefined) throw new Error("Duplicate reply");
+      sink.text = text;
+      return { replied: true };
+    },
+  };
 }
 export async function executeTool(tools: Tool[], name: string, input: unknown): Promise<string> {
   const tool = tools.find((tool) => tool.name === name);

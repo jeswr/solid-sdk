@@ -1,0 +1,449 @@
+// AUTHORED-BY Claude Opus 5.5 (L2 S1)
+import type { AuditRecord } from "@jeswr/agent-audit";
+import type { AgentMemory } from "@jeswr/agent-memory";
+import { type ConversationTurn, digestOf, podRecordSchema } from "@jeswr/agent-model";
+import {
+  type ConversationInput,
+  type Gateway,
+  GatewayError,
+  type ModelCall,
+  type ProposerContext,
+} from "@jeswr/agent-model-gateway";
+import type { TaskContext } from "./instrumentation.js";
+import { scrubLog } from "./logging.js";
+import { checkedProposalResult } from "./proposal-results.js";
+import { checkRememberFact, MAX_REMEMBER_FACT_LENGTH, rememberClaim } from "./remember-command.js";
+import type { ConversationReply, ProposalResult, ProposalResults } from "./types.js";
+import type { PodWorkspace } from "./workspace.js";
+
+/** Turns of context given to the model, the newest owner turn included. */
+export const CONTEXT_TURNS = 20;
+/** Characters kept of each earlier turn; the owner turn being answered is passed whole. */
+export const CONTEXT_TEXT_LIMIT = 2_000;
+/** Turn resources read per conversation and pass, ignored turns included. */
+export const MAX_TURN_READS = 40;
+/**
+ * Failed answers (model or staging) per owner turn, or failed passes per conversation listing,
+ * before this process stops retrying it. The budget is renewed RECHECK_MS after its first
+ * failure, so a short pod outage delays an answer instead of abandoning it.
+ */
+export const MAX_ATTEMPTS = 3;
+/** Numbered-name reservations per reply before the pass leaves it for the next one. */
+const MAX_RESERVATIONS = 5;
+/** Conversations whose turns are listed in one pass; the rest wait for the next pass. */
+export const MAX_CONVERSATIONS_PER_PASS = 32;
+/**
+ * Failure windows per owner turn (or conversation listing) in this process. After the last one
+ * is spent the key stays spent until a new owner turn or a restart, so a turn that always fails
+ * costs at most MAX_ATTEMPTS * MAX_WINDOWS model calls.
+ */
+export const MAX_WINDOWS = 4;
+/**
+ * A settled conversation is listed again after this long even if its container looks unchanged,
+ * and a spent failure budget is renewed this long after its first failure.
+ */
+export const RECHECK_MS = 5 * 60_000;
+/**
+ * A container's modified time is trusted to show it unchanged only when it was at least this
+ * old when observed: listings report whole seconds, so a turn written in the same second as the
+ * listing can leave it unchanged.
+ */
+export const MODIFIED_MARGIN_MS = 2_000;
+
+export const REPLIES = {
+  remembered:
+    "I've asked to remember that. It is waiting in your approvals and is not saved until you approve it.",
+  rememberEmpty: "Tell me what to remember after /remember.",
+  rememberTooLong: `That is too long to remember. Keep it to ${MAX_REMEMBER_FACT_LENGTH} characters or fewer.`,
+  rememberRefused: "I can't remember that because it contains hidden formatting characters.",
+  rememberUnavailable: "Memory is not set up for this agent, so I can't remember that yet.",
+} as const;
+
+export interface ConversationWatcherOptions {
+  readonly workspace: PodWorkspace;
+  readonly ownerWebId: string;
+  readonly agentWebId: string;
+  readonly converse: NonNullable<Gateway["proposer"]["converse"]>;
+  readonly proposerContext: ProposerContext;
+  readonly results: ProposalResults;
+  readonly memory?: Pick<AgentMemory, "proposeRemember">;
+  /** False while the agent is halted. Checked per conversation and before every write. */
+  readonly running: () => Promise<boolean>;
+  /** The daemon's single gate, projection, audit and publication path for proposals. */
+  readonly publish: (
+    key: string,
+    result: ProposalResult,
+    task: TaskContext,
+  ) => Promise<ProposalResult>;
+  readonly recordCalls: (calls: readonly ModelCall[], task: TaskContext) => Promise<void>;
+  readonly append: (record: AuditRecord) => Promise<void>;
+  readonly now: () => number;
+  readonly log?: (message: string) => void;
+  /**
+   * True for errors that must end the session: audit and gate failures. Any other error is
+   * contained to its conversation and counted against that turn's failure budget.
+   */
+  readonly fatal?: (error: unknown) => boolean;
+}
+
+/** What the last pass saw of a conversation it had nothing left to do for. */
+interface Settled {
+  /** The container's modified time in the parent listing, if it gave one. */
+  readonly at: number | undefined;
+  /** Whether `at` was old enough when observed to show the container unchanged (MODIFIED_MARGIN_MS). */
+  readonly trusted: boolean;
+  /** The newest numbered turn listed, or NaN when it must be read again on the next listing. */
+  readonly newest: number;
+  readonly checkedAt: number;
+  /** When it was checked in this process, as a sequence: the least recently checked go first. */
+  readonly order: number;
+}
+
+type Command =
+  | { kind: "stop" }
+  | { kind: "remember"; text: string }
+  | { kind: "converse"; mode: ConversationInput["mode"] };
+
+/** `/stop`, `/remember <text>` and `/propose <text>`; anything else is an ordinary turn. */
+export function parseCommand(text: string): Command {
+  const match = /^\s*\/(stop|remember|propose)(?=\s|$)\s*([\s\S]*)$/.exec(text);
+  if (match?.[1] === "stop") return { kind: "stop" };
+  // Group 2 always participates when group 1 matched.
+  if (match?.[1] === "remember") return { kind: "remember", text: String(match[2]).trim() };
+  return { kind: "converse", mode: match?.[1] === "propose" ? "propose" : "reply" };
+}
+
+/**
+ * Answers owner conversation turns. Only turns stored in the owner's own (owner-only) agent
+ * storage, attributed to the owner and in the owner role are answered; turn text is a request to
+ * the model, never authority. Every proposal goes through `publish`, the same gate, projection,
+ * approval and audit path as proposals from channel messages.
+ */
+export function createConversationWatcher(o: ConversationWatcherOptions) {
+  /**
+   * Failed attempts per owner turn (or per conversation listing) in this process, and when the
+   * first of them happened: the budget is renewed RECHECK_MS later.
+   */
+  const failures = new Map<string, { count: number; since: number; windows: number }>();
+  /**
+   * The current failure window of `key`. An expired window opens the next one, until
+   * MAX_WINDOWS have been spent; the last one never expires in this process.
+   */
+  const budget = (key: string, at: number) => {
+    const current = failures.get(key);
+    if (!current) return undefined;
+    if (at - current.since < RECHECK_MS || current.windows + 1 >= MAX_WINDOWS) return current;
+    current.windows++;
+    current.count = 0;
+    current.since = at;
+    return current;
+  };
+  const spent = (key: string, at: number) => (budget(key, at)?.count ?? 0) >= MAX_ATTEMPTS;
+  /** Conversations checked in this process, for the order of unchanged ones. */
+  let checks = 0;
+  /** Conversations with nothing left to do, by container URL. */
+  const settled = new Map<string, Settled>();
+  const owner = (turn: ConversationTurn) =>
+    turn.role === "owner" && turn.attributedTo === o.ownerWebId;
+  const agent = (turn: ConversationTurn) =>
+    turn.role === "agent" && turn.attributedTo === o.agentWebId;
+  /** Kept turns of `numbered`, newest first, reading at most MAX_TURN_READS resources. */
+  async function recent(numbered: readonly { n: number; url: string }[], count: number) {
+    const kept: { n: number; turn: ConversationTurn }[] = [];
+    let reads = 0;
+    for (let i = numbered.length - 1; i >= 0 && reads < MAX_TURN_READS; i--) {
+      const { n, url } = numbered[i] as { n: number; url: string };
+      reads++;
+      const turn = await o.workspace.turn(url);
+      // A turn from anyone else, or in a role it may not take, is neither context nor answered.
+      if (turn && (owner(turn) || agent(turn))) kept.push({ n, turn });
+      if (kept.length >= count) break;
+    }
+    return kept;
+  }
+  /** Write the reply after the newest turn, unless a newer owner turn superseded it. */
+  async function write(
+    conversation: string,
+    request: { n: number; turn: ConversationTurn },
+    key: string,
+    result: ProposalResult,
+  ): Promise<boolean> {
+    const reply = result.reply as ConversationReply;
+    for (let attempt = 0; attempt < MAX_RESERVATIONS; attempt++) {
+      if (!(await o.running())) return false;
+      const numbered = await o.workspace.turns(conversation);
+      const later = numbered.filter(({ n }) => n > request.n);
+      const after = await recent(later, later.length);
+      const done = async (state: ConversationReply["state"], turn?: string) => {
+        await o.results.put(key, {
+          ...result,
+          reply: { text: reply.text, state, ...(turn && { turn }) },
+        });
+        return true;
+      };
+      // An agent turn after the request (an earlier write whose bookkeeping was lost) answers it.
+      if (after.some(({ turn }) => agent(turn))) return done("written");
+      // A newer owner turn is answered instead, with this one as context.
+      if (after.some(({ turn }) => owner(turn))) return done("skipped");
+      const n = Math.max(-1, ...numbered.map((t) => t.n)) + 1;
+      const turn: ConversationTurn = {
+        type: "conversation-turn",
+        id: `${conversation}${n}.ttl`,
+        conversation,
+        attributedTo: o.agentWebId,
+        role: "agent",
+        text: reply.text,
+        createdAt: new Date(o.now()).toISOString(),
+        refersToProposal: result.proposals.map(({ id }) => id),
+      };
+      // A 412 means another writer reserved the name: re-list, as appendOwnerTurn does.
+      if (await o.workspace.appendTurn(turn)) return done("written", turn.id);
+    }
+    o.log?.(scrubLog("Conversation busy; reply left for the next pass"));
+    return false;
+  }
+  /** The budget the current conversation's failures count against, and its give-up record. */
+  interface Attempt {
+    key: string;
+    giveUp?: AuditRecord;
+    /** Set when the owner turn's budget is spent: it is read again once the budget is renewed. */
+    spent?: boolean;
+  }
+  /**
+   * Answer the owner turn `request`, the newest kept turn of `numbered`. True when nothing is
+   * left to do for it: answered, skipped, or its failure budget is spent.
+   */
+  async function answer(
+    conversation: string,
+    request: { n: number; turn: ConversationTurn },
+    numbered: readonly { n: number; url: string }[],
+    attempt: Attempt,
+  ): Promise<boolean> {
+    const { turn } = request;
+    const turnDigest = digestOf(turn);
+    const key = digestOf({ conversationTurn: turn.id, digest: turnDigest });
+    let result = await o.results.get(key);
+    if (result) result = checkedProposalResult(result);
+    if (result?.reply && result.reply.state !== "pending") return true;
+    if (spent(key, o.now())) {
+      attempt.spent = true;
+      return true;
+    }
+    // The audit trail names conversations by digest, as it does channel threads.
+    const task: TaskContext = Object.freeze({
+      taskId: `task-${key.slice(8)}`,
+      conversation: `urn:sha256:${digestOf({ conversation }).slice(8)}`,
+      agent: o.agentWebId,
+      owner: o.ownerWebId,
+    });
+    attempt.key = key;
+    // Visible once the budget is spent: no turn is written, but the give-up is audited.
+    attempt.giveUp = {
+      type: "conversation",
+      id: `urn:sha256:${digestOf({ conversationTurn: turn.id, digest: turnDigest, event: "gave-up" }).slice(8)}`,
+      status: "not-sent",
+      reason: "retry-budget-exhausted",
+      messageDigest: turnDigest,
+      ...task,
+    };
+    await o.append({
+      type: "ingest",
+      id: `urn:sha256:${digestOf({ source: turn.id, digest: turnDigest }).slice(8)}`,
+      messageDigest: turnDigest,
+      ...task,
+    });
+    if (!result?.reply) {
+      const command = parseCommand(turn.text);
+      if (command.kind === "stop") {
+        // The suite signs the Halt itself; the daemon neither answers nor acts on /stop.
+        await o.results.put(key, {
+          proposals: [],
+          calls: [],
+          reply: { text: "", state: "skipped" },
+        });
+        return true;
+      }
+      let text: string;
+      let generated: Awaited<ReturnType<typeof o.converse>> | undefined;
+      if (command.kind === "remember") {
+        // The same checks and claim as the `/remember` hook in remember-command.ts.
+        const refusal = checkRememberFact(command.text);
+        if (refusal === "empty") text = REPLIES.rememberEmpty;
+        else if (refusal === "too-long") text = REPLIES.rememberTooLong;
+        else if (refusal === "control") text = REPLIES.rememberRefused;
+        else if (!o.memory) text = REPLIES.rememberUnavailable;
+        else {
+          try {
+            // Staged only: the memory is written after the owner approves the exact bytes.
+            // The key makes a replay after a crash find the same pending memory.
+            await o.memory.proposeRemember({
+              ...rememberClaim(turn.id, command.text),
+              idempotencyKey: key,
+            });
+          } catch {
+            return giveUp(attempt, "Remember staging failed; nothing was written");
+          }
+          text = REPLIES.remembered;
+        }
+      } else {
+        // Context is read only for a turn that still needs the model.
+        const below = numbered.filter(({ n }) => n <= request.n);
+        const context = (await recent(below, CONTEXT_TURNS)).reverse();
+        const input: ConversationInput = {
+          kind: "owner-conversation",
+          mode: command.mode,
+          turns: context.map(({ turn: t }) => ({
+            role: t.role,
+            text: t.id === turn.id ? t.text : t.text.slice(0, CONTEXT_TEXT_LIMIT),
+            createdAt: t.createdAt,
+          })),
+        };
+        try {
+          generated = await o.converse(input, o.proposerContext);
+        } catch (error) {
+          // A failed model call writes no turn and no partial result; its counters are audited.
+          if (!(error instanceof GatewayError)) throw error;
+          await o.recordCalls(error.calls, task);
+          return giveUp(attempt, "Conversation model call failed; nothing was written");
+        }
+        text = generated.reply;
+      }
+      const calls = generated?.calls ?? [];
+      try {
+        result = checkedProposalResult({
+          calls,
+          proposals: (generated?.proposals ?? []).map((untrusted) =>
+            podRecordSchema.parse({
+              ...untrusted,
+              type: "action-proposal",
+              id: o.workspace.proposalLocation(untrusted.id),
+              state: "proposed",
+              wasGeneratedBy:
+                calls.find((call) => call.id === untrusted.wasGeneratedBy)?.id ??
+                `urn:sha256:${digestOf({ source: turn.id, id: untrusted.id }).slice(8)}`,
+            }),
+          ),
+          reply: { text, state: "pending" },
+        });
+      } catch (error) {
+        // Model calls that were made are audited even when their output fails validation.
+        await o.recordCalls(calls, task);
+        throw error;
+      }
+      // Replay data is durable before any proposal, audit record or turn escapes.
+      await o.results.put(key, result);
+    }
+    // A Halt that landed while the model ran stops the proposals too, not only the turn.
+    if (!(await o.running())) return false;
+    const published = await o.publish(key, result, task);
+    return write(conversation, request, key, published);
+  }
+  /**
+   * Count a failure; once the budget is spent, audit the give-up (once per window; the record's
+   * id is stable, so a repeat in a later window is a replay) and settle the conversation.
+   */
+  async function giveUp(attempt: Attempt, message: string): Promise<boolean> {
+    const at = o.now();
+    const current = budget(attempt.key, at) ?? { count: 0, since: at, windows: 0 };
+    current.count++;
+    failures.set(attempt.key, current);
+    o.log?.(scrubLog(message));
+    if (current.count < MAX_ATTEMPTS) return false;
+    attempt.spent = true;
+    if (attempt.giveUp) await o.append(attempt.giveUp);
+    return true;
+  }
+  /** Handle one conversation; true when nothing is left to do for it until it changes. */
+  async function handle(
+    conversation: string,
+    seen: Omit<Settled, "newest">,
+    attempt: Attempt,
+  ): Promise<boolean> {
+    const numbered = await o.workspace.turns(conversation);
+    const newestListed = numbered.at(-1)?.n ?? -1;
+    // No new turn since the conversation settled: nothing is read.
+    if (settled.get(conversation)?.newest === newestListed) {
+      settled.set(conversation, { ...seen, newest: newestListed });
+      return true;
+    }
+    const [newest] = await recent(numbered, 1);
+    if (newest && owner(newest.turn) && !(await answer(conversation, newest, numbered, attempt)))
+      return false;
+    // The newest listed turn is remembered only if it was read and kept, and not left with a
+    // spent budget: otherwise the next listing reads it again.
+    const kept = numbered.length === 0 || newest?.n === newestListed;
+    settled.set(conversation, {
+      ...seen,
+      newest: kept && !attempt.spent ? newestListed : Number.NaN,
+    });
+    return true;
+  }
+  return {
+    /**
+     * One pass over the conversations, answering each whose newest kept turn is the owner's.
+     * A conversation that settled and whose container's (trusted) modified time is unchanged is
+     * skipped without a request until RECHECK_MS passes. At most MAX_CONVERSATIONS_PER_PASS are
+     * listed per pass; unchanged ones least recently checked first, so on a server whose
+     * listing gives no modified times every conversation is listed within a few passes. A
+     * failure in one conversation is counted against its turn (or, before a turn is known,
+     * its listing) and does not stop the others; audit and gate failures (`fatal`) end the
+     * pass.
+     */
+    async pass(): Promise<void> {
+      const observed = o.now();
+      const newestFirst = (a: { at?: number }, b: { at?: number }) =>
+        (b.at ?? Number.MIN_SAFE_INTEGER) - (a.at ?? Number.MIN_SAFE_INTEGER);
+      // Only settled conversations are unchanged, so `memo` is set for both.
+      const leastRecentlyChecked = (a: { memo?: Settled }, b: { memo?: Settled }) => {
+        const [x, y] = [a.memo as Settled, b.memo as Settled];
+        return x.checkedAt - y.checkedAt || x.order - y.order;
+      };
+      const entries = (await o.workspace.conversations()).map(({ url, modified }) => {
+        const at = modified?.getTime();
+        const memo = settled.get(url);
+        return { url, at, memo, changed: !memo || memo.at !== at };
+      });
+      // Never seen first (so the agent's own replies cannot starve them), then changed, then
+      // the rest. Most recently modified first in the first two groups; least recently checked
+      // first in the last, so the cap rotates through conversations that all look unchanged.
+      const order = [
+        ...entries.filter((e) => !e.memo).sort(newestFirst),
+        ...entries.filter((e) => e.memo && e.changed).sort(newestFirst),
+        ...entries.filter((e) => !e.changed).sort(leastRecentlyChecked),
+      ];
+      let listed = 0;
+      for (const { url, at, memo, changed } of order) {
+        if (!changed && memo?.trusted && observed - memo.checkedAt < RECHECK_MS) continue;
+        const attempt: Attempt = { key: `conversation:${url}:${at ?? ""}` };
+        if (spent(attempt.key, observed)) continue;
+        if (listed >= MAX_CONVERSATIONS_PER_PASS) return;
+        if (!(await o.running())) return;
+        listed++;
+        const seen = {
+          at,
+          trusted: at !== undefined && observed - at >= MODIFIED_MARGIN_MS,
+          checkedAt: observed,
+          order: ++checks,
+        };
+        try {
+          if (!(await handle(url, seen, attempt))) settled.delete(url);
+        } catch (error) {
+          if (o.fatal?.(error)) throw error;
+          settled.delete(url);
+          if (await giveUp(attempt, "Conversation pass failed; left for the next pass"))
+            settled.set(url, { ...seen, newest: Number.NaN });
+        }
+      }
+    },
+    /**
+     * Stop trusting what is known of the conversation holding `url` (a change notification), or
+     * of every conversation (a resync): the next pass lists it again, and reads its turns only
+     * if a new one was listed.
+     */
+    invalidate(url?: string): void {
+      for (const [conversation, memo] of settled)
+        if (url === undefined || url.startsWith(conversation))
+          settled.set(conversation, { ...memo, at: undefined, trusted: false });
+    },
+  };
+}

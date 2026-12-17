@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   approvalExplanation,
   approvalKind,
+  approvedLabel,
   expiredApprovals,
   previewParts,
 } from "../src/apps/agent/lib/approval-details";
@@ -50,6 +51,14 @@ it.each([
   "toString",
 ])("gives unknown action %s a plain label", (action) =>
   expect(approvalKind(action)).toBe("Another action"));
+it.each([
+  [`${AGENT}SendMessage`, "Approved — the agent will send within a minute"],
+  ["send", "Approved — the agent will send within a minute"],
+  [`${AGENT}Remember`, "Approved — the agent will act within a minute"],
+  [`${AGENT}BookAppointment`, "Approved — the agent will act within a minute"],
+  ["urn:unknown:action", "Approved — the agent will act within a minute"],
+])("says only a send will be sent once %s is approved", (action, label) =>
+  expect(approvedLabel(action)).toBe(label));
 it.each([
   "",
   "Chat text\n  with whitespace and <script>literal markup</script>",

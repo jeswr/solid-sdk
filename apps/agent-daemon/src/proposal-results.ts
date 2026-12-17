@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5 (L2 S1)
 import { canonicalJson, podRecordSchema } from "@jeswr/agent-model";
 import { z } from "zod";
 import type { ProposalResult } from "./types.js";
@@ -19,6 +20,13 @@ const resultSchema = z.strictObject({
         reason: z.string().min(1).max(1024),
       }),
     )
+    .optional(),
+  reply: z
+    .strictObject({
+      text: z.string().max(16_384),
+      state: z.enum(["pending", "written", "skipped"]),
+      turn: z.string().max(4096).optional(),
+    })
     .optional(),
   calls: z.array(
     z.strictObject({
