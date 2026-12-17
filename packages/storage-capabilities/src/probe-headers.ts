@@ -130,7 +130,7 @@ export function parseProbeHeaders(
     if (link.rel.includes("acl")) {
       // Several distinct ACL targets leave no single document to classify: fail closed.
       if (result.aclLink !== undefined && result.aclLink !== link.target)
-        result.aclLinkType = "unverified";
+        result.aclLinkType = "ambiguous";
       result.aclLink ??= link.target;
     }
     if (link.rel.includes(ACP.accessControl.toLowerCase())) result.acpLink ??= link.target;

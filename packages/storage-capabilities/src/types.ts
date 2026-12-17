@@ -143,7 +143,10 @@ export interface ProbeEvidence {
   readonly header: string;
   readonly value: string;
 }
-/** Parsed observations from one probe response. */
+/**
+ * Parsed observations from one probe response, plus the access-control links of a root HEAD when
+ * a successful OPTIONS carried none (see `probe`).
+ */
 export interface ProbeResult {
   /** URL that was probed (normalised, no fragment). */
   readonly url: string;
@@ -164,11 +167,13 @@ export interface ProbeResult {
    * names a WAC ACL or, on CSS 7, an ACP ACR alike): `acr` when its response carried
    * `Link: <acp:AccessControlResource>; rel="type"`, `acl` when a 2xx/401/403 response carried
    * no such link, and `unverified` when the target could not be checked (another origin, a
-   * redirect, a transport failure or another status) or the response named several distinct
-   * `rel="acl"` targets. Absent when nothing classified the link; feature derivation then
-   * decides no model from it.
+   * non-HTTP target, a redirect, a transport failure or another status). `ambiguous` when the
+   * response named several distinct `rel="acl"` targets (none is requested). Absent when
+   * nothing classified the link. Feature derivation reads `acr` as ACP and `ambiguous` as
+   * unknown; every other value, or none, keeps the WAC reading of a `rel="acl"` link, so the
+   * classification only ever adds certainty.
    */
-  readonly aclLinkType?: "acr" | "acl" | "unverified";
+  readonly aclLinkType?: "acr" | "acl" | "unverified" | "ambiguous";
   /** Absolute target of Link rel="http://www.w3.org/ns/solid/acp#accessControl". */
   readonly acpLink?: string;
   /** Raw headers that produced the fields above, in response order. */

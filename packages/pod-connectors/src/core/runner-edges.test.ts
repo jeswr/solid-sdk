@@ -351,6 +351,29 @@ describe("session private-destination checks", () => {
     if (model === "acp") expect(mutations()).toEqual([]);
   });
 
+  it("settles an unknown discovered model (several OPTIONS rel=acl targets) by WAC detection", async () => {
+    // Discovery leaves the model unknown when the root links several distinct ACL documents;
+    // the session checks then examine the root's advertised ACL and accept only verified WAC.
+    const { verify } = checks((url, init) => {
+      if (url !== TEST_POD_ROOT) return;
+      if (init?.method === "OPTIONS")
+        return new Response(null, {
+          status: 204,
+          headers: { link: '<.acl>; rel="acl", <.other.acl>; rel="acl"' },
+        });
+      return new Response(null, {
+        headers: {
+          "updates-via": "wss://pod.example/socket",
+          "content-type": "text/turtle",
+          etag: '"root"',
+          "wac-allow": 'user="read write append control"',
+          link: `<${TEST_POD_ROOT}.acl>; rel="acl", <http://www.w3.org/ns/ldp#BasicContainer>; rel="type", <http://www.w3.org/ns/pim/space#Storage>; rel="type"`,
+        },
+      });
+    });
+    expect(await verify(target)).toBe(true);
+  });
+
   it("refuses a discovered root with neither OPTIONS nor HEAD evidence", async () => {
     const { verify, mutations } = checks((url) =>
       url === TEST_POD_ROOT
