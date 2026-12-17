@@ -54,7 +54,12 @@ function fixture(overrides: Partial<ModelProxyConfig> = {}) {
     fetch: transport,
     ...overrides,
   });
-  return { proxy, transport, waitUntil };
+  return {
+    proxy,
+    transport,
+    waitUntil,
+    spendConfig: { store: spendStore, dailyCapMicroDollars: 1_000_000, prices },
+  };
 }
 
 describe("createModelProxy admission", () => {
@@ -1205,6 +1210,25 @@ describe("createModelProxy accounting and upstream isolation", () => {
     expect(body).not.toContain(prefix);
     expect(body).toContain("event: error");
     expect(body).not.toContain("event: message_stop");
+  });
+
+  it.each([
+    { cacheRead: 0 },
+    { cacheWrite: 0 },
+    { input: 0 },
+    { output: 0 },
+    { cacheRead: -1 },
+    { cacheWrite: Number.NaN },
+    { output: Number.POSITIVE_INFINITY },
+    { cacheRead: 0.5 },
+    // Cache writes cost more than plain input; a lower write price would under-charge them.
+    { cacheWrite: 999_999 },
+  ])("rejects a zero, non-positive, non-finite or under-priced rate (%j)", (override) => {
+    // Review finding M2 on #845: a zero cache price made cached input free at settlement.
+    const priced = { [model]: { ...prices[model], ...override } } as typeof prices;
+    expect(() => fixture({ spend: { ...fixture().spendConfig, prices: priced } })).toThrow(
+      /^Invalid model proxy configuration\.$/,
+    );
   });
 
   it("rejects unsafe proxy configuration with a generic error", () => {

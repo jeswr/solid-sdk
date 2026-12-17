@@ -107,13 +107,15 @@ function configure(env: NodeJS.ProcessEnv) {
       return undefined;
 
     const dailyCapMicroDollars = integer(env.ERRAND_MODEL_DAILY_CAP_MICRODOLLARS, 1);
-    // A zero input or output rate would leave actual usage unpriced in the reservation.
+    // A zero rate would leave that usage unpriced; the proxy also rejects cache writes priced
+    // below input.
+    const input = integer(env.ERRAND_MODEL_INPUT_PRICE, 1);
     const prices = {
       [model]: {
-        input: integer(env.ERRAND_MODEL_INPUT_PRICE, 1),
+        input,
         output: integer(env.ERRAND_MODEL_OUTPUT_PRICE, 1),
-        cacheRead: integer(env.ERRAND_MODEL_CACHE_READ_PRICE, 0),
-        cacheWrite: integer(env.ERRAND_MODEL_CACHE_WRITE_PRICE, 0),
+        cacheRead: integer(env.ERRAND_MODEL_CACHE_READ_PRICE, 1),
+        cacheWrite: integer(env.ERRAND_MODEL_CACHE_WRITE_PRICE, input),
       },
     };
 

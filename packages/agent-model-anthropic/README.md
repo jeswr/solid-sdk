@@ -78,8 +78,8 @@ Tool results are JSON-serialized into text blocks. Supply only results the model
   successful reservation on that UTC day. Built-in memory stores require
   `allowInMemoryStores: true` for local development and tests. They reset on process restart, and
   the memory rate store refuses new buckets when its entry limit is full.
-- Model rates are integer microdollars per million tokens for `input`, `output`, `cacheRead`,
-  and `cacheWrite`. For example, USD 3 per million is `3000000`. The proxy clamps the requested
+- Model rates are positive integer microdollars per million tokens for `input`, `output`,
+  `cacheRead`, and `cacheWrite`; `cacheWrite` must be at least `input`. For example, USD 3 per million is `3000000`. The proxy clamps the requested
   output to `maxTokensCap`. Each request reserves the full configured output cap plus estimated
   input at the highest configured input, cache-read or cache-write price. The estimator uses one
   token per UTF-8 byte of the serialized upstream request plus 1,024 tokens for framing and model
