@@ -36,4 +36,7 @@ today.
 
 **What closing the gap takes.** Make `data-integrity` the baseline profile, have issuers sign
 statements as Data Integrity credentials, and keep `jws` as the profile for parties without
-linked-data tooling. MW-18 already ensures that one conversation uses one canonical form.
+linked-data tooling. MW-18 already gives every digest of a structured document in one
+conversation the canonical form of that conversation's profile. Attachments and other
+content that is not a structured document are hashed over their octets under MW-18a, and
+would stay so.
