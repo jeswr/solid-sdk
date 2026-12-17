@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6
 import { NS } from "@jeswr/suite-vocab";
 import { TermAs } from "@rdfjs/wrapper";
+import { DataFactory } from "n3";
 import { describe, expect, it } from "vitest";
 import {
   capRecords,
@@ -65,6 +66,21 @@ describe("domain discovery", () => {
       167, 167, 167, 167, 166, 166,
     ]);
     expect(capped.cut.size).toBe(6);
+    // Cards kept from an earlier read can join a fresh read's: still at most 200 per document.
+    const first = urls[0] as string;
+    const earlier = result.items
+      .filter((item) => item.url === first)
+      .map((item) => ({ ...item, subject: DataFactory.namedNode(`${item.subject.value}-old`) }));
+    const joined = capRecords([...result.items, ...earlier], result.limited);
+    expect(joined.items.filter((item) => item.url === first)).toHaveLength(167);
+    expect(joined.limited.get(first)).toEqual({ shown: 167, total: 201 });
+    const alone = capRecords(
+      result.items.filter((item) => item.url === first).concat(earlier),
+      new Map(),
+    );
+    expect(alone.items).toHaveLength(200);
+    expect(alone.limited.get(first)).toEqual({ shown: 200, total: 400 });
+    expect(alone.cut.size).toBe(0);
     expect(
       capRecords([...result.items].reverse(), result.limited)
         .items.map(domainItemKey)
@@ -344,6 +360,21 @@ describe("domain discovery", () => {
       typeIndex: [{ forClass: `${NS.SCHEMA}NoteDigitalDocument`, instance: url }],
     });
     expect(result.items.map((item) => item.title).sort()).toEqual(["A book", "Reading notes"]);
+  });
+
+  // #551 F5: records stamped only with prov:wasAttributedTo showed one undeletable card.
+  it("shows a card per record stamped only with prov:wasAttributedTo, not one for the agent", async () => {
+    const url = `${STORAGE}integrations/goodreads/books.ttl`;
+    const result = await discoverDomainItems("all", {
+      storage: STORAGE,
+      fetch: fixtureFetch({
+        [url]: `<#agent> a prov:SoftwareAgent; schema:name "Importer"; schema:url <https://importer.example/>; schema:description "Imports books".
+          <#one> a schema:Book; schema:name "First book"; prov:wasAttributedTo <#agent>.
+          <#two> a schema:Book; schema:name "Second book"; prov:wasAttributedTo <#agent>.`,
+      }),
+      typeIndex: [{ forClass: `${NS.SCHEMA}Book`, instance: url }],
+    });
+    expect(result.items.map((item) => item.title).sort()).toEqual(["First book", "Second book"]);
   });
 
   // An untyped primary note used to vanish from Other once an imported record was found.

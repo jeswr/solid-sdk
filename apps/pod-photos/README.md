@@ -25,6 +25,10 @@ Storage is **pod-shaped**: one RDF resource per photo under `photos/`, one per
 album under `albums/`, with each container registered in the user's Type Index
 (`schema:Photograph` → `photos/`, `schema:ImageGallery` → `albums/`) so the data
 surfaces in any Type-Index-aware Solid app.
+Registrations go into the private Type Index only, and only after
+`@jeswr/pod-access` shows that index to be the owner's alone (`ownerOnlyVerifier`; pass
+`verifyOwnerOnly` to a store to substitute your own check). Otherwise
+`TypeIndexNotPrivateError` is thrown and `create` writes nothing.
 
 ## How the RDF is handled (house rules)
 

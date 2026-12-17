@@ -22,6 +22,7 @@ import {
 } from "@jeswr/suite-ui";
 import { useEffect, useState } from "react";
 import { useConnectionState } from "@/shell/sync/connection-state";
+import { claimLabel, statusLabel } from "../lib/claims";
 import { walletVerification } from "../lib/data/client";
 import { useWallet } from "../state/wallet-context";
 export function ItemDetail({
@@ -142,17 +143,12 @@ export function ItemDetail({
                   <dl>
                     {summary.fields.map((field) => (
                       <div key={`${field.subject}:${field.name}`}>
-                        <dt>{field.name}</dt>
+                        <dt title={field.name}>{claimLabel(field.name)}</dt>
                         <dd>{field.value}</dd>
                       </div>
                     ))}
                   </dl>
-                  <p>
-                    Status entry:{" "}
-                    {summary.status
-                      ? JSON.stringify(summary.status)
-                      : "The issuer supplies no revocation mechanism."}
-                  </p>
+                  <p>{statusLabel(summary.status)}</p>
                 </>
               )}
             </section>

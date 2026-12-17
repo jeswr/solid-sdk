@@ -390,6 +390,55 @@ describe("decision previews and bound consent", () => {
     expect(writes(pod, before)).toEqual([]);
   });
 
+  it("bounds each resumed target by its own types' requests (sst-j3lo F7)", async () => {
+    const pod = buildPod();
+    pod.seed(
+      REQUEST,
+      await offer([
+        [CONTACTS_CLASS, ["read"]],
+        [CALENDAR, ["write"]],
+      ]),
+    );
+    const options = {
+      ...opts(pod),
+      typeIndex: index([
+        [CONTACTS_CLASS, [ALICE, CAROL]],
+        [CALENDAR, [CAROL]],
+      ]),
+    };
+    pod.intercept = (method, url) =>
+      method === "PUT" && url === REQUEST ? new Response(null, { status: 500 }) : undefined;
+    await expect(decide({ id: REQUEST }, { approve: true }, options)).rejects.toThrow("500");
+    pod.intercept = undefined;
+    const url = await decisionUrl(pod, {
+      asked: { [CONTACTS_CLASS]: ["read"], [CALENDAR]: ["write"] },
+    });
+    const data = await parseRdf(pod.body(url) as string, "text/turtle");
+    const snapshot = JSON.parse(values(data, url, `${ACCM.ns}snapshot`)[0] as string);
+    expect(snapshot.targetModes[ALICE]).toEqual(["read"]);
+    // Alice was reached only by Contacts, which asked to read: a record pinning Editor there
+    // is refused even though Calendar, approved with it, asked to write.
+    const widened = {
+      ...snapshot,
+      targetModes: { ...snapshot.targetModes, [ALICE]: ["append", "read", "write"] },
+    };
+    pod.seed(url, await recordTurtle(url, { outcome: "approving", snapshot: widened }));
+    const before = pod.log.length;
+    await expect(previewDecision({ id: REQUEST }, { approve: true }, options)).rejects.toThrow(
+      "Invalid persisted approval snapshot",
+    );
+    expect(writes(pod, before)).toEqual([]);
+    // Without per-target types (a legacy record) the union bound still applies.
+    const { targetDataTypes: _types, ...legacy } = widened;
+    pod.seed(url, await recordTurtle(url, { outcome: "approving", snapshot: legacy }));
+    expect(
+      (await previewDecision({ id: REQUEST }, { approve: true }, options)).targets,
+    ).toHaveLength(2);
+    // The honest record still resumes.
+    pod.seed(url, await recordTurtle(url, { outcome: "approving", snapshot }));
+    expect((await decide({ id: REQUEST }, { approve: true }, options)).status).toBe("approved");
+  });
+
   it("binds roles, modes, provenance, identity, metadata and access model", async () => {
     const pod = buildPod();
     pod.seed(REQUEST, await offer([[CONTACTS_CLASS, ["read", "write"]]]));

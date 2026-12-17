@@ -296,3 +296,46 @@ it("a signed-in session's Family spaces read the effective policy, never the dem
   await directory.setupFamily(group.id, familySpaces(solid, ["tasks", "calendar"], "editor"));
   expect(pod.has(`${DEMO_ROOT}tasks/projects/family.ttl`)).toBe(true);
 });
+
+// AUTHORED-BY Claude Opus 5.5
+// Review L7: the Family album is checked for a pre-set access document before it is written,
+// as Photos' own writes are (presetGuard), since the album is about to be granted to a group.
+it("refuses a Family photos album whose document already has a pre-set shared ACL", async () => {
+  const { pod, session, directory } = await familyFixture();
+  const album = `${DEMO_ROOT}photos/albums/family.ttl`;
+  expect(pod.has(album)).toBe(false);
+  const preset = await writeWac(
+    {
+      denials: [],
+      grants: [
+        {
+          who: [[{ kind: "agent", webId: DEMO_WEBID }]],
+          modes: new Set(["read", "write", "control"]),
+          except: [],
+          appliesTo: "resource",
+          source: { url: `${album}.acl`, node: `${album}.acl#owner` },
+        },
+        {
+          who: [[{ kind: "authenticated" }]],
+          modes: new Set(["read"]),
+          except: [],
+          appliesTo: "resource",
+          source: { url: `${album}.acl`, node: `${album}.acl#read` },
+        },
+      ],
+    },
+    album,
+    `${album}.acl`,
+  );
+  const put = await pod.fetch(`${album}.acl`, {
+    method: "PUT",
+    headers: { "content-type": "text/turtle" },
+    body: preset,
+  });
+  expect(put.ok).toBe(true);
+  const group = await directory.create("Family Seven", []);
+  await expect(
+    directory.setupFamily(group.id, familySpaces(session, ["photos"], "viewer")),
+  ).rejects.toThrow();
+  expect(pod.has(album)).toBe(false);
+});

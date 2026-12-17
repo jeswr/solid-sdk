@@ -156,8 +156,8 @@ refuse redirects. Node hostname targets require an authenticated `pinningFetch` 
 ordinary auth fetch as DNS-pinned); browsers keep the guard's DNS limitation. Parse via fetch-rdf
 with remote contexts refused.
 
-`createInboxReader({ fetch, pinningFetch?, clock?, maxItems?, onTruncated? })` wraps the client
-reader. `inbox(webId)` returns the owner's inbox or null (LWS too). `list(inboxUrl, { signal? })`
+`createInboxReader({ fetch, pinningFetch?, clock?, maxItems?, onTruncated?, remember? })` wraps the
+client reader (`remember` pages unread children across listings). `inbox(webId)` returns the owner's inbox or null (LWS too). `list(inboxUrl, { signal? })`
 returns `InboxNotification[]` newest first, undated last, deterministic URL ties. Reuse the shared
 pure scope/parser/ordering helpers and discovery cache; never import the Node transport into the
 client entry. Fetch at most maxItems children (default 50, maximum 500; sidecars excluded), six
@@ -202,7 +202,7 @@ only, any port. Never propagate a development-discovered cache entry into a stri
 
 `notificationKind(n)`: Announce share summaries, then Announce targets, Create targets and Offer map
 to share/assignment/mention/invitation; all else is other. Keep wrapper/builder coverage 100%.
-`readInvitations` (inbox projection, de-duplication, capping) and `withAbortSignal` (request
+`projectInbox` (inbox projection, de-duplication, capping) and `withAbortSignal` (request
 deadline plus caller lifetime; use it rather than copying transport wrappers) are specified in the
 README. With `createInboxReader`, discovery failures read as no inbox (empty); listing 404 is empty;
 listing 401/403, 5xx and network failures reject. Fence every await; reuse the reader.

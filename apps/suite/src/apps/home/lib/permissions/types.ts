@@ -29,7 +29,8 @@ export interface PermissionResource {
   signature?: string;
   /** Original authorization graph, including metadata, for exact WAC matching. */
   authorization?: string;
-  system?: AccessSystem;
+  /** `lws`: an LWS grant record (`node` and `source` are the record's URL). */
+  system?: AccessSystem | "lws";
   /** Trusted discovery dialect retained for WAC revoke revalidation. */
   implementation?: PodImplementation;
   scope?: "resource" | "members";
@@ -87,7 +88,7 @@ export interface WalkedAccess {
   url: string;
   isContainer: boolean;
   policy: EffectivePolicy;
-  system: AccessSystem;
+  system: AccessSystem | "lws";
   /** Trusted caller assertion, never inferred from editable access-control RDF. */
   implementation?: PodImplementation;
   inherited: boolean;

@@ -57,6 +57,12 @@ export interface SharingAdapter {
 export interface ShareWriteOptions {
   /** Refuse unless the resulting policy is a subset of the snapshot used for this write. */
   narrowOnly?: boolean;
+  /**
+   * AUTHORED-BY Claude Opus 5.5: aborted when the dialog gives up on the write (it timed out or
+   * the dialog closed). An adapter should stop before its next request; a write the storage has
+   * already received may still land, so the dialog reloads to show the outcome.
+   */
+  signal?: AbortSignal;
 }
 export type ShareErrorCode =
   | "forbidden"

@@ -239,6 +239,26 @@ it("applies no row cap, reports a cut-off scan and bounds inbox reads", async ()
   expect(
     fetch.mock.calls.filter(([url]) => /^https:\/\/8\.8\.8\.8\/inbox\/\d+\.ttl$/.test(String(url))),
   ).toHaveLength(300);
+  // The next scan reads only the 110 children not read yet and returns every candidate.
+  fetch.mockClear();
+  const next = await client.invitations();
+  expect(next.invitations).toHaveLength(410);
+  expect(next.truncated).toBe(false);
+  expect(
+    fetch.mock.calls.filter(([url]) => /^https:\/\/8\.8\.8\.8\/inbox\/\d+\.ttl$/.test(String(url))),
+  ).toHaveLength(110);
+});
+// AUTHORED-BY Claude Opus 5.5
+it("finds a genuine invitation behind more than 300 junk inbox items on a later scan (sst-r0im)", async () => {
+  const genuine = `${FOREIGN}chat/rooms/genuine/`;
+  const junk = Array.from({ length: 650 }, () => "<#it> <https://example.org/p> 1.");
+  const { client } = await inboxFixture([...junk, offer(genuine)]);
+  const rooms = async () => (await client.invitations()).invitations.map((row) => row.room);
+  expect(await rooms()).toEqual([]);
+  expect(await rooms()).toEqual([]);
+  const third = await client.invitations();
+  expect(third.invitations.map((row) => row.room)).toEqual([genuine]);
+  expect(third.truncated).toBe(false);
 });
 const published = (day: number) =>
   `; as:published "2026-11-${String(day).padStart(2, "0")}T00:00:00Z"^^<http://www.w3.org/2001/XMLSchema#dateTime>`;
@@ -436,6 +456,21 @@ it("reports an inbox with more children than the scan reads as truncated", async
   expect((await client.invitations()).truncated).toBe(true);
   const small = await inboxFixture([offer(`${FOREIGN}chat/rooms/one/`)]);
   expect((await small.client.invitations()).truncated).toBe(false);
+  expect((await small.client.invitations()).listingCut).toBeUndefined();
+});
+it("reports an inbox listing over its byte budget as a listing cut, which later scans can't pass", async () => {
+  const { client } = await inboxFixture([offer(`${FOREIGN}chat/rooms/one/`)]);
+  const transport: typeof globalThis.fetch = (input, init) =>
+    String(input) === INBOX
+      ? Promise.resolve(
+          new Response(`# ${"x".repeat(300 * 1024)}\n`, {
+            headers: { "content-type": "text/turtle" },
+          }),
+        )
+      : client.fetch(input, init);
+  const found = await new ChatClient(transport, ROOT, ME, transport).invitations();
+  expect(found.truncated).toBe(true);
+  expect(found.listingCut).toBe(true);
 });
 it("handles missing inboxes, surfaces read errors and cancels reads", async () => {
   expect(await rows(fixture().client)).toEqual([]);

@@ -26,6 +26,7 @@ import {
   resolveClientName,
   UnsupportedAccessError,
 } from "../lib/permissions";
+import { changeLwsExpiry, isLwsGrantStorage, loadLwsPermissions } from "../lib/permissions/lws";
 import {
   agentName,
   consequenceText,
@@ -33,7 +34,7 @@ import {
   type PermissionsView,
   relativePath,
 } from "../lib/permissions/view";
-import { useHomeCaps } from "./caps";
+import { discoverCaps, useHomeCaps } from "./caps";
 import { sessionOwnerOnly } from "./owner-only";
 
 interface RemovedLine {
@@ -328,7 +329,12 @@ export function usePermissions() {
       : initialPermissionsState,
   );
   const [online, setOnline] = useState(true);
-  const { grantExpiry, grantPurpose } = useHomeCaps(session);
+  const { grantExpiry, grantPurpose, storage: discovered, storageId } = useHomeCaps(session);
+  // On LWS, grants are records the storage enforces, expiry included (sst-65b3).
+  const lws =
+    isLwsGrantStorage(discovered) && storageId !== undefined
+      ? { storage: discovered, storageId }
+      : undefined;
   const caps: LabelCaps = {
     ...(grantExpiry === undefined ? {} : { grantExpiry }),
     ...(grantPurpose === undefined ? {} : { grantPurpose }),
@@ -367,15 +373,24 @@ export function usePermissions() {
       } catch {
         /* The permissions walk reports inaccessible storage separately. */
       }
-      const snapshot = await loadPermissions({
-        fetch: session.fetch,
-        storage: session.storageUrl,
-        webId: session.webId,
-        typeIndex: locations,
-        // Purpose and expiry labels come from the records only when, as in History, the
-        // records folder is proven to be the owner's alone (sst-6c73).
-        recordsOwnerOnly: sessionOwnerOnly(session),
-      });
+      const found = await discoverCaps(session);
+      const snapshot =
+        found && isLwsGrantStorage(found.storage)
+          ? await loadLwsPermissions({
+              storage: found.storage,
+              storageId: found.storageId,
+              webId: session.webId,
+              typeIndex: locations,
+            })
+          : await loadPermissions({
+              fetch: session.fetch,
+              storage: session.storageUrl,
+              webId: session.webId,
+              typeIndex: locations,
+              // Purpose and expiry labels come from the records only when, as in History, the
+              // records folder is proven to be the owner's alone (sst-6c73).
+              recordsOwnerOnly: sessionOwnerOnly(session),
+            });
       if (snapshot.rows.some((row) => row.kind === "group")) {
         try {
           const groups = await (await groupDirectory(session)).list();
@@ -659,6 +674,23 @@ export function usePermissions() {
     [acquire, session, sessionCache, settle, undo],
   );
 
+  /** A new end date for one line's LWS grants; refuses while another change saves. */
+  const lwsStorage = lws?.storage;
+  const changeDuration = useCallback(
+    async (line: PermissionLine, expiresAt: string | undefined) => {
+      if (!lwsStorage || storageId === undefined) throw new UnsupportedAccessError();
+      if (sessionCache.writing) throw new Error(ANOTHER_WRITE);
+      const lock = acquire();
+      try {
+        await changeLwsExpiry(line, expiresAt, { storage: lwsStorage, storageId });
+      } finally {
+        if (mounted.current) dispatch({ type: "settled" });
+        settle(lock, mounted.current);
+      }
+    },
+    [acquire, lwsStorage, sessionCache, settle, storageId],
+  );
+
   return {
     ...scopedState,
     online,
@@ -667,9 +699,9 @@ export function usePermissions() {
     revoke,
     undo,
     collapse: (key: string) => dispatch({ type: "collapse", key }),
-    // No access API can change an existing grant's expiry yet (pod-access has none for WAC
-    // receipts or LWS grants), so the binding offers no changeDuration and the control explains.
-    ...({ caps } as PermissionsExtras),
+    // Only LWS grants carry an expiry the storage enforces; on WAC and ACP the control explains
+    // that expiring access isn't available.
+    ...({ caps, ...(lws ? { changeDuration } : {}) } as PermissionsExtras),
   };
 }
 export type PermissionsBinding = ReturnType<typeof usePermissions>;

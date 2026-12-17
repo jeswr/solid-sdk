@@ -262,6 +262,9 @@ importers:
       componentsjs:
         specifier: 5.5.1
         version: 5.5.1
+      playwright:
+        specifier: 1.61.1
+        version: 1.61.1
 
   apps/agent-explorer: {}
 
@@ -2302,9 +2305,15 @@ importers:
       '@jeswr/guarded-fetch':
         specifier: workspace:*
         version: link:../../packages/guarded-fetch
+      '@jeswr/pod-access':
+        specifier: workspace:*
+        version: link:../../packages/pod-access
       '@jeswr/solid-photos':
         specifier: workspace:*
         version: link:../../packages/solid-photos
+      '@jeswr/storage-client':
+        specifier: workspace:*
+        version: link:../../packages/storage-client
       '@rdfjs/wrapper':
         specifier: ^0.34.0
         version: 0.34.0
@@ -2866,6 +2875,9 @@ importers:
       jsdom:
         specifier: 29.1.1
         version: 29.1.1(@noble/hashes@2.4.0)
+      solid-agent-notify:
+        specifier: workspace:*
+        version: link:../../packages/solid-agent-notify
       tailwindcss:
         specifier: ^4
         version: 4.3.1

@@ -7,7 +7,7 @@ import { readContainerMembers } from "@jeswr/ldp-container";
 import {
   createNotify,
   type InboxReader,
-  readInvitations as readInboxInvitations,
+  projectInbox,
   roomInvitation,
   withAbortSignal,
 } from "@jeswr/pod-access/notify";
@@ -135,9 +135,11 @@ function missingRoom(error: unknown): boolean {
 }
 
 /**
- * Inbox children read per scan, in listing order (the listing carries no dates, so the reader
- * cannot choose the newest before fetching). Kind filtering happens after the fetch, so this is
- * the scan's request bound, not a result cap. Children beyond it are reported as `truncated`.
+ * New inbox children read per scan, in listing order (the listing carries no dates, so the
+ * reader cannot choose the newest before fetching). Kind filtering happens after the fetch, so
+ * this is the scan's request bound, not a result cap. The client's reader remembers children it
+ * has read, so the next scan reads the next ones; until every child is read the scan reports
+ * `truncated`.
  */
 export const INBOX_SCAN_LIMIT = 300;
 /** Own-pod rooms whose index is loaded for verification in one scan. */
@@ -151,6 +153,9 @@ const MAX_ROOMS_LISTING_BYTES = 1024 * 1024;
  */
 export const MAX_SCAN_REQUESTS = 1 + 1 + INBOX_SCAN_LIMIT + 1 + MAX_ROOM_CHECKS;
 
+/** Why the inbox reader left children unread: too many children, or a too-large listing. */
+export type InboxCut = false | "items" | "bytes";
+
 /** What a scan found, and whether valid rows were left out. */
 export interface InvitationScan {
   /**
@@ -162,6 +167,11 @@ export interface InvitationScan {
   truncated: boolean;
   /** True when the own rooms listing failed, so own-pod claims could not be checked. */
   ownUnchecked: boolean;
+  /**
+   * Set when the inbox listing itself exceeded its byte budget: children past the cut are never
+   * listed, so later scans cannot reach them (unlike an item cut, which they read further).
+   */
+  listingCut?: true;
   /**
    * Per listed room, the inbox items (server-assigned URLs) behind its row. Dismissals are
    * keyed by these, so a later Offer for a dismissed room shows the row again.
@@ -186,19 +196,22 @@ export async function readInvitations({
   signal: AbortSignal;
   loadRoom(room: string, signal: AbortSignal): Promise<InvitationRoom>;
   cache: InvitationRoomCache;
-  /** Read after the inbox listing: did the reader leave children unread? */
-  inboxTruncated(): boolean;
+  /** Read after the inbox listing: did the reader leave children unread, and why? */
+  inboxTruncated(): InboxCut;
 }): Promise<InvitationScan> {
   signal.throwIfAborted();
   const joined = new Set((await loadRooms(withAbortSignal(joinedFetch, signal), storage)).rooms);
   // Claims are kept per room and sender, so a forged newer Offer cannot displace another
   // sender's Offer for the same room, before membership is checked or in what is shown.
-  const items = await readInboxInvitations({
+  const items = await projectInbox({
     reader,
     webId,
     signal,
     kind: "invitation",
-    limit: INBOX_SCAN_LIMIT,
+    // No result cap: the reader returns remembered children from earlier scans as well, and a
+    // cap filled in poster-chosen date order could hide them again. The inbox listing's byte
+    // budget bounds how many there can be.
+    limit: Number.MAX_SAFE_INTEGER,
     normalise(item) {
       if (!item.object) return null;
       const room = invitationRoom(item.object, storage);
@@ -218,7 +231,8 @@ export async function readInvitations({
     },
   });
   signal.throwIfAborted();
-  let truncated = inboxTruncated();
+  const inboxCut = inboxTruncated();
+  let truncated = inboxCut !== false;
   const claimed = new Set(items.filter((item) => item.own).map((item) => item.room));
   // An own-pod claim can only name a room that exists in the user's own rooms container, which
   // is listed once. Claims for rooms that do not exist cost nothing, however many are posted.
@@ -361,5 +375,11 @@ export async function readInvitations({
       .filter((invitation) => !invitation.verified)
       .sort((a, b) => rank(a) - rank(b) || (a.room < b.room ? -1 : 1)),
   ];
-  return { invitations, truncated, ownUnchecked, notifications };
+  return {
+    invitations,
+    truncated,
+    ownUnchecked,
+    ...(inboxCut === "bytes" ? { listingCut: true as const } : {}),
+    notifications,
+  };
 }

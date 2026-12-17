@@ -1,11 +1,13 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 
-import { digestBytes, digestOf } from "@jeswr/agent-model";
+import { digestBytes, digestOf, recordFromTurtle } from "@jeswr/agent-model";
 import { createGuardedFetch, SsrfError } from "@jeswr/guarded-fetch";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer uses bare builtins
 import { readFileSync } from "fs";
 import { expect, it, vi } from "vitest";
 import { parseEmail } from "../../agentic-legacy-bridge/src/email/parse.js";
+import { capabilityToTurtle } from "../src/capability.js";
 import { MAX_EMAIL_BYTES } from "../src/email-mime.js";
 import {
   DELTA_INITIAL,
@@ -56,6 +58,32 @@ function reader(replies: unknown[], nestedGuard = false) {
   };
   return { ...fake, tokens, config, binding: createGraphMailReader(config) };
 }
+
+it("matches the graph-mail capability descriptor and its Turtle golden", async () => {
+  const capability = reader([]).binding.describe("connected");
+  expect(capability).toEqual({
+    type: "channel-capability",
+    id: "urn:agent:binding:graph-mail",
+    channel: "email",
+    binding: "graph-mail",
+    carriage: EMAIL_MIME.id,
+    structuredPayload: true,
+    endToEndEncrypted: false,
+    deliveryReceipts: false,
+    historyWindow: "P30D",
+    maxMessageBytes: 25000000,
+    sendSupported: true,
+    costPerMessage: 0,
+    rateLimit: { perRecipient: 0, perDay: 0 },
+    credentialState: "connected",
+  });
+  expect(EMAIL_MIME.id).toBe("email-mime/0.1");
+  const turtle = await capabilityToTurtle(capability);
+  expect(`# AUTHORED-BY Claude Opus 5.5\n${turtle}`).toBe(
+    readFileSync(new URL("./fixtures/graph-mail-capability.ttl", import.meta.url), "utf8"),
+  );
+  expect(await recordFromTurtle(turtle, capability.id)).toEqual(capability);
+});
 
 it("ingests inbox delta pages and MIME with read grants, stable IDs and the existing parser", async () => {
   const r = reader([fixtures.first, mime(), fixtures.last, mime(), fixtures.empty]);

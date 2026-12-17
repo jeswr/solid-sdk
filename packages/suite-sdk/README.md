@@ -156,6 +156,10 @@ prompt once. A later browser event can enable installation again after dismissal
 Capture survives Settings navigation, and root listeners are reference counted and cleaned
 up after the last provider unmounts. SSR has a stable unavailable snapshot and no browser I/O.
 `createInstallPromptStore()` creates an isolated store, accepted by `useInstallPrompt(store)`.
+The browser can fire `beforeinstallprompt` before the app hydrates. Render the constant
+`INSTALL_PROMPT_BOOT_SCRIPT` (from `@jeswr/suite-sdk/pwa-boot`, which a server layout can import) as an inline script in the document head: it holds that event under
+`window[EARLY_INSTALL_PROMPT_KEY]` until the first `start(window)` takes it over and removes the
+script's listeners. A Content-Security-Policy must allow the script by its hash.
 
 ## Accounts (`SDK-APP-02`)
 
@@ -489,8 +493,9 @@ no DNS); anything else is dropped. Every projected item carries `announced: true
 preview-only (`previewOnly: item.announced`) however the record was later merged. A `published` claim later than
 `now + SHARED_CLOCK_SKEW_MS` (5 minutes) is dropped, so a future date can neither pin an item to
 the top nor outrank a hide. Sender, title and role are unverified assertions. `fromAnotherPod`
-flags an actor that cannot be placed in the resource's pod: different origins always, and on
-the user's own host pod roots at the user's storage depth (path-based multi-pod hosts). Callers
+flags an actor that cannot be placed in the resource's pod: different origins always, on
+the user's own host pod roots at the user's storage depth (path-based multi-pod hosts), and on
+other hosts the pod a `<pod>/profile/card` WebID names (other WebID layouts compare origins). Callers
 display the resource origin first and label announcement senders and roles as unverified. No
 grants or resource reads occur here.
 
@@ -503,12 +508,15 @@ the candidates; every other URL is answered locally with 404, which the reader s
 Requests page uses it so share notifications, which `listRequests` reports as unreadable, are
 not counted as unreadable requests. An abort through the `signal` rejects (a transport's own timeout is a network failure), even one during discovery. Credentials stay
 inside `storageUrl` (`podScopedFetch`: session fetch, redirects refused); a profile outside it is
-read through `publicFetch` (or a credential-free global fetch), and an inbox outside it is never
-read.
+read through `publicFetch` only (without one, as on the demo pod, nothing outside `storageUrl` is
+requested and the read fails), and an inbox outside it is never read. `isPublicHttpsUrl` judges a
+name by its spelling and IP literal only: in a browser nothing checks what a public-looking name
+resolves to (DNS rebinding to a private address is not prevented), so treat that check as a
+filter on what is announced, not a network boundary.
 
 `readSharedInbox({ webId, storageUrl, fetch, publicFetch?, pinningFetch?, signal?, maxItems? })`
-is the Shared with me read, confined the same way. It returns `{ status: "ok", notifications,
-truncated, limit }`, `{ status: "none" }` (a profile naming no inbox, or a missing inbox) or
+is the Shared with me read, confined the same way. It returns `{ status: "ok", inbox, notifications,
+truncated, limit }` (`inbox` is the container read), `{ status: "none" }` (a profile naming no inbox, or a missing inbox) or
 `{ status: "failed", reason }` with `reason` one of `network`, `forbidden`, `lws-no-ldn` (an LWS
 profile has no LDN inbox) or `outside-storage`, so callers can show an error with Retry instead of
 an empty state. The bound is `SHARED_INBOX_LIMIT` (100, Requests' bound); one extra member is read
@@ -530,8 +538,9 @@ the user's storage or with an actor from another pod. Document references omit f
 the task subject. `classifySharedItem` delegates to this resolver. `sharedApps` exports the
 runtime list underlying `SharedApp`.
 
-`isDirectChild` is the common fail-closed document layout check; `isSuiteDocsDocument` applies
-it to Drive's native Docs scope. `mergeSharedItems(...sources)` deduplicates exact URLs newest
+`isDirectChild` is the common fail-closed document layout check, re-exported from pod-access
+(`isInboxChild`, the inbox member rule) so the suite has one direct-child rule; it also refuses
+auxiliary resources such as `.acl`. `isSuiteDocsDocument` applies it to Drive's native Docs scope. `mergeSharedItems(...sources)` deduplicates exact URLs newest
 first (undated last), fills missing fields, and prefers names from local app/open sources over
 inbox titles regardless of date. Inputs are never mutated. `latestSharedEntries` preserves
 Drive's stable insertion order for equal dates and its existing NaN comparison behavior.

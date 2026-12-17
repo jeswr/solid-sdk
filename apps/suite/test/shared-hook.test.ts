@@ -104,25 +104,22 @@ it("clears stale account data immediately and discards late success and failure"
   await view.unmount();
 });
 
-it("filters storage refreshes to this WebID's Tasks and Drive keys", async () => {
+// 504-F8: Tasks and Drive changes are local preferences; they never re-read the inbox.
+it("updates Tasks projects from this WebID's key without re-reading the inbox", async () => {
   const view = await mount(h(Probe));
   const count = reader.inbox.mock.calls.length;
-  for (const key of [
-    "unrelated",
-    "suite.drive.prefs.someone-else",
-    "suite.tasks.shared:someone-else",
-    null,
-  ]) {
-    await act(async () => window.dispatchEvent(new window.StorageEvent("storage", { key })));
+  const key = `suite.tasks.shared:${encodeURIComponent(session.webId)}`;
+  localStorage.setItem(key, JSON.stringify([{ url: "https://bob.example/t.ttl", title: "Team" }]));
+  for (const other of ["unrelated", "suite.tasks.shared:someone-else", null]) {
+    await act(async () => window.dispatchEvent(new window.StorageEvent("storage", { key: other })));
   }
+  expect(result.items.map((item) => item.name)).toEqual(["Plan"]);
+  await act(async () => window.dispatchEvent(new window.StorageEvent("storage", { key })));
+  expect(result.items.map((item) => item.name).sort()).toEqual(["Plan", "Team"]);
+  localStorage.removeItem(key);
+  await act(async () => window.dispatchEvent(new Event("suite-shared-change")));
+  expect(result.items.map((item) => item.name)).toEqual(["Plan"]);
   expect(reader.inbox).toHaveBeenCalledTimes(count);
-  for (const key of [
-    `suite.drive.prefs.${session.webId}`,
-    `suite.tasks.shared:${encodeURIComponent(session.webId)}`,
-  ]) {
-    await act(async () => window.dispatchEvent(new window.StorageEvent("storage", { key })));
-  }
-  expect(reader.inbox).toHaveBeenCalledTimes(count + 2);
   await view.unmount();
 });
 it("hides Tasks through its removal flow and a reopened project returns", async () => {
@@ -263,4 +260,32 @@ it("writes and notifies the hidden list only when clearing a hidden URL", async 
   await tasks.unmount();
   await view.unmount();
   setPreferencesIdentity(undefined);
+});
+
+// 504-F9: Undo on the Shared page restores a local hide; projects tolerate unreadable storage.
+it("restores a hidden item and tolerates unreadable Tasks preferences", async () => {
+  const getItem = vi.spyOn(Object.getPrototypeOf(localStorage), "getItem");
+  const view = await mount(h(Probe));
+  let undoable = false;
+  await act(async () => {
+    undoable = result.remove(note.object as string);
+  });
+  expect(undoable).toBe(true);
+  expect(result.items).toEqual([]);
+  await act(async () => result.restore(note.object as string));
+  expect(result.items.map((item) => item.name)).toEqual(["Plan"]);
+  const retained = result.restore;
+  await act(async () => result.remove(note.object as string));
+  session = makeSession("restore-other");
+  await view.render(h(Probe));
+  await act(async () => retained(note.object as string));
+  getItem.mockImplementation(() => {
+    throw new Error("blocked");
+  });
+  await act(async () => window.dispatchEvent(new Event("suite-shared-change")));
+  expect(result.items.map((item) => item.name)).toEqual(["Plan"]);
+  getItem.mockRestore();
+  await view.unmount();
+  // The first account's hide stands: the retained Undo did nothing after the switch.
+  expect(localStorage.getItem(sharedAccountKey("hook-alice"))).toContain(note.object as string);
 });

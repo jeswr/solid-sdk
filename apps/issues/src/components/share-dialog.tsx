@@ -16,11 +16,11 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
+  toast,
 } from "@jeswr/suite-ui";
 import { AlertCircle, Loader2, Trash2, UserPlus } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { useForm } from "react-hook-form";
-import { toast } from "sonner";
 import { z } from "zod";
 import { PersonAvatar, PersonName } from "@/components/person";
 import { ROLE_PRESETS, ROLES, type Role } from "@/lib/roles";

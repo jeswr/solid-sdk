@@ -20,6 +20,7 @@ import { TemplateLauncher } from "@/components/templates/template-picker";
 import { decodeRef, encodeRef } from "@/lib/refs";
 import { useRouteParams, useRoutePathname } from "@/lib/route-params";
 import { PodSessionProvider, usePodSessionState } from "@/lib/session/pod-session";
+import { useCreateIntent } from "../../../shell/create-intent";
 import { useNeedsConnection } from "../../../shell/sync/requires-online";
 import { parseQuickAdd } from "../lib/compose/quick-add";
 import { classifyError } from "../lib/model/errors";
@@ -256,6 +257,14 @@ function TasksChrome({ children }: { children: ReactNode }) {
     addEventListener("tasks:quick-add", open);
     return () => removeEventListener("tasks:quick-add", open);
   }, []);
+  // The launcher's New task (`?create=task`) opens the composer once the lists are ready.
+  useCreateIntent({
+    task: () => {
+      if (tasks.status !== "ready") return false;
+      openAddTask();
+      return true;
+    },
+  });
   // biome-ignore lint/correctness/useExhaustiveDependencies: navigation closes the overlay.
   useEffect(() => {
     setQuickAdd(false);

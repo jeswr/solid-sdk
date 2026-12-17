@@ -15,6 +15,7 @@ import { Info } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { AppFrame, AppHeading } from "@/shell/app-frame";
 import { AppSession } from "@/shell/app-session";
+import { useCreateIntent } from "@/shell/create-intent";
 import { useOnline } from "@/shell/lib/use-online";
 import { measureUsage, purgeExpired, trashFolderOf } from "../lib/operations/operations";
 import { DriveFocusBoundary } from "../state/app-focus";
@@ -159,6 +160,19 @@ function DriveChrome({ children }: { children: ReactNode }) {
     addEventListener("keydown", onKey);
     return () => removeEventListener("keydown", onKey);
   }, [currentFolder, requestUpload, openDialog, setDetailsOpen]);
+  // The launcher's Upload file and New folder (`?create=…`) act once a folder is open.
+  useCreateIntent({
+    upload: () => {
+      if (!currentFolder) return false;
+      requestUpload(false);
+      return true;
+    },
+    folder: () => {
+      if (!currentFolder) return false;
+      openDialog({ kind: "new-folder", parent: currentFolder });
+      return true;
+    },
+  });
 
   return (
     <AppFrame

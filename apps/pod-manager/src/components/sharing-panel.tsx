@@ -30,7 +30,6 @@ import {
   UserCircle,
   Users,
 } from "lucide-react";
-import { toast } from "sonner";
 import {
   Badge,
   Button,
@@ -47,6 +46,7 @@ import {
   SheetTitle,
   SheetTrigger,
   Skeleton,
+  toast,
 } from "@jeswr/suite-ui";
 import { ErrorState } from "@/components/states";
 import { SharingError } from "@/lib/errors";
@@ -88,7 +88,7 @@ export function SharingPanel({
           </Button>
         )}
       </SheetTrigger>
-      <SheetContent side="right" className="flex w-full flex-col gap-0 p-0 sm:max-w-md">
+      <SheetContent side="right" className="flex max-h-dvh! w-full flex-col gap-0 rounded-none! p-0 sm:max-w-md">
         <SheetHeader className="border-b border-border p-6">
           <SheetTitle className="truncate">Share “{nameFromUrl(resourceUrl)}”</SheetTitle>
           <SheetDescription>

@@ -11,7 +11,6 @@ import {
   LogOut,
   Server,
 } from "lucide-react";
-import { toast } from "sonner";
 import { useSession } from "@/components/session-provider";
 import {
   Button,
@@ -20,6 +19,7 @@ import {
   CardHeader,
   CardTitle,
   Skeleton,
+  toast,
 } from "@jeswr/suite-ui";
 
 export default function SettingsPage() {

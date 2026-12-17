@@ -374,7 +374,15 @@ export function FileBrowser(props: FileBrowserProps) {
     )
       return;
     lastUpload.current = uploadRequest.id;
-    (uploadRequest.folder ? folderInput : fileInput).current?.click();
+    const input = uploadRequest.folder ? folderInput : fileInput;
+    // A browser opens its file chooser only during a person's click or key press. A request that
+    // arrives later (the launcher's Upload file once the folder has loaded, a reload) gets a
+    // button to press instead of a click the browser would silently ignore.
+    if (navigator.userActivation?.isActive === false)
+      toast("Choose what to upload", {
+        action: { label: "Choose", onClick: () => input.current?.click() },
+      });
+    else input.current?.click();
   }, [uploadRequest, folder, session.storageUrl]);
 
   const dispatch = useCallback(

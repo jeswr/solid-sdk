@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 import { isWithinPodScope } from "@jeswr/guarded-fetch";
 import { serialize } from "@jeswr/rdf-serialize";
 import { LiteralFrom, NamedNodeFrom, OptionalAs, TermWrapper } from "@rdfjs/wrapper";
@@ -31,7 +32,13 @@ export type {
   NotifyResult,
 } from "solid-agent-notify/client";
 
-export { createNotifyFetch, isLoopbackHostname, MAX_INBOX_ITEMS } from "solid-agent-notify/client";
+export {
+  createNotifyFetch,
+  /** The one direct-child rule for inbox members and other LDP container children. */
+  isInboxChild,
+  isLoopbackHostname,
+  MAX_INBOX_ITEMS,
+} from "solid-agent-notify/client";
 
 /** A reusable activity template. Supply the authenticated sender's WebID as actor at delivery. */
 export type NotificationDraft = Omit<NotifyActivity, "actor">;
@@ -92,15 +99,21 @@ export function withAbortSignal(
 ): typeof globalThis.fetch {
   return async (input, init) => {
     const signal = typeof lifetime === "function" ? lifetime() : lifetime;
-    const combined = init?.signal ? AbortSignal.any([signal, init.signal]) : signal;
+    // `init.signal` replaces a Request's own signal in fetch, so honour whichever applies.
+    const own = init?.signal ?? (input instanceof Request ? input.signal : undefined);
+    const combined = own ? AbortSignal.any([signal, own]) : signal;
     combined.throwIfAborted();
     const response = await fetch(input, { ...init, signal: combined });
-    combined.throwIfAborted();
+    if (combined.aborted) {
+      // Release the connection of a response nobody will read.
+      response.body?.cancel().catch(() => {});
+      combined.throwIfAborted();
+    }
     return response;
   };
 }
 
-export interface ReadInvitationsOptions<T> {
+export interface ProjectInboxOptions<T> {
   reader: InboxReader;
   webId: string;
   signal?: AbortSignal | undefined;
@@ -108,23 +121,22 @@ export interface ReadInvitationsOptions<T> {
   kind?: ReturnType<typeof notificationKind>;
   /** Null or a thrown validation error discards a malformed item. Keys identify the offered resource. */
   normalise(item: InboxNotification): { key: string; value: T } | null;
-  exclude?: ReadonlySet<string>;
   /** Non-negative safe integer; defaults to 50. Zero performs no I/O. */
   limit?: number;
 }
 
 /** Discover/read once, project one kind, and retain the newest distinct, unaccepted resources. */
-export async function readInvitations<T>({
+export async function projectInbox<T>({
   reader,
   webId,
   signal,
   kind,
   normalise,
-  exclude,
   limit = 50,
-}: ReadInvitationsOptions<T>): Promise<T[]> {
+}: ProjectInboxOptions<T>): Promise<T[]> {
   signal?.throwIfAborted();
-  if (!Number.isSafeInteger(limit) || limit < 0) throw new TypeError("Invalid invitation limit");
+  if (!Number.isSafeInteger(limit) || limit < 0)
+    throw new TypeError("Invalid inbox projection limit");
   if (limit === 0) return [];
   const inbox = await reader.inbox(webId);
   signal?.throwIfAborted();
@@ -144,7 +156,7 @@ export async function readInvitations<T>({
       continue;
     }
     signal?.throwIfAborted();
-    if (!result?.key || exclude?.has(result.key) || selected.has(result.key)) continue;
+    if (!result?.key || selected.has(result.key)) continue;
     selected.set(result.key, result.value);
     if (selected.size === limit) break;
   }

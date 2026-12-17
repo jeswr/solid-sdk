@@ -144,7 +144,7 @@ optional read-only X binding are implemented; see their sections below.
 
 | Binding | Ingest | Send | Carriage |
 | --- | --- | --- | --- |
-| `graph-teams` | Per-chat messages and joined-team channel messages | Existing pinned chats | `teams-card/0.1` |
+| `graph-teams` | Per-chat messages and joined-team channel messages, incremental from per-conversation watermarks (one-page first-run baseline) | Existing pinned chats | `teams-card/0.1` |
 | A2A (`./a2a/send`) | None (the daemon's cloud listener receives A2A) | Operator-pinned peer endpoints | `a2a-data-part/1.0` |
 | MCP (`./mcp/send`) | None | One operator-pinned remote tool server per binding | `mcp-tool/2026-07-28` |
 
@@ -382,21 +382,83 @@ and Graph-only `ORIGINS` (A-025 / sst-688). It traverses `/me/chats` →
 `ChannelMessage.Read.All`; channel access can require tenant administrator consent.
 Send grants use `ChatMessage.Send`. OAuth and tenant consent stay with the host.
 
-Account-scoped cursors retain queued collections and pending messages across
-restarts. Each call reads at most 32 collection pages, each scan at most 512 pages,
-with at most 512 queued collections or pending items. Pages and cursors cap at
+Account-scoped cursors retain queued collections, pending messages and a
+per-conversation watermark (the newest `lastModifiedDateTime` seen, as a millisecond
+UTC ISO instant) across restarts. Every chat or channel still gets one request per
+poll, but polls are incremental:
+
+- Chats are read newest-first with `$top=50`, `$orderby=lastModifiedDateTime desc` and,
+  once a watermark exists, `$filter=lastModifiedDateTime gt <watermark>`; paging stops at
+  the first row at or below the watermark.
+- Channel messages support neither. Graph documents channel roots as "sorted by the last
+  modified date of the entire reply chain", so channels are read with `$top=20&$expand=replies`
+  and each root's sort key is the newest `lastModifiedDateTime` of the root and its expanded
+  replies. Paging stops only at a root whose key is at or below the watermark. A root whose
+  key is not fully visible (no `replies` array, a `replies@odata.nextLink`, or an untimed
+  reply) is no evidence of being caught up, so paging continues, up to the page bound.
+  Replies only make up the sort key: they are stripped from the delivered root and are not
+  delivered. The channel watermark is the newest chain key read. This design assumes the
+  documented sort key is the maximum `lastModifiedDateTime` over the chain; Graph's channel
+  `messages/delta` is not used because its v1.0 reference no longer documents it.
+- In both, a root or chat row is delivered only when its own `lastModifiedDateTime` is above
+  the watermark, whatever the server returns. A watermark never passes the reader's
+  `now()`: a row stamped in the future is delivered again on each poll until then.
+- A conversation with no watermark (first run, or evicted, below) is read as one page
+  only: the newest 50 rows are delivered and become the baseline. Older history is not
+  read, matching the descriptor's `historyWindow: "PT0S"`.
+- A watermark is committed only after the conversation's remaining continuation jobs and
+  pending items have drained in a returned cursor, so a crash before the host saves the
+  cursor replays rather than skips. Watermarks never move backwards.
+- At most 512 watermarks are kept. Beyond that the least recently modified conversation
+  is evicted and re-baselined from one page on its next read. The evicted conversations
+  are the oldest, so they are evicted again on every scan and their newest page is
+  delivered again on every scan (consumers deduplicate stable IDs). Accounts with more than 512 active
+  conversations therefore lose the "never skip" property for the evicted ones when more
+  than 50 messages arrive between polls.
+- One conversation reads at most 64 message pages (3,200 rows) per scan. If more remain
+  above the watermark, reading stops and the cursor carries one explicit
+  `bounds-exceeded` refusal with ID `<conversation>:gap:<watermark>` and a digest of the
+  conversation, watermark and skipped continuation; the watermark then advances to the
+  newest row read. Gaps are never skipped silently.
+- A message page over the 1 MiB response cap, or one that does not parse within the page
+  bounds, is retried with half its `$top` (added to a continuation that has none), down
+  to one row, and then, for a channel page that names `$expand=replies`, once without
+  the expansion. A page still too large is refused as the same explicit gap (ID
+  `<conversation>:gap:<watermark>`, or `:gap:baseline` with no watermark), so one
+  conversation never stalls the account. A listing page over the cap refuses the call.
+- An HTTP 403 on a channel message page (first or continuation) marks channels
+  unavailable and discards that conversation's progress for the scan, so its watermark
+  stays where it was and the unread pages are read again on the next scan.
+
+Each call reads at most 32 collection pages and then yields its cursor, so an account of
+any size completes over several calls. Listing pages (`/me/chats`, `/me/joinedTeams`,
+`/teams/{id}/channels`) count toward a scan bound of 512; reaching it means a listing
+cycle that makes no progress, and the call refuses with `Teams scan exceeds page bound`.
+At most 512 queued collections or pending items are kept; message pages carry at most
+256 rows. Pages and cursors cap at
 1 MiB; individual messages, cards and complete local send wires cap at 64 KiB,
 with the shared depth/node/array limits. The cursor retains oversized messages as
 `bounds-exceeded` refusals with the ID and digest. Pending refusals count toward the
 caller item bound. A valid-sized message that cannot fit the caller byte bound
-alone refuses the call. Completed scans
-restart on the next poll; consumers deduplicate stable IDs. This snapshot poller
-does not provide delta synchronization or fetch channel reply collections.
+alone refuses the call. Completed scans restart on the next poll with the committed
+watermarks. Cursors saved before watermarks existed are accepted and resume with no
+watermark. Edited messages reappear with their stable ID when their
+`lastModifiedDateTime` passes the watermark. This poller does not use Graph delta
+queries, fetch channel reply collections or deliver channel replies.
 
 Continuation links must retain the current collection path on
-`https://graph.microsoft.com/v1.0`; credentials, fragments, unrelated query keys,
-duplicate query keys and immediate repeated links refuse. The scan bound also
-stops longer pagination cycles. Redirects are refused and tokens go only to Graph.
+`https://graph.microsoft.com/v1.0`. The one exception is Graph's documented chat form:
+a continuation of `/me/chats/{id}/messages` may be on `/chats/{id}/messages` for the
+same chat ID (and back), and is read as the same conversation. A baseline's unfollowed
+continuation is not validated. Otherwise credentials, fragments, unrelated query keys,
+duplicate query keys and immediate repeated links refuse. Query keys are limited to
+`$top`, `$skip`, `$skiptoken`, `$orderby`, `$filter` and `$expand`. `$orderby` and
+`$filter` are accepted only on chat message collections and only as exactly
+`lastModifiedDateTime desc` and `lastModifiedDateTime gt <millisecond UTC instant>`;
+`$expand` only on channel message collections and only as `replies`; in saved cursors and
+provider links alike. A continuation may drop them but never change them. Message pages
+parse with node and array bounds sized to the 1 MiB byte bound. The per-conversation page
+bound stops longer pagination cycles. Redirects are refused and tokens go only to Graph.
 Read HTTP 429/503 responses with a valid `Retry-After` use at most three retries
 and 30 seconds of cumulative delay and elapsed time per collection request.
 Both seconds and HTTP dates are accepted; excessive or invalid delays stop retries.
@@ -551,7 +613,8 @@ malformed acknowledgements remain uncertain. There is no lookup or `finalAbsence
 Dry-run invokes no outbox callback, approval, credential provider or transport.
 
 `./matrix` exports `createMatrixReader`, `createMatrixCrypto`, `parseMatrixMessage`,
-`matrixOrigins` and `MatrixRoomError` (A-027 / sst-dpn). The reader pins `account`,
+`matrixOrigins`, `MatrixRoomError` and the `MatrixCrypto`, `MatrixOutgoingRequest` and
+`MatrixOutgoingType` types (A-027 / sst-dpn). The reader pins `account`,
 `homeserver` (an HTTPS origin) and `userId`. Its runtime origins are derived from that
 trusted configuration; there is no homeserver discovery or redirect following.
 Credentials come exclusively from `TokenProvider.read` (the matching device provider
@@ -565,8 +628,29 @@ checkpoint with a fresh filter, so a newly direct room cannot lose filtered-out 
 The opaque account/homeserver/user cursor buffers pending ciphertext until the caller's
 item and aggregate byte bounds are drained. It never advances past a failed decrypt or
 malformed/truncated DM timeline: `MatrixRoomError.roomId` identifies the failed room,
-and the caller must retain its previous cursor. A limited timeline requires explicit
-history recovery; this binding does not silently accept gaps or auto-backfill history.
+and the caller must retain its previous cursor.
+
+Limited timelines are never skipped silently. On the first sync (no cursor), a limited
+timeline is the baseline: the events it returned are delivered and earlier history is
+not fetched (the descriptor's `historyWindow` is `P0D`). On an incremental sync, a
+limited room is backfilled with `GET /rooms/{id}/messages?dir=b&from=<prev_batch>&to=<since>&limit=100`
+and the same event-type filter, following `end` until `end` is absent (or repeats the
+`from` token), using only the read grant on the pinned homeserver. As the client-server
+spec says for `/messages`, an empty chunk that still carries `end` does not mean the gap
+is closed, so pagination continues. `prev_batch` and `end` are
+validated as sync tokens. Backfill is bounded at 20 pages per room and by the 512-event
+pending cap (counting the sync timeline). Backfilled events are delivered first, in
+chronological order, deduplicated by `event_id`, and bridge state found in them applies
+in order after the room's state block. The state block describes the room after the gap,
+so when the gap itself contains a bridge state event, the backfilled events are classified
+from the gap's own bridge state only, and the state block applies before the sync
+timeline; a gap event before that state change is then not labelled bridged by room
+state (its sender's ghost name still counts). A page bound or cap overrun, a malformed token or
+chunk, or any `/messages` failure throws `MatrixRoomError` with `failure: "gap-too-large"`
+(inherited `reason: "bounds-exceeded"`) and the cursor is unchanged. The reader option
+`acceptGap(roomId)` lets an operator skip one room's gap explicitly: only a return value
+of exactly `true` skips it, the room's sync timeline is then delivered without the gap,
+and every other room is still refused. A throwing hook refuses.
 Joined and left DM timelines share these checks; a room delta without a timeline is empty.
 On decryption failure, the reader synchronizes crypto changes and retries once, retaining
 the pending ciphertext and delivery checkpoint. Any timelines returned during that crypto
@@ -577,12 +661,32 @@ acknowledging applied to-device messages so queued keys can continue arriving on
 The host initializes the Rust SDK's `OlmMachine` with the provisioned device identity
 and private persistent crypto-store path, then supplies `await createMatrixCrypto(machine)`.
 The adapter applies sync to-device events, device lists, key counts and fallback-key
-metadata before decrypting timelines. It performs no key upload, to-device send or other
-network I/O. The host owns machine shutdown and serialization of that device's sync loop.
-The SDK's native library must be provisioned separately: repository policy disables its
-postinstall downloader. Unit tests always use fakes; the additional real Rust session
-test runs when that native library is present and explicitly skips otherwise. It uses
-only a synthetic, in-memory session and no provider or real credentials.
+metadata before decrypting timelines. It does no network I/O of its own. Its `outgoing()`
+returns the machine's pending key-upkeep requests, restricted to keys upload, keys query,
+keys claim and to-device (`MatrixOutgoingRequest`, types `keys-upload`, `keys-query`,
+`keys-claim`, `to-device`); signature uploads, room-message requests and key backups are
+withheld. To-device requests are further limited to the event types `m.room.encrypted`,
+`m.room_key_request`, `m.dummy` and `m.room_key.withheld`; others (for example
+verification or secret-sharing messages) are withheld by `outgoing()` and refused by the
+endpoint mapping. `markSent(id, type, response)` reports the homeserver's JSON response back.
+After every `receiveSync` (the main sync and the crypto-only sync that retries a blocked
+decrypt), the reader sends up to 64 of those requests in order through the pinned
+homeserver with the read grant: `POST /keys/upload`, `POST /keys/query`,
+`POST /keys/claim` and `PUT /sendToDevice/{eventType}/{txnId}`. No other endpoint is
+reachable from this path. A request with another type, an invalid ID, transaction ID or
+a missing or non-allowlisted event type, or a body that is not a bounded JSON object refuses before any credential is
+requested. A failed request or a non-JSON response fails the poll without advancing the
+cursor and leaves that request unmarked, so the machine offers it again next poll.
+The host owns machine shutdown and serialization of that device's sync loop; a reader
+and a sender sharing one machine should not run concurrently.
+The SDK's native library must be provisioned separately: repository policy
+(`ignore-scripts=true`) disables its postinstall downloader. Unit tests always use fakes.
+Two real Rust session suites run when that native library is present and skip otherwise,
+saying so in the suite name: `test/matrix-native.test.ts` (one machine) and
+`test/matrix-crypto-session.test.ts`, where two in-memory machines exchange keys through
+a fake homeserver driven by the reader's upkeep requests, share a Megolm room key, and
+the reader decrypts and parses the message; the same ciphertext presented for another
+room fails. They use synthetic identities and no provider or real credentials.
 
 Inbound text uses `matrix-chat-to-pod`'s `matrixEventToCanonical` before becoming a
 BridgeMessage. It keeps the room as thread key, plain text and ciphertext raw digest;
@@ -594,7 +698,7 @@ no agent identity or authority. `MATRIX_CONTENT` retains its exported constant n
 but now advertises the brief's `matrix-event/0.1` carriage ID.
 
 `./matrix/send` exports `createMatrixSend({ account, homeserver, userId, recipients,
-bridgeRooms?, tokens, verify, verifyApproval, eventIdFor?, crypto?, footer?, now?, transport? })`.
+bridgeRooms?, encryptedRooms?, tokens, verify, verifyApproval, eventIdFor?, crypto?, footer?, now?, transport? })`.
 `recipients` pins actors to rooms. The exact approved JSON wire contains the room ID,
 `txnId` equal to the signed proposal ID, and deterministic `m.text` content with the
 required footer and (for native Matrix rooms) `org.jeswr.agent.envelope`. The room,
@@ -608,13 +712,46 @@ halt/limits and owner approval bound to this exact wire/account in that callback
 capability metadata is never authorization. Validity is checked again after credential
 and approval awaits. Dry-run obtains no credentials and makes no requests.
 
-This task's explicit `PUT /rooms/{id}/send/m.room.message/{proposalId}` path sends
-plaintext content only. A bounded `GET /rooms/{id}/state` using the executor-supplied
-send grant must confirm
-the absence of `m.room.encryption`; encrypted, unreadable or unknown room state
-refuses, so the binding never downgrades an encrypted room. Outbound E2EE key
-distribution is outside this binding's current
-send path, so its capability descriptor advertises `endToEndEncrypted: false`.
+Before sending, a bounded `GET /rooms/{id}/state` using the executor-supplied send
+grant reads the room. Unreadable or malformed state refuses. A room without
+`m.room.encryption` gets the reviewed content as plaintext
+`PUT /rooms/{id}/send/m.room.message/{proposalId}`, exactly as before.
+
+`encryptedRooms` pins rooms that must be encrypted, so a homeserver cannot downgrade
+them by leaving `m.room.encryption` out of the state it returns: a pinned room whose
+state lacks that event refuses before any key or message request, with or without a
+crypto adapter. It defaults to every `bridgeRooms` room (bridge portals must be
+encrypted); an explicit set, including an empty one, replaces that default. A room this
+binding has once seen encrypted stays pinned for the binding's lifetime.
+
+A room with `m.room.encryption` (any state key) is never sent plaintext. Without a
+`crypto` adapter it refuses. With one, the algorithm must be `m.megolm.v1.aes-sha2`,
+the sender must be a joined member, and the room may have at most 512 joined members,
+all valid user IDs; otherwise it refuses before any key request. `verifyApproval` must
+then return `true` before any key request, since claims spend recipients' one-time keys
+and a room key reaches their devices. The binding then calls
+`crypto.shareRoomKey(roomId, joinedMembers, send)`, which tracks the members, sends the
+key query, claims one-time keys for missing Olm sessions and sends the Megolm room key
+to their devices (`POST /keys/upload|query|claim`, `PUT /sendToDevice/...`, the same
+allowlist as the reader, under `io.tokens.send`, with validity and `io.assertAuthority()`
+checked before each request; none carries message content). It then encrypts the
+reviewed content with `crypto.encrypt(roomId, "m.room.message", content)` and sends
+`PUT /rooms/{id}/send/m.room.encrypted/{proposalId}`, the same transaction ID. Only a
+Megolm envelope may leave: the result must have algorithm `m.megolm.v1.aes-sha2`, a
+base64 `ciphertext` and no keys beyond `algorithm`, `ciphertext`, `sender_key`,
+`device_id` and `session_id`, or the send refuses. `verifyApproval` and expiry are
+checked again before that final request, as for plaintext. The approved wire stays the
+plaintext content, so review, digest and validation are unchanged. Failures in key
+sharing or encryption happen before dispatch (`SendNotDispatchedError`); a retry
+re-encrypts under the same transaction ID, which the homeserver deduplicates.
+`createMatrixCrypto(machine, { roomKeySharing })` chooses which member devices receive
+room keys: `all-devices` (default; reaches devices without cross-signing, such as bridge
+bots) or `identity-based` (only devices their owner signed, per MSC4153). The descriptors
+keep `endToEndEncrypted: false`, since a room may be unencrypted, and their `description`
+says encrypted rooms are Megolm-encrypted when the sender has a crypto adapter and
+refused without one. The real-session suite sends through `createMatrixSend` into an
+encrypted room, the recipient's reader decrypts and parses it, and lookup decrypts the
+sender's own event.
 Transmit never requests `options.tokens.read` or a construction-time send grant;
 both preflight and the send request use only `io.tokens.send`. Lookup remains read-only.
 The provider's transaction ID supplies idempotency; this binding never
@@ -663,7 +800,8 @@ Validation re-derives both copies. The pre-send state check must match the pinne
 bridge; native Matrix carriage to a room that becomes bridged is refused. Dry-run,
 signature, freshness, current mandate/approval, credential separation and lookup
 rules remain required. Matrix acceptance/lookup confirms only the Matrix event,
-not remote Signal/WhatsApp delivery. Encrypted portal sends remain unsupported.
+not remote Signal/WhatsApp delivery. Encrypted portals (mautrix `encryption.require`)
+receive the footer-only content Megolm-encrypted, as for native encrypted rooms.
 
 See the [hosted bridge device-linking runbook](docs/hosted-matrix-bridges.md) for A-028
 setup and revocation. Tests use sanitized event-shape fixtures and fake transports;

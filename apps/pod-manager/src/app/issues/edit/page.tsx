@@ -14,7 +14,6 @@ import { Suspense, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { ChevronRight, Loader2, Save, Trash2 } from "lucide-react";
-import { toast } from "sonner";
 import { WorkflowError, issuesStore, isWebId, type Issue, type IssuePriority, type IssueState } from "@/lib/issues";
 import { useStore, useItem } from "@/components/use-productivity";
 import { PeoplePicker } from "@/components/people-picker";
@@ -27,6 +26,7 @@ import {
   Label,
   Skeleton,
   Textarea,
+  toast,
 } from "@jeswr/suite-ui";
 
 const STATES: { value: IssueState; label: string }[] = [

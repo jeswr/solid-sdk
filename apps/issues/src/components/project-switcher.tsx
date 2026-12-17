@@ -1,7 +1,6 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { toast } from "sonner";
 import { listProjects, createProject } from "@/lib/workspaces";
 import { Repository } from "@/lib/repository";
 import type { TrackerLocation } from "@/lib/profile";
@@ -21,6 +20,7 @@ import {
   DropdownMenuTrigger,
   Input,
   Label,
+  toast,
 } from "@jeswr/suite-ui";
 import { Check, ChevronsUpDown, FolderKanban, Loader2, Plus } from "lucide-react";
 import { shortWebId } from "@/lib/people";

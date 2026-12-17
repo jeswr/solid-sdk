@@ -10,6 +10,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
   LanguagePicker,
   SIGNED_OUT_LOCALE_KEY,
+  SIGNED_OUT_PICK_MS,
   SuiteI18nProvider,
   useLanguageChoice,
 } from "../src/shell/i18n";
@@ -18,9 +19,12 @@ import { parsePreferences, preferencesKey } from "../src/shell/lib/settings-pref
 import { AppearanceSettings } from "../src/shell/settings/appearance";
 import { AutosaveStatus, PreferencesProvider } from "../src/shell/settings/preferences";
 
-const account = vi.hoisted(() => ({ id: "first" as string | null }));
+const account = vi.hoisted(() => ({ id: "first" as string | null, loading: false }));
 vi.mock("../src/shell/session/accounts-provider", () => ({
-  useAccounts: () => ({ active: account.id ? { id: account.id } : null }),
+  useAccounts: () => ({
+    active: account.id ? { id: account.id } : null,
+    status: account.id ? "ready" : account.loading ? "loading" : "signed-out",
+  }),
 }));
 function Copy() {
   const t = useT();
@@ -46,6 +50,7 @@ beforeEach(() => {
   localStorage.clear();
   sessionStorage.clear();
   account.id = "first";
+  account.loading = false;
   vi.spyOn(navigator, "languages", "get").mockReturnValue(["en"]);
 });
 afterEach(() => {
@@ -329,18 +334,21 @@ it("mirrors when the accounts pointer cannot be read", () => {
   render(<Harness />);
   expect(localStorage.getItem(DEVICE_LOCALE_KEY)).toBe("de");
 });
+const signedOutPick = () =>
+  (JSON.parse(localStorage.getItem(SIGNED_OUT_LOCALE_KEY) ?? "null") as { locale?: string } | null)
+    ?.locale;
 it("adopts a language picked on the sign-in page into an account that never chose", () => {
   account.id = null;
   const view = render(<SignedOut />);
   fireEvent.change(screen.getByRole("combobox", { name: "Language" }), { target: { value: "fr" } });
-  expect(sessionStorage.getItem(SIGNED_OUT_LOCALE_KEY)).toBe("fr");
+  expect(signedOutPick()).toBe("fr");
   account.id = "first";
   view.rerender(<SignedOut />);
   expect(document.documentElement.lang).toBe("fr");
   expect(parsePreferences(localStorage.getItem(preferencesKey("first"))).locale).toBe("fr");
   expect(localStorage.getItem(DEVICE_LOCALE_KEY)).toBe("fr");
   // Used once: it does not follow the tab to the next account.
-  expect(sessionStorage.getItem(SIGNED_OUT_LOCALE_KEY)).toBeNull();
+  expect(localStorage.getItem(SIGNED_OUT_LOCALE_KEY)).toBeNull();
   account.id = "second";
   view.rerender(<SignedOut />);
   expect(document.documentElement.lang).toBe("en");
@@ -353,13 +361,13 @@ it("drops a signed-out pick for an account with its own choice, and when Automat
   const view = render(<SignedOut />);
   fireEvent.change(screen.getByRole("combobox", { name: "Language" }), { target: { value: "fr" } });
   fireEvent.change(screen.getByRole("combobox", { name: "Langue" }), { target: { value: "" } });
-  expect(sessionStorage.getItem(SIGNED_OUT_LOCALE_KEY)).toBeNull();
+  expect(localStorage.getItem(SIGNED_OUT_LOCALE_KEY)).toBeNull();
   fireEvent.change(screen.getByRole("combobox", { name: "Language" }), { target: { value: "fr" } });
   account.id = "first";
   view.rerender(<SignedOut />);
   expect(document.documentElement.lang).toBe("de");
   expect(parsePreferences(localStorage.getItem(preferencesKey("first"))).locale).toBe("de");
-  expect(sessionStorage.getItem(SIGNED_OUT_LOCALE_KEY)).toBeNull();
+  expect(localStorage.getItem(SIGNED_OUT_LOCALE_KEY)).toBeNull();
   // An explicit Automatic is a choice too.
   account.id = null;
   view.rerender(<SignedOut />);
@@ -369,8 +377,54 @@ it("drops a signed-out pick for an account with its own choice, and when Automat
   expect(document.documentElement.lang).toBe("en");
   expect(parsePreferences(localStorage.getItem(preferencesKey("second"))).locale).toBe("auto");
 });
-it("ignores an invalid stored pick and blocked session storage", () => {
-  sessionStorage.setItem(SIGNED_OUT_LOCALE_KEY, "xx");
+it("adopts a recent pick made in another tab, but not a stale or malformed one", () => {
+  // Another tab's sign-in page wrote the pick; this tab (say, a sign-up link) signs in.
+  localStorage.setItem(SIGNED_OUT_LOCALE_KEY, JSON.stringify({ locale: "es", at: Date.now() }));
+  const signIn = () => {
+    account.id = null;
+    const view = render(<SignedOut />);
+    account.id = "first";
+    view.rerender(<SignedOut />);
+    return view;
+  };
+  signIn().unmount();
+  expect(document.documentElement.lang).toBe("es");
+  expect(parsePreferences(localStorage.getItem(preferencesKey("first"))).locale).toBe("es");
+  expect(localStorage.getItem(SIGNED_OUT_LOCALE_KEY)).toBeNull();
+  for (const stored of [
+    { locale: "fr", at: Date.now() - SIGNED_OUT_PICK_MS },
+    { locale: "fr", at: Date.now() + 60_000 },
+    { locale: "fr" },
+    "fr",
+    null,
+  ]) {
+    localStorage.clear();
+    localStorage.setItem(SIGNED_OUT_LOCALE_KEY, JSON.stringify(stored));
+    signIn().unmount();
+    expect(document.documentElement.lang).toBe("en");
+    expect(localStorage.getItem(preferencesKey("first"))).toBeNull();
+  }
+  localStorage.setItem(SIGNED_OUT_LOCALE_KEY, "{");
+  signIn();
+  expect(document.documentElement.lang).toBe("en");
+});
+it("leaves a pick alone when a signed-in tab restores or switches accounts", () => {
+  // Review C L1: a reload restores (loading, then ready) without being signed out.
+  localStorage.setItem(SIGNED_OUT_LOCALE_KEY, JSON.stringify({ locale: "es", at: Date.now() }));
+  account.id = null;
+  account.loading = true;
+  const view = render(<SignedOut />);
+  account.id = "first";
+  view.rerender(<SignedOut />);
+  account.id = "second";
+  view.rerender(<SignedOut />);
+  expect(document.documentElement.lang).toBe("en");
+  expect(localStorage.getItem(preferencesKey("first"))).toBeNull();
+  expect(localStorage.getItem(preferencesKey("second"))).toBeNull();
+  expect(signedOutPick()).toBe("es");
+});
+it("ignores an invalid stored pick and blocked storage", () => {
+  localStorage.setItem(SIGNED_OUT_LOCALE_KEY, JSON.stringify({ locale: "xx", at: Date.now() }));
   render(<Harness />);
   expect(document.documentElement.lang).toBe("en");
   expect(localStorage.getItem(preferencesKey("first"))).toBeNull();
