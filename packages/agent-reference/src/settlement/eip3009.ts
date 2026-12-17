@@ -98,7 +98,11 @@ export function signAuthorization(
 ): string {
   if (addressFromKey(secretKey) !== authorization.from.toLowerCase())
     throw new Error("signing key differs from authorizer");
-  const sig = secp256k1.sign(hashAuthorization(domain, authorization), secretKey, {
+  return signDigest(hashAuthorization(domain, authorization), secretKey);
+}
+
+function signDigest(digest: Uint8Array, secretKey: Uint8Array): string {
+  const sig = secp256k1.sign(digest, secretKey, {
     prehash: false,
     lowS: true,
     format: "recovered",
@@ -118,13 +122,30 @@ export function recoverAuthorization(
   authorization: Authorization,
   signature: string,
 ): string {
+  return recoverDigest(hashAuthorization(domain, authorization), signature);
+}
+
+/** EIP-191 personal message signatures are separate from spend authorizations. */
+function walletMessageDigest(message: string): Uint8Array {
+  const data = utf8(message);
+  return keccak_256(join(utf8(`\x19Ethereum Signed Message:\n${data.length}`), data));
+}
+
+export function signWalletMessage(message: string, secretKey: Uint8Array): string {
+  return signDigest(walletMessageDigest(message), secretKey);
+}
+
+export function recoverWalletMessage(message: string, signature: string): string {
+  return recoverDigest(walletMessageDigest(message), signature);
+}
+
+function recoverDigest(digest: Uint8Array, signature: string): string {
   signatureSchema.parse(signature);
   const sig = bytes(signature);
   const v = sig[64];
   if (v !== 27 && v !== 28) throw new Error("invalid recovery id");
   const parsed = secp256k1.Signature.fromBytes(sig.slice(0, 64), "compact");
   if (parsed.hasHighS()) throw new Error("high-s signature");
-  const digest = hashAuthorization(domain, authorization);
   const publicKey = secp256k1.recoverPublicKey(
     join(Uint8Array.of(v - 27), sig.slice(0, 64)),
     digest,

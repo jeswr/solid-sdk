@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06f-b)
+import type { AppMode } from "./mode.js";
 import type { ActivityEntry, Chat } from "./types.js";
 
 export class GenerationConflict extends Error {}
@@ -32,15 +33,16 @@ export async function withChatSaveDeadline<T>(
   }
 }
 
-function databaseName(demoMode: boolean): string {
-  return demoMode ? "errand-simulated" : "errand";
+function databaseName(mode: AppMode | boolean): string {
+  if (import.meta.env.MODE === "real" && mode === "test-real") return "errand-test-real";
+  return mode === true || mode === "demo" ? "errand-simulated" : "errand";
 }
 
-function connectToDatabase(demoMode: boolean, factory?: Pick<IDBFactory, "open">) {
+function connectToDatabase(mode: AppMode | boolean, factory?: Pick<IDBFactory, "open">) {
   let database: Promise<IDBDatabase> | undefined;
   const connect = () => {
     database ??= new Promise<IDBDatabase>((resolve, reject) => {
-      const request = (factory ?? globalThis.indexedDB).open(databaseName(demoMode), 1);
+      const request = (factory ?? globalThis.indexedDB).open(databaseName(mode), 1);
       request.onupgradeneeded = () => request.result.createObjectStore(STORE);
       request.onerror = () => reject(request.error);
       request.onblocked = () => reject(new Error("Errand storage is blocked"));
@@ -57,6 +59,55 @@ function connectToDatabase(demoMode: boolean, factory?: Pick<IDBFactory, "open">
   };
 
   return connect;
+}
+
+interface TestRealRecords {
+  get<T>(key: string): Promise<T | undefined>;
+  list<T>(prefix: string): Promise<T[]>;
+  put(key: string, value: unknown): Promise<unknown>;
+  delete(key: string): Promise<unknown>;
+}
+
+export type TestRealTransaction = <T>(
+  mode: IDBTransactionMode,
+  run: (records: TestRealRecords) => Promise<T>,
+) => Promise<T>;
+
+/** Use one IndexedDB transaction for all keys in a payment mutation. */
+export function testRealTransaction(factory?: Pick<IDBFactory, "open">): TestRealTransaction {
+  const connect = connectToDatabase("test-real", factory);
+  return async <T>(mode: IDBTransactionMode, run: (records: TestRealRecords) => Promise<T>) => {
+    if (import.meta.env.MODE !== "real") throw new Error("Test wallet storage is unavailable.");
+    const tx = (await connect()).transaction(STORE, mode, { durability: "strict" });
+    const store = tx.objectStore(STORE);
+    const request = <R>(operation: IDBRequest<R>) =>
+      new Promise<R>((resolve, reject) => {
+        operation.onsuccess = () => resolve(operation.result);
+        operation.onerror = () => reject(new Error("Test payment storage request failed."));
+      });
+    const done = new Promise<void>((resolve, reject) => {
+      tx.oncomplete = () => resolve();
+      tx.onabort = () => reject(new Error("Test payment storage transaction failed."));
+    });
+    void done.catch(() => {});
+    try {
+      const result = await run({
+        get: (key) => request(store.get(key)),
+        list: (prefix) => request(store.getAll(IDBKeyRange.bound(prefix, `${prefix}\uffff`))),
+        put: (key, value) => request(store.put(value, key)),
+        delete: (key) => request(store.delete(key)),
+      });
+      await done;
+      return result;
+    } catch {
+      try {
+        tx.abort();
+      } catch {
+        // IndexedDB may already have aborted the transaction.
+      }
+      throw new Error("Test payment storage is unavailable.");
+    }
+  };
 }
 
 export type PeerEvent = "stop" | "reset" | "save-failed";
@@ -78,8 +129,10 @@ export interface SessionPeers {
   close?(): void;
 }
 
-export function browserPeers(demoMode: boolean): SessionPeers {
-  const name = `${databaseName(demoMode)}-engine`;
+export function browserPeers(mode: AppMode | boolean): SessionPeers {
+  const name = `${databaseName(mode)}-engine`;
+  const demoMode = mode === true || mode === "demo";
+  const isolated = import.meta.env.MODE === "real" && mode === "test-real";
   const pending = new AbortController();
   const tab = crypto.randomUUID();
   let waiting = false;
@@ -89,7 +142,7 @@ export function browserPeers(demoMode: boolean): SessionPeers {
   let latest: { tab: string; expires: number } | undefined;
   let channel: BroadcastChannel | undefined;
   try {
-    channel = new BroadcastChannel("errand-engine-session");
+    channel = new BroadcastChannel(isolated ? `${name}-session` : "errand-engine-session");
   } catch {
     // Generation checks still protect writes when the browser cannot broadcast.
   }
@@ -175,15 +228,17 @@ export function browserPeers(demoMode: boolean): SessionPeers {
       if (request) askWhileWaiting();
       else cancel();
     },
-    withOtherModeLock: (clear) =>
-      navigator.locks.request(
-        `${databaseName(!demoMode)}-engine`,
-        { mode: "exclusive", ifAvailable: true },
-        (lock) => {
-          if (!lock) throw new Error("Close Errand in the other mode to start over.");
-          return clear();
-        },
-      ),
+    withOtherModeLock: isolated
+      ? undefined
+      : (clear) =>
+          navigator.locks.request(
+            `${databaseName(!demoMode)}-engine`,
+            { mode: "exclusive", ifAvailable: true },
+            (lock) => {
+              if (!lock) throw new Error("Close Errand in the other mode to start over.");
+              return clear();
+            },
+          ),
     listen: (receive) => {
       channel?.addEventListener("message", ({ data }) => {
         if (data?.demoMode !== demoMode) return;
@@ -191,8 +246,10 @@ export function browserPeers(demoMode: boolean): SessionPeers {
         if (event === "stop" || event === "reset" || event === "save-failed") receive(event);
       });
     },
-    publish: (event, otherMode = false) =>
-      channel?.postMessage({ demoMode: otherMode ? !demoMode : demoMode, event }),
+    publish: (event, otherMode = false) => {
+      if (!isolated || !otherMode)
+        channel?.postMessage({ demoMode: otherMode ? !demoMode : demoMode, event });
+    },
     close: () => {
       pending.abort();
       cancel();
@@ -441,10 +498,10 @@ function readLedgerRows(
 
 /** Runtime checkpoints have their own rows, independent of the legacy gate snapshot. */
 export function indexedDbEngineStorage(
-  demoMode: boolean,
+  mode: AppMode | boolean,
   factory?: Pick<IDBFactory, "open">,
 ): EngineStorage {
-  const connect = connectToDatabase(demoMode, factory);
+  const connect = connectToDatabase(mode, factory);
 
   async function read<T>(requestFor: (store: IDBObjectStore) => IDBRequest<T>): Promise<T> {
     const db = await connect();
@@ -737,6 +794,8 @@ export function indexedDbEngineStorage(
         { owner },
       ),
     clearOtherMode: async () => {
+      if (import.meta.env.MODE === "real" && mode === "test-real") return;
+      const demoMode = mode === true || mode === "demo";
       const other = indexedDbEngineStorage(!demoMode, factory);
       const owner = await other.acquireOwnership();
       await other.clear(undefined, undefined, owner);

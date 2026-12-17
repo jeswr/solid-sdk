@@ -1,0 +1,47 @@
+{
+  "name": "@jeswr/pod-monotonic-counter",
+  "version": "0.1.0",
+  "private": false,
+  "securityCritical": true,
+  "description": "Solid pod checkpoint counter for detecting rollback of local ledgers",
+  "type": "module",
+  "license": "MIT",
+  "author": "Jesse Wright",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/jeswr/solid-sdk.git",
+    "directory": "packages/pod-monotonic-counter"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./counter.shacl.ttl": "./counter.shacl.ttl"
+  },
+  "files": [
+    "dist",
+    "counter.shacl.ttl",
+    "README.md",
+    "SKILL.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "build": "pnpm -w exec tsc -p packages/pod-monotonic-counter/tsconfig.build.json && node scripts/copy-generated.mjs",
+    "codegen": "node node_modules/@jeswr/federation-codegen/dist/cli.js gen --ontology counter.ttl --shapes counter.shacl.ttl --config codegen.config.json --out src/generated",
+    "lint": "pnpm -w exec biome check packages/pod-monotonic-counter",
+    "typecheck": "pnpm -w exec tsc -p packages/pod-monotonic-counter/tsconfig.json --noEmit",
+    "test": "pnpm -w exec vitest run --root packages/pod-monotonic-counter"
+  },
+  "dependencies": {
+    "@jeswr/model-runtime": "workspace:*",
+    "@jeswr/storage-client": "workspace:*"
+  },
+  "devDependencies": {
+    "@jeswr/federation-codegen": "workspace:*",
+    "@sparq-org/solid-server": "0.1.6"
+  }
+}

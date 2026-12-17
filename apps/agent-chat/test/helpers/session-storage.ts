@@ -6,15 +6,17 @@ import {
   type StoredEngine,
 } from "../../src/engine/storage.js";
 
-export function sessionStorage(): EngineStorage {
-  let saved: StoredEngine = {
-    generation: 0,
-    invalid: false,
-    halted: false,
-    stopped: false,
-    interrupted: false,
-    stops: [],
-  };
+export function sessionStorage(initial?: StoredEngine): EngineStorage {
+  let saved: StoredEngine = initial
+    ? structuredClone(initial)
+    : {
+        generation: 0,
+        invalid: false,
+        halted: false,
+        stopped: false,
+        interrupted: false,
+        stops: [],
+      };
   let chat: SavedChat | undefined;
   let owner: number | undefined;
   const check = (expected = saved.generation) => {
