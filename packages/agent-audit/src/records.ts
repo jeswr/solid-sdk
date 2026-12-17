@@ -95,8 +95,25 @@ const recordSchema = z
     toolCalls: count.optional(),
     latencyMs: count.optional(),
     retries: count.optional(),
+    /**
+     * Blocked exfiltration attempts the runtime's detector saw for this decision; a count only,
+     * and only on a `prohibited` or `refuse-all` decision.
+     */
+    leakAttempts: count.optional(),
   })
   .superRefine((record, context) => {
+    // A count of blocked attempts belongs only on a decision that blocked something: a permit
+    // (or a decision with no verdict) that claims blocked exfiltration contradicts itself.
+    if (
+      record.leakAttempts !== undefined &&
+      (record.type !== "decision" ||
+        (record.decision !== "prohibited" && record.decision !== "refuse-all"))
+    )
+      context.addIssue({
+        code: "custom",
+        path: ["leakAttempts"],
+        message: "Invalid audit record fields",
+      });
     const fields =
       record.type === "personal-data-read"
         ? (["tool", "decision", "reason", "categories", "resources"] as const)

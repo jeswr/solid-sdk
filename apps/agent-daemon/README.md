@@ -951,6 +951,10 @@ docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges a
 The [D-2 spending-limit demo](demos/README.md) exercises hostile email and A2A
 fixtures, Transfer prohibition, cumulative GBP 30/day soft caps and printed audit
 evidence against local CSS. Run it with `pnpm --filter @jeswr/app-agent-daemon run demo:d2`.
+The [D-1 mortgage demo](demos/README.md#d-1-structured-bindings-vs-a-browser-agent-a-039--sst-8ru)
+runs the same synthetic quote-and-booking task over A2A and email-MIME bindings and through
+a scripted Playwright browser agent, then compares their `awp stats` exports. Run it with
+`pnpm --filter @jeswr/app-agent-daemon run demo:d1`. Its fake-provider numbers are not measurements.
 
 <!-- AUTHORED-BY Codex GPT-6 -->
 
