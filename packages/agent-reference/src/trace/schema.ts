@@ -93,7 +93,11 @@ export const traceFileShapeSchema = z
     schema: z.literal(TRACE_SCHEMA),
     events: z.array(
       z
-        .object({ packet: packetViewSchema.optional(), linked: z.array(linkedKey).optional() })
+        .object({
+          packet: packetViewSchema.optional(),
+          linked: z.array(linkedKey).optional(),
+          contextReason: z.enum(["no-agreement", "evidence-invalid"]).optional(),
+        })
         .passthrough(),
     ),
     linked: traceLinkedTableSchema.optional(),

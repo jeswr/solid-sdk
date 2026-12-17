@@ -6,6 +6,15 @@
 
 Draft 0.5, 13 November 2026. Layer 2 of the paper's seven gaps.
 
+Revised 15 December 2026 after the review of 12 December 2026: AU-7a states how fresh a
+status answer must be, and `mandate-signed` and `mandate-credential` say what a status
+answer is. The draft number is unchanged because the published profile versions are
+pinned to it.
+
+Revised 17 December 2026: the changes of 15 December 2026 to `mandate-signed` and
+`mandate-credential` are version 0.2 of each profile, as each section now says. Version 0.1,
+the pinned text, is unchanged.
+
 **Question: may this agent do this for this person?**
 
 ## What this layer decides
@@ -39,6 +48,23 @@ trust framework layer covers the third, and a domain profile states the fourth.
   passed on is never wider than what is held (CORE-S-3). Each link in a chain is named.
 - **AU-7. Status.** How a mandate is suspended or withdrawn, how a receiver checks, and how
   fresh the answer must be (CORE-S-1).
+- **AU-7a. How fresh.** A status answer states the time it was made. Unless a profile
+  states a stricter rule, these hold. For an action with lasting effect, a status answer
+  is fresh only when it was made at or after the time the checker began to decide that
+  action: for a receiver, the time it received the message; for an agent's own gate, the
+  time the action was proposed. An earlier answer MUST NOT be used for it (CORE-S-2). It
+  is also used only while it is valid: the action MUST be decided before the time the
+  answer states it expires. When an action is held, for an approval or for any other
+  reason, the status MUST be fetched again when the action resumes, and the answer used
+  is one made at or after the time it resumed. For
+  anything else, an answer MAY be used again until the earliest of the time it states it
+  expires, the end of the mandate, and the end of the conversation it was fetched in.
+  Every status answer MUST be verified and MUST state when it expires (CORE-K-2). An
+  answer that states no expiry, or whose expiry has passed, is not used for any
+  decision: it gives `indeterminate` (`lookup-failed`). A status that cannot be fetched
+  or verified when a fresh answer is needed gives `indeterminate` (`lookup-failed`),
+  never a pass. A status of withdrawn gives a failure with `mandate-withdrawn`, and so
+  does a status of suspended for as long as it lasts.
 - **AU-8. What it reveals.** What a receiver learns about the principal from the mandate
   beyond what the action needs.
 
@@ -58,6 +84,12 @@ step-up authorization.
 | `agent-registry` | Agent registry | Sketch | Agent registries | Draft | `https://answerableagents.org/ns/profile/authority/agent-registry` |
 
 ### `mandate-signed`
+
+*Versions.* The form of a status answer, and the rule for a mandate that names no place to
+check status, added on 15 December 2026 are version 0.2 of `mandate-signed`. Version 0.1 is
+the text its registry entry pins (`ans:definedAt`), and it is unchanged (CORE-L-15): a
+configuration that selects version 0.1 is not bound by them. Version 0.2 has no description
+in the registry on 17 December 2026, so it cannot yet be selected.
 
 The mandate is an ODRL policy, signed as a JWS with a key the principal controls. It names
 the agent by its key thumbprint (AU-3), lists permissions and prohibitions, and marks the
@@ -96,8 +128,14 @@ source: is this provider accepted for attesting approvals at this level.
 
 **Status.** A mandate ends at its end date. To end it sooner the principal signs a
 withdrawal, which the agent's own gate obeys at once (CORE-OUT-10) and which is published
-where the mandate says status can be checked. A receiver checks status before any action
-with lasting effect.
+where the mandate says status can be checked. The mandate names that place. A status
+answer is a statement the principal has signed, verified with the key that the mandate's
+own signature verifies with. It names the mandate by digest, says whether the mandate is
+withdrawn, and states the time it was made and the time it expires. A withdrawn mandate does not come back: the
+principal signs a new one. A receiver checks status before any action with lasting
+effect, and AU-7a says how fresh the answer must be. A mandate that names no place to
+check status cannot be shown to be in force: for an action with lasting effect the check
+gives `indeterminate` (`lookup-failed`).
 
 **What it reveals.** The whole mandate is shown to each receiver. A principal who does not
 want a lender to see that the agent may also deal with other lenders needs one mandate per
@@ -105,9 +143,21 @@ relationship, or the credential profile with selective disclosure.
 
 ### `mandate-credential`
 
+*Versions.* The form of a status answer added on 15 December 2026 is version 0.2 of
+`mandate-credential`. Version 0.1 is the text its registry entry pins (`ans:definedAt`), and
+it is unchanged (CORE-L-15): a configuration that selects version 0.1 is not bound by it.
+Version 0.2 has no description in the registry on 17 December 2026, so it cannot yet be
+selected.
+
 The same ODRL policy is the subject of a verifiable credential issued by the principal, or
 by an identity provider on the principal's instruction. Status uses a status list with
-`suspension` and `revocation`, so a mandate can be paused and resumed. With a selective
+`suspension` and `revocation`, so a mandate can be paused and resumed. The credential
+carries one status entry for each purpose. A status answer is the status list credential
+the entry names, verified as any credential is, with the issuer of the mandate credential
+as its issuer. The time it was made is the time from which the list says it is valid, and
+it expires when the list says so. AU-7a applies to it. A set bit for `revocation` or for
+`suspension` gives `mandate-withdrawn`. A receiver that cannot fetch or verify the list
+gives `indeterminate` (`lookup-failed`). With a selective
 disclosure profile in the authenticity layer, the agent shows a receiver only the permissions
 that concern it. A delegation chain is a chain of credentials, each naming the one above it.
 

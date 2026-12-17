@@ -82,8 +82,9 @@
     }
   ],
   "generated": {
-    "commit": "663263df678f242a97b3e8141be622495b8ad72d",
-    "core": "scripted"
+    "commit": "be6b3922879dcddf5b4a9b533811997642375f04",
+    "core": "scripted",
+    "statement": "sha-256:148402cedcaafd5811a8dfce4a3a2b5d47b67c4f6f63896bc3130048add48838"
   },
   "standIns": [
     {
@@ -191,7 +192,7 @@
       "caption": "The tenant: Accepted, for Applying to rent a home only.",
       "gateRun": 1,
       "linked": [
-        "sha-256:945c841c3bb17482613320e6df1b5527606d95db6a77cc1e789d37afb80f98df"
+        "sha-256:8d748303e89d01dd2a4318d1c92feb163ae17ffd17b19bf4d163e1adcca2e354"
       ]
     },
     {
@@ -371,7 +372,7 @@
       "caption": "The propose message goes to The tenant’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:e1ac037bc3fe2b870fb2acf51740dfec458294177ed1ed9e611e3ee77880ac68"
+        "sha-256:24aa6f71f26785d61a03097216f30610df979d8b2352dd8f1d6dc130eb12566c"
       ]
     },
     {
@@ -819,7 +820,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:82465fcaa8563c7f21beb01b64255bc9a65354db4a3156635078747627a9d5a1"
+        "sha-256:329a3e33da9145c53f5c1da50acfe2eafbce1d268c7dc5222550b5515c500859"
       ]
     },
     {
@@ -909,7 +910,7 @@
       "caption": "The letting agency: Accepted, for Applying to rent a home only.",
       "gateRun": 1,
       "linked": [
-        "sha-256:7a136b21ec30cf6c14d649ad077059954c85dad0c755d04699101e24bc47a03b"
+        "sha-256:8296103e787a12e34ed591798b88c5f75537754cd624f091b7c6d717008a0e12"
       ]
     },
     {
@@ -1089,7 +1090,7 @@
       "caption": "The propose message goes to The letting agency’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:efaa683b75dc4187cbe63b3f839bec3f950f26d2467c53974d52846c55f629de"
+        "sha-256:a7bec4b4a90928d6cc361f6416a20222691e15435c73733a3d6e2d241a65ef28"
       ]
     },
     {
@@ -1551,7 +1552,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:83a15df4fb4b7582d53d54175b30ec6fb95da8444c03af97605e5d7c84bfcd21"
+        "sha-256:1dfb36d4020c2f302da5ee3dbad4d2dfd1c6181f010feea2e7bff2ce4458b091"
       ]
     },
     {
@@ -1641,7 +1642,7 @@
       "caption": "The tenant: Accepted, for Applying to rent a home only.",
       "gateRun": 2,
       "linked": [
-        "sha-256:945c841c3bb17482613320e6df1b5527606d95db6a77cc1e789d37afb80f98df"
+        "sha-256:8d748303e89d01dd2a4318d1c92feb163ae17ffd17b19bf4d163e1adcca2e354"
       ]
     },
     {
@@ -1821,7 +1822,7 @@
       "caption": "The propose message goes to The tenant’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:53e0b3845670e7da8651dc2d16a11ca13ed9eedf34ba96a0008a95f7e2e21d90"
+        "sha-256:b0523f84f304fef07610f38ed1bd006b150b4cf21e2a8a5e5ea4475dfca23896"
       ]
     },
     {
@@ -2283,7 +2284,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:9469482e1c30e4bc7c30dafa1d851f477dfae78ccd4e4636781f6763486a4af0"
+        "sha-256:fbe2ca9c0f9d5e38d119fe96fb17b8425ad9b8747e37d7d0625b4d2e75170bae"
       ]
     },
     {
@@ -2373,7 +2374,7 @@
       "caption": "The letting agency: Accepted, for Applying to rent a home only.",
       "gateRun": 2,
       "linked": [
-        "sha-256:7a136b21ec30cf6c14d649ad077059954c85dad0c755d04699101e24bc47a03b"
+        "sha-256:8296103e787a12e34ed591798b88c5f75537754cd624f091b7c6d717008a0e12"
       ]
     },
     {
@@ -2543,7 +2544,7 @@
       "caption": "The round limit stops the message before release.",
       "gateRun": 2,
       "linked": [
-        "sha-256:46dc69947d9b8b6cce4b99e1cdc6f177cf0d81d752cd882cc693fde39f988b4f"
+        "sha-256:517f63547247a1a68b33504aab2730ef0c7b7152908d8935aadeda0706a177ba"
       ]
     }
   ],

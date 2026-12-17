@@ -5,12 +5,18 @@
 <!-- AUTHORED-BY Codex GPT-6 (Brief 60-39c) -->
 # Reference architecture
 
-Draft 0.6, 2 December 2026. Not normative. This document is a guide to building an agent
+Draft 0.6, 2 December 2026, revised 14 December 2026. Not normative. This document is a guide to building an agent
 that meets [Answerable Core](01-core.md) with the engine of
 [Answerable Decision Semantics](06-decision-semantics.md). It describes one way to build
 such an agent and the variants that fit different settings. Where it cites a requirement of
 either specification, the requirement is in that specification and not here. An
 implementation may be built differently, as long as it meets Answerable Core's obligations.
+
+Revised 14 December 2026, and 17 December 2026: the record holds one entry per verdict, not
+per check; the disclosure and conditions of use checks give verdicts in both stages of an
+outbound evaluation; and the support part of the outbound mandate check records under
+`fitness`, or under `limits-approval` where a person's approval under RL-8 decides it
+(CORE-OUT-15). Not normative; no requirement changed.
 
 Sections 8 and 9 carry text that was once normative in Answerable Core. Its clauses keep
 their identifiers so that earlier citations still resolve. They are now recommendations.
@@ -53,7 +59,7 @@ There are four active parts and four stores.
 | Policies | The mandate, including its limits, other rules set by the principal, and the domain profiles in force | The principal, through the gate |
 | Memory | Admitted facts, each with its source, terms, age and method | The inbound gate only |
 | Trust anchor store | The principal's own list, including pinned keys, the roots they accept, and lookup answers kept until they expire | The principal. The inbound gate writes lookup answers |
-| Record | One entry per check, outcome, approval and action | Both gates. Append-only |
+| Record | One entry per verdict, outcome, approval and action | Both gates. Append-only |
 
 The core is a black box on purpose. Nothing in the design depends on how it works or on its
 being right. That is what lets the same design hold a small scripted program today and a
@@ -90,7 +96,9 @@ A message that needs nothing from the core, such as a receipt, still passes both
 
 The check names above map to the following protocol identifiers in a trace. The outbound
 mandate check spans two trace IDs. The trace keeps its recorded event order, and the explorer
-shows both results on the Mandate row.
+shows both results on the Mandate row. The disclosure and conditions of use checks give
+verdicts in both stages of an outbound evaluation, under the same IDs each time (CORE-C-1a
+of Answerable Decision Semantics). CORE-C-1c gives the order a gate run keeps.
 
 | Check name | Trace check ID |
 |---|---|
@@ -104,6 +112,11 @@ shows both results on the Mandate row.
 | Disclosure | `disclosure` |
 | Conditions of use (outbound) | `data-terms` |
 | Accountability | `evidence` |
+
+The support part of the outbound mandate check (CORE-OUT-15) records its verdicts under
+`fitness` at the outbound gate, except where they turn on a person's approval under RL-8:
+those are recorded under `limits-approval`. Checks that a profile adds keep their own identifiers:
+`P1` to `P8` and `receipt` for settlement.
 
 ## 3. Where the lines are
 

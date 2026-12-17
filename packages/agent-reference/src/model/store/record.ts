@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43b)
+// AUTHORED-BY Claude Opus 5.5 (PR 885 review H1, M2, M4)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38e)
@@ -8,16 +9,18 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-b)
-import type { Term } from "@jeswr/fetch-rdf";
+import { parseRdfSync, type Term } from "@jeswr/fetch-rdf";
 import { isSafeAbsoluteIri, readLiteral, tryRead } from "@jeswr/model-runtime";
 import { RequiredAs, TermFrom } from "@rdfjs/wrapper";
 import { DataFactory, type Store } from "n3";
 import { digestBytes, digestOf } from "../../core/canonical.js";
 import { assertJsonBounds, resolveLimits } from "../../core/limits.js";
-import { type Json, type JsonObject, REASON_CODES } from "../../core/types.js";
+import type { Json, JsonObject } from "../../core/types.js";
 import model, { entities } from "../../generated/model.js";
+import { packageText } from "../../platform/index.js";
 import { AWP, ODRL, PROV } from "../../profile/vocabulary.js";
 import type { LedgerEntry, LedgerRangeEntry } from "../../store/ledger.js";
+import { DIGEST_BASES } from "../../trace/gate-subject.js";
 import { INBOUND_CHECKS, OUTBOUND_CHECKS } from "../../trace/types.js";
 import { CoreNode, type Field, registerModel } from "../core-node.js";
 import { IndexedStore } from "../indexed-store.js";
@@ -31,6 +34,7 @@ const RECORD_TYPE = AWP + "recordType";
 const VALUES = AWP + "recordValues";
 const FIELD_ORDER = AWP + "recordFieldOrder";
 const REASON = AWP + "reason";
+const LEGACY_REASON = AWP + "reason/";
 const EXPLANATION = AWP + "recordExplanation";
 const CHECKS = AWP + "recordChecks";
 const ORIGINAL_DIGESTS = AWP + "recordOriginalDigests";
@@ -69,29 +73,50 @@ const iri = (property: string, optional = false) => field("iri", property, optio
 const open = (property: string, optional = false) => field("open", property, optional);
 const list = (property: string, optional = false) => field("strings", property, optional);
 const at = field("time", "at");
-// Successful checks also carry runtime explanations. The wire reason set is unchanged.
-const gateReasons = [
-  ...REASON_CODES,
-  "approval-given",
-  "authority-valid",
-  "established-earlier",
-  "evidence-complete",
-  "fit-for-use",
-  "intact",
-  "minimal-disclosure",
-  "no-action",
-  "no-claims",
-  "no-data",
-  "no-personal-data",
-  "no-principal",
-  "recipient-established",
-  "source-accepted",
-  "terms-acceptable",
-  "terms-allow",
-  "within-limits",
-  "within-mandate",
-];
-const reason = enumeration("reason", "reason", gateReasons, true);
+const SKOS = "http://www.w3.org/2004/02/skos/core#";
+const REASON_SCHEME = "https://answerableagents.org/ns/reason-codes";
+class ReasonConcept extends RdfNode {
+  get notation(): string | undefined {
+    return this.text(SKOS + "notation");
+  }
+}
+
+let reasons: { byCode: Map<string, string>; byIri: Map<string, string> } | undefined;
+function reasonRegistry() {
+  if (reasons) return reasons;
+  const registry = parseRdfSync(packageText("vocab/answerable-registries.ttl"), {
+    format: "text/turtle",
+  });
+  const byCode = new Map<string, string>();
+  const byIri = new Map<string, string>();
+  for (const scheme of [REASON_SCHEME, REASON_SCHEME + "/reference"]) {
+    for (const term of registry.getSubjects(SKOS + "inScheme", scheme, null)) {
+      const code = new ReasonConcept(term, registry).notation;
+      if (!code) continue;
+      if (byCode.has(code)) throw new TypeError(`Duplicate reason code ${code}`);
+      byCode.set(code, term.value);
+      byIri.set(term.value, code);
+    }
+  }
+  reasons = { byCode, byIri };
+  return reasons;
+}
+
+const reason = iri("reason", true);
+// Old sealed entries omit gate attribution. Preserve that exact payload when decoding.
+const gateAttribution = {
+  messageId: iri("recordMessage", true),
+  messageDigest: text("recordMessageDigest", true),
+  actionId: iri("recordAction", true),
+  actionDigest: text("recordActionDigest", true),
+  // What the digest above is a digest of (PR 885 review M2). Older rows omit it.
+  digestBasis: enumeration("recordDigestBasis", "digest-basis", DIGEST_BASES, true),
+  // The specification clause. The applied rule or policy is separate (PR 885 review M4).
+  rule: text("recordRule", true),
+  appliedRule: iri("recordAppliedRule", true),
+  appliedRuleId: text("recordAppliedRuleId", true),
+  configuration: iri("recordConfiguration", true),
+};
 const representationStatuses = new Map<string, readonly [string, string]>([
   ["actor", ["anonymous", AWP + "representation-status/anonymous"]],
   ["party", ["unknown", AWP + "representation-status/unknown"]],
@@ -277,6 +302,7 @@ const payloads: Readonly<Record<string, PayloadSpec>> = {
     fields: {
       agent: iri("recordAgent"),
       gate: text("recordGate"),
+      ...gateAttribution,
       check: enumeration("check", "check", [...INBOUND_CHECKS, ...OUTBOUND_CHECKS]),
       verdict: enumeration("verdict", "verdict", [
         "pass",
@@ -296,6 +322,7 @@ const payloads: Readonly<Record<string, PayloadSpec>> = {
     fields: {
       agent: iri("recordAgent"),
       gate: text("recordGate"),
+      ...gateAttribution,
       outcome: enumeration("outcome", "gate-outcome", [
         "admit",
         "ask-more",
@@ -435,12 +462,18 @@ class RecordPayloadNode extends CoreNode<LedgerEntry["record"]> {
   }
 
   override getField(name: string): unknown {
-    if (this.spec.fields[name]?.term === EXPLANATION && this.one(REASON)) {
-      const iri = this.iri(REASON);
-      const code = iri?.slice(reason.prefix!.length);
-      if (!code || !iri?.startsWith(reason.prefix!) || !gateReasons.includes(code))
-        throw new TypeError("Unknown authorisation reason");
-      return code;
+    const descriptor = this.spec.fields[name];
+    if (descriptor?.term === REASON || (descriptor?.term === EXPLANATION && this.one(REASON))) {
+      const iri = this.reasonIri;
+      if (iri === undefined && descriptor.optional) return undefined;
+      const { byCode, byIri } = reasonRegistry();
+      const code = iri === undefined ? undefined : byIri.get(iri);
+      if (code) return code;
+      if (iri?.startsWith(LEGACY_REASON)) {
+        const legacy = iri.slice(LEGACY_REASON.length);
+        if (byCode.has(legacy)) return legacy;
+      }
+      throw new TypeError(`Unknown ${name}`);
     }
     if (this.spec.fields[name]?.term === SUBJECT && this.one(TRANSFER_SUBJECT_TEXT))
       return this.text(TRANSFER_SUBJECT_TEXT);
@@ -456,12 +489,14 @@ class RecordPayloadNode extends CoreNode<LedgerEntry["record"]> {
       this.modelName === "store/representation-assessment" && representationStatuses.get(name);
     if (status && value === status[0]) {
       super.setField(name, status[1]);
-    } else if (
-      descriptor?.term === EXPLANATION &&
-      typeof value === "string" &&
-      gateReasons.includes(value)
-    ) {
-      this.setIri(REASON, reason.prefix! + value);
+    } else if (typeof value === "string" && descriptor?.term === REASON) {
+      const iri = reasonRegistry().byCode.get(value);
+      if (!iri) throw new TypeError(`Unknown ${name}`);
+      this.setIri(REASON, iri);
+    } else if (typeof value === "string" && descriptor?.term === EXPLANATION) {
+      const iri = reasonRegistry().byCode.get(value);
+      if (iri) this.setIri(REASON, iri);
+      else super.setField(name, value);
     } else if (
       descriptor?.term === SUBJECT &&
       typeof value === "string" &&
@@ -495,6 +530,10 @@ class RecordPayloadNode extends CoreNode<LedgerEntry["record"]> {
     } else {
       super.setField(name, value);
     }
+  }
+
+  get reasonIri(): string | undefined {
+    return this.iri(REASON);
   }
 
   private setStrings(predicate: string, values: string[]): void {
@@ -738,6 +777,7 @@ export function recordEntryFrom(dataset: Store, graph: string): LedgerRangeEntry
     throw new TypeError("Malformed record entry header");
   let record: LedgerRangeEntry["record"] = null;
   let legacyUntyped = false;
+  let legacyReason: { payload: string; term: string; canonical: string } | undefined;
   if (!withheld) {
     const { recordType, payload: id } = root;
     if (recordType === undefined || id === undefined || id !== scopedId(graph, "record"))
@@ -750,6 +790,12 @@ export function recordEntryFrom(dataset: Store, graph: string): LedgerRangeEntry
         ? (payload.values(VALUES) as LedgerEntry["record"])
         : payload.readOrdered();
     if (record.type !== recordType) throw new TypeError("Record type mismatch");
+    if (type !== "untyped" && typeof record.reason === "string") {
+      const canonical = reasonRegistry().byCode.get(record.reason);
+      const term = LEGACY_REASON + record.reason;
+      if (canonical && canonical !== term && payload.reasonIri === term)
+        legacyReason = { payload: id, term, canonical };
+    }
   }
   const entry = {
     seq: sequence,
@@ -763,7 +809,21 @@ export function recordEntryFrom(dataset: Store, graph: string): LedgerRangeEntry
   const canonical = legacyUntyped
     ? encodeRecordEntry(entry as LedgerEntry, true)
     : rangeEntryDataset(entry);
-  if (selected.size !== canonical.size || [...canonical].some((quad) => !selected.has(quad)))
+  if (
+    selected.size !== canonical.size ||
+    [...canonical].some((quad) => {
+      if (
+        legacyReason &&
+        quad.subject.value === legacyReason.payload &&
+        quad.predicate.value === REASON &&
+        quad.object.value === legacyReason.canonical
+      )
+        return (
+          selected.countQuads(quad.subject, quad.predicate, legacyReason.term, quad.graph) !== 1
+        );
+      return !selected.has(quad);
+    })
+  )
     throw new TypeError("Malformed record entry graph");
   return entry;
 }

@@ -1,5 +1,5 @@
 {
-  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol; AUTHORED-BY Claude Opus 5.5 (Brief 60-38); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38c); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38d); AUTHORED-BY Claude Opus 5.5 (Brief 60-36); AUTHORED-BY Codex GPT-6 (Brief 60-38f)",
+  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol; AUTHORED-BY Claude Opus 5.5 (Brief 60-38); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38c); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38d); AUTHORED-BY Claude Opus 5.5 (Brief 60-36); AUTHORED-BY Codex GPT-6 (Brief 60-38f); AUTHORED-BY Claude Fable 5.2 (Brief 70d)",
   "schema": "agent-conformance/0.1",
   "document": "12-identity.md",
   "requirements": [
@@ -89,6 +89,15 @@
       "traces": ["mortgage-main--identity-anonymous.json"],
       "reasons": [],
       "note": "The profile describes when an unnamed requester is acceptable and which operations remain public."
+    },
+    {
+      "id": "ID-8",
+      "status": "partly",
+      "code": ["src/suites/public-read.ts", "src/gates/inbound.ts"],
+      "tests": ["test/anonymous.test.ts"],
+      "traces": ["mortgage-main--identity-anonymous.json"],
+      "reasons": [],
+      "note": "The anonymous profile states what an unnamed request may carry and what a receiver may conclude; the engine refuses an unsigned request that names a requester, and no test covers the prohibition on taking a requester's identity from the carriage."
     }
   ]
 }

@@ -53,12 +53,12 @@ a rule IRI and emits `Inferred` with `prov:hadPlan`. Clinical templates also req
 `pd:Health`. All facts require explicit personal-data categories.
 
 Recall reloads a verified `MemoryMandate` projection for every call and checks its
-owner, agent and validity interval. The existing agent-mandate API does not yet
-carry `memoryScope`; the host must extract and verify that signed field, never
-synthesize it from model input. `undefined` means no authority. An absent scope
-uses exactly `pd:Preference` for contact/scheduling preferences and communication
-rules; an explicit empty scope disables recall. Every category of a nanopub must
-appear in the scope. Health and finance therefore need explicit entries; there
+owner, agent and validity interval. The agent-mandate VC verifier returns the
+signed `memoryScope` when present. The host carries that field into `MemoryMandate`
+and applies its purpose policy in the loader. A loader result of `undefined` means
+no authority. An absent scope uses exactly `pd:Preference` for contact and scheduling
+preferences and communication rules. An explicit empty scope disables recall. Every
+category of a nanopub must appear in the scope. Health and finance need explicit entries; there
 is no wildcard, subclass expansion or category inference. Compact `pd:` names and
 full `https://w3id.org/dpv/pd#` IRIs are accepted in scope/query inputs. Uncategorised
 claims and non-Current or already invalidated claims are excluded. Purpose is

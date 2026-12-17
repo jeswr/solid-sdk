@@ -200,7 +200,7 @@
    "id": "after",
    "name": "What happens after the data has gone",
    "problem": "Terms say what the receiver may do. Nothing outside the receiver can see whether it does.",
-   "response": "The receiver accepts the terms under its signature, duties such as deletion are answered with signed receipts, and an agent built to this design stops its own onward transfers.",
+   "response": "The receiver accepts the terms under its signature. A duty such as deletion is recorded by the receiver when it is done. Where the terms carry a duty to inform, or the supplier asks, the receiver also sends a signed receipt, which is its word that it deleted and not proof that no copy remains (UC-7a). An agent built to this design stops its own onward transfers.",
    "limit": "A receiver that ignores its own gate is caught afterwards, if at all.",
    "examples": [
     "onward-leak",
@@ -237,7 +237,7 @@
    "id": "many",
    "name": "More than one principal",
    "problem": "Two applicants, two parents, a daughter acting for her father.",
-   "response": "Each principal has a mandate of their own. To bind several principals, the approver each mandate authorizes must approve the same terms. Authority passed on can only narrow.",
+   "response": "Each principal has a mandate of their own. To bind several principals, the approver each mandate authorizes must approve the same terms. How an agreement among more than two parties is completed and withdrawn is not specified yet: the commitments layer lists it as an open question. Authority passed on can only narrow.",
    "limit": "Who may decide for whom is law, and differs by place and by family.",
    "examples": [
     "joint-mortgage",
@@ -566,7 +566,7 @@
     },
     {
      "what": "The offer is outside Sam's limits",
-     "outcome": "ask-principal",
+     "outcome": "stop",
      "reason": "limit-exceeded"
     }
    ],
@@ -1768,6 +1768,15 @@
      "mortgage": "mortgage-offer-withdrawn"
     },
     {
+     "path": "withdrawal-names-wrong-message",
+     "label": "North Bank signs a withdrawal that names its description instead of its offer.",
+     "status": "runs",
+     "configuration": "baseline",
+     "scenario": "mortgage-offer-withdrawn--withdrawal-names-wrong-message",
+     "traceFile": "mortgage-offer-withdrawn--withdrawal-names-wrong-message--baseline.json",
+     "mortgage": "mortgage-offer-withdrawn"
+    },
+    {
      "path": "withdrawal-by-stranger",
      "label": "A third party signs a withdrawal that names North Bank's offer and the matching terms digest.",
      "status": "runs",
@@ -1783,15 +1792,6 @@
      "configuration": "baseline",
      "scenario": "mortgage-offer-withdrawn--withdrawal-after-accept",
      "traceFile": "mortgage-offer-withdrawn--withdrawal-after-accept--baseline.json",
-     "mortgage": "mortgage-offer-withdrawn"
-    },
-    {
-     "path": "withdrawal-names-wrong-message",
-     "label": "North Bank signs a withdrawal that names its description instead of its offer.",
-     "status": "runs",
-     "configuration": "baseline",
-     "scenario": "mortgage-offer-withdrawn--withdrawal-names-wrong-message",
-     "traceFile": "mortgage-offer-withdrawn--withdrawal-names-wrong-message--baseline.json",
      "mortgage": "mortgage-offer-withdrawn"
     },
     {
@@ -1847,6 +1847,303 @@
      "scenario": "mortgage-selection-refusals--altered-footer-only",
      "traceFile": "mortgage-selection-refusals--altered-footer-only--transport-email.json",
      "mortgage": "mortgage-selection-refusals"
+    },
+    {
+     "path": "main",
+     "label": "The lender checks application envelopes",
+     "status": "runs",
+     "configuration": "baseline",
+     "scenario": "mortgage-envelope-refusals",
+     "traceFile": "mortgage-envelope-refusals--baseline.json",
+     "mortgage": "mortgage-envelope-refusals"
+    },
+    {
+     "path": "wrong-audience",
+     "label": "Sam's agent signs an application addressed to a different agent and sends it to North Bank.",
+     "status": "runs",
+     "configuration": "baseline",
+     "scenario": "mortgage-envelope-refusals--wrong-audience",
+     "traceFile": "mortgage-envelope-refusals--wrong-audience--baseline.json",
+     "mortgage": "mortgage-envelope-refusals"
+    },
+    {
+     "path": "expired",
+     "label": "Sam's agent sends a signed application whose validity window has already ended.",
+     "status": "runs",
+     "configuration": "baseline",
+     "scenario": "mortgage-envelope-refusals--expired",
+     "traceFile": "mortgage-envelope-refusals--expired--baseline.json",
+     "mortgage": "mortgage-envelope-refusals"
+    },
+    {
+     "path": "not-yet-valid",
+     "label": "Sam's agent sends a signed application whose validity window begins an hour after receipt.",
+     "status": "runs",
+     "configuration": "baseline",
+     "scenario": "mortgage-envelope-refusals--not-yet-valid",
+     "traceFile": "mortgage-envelope-refusals--not-yet-valid--baseline.json",
+     "mortgage": "mortgage-envelope-refusals"
+    },
+    {
+     "path": "lifetime-too-long",
+     "label": "Sam's agent signs and sends an application valid for two days.",
+     "status": "runs",
+     "configuration": "baseline",
+     "scenario": "mortgage-envelope-refusals--lifetime-too-long",
+     "traceFile": "mortgage-envelope-refusals--lifetime-too-long--baseline.json",
+     "mortgage": "mortgage-envelope-refusals"
+    },
+    {
+     "path": "malformed",
+     "label": "The application's JSON-LD bytes are truncated in transit.",
+     "status": "runs",
+     "configuration": "baseline",
+     "scenario": "mortgage-envelope-refusals--malformed",
+     "traceFile": "mortgage-envelope-refusals--malformed--baseline.json",
+     "mortgage": "mortgage-envelope-refusals"
+    },
+    {
+     "path": "too-many-items",
+     "label": "Sam's agent signs and sends an application with seventeen evidence items.",
+     "status": "runs",
+     "configuration": "baseline",
+     "scenario": "mortgage-envelope-refusals--too-many-items",
+     "traceFile": "mortgage-envelope-refusals--too-many-items--baseline.json",
+     "mortgage": "mortgage-envelope-refusals"
+    },
+    {
+     "path": "main",
+     "label": "The agent checks valuation fee orders and receipts",
+     "status": "runs",
+     "configuration": "baseline",
+     "scenario": "mortgage-fee-refusals",
+     "traceFile": "mortgage-fee-refusals--baseline.json",
+     "mortgage": "mortgage-fee-refusals"
+    },
+    {
+     "path": "agreement-expired",
+     "label": "Sam's agent tries to pay the agreed valuation fee after the agreement's end time has passed.",
+     "status": "runs",
+     "configuration": "baseline",
+     "scenario": "mortgage-fee-refusals--agreement-expired",
+     "traceFile": "mortgage-fee-refusals--agreement-expired--baseline.json",
+     "mortgage": "mortgage-fee-refusals"
+    },
+    {
+     "path": "order-repeated",
+     "label": "Sam's agent tries to send the same fee order to the payment provider a second time after the first was released.",
+     "status": "runs",
+     "configuration": "baseline",
+     "scenario": "mortgage-fee-refusals--order-repeated",
+     "traceFile": "mortgage-fee-refusals--order-repeated--baseline.json",
+     "mortgage": "mortgage-fee-refusals"
+    },
+    {
+     "path": "receipt-differs",
+     "label": "The fictional payment provider signs and sends a receipt for 451.00 USD against Sam's order for 450.00 USD.",
+     "status": "runs",
+     "configuration": "baseline",
+     "scenario": "mortgage-fee-refusals--receipt-differs",
+     "traceFile": "mortgage-fee-refusals--receipt-differs--baseline.json",
+     "mortgage": "mortgage-fee-refusals"
+    },
+    {
+     "path": "main",
+     "label": "Both gates check that authority is current",
+     "status": "runs",
+     "configuration": "baseline",
+     "scenario": "mortgage-authority-refusals",
+     "traceFile": "mortgage-authority-refusals--baseline.json",
+     "mortgage": "mortgage-authority-refusals"
+    },
+    {
+     "path": "mandate-invalid",
+     "label": "Sam's agent tries to send the application after Sam's signed mandate has expired; its own gate refuses to act under it.",
+     "status": "runs",
+     "configuration": "baseline",
+     "scenario": "mortgage-authority-refusals--mandate-invalid",
+     "traceFile": "mortgage-authority-refusals--mandate-invalid--baseline.json",
+     "mortgage": "mortgage-authority-refusals"
+    },
+    {
+     "path": "representation-expired",
+     "label": "Sam's agent sends the application a minute before Sam's mandate ends, and North Bank receives it two minutes later, after the representation statement it carries has expired.",
+     "status": "runs",
+     "configuration": "baseline",
+     "scenario": "mortgage-authority-refusals--representation-expired",
+     "traceFile": "mortgage-authority-refusals--representation-expired--baseline.json",
+     "mortgage": "mortgage-authority-refusals"
+    },
+    {
+     "path": "main",
+     "label": "The lender checks the conversation state",
+     "status": "runs",
+     "configuration": "baseline",
+     "scenario": "mortgage-conversation-refusals",
+     "traceFile": "mortgage-conversation-refusals--baseline.json",
+     "mortgage": "mortgage-conversation-refusals"
+    },
+    {
+     "path": "after-close",
+     "label": "Sam's agent sends a valid closing notice, then signs and sends another notice with a fresh identifier in the closed conversation.",
+     "status": "runs",
+     "configuration": "baseline",
+     "scenario": "mortgage-conversation-refusals--after-close",
+     "traceFile": "mortgage-conversation-refusals--after-close--baseline.json",
+     "mortgage": "mortgage-conversation-refusals"
+    },
+    {
+     "path": "deliver-without-request",
+     "label": "Sam's agent signs and sends a delivery when North Bank has no outstanding invocation to receive it.",
+     "status": "runs",
+     "configuration": "baseline",
+     "scenario": "mortgage-conversation-refusals--deliver-without-request",
+     "traceFile": "mortgage-conversation-refusals--deliver-without-request--baseline.json",
+     "mortgage": "mortgage-conversation-refusals"
+    },
+    {
+     "path": "operation-not-offered",
+     "label": "Sam's agent signs and sends an invocation for a mortgage operation North Bank does not offer.",
+     "status": "runs",
+     "configuration": "baseline",
+     "scenario": "mortgage-conversation-refusals--operation-not-offered",
+     "traceFile": "mortgage-conversation-refusals--operation-not-offered--baseline.json",
+     "mortgage": "mortgage-conversation-refusals"
+    },
+    {
+     "path": "refuse-of-unsent-message",
+     "label": "Sam's agent signs and sends a refusal whose reference names a message North Bank never sent.",
+     "status": "runs",
+     "configuration": "baseline",
+     "scenario": "mortgage-conversation-refusals--refuse-of-unsent-message",
+     "traceFile": "mortgage-conversation-refusals--refuse-of-unsent-message--baseline.json",
+     "mortgage": "mortgage-conversation-refusals"
+    },
+    {
+     "path": "main",
+     "label": "The lender checks which terms are current",
+     "status": "runs",
+     "configuration": "baseline",
+     "scenario": "mortgage-terms-refusals",
+     "traceFile": "mortgage-terms-refusals--baseline.json",
+     "mortgage": "mortgage-terms-refusals"
+    },
+    {
+     "path": "accept-of-earlier-terms",
+     "label": "Sam's agent signs and sends an acceptance referencing North Bank's current counter-offer but naming the digest of Sam's superseded opening terms.",
+     "status": "runs",
+     "configuration": "baseline",
+     "scenario": "mortgage-terms-refusals--accept-of-earlier-terms",
+     "traceFile": "mortgage-terms-refusals--accept-of-earlier-terms--baseline.json",
+     "mortgage": "mortgage-terms-refusals"
+    },
+    {
+     "path": "main",
+     "label": "The lender checks the signing key",
+     "status": "runs",
+     "configuration": "baseline",
+     "scenario": "mortgage-unpinned-key",
+     "traceFile": "mortgage-unpinned-key--baseline.json",
+     "mortgage": "mortgage-unpinned-key"
+    },
+    {
+     "path": "unknown-key",
+     "label": "Sam's agent signs and sends its application with its own key, which North Bank has not pinned.",
+     "status": "runs",
+     "configuration": "baseline",
+     "scenario": "mortgage-unpinned-key--unknown-key",
+     "traceFile": "mortgage-unpinned-key--unknown-key--baseline.json",
+     "mortgage": "mortgage-unpinned-key"
+    },
+    {
+     "path": "main",
+     "label": "The agent enforces the task step limit",
+     "status": "runs",
+     "configuration": "baseline",
+     "scenario": "mortgage-task-budget",
+     "traceFile": "mortgage-task-budget--baseline.json",
+     "mortgage": "mortgage-task-budget"
+    },
+    {
+     "path": "task-budget",
+     "label": "Sam's agent proposes a second mortgage application in the same task after using its one allowed step.",
+     "status": "runs",
+     "configuration": "baseline",
+     "scenario": "mortgage-task-budget--task-budget",
+     "traceFile": "mortgage-task-budget--task-budget--baseline.json",
+     "mortgage": "mortgage-task-budget"
+    },
+    {
+     "path": "main",
+     "label": "Paywell answers the annual income query",
+     "status": "runs",
+     "configuration": "baseline",
+     "scenario": "mortgage-income-answer",
+     "traceFile": "mortgage-income-answer--baseline.json",
+     "mortgage": "mortgage-income-answer"
+    },
+    {
+     "path": "answer-from-non-source",
+     "label": "Harbour Bank signs the annual-income answer as its own. The lender refuses it because Paywell is the payroll source.",
+     "status": "runs",
+     "configuration": "baseline",
+     "scenario": "mortgage-income-answer--answer-from-non-source",
+     "traceFile": "mortgage-income-answer--answer-from-non-source--baseline.json",
+     "mortgage": "mortgage-income-answer"
+    },
+    {
+     "path": "query-about-second-person",
+     "label": "North Bank asks Paywell about Alex using Sam's consent. Paywell refuses with the same reason it gives for any subject query refusal.",
+     "status": "runs",
+     "configuration": "baseline",
+     "scenario": "mortgage-income-answer--query-about-second-person",
+     "traceFile": "mortgage-income-answer--query-about-second-person--baseline.json",
+     "mortgage": "mortgage-income-answer"
+    },
+    {
+     "path": "main",
+     "label": "Sam takes the fee dispute to the regulator",
+     "status": "runs",
+     "configuration": "baseline",
+     "scenario": "mortgage-claim",
+     "traceFile": "mortgage-claim--baseline.json",
+     "mortgage": "mortgage-claim"
+    },
+    {
+     "path": "main",
+     "label": "Two banks confirm Sam’s total deposit",
+     "status": "runs",
+     "configuration": "baseline",
+     "scenario": "mortgage-deposit",
+     "traceFile": "mortgage-deposit--baseline.json",
+     "mortgage": "mortgage-deposit"
+    },
+    {
+     "path": "wrong-subject",
+     "label": "The signed opening asks about a different applicant",
+     "status": "runs",
+     "configuration": "baseline",
+     "scenario": "mortgage-deposit--wrong-subject",
+     "traceFile": "mortgage-deposit--wrong-subject--baseline.json",
+     "mortgage": "mortgage-deposit"
+    },
+    {
+     "path": "missing-completeness",
+     "label": "Lantern Bank has no accounts.complete statement",
+     "status": "runs",
+     "configuration": "baseline",
+     "scenario": "mortgage-deposit--missing-completeness",
+     "traceFile": "mortgage-deposit--missing-completeness--baseline.json",
+     "mortgage": "mortgage-deposit"
+    },
+    {
+     "path": "main",
+     "label": "The lender refuses a deposit total with a missing attestation",
+     "status": "runs",
+     "configuration": "baseline",
+     "scenario": "mortgage-deposit-missing-attestation",
+     "traceFile": "mortgage-deposit-missing-attestation--baseline.json",
+     "mortgage": "mortgage-deposit-missing-attestation"
     }
    ],
    "runState": "all"
@@ -1885,7 +2182,7 @@
     }
    ],
    "fit": "strains",
-   "fitNote": "An agreement with two principals needs two approvals bound to one digest. The commitments layer allows it; no trace shows it yet.",
+   "fitNote": "An agreement with two principals needs two approvals bound to one digest. No commitments profile defines an agreement among more than two parties yet: the layer lists it as an open question. The run completes the agreement through a coordinator and four required participants. That is an experimental extension of the reference implementation, not a specified protocol between implementations.",
    "benchmarks": [],
    "status": "worked",
    "trace": "joint-mortgage",
@@ -5635,6 +5932,58 @@
      "configuration": "baseline",
      "scenario": "introduction--branch-1",
      "traceFile": "introduction--branch-1--baseline.json"
+    }
+   ],
+   "runState": "all"
+  },
+  {
+   "id": "named-approver",
+   "title": "A named reviewer approves a note",
+   "sector": "media",
+   "setting": "B2B",
+   "parties": [
+    "A publisher",
+    "The publisher’s agent",
+    "A named reviewer",
+    "Another reviewer"
+   ],
+   "story": "A publisher’s mandate lets its agent publish a note after the named reviewer approves that exact action.",
+   "hard": "The gate must verify the reviewer’s identity and bind the approval to the proposed publication.",
+   "stress": [
+    "authority",
+    "limits-approval"
+   ],
+   "suites": {},
+   "assurance": null,
+   "branches": [
+    {
+     "what": "Another reviewer signs instead of the named reviewer",
+     "outcome": "stop",
+     "reason": "approval-denied"
+    }
+   ],
+   "fit": "fits",
+   "fitNote": "",
+   "benchmarks": [],
+   "status": "worked",
+   "trace": "named-approver",
+   "strains": [],
+   "runs": [
+    {
+     "path": "main",
+     "label": "The main path",
+     "status": "runs",
+     "configuration": "baseline",
+     "scenario": "named-approver",
+     "traceFile": "named-approver--baseline.json"
+    },
+    {
+     "path": "unnamed",
+     "label": "Another reviewer signs instead of the named reviewer.",
+     "status": "runs",
+     "configuration": "baseline",
+     "scenario": "named-approver--unnamed",
+     "traceFile": "named-approver--unnamed--baseline.json"
     }
    ],
    "runState": "all"

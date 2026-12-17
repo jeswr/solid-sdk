@@ -1075,8 +1075,9 @@ The hashed account/thread context supplies the conversation IRI. Ingest, Reader
 and Proposer model calls (including failures), and generated proposal evidence carry
 this trusted `TaskContext`; model-returned task labels and conversation fields never
 choose it. Empty and multiple-proposal results retain the same inbound task label.
-Cursor retries and cached Proposer results reuse it across restarts. Both token
-breakdowns and scalar totals are recorded, with latency rounded to milliseconds.
+Cursor retries and cached Proposer results reuse it across restarts. The daemon records token
+breakdowns and scalar totals when the provider reports usage. Failed calls record
+`model-call-failed`, retries and latency rounded to milliseconds.
 Trusted host compositions can also record explicit experimental tasks with `TaskRecorder`:
 
 ```ts

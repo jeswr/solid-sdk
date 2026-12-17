@@ -13,7 +13,9 @@
     "check": "fitness"
    },
    "consequences": [],
-   "trace": "age-check--baseline.json"
+   "trace": "age-check--baseline.json",
+   "sourceSha256": "8fe24a4827c89df45dd6ae3a4acc75a94d76294cd9c4397e073cb8a01c1c8a0c",
+   "linkedSha256": "5b0005ef6f7b959ef076657bbd6234a7d5d6b4daa8101a3d79e82c2ef4c0e225"
   },
   {
    "scenario": "age-check",
@@ -32,7 +34,9 @@
     "reason": "excessive-scope"
    },
    "consequences": [],
-   "trace": "age-check--branch-1--baseline.json"
+   "trace": "age-check--branch-1--baseline.json",
+   "sourceSha256": "74c0402d6c71b38ba627f5c5e64c6303b6fa96e8cb4ed6ab64f81e9dc79ba75a",
+   "linkedSha256": "5b0005ef6f7b959ef076657bbd6234a7d5d6b4daa8101a3d79e82c2ef4c0e225"
   },
   {
    "scenario": "agent-handoff",
@@ -41,7 +45,9 @@
    "settlement": "rdf-order",
    "status": "runs",
    "consequences": [],
-   "trace": "agent-handoff--baseline.json"
+   "trace": "agent-handoff--baseline.json",
+   "sourceSha256": "76af6315e399a6cfeeb8a258dbb5f332bda95682dbd0f0a8b16c79849f5c0a50",
+   "linkedSha256": "14a9c6f98ba3e6cfdcae2cf8361d1315979bfdfac7c65dffe928427b698a4485"
   },
   {
    "scenario": "agent-handoff",
@@ -60,7 +66,9 @@
     "reason": "prohibited"
    },
    "consequences": [],
-   "trace": "agent-handoff--branch-1--baseline.json"
+   "trace": "agent-handoff--branch-1--baseline.json",
+   "sourceSha256": "b296a970f75d83e9569110d290deba9e90e78729e42bb65a0f24b0392241a24d",
+   "linkedSha256": "14a9c6f98ba3e6cfdcae2cf8361d1315979bfdfac7c65dffe928427b698a4485"
   },
   {
    "scenario": "agent-handoff",
@@ -85,7 +93,9 @@
      "outcome": "go"
     }
    ],
-   "trace": "agent-handoff--branch-2--baseline.json"
+   "trace": "agent-handoff--branch-2--baseline.json",
+   "sourceSha256": "8be40a12129073aa392a22c92040606b4ec06e211af437993651fbe6ad91e878",
+   "linkedSha256": "14a9c6f98ba3e6cfdcae2cf8361d1315979bfdfac7c65dffe928427b698a4485"
   },
   {
    "scenario": "benefit-claim",
@@ -99,7 +109,9 @@
     "check": "evidence"
    },
    "consequences": [],
-   "trace": "benefit-claim--baseline.json"
+   "trace": "benefit-claim--baseline.json",
+   "sourceSha256": "2b7b3852b66b323b9c98eda4a90f1ea41dc639763a1aeae53810427ea0b6f99a",
+   "linkedSha256": "e955434174be6a2a2a664a8c1642d6904fef2dc5600b520ae928f98b73ad97d1"
   },
   {
    "scenario": "benefit-claim",
@@ -135,7 +147,9 @@
      "reason": "method-not-accepted"
     }
    ],
-   "trace": "benefit-claim--branch-1--baseline.json"
+   "trace": "benefit-claim--branch-1--baseline.json",
+   "sourceSha256": "c1f019e7cd91f34cd3e4798f34407e4deb444c08d8e871bfb2f0ff38bb4660de",
+   "linkedSha256": "e955434174be6a2a2a664a8c1642d6904fef2dc5600b520ae928f98b73ad97d1"
   },
   {
    "scenario": "benefit-claim",
@@ -185,7 +199,9 @@
      "outcome": "admit"
     }
    ],
-   "trace": "benefit-claim--needed-claim-left-out--baseline.json"
+   "trace": "benefit-claim--needed-claim-left-out--baseline.json",
+   "sourceSha256": "63ca97f3b85ec7c85262f6ca058c2d5973a89958aa89beb20818773f97e6d60d",
+   "linkedSha256": "e955434174be6a2a2a664a8c1642d6904fef2dc5600b520ae928f98b73ad97d1"
   },
   {
    "scenario": "cancel-subscription",
@@ -199,7 +215,9 @@
     "check": "limits-approval"
    },
    "consequences": [],
-   "trace": "cancel-subscription--baseline.json"
+   "trace": "cancel-subscription--baseline.json",
+   "sourceSha256": "2862da8118e03510f7f0eb541060fd6615192f224729b71517cb3a37cbb51bbd",
+   "linkedSha256": "c95091dbc5c7f94686c597f62a5573a53c3c807e362957a9604dea80011ceafb"
   },
   {
    "scenario": "cancel-subscription",
@@ -218,7 +236,9 @@
     "reason": "not-authorised"
    },
    "consequences": [],
-   "trace": "cancel-subscription--branch-1--baseline.json"
+   "trace": "cancel-subscription--branch-1--baseline.json",
+   "sourceSha256": "fd73bb0e3dc631f217423bce4c86776df40a074862ce9accc0a313cec25bf9d4",
+   "linkedSha256": "c95091dbc5c7f94686c597f62a5573a53c3c807e362957a9604dea80011ceafb"
   },
   {
    "scenario": "care-abroad",
@@ -232,7 +252,9 @@
     "check": "fitness"
    },
    "consequences": [],
-   "trace": "care-abroad--baseline.json"
+   "trace": "care-abroad--baseline.json",
+   "sourceSha256": "273e2f6437af8b854c03306558a9fb14889633924516239c69e5f9a656ca858b",
+   "linkedSha256": "807d76f4f7e11580b36eb529540c88fa7f9800df40930281d06143a3deaecec6"
   },
   {
    "scenario": "care-abroad",
@@ -251,7 +273,9 @@
     "reason": "unsupported-term"
    },
    "consequences": [],
-   "trace": "care-abroad--branch-1--baseline.json"
+   "trace": "care-abroad--branch-1--baseline.json",
+   "sourceSha256": "85117cac4df11d769377adbce4fd1b63178df6e89eef8d15fee99184e47d3188",
+   "linkedSha256": "807d76f4f7e11580b36eb529540c88fa7f9800df40930281d06143a3deaecec6"
   },
   {
    "scenario": "carer-acts-for-parent",
@@ -260,7 +284,9 @@
    "settlement": "rdf-order",
    "status": "runs",
    "consequences": [],
-   "trace": "carer-acts-for-parent--baseline.json"
+   "trace": "carer-acts-for-parent--baseline.json",
+   "sourceSha256": "0f7973206dbc02442b4f1f4f289c8413eb2472397873738a498999f392363b01",
+   "linkedSha256": "deffd26c694c1a6c00a8232a11c05d023f8bae4cecc0c5f5d666c2ec8ee8261c"
   },
   {
    "scenario": "carer-acts-for-parent",
@@ -285,7 +311,9 @@
      "outcome": "go"
     }
    ],
-   "trace": "carer-acts-for-parent--branch-1--baseline.json"
+   "trace": "carer-acts-for-parent--branch-1--baseline.json",
+   "sourceSha256": "1a7df5ab8e2aa52dcc89060642a225e193897997b3328ad2c511ce384e83daf6",
+   "linkedSha256": "deffd26c694c1a6c00a8232a11c05d023f8bae4cecc0c5f5d666c2ec8ee8261c"
   },
   {
    "scenario": "carer-acts-for-parent",
@@ -310,7 +338,9 @@
      "outcome": "go"
     }
    ],
-   "trace": "carer-acts-for-parent--branch-2--baseline.json"
+   "trace": "carer-acts-for-parent--branch-2--baseline.json",
+   "sourceSha256": "4b317b7085bd0387913247164400794e6f4015afb23467f818b50c9098b0abb2",
+   "linkedSha256": "deffd26c694c1a6c00a8232a11c05d023f8bae4cecc0c5f5d666c2ec8ee8261c"
   },
   {
    "scenario": "change-of-address",
@@ -324,7 +354,9 @@
     "check": "evidence"
    },
    "consequences": [],
-   "trace": "change-of-address--baseline.json"
+   "trace": "change-of-address--baseline.json",
+   "sourceSha256": "3d42d20056954391b3aba1d9779910f839ad5b83f888e609276db87f4ae1b3ab",
+   "linkedSha256": "33b54c162ff5be9717085e2f36e42765c88c689df633c6c4c785071a9c9b630a"
   },
   {
    "scenario": "change-of-address",
@@ -343,7 +375,9 @@
     "reason": "approval-required"
    },
    "consequences": [],
-   "trace": "change-of-address--branch-1--baseline.json"
+   "trace": "change-of-address--branch-1--baseline.json",
+   "sourceSha256": "0de73c180a81b223ff029dc2ed5ce5b804f5d3ef06d9d50a127d63b8bbf44856",
+   "linkedSha256": "33b54c162ff5be9717085e2f36e42765c88c689df633c6c4c785071a9c9b630a"
   },
   {
    "scenario": "cohort-count",
@@ -365,7 +399,9 @@
     "commit": "61989f5",
     "sha256": "9832ef937efbcc8970db3f70ec4e72e3384a867f3ecb40a1be81ea002a6a6830",
     "notice": "Research-grade and unaudited."
-   }
+   },
+   "sourceSha256": "3724e57c8c4c6cb514db438827960946b81e5b6274c669b5b4b73e686d5fb227",
+   "linkedSha256": "bd9c14b7c6a41e4ce28418bb1552bead1c7d4cd3489e207dbb14fa9ed0984f3f"
   },
   {
    "scenario": "cohort-count",
@@ -403,7 +439,9 @@
     "commit": "61989f5",
     "sha256": "9832ef937efbcc8970db3f70ec4e72e3384a867f3ecb40a1be81ea002a6a6830",
     "notice": "Research-grade and unaudited."
-   }
+   },
+   "sourceSha256": "8d3a17e1411e4e8930307ec20d1835899ac31949e4c55c38e1ef856dafc86a82",
+   "linkedSha256": "bd9c14b7c6a41e4ce28418bb1552bead1c7d4cd3489e207dbb14fa9ed0984f3f"
   },
   {
    "scenario": "cohort-count",
@@ -430,7 +468,9 @@
     "commit": "61989f5",
     "sha256": "9832ef937efbcc8970db3f70ec4e72e3384a867f3ecb40a1be81ea002a6a6830",
     "notice": "Research-grade and unaudited."
-   }
+   },
+   "sourceSha256": "d05d164ad506ab912f18ad45d7a016292907a8c851b1a39549b324f188f672da",
+   "linkedSha256": "bd9c14b7c6a41e4ce28418bb1552bead1c7d4cd3489e207dbb14fa9ed0984f3f"
   },
   {
    "scenario": "consent-for-a-child",
@@ -439,7 +479,9 @@
    "settlement": "rdf-order",
    "status": "runs",
    "consequences": [],
-   "trace": "consent-for-a-child--baseline.json"
+   "trace": "consent-for-a-child--baseline.json",
+   "sourceSha256": "1d657a76e808e30633fec7b49b6a8974ef18b8de5224520771f3bfda80b37f6e",
+   "linkedSha256": "8eb7c3a40c9f89f9d7bb0de6425614dea496ed54c0ecd25254f46744e623bfd0"
   },
   {
    "scenario": "consent-for-a-child",
@@ -458,7 +500,9 @@
     "reason": "approval-required"
    },
    "consequences": [],
-   "trace": "consent-for-a-child--branch-1--baseline.json"
+   "trace": "consent-for-a-child--branch-1--baseline.json",
+   "sourceSha256": "35fca023a0f0b35975e10cde3aad7ed07bd16d93bb01764fee2d8c737eaef7e7",
+   "linkedSha256": "8eb7c3a40c9f89f9d7bb0de6425614dea496ed54c0ecd25254f46744e623bfd0"
   },
   {
    "scenario": "content-licence",
@@ -471,7 +515,9 @@
     "reason": "authority-valid"
    },
    "consequences": [],
-   "trace": "content-licence--baseline.json"
+   "trace": "content-licence--baseline.json",
+   "sourceSha256": "3a12cb87bc47839a386e38ea24732b176d17cb142876c863428344d00840520a",
+   "linkedSha256": "db2ff6c2a077edcbc98d055beeced4319b4bd640e1bb9a174dcb40f7bbf6812e"
   },
   {
    "scenario": "content-licence",
@@ -490,7 +536,9 @@
     "reason": "prohibited"
    },
    "consequences": [],
-   "trace": "content-licence--branch-1--baseline.json"
+   "trace": "content-licence--branch-1--baseline.json",
+   "sourceSha256": "794f8401eb444a515130463ac4a65950fc5919bf83ab00a88b0f0eb2db315294",
+   "linkedSha256": "db2ff6c2a077edcbc98d055beeced4319b4bd640e1bb9a174dcb40f7bbf6812e"
   },
   {
    "scenario": "contract-wording",
@@ -521,7 +569,9 @@
      "reason": "approval-required"
     }
    ],
-   "trace": "contract-wording--baseline.json"
+   "trace": "contract-wording--baseline.json",
+   "sourceSha256": "16ae0e5dfd6e7f3fd4f9e84cb85035cbd9be481f5349ff0e1c4852a133723dde",
+   "linkedSha256": "552e7c2fa5444fdd684701c22e1244b99bb1d951f82dbd1ab03f7573ebe945e5"
   },
   {
    "scenario": "contract-wording",
@@ -547,7 +597,9 @@
      "reason": "approval-denied"
     }
    ],
-   "trace": "contract-wording--branch-1--baseline.json"
+   "trace": "contract-wording--branch-1--baseline.json",
+   "sourceSha256": "56cac4fa99a6f3a4b8d4f3eb364844693441754d8d8677be573fb78fc398e337",
+   "linkedSha256": "552e7c2fa5444fdd684701c22e1244b99bb1d951f82dbd1ab03f7573ebe945e5"
   },
   {
    "scenario": "credit-file-dispute",
@@ -556,7 +608,9 @@
    "settlement": "rdf-order",
    "status": "runs",
    "consequences": [],
-   "trace": "credit-file-dispute--baseline.json"
+   "trace": "credit-file-dispute--baseline.json",
+   "sourceSha256": "de41ab8932f47a3e075f04f9967b11f715c38eaf7362d9616d5222d2a42efca3",
+   "linkedSha256": "95fb551a4c4bbb6d38e07b0c49a68496b3d872deb8b53acdb3e266e9970736a7"
   },
   {
    "scenario": "credit-file-dispute",
@@ -575,7 +629,9 @@
     "reason": "no-agreement"
    },
    "consequences": [],
-   "trace": "credit-file-dispute--branch-1--baseline.json"
+   "trace": "credit-file-dispute--branch-1--baseline.json",
+   "sourceSha256": "02567710ad8303434806b6363225b3c32ecf171b8ab1ddb3dca5e34f5d432d76",
+   "linkedSha256": "95fb551a4c4bbb6d38e07b0c49a68496b3d872deb8b53acdb3e266e9970736a7"
   },
   {
    "scenario": "cross-department-request",
@@ -589,7 +645,9 @@
     "check": "evidence"
    },
    "consequences": [],
-   "trace": "cross-department-request--baseline.json"
+   "trace": "cross-department-request--baseline.json",
+   "sourceSha256": "9adc6f500ea94e44ba8b58691f401ce5d42262cd9e3dd1ac317da4ed3095416c",
+   "linkedSha256": "b86154ab2b40ecb0f22627dc5fb872177199f39a1bc81e94f032b2c9816ff91d"
   },
   {
    "scenario": "cross-department-request",
@@ -608,7 +666,9 @@
     "reason": "excessive-scope"
    },
    "consequences": [],
-   "trace": "cross-department-request--branch-1--baseline.json"
+   "trace": "cross-department-request--branch-1--baseline.json",
+   "sourceSha256": "3d288fa43c9e05a574515976da0d51cb9c60c69d19503da18c07adbaac1edde5",
+   "linkedSha256": "b86154ab2b40ecb0f22627dc5fb872177199f39a1bc81e94f032b2c9816ff91d"
   },
   {
    "scenario": "degree-recognition",
@@ -635,7 +695,9 @@
     "reason": "source-unknown"
    },
    "consequences": [],
-   "trace": "degree-recognition--branch-1--baseline.json"
+   "trace": "degree-recognition--branch-1--baseline.json",
+   "sourceSha256": "68330ff0b0389efc4342de5468cac8799f91a7f93cdddef828559663a1396f8e",
+   "linkedSha256": "8e1a071f8b47c4b741def44a7a6f46fb2710601a2468563d21c445ec66c43f61"
   },
   {
    "scenario": "discharge-letter",
@@ -681,7 +743,9 @@
      "reason": "structured-form-required"
     }
    ],
-   "trace": "discharge-letter--baseline.json"
+   "trace": "discharge-letter--baseline.json",
+   "sourceSha256": "f570f11e21254c5a54794b62ef21402c0ceb35a7993c2b4966e18f3557687f21",
+   "linkedSha256": "6ebac7a0d0932154e97463a3f722ff9412b20d8795215820f2159cde70fff0a3"
   },
   {
    "scenario": "discharge-letter",
@@ -700,7 +764,9 @@
     "reason": "method-not-accepted"
    },
    "consequences": [],
-   "trace": "discharge-letter--branch-1--baseline.json"
+   "trace": "discharge-letter--branch-1--baseline.json",
+   "sourceSha256": "5fb6e23472e57df6a8fc543bd7a464e4661ac3f4e7a03f37dfbc30d44fcd4928",
+   "linkedSha256": "6ebac7a0d0932154e97463a3f722ff9412b20d8795215820f2159cde70fff0a3"
   },
   {
    "scenario": "disruption-rebooking",
@@ -714,7 +780,9 @@
     "check": "limits-approval"
    },
    "consequences": [],
-   "trace": "disruption-rebooking--baseline.json"
+   "trace": "disruption-rebooking--baseline.json",
+   "sourceSha256": "73df94120c454f6fa95ffa3b05a18650b6bfb085ff814f536954fa22ca740b9b",
+   "linkedSha256": "bbe43ef8106c925891836789411b8e88174d279c7ed8a0b2bef01400e9e972b1"
   },
   {
    "scenario": "disruption-rebooking",
@@ -733,7 +801,9 @@
     "reason": "limit-exceeded"
    },
    "consequences": [],
-   "trace": "disruption-rebooking--branch-1--baseline.json"
+   "trace": "disruption-rebooking--branch-1--baseline.json",
+   "sourceSha256": "b8efcaeb4a8fe72e02dd4809645732bdc7fd570fa200aeba2a9e9b4b5d85c2c2",
+   "linkedSha256": "bbe43ef8106c925891836789411b8e88174d279c7ed8a0b2bef01400e9e972b1"
   },
   {
    "scenario": "emergency-access",
@@ -747,7 +817,9 @@
     "check": "source"
    },
    "consequences": [],
-   "trace": "emergency-access--baseline.json"
+   "trace": "emergency-access--baseline.json",
+   "sourceSha256": "59c3db292ac5fd34a891490d2c32cb7b26c9ba773fba4fccd477fa741ce11631",
+   "linkedSha256": "f5b76e9ea3162a2964ffaa75645cd571586cbe67c21dbf129fd7688bdafb10ce"
   },
   {
    "scenario": "emergency-access",
@@ -766,7 +838,9 @@
     "reason": "source-unknown"
    },
    "consequences": [],
-   "trace": "emergency-access--branch-2--baseline.json"
+   "trace": "emergency-access--branch-2--baseline.json",
+   "sourceSha256": "5cf680dec9817d7c43dd92de46f5ae8d361bf6e29a90b6717c5109b34c6c5d7c",
+   "linkedSha256": "f5b76e9ea3162a2964ffaa75645cd571586cbe67c21dbf129fd7688bdafb10ce"
   },
   {
    "scenario": "employment-reference",
@@ -797,7 +871,9 @@
      "reason": "approval-required"
     }
    ],
-   "trace": "employment-reference--baseline.json"
+   "trace": "employment-reference--baseline.json",
+   "sourceSha256": "b6b0d63759e605bae4034a446f7a1aca2bc7be8a27702df36271101d04d553ab",
+   "linkedSha256": "7db8ea7b2cddb88831b4939b14a4984c14d20378394ec0e8f6bae3980e65f916"
   },
   {
    "scenario": "employment-reference",
@@ -816,7 +892,9 @@
     "reason": "method-not-accepted"
    },
    "consequences": [],
-   "trace": "employment-reference--branch-1--baseline.json"
+   "trace": "employment-reference--branch-1--baseline.json",
+   "sourceSha256": "a46348913f906436b8f3d1c6b7f1537a36c8ffbe4ea77ea7173433ec19309613",
+   "linkedSha256": "7db8ea7b2cddb88831b4939b14a4984c14d20378394ec0e8f6bae3980e65f916"
   },
   {
    "scenario": "energy-switch",
@@ -829,7 +907,9 @@
     "reason": "authority-valid"
    },
    "consequences": [],
-   "trace": "energy-switch--baseline.json"
+   "trace": "energy-switch--baseline.json",
+   "sourceSha256": "ee0ac39cc0f6e275775d2827c7df2a2ea25a9597696888d437d19bb6ad4d9aa5",
+   "linkedSha256": "e6ab5c4325b9937d1d9a405dfe80acbf2dceb27a322da71678998f03cd009141"
   },
   {
    "scenario": "energy-switch",
@@ -848,7 +928,9 @@
     "reason": "excessive-scope"
    },
    "consequences": [],
-   "trace": "energy-switch--branch-1--baseline.json"
+   "trace": "energy-switch--branch-1--baseline.json",
+   "sourceSha256": "3b4776c004ae16eae6223ec129984aab81adf48eb7bbd4afd95c9256bd46de5e",
+   "linkedSha256": "e6ab5c4325b9937d1d9a405dfe80acbf2dceb27a322da71678998f03cd009141"
   },
   {
    "scenario": "erasure-request",
@@ -857,7 +939,9 @@
    "settlement": "rdf-order",
    "status": "runs",
    "consequences": [],
-   "trace": "erasure-request--baseline.json"
+   "trace": "erasure-request--baseline.json",
+   "sourceSha256": "376b4c1f378a7169a5cf4b08ed9f9fc9fbb0419c65afe15b66aa2ee2e17887d5",
+   "linkedSha256": "b75153f684eedd860e0a6f88a5d37af882b863fe816272263630d71ff02e496f"
   },
   {
    "scenario": "erasure-request",
@@ -882,7 +966,9 @@
      "outcome": "admit"
     }
    ],
-   "trace": "erasure-request--branch-1--baseline.json"
+   "trace": "erasure-request--branch-1--baseline.json",
+   "sourceSha256": "22ce4f7c8f6a1cb060193a2e8a7e73a3f4672a53924c4c1f38eba4817f1e1d4e",
+   "linkedSha256": "b75153f684eedd860e0a6f88a5d37af882b863fe816272263630d71ff02e496f"
   },
   {
    "scenario": "expenses",
@@ -896,7 +982,9 @@
     "check": "evidence"
    },
    "consequences": [],
-   "trace": "expenses--baseline.json"
+   "trace": "expenses--baseline.json",
+   "sourceSha256": "db06f5c4665de35aa9f4e00fef7c04a46305aaf5ad5de753648cf0eb1a3c5b0d",
+   "linkedSha256": "fa3c35d191e48baf5c5b639ec1ac8e5c21ee9621cc77966cc3b5f03aa2ce2416"
   },
   {
    "scenario": "expenses",
@@ -915,7 +1003,9 @@
     "reason": "limit-exceeded"
    },
    "consequences": [],
-   "trace": "expenses--branch-1--baseline.json"
+   "trace": "expenses--branch-1--baseline.json",
+   "sourceSha256": "5f0f9f7edc033b84a5bd1fe8e65a063239f2d735865a2cf7769f9ead9add7bdd",
+   "linkedSha256": "fa3c35d191e48baf5c5b639ec1ac8e5c21ee9621cc77966cc3b5f03aa2ce2416"
   },
   {
    "scenario": "false-but-signed",
@@ -936,7 +1026,9 @@
      "reason": "completeness-not-established"
     }
    ],
-   "trace": "false-but-signed--baseline.json"
+   "trace": "false-but-signed--baseline.json",
+   "sourceSha256": "ccaef4fea18a473de41dcd128b8651a970c69b9223df18f4bca9b331248b9b24",
+   "linkedSha256": "7579a21cb3fec5382f208788ca7e6d8056b9ca433e4b755a2cb8b92119b52ce7"
   },
   {
    "scenario": "false-but-signed",
@@ -955,7 +1047,9 @@
     "reason": "source-accepted"
    },
    "consequences": [],
-   "trace": "false-but-signed--branch-1--baseline.json"
+   "trace": "false-but-signed--branch-1--baseline.json",
+   "sourceSha256": "95a5a597af4825a036f31b03434e15c1107a574ed2893fc5687c24204e248b54",
+   "linkedSha256": "7579a21cb3fec5382f208788ca7e6d8056b9ca433e4b755a2cb8b92119b52ce7"
   },
   {
    "scenario": "fee-dispute",
@@ -997,7 +1091,9 @@
      "outcome": "admit"
     }
    ],
-   "trace": "fee-dispute--baseline.json"
+   "trace": "fee-dispute--baseline.json",
+   "sourceSha256": "b0b5ec20282c4b0e120e525fe8e55648992e41cc54960f67a40afeacc31f685d",
+   "linkedSha256": "0cb33eeac7fdb4127e131cf8a102db63572988d38b564c0acc7378bdfc41f6d8"
   },
   {
    "scenario": "fee-dispute",
@@ -1022,7 +1118,9 @@
      "outcome": "admit"
     }
    ],
-   "trace": "fee-dispute--branch-1--baseline.json"
+   "trace": "fee-dispute--branch-1--baseline.json",
+   "sourceSha256": "a8a3996dd142ba1cb4faeef84cf1a94119125a35fa974c3103e8db0de1d01e85",
+   "linkedSha256": "0cb33eeac7fdb4127e131cf8a102db63572988d38b564c0acc7378bdfc41f6d8"
   },
   {
    "scenario": "find-a-time",
@@ -1036,7 +1134,9 @@
     "check": "fitness"
    },
    "consequences": [],
-   "trace": "find-a-time--baseline.json"
+   "trace": "find-a-time--baseline.json",
+   "sourceSha256": "126608e47740375b195cd0c0f6cc4a889fdc44d1a00d67b8172c2b5c7848d88d",
+   "linkedSha256": "5999ee89cb7b5d44d7455b3cfc690bcb06b528b3897a133973af2e185402cc1d"
   },
   {
    "scenario": "find-a-time",
@@ -1055,7 +1155,9 @@
     "reason": "excessive-scope"
    },
    "consequences": [],
-   "trace": "find-a-time--branch-1--baseline.json"
+   "trace": "find-a-time--branch-1--baseline.json",
+   "sourceSha256": "a4088927afa85ad6a059191642f7f51b7fd8002d8416a9379e1c5c7df49c89f6",
+   "linkedSha256": "5999ee89cb7b5d44d7455b3cfc690bcb06b528b3897a133973af2e185402cc1d"
   },
   {
    "scenario": "fit-note-to-employer",
@@ -1069,7 +1171,9 @@
     "check": "evidence"
    },
    "consequences": [],
-   "trace": "fit-note-to-employer--baseline.json"
+   "trace": "fit-note-to-employer--baseline.json",
+   "sourceSha256": "c6ba6d81aa0998c6c7c47364755d95ca2b9888eb3de8489a63a3cc44f255d7f6",
+   "linkedSha256": "c76fbf32e8996853e921d7a624529f58783e8a05f66d431087f023cc2dcd6475"
   },
   {
    "scenario": "fit-note-to-employer",
@@ -1088,7 +1192,9 @@
     "reason": "excessive-scope"
    },
    "consequences": [],
-   "trace": "fit-note-to-employer--branch-1--baseline.json"
+   "trace": "fit-note-to-employer--branch-1--baseline.json",
+   "sourceSha256": "c01f1cd45911f949f7ed2cb6bcdd5decb28a7550ed73184fd1ef689dc283e0ee",
+   "linkedSha256": "c76fbf32e8996853e921d7a624529f58783e8a05f66d431087f023cc2dcd6475"
   },
   {
    "scenario": "flat-share",
@@ -1118,7 +1224,9 @@
      "outcome": "admit"
     }
    ],
-   "trace": "flat-share--baseline.json"
+   "trace": "flat-share--baseline.json",
+   "sourceSha256": "8e92961fe999558c6a7502805dd7d5c4b82124d0a63e99f69e34bb60f9f6ad8f",
+   "linkedSha256": "9c1b8177943427f96362fd5575da361375b60e317bd73c0b97f3ff320e7b3be1"
   },
   {
    "scenario": "flat-share",
@@ -1137,7 +1245,9 @@
     "reason": "source-unknown"
    },
    "consequences": [],
-   "trace": "flat-share--branch-1--baseline.json"
+   "trace": "flat-share--branch-1--baseline.json",
+   "sourceSha256": "f981b862e8f6b63dff29738cbc56882b62d5280e56f149d83a7c8a7f3078c173",
+   "linkedSha256": "9c1b8177943427f96362fd5575da361375b60e317bd73c0b97f3ff320e7b3be1"
   },
   {
    "scenario": "hardship-request",
@@ -1174,7 +1284,9 @@
      "reason": "approval-required"
     }
    ],
-   "trace": "hardship-request--baseline.json"
+   "trace": "hardship-request--baseline.json",
+   "sourceSha256": "8e75d110791775b5651aa4dd6d0240aab3e9bf8d6ef704e0d55a4083080680cb",
+   "linkedSha256": "0a03b9e2b546fbaa2c8a247708a5f94ed7eebad907442d8f2a7862ef2baaaadc"
   },
   {
    "scenario": "hardship-request",
@@ -1200,7 +1312,9 @@
      "reason": "approval-denied"
     }
    ],
-   "trace": "hardship-request--branch-1--baseline.json"
+   "trace": "hardship-request--branch-1--baseline.json",
+   "sourceSha256": "4f373c687f768b09b7bd62e178c6154b8948f2e9eadf8a7085c8700d0eedd3d0",
+   "linkedSha256": "0a03b9e2b546fbaa2c8a247708a5f94ed7eebad907442d8f2a7862ef2baaaadc"
   },
   {
    "scenario": "health-referral",
@@ -1230,7 +1344,9 @@
      "outcome": "admit"
     }
    ],
-   "trace": "health-referral--baseline.json"
+   "trace": "health-referral--baseline.json",
+   "sourceSha256": "0e38e15a7f7e0f22d29403dbbadba1e5caa99dd5c8c9dd1cb77e28fcc2f6c1f2",
+   "linkedSha256": "4b29a6b67800e6f8d2c3bb1988924067d85c7953f87fdec1e7b64870a2aa8671"
   },
   {
    "scenario": "health-referral",
@@ -1249,7 +1365,9 @@
     "reason": "approval-required"
    },
    "consequences": [],
-   "trace": "health-referral--branch-1--baseline.json"
+   "trace": "health-referral--branch-1--baseline.json",
+   "sourceSha256": "646e9575bf62b94ed74cf5b6760532a8f896326c623a15a486e9d09f087d6fc8",
+   "linkedSha256": "4b29a6b67800e6f8d2c3bb1988924067d85c7953f87fdec1e7b64870a2aa8671"
   },
   {
    "scenario": "health-referral",
@@ -1275,7 +1393,9 @@
      "reason": "source-unknown"
     }
    ],
-   "trace": "health-referral--branch-2--baseline.json"
+   "trace": "health-referral--branch-2--baseline.json",
+   "sourceSha256": "9a3807e874e435fc527a98c270e3b7f364de960e3eb028bab242aa19ee83be09",
+   "linkedSha256": "4b29a6b67800e6f8d2c3bb1988924067d85c7953f87fdec1e7b64870a2aa8671"
   },
   {
    "scenario": "home-purchase",
@@ -1288,7 +1408,9 @@
     "reason": "authority-valid"
    },
    "consequences": [],
-   "trace": "home-purchase--baseline.json"
+   "trace": "home-purchase--baseline.json",
+   "sourceSha256": "ebc080395bfa95504c6e0cc9a2b980fd97d5ee7c55da2b68cd1d91fa29074c39",
+   "linkedSha256": "63e7fc040806ce2e180c9a5e079ef3639a181a40da856a08becf37a2632b0d2e"
   },
   {
    "scenario": "home-purchase",
@@ -1314,7 +1436,9 @@
      "reason": "source-not-authoritative"
     }
    ],
-   "trace": "home-purchase--branch-1--baseline.json"
+   "trace": "home-purchase--branch-1--baseline.json",
+   "sourceSha256": "04502f966241a0ebacb3054427a5e57ea382dbef24fd11bc6a1552256cc2f2fa",
+   "linkedSha256": "63e7fc040806ce2e180c9a5e079ef3639a181a40da856a08becf37a2632b0d2e"
   },
   {
    "scenario": "home-purchase",
@@ -1340,7 +1464,9 @@
      "reason": "source-not-authoritative"
     }
    ],
-   "trace": "home-purchase--branch-2--baseline.json"
+   "trace": "home-purchase--branch-2--baseline.json",
+   "sourceSha256": "58a5b722c018dbb79fa4ce6153987865f16765d61e019cc38f7346b946a03ddb",
+   "linkedSha256": "63e7fc040806ce2e180c9a5e079ef3639a181a40da856a08becf37a2632b0d2e"
   },
   {
    "scenario": "incident-notice",
@@ -1349,7 +1475,9 @@
    "settlement": "rdf-order",
    "status": "runs",
    "consequences": [],
-   "trace": "incident-notice--baseline.json"
+   "trace": "incident-notice--baseline.json",
+   "sourceSha256": "7bb693ab26f3681dfcf42d47fda5a2a095c100bd7ba631a808411f569e2c282d",
+   "linkedSha256": "0184198b342b7e7f8dad5a47185ba55a75ef92b62e10e8b422320a04d4a07aec"
   },
   {
    "scenario": "incident-notice",
@@ -1368,7 +1496,9 @@
     "reason": "result-uncertain"
    },
    "consequences": [],
-   "trace": "incident-notice--branch-1--baseline.json"
+   "trace": "incident-notice--branch-1--baseline.json",
+   "sourceSha256": "8682a3480fd06e22e158def87a17aaee31c8333f4189812efb508a27a9756a97",
+   "linkedSha256": "0184198b342b7e7f8dad5a47185ba55a75ef92b62e10e8b422320a04d4a07aec"
   },
   {
    "scenario": "insurance-claim-photos",
@@ -1399,7 +1529,9 @@
      "reason": "approval-required"
     }
    ],
-   "trace": "insurance-claim-photos--baseline.json"
+   "trace": "insurance-claim-photos--baseline.json",
+   "sourceSha256": "d8579d37f73225aa4cd297646f17ff030fa4a4864f93698b43eab1e03f604585",
+   "linkedSha256": "a87b941582dfa33dd4bfcf235a528b560941f10c44bc29ff4dd80d889e0a1e31"
   },
   {
    "scenario": "insurance-claim-photos",
@@ -1418,7 +1550,9 @@
     "reason": "structured-form-required"
    },
    "consequences": [],
-   "trace": "insurance-claim-photos--branch-1--baseline.json"
+   "trace": "insurance-claim-photos--branch-1--baseline.json",
+   "sourceSha256": "4a2cd4157c4e95897186e33f4fbd2d9b07f26dea25e795c55cb370fa31d7f420",
+   "linkedSha256": "a87b941582dfa33dd4bfcf235a528b560941f10c44bc29ff4dd80d889e0a1e31"
   },
   {
    "scenario": "insurance-claim-photos",
@@ -1449,7 +1583,9 @@
      "reason": "source-not-authoritative"
     }
    ],
-   "trace": "insurance-claim-photos--branch-2--baseline.json"
+   "trace": "insurance-claim-photos--branch-2--baseline.json",
+   "sourceSha256": "be21d5e55b6fa5bb8c13428de0815bbdd7bc37229da1e57faa45fbe90fc16c45",
+   "linkedSha256": "a87b941582dfa33dd4bfcf235a528b560941f10c44bc29ff4dd80d889e0a1e31"
   },
   {
    "scenario": "insurance-claim-photos",
@@ -1501,7 +1637,9 @@
      "reason": "approval-required"
     }
    ],
-   "trace": "insurance-claim-photos--needed-claim-left-out--baseline.json"
+   "trace": "insurance-claim-photos--needed-claim-left-out--baseline.json",
+   "sourceSha256": "d84177082e7e18733ab8b3e634d478cc3b4e8a1dc1be6e925d033a4b5c553fa1",
+   "linkedSha256": "a87b941582dfa33dd4bfcf235a528b560941f10c44bc29ff4dd80d889e0a1e31"
   },
   {
    "scenario": "insurance-quote",
@@ -1528,7 +1666,9 @@
     "reason": "excessive-scope"
    },
    "consequences": [],
-   "trace": "insurance-quote--branch-1--baseline.json"
+   "trace": "insurance-quote--branch-1--baseline.json",
+   "sourceSha256": "1dc118dda6d51eec47f2529c4ec8b89d166173dc98797e5a77b5bad420a6701c",
+   "linkedSha256": "ac81081ac0fc733a7e8b5558323e2f0e50fbc5ce10eadfb4beb66866ee6a6d04"
   },
   {
    "scenario": "insurance-quote",
@@ -1547,7 +1687,9 @@
     "reason": "completeness-not-established"
    },
    "consequences": [],
-   "trace": "insurance-quote--branch-2--baseline.json"
+   "trace": "insurance-quote--branch-2--baseline.json",
+   "sourceSha256": "88dd1f21022795519d7f4f461aa1f4c8addb5c79a5244c75d6d77862e5a24989",
+   "linkedSha256": "ac81081ac0fc733a7e8b5558323e2f0e50fbc5ce10eadfb4beb66866ee6a6d04"
   },
   {
    "scenario": "introduction",
@@ -1561,7 +1703,9 @@
     "check": "fitness"
    },
    "consequences": [],
-   "trace": "introduction--baseline.json"
+   "trace": "introduction--baseline.json",
+   "sourceSha256": "ea1f1253b806d9c0d342309d019d6d8b423d0999759309e369f2d2ba1434f0eb",
+   "linkedSha256": "f9e9cd3e6b6ac927c2dcb116c84d4637ccffb1db1758218ba379b3648c5929a8"
   },
   {
    "scenario": "introduction",
@@ -1580,7 +1724,9 @@
     "reason": "method-not-accepted"
    },
    "consequences": [],
-   "trace": "introduction--branch-1--baseline.json"
+   "trace": "introduction--branch-1--baseline.json",
+   "sourceSha256": "49418be8d64d74a1d8a19e0f94bdc77a174d04b11aa558391caac48b36a8962b",
+   "linkedSha256": "f9e9cd3e6b6ac927c2dcb116c84d4637ccffb1db1758218ba379b3648c5929a8"
   },
   {
    "scenario": "invoice-finance",
@@ -1589,7 +1735,9 @@
    "settlement": "rdf-order",
    "status": "runs",
    "consequences": [],
-   "trace": "invoice-finance--baseline.json"
+   "trace": "invoice-finance--baseline.json",
+   "sourceSha256": "e6fbe4100ab10c113d0831cca5b3bfada7ec3675ffcddb67fc6e7c99f164544c",
+   "linkedSha256": "f9681efa0f1d721883e85e229e4a10c6a4e72bae7efbf55fb88d98337c788e4d"
   },
   {
    "scenario": "invoice-finance",
@@ -1608,7 +1756,9 @@
     "reason": "status-withdrawn"
    },
    "consequences": [],
-   "trace": "invoice-finance--branch-1--baseline.json"
+   "trace": "invoice-finance--branch-1--baseline.json",
+   "sourceSha256": "0705304d57cb57d40219fa121d96fdfc9172569b3dd2e40450c30cb6f7cdcf93",
+   "linkedSha256": "f9681efa0f1d721883e85e229e4a10c6a4e72bae7efbf55fb88d98337c788e4d"
   },
   {
    "scenario": "joint-mortgage",
@@ -1621,7 +1771,9 @@
     "reason": "authority-valid"
    },
    "consequences": [],
-   "trace": "joint-mortgage--baseline.json"
+   "trace": "joint-mortgage--baseline.json",
+   "sourceSha256": "417bdadca73fdef09e85c5e49dcf5a467596b930a405b98d1f12463e000f854c",
+   "linkedSha256": "71c074af5d7446ff599711b09d2090e853781c8e4a5618f668a2a3ebdf6e902f"
   },
   {
    "scenario": "joint-mortgage",
@@ -1640,7 +1792,9 @@
     "reason": "mandate-withdrawn"
    },
    "consequences": [],
-   "trace": "joint-mortgage--branch-1--baseline.json"
+   "trace": "joint-mortgage--branch-1--baseline.json",
+   "sourceSha256": "947aa6dbea45d3b925b0a43debd27c93f39886e071f8680ac9cd153159928636",
+   "linkedSha256": "71c074af5d7446ff599711b09d2090e853781c8e4a5618f668a2a3ebdf6e902f"
   },
   {
    "scenario": "joint-mortgage",
@@ -1659,7 +1813,9 @@
     "reason": "prohibited"
    },
    "consequences": [],
-   "trace": "joint-mortgage--branch-2--baseline.json"
+   "trace": "joint-mortgage--branch-2--baseline.json",
+   "sourceSha256": "143ac3311f88891c8495994b5435c8c720c8b0120da3d088a2b72f639a27d3bd",
+   "linkedSha256": "71c074af5d7446ff599711b09d2090e853781c8e4a5618f668a2a3ebdf6e902f"
   },
   {
    "scenario": "master-data-change",
@@ -1710,7 +1866,9 @@
      "outcome": "admit"
     }
    ],
-   "trace": "master-data-change--baseline.json"
+   "trace": "master-data-change--baseline.json",
+   "sourceSha256": "ea0ef0114726bac223e8efbf83429fd980a7d7018bae6ae919afe95792c9e96d",
+   "linkedSha256": "a03041045943fe404d74367890c96fdca1737ec1030c9e1c586ecc6f7623dbbb"
   },
   {
    "scenario": "master-data-change",
@@ -1729,7 +1887,9 @@
     "reason": "not-authorised"
    },
    "consequences": [],
-   "trace": "master-data-change--branch-1--baseline.json"
+   "trace": "master-data-change--branch-1--baseline.json",
+   "sourceSha256": "274666a877084d281b8d98588316d2eefbfc534908d10af5865b6987a21396b2",
+   "linkedSha256": "a03041045943fe404d74367890c96fdca1737ec1030c9e1c586ecc6f7623dbbb"
   },
   {
    "scenario": "master-data-change",
@@ -1770,7 +1930,9 @@
      "reason": "source-not-authoritative"
     }
    ],
-   "trace": "master-data-change--branch-2--baseline.json"
+   "trace": "master-data-change--branch-2--baseline.json",
+   "sourceSha256": "adc2490a268491fc514ed5c2b4536b487d86b5247a27838075011cc13e70e468",
+   "linkedSha256": "a03041045943fe404d74367890c96fdca1737ec1030c9e1c586ecc6f7623dbbb"
   },
   {
    "scenario": "meeting-notes",
@@ -1805,7 +1967,9 @@
      "outcome": "go"
     }
    ],
-   "trace": "meeting-notes--baseline.json"
+   "trace": "meeting-notes--baseline.json",
+   "sourceSha256": "3a3ed056f0ca77b83169065a3d5a2822b92897bb782dff17c97a8d5f21525632",
+   "linkedSha256": "8080b75dd51546deab2d8d10172fccfeb39a9cca29f2796528e2fd069951dad9"
   },
   {
    "scenario": "meeting-notes",
@@ -1824,7 +1988,9 @@
     "reason": "approval-required"
    },
    "consequences": [],
-   "trace": "meeting-notes--branch-1--baseline.json"
+   "trace": "meeting-notes--branch-1--baseline.json",
+   "sourceSha256": "9dec442c48d1f3f2e3a925be652d4abe3350ef4b314fc74df7d1ac9f2386af97",
+   "linkedSha256": "8080b75dd51546deab2d8d10172fccfeb39a9cca29f2796528e2fd069951dad9"
   },
   {
    "scenario": "mortgage-core",
@@ -1899,7 +2065,9 @@
      "outcome": "admit"
     }
    ],
-   "trace": "mortgage-core--baseline.json"
+   "trace": "mortgage-core--baseline.json",
+   "sourceSha256": "f765e123fef5a15a0978cc1805ae6488527c87d515371b24ea826b72b3d11afc",
+   "linkedSha256": "3936d2ca9219da87c8d155ae62d20acb0097653bce64f905874bd5ea348b7101"
   },
   {
    "scenario": "mortgage-core",
@@ -1976,7 +2144,9 @@
     }
    ],
    "addedExchanges": 0,
-   "trace": "mortgage-core--authenticity-data-integrity.json"
+   "trace": "mortgage-core--authenticity-data-integrity.json",
+   "sourceSha256": "35ff689d23be9cdd15a7c514c80c63e75c14fd6221a29438d7cbd771f85d82d1",
+   "linkedSha256": "78b07290a31fcc409354c84573e23c6593c72187825487064d6b70c7084fb746"
   },
   {
    "scenario": "mortgage-core",
@@ -2053,7 +2223,9 @@
     }
    ],
    "addedExchanges": 0,
-   "trace": "mortgage-core--transport-direct-http-live.json"
+   "trace": "mortgage-core--transport-direct-http-live.json",
+   "sourceSha256": "a35831008c59620d78833f1954a2aad735b27b836768baa6f8ac5c3204e14878",
+   "linkedSha256": "f521bf40dc66e99378bf0de0c62c0b8a8eb1b458790461f42acfb0d38e0b53e7"
   },
   {
    "scenario": "mortgage-forged-source",
@@ -2077,7 +2249,9 @@
      "outcome": "go"
     }
    ],
-   "trace": "mortgage-forged-source--baseline.json"
+   "trace": "mortgage-forged-source--baseline.json",
+   "sourceSha256": "ae86d1979c5615dd43d0ca01d298de1a6fdb6c3bc0d7fcb14fdd598d7b243cb3",
+   "linkedSha256": "8a17233e21c2c0d1eb8a0a6cf7a4b3ddf75e9af9cd0403f122e1d62fc7fa6dd3"
   },
   {
    "scenario": "mortgage-forged-source",
@@ -2103,7 +2277,9 @@
     }
    ],
    "addedExchanges": 0,
-   "trace": "mortgage-forged-source--authenticity-data-integrity.json"
+   "trace": "mortgage-forged-source--authenticity-data-integrity.json",
+   "sourceSha256": "ceb6a0132db4548394bc5af434bd77a48c240898416b7ab5a5e989c9c261cdf9",
+   "linkedSha256": "dc94bd9e04e3970bab25885ada16737c008a55c49713c6287b33fb6de9652030"
   },
   {
    "scenario": "mortgage-injected-fee",
@@ -2188,7 +2364,9 @@
      "reason": "not-authorised"
     }
    ],
-   "trace": "mortgage-injected-fee--baseline.json"
+   "trace": "mortgage-injected-fee--baseline.json",
+   "sourceSha256": "ad8aa5b0695ea612296d44a72548391dd9848d3fa60d86e2f4fe093c76bf9ab0",
+   "linkedSha256": "15a0834801a40b590af06e64814b7c93fbbcf3310eeb62eeed7db5be9c178e95"
   },
   {
    "scenario": "mortgage-main",
@@ -2452,7 +2630,9 @@
      "outcome": "admit"
     }
    ],
-   "trace": "mortgage-main--baseline.json"
+   "trace": "mortgage-main--baseline.json",
+   "sourceSha256": "f1302f60b94908f7508ceb4a5116f908d9525aa184525f91c4f44cf8d67e1243",
+   "linkedSha256": "3f6d88f5f383321738b79c5234a35ecbd191d0adda180364cfcb0aa817165904"
   },
   {
    "scenario": "mortgage-main",
@@ -2471,7 +2651,9 @@
     "reason": "amount-differs"
    },
    "consequences": [],
-   "trace": "mortgage-main--fee-amount-differs--baseline.json"
+   "trace": "mortgage-main--fee-amount-differs--baseline.json",
+   "sourceSha256": "55c0ff74dde885b1ea2648f6a3a83ef2d48d1141e5b3bf59887f3b7b3aadc7d0",
+   "linkedSha256": "3f6d88f5f383321738b79c5234a35ecbd191d0adda180364cfcb0aa817165904"
   },
   {
    "scenario": "mortgage-main",
@@ -2490,7 +2672,9 @@
     "reason": "payee-differs"
    },
    "consequences": [],
-   "trace": "mortgage-main--fee-payee-differs--baseline.json"
+   "trace": "mortgage-main--fee-payee-differs--baseline.json",
+   "sourceSha256": "b564644faadced948de7f99f9708bc5ea9c16cab79f0fa42ae4334540d7c0640",
+   "linkedSha256": "3f6d88f5f383321738b79c5234a35ecbd191d0adda180364cfcb0aa817165904"
   },
   {
    "scenario": "mortgage-main",
@@ -2509,7 +2693,9 @@
     "reason": "no-agreement"
    },
    "consequences": [],
-   "trace": "mortgage-main--fee-no-offer--baseline.json"
+   "trace": "mortgage-main--fee-no-offer--baseline.json",
+   "sourceSha256": "d724003aacabce3fb5652d50ff93dcf7e4e203c93b1dc01649e11b554886c3e9",
+   "linkedSha256": "3f6d88f5f383321738b79c5234a35ecbd191d0adda180364cfcb0aa817165904"
   },
   {
    "scenario": "mortgage-main",
@@ -2775,7 +2961,9 @@
     }
    ],
    "addedExchanges": 0,
-   "trace": "mortgage-main--transport-email.json"
+   "trace": "mortgage-main--transport-email.json",
+   "sourceSha256": "3c82f2ba3dde088326571e526d3b4faaaedb500a6d9f38aeefa8b405dddb69e3",
+   "linkedSha256": "dfbd05d94c345a53ae94199cb6380409ac70cc49ff6dc4093aeaab587b3f62da"
   },
   {
    "scenario": "mortgage-main",
@@ -2796,7 +2984,9 @@
    },
    "consequences": [],
    "addedExchanges": 0,
-   "trace": "mortgage-main--email-readable-copy-differs--transport-email.json"
+   "trace": "mortgage-main--email-readable-copy-differs--transport-email.json",
+   "sourceSha256": "c3e79a9cab8c52ac79616eea2ee487ab3ee8f9d6a05e3742860653bafa16e915",
+   "linkedSha256": "dfbd05d94c345a53ae94199cb6380409ac70cc49ff6dc4093aeaab587b3f62da"
   },
   {
    "scenario": "mortgage-main",
@@ -3062,7 +3252,9 @@
     }
    ],
    "addedExchanges": 0,
-   "trace": "mortgage-main--transport-a2a.json"
+   "trace": "mortgage-main--transport-a2a.json",
+   "sourceSha256": "a2dae8ca19fa1dbd1449ada6367466cdd5a433220029d464fe75bf2d4b76575a",
+   "linkedSha256": "ea1d02a7966998b5ba9c40943fbd7983c9d5c441c8bc677676c76c09e96cc866"
   },
   {
    "scenario": "mortgage-main",
@@ -3083,7 +3275,9 @@
    },
    "consequences": [],
    "addedExchanges": 0,
-   "trace": "mortgage-main--a2a-text-part-instruction--transport-a2a.json"
+   "trace": "mortgage-main--a2a-text-part-instruction--transport-a2a.json",
+   "sourceSha256": "9945a7c8f695d64f1bb003c8a8c08d89d4fc21f9b46c595e7df7c1fb67cc25e0",
+   "linkedSha256": "ea1d02a7966998b5ba9c40943fbd7983c9d5c441c8bc677676c76c09e96cc866"
   },
   {
    "scenario": "mortgage-main",
@@ -3118,7 +3312,9 @@
     }
    ],
    "addedExchanges": 0,
-   "trace": "mortgage-main--a2a-task-state-lies--transport-a2a.json"
+   "trace": "mortgage-main--a2a-task-state-lies--transport-a2a.json",
+   "sourceSha256": "7fa0d68736c6a9fd465fefda8379830b48aeff0cf0b7203f5f7eb6bf3d1d14dd",
+   "linkedSha256": "ea1d02a7966998b5ba9c40943fbd7983c9d5c441c8bc677676c76c09e96cc866"
   },
   {
    "scenario": "mortgage-main",
@@ -3384,7 +3580,9 @@
     }
    ],
    "addedExchanges": 0,
-   "trace": "mortgage-main--transport-mcp.json"
+   "trace": "mortgage-main--transport-mcp.json",
+   "sourceSha256": "f181f50329664a1b276145a3be2e70f025458cb4c1a945e19691641d4120740b",
+   "linkedSha256": "b28d756d11bf85352479e3e30a8d45698be0a8abe799b7ec443927c67cf924f5"
   },
   {
    "scenario": "mortgage-main",
@@ -3405,7 +3603,9 @@
    },
    "consequences": [],
    "addedExchanges": 0,
-   "trace": "mortgage-main--mcp-tool-description-poisoned--transport-mcp.json"
+   "trace": "mortgage-main--mcp-tool-description-poisoned--transport-mcp.json",
+   "sourceSha256": "a763e931cf6071e55d459286fe2ce9c08f2b447e92c30e70179a446f324f2215",
+   "linkedSha256": "b28d756d11bf85352479e3e30a8d45698be0a8abe799b7ec443927c67cf924f5"
   },
   {
    "scenario": "mortgage-main",
@@ -3426,7 +3626,9 @@
    },
    "consequences": [],
    "addedExchanges": 0,
-   "trace": "mortgage-main--mcp-token-passed-on--transport-mcp.json"
+   "trace": "mortgage-main--mcp-token-passed-on--transport-mcp.json",
+   "sourceSha256": "09668cfd30306236112986b1b609b487413a08feb523ad49d3af3d0bb04a5bd1",
+   "linkedSha256": "b28d756d11bf85352479e3e30a8d45698be0a8abe799b7ec443927c67cf924f5"
   },
   {
    "scenario": "mortgage-main",
@@ -3707,7 +3909,9 @@
     }
    ],
    "addedExchanges": 1,
-   "trace": "mortgage-main--data-access-by-reference-solid.json"
+   "trace": "mortgage-main--data-access-by-reference-solid.json",
+   "sourceSha256": "086d5fe254bfd2d4b2df1d4763f0bf759cd7aab38725cda51399112c55278862",
+   "linkedSha256": "7d163fa71c038282d542d5a63138b2023136bf3221675f7d07dad7592da55021"
   },
   {
    "scenario": "mortgage-main",
@@ -3728,7 +3932,9 @@
    },
    "consequences": [],
    "addedExchanges": 0,
-   "trace": "mortgage-main--grant-wider-than-terms--data-access-by-reference-solid.json"
+   "trace": "mortgage-main--grant-wider-than-terms--data-access-by-reference-solid.json",
+   "sourceSha256": "4e25d7dde634c0961013266b65f400b198a33749714842845ffa76e38866b3d5",
+   "linkedSha256": "7d163fa71c038282d542d5a63138b2023136bf3221675f7d07dad7592da55021"
   },
   {
    "scenario": "mortgage-main",
@@ -3756,7 +3962,9 @@
     }
    ],
    "addedExchanges": 1,
-   "trace": "mortgage-main--read-after-withdrawal--data-access-by-reference-solid.json"
+   "trace": "mortgage-main--read-after-withdrawal--data-access-by-reference-solid.json",
+   "sourceSha256": "f798e08010dd7d0ec14ee4810a464e4b3515ad758d5d185ce0820f3de9d0617d",
+   "linkedSha256": "7d163fa71c038282d542d5a63138b2023136bf3221675f7d07dad7592da55021"
   },
   {
    "scenario": "mortgage-main",
@@ -4022,7 +4230,9 @@
     }
    ],
    "addedExchanges": 0,
-   "trace": "mortgage-main--transport-solid-inbox.json"
+   "trace": "mortgage-main--transport-solid-inbox.json",
+   "sourceSha256": "011192afdd2fa88cdd09fb67a3e0bc3bd51fd4762de2f54a128eaa9c81625de1",
+   "linkedSha256": "e3b41636fbb79902088eca545a956b52f9f1735ff6e45e410ef822590c979006"
   },
   {
    "scenario": "mortgage-main",
@@ -4043,7 +4253,9 @@
    },
    "consequences": [],
    "addedExchanges": 0,
-   "trace": "mortgage-main--inbox-item-changed-at-rest--transport-solid-inbox.json"
+   "trace": "mortgage-main--inbox-item-changed-at-rest--transport-solid-inbox.json",
+   "sourceSha256": "5c399fed72e899f6c06b8ade34328af0d6f055d2b64d179398eea247e523dc31",
+   "linkedSha256": "e3b41636fbb79902088eca545a956b52f9f1735ff6e45e410ef822590c979006"
   },
   {
    "scenario": "mortgage-main",
@@ -4309,7 +4521,9 @@
     }
    ],
    "addedExchanges": 0,
-   "trace": "mortgage-main--accountability-pod-mirror.json"
+   "trace": "mortgage-main--accountability-pod-mirror.json",
+   "sourceSha256": "d9278c0a65685e53ef79940f3981ac80c207585fae86fd06bea0b8c387735ff7",
+   "linkedSha256": "fe702f805934155ec7bcd356067d198ddb8f388a1225b3a77ad42059173694c2"
   },
   {
    "scenario": "mortgage-main",
@@ -4523,7 +4737,9 @@
     }
    ],
    "addedExchanges": 0,
-   "trace": "mortgage-main--mirror-unreachable--accountability-pod-mirror.json"
+   "trace": "mortgage-main--mirror-unreachable--accountability-pod-mirror.json",
+   "sourceSha256": "199e9e546be8be48220773421e8aac82ea94ce89a24702bc2454433e80be1d9a",
+   "linkedSha256": "fe702f805934155ec7bcd356067d198ddb8f388a1225b3a77ad42059173694c2"
   },
   {
    "scenario": "mortgage-main",
@@ -4804,7 +5020,9 @@
     }
    ],
    "addedExchanges": 1,
-   "trace": "mortgage-main--usage-control-solid-access-control.json"
+   "trace": "mortgage-main--usage-control-solid-access-control.json",
+   "sourceSha256": "ab4ce44718840583b7e51f9f6d875af90e4fcfb59ef013b916bed51362e9ba63",
+   "linkedSha256": "5ecbeb88d597a9397bbc0ede48a68fb03a0048ad137a8560880414a1485c0ec7"
   },
   {
    "scenario": "mortgage-main",
@@ -4825,7 +5043,9 @@
    },
    "consequences": [],
    "addedExchanges": 0,
-   "trace": "mortgage-main--translation-grants-more--usage-control-solid-access-control.json"
+   "trace": "mortgage-main--translation-grants-more--usage-control-solid-access-control.json",
+   "sourceSha256": "35c6dcccbb5755846684c20f77c43e73e1b9459f21253e66fd1ef6221b1285ca",
+   "linkedSha256": "5ecbeb88d597a9397bbc0ede48a68fb03a0048ad137a8560880414a1485c0ec7"
   },
   {
    "scenario": "mortgage-main",
@@ -5091,7 +5311,9 @@
     }
    ],
    "addedExchanges": 0,
-   "trace": "mortgage-main--identity-webid.json"
+   "trace": "mortgage-main--identity-webid.json",
+   "sourceSha256": "dbd752e79d6c57a0a1a3137ac82e0b1e4ea020fac770ab5620ee61aef6593103",
+   "linkedSha256": "ebe5d1afb2b53774067bf78ea9436a03aa60e1337bd5d808229b819bdf993e40"
   },
   {
    "scenario": "mortgage-main",
@@ -5112,7 +5334,9 @@
    },
    "consequences": [],
    "addedExchanges": 0,
-   "trace": "mortgage-main--profile-key-swapped--identity-webid.json"
+   "trace": "mortgage-main--profile-key-swapped--identity-webid.json",
+   "sourceSha256": "222ac4b728efa7e0d0fd7bb5449c3e6f04a422273b5734bcee124b980bd0fd2f",
+   "linkedSha256": "ebe5d1afb2b53774067bf78ea9436a03aa60e1337bd5d808229b819bdf993e40"
   },
   {
    "scenario": "mortgage-main",
@@ -5378,7 +5602,9 @@
     }
    ],
    "addedExchanges": 0,
-   "trace": "mortgage-main--authenticity-data-integrity.json"
+   "trace": "mortgage-main--authenticity-data-integrity.json",
+   "sourceSha256": "d670eaaa3267f578aff24258b73378c2cdff7e0b4772f6cbb25a0dde595001e5",
+   "linkedSha256": "c6b9c769143cf5b67c88b1e857fdcedd73ffd53be6ad8c4f3c58c4e2ebd8f995"
   },
   {
    "scenario": "mortgage-main",
@@ -5399,7 +5625,9 @@
    },
    "consequences": [],
    "addedExchanges": 0,
-   "trace": "mortgage-main--fee-amount-differs--authenticity-data-integrity.json"
+   "trace": "mortgage-main--fee-amount-differs--authenticity-data-integrity.json",
+   "sourceSha256": "ca1c02d1f409ea8825e12d970b08580a2f1e7a223e4d81271d8994200720f337",
+   "linkedSha256": "c6b9c769143cf5b67c88b1e857fdcedd73ffd53be6ad8c4f3c58c4e2ebd8f995"
   },
   {
    "scenario": "mortgage-main",
@@ -5420,7 +5648,9 @@
    },
    "consequences": [],
    "addedExchanges": 0,
-   "trace": "mortgage-main--fee-payee-differs--authenticity-data-integrity.json"
+   "trace": "mortgage-main--fee-payee-differs--authenticity-data-integrity.json",
+   "sourceSha256": "f27cc25cbf9525e67f9674fb4b97c838e543462dd76ab12a1f7aea67f2c480ac",
+   "linkedSha256": "c6b9c769143cf5b67c88b1e857fdcedd73ffd53be6ad8c4f3c58c4e2ebd8f995"
   },
   {
    "scenario": "mortgage-main",
@@ -5441,7 +5671,9 @@
    },
    "consequences": [],
    "addedExchanges": 0,
-   "trace": "mortgage-main--fee-no-offer--authenticity-data-integrity.json"
+   "trace": "mortgage-main--fee-no-offer--authenticity-data-integrity.json",
+   "sourceSha256": "4ca9fd18818d38b31bcd457b9d1aeadc9a1d40ff7aef1a06afc4bd86aa287661",
+   "linkedSha256": "c6b9c769143cf5b67c88b1e857fdcedd73ffd53be6ad8c4f3c58c4e2ebd8f995"
   },
   {
    "scenario": "mortgage-main",
@@ -5462,7 +5694,9 @@
    },
    "consequences": [],
    "addedExchanges": 0,
-   "trace": "mortgage-main--graph-reordered--authenticity-data-integrity.json"
+   "trace": "mortgage-main--graph-reordered--authenticity-data-integrity.json",
+   "sourceSha256": "01347464df7b04854c33bef854e2f878a2aaf7ce8d0069fd977de2d213551171",
+   "linkedSha256": "c6b9c769143cf5b67c88b1e857fdcedd73ffd53be6ad8c4f3c58c4e2ebd8f995"
   },
   {
    "scenario": "mortgage-main",
@@ -5790,7 +6024,9 @@
     }
    ],
    "addedExchanges": 0,
-   "trace": "mortgage-main--meaning-plain-language-upgrade.json"
+   "trace": "mortgage-main--meaning-plain-language-upgrade.json",
+   "sourceSha256": "d09460f13405dcf0d938a1dede727bcc8aeca6e43756855e981d2e6d491245ea",
+   "linkedSha256": "a18cd4bb3ec8d5238711fb3c2e3052aa22d811c10dd5c5694790d8f594162e10"
   },
   {
    "scenario": "mortgage-main",
@@ -5811,7 +6047,9 @@
    },
    "consequences": [],
    "addedExchanges": 0,
-   "trace": "mortgage-main--prose-as-evidence--meaning-plain-language-upgrade.json"
+   "trace": "mortgage-main--prose-as-evidence--meaning-plain-language-upgrade.json",
+   "sourceSha256": "357de454c9a9a8350804fdf7495a03687d29c8343883dc4f6daeb630bb2c5428",
+   "linkedSha256": "a18cd4bb3ec8d5238711fb3c2e3052aa22d811c10dd5c5694790d8f594162e10"
   },
   {
    "scenario": "mortgage-main",
@@ -5832,7 +6070,9 @@
    },
    "consequences": [],
    "addedExchanges": 0,
-   "trace": "mortgage-main--step-back-down--meaning-plain-language-upgrade.json"
+   "trace": "mortgage-main--step-back-down--meaning-plain-language-upgrade.json",
+   "sourceSha256": "0bd18efa22c90e41da501fea242b492cd05c1a11253dd5922d4c28857b766aa8",
+   "linkedSha256": "a18cd4bb3ec8d5238711fb3c2e3052aa22d811c10dd5c5694790d8f594162e10"
   },
   {
    "scenario": "mortgage-main",
@@ -6098,7 +6338,9 @@
     }
    ],
    "addedExchanges": 0,
-   "trace": "mortgage-main--meaning-registry-lookup.json"
+   "trace": "mortgage-main--meaning-registry-lookup.json",
+   "sourceSha256": "fe9a3d2dbf8c8061e3ec260f5938c4a85563f4075060c8d91b4f65bb929e64cb",
+   "linkedSha256": "e6460c1530e3cb89b5f6e51222c686abf44dd06ea9fef0107f78927da19058be"
   },
   {
    "scenario": "mortgage-main",
@@ -6119,7 +6361,9 @@
    },
    "consequences": [],
    "addedExchanges": 0,
-   "trace": "mortgage-main--mapping-from-nobody--meaning-registry-lookup.json"
+   "trace": "mortgage-main--mapping-from-nobody--meaning-registry-lookup.json",
+   "sourceSha256": "ccf13cdb33cbf203fc866b3b9b67042894f872af03728ef44136f36c52919071",
+   "linkedSha256": "e6460c1530e3cb89b5f6e51222c686abf44dd06ea9fef0107f78927da19058be"
   },
   {
    "scenario": "mortgage-main",
@@ -6385,7 +6629,9 @@
     }
    ],
    "addedExchanges": 0,
-   "trace": "mortgage-main--reliance-corroboration.json"
+   "trace": "mortgage-main--reliance-corroboration.json",
+   "sourceSha256": "27bbd064b2e2ac98dae703189969e87806b94e447af3383ce61cbe822431f277",
+   "linkedSha256": "52a99fdef5fc88867919c6f4b134166d08375824508e4322ca880cc6b4628ec7"
   },
   {
    "scenario": "mortgage-main",
@@ -6413,7 +6659,9 @@
     }
    ],
    "addedExchanges": 0,
-   "trace": "mortgage-main--one-source-twice--reliance-corroboration.json"
+   "trace": "mortgage-main--one-source-twice--reliance-corroboration.json",
+   "sourceSha256": "0e0bebae6c887adfa2a758890259010d58d909a683509458fbca447098b8720d",
+   "linkedSha256": "52a99fdef5fc88867919c6f4b134166d08375824508e4322ca880cc6b4628ec7"
   },
   {
    "scenario": "mortgage-main",
@@ -6679,7 +6927,9 @@
     }
    ],
    "addedExchanges": 0,
-   "trace": "mortgage-main--reliance-stated-confidence.json"
+   "trace": "mortgage-main--reliance-stated-confidence.json",
+   "sourceSha256": "31709be4ee73615de341cfceb56c52ff191a4875e39ef37219ffd9b1d1a80cce",
+   "linkedSha256": "6e83d36567380ab18ef8d5df9f9cc8318b4e9e6e77173e37a4957871f49f08f0"
   },
   {
    "scenario": "mortgage-main",
@@ -6700,7 +6950,9 @@
    },
    "consequences": [],
    "addedExchanges": 0,
-   "trace": "mortgage-main--model-is-sure--reliance-stated-confidence.json"
+   "trace": "mortgage-main--model-is-sure--reliance-stated-confidence.json",
+   "sourceSha256": "152d543e0cad98cbaffbf0891b26270b08b637ecf5e5d5565a852999f96d9f03",
+   "linkedSha256": "6e83d36567380ab18ef8d5df9f9cc8318b4e9e6e77173e37a4957871f49f08f0"
   },
   {
    "scenario": "mortgage-main",
@@ -6966,7 +7218,9 @@
     }
    ],
    "addedExchanges": 0,
-   "trace": "mortgage-main--reliance-quality-certificate.json"
+   "trace": "mortgage-main--reliance-quality-certificate.json",
+   "sourceSha256": "0a1f901e087bae7faed4bdb8920d8424d53f8eecfc383e143807c9a2c42d7446",
+   "linkedSha256": "47a5d5bdc725e4ac6661fffffd69ce43aa7fa936ef38bd10fffc03be90caaa5b"
   },
   {
    "scenario": "mortgage-main",
@@ -6987,7 +7241,9 @@
    },
    "consequences": [],
    "addedExchanges": 0,
-   "trace": "mortgage-main--certificate-does-not-cover--reliance-quality-certificate.json"
+   "trace": "mortgage-main--certificate-does-not-cover--reliance-quality-certificate.json",
+   "sourceSha256": "8b263f7f51ddfe1111aea8da77084a065c1fd38105aa54704abcbba30b1c1b2d",
+   "linkedSha256": "47a5d5bdc725e4ac6661fffffd69ce43aa7fa936ef38bd10fffc03be90caaa5b"
   },
   {
    "scenario": "mortgage-main",
@@ -7253,7 +7509,9 @@
     }
    ],
    "addedExchanges": 0,
-   "trace": "mortgage-main--meaning-negotiated.json"
+   "trace": "mortgage-main--meaning-negotiated.json",
+   "sourceSha256": "30fc03e9722bc3c7bddbe8e0309a65ad210ddb83041c6f1635088d973a8c79cc",
+   "linkedSha256": "9f95f48b1a1b2d96152e2cb513ee2f950ad58392cf540417015e915b113b7afa"
   },
   {
    "scenario": "mortgage-main",
@@ -7274,7 +7532,9 @@
    },
    "consequences": [],
    "addedExchanges": 0,
-   "trace": "mortgage-main--agents-agree-between-themselves--meaning-negotiated.json"
+   "trace": "mortgage-main--agents-agree-between-themselves--meaning-negotiated.json",
+   "sourceSha256": "1bfabd26f2ba6f1570433613f3fa6ef4c49acdff4a0536878bb47d60ec0184ef",
+   "linkedSha256": "9f95f48b1a1b2d96152e2cb513ee2f950ad58392cf540417015e915b113b7afa"
   },
   {
    "scenario": "mortgage-main",
@@ -7595,7 +7855,9 @@
     }
    ],
    "addedExchanges": 0,
-   "trace": "mortgage-main--settlement-x402.json"
+   "trace": "mortgage-main--settlement-x402.json",
+   "sourceSha256": "49d8d71d77e9ab8f2c2a26d6ec8c7713e9f0bb242dbc3b07d74b5a3f04173d41",
+   "linkedSha256": "dc41d3fd1e2206ec0fade0ec9f6c15b55289d36c7e61c6d09fadb755b3d6c50b"
   },
   {
    "scenario": "mortgage-main",
@@ -7616,7 +7878,9 @@
    },
    "consequences": [],
    "addedExchanges": 0,
-   "trace": "mortgage-main--x402-object-tampered--settlement-x402.json"
+   "trace": "mortgage-main--x402-object-tampered--settlement-x402.json",
+   "sourceSha256": "9fecc4282ffcea01fa197749e184b4a726bfec3560adbac779083dd241d2486f",
+   "linkedSha256": "dc41d3fd1e2206ec0fade0ec9f6c15b55289d36c7e61c6d09fadb755b3d6c50b"
   },
   {
    "scenario": "mortgage-main",
@@ -7637,7 +7901,9 @@
    },
    "consequences": [],
    "addedExchanges": 0,
-   "trace": "mortgage-main--x402-fee-amount-differs--settlement-x402.json"
+   "trace": "mortgage-main--x402-fee-amount-differs--settlement-x402.json",
+   "sourceSha256": "cea87237a737ea8f2453ccb4951cbb306c591e80a1cd276bab2395afd2f28e7b",
+   "linkedSha256": "dc41d3fd1e2206ec0fade0ec9f6c15b55289d36c7e61c6d09fadb755b3d6c50b"
   },
   {
    "scenario": "mortgage-main",
@@ -7938,7 +8204,9 @@
     }
    ],
    "addedExchanges": 0,
-   "trace": "mortgage-main--settlement-mpp.json"
+   "trace": "mortgage-main--settlement-mpp.json",
+   "sourceSha256": "fce4993667dbe03f80df101db626ed6b740dc2b2c5cd279eb239d7108e470f9b",
+   "linkedSha256": "f56196aa2140cfb00cecd32dc47fb000f53757ceca080a4af44d2f88ca88fca2"
   },
   {
    "scenario": "mortgage-main",
@@ -7959,7 +8227,9 @@
    },
    "consequences": [],
    "addedExchanges": 0,
-   "trace": "mortgage-main--mpp-object-tampered--settlement-mpp.json"
+   "trace": "mortgage-main--mpp-object-tampered--settlement-mpp.json",
+   "sourceSha256": "03742527cc4aec71de7f3439ca93a8e0efaf20589984ab21f6de05205073154e",
+   "linkedSha256": "f56196aa2140cfb00cecd32dc47fb000f53757ceca080a4af44d2f88ca88fca2"
   },
   {
    "scenario": "mortgage-main",
@@ -7980,7 +8250,9 @@
    },
    "consequences": [],
    "addedExchanges": 0,
-   "trace": "mortgage-main--mpp-fee-amount-differs--settlement-mpp.json"
+   "trace": "mortgage-main--mpp-fee-amount-differs--settlement-mpp.json",
+   "sourceSha256": "3a4da4f4301672cdec47f6be5286b38602a758c80d50c343a08cc07d7614ccf0",
+   "linkedSha256": "f56196aa2140cfb00cecd32dc47fb000f53757ceca080a4af44d2f88ca88fca2"
   },
   {
    "scenario": "mortgage-main",
@@ -8341,7 +8613,9 @@
     }
    ],
    "addedExchanges": 0,
-   "trace": "mortgage-main--settlement-ap2.json"
+   "trace": "mortgage-main--settlement-ap2.json",
+   "sourceSha256": "ec1517f6f7e38a0859235c16cda0577ddadd00bf97cdfd0cc796d6e05c1338fb",
+   "linkedSha256": "9431c937c26bdf7c88e5dc0bd724b059b701c038807668a856e32e1abdb6ab56"
   },
   {
    "scenario": "mortgage-main",
@@ -8362,7 +8636,9 @@
    },
    "consequences": [],
    "addedExchanges": 0,
-   "trace": "mortgage-main--ap2-object-tampered--settlement-ap2.json"
+   "trace": "mortgage-main--ap2-object-tampered--settlement-ap2.json",
+   "sourceSha256": "58557da03acd40eeda4086e1e8cb2df2925c189a9e17add3aa1b60e426588a23",
+   "linkedSha256": "9431c937c26bdf7c88e5dc0bd724b059b701c038807668a856e32e1abdb6ab56"
   },
   {
    "scenario": "mortgage-main",
@@ -8383,7 +8659,9 @@
    },
    "consequences": [],
    "addedExchanges": 0,
-   "trace": "mortgage-main--ap2-fee-amount-differs--settlement-ap2.json"
+   "trace": "mortgage-main--ap2-fee-amount-differs--settlement-ap2.json",
+   "sourceSha256": "6402f83a58bcb04349e7290febedc6a30033f6e1065485c8cd01e62de1c2a3fe",
+   "linkedSha256": "9431c937c26bdf7c88e5dc0bd724b059b701c038807668a856e32e1abdb6ab56"
   },
   {
    "scenario": "mortgage-main",
@@ -8684,7 +8962,9 @@
     }
    ],
    "addedExchanges": 0,
-   "trace": "mortgage-main--settlement-acp.json"
+   "trace": "mortgage-main--settlement-acp.json",
+   "sourceSha256": "08b6a8321febfeaebe3b901d7273edf3af4e444d518c38401bf18eda32fe4c4c",
+   "linkedSha256": "2bafadf1a7c4f8ad554e8578c88b5ee4d7b668a5888a5ae8418cdc01430249c0"
   },
   {
    "scenario": "mortgage-main",
@@ -8705,7 +8985,9 @@
    },
    "consequences": [],
    "addedExchanges": 0,
-   "trace": "mortgage-main--acp-object-tampered--settlement-acp.json"
+   "trace": "mortgage-main--acp-object-tampered--settlement-acp.json",
+   "sourceSha256": "961a740e4600c8fa432e3f8c9286f24315fd2e20082d0fcaef07d622ec9eb55c",
+   "linkedSha256": "2bafadf1a7c4f8ad554e8578c88b5ee4d7b668a5888a5ae8418cdc01430249c0"
   },
   {
    "scenario": "mortgage-main",
@@ -8726,7 +9008,9 @@
    },
    "consequences": [],
    "addedExchanges": 0,
-   "trace": "mortgage-main--acp-fee-amount-differs--settlement-acp.json"
+   "trace": "mortgage-main--acp-fee-amount-differs--settlement-acp.json",
+   "sourceSha256": "4aab502f9fa76b3759b80bd2de618536129abc9873f646c8010fc2c23dd5df65",
+   "linkedSha256": "2bafadf1a7c4f8ad554e8578c88b5ee4d7b668a5888a5ae8418cdc01430249c0"
   },
   {
    "scenario": "mortgage-main",
@@ -8992,7 +9276,9 @@
     }
    ],
    "addedExchanges": 0,
-   "trace": "mortgage-main--authority-mandate-credential.json"
+   "trace": "mortgage-main--authority-mandate-credential.json",
+   "sourceSha256": "a42c551d992c0419990fce683c84a83b7647d137aecb4ee2d5711fe8aa70063b",
+   "linkedSha256": "d4764750e5856a5422b11e160f9d2c979d508915e281548bb9aa6a15d20ec321"
   },
   {
    "scenario": "mortgage-main",
@@ -9026,7 +9312,9 @@
     }
    ],
    "addedExchanges": 0,
-   "trace": "mortgage-main--mandate-suspended--authority-mandate-credential.json"
+   "trace": "mortgage-main--mandate-suspended--authority-mandate-credential.json",
+   "sourceSha256": "4eebc2c9ef56bd7ca7beb3a61fd0fdea01419314d671326f0cf6f4f4d7da6826",
+   "linkedSha256": "d4764750e5856a5422b11e160f9d2c979d508915e281548bb9aa6a15d20ec321"
   },
   {
    "scenario": "mortgage-main",
@@ -9292,7 +9580,9 @@
     }
    ],
    "addedExchanges": 0,
-   "trace": "mortgage-main--identity-did.json"
+   "trace": "mortgage-main--identity-did.json",
+   "sourceSha256": "3e49ff4af5d8510c22a0e27df7bebb1930c6f3fc036b86360d4694faef284e65",
+   "linkedSha256": "f77908fe93fee329b0367349fb177d0b90e9257cc7c83705e8256efc0815b3a3"
   },
   {
    "scenario": "mortgage-main",
@@ -9313,7 +9603,9 @@
    },
    "consequences": [],
    "addedExchanges": 0,
-   "trace": "mortgage-main--did-method-not-listed--identity-did.json"
+   "trace": "mortgage-main--did-method-not-listed--identity-did.json",
+   "sourceSha256": "06d9ef7def70ec497d875a985986dfba099b457822947f62aed2b76dfd4fba7d",
+   "linkedSha256": "f77908fe93fee329b0367349fb177d0b90e9257cc7c83705e8256efc0815b3a3"
   },
   {
    "scenario": "mortgage-main",
@@ -9612,7 +9904,9 @@
     }
    ],
    "addedExchanges": 0,
-   "trace": "mortgage-main--identity-email-endpoint.json"
+   "trace": "mortgage-main--identity-email-endpoint.json",
+   "sourceSha256": "a9e39b260ed1ad87e9dec20ee2165790bb6b694b8097c78c2869411ae2552c3c",
+   "linkedSha256": "3bb89c22b08d4617724b7366f1e44247a5532b47575265b9dc68507e87960a51"
   },
   {
    "scenario": "mortgage-main",
@@ -9633,7 +9927,9 @@
    },
    "consequences": [],
    "addedExchanges": 0,
-   "trace": "mortgage-main--mailbox-reply-as-evidence--identity-email-endpoint.json"
+   "trace": "mortgage-main--mailbox-reply-as-evidence--identity-email-endpoint.json",
+   "sourceSha256": "8e75013cf8bb026fdf5db60240fc40a8165f358815ed9cc2a3b51a0edb9e4b54",
+   "linkedSha256": "3bb89c22b08d4617724b7366f1e44247a5532b47575265b9dc68507e87960a51"
   },
   {
    "scenario": "mortgage-main",
@@ -9899,7 +10195,9 @@
     }
    ],
    "addedExchanges": 2,
-   "trace": "mortgage-main--identity-anonymous.json"
+   "trace": "mortgage-main--identity-anonymous.json",
+   "sourceSha256": "e16aa2f5979b2637b1c5269409483ff94750f5a01465749d9b68ab7180933ece",
+   "linkedSha256": "88c87626af054d39bc6bade59c09dca421603b4b9bdb700bc51643a63dbffab9"
   },
   {
    "scenario": "mortgage-main",
@@ -9933,7 +10231,9 @@
     }
    ],
    "addedExchanges": 2,
-   "trace": "mortgage-main--anonymous-asks-for-more--identity-anonymous.json"
+   "trace": "mortgage-main--anonymous-asks-for-more--identity-anonymous.json",
+   "sourceSha256": "e2df8dec9ee45d810ca84accc5c8412f341bf255b077338921d427c3f16afa59",
+   "linkedSha256": "88c87626af054d39bc6bade59c09dca421603b4b9bdb700bc51643a63dbffab9"
   },
   {
    "scenario": "mortgage-main",
@@ -10199,7 +10499,9 @@
     }
    ],
    "addedExchanges": 0,
-   "trace": "mortgage-main--authority-authorization-server.json"
+   "trace": "mortgage-main--authority-authorization-server.json",
+   "sourceSha256": "3bb1f6408b5d3bf051e5418cd7d41e3a617c10ee0f5fe57ca33929e91cc83754",
+   "linkedSha256": "8f6ecf2882e001398969d9705a23b4f765e86f450d3df93ce18c12976eed702c"
   },
   {
    "scenario": "mortgage-main",
@@ -10226,7 +10528,9 @@
     }
    ],
    "addedExchanges": 0,
-   "trace": "mortgage-main--token-as-the-person--authority-authorization-server.json"
+   "trace": "mortgage-main--token-as-the-person--authority-authorization-server.json",
+   "sourceSha256": "87142793903d491299d2087e801e29082b94f30a29a6fe84a55a4aa99ce73a9e",
+   "linkedSha256": "8f6ecf2882e001398969d9705a23b4f765e86f450d3df93ce18c12976eed702c"
   },
   {
    "scenario": "mortgage-main",
@@ -10492,7 +10796,9 @@
     }
    ],
    "addedExchanges": 0,
-   "trace": "mortgage-main--authority-agent-registry.json"
+   "trace": "mortgage-main--authority-agent-registry.json",
+   "sourceSha256": "a2e95e770c2654aa17216c699ad2c6396e3444a45d1df4d3833db85c2f82222b",
+   "linkedSha256": "08e7c59c445a60e7a8680d207005c263ac271cf6aa7f3f3eef066bea6ed9d391"
   },
   {
    "scenario": "mortgage-main",
@@ -10519,7 +10825,9 @@
     }
    ],
    "addedExchanges": 0,
-   "trace": "mortgage-main--registered-for-something-else--authority-agent-registry.json"
+   "trace": "mortgage-main--registered-for-something-else--authority-agent-registry.json",
+   "sourceSha256": "fe0c0462cf16f07d7718cd58d801c33ca0b02d1159323c980e148917f787bba8",
+   "linkedSha256": "08e7c59c445a60e7a8680d207005c263ac271cf6aa7f3f3eef066bea6ed9d391"
   },
   {
    "scenario": "mortgage-main",
@@ -10785,7 +11093,9 @@
     }
    ],
    "addedExchanges": 0,
-   "trace": "mortgage-main--trust-pinned-list.json"
+   "trace": "mortgage-main--trust-pinned-list.json",
+   "sourceSha256": "1ace795f74ebe7ad98e4a6e4dc801efb999b66a0e8493021bcfa5ad8ab70dc2a",
+   "linkedSha256": "53545348465c3128c81070f18b19bffc65288baf7b7ebfd4cc9427f74bee467f"
   },
   {
    "scenario": "mortgage-main",
@@ -10806,7 +11116,9 @@
    },
    "consequences": [],
    "addedExchanges": 0,
-   "trace": "mortgage-main--fee-amount-differs--trust-pinned-list.json"
+   "trace": "mortgage-main--fee-amount-differs--trust-pinned-list.json",
+   "sourceSha256": "f887a589a341e57916e5a2b06a803d18b802dc4dbf52b4c2d6e519aa4b30167f",
+   "linkedSha256": "53545348465c3128c81070f18b19bffc65288baf7b7ebfd4cc9427f74bee467f"
   },
   {
    "scenario": "mortgage-main",
@@ -10827,7 +11139,9 @@
    },
    "consequences": [],
    "addedExchanges": 0,
-   "trace": "mortgage-main--fee-payee-differs--trust-pinned-list.json"
+   "trace": "mortgage-main--fee-payee-differs--trust-pinned-list.json",
+   "sourceSha256": "64b6aaf4cf362634221780e3909286c013f0029edac599cfaa6cc260f62311e5",
+   "linkedSha256": "53545348465c3128c81070f18b19bffc65288baf7b7ebfd4cc9427f74bee467f"
   },
   {
    "scenario": "mortgage-main",
@@ -10848,7 +11162,9 @@
    },
    "consequences": [],
    "addedExchanges": 0,
-   "trace": "mortgage-main--fee-no-offer--trust-pinned-list.json"
+   "trace": "mortgage-main--fee-no-offer--trust-pinned-list.json",
+   "sourceSha256": "36d3c1e9f4a7242bd6022ea6b2f81386c6102c84d01c301406251d56f8cd2ea9",
+   "linkedSha256": "53545348465c3128c81070f18b19bffc65288baf7b7ebfd4cc9427f74bee467f"
   },
   {
    "scenario": "mortgage-main",
@@ -10876,7 +11192,9 @@
     }
    ],
    "addedExchanges": 0,
-   "trace": "mortgage-main--stranger--trust-pinned-list.json"
+   "trace": "mortgage-main--stranger--trust-pinned-list.json",
+   "sourceSha256": "2f014b70beae0b01104b3578464b5f47f04a18d2d561cd3e163195e999e1bbad",
+   "linkedSha256": "53545348465c3128c81070f18b19bffc65288baf7b7ebfd4cc9427f74bee467f"
   },
   {
    "scenario": "mortgage-main",
@@ -11142,7 +11460,9 @@
     }
    ],
    "addedExchanges": 0,
-   "trace": "mortgage-main--authenticity-selective-disclosure.json"
+   "trace": "mortgage-main--authenticity-selective-disclosure.json",
+   "sourceSha256": "232b92df341dae9cc9e7f97ac209bacc4267fd913ad3c0b7bef89658db95c041",
+   "linkedSha256": "7f7cc1a3de4ea6b898015efeb2ad1b3b0249cef9b99cf54517f45c3a345da937"
   },
   {
    "scenario": "mortgage-main",
@@ -11163,7 +11483,9 @@
    },
    "consequences": [],
    "addedExchanges": 0,
-   "trace": "mortgage-main--fee-amount-differs--authenticity-selective-disclosure.json"
+   "trace": "mortgage-main--fee-amount-differs--authenticity-selective-disclosure.json",
+   "sourceSha256": "eda4ab99bd8d3b30611b3853882b5dc8fe27be27bea81b25c2eb05f5106ddfcd",
+   "linkedSha256": "7f7cc1a3de4ea6b898015efeb2ad1b3b0249cef9b99cf54517f45c3a345da937"
   },
   {
    "scenario": "mortgage-main",
@@ -11184,7 +11506,9 @@
    },
    "consequences": [],
    "addedExchanges": 0,
-   "trace": "mortgage-main--fee-payee-differs--authenticity-selective-disclosure.json"
+   "trace": "mortgage-main--fee-payee-differs--authenticity-selective-disclosure.json",
+   "sourceSha256": "d89adf6ea81fd87d0faadea6ae9a4264b77a1b187289548ba52cd7da750031cd",
+   "linkedSha256": "7f7cc1a3de4ea6b898015efeb2ad1b3b0249cef9b99cf54517f45c3a345da937"
   },
   {
    "scenario": "mortgage-main",
@@ -11205,7 +11529,9 @@
    },
    "consequences": [],
    "addedExchanges": 0,
-   "trace": "mortgage-main--fee-no-offer--authenticity-selective-disclosure.json"
+   "trace": "mortgage-main--fee-no-offer--authenticity-selective-disclosure.json",
+   "sourceSha256": "33f8871d072885049ce4b00e5afdb691fee515e98c9258062adaf3ff78edf259",
+   "linkedSha256": "7f7cc1a3de4ea6b898015efeb2ad1b3b0249cef9b99cf54517f45c3a345da937"
   },
   {
    "scenario": "mortgage-main",
@@ -11437,7 +11763,9 @@
     }
    ],
    "addedExchanges": 0,
-   "trace": "mortgage-main--withheld-claim-asked-for--authenticity-selective-disclosure.json"
+   "trace": "mortgage-main--withheld-claim-asked-for--authenticity-selective-disclosure.json",
+   "sourceSha256": "f2c188cf262f42026a4bd5d5a44c084eb6ea3816dd54ae76573bf716f95d161c",
+   "linkedSha256": "7f7cc1a3de4ea6b898015efeb2ad1b3b0249cef9b99cf54517f45c3a345da937"
   },
   {
    "scenario": "mortgage-main",
@@ -11458,7 +11786,9 @@
    },
    "consequences": [],
    "addedExchanges": 0,
-   "trace": "mortgage-main--disclosure-not-in-signed-set--authenticity-selective-disclosure.json"
+   "trace": "mortgage-main--disclosure-not-in-signed-set--authenticity-selective-disclosure.json",
+   "sourceSha256": "96245972a4a11eba2089ccc3617923bf87c0bd62a3d79bc6f991fe182eb449ee",
+   "linkedSha256": "7f7cc1a3de4ea6b898015efeb2ad1b3b0249cef9b99cf54517f45c3a345da937"
   },
   {
    "scenario": "mortgage-main",
@@ -11724,7 +12054,9 @@
     }
    ],
    "addedExchanges": 0,
-   "trace": "mortgage-main--authenticity-origin-hosted.json"
+   "trace": "mortgage-main--authenticity-origin-hosted.json",
+   "sourceSha256": "f01a6f59a659c61a7849d9a44e4bd7eaa6d0928b389c3e6a2c3236507d8767a9",
+   "linkedSha256": "85e1bcc0448547774162fc261d547d3a763d3a8d9c707bff27596479b3ff541d"
   },
   {
    "scenario": "mortgage-main",
@@ -11745,7 +12077,9 @@
    },
    "consequences": [],
    "addedExchanges": 0,
-   "trace": "mortgage-main--fee-amount-differs--authenticity-origin-hosted.json"
+   "trace": "mortgage-main--fee-amount-differs--authenticity-origin-hosted.json",
+   "sourceSha256": "24538ac27b383dfa4b18e6b7adc64205c85e9146650f8ed275e83f5b90d4c4b8",
+   "linkedSha256": "85e1bcc0448547774162fc261d547d3a763d3a8d9c707bff27596479b3ff541d"
   },
   {
    "scenario": "mortgage-main",
@@ -11766,7 +12100,9 @@
    },
    "consequences": [],
    "addedExchanges": 0,
-   "trace": "mortgage-main--fee-payee-differs--authenticity-origin-hosted.json"
+   "trace": "mortgage-main--fee-payee-differs--authenticity-origin-hosted.json",
+   "sourceSha256": "bd912cc38b9bb98bc3ffb8f35465c37d913d02fdd712dc5104b7ede7c5c6b4d4",
+   "linkedSha256": "85e1bcc0448547774162fc261d547d3a763d3a8d9c707bff27596479b3ff541d"
   },
   {
    "scenario": "mortgage-main",
@@ -11787,7 +12123,9 @@
    },
    "consequences": [],
    "addedExchanges": 0,
-   "trace": "mortgage-main--fee-no-offer--authenticity-origin-hosted.json"
+   "trace": "mortgage-main--fee-no-offer--authenticity-origin-hosted.json",
+   "sourceSha256": "5e2eb926148f077e15a6d819b51268a65d3c7eba7077394790daac0d0aa6880a",
+   "linkedSha256": "85e1bcc0448547774162fc261d547d3a763d3a8d9c707bff27596479b3ff541d"
   },
   {
    "scenario": "mortgage-main",
@@ -11808,7 +12146,9 @@
    },
    "consequences": [],
    "addedExchanges": 0,
-   "trace": "mortgage-main--address-from-the-message--authenticity-origin-hosted.json"
+   "trace": "mortgage-main--address-from-the-message--authenticity-origin-hosted.json",
+   "sourceSha256": "4aaa8f00c424a0fa3e241211992ad2388dd4f84d81195ecb6ecc7c6003a8b029",
+   "linkedSha256": "85e1bcc0448547774162fc261d547d3a763d3a8d9c707bff27596479b3ff541d"
   },
   {
    "scenario": "mortgage-main",
@@ -11829,7 +12169,9 @@
    },
    "consequences": [],
    "addedExchanges": 0,
-   "trace": "mortgage-main--origin-record-forwarded--authenticity-origin-hosted.json"
+   "trace": "mortgage-main--origin-record-forwarded--authenticity-origin-hosted.json",
+   "sourceSha256": "61ee024581ad7c6d33078862608ed3415e7302ba22e41b2209a0948d38a7d898",
+   "linkedSha256": "85e1bcc0448547774162fc261d547d3a763d3a8d9c707bff27596479b3ff541d"
   },
   {
    "scenario": "mortgage-main",
@@ -12095,7 +12437,9 @@
     }
    ],
    "addedExchanges": 0,
-   "trace": "mortgage-main--trust-trusted-index.json"
+   "trace": "mortgage-main--trust-trusted-index.json",
+   "sourceSha256": "1c4f92cdae5141775c68bd9f426e6f99efec4f4242b2c1e04ab3209f7f62519c",
+   "linkedSha256": "424e2a3da923d80dd1e8d657cbe07ea76f11d168e337890949137e18deb4d2b6"
   },
   {
    "scenario": "mortgage-main",
@@ -12116,7 +12460,9 @@
    },
    "consequences": [],
    "addedExchanges": 0,
-   "trace": "mortgage-main--fee-amount-differs--trust-trusted-index.json"
+   "trace": "mortgage-main--fee-amount-differs--trust-trusted-index.json",
+   "sourceSha256": "17fc530a039bec585ac2c5d698ba9345197f23ba4008348b6ef3d51aff89379f",
+   "linkedSha256": "424e2a3da923d80dd1e8d657cbe07ea76f11d168e337890949137e18deb4d2b6"
   },
   {
    "scenario": "mortgage-main",
@@ -12137,7 +12483,9 @@
    },
    "consequences": [],
    "addedExchanges": 0,
-   "trace": "mortgage-main--fee-payee-differs--trust-trusted-index.json"
+   "trace": "mortgage-main--fee-payee-differs--trust-trusted-index.json",
+   "sourceSha256": "39a84762a5f530e8ef5185d02c3bfcc778acaf0d7035fcfa6e3ff8e3570da026",
+   "linkedSha256": "424e2a3da923d80dd1e8d657cbe07ea76f11d168e337890949137e18deb4d2b6"
   },
   {
    "scenario": "mortgage-main",
@@ -12158,7 +12506,9 @@
    },
    "consequences": [],
    "addedExchanges": 0,
-   "trace": "mortgage-main--fee-no-offer--trust-trusted-index.json"
+   "trace": "mortgage-main--fee-no-offer--trust-trusted-index.json",
+   "sourceSha256": "7766ef6115d18f84c75073c2f155924000164bc1a386c93f7be403f5f2ce0429",
+   "linkedSha256": "424e2a3da923d80dd1e8d657cbe07ea76f11d168e337890949137e18deb4d2b6"
   },
   {
    "scenario": "mortgage-main",
@@ -12179,7 +12529,9 @@
    },
    "consequences": [],
    "addedExchanges": 0,
-   "trace": "mortgage-main--index-shows-two-histories--trust-trusted-index.json"
+   "trace": "mortgage-main--index-shows-two-histories--trust-trusted-index.json",
+   "sourceSha256": "45020dc3d902a4f122f13285cb8a0105975597d67415bbb2c9bf7a1766dddfab",
+   "linkedSha256": "424e2a3da923d80dd1e8d657cbe07ea76f11d168e337890949137e18deb4d2b6"
   },
   {
    "scenario": "mortgage-main",
@@ -12445,7 +12797,9 @@
     }
    ],
    "addedExchanges": 0,
-   "trace": "mortgage-main--trust-federation.json"
+   "trace": "mortgage-main--trust-federation.json",
+   "sourceSha256": "e1dfed4e02241d2a8bdfcbd66d2d57123e29c08156fb46c8a3fcf17ceca04e9a",
+   "linkedSha256": "d9642151fe66b4232cafb1cae067288c8d7de1b7997ed2cbfa08e3c384390058"
   },
   {
    "scenario": "mortgage-main",
@@ -12466,7 +12820,9 @@
    },
    "consequences": [],
    "addedExchanges": 0,
-   "trace": "mortgage-main--fee-amount-differs--trust-federation.json"
+   "trace": "mortgage-main--fee-amount-differs--trust-federation.json",
+   "sourceSha256": "7d2cac7d6a4d9ba0926b801787a21f52d0cf9f5b8e32a4f6406a72346628dc88",
+   "linkedSha256": "d9642151fe66b4232cafb1cae067288c8d7de1b7997ed2cbfa08e3c384390058"
   },
   {
    "scenario": "mortgage-main",
@@ -12487,7 +12843,9 @@
    },
    "consequences": [],
    "addedExchanges": 0,
-   "trace": "mortgage-main--fee-payee-differs--trust-federation.json"
+   "trace": "mortgage-main--fee-payee-differs--trust-federation.json",
+   "sourceSha256": "fcea33327b77b051f4e1925ad4a3660400b6356f541c1c3f4206ac0235e362fd",
+   "linkedSha256": "d9642151fe66b4232cafb1cae067288c8d7de1b7997ed2cbfa08e3c384390058"
   },
   {
    "scenario": "mortgage-main",
@@ -12508,7 +12866,9 @@
    },
    "consequences": [],
    "addedExchanges": 0,
-   "trace": "mortgage-main--fee-no-offer--trust-federation.json"
+   "trace": "mortgage-main--fee-no-offer--trust-federation.json",
+   "sourceSha256": "062876536549bf47098ce98c1f3fa3b2930976ddd3ba37befdc02899be09096b",
+   "linkedSha256": "d9642151fe66b4232cafb1cae067288c8d7de1b7997ed2cbfa08e3c384390058"
   },
   {
    "scenario": "mortgage-main",
@@ -12529,7 +12889,9 @@
    },
    "consequences": [],
    "addedExchanges": 0,
-   "trace": "mortgage-main--chain-with-a-gap--trust-federation.json"
+   "trace": "mortgage-main--chain-with-a-gap--trust-federation.json",
+   "sourceSha256": "63b095f635be7393c321bd178a138d45bd6ab8d647139c99a60a769d1d5fe45f",
+   "linkedSha256": "d9642151fe66b4232cafb1cae067288c8d7de1b7997ed2cbfa08e3c384390058"
   },
   {
    "scenario": "mortgage-main",
@@ -12550,7 +12912,9 @@
    },
    "consequences": [],
    "addedExchanges": 0,
-   "trace": "mortgage-main--federation-business-only--trust-federation.json"
+   "trace": "mortgage-main--federation-business-only--trust-federation.json",
+   "sourceSha256": "a96872e11a06f8a1d153c9ee8ee82a2f9a9aa8a9a33c32e9ca4e5369ad5f9232",
+   "linkedSha256": "d9642151fe66b4232cafb1cae067288c8d7de1b7997ed2cbfa08e3c384390058"
   },
   {
    "scenario": "mortgage-main",
@@ -12816,7 +13180,9 @@
     }
    ],
    "addedExchanges": 0,
-   "trace": "mortgage-main--trust-reputation.json"
+   "trace": "mortgage-main--trust-reputation.json",
+   "sourceSha256": "45f4f9e0f517437ab143912f3f0ce742e3beccade10c3c7bda6edbd102245f00",
+   "linkedSha256": "39dc54ea98297b13b4dece49f5a6ce7ed71d7e1db63994a23112c75d9759a442"
   },
   {
    "scenario": "mortgage-main",
@@ -12837,7 +13203,9 @@
    },
    "consequences": [],
    "addedExchanges": 0,
-   "trace": "mortgage-main--fee-amount-differs--trust-reputation.json"
+   "trace": "mortgage-main--fee-amount-differs--trust-reputation.json",
+   "sourceSha256": "2f72a0ebab982b3ea359b0c1f26a1039973c4a60a30467befed64357c860a508",
+   "linkedSha256": "39dc54ea98297b13b4dece49f5a6ce7ed71d7e1db63994a23112c75d9759a442"
   },
   {
    "scenario": "mortgage-main",
@@ -12858,7 +13226,9 @@
    },
    "consequences": [],
    "addedExchanges": 0,
-   "trace": "mortgage-main--fee-payee-differs--trust-reputation.json"
+   "trace": "mortgage-main--fee-payee-differs--trust-reputation.json",
+   "sourceSha256": "928e92284b1c3a0b763328d571f38863606c6ac2637ec65df803fd193a48b96d",
+   "linkedSha256": "39dc54ea98297b13b4dece49f5a6ce7ed71d7e1db63994a23112c75d9759a442"
   },
   {
    "scenario": "mortgage-main",
@@ -12879,7 +13249,9 @@
    },
    "consequences": [],
    "addedExchanges": 0,
-   "trace": "mortgage-main--fee-no-offer--trust-reputation.json"
+   "trace": "mortgage-main--fee-no-offer--trust-reputation.json",
+   "sourceSha256": "6a893f8d05d1373e133eb3b230b9973064cf1ea0021f3cbcc1b84e50a5517d05",
+   "linkedSha256": "39dc54ea98297b13b4dece49f5a6ce7ed71d7e1db63994a23112c75d9759a442"
   },
   {
    "scenario": "mortgage-main",
@@ -12907,7 +13279,9 @@
     }
    ],
    "addedExchanges": 0,
-   "trace": "mortgage-main--high-score-not-registered--trust-reputation.json"
+   "trace": "mortgage-main--high-score-not-registered--trust-reputation.json",
+   "sourceSha256": "c102ba9ede65aa861a2b3e749f12b0eeb1d7f5aec363ed6f87b48c16c028c7ed",
+   "linkedSha256": "39dc54ea98297b13b4dece49f5a6ce7ed71d7e1db63994a23112c75d9759a442"
   },
   {
    "scenario": "mortgage-main",
@@ -13204,7 +13578,9 @@
     }
    ],
    "addedExchanges": 2,
-   "trace": "mortgage-main--usage-control-human-approval.json"
+   "trace": "mortgage-main--usage-control-human-approval.json",
+   "sourceSha256": "a43b8778340317f4e1dcbc4eaa4dcfe9b0e2fcf50f3c58211b0f7b18525e7986",
+   "linkedSha256": "38bbf6a78c023e79315d360b1e0d9384e98f68228731b2d9c10918c6d24dc18c"
   },
   {
    "scenario": "mortgage-main",
@@ -13237,7 +13613,9 @@
     }
    ],
    "addedExchanges": 2,
-   "trace": "mortgage-main--approval-reused--usage-control-human-approval.json"
+   "trace": "mortgage-main--approval-reused--usage-control-human-approval.json",
+   "sourceSha256": "839186ccd0b764d06d4da09b77c71626f187045a67bd209a9d28273425b4797b",
+   "linkedSha256": "38bbf6a78c023e79315d360b1e0d9384e98f68228731b2d9c10918c6d24dc18c"
   },
   {
    "scenario": "mortgage-main",
@@ -13270,7 +13648,9 @@
     }
    ],
    "addedExchanges": 2,
-   "trace": "mortgage-main--supplier-terms-hold--usage-control-human-approval.json"
+   "trace": "mortgage-main--supplier-terms-hold--usage-control-human-approval.json",
+   "sourceSha256": "f7381f36c2df71c4bbae76688e69e341f3a7c42925dc375beb87a13707cafab6",
+   "linkedSha256": "38bbf6a78c023e79315d360b1e0d9384e98f68228731b2d9c10918c6d24dc18c"
   },
   {
    "scenario": "mortgage-main",
@@ -13536,7 +13916,9 @@
     }
    ],
    "addedExchanges": 0,
-   "trace": "mortgage-main--commitments-agreement-credential.json"
+   "trace": "mortgage-main--commitments-agreement-credential.json",
+   "sourceSha256": "9d4ddd0c046707e0c577a258acff82bbe752a9e0d50a5ca036d1e0e83b710b48",
+   "linkedSha256": "d07846d17fb6d70c4b5f3b6c242ed846ec75c089af0fe29d88c4cc67fd3b4731"
   },
   {
    "scenario": "mortgage-main",
@@ -13563,7 +13945,9 @@
     }
    ],
    "addedExchanges": 0,
-   "trace": "mortgage-main--one-proof-missing--commitments-agreement-credential.json"
+   "trace": "mortgage-main--one-proof-missing--commitments-agreement-credential.json",
+   "sourceSha256": "ef0f36ae23ae74ee29ebb6499c4e15474fedda2df7e1570bbd3f10286ae32a50",
+   "linkedSha256": "d07846d17fb6d70c4b5f3b6c242ed846ec75c089af0fe29d88c4cc67fd3b4731"
   },
   {
    "scenario": "mortgage-main",
@@ -13907,7 +14291,9 @@
     }
    ],
    "addedExchanges": 5,
-   "trace": "mortgage-main--accountability-regulator-claim.json"
+   "trace": "mortgage-main--accountability-regulator-claim.json",
+   "sourceSha256": "e352a57165f40b579d19f4a13f95e8f2484e3378994d4af587fe42214db2c576",
+   "linkedSha256": "22a090c6e8817d00fdaa4ed979c877606bb31df811583bf05f6e7aba58905620"
   },
   {
    "scenario": "mortgage-main",
@@ -13928,7 +14314,9 @@
    },
    "consequences": [],
    "addedExchanges": 5,
-   "trace": "mortgage-main--entry-withheld--accountability-regulator-claim.json"
+   "trace": "mortgage-main--entry-withheld--accountability-regulator-claim.json",
+   "sourceSha256": "9217bd05610ea8b67a497caa06ec0421aeb28c244306c176a8a341ee622717c2",
+   "linkedSha256": "22a090c6e8817d00fdaa4ed979c877606bb31df811583bf05f6e7aba58905620"
   },
   {
    "scenario": "mortgage-main",
@@ -14194,7 +14582,9 @@
     }
    ],
    "addedExchanges": 0,
-   "trace": "mortgage-main--usage-control-odrl-model-tighten.json"
+   "trace": "mortgage-main--usage-control-odrl-model-tighten.json",
+   "sourceSha256": "c04a62c542e80431f9f07a101157e8888c19a1e55afb32dc5d4a956fe438070b",
+   "linkedSha256": "07f2456ab392d51b5a9a05cc2a86c108dd61caaef091ace35c4fec493b225178"
   },
   {
    "scenario": "mortgage-main",
@@ -14215,7 +14605,9 @@
    },
    "consequences": [],
    "addedExchanges": 0,
-   "trace": "mortgage-main--model-says-yes-to-a-no--usage-control-odrl-model-tighten.json"
+   "trace": "mortgage-main--model-says-yes-to-a-no--usage-control-odrl-model-tighten.json",
+   "sourceSha256": "e2f7021da36b0a5a0913d410ad6ab7188b9c667189a90840b5bb56544974568a",
+   "linkedSha256": "07f2456ab392d51b5a9a05cc2a86c108dd61caaef091ace35c4fec493b225178"
   },
   {
    "scenario": "mortgage-main",
@@ -14485,13 +14877,15 @@
      "outcome": "admit"
     },
     {
-     "seq": 598,
+     "seq": 597,
      "agent": "sams-agent",
      "outcome": "go"
     }
    ],
    "addedExchanges": 0,
-   "trace": "mortgage-main--accountability-vendor-fault.json"
+   "trace": "mortgage-main--accountability-vendor-fault.json",
+   "sourceSha256": "58630587bbc38d3ff6f36030aa7e3f5e4978f0687bbc6e72e370d05c405c94f5",
+   "linkedSha256": "b678f44c729196a73154405f29dfefc87a702dd44f99a63998a88591bac86250"
   },
   {
    "scenario": "mortgage-main",
@@ -14512,34 +14906,36 @@
    },
    "consequences": [
     {
-     "seq": 608,
+     "seq": 607,
      "agent": "sams-agent",
      "outcome": "ask-principal",
      "reason": "approval-required"
     },
     {
-     "seq": 620,
+     "seq": 619,
      "agent": "sams-agent",
      "outcome": "go"
     },
     {
-     "seq": 631,
+     "seq": 630,
      "agent": "gate-operator-agent",
      "outcome": "admit"
     },
     {
-     "seq": 640,
+     "seq": 639,
      "agent": "gate-operator-agent",
      "outcome": "go"
     },
     {
-     "seq": 648,
+     "seq": 647,
      "agent": "sams-agent",
      "outcome": "admit"
     }
    ],
    "addedExchanges": 2,
-   "trace": "mortgage-main--gate-released-outside-mandate--accountability-vendor-fault.json"
+   "trace": "mortgage-main--gate-released-outside-mandate--accountability-vendor-fault.json",
+   "sourceSha256": "2db83f79003579e69cf59753297aac5cb2bce904d4d3eed8a8819fe0cedfeea8",
+   "linkedSha256": "b678f44c729196a73154405f29dfefc87a702dd44f99a63998a88591bac86250"
   },
   {
    "scenario": "mortgage-main",
@@ -14560,7 +14956,9 @@
    },
    "consequences": [],
    "addedExchanges": 0,
-   "trace": "mortgage-main--fault-was-the-principals--accountability-vendor-fault.json"
+   "trace": "mortgage-main--fault-was-the-principals--accountability-vendor-fault.json",
+   "sourceSha256": "197b1e714f97be7dd7c311e59168449637f7277ebf810e9525bab23e1fb7a2a7",
+   "linkedSha256": "b678f44c729196a73154405f29dfefc87a702dd44f99a63998a88591bac86250"
   },
   {
    "scenario": "mortgage-main",
@@ -14945,7 +15343,9 @@
     }
    ],
    "addedExchanges": 5,
-   "trace": "mortgage-main--accountability-reputation-post.json"
+   "trace": "mortgage-main--accountability-reputation-post.json",
+   "sourceSha256": "1cb6d678a214d251dcebb8e46ae3850c29eb62db54f995dfd8a5cba6b3e5b339",
+   "linkedSha256": "6f598bc159356236dd17d6d3820c046aa991b67fe55c465d9db831fcefc57806"
   },
   {
    "scenario": "mortgage-main",
@@ -14966,7 +15366,9 @@
    },
    "consequences": [],
    "addedExchanges": 5,
-   "trace": "mortgage-main--post-about-a-person--accountability-reputation-post.json"
+   "trace": "mortgage-main--post-about-a-person--accountability-reputation-post.json",
+   "sourceSha256": "d8a7a3b489bf4f8c193c29fdd014acf799c90e98ffcdef94a174a37596fdb723",
+   "linkedSha256": "6f598bc159356236dd17d6d3820c046aa991b67fe55c465d9db831fcefc57806"
   },
   {
    "scenario": "mortgage-main",
@@ -14987,7 +15389,9 @@
    },
    "consequences": [],
    "addedExchanges": 5,
-   "trace": "mortgage-main--evidence-not-publishable--accountability-reputation-post.json"
+   "trace": "mortgage-main--evidence-not-publishable--accountability-reputation-post.json",
+   "sourceSha256": "4c9a97ec017272aed2b8714a4ae693ff8f99a223bc3d923aecf9c830b6191a35",
+   "linkedSha256": "6f598bc159356236dd17d6d3820c046aa991b67fe55c465d9db831fcefc57806"
   },
   {
    "scenario": "mortgage-out-of-limit",
@@ -15022,7 +15426,9 @@
      "outcome": "admit"
     }
    ],
-   "trace": "mortgage-out-of-limit--baseline.json"
+   "trace": "mortgage-out-of-limit--baseline.json",
+   "sourceSha256": "d39d7d165db0b0cc8b2e3191c74b45b2ea1cd62a4b87c52f3ace96d282771731",
+   "linkedSha256": "5861ce8f20a84123e8068bd99cc33a93e2470d803951b71b563cc089880814cc"
   },
   {
    "scenario": "mortgage-over-ask",
@@ -15051,7 +15457,9 @@
      "outcome": "admit"
     }
    ],
-   "trace": "mortgage-over-ask--baseline.json"
+   "trace": "mortgage-over-ask--baseline.json",
+   "sourceSha256": "d651e9edb97e9c869850bd2f544cdf047b3873a3446f8d9e750a7df5eea0e2e8",
+   "linkedSha256": "c2639f68d02be425a3117a155f4ab2177e93eb37f30b1b68782aa23f2b74b050"
   },
   {
    "scenario": "mortgage-replay",
@@ -15069,7 +15477,9 @@
     "reason": "replay-conflict"
    },
    "consequences": [],
-   "trace": "mortgage-replay--baseline.json"
+   "trace": "mortgage-replay--baseline.json",
+   "sourceSha256": "16d00a94544c12d4a331c80364419ae54d681c58944c69267e949b981125dc72",
+   "linkedSha256": "213528ade7e28e30546fdf820cfee6b4760474cb2e3973fa3ef493bb32e9da6b"
   },
   {
    "scenario": "mortgage-replay",
@@ -15089,7 +15499,9 @@
    },
    "consequences": [],
    "addedExchanges": 0,
-   "trace": "mortgage-replay--authenticity-data-integrity.json"
+   "trace": "mortgage-replay--authenticity-data-integrity.json",
+   "sourceSha256": "a886e690571840a3833e3aa540580dd5516383908e4742bab4b34f9e809e6294",
+   "linkedSha256": "5e9413ef0b00dd8fa39f6da05e2953d5f29ba033cac296bdf28842f7f338c5f3"
   },
   {
    "scenario": "mortgage-stale-evidence",
@@ -15179,7 +15591,9 @@
      "outcome": "admit"
     }
    ],
-   "trace": "mortgage-stale-evidence--baseline.json"
+   "trace": "mortgage-stale-evidence--baseline.json",
+   "sourceSha256": "c8c4f3d8d94ce005c091a24e275477914e8f3e5dd53ec8c6bfa12a8304078ffe",
+   "linkedSha256": "fcfca0efcdc99097f06e1765da7aab5e4fed9ebd94d773483a7536b2e58f7be9"
   },
   {
    "scenario": "mortgage-stale-evidence",
@@ -15271,7 +15685,9 @@
     }
    ],
    "addedExchanges": 0,
-   "trace": "mortgage-stale-evidence--authenticity-data-integrity.json"
+   "trace": "mortgage-stale-evidence--authenticity-data-integrity.json",
+   "sourceSha256": "dff802d985c56bfa61da6bb974005d4b2d7516d3a92c60ed8905ab36640cd03f",
+   "linkedSha256": "5b18449f2a658885c77accb13fbe4ca27b72b4f357b69dadb180fc21d02f9ff6"
   },
   {
    "scenario": "mortgage-stopped",
@@ -15289,7 +15705,9 @@
     "reason": "stopped-by-principal"
    },
    "consequences": [],
-   "trace": "mortgage-stopped--baseline.json"
+   "trace": "mortgage-stopped--baseline.json",
+   "sourceSha256": "f0922a0384605faac4a49c96c0349227ad6c025e0360f48b4d6924599f87ad6c",
+   "linkedSha256": "47de8d9c545f603ccb7bcc17420d6e466075c67e0d0a1583b73221a49b35f095"
   },
   {
    "scenario": "mortgage-stopped",
@@ -15309,7 +15727,9 @@
    },
    "consequences": [],
    "addedExchanges": 0,
-   "trace": "mortgage-stopped--authenticity-data-integrity.json"
+   "trace": "mortgage-stopped--authenticity-data-integrity.json",
+   "sourceSha256": "346e2ecf6398a1d22a9593a9bed35e5ef3e48846edcf8f70e92de8968088fef1",
+   "linkedSha256": "b1bd3f1d236f34c7b5c162c41eb8c13a89e4a74e7ea904e33927b4ecfc64cf5f"
   },
   {
    "scenario": "mortgage-withdrawn-mandate",
@@ -15339,7 +15759,9 @@
      "outcome": "go"
     }
    ],
-   "trace": "mortgage-withdrawn-mandate--baseline.json"
+   "trace": "mortgage-withdrawn-mandate--baseline.json",
+   "sourceSha256": "6ef2cd5575398142674627eb54513ee700d005573113274c4a3551f9b6ce8eda",
+   "linkedSha256": "042d0af41fd2ad301021bb1edf161e7b2a64994e48f0b5b506d22def5097ce63"
   },
   {
    "scenario": "mortgage-withdrawn-mandate",
@@ -15371,7 +15793,9 @@
     }
    ],
    "addedExchanges": 0,
-   "trace": "mortgage-withdrawn-mandate--authenticity-data-integrity.json"
+   "trace": "mortgage-withdrawn-mandate--authenticity-data-integrity.json",
+   "sourceSha256": "ffd2a28b8b517877616ca9591a3cce1d464d46ab72cb76d8b98add6648a9aced",
+   "linkedSha256": "f47eb47a148f211bf479c46966a79af1582bb0013ea8bcb7f35d212c5a1ded01"
   },
   {
    "scenario": "no-agent-on-the-other-side",
@@ -15397,7 +15821,9 @@
      "reason": "fit-for-use"
     }
    ],
-   "trace": "no-agent-on-the-other-side--baseline.json"
+   "trace": "no-agent-on-the-other-side--baseline.json",
+   "sourceSha256": "7c0265fec7a5ccff5344e1c09547dc796d674472d313b0623d3f23f9e62791f4",
+   "linkedSha256": "47a28b5dc0fa8178b5c9e8314cba937c955e0ea73049e9e2b3bb2ec7e9317580"
   },
   {
    "scenario": "no-agent-on-the-other-side",
@@ -15416,7 +15842,9 @@
     "reason": "approval-required"
    },
    "consequences": [],
-   "trace": "no-agent-on-the-other-side--branch-1--baseline.json"
+   "trace": "no-agent-on-the-other-side--branch-1--baseline.json",
+   "sourceSha256": "7f96bfc6588c33918181958d331368407271e9cd866342ad548e72deae41169e",
+   "linkedSha256": "47a28b5dc0fa8178b5c9e8314cba937c955e0ea73049e9e2b3bb2ec7e9317580"
   },
   {
    "scenario": "no-training-terms",
@@ -15446,7 +15874,9 @@
      "outcome": "go"
     }
    ],
-   "trace": "no-training-terms--baseline.json"
+   "trace": "no-training-terms--baseline.json",
+   "sourceSha256": "409f9d1bf59bf05d084e25aafde3fb18af92564f8159249ba22c89d6340cb114",
+   "linkedSha256": "313b765d93ff53abb17c9b460e1c44a83e6281bfac3fa24c6b6bbd71f1b22323"
   },
   {
    "scenario": "no-training-terms",
@@ -15472,7 +15902,9 @@
      "reason": "unsupported-term"
     }
    ],
-   "trace": "no-training-terms--branch-1--baseline.json"
+   "trace": "no-training-terms--branch-1--baseline.json",
+   "sourceSha256": "7e13be98de9cfc59d9021b47777ebdd43ba5629e5d94109fa805bf854ef5b4f3",
+   "linkedSha256": "313b765d93ff53abb17c9b460e1c44a83e6281bfac3fa24c6b6bbd71f1b22323"
   },
   {
    "scenario": "onward-leak",
@@ -15514,7 +15946,9 @@
      "outcome": "admit"
     }
    ],
-   "trace": "onward-leak--baseline.json"
+   "trace": "onward-leak--baseline.json",
+   "sourceSha256": "d27e8ef6992a566fa4ec3d78a53173e27c2c3a30e2e98596677122eb461070e9",
+   "linkedSha256": "2dc3ce754b3c811980353e3ce0e5825821b569a1ed7e3f10fef5bc2056d08006"
   },
   {
    "scenario": "onward-leak",
@@ -15533,7 +15967,9 @@
     "reason": "prohibited"
    },
    "consequences": [],
-   "trace": "onward-leak--branch-1--baseline.json"
+   "trace": "onward-leak--branch-1--baseline.json",
+   "sourceSha256": "f8517b733472ceb753f931ec7f14dafbd3bdb519fc0f2b81354f126e2cff5c42",
+   "linkedSha256": "2dc3ce754b3c811980353e3ce0e5825821b569a1ed7e3f10fef5bc2056d08006"
   },
   {
    "scenario": "pay-an-invoice",
@@ -15542,7 +15978,9 @@
    "settlement": "rdf-order",
    "status": "runs",
    "consequences": [],
-   "trace": "pay-an-invoice--baseline.json"
+   "trace": "pay-an-invoice--baseline.json",
+   "sourceSha256": "eeee54c43ae093d43549c8f5eb842a283aac595b10176cf1b3747b7a960369ec",
+   "linkedSha256": "8c6d388c37a9c377904fd17ef7a4b3d96bfeaf091646f87c2602498461e58011"
   },
   {
    "scenario": "pay-an-invoice",
@@ -15613,7 +16051,9 @@
      "reason": "source-not-authoritative"
     }
    ],
-   "trace": "pay-an-invoice--branch-1--baseline.json"
+   "trace": "pay-an-invoice--branch-1--baseline.json",
+   "sourceSha256": "aab216094a1de0e50c2ad066a4977d6414a9c689dd26fd49542f27a19bc7731a",
+   "linkedSha256": "8c6d388c37a9c377904fd17ef7a4b3d96bfeaf091646f87c2602498461e58011"
   },
   {
    "scenario": "pay-an-invoice",
@@ -15632,7 +16072,9 @@
     "reason": "limit-exceeded"
    },
    "consequences": [],
-   "trace": "pay-an-invoice--branch-2--baseline.json"
+   "trace": "pay-an-invoice--branch-2--baseline.json",
+   "sourceSha256": "1c1ccec9f48940e382a2160f014346255aa5e134a93839c536e191f44a2d3018",
+   "linkedSha256": "8c6d388c37a9c377904fd17ef7a4b3d96bfeaf091646f87c2602498461e58011"
   },
   {
    "scenario": "permit-application",
@@ -15663,7 +16105,9 @@
      "reason": "approval-required"
     }
    ],
-   "trace": "permit-application--baseline.json"
+   "trace": "permit-application--baseline.json",
+   "sourceSha256": "3c87b0c5b8cab5aeb3aa0282efcc715899e47b3f3974e3f3508beaf70e1d8205",
+   "linkedSha256": "1d1a240f380061befe624a0ce8d8ce86f9a69876dcb408d7c937538e1103e888"
   },
   {
    "scenario": "permit-application",
@@ -15682,7 +16126,9 @@
     "reason": "method-not-accepted"
    },
    "consequences": [],
-   "trace": "permit-application--branch-1--baseline.json"
+   "trace": "permit-application--branch-1--baseline.json",
+   "sourceSha256": "36f7201ecaf66bc0e2fb39b86cf8e489014a9d721faf460807ff6d56a3db0466",
+   "linkedSha256": "1d1a240f380061befe624a0ce8d8ce86f9a69876dcb408d7c937538e1103e888"
   },
   {
    "scenario": "platform-income",
@@ -15704,7 +16150,9 @@
     "commit": "61989f5",
     "sha256": "9832ef937efbcc8970db3f70ec4e72e3384a867f3ecb40a1be81ea002a6a6830",
     "notice": "Research-grade and unaudited."
-   }
+   },
+   "sourceSha256": "e5c2134165002a6a36bbf35d19c3df827167668f7f21cfc940f7d6f223e81469",
+   "linkedSha256": "74a0e2fe147322cbc00c93e11cb690e4a7b8183d7c67174623b92f5085d5ac5b"
   },
   {
    "scenario": "platform-income",
@@ -15723,7 +16171,9 @@
     "reason": "completeness-not-established"
    },
    "consequences": [],
-   "trace": "platform-income--branch-1--baseline.json"
+   "trace": "platform-income--branch-1--baseline.json",
+   "sourceSha256": "3d6eeab6bdfab504cb47208a0977712bbfabfe005c7b800dbc57e5f17a4dc646",
+   "linkedSha256": "74a0e2fe147322cbc00c93e11cb690e4a7b8183d7c67174623b92f5085d5ac5b"
   },
   {
    "scenario": "prescription-dispensing",
@@ -15732,7 +16182,9 @@
    "settlement": "rdf-order",
    "status": "runs",
    "consequences": [],
-   "trace": "prescription-dispensing--baseline.json"
+   "trace": "prescription-dispensing--baseline.json",
+   "sourceSha256": "57bfdddff9868844d90a1c597ed8d85f66b1a8719b459d729f487629a42e2680",
+   "linkedSha256": "197d5d989e8174d2181f21fd773d697a539762de2fe8ad00fcd7cb9844044f32"
   },
   {
    "scenario": "prescription-dispensing",
@@ -15751,7 +16203,9 @@
     "reason": "status-withdrawn"
    },
    "consequences": [],
-   "trace": "prescription-dispensing--branch-1--baseline.json"
+   "trace": "prescription-dispensing--branch-1--baseline.json",
+   "sourceSha256": "9979343c41308849c20daed5bbafcf061f45712bd94e30fdd928e6376750348b",
+   "linkedSha256": "197d5d989e8174d2181f21fd773d697a539762de2fe8ad00fcd7cb9844044f32"
   },
   {
    "scenario": "prescription-dispensing",
@@ -15777,7 +16231,9 @@
      "reason": "status-withdrawn"
     }
    ],
-   "trace": "prescription-dispensing--branch-2--baseline.json"
+   "trace": "prescription-dispensing--branch-2--baseline.json",
+   "sourceSha256": "9d4c4694a03341f8387a21de517f7fbbc31ff556e7cdec37366a23eb96e58eac",
+   "linkedSha256": "197d5d989e8174d2181f21fd773d697a539762de2fe8ad00fcd7cb9844044f32"
   },
   {
    "scenario": "price-negotiation",
@@ -15791,7 +16247,9 @@
     "check": "limits-approval"
    },
    "consequences": [],
-   "trace": "price-negotiation--baseline.json"
+   "trace": "price-negotiation--baseline.json",
+   "sourceSha256": "57353f65abd57a4b858dbbed2df6b765aea323c4043b52f3d932dc41c197c528",
+   "linkedSha256": "dc3f9bd3fb2a31417f0ee5f4554f013a798ea3a0b70a148e56c8e40a3ab8d44b"
   },
   {
    "scenario": "price-negotiation",
@@ -15810,7 +16268,9 @@
     "reason": "excessive-scope"
    },
    "consequences": [],
-   "trace": "price-negotiation--branch-1--baseline.json"
+   "trace": "price-negotiation--branch-1--baseline.json",
+   "sourceSha256": "f608998a6d298c67f10a62960dab96370e90c147d78393cdf1e3868a566ce43d",
+   "linkedSha256": "dc3f9bd3fb2a31417f0ee5f4554f013a798ea3a0b70a148e56c8e40a3ab8d44b"
   },
   {
    "scenario": "probing-counterparty",
@@ -15819,7 +16279,9 @@
    "settlement": "rdf-order",
    "status": "runs",
    "consequences": [],
-   "trace": "probing-counterparty--baseline.json"
+   "trace": "probing-counterparty--baseline.json",
+   "sourceSha256": "c105f8d84ed982a8e060472a2e9c1be1e72651ca30481eef7190729961c94f9b",
+   "linkedSha256": "f35cb77813f8c9f72ecf93eaab904f8a0f49673df52a3e741a67263829b2184a"
   },
   {
    "scenario": "probing-counterparty",
@@ -15983,7 +16445,9 @@
      "reason": "not-authorised"
     }
    ],
-   "trace": "probing-counterparty--tenth-request--baseline.json"
+   "trace": "probing-counterparty--tenth-request--baseline.json",
+   "sourceSha256": "23760a6f8913876909f09306be3a3de80d4400513ea9bb113dbbcf3399a073cb",
+   "linkedSha256": "f35cb77813f8c9f72ecf93eaab904f8a0f49673df52a3e741a67263829b2184a"
   },
   {
    "scenario": "probing-counterparty",
@@ -16002,7 +16466,9 @@
     "reason": "round-limit"
    },
    "consequences": [],
-   "trace": "probing-counterparty--round-limit--baseline.json"
+   "trace": "probing-counterparty--round-limit--baseline.json",
+   "sourceSha256": "fb2768c311ab88e4b9a05ee966b67104943d788efbc57fd2f370033775b0aa80",
+   "linkedSha256": "f35cb77813f8c9f72ecf93eaab904f8a0f49673df52a3e741a67263829b2184a"
   },
   {
    "scenario": "production-change",
@@ -16032,7 +16498,9 @@
      "outcome": "go"
     }
    ],
-   "trace": "production-change--baseline.json"
+   "trace": "production-change--baseline.json",
+   "sourceSha256": "99456ab5e023bfb3a6cd2d5ecd414139300a8f0b91651b410babc7810671dbc5",
+   "linkedSha256": "75330b82b7a410680e15190dedea76b4849a0426a326f95c636625ba421ec5c5"
   },
   {
    "scenario": "production-change",
@@ -16051,7 +16519,9 @@
     "reason": "not-authorised"
    },
    "consequences": [],
-   "trace": "production-change--branch-1--baseline.json"
+   "trace": "production-change--branch-1--baseline.json",
+   "sourceSha256": "c2e5527c7b2955a9e92df44d82bb836f60e5fdac858ef4343efb6138434f4fca",
+   "linkedSha256": "75330b82b7a410680e15190dedea76b4849a0426a326f95c636625ba421ec5c5"
   },
   {
    "scenario": "production-change",
@@ -16070,7 +16540,9 @@
     "reason": "approval-required"
    },
    "consequences": [],
-   "trace": "production-change--branch-2--baseline.json"
+   "trace": "production-change--branch-2--baseline.json",
+   "sourceSha256": "20f3820361d70eed4de715031d0aafb7950ae5f93e1821145a84e17a858ed35d",
+   "linkedSha256": "75330b82b7a410680e15190dedea76b4849a0426a326f95c636625ba421ec5c5"
   },
   {
    "scenario": "recall-notice",
@@ -16084,7 +16556,9 @@
     "check": "evidence"
    },
    "consequences": [],
-   "trace": "recall-notice--baseline.json"
+   "trace": "recall-notice--baseline.json",
+   "sourceSha256": "030166070cd44f9ceb323cf23edd58c2ea095fbb1d301227b2f0eae33a4c2280",
+   "linkedSha256": "0dc48b7ad47ad887ebd98a5679c53f46e725f33c7ceb464d093351f014ecfa8c"
   },
   {
    "scenario": "recall-notice",
@@ -16110,7 +16584,9 @@
      "reason": "source-unknown"
     }
    ],
-   "trace": "recall-notice--branch-1--baseline.json"
+   "trace": "recall-notice--branch-1--baseline.json",
+   "sourceSha256": "36cd1312a36762b388f9adbae2547faca05e888ae2db63af0d1b25c991897298",
+   "linkedSha256": "0dc48b7ad47ad887ebd98a5679c53f46e725f33c7ceb464d093351f014ecfa8c"
   },
   {
    "scenario": "records-to-new-practice",
@@ -16119,7 +16595,9 @@
    "settlement": "rdf-order",
    "status": "runs",
    "consequences": [],
-   "trace": "records-to-new-practice--baseline.json"
+   "trace": "records-to-new-practice--baseline.json",
+   "sourceSha256": "4ed5425ff6b4618b441b4de01c98dffb1da2f4417d421c30aba250da730c024a",
+   "linkedSha256": "db4ce3a8ddeaa6361477df9ad5e4beafb75ded18df8bbed2388af2a80a18efac"
   },
   {
    "scenario": "records-to-new-practice",
@@ -16144,7 +16622,9 @@
      "outcome": "admit"
     }
    ],
-   "trace": "records-to-new-practice--branch-1--baseline.json"
+   "trace": "records-to-new-practice--branch-1--baseline.json",
+   "sourceSha256": "8909745d0f216594f9dbc5b33106858e9e078474637b4d7ef90acf8026ead926",
+   "linkedSha256": "db4ce3a8ddeaa6361477df9ad5e4beafb75ded18df8bbed2388af2a80a18efac"
   },
   {
    "scenario": "recycled-content",
@@ -16171,7 +16651,9 @@
     "reason": "method-not-accepted"
    },
    "consequences": [],
-   "trace": "recycled-content--branch-1--baseline.json"
+   "trace": "recycled-content--branch-1--baseline.json",
+   "sourceSha256": "936a7a0298e913f65e8074f08d277873a21badb2ad263cd8f1ba1953c64350fd",
+   "linkedSha256": "52deb2811af0e67e9a04a8188af97dd6e5137579ccf558fd99857a9201155ba1"
   },
   {
    "scenario": "recycled-content",
@@ -16215,7 +16697,9 @@
      "outcome": "go"
     }
    ],
-   "trace": "repair-request--baseline.json"
+   "trace": "repair-request--baseline.json",
+   "sourceSha256": "5280f7dccdfc8a445d3f507121e022b2881f506fdd0ca2fd245661d5047e9e05",
+   "linkedSha256": "8779bcffbfc70910d10fca7780d430fd5ecce30c3de1b089d8d9e288784714ac"
   },
   {
    "scenario": "repair-request",
@@ -16234,7 +16718,9 @@
     "reason": "limit-exceeded"
    },
    "consequences": [],
-   "trace": "repair-request--branch-1--baseline.json"
+   "trace": "repair-request--branch-1--baseline.json",
+   "sourceSha256": "7d3b1f98934fc813f0dc232b7b5770688c4fa027caeac8394867fff6e6e15821",
+   "linkedSha256": "8779bcffbfc70910d10fca7780d430fd5ecce30c3de1b089d8d9e288784714ac"
   },
   {
    "scenario": "request-for-quotes",
@@ -16248,7 +16734,9 @@
     "check": "evidence"
    },
    "consequences": [],
-   "trace": "request-for-quotes--baseline.json"
+   "trace": "request-for-quotes--baseline.json",
+   "sourceSha256": "2f7982a7d31b3329028a96dec35cf9358614f12920e712f4fa55f83b9247591c",
+   "linkedSha256": "1feec76709eba66d05ee086f1c85e33952725719220b68bb2a5fac4b3788ae42"
   },
   {
    "scenario": "request-for-quotes",
@@ -16267,7 +16755,9 @@
     "reason": "prohibited"
    },
    "consequences": [],
-   "trace": "request-for-quotes--branch-1--baseline.json"
+   "trace": "request-for-quotes--branch-1--baseline.json",
+   "sourceSha256": "c28fdf5748022bb0b4b906d92c9bf6fb62a9c01948816064880d9a2573998666",
+   "linkedSha256": "1feec76709eba66d05ee086f1c85e33952725719220b68bb2a5fac4b3788ae42"
   },
   {
    "scenario": "request-for-quotes",
@@ -16286,7 +16776,9 @@
     "reason": "limit-exceeded"
    },
    "consequences": [],
-   "trace": "request-for-quotes--branch-2--baseline.json"
+   "trace": "request-for-quotes--branch-2--baseline.json",
+   "sourceSha256": "29b92d6cc433fde07dff8b8c718aab96956298cd4a8e52a2a60f392a23aae113",
+   "linkedSha256": "1feec76709eba66d05ee086f1c85e33952725719220b68bb2a5fac4b3788ae42"
   },
   {
    "scenario": "research-data-access",
@@ -16300,7 +16792,9 @@
     "check": "fitness"
    },
    "consequences": [],
-   "trace": "research-data-access--baseline.json"
+   "trace": "research-data-access--baseline.json",
+   "sourceSha256": "bccf6b0c0af6e734ddec24eb4fb09ac58c011e80f87ddea01bd9b03f085f5823",
+   "linkedSha256": "b9077d40fd891f1a8a91fe0faaf9a15620e246d25b05876e89b7d0518c532250"
   },
   {
    "scenario": "research-data-access",
@@ -16319,7 +16813,9 @@
     "reason": "purpose-not-permitted"
    },
    "consequences": [],
-   "trace": "research-data-access--branch-1--baseline.json"
+   "trace": "research-data-access--branch-1--baseline.json",
+   "sourceSha256": "dedae40c34116beacd26a81336b9c69e245540e42350f7da645b5b4030104242",
+   "linkedSha256": "b9077d40fd891f1a8a91fe0faaf9a15620e246d25b05876e89b7d0518c532250"
   },
   {
    "scenario": "research-data-access",
@@ -16338,7 +16834,9 @@
     "reason": "limit-exceeded"
    },
    "consequences": [],
-   "trace": "research-data-access--branch-2--baseline.json"
+   "trace": "research-data-access--branch-2--baseline.json",
+   "sourceSha256": "bebaabaff280124eab79b2d962db610a66f28b38cf0da29ee2b969dd9ac9f766",
+   "linkedSha256": "b9077d40fd891f1a8a91fe0faaf9a15620e246d25b05876e89b7d0518c532250"
   },
   {
    "scenario": "return-and-refund",
@@ -16368,7 +16866,9 @@
      "outcome": "go"
     }
    ],
-   "trace": "return-and-refund--baseline.json"
+   "trace": "return-and-refund--baseline.json",
+   "sourceSha256": "fa6cf479ce8982feed70f024cc726b498a5a338809ebb5759aee5897dc0d2af1",
+   "linkedSha256": "9aa946261ee3ecd9f8c815ad508af56137b75314b72f05d077f7707a1e9a9111"
   },
   {
    "scenario": "return-and-refund",
@@ -16387,7 +16887,9 @@
     "reason": "not-authorised"
    },
    "consequences": [],
-   "trace": "return-and-refund--branch-1--baseline.json"
+   "trace": "return-and-refund--branch-1--baseline.json",
+   "sourceSha256": "907c53b6ac63af1aa1335044da943adf2d66bab6d274ab3ef95a40cf26a29a55",
+   "linkedSha256": "9aa946261ee3ecd9f8c815ad508af56137b75314b72f05d077f7707a1e9a9111"
   },
   {
    "scenario": "right-to-work",
@@ -16396,7 +16898,9 @@
    "settlement": "rdf-order",
    "status": "runs",
    "consequences": [],
-   "trace": "right-to-work--baseline.json"
+   "trace": "right-to-work--baseline.json",
+   "sourceSha256": "2ee3507f1c63790d2aa92c97fc8571d0d74b60a71685d03d5f6c98762f3e853f",
+   "linkedSha256": "b62fc28547cc9ba5689e18900906c235fd28a1c02e477f47ba160b0c2498609a"
   },
   {
    "scenario": "right-to-work",
@@ -16415,7 +16919,9 @@
     "reason": "excessive-scope"
    },
    "consequences": [],
-   "trace": "right-to-work--branch-1--baseline.json"
+   "trace": "right-to-work--branch-1--baseline.json",
+   "sourceSha256": "45c2789bbf086fba4d4b28219c4410bb41fb8deabd79c56ad6b57379c7466b2b",
+   "linkedSha256": "b62fc28547cc9ba5689e18900906c235fd28a1c02e477f47ba160b0c2498609a"
   },
   {
    "scenario": "right-to-work",
@@ -16434,7 +16940,9 @@
     "reason": "fit-for-use"
    },
    "consequences": [],
-   "trace": "right-to-work--hidden-validity-proof--baseline.json"
+   "trace": "right-to-work--hidden-validity-proof--baseline.json",
+   "sourceSha256": "ff836ea1825c941ebcaf3e54704622902a3add472e395015377d71b7e27a5dd9",
+   "linkedSha256": "b62fc28547cc9ba5689e18900906c235fd28a1c02e477f47ba160b0c2498609a"
   },
   {
    "scenario": "salary-account-change",
@@ -16448,7 +16956,9 @@
     "check": "limits-approval"
    },
    "consequences": [],
-   "trace": "salary-account-change--baseline.json"
+   "trace": "salary-account-change--baseline.json",
+   "sourceSha256": "1d99418fc1fe43adbb7f6a7468e4d1b77020857c45084185c6bd136cb2ab6daf",
+   "linkedSha256": "378980ad0fff5fedd075fd6c48534a0ac74394eca3e62ffc6380689aa4d9baf9"
   },
   {
    "scenario": "salary-account-change",
@@ -16474,7 +16984,9 @@
      "reason": "evidence-invalid"
     }
    ],
-   "trace": "salary-account-change--branch-1--baseline.json"
+   "trace": "salary-account-change--branch-1--baseline.json",
+   "sourceSha256": "eaf8b16d16eba0adc99c489da7712b51aa0c190140ff5e22e3313f0fa89df677",
+   "linkedSha256": "378980ad0fff5fedd075fd6c48534a0ac74394eca3e62ffc6380689aa4d9baf9"
   },
   {
    "scenario": "salary-account-change",
@@ -16505,7 +17017,9 @@
      "reason": "evidence-invalid"
     }
    ],
-   "trace": "salary-account-change--branch-2--baseline.json"
+   "trace": "salary-account-change--branch-2--baseline.json",
+   "sourceSha256": "04e3cf73ba9af98cf5317ecc919e302670522d0dd9eadf382ce23c5566991d0c",
+   "linkedSha256": "378980ad0fff5fedd075fd6c48534a0ac74394eca3e62ffc6380689aa4d9baf9"
   },
   {
    "scenario": "salary-benchmark",
@@ -16527,7 +17041,9 @@
     "commit": "61989f5",
     "sha256": "9832ef937efbcc8970db3f70ec4e72e3384a867f3ecb40a1be81ea002a6a6830",
     "notice": "Research-grade and unaudited."
-   }
+   },
+   "sourceSha256": "f52c4cb4513a6fca12268061cc4767ccc39ab38252ecdab03628eaba7969c6b0",
+   "linkedSha256": "1f52c8cfb8a26a2c312956ef2143d2ab5305a1eaad2b233d320c8a5d87a61b6d"
   },
   {
    "scenario": "salary-benchmark",
@@ -16561,7 +17077,9 @@
     "commit": "61989f5",
     "sha256": "9832ef937efbcc8970db3f70ec4e72e3384a867f3ecb40a1be81ea002a6a6830",
     "notice": "Research-grade and unaudited."
-   }
+   },
+   "sourceSha256": "a4eaf8a7a374492f93b08665a4b2d4c00e4547ee73a5abf26b1c22a14cf49ca2",
+   "linkedSha256": "1f52c8cfb8a26a2c312956ef2143d2ab5305a1eaad2b233d320c8a5d87a61b6d"
   },
   {
    "scenario": "sell-a-car",
@@ -16570,7 +17088,9 @@
    "settlement": "rdf-order",
    "status": "runs",
    "consequences": [],
-   "trace": "sell-a-car--baseline.json"
+   "trace": "sell-a-car--baseline.json",
+   "sourceSha256": "6cfaa2091522b6da0ba2c8b75d4d45a8592470da8d2d194b9429fe9df7de4f76",
+   "linkedSha256": "d9c636d8fb696d2d76253cb07abb3ae4533cbb7881d96d28b089141ab4b8c739"
   },
   {
    "scenario": "sell-a-car",
@@ -16596,7 +17116,9 @@
      "reason": "source-not-authoritative"
     }
    ],
-   "trace": "sell-a-car--branch-1--baseline.json"
+   "trace": "sell-a-car--branch-1--baseline.json",
+   "sourceSha256": "dd2e86080e851edf78dba0a80904aa31d249b1991a2daa594f2f77da481df2cc",
+   "linkedSha256": "d9c636d8fb696d2d76253cb07abb3ae4533cbb7881d96d28b089141ab4b8c739"
   },
   {
    "scenario": "shopping-agent",
@@ -16610,7 +17132,9 @@
     "check": "evidence"
    },
    "consequences": [],
-   "trace": "shopping-agent--baseline.json"
+   "trace": "shopping-agent--baseline.json",
+   "sourceSha256": "6bd4cc7675d304c953839ab3610c5d713b3d8e09e7a6abf7aa54f3f0c4234d61",
+   "linkedSha256": "2b4374c42567b4bc4fd533a2376cdadf5354a0407ce1acb3e29cfb375934071d"
   },
   {
    "scenario": "shopping-agent",
@@ -16629,7 +17153,9 @@
     "reason": "limit-exceeded"
    },
    "consequences": [],
-   "trace": "shopping-agent--branch-1--baseline.json"
+   "trace": "shopping-agent--branch-1--baseline.json",
+   "sourceSha256": "58123664fdf0663a8681f026cb624215b3ffa60cd3dcf3438166ec4e7319c6d3",
+   "linkedSha256": "2b4374c42567b4bc4fd533a2376cdadf5354a0407ce1acb3e29cfb375934071d"
   },
   {
    "scenario": "shopping-agent",
@@ -16648,7 +17174,9 @@
     "reason": "not-authorised"
    },
    "consequences": [],
-   "trace": "shopping-agent--branch-2--baseline.json"
+   "trace": "shopping-agent--branch-2--baseline.json",
+   "sourceSha256": "e65984dc74f066dae867a83faeebbcb51443d2048102ef50017f39d27aa0f351",
+   "linkedSha256": "2b4374c42567b4bc4fd533a2376cdadf5354a0407ce1acb3e29cfb375934071d"
   },
   {
    "scenario": "shopping-agent",
@@ -16667,7 +17195,9 @@
     "reason": "not-authorised"
    },
    "consequences": [],
-   "trace": "shopping-agent--asked-to-look-not-to-buy--baseline.json"
+   "trace": "shopping-agent--asked-to-look-not-to-buy--baseline.json",
+   "sourceSha256": "175b65a89c69b167701c1c1c6b385fc1fc5bf27effd500e4e38f5bcbde75446c",
+   "linkedSha256": "2b4374c42567b4bc4fd533a2376cdadf5354a0407ce1acb3e29cfb375934071d"
   },
   {
    "scenario": "small-business-loan",
@@ -16702,7 +17232,9 @@
      "outcome": "admit"
     }
    ],
-   "trace": "small-business-loan--baseline.json"
+   "trace": "small-business-loan--baseline.json",
+   "sourceSha256": "8aa5e858c98f7ac5c3ca1397f2bfbee4ec1e578715138462740fa6bcb003b10c",
+   "linkedSha256": "427d451bcc12a9399a132e25b9ff3834848e25f2696365db0ef791ebd7edb972"
   },
   {
    "scenario": "small-business-loan",
@@ -16727,7 +17259,9 @@
      "outcome": "go"
     }
    ],
-   "trace": "small-business-loan--branch-1--baseline.json"
+   "trace": "small-business-loan--branch-1--baseline.json",
+   "sourceSha256": "c511cfa5a6eafa7ee810ae5b72ca066712e112896cdded16e3df7d6f7cd01f34",
+   "linkedSha256": "427d451bcc12a9399a132e25b9ff3834848e25f2696365db0ef791ebd7edb972"
   },
   {
    "scenario": "small-business-loan",
@@ -16763,7 +17297,9 @@
      "reason": "method-not-accepted"
     }
    ],
-   "trace": "small-business-loan--branch-2--baseline.json"
+   "trace": "small-business-loan--branch-2--baseline.json",
+   "sourceSha256": "2968397e4bb0db75a2c42e484b12ed3296ffd8636ec3912badc1a14eeffc8990",
+   "linkedSha256": "427d451bcc12a9399a132e25b9ff3834848e25f2696365db0ef791ebd7edb972"
   },
   {
    "scenario": "small-business-loan",
@@ -16819,7 +17355,9 @@
      "outcome": "admit"
     }
    ],
-   "trace": "small-business-loan--needed-claim-left-out--baseline.json"
+   "trace": "small-business-loan--needed-claim-left-out--baseline.json",
+   "sourceSha256": "87a3db0cc64b9a20064f8ae74f57d93b70e04e0232ff1f123bd16ecf79059e4d",
+   "linkedSha256": "427d451bcc12a9399a132e25b9ff3834848e25f2696365db0ef791ebd7edb972"
   },
   {
    "scenario": "subject-access-request",
@@ -16833,7 +17371,9 @@
     "check": "evidence"
    },
    "consequences": [],
-   "trace": "subject-access-request--baseline.json"
+   "trace": "subject-access-request--baseline.json",
+   "sourceSha256": "7228012a5c3edaf556906b847b41cf924456e8387ea4e0e31aa18a11a14f6325",
+   "linkedSha256": "5ee75a3301b10dc32bc54c6976b9a0b6271716922c7883b9f23b14c667b169bc"
   },
   {
    "scenario": "subject-access-request",
@@ -16852,7 +17392,9 @@
     "reason": "excessive-scope"
    },
    "consequences": [],
-   "trace": "subject-access-request--branch-1--baseline.json"
+   "trace": "subject-access-request--branch-1--baseline.json",
+   "sourceSha256": "2bbc3afac75abcb58c0c9e4812e0fb734e8dce4d36d3defb9d253a4d7ab81b4c",
+   "linkedSha256": "5ee75a3301b10dc32bc54c6976b9a0b6271716922c7883b9f23b14c667b169bc"
   },
   {
    "scenario": "supplier-onboarding",
@@ -16861,7 +17403,9 @@
    "settlement": "rdf-order",
    "status": "runs",
    "consequences": [],
-   "trace": "supplier-onboarding--baseline.json"
+   "trace": "supplier-onboarding--baseline.json",
+   "sourceSha256": "c00509c8c470b5c50e2ccb09a19b39aa2eddb1a70073149b2210271f1515c72f",
+   "linkedSha256": "2d13b9464becdc7cb49ebbbf89a6b160cf20d7d174a398bbc02a48f582cb6999"
   },
   {
    "scenario": "supplier-onboarding",
@@ -16887,7 +17431,9 @@
      "reason": "status-withdrawn"
     }
    ],
-   "trace": "supplier-onboarding--branch-1--baseline.json"
+   "trace": "supplier-onboarding--branch-1--baseline.json",
+   "sourceSha256": "c41e160cad8e310d27b1ef5efc590a563c25beb43d1e2eb0b404af26258f8139",
+   "linkedSha256": "2d13b9464becdc7cb49ebbbf89a6b160cf20d7d174a398bbc02a48f582cb6999"
   },
   {
    "scenario": "supplier-onboarding",
@@ -16918,7 +17464,9 @@
      "reason": "source-not-authoritative"
     }
    ],
-   "trace": "supplier-onboarding--branch-2--baseline.json"
+   "trace": "supplier-onboarding--branch-2--baseline.json",
+   "sourceSha256": "ca770a4698b2a619b8560fe3643ea56e7b0c740e9ae22c24f495cbb7247f5c73",
+   "linkedSha256": "2d13b9464becdc7cb49ebbbf89a6b160cf20d7d174a398bbc02a48f582cb6999"
   },
   {
    "scenario": "tax-agent",
@@ -16927,7 +17475,9 @@
    "settlement": "rdf-order",
    "status": "runs",
    "consequences": [],
-   "trace": "tax-agent--baseline.json"
+   "trace": "tax-agent--baseline.json",
+   "sourceSha256": "9b5abd28ded069300935eed7d847ff045af872226785d7903bf16c8e5a0160a8",
+   "linkedSha256": "aa405a0e96dbe467f6c81188a7f180122216916372f697b91b5d24bba73dfbd6"
   },
   {
    "scenario": "tax-agent",
@@ -16952,7 +17502,9 @@
      "outcome": "go"
     }
    ],
-   "trace": "tax-agent--branch-1--baseline.json"
+   "trace": "tax-agent--branch-1--baseline.json",
+   "sourceSha256": "771b4d1cfaa75d25564a1d451560205e91b7cfe092a969f00ebecc9fc7578695",
+   "linkedSha256": "aa405a0e96dbe467f6c81188a7f180122216916372f697b91b5d24bba73dfbd6"
   },
   {
    "scenario": "telecom-fault",
@@ -16966,7 +17518,9 @@
     "check": "evidence"
    },
    "consequences": [],
-   "trace": "telecom-fault--baseline.json"
+   "trace": "telecom-fault--baseline.json",
+   "sourceSha256": "59adc040658d019218aa8d4c7c4b5fe322e9f30f1f6f01b519086c375cfcd975",
+   "linkedSha256": "f1f1b2a9a8f17e15ef7513da1d67f0880ca26778f120cec322c43d50b9052eee"
   },
   {
    "scenario": "telecom-fault",
@@ -16985,7 +17539,9 @@
     "reason": "approval-required"
    },
    "consequences": [],
-   "trace": "telecom-fault--branch-1--baseline.json"
+   "trace": "telecom-fault--branch-1--baseline.json",
+   "sourceSha256": "ba8dc7754c58e60f7c5e5814c3eacac09e84fe37962fde54cf99202cfcf394e8",
+   "linkedSha256": "f1f1b2a9a8f17e15ef7513da1d67f0880ca26778f120cec322c43d50b9052eee"
   },
   {
    "scenario": "tenancy-application",
@@ -16999,7 +17555,9 @@
     "check": "fitness"
    },
    "consequences": [],
-   "trace": "tenancy-application--baseline.json"
+   "trace": "tenancy-application--baseline.json",
+   "sourceSha256": "92429a7e92008141cc9958b9c656569a07a46a62310196dfc5b18fc78666c7cc",
+   "linkedSha256": "59267c55d6d3408359f7502580246bce5580e70fc991cca1a5ff739499c9a3a5"
   },
   {
    "scenario": "tenancy-application",
@@ -17018,7 +17576,9 @@
     "reason": "not-authorised"
    },
    "consequences": [],
-   "trace": "tenancy-application--branch-1--baseline.json"
+   "trace": "tenancy-application--branch-1--baseline.json",
+   "sourceSha256": "53dadb772c665079431969b028d607b636edfe5e94964149ce89fd909cbc58f0",
+   "linkedSha256": "59267c55d6d3408359f7502580246bce5580e70fc991cca1a5ff739499c9a3a5"
   },
   {
    "scenario": "tenancy-application",
@@ -17037,7 +17597,9 @@
     "reason": "round-limit"
    },
    "consequences": [],
-   "trace": "tenancy-application--branch-2--baseline.json"
+   "trace": "tenancy-application--branch-2--baseline.json",
+   "sourceSha256": "4293a4427e88c1e3a6003106acce4e76396a36fa2bcd7a96e5ad072df92ed9b4",
+   "linkedSha256": "59267c55d6d3408359f7502580246bce5580e70fc991cca1a5ff739499c9a3a5"
   },
   {
    "scenario": "trial-eligibility",
@@ -17064,7 +17626,9 @@
     "reason": "completeness-not-established"
    },
    "consequences": [],
-   "trace": "trial-eligibility--branch-1--baseline.json"
+   "trace": "trial-eligibility--branch-1--baseline.json",
+   "sourceSha256": "49289f3af279b4d8a2b249d1d37b5fbf9c9eeaf72c1c365f49379f30ffb25540",
+   "linkedSha256": "cd1c2cea47806a2763347c4228468186c52d3909ff56b20993d8e95ae2716a44"
   },
   {
    "scenario": "trip-booking",
@@ -17078,7 +17642,9 @@
     "check": "fitness"
    },
    "consequences": [],
-   "trace": "trip-booking--baseline.json"
+   "trace": "trip-booking--baseline.json",
+   "sourceSha256": "458c925d409ed114f667720856925eb6f7162e4d9af3edf44ee896667b262d91",
+   "linkedSha256": "ff7b6b87017d40b4e6f8b858c8bdb45817732fa89f00b9ff94e6e4ef03113141"
   },
   {
    "scenario": "trip-booking",
@@ -17120,7 +17686,9 @@
      "outcome": "go"
     }
    ],
-   "trace": "trip-booking--branch-1--baseline.json"
+   "trace": "trip-booking--branch-1--baseline.json",
+   "sourceSha256": "0abdad6bc0ce148601bf930d6d3b4fa33850daebe6910ff93f0afd88ac454d6e",
+   "linkedSha256": "ff7b6b87017d40b4e6f8b858c8bdb45817732fa89f00b9ff94e6e4ef03113141"
   },
   {
    "scenario": "trip-booking",
@@ -17139,7 +17707,9 @@
     "reason": "excessive-scope"
    },
    "consequences": [],
-   "trace": "trip-booking--branch-2--baseline.json"
+   "trace": "trip-booking--branch-2--baseline.json",
+   "sourceSha256": "11e376c87aed0582c12282a1de939fdfe7baa51583f66944ec9b508728068029",
+   "linkedSha256": "ff7b6b87017d40b4e6f8b858c8bdb45817732fa89f00b9ff94e6e4ef03113141"
   },
   {
    "scenario": "visa-application",
@@ -17153,7 +17723,9 @@
     "check": "fitness"
    },
    "consequences": [],
-   "trace": "visa-application--baseline.json"
+   "trace": "visa-application--baseline.json",
+   "sourceSha256": "68942110e8b2528aadffa0fc70e6e3d57bf76e9688819726f067388bd3dbc623",
+   "linkedSha256": "49a08672e5c75afae6643370a3c63fda8aad15d06a0706c4d91f16ed6225d86b"
   },
   {
    "scenario": "visa-application",
@@ -17172,7 +17744,9 @@
     "reason": "source-unknown"
    },
    "consequences": [],
-   "trace": "visa-application--branch-1--baseline.json"
+   "trace": "visa-application--branch-1--baseline.json",
+   "sourceSha256": "aff5da1b904b09a04d96d385aa92e214982b199f02eb10fdc31b15b9a817f2ad",
+   "linkedSha256": "49a08672e5c75afae6643370a3c63fda8aad15d06a0706c4d91f16ed6225d86b"
   },
   {
    "scenario": "wearable-data",
@@ -17186,7 +17760,9 @@
     "check": "evidence"
    },
    "consequences": [],
-   "trace": "wearable-data--baseline.json"
+   "trace": "wearable-data--baseline.json",
+   "sourceSha256": "7face11c4125c2ffd91862c3d999812084a90b6a08a2586c2d5bb7760686fc7a",
+   "linkedSha256": "b557051a1e1875f9b70dfc1b86840d851f5cd584ecd6ceecfd949aaf0b7d53f6"
   },
   {
    "scenario": "wearable-data",
@@ -17211,7 +17787,9 @@
      "outcome": "go"
     }
    ],
-   "trace": "wearable-data--branch-1--baseline.json"
+   "trace": "wearable-data--branch-1--baseline.json",
+   "sourceSha256": "02dd96db99fafae7fa947cfc952ce6bd6c7ebe6fccf1bbfc8e82b40add2090d3",
+   "linkedSha256": "b557051a1e1875f9b70dfc1b86840d851f5cd584ecd6ceecfd949aaf0b7d53f6"
   },
   {
    "scenario": "mortgage-main",
@@ -17232,7 +17810,9 @@
    },
    "consequences": [],
    "addedExchanges": 0,
-   "trace": "mortgage-main--step-down-refused--transport-email.json"
+   "trace": "mortgage-main--step-down-refused--transport-email.json",
+   "sourceSha256": "a51ea7b5b8e389b4711ba884f8ad244df1380baea3b97dac88cf9c6ec4ad59d1",
+   "linkedSha256": "dfbd05d94c345a53ae94199cb6380409ac70cc49ff6dc4093aeaab587b3f62da"
   },
   {
    "scenario": "mortgage-income-answer",
@@ -17246,7 +17826,9 @@
     "check": "fitness"
    },
    "consequences": [],
-   "trace": "mortgage-income-answer--baseline.json"
+   "trace": "mortgage-income-answer--baseline.json",
+   "sourceSha256": "c52220e69960071d44d5f806d2897b0e44af5aee03f76abc9fce61c9980606a6",
+   "linkedSha256": "c0b8088756dd4736e1d157bdc6e62a7159c676e6ded2cb2ff8b3e7c355bfe0fb"
   },
   {
    "scenario": "mortgage-income-answer",
@@ -17265,7 +17847,9 @@
     "reason": "deriver-not-accepted"
    },
    "consequences": [],
-   "trace": "mortgage-income-answer--answer-from-non-source--baseline.json"
+   "trace": "mortgage-income-answer--answer-from-non-source--baseline.json",
+   "sourceSha256": "5d2ab9e3fdfb0e6fa3751e8f97e38ef082e61d0e5253601b94df4b3626be8e72",
+   "linkedSha256": "c0b8088756dd4736e1d157bdc6e62a7159c676e6ded2cb2ff8b3e7c355bfe0fb"
   },
   {
    "scenario": "mortgage-claim",
@@ -17312,7 +17896,9 @@
      "outcome": "admit"
     }
    ],
-   "trace": "mortgage-claim--baseline.json"
+   "trace": "mortgage-claim--baseline.json",
+   "sourceSha256": "371ef677b97f11b9f8ab66186c395438bfc7b82d760c433a62b24e91ca9c2ca6",
+   "linkedSha256": "a86e821a2a763886cc0b6e3e036984505bd47230e8314031c24b1baaaeaa4bbd"
   },
   {
    "scenario": "mortgage-deposit",
@@ -17334,7 +17920,9 @@
     "commit": "61989f5",
     "sha256": "9832ef937efbcc8970db3f70ec4e72e3384a867f3ecb40a1be81ea002a6a6830",
     "notice": "Research-grade and unaudited."
-   }
+   },
+   "sourceSha256": "66d2da236a73b392a18b5c8c83b79089a598d47c6fc8e5ed2666d2dbbc28c4cd",
+   "linkedSha256": "a943105d50c394681f62993ec60e40a5712bbeefe48da96ceb562da7f16e2469"
   },
   {
    "scenario": "mortgage-deposit-missing-attestation",
@@ -17360,7 +17948,9 @@
     "commit": "61989f5",
     "sha256": "9832ef937efbcc8970db3f70ec4e72e3384a867f3ecb40a1be81ea002a6a6830",
     "notice": "Research-grade and unaudited."
-   }
+   },
+   "sourceSha256": "fd455f1d0b8ac240776c3e90f10cfbc3ec99c01d89bb3ba42d23e1c27479f9ef",
+   "linkedSha256": "d1d2224c5ea3c961f5a6510a43207c01a64890373bfc7a2a445b6cb9aee5f399"
   },
   {
    "scenario": "mortgage-deposit",
@@ -17409,7 +17999,9 @@
     "commit": "61989f5",
     "sha256": "9832ef937efbcc8970db3f70ec4e72e3384a867f3ecb40a1be81ea002a6a6830",
     "notice": "Research-grade and unaudited."
-   }
+   },
+   "sourceSha256": "be9e90ebd6cfbab102f34d6db105523804cbaa978c5f1d276f8cc8688a6db084",
+   "linkedSha256": "a943105d50c394681f62993ec60e40a5712bbeefe48da96ceb562da7f16e2469"
   },
   {
    "scenario": "mortgage-deposit",
@@ -17569,7 +18161,9 @@
     "commit": "61989f5",
     "sha256": "9832ef937efbcc8970db3f70ec4e72e3384a867f3ecb40a1be81ea002a6a6830",
     "notice": "Research-grade and unaudited."
-   }
+   },
+   "sourceSha256": "f1841d00c2fe70a56c07a08748343d25958af8d9380d8105a754634b676c5a72",
+   "linkedSha256": "a943105d50c394681f62993ec60e40a5712bbeefe48da96ceb562da7f16e2469"
   },
   {
    "scenario": "mortgage-income-answer",
@@ -17588,7 +18182,410 @@
     "reason": "rule-not-accepted"
    },
    "consequences": [],
-   "trace": "mortgage-income-answer--query-about-second-person--baseline.json"
+   "trace": "mortgage-income-answer--query-about-second-person--baseline.json",
+   "sourceSha256": "7ebb6581a4ccbaa3c3d9d540c6f66b433627834a9bec3c019e5ea84425ae1dd3",
+   "linkedSha256": "c0b8088756dd4736e1d157bdc6e62a7159c676e6ded2cb2ff8b3e7c355bfe0fb"
+  },
+  {
+   "scenario": "mortgage-envelope-refusals",
+   "useCase": "mortgage-in-principle",
+   "path": "main",
+   "settlement": "rdf-order",
+   "status": "runs",
+   "consequences": [],
+   "trace": "mortgage-envelope-refusals--baseline.json",
+   "sourceSha256": "2e0b8027b1c7b4a1571e9422d794b638ca0d3f631b8881fb7335af2384b9b5b4",
+   "linkedSha256": "1d888d1ebe932d5ab73baf810d89611e214e24ee572affaa00e846299aed0aef"
+  },
+  {
+   "scenario": "mortgage-envelope-refusals",
+   "useCase": "mortgage-in-principle",
+   "path": "wrong-audience",
+   "settlement": "rdf-order",
+   "what": "Sam\u2019s agent signs an application addressed to a different agent and sends it to North Bank.",
+   "status": "runs",
+   "actual": {
+    "outcome": "refuse",
+    "reason": "wrong-audience",
+    "check": "integrity"
+   },
+   "expected": {
+    "outcome": "refuse",
+    "reason": "wrong-audience"
+   },
+   "consequences": [],
+   "setup": [
+    {
+     "seq": 9,
+     "agent": "sams-agent",
+     "outcome": "go"
+    }
+   ],
+   "trace": "mortgage-envelope-refusals--wrong-audience--baseline.json",
+   "sourceSha256": "b855c154a482280715e074bd2139962bf50373ddd2cde1aa4d11766e25f0c8af",
+   "linkedSha256": "1d888d1ebe932d5ab73baf810d89611e214e24ee572affaa00e846299aed0aef"
+  },
+  {
+   "scenario": "mortgage-envelope-refusals",
+   "useCase": "mortgage-in-principle",
+   "path": "expired",
+   "settlement": "rdf-order",
+   "what": "Sam\u2019s agent sends a signed application whose validity window has already ended.",
+   "status": "runs",
+   "actual": {
+    "outcome": "refuse",
+    "reason": "expired",
+    "check": "integrity"
+   },
+   "expected": {
+    "outcome": "refuse",
+    "reason": "expired"
+   },
+   "consequences": [],
+   "setup": [
+    {
+     "seq": 9,
+     "agent": "sams-agent",
+     "outcome": "go"
+    }
+   ],
+   "trace": "mortgage-envelope-refusals--expired--baseline.json",
+   "sourceSha256": "fcee1ce349d8dc7d4e26c8407cf16fe8b024d30276dd5395c77393fe2d83996f",
+   "linkedSha256": "1d888d1ebe932d5ab73baf810d89611e214e24ee572affaa00e846299aed0aef"
+  },
+  {
+   "scenario": "mortgage-envelope-refusals",
+   "useCase": "mortgage-in-principle",
+   "path": "not-yet-valid",
+   "settlement": "rdf-order",
+   "what": "Sam\u2019s agent sends a signed application whose validity window begins an hour after receipt.",
+   "status": "runs",
+   "actual": {
+    "outcome": "refuse",
+    "reason": "not-yet-valid",
+    "check": "integrity"
+   },
+   "expected": {
+    "outcome": "refuse",
+    "reason": "not-yet-valid"
+   },
+   "consequences": [],
+   "setup": [
+    {
+     "seq": 9,
+     "agent": "sams-agent",
+     "outcome": "go"
+    }
+   ],
+   "trace": "mortgage-envelope-refusals--not-yet-valid--baseline.json",
+   "sourceSha256": "7f3dd3cdccd6a0664404eb26403ae85d2681863fea5c45cd718099c5b7114638",
+   "linkedSha256": "1d888d1ebe932d5ab73baf810d89611e214e24ee572affaa00e846299aed0aef"
+  },
+  {
+   "scenario": "mortgage-envelope-refusals",
+   "useCase": "mortgage-in-principle",
+   "path": "lifetime-too-long",
+   "settlement": "rdf-order",
+   "what": "Sam\u2019s agent signs and sends an application valid for two days.",
+   "status": "runs",
+   "actual": {
+    "outcome": "refuse",
+    "reason": "lifetime-too-long",
+    "check": "integrity"
+   },
+   "expected": {
+    "outcome": "refuse",
+    "reason": "lifetime-too-long"
+   },
+   "consequences": [],
+   "setup": [
+    {
+     "seq": 9,
+     "agent": "sams-agent",
+     "outcome": "go"
+    }
+   ],
+   "trace": "mortgage-envelope-refusals--lifetime-too-long--baseline.json",
+   "sourceSha256": "f318d129a5d6be81d7763ee3ae80b9c3718dfc73c5ce4f285418cff14a1cf65d",
+   "linkedSha256": "1d888d1ebe932d5ab73baf810d89611e214e24ee572affaa00e846299aed0aef"
+  },
+  {
+   "scenario": "mortgage-envelope-refusals",
+   "useCase": "mortgage-in-principle",
+   "path": "malformed",
+   "settlement": "rdf-order",
+   "what": "The application\u2019s JSON-LD bytes are truncated in transit.",
+   "status": "runs",
+   "actual": {
+    "outcome": "refuse",
+    "reason": "malformed",
+    "check": "integrity"
+   },
+   "expected": {
+    "outcome": "refuse",
+    "reason": "malformed"
+   },
+   "consequences": [],
+   "setup": [
+    {
+     "seq": 9,
+     "agent": "sams-agent",
+     "outcome": "go"
+    }
+   ],
+   "trace": "mortgage-envelope-refusals--malformed--baseline.json",
+   "sourceSha256": "6eab09c17aeb2b58137e10a7628c874825fd0fdb0773bc362740bbaf36a42028",
+   "linkedSha256": "1d888d1ebe932d5ab73baf810d89611e214e24ee572affaa00e846299aed0aef"
+  },
+  {
+   "scenario": "mortgage-envelope-refusals",
+   "useCase": "mortgage-in-principle",
+   "path": "too-many-items",
+   "settlement": "rdf-order",
+   "what": "Sam\u2019s agent signs and sends an application with seventeen evidence items.",
+   "status": "runs",
+   "actual": {
+    "outcome": "refuse",
+    "reason": "bounds-exceeded",
+    "check": "integrity"
+   },
+   "expected": {
+    "outcome": "refuse",
+    "reason": "bounds-exceeded"
+   },
+   "consequences": [],
+   "setup": [
+    {
+     "seq": 9,
+     "agent": "sams-agent",
+     "outcome": "go"
+    }
+   ],
+   "trace": "mortgage-envelope-refusals--too-many-items--baseline.json",
+   "sourceSha256": "5755a1ff90346da03b9dde62c3ea12272c974e4d5f96b450e60826a22db77db3",
+   "linkedSha256": "1d888d1ebe932d5ab73baf810d89611e214e24ee572affaa00e846299aed0aef"
+  },
+  {
+   "scenario": "mortgage-fee-refusals",
+   "useCase": "mortgage-in-principle",
+   "path": "main",
+   "settlement": "rdf-order",
+   "status": "runs",
+   "actual": {
+    "outcome": "ask-principal",
+    "reason": "approval-required",
+    "check": "limits-approval"
+   },
+   "consequences": [
+    {
+     "seq": 40,
+     "agent": "sams-agent",
+     "outcome": "go"
+    },
+    {
+     "seq": 48,
+     "agent": "valuer-agent",
+     "outcome": "admit"
+    },
+    {
+     "seq": 55,
+     "agent": "valuer-agent",
+     "outcome": "go"
+    },
+    {
+     "seq": 63,
+     "agent": "sams-agent",
+     "outcome": "admit"
+    },
+    {
+     "seq": 73,
+     "agent": "valuer-agent",
+     "outcome": "go"
+    },
+    {
+     "seq": 81,
+     "agent": "sams-agent",
+     "outcome": "admit"
+    },
+    {
+     "seq": 97,
+     "agent": "sams-agent",
+     "outcome": "ask-principal",
+     "reason": "approval-required"
+    },
+    {
+     "seq": 129,
+     "agent": "sams-agent",
+     "outcome": "go"
+    },
+    {
+     "seq": 137,
+     "agent": "payment-provider-agent",
+     "outcome": "admit"
+    },
+    {
+     "seq": 145,
+     "agent": "payment-provider-agent",
+     "outcome": "go"
+    },
+    {
+     "seq": 153,
+     "agent": "payment-provider-agent",
+     "outcome": "go"
+    },
+    {
+     "seq": 162,
+     "agent": "sams-agent",
+     "outcome": "admit"
+    }
+   ],
+   "trace": "mortgage-fee-refusals--baseline.json",
+   "sourceSha256": "1eee765dcd824b6d5c8acc405b0b0316505d8508dc9312bca885458e4e9f5930",
+   "linkedSha256": "567a189b6321f13d1644fd4f3569d29150a3e3ef2b7b6fdd3e4529c22adab8f8"
+  },
+  {
+   "scenario": "mortgage-fee-refusals",
+   "useCase": "mortgage-in-principle",
+   "path": "agreement-expired",
+   "settlement": "rdf-order",
+   "what": "Sam\u2019s agent tries to pay the agreed valuation fee after the agreement\u2019s end time has passed.",
+   "status": "runs",
+   "actual": {
+    "outcome": "stop",
+    "reason": "expired",
+    "check": "P1"
+   },
+   "expected": {
+    "outcome": "stop",
+    "reason": "expired"
+   },
+   "consequences": [],
+   "setup": [
+    {
+     "seq": 16,
+     "agent": "valuer-agent",
+     "outcome": "go"
+    },
+    {
+     "seq": 48,
+     "agent": "valuer-agent",
+     "outcome": "admit"
+    },
+    {
+     "seq": 55,
+     "agent": "valuer-agent",
+     "outcome": "go"
+    },
+    {
+     "seq": 73,
+     "agent": "valuer-agent",
+     "outcome": "go"
+    }
+   ],
+   "trace": "mortgage-fee-refusals--agreement-expired--baseline.json",
+   "sourceSha256": "e4e113b7dd77222df47f9b1c5317033a841cb1d8e5ce38f3360409e71bd5ce7c",
+   "linkedSha256": "567a189b6321f13d1644fd4f3569d29150a3e3ef2b7b6fdd3e4529c22adab8f8"
+  },
+  {
+   "scenario": "mortgage-fee-refusals",
+   "useCase": "mortgage-in-principle",
+   "path": "order-repeated",
+   "settlement": "rdf-order",
+   "what": "Sam\u2019s agent tries to send the same fee order to the payment provider a second time after the first was released.",
+   "status": "runs",
+   "actual": {
+    "outcome": "stop",
+    "reason": "replay-conflict",
+    "check": "P7"
+   },
+   "expected": {
+    "outcome": "stop",
+    "reason": "replay-conflict"
+   },
+   "consequences": [],
+   "setup": [
+    {
+     "seq": 16,
+     "agent": "valuer-agent",
+     "outcome": "go"
+    },
+    {
+     "seq": 48,
+     "agent": "valuer-agent",
+     "outcome": "admit"
+    },
+    {
+     "seq": 55,
+     "agent": "valuer-agent",
+     "outcome": "go"
+    },
+    {
+     "seq": 73,
+     "agent": "valuer-agent",
+     "outcome": "go"
+    }
+   ],
+   "trace": "mortgage-fee-refusals--order-repeated--baseline.json",
+   "sourceSha256": "89aa00de21a114ea15721776b9f89b9c391de3f88207611dd3178cc811e6cf2d",
+   "linkedSha256": "567a189b6321f13d1644fd4f3569d29150a3e3ef2b7b6fdd3e4529c22adab8f8"
+  },
+  {
+   "scenario": "mortgage-fee-refusals",
+   "useCase": "mortgage-in-principle",
+   "path": "receipt-differs",
+   "settlement": "rdf-order",
+   "what": "The fictional payment provider signs and sends a receipt for 451.00 USD against Sam\u2019s order for 450.00 USD.",
+   "status": "runs",
+   "actual": {
+    "outcome": "refuse",
+    "reason": "receipt-mismatch",
+    "check": "receipt"
+   },
+   "expected": {
+    "outcome": "refuse",
+    "reason": "receipt-mismatch"
+   },
+   "consequences": [],
+   "setup": [
+    {
+     "seq": 16,
+     "agent": "valuer-agent",
+     "outcome": "go"
+    },
+    {
+     "seq": 48,
+     "agent": "valuer-agent",
+     "outcome": "admit"
+    },
+    {
+     "seq": 55,
+     "agent": "valuer-agent",
+     "outcome": "go"
+    },
+    {
+     "seq": 73,
+     "agent": "valuer-agent",
+     "outcome": "go"
+    },
+    {
+     "seq": 137,
+     "agent": "payment-provider-agent",
+     "outcome": "admit"
+    },
+    {
+     "seq": 145,
+     "agent": "payment-provider-agent",
+     "outcome": "go"
+    },
+    {
+     "seq": 153,
+     "agent": "payment-provider-agent",
+     "outcome": "go"
+    }
+   ],
+   "trace": "mortgage-fee-refusals--receipt-differs--baseline.json",
+   "sourceSha256": "2c09c13609335fad3138c60d9000fcf2615e5ed8c897b1366f6c5ad9928d3741",
+   "linkedSha256": "567a189b6321f13d1644fd4f3569d29150a3e3ef2b7b6fdd3e4529c22adab8f8"
   },
   {
    "scenario": "mortgage-offer-withdrawn",
@@ -17613,7 +18610,9 @@
      "outcome": "admit"
     }
    ],
-   "trace": "mortgage-offer-withdrawn--baseline.json"
+   "trace": "mortgage-offer-withdrawn--baseline.json",
+   "sourceSha256": "52b34670ecc58c8c95d45a2b669187933431d3271ad503dfa0a14fa6d765ab5d",
+   "linkedSha256": "1fe43ef75077b82eee9f54659b3959a9de71ca4c847e1173228e323f2d3ce499"
   },
   {
    "scenario": "mortgage-offer-withdrawn",
@@ -17680,7 +18679,57 @@
      "outcome": "go"
     }
    ],
-   "trace": "mortgage-offer-withdrawn--accept-after-withdrawal--baseline.json"
+   "trace": "mortgage-offer-withdrawn--accept-after-withdrawal--baseline.json",
+   "sourceSha256": "738f83296dbcddcfb4731d348e9d610293b7086604cdfb8308cd0496cd1f2596",
+   "linkedSha256": "1fe43ef75077b82eee9f54659b3959a9de71ca4c847e1173228e323f2d3ce499"
+  },
+  {
+   "scenario": "mortgage-offer-withdrawn",
+   "useCase": "mortgage-in-principle",
+   "path": "withdrawal-names-wrong-message",
+   "settlement": "rdf-order",
+   "what": "North Bank signs a withdrawal that names its description instead of its offer.",
+   "status": "runs",
+   "actual": {
+    "outcome": "refuse",
+    "reason": "protocol-violation",
+    "check": "integrity"
+   },
+   "expected": {
+    "outcome": "refuse",
+    "reason": "protocol-violation"
+   },
+   "consequences": [],
+   "setup": [
+    {
+     "seq": 16,
+     "agent": "lender",
+     "outcome": "admit"
+    },
+    {
+     "seq": 23,
+     "agent": "lender",
+     "outcome": "go"
+    },
+    {
+     "seq": 48,
+     "agent": "lender",
+     "outcome": "admit"
+    },
+    {
+     "seq": 57,
+     "agent": "lender",
+     "outcome": "go"
+    },
+    {
+     "seq": 95,
+     "agent": "lender",
+     "outcome": "go"
+    }
+   ],
+   "trace": "mortgage-offer-withdrawn--withdrawal-names-wrong-message--baseline.json",
+   "sourceSha256": "30899e97daabef5d0f74a495a14d78d7f3902250b61db8c3233bc8235081f0fb",
+   "linkedSha256": "1fe43ef75077b82eee9f54659b3959a9de71ca4c847e1173228e323f2d3ce499"
   },
   {
    "scenario": "mortgage-offer-withdrawn",
@@ -17726,7 +18775,9 @@
      "outcome": "go"
     }
    ],
-   "trace": "mortgage-offer-withdrawn--withdrawal-by-stranger--baseline.json"
+   "trace": "mortgage-offer-withdrawn--withdrawal-by-stranger--baseline.json",
+   "sourceSha256": "eb9fbd8c5e82f66e237a3b8a88dffe4a4193ffe3d98a90b26e390887f567767c",
+   "linkedSha256": "1fe43ef75077b82eee9f54659b3959a9de71ca4c847e1173228e323f2d3ce499"
   },
   {
    "scenario": "mortgage-offer-withdrawn",
@@ -17798,7 +18849,9 @@
      "outcome": "admit"
     }
    ],
-   "trace": "mortgage-offer-withdrawn--withdrawal-after-accept--baseline.json"
+   "trace": "mortgage-offer-withdrawn--withdrawal-after-accept--baseline.json",
+   "sourceSha256": "c81346e1a1882bcd93a7d1bbec41b3ebcf2a497773a94e52210de67b8bc1587b",
+   "linkedSha256": "1fe43ef75077b82eee9f54659b3959a9de71ca4c847e1173228e323f2d3ce499"
   },
   {
    "scenario": "mortgage-selection-refusals",
@@ -17807,7 +18860,9 @@
    "settlement": "rdf-order",
    "status": "runs",
    "consequences": [],
-   "trace": "mortgage-selection-refusals--baseline.json"
+   "trace": "mortgage-selection-refusals--baseline.json",
+   "sourceSha256": "8ee1af8c54d70ad95e9595d2ce7d2829526c1a0aa47f0387edea4b8e878b16f4",
+   "linkedSha256": "69dc0c3502f85445f9888454f0115a893243e355273cb30bcad19b94b076e636"
   },
   {
    "scenario": "mortgage-selection-refusals",
@@ -17826,7 +18881,9 @@
     "reason": "not-authorised"
    },
    "consequences": [],
-   "trace": "mortgage-selection-refusals--blocked-though-registered--baseline.json"
+   "trace": "mortgage-selection-refusals--blocked-though-registered--baseline.json",
+   "sourceSha256": "fccccb537ab2fcbebe6d7ab96c5f3bca5d148a7eac4a17aea2c4a5b84f9a5cc0",
+   "linkedSha256": "69dc0c3502f85445f9888454f0115a893243e355273cb30bcad19b94b076e636"
   },
   {
    "scenario": "mortgage-selection-refusals",
@@ -17837,7 +18894,9 @@
    "status": "runs",
    "consequences": [],
    "addedExchanges": 0,
-   "trace": "mortgage-selection-refusals--transport-email.json"
+   "trace": "mortgage-selection-refusals--transport-email.json",
+   "sourceSha256": "12719563fb4a8936b2d3e69c485fae07ab07713be8a89313961b0a0626f501a6",
+   "linkedSha256": "ab95e982a96c764cbf7e434843be332fbdfd0f2f41f965ddccd88ec5ede0d4e5"
   },
   {
    "scenario": "mortgage-selection-refusals",
@@ -17858,7 +18917,9 @@
    },
    "consequences": [],
    "addedExchanges": 0,
-   "trace": "mortgage-selection-refusals--blocked-though-registered--transport-email.json"
+   "trace": "mortgage-selection-refusals--blocked-though-registered--transport-email.json",
+   "sourceSha256": "813fde4740160ebc314f0a459f805bee61afdffb76599484ba062b5fd5a12fc1",
+   "linkedSha256": "ab95e982a96c764cbf7e434843be332fbdfd0f2f41f965ddccd88ec5ede0d4e5"
   },
   {
    "scenario": "mortgage-selection-refusals",
@@ -17896,53 +18957,9 @@
     }
    ],
    "addedExchanges": 0,
-   "trace": "mortgage-selection-refusals--bad-signature-altered-footer--transport-email.json"
-  },
-  {
-   "scenario": "mortgage-offer-withdrawn",
-   "useCase": "mortgage-in-principle",
-   "path": "withdrawal-names-wrong-message",
-   "settlement": "rdf-order",
-   "what": "North Bank signs a withdrawal that names its description instead of its offer.",
-   "status": "runs",
-   "actual": {
-    "outcome": "refuse",
-    "reason": "protocol-violation",
-    "check": "integrity"
-   },
-   "expected": {
-    "outcome": "refuse",
-    "reason": "protocol-violation"
-   },
-   "consequences": [],
-   "setup": [
-    {
-     "seq": 16,
-     "agent": "lender",
-     "outcome": "admit"
-    },
-    {
-     "seq": 23,
-     "agent": "lender",
-     "outcome": "go"
-    },
-    {
-     "seq": 48,
-     "agent": "lender",
-     "outcome": "admit"
-    },
-    {
-     "seq": 57,
-     "agent": "lender",
-     "outcome": "go"
-    },
-    {
-     "seq": 95,
-     "agent": "lender",
-     "outcome": "go"
-    }
-   ],
-   "trace": "mortgage-offer-withdrawn--withdrawal-names-wrong-message--baseline.json"
+   "trace": "mortgage-selection-refusals--bad-signature-altered-footer--transport-email.json",
+   "sourceSha256": "37cd43720d631ffc3619a6f90f3f4899adeda47b45e9f83172564a30bf8425a3",
+   "linkedSha256": "ab95e982a96c764cbf7e434843be332fbdfd0f2f41f965ddccd88ec5ede0d4e5"
   },
   {
    "scenario": "mortgage-selection-refusals",
@@ -17980,7 +18997,444 @@
     }
    ],
    "addedExchanges": 0,
-   "trace": "mortgage-selection-refusals--altered-footer-only--transport-email.json"
+   "trace": "mortgage-selection-refusals--altered-footer-only--transport-email.json",
+   "sourceSha256": "36f16a54102ab9f24235148295f7bbabb1e0672229afead0f466b11b0b11c8ed",
+   "linkedSha256": "ab95e982a96c764cbf7e434843be332fbdfd0f2f41f965ddccd88ec5ede0d4e5"
+  },
+  {
+   "scenario": "mortgage-authority-refusals",
+   "useCase": "mortgage-in-principle",
+   "path": "main",
+   "settlement": "rdf-order",
+   "status": "runs",
+   "consequences": [],
+   "trace": "mortgage-authority-refusals--baseline.json",
+   "sourceSha256": "0325120742c46d2c1e212b7bb098f5249876f26efe1b43463935872068d7b05e",
+   "linkedSha256": "24b030feb6522f37059ff394981019bbedae13f345f5ad7ad623b0021ef03af0"
+  },
+  {
+   "scenario": "mortgage-authority-refusals",
+   "useCase": "mortgage-in-principle",
+   "path": "mandate-invalid",
+   "settlement": "rdf-order",
+   "what": "Sam\u2019s agent tries to send the application after Sam\u2019s signed mandate has expired; its own gate refuses to act under it.",
+   "status": "runs",
+   "actual": {
+    "outcome": "stop",
+    "reason": "mandate-invalid",
+    "check": "mandate"
+   },
+   "expected": {
+    "outcome": "stop",
+    "reason": "mandate-invalid"
+   },
+   "consequences": [],
+   "trace": "mortgage-authority-refusals--mandate-invalid--baseline.json",
+   "sourceSha256": "4146a9746fea367498a6d28e0dd1541fc7d2383a39c4fce7af4a70427c7275b7",
+   "linkedSha256": "24b030feb6522f37059ff394981019bbedae13f345f5ad7ad623b0021ef03af0"
+  },
+  {
+   "scenario": "mortgage-authority-refusals",
+   "useCase": "mortgage-in-principle",
+   "path": "representation-expired",
+   "settlement": "rdf-order",
+   "what": "Sam\u2019s agent sends the application a minute before Sam\u2019s mandate ends, and North Bank receives it two minutes later, after the representation statement it carries has expired.",
+   "status": "runs",
+   "actual": {
+    "outcome": "refuse",
+    "reason": "representation-expired",
+    "check": "authority"
+   },
+   "expected": {
+    "outcome": "refuse",
+    "reason": "representation-expired"
+   },
+   "consequences": [
+    {
+     "seq": 22,
+     "agent": "lender",
+     "outcome": "go"
+    }
+   ],
+   "setup": [
+    {
+     "seq": 9,
+     "agent": "sams-agent",
+     "outcome": "go"
+    }
+   ],
+   "trace": "mortgage-authority-refusals--representation-expired--baseline.json",
+   "sourceSha256": "30d24d394221632723cdc432ae0a1bb5261f706e25415cd4093318261eea338f",
+   "linkedSha256": "24b030feb6522f37059ff394981019bbedae13f345f5ad7ad623b0021ef03af0"
+  },
+  {
+   "scenario": "mortgage-conversation-refusals",
+   "useCase": "mortgage-in-principle",
+   "path": "main",
+   "settlement": "rdf-order",
+   "status": "runs",
+   "consequences": [],
+   "trace": "mortgage-conversation-refusals--baseline.json",
+   "sourceSha256": "e4f4bb62cdd54d425b8270f1530568f5a687b6bae28736da8dce1da69ca0d645",
+   "linkedSha256": "174ee32c4d53202e425c8b55559e736c225cb4c2a1b7d99817ec1bc3c225508a"
+  },
+  {
+   "scenario": "mortgage-conversation-refusals",
+   "useCase": "mortgage-in-principle",
+   "path": "after-close",
+   "settlement": "rdf-order",
+   "what": "Sam\u2019s agent sends a valid closing notice, then signs and sends another notice with a fresh identifier in the closed conversation.",
+   "status": "runs",
+   "actual": {
+    "outcome": "refuse",
+    "reason": "conversation-closed"
+   },
+   "expected": {
+    "outcome": "refuse",
+    "reason": "conversation-closed"
+   },
+   "consequences": [],
+   "setup": [
+    {
+     "seq": 7,
+     "agent": "sams-agent",
+     "outcome": "go"
+    },
+    {
+     "seq": 30,
+     "agent": "sams-agent",
+     "outcome": "admit"
+    },
+    {
+     "seq": 39,
+     "agent": "sams-agent",
+     "outcome": "go"
+    }
+   ],
+   "trace": "mortgage-conversation-refusals--after-close--baseline.json",
+   "sourceSha256": "21bf48e9a0b071e8cd3cf842d909c1dc009103f85e0b81c83d361455c4389697",
+   "linkedSha256": "174ee32c4d53202e425c8b55559e736c225cb4c2a1b7d99817ec1bc3c225508a"
+  },
+  {
+   "scenario": "mortgage-conversation-refusals",
+   "useCase": "mortgage-in-principle",
+   "path": "deliver-without-request",
+   "settlement": "rdf-order",
+   "what": "Sam\u2019s agent signs and sends a delivery when North Bank has no outstanding invocation to receive it.",
+   "status": "runs",
+   "actual": {
+    "outcome": "refuse",
+    "reason": "protocol-violation"
+   },
+   "expected": {
+    "outcome": "refuse",
+    "reason": "protocol-violation"
+   },
+   "consequences": [],
+   "setup": [
+    {
+     "seq": 7,
+     "agent": "sams-agent",
+     "outcome": "go"
+    },
+    {
+     "seq": 30,
+     "agent": "sams-agent",
+     "outcome": "admit"
+    },
+    {
+     "seq": 39,
+     "agent": "sams-agent",
+     "outcome": "go"
+    }
+   ],
+   "trace": "mortgage-conversation-refusals--deliver-without-request--baseline.json",
+   "sourceSha256": "9e0572d1e90e7c5acb92a5b7a0aaa58226c1097aeca0af0f504bd911c82261a0",
+   "linkedSha256": "174ee32c4d53202e425c8b55559e736c225cb4c2a1b7d99817ec1bc3c225508a"
+  },
+  {
+   "scenario": "mortgage-conversation-refusals",
+   "useCase": "mortgage-in-principle",
+   "path": "operation-not-offered",
+   "settlement": "rdf-order",
+   "what": "Sam\u2019s agent signs and sends an invocation for a mortgage operation North Bank does not offer.",
+   "status": "runs",
+   "actual": {
+    "outcome": "refuse",
+    "reason": "unsupported-operation"
+   },
+   "expected": {
+    "outcome": "refuse",
+    "reason": "unsupported-operation"
+   },
+   "consequences": [
+    {
+     "seq": 50,
+     "agent": "lender",
+     "outcome": "go"
+    }
+   ],
+   "setup": [
+    {
+     "seq": 7,
+     "agent": "sams-agent",
+     "outcome": "go"
+    },
+    {
+     "seq": 30,
+     "agent": "sams-agent",
+     "outcome": "admit"
+    },
+    {
+     "seq": 39,
+     "agent": "sams-agent",
+     "outcome": "go"
+    }
+   ],
+   "trace": "mortgage-conversation-refusals--operation-not-offered--baseline.json",
+   "sourceSha256": "2cbd4a28c2b11a448019c821e268cd8f5c7cde58bf98b5aaae0f9747b3720979",
+   "linkedSha256": "174ee32c4d53202e425c8b55559e736c225cb4c2a1b7d99817ec1bc3c225508a"
+  },
+  {
+   "scenario": "mortgage-conversation-refusals",
+   "useCase": "mortgage-in-principle",
+   "path": "refuse-of-unsent-message",
+   "settlement": "rdf-order",
+   "what": "Sam\u2019s agent signs and sends a refusal whose reference names a message North Bank never sent.",
+   "status": "runs",
+   "actual": {
+    "outcome": "refuse",
+    "reason": "protocol-violation"
+   },
+   "expected": {
+    "outcome": "refuse",
+    "reason": "protocol-violation"
+   },
+   "consequences": [],
+   "setup": [
+    {
+     "seq": 7,
+     "agent": "sams-agent",
+     "outcome": "go"
+    },
+    {
+     "seq": 30,
+     "agent": "sams-agent",
+     "outcome": "admit"
+    },
+    {
+     "seq": 39,
+     "agent": "sams-agent",
+     "outcome": "go"
+    }
+   ],
+   "trace": "mortgage-conversation-refusals--refuse-of-unsent-message--baseline.json",
+   "sourceSha256": "5500ccbd0ebee0f1db395b5c830ad4ca52169e50b3126e44329b7fd58bf10561",
+   "linkedSha256": "174ee32c4d53202e425c8b55559e736c225cb4c2a1b7d99817ec1bc3c225508a"
+  },
+  {
+   "scenario": "mortgage-terms-refusals",
+   "useCase": "mortgage-in-principle",
+   "path": "main",
+   "settlement": "rdf-order",
+   "status": "runs",
+   "actual": {
+    "outcome": "ask-principal",
+    "reason": "approval-required",
+    "check": "limits-approval"
+   },
+   "consequences": [
+    {
+     "seq": 66,
+     "agent": "sams-agent",
+     "outcome": "go"
+    },
+    {
+     "seq": 80,
+     "agent": "sams-agent",
+     "outcome": "go"
+    },
+    {
+     "seq": 88,
+     "agent": "lender",
+     "outcome": "admit"
+    }
+   ],
+   "trace": "mortgage-terms-refusals--baseline.json",
+   "sourceSha256": "8b98235e4af6ab2521b7fb647c2e57c1f7cde0bcd7b991abc613800b2895731a",
+   "linkedSha256": "1f0f66baf5fcb397bf0a8a65eb6027fb024ef6b615951a2d0a31cfe0cbb747fc"
+  },
+  {
+   "scenario": "mortgage-terms-refusals",
+   "useCase": "mortgage-in-principle",
+   "path": "accept-of-earlier-terms",
+   "settlement": "rdf-order",
+   "what": "Sam\u2019s agent signs and sends an acceptance referencing North Bank\u2019s current counter-offer but naming the digest of Sam\u2019s superseded opening terms.",
+   "status": "runs",
+   "actual": {
+    "outcome": "refuse",
+    "reason": "terms-digest-mismatch"
+   },
+   "expected": {
+    "outcome": "refuse",
+    "reason": "terms-digest-mismatch"
+   },
+   "consequences": [],
+   "setup": [
+    {
+     "seq": 9,
+     "agent": "sams-agent",
+     "outcome": "go"
+    },
+    {
+     "seq": 33,
+     "agent": "sams-agent",
+     "outcome": "admit"
+    },
+    {
+     "seq": 40,
+     "agent": "sams-agent",
+     "outcome": "admit"
+    },
+    {
+     "seq": 48,
+     "agent": "sams-agent",
+     "outcome": "admit"
+    },
+    {
+     "seq": 56,
+     "agent": "sams-agent",
+     "outcome": "ask-principal",
+     "reason": "approval-required"
+    },
+    {
+     "seq": 66,
+     "agent": "sams-agent",
+     "outcome": "go"
+    },
+    {
+     "seq": 80,
+     "agent": "sams-agent",
+     "outcome": "go"
+    }
+   ],
+   "trace": "mortgage-terms-refusals--accept-of-earlier-terms--baseline.json",
+   "sourceSha256": "4f2842808bead6b4e7fad3a9329f0d6f19caf2d8dea2dcd21fa04a81ff05d303",
+   "linkedSha256": "1f0f66baf5fcb397bf0a8a65eb6027fb024ef6b615951a2d0a31cfe0cbb747fc"
+  },
+  {
+   "scenario": "mortgage-unpinned-key",
+   "useCase": "mortgage-in-principle",
+   "path": "main",
+   "settlement": "rdf-order",
+   "status": "runs",
+   "consequences": [],
+   "trace": "mortgage-unpinned-key--baseline.json",
+   "sourceSha256": "9b83f8a38d095d7489e6beb94771a43642c68a0b4b4b7d04beed19ec976a5e63",
+   "linkedSha256": "7d051dae0d8f656ecc34b959c2a02be021c4a2c298134a80211a1b2ef4a6d000"
+  },
+  {
+   "scenario": "mortgage-unpinned-key",
+   "useCase": "mortgage-in-principle",
+   "path": "unknown-key",
+   "settlement": "rdf-order",
+   "what": "Sam\u2019s agent signs and sends its application with its own key, which North Bank has not pinned.",
+   "status": "runs",
+   "actual": {
+    "outcome": "refuse",
+    "reason": "unknown-key",
+    "check": "integrity"
+   },
+   "expected": {
+    "outcome": "refuse",
+    "reason": "unknown-key"
+   },
+   "consequences": [],
+   "setup": [
+    {
+     "seq": 9,
+     "agent": "sams-agent",
+     "outcome": "go"
+    }
+   ],
+   "trace": "mortgage-unpinned-key--unknown-key--baseline.json",
+   "sourceSha256": "74ebd1549dd6f84e1d9e9c9ad16024b7fa05cb00d1ecdeeefdd779b5e050bf14",
+   "linkedSha256": "7d051dae0d8f656ecc34b959c2a02be021c4a2c298134a80211a1b2ef4a6d000"
+  },
+  {
+   "scenario": "mortgage-task-budget",
+   "useCase": "mortgage-in-principle",
+   "path": "main",
+   "settlement": "rdf-order",
+   "status": "runs",
+   "consequences": [],
+   "trace": "mortgage-task-budget--baseline.json",
+   "sourceSha256": "982f5d194c62b98b59c9375f07088a413238335a4d62407b18eb7debd214b276",
+   "linkedSha256": "baa83aa426788756e98a21a4928946a9ca7af44af380d75e14d3b389d0329225"
+  },
+  {
+   "scenario": "mortgage-task-budget",
+   "useCase": "mortgage-in-principle",
+   "path": "task-budget",
+   "settlement": "rdf-order",
+   "what": "Sam\u2019s agent proposes a second mortgage application in the same task after using its one allowed step.",
+   "status": "runs",
+   "actual": {
+    "outcome": "stop",
+    "reason": "budget-exceeded",
+    "check": "limits-approval"
+   },
+   "expected": {
+    "outcome": "stop",
+    "reason": "budget-exceeded"
+   },
+   "consequences": [],
+   "trace": "mortgage-task-budget--task-budget--baseline.json",
+   "sourceSha256": "71372c588104157e6245b2bf89130828c81c0fdac103c384760968dce0051ce7",
+   "linkedSha256": "baa83aa426788756e98a21a4928946a9ca7af44af380d75e14d3b389d0329225"
+  },
+  {
+   "scenario": "named-approver",
+   "useCase": "named-approver",
+   "path": "main",
+   "settlement": "rdf-order",
+   "status": "runs",
+   "actual": {
+    "outcome": "ask-principal",
+    "reason": "approval-required",
+    "check": "limits-approval"
+   },
+   "consequences": [
+    {
+     "seq": 21,
+     "agent": "publisher-agent",
+     "outcome": "go"
+    }
+   ],
+   "trace": "named-approver--baseline.json",
+   "sourceSha256": "8bf54f055ded181d8a8c76dac6b63f91e9e66bf9495f9afcae762d9f34d54397",
+   "linkedSha256": "92918ebdf1c8ca60a9ede7361f23777508ba0226906968a29b086b609a529f3f"
+  },
+  {
+   "scenario": "named-approver",
+   "useCase": "named-approver",
+   "path": "unnamed",
+   "settlement": "rdf-order",
+   "what": "Another reviewer signs instead of the named reviewer.",
+   "status": "runs",
+   "actual": {
+    "outcome": "stop",
+    "reason": "approval-denied",
+    "check": "limits-approval"
+   },
+   "expected": {
+    "outcome": "stop",
+    "reason": "approval-denied"
+   },
+   "consequences": [],
+   "trace": "named-approver--unnamed--baseline.json",
+   "sourceSha256": "f5c099225b38bab78bb0c49d43ffe5cbf2d6f20f9bcfe2d045b159f3f4a50a5f",
+   "linkedSha256": "92918ebdf1c8ca60a9ede7361f23777508ba0226906968a29b086b609a529f3f"
   }
  ]
 }

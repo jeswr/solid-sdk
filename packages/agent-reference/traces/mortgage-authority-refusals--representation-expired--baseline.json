@@ -72,9 +72,9 @@
     }
   ],
   "generated": {
-    "commit": "4b982083a29136c2ad94b12b4835036279452cb4",
+    "commit": "be6b3922879dcddf5b4a9b533811997642375f04",
     "core": "scripted",
-    "statement": "sha-256:442f161515fbab895e1663d25efa341e348176d7dc6f6ff80e73fdef17195cc7"
+    "statement": "sha-256:b17c4a75c2161afaf7e44befbbaed8c0ea28f6ff8f3ae91c21591c16d628ae14"
   },
   "standIns": [
     {
@@ -129,7 +129,7 @@
       "caption": "Sam, the fictional applicant's mandate covers this action.",
       "gateRun": 1,
       "linked": [
-        "sha-256:b99953d60ebec351c333f9d6a08aead7fbe42b5aeb81bb809295d82659957ce8"
+        "sha-256:e77e84722eb4b09a1c431e5a5ac5fe06241ddb0accff3a4b956698acd16faf70"
       ]
     },
     {
@@ -191,7 +191,7 @@
       "caption": "The fictional lender: Accepted, for Mortgage decision in principle only.",
       "gateRun": 1,
       "linked": [
-        "sha-256:a8fc918bf6f94a5ade432f48ad509aee616da112cf1ba88d041eb3a1bdb88bd6"
+        "sha-256:7b4c51ee904996d6f78793ea8f4c3c29a1b83943ffd6ad89b9ac0534b4d87ce6"
       ]
     },
     {
@@ -371,7 +371,7 @@
       "caption": "The propose message goes to The fictional lender’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:b09c76b51602bf9a00c5ec3413d179086c39364e72f89cadb6d8fd5fca6d041d"
+        "sha-256:c630994c87a1ce8220d8af1781985392da7418504d29537027178eabf12662c5"
       ]
     },
     {
@@ -774,7 +774,7 @@
       "caption": "The message is refused (representation-expired: representation not accepted); the core never sees it.",
       "gateRun": 1,
       "linked": [
-        "sha-256:f01c51b1614623538c4d9ff282e41170de8618f4027768c9648868701b88b7b7"
+        "sha-256:e430c12a3d666062cf81cedb638e54b4be882fe4bc8ad323ec018377e076b35d"
       ]
     },
     {
@@ -1006,7 +1006,7 @@
       "caption": "The refuse message goes to Sam’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:13bac847867e3656dcd745b7377aaacae813cf06864324d4023a0798112c18be"
+        "sha-256:0728d0cfe6e9644ccd1d205df4825cbee09f4a415b95f6cd4e1858108df467e3"
       ]
     },
     {

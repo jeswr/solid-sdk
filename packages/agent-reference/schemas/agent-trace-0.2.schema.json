@@ -1132,6 +1132,13 @@
               "pattern": "^sha-256:[a-f0-9]{64}$"
             }
           },
+          "contextReason": {
+            "type": "string",
+            "enum": [
+              "no-agreement",
+              "evidence-invalid"
+            ]
+          },
           "settlementRef": {
             "type": "string",
             "pattern": "^sha-256:[a-f0-9]{64}$"

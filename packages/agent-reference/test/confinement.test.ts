@@ -146,9 +146,10 @@ async function runFixture(name: string, sameStop = false) {
       },
     )
   )[0]?.trace;
-  const changed = (await runScenario(profile, scenario, { configuration: entry.id })).find(
-    (result) => result.path === "main",
-  )?.trace;
+  // The fixture patches the configuration, so its committed outline no longer applies.
+  const changed = (
+    await runScenario(profile, scenario, { configuration: entry.id, compare: false })
+  ).find((result) => result.path === "main")?.trace;
   if (!baseline || !changed) throw new Error("The fixture must exercise real gates");
   return {
     scenario,

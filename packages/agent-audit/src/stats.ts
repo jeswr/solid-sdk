@@ -60,11 +60,8 @@ function aggregate(taskId: string, records: readonly AuditRecord[]): TaskStats {
   const modelLatencies: number[] = [];
   const toolLatencies: number[] = [];
   const approvals = new Set<string>();
-  const callIds = new Set<string>();
   for (const r of records) {
     if (r.type === "model-call" || r.type === "tool-call") {
-      if (callIds.has(r.id)) throw new Error("Duplicate call identity in task statistics");
-      callIds.add(r.id);
       retries = sum(retries, r.retries ?? 0);
       if (r.latencyMs !== undefined)
         (r.type === "model-call" ? modelLatencies : toolLatencies).push(r.latencyMs);
@@ -128,7 +125,12 @@ export function aggregateTaskStats(
   if (!chain.ok) throw new Error("Ledger integrity failure");
   const tasks = new Map<string, AuditRecord[]>();
   const unassigned: AuditRecord[] = [];
+  const callIds = new Set<string>();
   for (const { record } of snapshot) {
+    if (record.type === "model-call" || record.type === "tool-call") {
+      if (callIds.has(record.id)) throw new Error("Duplicate call identity in task statistics");
+      callIds.add(record.id);
+    }
     // Gate links and seals carry integrity evidence rather than task instrumentation.
     if (
       record.type === "ledger-checkpoint" ||

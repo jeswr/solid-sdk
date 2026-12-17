@@ -42,7 +42,6 @@ describe("readsGenerated", () => {
     // Through test/helpers/state-corpus.ts and test/helpers/model-corpus.ts.
     "test/state-corpus-part-1.test.ts",
     "test/record-corpus.test.ts",
-    "test/platform/scenarios.browser.test.ts",
   ])("finds %s", (file) => {
     expect(readsGenerated(file)).toBe(true);
   });
@@ -50,6 +49,8 @@ describe("readsGenerated", () => {
   it.each([
     "test/confinement-part-1.test.ts",
     "test/configuration-matrix-part-1.test.ts",
+    // It reads only the committed outlines, which are reviewed inputs and never withheld.
+    "test/platform/scenarios.browser.test.ts",
   ])("passes over %s", (file) => {
     expect(readsGenerated(file)).toBe(false);
   });
@@ -68,7 +69,7 @@ describe("readsGenerated", () => {
   it.each([
     ['join(root, "traces")', true],
     ["`traces/$" + "{name}`", true],
-    ['new URL("../outlines/", import.meta.url)', true],
+    ['new URL("../outlines/", import.meta.url)', false],
     ['"scenario-runs.json"', true],
     ['"scripts/run-scenarios.mjs"', true],
     ["result.traces", false],
@@ -130,8 +131,8 @@ describe("withholdGenerated", () => {
     const directory = mkdtempSync(join(tmpdir(), "withhold-"));
     mkdirSync(join(directory, ARTEFACTS[0] as string));
     writeFileSync(join(directory, ARTEFACTS[0] as string, "a.json"), "{}");
-    mkdirSync(join(directory, ARTEFACTS[1] as string));
-    writeFileSync(join(directory, ARTEFACTS[2] as string), "{}");
+    writeFileSync(join(directory, ARTEFACTS[1] as string), "{}");
+    mkdirSync(join(directory, "outlines"));
     return directory;
   }
 
@@ -140,6 +141,8 @@ describe("withholdGenerated", () => {
     try {
       const restore = withholdGenerated(directory);
       for (const name of ARTEFACTS) expect(existsSync(join(directory, name))).toBe(false);
+      // Reviewed expectations stay readable: every configuration compares with them (H11).
+      expect(existsSync(join(directory, "outlines"))).toBe(true);
       expect(() => readFileSync(join(directory, ARTEFACTS[0] as string, "a.json"))).toThrow(
         /ENOENT/,
       );

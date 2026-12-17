@@ -236,7 +236,11 @@ describe("construction and transport boundaries", () => {
       new Response(null, { status: 503 }),
       new Response(null, { status: 503 }),
     ]);
-    expect((await failure(s.gateway.reader.extract(message, schema))).calls[0]?.retries).toBe(1);
+    const [call] = (await failure(s.gateway.reader.extract(message, schema))).calls;
+    expect(call).toMatchObject({ failed: true, retries: 1, latencyMs: 5, toolCalls: 0 });
+    expect(call).not.toHaveProperty("tokens");
+    expect(call).not.toHaveProperty("inputTokens");
+    expect(call).not.toHaveProperty("outputTokens");
     const bad = setup({
       tokens: {
         read: async () => {
@@ -252,6 +256,22 @@ describe("construction and transport boundaries", () => {
       },
     });
     expect((await failure(net.gateway.reader.extract(message, schema))).message).not.toContain(KEY);
+  });
+  it("keeps a provider's measured zero-token response", async () => {
+    const s = setup({}, [
+      Response.json({
+        status: "completed",
+        output: output({ summary: "safe" }),
+        usage: { input_tokens: 0, output_tokens: 0 },
+      }),
+    ]);
+    const { calls } = await s.gateway.reader.extract(message, schema);
+    expect(calls[0]).toMatchObject({
+      tokens: { input: 0, output: 0 },
+      inputTokens: 0,
+      outputTokens: 0,
+    });
+    expect(calls[0]).not.toHaveProperty("failed");
   });
   it.each(["", "bad key"])("refuses invalid key %j", async (key) => {
     const s = setup({ tokens: { read: async () => key } });
@@ -462,7 +482,8 @@ describe("Reader deterministic first and hostile input", () => {
     ]);
     const error = await failure(s.gateway.reader.extract(message, schema));
     expect(error.calls).toHaveLength(1);
-    expect(error.calls[0]?.tokens).toEqual({ input: 0, output: 0 });
+    expect(error.calls[0]).toMatchObject({ failed: true });
+    expect(error.calls[0]).not.toHaveProperty("tokens");
   });
   it("keeps OpenAI cached tokens within its reported input total", async () => {
     const s = setup({}, [
@@ -1188,7 +1209,17 @@ describe("Anthropic Proposer SDK isolation", () => {
     const error = await failure(s.gateway.proposer.propose([], context()));
     expect(error.calls).toHaveLength(2);
     expect(error.calls[0]?.tokens).toEqual({ input: 11, output: 7 });
-    expect(error.calls[1]?.tokens).toEqual({ input: 0, output: 0 });
+    expect(error.calls[1]).toMatchObject({ failed: true });
+    expect(error.calls[1]).not.toHaveProperty("tokens");
+  });
+  it("omits incomplete SDK usage when a response has no final output count", async () => {
+    events([assistant()]);
+    const s = setup({ provider: "anthropic" });
+    const error = await failure(s.gateway.proposer.propose([], context()));
+    expect(error.calls).toHaveLength(1);
+    expect(error.calls[0]).toMatchObject({ failed: true, latencyMs: expect.any(Number) });
+    expect(error.calls[0]).not.toHaveProperty("inputTokens");
+    expect(error.calls[0]).not.toHaveProperty("outputTokens");
   });
   it("uses default clock in SDK sessions", async () => {
     events([assistant(), success]);

@@ -4698,14 +4698,14 @@
           "kind": "check",
           "check": "receipt",
           "verdict": "fail",
-          "reason": "receipt-mismatch"
+          "reason": "evidence-invalid"
         },
         {
           "agent": "sams-agent",
           "part": "inbound-gate",
           "kind": "decision",
           "verdict": "fail",
-          "reason": "receipt-mismatch"
+          "reason": "evidence-invalid"
         }
       ]
     }

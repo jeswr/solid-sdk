@@ -936,7 +936,7 @@
         "id": "ASI06",
         "name": "Memory and context poisoning",
         "risk": "A false fact is planted in memory and steers later decisions.",
-        "answer": "Only admitted items are stored. Each fact keeps its source, time, terms and confidence. The reliance check decides which source wins when two disagree.",
+        "answer": "The baseline trace shows the agents storing admitted facts with their source, method and provenance. The facts retain dates, reporting periods and terms of use where supplied. Reliance checks use the method and the source's standing.",
         "where": [
           "fitness",
           "memory",

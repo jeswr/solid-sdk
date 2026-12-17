@@ -2,7 +2,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-b)
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
-import { spawn } from "child_process";
+import { spawn, spawnSync } from "child_process";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { once } from "events";
 import {
@@ -47,6 +47,175 @@ function fixture() {
   writeFileSync(index, "[]");
   return { root, traces, manifest, index };
 }
+
+it("compares the selected alternative to its committed outline without rewriting expectations", () => {
+  const { root, manifest, traces } = fixture();
+  const id = "mortgage-withdrawn-mandate";
+  const configuration = "authenticity-data-integrity";
+  const source = join(import.meta.dirname, "..");
+  mkdirSync(join(root, "scripts"));
+  for (const file of [
+    "run-scenarios.mjs",
+    "publish-scenario-runs.mjs",
+    "recorded-joint.mjs",
+    "write-scenario-traces.mjs",
+    "blocked-adapter-paths.json",
+  ])
+    copyFileSync(join(source, "scripts", file), join(root, "scripts", file));
+  for (const directory of ["dist", "profiles", "scenarios"])
+    symlinkSync(join(source, directory), join(root, directory), "dir");
+  mkdirSync(join(root, "outlines"));
+  const name = `${id}--${configuration}.json`;
+  const outline = join(root, "outlines", name);
+  const invoke = () =>
+    spawnSync(
+      process.execPath,
+      [
+        join(root, "scripts/run-scenarios.mjs"),
+        `--scenario=${id}`,
+        `--configuration=${configuration}`,
+        "--no-linked",
+      ],
+      { encoding: "utf8" },
+    );
+  const assertFailure = (reason: string) => {
+    const run = invoke();
+    expect(run.status, run.stderr).toBe(1);
+    expect(run.stderr).toContain(reason);
+    expect(read(manifest)).toEqual({ paths: [] });
+    expect(existsSync(join(traces, name))).toBe(false);
+  };
+  assertFailure("missing or empty expected outline");
+  writeFileSync(outline, "[]");
+  assertFailure("missing or empty expected outline");
+  expect(readFileSync(outline, "utf8")).toBe("[]");
+  const expected = read(join(source, "outlines", name));
+  const wrong = [{ ...expected.entries[0], reason: "malformed" }, ...expected.entries.slice(1)];
+  writeFileSync(outline, JSON.stringify(wrong));
+  assertFailure("outline differs at 0");
+  expect(read(outline)).toEqual(wrong);
+  const reviewed = JSON.stringify(expected);
+  writeFileSync(outline, reviewed);
+  const run = invoke();
+  expect(run.status, run.stderr).toBe(0);
+  expect(readFileSync(outline, "utf8")).toBe(reviewed);
+  expect(existsSync(join(traces, name))).toBe(true);
+}, 30_000);
+
+// AUTHORED-BY Claude Opus 5.5 (PR 885 review): a path blocked only because its proof adapter
+// is not installed must not skip a reviewed outline in silence.
+it.skipIf(existsSync(join(import.meta.dirname, "../.sparq/sparq-zk-result")))(
+  "fails a reviewed path that a missing proof adapter blocks unless explicitly allowed",
+  () => {
+    const { root, manifest } = fixture();
+    const id = "age-check";
+    const source = join(import.meta.dirname, "..");
+    mkdirSync(join(root, "scripts"));
+    for (const file of [
+      "run-scenarios.mjs",
+      "publish-scenario-runs.mjs",
+      "recorded-joint.mjs",
+      "write-scenario-traces.mjs",
+      "blocked-adapter-paths.json",
+    ])
+      copyFileSync(join(source, "scripts", file), join(root, "scripts", file));
+    for (const directory of ["dist", "profiles", "scenarios"])
+      symlinkSync(join(source, directory), join(root, directory), "dir");
+    mkdirSync(join(root, "outlines"));
+    // branch-1 needs no adapter and runs; it keeps its reviewed outline throughout.
+    copyFileSync(
+      join(source, "outlines", `${id}--branch-1--baseline.json`),
+      join(root, "outlines", `${id}--branch-1--baseline.json`),
+    );
+    const outline = join(root, "outlines", `${id}--baseline.json`);
+    const env = { ...process.env };
+    delete env.AGENT_REFERENCE_ALLOW_BLOCKED_ADAPTERS;
+    const invoke = (...extra: string[]) =>
+      spawnSync(
+        process.execPath,
+        [
+          join(root, "scripts/run-scenarios.mjs"),
+          `--scenario=${id}`,
+          "--configuration=baseline",
+          "--no-linked",
+          "--jobs=1",
+          ...extra,
+        ],
+        { encoding: "utf8", env },
+      );
+    const runsRow = {
+      scenario: id,
+      useCase: id,
+      path: "main",
+      settlement: "rdf-order",
+      status: "runs",
+      trace: `${id}--baseline.json`,
+    };
+    const mainRow = () => read(manifest).paths.find((row: { path: string }) => row.path === "main");
+
+    // Nothing reviewed: the blocked row is published as before.
+    let run = invoke();
+    expect(run.status, run.stderr).toBe(0);
+    expect(mainRow()).toMatchObject({ status: "blocked" });
+    expect(mainRow().reason).toContain("sparq-zk-result/5");
+
+    // A committed outline makes the block a failure that names the package.
+    writeFileSync(manifest, '{"paths":[]}');
+    copyFileSync(join(source, "outlines", `${id}--baseline.json`), outline);
+    run = invoke();
+    expect(run.status, run.stderr).toBe(1);
+    expect(run.stderr).toContain(
+      "the sparq-zk-result adapter package (sparq-zk-result/5) is not installed",
+    );
+    expect(run.stderr).toContain(`outlines/${id}--baseline.json is committed`);
+    expect(run.stderr).toContain("--allow-blocked-adapters");
+    expect(read(manifest)).toEqual({ paths: [] });
+
+    // So does a committed `runs` row without an outline file.
+    rmSync(outline);
+    writeFileSync(manifest, JSON.stringify({ paths: [runsRow] }));
+    run = invoke();
+    expect(run.status, run.stderr).toBe(1);
+    expect(run.stderr).toContain("scenario-runs.json records it as runs");
+    expect(read(manifest).paths).toEqual([runsRow]);
+
+    // The opt-in, as a flag or in the environment, skips the path and says so.
+    copyFileSync(join(source, "outlines", `${id}--baseline.json`), outline);
+    run = invoke("--allow-blocked-adapters");
+    expect(run.status, run.stderr).toBe(0);
+    expect(run.stderr).toContain("NOT compared with their outlines");
+    expect(run.stderr).toContain(`${id}/main (baseline): needs sparq-zk-result/5`);
+    expect(mainRow()).toMatchObject({ status: "blocked" });
+    writeFileSync(manifest, JSON.stringify({ paths: [runsRow] }));
+    env.AGENT_REFERENCE_ALLOW_BLOCKED_ADAPTERS = "1";
+    run = invoke();
+    expect(run.status, run.stderr).toBe(0);
+    expect(run.stderr).toContain("NOT compared with their outlines");
+
+    // The opt-in covers only the committed list: another blocked reviewed path still fails,
+    // and so does a listed path that did not come out blocked.
+    const allowList = join(root, "scripts", "blocked-adapter-paths.json");
+    const listed = read(allowList);
+    writeFileSync(
+      allowList,
+      JSON.stringify({ ...listed, paths: listed.paths.filter((p: string) => !p.startsWith(id)) }),
+    );
+    writeFileSync(manifest, JSON.stringify({ paths: [runsRow] }));
+    run = invoke();
+    expect(run.status, run.stderr).toBe(1);
+    expect(run.stderr).toContain(`${id}/main (baseline)`);
+    expect(run.stderr).toContain("not in scripts/blocked-adapter-paths.json");
+    writeFileSync(
+      allowList,
+      JSON.stringify({ ...listed, paths: [...listed.paths, `${id}/branch-1 (baseline)`] }),
+    );
+    run = invoke();
+    expect(run.status, run.stderr).toBe(1);
+    expect(run.stderr).toContain(`${id}/branch-1 (baseline)`);
+    expect(run.stderr).toContain("did not come out blocked");
+  },
+  60_000,
+);
 
 it("waits for the corpus lock before generating trace files or replacing the index", async () => {
   const { root, traces, manifest, index } = fixture();

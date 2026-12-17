@@ -320,10 +320,10 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-const measuredCall = (context: ModelCall["context"], id = context): ModelCall => ({
+const measuredCall = (context: ModelCall["context"], id = context) => ({
   id: `urn:model-call:${id}`,
   context,
-  provider: "openai",
+  provider: "openai" as const,
   model: "fixture",
   tokens: { input: 7, output: 3 },
   inputTokens: 7,
@@ -419,7 +419,16 @@ it.each([
   "proposer",
 ] as const)("failed %s model calls retain daemon-derived task context", async (context) => {
   const h = harness();
-  const call = measuredCall(context);
+  const call: ModelCall = {
+    id: "urn:model-call:failed",
+    context,
+    provider: "openai",
+    model: "fixture",
+    toolCalls: 0,
+    latencyMs: 2.4,
+    retries: 1,
+    failed: true,
+  };
   if (context === "reader")
     vi.spyOn(h.options.gateway.reader, "extract").mockRejectedValueOnce(new GatewayError([call]));
   else
@@ -433,7 +442,15 @@ it.each([
         r.type !== "ledger-checkpoint" && r.type !== "gate-decision" && r.type !== "record-anchor",
     );
   const failure = records.find((r) => r.type === "model-call");
-  expect(failure).toMatchObject({ taskId: records[0]?.taskId, inputTokens: 7, outputTokens: 3 });
+  expect(failure).toMatchObject({
+    taskId: records[0]?.taskId,
+    reason: "model-call-failed",
+    latencyMs: 2,
+    retries: 1,
+  });
+  expect(failure).not.toHaveProperty("tokens");
+  expect(failure).not.toHaveProperty("inputTokens");
+  expect(failure).not.toHaveProperty("outputTokens");
   expect(failure?.taskId).toMatch(/^task-[a-f0-9]{64}$/);
   expect(h.state.cursors.size).toBe(0);
   expect(h.executor.runOutboxOnce).not.toHaveBeenCalled();
@@ -1957,6 +1974,35 @@ it("keeps a single pass single even with a live cancellation signal", async () =
   expect(h.executor.runOutboxOnce).toHaveBeenCalledOnce();
   expect(h.state.held()).toBe(false);
 });
+
+it.each([
+  false,
+  true,
+])("reports a late heartbeat failure after draining (outbox fails: %s)", async (outboxFails) => {
+  vi.useFakeTimers({ now: AT });
+  const h = harness();
+  const heartbeatError = new Error("Periodic heartbeat failed");
+  const outboxError = new Error("Outbox pass failed");
+  const heartbeat = vi
+    .spyOn(h.workspace, "heartbeat")
+    .mockResolvedValueOnce(undefined)
+    .mockRejectedValueOnce(heartbeatError);
+  h.executor.runOutboxOnce.mockImplementationOnce(async () => {
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(heartbeat).toHaveBeenCalledTimes(2);
+    expect(h.state.held()).toBe(true);
+    if (outboxFails) throw outboxError;
+    return {};
+  });
+  const failure = await createDaemon({ ...h.options, now: Date.now })
+    .once()
+    .catch((error) => error);
+  expect(failure).toBe(outboxFails ? outboxError : heartbeatError);
+  expect(h.executor.drain).toHaveBeenCalledOnce();
+  expect(h.state.held()).toBe(false);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
 it.each([
   { stage: "ingest", fails: false },
   { stage: "ingest", fails: true },
@@ -3101,6 +3147,35 @@ it("seals a moved audit head at heartbeat and shutdown, retrying if another writ
   expect(anchor).toHaveBeenCalledTimes(3);
   await daemon.once();
   expect(anchor).toHaveBeenCalledTimes(3);
+});
+
+it("reports a seal failure ahead of a later generic reconciliation failure", async () => {
+  vi.useFakeTimers({ now: AT });
+  const h = harness();
+  const at = new Date(AT).toISOString();
+  h.ledger.append({ type: "control", agent: AGENT_ID, owner: OWNER, id: "urn:control:seal" }, at);
+  const port = testRecordPort(AGENT_ID, OWNER);
+  let fail!: (error: Error) => void;
+  const anchor = vi.fn(
+    () =>
+      new Promise<never>((_, reject) => {
+        fail = reject;
+      }),
+  );
+  const daemon = createDaemon({
+    ...h.options,
+    accounts: [],
+    gate: { ...h.options.gate, head: port.head, anchor, release: vi.fn() },
+  });
+  const failed = expect(daemon.once()).rejects.toThrow("Seal unavailable");
+  await vi.advanceTimersByTimeAsync(0);
+  expect(anchor).toHaveBeenCalledOnce();
+  // While the seal is pending, a maintenance pass fails with the generic reconciliation error.
+  h.executor.onApprovalChange.mockRejectedValueOnce(new Error("fixture"));
+  await vi.advanceTimersByTimeAsync(30_000);
+  fail(new Error("Seal unavailable"));
+  await vi.advanceTimersByTimeAsync(0);
+  await failed;
 });
 
 it.each([

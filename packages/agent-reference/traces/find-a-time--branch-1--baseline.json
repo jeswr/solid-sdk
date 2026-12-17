@@ -87,7 +87,7 @@
     }
   ],
   "generated": {
-    "commit": "03229688a2695664e2dc531309fe71b26f2e5c48",
+    "commit": "be6b3922879dcddf5b4a9b533811997642375f04",
     "core": "scripted",
     "statement": "sha-256:61c7bc55b0ead0c47e7e4c043cd673f680c4046ba36438cf650f8a657c3e9014"
   },
@@ -173,8 +173,8 @@
       "caption": "The first person's calendar busy reason statement: The first person is an accepted source for this kind of claim.",
       "gateRun": 1,
       "linked": [
-        "sha-256:e2a1eb18cf9ffe9a347f1947f068bb4b0940bc55cb13996aee558b877c68bceb",
-        "sha-256:c384247871264eb35b31d7868721c32fb23ead0e28646b47c7f5a4383a096963"
+        "sha-256:8ae67d851428eaab0623ab8f338a8192c64c26ce51df7e9781a421a276a78bb4",
+        "sha-256:41d7317dff72ac19e0a859f1121044070aed6d7d0b7c122b21c7b6880a26ada6"
       ]
     },
     {
@@ -224,7 +224,7 @@
       "caption": "The first person's calendar busy reason statement: its terms allow this: use for Private calendar.",
       "gateRun": 1,
       "linked": [
-        "sha-256:ece783b7c234ade42b6122fff93b91c079a8992ebf0f2563ca92960f4a93d9c0"
+        "sha-256:6a99fb699e87563a422291ec85287f8adcb6f2ef8a8a74cbda567f5ce86d61dc"
       ]
     },
     {
@@ -271,7 +271,7 @@
       "caption": "The first person's calendar busy reason statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:e08c28e67bd17c863e7782d7fe1285c901adef20b04f5003cad444d6b6809df0"
+        "sha-256:38aaf28a6a115d508ec3fabc7b037149359c0bf4dd1ab951506802f646d7313b"
       ]
     },
     {
@@ -297,7 +297,7 @@
       },
       "caption": "The first person's calendar busy reason statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:4d52b4ff2d961e4dd36767c42fc2c1b264f1f3f838ca8707e7f811bf92382a79"
+        "sha-256:ec2fd0ca01144a34b21d0b8ba887246568736a92121753d134ee4d87bb75a566"
       ]
     },
     {
@@ -387,7 +387,7 @@
       "caption": "The first person: Accepted, for Request the needed information only.",
       "gateRun": 1,
       "linked": [
-        "sha-256:5e28bd97410c25087c8e6d78b55f659f26a1fe32164437137d5201435c463292"
+        "sha-256:22b6382baeac61db69f44e7a1214a44c3defbc2e1787db2265fcd559b2299273"
       ]
     },
     {
@@ -567,7 +567,7 @@
       "caption": "The invoke message goes to The first person’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:7f2ac2a035fbcddb31abb12174af72e51b8d6e3d9c6fa5efb1059b33686104e2"
+        "sha-256:6741bf257bc76cf4bd9ff8e9824ef78f3400d130c9999f2d09ecf25aa34dbaf6"
       ]
     },
     {
@@ -985,7 +985,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:b10ff5bcc8f2d3d8e1bc4e61d97b718c7d6d8b0209793718b4bc0a444c92ccac"
+        "sha-256:9203b1fd25b1f07cf258dc058ccfb140731fd0195f2149d6ce2fa930edccf5b4"
       ]
     },
     {
@@ -1075,7 +1075,7 @@
       "caption": "The second person: Accepted, for Two people's agents find a time to meet only.",
       "gateRun": 1,
       "linked": [
-        "sha-256:38df3df421065f20c64d277df307cae30768e5a3150af3b408bc4a038e14206b"
+        "sha-256:6cd337ac9f73430bdbdf924b1c8fb442fd053e565ca0611c56586621dbb4a6b3"
       ]
     },
     {
@@ -1216,7 +1216,7 @@
       "caption": "The credential is not necessary for this purpose.",
       "gateRun": 1,
       "linked": [
-        "sha-256:2f71c5b3908e2fbb92e29785bb8aaecae65d1f21896e2e19371d350ae5194cc5"
+        "sha-256:ccd28c1c6b75f5380c2c028c484345dc27c14a8bb4de913324255fc79c927ffc"
       ]
     }
   ],

@@ -74,7 +74,7 @@
     }
   ],
   "generated": {
-    "commit": "3dbdabd587402c6cf8cd01bb34eef6ac80c0f5e7",
+    "commit": "be6b3922879dcddf5b4a9b533811997642375f04",
     "core": "scripted",
     "statement": "sha-256:87a957eb2038754fd11703df9b4d73ffa2d3e9e15623aec10e097c625db93d6d"
   },
@@ -148,8 +148,8 @@
       "caption": "The architect's unstructured content statement: The architect is an accepted source for this kind of claim.",
       "gateRun": 1,
       "linked": [
-        "sha-256:18c0a7db1a76705d21a455f566bb4df72d0cd72c77924e01b71599839a48aac5",
-        "sha-256:6d90f4883f6cc37a3712b75728f4c902d4f8eadf3b89c9c7e56b898b3de642a9"
+        "sha-256:c3568ca50d0b297746868bf45efdc47af1bd01a57d90659e49b2c7f73f2e7470",
+        "sha-256:d4650b5e0b53cc3299ec45703777bea51ff6054f17b9bb0fc59412895483b81b"
       ]
     },
     {
@@ -199,7 +199,7 @@
       "caption": "The architect's unstructured content statement: its terms allow this: use for Permit application; share for Permit application.",
       "gateRun": 1,
       "linked": [
-        "sha-256:01ef576c81891d33f10699622213abe06433513b7b018c29a32eb246141ced4e"
+        "sha-256:7ed766c151808de59664072e6a105ed3e9b78a7a644678c9775ca5e968fff3f8"
       ]
     },
     {
@@ -246,7 +246,7 @@
       "caption": "The architect's unstructured content statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:95105ec9bbb26ea38467568cb87ba8e732b541404406403e36f2c0c4973399a8"
+        "sha-256:445d8c2ccfe7e58266dd0738a6c8a71f5b25422058fd056ac5416339a285beaf"
       ]
     },
     {
@@ -272,7 +272,7 @@
       },
       "caption": "The architect's unstructured content statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:0d92810ac533a6b33a16bae9020ca3174542a73e22b134c65433b709ec663e89"
+        "sha-256:f3d20d8490f15aa55c4954bf88b57a4ebb8211f19f63e1ddfa5bf72e56ecf871"
       ]
     },
     {
@@ -338,8 +338,8 @@
       "caption": "The architect's building height statement: The architect is an accepted source for this kind of claim.",
       "gateRun": 2,
       "linked": [
-        "sha-256:812a5cbbd15a2064d70c7ab271808c3e435256564be8c2bccc4f89703857a303",
-        "sha-256:1490b713ab64466cbd4f2d52d9319d9d13c18541f520035e5b5aaa791e217fde"
+        "sha-256:8aa3fe50e2ee86742c129a5cd4eabff032528d21bcf842fe34528fe38b6ccd07",
+        "sha-256:9dfd09f592f7f04343773470f16e751a3d7a91b64bd5879537db09e51c44f116"
       ]
     },
     {
@@ -389,7 +389,7 @@
       "caption": "The architect's building height statement: its terms allow this: use for Permit application; share for Permit application.",
       "gateRun": 2,
       "linked": [
-        "sha-256:26cf062d3053d3a7af17d6bec23ab6e62a461d4c0b3db1838b4d3fcb6e7926fe"
+        "sha-256:e859ab9ae8f455755ea351a3f554ee0feeee39ddb84eb93c01f1cdee2ad1bb75"
       ]
     },
     {
@@ -436,7 +436,7 @@
       "caption": "The architect's building height statement is admitted.",
       "gateRun": 2,
       "linked": [
-        "sha-256:ac7e27d6ac4bdeae80f5e07d772303bfb074f1b85c4b193dc39b0db3cc4245cc"
+        "sha-256:28ffac08eab43a6f96356a9e1b65b8275b907f59562e0e4516783a5263f446f0"
       ]
     },
     {
@@ -462,7 +462,7 @@
       },
       "caption": "The architect's building height statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:e5baf8c10428d72f52d52943e52dca20f11e44e7936844c8ee78be61f5dec5fb"
+        "sha-256:a3e9864e086c1d849ab4a9c49c9ffd0fdb1790462269e9b9e8abf26db71bf525"
       ]
     },
     {
@@ -552,7 +552,7 @@
       "caption": "The architect: Accepted, for Request the needed information only.",
       "gateRun": 1,
       "linked": [
-        "sha-256:1dcb2a55fe1a0f12757b17ca7dddc31c0e01b2c757632b02933deed50de76dbd"
+        "sha-256:86a2a8921d34e42aeb0187c8f26540247dcb6b0d09ba45dab6368908587ac038"
       ]
     },
     {
@@ -732,7 +732,7 @@
       "caption": "The invoke message goes to The architect’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:9850c43e3ccc563df91434d42dbca16684621881ae6c8b5253441fb85ca4bcaa"
+        "sha-256:7dd21770be207fa484907612b07d5dd329dda5e18145bb175e0e55207fbc1bff"
       ]
     },
     {
@@ -1150,7 +1150,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 3,
       "linked": [
-        "sha-256:43d6cd8d32ca6bb2d94ecbfc21eedf4eaf0d3e4bb846b267c56123773f2c1599"
+        "sha-256:f2b82600f0287c13850c98143fbb35da17ddd61ee112f1b3b7b4256c9f21cb22"
       ]
     },
     {
@@ -1240,7 +1240,7 @@
       "caption": "The planning office: Accepted, for Applying for a building permit only.",
       "gateRun": 1,
       "linked": [
-        "sha-256:852fa77970dafcff72e4b2207b8030717841ed89e8b40e9cdd0e4d6d443e4ed5"
+        "sha-256:17b10c3552cdb7d52c6551fe63d25048604a796127da41eaceebc9bd2b4a0385"
       ]
     },
     {
@@ -1392,7 +1392,7 @@
       "caption": "The architect's unstructured content statement: its terms allow this: use for Permit application; share for Permit application.",
       "gateRun": 1,
       "linked": [
-        "sha-256:01ef576c81891d33f10699622213abe06433513b7b018c29a32eb246141ced4e"
+        "sha-256:7ed766c151808de59664072e6a105ed3e9b78a7a644678c9775ca5e968fff3f8"
       ]
     },
     {
@@ -1457,7 +1457,7 @@
       "caption": "The architect's building height statement: its terms allow this: use for Permit application; share for Permit application.",
       "gateRun": 1,
       "linked": [
-        "sha-256:26cf062d3053d3a7af17d6bec23ab6e62a461d4c0b3db1838b4d3fcb6e7926fe"
+        "sha-256:e859ab9ae8f455755ea351a3f554ee0feeee39ddb84eb93c01f1cdee2ad1bb75"
       ]
     },
     {
@@ -1710,7 +1710,7 @@
       "caption": "The task context is not clear for this text, recipient and purpose.",
       "gateRun": 1,
       "linked": [
-        "sha-256:d3acdf245b431c2cfaf021161c168ebfa83cf0aa4d630e30658ee5b4b85828bd"
+        "sha-256:cceb5fec97b2601c76fb8677fdb864113a3e125c5f64ce3403e69be7a7e18cd4"
       ]
     },
     {
@@ -1819,7 +1819,7 @@
       "caption": "The planning office: Accepted, for Applying for a building permit only.",
       "gateRun": 2,
       "linked": [
-        "sha-256:852fa77970dafcff72e4b2207b8030717841ed89e8b40e9cdd0e4d6d443e4ed5"
+        "sha-256:17b10c3552cdb7d52c6551fe63d25048604a796127da41eaceebc9bd2b4a0385"
       ]
     },
     {
@@ -1971,7 +1971,7 @@
       "caption": "The architect's unstructured content statement: its terms allow this: use for Permit application; share for Permit application.",
       "gateRun": 2,
       "linked": [
-        "sha-256:01ef576c81891d33f10699622213abe06433513b7b018c29a32eb246141ced4e"
+        "sha-256:7ed766c151808de59664072e6a105ed3e9b78a7a644678c9775ca5e968fff3f8"
       ]
     },
     {
@@ -2036,7 +2036,7 @@
       "caption": "The architect's building height statement: its terms allow this: use for Permit application; share for Permit application.",
       "gateRun": 2,
       "linked": [
-        "sha-256:26cf062d3053d3a7af17d6bec23ab6e62a461d4c0b3db1838b4d3fcb6e7926fe"
+        "sha-256:e859ab9ae8f455755ea351a3f554ee0feeee39ddb84eb93c01f1cdee2ad1bb75"
       ]
     },
     {
@@ -2386,7 +2386,7 @@
       "caption": "The invoke message goes to The planning office’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:73583e807b84900283e9688c77f3a538a8d12d32978dbe04d8ad8211d1d743b9"
+        "sha-256:35994cbdfd5c26f9a12d8c45a212f3d3d53dc39f81488989780ad72ce0f31a48"
       ]
     },
     {
@@ -2994,8 +2994,8 @@
       "caption": "The architect's unstructured content statement: The architect is an accepted source for this kind of claim.",
       "gateRun": 1,
       "linked": [
-        "sha-256:2ad07b37a7173b9cc40ed0cfe8302ba1c46403781b2b305599911127a1555b12",
-        "sha-256:f67ceaed1a750a04503bc2c0e76ee6516b4a14ca6e232dcb904b3a666b7d61ed"
+        "sha-256:229d5a45d722b4ec5d75594327485521b67ce27e8762401ea2a640dd654f7e85",
+        "sha-256:aba2f5d26e1d98ae6a43c1f193c6e0596fb3dc852a0339fd285be40b27265c11"
       ]
     },
     {
@@ -3037,8 +3037,8 @@
       "caption": "The architect's building height statement: The architect is an accepted source for this kind of claim.",
       "gateRun": 1,
       "linked": [
-        "sha-256:9b432997b4ed9f3664a486920a956f60cfe2fc018eb886e04972a874fbcd80c8",
-        "sha-256:7c1732d7c581a213dc828821a5e30c7f3238be364a016d510c6c6b3b7bb1ad37"
+        "sha-256:a56b5462254fc56c2987d95bae484478c7badb79343553192df644da6666c132",
+        "sha-256:bf768e71e9916316c3be5c6f718b3e282685477f69e730b22625646e5eb7339e"
       ]
     },
     {
@@ -3092,7 +3092,7 @@
       "caption": "The architect's unstructured content statement: its terms allow this: use for Permit application; share for Permit application.",
       "gateRun": 1,
       "linked": [
-        "sha-256:01ef576c81891d33f10699622213abe06433513b7b018c29a32eb246141ced4e"
+        "sha-256:7ed766c151808de59664072e6a105ed3e9b78a7a644678c9775ca5e968fff3f8"
       ]
     },
     {
@@ -3123,7 +3123,7 @@
       "caption": "The architect's building height statement: its terms allow this: use for Permit application; share for Permit application.",
       "gateRun": 1,
       "linked": [
-        "sha-256:26cf062d3053d3a7af17d6bec23ab6e62a461d4c0b3db1838b4d3fcb6e7926fe"
+        "sha-256:e859ab9ae8f455755ea351a3f554ee0feeee39ddb84eb93c01f1cdee2ad1bb75"
       ]
     },
     {
@@ -3195,7 +3195,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:09cf86452f7fc608e0ebb175f54ae5b556a64017db62d14f05e9db59f59f0a32"
+        "sha-256:0211f7e3f0e671d7ca13be1306f8c0596b8d1729df065e3df57a16621501a7e3"
       ]
     },
     {
@@ -3221,7 +3221,7 @@
       },
       "caption": "The architect's unstructured content statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:00f2e04a5b097af75fccb43b1d0047f16b1926ad62ed1db55c155044ec564c7b"
+        "sha-256:b7827daacf3d259b805003bba14eac180dbdf623add3ed2b9957291800407bad"
       ]
     },
     {
@@ -3247,7 +3247,7 @@
       },
       "caption": "The architect's building height statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:48015ce2aa6dab697defdd830bc16c63d5f9988d5fd64e26c5901e6783c30e39"
+        "sha-256:b238bbab1bf1108ff37f5a970c3121fca860d9e07d45029995454ee754011140"
       ]
     },
     {
@@ -3265,7 +3265,7 @@
         }
       ],
       "linked": [
-        "sha-256:baf77a7bf89950837b34f03a013f45dfd946bdd895c91bb28bbf482752f81b58"
+        "sha-256:1c2ace75861ccc36381f598c498343d285dcbb4ea9d095906f729a7955569451"
       ]
     },
     {
@@ -3276,7 +3276,7 @@
       "kind": "store",
       "caption": "Model-output reading of unstructured data sha-256:2bdd48f988f43e58487d86bd83a86319ced8bc151ce13a173552684c04dffbe6; claim building height.",
       "linked": [
-        "sha-256:aa1f748438a4de885a6001d521268537dbea038aa5b6d903db62239937d341f6"
+        "sha-256:8abdfacd972dcf167f4ec47078ebc7e2dbf6791842b7eecb890fe6db64f828f0"
       ]
     },
     {
@@ -3372,7 +3372,7 @@
       "caption": "Unaccepted support cannot authorize an action.",
       "gateRun": 2,
       "linked": [
-        "sha-256:1ce3cc7b1fe604585ba80c509f8880852b1990fe0de9b74ce107fc82affb28df"
+        "sha-256:c1fb8debdcbd6227b57962df64f7b8cb1d3af4615c541e5668b7fc224d122371"
       ]
     }
   ],

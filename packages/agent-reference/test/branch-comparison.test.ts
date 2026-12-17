@@ -2129,7 +2129,8 @@ it("reports a non-diverging onlyUnder branch as a disagreement", async () => {
         },
       ],
     },
-    { configuration },
+    // An ad hoc branch has no reviewed outline to compare with.
+    { configuration, compare: false },
   );
   expect(branch).toMatchObject({
     disagrees: true,
@@ -2295,7 +2296,8 @@ it("does not credit a DID-aliased copy of a main step as a replacement release",
       outline: [],
     },
   ];
-  const [main, branch] = await runScenario(profile, scenario, { configuration });
+  // An ad hoc branch has no reviewed outline to compare with.
+  const [main, branch] = await runScenario(profile, scenario, { configuration, compare: false });
   expect(
     main?.trace?.events.some(
       (event) =>

@@ -3,6 +3,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06e)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06e-b)
+// AUTHORED-BY Claude Opus 5.5 (L1 train 1: trust question text follows IE-11)
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { AgentRuntime, TraceRecorder } from "@jeswr/agent-reference/host";
@@ -228,8 +229,16 @@ describe("headless shopping", { timeout: 300_000 }, () => {
     expect(host.pending()).toMatchObject([{ kind: "trust", intent: { party: "store:fleet" } }]);
     expect(await paymentMessages(host)).toHaveLength(0);
     const { result, ask } = await answer(host, principal, "deny");
-    expect(ask.chatText).toContain(ask.actionDigest);
     const question = (await host.trace()).events.find(({ kind }) => kind === "ask-principal");
+    // IE-11: the trust question names the claimed party by its label and the key by a short
+    // fingerprint; the request digest travels as the ask's actionDigest, not in the text.
+    expect(ask.actionDigest).toBe(question?.actionDigest);
+    expect(ask.chatText).toBe(question?.chat?.text);
+    expect(ask.chatText).toMatch(
+      /^A sender who claims to act for Fleet Foot Market presented a new key \(…/,
+    );
+    expect(ask.chatText).not.toContain(ask.actionDigest);
+    expect(ask.chatText).not.toContain("store:fleet");
     expect(ask.ruleText).toBe("The sender's key is in no own list accepted for this purpose.");
     expect(ask.ruleText).toBe(question?.rule?.text);
     expect(result).toMatchObject({ reason: "source-unknown", outbound: [] });

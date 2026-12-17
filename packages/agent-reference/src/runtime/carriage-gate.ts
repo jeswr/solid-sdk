@@ -13,6 +13,7 @@ import {
   readMcpRequest,
   readMcpResult,
 } from "../bindings/mcp.js";
+import { digestBytes, digestOf } from "../core/canonical.js";
 import { DEFAULT_LIMITS } from "../core/limits.js";
 import { validateMessage } from "../core/schema.js";
 import type { AnyMessage } from "../core/types.js";
@@ -230,7 +231,24 @@ export async function receiveCarriage(
       gate.emit({ part: "transport", kind: "record", caption, ...(fault ? { fault } : {}) });
   } catch (error) {
     const reason = error instanceof CarriageError ? error.reason : "malformed";
-    const admission = gate.arrive(wire, meta.binding, peekWire(wire));
+    const frame = isDelivery(input) ? input.frame : input;
+    const bytes =
+      frame && typeof frame === "object"
+        ? "bytes" in frame
+          ? frame.bytes
+          : "body" in frame
+            ? frame.body
+            : undefined
+        : undefined;
+    const digest =
+      (typeof bytes === "string" || bytes instanceof Uint8Array) &&
+      bytes.length <= DEFAULT_LIMITS.maxEnvelopeBytes
+        ? digestBytes(bytes)
+        : undefined;
+    const admission = gate.arrive(wire, meta.binding, checked?.message ?? peekWire(wire), {
+      frame: digest,
+      verified: checked?.ok ? digestOf(checked.message) : undefined,
+    });
     admission.failIntegrity(reason, "The carriage was refused before reaching the core.");
     admission.refuse(reason, "The carriage was refused before reaching the core.");
     rate.carriageRefused();

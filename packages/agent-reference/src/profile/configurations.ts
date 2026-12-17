@@ -82,6 +82,12 @@ const COMMON = {
 } as const;
 
 export const CONFIG_ED25519 = `${AWP}config/signed-ed25519/0.1`;
+/**
+ * Recorded as a gate row's configuration when the receiver had none selected: no
+ * conversation configuration, no gate configuration and more than one accepted. Never a
+ * configuration a message may claim (PR 885 review H1).
+ */
+export const CONFIGURATION_NONE_SELECTED = `${AWP}configuration-state/none-selected`;
 export const CONFIG_P256 = `${AWP}config/signed-p256/0.1`;
 export const CONFIG_PUBLIC = `${AWP}config/public-readonly-ed25519/0.1`;
 export const CONFIG_SD_CANDIDATE = `${AWP}config/selective-disclosure-candidate/0.1`;

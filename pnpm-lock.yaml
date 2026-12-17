@@ -266,7 +266,11 @@ importers:
         specifier: 1.61.1
         version: 1.61.1
 
-  apps/agent-explorer: {}
+  apps/agent-explorer:
+    devDependencies:
+      '@jeswr/agent-reference':
+        specifier: workspace:*
+        version: link:../../packages/agent-reference
 
   apps/app-store: {}
 

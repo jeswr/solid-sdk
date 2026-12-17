@@ -1,5 +1,5 @@
 {
-  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol\nAUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-c); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14)\nAUTHORED-BY Codex GPT-6.2 Sol (Brief 60-32b)\nAUTHORED-BY Codex GPT-6.2 Sol (Brief 60-32c)\nAUTHORED-BY Codex GPT-6.2 Sol (Brief 60-41); AUTHORED-BY Claude Opus 5.5 (Brief 60-36)",
+  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol\nAUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-c); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14)\nAUTHORED-BY Codex GPT-6.2 Sol (Brief 60-32b)\nAUTHORED-BY Codex GPT-6.2 Sol (Brief 60-32c)\nAUTHORED-BY Codex GPT-6.2 Sol (Brief 60-41); AUTHORED-BY Claude Opus 5.5 (Brief 60-36); AUTHORED-BY Claude Fable 5.2 (Brief 70d)",
   "schema": "agent-conformance/0.1",
   "document": "40-conformance.md",
   "requirements": [
@@ -42,7 +42,7 @@
     },
     {
       "id": "CF-4",
-      "status": "met",
+      "status": "partly",
       "code": ["src/engine/run.ts", "src/reference/keys.ts", "src/trace/recorder.ts"],
       "tests": [
         "test/engine.test.ts",
@@ -59,7 +59,8 @@
         "mortgage-claim--baseline.json"
       ],
       "reasons": [],
-      "note": "The income and claim paths are repeatable. The randomized joint paths replay SHA-256-verified recordings. Warm conversion caches can still change RDF quad order elsewhere (sst-ans.74)."
+      "note": "Cold-cache runs of the income, claim and new mortgage paths are byte-identical and the randomized joint paths replay SHA-256-verified recordings, but the cited suite declares the warm-cache run of mortgage-core an expected failure (it.fails), so two runs in one process can differ.",
+      "bead": "sst-ans.74"
     },
     {
       "id": "CF-5",
@@ -81,7 +82,7 @@
     },
     {
       "id": "CF-7",
-      "status": "met",
+      "status": "partly",
       "code": ["src/engine/compare.ts", "src/engine/run.ts"],
       "tests": [
         "test/engine.test.ts",
@@ -104,7 +105,7 @@
         "mortgage-claim--baseline.json"
       ],
       "reasons": [],
-      "note": "The runner compares the ordered projected events against the expected outline and fails on drift."
+      "note": "The runner compares the ordered projected events of every runnable default or alternative path with its committed outline and fails on drift (src/engine/run.ts, scripts/run-scenarios.mjs; #885 is in the same train), and an outline entry's reason is the event's contextReason where it has one (a settlement refusal compares as no-agreement or evidence-invalid, src/trace/types.ts), which the field list of CF-7 and the event table of section 1 now name; the comparison covers the engine part only."
     },
     {
       "id": "CF-8",
@@ -132,12 +133,12 @@
     },
     {
       "id": "CF-9",
-      "status": "partly",
+      "status": "not-met",
       "code": ["src/engine/load.ts", "src/engine/run.ts", "src/engine/compare.ts"],
       "tests": ["test/engine.test.ts"],
       "traces": ["mortgage-main--baseline.json"],
       "reasons": [],
-      "note": "The runner can compare a declared expectation, but the repository still supports deriving committed outlines from the implementation's own traces."
+      "note": "With #885 in the same train every runnable default or alternative path is compared with its committed outline and fails on drift, and scripts/run-scenarios.mjs writes outlines only in the explicit --record-outlines step, never for an empty outline; still not met: 75 branch definitions in scenarios/*.json carry an empty inline outline array (most branches of scenarios/mortgage-main.json among them) while all 336 files in outlines/ are nonempty, no outline is marked as reviewed apart from the run that recorded it, and no Core projection is published for a claim to Answerable Core alone."
     },
     {
       "id": "CF-10",
@@ -146,7 +147,7 @@
       "tests": ["test/conformance-claim.test.ts"],
       "traces": [],
       "reasons": [],
-      "note": "The claim schema requires a versioned configuration, unique scenarios, a level from zero to three and a commit, and tests pin each field, but no committed trace carries a claim because every published description lists none."
+      "note": "The claim schema requires a versioned configuration, unique scenarios, a level from zero to three and a commit, and tests pin each field, but it cannot say which of the three claims is made, the commit is not checked against the traces it names, and no committed trace carries a claim because every published description lists none."
     },
     {
       "id": "CF-11",
@@ -245,8 +246,29 @@
         "mortgage-replay--baseline.json"
       ],
       "reasons": [],
-      "note": "Startup refuses a claim whose required scenarios lack passing runs in the host manifest and the committed manifest supports the baseline claim, but whether a claim for a non-baseline configuration must also cover the baseline scenarios is undecided (sst-ans.96), so that behaviour stays as it is.",
+      "note": "Startup refuses a claim whose required scenarios lack passing runs in the host manifest and the committed manifest lists passing outline comparisons for the baseline scenarios, which is partial engine evidence and not a level 1 claim, but whether a claim for a non-baseline configuration must also cover the baseline scenarios is undecided (sst-ans.96), so that behaviour stays as it is. The nine required baseline traces now record one commit (011e72a3, regenerated in this train), but no claim binds that commit to the trace and expectation digests (CF-12a).",
       "bead": "sst-ans.96"
+    },
+    {
+      "id": "CF-12a",
+      "status": "not-met",
+      "code": ["src/profile/description.ts"],
+      "tests": ["test/conformance-claim.test.ts"],
+      "traces": [],
+      "reasons": [],
+      "note": "The claim validator accepts scenario status labels only; it has no entry for each scenario, branch and configuration and checks no trace digest, expectation digest or commit, a test signs a claim that names a made-up commit, and although the nine required baseline traces now come from one commit, nothing binds a claim to it."
+    },
+    {
+      "id": "CF-18",
+      "status": "partly",
+      "code": ["src/engine/confinement.ts", "src/suites/feeds.ts", "src/engine/run.ts"],
+      "tests": ["test/confinement.test.ts", "test/solid-by-reference.test.ts"],
+      "traces": [
+        "mortgage-main--data-access-by-reference-solid.json",
+        "mortgage-main--baseline.json"
+      ],
+      "reasons": [],
+      "note": "The runner stamps the events a configuration adds, compares the unfed checks of the shared events with the baseline in order and judges each added segment on its own, but the added segments have no separately published outline or segment identifier, the by-reference trace has no outbound run for the request to the pod, branches that exist only under an alternative configuration have no declared shared prefix (a run under an alternative configuration now fails on outline drift, with #885 in the same train)."
     }
   ]
 }

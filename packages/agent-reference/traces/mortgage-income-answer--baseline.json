@@ -65,9 +65,9 @@
     }
   ],
   "generated": {
-    "commit": "fb235d5dbec2b6154239a695194f424b1dc1a13a",
+    "commit": "be6b3922879dcddf5b4a9b533811997642375f04",
     "core": "scripted",
-    "statement": "sha-256:147deb696d3bf258e6b5ff91c73ad7c28a49ab10593c8e257a1169595b9835af"
+    "statement": "sha-256:70f4bb4d757c1405273946f64644d188d67151dfbeacb477b8bd0ef661c183fe"
   },
   "standIns": [
     {
@@ -163,7 +163,7 @@
       "caption": "The fictional payroll provider: Accepted, for Ask for annual income from payroll only.",
       "gateRun": 1,
       "linked": [
-        "sha-256:4c267779f20bc6ac358be30a917fdace1d429b017933d3286fa396668fa66f70"
+        "sha-256:005811ea6299b81590775992033ca03b8992adea3bf9130ada416b55a7a85c7f"
       ]
     },
     {
@@ -313,7 +313,7 @@
       "caption": "The action goes: take the next step in Ask for annual income from payroll with The fictional payroll provider.",
       "gateRun": 1,
       "linked": [
-        "sha-256:1873f47572c598c9b1e4f82be6b330e91863482a5fbc0967e28b04adb0a2b5b7"
+        "sha-256:1a0d2396656b3f29d22b93155c65cdb7d565216706efd469aca95a81220062bc"
       ]
     },
     {
@@ -499,7 +499,7 @@
       "caption": "The receiver checks each original input issuer for the claim the rule read.",
       "gateRun": 1,
       "linked": [
-        "sha-256:35e25c5f2f932a9f962fe16a1191664ab4bf2b8ae23802cddf42f475655378f1"
+        "sha-256:23a2d27598240315e8cfc38c770e01d8e2a1c6d8d62124238c30618894115fe4"
       ]
     },
     {
@@ -541,8 +541,8 @@
       "caption": "The fictional payroll provider's income gross annual statement: The fictional payroll provider is an accepted source for this kind of claim.",
       "gateRun": 1,
       "linked": [
-        "sha-256:a62149a64e05d81c495b3bdc76e19cb2dd160f65ab6d333284bd949de5e18ac8",
-        "sha-256:35e25c5f2f932a9f962fe16a1191664ab4bf2b8ae23802cddf42f475655378f1"
+        "sha-256:a52afe636b3d72a7a053e14df71a024932f1b3c72b8e083a44e1d1270d27a2ed",
+        "sha-256:23a2d27598240315e8cfc38c770e01d8e2a1c6d8d62124238c30618894115fe4"
       ]
     },
     {
@@ -592,7 +592,7 @@
       "caption": "The fictional payroll provider's income gross annual statement: its terms allow this: use for Credit Assessment; share for Credit Assessment.",
       "gateRun": 1,
       "linked": [
-        "sha-256:b8246d76f372470af5927d4ff7f91a43fe8b6ad26e7d733dcedb125964fc2b75"
+        "sha-256:724f6c2218bb505340aa75661c7d37fd0f47f25e27ff9697de3eb3a575337802"
       ]
     },
     {
@@ -639,7 +639,7 @@
       "caption": "The fictional payroll provider's income gross annual statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:23b58ab11748fe9e9190fd12c3a98aabbf20eaa4c7939b5c95cc9e2ebc4f279f"
+        "sha-256:32519552c86e5c8593f7974b608e2127d8e2f64f25255682b8c303b4f921a2e6"
       ]
     },
     {
@@ -657,6 +657,10 @@
         "source": "https://paywell.example/#org",
         "method": "derived",
         "asOf": "2026-11-02T09:00:00Z",
+        "period": {
+          "start": "2025-11",
+          "end": "2026-10"
+        },
         "terms": {
           "id": "urn:terms:mortgage:annual-income",
           "summary": "use for Credit Assessment; share for Credit Assessment"
@@ -665,7 +669,7 @@
       },
       "caption": "The fictional payroll provider's income gross annual statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:8dbb310c2a683e351b4b850a9744f3c2a674089522af2176fc326fa454472d00"
+        "sha-256:d3e72e2b50db5ab7989e3940cea009b2f34d99d311dd8ccaf5a6d1ae1499cf79"
       ]
     }
   ],

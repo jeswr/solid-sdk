@@ -93,6 +93,12 @@ jobs:
       # agent-reference's suite ran close to an hour on one runner; six runners each take
       # a share of its test files (Vitest --shard, see its package.json).
       AGENT_REFERENCE_SHARD: ${{ matrix.shard }}
+      # AUTHORED-BY Claude Opus 5.5: the runners cannot install agent-reference's sparq proof
+      # adapters (scripts/install-sparq.mjs needs tarballs that are not in the repository), so
+      # paths that need sparq-zk-result or sparq-zk-query come out blocked. Without this opt-in
+      # scripts/run-scenarios.mjs fails on a blocked path whose outline is committed; with it,
+      # it lists every such path, which is then not compared, in the job log.
+      AGENT_REFERENCE_ALLOW_BLOCKED_ADAPTERS: "1"
       # The Suite's tests run as three shards; see apps/suite/package.json and the
       # suite-coverage job below.
       SUITE_TEST_SHARD: ${{ matrix.suiteShard }}

@@ -15,7 +15,7 @@
  */
 
 import type { GateResult } from "./gate.js";
-import { formatMoney, type Money } from "./money.js";
+import { formatMoney, type Money, scaleFromCents } from "./money.js";
 import { isSpendingRule, type SpendingRule } from "./rules.js";
 import {
   defaultDraft,
@@ -40,10 +40,26 @@ import type {
 } from "./types.js";
 
 export const APPROVAL_TTL_MS = 10 * 60_000;
-/** Above this a purchase never gets a standing option (the profile's single-action ceiling). */
+/**
+ * Above this a purchase never gets a standing option (the profile's single-action ceiling).
+ * Stated in two-digit minor units (500 major units); `standingCeiling` scales it per currency.
+ */
 export const STANDING_CEILING_MINOR = 50_000;
-/** Below this a reversible purchase from a known store is confirmed with a tap. */
+/** Below this (50 major units, scaled by `tapCeiling`) a reversible purchase from a known store is confirmed with a tap. */
 export const TAP_CEILING_MINOR = 5_000;
+
+/**
+ * The standing ceiling in `currency`: the same number of major units in every currency
+ * (no exchange rates), so $500, €500, ¥500 or 500 KWD. Unknown currencies throw.
+ */
+export function standingCeiling(currency: string): Money {
+  return { minor: scaleFromCents(STANDING_CEILING_MINOR, currency), currency };
+}
+
+/** The tap-to-confirm ceiling in `currency`, in major units like `standingCeiling`. */
+export function tapCeiling(currency: string): Money {
+  return { minor: scaleFromCents(TAP_CEILING_MINOR, currency), currency };
+}
 
 export interface BuildContext {
   readonly id: string;
@@ -89,7 +105,7 @@ function purchaseFacts(a: PurchaseAction): Fact[] {
 }
 
 function purchaseConfirm(a: PurchaseAction): Confirm {
-  return a.total.minor < TAP_CEILING_MINOR &&
+  return a.total.minor < tapCeiling(a.total.currency).minor &&
     (a.reversibility === "reversible" || a.reversibility === "refundable") &&
     a.recipient.established !== "not-established"
     ? "tap"
@@ -101,8 +117,9 @@ export function standingWithheld(a: PurchaseAction, declined: number): string | 
   if (a.origin === "content")
     return "This came from page content, so it can only be approved once.";
   if (a.reversibility === "irreversible") return "This cannot be undone, so I will ask every time.";
-  if (a.total.minor > STANDING_CEILING_MINOR)
-    return `Purchases over ${formatMoney({ minor: STANDING_CEILING_MINOR, currency: a.total.currency })} always need your OK.`;
+  const ceiling = standingCeiling(a.total.currency);
+  if (a.total.minor > ceiling.minor)
+    return `Purchases over ${formatMoney(ceiling)} always need your OK.`;
   if (a.recipient.established === "not-established")
     return `A limit can be set once ${a.recipient.name} is confirmed.`;
   if (declined >= 2)
@@ -429,7 +446,7 @@ export function checkResponse(
       !isSpendingRule(rule) ||
       action.type !== "purchase" ||
       rule.limit.currency !== action.total.currency ||
-      rule.limit.minor > STANDING_CEILING_MINOR * 10
+      rule.limit.minor > standingCeiling(rule.limit.currency).minor * 10
     )
       return { ok: false, reason: "invalid-limit" };
     return { ok: true, offered, rule };

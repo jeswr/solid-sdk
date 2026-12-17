@@ -247,6 +247,20 @@ it("rejects duplicate call identities rather than publishing inflated statistics
   expect(() => aggregateTaskStats(ledger.entries())).toThrow("Duplicate call identity");
 });
 
+it.each([
+  { taskId: "task-b", type: "model-call" },
+  { taskId: undefined, type: "tool-call" },
+] as const)("rejects a duplicate $type across task-a and $taskId", ({ taskId, type }) => {
+  const ledger = new MemoryLedger();
+  const { taskId: _taskId, ...identity } = base;
+  ledger.append({ ...base, type: "model-call", id: "urn:duplicate" }, AT);
+  ledger.append({ ...identity, type, id: "urn:duplicate", ...(taskId ? { taskId } : {}) }, AT);
+  for (const selection of [undefined, "task-a", "missing"])
+    expect(() => aggregateTaskStats(ledger.entries(), selection)).toThrow(
+      "Duplicate call identity",
+    );
+});
+
 it("rejects accessors and non-JSON evidence before reading unverified statistics", () => {
   const entry = required(fixture().entries()[0]);
   let reads = 0;

@@ -1118,7 +1118,7 @@ ans:accepts a rdf:Property ;
     rdfs:label "Agreement credential" ;
     dcterms:identifier "agreement-credential" ;
     ans:layer <https://answerableagents.org/ns/layer/commitments> ;
-    ans:status <https://answerableagents.org/ns/profile-status/defined> ;
+    ans:status <https://answerableagents.org/ns/profile-status/sketch> ;
     dcterms:hasVersion <https://answerableagents.org/ns/profile/commitments/agreement-credential/0.1> ;
     prof:isProfileOf <https://answerableagents.org/ns/spec/layer/commitments/0.6>,
         <https://www.w3.org/TR/vc-data-model-2.0/> ;
@@ -1468,7 +1468,7 @@ ans:accepts a rdf:Property ;
     rdfs:label "x402" ;
     dcterms:identifier "x402" ;
     ans:layer <https://answerableagents.org/ns/layer/settlement> ;
-    ans:status <https://answerableagents.org/ns/profile-status/defined> ;
+    ans:status <https://answerableagents.org/ns/profile-status/sketch> ;
     dcterms:hasVersion <https://answerableagents.org/ns/profile/settlement/x402/0.1> ;
     prof:isProfileOf <https://answerableagents.org/ns/spec/layer/commitments/0.6>,
         <https://www.x402.org/> ;

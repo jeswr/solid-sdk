@@ -2,8 +2,8 @@
 name: answerable-explorer
 
 # Deploys the public Answerable explorer (answerableagents.org, Vercel project
-# answerable-explorer) whenever main changes the site, the Errand app it hosts at app/, or the
-# specs it renders. Jesse approved production deploys of this project on every site change
+# answerable-explorer) whenever main changes the site, the Errand app it hosts at app/, the
+# reference engine it runs (packages/agent-reference), or the specs it renders. Jesse approved production deploys of this project on every site change
 # (21 Nov 2026). The site is static: scripts/build-public.mjs writes it (leaving out the
 # internal roadmap) in a job without secrets, and a second job deploys the built files with the
 # Vercel CLI as a prebuilt static output.
@@ -15,6 +15,7 @@ on:
       - apps/agent-chat/**
       - packages/agent-consent/**
       - packages/agent-model/**
+      - packages/agent-reference/**
       - docs/specs/agent/**
       - pnpm-lock.yaml
       - tsconfig.base.json

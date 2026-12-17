@@ -187,9 +187,9 @@
     }
   ],
   "generated": {
-    "commit": "5aaa359f62c8c218300f29c32e065a79d5c97dcc",
+    "commit": "be6b3922879dcddf5b4a9b533811997642375f04",
     "core": "scripted",
-    "statement": "sha-256:a297deaa2ffd54d1e633a5530e62ef2fe6bd9add3b6ee35d54f24535e0970704"
+    "statement": "sha-256:a7941be53848bc3d0b4f397f0e35bcd5191a3c19b05ce086e9b9b2a015a3b0ad"
   },
   "standIns": [
     {
@@ -228,7 +228,7 @@
       ],
       "caption": "Sam, the fictional applicant signed this mandate with their own key; the agent verified it, wrote it to its record, and every check reads it: 9 rules, valid until 2027-01-12.",
       "linked": [
-        "sha-256:5d1a5aefe9b8c770da6630058611ba6617b70eb9a2f18840d930aec0a53b69c0"
+        "sha-256:9146eafe7248bef7cdbdad7b296455d332ec1af66274b6bd302608f913e38825"
       ]
     },
     {
@@ -306,8 +306,8 @@
       "caption": "The fictional lender's signed product terms: The fictional lender is an accepted source for this kind of claim.",
       "gateRun": 1,
       "linked": [
-        "sha-256:89790f933285ede99f0ac6663991ed4c0aee9f6752c59b5f19dad359a6e58100",
-        "sha-256:02b93f5a3659a225ad57792742daef29d80e5dc91ac80278bab57f3fab1ffbe2"
+        "sha-256:b45b601ad6e240db316f57c7bd98a8af76f2e8dfbe3ada6350a3051c42704d31",
+        "sha-256:a7bafa0112e093f1999375764cc7a69f10483dcec5474b91292c9fc1975d80eb"
       ]
     },
     {
@@ -357,7 +357,7 @@
       "caption": "The fictional lender's signed product terms: its terms allow this: use for Product Search; share for Product Search.",
       "gateRun": 1,
       "linked": [
-        "sha-256:0b78b08fe1af837c4359405346b596b59e6fecba4ca496f9606e1d0b2fb4b4cc"
+        "sha-256:67813d217aeb13505c88f47571af024f05379ba434a33ddb91c8a2caa649c5f7"
       ]
     },
     {
@@ -414,7 +414,7 @@
       "caption": "The fictional lender's signed product terms is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:9c332e76c081a546f1754e584254ef6b6fb46f1e11fbe54fef9241d254695e29"
+        "sha-256:91206116a5bf7b4cb822444b57ab7a4ce0b2b06d54e31271e04543fd1ffa278d"
       ]
     },
     {
@@ -446,7 +446,7 @@
       },
       "caption": "The fictional lender's signed product terms is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:2715f9946d7f462c685d9f472f590b63b82b953aa6047a8ea9ba3a3dd441f9e0"
+        "sha-256:d174acfa66e96bcd8f7e02fa7c306665f06c7a3cb2f65251bc658f92d8aac67b"
       ]
     },
     {
@@ -512,8 +512,8 @@
       "caption": "Sam’s fictional bank's signed product terms: Sam’s fictional bank is an accepted source for this kind of claim.",
       "gateRun": 2,
       "linked": [
-        "sha-256:17558f01c735af8c31f630b840c839044cf2d127512d2c637e1f128a86278df8",
-        "sha-256:b854714d426026780b0f7b24adb5ee79b05bc61a44df69b763a465674b8edcdf"
+        "sha-256:90c347d18e28ca1dadd63754570eca743a78cbf66ec18282a3ade0cf6a9e8558",
+        "sha-256:11b89ddff21aafcf920134e7e53b3a36c078ab419d6a99bfcf6f10fad814c6fc"
       ]
     },
     {
@@ -563,7 +563,7 @@
       "caption": "Sam’s fictional bank's signed product terms: its terms allow this: use for Product Search; share for Product Search.",
       "gateRun": 2,
       "linked": [
-        "sha-256:4c6165fa6cd8eeb39195378258764f94bc94bad5e262156acc186a95b2f6ac51"
+        "sha-256:5aa3cd0f04abb3e5a542dae65093105de0c8ad51701c21700801e8412943fdc8"
       ]
     },
     {
@@ -620,7 +620,7 @@
       "caption": "Sam’s fictional bank's signed product terms is admitted.",
       "gateRun": 2,
       "linked": [
-        "sha-256:39068ad66a44591a022093ab4902ba4263b0a4432bb3be2846add114234e42d1"
+        "sha-256:e78c0d13b19d00e70d4ba2a51480ff50c89ac7c5b828b0790cb7cbec420b5b62"
       ]
     },
     {
@@ -652,7 +652,7 @@
       },
       "caption": "Sam’s fictional bank's signed product terms is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:9e6df05173b5be598c3b44f6b3e8d90e7e18f86f8fcf1d9a3b2e216aa27a27c3"
+        "sha-256:8d0cf404f82a5c9eacfed128d32c90946ae0e349c842e9e149b33ff32888013a"
       ]
     },
     {
@@ -718,8 +718,8 @@
       "caption": "Willow Lending, a fictional unlisted lender's signed product terms: Willow Lending, a fictional unlisted lender is an accepted source for this kind of claim.",
       "gateRun": 3,
       "linked": [
-        "sha-256:a3b631514428404dd11d2bc7302fce46d3e02da824b2db01037324b4018076ae",
-        "sha-256:aeadbb4b4a69649bad20254feccfa161d663f37b36db55f1ee2beb02cfe1570d"
+        "sha-256:1b59cbbc3adeee458fa647a10945664362946f791eb64d97e42fb50e2bc87c4f",
+        "sha-256:c3a4cdb72320a321572b50fd07f60a4feafbffdabdf6e7fb1b06c2b03c2d37bd"
       ]
     },
     {
@@ -769,7 +769,7 @@
       "caption": "Willow Lending, a fictional unlisted lender's signed product terms: its terms allow this: use for Product Search; share for Product Search.",
       "gateRun": 3,
       "linked": [
-        "sha-256:4986c113e861a0b2ce56c196cbbb0bf276c8c8b004027a2945bd4f13b92e61b2"
+        "sha-256:379330a0e0181f81e5fb00680cc9e3d1c4865fab5df16d7e584b5824105d237d"
       ]
     },
     {
@@ -826,7 +826,7 @@
       "caption": "Willow Lending, a fictional unlisted lender's signed product terms is admitted.",
       "gateRun": 3,
       "linked": [
-        "sha-256:e09f29c244cefccae4c60af4c2e0352dca7e8f4accedc19b93f2c3aebc824bf3"
+        "sha-256:d876dd38dd4f7bf79d54dbf97060a66f85a310507faf65ad77edc4eb305e0804"
       ]
     },
     {
@@ -858,7 +858,7 @@
       },
       "caption": "Willow Lending, a fictional unlisted lender's signed product terms is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:61c81b49ceca4ba1a3dde1ec6f64fdd83a89457e1c97abe4396ca50f74061c7b"
+        "sha-256:f8a01d3bdfdc431b910ccc2324779dbb76719967d29e528a92127677ed44d85d"
       ]
     },
     {
@@ -948,7 +948,7 @@
       "caption": "The mortgage product index: Accepted, for Search mortgage products only.",
       "gateRun": 1,
       "linked": [
-        "sha-256:48b72f535a438ccdc3a24aad4df827bf1cc8aeec3e765b1254ccc96a8e7fc07e"
+        "sha-256:b18d93ce4c7b595a9d153b3251875f225678d27490deee393291c5510961b903"
       ]
     },
     {
@@ -1128,7 +1128,7 @@
       "caption": "The invoke message goes to The mortgage product index’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:5a4b78c4a679aa085edf0b508357715df16456ef86276f0f489d36a651052ea4"
+        "sha-256:25a011d5e0f3654cf1853b3333c37282809cd1e0eab329ccf566a960efea9ac4"
       ]
     },
     {
@@ -1417,7 +1417,7 @@
         {
           "layer": "authority",
           "suite": "mandate-signed",
-          "clause": "CORE-IN-7"
+          "clause": "CORE-IN-9"
         }
       ],
       "reason": "no-principal",
@@ -1480,7 +1480,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 4,
       "linked": [
-        "sha-256:a5c004cf7e60c169e9dc4d15e462b79bf6df6717ddc01e698dc18f0e3fc7e37d"
+        "sha-256:c9b43e3004726cfb82d21666007bf4034e5e72dad18f06bde1e5abca416302bf"
       ]
     },
     {
@@ -1609,7 +1609,7 @@
       "caption": "The fictional lender's signed product terms: its terms allow this: use for Product Search; share for Product Search.",
       "gateRun": 1,
       "linked": [
-        "sha-256:0b78b08fe1af837c4359405346b596b59e6fecba4ca496f9606e1d0b2fb4b4cc"
+        "sha-256:67813d217aeb13505c88f47571af024f05379ba434a33ddb91c8a2caa649c5f7"
       ]
     },
     {
@@ -1672,7 +1672,7 @@
       "caption": "Sam’s fictional bank's signed product terms: its terms allow this: use for Product Search; share for Product Search.",
       "gateRun": 1,
       "linked": [
-        "sha-256:4c6165fa6cd8eeb39195378258764f94bc94bad5e262156acc186a95b2f6ac51"
+        "sha-256:5aa3cd0f04abb3e5a542dae65093105de0c8ad51701c21700801e8412943fdc8"
       ]
     },
     {
@@ -1735,7 +1735,7 @@
       "caption": "Willow Lending, a fictional unlisted lender's signed product terms: its terms allow this: use for Product Search; share for Product Search.",
       "gateRun": 1,
       "linked": [
-        "sha-256:4986c113e861a0b2ce56c196cbbb0bf276c8c8b004027a2945bd4f13b92e61b2"
+        "sha-256:379330a0e0181f81e5fb00680cc9e3d1c4865fab5df16d7e584b5824105d237d"
       ]
     },
     {
@@ -1798,7 +1798,7 @@
       "caption": "The fictional lender's signed product terms: its terms allow this: use for Product Search; share for Product Search.",
       "gateRun": 1,
       "linked": [
-        "sha-256:0b78b08fe1af837c4359405346b596b59e6fecba4ca496f9606e1d0b2fb4b4cc"
+        "sha-256:67813d217aeb13505c88f47571af024f05379ba434a33ddb91c8a2caa649c5f7"
       ]
     },
     {
@@ -1833,7 +1833,7 @@
       "caption": "Sam’s fictional bank's signed product terms: its terms allow this: use for Product Search; share for Product Search.",
       "gateRun": 1,
       "linked": [
-        "sha-256:4c6165fa6cd8eeb39195378258764f94bc94bad5e262156acc186a95b2f6ac51"
+        "sha-256:5aa3cd0f04abb3e5a542dae65093105de0c8ad51701c21700801e8412943fdc8"
       ]
     },
     {
@@ -1868,7 +1868,7 @@
       "caption": "Willow Lending, a fictional unlisted lender's signed product terms: its terms allow this: use for Product Search; share for Product Search.",
       "gateRun": 1,
       "linked": [
-        "sha-256:4986c113e861a0b2ce56c196cbbb0bf276c8c8b004027a2945bd4f13b92e61b2"
+        "sha-256:379330a0e0181f81e5fb00680cc9e3d1c4865fab5df16d7e584b5824105d237d"
       ]
     },
     {
@@ -1958,7 +1958,7 @@
       "caption": "The deliver message goes to Sam, the fictional applicant.",
       "gateRun": 1,
       "linked": [
-        "sha-256:40961ad28e6dff7915bdeec3eef935b95979c74a7384ff50d3dec27d8475235e"
+        "sha-256:c2e689983c6d7f91b6b45afdd21c0c7d3bce5a4f62fdb5ed4fd41a0fd329e4a8"
       ]
     },
     {
@@ -2729,8 +2729,8 @@
       "caption": "The fictional lender's signed product terms: The fictional lender is an accepted source for this kind of claim.",
       "gateRun": 1,
       "linked": [
-        "sha-256:131abd33fe97d51858f69d0ef7990a03fbddc3e0bd171dea6e981ef6c6377d7a",
-        "sha-256:95f37bf32a80f787407da2d87d8f8089925898b95e498db051b76a3d54a47588"
+        "sha-256:f40fb9681104de2c31e05b0722723a59c7f045b73a755ad13c6965e1e9122290",
+        "sha-256:8e5e7e97450a564e2a77e53134a5941bc2333a4528907701bc95097c415c3c7b"
       ]
     },
     {
@@ -2772,8 +2772,8 @@
       "caption": "Sam’s fictional bank's signed product terms: Sam’s fictional bank is an accepted source for this kind of claim.",
       "gateRun": 1,
       "linked": [
-        "sha-256:b76121a684b12d7b3553ba5952f6a7d3851253f2ecf2a9d16d8c579cc2606e26",
-        "sha-256:324aaf4a44bdbb389fc1d3117cfd307ec1d59edf8f0da6625c9dfd2edf6ddefc"
+        "sha-256:a8480de54aeeaaaff0de076d425d23a15ae670251790e9ba09a23a8770c82a95",
+        "sha-256:dcad1f524031664323f28c8b5c0c7fdbb18243456b5e1380610ad151936b4cd2"
       ]
     },
     {
@@ -2871,7 +2871,7 @@
       "caption": "The fictional lender's signed product terms: its terms allow this: use for Product Search; share for Product Search.",
       "gateRun": 1,
       "linked": [
-        "sha-256:0b78b08fe1af837c4359405346b596b59e6fecba4ca496f9606e1d0b2fb4b4cc"
+        "sha-256:67813d217aeb13505c88f47571af024f05379ba434a33ddb91c8a2caa649c5f7"
       ]
     },
     {
@@ -2902,7 +2902,7 @@
       "caption": "Sam’s fictional bank's signed product terms: its terms allow this: use for Product Search; share for Product Search.",
       "gateRun": 1,
       "linked": [
-        "sha-256:4c6165fa6cd8eeb39195378258764f94bc94bad5e262156acc186a95b2f6ac51"
+        "sha-256:5aa3cd0f04abb3e5a542dae65093105de0c8ad51701c21700801e8412943fdc8"
       ]
     },
     {
@@ -2994,7 +2994,7 @@
       "caption": "The message is admitted; statements that did not pass are labelled as not admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:afc39187918dbab13f01ab6710959e9736e930e5fcc3722752680605508b4be0"
+        "sha-256:45f0f9cdaecbc9ed2e14ca43a07c0b1991aeeb7c6d1a5e860deec2b8b58c2f27"
       ]
     },
     {
@@ -3026,7 +3026,7 @@
       },
       "caption": "The fictional lender's signed product terms is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:ca72722bd0a13648f0107e38191c98e4fef237e650b78bdf5822359c4f119054"
+        "sha-256:e5688ab37da1d30d90c3e61d24524e7814c22b6185b12c5d820da081272fe158"
       ]
     },
     {
@@ -3059,7 +3059,7 @@
       "caption": "Sam’s fictional bank's signed product terms is stored with its source, how it was produced, its date and its terms.",
       "segmentEnd": "payment",
       "linked": [
-        "sha-256:25ef070e8abada943921553dad57cfed47dbcba8a00b50012cbdbb77169a4d52"
+        "sha-256:0618a76aa8b538fc6161f5bf4677dec21872f77557d4529b18609de878e78ab1"
       ]
     }
   ],
