@@ -153,7 +153,7 @@ table. A value that the table does not list for a gate is a defect.
 | Gate | Name | `outcome` | `verdict` on the decision | What it is | Allowed by |
 |---|---|---|---|---|---|
 | Inbound | Admit | `admit` | `pass` | Final | CORE-C-2 |
-| Inbound | Ask for more | `ask-more` | `ask-more` | Final for this message. The reply is a `challenge`. The answer is a new message and a new gate run | CORE-C-3, CORE-IN-8, CORE-IN-20, CORE-IN-21 |
+| Inbound | Ask for more | `ask-more` | `ask-more` | Final for this message. The reply is a `challenge`. The answer is a new message and a new gate run | CORE-C-3, CORE-IN-8, CORE-IN-10, CORE-IN-20, CORE-IN-21 |
 | Inbound | Refuse | `refuse` | `fail` | Final | CORE-C-3, and any `fail` |
 | Inbound | Hold for the principal | `ask-principal` | `ask-principal` | A hold (CORE-C-7) | CORE-IN-19 and CORE-IN-22 only |
 | Outbound | Go | `go` | `pass` | Final | CORE-C-2 |
@@ -218,7 +218,8 @@ because the gate records no `decision` and no verdict for it.
 - **CORE-C-1d. The gate run identifier.** A gate gives each gate run an identifier that is
   unique for that agent and that gate, in its record and so in a trace. A `message-out`
   that the run releases MAY carry it too. The run starts with the first verdict
-  the gate gives on a subject. It ends with the one `decision` of that evaluation: an
+  the gate gives on a subject, or, for a run that holds one decision and no verdict
+  (CORE-C-7), with that decision. It ends with the one `decision` of that evaluation: an
   outcome or a hold. A run that is suspended while the record cannot be written ends with
   no decision (CORE-OUT-9a). A gate MUST NOT add a verdict to a run that has ended. An
   evaluation of the same subject after an approval, after the answer to a hold, after an
@@ -451,7 +452,8 @@ CORE-IN-20 and CORE-IN-21 are read together, and with RL-8 of the
   of accepted sources is empty, in each of the four situations, and asserts refuse.
 
 - **An item and the message.** A statement in a message is an item. When an item fails the
-  trust framework or the reliance check, the check records that failure against the item,
+  trust framework, the conditions of use or the reliance check, the check records that
+  failure against the item,
   with its reason. Whether the failure also decides the outcome for the message depends on
   its class, which the next bullets give. For CORE-C-2, the verdict of a check on the
   message is the verdict that results after those rules are applied. An item's recorded
@@ -499,7 +501,9 @@ CORE-IN-20 and CORE-IN-21 are read together, and with RL-8 of the
   refuse, with the reason the statement failed for. This holds even when every kind the
   operation declares is covered. The coverage rule below comes first: when a needed kind is
   not covered, the reply is the ask for more that rule gives, and that reply does not decide
-  the receipt.
+  the receipt. An item whose terms use a term the receiver cannot read is handled the same
+  way: the receiver cannot keep terms it cannot read, and the outcome for the message is
+  refuse with `unsupported-term` (UC-4b).
 - **A kind that is not covered.** When a needed kind is not covered, the outcome is ask for
   more in one reply with one reason code, unless no statement could cover the kind under
   the rules in force. In that case the outcome is refuse, as for a failure that is not
@@ -752,3 +756,24 @@ The draft number stays at 0.1 until the configurations that name this document
 - Section 6 defines conformance to this document as conformance to Answerable Core plus the
   engine part (CF-7, CORE-C-1c and the outcome table). The text said that a match with the
   outlines included Core conformance. It does not.
+
+## Revisions of 17 December 2026
+
+These revisions make the text say what the reference engine does and what the published
+traces show. They add no requirement that the engine does not meet.
+
+- CORE-IN-2a gives the order of the integrity sub-checks the inbound gate runs: the proof,
+  then the audience, then the time window, then the replay key. The earlier text put the
+  time window first.
+- CORE-OUT-15 says where a trace records each branch of the support part. Branches 4 to 6
+  are recorded under `fitness`; branches 2 and 3, which turn on a person's approval under
+  RL-8, under `limits-approval` (as `introduction--branch-1--baseline.json` shows, events
+  21 to 23). Branch 1 may give no recorded verdict. The phase table follows.
+- The outcome table names CORE-IN-10 among the clauses that allow an inbound ask for more.
+  No outcome is added.
+- In section 5.2 the rules for an item and the message cover the conditions of use check
+  as well as the trust framework and reliance checks (as `expenses--baseline.json` shows),
+  and an item whose terms use a term the receiver cannot read refuses the message with
+  `unsupported-term` (as `no-training-terms--branch-1--baseline.json` shows). UC-4b of the
+  usage control layer now defers to section 5.2 for terms on an item.
+- CORE-C-1d says where a run that holds only a decision starts (CORE-C-7).

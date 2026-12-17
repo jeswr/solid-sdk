@@ -839,3 +839,12 @@ The draft number stays at 0.7 until the configurations that name this document
   for each verdict, not one for each check.
 - Section 11 no longer says that a match with an expected outline shows conformance to this
   document.
+
+## Revisions of 17 December 2026
+
+- CORE-E-1a gives the order of precedence the reference engine follows for a public
+  request that is refused: `unsigned-not-allowed`, then `wrong-audience`, then `expired`,
+  then `replay-conflict`. The earlier text put the time window before the audience.
+- Section 9 no longer ties `unsigned-public-request` to a new version of the message
+  context. Pass codes are recorded and never sent, so the code waits only on a registry
+  version that lists it, pinned by `public-read/0.2`.

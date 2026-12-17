@@ -19,7 +19,13 @@
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-39) -->
 # Data access
 
-Draft 0.6, 14 December 2026. Layer: plumbing.
+Draft 0.5, 13 November 2026. Layer: plumbing.
+
+Revised 14 December 2026: DA-17 lists the gate runs `by-reference-solid` shares with
+`by-value` and the runs it adds (CF-18), and DA-18 lets a holder answer a public catalogue
+query without a grant. Both are version 0.2 of their profiles, as each section says. The
+draft number is unchanged because the configurations and the layer versions published in the
+registry name it.
 
 **Question: how does the content get there?**
 
@@ -76,6 +82,12 @@ simplest form and the one that discloses most, which is why the other profiles e
 
 ### `by-reference-solid`
 
+*Versions.* DA-17 and the text added with it on 14 December 2026 are version 0.2 of
+`by-reference-solid`. Version 0.1 is the text its registry entry pins (`ans:definedAt`), and
+it is unchanged (CORE-L-15): a configuration that selects version 0.1 is not bound by them.
+Version 0.2 has no description in the registry on 17 December 2026, so it cannot yet be
+selected.
+
 The data stays in a pod. The sender does two things as one action: it grants
 the receiver read access to the resource, and it sends a pointer with the terms of use.
 What Answerable Core requires before an action (CORE-E-4) applies to "change who can read
@@ -124,6 +136,13 @@ outbound checks run on both.
   No other verdict changes (CORE-L-8).
 
 ### `by-query`
+
+*Versions.* DA-18 and the exception to the grant rule added on 14 December 2026 are version
+0.2 of `by-query`. Version 0.1 is the text its registry entry pins (`ans:definedAt`), and it
+is unchanged (CORE-L-15): a configuration that selects version 0.1 is not bound by them. A
+public request under it is still bound by CORE-M-13 and CORE-E-1a of Answerable Core.
+Version 0.2 has no description in the registry on 17 December 2026, so it cannot yet be
+selected.
 
 The asker sends a rule and gets back a derived statement: only the answer, with its
 derivation record. The rule is a query in the rule language of DER-5.

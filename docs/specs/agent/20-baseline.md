@@ -6,7 +6,14 @@
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-34b) -->
 # Baseline configuration
 
-Draft 0.6, 14 December 2026.
+Draft 0.5, 13 November 2026.
+
+Revised 14 December 2026, and 17 December 2026: the identity row and the limit on
+unlinkability say that a party is named by a web address and its key by a thumbprint, as the
+`pinned-key` section says; a query under `public-read/0.1` is a public catalogue query
+(DA-18); BL-14 states which requests `public-read/0.1` lets travel without a proof and its
+two known gaps. None of this changes what `baseline/0.1` or `public-read/0.1` selects. The
+draft number is unchanged, as for the other documents revised on those dates.
 
 ## Why there is a baseline
 

@@ -4,7 +4,15 @@
 <!-- AUTHORED-BY Claude Fable 5.2 -->
 # The model and the wire
 
-Draft 0.2, 14 December 2026. Normative.
+Draft 0.1, 13 November 2026. Normative.
+
+Revised 14 December 2026, and 17 December 2026: the section "Reading a document" gives the
+stages of reading and their error precedence, and how the remaining integrity checks follow
+them (CORE-IN-2a); MW-13 says when each limit applies; MW-18 lists the structured documents,
+and MW-18a gives the digest of content that is not one, with three test vectors; a public
+request carries its context in the document; the `describe` example is rewritten in the
+published message context. The draft number is unchanged, as for the other documents revised
+on those dates.
 
 **Question: what, exactly, is a message made of, and does every part of the agent read it
 the same way?**

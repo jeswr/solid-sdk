@@ -10,7 +10,9 @@
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-39) -->
 # Conformance
 
-Draft 0.6, 14 December 2026. The changes since draft 0.5 are listed at the end.
+Draft 0.5, 13 November 2026, revised 14 December 2026. The revisions are listed at the end.
+The draft number is unchanged because the published configurations name the documents
+they conform to by draft number.
 
 ## What a claim of conformance means
 
@@ -533,14 +535,14 @@ recommendations (CORE-C-6, CORE-K-5).
 - Outlines for model-driven cores: the verdicts must match, and the proposals a model makes
   will vary. The outline format above already leaves `propose` events out for this reason.
 
-## Changes since draft 0.5
+## Revisions of 14 December 2026
 
 - The trace `outcome` field and the Core projection follow version 0.2 of the outcome table
   in Answerable Decision Semantics: a held message is an approval request, and an outbound
   `ask-more` is compared as `stop`.
 - A claim to Answerable Decision Semantics is a claim to Answerable Core plus the engine
   part. A match with expected outlines is evidence for the engine part only (CF-7, CF-8,
-  CF-10). Draft 0.5 read an unqualified claim as a claim to both specifications. It is now
+  CF-10). The text before this revision read an unqualified claim as a claim to both specifications. It is now
   read as a claim to the engine part.
 - CF-18 replaces the rule that a transport or data access substitution changes only message
   events. It compares shared evaluations through a common projection and gives the added

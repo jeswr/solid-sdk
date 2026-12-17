@@ -4,7 +4,12 @@
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-39) -->
 # Authenticity
 
-Draft 0.6, 14 December 2026. Layer 3 of the paper's seven gaps.
+Draft 0.5, 13 November 2026. Layer 3 of the paper's seven gaps.
+
+Revised 14 December 2026: AY-8 says how an authenticity profile treats a message with no
+proof, which a configuration may allow as a public request (CORE-M-13, CORE-E-1a). The draft
+number is unchanged because the configurations and the layer versions published in the
+registry name it.
 
 **Question: is this statement really from its source?**
 

@@ -8,7 +8,14 @@
 <!-- AUTHORED-BY Codex GPT-6 (Brief 60-39c) -->
 # Content that does not fit
 
-Draft 0.6, 14 December 2026. Part of Answerable Core. Clause prefix UNS.
+Draft 0.5, 13 November 2026. Part of Answerable Core. Clause prefix UNS.
+
+Revised 14 December 2026: UNS-3 says who is the author of a reading and when it carries
+`self-reported`, which binds only under a configuration that selects version 0.2 of the
+methods scheme; UNS-5 separates the reply to the sender from a request to the source when
+only unstructured content arrived; UNS-13a says which message a prose answer names. The
+draft number is unchanged, as Answerable Core's is: configurations name Answerable Core, of
+which this document is part, by its draft number.
 
 **Question: what does an agent do with words, pictures and judgement that no agreed
 vocabulary can carry?**

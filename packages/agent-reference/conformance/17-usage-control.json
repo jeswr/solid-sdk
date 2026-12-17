@@ -53,9 +53,13 @@
       "status": "partly",
       "code": ["src/gates/inbound.ts"],
       "tests": ["test/terms-rulings.test.ts"],
-      "traces": [],
+      "traces": [
+        "expenses--baseline.json",
+        "no-training-terms--branch-1--baseline.json",
+        "wearable-data--branch-1--baseline.json"
+      ],
       "reasons": [],
-      "note": "Added 15 December 2026. The inbound gate refuses a request whose terms the principal does not accept with terms-not-acceptable; test/terms-rulings.test.ts (the wearable-data case) asserts that refusal and that nothing is invoked. Not met: unsupported and undecided terms are refused and not challenged, no test or trace shows a delivery with an unstated purpose answered by a challenge carrying missing-context, and no code maps a private reason to a public code. The ask for more of CORE-IN-20 concerns trust and reliance failures and is not evidence for this clause."
+      "note": "Revised 17 December 2026. The reference does what the clause now says for the cases it names: a request whose own terms the principal does not accept is refused with terms-not-acceptable (wearable-data--branch-1--baseline.json, events 23 to 24, and test/terms-rulings.test.ts), an item whose terms give indeterminate-policy is withheld and the message is admitted (expenses--baseline.json, events 28 to 33), and an item whose terms give unsupported-term refuses the message (no-training-terms--branch-1--baseline.json, events 4 to 5); not met: no code asks for different terms where a commitments profile would allow it (a MAY), no test shows the ask for more of section 5.2 when a needed kind's only item failed its terms, and no code maps a private reason to a public code."
     },
     {
       "id": "UC-5",

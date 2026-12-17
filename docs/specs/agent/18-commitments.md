@@ -15,6 +15,11 @@ says how an agreement ends and how its state is checked; `agreement-credential` 
 are marked Sketch, each with what it fixes and what it leaves open. The draft number is
 unchanged because the published profile versions are pinned to it.
 
+Revised 17 December 2026: the changes of 15 December 2026 to `signed-offer-acceptance` are
+version 0.2 of that profile, as its section now says. What `agreement-credential` and `x402`
+fix is described as their next version, not as version 0.1, and the rule that a Sketch
+cannot be selected is a rule about the profile's status.
+
 **Question: what was agreed, and is it binding?**
 
 ## What this layer decides
@@ -69,6 +74,13 @@ authority to commit. Outbound accountability, for the record of what was agreed.
 | `agreement-credential` | Agreement credential | Sketch | Verifiable Credentials 2.0 with two proofs | Standard | `https://answerableagents.org/ns/profile/commitments/agreement-credential` |
 
 ### `signed-offer-acceptance`
+
+*Versions.* The four ways an agreement ends, the rule to read the state of an agreement
+before each step, and the pending rule, all added on 15 December 2026 are version 0.2 of
+`signed-offer-acceptance`. Version 0.1 is the text its registry entry pins
+(`ans:definedAt`), and it is unchanged (CORE-L-15): a configuration that selects version 0.1
+is not bound by them. Version 0.2 has no description in the registry on 17 December 2026, so
+it cannot yet be selected.
 
 Two messages make an agreement.
 
@@ -151,10 +163,12 @@ record the agent admitted earlier.
 
 The agreement is one document: a verifiable credential whose subject is the terms, carrying
 a proof from each party. It is easier to store, to show and to check than a pair of
-messages, and it carries a status entry so that either side can see whether it has been
-ended. Sketch only: the list at the end says what version 0.1 leaves open.
+messages, and it can carry a status entry so that either side can see whether it has been
+ended. Sketch only. Version 0.1 is the text its registry entry pins (CORE-L-15). The two
+lists below describe the next version: what it fixes, and what it still leaves open. None
+of it is part of version 0.1.
 
-What version 0.1 fixes:
+What the next version fixes:
 
 - **The offer.** A credential that carries the offeror's proof and no other is an offer
   (CM-2). It travels in a `propose`. It is never recorded as an agreement, whoever holds
@@ -177,11 +191,16 @@ What version 0.1 fixes:
 - **Expiry, withdrawal and change.** As under `signed-offer-acceptance`, with the
   credential in place of the pair of messages.
 
-A configuration MUST NOT select `agreement-credential/0.1`, and no claim of conformance
-may name it, while the choices below are open. They are to be declared or fixed in a later
-version. They are not added to version 0.1, which stays as published (CORE-L-15).
+The profile's status is Sketch while the choices below are open, and while it is, a
+configuration MUST NOT select any version of it and no claim of conformance may name it.
+That is a rule about the profile's status, recorded in the registry; it is not part of the
+text of version 0.1, which stays as published (CORE-L-15). The choices are to be declared
+or fixed in a later version. The published traces of this profile
+(`mortgage-main--commitments-agreement-credential.json` and its branch) are runs of an
+incomplete version under a configuration that cannot be claimed: they show the profile
+running (CORE-L-5) and are not evidence of conformance.
 
-What version 0.1 leaves open, so that it is not yet complete (CORE-L-1):
+What the next version still leaves open, so that it is not yet complete (CORE-L-1):
 
 - Which party publishes the status the entry points to, the form of the signed status
   answer, and how fresh that answer must be (CORE-S-1). Until this is fixed, a receiver
@@ -290,10 +309,11 @@ authorisation for exactly that recipient and value, within a time window, and th
 is sent again with it. A facilitator verifies and settles. The protocol has no offer or
 acceptance, so the agreement of this layer is made first and the requirements must say
 the same; and it does not sign the settlement response, so the receipt is the
-facilitator's own signed statement. Sketch only: the list at the end says what version
-0.1 leaves open.
+facilitator's own signed statement. Sketch only. Version 0.1 is the text its registry
+entry pins (CORE-L-15). The two lists below describe the next version: what it fixes about
+the lifting, and what it still leaves open. None of it is part of version 0.1.
 
-What version 0.1 fixes about the lifting:
+What the next version fixes about the lifting:
 
 - **Which agreement.** The payment requirements name no agreement. The agreement is the
   one the payer's own record holds for the resource requested, made before the request
@@ -316,7 +336,7 @@ What version 0.1 fixes about the lifting:
   before the exchange and outside it. A requirement that names another network or token
   is not a request for what was agreed (`no-agreement`).
 
-What version 0.1 leaves open, so that it is not yet complete (CORE-L-1, CORE-L-6):
+What the next version still leaves open, so that it is not yet complete (CORE-L-1, CORE-L-6):
 
 - The asset: the network, the token contract, the currency the token stands for and its
   number of decimal places. Version 0.1 does not take these from the configuration: its
@@ -326,11 +346,15 @@ What version 0.1 leaves open, so that it is not yet complete (CORE-L-1, CORE-L-6
   them. `x402-onchain` fixes one asset for this reason.
 - Which facilitators are accepted, and the form of the facilitator's signed statement.
 
-A configuration MUST NOT select `x402/0.1`, and no claim of conformance may name it,
-because a version with an open choice and no declared parameter is not complete
-(CORE-L-6). The open choices are to be declared in a later version, each as a parameter
-with its allowed values under `ans:leavesOpen`, once the protocol questions above are
-settled. They are not added to version 0.1, which stays as published (CORE-L-15).
+A version with an open choice and no declared parameter is not complete (CORE-L-6), so
+the profile's status is Sketch, and while it is, a configuration MUST NOT select any
+version of it and no claim of conformance may name it. That is a rule about the profile's
+status, recorded in the registry; it is not part of the text of version 0.1, which stays
+as published (CORE-L-15). The open choices are to be declared in a later version, each as a
+parameter with its allowed values under `ans:leavesOpen`, once the protocol questions
+above are settled. The published traces of this profile (`mortgage-main--settlement-x402.json`
+and its branches) are runs of an incomplete version under a configuration that cannot be
+claimed: they show the profile running (CORE-L-5) and are not evidence of conformance.
 
 #### `x402-onchain`
 

@@ -14,6 +14,12 @@ configuration fixes; `odrl-rules` states its interchange subset. The changes to
 `odrl-rules` are version 0.2 of that profile. Version 0.1 is unchanged: it is the text at
 the revision its registry entry pins, and it stays selectable as published (CORE-L-15).
 
+Revised 17 December 2026: UC-4b now separates terms of the message as a whole from terms of
+an item, follows section 5.2 of Answerable Decision Semantics for an item, makes an ask for
+different terms a MAY (as CORE-IN-10 allows), and keeps the public code of DA-13 for query
+refusals, which is an open question below. The `odrl-rules` 0.2 fixtures follow. The
+narrowing of `human-approval` is version 0.2 of that profile, as its section now says.
+
 **Question: what may be done with the data, and who enforces it?**
 
 ## What this layer decides
@@ -58,33 +64,44 @@ accountability layer's question.
   a vocabulary version the configuration lists is `unsupported-term`, never
   `missing-context`. A term the receiver cannot read is `unsupported-term` whether it is
   an action, a constraint or a duty. A duty the receiver can read and cannot keep is not
-  a case of not decided: it is the second case of UC-4b. A matching prohibition that can
+  a case of not decided: it gives `fail` with `terms-not-acceptable` (UC-4b). A matching prohibition that can
   be read gives prohibited whatever else in the terms cannot be read. The
   evaluation never chooses what the gate does next, and a profile MUST NOT attach a fixed
   outcome to a result of evaluation. The specific reason MUST be kept in the verdict and
   in the record. It MUST NOT be replaced by a more general one.
 - **UC-4b. The gate chooses the outcome.** The gate reads the result under the rules of
   Answerable Core and, where claimed, Answerable Decision Semantics. Inbound, for a
-  message that is intact:
-  - Prohibited, or a prohibition or duty the receiver understands and has established it
-    cannot keep, gives the verdict `fail` with `terms-not-acceptable` (CORE-IN-10). The
-    sender can cure this only by offering different terms. Where the commitments profile
-    in force lets terms be proposed again and the limit on rounds is not reached, the
-    receiver MUST ask for more, naming the term it cannot accept. Otherwise it refuses.
-  - Not decided gives the verdict `indeterminate` with the reason UC-4a kept. The
-    failure is curable when the sender could supply something more: a stated purpose,
-    the terms written again in supported terms, or terms under a vocabulary version the
-    configuration lists. For a curable failure the receiver MUST ask for more, with a
-    `challenge` that names what it would accept (CORE-E-9, CORE-C-3). It refuses only
-    when nothing the sender could supply would cure it, or when the limit on rounds is
-    reached. The verdict is never changed to `terms-not-acceptable`.
+  message that is intact, it depends on what the terms are attached to.
+  - *Terms of the message as a whole*, such as the terms a request offers for the use of
+    what it asks for, or the terms of a statement carried by reference. Prohibited, or a
+    prohibition or duty the receiver understands and has established it cannot keep,
+    gives the verdict `fail` with `terms-not-acceptable` (CORE-IN-10). Not decided gives
+    the verdict `indeterminate` with the reason UC-4a kept; it is never changed to
+    `terms-not-acceptable`. In either case the receiver refuses the message, or, where
+    the commitments profile in force lets terms be proposed again and the limit on rounds
+    is not reached, it MAY instead ask for different terms, naming the term it cannot
+    accept or what it would need (CORE-IN-10).
+  - *Terms of an item*, a statement in the message. A result other than permitted is that
+    item's failure, recorded against the item with the reason UC-4a kept (CORE-C-1b).
+    Under Answerable Decision Semantics the outcome for the message follows its section
+    5.2. The item is withheld and stays out of memory, and by itself the failure does not
+    hold the message up ("Other failures of an item"). Where the item was the only
+    evidence of a kind the operation needs, the kind is not covered, and the reply is the
+    one ask for more that section 5.2 gives for that, with its reason (usually
+    `evidence-missing`); the terms reason stays in the record. An item whose terms use a
+    term the receiver cannot read is the exception: the receiver cannot keep terms it
+    cannot read, and the message is refused with `unsupported-term` ("Failures of what the
+    message carries as a whole" in section 5.2).
   - *What is sent.* The specific reason is the receiver's private finding, and it is
     always kept in the record (UC-4a). The reason code sent to the other party is that
     same code, except where Answerable Core or the data access profile limits what a
     refusal may reveal (CORE-X-1, DA-13). There the receiver sends the public code that
     profile gives and keeps the specific one in the record, and the record entry names
-    both. `rule-not-accepted` is the registry's code for a rejected derivation rule and
-    MUST NOT be sent for a failure of terms.
+    both. For a subject-scoped query, or a request refused at admission under a grant,
+    that public code is `rule-not-accepted` (DA-13); whether a failure of terms should
+    instead be sent with another code is an open question below. Outside those refusals,
+    `rule-not-accepted`, the registry's code for a rejected derivation rule, MUST NOT be
+    sent for a failure of terms.
 
   Outbound, not decided gives `ask-principal` when the mandate lets the principal or a
   designated approver decide such cases, and stop otherwise (CORE-C-3). Prohibited gives
@@ -209,20 +226,21 @@ Evaluation is in code and gives one of three answers.
 
 That is the whole of evaluation (UC-4a). The outcome is the gate's choice under UC-4b, and
 this profile adds nothing to it. In particular an inbound result of not decided is not a
-refusal with `terms-not-acceptable`: where the sender can supply what is missing, the
-receiver asks for more with the reason the evaluation gave.
+fixed refusal with `terms-not-acceptable`: the verdict keeps the reason the evaluation
+gave, and the outcome for the message is the one UC-4b gives for what the terms are
+attached to.
 
-What a conformance test asserts, in four fixtures. A `deliver` whose terms constrain the
-purpose, received for a request that stated none, is answered with a `challenge` that
-carries `missing-context` and names the purpose as what is needed. A `deliver` whose terms
-carry a duty written with a term outside the subset is answered with a `challenge` that
-carries `unsupported-term` and names the duty. A `deliver` with a duty to delete within
-one day, to a receiver whose description states that it keeps admitted items for at least
-seven days, under a commitments profile that lets terms be proposed again, is answered
-with a `challenge` that carries `terms-not-acceptable` and names the duty. The same
-delivery when the limit on rounds is already reached is answered with a `refuse` that
-carries `terms-not-acceptable`: that is the fixture for refusal, and its condition is that
-no further round is allowed.
+What a conformance test asserts, in four fixtures. A `deliver` whose statement carries
+terms that constrain the purpose, received for a request that stated none, gives that
+item the verdict `indeterminate` with `missing-context`; the item is withheld, and where
+it was the only evidence of a needed kind the reply is the ask for more of section 5.2 of
+Answerable Decision Semantics, naming the kind. A `deliver` whose statement carries a duty
+written with a term outside the subset is refused with `unsupported-term`. A `deliver`
+whose statement carries a duty to delete within one day, to a receiver whose description
+states that it keeps admitted items for at least seven days, gives that item the verdict
+`fail` with `terms-not-acceptable`, naming the duty, and the item is withheld. A request
+whose own terms allow a use the receiver's principal does not accept is refused with
+`terms-not-acceptable`.
 
 The names in the table are this profile's. On the wire a policy carries the ODRL action.
 The scheme `https://answerableagents.org/ns/uses` holds the mapping (UC-10):
@@ -361,11 +379,17 @@ as an input to the decision, marked as a model's opinion. Sketch only.
 
 ### `human-approval`
 
+*Versions.* The narrowing to the outbound case added on 15 December 2026 is version 0.2 of
+`human-approval`. Version 0.1 is the text its registry entry pins (`ans:definedAt`), and it
+is unchanged (CORE-L-15): a configuration that selects version 0.1 is not bound by it.
+Version 0.2 has no description in the registry on 17 December 2026, so it cannot yet be
+selected.
+
 As `odrl-rules`, and a use the rules leave not decided goes to a person in one case only:
 the decision is outbound, and the mandate lets the principal or a designated approver
 decide such a case (UC-4b, CORE-C-3). An outbound case the mandate does not open to a
 person stops. An inbound result of not decided is never sent to a person by this profile.
-It is handled as UC-4b says, by asking the sender for more or refusing. The approval
+It is handled as UC-4b says. The approval
 is bound to the exact action: its digest, the recipient, the purpose and an expiry. An
 approval for one action does not carry over to another that looks similar. The request the
 person sees is built by the gate from the action itself (CORE-OUT-7).
@@ -389,5 +413,9 @@ what the reader may do next. The remainder still travels as terms. Sketch only.
   shows and what it does not.
 - Whether the common purposes above are the right set. They are a small start, mapped to
   the Data Privacy Vocabulary; each domain profile still defines its own beneath them.
+- Which code a holder sends for a query refused because of its terms. DA-13 sends
+  `rule-not-accepted` for every subject-scoped query refusal, and UC-4b keeps that. The
+  alternatives are `not-authorised`, which the registry has, or a new code such as
+  `query-refused`. Until this is decided, DA-13's code applies.
 - Enforcement inside the receiver, for instance by confidential computing. Out of scope
   here; a profile could add it without changing the checks.

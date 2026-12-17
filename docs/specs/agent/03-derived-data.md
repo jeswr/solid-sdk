@@ -6,7 +6,13 @@
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-39) -->
 # Derived data and inference
 
-Draft 0.6, 14 December 2026. Part of Answerable Core. Clause prefix DER.
+Draft 0.5, 13 November 2026. Part of Answerable Core. Clause prefix DER.
+
+Revised 14 December 2026: DER-4 gives the three declarations a rule can make about complete
+inputs, and DER-24 separates a positive result, which is sound on any subset of the inputs,
+from a negative one, which needs complete inputs. The draft number is unchanged, as
+Answerable Core's is: configurations name Answerable Core, of which this document is part,
+by its draft number.
 
 **Question: when an agent conveys an answer instead of the records behind it, why should the
 receiver believe the answer, and what follows from it?**

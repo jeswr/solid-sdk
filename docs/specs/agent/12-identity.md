@@ -9,7 +9,14 @@
 <!-- AUTHORED-BY Codex GPT-6 (Brief 60-39c) -->
 # Identity
 
-Draft 0.6, 14 December 2026. Layer: plumbing.
+Draft 0.5, 13 November 2026. Layer: plumbing.
+
+Revised 14 December 2026: ID-8 says what a request with no named requester may carry. Under
+`pinned-key`, a paragraph says which things are keyed by the party's address and which by
+the key's thumbprint; it is a clarification and adds no requirement to version 0.1. The
+paragraph on public requests in `anonymous` is version 0.2 of that profile, as its section
+says. The draft number is unchanged because the configurations and the layer versions
+published in the registry name it.
 
 **Question: what names a party, and how is its key found?**
 
@@ -74,7 +81,8 @@ the rate limit for a sender. The thumbprint names one key, and it keys only what
 that key: the pin and its validity window, the block list, and the key identifier in a
 proof. Rotating a key gives the same party a new thumbprint. It does not make a new party,
 and nothing keyed by the party's address is lost or has to be agreed again. An approval pin
-is bound to both the party and the exact key, as the paragraphs below say.
+is bound to both the party and the exact key, as the paragraphs below say. This paragraph
+is a clarification and adds no requirement to version 0.1 of this profile.
 
 Nothing is fetched at verification time, so a party cannot be impersonated by taking over a
 web page. The cost is that keys must be obtained beforehand or through a register. In the
@@ -133,6 +141,13 @@ mailbox shows control of a mailbox. It does not show that the sender may bind an
 organization. Forwarding, shared mailboxes and reassignment are expected.
 
 ### `anonymous`
+
+*Versions.* The paragraph on public requests added on 14 December 2026 is version 0.2 of
+`anonymous`. Version 0.1 is the text its registry entry pins (`ans:definedAt`), and it is
+unchanged (CORE-L-15): a configuration that selects version 0.1 is not bound by it. A
+public request under it is still bound by CORE-M-13 and CORE-E-1a of Answerable Core, which
+that paragraph restates for this profile. Version 0.2 has no description in the registry on
+17 December 2026, so it cannot yet be selected.
 
 The requester gives no name. This is the normal case for a public read: asking an index for
 product records, or a register whether a lender is authorized. Answers are still signed by
