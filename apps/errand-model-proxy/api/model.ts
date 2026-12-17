@@ -5,6 +5,7 @@ import {
   createModelProxy,
   createUpstashStores,
   type FetchTransport,
+  type ModelParams,
 } from "@jeswr/agent-model-anthropic/proxy";
 
 export const modelPath = "/api/model";
@@ -27,6 +28,16 @@ function waitUntil(promise: Promise<void>) {
   else if (onVercel) throw new Error("Model proxy unavailable");
 }
 
+/**
+ * Server-owned thinking per model. claude-sonnet-5-5 runs adaptive thinking when the field is
+ * omitted; `between_tools` turns off up-front thinking within the 2,048-token output cap. The
+ * model still returns progress-update thinking blocks between tool calls, which the client
+ * echoes back and the proxy admits.
+ */
+const modelParams: Readonly<Record<string, ModelParams>> = {
+  "claude-sonnet-5-5": { thinking: { type: "between_tools" } },
+};
+
 function invalidConfiguration(): never {
   throw new Error("Model proxy unavailable");
 }
@@ -38,11 +49,41 @@ function integer(value: string | undefined, minimum: number) {
   return number;
 }
 
+/** Any sign of a hosted or production runtime. Memory stores are for local use only. */
+function deployed(env: NodeJS.ProcessEnv): boolean {
+  return (
+    Boolean(env.VERCEL) ||
+    Boolean(env.VERCEL_ENV) ||
+    Boolean(env.VERCEL_URL) ||
+    env.NODE_ENV === "production"
+  );
+}
+
+/** An optional integer setting: the default when unset, otherwise within [minimum, maximum]. */
+function optionalInteger(
+  value: string | undefined,
+  fallback: number,
+  minimum: number,
+  maximum: number,
+) {
+  if (value === undefined) return fallback;
+  const number = integer(value, minimum);
+  return number <= maximum ? number : invalidConfiguration();
+}
+
 function configureStores(env: NodeJS.ProcessEnv, fetch: FetchTransport) {
   const redisUrl = env.UPSTASH_REDIS_REST_URL;
   const redisToken = env.UPSTASH_REDIS_REST_TOKEN;
   if (redisUrl === undefined && redisToken === undefined) {
     if (env.ERRAND_MODEL_ALLOW_MEMORY_STORES !== "1") return undefined;
+    if (deployed(env)) {
+      // Per-instance counters reset on every cold start, so the daily cap would not hold.
+      console.error(
+        "Errand model proxy: In-memory quota stores are refused on a deployed instance. " +
+          "Set UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN.",
+      );
+      return undefined;
+    }
     return {
       rateLimitStore: createMemoryRateLimitStore(),
       spendStore: createMemorySpendStore(),
@@ -78,16 +119,27 @@ function configure(env: NodeJS.ProcessEnv) {
       return undefined;
 
     const dailyCapMicroDollars = integer(env.ERRAND_MODEL_DAILY_CAP_MICRODOLLARS, 1);
-    // A zero input or output rate would leave actual usage unpriced in the reservation.
+    // One address (IPv4 address or IPv6 /48) may hold at most this share of the day's budget.
+    const addressDailyCapMicroDollars = optionalInteger(
+      env.ERRAND_MODEL_ADDRESS_DAILY_CAP_MICRODOLLARS,
+      Math.max(1, Math.floor(dailyCapMicroDollars / 10)),
+      1,
+      dailyCapMicroDollars,
+    );
+    const maxRequests = optionalInteger(env.ERRAND_MODEL_RATE_PER_MINUTE, 10, 1, 60);
+    // A zero rate would leave that usage unpriced; the proxy also rejects cache writes priced
+    // below input.
+    const input = integer(env.ERRAND_MODEL_INPUT_PRICE, 1);
     const prices = {
       [model]: {
-        input: integer(env.ERRAND_MODEL_INPUT_PRICE, 1),
+        input,
         output: integer(env.ERRAND_MODEL_OUTPUT_PRICE, 1),
-        cacheRead: integer(env.ERRAND_MODEL_CACHE_READ_PRICE, 0),
-        cacheWrite: integer(env.ERRAND_MODEL_CACHE_WRITE_PRICE, 0),
+        cacheRead: integer(env.ERRAND_MODEL_CACHE_READ_PRICE, 1),
+        cacheWrite: integer(env.ERRAND_MODEL_CACHE_WRITE_PRICE, input),
       },
     };
 
+    const params = Object.hasOwn(modelParams, model) ? modelParams[model] : undefined;
     const fetch = globalThis.fetch.bind(globalThis);
     const stores = configureStores(env, fetch);
     if (!stores) return undefined;
@@ -98,6 +150,7 @@ function configure(env: NodeJS.ProcessEnv) {
       waitUntil,
       allowedOrigins,
       allowedModels: [model],
+      ...(params ? { modelParams: { [model]: params } } : {}),
       maxBodyBytes,
       maxTokensCap: 2048,
       maxInFlight: 8,
@@ -107,10 +160,15 @@ function configure(env: NodeJS.ProcessEnv) {
         store: stores.rateLimitStore,
         ipHeader: "x-vercel-forwarded-for",
         windowMs: 60_000,
-        maxRequests: 20,
+        maxRequests,
         ipv6PrefixLimit: 100,
       },
-      spend: { store: stores.spendStore, dailyCapMicroDollars, prices },
+      spend: {
+        store: stores.spendStore,
+        dailyCapMicroDollars,
+        addressDailyCapMicroDollars,
+        prices,
+      },
     });
   } catch {
     // Parser exceptions and store initialization errors stay in the server process.

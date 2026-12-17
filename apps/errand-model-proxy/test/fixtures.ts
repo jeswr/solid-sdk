@@ -16,10 +16,15 @@ const settings = {
   ERRAND_MODEL_OUTPUT_PRICE: "15000000",
   ERRAND_MODEL_CACHE_READ_PRICE: "300000",
   ERRAND_MODEL_CACHE_WRITE_PRICE: "3750000",
+  ERRAND_MODEL_ADDRESS_DAILY_CAP_MICRODOLLARS: undefined,
+  ERRAND_MODEL_RATE_PER_MINUTE: undefined,
   UPSTASH_REDIS_REST_URL: "https://redis.example",
   UPSTASH_REDIS_REST_TOKEN: redisToken,
   ERRAND_MODEL_ALLOW_MEMORY_STORES: undefined,
   VERCEL: undefined,
+  VERCEL_ENV: undefined,
+  VERCEL_URL: undefined,
+  NODE_ENV: "test",
 };
 
 export const model = settings.ERRAND_MODEL_ID;

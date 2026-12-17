@@ -19,7 +19,7 @@ import { bundledWorker } from "./helpers/worker.js";
 
 const marker = "Test money only";
 const testRealCode =
-  /["']test-real["']|api\/catalogue|ANSWERABLE-ORDER|x402:wallet|x402:quote:|errand-worker-csp-probe|Reconcile test payment|Abandon this hold|Record as spent, unverified|Sign in with your pod|errand-auth-callback|This device's saved session|errand-spend-(?:intent|outcome)/;
+  /["']test-real["']|api\/catalogue|ANSWERABLE-ORDER|x402:wallet|x402:quote:|errand-worker-csp-probe|Reconcile test payment|Abandon this hold|Record as spent, unverified|Sign in with your pod|errand-auth-callback|This device's saved session|errand-spend-(?:intent|outcome)|testnet money only|Base Sepolia USDC|discarding the old session|test-mode session that this browser|discard the pod's session/;
 const policyMeta = /<meta http-equiv="Content-Security-Policy" content="([^"]+)" \/>/;
 
 function connectSources(html: string) {

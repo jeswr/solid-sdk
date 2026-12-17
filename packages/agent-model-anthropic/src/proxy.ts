@@ -19,9 +19,11 @@ import {
 import {
   customTool,
   inlineText,
+  type ModelParams,
   validCacheControl,
   validMessage,
   validMessageOptions,
+  validModelParams,
 } from "./proxy-request.js";
 import { type FinishSpend, meteredStream } from "./proxy-stream.js";
 
@@ -33,6 +35,7 @@ export {
   type SpendStore,
 } from "./budget.js";
 export type { FetchTransport } from "./protocol.js";
+export type { ModelParams } from "./proxy-request.js";
 export { createUpstashStores, type UpstashStoreConfig } from "./upstash.js";
 
 export interface ProxyRateLimit {
@@ -49,6 +52,12 @@ export interface ProxyRateLimit {
 export interface ProxySpend {
   store: SpendStore;
   dailyCapMicroDollars: number;
+  /**
+   * Optional UTC-day cap per client address (IPv4 address, IPv6 /48), at most the daily cap.
+   * It is reserved and settled alongside the global budget, so one address cannot hold the
+   * whole day's budget.
+   */
+  addressDailyCapMicroDollars?: number;
   prices: Readonly<Record<string, ModelPrice>>;
 }
 
@@ -56,6 +65,11 @@ export interface ModelProxyConfig {
   apiKey: string;
   allowedOrigins: readonly string[];
   allowedModels: readonly string[];
+  /**
+   * Server-owned `thinking` and `output_config.effort` per allowed model. Callers can never
+   * set either field; a model without an entry runs with the API's defaults.
+   */
+  modelParams?: Readonly<Record<string, ModelParams>>;
   maxTokensCap: number;
   maxToolsPerRequest: number;
   maxBodyBytes: number;
@@ -81,7 +95,6 @@ const allowedFields = [
   "tool_choice",
   "max_tokens",
   "stream",
-  "temperature",
   "stop_sequences",
   "metadata",
 ] as const;
@@ -184,8 +197,11 @@ async function hitRateLimit(config: ProxyRateLimit, ...bucket: string[]): Promis
   return hits;
 }
 
-async function withinRateLimit(request: Request, config: ProxyRateLimit): Promise<boolean> {
-  const { ip, ipv6Prefix } = ipBuckets(request.headers.get(config.ipHeader));
+async function withinRateLimit(
+  request: Request,
+  config: ProxyRateLimit,
+  { ip, ipv6Prefix }: { ip: string; ipv6Prefix?: string },
+): Promise<boolean> {
   if ((await hitRateLimit(config, ip)) > config.maxRequests) return false;
   if (
     ipv6Prefix !== undefined &&
@@ -197,12 +213,19 @@ async function withinRateLimit(request: Request, config: ProxyRateLimit): Promis
 
   const token = /^Bearer ([^\s,]+)$/i.exec(request.headers.get("authorization") ?? "")?.[1];
   if (!token) return true;
-  const digest = await crypto.subtle.digest("SHA-256", encoder.encode(token));
-  const hashedToken = Array.from(new Uint8Array(digest), (byte) =>
-    byte.toString(16).padStart(2, "0"),
-  ).join("");
+  const hashedToken = await sha256Hex(token);
   const sessionHits = await hitRateLimit(config, ip, hashedToken);
   return sessionHits <= (config.sessionMaxRequests ?? config.maxRequests);
+}
+
+async function sha256Hex(value: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", encoder.encode(value));
+  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+/** The spend-store key for one address's share of a UTC day. Addresses are not stored raw. */
+async function addressDay(day: string, address: string): Promise<string> {
+  return `${day}:address:${(await sha256Hex(address)).slice(0, 32)}`;
 }
 
 function upstreamUrl(value: string | URL): string {
@@ -240,6 +263,7 @@ export function createModelProxy(
     apiKey,
     allowedOrigins,
     allowedModels,
+    modelParams = {},
     maxTokensCap,
     maxToolsPerRequest,
     maxBodyBytes,
@@ -279,7 +303,10 @@ export function createModelProxy(
     maxToolsPerRequest < 0 ||
     (rateLimit.sessionMaxRequests !== undefined &&
       !isPositiveInteger(rateLimit.sessionMaxRequests)) ||
-    (rateLimit.ipv6PrefixLimit !== undefined && !isPositiveInteger(rateLimit.ipv6PrefixLimit))
+    (rateLimit.ipv6PrefixLimit !== undefined && !isPositiveInteger(rateLimit.ipv6PrefixLimit)) ||
+    (spend.addressDailyCapMicroDollars !== undefined &&
+      (!isPositiveInteger(spend.addressDailyCapMicroDollars) ||
+        spend.addressDailyCapMicroDollars > spend.dailyCapMicroDollars))
   ) {
     return invalidConfig();
   }
@@ -291,6 +318,15 @@ export function createModelProxy(
     const price = Object.hasOwn(spend.prices, model) ? spend.prices[model] : undefined;
     if (!model || !validPrice(price)) return invalidConfig();
     prices.set(model, { ...price });
+  }
+  const serverParams = new Map<string, Record<string, unknown>>();
+  if (!isRecord(modelParams)) return invalidConfig();
+  for (const [model, params] of Object.entries(modelParams)) {
+    if (!prices.has(model) || !validModelParams(params)) return invalidConfig();
+    serverParams.set(model, {
+      ...(params.thinking ? { thinking: { type: params.thinking.type } } : {}),
+      ...(params.effort ? { output_config: { effort: params.effort } } : {}),
+    });
   }
 
   let blockedThroughDay = "";
@@ -314,8 +350,9 @@ export function createModelProxy(
       return errorResponse(headers, 415, "Expected a JSON request.");
     }
 
+    const buckets = ipBuckets(request.headers.get(rateLimit.ipHeader));
     try {
-      if (!(await withinRateLimit(request, rateLimit))) {
+      if (!(await withinRateLimit(request, rateLimit, buckets))) {
         return errorResponse(headers, 429, "Model rate limit reached.");
       }
     } catch {
@@ -355,7 +392,7 @@ export function createModelProxy(
     ) {
       return errorResponse(headers, 400, "Invalid or too many model tools.");
     }
-    if (!validMessageOptions(body, body.tools ?? [])) {
+    if (!validMessageOptions(body)) {
       return errorResponse(headers, 400, "Invalid model request.");
     }
 
@@ -368,10 +405,13 @@ export function createModelProxy(
         allowedFields.filter((name) => Object.hasOwn(body, name)).map((name) => [name, body[name]]),
       );
       admitted.max_tokens = Math.min(body.max_tokens, maxTokensCap);
+      Object.assign(admitted, serverParams.get(body.model as string));
 
       let day: string;
       let reserved: number;
       let outboundBody: string;
+      let addressKey: string | undefined;
+      const addressCap = spend.addressDailyCapMicroDollars;
       try {
         outboundBody = JSON.stringify(admitted);
         reserved = estimateReservation(
@@ -381,9 +421,24 @@ export function createModelProxy(
         );
         day = now().toISOString().slice(0, 10);
         if (day <= blockedThroughDay) return errorResponse(headers, 503, budgetError);
+        if (addressCap !== undefined) {
+          // IPv6 callers can rotate through a /48 cheaply, so the address budget uses the /48.
+          const key = await addressDay(day, buckets.ipv6Prefix ?? buckets.ip);
+          const own = await spend.store.reserve(key, reserved, addressCap);
+          if (own === false) {
+            return errorResponse(headers, 429, "Daily model budget for this address reached.");
+          }
+          if (own !== true) return errorResponse(headers, 503, budgetError);
+          addressKey = key;
+        }
         const accepted = await spend.store.reserve(day, reserved, spend.dailyCapMicroDollars);
-        if (accepted === false) return errorResponse(headers, 429, "Daily model budget reached.");
-        if (accepted !== true) return errorResponse(headers, 503, budgetError);
+        if (accepted !== true) {
+          // Return the address share; if that write fails the address stays over-counted.
+          if (addressKey !== undefined) await spend.store.adjust(addressKey, -reserved);
+          return accepted === false
+            ? errorResponse(headers, 429, "Daily model budget reached.")
+            : errorResponse(headers, 503, budgetError);
+        }
       } catch {
         return errorResponse(headers, 503, budgetError);
       }
@@ -391,7 +446,10 @@ export function createModelProxy(
       const finishSpend: FinishSpend = async (cost) => {
         try {
           const delta = cost - reserved;
-          if (delta !== 0) await spend.store.adjust(day, delta);
+          if (delta !== 0) {
+            await spend.store.adjust(day, delta);
+            if (addressKey !== undefined) await spend.store.adjust(addressKey, delta);
+          }
           return true;
         } catch {
           // An accounting write failure closes admission for this instance for the day.

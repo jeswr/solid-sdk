@@ -6,7 +6,7 @@ import type { AuthorizationResult, Authorize, EngineOpenOptions } from "../host/
 import { productView, selectVariant } from "../host/product-view.js";
 import type { ShoppingTools } from "../host/tools.js";
 import type { TraceLink } from "../host/trace.js";
-import type { CounterRequest } from "../pod-counter.js";
+import type { CounterCheckpoint, CounterRequest, CounterRetire } from "../pod-counter.js";
 import type {
   Catalogue,
   ClientEndpoint,
@@ -50,6 +50,7 @@ export class WorkerHost {
     private readonly now: () => Date,
     private readonly authorize?: Authorize,
     private readonly podCounter?: CounterRequest,
+    private readonly podRetire?: CounterRetire,
   ) {
     endpoint.addEventListener("message", ({ data }) => void this.#receive(data));
     const fail = () =>
@@ -62,7 +63,7 @@ export class WorkerHost {
     const { authorize, commit, demoMode, mode, now = () => new Date() } = options;
     const podCounter =
       import.meta.env.MODE === "real" && mode === "test-real" ? options.podCounter : undefined;
-    const host = new WorkerHost(endpoint, now, authorize, podCounter?.request);
+    const host = new WorkerHost(endpoint, now, authorize, podCounter?.request, podCounter?.retire);
     try {
       host.#catalogue = await host.#request({
         type: "open",
@@ -122,6 +123,17 @@ export class WorkerHost {
       }
       if (!this.#failure)
         this.endpoint.postMessage({ type: "pod-counter-result", id: message.id, status });
+      return;
+    }
+    if (import.meta.env.MODE === "real" && message.type === "pod-counter-retire") {
+      let checkpoint: CounterCheckpoint | undefined;
+      try {
+        checkpoint = await this.podRetire?.();
+      } catch {
+        // Pod failures may contain private transport information.
+      }
+      if (!this.#failure)
+        this.endpoint.postMessage({ type: "pod-counter-retired", id: message.id, checkpoint });
       return;
     }
     if (message.type === "diagnostic") {
@@ -275,6 +287,16 @@ export class WorkerHost {
 
   get counterStatus() {
     return import.meta.env.MODE === "real" ? this.#view.counterStatus : undefined;
+  }
+
+  get podSessionDiscardable(): boolean {
+    return import.meta.env.MODE === "real" && this.#view.podSessionDiscardable === true;
+  }
+
+  discardPodSession() {
+    return import.meta.env.MODE === "real"
+      ? this.#call("discardPodSession", [])
+      : Promise.reject(new Error("Only test mode keeps a pod session."));
   }
 
   get stopped() {

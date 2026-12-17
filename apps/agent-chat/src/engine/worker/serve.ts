@@ -4,7 +4,13 @@ import { EngineHost } from "../host/host.js";
 import type { AuthorizationResult, Authorize } from "../host/persist.js";
 import { compactTrace, type TraceLink, traceChecks } from "../host/trace.js";
 import { lenders, PRODUCTS, productDetails } from "../host/world.js";
-import type { CounterRequest, CounterStatus } from "../pod-counter.js";
+import {
+  type CounterCheckpoint,
+  type CounterRequest,
+  type CounterRetire,
+  type CounterStatus,
+  isRetiredCheckpoint,
+} from "../pod-counter.js";
 import { CHAT_HANDOVER_FAILED } from "../storage.js";
 import type {
   Catalogue,
@@ -48,6 +54,7 @@ export function readHostView(host: EngineHost) {
     ...(import.meta.env.MODE === "real"
       ? {
           counterStatus: host.counterStatus,
+          podSessionDiscardable: host.podSessionDiscardable,
           wallet: host.wallet,
           testSpend: host.testSpend,
           testUnverifiedSpend: host.testUnverifiedSpend,
@@ -74,6 +81,7 @@ function commands(
   return {
     close: () => host.close(),
     startOver: (restart: boolean) => host.startOver(restart),
+    discardPodSession: () => host.discardPodSession(),
     stop: (readOnly: boolean) => host.stop(readOnly),
     resume: () => host.resume(authorize),
     mandateDraft: (...args: Parameters<EngineHost["mandateDraft"]>) => host.mandateDraft(...args),
@@ -150,6 +158,13 @@ export function serveEngineHost(
       counterReplies.set(id, resolve);
       endpoint.postMessage({ type: "pod-counter", id, operation, checkpoint });
     });
+  const retireReplies = new Map<number, (checkpoint?: CounterCheckpoint) => void>();
+  const podRetire: CounterRetire = () =>
+    new Promise((resolve) => {
+      const id = ++counterId;
+      retireReplies.set(id, resolve);
+      endpoint.postMessage({ type: "pod-counter-retire", id });
+    });
   let flushId = 0;
   let sequence = 0;
   let chatFlush:
@@ -190,7 +205,11 @@ export function serveEngineHost(
             message.options.podBinding
             ? {
                 ...message.options,
-                podCounter: { binding: message.options.podBinding, request: podCounter },
+                podCounter: {
+                  binding: message.options.podBinding,
+                  request: podCounter,
+                  retire: podRetire,
+                },
               }
             : message.options,
         );
@@ -298,6 +317,10 @@ export function serveEngineHost(
       const complete = counterReplies.get(data.id);
       counterReplies.delete(data.id);
       complete?.(data.status);
+    } else if (import.meta.env.MODE === "real" && data.type === "pod-counter-retired") {
+      const complete = retireReplies.get(data.id);
+      retireReplies.delete(data.id);
+      complete?.(isRetiredCheckpoint(data.checkpoint) ? data.checkpoint : undefined);
     } else if (data.type === "open" || data.type === "call") {
       // Stop and verification replies must be deliverable during another in-flight call.
       void dispatch(data);

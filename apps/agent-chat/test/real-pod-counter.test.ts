@@ -228,6 +228,7 @@ it("reconciles a crash after the intent PUT and before dispatch without replayin
     peers: owner,
     podCounter: {
       binding: bridge.binding,
+      retire: bridge.retire,
       async request(operation, checkpoint) {
         const status = await bridge.request(operation, checkpoint);
         if (pause && operation === "advance" && status === "in-sync") {
@@ -575,3 +576,116 @@ it("rechecks before a purchase and can verify again after a transient failed pod
     await host.close();
   }
 });
+
+// Review finding M5 on #845: a cleared browser or a second device was locked out for good.
+it("retires the pod's session only for a fresh browser and stops every older copy", async () => {
+  const { options } = fixture();
+  const { request: old } = await createRealPodCounter(options);
+  const unused = await createRealPodCounter(options);
+  expect(await unused.request("check", zero)).toBe("missing");
+  // Nothing to retire while the pod has no record.
+  await expect(unused.retire()).resolves.toBeUndefined();
+  expect(await old("check", zero)).toBe("missing");
+  expect(await old("advance", first)).toBe("in-sync");
+  expect(await old("advance", second)).toBe("in-sync");
+
+  const fresh = await createRealPodCounter(options);
+  // Retiring requires a fresh browser that has just been found behind the pod.
+  await expect(fresh.retire()).resolves.toBeUndefined();
+  expect(await fresh.request("check", zero)).toBe("local-behind");
+  const retired = await fresh.retire();
+  expect(retired).toEqual({
+    value: 3,
+    commitment: expect.stringMatching(/^sha-256:[0-9a-f]{64}$/),
+    previous: second.commitment,
+  });
+  if (!retired) throw new Error("Expected a retired checkpoint");
+  expect(retired.commitment).not.toBe(second.commitment);
+  await expect(fresh.retire()).resolves.toBeUndefined();
+  expect(await fresh.request("check", retired)).toBe("in-sync");
+  const next = { value: 4, commitment: digest("4"), previous: retired.commitment };
+  expect(await fresh.request("advance", next)).toBe("in-sync");
+
+  // The old session can never continue: its record is now behind the pod.
+  expect(await old("check", second)).toBe("local-behind");
+  const reopened = await createRealPodCounter(options);
+  expect(await reopened.request("check", second)).toBe("local-behind");
+  await expect(reopened.retire()).resolves.toBeUndefined();
+});
+
+it("refuses to retire when another session advances the pod first", async () => {
+  const { options, write, originalWrite } = fixture();
+  const { request: old } = await createRealPodCounter(options);
+  expect(await old("check", zero)).toBe("missing");
+  expect(await old("advance", first)).toBe("in-sync");
+  const fresh = await createRealPodCounter(options);
+  expect(await fresh.request("check", zero)).toBe("local-behind");
+  let raced = false;
+  write.mockImplementation(async (target, data, config) => {
+    if (target === url && !raced) {
+      raced = true;
+      // The old session's advance lands between the retirement's read and its write.
+      expect(await old("advance", second)).toBe("in-sync");
+    }
+    return originalWrite(target, data, config);
+  });
+  await expect(fresh.retire()).resolves.toBeUndefined();
+  expect(await old("check", second)).toBe("in-sync");
+});
+
+it("lets a browser with no saved session discard the pod's session explicitly", async () => {
+  vi.stubEnv("MODE", "real");
+  vi.stubEnv("VITE_ERRAND_SHOP_ORIGIN", "https://shop.example");
+  const shop = vi.fn<typeof fetch>(async () => Response.json({ items: [] }));
+  vi.stubGlobal("fetch", shop);
+  const storage = sessionStorage();
+  const { options } = fixture();
+  const counter = await createPodMonotonicCounter(options);
+  const open = async (store = storage) =>
+    WorkerHost.open(
+      channelWorker((opts) => EngineHost.open({ ...opts, storage: store, peers: owner })),
+      { commit: "test", mode: "test-real", podCounter: await createRealPodCounter(options) },
+    );
+  const current = await open();
+  try {
+    await current.setMandate(await current.mandateDraft(), verified);
+    await current.markLiveUsed();
+    await current.tools.searchProducts("sticker");
+    expect(current.podSessionDiscardable).toBe(false);
+    await expect(current.discardPodSession()).rejects.toThrow();
+  } finally {
+    await current.close();
+  }
+  const before = (await counter.read())?.value ?? 0;
+  expect(before).toBeGreaterThan(0);
+
+  const fresh = await open(sessionStorage());
+  try {
+    expect(fresh.counterStatus).toBe("local-behind");
+    expect(fresh.stopped).toBe(true);
+    expect(fresh.podSessionDiscardable).toBe(true);
+    await fresh.discardPodSession();
+    expect(fresh.counterStatus).toBe("in-sync");
+    expect(fresh.stopped).toBe(false);
+    expect(fresh.podSessionDiscardable).toBe(false);
+    const afterDiscard = (await counter.read())?.value ?? 0;
+    expect(afterDiscard).toBeGreaterThan(before);
+    await fresh.setMandate(await fresh.mandateDraft(), verified);
+    await fresh.tools.searchProducts("sticker");
+    expect(fresh.counterStatus).toBe("in-sync");
+    expect((await counter.read())?.value).toBeGreaterThan(afterDiscard);
+  } finally {
+    await fresh.close();
+  }
+
+  // The discarded session stays stopped and cannot discard the newer one in turn.
+  const old = await open();
+  try {
+    expect(old.counterStatus).toBe("local-behind");
+    expect(old.podSessionDiscardable).toBe(false);
+    await expect(old.discardPodSession()).rejects.toThrow();
+    await expect(old.tools.searchProducts("sticker")).rejects.toThrow(POD_ROLLBACK);
+  } finally {
+    await old.close();
+  }
+}, 20_000);

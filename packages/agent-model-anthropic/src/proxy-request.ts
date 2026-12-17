@@ -29,9 +29,41 @@ export function inlineText(value: unknown): boolean {
   return typeof value === "string" || (Array.isArray(value) && value.every(textBlock));
 }
 
-function messageBlock(value: unknown): boolean {
+/** Upper bound on each opaque thinking field, well under the request body limit. */
+export const maxThinkingFieldLength = 32 * 1024;
+
+function boundedString(value: unknown, minimum: number): value is string {
+  return (
+    typeof value === "string" && value.length >= minimum && value.length <= maxThinkingFieldLength
+  );
+}
+
+/**
+ * Thinking blocks the model returned, echoed back unchanged in a later assistant turn, as the
+ * Messages API requires during tool use. They take no cache_control. Their bytes are part of
+ * the serialized body, so the reservation's one-token-per-byte estimate covers them.
+ */
+function thinkingBlock(value: Record<string, unknown>): boolean {
+  if (value.type === "thinking") {
+    return (
+      hasOnly(value, ["type", "thinking", "signature"]) &&
+      boundedString(value.thinking, 0) &&
+      boundedString(value.signature, 1)
+    );
+  }
+  return (
+    value.type === "redacted_thinking" &&
+    hasOnly(value, ["type", "data"]) &&
+    boundedString(value.data, 1)
+  );
+}
+
+function messageBlock(value: unknown, role: unknown): boolean {
   if (!isRecord(value)) return false;
   if (value.type === "text") return textBlock(value);
+  if (value.type === "thinking" || value.type === "redacted_thinking") {
+    return role === "assistant" && thinkingBlock(value);
+  }
   if (!validCacheControl(value.cache_control)) return false;
   switch (value.type) {
     case "tool_use":
@@ -59,7 +91,8 @@ export function validMessage(value: unknown): boolean {
     hasOnly(value, ["role", "content"]) &&
     (value.role === "user" || value.role === "assistant") &&
     (typeof value.content === "string" ||
-      (Array.isArray(value.content) && value.content.every(messageBlock)))
+      (Array.isArray(value.content) &&
+        value.content.every((block) => messageBlock(block, value.role))))
   );
 }
 
@@ -76,29 +109,15 @@ export function customTool(value: unknown): boolean {
   );
 }
 
-function validToolChoice(value: unknown, tools: readonly unknown[]): boolean {
+function validToolChoice(value: unknown): boolean {
   if (value === undefined) return true;
   if (!isRecord(value)) return false;
-  const { type, name, disable_parallel_tool_use: disableParallel } = value;
+  const { type, disable_parallel_tool_use: disableParallel } = value;
   if (type === "none") return hasOnly(value, ["type"]);
   if (disableParallel !== undefined && typeof disableParallel !== "boolean") return false;
 
-  switch (type) {
-    case "auto":
-    case "any":
-      return (
-        hasOnly(value, ["type", "disable_parallel_tool_use"]) &&
-        (type === "auto" || tools.length > 0)
-      );
-    case "tool":
-      return (
-        hasOnly(value, ["type", "name", "disable_parallel_tool_use"]) &&
-        typeof name === "string" &&
-        tools.some((tool) => isRecord(tool) && tool.name === name)
-      );
-    default:
-      return false;
-  }
+  // The allowed models reject forced tool use ("any" and "tool") with a 400.
+  return type === "auto" && hasOnly(value, ["type", "disable_parallel_tool_use"]);
 }
 
 function validMetadata(value: unknown): boolean {
@@ -120,16 +139,28 @@ function validStopSequences(value: unknown): boolean {
   );
 }
 
-export function validMessageOptions(
-  body: Record<string, unknown>,
-  tools: readonly unknown[],
-): boolean {
-  const { temperature } = body;
+export function validMessageOptions(body: Record<string, unknown>): boolean {
   return (
-    validToolChoice(body.tool_choice, tools) &&
+    validToolChoice(body.tool_choice) &&
     validMetadata(body.metadata) &&
-    (temperature === undefined ||
-      (typeof temperature === "number" && temperature >= 0 && temperature <= 1)) &&
     validStopSequences(body.stop_sequences)
+  );
+}
+
+/** Thinking and effort the operator fixes for a model; callers cannot set either. */
+export interface ModelParams {
+  thinking?: { type: "adaptive" } | { type: "between_tools" };
+  effort?: "low" | "medium" | "high";
+}
+
+export function validModelParams(value: unknown): value is ModelParams {
+  if (!isRecord(value) || !hasOnly(value, ["thinking", "effort"])) return false;
+  const { thinking, effort } = value;
+  return (
+    (thinking === undefined ||
+      (isRecord(thinking) &&
+        hasOnly(thinking, ["type"]) &&
+        (thinking.type === "adaptive" || thinking.type === "between_tools"))) &&
+    (effort === undefined || effort === "low" || effort === "medium" || effort === "high")
   );
 }

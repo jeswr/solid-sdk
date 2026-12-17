@@ -1,9 +1,10 @@
 // AUTHORED-BY Codex GPT-6.1 Sol
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6.2 Sol
+import { toMajor } from "@jeswr/agent-consent";
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { AGENT_NAME, PERSONAS } from "../engine/engine.js";
-import { POD_ROLLBACK, POD_UNVERIFIED } from "../engine/pod-counter.js";
+import { POD_DISCARD_EXPLANATION, POD_ROLLBACK, POD_UNVERIFIED } from "../engine/pod-counter.js";
 import type { Session } from "../engine/session.js";
 import type { RealPodIdentity } from "../real-sign-in.js";
 import { ApprovalSheet, HoldToConfirm, SetupSheet, useSigning } from "./approval.js";
@@ -44,6 +45,7 @@ export function App({
   const abandon = useSigning(false, engine.mode);
   const [resuming, setResuming] = useState(false);
   const [opened, setOpened] = useState(false);
+  const [discardConfirmed, setDiscardConfirmed] = useState(false);
   const pendingTakeover = useRef<boolean | undefined>(restoring ? true : undefined);
   const sentPresence = useRef(false);
   const navigation = NAV.filter((item) => item.id !== "accounts" || accountsPreview);
@@ -129,6 +131,34 @@ export function App({
         <main className="column">
           <h1 role="alert">{POD_ROLLBACK}</h1>
           <p>Errand has stopped. Open Errand on the device with your latest saved session.</p>
+          {state.podSessionDiscardable && (
+            <section aria-labelledby="discard-pod-session">
+              <h2 id="discard-pod-session">No saved session on this browser</h2>
+              <p>{POD_DISCARD_EXPLANATION}</p>
+              <p>
+                If that session is gone, you can start over here. Errand discards it for good: its
+                chats, mandate, test wallet and any unfinished test payments are not carried over,
+                and if it is still open anywhere it stays stopped.
+              </p>
+              <label>
+                <input
+                  type="checkbox"
+                  checked={discardConfirmed}
+                  onChange={(event) => setDiscardConfirmed(event.target.checked)}
+                />{" "}
+                I understand the old test-mode session will be discarded.
+              </label>
+              <button
+                type="button"
+                className="btn"
+                disabled={!discardConfirmed || state.resetting}
+                onClick={() => void engine.discardPodSession()}
+              >
+                Start over, discarding the old session
+              </button>
+            </section>
+          )}
+          {state.storageNotice && <p role="status">{state.storageNotice}</p>}
         </main>
       </>
     );
@@ -219,9 +249,9 @@ export function App({
             )}
             {state.testSpend !== undefined && state.testSpend > 0 && (
               <span>
-                Spent {(state.testSpend / 100).toFixed(2)} USDC
+                Spent {toMajor(state.testSpend, "USD").toFixed(2)} USDC
                 {!!state.testUnverifiedSpend &&
-                  ` (includes ${(state.testUnverifiedSpend / 100).toFixed(2)} USDC recorded as spent, unverified)`}
+                  ` (includes ${toMajor(state.testUnverifiedSpend, "USD").toFixed(2)} USDC recorded as spent, unverified)`}
               </span>
             )}
             {podHeader}

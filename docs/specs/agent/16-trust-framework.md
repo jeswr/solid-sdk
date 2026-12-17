@@ -12,6 +12,8 @@ cap on delegations at three replies and no longer calls it a parameter. That cha
 version 0.2 of `register-chain`. Version 0.1 is unchanged: it is the text at the revision
 its registry entry pins, and it stays selectable as published (CORE-L-15).
 
+The [trust roots draft](21-trust-roots.md) proposes a revision to the trust anchor store and lookup rules.
+
 **Question: why should I accept this party or source at all?**
 
 ## What this layer decides

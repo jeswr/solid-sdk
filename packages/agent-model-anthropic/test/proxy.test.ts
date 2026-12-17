@@ -7,7 +7,7 @@ import {
   type FetchTransport,
   type ModelProxyConfig,
 } from "../src/proxy.js";
-import { deferred, sseFrame, sseResponse } from "./fixtures.js";
+import { deferred, sonnetToolTurn, sseFrame, sseResponse } from "./fixtures.js";
 
 const secret = "mock-project-key";
 const origin = "https://errand.example";
@@ -54,7 +54,12 @@ function fixture(overrides: Partial<ModelProxyConfig> = {}) {
     fetch: transport,
     ...overrides,
   });
-  return { proxy, transport, waitUntil };
+  return {
+    proxy,
+    transport,
+    waitUntil,
+    spendConfig: { store: spendStore, dailyCapMicroDollars: 1_000_000, prices },
+  };
 }
 
 describe("createModelProxy admission", () => {
@@ -219,6 +224,93 @@ describe("createModelProxy admission", () => {
     expect(JSON.parse(String(transport.mock.calls[0]?.[1].body))).toEqual(body);
   });
 
+  it("admits the pinned model's two-turn tool exchange with thinking blocks echoed unchanged", async () => {
+    const { proxy, transport } = fixture({ maxBodyBytes: 8192 });
+    const body = {
+      ...payload,
+      tools: [allowedTool],
+      messages: [
+        { role: "user", content: "Find a sticker." },
+        { role: "assistant", content: sonnetToolTurn },
+        {
+          role: "user",
+          content: [{ type: "tool_result", tool_use_id: "toolu_01", content: "sticker" }],
+        },
+      ],
+    };
+    expect((await proxy(request(body))).status).toBe(200);
+    expect(JSON.parse(String(transport.mock.calls[0]?.[1].body))).toEqual(body);
+  });
+
+  const signed = { type: "thinking", thinking: "", signature: "sig" };
+  const assistantWith = (...content: unknown[]) => ({
+    messages: [
+      { role: "user", content: "Run" },
+      { role: "assistant", content },
+    ],
+  });
+  it.each([
+    { messages: [{ role: "user", content: [signed] }] },
+    { messages: [{ role: "user", content: [{ type: "redacted_thinking", data: "x" }] }] },
+    assistantWith({ type: "thinking", thinking: "" }),
+    assistantWith({ ...signed, signature: "" }),
+    assistantWith({ ...signed, signature: 1 }),
+    assistantWith({ ...signed, thinking: null }),
+    assistantWith({ ...signed, extra: true }),
+    assistantWith({ ...signed, cache_control: { type: "ephemeral" } }),
+    assistantWith({ ...signed, signature: "s".repeat(32 * 1024 + 1) }),
+    assistantWith({ ...signed, thinking: "t".repeat(32 * 1024 + 1) }),
+    assistantWith({ type: "redacted_thinking" }),
+    assistantWith({ type: "redacted_thinking", data: "" }),
+    assistantWith({ type: "redacted_thinking", data: "x", signature: "y" }),
+    assistantWith({ type: "redacted_thinking", data: "d".repeat(32 * 1024 + 1) }),
+  ])("rejects malformed or misplaced thinking blocks before spending (%#)", async (override) => {
+    const store = trackedStore();
+    const { proxy, transport } = fixture({
+      maxBodyBytes: 128 * 1024,
+      spend: { store, prices, dailyCapMicroDollars: 8_000_000 },
+    });
+    expect((await proxy(request({ ...payload, ...override }))).status).toBe(400);
+    expect(store.reserve).not.toHaveBeenCalled();
+    expect(transport).not.toHaveBeenCalled();
+  });
+
+  it("sets server-owned thinking and effort for the model and ignores the caller's", async () => {
+    const store = trackedStore();
+    const { proxy, transport } = fixture({
+      maxBodyBytes: 8192,
+      modelParams: { [model]: { thinking: { type: "between_tools" }, effort: "high" } },
+      spend: { store, prices, dailyCapMicroDollars: 1_000_000 },
+    });
+    const body = {
+      ...payload,
+      thinking: { type: "adaptive", display: "summarized" },
+      output_config: { effort: "max", format: { type: "json_schema" } },
+    };
+    expect((await proxy(request(body))).status).toBe(200);
+    const sent = String(transport.mock.calls[0]?.[1].body);
+    expect(JSON.parse(sent)).toEqual({
+      ...payload,
+      thinking: { type: "between_tools" },
+      output_config: { effort: "high" },
+    });
+    // The reservation prices the body actually sent upstream, server fields included.
+    expect(reserved(store)).toBe((new TextEncoder().encode(sent).byteLength + 1024) * 3 + 64 * 2);
+  });
+
+  it.each([
+    { other: { thinking: { type: "between_tools" } } },
+    { [model]: { thinking: { type: "disabled" } } },
+    { [model]: { thinking: { type: "between_tools" }, effort: "max" } },
+    { [model]: { effort: "extreme" } },
+    { [model]: { thinking: { type: "adaptive", display: "summarized" } } },
+    { [model]: { extra: true } },
+  ])("rejects invalid server-owned model parameters (%j)", (modelParams) => {
+    expect(() => fixture({ modelParams } as unknown as Partial<ModelProxyConfig>)).toThrow(
+      /^Invalid model proxy configuration\.$/,
+    );
+  });
+
   it.each([
     { tool_choice: null },
     { tool_choice: "auto" },
@@ -228,15 +320,15 @@ describe("createModelProxy admission", () => {
     { tool_choice: { type: "tool" } },
     { tool_choice: { type: "tool", name: "missing" } },
     { tool_choice: { type: "tool", name: "look", extra: true } },
+    // The pinned models reject forced tool use with a 400; refuse it before spending.
+    { tool_choice: { type: "any" } },
+    { tool_choice: { type: "tool", name: "look" } },
     { tool_choice: { type: "any" }, tools: [] },
     { tool_choice: { type: "tool", name: "look" }, tools: undefined },
     { metadata: [] },
     { metadata: { user_id: 1 } },
     { metadata: { user_id: "local", extra: "field" } },
     { metadata: { user_id: "a".repeat(257) } },
-    { temperature: "0.5" },
-    { temperature: -0.1 },
-    { temperature: 5 },
     { stop_sequences: "stop" },
     { stop_sequences: [1] },
     { stop_sequences: [""] },
@@ -256,9 +348,8 @@ describe("createModelProxy admission", () => {
 
   it.each([
     { type: "auto", disable_parallel_tool_use: false },
-    { type: "any" },
+    { type: "auto" },
     { type: "none" },
-    { type: "tool", name: "look", disable_parallel_tool_use: true },
   ])("forwards valid optional Messages fields with tool choice %j", async (toolChoice) => {
     const { proxy, transport } = fixture({ maxBodyBytes: 8192 });
     const body = {
@@ -266,7 +357,6 @@ describe("createModelProxy admission", () => {
       tools: [allowedTool],
       tool_choice: toolChoice,
       metadata: { user_id: "a".repeat(256) },
-      temperature: 1,
       stop_sequences: Array.from({ length: 16 }, (_, index) => String(index).padEnd(256, "!")),
     };
     expect((await proxy(request(body))).status).toBe(200);
@@ -351,7 +441,6 @@ describe("createModelProxy admission", () => {
       tools: [allowedTool],
       tool_choice: { type: "auto" },
       stream: false,
-      temperature: 0,
       stop_sequences: ["!"],
       metadata: { user_id: "local" },
     });
@@ -575,6 +664,79 @@ function stalledStream() {
 }
 
 describe("createModelProxy accounting and upstream isolation", () => {
+  // Review finding M1 on #845: one address could reserve the whole daily budget.
+  it("caps each address's daily reservations below the global cap", async () => {
+    const store = trackedStore();
+    const { proxy, transport } = fixture({
+      spend: { store, prices, dailyCapMicroDollars: 1_000_000, addressDailyCapMicroDollars: 4_000 },
+    });
+    // A gateway error without provider evidence keeps the whole reservation in place.
+    transport.mockResolvedValueOnce(new Response("", { status: 502 }));
+    expect((await proxy(request())).status).toBe(502);
+    const reservation = reserved(store);
+    expect(reservation).toBeGreaterThan(2_000);
+    const [addressDay] = store.reserve.mock.calls[0] ?? [];
+    expect(addressDay).toMatch(/^2\d{3}-\d{2}-\d{2}:address:[0-9a-f]{32}$/);
+    expect(addressDay).not.toContain("192.0.2.10");
+
+    const limited = await proxy(request());
+    expect(limited.status).toBe(429);
+    expect(await limited.json()).toEqual({ error: "Daily model budget for this address reached." });
+    expect(transport).toHaveBeenCalledOnce();
+    expect((await proxy(request(payload, { "x-client-ip": "192.0.2.11" }))).status).toBe(200);
+  });
+
+  it("shares the address budget across an IPv6 /48 and refunds it on settlement", async () => {
+    const store = trackedStore();
+    const { proxy, transport } = fixture({
+      spend: { store, prices, dailyCapMicroDollars: 1_000_000, addressDailyCapMicroDollars: 4_000 },
+    });
+    const from = (ip: string) => request(payload, { "x-client-ip": ip });
+    // Settled requests return all but their actual cost to the address budget.
+    for (let i = 0; i < 5; i++) expect((await proxy(from(`2001:db8:1:${i}::1`))).status).toBe(200);
+    transport.mockResolvedValueOnce(new Response("", { status: 502 }));
+    expect((await proxy(from("2001:db8:1:9::1"))).status).toBe(502);
+    expect((await proxy(from("2001:db8:1:a::1"))).status).toBe(429);
+    expect((await proxy(from("2001:db8:2::1"))).status).toBe(200);
+    const addressDays = new Set(
+      store.reserve.mock.calls.map(([day]) => day).filter((day) => day.includes(":address:")),
+    );
+    expect(addressDays.size).toBe(2);
+  });
+
+  it("returns the address reservation when the global budget refuses", async () => {
+    const store = trackedStore();
+    const { proxy, transport } = fixture({
+      now: () => new Date("2026-12-03T12:00:00Z"),
+      spend: { store, prices, dailyCapMicroDollars: 10_000, addressDailyCapMicroDollars: 10_000 },
+    });
+    // Other addresses have already reserved most of the day's budget.
+    expect(await store.reserve("2026-12-03", 9_000, 10_000)).toBe(true);
+    store.reserve.mockClear();
+    const response = await proxy(request());
+    expect(response.status).toBe(429);
+    expect(await response.json()).toEqual({ error: "Daily model budget reached." });
+    const [addressDay, amount] = store.reserve.mock.calls[0] ?? [];
+    expect(String(addressDay)).toContain(":address:");
+    expect(store.adjust).toHaveBeenCalledWith(addressDay, -Number(amount));
+    expect(transport).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    0, -1, 1.5, 1_000_001,
+  ])("rejects an address cap of %s outside 1..dailyCap", (addressDailyCapMicroDollars) => {
+    expect(() =>
+      fixture({
+        spend: {
+          store: createMemorySpendStore(),
+          prices,
+          dailyCapMicroDollars: 1_000_000,
+          addressDailyCapMicroDollars,
+        },
+      }),
+    ).toThrow(/^Invalid model proxy configuration\.$/);
+  });
+
   it("reserves against the UTC day using the serialized request, maximum input price and configured output cap", async () => {
     let now = new Date("2026-12-03T23:59:59Z");
     const store = trackedStore();
@@ -1121,6 +1283,25 @@ describe("createModelProxy accounting and upstream isolation", () => {
     expect(body).not.toContain(prefix);
     expect(body).toContain("event: error");
     expect(body).not.toContain("event: message_stop");
+  });
+
+  it.each([
+    { cacheRead: 0 },
+    { cacheWrite: 0 },
+    { input: 0 },
+    { output: 0 },
+    { cacheRead: -1 },
+    { cacheWrite: Number.NaN },
+    { output: Number.POSITIVE_INFINITY },
+    { cacheRead: 0.5 },
+    // Cache writes cost more than plain input; a lower write price would under-charge them.
+    { cacheWrite: 999_999 },
+  ])("rejects a zero, non-positive, non-finite or under-priced rate (%j)", (override) => {
+    // Review finding M2 on #845: a zero cache price made cached input free at settlement.
+    const priced = { [model]: { ...prices[model], ...override } } as typeof prices;
+    expect(() => fixture({ spend: { ...fixture().spendConfig, prices: priced } })).toThrow(
+      /^Invalid model proxy configuration\.$/,
+    );
   });
 
   it("rejects unsafe proxy configuration with a generic error", () => {

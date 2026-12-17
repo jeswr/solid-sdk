@@ -120,13 +120,16 @@ const priceKey = {
 type UsageField = keyof typeof priceKey;
 const fields = Object.keys(priceKey) as UsageField[];
 
+/**
+ * Every rate must be a positive safe integer: a zero rate leaves that usage unpriced at
+ * settlement. A cache write costs more than plain input, so a lower write rate would let a
+ * caller mark the whole prompt cacheable and under-charge it.
+ */
 export function validPrice(price: unknown): price is ModelPrice {
   return (
     isRecord(price) &&
-    Object.values(priceKey).every((key) => {
-      const value = price[key];
-      return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
-    })
+    Object.values(priceKey).every((key) => isPositiveInteger(price[key])) &&
+    (price.cacheWrite as number) >= (price.input as number)
   );
 }
 
