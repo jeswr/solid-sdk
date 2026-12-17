@@ -69,7 +69,7 @@
     "n3": "2.0.3"
   },
   "peerDependencies": {
-    "@rdfjs/types": "2.0.1"
+    "@rdfjs/types": "^2.0.1"
   },
   "devDependencies": {
     "@jeswr/federation-codegen": "workspace:*",

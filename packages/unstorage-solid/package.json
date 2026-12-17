@@ -58,7 +58,6 @@
   },
   "dependencies": {
     "@jeswr/guarded-fetch": "workspace:*",
-    "@jeswr/ldp-container": "workspace:*",
     "@jeswr/pod-notifications": "workspace:*",
     "@jeswr/storage-client": "workspace:*",
     "@rdfjs/types": "^2.0.1",

@@ -1,7 +1,9 @@
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
+// AUTHORED-BY Claude Opus 5.5
 import { DataFactory, Parser, Store } from "n3";
 import { describe, expect, it, vi } from "vitest";
 import {
+  type DefineModelOptions,
   defineModel,
   type ManifestEntity,
   type ManifestField,
@@ -17,7 +19,7 @@ const title: ManifestField = {
   datatype: "xsd:string",
   aliasPredicates: [`${ns}legacy`],
 };
-function model(fields: ManifestField[], withSibling = true) {
+function model(fields: ManifestField[], withSibling = true, options: DefineModelOptions = {}) {
   const owner: ManifestEntity = {
     name: "Entry",
     subject: { convention: "self" },
@@ -40,7 +42,7 @@ function model(fields: ManifestField[], withSibling = true) {
     ],
   };
   if (!withSibling) manifest.entities.pop();
-  const entry = defineModel(manifest).entities.Entry;
+  const entry = defineModel(manifest, options).entities.Entry;
   if (!entry) throw new Error("missing entry");
   return entry;
 }
@@ -95,13 +97,145 @@ describe("fresh flat builds", () => {
     });
   });
 
-  it("keeps the partial-build audit for unbounded collections", () => {
-    const entry = model([
+  // sst-342a: a fresh build has no alias terms to migrate, so a large set must not run
+  // the next field's no-op migration audit into its 10,000-read budget.
+  it("builds a large collection without a no-op migration audit", () => {
+    const fields = [
       { ...title, name: "tags", predicate: `${ns}tags`, aliasPredicates: [], collection: "set" },
       title,
-    ]);
+    ] satisfies ManifestField[];
+    const entry = model(fields);
     const tags = Array.from({ length: 5100 }, (_, i) => String(i));
-    expect(() => entry.build(ns, { tags, title: "after" })).toThrow(MigrationError);
+    const matches = vi.spyOn(Store.prototype, "match");
+    let store: Store;
+    try {
+      store = entry.build(ns, { tags, title: "after" });
+      expect(matches.mock.calls.filter((args) => !args[0])).toHaveLength(0);
+    } finally {
+      matches.mockRestore();
+    }
+    expect(store.countQuads(ns, `${ns}tags`, null, null)).toBe(5100);
+    expect(entry.parse(ns, store)).toMatchObject({ title: "after" });
+    // A custom factory keeps the full audit and its budget.
+    const custom = model(fields, true, { factory: { ...DataFactory } });
+    expect(() => custom.build(ns, { tags, title: "after" })).toThrow(MigrationError);
+  });
+
+  // Review dec16-L5-pr896-A finding 3: serialisation canonicalises the whole store, and
+  // a store with no alias term anywhere has nothing to canonicalise.
+  it("serialises a large built store without a no-op whole-store audit", async () => {
+    const fields = [
+      { ...title, name: "tags", predicate: `${ns}tags`, aliasPredicates: [], collection: "set" },
+      title,
+    ] satisfies ManifestField[];
+    const entry = model(fields);
+    const tags = Array.from({ length: 5100 }, (_, i) => String(i));
+    const turtle = await entry.serialize(ns, { tags, title: "after" });
+    const parsed = new Store(new Parser({ baseIRI: ns }).parse(turtle));
+    expect(parsed.countQuads(ns, `${ns}tags`, null, null)).toBe(5100);
+    expect(entry.parse(ns, parsed)).toMatchObject({ title: "after" });
+    const built = entry.build(ns, { tags, title: "after" });
+    const size = built.size;
+    expect(await entry.storeToTurtle(built)).toBe(turtle);
+    expect(built.size).toBe(size);
+    // One alias term anywhere in the store brings back the full audit and its budget.
+    built.addQuad(
+      DataFactory.namedNode(`${ns}other`),
+      DataFactory.namedNode("http://www.w3.org/1999/02/22-rdf-syntax-ns#type"),
+      DataFactory.namedNode(`${ns}Old`),
+    );
+    await expect(async () => entry.storeToTurtle(built)).rejects.toThrow(MigrationError);
+    const aliased = entry.build(ns, { tags, title: "after" });
+    aliased.addQuad(
+      DataFactory.namedNode(`${ns}other`),
+      DataFactory.namedNode(`${ns}legacy`),
+      DataFactory.literal("old"),
+    );
+    await expect(async () => entry.storeToTurtle(aliased)).rejects.toThrow(MigrationError);
+    // A custom factory keeps the full audit and its budget.
+    const custom = model(fields, true, { factory: { ...DataFactory } });
+    await expect(async () => custom.serialize(ns, { tags, title: "after" })).rejects.toThrow(
+      MigrationError,
+    );
+  });
+
+  it("serialises byte for byte as the full audit does when nothing needs migrating", async () => {
+    const fields = [
+      { ...title, name: "tags", predicate: `${ns}tags`, aliasPredicates: [], collection: "set" },
+      title,
+    ] satisfies ManifestField[];
+    const data = { tags: ["b", "a", "c"], title: "after" };
+    const custom = model(fields, true, { factory: { ...DataFactory } });
+    expect(await model(fields).serialize(ns, data)).toBe(await custom.serialize(ns, data));
+  });
+
+  it("still audits a live edit of a large built store (documented limit)", () => {
+    const fields = [
+      { ...title, name: "tags", predicate: `${ns}tags`, aliasPredicates: [], collection: "set" },
+      title,
+    ] satisfies ManifestField[];
+    const entry = model(fields);
+    const tags = Array.from({ length: 5100 }, (_, i) => String(i));
+    const store = entry.build(ns, { tags, title: "after" });
+    const before = [...store];
+    // Live edits keep the migration audit even when it is a no-op (write-cost.test.ts);
+    // a large typed dataset can exhaust its budget. The store is left unchanged.
+    expect(() => Object.assign(new entry.Wrapper(ns, store, DataFactory), { title: "x" })).toThrow(
+      MigrationError,
+    );
+    expect([...store]).toEqual(before);
+  });
+
+  it("builds a large composite document beside alias owners", () => {
+    const plain = { ...title, aliasPredicates: [] };
+    const instance = defineModel({
+      manifestVersion: 1,
+      runtime: { name: "@jeswr/model-runtime", major: 0 },
+      prefixes: {},
+      entities: [
+        {
+          name: "Doc",
+          kind: "composite",
+          root: "root",
+          nodes: [
+            {
+              name: "root",
+              typeIris: [`${ns}Root`],
+              fragment: "it",
+              fields: [
+                plain,
+                { name: "child", predicate: `${ns}child`, kind: "nested", node: "child" },
+              ],
+            },
+            {
+              name: "child",
+              typeIris: [`${ns}Child`],
+              fragment: "child",
+              fields: [
+                { ...plain, name: "tags", predicate: `${ns}tags`, collection: "set" },
+                { ...plain, name: "label", predicate: `${ns}label` },
+              ],
+            },
+          ],
+        },
+        {
+          name: "Other",
+          subject: { convention: "self" },
+          typeIris: [`${ns}Other`],
+          aliasTypeIris: [`${ns}Old`],
+          fields: [{ ...title, name: "other", predicate: `${ns}other` }],
+        },
+      ],
+    });
+    const doc = instance.entities.Doc;
+    if (!doc) throw new Error("missing Doc");
+    const tags = Array.from({ length: 5100 }, (_, i) => String(i));
+    const url = `${ns}doc`;
+    const store = doc.build(url, { title: "root", tags, label: "child" });
+    expect(store.countQuads(`${url}#child`, `${ns}tags`, null, null)).toBe(5100);
+    expect(store.countQuads(`${url}#child`, `${ns}label`, null, null)).toBe(1);
+    expect(store.countQuads(`${url}#it`, `${ns}child`, `${url}#child`, null)).toBe(1);
+    expect(store.countQuads(null, `${ns}legacy`, null, null)).toBe(0);
   });
 
   it("still checks fixed values on completed builds and stages edits before migration", () => {

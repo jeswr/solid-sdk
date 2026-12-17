@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5
 
 import { IRI_TO_LEFT_OPERAND } from "@jeswr/solid-odrl";
 import { credentialToRdf } from "@jeswr/solid-vc";
@@ -276,13 +277,20 @@ export function sparqPolicyEngine(
             !doc.matchedRules.every((r: unknown) => typeof r === "string")
           )
             return { effect: "indeterminate" };
-          if (doc.effect === "permit" && Array.isArray(doc.unresolved) && doc.unresolved.length > 0)
-            return { effect: "indeterminate" };
+          // Unresolved operands leave the decision open: only a deny that matched a rule
+          // stands beside them. Anything else (a permit, or a deny that matched nothing,
+          // which may be an indeterminate prohibition) must not read as "does not apply".
+          // A present `unresolved` that is not an array is malformed and counts as open.
+          const open =
+            doc.unresolved !== undefined &&
+            !(Array.isArray(doc.unresolved) && doc.unresolved.length === 0);
+          const matched = doc.effect === "deny" && doc.matchedRules.length > 0;
+          if (open && !matched) return { effect: "indeterminate" };
           const effect: Effect =
             doc.effect === "permit"
               ? "permit"
               : doc.effect === "deny"
-                ? doc.matchedRules.length > 0
+                ? matched
                   ? "prohibited"
                   : "not-applicable"
                 : "indeterminate";

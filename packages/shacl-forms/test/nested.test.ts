@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
+// AUTHORED-BY Claude Opus 5.5
 import { describe, expect, it } from "vitest";
 import { build, compileForm, formToShapes, parse, validate } from "../src/index.js";
 import { EX, graph, SHAPE, SUBJECT } from "./helpers.js";
@@ -102,6 +103,19 @@ describe("nested forms", () => {
     expect(parse(model, SUBJECT, build(model, SUBJECT, { child: { name: "Alice" } }))).toEqual({
       child: { name: "Alice" },
     });
+  });
+  it("reports a cyclic nested value at the entry's own key, without a trailing separator", () => {
+    const bare: Record<string, unknown> = {};
+    bare.child = bare;
+    const keys = validate(nested(), bare as never).issues.map((issue) => issue.key);
+    expect(keys).toContain("child");
+    expect(keys.every((key) => !key.endsWith("."))).toBe(true);
+    const listed: Record<string, unknown> = {};
+    listed.child = [listed];
+    const acyclic = validate(nested("sh:maxCount 2"), listed as never).issues.find(
+      (issue) => issue.message === "Expected an acyclic values object",
+    );
+    expect(acyclic?.key).toBe("child[0]");
   });
   it("rejects cyclic JS values and avoids minting over caller IRI identities", () => {
     const model = nested();

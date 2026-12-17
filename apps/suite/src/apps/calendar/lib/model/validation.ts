@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Fable 5.2
 import { safeHttpIri } from "@jeswr/rdf-serialize";
 import {
   type Calendar,

@@ -67,7 +67,10 @@ implications (including `write` covering `append`) and matches agent actions exa
 lowering matching rules to ODRL `use`. The standard `use` umbrella excludes ACL control,
 delegation, ownership transfer and custom agent actions. Prohibition always wins,
 including when an input policy declares `conflict: perm`. Unsupported policies require
-confirmation. `Intent.attributes` is trusted executor context, including duty-discharge
+confirmation. The mandate profile has no PartyCollection membership resolver, so ODRL
+`isPartOf` (`recipient isPartOf <collection>`) is unsupported: a rule or duty using it
+anywhere in a mandate sends every intent under that mandate to confirmation, and never
+grants or silently lifts a prohibition. `Intent.attributes` is trusted executor context, including duty-discharge
 flags; it must not be copied from model assertions.
 
 Typed decimal values must retain their decimal identity through the evaluator's `Number`
@@ -134,7 +137,8 @@ The optional Node adapter is isolated at `@jeswr/agent-mandate/sparq`:
 `sparqPolicyEngine({ binary, timeoutMs? })`. It uses the pilot `sparq-policy-decide/1`
 protocol, no shell, an empty environment, bounded time/input/output, and no evaluator
 fallback. An absent binary or any protocol/process failure is indeterminate. Duties are
-conservatively indeterminate in this adapter. Tests exercise protocol and process boundaries;
+conservatively indeterminate in this adapter. A response listing unresolved operands is
+indeterminate unless it is a deny that matched a rule (then `prohibited`). Tests exercise protocol and process boundaries;
 a real sparq binary is not installed or executed.
 
 `createLegacyMandateVerifier({ read, ownerWebId, agentWebId, resolvePinned, isRevoked, now })`

@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY Claude Opus 5.5
 // Scheme policy for IRI fields (src/iri.ts): untrusted values never reach a consumer.
 import { expect, it } from "vitest";
 import {
@@ -139,4 +140,99 @@ it("still lets a caller remove a member it cannot read", async () => {
   expect(serialiseToTurtle(message.dataset)).not.toContain("data:text/html,x");
   thread.messageIris.clear();
   expect(serialiseToTurtle(thread.dataset)).not.toContain("javascript:alert(4)");
+});
+
+it("gives IRI sets a real Set view whose ES2025 methods see only accepted members (sdk-followups C-8)", async () => {
+  const { message } = await hostile();
+  const to = message.to;
+  expect(to).toBeInstanceOf(Set);
+  expect(Object.prototype.toString.call(to)).toBe("[object Set]");
+  // Native set methods are called by name: this package compiles against an older lib.
+  type Es2025 = Record<string, (other: ReadonlySet<string>) => unknown>;
+  const call = (set: Set<string>, method: string, other: ReadonlySet<string>) =>
+    (set as unknown as Es2025)[method]?.call(set, other);
+  const other = new Set(["mailto:carol@example.org", "file:///etc/passwd"]);
+  expect([...(call(to, "union", other) as Set<string>)].sort()).toEqual([
+    "file:///etc/passwd",
+    "mailto:bob@example.org",
+    "mailto:carol@example.org",
+  ]);
+  expect([...(call(to, "intersection", other) as Set<string>)]).toEqual([]);
+  expect([...(call(to, "difference", other) as Set<string>)]).toEqual(["mailto:bob@example.org"]);
+  expect([
+    ...(call(to, "symmetricDifference", new Set(["mailto:bob@example.org"])) as Set<string>),
+  ]).toEqual([]);
+  expect(call(to, "isSubsetOf", new Set(["mailto:bob@example.org"]))).toBe(true);
+  expect(call(to, "isSupersetOf", new Set(["data:text/html,x"]))).toBe(false);
+  expect(call(to, "isDisjointFrom", new Set(["file:///etc/passwd"]))).toBe(true);
+  // As the argument of a plain Set, the view answers with its accepted members too.
+  const probe = new Set(["data:text/html,x", "mailto:bob@example.org"]);
+  expect([...(call(probe, "intersection", to) as Set<string>)]).toEqual(["mailto:bob@example.org"]);
+  // The view stays live: a write through it shows in the next native call.
+  to.add("mailto:erin@example.org");
+  expect(call(to, "isSupersetOf", new Set(["mailto:erin@example.org"]))).toBe(true);
+  to.delete("mailto:erin@example.org");
+  expect(to.has("mailto:erin@example.org")).toBe(false);
+  expect([...to.entries()]).toEqual([["mailto:bob@example.org", "mailto:bob@example.org"]]);
+  expect([...to.keys()]).toEqual(["mailto:bob@example.org"]);
+  const seen: string[] = [];
+  to.forEach((value, key, set) => {
+    expect(set).toBe(to);
+    seen.push(`${key}=${value}`);
+  });
+  expect(seen).toEqual(["mailto:bob@example.org=mailto:bob@example.org"]);
+});
+
+// Review dec16-L5-pr896-A finding 1: reading one view during its own iteration once
+// cleared and refilled the entries under a live native iterator, which then never ended.
+it("lets one IRI set view be read, nested and synced during its own iteration", async () => {
+  const { message } = await hostile();
+  const to = message.to;
+  to.add("mailto:erin@example.org");
+  const expected = ["mailto:bob@example.org", "mailto:erin@example.org"];
+  const limit = 50;
+  // size inside for...of
+  const sizes: number[] = [];
+  for (const _ of to) {
+    sizes.push(to.size);
+    if (sizes.length > limit) break;
+  }
+  expect(sizes).toEqual([2, 2]);
+  // nested iteration over the same view
+  const pairs: string[] = [];
+  for (const a of to) {
+    for (const b of to) {
+      pairs.push(`${a}|${b}`);
+      if (pairs.length > limit) break;
+    }
+    if (pairs.length > limit) break;
+  }
+  expect(pairs).toHaveLength(4);
+  // an ES2025 method (which syncs the view's own entries) and every other read inside
+  type Es2025 = Record<string, (other: ReadonlySet<string>) => unknown>;
+  const seen: string[] = [];
+  for (const value of to.values()) {
+    (to as unknown as Es2025).union?.call(to, new Set<string>());
+    [...to.keys()];
+    [...to.entries()];
+    to.forEach(() => {});
+    seen.push(value);
+    if (seen.length > limit) break;
+  }
+  expect(seen).toEqual(expected);
+  // a partly consumed iterator yields no duplicates after a later read
+  const iterator = to[Symbol.iterator]();
+  const first = iterator.next().value;
+  expect(to.size).toBe(2);
+  (to as unknown as Es2025).isSubsetOf?.call(to, new Set(expected));
+  expect([first, ...iterator]).toEqual(expected);
+  // a member added during iteration is seen by the next read, not the live iterator
+  const during: string[] = [];
+  for (const value of to) {
+    if (during.length === 0) to.add("mailto:frank@example.org");
+    during.push(value);
+    if (during.length > limit) break;
+  }
+  expect(during).toEqual(expected);
+  expect(to.size).toBe(3);
 });

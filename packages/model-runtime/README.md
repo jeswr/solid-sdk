@@ -145,7 +145,8 @@ runtime writer's canonical literals; admission rejects noncanonical enum members
 value-only manifest cannot preserve (`"01"^^xsd:integer`, for example).
 
 **Opt-in exact decimals.** A literal field with `"decimal": "exact"` (allowed only on
-`xsd:decimal`, never its integer subtypes) maps to a `string` holding the exact lexical:
+`xsd:decimal` and plain `xsd:integer`, never the bounded or signed integer subtypes) maps
+to a `string` holding the exact lexical:
 an optional ASCII sign, ASCII digits, and an optional `.` followed by ASCII digits, at most
 64 characters (`isExactDecimalLexical`). No significand passes through a JS number, so
 `9007199254740993.01` survives and `10.50` keeps its scale byte-for-byte; leading zeros, `+1`
@@ -155,7 +156,10 @@ optional-drop / required-reject policy (build keeps its non-validating drop cont
 A present non-string write (a JS number, bigint, boolean, object) throws `TypeError` on
 build, setters and set add and leaves the stored value untouched: a number has already
 lost the scale, so it is never silently cleared. `undefined` / `null` still clear.
-Reads require a Literal typed exactly `xsd:decimal`. Exact fields reject `in`, `hasValue`
+On `xsd:integer` the grammar has no fraction (`isExactIntegerLexical`): `1.0` drops and an
+integer above `Number.MAX_SAFE_INTEGER` keeps every digit, where the number mapping would
+drop it. Reads require a Literal typed exactly with the field's datatype (`xsd:decimal` or
+`xsd:integer`). Exact fields reject `in`, `hasValue`
 (as a property constraint and as an invariant atom), ordered collections, text guards and
 non-lexical defaults at manifest validation. `guards.minInclusive` / `maxInclusive` are
 allowed when the bound is a safe integer: `exactDecimalWithinBounds` compares the lexical
@@ -328,11 +332,27 @@ bounded `sh:alternativePath` lists. Vocabulary alignment annotations never grant
 
 ### Write costs and limits
 
-For a fresh, isolated flat entity with one type, scalar fields and the default factory,
-`build` can use just its result store. The partial graph has one subject, only canonical
-writes, no subclass edges and a bounded number of values. The runtime checks for alias
-collisions as it builds and still validates the completed graph. Collections, overlapping
-owners and additional migration manifests fall outside this shortcut.
+`build` (flat and composite) with the default factory writes into a fresh store that holds
+only the canonical terms it has written. Before each field and type write it probes that
+partial store for the request's alias predicates (or alias types) on the subject, the
+exact condition under which a migration would change anything. Without one, the
+migration is a no-op whose audit could only fail on its read budget, so it is skipped:
+a large set, many composite nodes or other alias owners in the manifest no longer make a
+fresh build throw `MigrationError`. A field whose alias equals a predicate written earlier
+in the same build, an unsafe alias in a mutated manifest, and any custom factory keep the
+full checked migration. Field guards and the final write-constraint validation always run.
+
+`serialize` and `storeToTurtle` canonicalise the whole store. With the default factory they
+first check whether any subject carries an alias predicate or alias type of any owner in
+the migration context. Without one, canonicalisation cannot change anything, so the store
+is serialised without the whole-store audit: `serialize` of a large set no longer throws
+either. One alias term anywhere, an unsafe alias in a mutated manifest, or a custom factory
+keep the full audit and its 10,000-read budget. The output is the same as the full path's.
+
+This skip does not cover live edits. A setter, live-set write or `mark()` on an existing
+store, including one `build` returned, keeps the migration audit even when the edited
+subject has no alias term. A large typed dataset can therefore still make such an edit
+throw `MigrationError`; the store is left unchanged.
 
 On a live scalar edit, the runtime checks the current graph on every write. When the
 edited subject is the only possible focus and the worst-case audit fits the budget, it

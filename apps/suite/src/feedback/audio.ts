@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Fable 5.2
 import { MAX_AUDIO_BYTES } from "./receipts";
 import { FeedbackError } from "./security";
 export interface AudioFile {

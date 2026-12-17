@@ -63,3 +63,11 @@ describe("proposalContentDigest", () => {
     );
   });
 });
+
+describe("proposalContentDigest golden (sst-ild.12: no vocabulary IRI in the input)", () => {
+  it("equals a committed value for a fixed proposal", () => {
+    expect(proposalContentDigest(proposal())).toBe(
+      "sha256:041cc141410932b6fd736dd266ba14a2ea68adc18bee78ea8fe534779e54e0ec",
+    );
+  });
+});

@@ -260,6 +260,10 @@ section of `codegen/media.shapes.ttl`; its header lists every mapping and narrow
   alias-migration audit (and its 10,000-read budget) for a model
   without aliases, so a generated wrapper also writes directly to a large live dataset
   (pinned in `test/library.test.ts`).
+- `Listen.msPlayed` uses the generator's exact `xsd:integer` mapping (`"decimal": "exact"`
+  in `codegen/codegen.config.json`): its value is the integer's lexical string, so a
+  value above `Number.MAX_SAFE_INTEGER` keeps every digit (sst-342a). The composite
+  `Scrobble.msPlayed` keeps the number mapping and its public `number` type.
 
 What stays in the app, because the generator cannot express it:
 
@@ -275,8 +279,6 @@ What stays in the app, because the generator cannot express it:
   require named same-document items and reject blank-node items, so adopting them would
   change the playlist documents the app has always written.
 - **Instant allocation**: reusing a play's private instant and detaching shared ones.
-- **`media:msPlayed` writes**: the generated `xsd:integer` writer drops integers above
-  `Number.MAX_SAFE_INTEGER`, which the app has always written exactly.
 - **Alias clearing**: before a write the app clears the edited field's legacy predicates.
 
 ### Exact divergences in the app's writes
@@ -288,6 +290,9 @@ Pinned in `apps/suite/test/music/compatibility.test.ts`:
 - A date after year 9999 (or before year 0) is written as a valid `xsd:dateTime`
   (`20000-01-01T00:00:00.000Z`) instead of JavaScript's expanded-year form
   (`+020000-…`). The app's reader parses dates with `Date`, so it skips such a play.
+- `media:msPlayed` above 64 digits (`1e64` milliseconds and more) is rejected with the
+  app's `InvalidMusicError` before any change; the old writer wrote every digit. Smaller
+  integers, including those above `Number.MAX_SAFE_INTEGER`, are still written exactly.
 - Negative zero durations are written as `"0"` (previously `"-0"`); the value read back
   is the same.
 - An IRI containing DEL or any C1 control character (U+007F to U+009F, which includes

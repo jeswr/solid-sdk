@@ -3,8 +3,11 @@ import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { DataFactory, Parser, Store } from "n3";
 import { describe, expect, it } from "vitest";
-import { compileForm, compileShape, FormAdmissionError } from "../src/index.js";
-import { graph, SHAPE } from "./helpers.js";
+import { build, compileForm, compileShape, FormAdmissionError } from "../src/index.js";
+import { EX, graph, SHAPE, SUBJECT } from "./helpers.js";
+
+const { namedNode, quad } = DataFactory;
+const RDF_TYPE = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
 
 const FORM = `ex:Form a sh:NodeShape; sh:targetClass ex:R; rdfs:label "Form"@en;
   sh:property [ sh:path ex:name; sh:datatype xsd:string; sh:minCount 1; sh:group ex:G ],
@@ -60,6 +63,18 @@ describe("compileShape: one shape of a larger graph (pr549 F12)", () => {
     expect(compileShape(graph(ttl), SHAPE)).toEqual(compileForm(graph(ttl), SHAPE));
     const child = `${ttl.replace("sh:class ex:P", "sh:class ex:P; sh:node ex:Child")} ex:Child a sh:NodeShape.`;
     expect(construct(() => compileShape(graph(child), SHAPE))).toBe("competing class target");
+  });
+  it("types a plain IRI link without checking shapes that target its class (sdk-followups B-3)", () => {
+    const ttl = `ex:Form a sh:NodeShape; sh:property [sh:path ex:knows; sh:nodeKind sh:IRI; sh:class ex:P; sh:maxCount 1].
+      ex:Other a sh:NodeShape; sh:targetClass ex:P; sh:property [sh:path ex:name; sh:minCount 1].`;
+    const model = compileForm(graph(ttl), SHAPE);
+    const out = build(model, SUBJECT, { knows: `${EX}bob` });
+    expect(out.has(quad(namedNode(`${EX}bob`), namedNode(RDF_TYPE), namedNode(`${EX}P`)))).toBe(
+      true,
+    );
+    // The rejection names the nodes it does check: the form's own root and nested nodes.
+    const nested = `${ttl.replace("sh:maxCount 1", "sh:maxCount 1; sh:node ex:Child")} ex:Child a sh:NodeShape.`;
+    expect(() => compileForm(graph(nested), SHAPE)).toThrow(/own root or nested node/);
   });
   it("only treats rdf:type as a written path for forms that write types", () => {
     const target = "ex:Outside a sh:NodeShape; sh:targetSubjectsOf rdf:type.";

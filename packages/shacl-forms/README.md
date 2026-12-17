@@ -51,7 +51,8 @@ const editableShapes = formToShapes(form);
   Each issue has `key`, predicate `path`, `message`, and `severity`. Only violations
   make `valid` false. Nested keys use `parent.child` for a bare object and
   `parent[index].child` for an array, where `index` is the entry's position in the
-  array you passed (also for a one-element array). The values object is copied once
+  array you passed (also for a one-element array). A nested value that loops back to
+  an ancestor is reported at its own key (`parent` or `parent[index]`). The values object is copied once
   before any check: each property is read a single time, so getters and Proxies see
   one read and cannot change the answer between validation and writing.
 - `build(form, subject, values): Store` throws on any violation; invalid advisory
