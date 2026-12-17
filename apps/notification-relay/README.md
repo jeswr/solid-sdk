@@ -2,6 +2,7 @@
 <!-- AUTHORED-BY Codex GPT-6 -->
 <!-- AUTHORED-BY Claude Fable 5.2 -->
 <!-- AUTHORED-BY GPT-6.3-Astra (OpenAI Codex) -->
+<!-- AUTHORED-BY Claude Opus 5.5 -->
 
 # Notification relay
 
@@ -15,7 +16,7 @@ What is implemented:
 | SSE relay (ADR-005) | `/register`, signed `/inbox/:id`, `/stream/:id` | `relay.ts`, `signatures.ts`, `auth.ts` |
 | MOB-P2a | Solid-OIDC resource verification, route policies, installations, device proofs, registrations, activation | `push.ts`, `resource-auth.ts`, `device-proof.ts`, `push-validation.ts`, `push-state.ts` |
 | MOB-P2b | secret inbox `POST /inbox/:id/:secret` with P6 delivery binding, RFC 8291 encryption, FCM and APNs transports, rate limits, retries and invalidation | `push-inbox.ts`, `push-crypto.ts`, `push-payload.ts`, `push-delivery.ts`, `fcm.ts`, `apns.ts`, `push-config.ts` |
-| Shared state | `RelayStore`: `InMemoryRelayStore` (default) and `RedisRelayStore` | `store.ts`, `redis-store.ts`, `store-config.ts` |
+| Shared state | `RelayStore`: `InMemoryRelayStore` (default) and `RedisRelayStore` | `store.ts`, `redis-store.ts`, `store-config.ts`, `redis-client.ts` |
 
 Run a single instance on the AWS host behind TLS, or use the included Vercel Node function
 entry (`api/index.ts`, rewrite configuration included). No runtime pod-package dependency.
@@ -231,41 +232,45 @@ and rolls back by throwing. Activation, registration compare-and-set, the challe
   reservations and fails closed beyond that. Relay objects in one process may share an
   instance. State is lost on restart and is not visible to other processes.
 - **`RedisRelayStore`** for more than one relay process. A reservation is one
-  `SET key 1 NX PX <ms>`. Push state is one versioned JSON snapshot in a hash: a transaction
-  reads version and snapshot with one `HMGET`, runs the callback, and commits with a Lua
-  compare-and-set script (`COMMIT_SCRIPT`) that Redis executes as one step. A writer that lost
-  the race reruns on the newer snapshot, up to 32 attempts, then fails with a contention
-  error; unchanged snapshots are not written. Transactions of one process queue locally, so
-  only other processes cause retries. There is no get-then-set path. Every Redis error,
-  unexpected reply or unreadable snapshot rejects the operation; nothing falls back to memory.
+  `SET key 1 NX PX <ms>`. Push state is sharded: a hash of installations and a hash of
+  registrations (one JSON record per id) and a hash of two collection versions, all under the
+  hash tag `{push}` so they share a cluster slot. A transaction loads only what its callback
+  touches: `get`, `has`, `set` or `delete` of an id loads that record (`HMGET`); `size`,
+  iteration or `clear` loads both collections whole (`HMGET` of their versions, then `HGETALL`
+  of each). The callback is rerun after each load, on fresh
+  copies. The commit is one Lua script (`COMMIT_SCRIPT`) that Redis executes as one step: it
+  checks that every record read is unchanged and that every collection read whole still has
+  its version, then writes only the records that changed (`HSET`/`HDEL`) and bumps their
+  collection's version. A writer that lost the race reruns on fresh reads, up to 32
+  attempts, then fails with a contention error. A transaction that changes nothing returns
+  without a commit if everything it read came from one command, and is validated by the same
+  script otherwise. Transactions of one process queue locally, so only other processes cause
+  retries. There is no get-then-set path. Every Redis error, unexpected reply or unreadable
+  record rejects the operation; nothing falls back to memory. The callback's state object is
+  frozen (replacing a map throws), and a returned map is loaded whole before it is copied out.
   Each command has the store's own deadline (5 s by default, `commandTimeoutMs` or
   `RELAY_REDIS_COMMAND_TIMEOUT_MS`, 1 to 60000): a command that has not settled by then
-  rejects, so one hung connection cannot block the transactions queued behind it.
+  rejects, so one hung connection cannot block the transactions queued behind it. (Earlier
+  builds kept one snapshot under `relay:push-state`; that key is no longer read. Nothing was
+  deployed on it.)
 
-`RELAY_REDIS_URL=redis://…` or `rediss://…` selects the Redis store. The store is written
-against a one-method interface (`RedisCommands.send(command)`), and **no Redis client package
-is a dependency of this app**.
-
-**The shipped entry points cannot use Redis yet.** `src/server.ts` (`pnpm start`) and
-`api/index.ts` (Vercel) call `productionRelay()` with no client, so with `RELAY_REDIS_URL` set
-they refuse to start, and without it they use the in-memory store. Using Redis today means
-writing your own entry that adds a client dependency (vetted with `pnpm run check:packages`)
-and passes a connector to `productionRelay`, which keeps the `NODE_ENV=production` gate and
-still refuses an injected transport:
-
-```ts
-import Redis from "ioredis"; // not a dependency of this app: your entry adds it
-import { productionRelay } from "./src/config.js";
-
-const relay = productionRelay(process.env, {
-  redis(url) {
-    const client = new Redis(url.href, { commandTimeout: 5_000, maxRetriesPerRequest: 1 });
-    client.on("error", () => {});
-    return { send: ([name, ...args]) => client.call(name, ...args), close: () => client.disconnect() };
-  },
-});
-await relay.checkStore(); // rejects unless Redis answers PING
-```
+`RELAY_REDIS_URL=redis://…` or `rediss://…` selects the Redis store. Both shipped entry points
+(`src/server.ts`, `pnpm start`, and `api/index.ts`, Vercel) pass `ioredisConnector()` from
+`src/redis-client.ts` to `productionRelay`, so setting the variable is enough. The connector
+(ioredis 5) takes host, port, user name, password and a numeric database from the URL field by
+field; a query string or a non-numeric path is refused, so the URL cannot switch on other
+client options. `rediss://` always means TLS with the platform CA store and host name
+verification (an IP-literal host sends no SNI name and is verified against the IP). A command
+waits for at most one reconnection before it rejects, and the store's deadline bounds it too;
+commands in flight when a connection drops reject (503) rather than being resent. A `READONLY`
+reply, which follows a failover that left the socket on a replica, makes the client reconnect
+so that writes reach the new primary. Connection errors are logged once per outage as
+`Relay Redis connection error (<code>)`, with only an all-capitals error code such as
+`ECONNREFUSED`, and `Relay Redis connection restored` once it is back; the URL, the password
+and the error text are never logged. `RELAY_REDIS_PREFIX` (1 to 64 of `A-Z a-z 0-9 : _ -`,
+default `relay:`) separates deployments, for example staging and production, that share one
+Redis database. Embedders may still pass their own connector to `productionRelay` (the store
+needs one method, `RedisCommands.send(command)`).
 
 Once `RELAY_REDIS_URL` is set the relay uses Redis or does not start: a malformed URL, a
 malformed `RELAY_REDIS_COMMAND_TIMEOUT_MS`, a missing client, a client that cannot be
@@ -275,9 +280,8 @@ makes replay checks and push routes fail (401 or 503), never pass; a webhook del
 meets the outage is answered 503 so its sender retries. This includes a Solid delivery on a
 topic with a stored `sender`: a failure of the sender token's DPoP replay reservation is
 answered 503, not 401, and reserves nothing, so the retry is processed. The same holds for the
-access-token DPoP check on push routes (the device-proof check still answers 401). The key prefix (`relay:`) is a
-constructor option only, so two deployments must not share one Redis database through the
-environment-configured store.
+access-token DPoP check on push routes (the device-proof check still answers 401). Two
+deployments sharing one Redis database must set different `RELAY_REDIS_PREFIX` values.
 
 **A failed write may have been applied.** When the reply to a command is lost (the store's
 deadline, a dropped connection), Redis may already have run it; the store reports failure and
@@ -298,49 +302,34 @@ does not guess. What that means for a client that then retries:
   state before treating such an answer as a failure.
 
 Operating Redis for this store: use `maxmemory-policy noeviction` (an evicted reservation
-reopens its replay window; an evicted snapshot drops every registration), prefer `rediss://`
-with authentication because the snapshot holds push tokens and device keys, and enable
+reopens its replay window; an evicted record drops a registration or installation), prefer
+`rediss://` with authentication because the records hold push tokens and device keys, and enable
 persistence if registrations should survive a Redis restart. Expiry follows the Redis clock.
 Replication is asynchronous: a failover can lose a reservation written just before it and
-reopen that replay window, and can lose the latest snapshot commit.
+reopen that replay window, and can lose the latest commit.
 
-**Capacity: small deployments only.** All push state is one JSON snapshot that every
-transaction reads and parses in full and rewrites in full on change, and one webhook delivery
-runs two transactions (a push route two to four; each process also sweeps once a minute).
-The cost grows linearly with the number of installations. Measured in review at the
-admission limit of 10,000 installations (one registration with three topics each): a 17 MB
-snapshot and about 93 ms of blocked event loop per transaction, before the transfer from
-Redis, which is roughly 34 MB read, 200 ms blocked and at most about five webhooks a second
-per process, with SSE heartbeats and other requests stalled behind it. So the 10,000 limit is
-an admission cap, not a supported load. Scaling those figures linearly (about 1.7 kB and
-9 µs per installation; an estimate, not a measurement), a few hundred installations stay
-under 1 MB and a few milliseconds per transaction. Plan for that order of size, and treat
-anything in the thousands as needing the per-entity key layout (one key per installation and
-registration) that this store does not have yet. The in-memory store clones the same state
-per transaction, without the transfer.
+**Capacity.** Measured on a busy 4-core machine (load average about 5; Redis 7.0 on the same
+host over a Unix socket; the shipped ioredis connector) at the admission limit of 10,000 installations, each with one registration
+of three topics: 16.7 MB of records (9.7 MB registrations, 7.0 MB installations).
 
-Not shared, even with Redis: SSE registrations, streams and replay buffers; the push delivery
-queue and its rate-limit history (so the 10/minute and 60/hour limits apply per process);
-provider auth pauses.
+| Path | Records moved | Wall time per operation |
+| --- | --- | --- |
+| Webhook delivery (two transactions, one registration and its installation) | 2 | about 0.4 to 0.7 ms |
+| Push route transaction, or the minute sweep (expiry scans both collections) | all | about 150 to 190 ms, 130 to 175 ms of it CPU |
 
-`createRelayOutboundFetch({ allowLoopbackForTests: true })` is only for test harnesses.
-Both deployment entries require `NODE_ENV=production` and reject transport overrides;
-they always build the production guard themselves. No environment setting enables loopback.
-Keep tokens, WebIDs, URLs and payloads out of logs.
-
-Replay buffers retain events for 15 minutes, up to 1000 events/4 MiB per registration;
-slow SSE clients are disconnected after 4 MiB of queued data. There are at most 1000
-registrations and four streams per registration. Signature fingerprints are retained until
-their acceptance window ends; exhaustion at 10,000 live fingerprints returns 429. Replay
-buffer eviction/restart can lose hints, so SDK consumers must reconcile on `resync`.
-
-**Deployment constraint:** by default all state is in memory, and SSE state always is. Use
-one AWS process, or route every request for a registration to the same warm Vercel instance.
-Ordinary multi-instance Vercel routing/cold starts do not preserve SSE registrations; function
-duration limits also end SSE connections. With the Redis store, replay protection and push
-state are shared across processes; SSE still needs sticky routing. The SDK
-rediscover/register/subscribe path recovers from terminal stream failures; native EventSource
-retries retain Last-Event-ID while the same registration survives.
+The webhook path no longer depends on the number of installations: it reads one registration
+and one installation, treats an expired registration as absent and leaves its removal to the
+sweep. The push routes (installation create, activate, refresh and delete; registration put,
+rotate and delete) and the sweep still read both collections whole, because expiry, the
+admission limits and the four-registrations-per-installation check scan them; each route runs
+two to four such transactions. At 10,000 installations that is roughly 0.3 to 0.8 s of mostly
+blocked event loop per push route call and 0.2 s per process per minute for the sweep, so the
+admission cap of 10,000 is fine for webhook traffic but push-route churn at that size should
+stay at a few calls a second per process. The cost of those paths grows linearly (about
+15 to 19 µs per installation per transaction); 2,000 installations keep them under 40 ms.
+The whole-snapshot layout this replaced measured about 93 ms of CPU per transaction at the
+same size on every path, webhooks included.
+The in-memory store clones the whole state per transaction, without the transfer.
 
 ## Testing
 
@@ -358,7 +347,10 @@ pnpm --filter @jeswr/app-notification-relay run test:e2e
 `typecheck` also checks `test/**` (`tsconfig.test.json`, no emit), though not yet the
 `src/**/*.test.ts` files.
 
-- `test` runs `test:unit`, everything under `src/**/*.test.ts`, with 100% coverage enforced.
+- `test` runs `test:unit`: everything under `src/**/*.test.ts`, with 100% coverage enforced,
+  then `test:redis-routes`, which reruns the push route, inbox, device-proof and validation
+  suites with `RELAY_TEST_STORE=redis` so every route callback runs on the sharded store over
+  the fake Redis.
 - `test:redis-live` requires `redis-server` on `PATH` and permission to open a temporary
   Unix socket. A missing executable fails the run. CI also checks that the live contract
   actually ran and that no case was skipped.
@@ -378,5 +370,6 @@ The integration test drives a memory LWS change through a signed webhook,
 a local HTTP listener and Node's native EventSource into a normalized ChangeEvent.
 `test/store-contract.ts` is one `RelayStore` contract run against the in-memory store, against
 two `RedisRelayStore` instances over an in-process fake Redis (`test/fake-redis.ts`), and,
-when a `redis-server` binary is on `PATH`, against two connections to a real throwaway Redis
+when a `redis-server` binary is on `PATH`, against two connections to a real throwaway Redis,
+once with the test RESP client and once through the shipped ioredis connector
 (`src/redis-live.test.ts`, optional only during `test:unit`).

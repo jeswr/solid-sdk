@@ -22,6 +22,8 @@ import {
 
 export type {
   ClientTransportOptions,
+  InboxDiscovery,
+  InboxDiscoveryOptions,
   InboxNotification,
   InboxPage,
   InboxReader,
@@ -33,6 +35,7 @@ export type {
 } from "solid-agent-notify/client";
 
 export {
+  createInboxDiscovery,
   createNotifyFetch,
   /** The one direct-child rule for inbox members and other LDP container children. */
   isInboxChild,
@@ -223,8 +226,10 @@ export async function createInboxManager(
     throw new TypeError("maxItems must be an integer from 0 to 500");
   }
   const roots = [...storageRoots];
+  // The session WebID partitions the reader's discovery cache by account (int10 615-F4).
   const reader = createInboxReader({
     ...transport,
+    webId,
     ownStorageRoots: roots,
     maxItems: MAX_INBOX_ITEMS,
   });

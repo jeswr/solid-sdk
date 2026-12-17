@@ -5,7 +5,12 @@ import { afterEach, expect, test, vi } from "vitest";
 import { epoch, event, storage, vector } from "../test/fixtures.js";
 import { pushFixture } from "../test/push-fixtures.js";
 import { issuer, webid } from "../test/resource-fixtures.js";
-import type { Installation, PushRegistration, PushTopic } from "./push-state.js";
+import {
+  expireRegistrations,
+  type Installation,
+  type PushRegistration,
+  type PushTopic,
+} from "./push-state.js";
 import { createRelay } from "./relay.js";
 
 const active: ReturnType<typeof createRelay>[] = [];
@@ -341,6 +346,10 @@ test("drops expired topics and registrations, and never pushes to inactive insta
   expect(f.send).not.toHaveBeenCalled();
   f.time(epoch + 30 * 86_400_000);
   expect((await f.deliver()).status).toBe(404);
+  // The webhook path reads one registration and never sweeps; the expired one reads as absent
+  // until the minute sweep (or a push route) removes it with its installation.
+  expect((await f.state()).registrations.has("account")).toBe(true);
+  await f.store.transaction((state) => expireRegistrations(state, epoch + 30 * 86_400_000));
   expect((await f.state()).installations.size).toBe(0);
 });
 
@@ -529,8 +538,13 @@ test("rechecks expiry, installation and subscription bindings after asynchronous
     "registration-expiry",
   ]) {
     await original((state) => {
-      state.installations = structuredClone(baseline.installations);
-      state.registrations = structuredClone(baseline.registrations);
+      for (const [key, map] of [
+        ["installations", state.installations],
+        ["registrations", state.registrations],
+      ] as const) {
+        map.clear();
+        for (const [id, entry] of baseline[key]) map.set(id, structuredClone(entry) as never);
+      }
     });
     f.time(epoch);
     const reserve = f.store.insertIfAbsent.bind(f.store);

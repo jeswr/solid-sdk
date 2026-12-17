@@ -55,11 +55,16 @@ export type NotifyAction = (
 
 /**
  * Read the PodAuthProvider's fetch and actor. Reset the inbox cache whenever session identity
- * changes, including logout/login as the same account. Options describe recipients, not the sender.
+ * changes, including logout/login as the same account. `clock`, `recipientProtocol`,
+ * `pinningFetch` and the transport policy (`devLoopback`, `dnsLookup`, `ownStorageRoots`,
+ * `ownInboxUrl`) are all forwarded to the notifier.
  */
 export function useNotify(options: Omit<NotifyOptions, "fetch" | "webId"> = {}): NotifyAction {
   const { fetch, identity } = usePodAuth();
-  const { clock, recipientProtocol, pinningFetch } = options;
+  const { clock, recipientProtocol, pinningFetch, devLoopback, dnsLookup, ownInboxUrl } = options;
+  // Callers often pass a fresh array literal; key the session on its contents (int10 615-F7).
+  const rootsKey =
+    options.ownStorageRoots === undefined ? undefined : JSON.stringify(options.ownStorageRoots);
   const active = useRef<object | null>(null);
   const state = useMemo(() => {
     const session = {};
@@ -76,6 +81,10 @@ export function useNotify(options: Omit<NotifyOptions, "fetch" | "webId"> = {}):
           clock,
           recipientProtocol,
           pinningFetch: pinningFetch === undefined ? undefined : scoped(pinningFetch),
+          devLoopback,
+          dnsLookup,
+          ownInboxUrl,
+          ownStorageRoots: rootsKey === undefined ? undefined : (JSON.parse(rootsKey) as string[]),
         })
       : null;
     const action: NotifyAction = async (agentWebId, activity) => {
@@ -84,7 +93,17 @@ export function useNotify(options: Omit<NotifyOptions, "fetch" | "webId"> = {}):
       return notify(agentWebId, { ...activity, actor });
     };
     return { session, action };
-  }, [fetch, identity, clock, recipientProtocol, pinningFetch]);
+  }, [
+    fetch,
+    identity,
+    clock,
+    recipientProtocol,
+    pinningFetch,
+    devLoopback,
+    dnsLookup,
+    ownInboxUrl,
+    rootsKey,
+  ]);
   // Only committed renders may activate a session. Revoke it on replacement or unmount.
   useLayoutEffect(() => {
     active.current = state.session;

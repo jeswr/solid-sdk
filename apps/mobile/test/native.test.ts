@@ -859,6 +859,52 @@ describe("mobile CI emulator guardrails", () => {
   });
 });
 
+// AUTHORED-BY Claude Opus 5.5
+describe("mobile CI triggers (sst-fe8d)", () => {
+  const paths = (workflow: string, event: string) =>
+    workflow
+      .match(new RegExp(`^ {2}${event}:\\n[\\s\\S]*?(?=^ {2}\\w)`, "m"))?.[0]
+      .match(/^ {6}- "([^"]+)"$/gm)
+      ?.map((line) => line.trim().slice(3, -1)) ?? [];
+
+  test("native export inputs start the real-suite emulator run on pull requests", () => {
+    const pr = paths(read("../../.github/workflows/mobile-real-suite.yml"), "pull_request");
+    for (const path of [
+      "apps/mobile/**",
+      "packages/suite-native/**",
+      "packages/pod-auth/**",
+      "apps/suite/package.json",
+      "apps/suite/scripts/build-native.mjs",
+      "apps/suite/scripts/stage-native.mjs",
+      "apps/suite/scripts/check-native.mjs",
+      "apps/suite/scripts/csp-hashes.mjs",
+      "apps/suite/src/lib/native/**",
+      ".github/workflows/mobile-real-suite.yml",
+    ])
+      expect(pr).toContain(path);
+    // Focused: an ordinary suite change waits for main or manual dispatch.
+    expect(pr).not.toContain("apps/suite/**");
+    expect(pr).not.toContain("pnpm-lock.yaml");
+  });
+
+  test("a csp-hashes change starts the mobile workflow and its native jobs", () => {
+    const workflow = read("../../.github/workflows/mobile.yml");
+    for (const event of ["pull_request", "push"])
+      expect(paths(workflow, event)).toContain("apps/suite/scripts/csp-hashes.mjs");
+    const scope = workflow.match(/^ {2}scope:\n[\s\S]*?(?=^ {2}android:)/m)?.[0] ?? "";
+    const runDiff = scope.slice(scope.lastIndexOf("git diff --quiet"));
+    expect(runDiff.slice(0, runDiff.indexOf("; then"))).toContain(
+      "apps/suite/scripts/csp-hashes.mjs",
+    );
+  });
+
+  test("runs the Android JVM unit tests through Gradle", () => {
+    const workflow = read("../../.github/workflows/mobile.yml");
+    const android = workflow.match(/^ {2}android:\n[\s\S]*?(?=^ {2}android-e2e:)/m)?.[0] ?? "";
+    expect(android).toMatch(/\.\/gradlew [^\n]*\btestDebugUnitTest\b/);
+  });
+});
+
 describe("mobile CI iOS fixture guardrails", () => {
   const workflow = read("../../.github/workflows/mobile.yml");
   const job = workflow.match(/^ {2}ios-e2e:\n[\s\S]*?(?=^ {2}[\w-]+:|$(?![\s\S]))/m)?.[0] ?? "";
@@ -918,8 +964,14 @@ describe("mobile CI iOS fixture guardrails", () => {
     expect(job).toContain("version >= (16,)");
     expect(job).toContain("['simctl', 'bootstatus', udid, '-b']");
     expect(job).toContain("timeout: 240000");
-    expect(job).toContain("timeout-minutes: 6");
+    expect(job).toContain("timeout-minutes: 9");
     expect(job.indexOf("bootstatus")).toBeLessThan(job.indexOf("run sync:ios"));
+    // sst-3090: Safari's first launch happens before the fixture test, and never fails the step.
+    const warm = job.indexOf("['simctl', 'launch', udid, 'com.apple.mobilesafari']");
+    expect(warm).toBeGreaterThan(job.indexOf("bootstatus"));
+    expect(warm).toBeLessThan(job.indexOf("run sync:ios"));
+    expect(job).toContain("['simctl', 'terminate', udid, 'com.apple.mobilesafari']");
+    expect(job).toContain("Safari warm-up skipped");
     // biome-ignore lint/suspicious/noTemplateCurlyInString: Literal GitHub Actions expression.
     expect(job).toContain("TEST_DESTINATION: ${{ steps.simulator.outputs.destination }}");
   });
@@ -966,22 +1018,59 @@ describe("bundled-mode wiring (MOB-P3 E4, E5)", () => {
     );
     const serve = intercept.indexOf("bundled.serve(");
     expect(serve).toBeGreaterThan(-1);
-    expect(intercept.indexOf("BundledServer.isNativeFilePath(")).toBeLessThan(serve);
+    expect(intercept.indexOf("BundledServer.nativeFileAction(")).toBeLessThan(serve);
     expect(
       intercept.indexOf("return super.shouldInterceptRequest(view, request);"),
     ).toBeGreaterThan(serve);
     expect(client).toContain('getAssets().open("public/route-manifest.json")');
     expect(client).toContain("if (isDocumentRequest(request)) return forbidden();");
     // Capacitor's local server answers http://localhost too; only the exact app origin is served.
-    expect(
-      intercept.indexOf("isOtherLocalOrigin(request.getUrl())) return forbidden();"),
-    ).toBeLessThan(intercept.indexOf("BundledServer.isNativeFilePath("));
-    expect(
-      intercept.indexOf("isOtherLocalOrigin(request.getUrl())) return forbidden();"),
-    ).toBeGreaterThan(-1);
+    expect(intercept.indexOf("isOtherLocalOrigin(url)) return forbidden();")).toBeLessThan(
+      intercept.indexOf("BundledServer.nativeFileAction("),
+    );
+    expect(intercept.indexOf("isOtherLocalOrigin(url)) return forbidden();")).toBeGreaterThan(-1);
     const activity = read("android/app/src/main/java/org/jeswr/suite/MainActivity.java");
     expect(activity).toMatch(
       /client = new SuiteWebViewClient\(bridge\);\s*\} catch \(RuntimeException e\) \{/,
+    );
+  });
+
+  test("Android refuses device-file documents in remote mode too (sst-gths review)", () => {
+    const client = read("android/app/src/main/java/org/jeswr/suite/SuiteWebViewClient.java");
+    const intercept = client.slice(
+      client.indexOf("public WebResourceResponse shouldInterceptRequest("),
+      client.indexOf("public boolean shouldOverrideUrlLoading("),
+    );
+    // The decision is not gated on bundled mode; only SANDBOX (bundled) serves the file itself.
+    expect(intercept).toMatch(
+      /switch \(BundledServer\.nativeFileAction\(url\.getPath\(\), isLocalHost\(url\), bundled != null,\s*isDocumentRequest\(request\)\)\) \{\s*case REFUSE:\s*return forbidden\(\);/,
+    );
+    const override = client.slice(client.indexOf("public boolean shouldOverrideUrlLoading("));
+    expect(override).toContain(
+      "if (isLocalHost(url) && BundledServer.isNativeFilePath(url.getPath())) return true;",
+    );
+    expect(override).not.toContain(
+      "bundled != null && isLocal(url) && BundledServer.isNativeFilePath",
+    );
+  });
+
+  test("Android deep links navigate only once the shell is hardened (sst-gths review)", () => {
+    const activity = read("android/app/src/main/java/org/jeswr/suite/MainActivity.java");
+    const load = activity.slice(
+      activity.indexOf("protected void load()"),
+      activity.indexOf("/** Reopening the task from Recents"),
+    );
+    // ready is the last statement of load(), after the hardened first load.
+    expect(load).toMatch(
+      /webView\.loadUrl\(start != null \? start : bridge\.getAppUrl\(\)\);\s*ready = true;\s*\}\s*$/,
+    );
+    expect(load.match(/ready = true/g)).toHaveLength(1);
+    expect(load).toContain(
+      "restored || launchedFromHistory(getIntent()) ? null : deepLink(getIntent())",
+    );
+    expect(activity).toContain("Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY");
+    expect(activity).toMatch(
+      /super\.onNewIntent\(intent\);\s*if \(!ready \|\| bridge == null \|\| bridge\.getWebView\(\) == null\) return;/,
     );
   });
 

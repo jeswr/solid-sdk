@@ -1,9 +1,11 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5
 import { createServer } from "node:http";
 import { productionRelay } from "./config.js";
+import { ioredisConnector } from "./redis-client.js";
 
-const relay = productionRelay();
+const relay = productionRelay(process.env, { redis: ioredisConnector() });
 try {
   // A configured shared store that does not answer stops startup before a listener opens.
   await relay.checkStore();

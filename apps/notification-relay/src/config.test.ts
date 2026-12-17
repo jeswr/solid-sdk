@@ -123,7 +123,7 @@ test("a set RELAY_REDIS_URL never falls back to the in-memory store", () => {
   expect(connect).not.toHaveBeenCalled();
   const url = "redis://:hunter2@redis.example";
   const production = { ...env, NODE_ENV: "production", RELAY_REDIS_URL: url };
-  // Neither deployment entry bundles a client, so both refuse the variable until one is supplied.
+  // Without a connector (the shipped entries pass ioredisConnector) both refuse the variable.
   for (const start of [() => configuredRelay(production), () => productionRelay(production)])
     expect(start).toThrow("RELAY_REDIS_URL is set but no Redis client was supplied to the relay");
   expect(() =>
@@ -176,6 +176,24 @@ test("RELAY_REDIS_COMMAND_TIMEOUT_MS sets the store's own command deadline", asy
   } finally {
     vi.useRealTimers();
   }
+});
+
+test("RELAY_REDIS_PREFIX separates deployments sharing one Redis database", async () => {
+  const redis = { ...env, RELAY_REDIS_URL: "redis://redis.example" };
+  const connect = vi.fn();
+  for (const value of ["", "a b", "x".repeat(65), "relay{x}", "é"])
+    expect(() =>
+      configuredRelay({ ...redis, RELAY_REDIS_PREFIX: value }, { redis: connect }),
+    ).toThrow("Invalid RELAY_REDIS_PREFIX");
+  expect(connect).not.toHaveBeenCalled();
+  const fake = createFakeRedis();
+  const relay = configuredRelay(
+    { ...redis, RELAY_REDIS_PREFIX: "staging:relay-1_" },
+    { redis: () => ({ send: fake.redis.send, close: vi.fn() }) },
+  );
+  await relay.invalidatePush({ installationId: "missing", tokenVersion: 0 });
+  expect(fake.log.at(-1)?.[1]).toMatch(/^staging:relay-1_/u);
+  relay.close();
 });
 
 test("a relay that fails to start after connecting releases its Redis connection", () => {

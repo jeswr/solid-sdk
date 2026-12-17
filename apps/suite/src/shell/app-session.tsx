@@ -3,6 +3,7 @@
 "use client";
 import { Button, Toaster } from "@jeswr/suite-ui";
 import { type ComponentType, Fragment, type ReactNode, Suspense } from "react";
+import { NativeOfflineNotice, nativeTarget } from "@/components/native-offline-notice";
 import { type PodSession, PodSessionProvider } from "@/lib/session/pod-session";
 import { AppSessionGuard, PodSessionGate, useAppShell } from "./app-frame";
 
@@ -29,11 +30,15 @@ function SessionGate({ name, className, signedOut, retry, children }: AppSession
       signedOut={
         <div className={className} role="status">
           <h1>Sign in to open your {name}</h1>
-          {/* Under the shell a signed-out page is not a preview: offer the way back in (#620 F13). */}
-          {shell ? (
-            <p>
-              <a href="/signin">Sign in</a>
-            </p>
+          {/* Under the shell a signed-out page is not a preview: offer the way back in (#620 F13).
+              The native app signs in on its own /signin, so its entry is no dead end (sst-94cf). */}
+          {shell || nativeTarget() ? (
+            <>
+              <NativeOfflineNotice live={false} />
+              <p>
+                <a href="/signin">Sign in</a>
+              </p>
+            </>
           ) : (
             signedOut
           )}

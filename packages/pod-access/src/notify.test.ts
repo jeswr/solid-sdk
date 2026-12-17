@@ -133,11 +133,11 @@ test("wraps inbox discovery and reading, and classifies each real builder round-
   });
   let tick = 0;
   // A strictly increasing clock makes the reader's newest-first order deterministic. The
-  // reader shares it so inbox discovery is shared with the notifier.
+  // reader shares it and the session WebID, so inbox discovery is shared with the notifier.
   const clock = () => Date.UTC(2026, 10, 11) + 1_000 * tick++;
   const notify = createNotify({ fetch, clock, webId });
   for (const draft of drafts) await notify(webId, { ...draft, actor: webId });
-  const reader = createInboxReader({ fetch, clock });
+  const reader = createInboxReader({ fetch, clock, webId });
   expect(await reader.inbox(webId)).toBe(inbox);
   const notifications = await reader.list(inbox);
   expect(notifications.map(notificationKind)).toEqual([
@@ -368,6 +368,26 @@ test("surfaces forbidden marker writes and notification deletes", async () => {
   await expect(box.markRead(item)).rejects.toThrow("403");
   await expect(box.dismiss(item)).rejects.toThrow("403");
   expect(fetch.mock.calls.slice(1).map(([, init]) => init?.method)).toEqual(["PUT", "DELETE"]);
+});
+
+test("the manager's discovery cache is partitioned by the session WebID", async () => {
+  const { createInboxManager } = await import("./notify.js");
+  const fetch = vi
+    .fn<typeof globalThis.fetch>()
+    .mockImplementation(async () =>
+      rdf(`<${owner}> <http://www.w3.org/ns/ldp#inbox> <${ownInbox}>.`),
+    );
+  vi.stubGlobal("fetch", fetch);
+  try {
+    // The bare global fetch names no session, so only the forwarded WebID lets two managers
+    // for the same account share discovery; without it each would read the profile again.
+    const options = { fetch: globalThis.fetch, webId: owner, storageRoots: ["https://8.8.8.8/"] };
+    expect(await createInboxManager(options)).not.toBeNull();
+    expect(await createInboxManager(options)).not.toBeNull();
+    expect(fetch).toHaveBeenCalledOnce();
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });
 
 test("pins the owner's storage roots and transport before async discovery", async () => {

@@ -12,6 +12,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
+    "test:css": "node scripts/test-css.mjs",
     "test:e2e": "bash scripts/test-e2e.sh"
   },
   "dependencies": {
