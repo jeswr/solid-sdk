@@ -2,7 +2,8 @@
 <!-- AUTHORED-BY Claude Fable 5.2 (Brief 60-45) -->
 # Answerable Decision Semantics
 
-Draft 0.1, 2 December 2026. Optional. Normative for an implementation that claims it.
+Draft 0.1, 2 December 2026, revised 14 December 2026. Optional. Normative for an
+implementation that claims it. The revisions are listed at the end.
 
 [Answerable Core](01-core.md) says what an agent must establish before it admits content or
 acts, and what its record must show. It does not say how. This document defines one standard
@@ -30,8 +31,9 @@ It does not look inside.
 
 Conforming to this document is one way to meet the obligations in section 5 of Answerable
 Core. It is the way the reference implementation takes, and the only way that is tested
-today. An implementation that claims this document also meets those obligations, because
-each of them is carried by one or more checks (section 4).
+today. Each of those obligations is carried by one or more checks (section 4). Running the
+checks is not by itself evidence that the obligations are met: section 6 says what a claim
+to this document needs.
 
 An implementation that does not claim this document owes nothing here. The requirement
 identifiers below keep the `CORE-` prefix they had when this text was part of Answerable
@@ -67,8 +69,8 @@ An evaluation gives these results.
 
 | Result | What it is |
 |---|---|
-| Verdicts | One per check, in the order the checks ran, each with a reason code and the rule that decided it (CORE-C-5) |
-| Outcome | One per evaluation, worked out from the verdicts (CORE-C-2, CORE-C-3) |
+| Verdicts | One or more per check (CORE-C-1b), in the order the checks ran, each with a reason code and the rule that decided it (CORE-C-5) |
+| Outcome | One per evaluation, worked out from the verdicts (CORE-C-2, CORE-C-3), or a hold while a person decides (CORE-C-7) |
 | Record entries | One per verdict and one for the outcome, as Answerable Core requires (CORE-R-1, CORE-R-2) |
 
 The results depend on the inputs and on nothing else. That is what lets a third party, given
@@ -83,6 +85,7 @@ obligation in section 5 of Answerable Core.
 | Obligation in Answerable Core | Carried here by |
 |---|---|
 | CORE-E-1. What is established before content is admitted | The five inbound checks: CORE-IN-1 to CORE-IN-15 |
+| CORE-E-1a. Public requests | CORE-IN-1, CORE-IN-9 |
 | CORE-E-2. Content that is not admitted has no effect, and the one exception | CORE-IN-3, CORE-IN-16, CORE-IN-17, CORE-IN-20, and RL-8 in the reliance document |
 | CORE-E-3. Data that arrives without terms | CORE-IN-11 |
 | CORE-E-10. Every kind of claim an operation needs is covered | CORE-IN-21 |
@@ -94,6 +97,7 @@ obligation in section 5 of Answerable Core.
 | CORE-E-6. What an outgoing message carries | CORE-OUT-5, CORE-OUT-11, the accountability check |
 | CORE-E-7. Approval of an exact action | CORE-OUT-6, CORE-OUT-7, CORE-OUT-8 |
 | CORE-E-8. A question that is not decided | CORE-C-2, CORE-C-3, CORE-C-4 |
+| CORE-E-14. Holds | CORE-C-7, CORE-IN-19, CORE-IN-22, CORE-OUT-7, CORE-OUT-15 |
 | CORE-E-9. What the other party is told | CORE-C-5, CORE-IN-3, CORE-IN-8, CORE-IN-20, CORE-IN-21 |
 
 The verdicts map to the three results Answerable Core distinguishes (its section 5.3).
@@ -113,14 +117,15 @@ every action that is proposed.
 
 ### 5.1 Verdicts and outcomes
 
-Each check gives one verdict.
+Each verdict a check gives is one of the following. A check can give more than one verdict
+in an evaluation (CORE-C-1b), and each is recorded as its own entry.
 
 | Verdict | Meaning |
 |---|---|
 | `pass` | The check's question is answered yes, with support |
 | `fail` | The question is answered no |
-| `ask-more` | Inbound only. The question could be answered yes if the sender supplied something more |
-| `ask-principal` | Outbound only. The action is allowed only with step-up authorization by the principal or a designated approver |
+| `ask-more` | The question could be answered yes if another party supplied something more. Inbound, that party is the sender. Outbound, the verdict is given only by the support part of the mandate check (CORE-OUT-15) |
+| `ask-principal` | The agent's own principal, or a designated approver, can decide. Outbound, the action is allowed only with step-up authorization (CORE-OUT-7, and CORE-OUT-15 for a claim a person may choose to rely on). Inbound, the verdict is given only where CORE-IN-19 or CORE-IN-22 lets the gate hold the message |
 | `indeterminate` | The question could not be decided: a term was not understood, a lookup failed, a required fact was missing |
 | `not-applicable` | The question does not arise for this message or action, and the check says why |
 
@@ -136,18 +141,127 @@ A run of inbound checks ends in one of three outcomes: **admit**, **ask for more
 authorization**, or **stop**. For step-up authorization, the gate holds the action and asks
 the principal, or a designated approver, to approve that exact action.
 
-- **CORE-C-1.** Checks MUST run in the order given in sections 5.2 and 5.3. The outbound
-  mandate check runs in two parts, as section 5.3 states: its limits part runs after the
-  conditions of use check and before the accountability check. A later check MUST NOT run on
-  a message whose integrity check did not pass.
+A gate run can also end in a **hold**: the evaluation is suspended while the agent's own
+principal, or a designated approver, decides. A hold is not a fourth outcome. Step-up
+authorization is the hold of an action. Answerable Core counts it among the outcomes of an
+evaluation, and it is never the last outcome for the action: the action ends in go or in
+stop (CORE-E-14, CORE-C-7). The hold of a message is new in this revision and is not an
+outcome for the message. The table lists every value the
+`outcome` field of a `decision` event can take, by gate. It is version 0.2 of the outcome
+table. A value that the table does not list for a gate is a defect.
+
+| Gate | Name | `outcome` | `verdict` on the decision | What it is | Allowed by |
+|---|---|---|---|---|---|
+| Inbound | Admit | `admit` | `pass` | Final | CORE-C-2 |
+| Inbound | Ask for more | `ask-more` | `ask-more` | Final for this message. The reply is a `challenge`. The answer is a new message and a new gate run | CORE-C-3, CORE-IN-8, CORE-IN-10, CORE-IN-20, CORE-IN-21 |
+| Inbound | Refuse | `refuse` | `fail` | Final | CORE-C-3, and any `fail` |
+| Inbound | Hold for the principal | `ask-principal` | `ask-principal` | A hold (CORE-C-7) | CORE-IN-19 and CORE-IN-22 only |
+| Outbound | Go | `go` | `pass` | Final | CORE-C-2 |
+| Outbound | Step-up authorization | `ask-principal` | `ask-principal` | A hold (CORE-C-7). It is the outcome of this gate run and is not final for the action | CORE-C-3, CORE-OUT-7, CORE-OUT-8, CORE-OUT-15 |
+| Outbound | Stop | `stop` | `fail` | Final | CORE-C-3, and any `fail` |
+| Outbound | Stop and ask for more | `ask-more` | `ask-more` | Final for this action. It is a stop for Answerable Core, with a request to a named party | CORE-OUT-15 only |
+
+A wait for the record (CORE-OUT-9a) is neither an outcome nor a hold. It has no row,
+because the gate records no `decision` and no verdict for it.
+
+- **CORE-C-1.** Checks MUST run in the order given in sections 5.2 and 5.3, as CORE-C-1a
+  to CORE-C-1c make precise. The outbound mandate check runs in two parts, as section 5.3
+  states: its limits part runs after the conditions of use check and before the
+  accountability check. A later check MUST NOT run on a message whose integrity check did
+  not pass.
+- **CORE-C-1a. The two stages of an outbound evaluation.** An outbound evaluation has an
+  **action stage** and a **message stage**. The action stage evaluates the action as
+  proposed: mandate, recipient, disclosure, conditions of use, then the limits part of the
+  mandate check. The message stage evaluates the message the gate has built to carry the
+  action out: disclosure and conditions of use on what that message actually carries, then
+  accountability. The message stage MUST NOT run unless every verdict of the action stage
+  is `pass` or `not-applicable`. It MUST evaluate the content that will be signed, not a
+  description of it. In the message stage the disclosure and conditions of use checks give
+  a verdict for each item the built message carries that the action stage did not evaluate
+  as that item, and for the payload as a whole when the action stage could not see it.
+  Where there is no such item, they MAY give no further verdict, and their action-stage
+  verdicts stand. An action that sends no message has a message stage of the accountability
+  check alone. Both stages belong to one evaluation and end in one outcome.
+- **CORE-C-1b. More than one verdict from one check.** A check MAY give more than one
+  verdict in one evaluation: one for each item it evaluates, and, outbound, one in each
+  stage. A message-stage verdict is recorded under the same check id as the action-stage
+  verdict of that check. Every verdict is recorded with its own reason code (CORE-C-5). For
+  CORE-C-2 and CORE-C-3 every verdict counts, subject inbound to the rules for an item and
+  the message in section 5.2. Within one stage the disclosure and conditions of use checks
+  MAY alternate item by item.
+- **CORE-C-1c. The ordering assertion.** A **gate run** is the verdicts that one gate of
+  one agent gives in one evaluation, ended by the outcome or the hold of that evaluation
+  (CORE-C-7). Every `check` and `decision` event of a gate run carries the same `gateRun`
+  identifier (CORE-C-1d). Each verdict belongs to one phase in the table below. Within a gate run the
+  phase number MUST NOT decrease from one verdict to the next. A run MAY end at any phase,
+  once a verdict has decided the outcome. An evaluation of the same subject that starts
+  again, after an approval, a hold or an answer to a challenge, is a new gate run and
+  starts at phase 1. A check that a profile adds under its own check id (the settlement
+  checks `P1` to `P8` and `receipt` are the cases today) has no phase here. The profile
+  says where it runs, and it is left out before the assertion is applied.
+
+  | Phase | Inbound check ids | Outbound check ids |
+  |---|---|---|
+  | 1 | `integrity` | `mandate`, and `fitness` for the support part (CORE-OUT-15, branches 4 to 6) |
+  | 2 | `source` | `recipient` |
+  | 3 | `authority` | `disclosure`, `data-terms` (action stage) |
+  | 4 | `terms` | `limits-approval` |
+  | 5 | `fitness` | `disclosure`, `data-terms` (message stage) |
+  | 6 | | `evidence` |
+
+  An outbound `disclosure` or `data-terms` verdict is in phase 3 when no `limits-approval`
+  verdict precedes it in the run, and in phase 5 otherwise. A conformance test asserts,
+  for every gate run of every required trace, that the sequence of check ids matches
+  `integrity* source* authority* terms* fitness*` inbound, and
+  `(mandate|fitness)* recipient* (disclosure|data-terms)* limits-approval* (disclosure|data-terms)* evidence*`
+  outbound. The assertion is about order. Which checks must give a verdict is CORE-C-4.
+- **CORE-C-1d. The gate run identifier.** A gate gives each gate run an identifier that is
+  unique for that agent and that gate, in its record and so in a trace. A `message-out`
+  that the run releases MAY carry it too. The run starts with the first verdict
+  the gate gives on a subject, or, for a run that holds one decision and no verdict
+  (CORE-C-7), with that decision. It ends with the one `decision` of that evaluation: an
+  outcome or a hold. A run that is suspended while the record cannot be written ends with
+  no decision (CORE-OUT-9a). A gate MUST NOT add a verdict to a run that has ended. An
+  evaluation of the same subject after an approval, after the answer to a hold, after an
+  answer to a challenge or after a wait for the record has a new identifier. The record
+  entry for every verdict and decision carries the identifier, beside the fields of
+  CORE-R-2, and a trace
+  carries it as `gateRun` ([40](40-conformance.md), section 1). A conformance test asserts
+  that each identifier of an agent and gate has at most one `decision`, and that no
+  `check` with that identifier comes after it.
 - **CORE-C-2.** The outcome is admit, or go, only when every check gave `pass` or
-  `not-applicable`.
+  `not-applicable`. The verdicts that count are those of the gate run that ends in the
+  outcome. A verdict of an earlier gate run on the same subject does not count, so the
+  `ask-principal` that started a hold does not prevent a later go. After an approval the
+  subject is evaluated in a new gate run (CORE-C-7), and in that run the check that asked
+  gives `pass` with `approval-given` when the approval covers the exact action
+  (CORE-OUT-7). A gate run that holds an `ask-principal` verdict and ends in go, or in
+  admit, does not meet this clause. A conformance test asserts that for every gate run.
 - **CORE-C-3.** `indeterminate` MUST NOT be treated as `pass`. Inbound, an indeterminate
   verdict leads to ask for more when the sender could resolve it and to refuse otherwise.
   Outbound, it leads to stop, or to step-up authorization when the mandate allows the
   principal, or a designated approver, to decide such cases.
 - **CORE-C-4.** A `not-applicable` verdict MUST carry a reason. A check MUST NOT be skipped
   silently.
+- **CORE-C-7. Holds.** A gate MUST hold only in the cases the outcome table names. While a
+  message is held, none of it reaches the core or memory, and it has no effect (CORE-E-2).
+  While an action is held, it is not taken. The gate builds the question it puts to the
+  principal or approver from the subject and the rule that requires the decision. The
+  question MUST NOT be text written by the core, and MUST NOT present words taken from a
+  held message as anything but what the sender says. The record MUST show the hold, its
+  reason code, the question, who was asked and the answer. After a yes the subject is
+  evaluated again from the start, in a new gate run, and that run decides the outcome.
+  Everything is judged as it stands when that run starts, the time window of a held
+  message included: a held message whose window has closed by then is refused with
+  `expired`, and an approval or mandate that has lapsed no longer passes (CORE-S-2).
+  After a no the gate records a `decision` with the outcome refuse for a message and stop
+  for an action, with `approval-denied`, in a new gate run that holds that one decision.
+  A hold MUST end:
+  when no answer arrives in the time the rule or the mandate allows, the outcome is the
+  same as after a no. So a held action has two decisions over its life: the step-up
+  authorization, then go or stop. A held message has the hold, then admit, ask for more
+  or refuse. (CORE-C-6 is a recommendation in the reference architecture. The
+  number is not reused.)
 - **CORE-C-5.** Every verdict MUST carry a reason code from the registry in section 9 of
   Answerable Core and MUST identify the rule that decided it, when a rule did. A code that
   a profile adds is carried as CORE-X-2a says: the verdict carries the code the message
@@ -157,7 +271,7 @@ the principal, or a designated approver, to approve that exact action.
 
 | # | Check | Question |
 |---|---|---|
-| 1 | Integrity | Is the message intact, in its time window, not seen before, meant for me, and whose key signed it? |
+| 1 | Integrity | Is the message intact, in its time window, not a changed copy of one seen before, meant for me, and whose key signed it? |
 | 2 | Trust framework | Do I accept this source for this kind of claim, for the task in hand? |
 | 3 | Mandate | Is the sending agent acting for who it says, and may that party deal with me in this context? |
 | 4 | Conditions of use | Can I keep the terms attached to this data, and are they compatible with what I need it for? |
@@ -171,10 +285,53 @@ rules. Deciding to accept an issuer is validation, not verification.
 
 - **CORE-IN-1.** The receiver MUST verify the proof with key material obtained through the
   identity profile in force, and MUST NOT accept key material supplied only by the message
-  itself.
+  itself. A public request has no proof (CORE-M-13). Its integrity check establishes what
+  CORE-E-1a lists and nothing else. It gives `pass` with `unsigned-public-request` when
+  all of that holds. Otherwise it gives `fail` with the code CORE-E-1a's order of
+  precedence gives: a reading error first, then `unsigned-not-allowed`, then `expired`,
+  then the audience, then `replay-conflict`. It never gives
+  `intact`. The rule the verdict cites is the configuration's rule for public requests,
+  not its rule for signed messages.
 - **CORE-IN-2.** The receiver MUST refuse a message outside its time window, a message whose
   identifier it has already seen with different content, and a message addressed to someone
   else.
+- **CORE-IN-2a. A message identifier seen before.** A receiver keeps, for each message
+  it has evaluated, its replay key, the digest of the message and the reply it gave, at
+  least until the time window of that message has closed. The **replay key** is the pair
+  of the sender the proof establishes and the message identifier (CORE-M-2). A public
+  request has no sender, and its replay key is the identifier alone, in a space kept apart
+  from every named sender's. The digest is the digest of the message as a structured
+  document (MW-18): over the signed bytes without the proof under `jws`, and over the
+  canonical graph without the proof graph under `data-integrity`. For a public request it
+  is the digest of the whole document in the canonical form of the configuration's
+  authenticity profile. Two deliveries are identical when the replay key and that digest
+  are equal. The proof value is not compared, and a copy written out again in a form
+  MW-16 allows is identical. The proof is checked first where there is one, then the
+  audience, then the time window, then the replay key: a delivery whose proof does not
+  verify fails as any message does and is not a retry, a delivery meant for another agent
+  fails with `wrong-audience`, and a delivery outside its window fails with `expired`
+  whether or not it is identical. There are three cases.
+  1. *First delivery.* The identifier has not been seen. The message is evaluated.
+  2. *Identical retry.* The replay key has been seen and the digest is the same. The
+     message is not evaluated again. The inbound gate gives no verdict and no outcome for
+     it, and nothing it asked for is done a second time. The reply the receiver gave the
+     first time MAY be sent again, unchanged and under the same identifier. Sending it
+     again is a dispatch, and CORE-OUT-12 governs it like any other: the outbound gate
+     establishes, as things stand now, that the agent has not been stopped, that the
+     mandate the reply was sent under has not expired or been withdrawn, and that the
+     recipient and disclosure checks still pass for it. Where they do, the reply is
+     sent and the gate run is recorded. Where they do not, nothing is sent and the record
+     shows the stop and its reason. Where the first evaluation has not finished or is
+     held, there is no reply to send yet. A trace shows the `message-in` event, no event
+     at the inbound gate, core or memory after it, and then either nothing or the
+     outbound gate run for the stored reply with its `message-out` when it ends in go.
+  3. *Conflicting reuse.* The replay key has been seen and the digest differs. Integrity
+     fails with `replay-conflict` and the message is refused. The first message, its
+     outcome and its reply stand.
+  A redelivery after the window has closed is late like any other message and fails with
+  `expired`. A value that a profile issues to be used once, such as a nonce in a challenge
+  or the key of a payment order, is a different thing: any second use of it fails with
+  `replay-conflict`.
 - **CORE-IN-3.** A message that fails integrity MUST NOT be shown to the core, stored in
   memory, or answered in a way that reveals anything beyond a reason code.
 
@@ -199,7 +356,9 @@ rules. Deciding to accept an issuer is validation, not verification.
   than for others. When the approval presented is weaker than the receiver requires, the
   verdict is `ask-more`, and the receiver sends a `challenge` that states the level it needs.
 - **CORE-IN-9.** A request made on no one's behalf, such as a public read, has a mandate
-  verdict of `not-applicable`, with that reason.
+  verdict of `not-applicable`, with that reason. A public request (CORE-E-1a) always has
+  this verdict with `no-principal`, and its trust framework, conditions of use and
+  reliance verdicts are `not-applicable` with `no-claims`, `no-data` and `no-claims`.
 
 **Conditions of use.**
 
@@ -236,6 +395,8 @@ rules. Deciding to accept an issuer is validation, not verification.
   it will accept them from one sender, and MUST refuse beyond those limits before doing any
   costly work.
 - **CORE-IN-19.** Where no register covers a sender, a domain profile MAY let the principal decide.
+  The trust framework check then gives `ask-principal` with `source-unknown`, and the run
+  ends in a hold (CORE-C-7).
   The gate then holds the message, shows none of it to the core, and asks the principal
   whether to add the sender's key to their own list. The request is built by the gate: the
   key, how the message arrived, and what the sender says it is. The record shows
@@ -255,27 +416,64 @@ rules. Deciding to accept an issuer is validation, not verification.
   message belongs to declares the kinds of claim it needs, the reliance check on the message
   MUST establish that each kind is covered: by a statement admitted from this message, or by
   one already held for this task about the same subject and still fit. Where a kind is not
-  covered, the outcome for the message is ask for more, with the reason `evidence-missing`.
+  covered, the outcome for the message is ask for more, with the reason `evidence-missing`,
+  unless no statement the sender could supply would cover the kind. Then the outcome is
+  refuse (the curability rule below).
   The receiver names each kind that is missing and what it would accept. Statements in the
   message that passed stay admitted. The operation does not go ahead, and the core is not
   handed the message as a request to act on.
 
+- **CORE-IN-22. A message that a rule sends to the receiver's own principal.** A rule in
+  force at the receiver MAY name a person or a role who decides whether a message of some
+  kind is admitted. There are two cases today. The first is every case in which BL-9 requires the principal to
+  be asked before a message that opens a new conversation is accepted: the configuration
+  offered is weaker than the party's remembered floor, it is unordered with that floor,
+  or the party's floor is not known because its entry was evicted and not retained. BL-9
+  is the statement of those conditions and of the floor, and this clause adds none. The
+  second: the authority register records an objection by another
+  holder of authority over the same subject, and names the role that decides. The mandate
+  check then gives `ask-principal` with `approval-required`, and the gate holds the message
+  under CORE-C-7. The approver is established as CORE-OUT-7 requires. Without such a rule
+  the inbound gate MUST NOT give `ask-principal`: a question it cannot decide is answered
+  under CORE-C-3.
+
 CORE-IN-20 and CORE-IN-21 are read together, and with RL-8 of the
 [reliance document](16b-reliance.md), as follows. This reading is part of this document.
 
+- **Curability comes first.** No rule below gives ask for more until the gate has
+  established that the sender can cure what holds the message up (CORE-E-9). That holds
+  for a replaceable failure, for a configured case, for a kind that is not covered
+  (CORE-IN-21) and for any mixture of them. The gate establishes it for each needed kind
+  that is held up, from the rules in force for that kind, subject and purpose, as the
+  next bullet says. Where one such kind cannot be cured, the outcome for the message is
+  refuse, whatever the other kinds would give. The reason is the reason the statement of
+  that kind failed for or, where no statement of the kind arrived, the code the coverage
+  rule below would give. A conformance test gives a message with a needed kind whose list
+  of accepted sources is empty, in each of the four situations, and asserts refuse.
+
 - **An item and the message.** A statement in a message is an item. When an item fails the
-  trust framework or the reliance check, the check records that failure against the item,
+  trust framework, the conditions of use or the reliance check, the check records that
+  failure against the item,
   with its reason. Whether the failure also decides the outcome for the message depends on
   its class, which the next bullets give. For CORE-C-2, the verdict of a check on the
   message is the verdict that results after those rules are applied. An item's recorded
   failure that does not hold the message up, under these rules, does not stop the outcome
   from being admit. The failed item is still not admitted.
-- **Replaceable failures.** A failure is **replaceable** when the reason it failed for is
-  one of `source-unknown`, `source-not-authoritative`, `method-not-accepted`, `stale-data`,
-  `confidence-too-low`, `completeness-not-established`, `superseded-by-better-source` and
-  `representation-out-of-scope`. These are the cases CORE-IN-20 describes: another
-  statement, from an accepted source, made by an accepted method, fresher, or complete,
-  could cure them. A replaceable failure of a kind the operation needs holds the operation
+- **Replaceable failures.** A failure is a **candidate** for replacement when the reason
+  it failed for is one of `source-unknown`, `source-not-authoritative`,
+  `method-not-accepted`, `stale-data`, `confidence-too-low`,
+  `completeness-not-established`, `superseded-by-better-source` and
+  `representation-out-of-scope`. A candidate is **replaceable** only when the gate also
+  establishes, from the rules in force for this kind of claim, subject and purpose, that
+  some statement the sender could supply would pass: the rules accept at least one source
+  for the kind, at least one method, and an age, a confidence and a completeness that a
+  statement could have. The gate decides this from its rules and not from the reason code.
+  Where no statement could pass, as when the list of accepted sources for a needed kind
+  is empty, the failure is not replaceable. The outcome for the message is then refuse,
+  with the reason the statement failed for (CORE-E-9), and this takes precedence over the
+  configured cases and over the coverage rule below. Replaceable failures are the cases
+  CORE-IN-20 describes: another statement, from an accepted source, made by an accepted
+  method, fresher, or complete, could cure them. A replaceable failure of a kind the operation needs holds the operation
   up under CORE-IN-20, and its reason decides the reply, even when another statement of
   that kind passed or is already held. Conflicting evidence is never resolved silently. The
   outcome is ask for more. The passing statement stays admitted. Answerable Core allows an
@@ -289,7 +487,7 @@ CORE-IN-20 and CORE-IN-21 are read together, and with RL-8 of the
   `income.gross.monthly-series` that lacks corroboration holds it up with
   `evidence-missing`. A statement of that same kind with a term whose registry meaning is
   not accepted holds it up with `unsupported-term`. In each case the outcome is ask for
-  more, and the reply says what is needed.
+  more, and the reply says what is needed, unless the curability rule above gives refuse.
 - **Other failures of an item.** Any other failure of an item, such as `malformed` on an
   ordinary statement of evidence, is recorded as that item's failure. The item is not
   admitted and stays out of memory. By itself the failure does not hold the operation up
@@ -303,9 +501,13 @@ CORE-IN-20 and CORE-IN-21 are read together, and with RL-8 of the
   refuse, with the reason the statement failed for. This holds even when every kind the
   operation declares is covered. The coverage rule below comes first: when a needed kind is
   not covered, the reply is the ask for more that rule gives, and that reply does not decide
-  the receipt.
+  the receipt. An item whose terms use a term the receiver cannot read is handled the same
+  way: the receiver cannot keep terms it cannot read, and the outcome for the message is
+  refuse with `unsupported-term` (UC-4b).
 - **A kind that is not covered.** When a needed kind is not covered, the outcome is ask for
-  more in one reply with one reason code. The reason is `source-not-authoritative` when a
+  more in one reply with one reason code, unless no statement could cover the kind under
+  the rules in force. In that case the outcome is refuse, as for a failure that is not
+  replaceable. The reason is `source-not-authoritative` when a
   source rule blocks the statements of any kind that is not covered. Otherwise it is
   `structured-form-required` when a kind arrived only as unstructured content from a source
   accepted for it (UNS-5). Otherwise it is `evidence-missing`. The detail of the reply
@@ -337,7 +539,18 @@ tool, changing who can read something, making a payment, accepting an offer.
 The mandate check runs in two parts. Its first part, at row 1, asks whether the mandate
 allows the action. Its second part applies the limits in CORE-OUT-6 and runs after the
 conditions of use check and before the accountability check. A trace records the two parts
-under the check ids `mandate` and `limits-approval`. Where the mandate permits an exception
+under the check ids `mandate` and `limits-approval`.
+
+The table gives the checks in the order of their first verdict. Disclosure and conditions
+of use run twice, once in each stage (CORE-C-1a). In the action stage they ask their
+question of the action as proposed and of the items it names. In the message stage they
+ask it of the message as built, after the limits part and after any approval the action
+needed. The second look is what ties the approval of an action to the bytes that leave:
+a message that carries more than the action that was evaluated does not go. So a gate run
+that goes reads `mandate`, `recipient`, `disclosure`, `data-terms`, `limits-approval`, then
+`disclosure` and `data-terms` again where CORE-C-1a calls for them, then `evidence`.
+
+Where the mandate permits an exception
 or requires exact-action approval, the gate holds the action for step-up authorization under
 CORE-OUT-7. A prohibition still stops the action.
 
@@ -383,6 +596,32 @@ CORE-OUT-7. A prohibition still stops the action.
 - **CORE-OUT-9.** The accountability check MUST write the decision to the record before the action
   is taken, and the result after. If the record cannot be written, the action MUST NOT be
   taken.
+- **CORE-OUT-9a. Waiting for the record.** When the record cannot be written, the action
+  is not taken. A write that fails is an attempt, not a verdict: the accountability check
+  gives no verdict for it. The gate MAY wait and try the write again, for a time the
+  accountability profile bounds. Where the profile gives no bound there is no wait. The
+  wait MUST also end no later than the first of these: the end of the action's time
+  window, and the expiry of any approval, mandate or freshness limit that a verdict of
+  this run relied on. There are three ways it comes out.
+  1. *The first attempt succeeds.* The accountability check gives `pass` and the run ends
+     in go, as CORE-OUT-9 says. This is the ordinary case and involves no wait.
+  2. *A later attempt succeeds.* The gate MUST NOT release the action on the verdicts it
+     gave before the wait. The suspended run ends with no accountability verdict and no
+     `decision` (CORE-C-1d). The gate evaluates the action again from the start, in a
+     new gate run, so that the mandate, any approval and the freshness of each claim
+     relied on are established as they stand at release (CORE-S-2, UNS-1). That run
+     writes the decision and ends in go, in a hold or in stop on its own verdicts. Its
+     record entry names the suspended run, the number of failed attempts and how long
+     the wait lasted.
+  3. *No attempt succeeds in the time allowed.* The accountability check gives its one
+     verdict, `indeterminate` with `record-unavailable`, and the outcome is stop
+     (CORE-C-3).
+  An approval already given for the action stays bound to it and is not used up by the
+  wait. It is used in the new run only if it has not expired or been withdrawn. Nobody is
+  asked anything during the wait. A `decision` with the outcome `ask-more` for a wait is
+  a defect, and so is a gate run that holds `indeterminate` from the accountability check
+  and ends in go. A conformance test makes the record fail once and then succeed, lets
+  an approval expire during the wait, and asserts a new gate run that does not end in go.
 - **CORE-OUT-10.** The principal MUST be able to stop the agent. A stopped agent takes no
   action, and says so in its record.
 - **CORE-OUT-11.** A claim sent to another party MUST carry its quality information. A claim
@@ -404,15 +643,63 @@ CORE-OUT-7. A prohibition still stops the action.
   delete this file", and "may write to this person" does not cover everything that could be
   written.
 
+- **CORE-OUT-15. Support, and asking for it.** The mandate check has a support part. It
+  asks whether every claim the action depends on is admitted, or is covered for this action
+  under RL-8. It runs with the first part of the mandate check. A trace records the
+  verdicts of branches 4 to 6 below under the check id `fitness` at the outbound gate, in
+  phase 1 of CORE-C-1c. The verdicts of branches 2 and 3 turn on a person's approval, and
+  a trace records them under `limits-approval`, with the step-up authorization of
+  CORE-OUT-7, in phase 4. Branch 1 MAY give no recorded verdict. For each claim the action
+  depends on, the support part takes the first of these branches that applies.
+  1. *Admitted.* The claim is admitted and still fit. The verdict is `pass`.
+  2. *Approved under RL-8.* The claim is not admitted, and an approval that CORE-OUT-7
+     accepts covers this exact action and names the statement. The verdict is `pass`
+     with `approval-given`. The statement stays unadmitted and covers no other action
+     (CORE-E-2).
+  3. *Eligible under RL-8.* The claim is not admitted, a statement of it arrived, the
+     domain profile names its kind as one a person may choose to rely on, and the mandate
+     names someone who decides. The verdict is `ask-principal` with
+     `method-not-accepted`, and the run ends in step-up authorization (RL-8). The gate
+     shows the approver what RL-8 requires. After a yes the action is evaluated in a new
+     gate run and branch 2 applies. After a no, or no answer, the action is stopped.
+  4. *Unstructured only.* A statement of the claim arrived only as unstructured content
+     from a source accepted for it, and the action needs it in structured form (UNS-5).
+     The verdict is `ask-more` with `structured-form-required`.
+  5. *Failed.* A statement of the claim arrived and was not admitted, and no branch above
+     applies. The verdict is `fail` with the reason that claim failed for, and the
+     outcome is stop (CORE-IN-20).
+  6. *Absent.* No statement of the claim arrived at all. The verdict is `fail` with
+     `evidence-missing`, and the outcome is stop. RL-8 does not apply: there is nothing
+     for a person to rely on.
+  In branch 4 the outcome is stop and ask
+  for more: the action is not taken, and the gate names the kind of claim and the party to
+  ask. The request to that party is a new action and passes the outbound checks itself.
+  When the claim arrives, the core proposes the action again and it is evaluated in a new
+  gate run. No other outbound check gives `ask-more`, and no other outbound run ends in
+  it. A conformance test asserts branch 3 then branch 2 for a claim of an RL-8 kind, and
+  branch 5 for the same statement where the profile does not name the kind. A record that cannot be written is handled under CORE-OUT-9a. An acknowledgement
+  that does not arrive for an action already taken is recorded as that action's result,
+  with `result-uncertain` (CORE-OUT-9). It is not an outcome of a gate run.
+
 ## 6. Engine conformance
 
-An implementation conforms to this document under a named configuration when, for each
-scenario the [conformance document](40-conformance.md) requires for that configuration, its
-trace matches the expected outline: the same checks, in the same order, with the same
-verdicts and reason codes (CF-7).
+An implementation conforms to this document under a named configuration when both of the
+following hold.
 
-This is a stronger claim than conformance to Answerable Core. It includes it. An
-implementation that makes it says so in its claim (CF-10).
+1. It conforms to Answerable Core under that configuration (section 11 of Answerable Core).
+2. For each scenario the [conformance document](40-conformance.md) requires for that
+   configuration, its trace matches the expected outline: the same checks, in the same
+   order, with the same verdicts and reason codes (CF-7). Every gate run in the trace
+   keeps the order of CORE-C-1c, and every `decision` has an outcome the table in section
+   5.1 allows for its gate.
+
+Conformance to this document is conformance to Answerable Core plus the second condition.
+The second condition is the **engine part** of the claim. It does not show the first. An
+outline holds six fields of each event. It leaves out the outcome of each decision, what
+each message carried, what an approver was shown and the record, so two runs that differ in
+any of these have the same outline. Until the Core projections exist (section 2.1 of the
+conformance document), a match with the outlines is evidence for the engine part only, and
+a claim that rests on it says so (CF-10).
 
 A trace names each check by a protocol identifier. The
 [reference architecture](02-reference-architecture.md#trace-check-ids) lists them.
@@ -433,11 +720,60 @@ recommendations that were CORE-C-6 and CORE-K-5, and describes what an agent kee
   the published outlines, not by a clause.
 - Where the reference engine diverges: a replacement that cannot succeed. CORE-IN-20 and
   CORE-E-9 say the outcome is refuse when nothing the sender could supply would cure a
-  failure. The reference engine decides by the reason code alone. With an empty list of
-  accepted sources for a needed kind, it asks for more with `source-not-authoritative`,
-  although no replacement could pass. The clauses stand and the engine does not meet them
-  in this case. Tracked as sst-ans.348.
+  failure, and section 5.2 now reads the same way: a listed reason code makes a failure a
+  candidate, and the rules in force decide whether it is replaceable. The reference engine
+  decides by the reason code alone. With an empty list of accepted sources for a needed
+  kind, it asks for more with `source-not-authoritative`, although no replacement could
+  pass. The engine does not meet the clauses in this case. Tracked as sst-ans.348.
 - Whether the three configured cases of section 5.2 belong in this document or in a domain
   profile. They are described here as the reference engine has them.
 - A formal statement of each check as a function of its inputs, in the manner of the ODRL
   Formal Semantics, so that two engines can be compared check by check without a trace.
+
+## Revisions of 14 December 2026
+
+The draft number stays at 0.1 until the configurations that name this document
+(`dcterms:conformsTo`) are republished against the next draft.
+
+- CORE-C-1a, CORE-C-1b and CORE-C-1c are new. They state the two stages of an outbound
+  evaluation, that a check can give more than one verdict, and the ordering assertion for a
+  gate run. CORE-C-1 now points to them. The engine's behaviour did not change: the text
+  described one disclosure verdict where the published outlines have had two.
+- The outcome table of section 5.1 is at version 0.2. It names the hold of a message
+  (CORE-C-7, CORE-IN-19, CORE-IN-22) and the outbound stop and ask for more (CORE-OUT-15).
+  CORE-OUT-9a says how a gate waits for a record store without recording an outcome.
+  `ask-more` is no longer inbound only and `ask-principal` is no longer outbound only: each
+  is allowed in the other direction in the cases those clauses name, and nowhere else.
+  The SKOS definitions of the two verdicts and of the gate outcomes in the registry still
+  say "inbound only" and "outbound only" and have to follow.
+- CORE-IN-1 and CORE-IN-9 say what the checks give for a public request (CORE-E-1a): a
+  pass with `unsigned-public-request`, never `intact`.
+- Section 5.2 treats the listed reason codes as candidates for replacement and requires a
+  separate finding that some replacement could pass. Where none could, the outcome is
+  refuse.
+- CORE-IN-2a is new. It defines first delivery, identical retry and conflicting reuse of a
+  message identifier.
+- Section 6 defines conformance to this document as conformance to Answerable Core plus the
+  engine part (CF-7, CORE-C-1c and the outcome table). The text said that a match with the
+  outlines included Core conformance. It does not.
+
+## Revisions of 17 December 2026
+
+These revisions make the text say what the reference engine does and what the published
+traces show. They add no requirement that the engine does not meet.
+
+- CORE-IN-2a gives the order of the integrity sub-checks the inbound gate runs: the proof,
+  then the audience, then the time window, then the replay key. The earlier text put the
+  time window first.
+- CORE-OUT-15 says where a trace records each branch of the support part. Branches 4 to 6
+  are recorded under `fitness`; branches 2 and 3, which turn on a person's approval under
+  RL-8, under `limits-approval` (as `introduction--branch-1--baseline.json` shows, events
+  21 to 23). Branch 1 may give no recorded verdict. The phase table follows.
+- The outcome table names CORE-IN-10 among the clauses that allow an inbound ask for more.
+  No outcome is added.
+- In section 5.2 the rules for an item and the message cover the conditions of use check
+  as well as the trust framework and reliance checks (as `expenses--baseline.json` shows),
+  and an item whose terms use a term the receiver cannot read refuses the message with
+  `unsupported-term` (as `no-training-terms--branch-1--baseline.json` shows). UC-4b of the
+  usage control layer now defers to section 5.2 for terms on an item.
+- CORE-C-1d says where a run that holds only a decision starts (CORE-C-7).

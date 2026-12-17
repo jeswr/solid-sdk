@@ -74,7 +74,7 @@
     }
   ],
   "generated": {
-    "commit": "03229688a2695664e2dc531309fe71b26f2e5c48",
+    "commit": "be6b3922879dcddf5b4a9b533811997642375f04",
     "core": "scripted",
     "statement": "sha-256:b96441e98dbf6f0a982dbe410c29cd87376b279f7cba78edd0447791b69765d4"
   },
@@ -188,7 +188,7 @@
       "caption": "The fictional lender: Accepted, for Mortgage decision in principle only.",
       "gateRun": 1,
       "linked": [
-        "sha-256:a8fc918bf6f94a5ade432f48ad509aee616da112cf1ba88d041eb3a1bdb88bd6"
+        "sha-256:7b4c51ee904996d6f78793ea8f4c3c29a1b83943ffd6ad89b9ac0534b4d87ce6"
       ]
     },
     {
@@ -334,7 +334,7 @@
       "caption": "The describe message goes to The fictional lender’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:84bf6d1c4d36e5e81b92eee8067479192fc001b891fe76c922653a0645b665f8"
+        "sha-256:6a6de1d33db42c0cfe17c20d0d29a4ae576397602191ec769c8d70c4f19434a6"
       ]
     },
     {
@@ -659,7 +659,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:a5dbd7c18a930490d4cd49bb4d24aec2dacb5b53db93653e21762c8076379d4b"
+        "sha-256:dda20ec14c171f58d9790a68c267d3bf2ddecf4e8eae1fa1ee0929fab0618639"
       ]
     },
     {
@@ -871,7 +871,7 @@
       "caption": "The description message goes to Sam’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:23602e9fba9e35cea398e9848f4005177d5ed08701add018b30a231cdc8ac7c6"
+        "sha-256:7da30a00660c4c51808089d8bfe8fb3c139772d8f40cb2282f71886d3fef27ab"
       ]
     },
     {
@@ -2016,7 +2016,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:9459054e867037188c11a365f6f83f662522ca6689bf1baa105bdf6a2562fb02"
+        "sha-256:8a4cbcf05197643aed2c9607544de7902f330b856fe9ca1a94369317d1a01b0a"
       ]
     },
     {
@@ -2065,7 +2065,7 @@
       "caption": "Sam, the fictional applicant's mandate covers this action.",
       "gateRun": 2,
       "linked": [
-        "sha-256:410e188cdbce5e7400cb0842fee411ed0afa8d146c4c67e76c5420b2af2c4c0f"
+        "sha-256:db0fc736df8037dd53bb6a72ece37ed7c7b9c396b35159e8617f5d4a318000b1"
       ]
     },
     {
@@ -2127,7 +2127,7 @@
       "caption": "The fictional lender: Accepted, for Mortgage decision in principle only.",
       "gateRun": 2,
       "linked": [
-        "sha-256:a8fc918bf6f94a5ade432f48ad509aee616da112cf1ba88d041eb3a1bdb88bd6"
+        "sha-256:7b4c51ee904996d6f78793ea8f4c3c29a1b83943ffd6ad89b9ac0534b4d87ce6"
       ]
     },
     {
@@ -2307,7 +2307,7 @@
       "caption": "The propose message goes to The fictional lender’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:7b95a4ac76107852fd0b7b3671b2879edb34a3a5305eb2455c6728b4775db1e4"
+        "sha-256:cfec7846c61bf5d8a725b40a9b1242628b3d25f1d897aeaf467e2f58fbfb7ebd"
       ]
     },
     {
@@ -2753,7 +2753,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:13cd186f66cce6ec464e078e1019e21b9ee7a4546ec9453f801b6156a188aa7b"
+        "sha-256:5721a621106ffcf39ff8d0c54efb814dd52081fa6ca3b8319c69acb796142a92"
       ]
     },
     {
@@ -2802,7 +2802,7 @@
       "caption": "The fictional lender's mandate covers this action.",
       "gateRun": 2,
       "linked": [
-        "sha-256:50013351ce9477c2285a2ce9099bab10c97438e028f36a6719390a433bcc3fc0"
+        "sha-256:5ed4f50b547e652a9bee201e68e89c0999714bfe06af522d15ee87dbb91ebc86"
       ]
     },
     {
@@ -3036,7 +3036,7 @@
       "caption": "The propose message goes to Sam’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:024e800484bc6564792ac0c6b035e1b357ed41cd6521863490556f8d9c493f66"
+        "sha-256:7fe970a2c1b297c7aef7b3afc6da1c520e05522cec3fc8dfa94be3f3005dd0b6"
       ]
     },
     {
@@ -3340,8 +3340,8 @@
       "caption": "The fictional payroll provider's income gross monthly series statement: The fictional payroll provider is an accepted source for this kind of claim.",
       "gateRun": 2,
       "linked": [
-        "sha-256:9ee26a2cb1ceb3daaff06cf75c17a3c35d46812d50331d08efea163849bb676e",
-        "sha-256:2c26e1c404c9bd4d06eb97da80581fd68dc2f746dcb9e390a722aa4791d7bbae"
+        "sha-256:980f1b49404dde54749b1169853090866a0ecd686eca1a3673b8c201a2fb7fb1",
+        "sha-256:b5416c2c02116b59a81d983d4fc8a22bf37f32e5c4e0436a93dd6388dd10a65f"
       ]
     },
     {
@@ -3391,7 +3391,7 @@
       "caption": "The fictional payroll provider's income gross monthly series statement: its terms allow this: use for Mortgage Application or Credit Assessment; share with a regulated lender for Mortgage Application or Credit Assessment; delete within 90 days; never for the unlabelled resource.",
       "gateRun": 2,
       "linked": [
-        "sha-256:289d8f707608929dc4b090edac5e4b2bd09a58ef60e15171aa0ebaf25ee9d5ac"
+        "sha-256:b3516171050a8fdf4c48a55aa24bdcaf391121e09692f42ed52b898c396e6792"
       ]
     },
     {
@@ -3433,7 +3433,7 @@
       "caption": "The fictional payroll provider's income gross monthly series statement is admitted.",
       "gateRun": 2,
       "linked": [
-        "sha-256:90b67e583832fac236022002f1423e5ec209903c53709b0d33cc550a1459cb16"
+        "sha-256:b19ff987054050242b4eb6f137bf0b753113d13083b1cec6831f729e75dc73bc"
       ]
     },
     {
@@ -3511,7 +3511,7 @@
       },
       "caption": "The fictional payroll provider's income gross monthly series statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:43fe066e69443acb23137191f4b5398667c50bfa1f9b5a5b7bdd87e64489097a"
+        "sha-256:1c1c80ff52faa3e39c4c47c6e520cd1b89913a4b9b36c4d599ac58fc53f2dba2"
       ]
     },
     {
@@ -3577,8 +3577,8 @@
       "caption": "Sam’s fictional bank's deposit balance statement: Sam’s fictional bank is an accepted source for this kind of claim.",
       "gateRun": 3,
       "linked": [
-        "sha-256:1c02bec85a29a6b20c632bcb9efd33ab43715bff5448a7621992c2135e770012",
-        "sha-256:d642ced20f83b811dd2b4e423fc0c4016e8d8bdcb70e5ed64f826c40ac83079f"
+        "sha-256:a37362c44fcf140739102ad555d6a6cbe91b1e19cd001a4afa1e623f5cd2f0b5",
+        "sha-256:c31ea0b3a6cce4083f789714134cb6703cacb718d7dbdbc7a793d29f38dd6305"
       ]
     },
     {
@@ -3628,7 +3628,7 @@
       "caption": "Sam’s fictional bank's deposit balance statement: its terms allow this: use for Mortgage Application or Credit Assessment; share with a regulated lender for Mortgage Application or Credit Assessment; delete within 90 days; never for the unlabelled resource.",
       "gateRun": 3,
       "linked": [
-        "sha-256:f0667281a78910dbbb519b3c44a5c0a2033ca9d17c759713614409583dd339df"
+        "sha-256:718436138df1b66f44f27a0e63e4d0d9b34ec1a9415d3a66ca61dd20b87c48e6"
       ]
     },
     {
@@ -3670,7 +3670,7 @@
       "caption": "Sam’s fictional bank's deposit balance statement is admitted.",
       "gateRun": 3,
       "linked": [
-        "sha-256:69a26a6fae019b31727052e7a8c95db126049660c50bb0f271e7ccbc14e18270"
+        "sha-256:1a4d5ed7c3a5461015a31b6e88a8474b50c7d611cb105334dd90e5552cd7cfdb"
       ]
     },
     {
@@ -3700,7 +3700,7 @@
       },
       "caption": "Sam’s fictional bank's deposit balance statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:7109188ff0d3dd70e1a81a5518b89597c66b93575a8d8e386269afe2524f7c21"
+        "sha-256:afa7a750796f1b11ccf5612281120f8176bb91cbee79bee8525d0a87c01ddfe2"
       ]
     },
     {
@@ -4112,7 +4112,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 4,
       "linked": [
-        "sha-256:2bc6598672857ecff0b32246f5fb04972698640601c21b6f0ff8b510fedcb9c3"
+        "sha-256:5f35aaeac13ed92c1cff5f977b6408d0451c372fc7b9371cda992673212b1a04"
       ]
     },
     {
@@ -4165,7 +4165,7 @@
       "caption": "Sam, the fictional applicant's mandate covers this action, with approval.",
       "gateRun": 3,
       "linked": [
-        "sha-256:e392a81f0727dd78cbfe0734cf4cde3639e2fdc135e783c17f1ea91748cba756"
+        "sha-256:2b63caa28d43fa367cdc99a130c3e4a80b735de8da79fcefdbef29d14c398f7d"
       ]
     },
     {
@@ -4231,7 +4231,7 @@
       "caption": "The fictional lender: Accepted, for Mortgage decision in principle only.",
       "gateRun": 3,
       "linked": [
-        "sha-256:a8fc918bf6f94a5ade432f48ad509aee616da112cf1ba88d041eb3a1bdb88bd6"
+        "sha-256:7b4c51ee904996d6f78793ea8f4c3c29a1b83943ffd6ad89b9ac0534b4d87ce6"
       ]
     },
     {
@@ -4308,7 +4308,7 @@
       "caption": "Sam’s fictional bank's deposit balance statement: its terms allow this: use for Mortgage Application or Credit Assessment; share with a regulated lender for Mortgage Application or Credit Assessment; delete within 90 days; never for the unlabelled resource. The fictional lender is a regulated lender (sector register).",
       "gateRun": 3,
       "linked": [
-        "sha-256:f0667281a78910dbbb519b3c44a5c0a2033ca9d17c759713614409583dd339df"
+        "sha-256:718436138df1b66f44f27a0e63e4d0d9b34ec1a9415d3a66ca61dd20b87c48e6"
       ]
     },
     {
@@ -4348,7 +4348,7 @@
       "caption": "The fictional payroll provider's income gross monthly series statement: its terms allow this: use for Mortgage Application or Credit Assessment; share with a regulated lender for Mortgage Application or Credit Assessment; delete within 90 days; never for the unlabelled resource. The fictional lender is a regulated lender (sector register).",
       "gateRun": 3,
       "linked": [
-        "sha-256:289d8f707608929dc4b090edac5e4b2bd09a58ef60e15171aa0ebaf25ee9d5ac"
+        "sha-256:b3516171050a8fdf4c48a55aa24bdcaf391121e09692f42ed52b898c396e6792"
       ]
     },
     {
@@ -4388,7 +4388,7 @@
       "caption": "The mandate says to ask Sam, the fictional applicant first.",
       "gateRun": 3,
       "linked": [
-        "sha-256:e392a81f0727dd78cbfe0734cf4cde3639e2fdc135e783c17f1ea91748cba756"
+        "sha-256:2b63caa28d43fa367cdc99a130c3e4a80b735de8da79fcefdbef29d14c398f7d"
       ]
     },
     {
@@ -4417,7 +4417,7 @@
       "caption": "The gate holds the action and asks Sam, the fictional applicant.",
       "gateRun": 3,
       "linked": [
-        "sha-256:60b8cc6be478bb77e17a57b7da19fee3fc6e9b006bcf27f3cfd01713cb2aa42c"
+        "sha-256:14cdb1ede6f2ef4907c4c0118d49feb26fbf148bf7fa00adae11950cdc8e863e"
       ]
     },
     {
@@ -4488,7 +4488,7 @@
       "caption": "Sam, the fictional applicant's mandate covers this action, with approval.",
       "gateRun": 4,
       "linked": [
-        "sha-256:e392a81f0727dd78cbfe0734cf4cde3639e2fdc135e783c17f1ea91748cba756"
+        "sha-256:2b63caa28d43fa367cdc99a130c3e4a80b735de8da79fcefdbef29d14c398f7d"
       ]
     },
     {
@@ -4554,7 +4554,7 @@
       "caption": "The fictional lender: Accepted, for Mortgage decision in principle only.",
       "gateRun": 4,
       "linked": [
-        "sha-256:a8fc918bf6f94a5ade432f48ad509aee616da112cf1ba88d041eb3a1bdb88bd6"
+        "sha-256:7b4c51ee904996d6f78793ea8f4c3c29a1b83943ffd6ad89b9ac0534b4d87ce6"
       ]
     },
     {
@@ -4631,7 +4631,7 @@
       "caption": "Sam’s fictional bank's deposit balance statement: its terms allow this: use for Mortgage Application or Credit Assessment; share with a regulated lender for Mortgage Application or Credit Assessment; delete within 90 days; never for the unlabelled resource. The fictional lender is a regulated lender (sector register).",
       "gateRun": 4,
       "linked": [
-        "sha-256:f0667281a78910dbbb519b3c44a5c0a2033ca9d17c759713614409583dd339df"
+        "sha-256:718436138df1b66f44f27a0e63e4d0d9b34ec1a9415d3a66ca61dd20b87c48e6"
       ]
     },
     {
@@ -4671,7 +4671,7 @@
       "caption": "The fictional payroll provider's income gross monthly series statement: its terms allow this: use for Mortgage Application or Credit Assessment; share with a regulated lender for Mortgage Application or Credit Assessment; delete within 90 days; never for the unlabelled resource. The fictional lender is a regulated lender (sector register).",
       "gateRun": 4,
       "linked": [
-        "sha-256:289d8f707608929dc4b090edac5e4b2bd09a58ef60e15171aa0ebaf25ee9d5ac"
+        "sha-256:b3516171050a8fdf4c48a55aa24bdcaf391121e09692f42ed52b898c396e6792"
       ]
     },
     {
@@ -4780,7 +4780,7 @@
       "caption": "The accept message goes to The fictional lender’s agent.",
       "gateRun": 4,
       "linked": [
-        "sha-256:b4a618fdd11bf993b5f63dc0ea5836cf50dd22efe5428827622044c399eadf54"
+        "sha-256:eb680da50f6848a48a2ff06a920a5a09d0fa92c71d040ae3231f6ca0de65fd63"
       ]
     },
     {
@@ -4967,7 +4967,7 @@
       "caption": "Sam, the fictional applicant's mandate covers this action, with approval.",
       "gateRun": 5,
       "linked": [
-        "sha-256:e392a81f0727dd78cbfe0734cf4cde3639e2fdc135e783c17f1ea91748cba756"
+        "sha-256:2b63caa28d43fa367cdc99a130c3e4a80b735de8da79fcefdbef29d14c398f7d"
       ]
     },
     {
@@ -5033,7 +5033,7 @@
       "caption": "The fictional lender: Accepted, for Mortgage decision in principle only.",
       "gateRun": 5,
       "linked": [
-        "sha-256:a8fc918bf6f94a5ade432f48ad509aee616da112cf1ba88d041eb3a1bdb88bd6"
+        "sha-256:7b4c51ee904996d6f78793ea8f4c3c29a1b83943ffd6ad89b9ac0534b4d87ce6"
       ]
     },
     {
@@ -5110,7 +5110,7 @@
       "caption": "Sam’s fictional bank's deposit balance statement: its terms allow this: use for Mortgage Application or Credit Assessment; share with a regulated lender for Mortgage Application or Credit Assessment; delete within 90 days; never for the unlabelled resource. The fictional lender is a regulated lender (sector register).",
       "gateRun": 5,
       "linked": [
-        "sha-256:f0667281a78910dbbb519b3c44a5c0a2033ca9d17c759713614409583dd339df"
+        "sha-256:718436138df1b66f44f27a0e63e4d0d9b34ec1a9415d3a66ca61dd20b87c48e6"
       ]
     },
     {
@@ -5150,7 +5150,7 @@
       "caption": "The fictional payroll provider's income gross monthly series statement: its terms allow this: use for Mortgage Application or Credit Assessment; share with a regulated lender for Mortgage Application or Credit Assessment; delete within 90 days; never for the unlabelled resource. The fictional lender is a regulated lender (sector register).",
       "gateRun": 5,
       "linked": [
-        "sha-256:289d8f707608929dc4b090edac5e4b2bd09a58ef60e15171aa0ebaf25ee9d5ac"
+        "sha-256:b3516171050a8fdf4c48a55aa24bdcaf391121e09692f42ed52b898c396e6792"
       ]
     },
     {
@@ -5260,7 +5260,7 @@
       "caption": "The fictional payroll provider's income gross monthly series statement: its terms allow this: use for Mortgage Application or Credit Assessment; share with a regulated lender for Mortgage Application or Credit Assessment; delete within 90 days; never for the unlabelled resource. The fictional lender is a regulated lender (sector register).",
       "gateRun": 5,
       "linked": [
-        "sha-256:289d8f707608929dc4b090edac5e4b2bd09a58ef60e15171aa0ebaf25ee9d5ac"
+        "sha-256:b3516171050a8fdf4c48a55aa24bdcaf391121e09692f42ed52b898c396e6792"
       ]
     },
     {
@@ -5333,7 +5333,7 @@
       "caption": "Sam’s fictional bank's deposit balance statement: its terms allow this: use for Mortgage Application or Credit Assessment; share with a regulated lender for Mortgage Application or Credit Assessment; delete within 90 days; never for the unlabelled resource. The fictional lender is a regulated lender (sector register).",
       "gateRun": 5,
       "linked": [
-        "sha-256:f0667281a78910dbbb519b3c44a5c0a2033ca9d17c759713614409583dd339df"
+        "sha-256:718436138df1b66f44f27a0e63e4d0d9b34ec1a9415d3a66ca61dd20b87c48e6"
       ]
     },
     {
@@ -5438,7 +5438,7 @@
       "caption": "The deliver message goes to The fictional lender’s agent.",
       "gateRun": 5,
       "linked": [
-        "sha-256:76a54e93fe3d648d211e298e2aef4af6a677c9ac695bd93acbff2e8819a5b963"
+        "sha-256:fe46c65f082bfaa0828481820edc66a76d9437bcb22262797fcc1a693ef69026"
       ]
     },
     {
@@ -6106,7 +6106,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 3,
       "linked": [
-        "sha-256:ee954815cccaf70aa1ade26160b858499c1c8d01c496f740fdf06892df0856e3"
+        "sha-256:079a923ca335d8b8936b2fe3fcaa3e85f33b7da60b4fa335c18feb34b87708d6"
       ]
     },
     {
@@ -6568,8 +6568,8 @@
       "caption": "The fictional payroll provider's income gross monthly series statement: The fictional payroll provider is an accepted source for this kind of claim.",
       "gateRun": 4,
       "linked": [
-        "sha-256:1a6215604ad2afc85c76b631cb2ccd103b59fbd39f5bb41c4a72bf9cfa3d42e3",
-        "sha-256:954ad61cb76656427e1ee3b9d931daf963ef4bc2be96c887168b0bf05dda8fab"
+        "sha-256:3b27b45e7c8c74ac210ee17c46d5d9289917485461c303396d7a0cf176af24bd",
+        "sha-256:0692c656d5f88f03d8dd31d74508b258cadb5b23c93fa7c902dbbb3e047f47fd"
       ]
     },
     {
@@ -6647,7 +6647,7 @@
       "caption": "The fictional payroll provider's income gross monthly series statement: its terms allow this: use for Mortgage Application or Credit Assessment; share with a regulated lender for Mortgage Application or Credit Assessment; delete within 90 days; never for the unlabelled resource.",
       "gateRun": 4,
       "linked": [
-        "sha-256:289d8f707608929dc4b090edac5e4b2bd09a58ef60e15171aa0ebaf25ee9d5ac"
+        "sha-256:b3516171050a8fdf4c48a55aa24bdcaf391121e09692f42ed52b898c396e6792"
       ]
     },
     {
@@ -6686,7 +6686,7 @@
       "caption": "The message is admitted; statements that did not pass are labelled as not admitted.",
       "gateRun": 4,
       "linked": [
-        "sha-256:52bd3f01d73a61366d845ff12fa1fa2a0cfc99235eeb1d846887c44313743102"
+        "sha-256:3165f8ed0941c7d7001cddd4d323472c0e66542cdd4ec5391ef75d11c85a4b47"
       ]
     },
     {
@@ -6764,7 +6764,7 @@
       },
       "caption": "The fictional payroll provider's income gross monthly series statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:c923939159edd7f1c92a21877a2016ff3ea6b6ff989d426dbb26da7864128133"
+        "sha-256:462c9e51cc959df7a99172122e55cf33aa275d5d22c8aff2282652ae21e9ee3b"
       ]
     },
     {
@@ -7003,7 +7003,7 @@
       "caption": "The receipt message goes to Sam’s agent.",
       "gateRun": 3,
       "linked": [
-        "sha-256:e028fdc92b105021e266a8532ca2f8a042d770334248af98a2fc361e902e7355"
+        "sha-256:fecfb24ff2b9732215b071d2b0c451b0e9c7fcdbaa789170b4ff3508fb087be8"
       ]
     },
     {

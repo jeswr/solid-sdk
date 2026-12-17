@@ -1,6 +1,6 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-21)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-42)
-import type { Money } from "@jeswr/agent-consent";
+import { type Money, toMajor } from "@jeswr/agent-consent";
 import type { ProductView } from "../types.js";
 
 export interface Shipping {
@@ -25,7 +25,7 @@ export function productView({ shipping, ...details }: ProductDetails, now: Date)
   arrival.setUTCDate(arrival.getUTCDate() + shipping.days);
   const fee = shipping.fee.minor
     ? new Intl.NumberFormat("en-US", { style: "currency", currency: shipping.fee.currency }).format(
-        shipping.fee.minor / 100,
+        toMajor(shipping.fee.minor, shipping.fee.currency),
       )
     : "Free";
   return {

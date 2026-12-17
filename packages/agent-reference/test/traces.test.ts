@@ -7,6 +7,8 @@ import { lstatSync, readdirSync, readFileSync, realpathSync } from "fs";
 import { join } from "path";
 import { describe, expect, it } from "vitest";
 import { digestBytes } from "../src/core/canonical.js";
+import { loadCase } from "../src/engine/load.js";
+import { runScenario } from "../src/engine/run.js";
 import { runReference, SCENARIOS, type ScenarioId } from "../src/reference/mortgage.js";
 import { BASELINE } from "../src/suites/baseline.js";
 import {
@@ -182,6 +184,12 @@ describe("mortgage-main shows the index, the register chain and the stronger app
     const trace = await run("mortgage-main");
     const query = trace.events.find((e) => e.agent === "index" && e.kind === "message-in");
     expect(query?.refs?.find((r) => r.layer === "data-access")?.suite).toBe("by-query");
+    const publicRead = trace.events.find(
+      (e) => e.agent === "index" && e.check === "authority" && e.reason === "no-principal",
+    );
+    expect(publicRead?.refs).toEqual([
+      expect.objectContaining({ layer: "authority", clause: "CORE-IN-9" }),
+    ]);
     const sources = trace.events.filter(
       (e) => e.step === 3 && e.agent === "sams-agent" && e.check === "source",
     );
@@ -195,6 +203,10 @@ describe("mortgage-main shows the index, the register chain and the stronger app
     const bank = trace.events.filter((e) => e.agent === "bank" && e.check === "authority");
     expect(bank.map((e) => e.verdict)).toEqual(["ask-more", "pass"]);
     expect(bank[0]?.reason).toBe("assurance-insufficient");
+    for (const e of bank)
+      expect(e.refs).toEqual([
+        expect.objectContaining({ layer: "authority", clause: "CORE-IN-8" }),
+      ]);
     const attestation = trace.events.find(
       (e) => e.agent === "bank" && e.check === "source" && e.verdict === "pass",
     );
@@ -211,6 +223,14 @@ describe("mortgage-main shows the index, the register chain and the stronger app
       for (const e of (await run(scenario)).events)
         if (e.kind === "check" && e.verdict === "pass") expect(e.reason).toBeTruthy();
   });
+});
+
+it("attributes the principal's stop to the clause that stopped release", async () => {
+  const { profile, scenario } = loadCase(root, "mortgage-stopped");
+  const [path] = await runScenario(profile, scenario);
+  expect(path?.trace?.events.find((event) => event.rule?.id === "CORE-OUT-10")?.refs).toEqual([
+    expect.objectContaining({ layer: "authority", clause: "CORE-OUT-10" }),
+  ]);
 });
 
 it("the lender's decision leaves as a deliver in step 13 and reaches Sam's gate there", async () => {

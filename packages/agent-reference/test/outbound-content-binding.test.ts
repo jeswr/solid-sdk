@@ -631,6 +631,8 @@ it("rechecks the inputs of a derived statement at release", async () => {
     method: "derived",
     asOf: f.at,
     value,
+    // The annualised rule declares a reporting period (PR 886 review M1).
+    period: { start: "2025-12", end: "2026-11" },
     derivation: {
       rule: derivationRule.id,
       ruleDigest: digestOf(derivationRule),

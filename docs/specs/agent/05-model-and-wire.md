@@ -6,6 +6,14 @@
 
 Draft 0.1, 13 November 2026. Normative.
 
+Revised 14 December 2026, and 17 December 2026: the section "Reading a document" gives the
+stages of reading and their error precedence, and how the remaining integrity checks follow
+them (CORE-IN-2a); MW-13 says when each limit applies; MW-18 lists the structured documents,
+and MW-18a gives the digest of content that is not one, with three test vectors; a public
+request carries its context in the document; the `describe` example is rewritten in the
+published message context. The draft number is unchanged, as for the other documents revised
+on those dates.
+
 **Question: what, exactly, is a message made of, and does every part of the agent read it
 the same way?**
 
@@ -114,14 +122,44 @@ tool may fold it out of sight.
   and are never binary floating point. A value from a closed list maps to a named
   individual.
 - **MW-9. The context is carried, never implied.** A document on the wire MUST carry its
-  `@context`, by identifier, inside what is signed. A tool that shows a message to a
+  `@context`, by identifier, inside what is signed. A public request (CORE-M-13) is not
+  signed and carries its `@context` in the document itself. A tool that shows a message to a
   developer SHOULD fold the context away and show it on request. Nothing on the wire may
   rely on a context supplied by a header, a media type or an earlier message.
 
 ## Reading a document
 
-A gate reads a document from another party, or from its own core, in this order. Each step
-that fails gives the verdict `fail` with the reason `malformed` and the detail shown.
+A gate reads a document from another party, or from its own core, as MW-10 to MW-13
+require. Those clauses are requirements, not steps, and they are not listed in the order
+they apply. The table gives the stages of reading, what each depends on, and what a failure
+at each stage reports.
+
+| Stage | What is done | Depends on | Clause | Verdict `fail` with |
+|---|---|---|---|---|
+| 1 | Limit on the size of the octets received | Nothing | MW-13, CORE-E-12 | `bounds-exceeded` |
+| 2 | Bounded parse of the syntax. Depth and the number of nodes are counted as the parser goes, and it stops at a limit | 1 | MW-13 | `malformed` for bad syntax or a repeated key; `bounds-exceeded` for a limit |
+| 3 | Every context identifier is on the pinned list | 2 | MW-9, MW-10 | `malformed`, detail `context-not-accepted` |
+| 4 | Every name is defined by the context in force where it stands | 3 | MW-11 | `malformed`, detail `undefined-term` |
+| 5 | Under `jws`: the proof, over the bytes | 4 | MW-15, CORE-IN-1 | An integrity code, such as `bad-signature` or `unknown-key` |
+| 6 | Conversion to a graph, and the limit on unnamed nodes, which is counted on the graph | 4, and 5 under `jws` | MW-12, MW-13 | `malformed`, detail `too-many-blank-nodes` |
+| 7 | Under `data-integrity`: the proof, over the canonical graph | 6 | MW-16, CORE-IN-1 | An integrity code |
+| 8 | The shape of the root for its kind | 6 | MW-12 | `malformed`, naming the shape and the property |
+
+**Error precedence.** A reader MUST NOT run a stage before the stages it depends on have
+passed. When a document would fail at more than one stage, the reader reports the failure
+of the earliest stage in the table, and only that one. A reader MAY be built to notice a
+later failure sooner, but it reports as if it had gone stage by stage. A document read
+from the agent's own core (MW-14) has no proof yet, so stages 5 and 7 do not apply to it.
+A public request (CORE-M-13) has no proof either. For it, stages 5 and 7 are replaced by
+the checks of CORE-E-1a, in the order of precedence that clause gives, and stage 6 depends
+on stage 4 alone. Every other stage applies unchanged: the limits, the pinned contexts,
+the defined names and the shape of the root for its kind. A document with no proof that
+is not a public request fails at stage 5 or 7 with `unsigned-not-allowed`.
+
+The table covers reading. The other integrity checks of a message, its audience, its time
+window and its replay key, come after the proof, in the order CORE-IN-2a of
+[Answerable Decision Semantics](06-decision-semantics.md) gives: audience, then time
+window, then replay key.
 
 - **MW-10. Pinned contexts only.** The reader accepts a fixed list of contexts: this
   design's, Verifiable Credentials 2.0, Data Integrity, and the ODRL terms it uses. Each
@@ -133,8 +171,11 @@ that fails gives the verdict `fail` with the reason `malformed` and the detail s
   format. Otherwise the document is refused (`undefined-term`).
 - **MW-12. Shapes.** The document is converted to a graph, and the root is checked against
   the shape for its kind. A violation is refused, naming the shape and the property.
-- **MW-13. Limits first.** Limits on size, depth and the number of unnamed nodes apply
-  before parsing. A document with more than 64 unnamed nodes is refused
+- **MW-13. Limits first.** The limit on size applies to the octets before any parsing. The
+  limits on depth and on the number of nodes apply during parsing, which stops when one is
+  reached. Nothing is converted to a graph, and no proof is checked, on a document that is
+  over one of these limits. The number of unnamed nodes can only be counted on the graph,
+  so that limit applies at conversion: a document with more than 64 unnamed nodes is refused
   (`too-many-blank-nodes`). What an agent creates SHOULD name every node.
 - **MW-14. The core is another party.** An agent MUST NOT take an object from the core on
   trust (CORE-E-5). What the core proposes is tested as the action it would be. In an
@@ -164,9 +205,34 @@ agent needs to know which is in use.
   graph of their own. A text form that cannot carry named graphs, such as Turtle, does not
   carry the whole signed document. A lossless copy uses TriG or N-Quads. Turtle MAY be used
   to show the content of a message to a person.
-- **MW-18. One digest per profile.** Within a conversation, every digest uses the canonical
-  form of the conversation's authenticity profile. An approval is bound to the digest, in
-  that form, of the exact message that would be sent (CORE-OUT-7).
+- **MW-18. One digest per profile, for structured documents.** Within a conversation, every
+  digest of a structured document uses the canonical form of the conversation's
+  authenticity profile. A structured document is any object that is carried or stored as a JSON-LD node under a
+  pinned context. Those are: a message, a statement, a mandate, an offer, terms, an entry
+  in the record, a grant of either kind (DA-11, DA-12), a consent (DA-14), a joint
+  question and its parts (DA-9), a rule, a derivation record, a pointer and a receipt.
+  The list is by type, and a type a later profile defines as such a node belongs to it.
+  The term that carries a digest fixes its domain: where the term's value identifies an
+  object of one of these types, the digest is over the canonical form, and MW-18a
+  applies to every other digest. An approval is
+  bound to the digest, in that form, of the exact message that would be sent (CORE-OUT-7).
+- **MW-18a. Digests of content that is not a structured document.** The digest of an
+  attachment, of a text or binary content part (UNS-1) or of any other payload that is not
+  a structured document is SHA-256 over its exact octets, as sent or stored. It does not
+  depend on the authenticity profile and no canonical form is applied. Text is hashed as
+  the UTF-8 octets carried, with no change to line endings or to Unicode normalization
+  form. The term that carries a digest fixes which kind it is: `awp:attachmentDigest` and
+  the digest of a content part are over octets. Three vectors, written as `sha-256:` and
+  lower-case hex:
+
+  | Input | Octets (hex) | Digest |
+  |---|---|---|
+  | The text `A` as a content part | `41` | `sha-256:559aead08264d5795d3909718cdd05abd49572e84fe55590eef31a88a08fdffd` |
+  | An empty content part | none | `sha-256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855` |
+  | For contrast, the canonical form under `jws` (JCS) of the JSON string `"A"`. A bare string is not a structured document. The row only shows that a canonical form differs from the octets of the text | `22 41 22` | `sha-256:798640599597df7a8daa32b1132f07850a68b5e71bd295650399a38074f52804` |
+
+  The first and third rows differ, which is the point: the same letter has two digests,
+  and the term says which is meant.
 
 ## Inside an agent
 
@@ -229,36 +295,81 @@ The members of a scheme are the existing `awp:` terms where they exist.
 
 ## What a developer sees
 
-A `describe` message, as a tool would show it with the context folded away:
+A `describe` message, as a tool would show it with the context folded away. The proof value
+is cut short. Nothing else is left out.
 
 ```json
 {
-  "id": "urn:uuid:5d0c…",
-  "type": "Describe",
-  "from": "https://sam.example/agent#it",
-  "to": "https://northbank.example/agent#it",
-  "conversation": "urn:uuid:91aa…",
-  "purpose": "mortgage-application",
-  "body": { "operation": "decision-in-principle" },
-  "proof": { "type": "JsonWebSignature", "jws": "eyJ…" }
+  "id": "urn:uuid:5d0c0000-0000-4000-8000-000000000002",
+  "type": ["Message", "Describe"],
+  "profile": "https://w3id.org/jeswr/awp/profile/pilot/0.1",
+  "configuration": "https://w3id.org/jeswr/awp#config/signed-ed25519/0.1",
+  "kind": "describe",
+  "conversation": "urn:uuid:91aa0000-0000-4000-8000-000000000001",
+  "from": {
+    "id": "urn:uuid:5d0c0000-0000-4000-8000-00000000000a",
+    "type": "ParticipantRef",
+    "actor": "https://agents.hostco.example/sam#agent",
+    "onBehalfOf": "https://sam.example/#me",
+    "operator": "https://agents.hostco.example/#org"
+  },
+  "to": {
+    "id": "urn:uuid:5d0c0000-0000-4000-8000-00000000000b",
+    "type": "AudienceRef",
+    "actor": "https://northbank.example/agents/intake#agent",
+    "party": "https://northbank.example/#org"
+  },
+  "createdAt": "2026-11-13T09:00:00.000Z",
+  "expiresAt": "2026-11-13T15:00:00.000Z",
+  "body": {
+    "id": "urn:uuid:5d0c0000-0000-4000-8000-00000000000c",
+    "type": "DescribeBody"
+  },
+  "proof": { "type": "JwsProof", "jws": "eyJ…" }
 }
 ```
 
 On the wire the same document begins with its context, which is one line:
 
 ```json
-{ "@context": "https://w3id.org/jeswr/awp/context/v1", "id": "urn:uuid:5d0c…", … }
+{ "@context": "https://w3id.org/jeswr/awp/context/v1", "id": "urn:uuid:5d0c0000-…", … }
 ```
 
-The same content as a graph, which is what the gates check:
+The same content as a graph, which is what the gates check. This is the graph the pinned
+context gives for the document above without its proof, triple for triple. Under `jws` the
+proof is over the bytes and is not part of the graph (MW-15).
 
 ```turtle
-<urn:uuid:5d0c…> a awp:Describe ;
-    awp:from <https://sam.example/agent#it> ;
-    awp:to <https://northbank.example/agent#it> ;
-    awp:purpose <https://w3id.org/jeswr/awp#purpose/mortgage-application> ;
-    awp:operation <https://w3id.org/jeswr/awp#op/decision-in-principle> .
+@prefix awp:  <https://w3id.org/jeswr/awp#> .
+@prefix prov: <http://www.w3.org/ns/prov#> .
+@prefix xsd:  <http://www.w3.org/2001/XMLSchema#> .
+
+<urn:uuid:5d0c0000-0000-4000-8000-000000000002> a awp:Message, awp:Describe ;
+    awp:profile <https://w3id.org/jeswr/awp/profile/pilot/0.1> ;
+    awp:configuration <https://w3id.org/jeswr/awp#config/signed-ed25519/0.1> ;
+    awp:kind <https://w3id.org/jeswr/awp#kind/describe> ;
+    awp:conversation <urn:uuid:91aa0000-0000-4000-8000-000000000001> ;
+    awp:from <urn:uuid:5d0c0000-0000-4000-8000-00000000000a> ;
+    awp:to <urn:uuid:5d0c0000-0000-4000-8000-00000000000b> ;
+    awp:createdAt "2026-11-13T09:00:00.000Z"^^xsd:dateTime ;
+    awp:expiresAt "2026-11-13T15:00:00.000Z"^^xsd:dateTime ;
+    awp:body <urn:uuid:5d0c0000-0000-4000-8000-00000000000c> .
+
+<urn:uuid:5d0c0000-0000-4000-8000-00000000000a> a awp:ParticipantRef ;
+    awp:actor <https://agents.hostco.example/sam#agent> ;
+    prov:actedOnBehalfOf <https://sam.example/#me> ;
+    awp:operator <https://agents.hostco.example/#org> .
+
+<urn:uuid:5d0c0000-0000-4000-8000-00000000000b> a awp:AudienceRef ;
+    awp:actor <https://northbank.example/agents/intake#agent> ;
+    awp:party <https://northbank.example/#org> .
+
+<urn:uuid:5d0c0000-0000-4000-8000-00000000000c> a awp:DescribeBody .
 ```
+
+A `describe` asks a party to describe itself, so its body is empty. The sender and the
+audience are nodes of their own, each naming the agent and the party, and the purpose of a
+conversation is carried by the message that opens the operation, not by the `describe`.
 
 ## Which checks draw on it
 

@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-09-c)
+// AUTHORED-BY Claude Opus 5.5 (L1 train 1: Node-release-independent oracle)
 import { expect, it, vi } from "vitest";
 import * as browser from "../../src/platform/browser.js";
 import * as node from "../../src/platform/index.js";
@@ -31,6 +32,16 @@ const cases = Array.from({ length: samples }, () => {
   );
   return { bytes, hostile, unicode };
 });
+
+// Node's decoding of a UTF-16 unit above 0xff in hex and base64 text differs between Node 24
+// releases, and CI resolves "24" to either: 24.22.3 decodes the unit's low byte, 24.24.0 treats
+// the unit as a character outside the alphabet (hex stops, base64 skips it). The shim follows
+// 24.24.0. The oracle gets the text with each such unit spelled as what 24.24.0 makes of it,
+// which every release decodes the same way.
+function oracleText(input: string, encoding: (typeof encodings)[number]) {
+  if (encoding === "utf8") return input;
+  return input.replace(/[\u0100-\uffff]/g, encoding === "hex" ? "!" : "");
+}
 
 function bytesOf(bytes: Uint8Array) {
   return node.Buffer.from(bytes).toString("hex");
@@ -107,7 +118,7 @@ it("matches Node's Buffer text encodings on valid, malformed and seeded inputs",
   for (const encoding of encodings) {
     for (const input of text) {
       expect(bytesOf(browser.Buffer.from(input, encoding))).toBe(
-        bytesOf(node.Buffer.from(input, encoding)),
+        bytesOf(node.Buffer.from(oracleText(input, encoding), encoding)),
       );
       expect(browser.Buffer.byteLength(input, encoding)).toBe(
         node.Buffer.byteLength(input, encoding),
@@ -203,6 +214,13 @@ it("matches Node's Buffer byte construction, sizes, comparisons and shared views
   expect(() => actual.toString("ascii" as "utf8")).toThrowError(new TypeError(unsupported));
 });
 
+it("treats a UTF-16 unit above 0xff as outside the hex and base64 alphabets", () => {
+  expect(bytesOf(browser.Buffer.from("ff\u0141B", "hex"))).toBe("ff");
+  expect(bytesOf(browser.Buffer.from("\u0141fab", "hex"))).toBe("");
+  expect(bytesOf(browser.Buffer.from("QQ\u0141QQ", "base64"))).toBe("410410");
+  expect(bytesOf(browser.Buffer.from("QQ\u013dQQ", "base64url"))).toBe("410410");
+});
+
 it("matches SHA-256 and HMAC across seeded encodings and chunk boundaries", () => {
   function compare(input: string, bytes: Uint8Array, key: string | Uint8Array) {
     for (const encoding of encodings) {
@@ -218,7 +236,7 @@ it("matches SHA-256 and HMAC across seeded encodings and chunk boundaries", () =
             continue;
           }
           expect(actual.update(input, encoding)).toBe(actual);
-          oracle.update(input, encoding);
+          oracle.update(oracleText(input, encoding), encoding);
           actual.update(bytes);
           // Node ignores inputEncoding on byte input, including this engine call shape.
           oracle.update(bytes);

@@ -6235,14 +6235,14 @@
           "kind": "check",
           "check": "P2",
           "verdict": "fail",
-          "reason": "amount-differs"
+          "reason": "no-agreement"
         },
         {
           "agent": "sams-agent",
           "part": "outbound-gate",
           "kind": "decision",
           "verdict": "fail",
-          "reason": "amount-differs"
+          "reason": "no-agreement"
         }
       ]
     },
@@ -10252,14 +10252,14 @@
           "kind": "check",
           "check": "P3",
           "verdict": "fail",
-          "reason": "payee-differs"
+          "reason": "no-agreement"
         },
         {
           "agent": "sams-agent",
           "part": "outbound-gate",
           "kind": "decision",
           "verdict": "fail",
-          "reason": "payee-differs"
+          "reason": "no-agreement"
         }
       ]
     },

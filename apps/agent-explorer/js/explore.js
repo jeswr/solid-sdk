@@ -798,25 +798,41 @@
     return h;
   }
   function stepSummaryHtml(step) {
-    var t = S.trace;
+    // Gate checks and decisions are grouped by gate pass (AX.passesOf), as the stage replays
+    // them, so an approval hold and the decision that resolves it stay in one group. Each
+    // decision up to the cursor is listed in order; the last one is the decision in force.
+    var passOf = new Map();
+    var passes = AX.passesOf(S.trace);
+    Object.keys(passes).forEach(function (key) {
+      passes[key].forEach(function (pass) {
+        pass.checks.concat(pass.decisions).forEach(function (x) { passOf.set(x.i, pass); });
+      });
+    });
     var groups = [];
+    var byPass = new Map();
     var gmap = {};
     step.events.forEach(function (e) {
       if (e.kind !== 'check' && e.kind !== 'decision') return;
+      var pass = passOf.get(e._i);
       var key = e.agent + '|' + e.part;
-      var g = gmap[key];
-      if (!g || g.closed) {
-        g = { agent: e.agent, part: e.part, checks: [], outcome: null, closed: false };
-        gmap[key] = g;
+      var g = pass ? byPass.get(pass) : gmap[key];
+      if (!g || (!pass && g.closed)) {
+        g = { agent: e.agent, part: e.part, checks: [], decisions: [], closed: false };
+        if (pass) byPass.set(pass, g);
+        else gmap[key] = g;
         groups.push(g);
       }
       if (e.kind === 'check') g.checks.push(e);
-      else { g.outcome = e.outcomeKey; if (e.outcomeKey !== 'ASK_PRINCIPAL') g.closed = true; }
+      else {
+        if (e._i <= S.idx) g.decisions.push(e);
+        if (e.outcomeKey !== 'ASK_PRINCIPAL') g.closed = true;
+      }
     });
     var h = '<section class="step-sum"><h3>Checks in this step</h3>';
     if (!groups.length) h += '<p class="muted">No gate checks in this step.</p>';
     groups.forEach(function (g) {
-      h += '<div class="gate-sum"><div class="gate-sum-head"><span>' + esc(traceAgent(g.agent).name) + '</span><span class="muted">' + esc(AX.partName(g.part)) + '</span>' + (g.outcome ? AX.outcomePill(g.outcome) : '') + '</div><ul>';
+      var outcomes = g.decisions.map(function (d) { return AX.outcomePill(d.outcomeKey); }).join('<span class="muted small">then</span>');
+      h += '<div class="gate-sum"><div class="gate-sum-head"><span>' + esc(traceAgent(g.agent).name) + '</span><span class="muted">' + esc(AX.partName(g.part)) + '</span>' + (outcomes ? '<span class="gate-sum-outcome">' + outcomes + '</span>' : '') + '</div><ul>';
       var na = [];
       g.checks.forEach(function (c) {
         var i = c._i;

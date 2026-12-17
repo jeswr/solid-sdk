@@ -2,7 +2,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6.2 Sol
-import { formatMoney } from "@jeswr/agent-consent";
+import { formatMoney, minorUnitDigits, toMajor, toMinor } from "@jeswr/agent-consent";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   type ApprovalResponse,
@@ -354,6 +354,21 @@ export function SetupSheet({ engine, demoHref }: { engine: Engine; demoHref?: st
   );
 }
 
+/** The largest limit the editor accepts, in major units ($10,000). */
+const MAX_LIMIT_MAJOR = 10_000;
+
+/** Typed major units to minor units, or undefined when the text is not an amount. */
+function minorOf(text: string, currency: string): number | undefined {
+  const digits = minorUnitDigits(currency);
+  const pattern = digits === 0 ? /^\d+$/ : new RegExp(`^\\d+(\\.\\d{1,${digits}})?$`);
+  if (!pattern.test(text)) return undefined;
+  try {
+    return toMinor(Number(text), currency);
+  } catch {
+    return undefined;
+  }
+}
+
 export function LimitEditor({
   request,
   submit,
@@ -366,17 +381,18 @@ export function LimitEditor({
   locked: boolean;
 }) {
   const { limit } = request;
-  const [amount, setAmount] = useState(String(Math.max(limit.amount / 100, 100)));
+  // Limits are in US dollars only; amounts convert through agent-consent's ISO 4217 table.
+  const currency = "USD";
+  const [amount, setAmount] = useState(String(Math.max(toMajor(limit.amount, currency), 100)));
   const [kind, setKind] = useState<SpendingLimit["kind"]>("monthly");
   const [cap, setCap] = useState("");
-  const minor = Math.round(Number(amount) * 100);
-  const amountPattern = /^\d+(\.\d{1,2})?$/;
-  const capMinor =
-    cap === "" || kind === "per-purchase" ? undefined : Math.round(Number(cap) * 100);
+  const minor = minorOf(amount, currency) ?? 0;
+  const capMinor = cap === "" || kind === "per-purchase" ? undefined : minorOf(cap, currency);
   const validCap =
-    capMinor === undefined || (amountPattern.test(cap) && capMinor > 0 && capMinor <= minor);
-  const valid = amountPattern.test(amount) && minor > 0 && minor <= 1_000_000 && validCap;
-  const currency = "USD";
+    cap === "" ||
+    kind === "per-purchase" ||
+    (capMinor !== undefined && capMinor > 0 && capMinor <= minor);
+  const valid = minor > 0 && minor <= toMinor(MAX_LIMIT_MAJOR, currency) && validCap;
   return (
     <fieldset disabled={locked}>
       <legend>{limit.raising ? "Raise limit" : "Set a spending limit"}</legend>

@@ -196,6 +196,7 @@ import {
   matrixWorld,
   preferredConfiguration,
 } from "./matrix.js";
+import { assertOutline, outlineDifference, readExpectedOutline } from "./outline.js";
 import { patch } from "./patch-fixture.js";
 import {
   type DomainProfile,
@@ -221,6 +222,12 @@ export interface PathResult {
   readonly what?: string;
   readonly trace?: TraceFile;
   readonly blocked?: string;
+  /**
+   * Set on a blocked path when the block is only that an optional proof or joint-computation
+   * adapter is not installed: the method it needs (`sparq-zk-result/5`, ...). The scenario
+   * CLI fails such a path when its outline was reviewed, unless told to allow it.
+   */
+  readonly missingAdapter?: string;
   readonly actual?: { outcome: string; reason?: string; check?: string };
   readonly expected?: { outcome: string; reason: string };
   readonly consequences?: readonly ManifestDecision[];
@@ -275,25 +282,23 @@ export function resolveTemplate(value: unknown, context: unknown): unknown {
   }
   return value;
 }
-function difference(expected: readonly OutlineEntry[], actual: readonly OutlineEntry[]) {
-  for (let i = 0; i < Math.max(expected.length, actual.length); i++)
-    if (!isDeepStrictEqual(expected[i], actual[i]))
-      return { index: i, expected: expected[i], actual: actual[i] };
-  return undefined;
+/** The first proof or joint-computation method the world needs and the registry lacks. */
+function missingMethod(scenario: Scenario, verifiers: VerifierRegistry): string | undefined {
+  return scenario.requiredMethods.find(
+    (method) => !verifiers.proofSystems.has(method) && !verifiers.jointProtocols.has(method),
+  );
 }
-
 function unsupported(
   profile: DomainProfile,
   scenario: Scenario,
   path: string,
   verifiers: VerifierRegistry,
 ): string | undefined {
-  for (const method of scenario.requiredMethods) {
-    if (method === "sparq-noir-closed-world/0" && !verifiers.proofSystems.has(method))
-      return "Blocked: needs a Noir circuit for absence and totals, not yet delivered.";
-    if (!verifiers.proofSystems.has(method) && !verifiers.jointProtocols.has(method))
-      return `${method === "sparq-aggregate/1" ? "needs joint computation" : "needs a proof system"}: needs the ${method} package, which is not installed`;
-  }
+  const method = missingMethod(scenario, verifiers);
+  if (method === "sparq-noir-closed-world/0")
+    return "Blocked: needs a Noir circuit for absence and totals, not yet delivered.";
+  if (method)
+    return `${method === "sparq-aggregate/1" ? "needs joint computation" : "needs a proof system"}: needs the ${method} package, which is not installed`;
   const named = scenario.blocked.find((b) => b.path === path || b.path === "*");
   if (named) return named.reason;
   if (
@@ -579,6 +584,7 @@ export async function runScenario(
     configuration?: string;
     commit?: string;
     compare?: boolean;
+    expectedOutline?: typeof readExpectedOutline;
     reportExpectationFailures?: boolean;
     registry?: VerifierRegistry;
     testOnly?: boolean;
@@ -698,7 +704,7 @@ export async function runScenario(
           },
         })
       : [];
-    const blocker =
+    const otherBlocker =
       path.blocked ??
       (combinationProblems.length
         ? `A registered suite constraint excludes this single-layer combination: ${combinationProblems.map((problem) => ("detail" in problem ? problem.detail : problem.problem)).join("; ")}`
@@ -717,14 +723,17 @@ export async function runScenario(
         : undefined) ??
       (alternative && configurationById(alternativeWireId(alternative.id))?.status !== "executable"
         ? `The selected suite has no executable runtime configuration installed. ${configurationById(alternativeWireId(alternative.id))?.unresolved.join(" ") ?? "The wire implementation alone is insufficient."}`
-        : unsupported(pathProfile, world, path.id, verifiers));
+        : undefined);
+    const blocker = otherBlocker ?? unsupported(pathProfile, world, path.id, verifiers);
     if (blocker) {
+      const missingAdapter = otherBlocker ? undefined : missingMethod(world, verifiers);
       results.push({
         path: path.id,
         pathKind: path.kind,
         ...("what" in path ? { what: path.what } : {}),
         ...(alternative ? { configuration: alternative.id } : {}),
         blocked: blocker,
+        ...(missingAdapter ? { missingAdapter } : {}),
       });
       continue;
     }
@@ -737,6 +746,15 @@ export async function runScenario(
       throw new Error(
         "The engine refuses test-double verifiers outside an explicit in-memory test run; no runs row or trace may be written.",
       );
+    const outlineLabel = `${scenario.id}/${path.id} (${alternative?.id ?? "baseline"})`;
+    const expectedOutline =
+      options.compare === false
+        ? path.outline
+        : options.expectedOutline
+          ? options.expectedOutline(scenario.id, path.id, alternative?.id ?? "baseline")
+          : alternative
+            ? readExpectedOutline(scenario.id, path.id, alternative.id)
+            : path.outline;
     for (const check of world.stress) exercisedStress.add(check);
     const judgedAgentId = "judgedAgent" in path ? path.judgedAgent : undefined;
     const judgedParty = judgedAgentId
@@ -858,11 +876,13 @@ export async function runScenario(
     }
     if (expectationProblem && !options.reportExpectationFailures)
       throw new Error(`${scenario.id}/${path.id}: ${expectationProblem}`);
-    const diff = difference(path.outline, outlineOf(trace));
-    if (diff && options.compare !== false && !alternative)
-      throw new Error(
-        `${scenario.id}/${path.id}: outline differs at ${diff.index}: ${JSON.stringify(diff)}`,
-      );
+    const outline = outlineOf(trace);
+    if (options.compare !== false) assertOutline(outlineLabel, expectedOutline, outline);
+    // The default selection keeps an inline expectation in the scenario file as well; when the
+    // committed outline file is the reference, both must still agree with the run.
+    if (options.compare !== false && options.expectedOutline && !alternative)
+      assertOutline(`${outlineLabel} (scenario)`, path.outline, outline);
+    const diff = expectedOutline?.length ? outlineDifference(expectedOutline, outline) : undefined;
     const firstDifference =
       path.kind === "main"
         ? (withheldDecision ??
@@ -947,7 +967,7 @@ export async function runScenario(
         (!!expected &&
           (comparisonOutcome(actual?.outcome) !== comparisonOutcome(expected.outcome) ||
             actual?.reason !== expected.reason)),
-      matches: !diff,
+      matches: !!expectedOutline?.length && !diff,
       ...(diff ? { difference: diff } : {}),
     });
   }

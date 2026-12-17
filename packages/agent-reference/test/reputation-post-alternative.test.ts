@@ -83,7 +83,11 @@ it("the host vouches for nothing: an item the reader does not trust is refused",
     world.branches = {};
     return { ...entry, world };
   });
-  const [main] = await runScenario(profile, { ...scenario, configurations }, { configuration: id });
+  const [main] = await runScenario(
+    profile,
+    { ...scenario, configurations },
+    { configuration: id, compare: false },
+  );
   const reader = decisions(main?.trace?.events ?? [], "post-reader-agent", "inbound-gate");
   expect(reader.map((e) => e.outcome)).toEqual(["refuse", "admit", "admit"]);
 });

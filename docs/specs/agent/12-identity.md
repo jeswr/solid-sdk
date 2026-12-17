@@ -11,6 +11,13 @@
 
 Draft 0.5, 13 November 2026. Layer: plumbing.
 
+Revised 14 December 2026: ID-8 says what a request with no named requester may carry. Under
+`pinned-key`, a paragraph says which things are keyed by the party's address and which by
+the key's thumbprint; it is a clarification and adds no requirement to version 0.1. The
+paragraph on public requests in `anonymous` is version 0.2 of that profile, as its section
+says. The draft number is unchanged because the configurations and the layer versions
+published in the registry name it.
+
 The [trust roots draft](21-trust-roots.md) proposes a revision to key discovery.
 
 **Question: what names a party, and how is its key found?**
@@ -40,6 +47,11 @@ acts for, and the operator that runs it. A profile says how each is named.
 - **ID-6. Linkability.** Whether the same name is seen by every party the holder deals with,
   and whether per-relationship names are possible.
 - **ID-7. Who must be named.** Whether a requester must be named at all.
+- **ID-8. A requester with no name.** A profile under which a requester is not named MUST
+  say what such a request may carry and what the receiver may conclude from it. A request
+  with no name has no key. The receiver MUST NOT take a name for the requester from the
+  carriage, such as a network address, for any decision except the rate limit of
+  CORE-E-12.
 
 ## Which checks draw on it
 
@@ -62,6 +74,17 @@ A party is named by a web address. Its key is identified by its thumbprint and i
 only in what the verifier already holds: its principal's own list, or an answer it obtained
 through the trust framework profile, which carries the key for the party it names. A key
 offered by the message itself, or a link in the message to a key, MUST be refused.
+
+The two identifiers are kept apart everywhere. The party's web address names the party, and
+it keys everything that has to survive a change of key: an entry in the principal's own
+list or in a register (which binds a party to a key for a period), an agreement and its
+parties, the counterparty of a mandate, the configuration remembered for a party (BL-9) and
+the rate limit for a sender. The thumbprint names one key, and it keys only what is about
+that key: the pin and its validity window, the block list, and the key identifier in a
+proof. Rotating a key gives the same party a new thumbprint. It does not make a new party,
+and nothing keyed by the party's address is lost or has to be agreed again. An approval pin
+is bound to both the party and the exact key, as the paragraphs below say. This paragraph
+is a clarification and adds no requirement to version 0.1 of this profile.
 
 Nothing is fetched at verification time, so a party cannot be impersonated by taking over a
 web page. The cost is that keys must be obtained beforehand or through a register. In the
@@ -121,10 +144,30 @@ organization. Forwarding, shared mailboxes and reassignment are expected.
 
 ### `anonymous`
 
+*Versions.* The paragraph on public requests added on 14 December 2026 is version 0.2 of
+`anonymous`. Version 0.1 is the text its registry entry pins (`ans:definedAt`), and it is
+unchanged (CORE-L-15): a configuration that selects version 0.1 is not bound by it. A
+public request under it is still bound by CORE-M-13 and CORE-E-1a of Answerable Core, which
+that paragraph restates for this profile. Version 0.2 has no description in the registry on
+17 December 2026, so it cannot yet be selected.
+
 The requester gives no name. This is the normal case for a public read: asking an index for
 product records, or a register whether a lender is authorized. Answers are still signed by
 the service. A service MUST NOT treat the absence of a name as a grant of anything beyond
 what it offers to everyone.
+
+A request under this profile is a public request (CORE-M-13). It names no sender, principal
+or operator and carries no proof, because there is no name for a key to belong to. The
+service checks it as CORE-E-1a says and records `unsigned-public-request`. A request that
+names a sender, a principal or an operator for the requester, or carries a proof, is not made under this profile: it is an ordinary message
+and is checked as one under the identity profile the service uses for named parties.
+Naming the service that is asked, as the audience, or naming an organization or a product
+the question is about, is not naming the requester and does not take a request out of
+this profile. The
+profile's answers to ID-1 to ID-7 for the requester are therefore: no name, no key, no
+control shown, nothing to rotate, no past signatures, nothing to link beyond what the
+carriage shows, and no requirement to be named. The service itself is named, and its
+answers are signed, under the identity profile it uses for named parties.
 
 ## Two identities people confuse
 

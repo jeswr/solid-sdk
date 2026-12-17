@@ -28,7 +28,10 @@
     // replays a sharded no-op.
     "traces": {
       "dependsOn": ["build"],
-      "env": ["AGENT_REFERENCE_SHARD"],
+      // AUTHORED-BY Claude Opus 5.5: AGENT_REFERENCE_ALLOW_BLOCKED_ADAPTERS lets
+      // scripts/run-scenarios.mjs skip reviewed paths whose proof adapter is not installed
+      // (it fails on them otherwise); CI sets it in gate.yml.
+      "env": ["AGENT_REFERENCE_SHARD", "AGENT_REFERENCE_ALLOW_BLOCKED_ADAPTERS"],
       "inputs": ["$TURBO_DEFAULT$", "!test/**"],
       // The traces are committed (about 900 MB), so a cache hit keeps the checked-out
       // copies instead of storing a second set in the Turbo cache.
@@ -38,7 +41,7 @@
     // (Vitest --shard); it is part of the task hash, so each shard caches separately.
     "test": {
       "dependsOn": ["typecheck", "traces"],
-      "env": ["AGENT_REFERENCE_SHARD"]
+      "env": ["AGENT_REFERENCE_SHARD", "AGENT_REFERENCE_ALLOW_BLOCKED_ADAPTERS"]
     }
   }
 }

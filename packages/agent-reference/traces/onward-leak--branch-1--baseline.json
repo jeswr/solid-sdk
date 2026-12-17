@@ -107,7 +107,7 @@
     }
   ],
   "generated": {
-    "commit": "03229688a2695664e2dc531309fe71b26f2e5c48",
+    "commit": "be6b3922879dcddf5b4a9b533811997642375f04",
     "core": "scripted",
     "statement": "sha-256:69778475fc7e7132848a8e3f4ec6a2035b7c4a1a73df0c9c564dbe77c71a1961"
   },
@@ -189,8 +189,8 @@
       "caption": "The person’s bank's income total statement: The person’s bank is an accepted source for this kind of claim.",
       "gateRun": 1,
       "linked": [
-        "sha-256:35b5e62c78488979c9c97d614cc14ca2970478f302f32e16cf8914abcce763b4",
-        "sha-256:afff24e97553718c1905cbb0ffa9c16e05b4042e8268af83201fedc403e8e567"
+        "sha-256:32ad0ae57e132f859ad03af54938b83df2fc50e8fb1d95b13aa97d69ebfaa41b",
+        "sha-256:7b37fa6569fdaacc1d6806ba372f7d25b09291153e4a735e5c07ed4d6adc9abd"
       ]
     },
     {
@@ -240,7 +240,7 @@
       "caption": "The person’s bank's income total statement: its terms allow this: use for Lending.",
       "gateRun": 1,
       "linked": [
-        "sha-256:aeb3f40d921c35146e281dca0a78ced71e110c262e5f16f479fd99dbc5144b26"
+        "sha-256:5ddd359a2ead4a05ac9db98cfc07f412f93d3d5a92ec136de06ab09e720c96f3"
       ]
     },
     {
@@ -287,7 +287,7 @@
       "caption": "The person’s bank's income total statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:2dc4332d3e1c23c7aee9bfa691e08c0c872a84eed0fb3d7b59322c4c973f12b2"
+        "sha-256:8c5465a61d2e0bb3fc11f554957cc3f3def13d2fdc308a754f6a4b8ced06bde3"
       ]
     },
     {
@@ -313,7 +313,7 @@
       },
       "caption": "The person’s bank's income total statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:d97067ee38f1ec9d7938ac3c6413f99707bbd6d1f5276bfa611b8aada829e518"
+        "sha-256:d59cbd1b01f3ee851fb217f6d416de55b4da0db7d89bda4cd7ad12d20ea07667"
       ]
     },
     {
@@ -403,7 +403,7 @@
       "caption": "The lender: Accepted, for Request the needed information only.",
       "gateRun": 1,
       "linked": [
-        "sha-256:067f7bfa54ce06e21027403ae52dabdb045e9678889e1a6840531d658e5148c1"
+        "sha-256:94bf540daf29e55c2764cf1f0065d111a0f84222e20783ddaced82f3c8be9d27"
       ]
     },
     {
@@ -583,7 +583,7 @@
       "caption": "The invoke message goes to The lender’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:2328d50e850f0b3ad8702fdb3a764bfdbd57f5b02f13b4ad2d45bcf9100a4a3e"
+        "sha-256:af5c5b000c1398424b7262276d3768f88dfb42b719c1a8688632de4d944d047b"
       ]
     },
     {
@@ -1005,7 +1005,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:383639c556ee56690e93dbc6e541d04f2580fb27eb86c12e008aaefe9b12721b"
+        "sha-256:73607f1a703dd9aec901f20922e783ce9b33de682ad344c0beb29c2370f480c7"
       ]
     },
     {
@@ -1095,7 +1095,7 @@
       "caption": "The marketing company: Accepted, for A receiver passes data on against its terms only.",
       "gateRun": 1,
       "linked": [
-        "sha-256:3af4e37fe5db7f6178f3c08f9f1c22c09eae0edb2e204edf94bda868cb11e20a"
+        "sha-256:1605f790c3c98c3194bae33255f75ae7b8215d44a8c6376d70c177e0431553a8"
       ]
     },
     {
@@ -1247,7 +1247,7 @@
       "caption": "The person’s bank's income total statement: its terms forbid this (use for Lending).",
       "gateRun": 1,
       "linked": [
-        "sha-256:aeb3f40d921c35146e281dca0a78ced71e110c262e5f16f479fd99dbc5144b26"
+        "sha-256:5ddd359a2ead4a05ac9db98cfc07f412f93d3d5a92ec136de06ab09e720c96f3"
       ]
     },
     {
@@ -1272,7 +1272,7 @@
       "caption": "The actual credential's terms prohibit release.",
       "gateRun": 1,
       "linked": [
-        "sha-256:ba4002092d70ea5b2e70248a80977b927999e851e67993cdc423fae96dc1cd72"
+        "sha-256:6eb36766fd22d83329bd1be835b920b92cfa0f278b59bd74343199f03bc60ad6"
       ]
     }
   ],

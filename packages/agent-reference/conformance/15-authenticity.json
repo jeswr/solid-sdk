@@ -1,5 +1,5 @@
 {
-  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol; AUTHORED-BY Claude Opus 5.5 (Brief 60-36)",
+  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol; AUTHORED-BY Claude Opus 5.5 (Brief 60-36); AUTHORED-BY Claude Fable 5.2 (Brief 70d)",
   "schema": "agent-conformance/0.1",
   "document": "15-authenticity.md",
   "requirements": [
@@ -79,6 +79,19 @@
       ],
       "reasons": ["bad-signature"],
       "note": "digest() rejects an unregistered profile with configuration-mismatch in test/wire.test.ts and a changed selective disclosure fails integrity with bad-signature in a published run, but no verifier test or outline shows the unknown-suite refusal, and carried-statement failures surface at the source check rather than integrity."
+    },
+    {
+      "id": "AY-8",
+      "status": "partly",
+      "code": [
+        "src/gates/inbound.ts",
+        "src/profile/configurations.ts",
+        "src/suites/public-read.ts"
+      ],
+      "tests": ["test/anonymous.test.ts", "test/runtime-graph-ingress.test.ts"],
+      "traces": ["mortgage-main--baseline.json", "mortgage-main--identity-anonymous.json"],
+      "reasons": ["unsigned-not-allowed"],
+      "note": "Unsigned describe and invoke requests are accepted only under a configuration that lists those kinds and otherwise refused with unsigned-not-allowed, but the verifier reports intact for them where the clause requires unsigned-public-request."
     }
   ]
 }

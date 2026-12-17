@@ -70,6 +70,11 @@ import { certifiedQuality } from "../suites/reliance-certificate.js";
 import { confidenceFitness } from "../suites/reliance-confidence.js";
 import { corroborateIncome } from "../suites/reliance-corroboration.js";
 import { checkIndexReceipt } from "../suites/trust-index.js";
+import {
+  type GateSubject,
+  type MessageDigestBasis,
+  messageSubject,
+} from "../trace/gate-subject.js";
 import { memoryLink, termsLinks } from "../trace/linked.js";
 import { checkCarriageSize } from "../wire/attachments.js";
 import {
@@ -100,7 +105,7 @@ import { checkReceipt } from "./payment.js";
 
 import { decodeJwt } from "jose";
 import { z } from "zod";
-import { digestBytes, digestContent, digestOf } from "../core/canonical.js";
+import { digestBytes, digestContent, digestOf, isIri } from "../core/canonical.js";
 import type { ConversationState } from "../core/conversation.js";
 import {
   BoundsError,
@@ -284,7 +289,12 @@ export const claimSchema = z
     method: z.string().max(64).optional(),
     asOf: z.string().max(64).optional(),
     issuedAt: z.string().max(64).optional(),
-    period: z.object({ start: z.string().max(16), end: z.string().max(16) }).optional(),
+    period: z
+      .object({
+        start: z.union([z.string().max(16), z.string().max(64).refine(isIsoInstant)]),
+        end: z.union([z.string().max(16), z.string().max(64).refine(isIsoInstant)]),
+      })
+      .optional(),
     terms: z.unknown().optional(),
     validUntil: z.string().max(64).optional(),
   })
@@ -326,6 +336,7 @@ const OUTCOME_VERDICT: Record<InboundOutcome, Verdict> = {
 
 export class InboundGate {
   private activePaymentDocument: unknown;
+  private recordSubject?: GateSubject;
   private deferredTrace?: (() => void)[];
   private readonly verifiedStatements = new WeakMap<Claim, VerifiedStatement>();
   private readonly credentialBytes = new Map<string, string>();
@@ -459,6 +470,9 @@ export class InboundGate {
     const sink = this.deps.gate.sink;
     if (!sink) return;
     const input = {
+      ...(this.recordSubject && (event.kind === "check" || event.kind === "decision")
+        ? { recordSubject: this.recordSubject }
+        : {}),
       ...event,
       ...(this.activePaymentDocument ? { settlementDocument: this.activePaymentDocument } : {}),
     };
@@ -466,8 +480,41 @@ export class InboundGate {
     else sink.emit(input, observation);
   }
 
+  /** Integrity verified the message under this accepted configuration: records cite it. */
+  bindVerifiedConfiguration(configuration: string): void {
+    if (this.recordSubject && "messageId" in this.recordSubject)
+      this.recordSubject = { ...this.recordSubject, configuration };
+  }
+
   /** A wire unit arrived over the carriage. Opens its admission. */
-  arrive(wire: unknown, binding: string | undefined, peek: AnyMessage | undefined): Admission {
+  arrive(
+    wire: unknown,
+    binding: string | undefined,
+    peek: AnyMessage | undefined,
+    digests: { verified?: string; frame?: string } = {},
+  ): Admission {
+    const replay = digests.verified ? undefined : this.replayDigest(wire);
+    const [digest, basis]: [string | undefined, MessageDigestBasis] = digests.verified
+      ? [digests.verified, "message-object"]
+      : replay
+        ? [replay, "wire-bytes"]
+        : digests.frame
+          ? [digests.frame, "frame"]
+          : [undefined, "observation"];
+    const observed = digest ?? digestOf({ binding, input: wire === null ? "null" : typeof wire });
+    const id = peek?.id;
+    // The message's configuration is its unverified claim here. passIntegrity binds it once
+    // verification has shown it is the configuration the receiver evaluated under.
+    const message = messageSubject(
+      observed,
+      basis,
+      typeof id === "string" && id.length <= this.deps.limits.maxStringLength && isIri(id)
+        ? id
+        : digest
+          ? undefined
+          : `urn:awp:message-observation:${observed}`,
+    );
+    this.recordSubject = message;
     this.activePaymentDocument = peek ? paymentDocumentIn(peek) : undefined;
     if (this.deps.gate.sink && peek && typeof peek === "object" && peek.kind) {
       const transport = this.deps.gate.configuration?.layers.transport ?? "unknown";
@@ -487,12 +534,7 @@ export class InboundGate {
         caption: `${/^[aeiou]/.test(peek.kind) ? "An" : "A"} ${peek.kind} message from ${this.name(peek.from?.actor)} reaches the inbound gate.`,
       });
     }
-    return new Admission(
-      this,
-      this.deps,
-      peek?.id ?? digestBytes(JSON.stringify(wire ?? null)),
-      this.authorityByConversation,
-    );
+    return new Admission(this, this.deps, message.messageId, this.authorityByConversation);
   }
 
   /** Select a bucket without proof verification, identity discovery or payload admission. */
@@ -1876,7 +1918,7 @@ export class InboundGate {
     check: InboundCheck,
     verdict: Verdict,
     caption: string,
-    extra: Partial<TraceEventInput> = {},
+    { clause, ...extra }: Partial<TraceEventInput> & { clause?: string } = {},
     observation?: TraceObservation,
   ): void {
     this.emit(
@@ -1885,7 +1927,7 @@ export class InboundGate {
         kind: "check",
         check,
         verdict,
-        ...checkRefs(this.deps.gate, check),
+        ...checkRefs(this.deps.gate, check, clause ?? extra.rule?.id),
         // Every verdict carries a code; a pass without one of its own takes the check's pass code.
         ...(verdict === "pass" && !extra.reason ? { reason: PASS_CODE[check] } : {}),
         ...extra,
@@ -3148,6 +3190,19 @@ export class InboundGate {
    */
   async admitStatements(
     items: readonly { readonly jws: string; readonly format?: string }[],
+    opts: Parameters<InboundGate["admitStatementBatch"]>[1],
+  ): Promise<{ admitted: number; refused: number; reason?: ReasonCode }> {
+    // The batch's subjects are its own; the message being admitted is attributed again after.
+    const previous = this.recordSubject;
+    try {
+      return await this.admitStatementBatch(items, opts);
+    } finally {
+      this.recordSubject = previous;
+    }
+  }
+
+  private async admitStatementBatch(
+    items: readonly { readonly jws: string; readonly format?: string }[],
     opts: {
       readonly subject?: Iri;
       readonly expectedSubject?: Iri;
@@ -3172,6 +3227,10 @@ export class InboundGate {
     let admitted = 0;
     let refused = 0;
     const reference = opts.reference;
+    const batchSubject = reference
+      ? messageSubject(digestOf(reference.pointer), "access-pointer", reference.pointer.id)
+      : messageSubject(digestOf(items.map(({ jws }) => digestBytes(jws))), "statement-batch");
+    this.recordSubject = batchSubject;
     const refuseReference = (check: InboundCheck, reason: ReasonCode, detail: string) => {
       this.verdictEvent(check, "fail", detail, { reason });
       this.decisionEvent("refuse", "The reference read is refused.", reason);
@@ -3258,6 +3317,8 @@ export class InboundGate {
       const checked = new Map<string, ClaimAssessment>();
       const termsOk = new Map<string, boolean>();
       const r = await assess(ev);
+      const statement = messageSubject(digestBytes(ev.value), "statement", r.claim?.id);
+      this.recordSubject = statement;
       const refusedStatement = { kind: "refused-statement" as const, evidence: ev, claim: r.claim };
       checked.set(ev.value, r);
       const label = r.claim ? this.labelOf(r.claim) : "A statement";
@@ -3400,6 +3461,7 @@ export class InboundGate {
         };
       const sourceFailure = this.claimFailure;
       const finish = async () => {
+        this.recordSubject = statement;
         this.claimFailure = sourceFailure;
         const ok =
           termsPassed &&
@@ -3495,6 +3557,7 @@ export class InboundGate {
       this.deps.gate.taskId ?? opts.taskId ?? "*",
       fresh,
     );
+    this.recordSubject = batchSubject;
     if (conflict) this.decisionEvent("ask-more", conflict, "completeness-not-established");
     return { admitted, refused };
   }
@@ -3580,6 +3643,7 @@ export class Admission {
     this.done.add("integrity");
     this.signedBy = result.signedBy;
     const m = result.message;
+    this.gate.bindVerifiedConfiguration(m.configuration);
     const signer = result.signedBy
       ? `signed with ${this.name(result.signedBy.subject)}'s pinned key (${result.signedBy.alg})`
       : "unsigned, which its configuration allows for this kind";
@@ -3970,7 +4034,7 @@ export class Admission {
         "authority",
         "not-applicable",
         "This operation is not made on anyone's behalf.",
-        { reason: NOT_APPLICABLE.noPrincipal },
+        { reason: NOT_APPLICABLE.noPrincipal, clause: "CORE-IN-9" },
       );
       return rep;
     }
@@ -4036,7 +4100,7 @@ export class Admission {
           "authority",
           "ask-more",
           `${this.name(rep.party)}'s mandate is signed with their own key, but this needs ${need.label}.`,
-          { reason: "assurance-insufficient", rule },
+          { reason: "assurance-insufficient", rule, clause: "CORE-IN-8" },
         );
         this.outcome = "ask-more";
         this.gate.decisionEvent(
@@ -4053,7 +4117,7 @@ export class Admission {
         "authority",
         "pass",
         `${this.name(rep.party)} signed a statement that ${this.name(rep.actor)} acts for them, and approved it with ${need.label}, attested by ${this.name(shown.issuer)}.`,
-        { rule },
+        { rule, clause: "CORE-IN-8" },
       );
       return rep;
     }
@@ -4117,7 +4181,7 @@ export class Admission {
           "authority",
           "not-applicable",
           "This request is made on no one's behalf: a public read, with no identifier for the asker.",
-          { reason: NOT_APPLICABLE.noPrincipal },
+          { reason: NOT_APPLICABLE.noPrincipal, clause: "CORE-IN-9" },
         );
       } else {
         this.gate.verdictEvent(
@@ -4422,7 +4486,7 @@ export class Admission {
           ? checkReceipt(receipt, sent.order, sent.provider)
           : undefined;
       const ok = result?.ok === true;
-      this.deps.gate.sink?.emit({
+      this.gate.emit({
         part: "inbound-gate",
         kind: "check",
         check: "receipt",

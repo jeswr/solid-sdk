@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
-import { parseRdfSync } from "@jeswr/fetch-rdf";
+// AUTHORED-BY Claude Opus 5.5 (store/v1.1)
+import { parseRdf, parseRdfSync } from "@jeswr/fetch-rdf";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { readFileSync } from "fs";
 import { expect, it } from "vitest";
@@ -8,6 +9,7 @@ import { readDocument } from "../src/wire/document.js";
 import {
   STORE_CONTEXT,
   STORE_CONTEXT_SHA256,
+  STORE_CONTEXT_V1,
   storeDocumentLoader,
 } from "../src/wire/store-contexts.js";
 
@@ -64,7 +66,7 @@ it("defines the store classes, properties and context terms", () => {
 });
 
 it("pins the display context separately and refuses it on the wire", async () => {
-  const bytes = read("context/store-v1.jsonld");
+  const bytes = read("context/store-v1.1.jsonld");
   expect(digestBytes(bytes)).toBe("sha-256:" + STORE_CONTEXT_SHA256);
   expect(await storeDocumentLoader.load(STORE_CONTEXT)).toEqual(JSON.parse(bytes));
   await expect(storeDocumentLoader.load("https://unbundled.example/")).rejects.toThrow(
@@ -76,4 +78,79 @@ it("pins the display context separately and refuses it on the wire", async () =>
       "application/ld+json",
     ),
   ).resolves.toMatchObject({ ok: false, detail: "context-not-accepted" });
+});
+
+// A JSON object with a repeated key parses to its last value, silently. Count the raw keys.
+function topLevelContextKeys(bytes: string): string[] {
+  // store/v1 is one object; store/v1.1 is [base IRI, object].
+  const at = Array.isArray(JSON.parse(bytes)["@context"]) ? 3 : 2;
+  const keys: string[] = [];
+  let depth = 0;
+  let inContext = false;
+  for (let i = 0; i < bytes.length; i++) {
+    const char = bytes[i];
+    if (char === '"') {
+      const end = bytes.indexOf('"', i + 1);
+      const token = bytes.slice(i + 1, end);
+      const after = bytes.slice(end + 1).match(/^\s*:/);
+      if (after && depth === 1 && token === "@context") inContext = true;
+      else if (after && inContext && depth === at) keys.push(token);
+      i = end;
+    } else if (char === "{" || char === "[") depth++;
+    else if (char === "}" || char === "]") {
+      depth--;
+      if (depth < 2) inContext = false;
+    }
+  }
+  return keys;
+}
+
+it.each([
+  "context/store-v1.jsonld",
+  "context/store-v1.1.jsonld",
+])("defines each term of %s once", (file) => {
+  const keys = topLevelContextKeys(read(file));
+  expect(keys.length).toBeGreaterThan(0);
+  expect(keys.filter((key, i) => keys.indexOf(key) !== i)).toEqual([]);
+});
+
+it("keeps store/v1 byte-identical for views written before store/v1.1", async () => {
+  // The digest store/v1 was published under before gate attribution was added.
+  expect(digestBytes(read("context/store-v1.jsonld"))).toBe(
+    "sha-256:aaf66ff803817027047e6168c1e403ff9ba72666bf507fe594a07b577a638e2c",
+  );
+  expect(await storeDocumentLoader.load(STORE_CONTEXT_V1)).toEqual(
+    JSON.parse(read("context/store-v1.jsonld")),
+  );
+  const v11 = read("context/store-v1.1.jsonld");
+  expect(digestBytes(v11)).toBe("sha-256:" + STORE_CONTEXT_SHA256);
+  expect(await storeDocumentLoader.load(STORE_CONTEXT)).toEqual(JSON.parse(v11));
+  // Every term store/v1.1 adds is defined by the vocabulary and none redefines a v1 term.
+  const ontology = parseRdfSync(read("answerable-stores.ttl"));
+  const [base, added] = JSON.parse(v11)["@context"];
+  expect(base).toBe(STORE_CONTEXT_V1);
+  const v1 = JSON.parse(read("context/store-v1.jsonld"))["@context"];
+  for (const [key, value] of Object.entries(added as Record<string, unknown>)) {
+    if (key.startsWith("@")) continue;
+    expect(v1, key).not.toHaveProperty(key);
+    const iri = typeof value === "string" ? value : (value as { "@id": string })["@id"];
+    expect(ontology.countQuads(iri, null, null, null), key).toBeGreaterThan(0);
+  }
+});
+
+it("reads committed views written under store/v1 to the same RDF as their Turtle", async () => {
+  // Copied from a linked table written before store/v1.1; CI shards regenerate the tables.
+  const { views } = JSON.parse(
+    readFileSync(new URL("./fixtures/legacy/store-v1-views.json", import.meta.url), "utf8"),
+  ) as { views: Record<string, { context: unknown; jsonld: string; turtle: string }> };
+  expect(Object.keys(views).length).toBeGreaterThan(0);
+  for (const view of Object.values(views)) {
+    expect(view.context).toBe(STORE_CONTEXT_V1);
+    const fromJson = await parseRdf(view.jsonld, "application/ld+json", {
+      documentLoader: storeDocumentLoader,
+    });
+    const fromTurtle = await parseRdf(view.turtle, "text/turtle");
+    expect(fromJson.size).toBeGreaterThan(0);
+    expect(fromJson.size).toBe(fromTurtle.size);
+  }
 });

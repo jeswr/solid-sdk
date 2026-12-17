@@ -1,3 +1,4 @@
+# AUTHORED-BY Claude Opus 5.5 (PR 885 review H1, M2, M4)
 # AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43)
 # AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 merge)
 # AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 5)
@@ -248,6 +249,112 @@ awp:recordGate a rdf:Property;
     rdfs:domain rdfs:Resource;
     rdfs:range xsd:string.
 
+awp:recordMessage a rdf:Property;
+    rdfs:label "Recorded message";
+    rdfs:comment "Identifier of the message or carried input evaluated by the gate.";
+    rdfs:domain rdfs:Resource;
+    rdfs:range rdfs:Resource.
+
+awp:recordMessageDigest a rdf:Property;
+    rdfs:label "Recorded message digest";
+    rdfs:comment "Digest of the message or carried input evaluated by the gate.";
+    rdfs:domain rdfs:Resource;
+    rdfs:range xsd:string.
+
+awp:recordAction a rdf:Property;
+    rdfs:label "Recorded action";
+    rdfs:comment "Identifier of the action or attempt evaluated by the gate.";
+    rdfs:domain rdfs:Resource;
+    rdfs:range rdfs:Resource.
+
+awp:recordActionDigest a rdf:Property;
+    rdfs:label "Recorded action digest";
+    rdfs:comment "Digest of the action or attempt evaluated by the gate.";
+    rdfs:domain rdfs:Resource;
+    rdfs:range xsd:string.
+
+awp:recordRule a rdf:Property;
+    rdfs:label "Recorded clause";
+    rdfs:comment "Identifier of the specification clause the gate applied, such as CORE-IN-1. Rows written before the clause and the applied rule were separated may hold a rule identifier here.";
+    rdfs:domain rdfs:Resource;
+    rdfs:range xsd:string.
+
+awp:recordAppliedRule a rdf:Property;
+    rdfs:label "Recorded applied rule";
+    rdfs:comment "The rule, policy, mandate or code list the gate applied under its clause, when it is identified by an IRI.";
+    rdfs:domain rdfs:Resource;
+    rdfs:range rdfs:Resource.
+
+awp:recordAppliedRuleId a rdf:Property;
+    rdfs:label "Recorded applied rule identifier";
+    rdfs:comment "The identifier of the rule or policy the gate applied under its clause, when it is not an IRI.";
+    rdfs:domain rdfs:Resource;
+    rdfs:range xsd:string.
+
+awp:recordConfiguration a rdf:Property;
+    rdfs:label "Recorded configuration";
+    rdfs:comment "The versioned configuration the recording agent had in force for the check or decision, taken from its own state and never from an unverified message; awp:configuration-state/none-selected when it had none selected.";
+    rdfs:domain rdfs:Resource;
+    rdfs:range rdfs:Resource.
+
+<https://w3id.org/jeswr/awp#configuration-state/none-selected> a owl:NamedIndividual;
+    rdfs:label "No configuration selected";
+    rdfs:comment "The recording agent had no configuration selected: no conversation or gate configuration, and more than one accepted.".
+
+awp:recordDigestBasis a rdf:Property;
+    rdfs:label "Recorded digest basis";
+    rdfs:comment "What the recorded message or action digest is a digest of, so that an auditor holding the input knows which bytes to hash.";
+    rdfs:domain rdfs:Resource;
+    rdfs:range awp:DigestBasis.
+
+awp:DigestBasis a rdfs:Class;
+    rdfs:label "Digest basis";
+    rdfs:comment "The preimage of a recorded gate subject digest.".
+
+<https://w3id.org/jeswr/awp#digest-basis/message-object> a awp:DigestBasis;
+    rdfs:label "Message object";
+    rdfs:comment "The canonical JSON digest of the message object, as verified on receipt or as released.".
+
+<https://w3id.org/jeswr/awp#digest-basis/wire-bytes> a awp:DigestBasis;
+    rdfs:label "Wire bytes";
+    rdfs:comment "The digest of the bytes as carried: a compact JWS, an unsigned payload, a JSON-LD document with its attachments, or email text.".
+
+<https://w3id.org/jeswr/awp#digest-basis/frame> a awp:DigestBasis;
+    rdfs:label "Carriage frame";
+    rdfs:comment "The digest of the bytes of the carriage frame that held the message.".
+
+<https://w3id.org/jeswr/awp#digest-basis/document> a awp:DigestBasis;
+    rdfs:label "Signed document";
+    rdfs:comment "The digest of the message's signed document under its configuration's integrity suite.".
+
+<https://w3id.org/jeswr/awp#digest-basis/statement> a awp:DigestBasis;
+    rdfs:label "Carried statement";
+    rdfs:comment "The digest of the bytes of one carried signed statement.".
+
+<https://w3id.org/jeswr/awp#digest-basis/statement-batch> a awp:DigestBasis;
+    rdfs:label "Statement batch";
+    rdfs:comment "The canonical JSON digest of the list of the batch's statement byte digests.".
+
+<https://w3id.org/jeswr/awp#digest-basis/access-pointer> a awp:DigestBasis;
+    rdfs:label "Access pointer";
+    rdfs:comment "The canonical JSON digest of the access pointer that was read.".
+
+<https://w3id.org/jeswr/awp#digest-basis/observation> a awp:DigestBasis;
+    rdfs:label "Observation placeholder";
+    rdfs:comment "No message bytes were available; the digest covers only the binding and the kind of input observed.".
+
+<https://w3id.org/jeswr/awp#digest-basis/action-intent> a awp:DigestBasis;
+    rdfs:label "Action intent";
+    rdfs:comment "The action digest of the exact action intent.".
+
+<https://w3id.org/jeswr/awp#digest-basis/action-input> a awp:DigestBasis;
+    rdfs:label "Action input";
+    rdfs:comment "The canonical JSON digest of a structured input that is not an action intent.".
+
+<https://w3id.org/jeswr/awp#digest-basis/attempt> a awp:DigestBasis;
+    rdfs:label "Attempt placeholder";
+    rdfs:comment "The attempt had no action intent; the digest covers only the attempt's kind, target and conversation.".
+
 awp:recordChecks a rdf:Property;
     rdfs:label "Recorded checks";
     rdfs:comment "An ordered list of canonical JSON digests of the checks behind a gate decision.";
@@ -373,78 +480,6 @@ awp:checkpointNote a rdf:Property;
     rdfs:comment "The retention explanation recorded when a ledger prefix is removed.";
     rdfs:domain awp:RecordCheckpoint;
     rdfs:range xsd:string.
-
-<https://w3id.org/jeswr/awp#reason/approval-given> a awp:ReasonCode;
-    rdfs:label "Approval given";
-    rdfs:comment "The required matching approval was given.".
-
-<https://w3id.org/jeswr/awp#reason/authority-valid> a awp:ReasonCode;
-    rdfs:label "Authority valid";
-    rdfs:comment "The required authority was established.".
-
-<https://w3id.org/jeswr/awp#reason/established-earlier> a awp:ReasonCode;
-    rdfs:label "Established earlier";
-    rdfs:comment "An earlier check established the required fact.".
-
-<https://w3id.org/jeswr/awp#reason/evidence-complete> a awp:ReasonCode;
-    rdfs:label "Evidence complete";
-    rdfs:comment "All required evidence is available.".
-
-<https://w3id.org/jeswr/awp#reason/fit-for-use> a awp:ReasonCode;
-    rdfs:label "Fit for use";
-    rdfs:comment "The checked evidence is fit for the declared use.".
-
-<https://w3id.org/jeswr/awp#reason/intact> a awp:ReasonCode;
-    rdfs:label "Intact";
-    rdfs:comment "The checked material passed its integrity requirements.".
-
-<https://w3id.org/jeswr/awp#reason/minimal-disclosure> a awp:ReasonCode;
-    rdfs:label "Minimal disclosure";
-    rdfs:comment "The proposed disclosure is limited to the required material.".
-
-<https://w3id.org/jeswr/awp#reason/no-action> a awp:ReasonCode;
-    rdfs:label "No action";
-    rdfs:comment "No action requiring authorisation was proposed.".
-
-<https://w3id.org/jeswr/awp#reason/no-claims> a awp:ReasonCode;
-    rdfs:label "No claims";
-    rdfs:comment "The message carries no claims subject to this check.".
-
-<https://w3id.org/jeswr/awp#reason/no-data> a awp:ReasonCode;
-    rdfs:label "No data";
-    rdfs:comment "The message carries no data subject to this check.".
-
-<https://w3id.org/jeswr/awp#reason/no-personal-data> a awp:ReasonCode;
-    rdfs:label "No personal data";
-    rdfs:comment "The message carries no personal data subject to this check.".
-
-<https://w3id.org/jeswr/awp#reason/no-principal> a awp:ReasonCode;
-    rdfs:label "No principal";
-    rdfs:comment "There is no principal action subject to this check.".
-
-<https://w3id.org/jeswr/awp#reason/recipient-established> a awp:ReasonCode;
-    rdfs:label "Recipient established";
-    rdfs:comment "The intended recipient is established.".
-
-<https://w3id.org/jeswr/awp#reason/source-accepted> a awp:ReasonCode;
-    rdfs:label "Source accepted";
-    rdfs:comment "The evaluator accepts the source for this use.".
-
-<https://w3id.org/jeswr/awp#reason/terms-acceptable> a awp:ReasonCode;
-    rdfs:label "Terms acceptable";
-    rdfs:comment "The terms are acceptable for the intended use.".
-
-<https://w3id.org/jeswr/awp#reason/terms-allow> a awp:ReasonCode;
-    rdfs:label "Terms allow";
-    rdfs:comment "The terms allow the proposed use.".
-
-<https://w3id.org/jeswr/awp#reason/within-limits> a awp:ReasonCode;
-    rdfs:label "Within limits";
-    rdfs:comment "The proposed action is within the applicable limits.".
-
-<https://w3id.org/jeswr/awp#reason/within-mandate> a awp:ReasonCode;
-    rdfs:label "Within mandate";
-    rdfs:comment "The owner mandate permits the action.".
 
 <https://w3id.org/jeswr/awp#derivation-outcome/completed> a awp:OutcomeConclusion;
     rdfs:label "Derivation completed";

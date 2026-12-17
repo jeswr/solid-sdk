@@ -209,13 +209,11 @@ week and month use UTC calendar boundaries (week starts Monday). Hard breaches r
 soft breaches requeue as `confirm-required` with a reason. A normal action approval does
 not bypass a breached cap: usage or the owner's signed mandate must change first.
 
-The stacked A-008 mandate API currently exports daily/weekly spend operands but lacks
-`spendPerMonth` and a signed currency field. The executor understands the monthly operand
-and `AccountingMandate.currency` only when supplied by a verifier that authenticates
-those fields. Existing VC verification does not emit these extensions. A spend limit
-without an authenticated matching currency fails closed; mixed-currency obligations
-require confirmation/refusal according to the signed limit's soft/hard setting. No FX
-conversion or guessed currency is used, and this lane does not alter agent-mandate.
+The agent-mandate VC verifier returns the signed `currency` when present. Its spend
+operands cover days and weeks. The executor supports `spendPerMonth` when the host
+supplies a verifier that authenticates the monthly limit. A spend limit requires an
+authenticated matching currency. Mixed-currency obligations require confirmation or
+refusal according to the signed limit's soft or hard setting.
 
 Run the package's lint, dependency-first build, typecheck and test scripts, and root gates.
 Tests enforce 100% per-file branches/functions/lines/statements, exercise real fsync and

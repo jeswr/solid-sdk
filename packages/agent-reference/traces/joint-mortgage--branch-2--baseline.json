@@ -105,7 +105,7 @@
     }
   ],
   "generated": {
-    "commit": "03229688a2695664e2dc531309fe71b26f2e5c48",
+    "commit": "be6b3922879dcddf5b4a9b533811997642375f04",
     "core": "scripted",
     "statement": "sha-256:2068552561287fd890ecd16b4524745886f510cc44c1522b1439a29a45f2c7f9"
   },
@@ -191,8 +191,8 @@
       "caption": "The second applicant’s employer's income payslip statement: The second applicant’s employer is an accepted source for this kind of claim.",
       "gateRun": 1,
       "linked": [
-        "sha-256:5dee7a0fc7449976fe2ee0fce70d727efe5cd0dbf1810c2d0554f1b3f807edab",
-        "sha-256:456f21a1cb1b1438fc0e2270ca9a6534855811cf38c78f25b6829455981326de"
+        "sha-256:f931b3c2d97a0e5a459381443e171e55fb33213c9eeea76ed98097cfa4b0ed1d",
+        "sha-256:611467f18fa7ea4c62851d513ad509c8bfd9482aa60dcdf1f0fd07070ab81d87"
       ]
     },
     {
@@ -242,7 +242,7 @@
       "caption": "The second applicant’s employer's income payslip statement: its terms allow this: use for Joint mortgage.",
       "gateRun": 1,
       "linked": [
-        "sha-256:20359a493ae534fc170cb687f208d95231c7809fceb6bb1f06e822af0c3020ec"
+        "sha-256:d9aabde0887af75c62eba657e6d438579973c11ef49c3fdb1f80d041a9ecea85"
       ]
     },
     {
@@ -289,7 +289,7 @@
       "caption": "The second applicant’s employer's income payslip statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:4de4ddabd261e70b6b6c5e5dbc5302964229f15533be4751e009a3f6496221fc"
+        "sha-256:588d1ae35e5048f0a46f2ffb0f0fdd377fc9fdcc88744ff1a9672a6fe72805c3"
       ]
     },
     {
@@ -315,7 +315,7 @@
       },
       "caption": "The second applicant’s employer's income payslip statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:53c5b72ba056601114dcc82f5b6f816b33f1c7a28cc68be05f1da6416d1017fe"
+        "sha-256:48c7c8b1a18a68a5cc4902a482cfafe08c415abf04d9f81ff85d46c48034fc8f"
       ]
     },
     {
@@ -405,7 +405,7 @@
       "caption": "The first applicant: Accepted, for Request the needed information only.",
       "gateRun": 1,
       "linked": [
-        "sha-256:75f8da0447e43563e65852442f73ed6a36c80fbaeb0497f4206edd20b144a716"
+        "sha-256:fca101f994a8ad47a37ff64f3b8dd86607f67b6d7a2a5b5943e561d9d339818c"
       ]
     },
     {
@@ -585,7 +585,7 @@
       "caption": "The invoke message goes to The first applicant’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:f9855362d2d713679321adcf9beb13cd8575b2189bf4ce56f3ae6c16c5ef65b9"
+        "sha-256:cfd2f9e092de2d2af7e98fb40756f75b51c5ebb7248d4d6eda24e64ef7158b59"
       ]
     },
     {
@@ -1003,7 +1003,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:7b0457a13eaf92e8baea93965294ddfc1887d260fe007f63fef59629d580d909"
+        "sha-256:1bfeebe7b008a9ef6f3d86f438920ebf5ac901ccc2b1a0651b5cbabf0fddbf6c"
       ]
     },
     {
@@ -1093,7 +1093,7 @@
       "caption": "The lender: Accepted, for A joint mortgage for two people only.",
       "gateRun": 1,
       "linked": [
-        "sha-256:02dd9a4787340dc3de10c855f6abbf562b3bbebe171ffdb1988c4286b09aea0a"
+        "sha-256:f42da2c787fd810d32c37fa1afaa042f32a3f9fe9e7f06d8513f000a65dd62ec"
       ]
     },
     {
@@ -1245,7 +1245,7 @@
       "caption": "The second applicant’s employer's income payslip statement: its terms forbid this (use for Joint mortgage).",
       "gateRun": 1,
       "linked": [
-        "sha-256:20359a493ae534fc170cb687f208d95231c7809fceb6bb1f06e822af0c3020ec"
+        "sha-256:d9aabde0887af75c62eba657e6d438579973c11ef49c3fdb1f80d041a9ecea85"
       ]
     },
     {
@@ -1270,7 +1270,7 @@
       "caption": "The actual credential's terms prohibit release.",
       "gateRun": 1,
       "linked": [
-        "sha-256:59889b154bc9472b9aaa7086f8ca3c099a0be09fc826b5ce24f778f9b812621d"
+        "sha-256:31f477db0a911d332cf324dbe6cc5a8f9099aa833bec02cb795d42903419a6de"
       ]
     }
   ],

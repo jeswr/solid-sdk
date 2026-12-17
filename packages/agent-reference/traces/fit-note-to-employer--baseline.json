@@ -70,7 +70,7 @@
     }
   ],
   "generated": {
-    "commit": "03229688a2695664e2dc531309fe71b26f2e5c48",
+    "commit": "be6b3922879dcddf5b4a9b533811997642375f04",
     "core": "scripted",
     "statement": "sha-256:b6c3ae9c4f432364608229d169230ac446bf1ce971db536412bd4961e744ed04"
   },
@@ -144,8 +144,8 @@
       "caption": "The clinician's work fitness statement: The clinician is an accepted source for this kind of claim.",
       "gateRun": 1,
       "linked": [
-        "sha-256:d5e399a0bd96b9cb8b690abee3bbb9993a60eb69ced69cf511a6672f36c2ba03",
-        "sha-256:e7ce93ccf76d1dfe5d96796f00fec6f20a4587c04adbae91c476751fb8d40e28"
+        "sha-256:d5579930830371c65e4215797f9b1ec1f632e0b491ca177ecbacd6687ca800ad",
+        "sha-256:d4ac2fbd6a9bb36b0b2d6bddb6aa7882809d90eeb575af45e81726adb005b911"
       ]
     },
     {
@@ -195,7 +195,7 @@
       "caption": "The clinician's work fitness statement: its terms allow this: use for Fit note to employer; share for Fit note to employer.",
       "gateRun": 1,
       "linked": [
-        "sha-256:12827157225879f782b79ffc2a699d7ef49b298e2b90595214a6ddabff0d8d9b"
+        "sha-256:04c465cbaac56eb8f22ced627cee117646150ce57a811a4df64bc0ba4ab71e39"
       ]
     },
     {
@@ -242,7 +242,7 @@
       "caption": "The clinician's work fitness statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:e4447ae5187857abe6c92bc1a00a80824258a7ac3d5d9b3b217cfd6fc2af0d84"
+        "sha-256:72c18f1b07470466ecab28241bb40f9760705ee71676f4b1518f55ef71f6b590"
       ]
     },
     {
@@ -268,7 +268,7 @@
       },
       "caption": "The clinician's work fitness statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:388e5f82d0ae705fb2e09dac8b8edbc279b3a7bd247d18fb164cdb419b6b591c"
+        "sha-256:27c0561ace81bc4fe1cdddbde45ecf1f67e220da4eebb7eb731947d742840d14"
       ]
     },
     {
@@ -358,7 +358,7 @@
       "caption": "The employee: Accepted, for Request the needed information only.",
       "gateRun": 1,
       "linked": [
-        "sha-256:fa786fd0ea7a2d9468e1a94f5bc6939534a8e76babcfe466f1e499be52a6ac7e"
+        "sha-256:ad23a54917921b77c82ffdf44f444151a40d40cf32ebf184524e86dacc7aef28"
       ]
     },
     {
@@ -538,7 +538,7 @@
       "caption": "The invoke message goes to The employee’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:939b30d43dd4fc2bcd5ee390e82d2ec3e8c21d67dcc6bd11a11cd0da8f7e697b"
+        "sha-256:7a9ec214737962754584391264aa995786d45b452a5b7d8a4bbe17185a5204f3"
       ]
     },
     {
@@ -954,7 +954,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:20a9fd3bf93629e01732d44485bb8e29f2c09cf76cb5093062913c30e1d28305"
+        "sha-256:df24a102f4ab3b00d8d8fc6149481084c590a683c4c24afd9f2c821753d8ce66"
       ]
     },
     {
@@ -1044,7 +1044,7 @@
       "caption": "The employer: Accepted, for Telling an employer about fitness for work only.",
       "gateRun": 1,
       "linked": [
-        "sha-256:89c0f3d830ac494b320153114dc27878ec86c93b30985c8b086a70e6c8957a98"
+        "sha-256:c479c0d4c80b31472056e5fdc1dca7e7c8e545969d8d6ff21ff43a4c9ce0b4b0"
       ]
     },
     {
@@ -1196,7 +1196,7 @@
       "caption": "The clinician's work fitness statement: its terms allow this: use for Fit note to employer; share for Fit note to employer.",
       "gateRun": 1,
       "linked": [
-        "sha-256:12827157225879f782b79ffc2a699d7ef49b298e2b90595214a6ddabff0d8d9b"
+        "sha-256:04c465cbaac56eb8f22ced627cee117646150ce57a811a4df64bc0ba4ab71e39"
       ]
     },
     {
@@ -1289,7 +1289,7 @@
       "caption": "The invoke message goes to The employer’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:8a24e766d369ffd91f8eead58f0809f6396a08ec941b6a3d6c443f73f1bb2472"
+        "sha-256:c9c3e003d0d872472b209413dff66566c0e0089b39e124e3559b73579ad9b2c5"
       ]
     },
     {
@@ -1767,8 +1767,8 @@
       "caption": "The clinician's work fitness statement: The clinician is an accepted source for this kind of claim.",
       "gateRun": 1,
       "linked": [
-        "sha-256:fd7ad6d60d21e012d03b4a7d9ffba7195c694dca467c7f201465beeb1eb49999",
-        "sha-256:0cfa8be6d04597e085f39c45413efc7ca1a0a100842468b8b3a4f1b3d421278e"
+        "sha-256:b881bd01ac2b4d56743201f5840d40e64124761122a12754c7738bb60f694937",
+        "sha-256:109fe508810a4b768a9f2123d96b8b1dfe214e309d66b3977ff423ba9c54acbd"
       ]
     },
     {
@@ -1822,7 +1822,7 @@
       "caption": "The clinician's work fitness statement: its terms allow this: use for Fit note to employer; share for Fit note to employer.",
       "gateRun": 1,
       "linked": [
-        "sha-256:12827157225879f782b79ffc2a699d7ef49b298e2b90595214a6ddabff0d8d9b"
+        "sha-256:04c465cbaac56eb8f22ced627cee117646150ce57a811a4df64bc0ba4ab71e39"
       ]
     },
     {
@@ -1866,7 +1866,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:0564e78a4147bd4f0e8b1d06997c3399c1aebd72b74060c2a29a3c3ec58db965"
+        "sha-256:dd64209e63a2af854a80142d7b17316ac77048217ac91dd04b03c52e6dd4e3ea"
       ]
     },
     {
@@ -1892,7 +1892,7 @@
       },
       "caption": "The clinician's work fitness statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:6609bd0dcb17d5a61b51b6eb6181cbd4e7b249b4e4bd2e3d897121d00d416b0b"
+        "sha-256:2c5f75e888d7bdbbda7890b3596b6c2753768ad26361a608e71e39f9ae2fc131"
       ]
     },
     {
@@ -1974,7 +1974,7 @@
       "caption": "The employee: Accepted, for Telling an employer about fitness for work only.",
       "gateRun": 2,
       "linked": [
-        "sha-256:fa786fd0ea7a2d9468e1a94f5bc6939534a8e76babcfe466f1e499be52a6ac7e"
+        "sha-256:ad23a54917921b77c82ffdf44f444151a40d40cf32ebf184524e86dacc7aef28"
       ]
     },
     {
@@ -2125,7 +2125,7 @@
       "caption": "The deliver message goes to The employee’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:d61858dc07096bccb0fd5cf361445ca183b9f3db58a9de57d2591b3220764d30"
+        "sha-256:1eee648f376b7acc5485b7912674bfd9ff55c935f2fb8a096c315d0df3ae07aa"
       ]
     },
     {
@@ -2503,7 +2503,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 3,
       "linked": [
-        "sha-256:73a6a882a319c8970c07fb33df57365b045cf227a393a6a7a3c432b3d846abda"
+        "sha-256:93d47f812592bb161bfed1d0b546a9f6da3e30d305dc2a53c373216ab0e17b87"
       ]
     },
     {
@@ -2514,7 +2514,7 @@
       "kind": "record",
       "caption": "32 entries in this agent's hash-chained record; the chain verifies.",
       "linked": [
-        "sha-256:d61858dc07096bccb0fd5cf361445ca183b9f3db58a9de57d2591b3220764d30"
+        "sha-256:1eee648f376b7acc5485b7912674bfd9ff55c935f2fb8a096c315d0df3ae07aa"
       ]
     }
   ],

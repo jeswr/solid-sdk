@@ -67,6 +67,15 @@
       "note": "The profile documents signed status, freshness and the meaning of suspension and revocation."
     },
     {
+      "id": "AU-7a",
+      "status": "partly",
+      "code": ["src/mechanisms/mandate-status.ts"],
+      "tests": ["test/mandate-status.test.ts"],
+      "traces": ["mortgage-main--mandate-suspended--authority-mandate-credential.json"],
+      "reasons": [],
+      "note": "Added 15 December 2026. Under the credential mandate profile, src/mechanisms/mandate-status.ts maps a revoked or suspended status to mandate-withdrawn and a failed lookup to lookup-failed, and reuses a checked answer for at most one minute; test/mandate-status.test.ts and the suspended-mandate trace exercise those. Not met: no code or test compares the time a status answer was made with the time the action was proposed or received, requires the answer to state an expiry, or fetches status again when a held action resumes."
+    },
+    {
       "id": "AU-8",
       "status": "document-only",
       "code": [],

@@ -71,7 +71,7 @@
     }
   ],
   "generated": {
-    "commit": "03229688a2695664e2dc531309fe71b26f2e5c48",
+    "commit": "be6b3922879dcddf5b4a9b533811997642375f04",
     "core": "scripted",
     "statement": "sha-256:642d9428cac499bac36fccad1ee18b77108071622c8c5377ea346af4da57aa99"
   },
@@ -149,8 +149,8 @@
       "caption": "The identity office's identity passport statement: The identity office is an accepted source for this kind of claim.",
       "gateRun": 1,
       "linked": [
-        "sha-256:ce8ac78354976870ff4a81e4e5bce304567ce57337758eaa78ed9411b4539654",
-        "sha-256:3d2f60de56a129dc2255963fa77934277ecbd39cd2bdfefc0050a60091a18764"
+        "sha-256:d9e84b66cc154203be23294ed90ebf1b7acdc6bacd75f7469fa56a4bef786b98",
+        "sha-256:7d86c234ec7a2fc63de21b319b530ad88cb67a2cceda906ff918a8a3f8966327"
       ]
     },
     {
@@ -200,7 +200,7 @@
       "caption": "The identity office's identity passport statement: its terms allow this: use for Identity management; share for Identity management.",
       "gateRun": 1,
       "linked": [
-        "sha-256:b8f4b38a8750571d636864802b7223f7a314777a03cb35e0e1e1af86a0342338"
+        "sha-256:81f4896275d684f325bb5f6e436ae78dc12665cab519fb3cb5ee3993cb7c2667"
       ]
     },
     {
@@ -247,7 +247,7 @@
       "caption": "The identity office's identity passport statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:4c0f195d1dbc45fd6fbb8fdeb944aa01012cdccd785eb2f3afdc03a86b89564a"
+        "sha-256:ce066b60dd94d793c525bf2bc0bcaf3316fb3a3fa7998b00f641ef1f634bbd6d"
       ]
     },
     {
@@ -273,7 +273,7 @@
       },
       "caption": "The identity office's identity passport statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:fd1df78bbedef62a4f9b6ed71d2ae54e22fd56eebe5584b08c65aa034cd820c4"
+        "sha-256:b40f34fe30f7d512eb9165de166432f4f0d6aafaf1fd740d8ceba1ebdc10c997"
       ]
     },
     {
@@ -363,7 +363,7 @@
       "caption": "The person: Accepted, for Request the needed information only.",
       "gateRun": 1,
       "linked": [
-        "sha-256:c20197e5d162febe7c0464cf920c13a78f899856c00f5a8eeb8d077ff4fc9098"
+        "sha-256:99611bc803c83def0db309b8e44614591a86e0b88adfc60c665e8bfba94c0804"
       ]
     },
     {
@@ -543,7 +543,7 @@
       "caption": "The invoke message goes to The person’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:baf6696a64cefbb175f0411236969cbcc285fe8ac4f3cd4ddbe5bde09bcb42d7"
+        "sha-256:102a69f07c1d4d6c79496860547dff3c10ba03016a6ba1f35b72209316f775a3"
       ]
     },
     {
@@ -959,7 +959,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:cd21baf0537cca395b37cbe404c89fadcfb9b7076af29d58a5874e51d029c13b"
+        "sha-256:71e19970a96ecfb78dc7f6c956fd134063261987366e0bf5263781e7498a2aba"
       ]
     },
     {
@@ -1049,7 +1049,7 @@
       "caption": "The company: Accepted, for Asking a company what it holds about you only.",
       "gateRun": 1,
       "linked": [
-        "sha-256:3a9126123f2b9461a07f956b33048e1ba5d55a1549a9adce72c0b63e88165f58"
+        "sha-256:6139a6151e482aabbaa6f6f6c050744ffb90c831c7dca200e6fc0f8da26003c8"
       ]
     },
     {
@@ -1190,7 +1190,7 @@
       "caption": "The credential is not necessary for this purpose.",
       "gateRun": 1,
       "linked": [
-        "sha-256:acff3193eb8a1332e56212daf351a355b800ac6b3d6ca3a4f4618ee764de1e77"
+        "sha-256:fa6b1ea8e23d6c8eef94f656ae29ba185b2204fb8c7b3ea70796cc4ddbc6c1a9"
       ]
     }
   ],

@@ -8,6 +8,12 @@
 
 Draft 0.5, 13 November 2026. Part of Answerable Core. Clause prefix DER.
 
+Revised 14 December 2026: DER-4 gives the three declarations a rule can make about complete
+inputs, and DER-24 separates a positive result, which is sound on any subset of the inputs,
+from a negative one, which needs complete inputs. The draft number is unchanged, as
+Answerable Core's is: configurations name Answerable Core, of which this document is part,
+by its draft number.
+
 **Question: when an agent conveys an answer instead of the records behind it, why should the
 receiver believe the answer, and what follows from it?**
 
@@ -60,7 +66,8 @@ and builds the output graph.
 - **DER-3. Declared inputs and outputs.** A rule MUST declare the kinds of claim it reads
   and the kinds of claim it can produce. A rule can produce only what it declares.
 - **DER-4. Declared needs.** A rule MUST declare whether it needs complete inputs
-  (section 7), and the units, period and rounding of what it produces.
+  (section 7), and the units, period and rounding of what it produces. The declaration is
+  one of three: always, never, or for a negative result only (DER-24).
 - **DER-5. Language.** The reference rule language is SPARQL 1.1 `CONSTRUCT` restricted to:
   basic graph patterns, `FILTER`, `BIND` with arithmetic and comparison, `OPTIONAL`,
   `UNION`, and the aggregates `SUM`, `COUNT`, `MIN`, `MAX` and `AVG`. No federated
@@ -256,10 +263,18 @@ Points 1, 3 and 4 are what derivation adds.
 A rule runs on the inputs it is given. The holder chooses what to give.
 
 - **DER-24. Presence is shown; absence and totality are not.** A rule that only matches
-  patterns that are present, such as "there is a payslip above this amount", is sound on
-  any subset of the truth. A rule that counts, sums, takes a minimum or tests that
-  something is absent is sound only if its inputs are complete. A holder who leaves out a
-  loan account gets a better total.
+  patterns that are present, such as "there is a payslip above this amount", gives two
+  kinds of result, and they differ. A true result, or a row that matched, is sound on any
+  subset of the truth: the input that matched is its witness, and more inputs cannot take
+  it away. A false result, or no row, says only that nothing among the inputs supplied
+  matched. Over the whole population it is a statement of absence, and it is sound only if
+  the inputs are complete. A rule that counts, sums, takes a minimum or tests that
+  something is absent is sound only if its inputs are complete, whatever its result. A
+  holder who leaves out a loan account gets a better total. So a rule of the first kind
+  declares, under DER-4, that it needs complete inputs for a negative result only. A
+  negative result without a statement of completeness (DER-25) is `partial`, and its
+  record says "over the inputs supplied". A positive result is not marked `partial` for
+  want of one.
 - **DER-25. Completeness is a claim.** Where a rule needs complete inputs, completeness
   MUST itself be a claim made by a party in a position to know: "these are all the accounts
   this customer holds here, as of this date", signed by the bank; "this person has no other

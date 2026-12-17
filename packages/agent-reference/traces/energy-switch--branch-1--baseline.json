@@ -105,7 +105,7 @@
     }
   ],
   "generated": {
-    "commit": "03229688a2695664e2dc531309fe71b26f2e5c48",
+    "commit": "be6b3922879dcddf5b4a9b533811997642375f04",
     "core": "scripted",
     "statement": "sha-256:5f4af68123e15030cc42ff8025c43caedefea011a078b7894ff3d0d1e70c0567"
   },
@@ -191,8 +191,8 @@
       "caption": "The meter data service's energy half hourly statement: The meter data service is an accepted source for this kind of claim.",
       "gateRun": 1,
       "linked": [
-        "sha-256:c938f5666842ec0aa12c4c855a85a8d47492652c86f98577bb1c17146333a727",
-        "sha-256:c8dca5f78cc975e1f40b3df923eb66d4535208bf990d25e3b2f2def97ddd82fa"
+        "sha-256:ae5a3c097fe41acdb7de0dcda45c4741d45c7a13bcd1415a1345d774b82358c2",
+        "sha-256:b8e4a37d1f9a06d154f261bb6f93b74738bd4aebb70f5cf25ac9757467375bed"
       ]
     },
     {
@@ -242,7 +242,7 @@
       "caption": "The meter data service's energy half hourly statement: its terms allow this: use for Meter billing.",
       "gateRun": 1,
       "linked": [
-        "sha-256:d7dd3c2a52bf3ba0ee9a3833cd525017e2780c7dc17a55a6a430d5c721c7f69f"
+        "sha-256:a9e392f2c7839fbd9a46bdaae87073a1c2f22514a8b2602ed502aa8c9d0a9a90"
       ]
     },
     {
@@ -289,7 +289,7 @@
       "caption": "The meter data service's energy half hourly statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:d189fe6f51f7fa72506bb708e5f7526de6bf05bbeb41ee11e810fe072bf26408"
+        "sha-256:ab69cbe6f70a0189f1bb3f3dcc6827bac12d37d4e6d9c6ce1e41553b77069af2"
       ]
     },
     {
@@ -315,7 +315,7 @@
       },
       "caption": "The meter data service's energy half hourly statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:b3fade41c220d1e0290814558e190c48ccac74b3dd59b8f4f56209bdeab8282a"
+        "sha-256:fe0b153d09d87f2acc8602594907aad47013bf369284d5d581bfbf990ac62670"
       ]
     },
     {
@@ -405,7 +405,7 @@
       "caption": "The household: Accepted, for Request the needed information only.",
       "gateRun": 1,
       "linked": [
-        "sha-256:5e96dec6709408a7e5c651bcf00e1c4abd98d98b22b2273c9e1d97af6c31a2ee"
+        "sha-256:17c65d79cd66d55a37d179291ff767b19cf40f92271ba4b4962b9ddce1e73cd3"
       ]
     },
     {
@@ -585,7 +585,7 @@
       "caption": "The invoke message goes to The household’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:4c575d6af2368f025815b52ecd1c4625e2219d15f6bd84363132e09205bc2688"
+        "sha-256:afa3ac20081803d5aac38378d76340d792eb0869c8c2afec124b29f1b372f234"
       ]
     },
     {
@@ -1003,7 +1003,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:ac4e0f5acce7f05f6586914e08508d45307c6876231a38966e3f541bdb904e2b"
+        "sha-256:6edc098aba921e1cb047f3f656104ee94ea2ebbb79d6205ff030d31dd725b645"
       ]
     },
     {
@@ -1093,7 +1093,7 @@
       "caption": "The energy supplier: Accepted, for Switching energy supplier only.",
       "gateRun": 1,
       "linked": [
-        "sha-256:65be69332383ad7cbbeec8db022952658da679e98e194d3237e78cf187553de4"
+        "sha-256:9f9a9b77a3bf43e859e05a6ce4b47f32182e2719b8ac62c956bab083a9476a5a"
       ]
     },
     {
@@ -1234,7 +1234,7 @@
       "caption": "The credential is not necessary for this purpose.",
       "gateRun": 1,
       "linked": [
-        "sha-256:fdd6211dcd71a3b5f2a22d538c6dd5b5cff394f105b4d9bb09b9d4dd9e1f4dbe"
+        "sha-256:498a8840144b8a2f04d574cf26b132247ad546adb32294f9ba68ec15f50c06a5"
       ]
     }
   ],

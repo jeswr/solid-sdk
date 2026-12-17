@@ -2,12 +2,15 @@
 # AUTHORED-BY Codex GPT-6
 # AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28)
 # AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-39)
+# AUTHORED-BY Claude Opus 5.5 (L1 fix-apps: source digests)
 # Copies the reference runtime's data-driven runs into the explorer.
 # Usage: python3 scripts/import-engine-runs.py <traces dir> <scenario-runs.json> [commit]
 # Pass the commit only when the traces were generated from exactly that commit's tree before
 # it was committed (the runtime stamps the HEAD it sees, which is then the parent).
 # 1. copies the run manifest to data/scenario-runs.json, updating check names in
-#    catalogue descriptions, and regenerates data/use-cases.json;
+#    catalogue descriptions and recording the sha-256 of each source trace (sourceSha256)
+#    and linked table (linkedSha256), which bundle-data.mjs compares with the reference;
+#    then regenerates data/use-cases.json;
 # 2. copies each trace into traces/, giving it the catalogue's title for its use case and
 #    path, readable agent names and readable step titles. Recorded event text is never rewritten.
 # 3. removes explorer traces and linked tables no longer referenced by imported runs.
@@ -20,7 +23,7 @@
 # The bundle reader and browser's async trace accessor restore independent copies
 # before using any events. This is lossless, including packet JSON-LD and RDF strings.
 # Shared linked tables keep their original keys and view text.
-import json, os, re, stat, subprocess, sys
+import hashlib, json, os, re, stat, subprocess, sys
 from pathlib import Path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -178,15 +181,28 @@ def main():
         if not stat.S_ISREG(source.lstat().st_mode):
             raise ValueError(f'{source}: expected a regular trace file')
         sources[file] = source
+    digests = {}
+    for p in m['paths']:
+        if p['status'] == 'blocked': continue
+        data = sources[p['trace']].read_bytes()
+        entry = {'sourceSha256': hashlib.sha256(data).hexdigest()}
+        reference = json.loads(data).get('linkedTable')
+        if reference is not None:
+            validate_linked_reference(p, reference)
+            table = linked_table_path(src, reference).read_bytes()
+            entry['linkedSha256'] = hashlib.sha256(table).hexdigest()
+        digests[p['trace']] = entry
     catalogue_paths = []
     for row in m['paths']:
         description = CATALOGUE_DESCRIPTIONS.get((row['scenario'], row['path']))
         if description:
             row = {**row, 'what': description}
+        if row['status'] != 'blocked':
+            row = {**row, **digests[row['trace']]}
         catalogue_paths.append(row)
     json.dump(dict(note='Copied from packages/agent-reference/scenario-runs.json by scripts/import-engine-runs.py. Catalogue descriptions use the explorer check names.',
                    paths=catalogue_paths), open(os.path.join(ROOT, 'data', 'scenario-runs.json'), 'w'), indent=1)
-    subprocess.check_call([sys.executable, os.path.join(HERE, 'use-cases.src.py')])
+    subprocess.check_call([sys.executable, os.path.join(HERE, 'use-cases.src.py'), '--data-only'])
     U = {u['id']: u for u in json.load(open(os.path.join(ROOT, 'data', 'use-cases.json')))['useCases']}
 
     commit = sys.argv[3] if len(sys.argv) > 3 else None

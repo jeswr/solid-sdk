@@ -73,7 +73,7 @@
     }
   ],
   "generated": {
-    "commit": "03229688a2695664e2dc531309fe71b26f2e5c48",
+    "commit": "be6b3922879dcddf5b4a9b533811997642375f04",
     "core": "scripted",
     "statement": "sha-256:60ac94f8163f22732f499ebc9aa0047d1c452f015b205b32c2b3765395e84a4f"
   },
@@ -147,8 +147,8 @@
       "caption": "The device maker's activity weekly total statement: The device maker is an accepted source for this kind of claim.",
       "gateRun": 1,
       "linked": [
-        "sha-256:05830f00eae32a934857437ec1ef8a6e1e446a406a447a9950a2584715b735d0",
-        "sha-256:7ed37bda76e27cefdf005cd07c24419d217b4635f30684f281a635e56dd6c012"
+        "sha-256:7aebeff87e4e4850f14e055d7b156596af63207a9a438c12bdb872da862aab62",
+        "sha-256:7c7f86cf5b7fdeae3b9554f2293dc02cf8f1a4e08413808ba889a1f927206677"
       ]
     },
     {
@@ -198,7 +198,7 @@
       "caption": "The device maker's activity weekly total statement: its terms allow this: use for Wearable data; share for Wearable data.",
       "gateRun": 1,
       "linked": [
-        "sha-256:957d90802b69cfe34b416846682ca10f0c24805ebea87da30c04c64785fe95b2"
+        "sha-256:707bb9263494bf75f11314a384a5e7b9d5d711cd044d615ea0f445d413cd903c"
       ]
     },
     {
@@ -245,7 +245,7 @@
       "caption": "The device maker's activity weekly total statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:6a4e1099d2b3cdbb3908e69a70859efb581ded68b8449c5622f9f0593debfb65"
+        "sha-256:e6f6823881fadaba0a430307275c987e7ba44bba6c7c75830dfe21156884e316"
       ]
     },
     {
@@ -275,7 +275,7 @@
       },
       "caption": "The device maker's activity weekly total statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:88539583c1da87bd65a613fa167c5bf48a3ee87c596684b095e2fbfb7f718b36"
+        "sha-256:8b3531b86d1715294c6899815025cb28f79bc12ce19ac6b575f8f545d2978c92"
       ]
     },
     {
@@ -365,7 +365,7 @@
       "caption": "The person: Accepted, for Request the needed information only.",
       "gateRun": 1,
       "linked": [
-        "sha-256:f3d739c8fec9db1ceb1c47a110d748e387aeda0fcc1ee2b70f01d9ea8f37200f"
+        "sha-256:2a1b9270f8bb24b799e1c471448fcdfeb95c9b1e4d6114fc3c134cee461ae294"
       ]
     },
     {
@@ -574,7 +574,7 @@
       "caption": "The invoke message goes to The person’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:049772a4ba3d0cd0263e3683263d2219c11fde0b979ef91823ddf7ce8196a298"
+        "sha-256:8e7dc41622d7f51c74cc4609512dfc13f9c28f697a01450b4738ce25db584086"
       ]
     },
     {
@@ -1037,7 +1037,7 @@
       "caption": "The message is refused (terms-not-acceptable: no agreement covers this exchange); the core never sees it.",
       "gateRun": 2,
       "linked": [
-        "sha-256:e39fadd93c9c8f4ae93f7d975aedc43d05fc302ddccb8a4ed6d5e0ab2aa82bb4"
+        "sha-256:3df6bdf5bc56b17f011157536a2f44cd8e2d55e87191ac8255271d0326496d97"
       ]
     },
     {
@@ -1119,7 +1119,7 @@
       "caption": "The insurer: Accepted, for Request the needed information only.",
       "gateRun": 1,
       "linked": [
-        "sha-256:674f3e1ef3defd23250fab038d059a0230447f36f2f390b9e46e874ef550e71b"
+        "sha-256:98122522371766f33d67c07b970495a52bde06fc08f416f7450d85fd5cd2c25c"
       ]
     },
     {
@@ -1270,7 +1270,7 @@
       "caption": "The refuse message goes to The insurer’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:6cb2e406df8154e96e9d51ace198ab261f0acc080a42e31be4968d86136c71f1"
+        "sha-256:fa8eaf46b9bebb9017b00c6e0686820d2f9fcb1401f13dc5c78572c1989d551a"
       ]
     },
     {

@@ -81,7 +81,7 @@
     }
   ],
   "generated": {
-    "commit": "03229688a2695664e2dc531309fe71b26f2e5c48",
+    "commit": "be6b3922879dcddf5b4a9b533811997642375f04",
     "core": "scripted",
     "statement": "sha-256:1e38a5fc0cb46bccc2d01ba837cac6af31fc3b162a37f590544a3bb374b450fe"
   },
@@ -163,8 +163,8 @@
       "caption": "The fictional company register's company exists statement: The fictional company register is an accepted source for this kind of claim.",
       "gateRun": 1,
       "linked": [
-        "sha-256:5822ae091d40c00f759e55acb7fbfc3e7a5f611018b8b5902ae12b3ed66a297b",
-        "sha-256:60f8c0b6a5728c6c6ee10b83532656e7c4e88171331e2260496cdbc71731c112"
+        "sha-256:f67e54824a7dfff84a81da797958c5a8d1fb9eedf83c66ca63e63eaf07699f45",
+        "sha-256:f5e04cca007c103d0fa58e448cf7bb67e8e5469ac415467df509374f307305c7"
       ]
     },
     {
@@ -214,7 +214,7 @@
       "caption": "The fictional company register's company exists statement: its terms allow this: .",
       "gateRun": 1,
       "linked": [
-        "sha-256:63b9a16c2b7b4f7e2dd1e7a4aeb0d30beabfc9b2f69deb19cb2dadc0fc3e5ce9"
+        "sha-256:44187a1c0949d1a177408f5347a2b36b29f822d1c2cea6e6899b58c8bf8cb9e2"
       ]
     },
     {
@@ -261,7 +261,7 @@
       "caption": "The fictional company register's company exists statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:d8a51df3e5e698e9ca9be920bbde1e839d4c75426c4a35206e0c79f518d81efe"
+        "sha-256:8d43da92b0de70e7cef94d6b85c1193eb99b7fcc1ce2f3e5058645f0e92cd6d2"
       ]
     },
     {
@@ -287,7 +287,7 @@
       },
       "caption": "The fictional company register's company exists statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:2a8e9bf902990f072a5cd1cdacce96773f82d444b6ef8890e41fc71f4813d988"
+        "sha-256:da996259c1a0ff171ec45de1d02ad364a47659d4576ef8eef3fd684f7123101b"
       ]
     },
     {
@@ -353,8 +353,8 @@
       "caption": "The supplier’s bank's bank account owner statement: The supplier’s bank is an accepted source for this kind of claim.",
       "gateRun": 2,
       "linked": [
-        "sha-256:40a393b2e967b21e44f67403678a3d0634590ed5bb589dd7b0ff7ee9447e2469",
-        "sha-256:59ef8e22795b6cd3246ab1e94afaf9a2fc880f2999b6c9ba4a55ef095034da73"
+        "sha-256:7775a5ab778b8bc8daa8689b53730eddda24a490a33510464d65fbfc3b59435f",
+        "sha-256:b1315c2e9b66b30fe8147d9a5e35b9752a288be7de98de1e22a645c762b6161b"
       ]
     },
     {
@@ -404,7 +404,7 @@
       "caption": "The supplier’s bank's bank account owner statement: its terms allow this: .",
       "gateRun": 2,
       "linked": [
-        "sha-256:0b7a49bab094e42c2ec89b42debc037f2c383f2479271188a0ee04df9bbeca33"
+        "sha-256:6ebe1e11f446df9c640d689f1d992f9e1391e10fa5417093daa655dd887cdc22"
       ]
     },
     {
@@ -451,7 +451,7 @@
       "caption": "The supplier’s bank's bank account owner statement is admitted.",
       "gateRun": 2,
       "linked": [
-        "sha-256:506c9a79e9ffd5f0eee03200a9a6c44060519350f6c01afdb3380b3b403ee66b"
+        "sha-256:253af4d292cfa88957b64cbb4e81956f6b96eb54b758c0701299e1193e368bf1"
       ]
     },
     {
@@ -477,7 +477,7 @@
       },
       "caption": "The supplier’s bank's bank account owner statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:a4180960b9ea9a787ac9b768fb8921f49da4c838191923082aafeaa98bdb445a"
+        "sha-256:604b14819db0c5ca39ae1fc472a1a52437ce76875d51e390cc2cecca55c5258d"
       ]
     },
     {
@@ -543,8 +543,8 @@
       "caption": "The fictional certifier's certificate statement: The fictional certifier is an accepted source for this kind of claim.",
       "gateRun": 3,
       "linked": [
-        "sha-256:022cf375a93201b47e3512ede9f255521c37ed30685a58eea2887e517862765a",
-        "sha-256:493375e2b1075d7010fb40eddc548f6438e6652535e684e3d347a5e3000e21d3"
+        "sha-256:48490e8daa1554fb9314c3de25ab07ba390ee95abdde30b4728ef59ed7b88d1a",
+        "sha-256:9893d4297c6bce2e4cac21f6b92d757a8f27f8f653db354bf9f5c50fc665ba99"
       ]
     },
     {
@@ -594,7 +594,7 @@
       "caption": "The fictional certifier's certificate statement: its terms allow this: .",
       "gateRun": 3,
       "linked": [
-        "sha-256:ebf873ba74a3046a78356eeb0b407fb0032cfcf4ca2accd778b9846684fc0aef"
+        "sha-256:9978b78f5924bddb63e264b2ddc33b834070c031c547b041f5cf0a7cf5015e4e"
       ]
     },
     {
@@ -641,7 +641,7 @@
       "caption": "The fictional certifier's certificate statement is admitted.",
       "gateRun": 3,
       "linked": [
-        "sha-256:6b8096a5c6607435dc37e7afc7a2e2f284bca6f6a6625b4dedf18a7f71ceaae8"
+        "sha-256:d86418fd893ce2d6c052bac175ad949e76c0cd9ff136a28267b4270b96223310"
       ]
     },
     {
@@ -667,7 +667,7 @@
       },
       "caption": "The fictional certifier's certificate statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:d4205153f43f86c09a41c95b6a3610f054ec9675f36d8d7bd1e6f1260e5e9d04"
+        "sha-256:b41650eedc2942b9ac93f7841d58526c0eb6b9a50c6249299e7a215d70eb2528"
       ]
     },
     {
@@ -762,7 +762,7 @@
       "caption": "The buyer: Accepted, for the unlabelled resource only.",
       "gateRun": 1,
       "linked": [
-        "sha-256:398d060783d4758c04427a065b48109b61eabd2026be21c10a1c2947d6339f2d"
+        "sha-256:300f5f88240896d879bbb73196e06d94ef132a023802140d9849cb81f4fec7b0"
       ]
     },
     {
@@ -914,7 +914,7 @@
       "caption": "The fictional company register's company exists statement: its terms allow this: .",
       "gateRun": 1,
       "linked": [
-        "sha-256:63b9a16c2b7b4f7e2dd1e7a4aeb0d30beabfc9b2f69deb19cb2dadc0fc3e5ce9"
+        "sha-256:44187a1c0949d1a177408f5347a2b36b29f822d1c2cea6e6899b58c8bf8cb9e2"
       ]
     },
     {
@@ -979,7 +979,7 @@
       "caption": "The supplier’s bank's bank account owner statement: its terms allow this: .",
       "gateRun": 1,
       "linked": [
-        "sha-256:0b7a49bab094e42c2ec89b42debc037f2c383f2479271188a0ee04df9bbeca33"
+        "sha-256:6ebe1e11f446df9c640d689f1d992f9e1391e10fa5417093daa655dd887cdc22"
       ]
     },
     {
@@ -1044,7 +1044,7 @@
       "caption": "The fictional certifier's certificate statement: its terms allow this: .",
       "gateRun": 1,
       "linked": [
-        "sha-256:ebf873ba74a3046a78356eeb0b407fb0032cfcf4ca2accd778b9846684fc0aef"
+        "sha-256:9978b78f5924bddb63e264b2ddc33b834070c031c547b041f5cf0a7cf5015e4e"
       ]
     },
     {
@@ -1137,7 +1137,7 @@
       "caption": "The invoke message goes to The buyer’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:6f3af620fa1ebb8aa28a81b6345b49306785b7b1c6a5e05e26230dc713275f14"
+        "sha-256:9d8d1b7592646a694751137e659c188b9fc567359a93d89829a48eeb61307fb6"
       ]
     },
     {
@@ -1769,8 +1769,8 @@
       "caption": "The fictional company register's company exists statement: The fictional company register is an accepted source for this kind of claim.",
       "gateRun": 1,
       "linked": [
-        "sha-256:e696b3f307dbc5e2a3a1ac17a0ae8d67df0f4054f70b545124c23c7fd6073177",
-        "sha-256:e8ea67812118534128083dff7b01181883637f61d1aec8bbea0deaf082a4a290"
+        "sha-256:dcb5660994a104dfcbb02e83e9b4db47e1ed062786690dfede41e92bf44aa4fb",
+        "sha-256:0b98dafd8da6a39a333672a8ad3f25c15ea881b14a97529b6dce229921d84d22"
       ]
     },
     {
@@ -1812,8 +1812,8 @@
       "caption": "The supplier’s bank's bank account owner statement: The supplier’s bank is an accepted source for this kind of claim.",
       "gateRun": 1,
       "linked": [
-        "sha-256:1526c2cf8242e04ddabd3253880a704902408f0d364cc94867a437f5f966f0d1",
-        "sha-256:8e8c6d2a5268654b55ac18dccbda83b038d614013a5e5e43ac7b110129678499"
+        "sha-256:9a7f9ebf4cb80984a0510682509b0fb28da3454d2c6400e22c0d8aae37746057",
+        "sha-256:2dd31696311e8441803e715db56dbeaae4fd5c69824f1e89047b370ce31cf506"
       ]
     },
     {
@@ -1855,8 +1855,8 @@
       "caption": "The fictional certifier's certificate statement: The fictional certifier is an accepted source for this kind of claim.",
       "gateRun": 1,
       "linked": [
-        "sha-256:ac9bad5f806770ef9dca82135d705d6a3fd0592989e0410d3a13896d0d53ee0b",
-        "sha-256:076ec9c553ed14a24d0b187ab0c30c4f648dabeab4b82e57fbd2d3c693637d42"
+        "sha-256:9146df75d09774e6e61f9ee2cb38a43d80363c0e7a4fb2da6d2600bb545964d4",
+        "sha-256:f27f22398e521db9190770fab39478254ec4d52339d22b99db6ac3298c5bf6ef"
       ]
     },
     {
@@ -1910,7 +1910,7 @@
       "caption": "The fictional company register's company exists statement: its terms allow this: .",
       "gateRun": 1,
       "linked": [
-        "sha-256:63b9a16c2b7b4f7e2dd1e7a4aeb0d30beabfc9b2f69deb19cb2dadc0fc3e5ce9"
+        "sha-256:44187a1c0949d1a177408f5347a2b36b29f822d1c2cea6e6899b58c8bf8cb9e2"
       ]
     },
     {
@@ -1941,7 +1941,7 @@
       "caption": "The supplier’s bank's bank account owner statement: its terms allow this: .",
       "gateRun": 1,
       "linked": [
-        "sha-256:0b7a49bab094e42c2ec89b42debc037f2c383f2479271188a0ee04df9bbeca33"
+        "sha-256:6ebe1e11f446df9c640d689f1d992f9e1391e10fa5417093daa655dd887cdc22"
       ]
     },
     {
@@ -1972,7 +1972,7 @@
       "caption": "The fictional certifier's certificate statement: its terms allow this: .",
       "gateRun": 1,
       "linked": [
-        "sha-256:ebf873ba74a3046a78356eeb0b407fb0032cfcf4ca2accd778b9846684fc0aef"
+        "sha-256:9978b78f5924bddb63e264b2ddc33b834070c031c547b041f5cf0a7cf5015e4e"
       ]
     },
     {
@@ -2087,7 +2087,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:41e24a71e009e753b4cc9104792903581ed631d0f02eb8a3234c41bdfa957081"
+        "sha-256:a776d3958b33a4591779578b84109eb5f37f1c6ab797ae3ec7deabaf9dc2b5b7"
       ]
     },
     {
@@ -2113,7 +2113,7 @@
       },
       "caption": "The fictional company register's company exists statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:7a8683fbaec31acad86e371e94bcfce51faaefabac85b6cdc5630e8cd539e57f"
+        "sha-256:4c6f65d327656d049f474c7b25e5bcde94a5e379ca60ce9a12a732f451edd02a"
       ]
     },
     {
@@ -2139,7 +2139,7 @@
       },
       "caption": "The supplier’s bank's bank account owner statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:c91b98dcb966e069514108affcaca78f93f88bafda765f2494e8a660748fa69f"
+        "sha-256:21e4f0cfca039f33b523a118454bec16c09ee2de6ec511433fa6f6dd1c54c8df"
       ]
     },
     {
@@ -2165,7 +2165,7 @@
       },
       "caption": "The fictional certifier's certificate statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:379ce5d80255966e3d130519bb7ddb5f7b45661ff43574ef3b609f46796c6f83"
+        "sha-256:e739543f16c7542ccb734e0251cded429a9d59a6d8380a7f59e87eff26b86d85"
       ]
     },
     {
@@ -2260,7 +2260,7 @@
       "caption": "The supplier: Accepted, for the unlabelled resource only.",
       "gateRun": 1,
       "linked": [
-        "sha-256:9602dafe2d801489078c9f1dee2da55677cefea61418565e884b231e22581bd3"
+        "sha-256:4eb0e0187e5a7cbf612a7425f23c3787f727643180019e9683cad00b8a45e576"
       ]
     },
     {
@@ -2410,7 +2410,7 @@
       "caption": "The action goes: use the unlabelled resource with The supplier.",
       "gateRun": 1,
       "linked": [
-        "sha-256:51d3029ef71cd5a72e68b73a714f7f362e89fbc60fc5ebe1ecdeafd3d05d9874"
+        "sha-256:85fa4fbb52b50abc73fcfdbdec944488cac7940d66fc04c80f8d566aa6ae5647"
       ]
     },
     {
@@ -2421,7 +2421,7 @@
       "kind": "record",
       "caption": "43 entries in this agent's hash-chained record; the chain verifies.",
       "linked": [
-        "sha-256:8f188f270f9aaaf0286dde77d515b7a439f6b5ef6166c690fc249e889536c73e"
+        "sha-256:48fa30b43cc17bd8448b6778a06c96db7f62887862d22f7a4a93c7e46e0fc65b"
       ]
     }
   ],
