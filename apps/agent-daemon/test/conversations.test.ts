@@ -44,6 +44,7 @@ import {
 } from "../src/conversations.js";
 import { createDaemon } from "../src/daemon.js";
 import { createRememberApprovals } from "../src/remember.js";
+import { MAX_REMEMBER_FACT_LENGTH } from "../src/remember-command.js";
 import { createMemoryPod, createMemoryState, createTestMemory } from "../src/testing.js";
 import type { DaemonOptions, ProposalResult } from "../src/types.js";
 import { PodWorkspace } from "../src/workspace.js";
@@ -913,4 +914,165 @@ it("handles empty conversations and listings without modified times", async () =
   await w.pass();
   expect(h.converse).toHaveBeenCalledOnce();
   expect(await h.turns()).toHaveLength(2);
+});
+
+it("checks /remember as the /remember hook does and stages the same claim, keyed by the turn", async () => {
+  const h = harness();
+  const proposeRemember = vi.fn(async () => ({}) as never);
+  const options = { ...h.options, conversationMemory: { proposeRemember } };
+  await h.turn(0, `/remember ${"a".repeat(MAX_REMEMBER_FACT_LENGTH + 1)}`);
+  await createDaemon(options).once();
+  await h.turn(2, "/remember tea \u202Eeeffoc");
+  await createDaemon(options).once();
+  await h.turn(4, "/remember \u200B");
+  await createDaemon(options).once();
+  // The cap counts code points, not UTF-16 units.
+  const fact = "\u{1F375}".repeat(MAX_REMEMBER_FACT_LENGTH);
+  await h.turn(6, `/remember ${fact}`);
+  await createDaemon(options).once();
+  expect((await h.turns()).filter((t) => t.role === "agent").map((t) => t.text)).toEqual([
+    REPLIES.rememberTooLong,
+    REPLIES.rememberRefused,
+    REPLIES.rememberEmpty,
+    REPLIES.remembered,
+  ]);
+  expect(proposeRemember).toHaveBeenCalledOnce();
+  expect(proposeRemember).toHaveBeenCalledWith({
+    fact: { template: "preference", value: { propertyID: "note", value: fact } },
+    categories: ["pd:Preference"],
+    origin: { kind: "owner-conversation", source: `${CONVERSATION}6.ttl`, quote: fact },
+    idempotencyKey: expect.stringMatching(/^sha-256:[0-9a-f]{64}$/),
+  });
+  expect(h.converse).not.toHaveBeenCalled();
+});
+
+it("rotates through conversations whose listing gives no modified times", async () => {
+  const h = harness();
+  const total = MAX_CONVERSATIONS_PER_PASS + 8;
+  for (let i = 0; i < total; i++)
+    await h.turn(0, `Hello ${i}`, {}, `${ROOT}agent/conversations/k${i}/`);
+  const list = h.workspace.conversations.bind(h.workspace);
+  vi.spyOn(h.workspace, "conversations").mockImplementation(async () =>
+    (await list()).map(({ url }) => ({ url, modified: null })),
+  );
+  const w = watcher(h);
+  for (let i = 0; i < 3; i++) await w.pass();
+  expect(h.converse).toHaveBeenCalledTimes(total);
+  // A new owner turn in the conversation listed last, which no modified time reveals.
+  const last = (await list()).at(-1)?.url as string;
+  await h.turn(2, "One more thing", {}, last);
+  const turns = vi.spyOn(h.workspace, "turns");
+  let passes = 0;
+  while (h.converse.mock.calls.length === total && passes < 10) {
+    turns.mockClear();
+    await w.pass();
+    passes++;
+    // The cap holds: at most one listing per conversation, plus one before the reply is written.
+    expect(turns.mock.calls.length).toBeLessThanOrEqual(MAX_CONVERSATIONS_PER_PASS + 1);
+  }
+  // Every conversation is listed within ceil(total / cap) passes.
+  expect(passes).toBeLessThanOrEqual(Math.ceil(total / MAX_CONVERSATIONS_PER_PASS));
+  expect(h.converse).toHaveBeenCalledTimes(total + 1);
+  expect((await h.turns(last)).map((t) => t.text)).toEqual([
+    expect.stringMatching(/^Hello \d+$/),
+    "Here is my answer.",
+    "One more thing",
+    "Here is my answer.",
+  ]);
+});
+
+it("renews a spent failure budget after RECHECK_MS, auditing the give-up once per window", async () => {
+  const h = harness();
+  let clock = AT;
+  h.converse.mockRejectedValue(new Error("bug"));
+  await h.turn(0, "Hello");
+  const w = watcher(h, { now: () => clock });
+  const giveUps = () =>
+    vi
+      .mocked(w.options.append)
+      .mock.calls.map(([record]) => record)
+      .filter((record) => record.type === "conversation");
+  for (let i = 0; i < MAX_ATTEMPTS + 2; i++) await w.pass();
+  expect(h.converse).toHaveBeenCalledTimes(MAX_ATTEMPTS);
+  expect(giveUps()).toHaveLength(1);
+  // Still within the window: nothing is retried.
+  clock += RECHECK_MS - 1;
+  await w.pass();
+  expect(h.converse).toHaveBeenCalledTimes(MAX_ATTEMPTS);
+  // A new window: the turn is retried, and a second give-up repeats the same record (a replay).
+  clock += 1;
+  for (let i = 0; i < MAX_ATTEMPTS + 2; i++) await w.pass();
+  expect(h.converse).toHaveBeenCalledTimes(2 * MAX_ATTEMPTS);
+  expect(giveUps()).toHaveLength(2);
+  expect(giveUps()[1]).toEqual(giveUps()[0]);
+  // The pod recovers: the next window answers it.
+  h.converse.mockResolvedValue({ reply: "Back.", proposals: [], calls: [] });
+  clock += RECHECK_MS;
+  await w.pass();
+  expect((await h.turns()).map((t) => t.text)).toEqual(["Hello", "Back."]);
+});
+
+it("renews a spent listing budget after RECHECK_MS, so a conversation is not silenced", async () => {
+  const h = harness();
+  let clock = AT;
+  await h.turn(0, "Hello");
+  const list = h.workspace.conversations.bind(h.workspace);
+  vi.spyOn(h.workspace, "conversations").mockImplementation(async () =>
+    (await list()).map(({ url }) => ({ url, modified: null })),
+  );
+  const turns = vi.spyOn(h.workspace, "turns").mockRejectedValue(new Error("Pod read failed"));
+  const w = watcher(h, { now: () => clock });
+  for (let i = 0; i < MAX_ATTEMPTS + 2; i++) await w.pass();
+  expect(turns).toHaveBeenCalledTimes(MAX_ATTEMPTS);
+  turns.mockRestore();
+  await w.pass();
+  expect(h.converse).not.toHaveBeenCalled();
+  clock += RECHECK_MS;
+  await w.pass();
+  expect((await h.turns()).map((t) => t.text)).toEqual(["Hello", "Here is my answer."]);
+});
+
+it("reads the newest listed turn again when it read as missing", async () => {
+  const h = harness();
+  await h.turn(0, "Hello");
+  const w = watcher(h);
+  await w.pass();
+  await h.turn(2, "Late");
+  const read = h.workspace.turn.bind(h.workspace);
+  const turn = vi
+    .spyOn(h.workspace, "turn")
+    .mockImplementation(async (url) => (url === `${CONVERSATION}2.ttl` ? undefined : read(url)));
+  await w.pass();
+  expect(h.converse).toHaveBeenCalledOnce();
+  turn.mockRestore();
+  await w.pass();
+  expect((await h.turns()).map((t) => t.text)).toEqual([
+    "Hello",
+    "Here is my answer.",
+    "Late",
+    "Here is my answer.",
+  ]);
+});
+
+it("ends the session on an outbox terms mismatch from a conversation proposal", async () => {
+  const h = harness();
+  await h.turn(0, "/propose a reply to Sam");
+  h.converse.mockResolvedValueOnce({
+    reply: "Drafted.",
+    proposals: [{ ...sendProposal, wasGeneratedBy: "urn:model-call:m" }],
+    calls: [call("m")],
+  });
+  const project: DaemonOptions["project"] = async (proposal, sign) => {
+    const entry = await h.options.project(proposal, sign);
+    Object.assign(entry.proposal.intent, { target: "urn:target:elsewhere" });
+    entry.proposal.intent.termsDigest = proposalTermsDigest(entry);
+    return entry;
+  };
+  const publish = vi.spyOn(h.workspace, "proposal");
+  await expect(createDaemon({ ...h.options, project }).once()).rejects.toThrow(
+    "Outbox proposal mismatch",
+  );
+  expect(publish).not.toHaveBeenCalled();
+  expect(h.executor.runOutboxOnce).not.toHaveBeenCalled();
+  expect(await h.turns()).toHaveLength(1);
 });

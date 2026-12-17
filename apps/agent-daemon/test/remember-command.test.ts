@@ -4,10 +4,12 @@ import type { AgentMemory } from "@jeswr/agent-memory";
 import { expect, it, vi } from "vitest";
 import { CONTAINER, harness, OWNER, QUERY } from "../../../packages/agent-memory/test/helpers.js";
 import {
+  checkRememberFact,
   createRememberCommand,
   guardRememberQueue,
   MAX_REMEMBER_FACT_LENGTH,
   RememberNotQueuedError,
+  rememberClaim,
 } from "../src/remember-command.js";
 
 const TURN = "https://example.org/pod/agent/conversations/c1/0.ttl";
@@ -271,4 +273,16 @@ it("refuses invalid configuration and turn URLs", async () => {
     command.handle({ url: "relative/0.ttl", author: OWNER, text: "/remember x" }),
   ).rejects.toThrow("Turn URL must be an IRI");
   expect(memory.proposeRemember).not.toHaveBeenCalled();
+});
+
+it("exposes its fact check and claim for the daemon's conversation watcher", () => {
+  expect(checkRememberFact("Tea, not coffee")).toBeUndefined();
+  expect(checkRememberFact(" \u200B ")).toBe("empty");
+  expect(checkRememberFact("tea\u2066")).toBe("control");
+  expect(checkRememberFact("x".repeat(MAX_REMEMBER_FACT_LENGTH + 1))).toBe("too-long");
+  expect(rememberClaim(TURN, "Tea")).toEqual({
+    fact: { template: "preference", value: { propertyID: "note", value: "Tea" } },
+    categories: ["pd:Preference"],
+    origin: { kind: "owner-conversation", source: TURN, quote: "Tea" },
+  });
 });

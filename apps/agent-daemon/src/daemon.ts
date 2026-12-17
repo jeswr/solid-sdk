@@ -461,10 +461,12 @@ export function createDaemon(o: DaemonOptions): Daemon {
       }
       // The projector supplies only the preview and the terms digest. The intent (binding,
       // target, recipient, amount, purpose) and validity are the ones the gate released.
+      // Fatal like the release mismatch above: a projector that changes released terms after
+      // the gate signed is a broken host, not a pod blip to retry.
       if (canonicalJson(projectedTerms(entry.proposal)) !== canonicalJson(projectedTerms(draft)))
-        throw new Error("Outbox proposal mismatch");
+        throw fatal(new Error("Outbox proposal mismatch"));
       if (entry.proposal.intent.termsDigest !== digestOf(proposalApprovalTerms(entry)))
-        throw new Error("Outbox terms digest mismatch");
+        throw fatal(new Error("Outbox terms digest mismatch"));
       // CORE-OUT-7: the owner approves the gate's own summary and the exact channel preview
       // on every channel, including plain channels that carry no signed envelope.
       const preview =

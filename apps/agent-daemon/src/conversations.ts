@@ -12,6 +12,7 @@ import {
 import type { TaskContext } from "./instrumentation.js";
 import { scrubLog } from "./logging.js";
 import { checkedProposalResult } from "./proposal-results.js";
+import { checkRememberFact, MAX_REMEMBER_FACT_LENGTH, rememberClaim } from "./remember-command.js";
 import type { ConversationReply, ProposalResult, ProposalResults } from "./types.js";
 import type { PodWorkspace } from "./workspace.js";
 
@@ -21,13 +22,20 @@ export const CONTEXT_TURNS = 20;
 export const CONTEXT_TEXT_LIMIT = 2_000;
 /** Turn resources read per conversation and pass, ignored turns included. */
 export const MAX_TURN_READS = 40;
-/** Failed answers (model or staging) per owner turn before this process stops retrying it. */
+/**
+ * Failed answers (model or staging) per owner turn, or failed passes per conversation listing,
+ * before this process stops retrying it. The budget is renewed RECHECK_MS after its first
+ * failure, so a short pod outage delays an answer instead of abandoning it.
+ */
 export const MAX_ATTEMPTS = 3;
 /** Numbered-name reservations per reply before the pass leaves it for the next one. */
 const MAX_RESERVATIONS = 5;
 /** Conversations whose turns are listed in one pass; the rest wait for the next pass. */
 export const MAX_CONVERSATIONS_PER_PASS = 32;
-/** A settled conversation is listed again after this long even if its container looks unchanged. */
+/**
+ * A settled conversation is listed again after this long even if its container looks unchanged,
+ * and a spent failure budget is renewed this long after its first failure.
+ */
 export const RECHECK_MS = 5 * 60_000;
 /**
  * A container's modified time is trusted to show it unchanged only when it was at least this
@@ -40,6 +48,8 @@ export const REPLIES = {
   remembered:
     "I've asked to remember that. It is waiting in your approvals and is not saved until you approve it.",
   rememberEmpty: "Tell me what to remember after /remember.",
+  rememberTooLong: `That is too long to remember. Keep it to ${MAX_REMEMBER_FACT_LENGTH} characters or fewer.`,
+  rememberRefused: "I can't remember that because it contains hidden formatting characters.",
   rememberUnavailable: "Memory is not set up for this agent, so I can't remember that yet.",
 } as const;
 
@@ -76,9 +86,11 @@ interface Settled {
   readonly at: number | undefined;
   /** Whether `at` was old enough when observed to show the container unchanged (MODIFIED_MARGIN_MS). */
   readonly trusted: boolean;
-  /** The newest numbered turn listed. */
+  /** The newest numbered turn listed, or NaN when it must be read again on the next listing. */
   readonly newest: number;
   readonly checkedAt: number;
+  /** When it was checked in this process, as a sequence: the least recently checked go first. */
+  readonly order: number;
 }
 
 type Command =
@@ -102,8 +114,21 @@ export function parseCommand(text: string): Command {
  * approval and audit path as proposals from channel messages.
  */
 export function createConversationWatcher(o: ConversationWatcherOptions) {
-  /** Failed attempts per owner turn (or per conversation listing), in this process. */
-  const failures = new Map<string, number>();
+  /**
+   * Failed attempts per owner turn (or per conversation listing) in this process, and when the
+   * first of them happened: the budget is renewed RECHECK_MS later.
+   */
+  const failures = new Map<string, { count: number; since: number }>();
+  /** The current failure window of `key`, forgetting one that has expired. */
+  const budget = (key: string, at: number) => {
+    const current = failures.get(key);
+    if (current && at - current.since < RECHECK_MS) return current;
+    failures.delete(key);
+    return undefined;
+  };
+  const spent = (key: string, at: number) => (budget(key, at)?.count ?? 0) >= MAX_ATTEMPTS;
+  /** Conversations checked in this process, for the order of unchanged ones. */
+  let checks = 0;
   /** Conversations with nothing left to do, by container URL. */
   const settled = new Map<string, Settled>();
   const owner = (turn: ConversationTurn) =>
@@ -169,6 +194,8 @@ export function createConversationWatcher(o: ConversationWatcherOptions) {
   interface Attempt {
     key: string;
     giveUp?: AuditRecord;
+    /** Set when the owner turn's budget is spent: it is read again once the budget is renewed. */
+    spent?: boolean;
   }
   /**
    * Answer the owner turn `request`, the newest kept turn of `numbered`. True when nothing is
@@ -186,7 +213,10 @@ export function createConversationWatcher(o: ConversationWatcherOptions) {
     let result = await o.results.get(key);
     if (result) result = checkedProposalResult(result);
     if (result?.reply && result.reply.state !== "pending") return true;
-    if ((failures.get(key) ?? 0) >= MAX_ATTEMPTS) return true;
+    if (spent(key, o.now())) {
+      attempt.spent = true;
+      return true;
+    }
     // The audit trail names conversations by digest, as it does channel threads.
     const task: TaskContext = Object.freeze({
       taskId: `task-${key.slice(8)}`,
@@ -224,19 +254,18 @@ export function createConversationWatcher(o: ConversationWatcherOptions) {
       let text: string;
       let generated: Awaited<ReturnType<typeof o.converse>> | undefined;
       if (command.kind === "remember") {
-        if (!command.text) text = REPLIES.rememberEmpty;
+        // The same checks and claim as the `/remember` hook in remember-command.ts.
+        const refusal = checkRememberFact(command.text);
+        if (refusal === "empty") text = REPLIES.rememberEmpty;
+        else if (refusal === "too-long") text = REPLIES.rememberTooLong;
+        else if (refusal === "control") text = REPLIES.rememberRefused;
         else if (!o.memory) text = REPLIES.rememberUnavailable;
         else {
           try {
             // Staged only: the memory is written after the owner approves the exact bytes.
             // The key makes a replay after a crash find the same pending memory.
             await o.memory.proposeRemember({
-              fact: {
-                template: "preference",
-                value: { propertyID: "owner-note", value: command.text },
-              },
-              categories: ["pd:Preference"],
-              origin: { kind: "owner-conversation", source: turn.id, quote: command.text },
+              ...rememberClaim(turn.id, command.text),
               idempotencyKey: key,
             });
           } catch {
@@ -291,12 +320,18 @@ export function createConversationWatcher(o: ConversationWatcherOptions) {
     const published = await o.publish(key, result, task);
     return write(conversation, request, key, published);
   }
-  /** Count a failure; once the budget is spent, audit the give-up and settle the conversation. */
+  /**
+   * Count a failure; once the budget is spent, audit the give-up (once per window; the record's
+   * id is stable, so a repeat in a later window is a replay) and settle the conversation.
+   */
   async function giveUp(attempt: Attempt, message: string): Promise<boolean> {
-    const count = (failures.get(attempt.key) ?? 0) + 1;
-    failures.set(attempt.key, count);
+    const at = o.now();
+    const current = budget(attempt.key, at) ?? { count: 0, since: at };
+    current.count++;
+    failures.set(attempt.key, current);
     o.log?.(scrubLog(message));
-    if (count < MAX_ATTEMPTS) return false;
+    if (current.count < MAX_ATTEMPTS) return false;
+    attempt.spent = true;
     if (attempt.giveUp) await o.append(attempt.giveUp);
     return true;
   }
@@ -316,7 +351,13 @@ export function createConversationWatcher(o: ConversationWatcherOptions) {
     const [newest] = await recent(numbered, 1);
     if (newest && owner(newest.turn) && !(await answer(conversation, newest, numbered, attempt)))
       return false;
-    settled.set(conversation, { ...seen, newest: newestListed });
+    // The newest listed turn is remembered only if it was read and kept, and not left with a
+    // spent budget: otherwise the next listing reads it again.
+    const kept = numbered.length === 0 || newest?.n === newestListed;
+    settled.set(conversation, {
+      ...seen,
+      newest: kept && !attempt.spent ? newestListed : Number.NaN,
+    });
     return true;
   }
   return {
@@ -324,31 +365,39 @@ export function createConversationWatcher(o: ConversationWatcherOptions) {
      * One pass over the conversations, answering each whose newest kept turn is the owner's.
      * A conversation that settled and whose container's (trusted) modified time is unchanged is
      * skipped without a request until RECHECK_MS passes. At most MAX_CONVERSATIONS_PER_PASS are
-     * listed per pass. A failure in one
-     * conversation is counted against its turn and does not stop the others; audit and gate
-     * failures (`fatal`) end the pass.
+     * listed per pass; unchanged ones least recently checked first, so on a server whose
+     * listing gives no modified times every conversation is listed within a few passes. A
+     * failure in one conversation is counted against its turn (or, before a turn is known,
+     * its listing) and does not stop the others; audit and gate failures (`fatal`) end the
+     * pass.
      */
     async pass(): Promise<void> {
       const observed = o.now();
       const newestFirst = (a: { at?: number }, b: { at?: number }) =>
         (b.at ?? Number.MIN_SAFE_INTEGER) - (a.at ?? Number.MIN_SAFE_INTEGER);
+      // Only settled conversations are unchanged, so `memo` is set for both.
+      const leastRecentlyChecked = (a: { memo?: Settled }, b: { memo?: Settled }) => {
+        const [x, y] = [a.memo as Settled, b.memo as Settled];
+        return x.checkedAt - y.checkedAt || x.order - y.order;
+      };
       const entries = (await o.workspace.conversations()).map(({ url, modified }) => {
         const at = modified?.getTime();
         const memo = settled.get(url);
         return { url, at, memo, changed: !memo || memo.at !== at };
       });
       // Never seen first (so the agent's own replies cannot starve them), then changed, then
-      // the rest; most recently modified first within each.
+      // the rest. Most recently modified first in the first two groups; least recently checked
+      // first in the last, so the cap rotates through conversations that all look unchanged.
       const order = [
         ...entries.filter((e) => !e.memo).sort(newestFirst),
         ...entries.filter((e) => e.memo && e.changed).sort(newestFirst),
-        ...entries.filter((e) => !e.changed).sort(newestFirst),
+        ...entries.filter((e) => !e.changed).sort(leastRecentlyChecked),
       ];
       let listed = 0;
       for (const { url, at, memo, changed } of order) {
         if (!changed && memo?.trusted && observed - memo.checkedAt < RECHECK_MS) continue;
         const attempt: Attempt = { key: `conversation:${url}:${at ?? ""}` };
-        if ((failures.get(attempt.key) ?? 0) >= MAX_ATTEMPTS) continue;
+        if (spent(attempt.key, observed)) continue;
         if (listed >= MAX_CONVERSATIONS_PER_PASS) return;
         if (!(await o.running())) return;
         listed++;
@@ -356,6 +405,7 @@ export function createConversationWatcher(o: ConversationWatcherOptions) {
           at,
           trusted: at !== undefined && observed - at >= MODIFIED_MARGIN_MS,
           checkedAt: observed,
+          order: ++checks,
         };
         try {
           if (!(await handle(url, seen, attempt))) settled.delete(url);
