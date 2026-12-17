@@ -260,8 +260,11 @@ and rolls back by throwing. Activation, registration compare-and-set, the challe
 (ioredis 5) takes host, port, user name, password and a numeric database from the URL field by
 field; a query string or a non-numeric path is refused, so the URL cannot switch on other
 client options. `rediss://` always means TLS with the platform CA store and host name
-verification. A command waits for at most one reconnection before it rejects, and the store's
-deadline bounds it too. Connection errors are logged once per outage as
+verification (an IP-literal host sends no SNI name and is verified against the IP). A command
+waits for at most one reconnection before it rejects, and the store's deadline bounds it too;
+commands in flight when a connection drops reject (503) rather than being resent. A `READONLY`
+reply, which follows a failover that left the socket on a replica, makes the client reconnect
+so that writes reach the new primary. Connection errors are logged once per outage as
 `Relay Redis connection error (<code>)`, with only an all-capitals error code such as
 `ECONNREFUSED`, and `Relay Redis connection restored` once it is back; the URL, the password
 and the error text are never logged. `RELAY_REDIS_PREFIX` (1 to 64 of `A-Z a-z 0-9 : _ -`,

@@ -13,6 +13,12 @@ export interface RelayStore {
    * deterministic, has no I/O, and must not retain state references. Backends may rerun
    * it: Redis can WATCH a versioned snapshot and commit it with MULTI/EXEC, retrying
    * conflicts (or implement equivalent operations with Lua). Throws roll back.
+   *
+   * Use only the Map methods on the state maps, and do not clone them, pass them to
+   * `structuredClone`, or call `Map.prototype` methods on them with `.call`: a backend may
+   * hand the callback lazily loaded maps whose overridden methods load records on demand,
+   * and reading a map's internal slots directly bypasses those loads (the Redis store's
+   * `RecordMap`).
    */
   transaction<T>(operation: (state: PushState) => T): Promise<T>;
 }

@@ -13,9 +13,20 @@ test("options are taken field by field from the URL; TLS only and always for red
     password: "p@ss",
     tls: { servername: "redis.example" },
     maxRetriesPerRequest: 1,
+    autoResendUnfulfilledCommands: false,
+    reconnectOnError: expect.any(Function),
     connectTimeout: 10_000,
     stringNumbers: false,
   });
+  // IP literals get TLS with no SNI server name (RFC 6066); verification still uses the host.
+  expect(redisOptions(new URL("rediss://10.0.0.5")).tls).toEqual({});
+  expect(redisOptions(new URL("rediss://[::1]:6380")).tls).toEqual({});
+  // Only a READONLY error (a failover left the socket on a replica) forces a reconnect.
+  const { reconnectOnError } = redisOptions(new URL("redis://h"));
+  expect(
+    reconnectOnError?.(new Error("READONLY You can't write against a read only replica.")),
+  ).toBe(true);
+  expect(reconnectOnError?.(new Error("ERR unknown command"))).toBe(false);
   const plain = redisOptions(new URL("redis://[::1]"));
   expect(plain).toMatchObject({ host: "::1", port: 6379, db: 0 });
   expect(plain).not.toHaveProperty("tls");
