@@ -18,6 +18,8 @@ paragraph on public requests in `anonymous` is version 0.2 of that profile, as i
 says. The draft number is unchanged because the configurations and the layer versions
 published in the registry name it.
 
+The [trust roots draft](21-trust-roots.md) proposes a revision to key discovery.
+
 **Question: what names a party, and how is its key found?**
 
 ## What this layer decides

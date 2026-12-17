@@ -1,0 +1,510 @@
+# AUTHORED-BY Codex GPT-6.3 Astra
+# AUTHORED-BY Claude Opus 5.5
+# Overlay on answerable-registries.ttl, answerable.ttl and answerable-profiles.ttl, derived
+# from Decision Semantics 0.1 as revised on 17 December 2026 (outcome table version 0.2).
+# DRAFT, NOT PUBLISHED. The terms below are a proof-of-concept vocabulary for this model.
+# They are declared here so that every term the formal graphs use is defined somewhere,
+# and each carries vs:term_status "unstable": a term may be renamed or removed without a
+# new version until a maintainer decides to publish them (MW-1). Nothing in vocab/ uses them.
+@prefix ans: <https://answerableagents.org/ns#> .
+@prefix ns: <https://answerableagents.org/ns/> .
+@prefix level: <https://answerableagents.org/ns/level/> .
+@prefix gate: <https://answerableagents.org/ns/checks/> .
+@prefix c: <https://answerableagents.org/ns/clause/> .
+@prefix rule: <https://answerableagents.org/ns/rule/> .
+@prefix group: <https://answerableagents.org/ns/reason-codes/> .
+@prefix check: <https://w3id.org/jeswr/awp#check/> .
+@prefix v: <https://w3id.org/jeswr/awp#verdict/> .
+@prefix o: <https://w3id.org/jeswr/awp#gate-outcome/> .
+@prefix r: <https://w3id.org/jeswr/awp#reason/> .
+@prefix ok: <https://w3id.org/jeswr/awp#result/> .
+@prefix kind: <https://w3id.org/jeswr/awp#kind/> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+@prefix vs: <http://www.w3.org/2003/06/sw-vocab-status/ns#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+# ---- Terms (draft, not published) ----
+
+ans:Clause a owl:Class ; vs:term_status "unstable" ; rdfs:label "Clause" ;
+    rdfs:comment "One numbered bullet of Answerable Core or Decision Semantics, with its text verbatim." .
+ans:FormalisationStatus a owl:Class ; vs:term_status "unstable" ; rdfs:label "Formalisation status" ;
+    rdfs:comment "How much of a clause the formal graphs express: Formalised, PartlyFormalised or ProseOnly." .
+ans:Gate a owl:Class ; vs:term_status "unstable" ; rdfs:label "Gate" ;
+    rdfs:comment "The engine at one of its two points of use (Decision Semantics section 3). The two gates are the top concepts of the checks scheme." .
+ans:DecisionRule a owl:Class ; vs:term_status "unstable" ; rdfs:label "Decision rule" ;
+    rdfs:comment "A row that turns the verdicts of one gate run into an outcome. The checker evaluates these rows." .
+ans:CheckRule a owl:Class ; vs:term_status "unstable" ; rdfs:label "Check rule" ;
+    rdfs:comment "A rule that constrains what one check gives or an order of reasons. Its condition is stated in rdfs:comment; only its coded parts are checked." .
+
+ans:clauseId a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Clause identifier" ;
+    rdfs:comment "The identifier of a clause as the specification prints it, such as CORE-C-1a." ;
+    rdfs:domain ans:Clause ; rdfs:range xsd:string .
+ans:section a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Section" ;
+    rdfs:comment "The number and heading of the section that contains a clause." ;
+    rdfs:domain ans:Clause ; rdfs:range xsd:string .
+ans:text a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Text" ;
+    rdfs:comment "The body of a clause, verbatim from the Markdown." ;
+    rdfs:domain ans:Clause ; rdfs:range xsd:string .
+ans:level a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Level" ;
+    rdfs:comment "The first keyword of the strongest BCP 14 family in the clause, or informative." ;
+    rdfs:domain ans:Clause ; rdfs:range skos:Concept .
+ans:formalisation a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Formalisation" ;
+    rdfs:domain ans:Clause ; rdfs:range ans:FormalisationStatus ;
+    rdfs:comment "How much of the clause the formal graphs express." .
+ans:formalisedBy a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Formalised by" ;
+    rdfs:comment "A rule, gate, verdict or published shape that expresses part or all of the clause." ;
+    rdfs:domain ans:Clause .
+ans:proseOnlyBecause a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Prose only because" ;
+    rdfs:comment "Why the part of the clause that is not formalised stays in prose." ;
+    rdfs:domain ans:Clause ; rdfs:range xsd:string .
+ans:carriedBy a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Carried by" ;
+    rdfs:comment "A clause of Decision Semantics that carries an obligation of Core (the informative crosswalk of section 4)." ;
+    rdfs:domain ans:Clause ; rdfs:range ans:Clause .
+ans:alsoCheck a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Also check" ;
+    rdfs:comment "A check, named in the crosswalk of section 4, that also carries the obligation." ;
+    rdfs:domain ans:Clause ; rdfs:range skos:Concept .
+
+ans:checkOrder a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Check order" ;
+    rdfs:comment "The checks of a gate in the order of their first verdict, as the tables of sections 5.2 and 5.3 list them, with the limits part of the mandate check in its place." ;
+    rdfs:domain ans:Gate ; rdfs:range rdf:List .
+ans:phases a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Phases" ;
+    rdfs:comment "The phases of CORE-C-1c in order. Within a gate run the phase of each verdict does not decrease." ;
+    rdfs:domain ans:Gate ; rdfs:range rdf:List .
+ans:phaseCheck a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Phase check" ;
+    rdfs:comment "A check id whose verdicts can fall in this phase." ;
+    rdfs:range skos:Concept .
+ans:requiresEarlier a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Requires earlier" ;
+    rdfs:comment "A verdict falls in this phase only when a verdict of this check precedes it in the run; otherwise it falls in the earliest other phase that lists its check." ;
+    rdfs:range skos:Concept .
+ans:requiresPass a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Requires pass" ;
+    rdfs:comment "A check that must pass before any later check of the gate runs (CORE-C-1)." ;
+    rdfs:domain ans:Gate ; rdfs:range skos:Concept .
+ans:allowedVerdict a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Allowed verdict" ;
+    rdfs:comment "A verdict a check of this gate can give." ;
+    rdfs:domain ans:Gate ; rdfs:range skos:Concept .
+ans:verdictRestriction a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Verdict restriction" ;
+    rdfs:comment "A verdict that this gate allows only at the named checks, under the named clauses." ;
+    rdfs:domain ans:Gate .
+ans:verdict a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Verdict" ;
+    rdfs:comment "The verdict a restriction is about." ;
+    rdfs:range skos:Concept .
+ans:endsRun a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Ends run" ;
+    rdfs:comment "True when the restricted verdict ends the gate run: no later check runs." ;
+    rdfs:range xsd:boolean .
+ans:allowedOutcome a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Allowed outcome" ;
+    rdfs:comment "A value the outcome field of a decision of this gate can take (outcome table version 0.2)." ;
+    rdfs:domain ans:Gate ; rdfs:range skos:Concept .
+ans:outcomeRow a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Outcome row" ;
+    rdfs:comment "One row of the outcome table of section 5.1 for this gate." ;
+    rdfs:domain ans:Gate .
+ans:hold a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Hold" ;
+    rdfs:comment "True when the row is a hold (CORE-C-7) rather than a final outcome." ;
+    rdfs:range xsd:boolean .
+ans:allowedBy a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Allowed by" ;
+    rdfs:comment "A clause that allows this outcome row or verdict restriction." ;
+    rdfs:range ans:Clause .
+ans:only a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Only" ;
+    rdfs:comment "True when no clause other than those given by ans:allowedBy allows the row: every decision rule that gives it cites one of them." ;
+    rdfs:range xsd:boolean .
+
+ans:checkName a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Check name" ;
+    rdfs:comment "The heading the tables of sections 5.2 and 5.3 give a check, where it differs from the registry label." ;
+    rdfs:range xsd:string .
+ans:question a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Question" ;
+    rdfs:comment "The question of a check, verbatim from the tables of sections 5.2 and 5.3." ;
+    rdfs:range xsd:string .
+ans:secondPartOf a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Second part of" ;
+    rdfs:comment "The check of which this check id records the second part." ;
+    rdfs:range skos:Concept .
+ans:decisionVerdict a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Decision verdict" ;
+    rdfs:comment "The verdict a decision event with this outcome carries (outcome table, fourth column)." ;
+    rdfs:range skos:Concept .
+ans:tableMeaning a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Table meaning" ;
+    rdfs:comment "The meaning the verdict table of section 5.1 gives, where the registry definition has not yet followed it." ;
+    rdfs:range xsd:string .
+ans:requiresGroup a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Requires group" ;
+    rdfs:comment "The reason-code group a check verdict of this kind must carry a code from (Core section 9)." ;
+    rdfs:range skos:Concept .
+
+ans:gate a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Gate" ;
+    rdfs:comment "The gate a decision rule belongs to." ;
+    rdfs:domain ans:DecisionRule ; rdfs:range ans:Gate .
+ans:outcome a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Outcome" ;
+    rdfs:comment "The outcome a rule or outcome row gives." ;
+    rdfs:range skos:Concept .
+ans:precedence a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Precedence" ;
+    rdfs:comment "Among the decision rules that match, those with the largest precedence decide." ;
+    rdfs:domain ans:DecisionRule ; rdfs:range xsd:integer .
+ans:anyVerdict a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Any verdict" ;
+    rdfs:comment "The rule matches when one verdict of the run is one of these (and meets the rule's conditions)." ;
+    rdfs:domain ans:DecisionRule ; rdfs:range skos:Concept .
+ans:allVerdicts a rdf:Property ; vs:term_status "unstable" ; rdfs:label "All verdicts" ;
+    rdfs:comment "The rule matches when every check of the gate gave a verdict and every verdict of the run is one of these." ;
+    rdfs:domain ans:DecisionRule ; rdfs:range skos:Concept .
+ans:atCheck a rdf:Property ; vs:term_status "unstable" ; rdfs:label "At check" ;
+    rdfs:comment "The check a rule or restriction is about." ;
+    rdfs:range skos:Concept .
+ans:curable a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Curable" ;
+    rdfs:comment "The rule matches only a verdict whose cause the sender could cure (true) or could not (false). A property of each verdict, not of the evaluation." ;
+    rdfs:domain ans:DecisionRule ; rdfs:range xsd:boolean .
+ans:canApprove a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Can approve" ;
+    rdfs:comment "The rule matches only a verdict the mandate lets an approver decide (true) or does not (false). A property of each verdict." ;
+    rdfs:domain ans:DecisionRule ; rdfs:range xsd:boolean .
+ans:necessaryOnly a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Necessary only" ;
+    rdfs:comment "True when the rule states a necessary condition for its outcome, not a sufficient one (CORE-C-2 says only when)." ;
+    rdfs:domain ans:DecisionRule ; rdfs:range xsd:boolean .
+ans:clause a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Clause" ;
+    rdfs:comment "The clause a rule is derived from." ;
+    rdfs:range ans:Clause .
+
+ans:givesVerdict a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Gives verdict" ;
+    rdfs:comment "The verdict a check rule gives when its condition holds." ;
+    rdfs:range skos:Concept .
+ans:verdictReason a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Verdict reason" ;
+    rdfs:comment "The reason code the verdict carries." ;
+    rdfs:range skos:Concept .
+ans:checkVerdict a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Check verdict" ;
+    rdfs:comment "One verdict a check rule fixes: a check, a verdict and a reason." .
+ans:replyReason a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Reply reason" ;
+    rdfs:comment "The reason code the reply carries." ;
+    rdfs:range skos:Concept .
+ans:replyKind a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Reply kind" ;
+    rdfs:comment "The message kind of the reply." ;
+    rdfs:range skos:Concept .
+ans:recordReason a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Record reason" ;
+    rdfs:comment "The reason code the record shows." ;
+    rdfs:range skos:Concept .
+ans:otherwiseReason a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Otherwise reason" ;
+    rdfs:comment "The reason code used when no known code applies." ;
+    rdfs:range skos:Concept .
+ans:reasonOrder a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Reason order" ;
+    rdfs:comment "An order of precedence among reason codes: the first that applies is given. Two orders that rank the same two codes differently are reported." ;
+    rdfs:range rdf:List .
+ans:candidateReason a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Candidate reason" ;
+    rdfs:comment "A reason code that makes an item's failure a candidate for replacement (section 5.2). Whether it is replaceable is decided from the rules in force, not from the code." ;
+    rdfs:range skos:Concept .
+ans:orderedCases a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Ordered cases" ;
+    rdfs:comment "Cases in priority order; the first that applies decides." ;
+    rdfs:range rdf:List .
+ans:itemCheck a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Item check" ;
+    rdfs:comment "A check whose failures are recorded against an item (section 5.2)." ;
+    rdfs:range skos:Concept .
+ans:exampleCheck a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Example check" ;
+    rdfs:comment "A check id the reference engine uses for a case." ;
+    rdfs:range skos:Concept .
+ans:mandatoryCheck a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Mandatory check" ;
+    rdfs:comment "A check that must run on the subject of the rule." ;
+    rdfs:range skos:Concept .
+ans:onlyIfNoPrincipalData a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Not applicable only without principal data" ;
+    rdfs:comment "A check that may give not-applicable only when the gate has established that the message carries no data of the principal's." ;
+    rdfs:range skos:Concept .
+ans:requiresReason a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Requires reason" ;
+    rdfs:comment "True when every verdict must carry a reason code." ;
+    rdfs:range xsd:boolean .
+ans:excludeGroup a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Exclude group" ;
+    rdfs:comment "A group whose codes are never chosen as the nearest code." ;
+    rdfs:range skos:Concept .
+ans:contextReason a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Context reason" ;
+    rdfs:comment "The code the message context lists for a reference code it does not define (CORE-X-2a)." ;
+    rdfs:range skos:Concept .
+ans:appliesToCheck a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Applies to check" ;
+    rdfs:comment "A check whose verdicts this code or group can explain. Positive, not exhaustive; inherited through skos:broader." ;
+    rdfs:range skos:Concept .
+ans:appliesToGate a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Applies to gate" ;
+    rdfs:comment "A gate at every check of which this code can be given." ;
+    rdfs:range ans:Gate .
+ans:eventKinds a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Event kinds" ;
+    rdfs:comment "The trace event kinds an outline keeps (CF-7)." ;
+    rdfs:range rdf:List .
+ans:fields a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Fields" ;
+    rdfs:comment "The event fields an outline or a trace check compares." ;
+    rdfs:range rdf:List .
+
+# ---- Section 4. Informative crosswalk ----
+# The verdict-to-result table is skos:broader in the registry.
+c:CORE-E-1 ans:carriedBy c:CORE-IN-1, c:CORE-IN-2, c:CORE-IN-3, c:CORE-IN-4, c:CORE-IN-5,
+    c:CORE-IN-6, c:CORE-IN-7, c:CORE-IN-8, c:CORE-IN-9, c:CORE-IN-10, c:CORE-IN-11,
+    c:CORE-IN-12, c:CORE-IN-13, c:CORE-IN-14, c:CORE-IN-15 .
+c:CORE-E-1a ans:carriedBy c:CORE-IN-1, c:CORE-IN-9 .
+c:CORE-E-2 ans:carriedBy c:CORE-IN-3, c:CORE-IN-16, c:CORE-IN-17, c:CORE-IN-20 .
+c:CORE-E-3 ans:carriedBy c:CORE-IN-11 .
+c:CORE-E-10 ans:carriedBy c:CORE-IN-21 .
+c:CORE-E-12 ans:carriedBy c:CORE-IN-18 .
+c:CORE-E-4 ans:carriedBy c:CORE-OUT-2, c:CORE-OUT-2a, c:CORE-OUT-3, c:CORE-OUT-4, c:CORE-OUT-5, c:CORE-OUT-9 .
+c:CORE-E-13 ans:carriedBy c:CORE-OUT-2a, c:CORE-OUT-14 .
+c:CORE-E-11 ans:carriedBy c:CORE-OUT-6, c:CORE-OUT-10 .
+c:CORE-E-5 ans:carriedBy c:CORE-OUT-1, c:CORE-OUT-2, c:CORE-OUT-12, c:CORE-OUT-13, c:CORE-IN-9 .
+c:CORE-E-6 ans:carriedBy c:CORE-OUT-5, c:CORE-OUT-11 ; ans:alsoCheck check:evidence .
+c:CORE-E-7 ans:carriedBy c:CORE-OUT-6, c:CORE-OUT-7, c:CORE-OUT-8 .
+c:CORE-E-8 ans:carriedBy c:CORE-C-2, c:CORE-C-3, c:CORE-C-4 .
+c:CORE-E-14 ans:carriedBy c:CORE-C-7, c:CORE-IN-19, c:CORE-IN-22, c:CORE-OUT-7, c:CORE-OUT-15 .
+c:CORE-E-9 ans:carriedBy c:CORE-C-5, c:CORE-IN-3, c:CORE-IN-8, c:CORE-IN-20, c:CORE-IN-21 .
+
+# ---- Sections 5.1 to 5.3. The gates ----
+# The gate resources are the top concepts of ns:checks. checkOrder is the order of first
+# verdicts (the tables); phases are the ordering assertion of CORE-C-1c. Outbound `fitness`
+# records branches 4 to 6 of the support part of the mandate check (CORE-OUT-15).
+gate:inbound a ans:Gate ;
+    ans:checkOrder ( check:integrity check:source check:authority check:terms check:fitness ) ;
+    ans:phases ( [ ans:phaseCheck check:integrity ] [ ans:phaseCheck check:source ]
+                 [ ans:phaseCheck check:authority ] [ ans:phaseCheck check:terms ]
+                 [ ans:phaseCheck check:fitness ] ) ;
+    ans:requiresPass check:integrity ;
+    ans:allowedVerdict v:pass, v:fail, v:ask-more, v:ask-principal, v:indeterminate, v:not-applicable ;
+    ans:verdictRestriction [ ans:verdict v:ask-principal ; ans:atCheck check:source, check:authority ;
+        ans:allowedBy c:CORE-IN-19, c:CORE-IN-22 ; ans:endsRun true ] ;
+    ans:allowedOutcome o:admit, o:ask-more, o:refuse, o:ask-principal ;
+    ans:outcomeRow
+        [ skos:prefLabel "Admit" ; ans:outcome o:admit ; ans:hold false ; ans:allowedBy c:CORE-C-2 ],
+        [ skos:prefLabel "Ask for more" ; ans:outcome o:ask-more ; ans:hold false ;
+          ans:allowedBy c:CORE-C-3, c:CORE-IN-8, c:CORE-IN-10, c:CORE-IN-20, c:CORE-IN-21 ],
+        [ skos:prefLabel "Refuse" ; ans:outcome o:refuse ; ans:hold false ;
+          rdfs:comment "Allowed by CORE-C-3, and by any fail." ; ans:allowedBy c:CORE-C-3 ],
+        [ skos:prefLabel "Hold for the principal" ; ans:outcome o:ask-principal ; ans:hold true ;
+          ans:allowedBy c:CORE-IN-19, c:CORE-IN-22 ; ans:only true ] .
+gate:outbound a ans:Gate ;
+    ans:checkOrder ( check:mandate check:recipient check:disclosure check:data-terms check:limits-approval check:evidence ) ;
+    ans:phases ( [ ans:phaseCheck check:mandate, check:fitness ] [ ans:phaseCheck check:recipient ]
+                 [ ans:phaseCheck check:disclosure, check:data-terms ] [ ans:phaseCheck check:limits-approval ]
+                 [ ans:phaseCheck check:disclosure, check:data-terms ; ans:requiresEarlier check:limits-approval ]
+                 [ ans:phaseCheck check:evidence ] ) ;
+    ans:allowedVerdict v:pass, v:fail, v:ask-more, v:ask-principal, v:indeterminate, v:not-applicable ;
+    ans:verdictRestriction [ ans:verdict v:ask-more ; ans:atCheck check:fitness ;
+        ans:allowedBy c:CORE-OUT-15 ; ans:endsRun false ] ;
+    ans:allowedOutcome o:go, o:ask-principal, o:stop, o:ask-more ;
+    ans:outcomeRow
+        [ skos:prefLabel "Go" ; ans:outcome o:go ; ans:hold false ; ans:allowedBy c:CORE-C-2 ],
+        [ skos:prefLabel "Step-up authorization" ; ans:outcome o:ask-principal ; ans:hold true ;
+          ans:allowedBy c:CORE-C-3, c:CORE-OUT-7, c:CORE-OUT-8, c:CORE-OUT-15 ],
+        [ skos:prefLabel "Stop" ; ans:outcome o:stop ; ans:hold false ;
+          rdfs:comment "Allowed by CORE-C-3, and by any fail." ; ans:allowedBy c:CORE-C-3 ],
+        [ skos:prefLabel "Stop and ask for more" ; ans:outcome o:ask-more ; ans:hold false ;
+          ans:allowedBy c:CORE-OUT-15 ; ans:only true ] .
+
+# The headings of the section 5 tables differ from the registry labels.
+check:integrity ans:checkName "Integrity" ;
+    ans:question "Is the message intact, in its time window, not a changed copy of one seen before, meant for me, and whose key signed it?" .
+check:source ans:checkName "Trust framework" ;
+    ans:question "Do I accept this source for this kind of claim, for the task in hand?" .
+check:authority ans:checkName "Mandate" ;
+    ans:question "Is the sending agent acting for who it says, and may that party deal with me in this context?" .
+check:terms ans:checkName "Conditions of use" ;
+    ans:question "Can I keep the terms attached to this data, and are they compatible with what I need it for?" .
+check:fitness ans:checkName "Reliance" ;
+    ans:question "Is this data good enough for the task: fresh enough, produced in an acceptable way, sure enough, and consistent with what I already hold?" .
+check:mandate ans:checkName "Mandate" ;
+    ans:question "Does the principal's mandate allow this action, for this purpose, with this party, and is it within the spending, rate and step limits?" .
+check:recipient ans:checkName "Recipient" ; ans:question "Is the other side who it claims to be, and accepted for this?" .
+check:disclosure ans:checkName "Disclosure" ; ans:question "Is this the least data that does the job?" .
+check:data-terms ans:checkName "Conditions of use" ;
+    ans:question "Do the terms on every item being sent allow this use and this recipient, and are the right terms attached for the receiver?" .
+check:limits-approval ans:secondPartOf check:mandate ; ans:checkName "Mandate (limits and approval)" .
+check:evidence ans:checkName "Accountability" ;
+    ans:question "Is everything the receiver will need to check attached, and is the decision written to the record?" .
+
+# The verdict on a decision for each outcome (outcome table, fourth column).
+o:admit ans:decisionVerdict v:pass .
+o:refuse ans:decisionVerdict v:fail .
+o:go ans:decisionVerdict v:pass .
+o:stop ans:decisionVerdict v:fail .
+o:ask-more ans:decisionVerdict v:ask-more .
+o:ask-principal ans:decisionVerdict v:ask-principal .
+
+# The registry definitions of these two verdicts still say "inbound only" and "outbound
+# only"; Decision Semantics says they have to follow (revisions of 14 December 2026).
+v:ask-more ans:tableMeaning "The question could be answered yes if another party supplied something more. Inbound, that party is the sender. Outbound, the verdict is given only by the support part of the mandate check (CORE-OUT-15)" .
+v:ask-principal ans:tableMeaning "The agent's own principal, or a designated approver, can decide. Outbound, the action is allowed only with step-up authorization (CORE-OUT-7, and CORE-OUT-15 for a claim a person may choose to rely on). Inbound, the verdict is given only where CORE-IN-19 or CORE-IN-22 lets the gate hold the message" .
+
+# ---- Decision rules ----
+# An anyVerdict row needs one witness verdict, optionally at one check, that meets the
+# row's conditions. Curability and approval are properties of each verdict. The largest
+# precedence among matching rows wins; ties keep every candidate outcome.
+# Precedence 3: an integrity failure. Precedence 2: curability comes first (section 5.2)
+# and a record that cannot be written (CORE-OUT-9a). Precedence 1: everything else.
+rule:admit a ans:DecisionRule ; ans:gate gate:inbound ; ans:allVerdicts v:pass, v:not-applicable ;
+    ans:necessaryOnly true ; ans:outcome o:admit ; ans:precedence 1 ; ans:clause c:CORE-C-2 .
+rule:integrity a ans:DecisionRule ; ans:gate gate:inbound ; ans:atCheck check:integrity ;
+    ans:anyVerdict v:fail ; ans:outcome o:refuse ; ans:precedence 3 ; ans:clause c:CORE-E-9 .
+rule:refuse a ans:DecisionRule ; ans:gate gate:inbound ; ans:anyVerdict v:fail ;
+    ans:curable false ; ans:outcome o:refuse ; ans:precedence 2 ; ans:clause c:CORE-IN-20 .
+rule:unresolved a ans:DecisionRule ; ans:gate gate:inbound ; ans:anyVerdict v:indeterminate ;
+    ans:curable false ; ans:outcome o:refuse ; ans:precedence 2 ; ans:clause c:CORE-C-3 .
+rule:challenge a ans:DecisionRule ; ans:gate gate:inbound ; ans:anyVerdict v:ask-more ;
+    ans:outcome o:ask-more ; ans:precedence 1 ; ans:clause c:CORE-E-9 .
+rule:replace a ans:DecisionRule ; ans:gate gate:inbound ; ans:anyVerdict v:fail ;
+    ans:curable true ; ans:outcome o:ask-more ; ans:precedence 1 ; ans:clause c:CORE-IN-20 .
+rule:resolve a ans:DecisionRule ; ans:gate gate:inbound ; ans:anyVerdict v:indeterminate ;
+    ans:curable true ; ans:outcome o:ask-more ; ans:precedence 1 ; ans:clause c:CORE-C-3 .
+rule:hold-sender a ans:DecisionRule ; ans:gate gate:inbound ; ans:atCheck check:source ;
+    ans:anyVerdict v:ask-principal ; ans:outcome o:ask-principal ; ans:precedence 1 ; ans:clause c:CORE-IN-19 .
+rule:hold-objection a ans:DecisionRule ; ans:gate gate:inbound ; ans:atCheck check:authority ;
+    ans:anyVerdict v:ask-principal ; ans:outcome o:ask-principal ; ans:precedence 1 ; ans:clause c:CORE-IN-22 .
+rule:go a ans:DecisionRule ; ans:gate gate:outbound ; ans:allVerdicts v:pass, v:not-applicable ;
+    ans:necessaryOnly true ; ans:outcome o:go ; ans:precedence 1 ; ans:clause c:CORE-C-2 .
+rule:stop a ans:DecisionRule ; ans:gate gate:outbound ; ans:anyVerdict v:fail ;
+    ans:outcome o:stop ; ans:precedence 1 ; ans:clause c:CORE-E-4 .
+rule:step-up a ans:DecisionRule ; ans:gate gate:outbound ; ans:anyVerdict v:ask-principal ;
+    ans:outcome o:ask-principal ; ans:precedence 1 ; ans:clause c:CORE-OUT-7 .
+rule:refer a ans:DecisionRule ; ans:gate gate:outbound ; ans:anyVerdict v:indeterminate ;
+    ans:canApprove true ; ans:outcome o:ask-principal ; ans:precedence 1 ; ans:clause c:CORE-C-3 .
+rule:blocked a ans:DecisionRule ; ans:gate gate:outbound ; ans:anyVerdict v:indeterminate ;
+    ans:canApprove false ; ans:outcome o:stop ; ans:precedence 1 ; ans:clause c:CORE-C-3 .
+rule:record-unavailable a ans:DecisionRule ; ans:gate gate:outbound ; ans:atCheck check:evidence ;
+    ans:anyVerdict v:indeterminate ; ans:outcome o:stop ; ans:precedence 2 ; ans:clause c:CORE-OUT-9a .
+rule:ask-other-party a ans:DecisionRule ; ans:gate gate:outbound ; ans:atCheck check:fitness ;
+    ans:anyVerdict v:ask-more ; ans:outcome o:ask-more ; ans:precedence 1 ; ans:clause c:CORE-OUT-15 .
+
+# ---- Section 5.2. Check rules for inbound items and messages ----
+# Conditions that need facts a trace does not carry are stated in rdfs:comment only.
+rule:items a ans:CheckRule ; ans:itemCheck check:source, check:terms, check:fitness ;
+    rdfs:comment "A statement is an item. An item's failure is recorded against it, the failed item is never admitted, and a passing item stays admitted. Curability comes first: where one needed kind that is held up cannot be cured, the outcome is refuse whatever the others give. A failure whose reason is a candidate is replaceable only when the rules in force accept some statement the sender could supply." ;
+    ans:candidateReason r:source-unknown, r:source-not-authoritative, r:method-not-accepted,
+        r:stale-data, r:confidence-too-low, r:completeness-not-established,
+        r:superseded-by-better-source, r:representation-out-of-scope ;
+    ans:orderedCases ( rule:not-curable rule:configured rule:needed-replaceable rule:uncovered rule:precondition rule:other-item ) .
+rule:not-curable a ans:CheckRule ; ans:outcome o:refuse ;
+    rdfs:comment "A needed kind that is held up and that no statement the sender could supply would cure, as when its list of accepted sources is empty. Refuse, with the reason that kind's statement failed for or the code the coverage rule would give." .
+rule:configured a ans:CheckRule ; ans:orderedCases ( rule:confidence rule:corroboration rule:meaning ) ; ans:outcome o:ask-more ;
+    rdfs:comment "A case the gate's configuration names, whatever kinds the operation declares." .
+rule:confidence a ans:CheckRule ; ans:replyReason r:confidence-too-low ;
+    rdfs:comment "Stated confidence below the floor, or no accepted calibration method." .
+rule:corroboration a ans:CheckRule ; ans:replyReason r:evidence-missing ;
+    rdfs:comment "A statement of the kind income.gross.monthly-series that lacks corroboration." .
+rule:meaning a ans:CheckRule ; ans:replyReason r:unsupported-term ;
+    rdfs:comment "A statement of the kind income.gross.monthly-series with a term whose registry meaning is not accepted." .
+rule:needed-replaceable a ans:CheckRule ; ans:outcome o:ask-more ;
+    rdfs:comment "A replaceable failure of a kind the operation needs, even when another statement of that kind passed or is held. Its reason decides the reply." .
+rule:uncovered a ans:CheckRule ; ans:outcome o:ask-more ;
+    ans:orderedCases ( rule:source-blocked rule:unstructured rule:absent ) ;
+    rdfs:comment "A needed kind that is not covered by a statement admitted from this message or one already held for this task and subject. One reply names every kind not covered." .
+rule:source-blocked a ans:CheckRule ; ans:replyReason r:source-not-authoritative ;
+    rdfs:comment "A source rule blocks the statements of a kind that is not covered." .
+rule:unstructured a ans:CheckRule ; ans:replyReason r:structured-form-required ;
+    rdfs:comment "A kind arrived only as unstructured content from a source accepted for it (UNS-5)." .
+rule:absent a ans:CheckRule ; ans:replyReason r:evidence-missing ;
+    rdfs:comment "Otherwise." .
+rule:precondition a ans:CheckRule ; ans:exampleCheck check:receipt ; ans:outcome o:refuse ;
+    rdfs:comment "A statement the message carries as a precondition, such as a payment receipt, or an item whose terms use a term the receiver cannot read (UC-4b), failed. Refuse with that reason, after the coverage rule." .
+rule:other-item a ans:CheckRule ;
+    rdfs:comment "Any other failure of an item counts as a statement that did not arrive and does not hold the message up by itself." .
+rule:dependent-action a ans:CheckRule ; ans:outcome o:stop ;
+    rdfs:comment "An action that depends on a claim that was not admitted stops with that claim's reason, except the one action an approver approved under RL-8." .
+rule:weak-approval a ans:CheckRule ; ans:atCheck check:authority ; ans:givesVerdict v:ask-more ; ans:replyKind kind:challenge ;
+    rdfs:comment "The approval of the mandate presented is weaker than the receiver requires for the action." .
+rule:no-principal a ans:CheckRule ; ans:atCheck check:authority ; ans:givesVerdict v:not-applicable ; ans:verdictReason ok:no-principal ;
+    rdfs:comment "A request made on no one's behalf." .
+rule:public-request a ans:CheckRule ;
+    rdfs:comment "A message without a proof, of a kind the configuration lists, that meets CORE-M-13. Integrity gives pass with unsigned-public-request (not yet in the registry) and never intact. Otherwise the first reason of this order that applies is given (CORE-E-1a)." ;
+    ans:reasonOrder ( r:malformed r:unsigned-not-allowed r:wrong-audience r:expired r:replay-conflict ) ;
+    ans:checkVerdict [ ans:atCheck check:authority ; ans:givesVerdict v:not-applicable ; ans:verdictReason ok:no-principal ],
+        [ ans:atCheck check:source ; ans:givesVerdict v:not-applicable ; ans:verdictReason ok:no-claims ],
+        [ ans:atCheck check:terms ; ans:givesVerdict v:not-applicable ; ans:verdictReason ok:no-data ],
+        [ ans:atCheck check:fitness ; ans:givesVerdict v:not-applicable ; ans:verdictReason ok:no-claims ] .
+rule:public-request-integrity a ans:CheckRule ; ans:atCheck check:integrity ;
+    rdfs:comment "The order of failure codes CORE-IN-1 gives for the integrity check of a public request." ;
+    ans:reasonOrder ( r:malformed r:unsigned-not-allowed r:expired r:wrong-audience r:replay-conflict ) .
+rule:delivery-order a ans:CheckRule ; ans:atCheck check:integrity ;
+    rdfs:comment "The order of the integrity sub-checks for a delivery (CORE-IN-2a): the proof where there is one, then the audience, then the time window, then the replay key. An identical retry gives no verdict and no outcome." ;
+    ans:reasonOrder ( r:bad-signature r:wrong-audience r:expired r:replay-conflict ) .
+rule:unknown-term a ans:CheckRule ; ans:atCheck check:terms ; ans:givesVerdict v:indeterminate ;
+    rdfs:comment "A term the receiver does not understand." .
+rule:default-terms a ans:CheckRule ; ans:orderedCases ( rule:domain-default rule:restricted ) ;
+    rdfs:comment "Data that needs terms arrives with none." .
+rule:domain-default a ans:CheckRule ;
+    rdfs:comment "The default the domain profile sets." .
+rule:restricted a ans:CheckRule ;
+    rdfs:comment "Use for the purpose of the current interaction only, no onward sharing, delete when that purpose ends." .
+
+# ---- Section 5.3. Check rules for outbound actions ----
+rule:mandate a ans:CheckRule ; ans:atCheck check:mandate ; ans:givesVerdict v:fail ;
+    rdfs:comment "An action the mandate does not allow, or prohibits." .
+rule:scope a ans:CheckRule ;
+    rdfs:comment "A grant covers an action only as far as it names its kind, object, counterparty, amount and data. Disclosing, moving or paying money, accepting or making an offer, deleting and passing authority on need a permission by name. A prohibition on a general action covers every action it includes; the same reading applies to terms." .
+rule:least a ans:CheckRule ; ans:atCheck check:disclosure ;
+    rdfs:comment "Prefer a derived statement to the statements it came from, and among derived statements the one that shows the fewest parties the least." .
+rule:limits a ans:CheckRule ; ans:atCheck check:limits-approval ;
+    rdfs:comment "Limits on spend, the rate of actions, the steps of one task and loops of asking for more. A task-budget exception is approved for the task and the current step limit, action limit and action-window duration." .
+rule:approval a ans:CheckRule ;
+    rdfs:comment "Approval by the principal, a named person or a named role holder, bound to the exact action by digest, expiring and usable once, built from the action and the rule that requires it." .
+rule:support a ans:CheckRule ; ans:atCheck check:fitness ;
+    rdfs:comment "The support part of the mandate check (CORE-OUT-15). For each claim the action depends on, the first branch that applies: admitted (pass); approved under RL-8 (pass with approval-given, recorded under limits-approval); eligible under RL-8 (ask-principal with method-not-accepted, under limits-approval); unstructured only (ask-more with structured-form-required, under fitness); failed (fail with the claim's reason); absent (fail with evidence-missing)." .
+rule:record a ans:CheckRule ; ans:atCheck check:evidence ;
+    rdfs:comment "Write the decision to the record before the action and the result after. A write that fails gives no verdict; the gate may wait, bounded by the profile, the action's window and every expiry a verdict relied on. A later success starts a new gate run; no success gives indeterminate with record-unavailable and stop (CORE-OUT-9a)." ;
+    ans:recordReason r:record-unavailable .
+rule:stopped a ans:CheckRule ; ans:outcome o:stop ; ans:recordReason r:stopped-by-principal ;
+    rdfs:comment "The principal stopped the agent." .
+rule:outgoing a ans:CheckRule ; ans:mandatoryCheck check:recipient, check:disclosure, check:evidence ;
+    ans:onlyIfNoPrincipalData check:disclosure, check:data-terms ;
+    rdfs:comment "Every message that leaves, whether or not it asks for anything." .
+rule:contact a ans:CheckRule ; ans:mandatoryCheck check:recipient, check:disclosure ;
+    rdfs:comment "A read that contacts another party. A party that is not established may be contacted only by a request that carries nothing of the principal's." .
+rule:gate-run a ans:CheckRule ; ans:fields ( "agent" "part" "gateRun" ) ;
+    rdfs:comment "A gate run is keyed by agent, gate and gateRun (CORE-C-1d). It has at most one decision, no check after it, and starts at phase 1." .
+
+# ---- Section 6. The CF-7 comparison projection ----
+rule:comparison a ans:CheckRule ;
+    rdfs:comment "CF-7: the events of these kinds, in execution order, compared on these fields." ;
+    ans:eventKinds ( "message-in" "message-out" "check" "decision" "ask-principal" ) ;
+    ans:fields ( "agent" "part" "kind" "check" "verdict" "reason" ) .
+
+# ---- Core section 9. Reason codes ----
+rule:reasons a ans:CheckRule ; ans:requiresReason true ;
+    rdfs:comment "Every verdict carries a code from the registry, and the rule that decided it when one did. A verdict is never skipped silently. The record may keep a refinement." .
+v:pass ans:requiresGroup group:pass .
+v:not-applicable ans:requiresGroup group:not-applicable .
+rule:context-v1 a ans:CheckRule ; ans:excludeGroup group:pass, group:not-applicable ;
+    rdfs:comment "Under the message context v1, a reference code the context does not list is sent as its nearest listed parent; on a tie the sender chooses one and keeps the local code in the record." .
+# Identity for listed codes. These are all the exceptions for the reference scheme.
+r:amount-differs ans:contextReason r:no-agreement .
+r:payee-differs ans:contextReason r:no-agreement .
+r:receipt-mismatch ans:contextReason r:evidence-invalid .
+rule:unknown-code a ans:CheckRule ; ans:excludeGroup group:pass, group:not-applicable ;
+    ans:otherwiseReason r:unsupported-term ;
+    rdfs:comment "A reader of an unknown code considers every equally near known parent." .
+
+# Positive applicability, not a closed allow-list. Inherit through skos:broader.
+# Group associations use Core section 9 and the questions above. Additional associations
+# use the clause evidence in conformance/06-decision-semantics.json.
+group:integrity ans:appliesToCheck check:integrity .
+group:trust-framework ans:appliesToCheck check:source, check:recipient .
+group:inbound-mandate ans:appliesToCheck check:authority .
+group:policy ans:appliesToCheck check:mandate, check:terms, check:data-terms .
+group:reliance ans:appliesToCheck check:fitness .
+group:disclosure ans:appliesToCheck check:disclosure .
+group:outbound-mandate ans:appliesToCheck check:limits-approval .
+group:accountability ans:appliesToCheck check:evidence .
+r:configuration-mismatch ans:appliesToCheck check:integrity .
+r:unsupported-term ans:appliesToCheck check:terms, check:fitness .
+r:round-limit ans:appliesToCheck check:limits-approval .
+r:mandate-invalid ans:appliesToCheck check:mandate .
+r:missing-context ans:appliesToCheck check:fitness .
+r:representation-out-of-scope ans:appliesToCheck check:source, check:fitness .
+r:source-unknown ans:appliesToCheck check:fitness .
+r:source-not-authoritative ans:appliesToCheck check:fitness .
+r:evidence-missing ans:appliesToCheck check:fitness .
+r:execution-failed ans:appliesToCheck check:evidence .
+r:result-uncertain ans:appliesToCheck check:evidence .
+r:amount-differs ans:appliesToCheck check:P2 .
+r:payee-differs ans:appliesToCheck check:P3 .
+r:receipt-mismatch ans:appliesToCheck check:receipt .
+ok:intact ans:appliesToCheck check:integrity .
+ok:source-accepted ans:appliesToCheck check:source .
+ok:authority-valid ans:appliesToCheck check:authority .
+ok:terms-acceptable ans:appliesToCheck check:terms .
+ok:fit-for-use ans:appliesToCheck check:fitness .
+ok:within-mandate ans:appliesToCheck check:mandate .
+ok:recipient-established ans:appliesToCheck check:recipient .
+ok:minimal-disclosure ans:appliesToCheck check:disclosure .
+ok:terms-allow ans:appliesToCheck check:data-terms .
+ok:within-limits ans:appliesToCheck check:limits-approval .
+ok:approval-given ans:appliesToCheck check:limits-approval .
+ok:evidence-complete ans:appliesToCheck check:evidence .
+ok:established-earlier ans:appliesToGate gate:inbound, gate:outbound .
+ok:no-action ans:appliesToCheck check:authority, check:mandate, check:limits-approval .
+ok:no-claims ans:appliesToCheck check:source, check:fitness .
+ok:no-principal ans:appliesToCheck check:authority .
+ok:no-data ans:appliesToCheck check:terms .
+ok:no-personal-data ans:appliesToCheck check:disclosure, check:data-terms .

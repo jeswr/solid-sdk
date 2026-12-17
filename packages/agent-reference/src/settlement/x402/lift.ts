@@ -5,6 +5,7 @@ import {
   type AdapterProfile,
   invalid,
   invoiceFacts,
+  type PayerAdapterProfile,
   protocolFailure,
   rawExchange,
   requireValue,
@@ -28,7 +29,7 @@ export function liftRequest(
   exchange: HttpExchange,
   due: AmountDue,
   payee: PayeeContext,
-  profile: AdapterProfile,
+  profile: PayerAdapterProfile,
   template: PaymentRequirements,
 ) {
   try {

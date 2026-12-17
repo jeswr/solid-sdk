@@ -1,0 +1,33 @@
+@prefix agent: <https://jeswr.org/ns/agent#>.
+@prefix dct: <http://purl.org/dc/terms/>.
+@prefix schema: <http://schema.org/>.
+@prefix sh: <http://www.w3.org/ns/shacl#>.
+@prefix shapes: <https://github.com/jeswr/solid-sdk/blob/main/packages/pod-monotonic-counter/counter.shacl.ttl#>.
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#>.
+
+shapes:2844e412b4b0f44fcca45877879b24eecf9c3f5ff7968eee441989ad1294f463-DigitalDocument-modified sh:datatype xsd:dateTimeStamp;
+    sh:maxCount 1;
+    sh:minCount 1;
+    sh:name "updatedAt";
+    sh:path dct:modified.
+shapes:41a3007bfc571867e8cd982738a0873856fe1fef1513866335126ceab681937a-DigitalDocument-position sh:datatype xsd:integer;
+    sh:maxCount 1;
+    sh:maxInclusive 9007199254740991;
+    sh:minCount 1;
+    sh:minInclusive 1;
+    sh:name "position";
+    sh:path schema:position.
+shapes:Counter a sh:NodeShape;
+    sh:property shapes:2844e412b4b0f44fcca45877879b24eecf9c3f5ff7968eee441989ad1294f463-DigitalDocument-modified, shapes:41a3007bfc571867e8cd982738a0873856fe1fef1513866335126ceab681937a-DigitalDocument-position, shapes:a4505cece7d8710917418216316160822e4a2b1c1ebf0c24a7ba6d60792083e7-DigitalDocument-contributor, shapes:b58487854efc3703cee2c7bfad97e4aaae555e55833f3705cf9757f441eed198-DigitalDocument-digest;
+    sh:targetClass schema:DigitalDocument.
+shapes:a4505cece7d8710917418216316160822e4a2b1c1ebf0c24a7ba6d60792083e7-DigitalDocument-contributor sh:maxCount 1;
+    sh:minCount 1;
+    sh:name "writer";
+    sh:nodeKind sh:IRI;
+    sh:path dct:contributor.
+shapes:b58487854efc3703cee2c7bfad97e4aaae555e55833f3705cf9757f441eed198-DigitalDocument-digest sh:datatype xsd:string;
+    sh:maxCount 1;
+    sh:minCount 1;
+    sh:name "commitment";
+    sh:path agent:digest;
+    sh:pattern "\\S".

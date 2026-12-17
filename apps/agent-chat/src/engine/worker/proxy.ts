@@ -1,10 +1,12 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-21)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-42)
+
 import type { MandateDrafts, PrincipalAsk } from "../host/host.js";
 import type { AuthorizationResult, Authorize, EngineOpenOptions } from "../host/persist.js";
 import { productView, selectVariant } from "../host/product-view.js";
 import type { ShoppingTools } from "../host/tools.js";
 import type { TraceLink } from "../host/trace.js";
+import type { CounterCheckpoint, CounterRequest, CounterRetire } from "../pod-counter.js";
 import type {
   Catalogue,
   ClientEndpoint,
@@ -47,6 +49,8 @@ export class WorkerHost {
     private readonly endpoint: ClientEndpoint,
     private readonly now: () => Date,
     private readonly authorize?: Authorize,
+    private readonly podCounter?: CounterRequest,
+    private readonly podRetire?: CounterRetire,
   ) {
     endpoint.addEventListener("message", ({ data }) => void this.#receive(data));
     const fail = () =>
@@ -56,13 +60,20 @@ export class WorkerHost {
   }
 
   static async open(endpoint: ClientEndpoint, options: EngineOpenOptions): Promise<WorkerHost> {
-    const { authorize, commit, demoMode, now = () => new Date() } = options;
-    const host = new WorkerHost(endpoint, now, authorize);
+    const { authorize, commit, demoMode, mode, now = () => new Date() } = options;
+    const podCounter =
+      import.meta.env.MODE === "real" && mode === "test-real" ? options.podCounter : undefined;
+    const host = new WorkerHost(endpoint, now, authorize, podCounter?.request, podCounter?.retire);
     try {
       host.#catalogue = await host.#request({
         type: "open",
         id: ++host.#id,
-        options: { commit, demoMode },
+        options: {
+          commit,
+          demoMode,
+          ...(mode === undefined ? {} : { mode }),
+          ...(podCounter ? { podBinding: podCounter.binding } : {}),
+        },
       });
       return host;
     } catch (error) {
@@ -103,6 +114,28 @@ export class WorkerHost {
 
   async #receive(message: FromHost) {
     if (this.#failure || message === null || typeof message !== "object") return;
+    if (import.meta.env.MODE === "real" && message.type === "pod-counter") {
+      let status: Awaited<ReturnType<CounterRequest>> = "unverifiable";
+      try {
+        status = (await this.podCounter?.(message.operation, message.checkpoint)) ?? status;
+      } catch {
+        // Pod failures may contain private transport information.
+      }
+      if (!this.#failure)
+        this.endpoint.postMessage({ type: "pod-counter-result", id: message.id, status });
+      return;
+    }
+    if (import.meta.env.MODE === "real" && message.type === "pod-counter-retire") {
+      let checkpoint: CounterCheckpoint | undefined;
+      try {
+        checkpoint = await this.podRetire?.();
+      } catch {
+        // Pod failures may contain private transport information.
+      }
+      if (!this.#failure)
+        this.endpoint.postMessage({ type: "pod-counter-retired", id: message.id, checkpoint });
+      return;
+    }
     if (message.type === "diagnostic") {
       console.error(
         message.diagnostic,
@@ -179,6 +212,7 @@ export class WorkerHost {
         this.endpoint.postMessage({ type: "verification", id: message.id, result });
       return;
     }
+    if (message.type !== "result" && message.type !== "error") return;
     const call = this.#calls.get(message.id);
     this.#calls.delete(message.id);
     if (message.type === "result") call?.resolve(message.value);
@@ -219,6 +253,50 @@ export class WorkerHost {
 
   get halted() {
     return this.#view.halted || !!this.#failure;
+  }
+
+  get wallet() {
+    return import.meta.env.MODE === "real" ? this.#view.wallet : undefined;
+  }
+
+  get testSpend() {
+    return import.meta.env.MODE === "real" ? this.#view.testSpend : undefined;
+  }
+
+  get testUnverifiedSpend() {
+    return import.meta.env.MODE === "real" ? this.#view.testUnverifiedSpend : undefined;
+  }
+
+  get canReconcilePayment() {
+    return import.meta.env.MODE === "real" && this.#view.canReconcilePayment;
+  }
+
+  reconcilePayment() {
+    return import.meta.env.MODE === "real" ? this.#call("reconcilePayment", []) : Promise.resolve();
+  }
+
+  get abandonablePayments() {
+    return import.meta.env.MODE === "real" ? (this.#view.abandonablePayments ?? []) : [];
+  }
+
+  abandonPaymentHold(orderId: string, authorize = this.authorize) {
+    return import.meta.env.MODE === "real"
+      ? this.#call("abandonPaymentHold", [orderId], authorize)
+      : Promise.resolve();
+  }
+
+  get counterStatus() {
+    return import.meta.env.MODE === "real" ? this.#view.counterStatus : undefined;
+  }
+
+  get podSessionDiscardable(): boolean {
+    return import.meta.env.MODE === "real" && this.#view.podSessionDiscardable === true;
+  }
+
+  discardPodSession() {
+    return import.meta.env.MODE === "real"
+      ? this.#call("discardPodSession", [])
+      : Promise.reject(new Error("Only test mode keeps a pod session."));
   }
 
   get stopped() {

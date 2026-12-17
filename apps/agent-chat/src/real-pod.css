@@ -1,0 +1,29 @@
+/* AUTHORED-BY Codex GPT-6.2 Sol (Errand real erl-wire) */
+
+.pod-providers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 12px 0 0;
+  border: 0;
+  padding: 0;
+}
+
+.pod-identity {
+  display: grid;
+  font-size: 0.75rem;
+  min-width: 0;
+}
+
+.pod-identity span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.test-wallet {
+  display: grid;
+  gap: 2px;
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}

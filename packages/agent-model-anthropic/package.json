@@ -1,0 +1,35 @@
+{
+  "x-authored-by": "Codex GPT-6.2 Sol (Errand real erl-model)",
+  "name": "@jeswr/agent-model-anthropic",
+  "version": "0.1.0",
+  "private": false,
+  "type": "module",
+  "license": "MIT",
+  "description": "Browser sampler and fetch-native Anthropic Messages proxy for Errand",
+  "sideEffects": false,
+  "securityCritical": true,
+  "engines": {
+    "node": ">=24"
+  },
+  "exports": {
+    "./client": {
+      "types": "./dist/client.d.ts",
+      "default": "./dist/client.js"
+    },
+    "./proxy": {
+      "types": "./dist/proxy.d.ts",
+      "default": "./dist/proxy.js"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "SKILL.md"
+  ],
+  "scripts": {
+    "lint": "pnpm -w exec biome check packages/agent-model-anthropic",
+    "build": "pnpm -w exec tsc -p packages/agent-model-anthropic/tsconfig.json",
+    "typecheck": "pnpm -w exec tsc -p packages/agent-model-anthropic/tsconfig.test.json",
+    "test": "pnpm -w exec vitest run --root packages/agent-model-anthropic"
+  }
+}
