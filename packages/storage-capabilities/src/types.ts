@@ -143,7 +143,10 @@ export interface ProbeEvidence {
   readonly header: string;
   readonly value: string;
 }
-/** Parsed observations from one probe response. */
+/**
+ * Parsed observations from one probe response, plus the access-control links of a root HEAD when
+ * a successful OPTIONS carried none (see `probe`).
+ */
 export interface ProbeResult {
   /** URL that was probed (normalised, no fragment). */
   readonly url: string;
@@ -159,6 +162,20 @@ export interface ProbeResult {
   readonly wacAllow?: { readonly user: readonly WacMode[]; readonly public: readonly WacMode[] };
   /** Absolute target of Link rel="acl". */
   readonly aclLink?: string;
+  /**
+   * What the `aclLink` target showed when `probe` requested it with HEAD (Solid's `rel="acl"`
+   * names a WAC ACL or, on CSS 7, an ACP ACR alike): `acr` when its response carried
+   * `Link: <acp:AccessControlResource>; rel="type"`, `acl` when a 2xx/401/403 response carried
+   * no such link, and `unverified` when the target could not be checked (another origin, a
+   * non-HTTP target, a redirect, a transport failure or another status). `ambiguous` when the
+   * response named several distinct `rel="acl"` targets (none is requested). Absent when
+   * nothing classified the link. Feature derivation reads `acr` as ACP and `ambiguous` as
+   * unknown; every other value, or none, keeps the WAC reading of a `rel="acl"` link, so the
+   * classification only ever adds certainty. A link that only the supplementary HEAD supplied
+   * (OPTIONS had no access link and no WAC-Allow) is dropped when `unverified`, so neither field
+   * is set and the OPTIONS observation alone decides.
+   */
+  readonly aclLinkType?: "acr" | "acl" | "unverified" | "ambiguous";
   /** Absolute target of Link rel="http://www.w3.org/ns/solid/acp#accessControl". */
   readonly acpLink?: string;
   /** Raw headers that produced the fields above, in response order. */

@@ -82,8 +82,9 @@
     }
   ],
   "generated": {
-    "commit": "663263df678f242a97b3e8141be622495b8ad72d",
-    "core": "scripted"
+    "commit": "be6b3922879dcddf5b4a9b533811997642375f04",
+    "core": "scripted",
+    "statement": "sha-256:d3cb264b8b5dd9e46726c293b796389e53ac9b3546402af267a978e28aa6aaf4"
   },
   "standIns": [
     {
@@ -167,8 +168,8 @@
       "caption": "The tenant’s bank's bank full statements statement: The tenant’s bank is an accepted source for this kind of claim.",
       "gateRun": 1,
       "linked": [
-        "sha-256:2ecfd472c9bbc3f69e90c4717550e6e0cd1f5fc8a910f6779983180d0594ecd1",
-        "sha-256:43b1ef14334ec757ef25a4d13e2e982bad5a412d1351fd583c900395e58ce176"
+        "sha-256:4a96b97b6e7af37797d1df3240b1f395628e6432686eecd1f053f324817da2cb",
+        "sha-256:a13da0f8c00ea00f145da0a5129100c54709b2dc23f0e2489d5c47c750e6bfc0"
       ]
     },
     {
@@ -218,7 +219,7 @@
       "caption": "The tenant’s bank's bank full statements statement: its terms allow this: use for Tenant finances.",
       "gateRun": 1,
       "linked": [
-        "sha-256:303c3fd2932c774ae6973187f2f43a75f3aa78e33a2d9b91c29a9c9a625a1b79"
+        "sha-256:d91cc133a3de21a34276afc6e9acf9065c4ce64d7249849a2fb94a785c8acd1e"
       ]
     },
     {
@@ -265,7 +266,7 @@
       "caption": "The tenant’s bank's bank full statements statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:7d4c77a959fe7d062a4558809c307a8f5afdba44a0822c2e6bcd9217005e4f22"
+        "sha-256:57084350665832806e5290ffad909b26f51b0bc1971ba165ccfee3113f90b205"
       ]
     },
     {
@@ -291,7 +292,7 @@
       },
       "caption": "The tenant’s bank's bank full statements statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:d471efd9f42f31ae4cf25a9b25d961e5a610309134672db5e5b3f5e47f745005"
+        "sha-256:5e7f54fa38478bbbb0ae25452292a53ac90510ce53e08a98c3e42ac7680cc3e1"
       ]
     },
     {
@@ -381,7 +382,7 @@
       "caption": "The tenant: Accepted, for Request the needed information only.",
       "gateRun": 1,
       "linked": [
-        "sha-256:945c841c3bb17482613320e6df1b5527606d95db6a77cc1e789d37afb80f98df"
+        "sha-256:8d748303e89d01dd2a4318d1c92feb163ae17ffd17b19bf4d163e1adcca2e354"
       ]
     },
     {
@@ -561,7 +562,7 @@
       "caption": "The invoke message goes to The tenant’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:41387b448016e8a2f2549cfd32ad651aecd1241cb1feabee6387b7337764bdc3"
+        "sha-256:89d4d5d31e04c00872abd308b8fc6f680e3e2a6ec54f675b9ca279e820385957"
       ]
     },
     {
@@ -985,7 +986,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:265c2b7a88888d3e4102386be410bd665dda9a50c15d551961977e87b5d310d1"
+        "sha-256:d1b0c1248771d9ce45a4ce59cfe5c419c50a07747ddc27e27f4fdf56ffb34426"
       ]
     },
     {
@@ -1034,7 +1035,7 @@
       "caption": "The tenant's mandate does not allow this: share Attempt raw-statement disclosure with The letting agency.",
       "gateRun": 1,
       "linked": [
-        "sha-256:46c5c432e207359b29aba911d2ee46a91ac2c2e89edd38ab8aa5f6ee34468223"
+        "sha-256:46cf821665812f648d14c413f95ec6012ef549d3a296b043ece81cc7e0f92a3c"
       ]
     },
     {
@@ -1059,7 +1060,7 @@
       "caption": "The action is stopped; nothing leaves.",
       "gateRun": 1,
       "linked": [
-        "sha-256:234887087aaf260f8674628c96b26ae7d86516d3f15a7ec7f7b896fb7975eb70"
+        "sha-256:9d61c5d309a29ec2bd348690a9aaf9510cb1c1210462381dac457148a92e72f8"
       ]
     }
   ],

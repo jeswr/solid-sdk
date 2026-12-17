@@ -29,11 +29,14 @@ import {
   SECURING_BLOCKED,
   SECURING_INTERRUPTED,
   SECURING_RACE,
+  SETTINGS_MAX_BYTES,
   SETTINGS_UNSAFE,
   SETTINGS_UNVERIFIED,
   serializeGroup,
   UNVERIFIED_CHANGED,
   UNVERIFIED_UNREADABLE,
+  UNVERIFIED_UNVERSIONED,
+  type UnverifiedFolder,
 } from "../src/index.js";
 
 vi.mock("@jeswr/pod-access", () => ({ readWac: vi.fn() }));
@@ -51,10 +54,14 @@ vi.mock("@jeswr/pod-access/roles", async (original) => ({
 }));
 // Role-level fixtures expand to the modes each role holds; raw-mode probes use real ACLs in
 // owner-access.test.ts.
+/** The previewed version of each shown document, as the Suite passes it. */
+function versionsOf(shown: UnverifiedFolder | undefined) {
+  return Object.fromEntries((shown?.contents ?? []).map((content) => [content.url, content.etag]));
+}
 /** Keep exactly the documents the owner was shown for `kind`. */
 async function keep(directory: GroupDirectory, kind: GroupFolder) {
   const shown = (await directory.unverified()).find((found) => found.folder === kind);
-  return directory.verifyFolder(kind, "keep", shown?.documents ?? []);
+  return directory.verifyFolder(kind, "keep", shown?.documents ?? [], versionsOf(shown));
 }
 const MODES = {
   viewer: ["read"],
@@ -440,6 +447,23 @@ describe("group storage and membership", () => {
 });
 
 describe("sharing, invitations and Family", () => {
+  // C-24 (sst-bbsh): settings are read with a byte cap and an oversized document fails closed.
+  it("refuses settings larger than the read cap", async () => {
+    const { directory, storage } = make();
+    const group = await directory.create("Family", [bob]);
+    await directory.setFamily(group.id);
+    const url = `${root}settings/group-sharing/state.json`;
+    const read = vi.spyOn(storage, "read");
+    await directory.list();
+    expect(read).toHaveBeenCalledWith(url, { maxBytes: SETTINGS_MAX_BYTES });
+    const current = await storage.read(url);
+    await storage.write(
+      url,
+      JSON.stringify({ notices: [], spaces: {}, pad: "x".repeat(SETTINGS_MAX_BYTES) }),
+      { contentType: "application/json", ifMatch: current.etag as string },
+    );
+    await expect(directory.list()).rejects.toMatchObject({ code: "payload-too-large" });
+  });
   it.each([
     "viewer",
     "editor",
@@ -1232,6 +1256,7 @@ describe("fail-safe cleanup of a folder being secured (review round 4)", () => {
           {
             url: `${folder}state.json`,
             inherits: true,
+            etag: expect.any(String),
             kind: "settings",
             family: group.id,
             spaces: [{ group: group.id, urls: [privateFolder] }],
@@ -1330,7 +1355,13 @@ describe("fail-safe cleanup of a folder being secured (review round 4)", () => {
     await expect(directory.list()).rejects.toThrow(SETTINGS_UNVERIFIED);
     await expect(directory.setFamily(group.id)).rejects.toThrow(SETTINGS_UNVERIFIED);
     expect((await storage.read(`${folder}state.json`)).contentType).toBe("application/json");
+    const read = vi.spyOn(storage, "read");
     await keep(directory, "settings");
+    // The keep pass re-reads the settings past the HTTP cache (M1).
+    expect(read).toHaveBeenCalledWith(
+      `${folder}state.json`,
+      expect.objectContaining({ revalidate: true }),
+    );
     expect((await directory.list())[0]?.family).toBe(true);
   });
   it("refuses settings with their own access document, which a planter could have sealed", async () => {
@@ -1418,7 +1449,12 @@ describe("folders changed outside the suite are kept or removed by the owner (re
       {
         folder: "groups",
         documents: previews.map(({ url }) => url),
-        contents: previews.map((preview) => ({ ...preview, kind: "group", inherits: true })),
+        contents: previews.map((preview) => ({
+          ...preview,
+          kind: "group",
+          inherits: true,
+          etag: expect.any(String),
+        })),
         planted: false,
         keepable: true,
       },
@@ -1473,9 +1509,64 @@ describe("folders changed outside the suite are kept or removed by the owner (re
     await storage.delete(`${groups}late.ttl`, {
       ifMatch: (await storage.head(`${groups}late.ttl`)).etag as string,
     });
+    // sst-88a8: keep is bound to the previewed versions, not just the names.
+    const versions = versionsOf(found);
+    await expect(directory.verifyFolder("groups", "keep", shown)).rejects.toThrow(
+      UNVERIFIED_CHANGED,
+    );
+    await expect(
+      directory.verifyFolder("groups", "keep", shown, {
+        ...versions,
+        [shown[0] as string]: null,
+      }),
+    ).rejects.toThrow(UNVERIFIED_CHANGED);
+    const replaced = shown[0] as string;
+    await storage.write(replaced, await (await storage.read(replaced)).text(), {
+      contentType: "text/turtle",
+      ifMatch: (await storage.head(replaced)).etag as string,
+    });
+    await expect(directory.verifyFolder("groups", "keep", shown, versions)).rejects.toThrow(
+      UNVERIFIED_CHANGED,
+    );
+    expect(sealed.has(groups)).toBe(false);
+    const fresh = versionsOf((await directory.unverified())[0]);
+    expect(fresh[replaced]).not.toBe(versions[replaced]);
     // Order does not matter; the same documents are kept.
-    await directory.verifyFolder("groups", "keep", [...shown].reverse());
+    await directory.verifyFolder("groups", "keep", [...shown].reverse(), fresh);
     expect(sealed.has(groups)).toBe(true);
+  });
+  it("re-reads and re-lists past the HTTP cache, and refuses weak versions, when keeping", async () => {
+    const { directory, storage } = await twoGroups();
+    sealed.delete(groups);
+    const [found] = await directory.unverified();
+    const shown = found?.documents ?? [];
+    const versions = versionsOf(found);
+    const current = vi.mocked(storage.readRdf).getMockImplementation();
+    if (!current) throw new Error("readRdf is not wrapped");
+    let weak = true;
+    vi.mocked(storage.readRdf).mockImplementation(async (url, options) => {
+      const result = await current(url, options);
+      return weak && options?.revalidate ? { ...result, etag: `W/${result.etag}` } : result;
+    });
+    const listAll = storage.listAll.bind(storage);
+    const lists = vi
+      .spyOn(storage, "listAll")
+      .mockImplementation((url, options) => listAll(url, options));
+    // A weak ETag can't bind the bytes the owner saw, even when it matches.
+    await expect(
+      directory.verifyFolder("groups", "keep", shown, {
+        ...versions,
+        [shown[0] as string]: `W/${versions[shown[0] as string]}`,
+      }),
+    ).rejects.toThrow(UNVERIFIED_UNVERSIONED);
+    expect(sealed.has(groups)).toBe(false);
+    weak = false;
+    await directory.verifyFolder("groups", "keep", shown, versions);
+    expect(sealed.has(groups)).toBe(true);
+    for (const document of shown)
+      expect(storage.readRdf).toHaveBeenCalledWith(document, { revalidate: true });
+    expect(lists).toHaveBeenCalledWith(groups, { revalidate: true });
+    expect(lists.mock.calls.every(([, options]) => options?.revalidate === true)).toBe(true);
   });
   it("removes the documents when the owner says so", async () => {
     const { directory, storage, family } = await twoGroups();
@@ -1546,6 +1637,7 @@ describe("folders changed outside the suite are kept or removed by the owner (re
           {
             url: `${folder}state.json`,
             inherits: true,
+            etag: expect.any(String),
             kind: "settings",
             family: group.id,
             spaces: [],
@@ -1632,6 +1724,7 @@ describe("previews of unverified folders (review round 6)", () => {
           {
             url: document(family.id),
             inherits: true,
+            etag: expect.any(String),
             kind: "group",
             name: "Family",
             members: [bob, carol],
@@ -1639,12 +1732,39 @@ describe("previews of unverified folders (review round 6)", () => {
         ],
         [
           document(empty.id),
-          { url: document(empty.id), inherits: true, kind: "group", name: "Empty", members: [] },
+          {
+            url: document(empty.id),
+            inherits: true,
+            etag: expect.any(String),
+            kind: "group",
+            name: "Empty",
+            members: [],
+          },
         ],
-        [notGroup, { url: notGroup, inherits: true, kind: "unreadable" }],
-        [userinfo, { url: userinfo, inherits: true, kind: "unreadable" }],
-        [own, { url: own, inherits: false, kind: "group", name: "Own", members: [bob] }],
-        [locked, { url: locked, inherits: false, kind: "group", name: "Locked", members: [bob] }],
+        [notGroup, { url: notGroup, inherits: true, etag: expect.any(String), kind: "unreadable" }],
+        [userinfo, { url: userinfo, inherits: true, etag: expect.any(String), kind: "unreadable" }],
+        [
+          own,
+          {
+            url: own,
+            inherits: false,
+            etag: expect.any(String),
+            kind: "group",
+            name: "Own",
+            members: [bob],
+          },
+        ],
+        [
+          locked,
+          {
+            url: locked,
+            inherits: false,
+            etag: expect.any(String),
+            kind: "group",
+            name: "Locked",
+            members: [bob],
+          },
+        ],
       ]),
     );
     // Keep refuses what the preview couldn't offer: documents with their own access...
@@ -1691,6 +1811,7 @@ describe("previews of unverified folders (review round 6)", () => {
       {
         url: state,
         inherits: true,
+        etag: expect.any(String),
         kind: "settings",
         family: null,
         spaces: [
@@ -1705,7 +1826,7 @@ describe("previews of unverified folders (review round 6)", () => {
       {
         folder: "settings",
         documents: [state],
-        contents: [{ url: state, inherits: true, kind: "unreadable" }],
+        contents: [{ url: state, inherits: true, etag: expect.any(String), kind: "unreadable" }],
         planted: false,
         keepable: false,
       },

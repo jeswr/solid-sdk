@@ -9,7 +9,7 @@
 // AUTHORED-BY Claude Opus 5.5 (demo fixtures)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-33b)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-42)
-import { type Money, money } from "@jeswr/agent-consent";
+import { type Money, money, toMajor } from "@jeswr/agent-consent";
 import {
   type AgentRuntime,
   BALANCE_OP,
@@ -1128,7 +1128,7 @@ export async function createWorld(
               values: testReal
                 ? ["0.01", "0.05"]
                 : PRODUCTS.map(({ price, store }) =>
-                    ((price.minor + feesFor(storeById(store)).minor) / 100).toFixed(2),
+                    toMajor(price.minor + feesFor(storeById(store)).minor, "USD").toFixed(2),
                   ),
             },
             "terms.compensation.currency": { type: "code", values: ["USD"] },

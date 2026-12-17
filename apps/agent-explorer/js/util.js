@@ -961,27 +961,33 @@
     var passes = {};
     t.events.forEach(function (e, i) {
       if (e.part !== "inbound-gate" && e.part !== "outbound-gate") return;
+      if (e.kind !== "message-in" && e.kind !== "check" && e.kind !== "decision") return;
       var key = e.agent + "|" + e.part;
       passes[key] = passes[key] || [];
       var list = passes[key];
       var cur = list[list.length - 1];
-      function fresh() {
-        cur = { start: i, end: i, checks: [], decision: null, closed: false };
+      // A pass is one gate run. Older traces don't record a gate run, so a pass there ends at
+      // its closing decision. An approval hold (a pass whose last decision asks the principal)
+      // stays open until the gate's next decision in either kind of trace, even when the
+      // recording gives the resolution a new run: the hold then shows its outcome while the
+      // principal is asked, and its checks stay beside the decision that resolves it.
+      var hasRun = cur?.gateRun != null && e.gateRun != null;
+      var hold = !!cur && !cur.closed && cur.decisions.length > 0;
+      if (
+        e.kind === "message-in" ||
+        !cur ||
+        (!hold && (hasRun ? cur.gateRun !== e.gateRun : cur.closed))
+      ) {
+        cur = { start: i, end: i, gateRun: e.gateRun, checks: [], decisions: [], closed: false };
         list.push(cur);
       }
-      if (e.kind === "message-in") {
-        fresh();
-        return;
-      }
+      if (e.gateRun != null) cur.gateRun = e.gateRun;
+      cur.end = i;
       if (e.kind === "check") {
-        if (!cur || cur.closed) fresh();
         cur.checks.push({ i: i, check: e.check, verdict: e.verdict });
-        cur.end = i;
       } else if (e.kind === "decision") {
-        if (!cur || cur.closed) fresh();
-        cur.decision = { i: i, reason: e.outcomeKey };
-        cur.end = i;
-        if (e.outcomeKey !== "ASK_PRINCIPAL") cur.closed = true;
+        cur.decisions.push({ i: i, outcome: e.outcomeKey });
+        cur.closed = e.outcomeKey !== "ASK_PRINCIPAL";
       }
     });
     t._passes = passes;
@@ -996,7 +1002,7 @@
     pass.checks.forEach(function (c) {
       if (c.i <= i) res.checks[c.check] = c.verdict;
     });
-    if (pass.decision && pass.decision.i <= i) res.outcome = pass.decision.reason;
+    res.outcome = pass.decisions.findLast((decision) => decision.i <= i)?.outcome ?? null;
     res.idle = !(i >= pass.start && i <= pass.end);
     return res;
   };

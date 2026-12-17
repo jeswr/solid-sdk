@@ -4,7 +4,7 @@
  * limit editor show these sentences; they are generated from the rule itself, never by a
  * model, so what the principal reads is exactly what they sign.
  */
-import { formatMoney, type Money } from "./money.js";
+import { formatMoney, type Money, scaleFromCents } from "./money.js";
 import type { RuleScope, SpendingRule } from "./rules.js";
 import type { SpendCheck } from "./spend.js";
 import type { RuleDraft } from "./types.js";
@@ -68,15 +68,21 @@ export function summarizeDraft(draft: RuleDraft, agentName: string, now: Date): 
   return `${agentName} can spend up to ${amount} a ${draft.period} ${tail} without asking${cap}. It will tell you after each purchase.${ends}`;
 }
 
+/** Limit chips in two-digit minor units ($25 … $500); `stepsIn` scales them by major unit. */
 const STEPS = [2500, 5000, 10000, 15000, 20000, 30000, 50000];
+/** At or above this price (200 major units) the editor starts from a per-purchase limit. */
+const PER_PURCHASE_FROM = 20000;
+
+const stepsIn = (currency: string) => STEPS.map((s) => scaleFromCents(s, currency));
 
 /** Five times the price, rounded up to the next step; chips are that step and its neighbors. */
 export function suggestedAmounts(price: Money): number[] {
+  const steps = stepsIn(price.currency);
   const target = price.minor * 5;
-  let i = STEPS.findIndex((s) => s >= target);
-  if (i === -1) i = STEPS.length - 1;
-  const lo = Math.max(0, Math.min(i - 1, STEPS.length - 3));
-  return STEPS.slice(lo, lo + 3);
+  let i = steps.findIndex((s) => s >= target);
+  if (i === -1) i = steps.length - 1;
+  const lo = Math.max(0, Math.min(i - 1, steps.length - 3));
+  return steps.slice(lo, lo + 3);
 }
 
 /** The editor's starting point for a purchase at `scope` costing `price` (design section 4). */
@@ -84,7 +90,9 @@ export function defaultDraft(price: Money, scope: RuleScope, now: Date): RuleDra
   const expires = new Date(now.getTime());
   expires.setUTCMonth(expires.getUTCMonth() + 3);
   const expiresAt = expires.toISOString();
-  if (price.minor >= 20000) return { kind: "per-purchase", limit: price, scope, expiresAt };
+  const perPurchaseFrom = scaleFromCents(PER_PURCHASE_FROM, price.currency);
+  if (price.minor >= perPurchaseFrom)
+    return { kind: "per-purchase", limit: price, scope, expiresAt };
   const chips = suggestedAmounts(price);
   const target = price.minor * 5;
   const pick = chips.find((c) => c >= target) ?? (chips[chips.length - 1] as number);
@@ -95,13 +103,17 @@ export function defaultDraft(price: Money, scope: RuleScope, now: Date): RuleDra
     limit,
     scope,
     expiresAt,
-    ...(pick > 20000 ? { perPurchaseMax: { minor: pick / 2, currency: price.currency } } : {}),
+    ...(pick > perPurchaseFrom
+      ? { perPurchaseMax: { minor: pick / 2, currency: price.currency } }
+      : {}),
   };
 }
 
 /** The smallest suggested amount that covers `needed` under an existing rule. */
 export function raisedAmounts(current: Money, needed: number): number[] {
-  const up = STEPS.filter((s) => s > current.minor && s >= needed);
-  const first = up[0] ?? Math.ceil(needed / 2500) * 2500;
+  const steps = stepsIn(current.currency);
+  const step = steps[0] as number;
+  const up = steps.filter((s) => s > current.minor && s >= needed);
+  const first = up[0] ?? Math.ceil(needed / step) * step;
   return [first, ...up.slice(1, 3)].slice(0, 3);
 }

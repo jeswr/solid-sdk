@@ -9,7 +9,7 @@ import {
   issueAnnounce,
   mentionNotification,
   notificationKind,
-  readInvitations,
+  projectInbox,
   roomInvitation,
   shareNotification,
   withAbortSignal,
@@ -133,11 +133,11 @@ test("wraps inbox discovery and reading, and classifies each real builder round-
   });
   let tick = 0;
   // A strictly increasing clock makes the reader's newest-first order deterministic. The
-  // reader shares it so inbox discovery is shared with the notifier.
+  // reader shares it and the session WebID, so inbox discovery is shared with the notifier.
   const clock = () => Date.UTC(2026, 10, 11) + 1_000 * tick++;
   const notify = createNotify({ fetch, clock, webId });
   for (const draft of drafts) await notify(webId, { ...draft, actor: webId });
-  const reader = createInboxReader({ fetch, clock });
+  const reader = createInboxReader({ fetch, clock, webId });
   expect(await reader.inbox(webId)).toBe(inbox);
   const notifications = await reader.list(inbox);
   expect(notifications.map(notificationKind)).toEqual([
@@ -370,6 +370,26 @@ test("surfaces forbidden marker writes and notification deletes", async () => {
   expect(fetch.mock.calls.slice(1).map(([, init]) => init?.method)).toEqual(["PUT", "DELETE"]);
 });
 
+test("the manager's discovery cache is partitioned by the session WebID", async () => {
+  const { createInboxManager } = await import("./notify.js");
+  const fetch = vi
+    .fn<typeof globalThis.fetch>()
+    .mockImplementation(async () =>
+      rdf(`<${owner}> <http://www.w3.org/ns/ldp#inbox> <${ownInbox}>.`),
+    );
+  vi.stubGlobal("fetch", fetch);
+  try {
+    // The bare global fetch names no session, so only the forwarded WebID lets two managers
+    // for the same account share discovery; without it each would read the profile again.
+    const options = { fetch: globalThis.fetch, webId: owner, storageRoots: ["https://8.8.8.8/"] };
+    expect(await createInboxManager(options)).not.toBeNull();
+    expect(await createInboxManager(options)).not.toBeNull();
+    expect(fetch).toHaveBeenCalledOnce();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
 test("pins the owner's storage roots and transport before async discovery", async () => {
   const { createInboxManager } = await import("./notify.js");
   let release: (response: Response) => void = () => {};
@@ -590,46 +610,44 @@ test("projects the newest distinct resources of one kind, excludes accepted/malf
     return { key: item.object as string, value: item.url };
   };
   expect(
-    await readInvitations({
+    await projectInbox({
       reader,
       webId: "me",
       kind: "invitation",
-      normalise,
-      exclude: new Set(["joined"]),
+      // A normaliser drops already-accepted resources itself.
+      normalise: (item: InboxNotification) => (item.object === "joined" ? null : normalise(item)),
       limit: 2,
     }),
   ).toEqual(["new", "two"]);
   expect(
-    await readInvitations({
+    await projectInbox({
       reader,
       webId: "me",
       normalise: (item) => ({ key: item.url, value: item.url }),
     }),
   ).toHaveLength(9);
   reader.list.mockResolvedValue([]);
-  expect(await readInvitations({ reader, webId: "me", normalise })).toEqual([]);
+  expect(await projectInbox({ reader, webId: "me", normalise })).toEqual([]);
   reader.inbox.mockResolvedValue(null);
-  expect(await readInvitations({ reader, webId: "me", normalise })).toEqual([]);
+  expect(await projectInbox({ reader, webId: "me", normalise })).toEqual([]);
 });
 
 test("validates limits before I/O and preserves discovery/listing errors", async () => {
   const reader = { inbox: vi.fn(), list: vi.fn() };
   const normalise = () => null;
   for (const limit of [-1, 0.5, NaN, Infinity, Number.MAX_SAFE_INTEGER + 1])
-    await expect(readInvitations({ reader, webId: "me", normalise, limit })).rejects.toThrow(
-      "Invalid invitation limit",
+    await expect(projectInbox({ reader, webId: "me", normalise, limit })).rejects.toThrow(
+      "Invalid inbox projection limit",
     );
-  expect(await readInvitations({ reader, webId: "me", normalise, limit: 0 })).toEqual([]);
+  expect(await projectInbox({ reader, webId: "me", normalise, limit: 0 })).toEqual([]);
   expect(reader.inbox).not.toHaveBeenCalled();
   reader.inbox.mockRejectedValueOnce(new Error("Discovery failed"));
-  await expect(readInvitations({ reader, webId: "me", normalise })).rejects.toThrow(
+  await expect(projectInbox({ reader, webId: "me", normalise })).rejects.toThrow(
     "Discovery failed",
   );
   reader.inbox.mockResolvedValue("https://pod.example/inbox/");
   reader.list.mockRejectedValueOnce(new Error("Listing failed"));
-  await expect(readInvitations({ reader, webId: "me", normalise })).rejects.toThrow(
-    "Listing failed",
-  );
+  await expect(projectInbox({ reader, webId: "me", normalise })).rejects.toThrow("Listing failed");
 });
 
 test("with the real reader, discovery failures read as no inbox and listing 5xx propagates", async () => {
@@ -649,14 +667,14 @@ test("with the real reader, discovery failures read as no inbox and listing 5xx 
   ]) {
     const fetch = vi.fn<typeof globalThis.fetch>(async () => failure());
     const reader = createInboxReader({ fetch });
-    expect(await readInvitations({ reader, webId, normalise })).toEqual([]);
+    expect(await projectInbox({ reader, webId, normalise })).toEqual([]);
     expect(fetch).toHaveBeenCalledTimes(1);
   }
   const fetch = vi.fn<typeof globalThis.fetch>(async (url) =>
     url === inbox ? new Response(null, { status: 503 }) : profile.clone(),
   );
   await expect(
-    readInvitations({ reader: createInboxReader({ fetch }), webId, normalise }),
+    projectInbox({ reader: createInboxReader({ fetch }), webId, normalise }),
   ).rejects.toMatchObject({ status: 503 });
 });
 
@@ -695,7 +713,7 @@ test.each([
     return { key: "one", value: "one" };
   };
   await expect(
-    readInvitations({
+    projectInbox({
       reader,
       webId: "me",
       kind: "invitation",
@@ -728,4 +746,43 @@ test("combines request deadlines with fixed/dynamic lifetimes and fences late fe
   await expect(scoped("https://pod.example/")).rejects.toMatchObject({ name: "AbortError" });
   await expect(scoped("https://pod.example/")).rejects.toMatchObject({ name: "AbortError" });
   expect(fetch).toHaveBeenCalledTimes(3);
+});
+
+// AUTHORED-BY Claude Opus 5.5
+test("withAbortSignal keeps a Request's own signal and cancels a response that arrives after an abort", async () => {
+  const fetch = vi.fn<typeof globalThis.fetch>(async () => new Response("unread"));
+  const lifetime = new AbortController();
+  const deadline = new AbortController();
+  const wrapped = withAbortSignal(fetch, lifetime.signal);
+  await wrapped(new Request("https://pod.example/", { signal: deadline.signal }));
+  const combined = fetch.mock.calls[0]?.[1]?.signal;
+  expect(combined).not.toBe(lifetime.signal);
+  deadline.abort();
+  expect(combined?.aborted).toBe(true);
+  // An explicit init signal still wins over the Request's, as it does in fetch itself.
+  const late = new AbortController();
+  await wrapped(new Request("https://pod.example/", { signal: deadline.signal }), {
+    signal: late.signal,
+  });
+  expect(fetch.mock.calls[1]?.[1]?.signal?.aborted).toBe(false);
+  const body = new Response("unread");
+  // A failing cancel is ignored: the abort is what the caller sees.
+  const cancel = vi
+    .spyOn(body.body as ReadableStream, "cancel")
+    .mockRejectedValue(new Error("cancel failed"));
+  fetch.mockImplementationOnce(async () => {
+    lifetime.abort();
+    return body;
+  });
+  await expect(wrapped("https://pod.example/")).rejects.toMatchObject({ name: "AbortError" });
+  expect(cancel).toHaveBeenCalledOnce();
+  // A bodiless response has nothing to cancel.
+  const other = new AbortController();
+  fetch.mockImplementationOnce(async () => {
+    other.abort();
+    return new Response(null, { status: 204 });
+  });
+  await expect(withAbortSignal(fetch, other.signal)("https://pod.example/")).rejects.toMatchObject({
+    name: "AbortError",
+  });
 });

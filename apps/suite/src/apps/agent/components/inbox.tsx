@@ -12,6 +12,7 @@ import {
 } from "@jeswr/suite-ui";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
+import { providerTabLabels } from "../lib/accounts";
 import { readArchive } from "../lib/archive";
 import { collection, metadataOf } from "../lib/collections";
 import { archiveKey, deviceState } from "../lib/device-state";
@@ -141,10 +142,10 @@ export function InboxScreen({ binding }: { binding?: string }) {
     <Screen title="Inbox">
       <QueryRows query={accounts} empty="No readable accounts yet">
         {() => {
-          const bindings = [...new Set(readable.map((row) => row.provider))];
-          return bindings.length ? (
+          const labels = providerTabLabels(readable.map((row) => row.provider));
+          return labels.size ? (
             <nav aria-label="Message channels" className="agent-row">
-              {bindings.map((value) => (
+              {[...labels].map(([value, label]) => (
                 <Link
                   key={value}
                   href={`/agent/inbox/${encodeURIComponent(value)}`}
@@ -152,7 +153,7 @@ export function InboxScreen({ binding }: { binding?: string }) {
                   className="agent-channel-link"
                   onClick={() => setSelected(undefined)}
                 >
-                  {value === "gmail" ? "Gmail" : value === "graph-mail" ? "Work mail" : "Messages"}
+                  {label}
                 </Link>
               ))}
             </nav>

@@ -36,6 +36,7 @@ import { CATEGORIES, UNCATEGORISED, type DataCategory } from "./categories.js";
 import type { CategorySummary } from "./pod-data.js";
 import { AclDiscoveryError, AclReadError, AclWriteError, SharingError } from "./errors.js";
 import { ProfileAgent } from "./profile-agent.js";
+import { publicFetch } from "./source-fetch.js";
 
 const ACL = "http://www.w3.org/ns/auth/acl#";
 
@@ -712,6 +713,12 @@ export interface AppIdentity {
  * remote logos** (accepted design decision — privacy/CSP). All failures fall
  * back silently: identity is cosmetic and must never break the list.
  *
+ * The agent URL comes from a deep link (`?client=`) or an ACL, so it may name any
+ * address, including one inside the user's own pod. The read is therefore always
+ * UNAUTHENTICATED (`publicFetch`, `credentials: "omit"`): an identity document is
+ * public by definition, and the session's credential must never be spent on an
+ * address a link chose (sst-qafo). Callers never pass the session fetch.
+ *
  * @param fetchImpl - test-only override; omit in production.
  */
 export async function fetchAppIdentity(
@@ -721,7 +728,7 @@ export async function fetchAppIdentity(
   const fallback = fallbackIdentity(agentId);
   let res: Response;
   try {
-    const doFetch = fetchImpl ?? fetch;
+    const doFetch = fetchImpl ?? publicFetch;
     res = await doFetch(agentId, {
       headers: {
         accept: "application/ld+json, application/json;q=0.9, text/turtle;q=0.8",

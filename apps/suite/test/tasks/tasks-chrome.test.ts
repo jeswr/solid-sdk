@@ -7,12 +7,14 @@ import { webId } from "./pod";
 import { frameCache } from "./tasks-frame-fixtures";
 
 let pathname = "/tasks/inbox";
+let search = "";
+const replace = vi.fn();
 let cache: TasksCache;
 vi.mock("next/navigation", () => ({
   usePathname: () => pathname,
-  useSearchParams: () => new URLSearchParams(),
+  useSearchParams: () => new URLSearchParams(search),
   useParams: () => ({}),
-  useRouter: () => ({ replace: vi.fn(), push: vi.fn() }),
+  useRouter: () => ({ replace, push: vi.fn() }),
 }));
 vi.mock("@/lib/refs", async () => import("../../src/lib/refs"));
 vi.mock("@/lib/session/pod-session", () => ({
@@ -36,6 +38,8 @@ vi.mock("@jeswr/suite-ui", async (original) => ({
 import { TasksApp } from "../../src/apps/tasks/components/tasks-app";
 
 beforeEach(async () => {
+  search = "";
+  replace.mockClear();
   localStorage.clear();
   cache = (await frameCache()).cache;
 });
@@ -60,4 +64,18 @@ it.each([
   localStorage.setItem("suite.tasks.prefs", JSON.stringify({ sort: { [path]: "priority" } }));
   const { host } = await mount(h(TasksApp, null, "View content"));
   expect(host.querySelector(".tsk-sort")?.textContent).toBe("Sort: Priority");
+});
+
+it("opens the composer for the launcher's New task and drops the request (sst-239c)", async () => {
+  pathname = "/tasks/inbox";
+  search = "create=task";
+  const opened = vi.fn();
+  addEventListener("tasks:quick-add", opened);
+  try {
+    await mount(h(TasksApp, null, "View content"));
+    expect(opened).toHaveBeenCalledOnce();
+    expect(replace).toHaveBeenCalledWith("/tasks/inbox");
+  } finally {
+    removeEventListener("tasks:quick-add", opened);
+  }
 });

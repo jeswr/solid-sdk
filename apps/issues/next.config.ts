@@ -66,37 +66,10 @@ const nextConfig: NextConfig = staticExport
       // No Next.js image optimisation server in a static export.
       images: { unoptimized: true },
     }
-  : {
-      ...baseConfig,
-      async redirects() {
-        const suite = process.env.SUITE_ORIGIN?.trim();
-        // Next appends the incoming query to a redirect and cannot filter it, so an OIDC callback
-        // (`code`, `state`, `error`, `iss`, ...) must never match: those requests stay served
-        // locally. The browser redirect (`SuiteRedirect`, static exports) also forwards the
-        // tracker this origin remembered and the hash, which a server redirect cannot see.
-        const callback = [
-          "code",
-          "state",
-          "error",
-          "iss",
-          "session_state",
-          "id_token",
-          "access_token",
-        ].map((key) => ({
-          type: "query" as const,
-          key,
-        }));
-        return suite
-          ? [
-              {
-                source: "/",
-                missing: callback,
-                destination: `${normaliseOrigin(suite)}/tasks/issues`,
-                permanent: false,
-              },
-            ]
-          : [];
-      },
-    };
+  : // No server-side redirect: `SuiteRedirect` (src/components/suite-redirect.tsx) redirects `/`
+    // to the suite on every deploy. A Next redirect appends the whole incoming query and cannot
+    // filter it, and it cannot see the tracker this origin remembered or the hash (sst-qff9,
+    // sst-0dnv 581-F6).
+    baseConfig;
 
 export default nextConfig;

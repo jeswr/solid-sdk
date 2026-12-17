@@ -755,7 +755,7 @@ export async function trashItems(
 }
 
 /** Hold reservations through index settlement; nested client calls reuse this explicit scope. */
-async function exclusiveBatch<T>(
+export async function exclusiveBatch<T>(
   client: DriveClient,
   urls: readonly string[],
   work: (scoped: DriveClient) => Promise<BatchResult<T>>,

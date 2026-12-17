@@ -119,7 +119,9 @@ final class FixtureTests: XCTestCase {
         // after an immediate activate(), so let Safari arrive first when it does open. readResult
         // still re-activates while polling; no assertion is made about Safari itself.
         let safari = XCUIApplication(bundleIdentifier: "com.apple.mobilesafari")
-        let safariForeground = safari.wait(for: .runningForeground, timeout: 15)
+        // 30 s: a fresh simulator's first Safari launch can still be running at 15 s, and an
+        // activate() during it timed out the app launch (sst-3090; the workflow also warms Safari).
+        let safariForeground = safari.wait(for: .runningForeground, timeout: 30)
         var appForeground = false
         for _ in 0..<3 where !appForeground {
             app.activate()

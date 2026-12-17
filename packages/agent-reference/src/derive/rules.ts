@@ -7,6 +7,7 @@
 /** A closed, deterministic template set. These rules contain data, never executable text. */
 import { z } from "zod";
 import { digestOf } from "../core/canonical.js";
+import { instantNanoseconds } from "../core/schema.js";
 import type { JsonObject } from "../core/types.js";
 import type { ContextItem, GateMemory } from "../gates/common.js";
 import { claimTime, evaluateItemTerms, fitnessOf } from "../gates/quality.js";
@@ -14,9 +15,11 @@ import { StatementQualityNode } from "../model/quality.js";
 
 const name = z.string().min(1);
 const month = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/);
+const dateOnly = /^\d{4}-\d{2}-\d{2}$/;
+const periodBoundary = z.string().refine((value) => periodTime(value) !== undefined);
 const period = z.strictObject({
-  start: z.string().refine((v) => month.safeParse(v).success || Number.isFinite(Date.parse(v))),
-  end: z.string().refine((v) => month.safeParse(v).success || Number.isFinite(Date.parse(v))),
+  start: periodBoundary,
+  end: periodBoundary,
 });
 const common = {
   id: z.string().regex(/^[a-z][a-z0-9+.-]*:[^\s<>"{}|\\^`]+$/i),
@@ -145,11 +148,13 @@ export function ruleInputs(r: DerivationRule): string[] {
   ];
 }
 export function validateRules(rules: readonly DerivationRule[]): void {
-  if (
-    new Set(rules.map((r) => r.id)).size !== rules.length ||
-    new Set(rules.map((r) => r.output)).size !== rules.length
-  )
+  const ids = new Set(rules.map((r) => r.id));
+  if (ids.size !== rules.length || new Set(rules.map((r) => r.output)).size !== rules.length)
     throw new Error("duplicate rule id or output");
+  for (const { id, output } of rules) {
+    if (id !== output && ids.has(output))
+      throw new Error(`rule output collides with another rule id: ${output}`);
+  }
   const visiting = new Set<string>();
   const done = new Set<string>();
   const visit = (r: DerivationRule) => {
@@ -200,22 +205,27 @@ export function ruleInputValue(input: unknown, field: string): unknown {
   return inputRow(input)[field];
 }
 
-const periodTime = (value: string, end = false) =>
-  month.safeParse(value).success
-    ? Date.UTC(
-        Number(value.slice(0, 4)),
-        Number(value.slice(5)) - (end ? 0 : 1),
-        end ? 0 : 1,
-        end ? 23 : 0,
-        end ? 59 : 0,
-        end ? 59 : 0,
-        end ? 999 : 0,
-      )
-    : Date.parse(value) + (end && /^\d{4}-\d{2}-\d{2}$/.test(value) ? 86_399_999 : 0);
+/** Calendar months and dates cover their full UTC span at an end boundary. */
+function periodTime(value: string, end = false): bigint | undefined {
+  if (month.safeParse(value).success) {
+    const start = `${value}-01T00:00Z`;
+    if (!end) return instantNanoseconds(start);
+    const nextMonth = new Date(start);
+    nextMonth.setUTCMonth(nextMonth.getUTCMonth() + 1);
+    return BigInt(nextMonth.getTime()) * 1_000_000n - 1n;
+  }
+  if (!dateOnly.test(value)) return instantNanoseconds(value);
+  const start = instantNanoseconds(`${value}T00:00Z`);
+  return end && start !== undefined ? start + 86_400_000_000_000n - 1n : start;
+}
 
 function inRulePeriod(row: unknown, period: { start: string; end: string }): boolean {
   const when = periodTime(timeOf(row));
-  return when >= periodTime(period.start) && when <= periodTime(period.end, true);
+  const start = periodTime(period.start);
+  const end = periodTime(period.end, true);
+  return (
+    when !== undefined && start !== undefined && end !== undefined && when >= start && when <= end
+  );
 }
 
 export function ruleInputRows(statement: Readonly<Record<string, unknown>>): unknown[] {
@@ -356,6 +366,7 @@ export function evaluateRule(options: {
         : undefined;
     };
     let value: number | boolean | undefined;
+    const qualifiers: JsonObject = {};
     const p = r.params;
     if ("inputs" in p) {
       const values = p.conditions
@@ -418,7 +429,8 @@ export function evaluateRule(options: {
           ? String((row as Record<string, unknown>).month)
           : "",
       );
-      const ordered = dates?.map(monthIndex).sort((a, b) => a - b);
+      const orderedMonths = dates?.sort();
+      const ordered = orderedMonths?.map(monthIndex);
       const consecutive = ordered?.every(
         (m, i) => Number.isFinite(m) && (i === 0 || m === (ordered[i - 1] as number) + 1),
       );
@@ -431,6 +443,8 @@ export function evaluateRule(options: {
       if ("months" in p) complete = !!consecutive && numeric?.length === p.months && bounded;
       else {
         const completeness = get(p.completeness);
+        const start = periodTime(p.period.start);
+        const end = periodTime(p.period.end, true);
         complete =
           !!completeness?.some(
             (s) =>
@@ -438,8 +452,10 @@ export function evaluateRule(options: {
               s.forClaim === p.input &&
               digestOf(s.period) === digestOf(p.period),
           ) &&
-          periodTime(p.period.start) <= periodTime(p.period.end, true) &&
-          !!allRows?.every((row) => Number.isFinite(periodTime(timeOf(row))));
+          start !== undefined &&
+          end !== undefined &&
+          start <= end &&
+          !!allRows?.every((row) => periodTime(timeOf(row)) !== undefined);
       }
       if (
         complete &&
@@ -453,6 +469,19 @@ export function evaluateRule(options: {
         else if (r.template === "min") value = Math.min(...ns);
         else if (r.template === "max") value = Math.max(...ns);
         else value = sum(ns) * ("months" in p ? 12 / p.months : 1);
+        // The annualised figure keeps the reporting interval and currency of its inputs.
+        const [first] = orderedMonths ?? [];
+        const last = orderedMonths?.at(-1);
+        if ("months" in p && first !== undefined && last !== undefined) {
+          qualifiers.period = { start: first, end: last };
+          const [code] = currency;
+          if (
+            currency.size === 1 &&
+            typeof code === "string" &&
+            statements?.every((s) => s.currency === code)
+          )
+            qualifiers.currency = code;
+        }
       }
     }
     seen.delete(r.id);
@@ -519,6 +548,7 @@ export function evaluateRule(options: {
       subject,
       claimType: r.output,
       value,
+      ...qualifiers,
       method: "derived",
       asOf: oldest ?? at,
       terms: terms as unknown as JsonObject,
@@ -558,6 +588,24 @@ export function evaluateRule(options: {
   };
   return evaluate(options.rule, 1);
 }
+/**
+ * IE-7 (PR 886 review M1): an annualised statement states the reporting period it covers and,
+ * when its inputs share a currency, that currency. A statement that drops either, or names a
+ * currency its inputs do not share, is not the figure the rule computed, whatever its assurance.
+ */
+function qualifiersHold(
+  rule: DerivationRule,
+  qualifiers: { readonly period: unknown; readonly currency: unknown },
+  inputCurrencies: readonly unknown[],
+): boolean {
+  if (rule.template !== "annualise-consecutive-months") return true;
+  if (!period.safeParse(qualifiers.period).success) return false;
+  const [code] = inputCurrencies;
+  return typeof code === "string" && inputCurrencies.every((currency) => currency === code)
+    ? qualifiers.currency === code
+    : qualifiers.currency === undefined;
+}
+
 export function verifyDerivation(
   statement: JsonObject,
   options: Omit<Parameters<typeof evaluateRule>[0], "rule" | "deriver" | "assurance">,
@@ -629,6 +677,13 @@ export function verifyDerivation(
   const declared = new Set(leaves(rule));
   if (d.inputs.some((input) => !declared.has(String((input as JsonObject).claimType))))
     return { ok: false, reason: "derivation-not-verified" };
+  // Checked after who may derive, so a refused deriver keeps its own reason.
+  const qualified = () =>
+    qualifiersHold(
+      rule,
+      { period: statement.period, currency: statement.currency },
+      (d.inputs as JsonObject[]).map((input) => input.currency),
+    );
   if (d.assurance === "attested") {
     if (
       !options.attestedDerivers?.some(
@@ -637,7 +692,7 @@ export function verifyDerivation(
       )
     )
       return { ok: false, reason: "source-not-authoritative" };
-    return digestOf(statement.value) === d.outputDigest
+    return digestOf(statement.value) === d.outputDigest && qualified()
       ? { ok: true, statement, inputs: [] }
       : { ok: false, reason: "derivation-not-verified" };
   }
@@ -654,7 +709,7 @@ export function verifyDerivation(
       )
     )
       return { ok: false, reason: "deriver-not-accepted" };
-    return digestOf(statement.value) === d.outputDigest
+    return digestOf(statement.value) === d.outputDigest && qualified()
       ? { ok: true, statement, inputs: [] }
       : { ok: false, reason: "derivation-not-verified" };
   }
@@ -672,6 +727,8 @@ export function verifyDerivation(
     digestOf(d.inputs) === digestOf(expected.inputs) &&
     digestOf(d.chain) === digestOf(expected.chain) &&
     digestOf(statement.terms) === digestOf(result.statement.terms) &&
+    digestOf(statement.currency ?? null) === digestOf(result.statement.currency ?? null) &&
+    digestOf(statement.period ?? null) === digestOf(result.statement.period ?? null) &&
     statement.asOf === result.statement.asOf
     ? { ok: true, statement, inputs: result.inputs }
     : { ok: false, reason: "derivation-not-verified" };

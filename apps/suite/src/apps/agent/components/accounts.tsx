@@ -32,6 +32,7 @@ import {
   accountDescriptorConflict,
   accountLoginCommand,
   persistAccountPatch,
+  providerName,
   readAccountSettings,
 } from "../lib/accounts";
 import { isLoaded } from "../lib/client";
@@ -53,23 +54,6 @@ const LABELS = {
   disabled: "Disabled",
 };
 const SEND_TIP = "Your permissions don't let the agent send on this account yet";
-const NAMES: Record<string, string> = {
-  google: "Google",
-  google_workspace: "Google Workspace",
-  gmail: "Gmail",
-  microsoft: "Microsoft",
-  "graph-mail": "Microsoft Mail",
-  "graph-teams": "Microsoft Teams",
-  microsoft_teams: "Microsoft Teams",
-  email: "Email",
-  matrix: "Matrix",
-  matrix_bot: "Matrix bot",
-  matrix_bridge: "Matrix bridge",
-  phone_messages: "Messages",
-  github_notifications: "GitHub",
-  atproto: "Bluesky",
-  email_proxy: "Email notifications",
-};
 const LOGOS: Record<string, string> = {
   google: "google",
   google_workspace: "google",
@@ -91,14 +75,6 @@ const LOGOS: Record<string, string> = {
   x: "x",
   email_proxy: "email",
 };
-function displayName(value: string) {
-  return (
-    (Object.hasOwn(NAMES, value) ? NAMES[value] : undefined) ??
-    (/^[a-z][a-z0-9_-]*$/i.test(value)
-      ? value.replaceAll(/[_-]/g, " ").replace(/^./, (c) => c.toUpperCase())
-      : "Other")
-  );
-}
 
 /** Never receives or renders daemon handles or resolved credentials. */
 export function AccountCapabilities({
@@ -214,13 +190,13 @@ function AccountCard({
     });
   const current = queue.value;
   const command = accountLoginCommand(account);
-  const label = account.label ?? `${displayName(account.provider)} account`;
+  const label = account.label ?? `${providerName(account.provider)} account`;
   return (
     <article className="agent-card" data-agent-account>
       <h3>{label}</h3>
       <ProvenanceBadge
         className="agent-provider"
-        source={displayName(account.provider)}
+        source={providerName(account.provider)}
         {...(Object.hasOwn(LOGOS, account.provider)
           ? { logoSrc: `/agent/providers/${LOGOS[account.provider]}.svg` }
           : {})}
@@ -447,7 +423,7 @@ export function AccountsScreen({ id }: { id?: string }) {
       {(rows) =>
         [...new Set(rows.map((row) => row.channel))].map((channel) => (
           <section key={channel}>
-            <h2>{displayName(channel)}</h2>
+            <h2>{providerName(channel)}</h2>
             <div className="agent-grid">
               {rows
                 .filter((row) => row.channel === channel)

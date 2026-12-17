@@ -13,6 +13,8 @@ import { useHomeSession } from "../components/home-app";
 import {
   type ActiveHistoryEntry,
   assertTrustedRecords,
+  checkRevokedFolders,
+  type FolderCheck,
   type HistoryEntry,
   HistoryUntrustedError,
   type RevokeOutcome,
@@ -33,7 +35,9 @@ export interface HistoryBinding {
   /** Recipients' own profile names by WebID, filled in as they resolve. Self-asserted. */
   names: Readonly<Record<string, string>>;
   refresh(): Promise<void>;
-  /** Revoke one active approval; the history is read again whatever the outcome. */
+  /** Check a revoked folder approval for leftover copies of its grants. */
+  check(entry: HistoryEntry, signal: AbortSignal): Promise<FolderCheck>;
+  /** Revoke one active approval and refresh the history whatever the outcome. */
   revoke(entry: ActiveHistoryEntry): Promise<RevokeOutcome>;
 }
 
@@ -126,6 +130,14 @@ export function useAccessHistory(): HistoryBinding {
     stale: current?.stale ?? false,
     names,
     refresh,
+    check: (entry, signal) =>
+      checkRevokedFolders(entry, {
+        storage: session.storageUrl,
+        webId: session.webId,
+        fetch: session.fetch,
+        ownerOnly: sessionOwnerOnly(session),
+        signal,
+      }),
     revoke,
   };
 }

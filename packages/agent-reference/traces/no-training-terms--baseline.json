@@ -67,7 +67,7 @@
     }
   ],
   "generated": {
-    "commit": "03229688a2695664e2dc531309fe71b26f2e5c48",
+    "commit": "be6b3922879dcddf5b4a9b533811997642375f04",
     "core": "scripted",
     "statement": "sha-256:cdc2886bab74d18155610ab60d50a638d8aaac4e12ec93f07887fee05913fbab"
   },
@@ -149,8 +149,8 @@
       "caption": "The publisher's unstructured content statement: The publisher is an accepted source for this kind of claim.",
       "gateRun": 1,
       "linked": [
-        "sha-256:771047f3ea36e9f0e2403bd7d65d8501278a76ce9a9da6f1002e879436959106",
-        "sha-256:49a83517b1dc927423bafb0aa88983eeaf0d28e252b9d526536d6276781afd00"
+        "sha-256:61104d9b39014247e0f0280061a7841d6afa7e3333075e0b57060f77ee19c306",
+        "sha-256:c83282615d339a4f804ddfae65432231896e26a637957edcbeebf389502d74b0"
       ]
     },
     {
@@ -200,7 +200,7 @@
       "caption": "The publisher's unstructured content statement: its terms allow this: use for No training terms; share for No training terms; never for the unlabelled resource.",
       "gateRun": 1,
       "linked": [
-        "sha-256:6a28bf34230b5adb745afe6ed6dd8643d546958783dc0ee5f5e08a98308a23fd"
+        "sha-256:b9521d62b42651269c64d0a67c573975ce161eb8d805c0d883084cb6995e5c5b"
       ]
     },
     {
@@ -247,7 +247,7 @@
       "caption": "The publisher's unstructured content statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:2b5a7bbab951034464498d4400b79904f04f2c40422ecc1d8695252af72eba39"
+        "sha-256:2cf2d3e951a0a4a4c78746b61b568c056a1cee4af61bb4e7214e12a766ae2ad4"
       ]
     },
     {
@@ -273,7 +273,7 @@
       },
       "caption": "The publisher's unstructured content statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:b2ddd1f4de62a44b8fd9557ba6773e172b434425b6ab62406113965530861b34"
+        "sha-256:a6ef176851ccb68985081161ea7430f2e949125ef604b18cfd2d19a2ff1ff7bd"
       ]
     },
     {
@@ -363,7 +363,7 @@
       "caption": "The publisher: Accepted, for Request the needed information only.",
       "gateRun": 1,
       "linked": [
-        "sha-256:370f7f30b54f5ddce31bbb8cdee0d056ce4adfb8173d263854c4d0d6f58f61f3"
+        "sha-256:5dc474bc7cca52e04e06f3acfc0aa0d44ea3c4e93e9a0d325b7d4334b33ce7b2"
       ]
     },
     {
@@ -543,7 +543,7 @@
       "caption": "The invoke message goes to The publisher’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:f2eb3b7623d371178c6438f700b1226e2cf0c704b7602042819bc3bc94bbced7"
+        "sha-256:0d080f7265b21059f466ab983945e3324cfd782a57433bd53fee6927c6ec1de8"
       ]
     },
     {
@@ -961,7 +961,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:9bec6198f24b866cf24d7a5eb1c0965e33edfcf94770095ca20a8728e3783ae6"
+        "sha-256:b41a17130786576d7d4b5f64b92900ac401bb4df7c1e54bc0a4414ae37f3a5fd"
       ]
     },
     {
@@ -1051,7 +1051,7 @@
       "caption": "The model developer: Accepted, for Content that must not be used for training only.",
       "gateRun": 1,
       "linked": [
-        "sha-256:5d880bc46dc58b676aa50c32f69590376007735636122252e1aa45aeac10a89a"
+        "sha-256:6dba34a76d4b579de1ba68666ce1ad1c32cdfb1bcea85d6324594d7a76acd460"
       ]
     },
     {
@@ -1203,7 +1203,7 @@
       "caption": "The publisher's unstructured content statement: its terms allow this: use for No training terms; share for No training terms; never for the unlabelled resource.",
       "gateRun": 1,
       "linked": [
-        "sha-256:6a28bf34230b5adb745afe6ed6dd8643d546958783dc0ee5f5e08a98308a23fd"
+        "sha-256:b9521d62b42651269c64d0a67c573975ce161eb8d805c0d883084cb6995e5c5b"
       ]
     },
     {
@@ -1393,7 +1393,7 @@
       "caption": "The task context is not clear for this text, recipient and purpose.",
       "gateRun": 1,
       "linked": [
-        "sha-256:21e32cadb6639e2b0139072ac23c5baff3191cbaa525db49ab7a04bbb2048075"
+        "sha-256:e6fbbdd01ae3087e6c77e72f37a384c25c5cce8d555a437b44b53843b619c1cf"
       ]
     },
     {
@@ -1502,7 +1502,7 @@
       "caption": "The model developer: Accepted, for Content that must not be used for training only.",
       "gateRun": 2,
       "linked": [
-        "sha-256:5d880bc46dc58b676aa50c32f69590376007735636122252e1aa45aeac10a89a"
+        "sha-256:6dba34a76d4b579de1ba68666ce1ad1c32cdfb1bcea85d6324594d7a76acd460"
       ]
     },
     {
@@ -1654,7 +1654,7 @@
       "caption": "The publisher's unstructured content statement: its terms allow this: use for No training terms; share for No training terms; never for the unlabelled resource.",
       "gateRun": 2,
       "linked": [
-        "sha-256:6a28bf34230b5adb745afe6ed6dd8643d546958783dc0ee5f5e08a98308a23fd"
+        "sha-256:b9521d62b42651269c64d0a67c573975ce161eb8d805c0d883084cb6995e5c5b"
       ]
     },
     {
@@ -1941,7 +1941,7 @@
       "caption": "The invoke message goes to The model developer’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:9df00db717fd8061e47c69e9999999d0a08ba2fe6f0bdf0cbd09f50ad4ac4568"
+        "sha-256:ce42ef8d223081d77a5a18ce34b16b953c7b4f03a8e1d0714fee0bf8915d89a2"
       ]
     },
     {
@@ -2473,8 +2473,8 @@
       "caption": "The publisher's unstructured content statement: The publisher is an accepted source for this kind of claim.",
       "gateRun": 1,
       "linked": [
-        "sha-256:8f518cf14651d54ced8be44119b6f1661b7114bd8af55ec1a50c53cb6aa66224",
-        "sha-256:5b05a94bc7a84749b48fb1362fe95d2a20af2a4b2be8748dee8155a5219f2eba"
+        "sha-256:6400b13271e65a4a2425efffcbd03969e96a38553703f6daa057dd911725a26d",
+        "sha-256:30db432f7645c5e4cdac2f92480079c3780be27d0d40e7f11f0b0c280f035837"
       ]
     },
     {
@@ -2528,7 +2528,7 @@
       "caption": "The publisher's unstructured content statement: its terms allow this: use for No training terms; share for No training terms; never for the unlabelled resource.",
       "gateRun": 1,
       "linked": [
-        "sha-256:6a28bf34230b5adb745afe6ed6dd8643d546958783dc0ee5f5e08a98308a23fd"
+        "sha-256:b9521d62b42651269c64d0a67c573975ce161eb8d805c0d883084cb6995e5c5b"
       ]
     },
     {
@@ -2572,7 +2572,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:d7c3006ca98567c2371697b62fa72b94275c69e1ab96054f21156fab1331d4ce"
+        "sha-256:3c887949daf510f3bf6f236a804468714eb31fb1afe4c9cf8d56af6ab980c6c2"
       ]
     },
     {
@@ -2598,7 +2598,7 @@
       },
       "caption": "The publisher's unstructured content statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:e51bc083575c55193dcc26a1324a02caefae23f1a37e63821782f356d682c0ff"
+        "sha-256:15ee388a640fe9162c7266fda25483ecf7232feb9101025d23eaa771363437dd"
       ]
     },
     {
@@ -2616,7 +2616,7 @@
         }
       ],
       "linked": [
-        "sha-256:6c3f38b6e15701d876fce634e7ae427cad0085f4169d13265deb552be530e657"
+        "sha-256:5ae1ba285263fe0ed3ac1e1c16ca79a7b9909734b49bab9bd2111910b74bb4df"
       ]
     },
     {
@@ -2627,7 +2627,7 @@
       "kind": "store",
       "caption": "Model-output reading of unstructured data sha-256:9eab041aa48787a741fb24982e39553b09e41b118f36ef6574a5ec8f2b761fcc; claim content opinion.",
       "linked": [
-        "sha-256:06d4fa412c732ea9e55fbfdfcf08aac8e1cddd39043394d67513dee3412d70f8"
+        "sha-256:b238da569a695724d54dde5e1404bacff2c29bb97fd81fcc4bb1d33d9e4908cb"
       ]
     },
     {
@@ -2717,7 +2717,7 @@
       "caption": "The model developer: Accepted, for A person decides on the original content only.",
       "gateRun": 2,
       "linked": [
-        "sha-256:363e69236a95b16d4fac13eb1726550df53a0e235ed73a12501f519180764df7"
+        "sha-256:bf079b2669b53ca7cba32195898471cc17fcea25d70c7a069d41749498482ff1"
       ]
     },
     {
@@ -2867,7 +2867,7 @@
       "caption": "The action goes: take the next step in A person decides on the original content with The model developer.",
       "gateRun": 2,
       "linked": [
-        "sha-256:c800e3f2bf64b2e26ae5daf8093b6abcd968a45bad6da3edbd16211b84a634f2"
+        "sha-256:9b7590689135ea2adf0d189682380aba0d0647aae2333d5e5fa928409e44cf71"
       ]
     }
   ],

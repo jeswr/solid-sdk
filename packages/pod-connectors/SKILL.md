@@ -280,9 +280,9 @@ CON-14 adds the optional `PodWriter.writeBinary`/`remove` ports and `ctx.writeBi
 resources and source deletions. Keep binaries inside the connector container, never send RDF through it, default to
 create-only, and replace only under a strong ETag.
 
-CON-15 makes `@jeswr/pod-connectors/mail` the shared source for framework-free MAI-01 paths, vocabulary IRIs
-(`src/mail/constants.ts`), `htmlToText`/`htmlToTextResult`, and MIME address conversion (`mailtos`). Keep constants
-separate from typed wrappers and keep `./mail` imports free of `core/` and `node/` at module load; the writer
+CON-15 makes `./mail` the shared source for MAI-01 paths, IRIs (`src/mail/constants.ts` re-exports the one
+source, `@jeswr/solid-mail/vocab`), `htmlToText`/`htmlToTextResult` and `mailtos`. Keep constants separate
+from typed wrappers and keep `./mail` imports free of `core/` and `node/` at module load; the writer
 defers its existing provenance import to collision checks. Preserve `./mail` writer exports and `./mail/*`. The
 suite adapts relative slugs with its existing validation, including dot document IDs and loose attachment
 validation. The standalone pod-mail app shares only identical IRIs: never migrate its account-free percent-encoded
@@ -409,7 +409,7 @@ Reuse `calendarEvents`, `personDocument`/`writeContactIndex`, Gmail's shared sys
 `DriveMetadata`/`binaryType` and `createMailWriter`; do not fork their mapping/layouts.
 Escape every path segment with mail `pathId`, reject empty/dot/traversal/absolute paths,
 and keep Drive metadata in a separate tree from copied source files. Raw Records.json becomes derived stays
-(README "Raw location points"; never store the track or device; derive per device; window = each device's second to second-to-last accepted point, file-wide, so one edge record never widens it; prune only stays wholly inside it or re-derived and left out; only the window-opening device's head may continue a stored stay, and only one that began before the window); list unknown products on the report. Fit uses the existing ExerciseAction
+(README "Raw location points"; rules in [Takeout location details](references/takeout-location.md)). List unknown products on the report. Fit uses the existing ExerciseAction
 activity model with typed daily metrics. Synthetic fixtures only, including a generated
 >50 MiB stream and 100% branch coverage for reader/dispatch modules.
 

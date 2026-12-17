@@ -2,16 +2,28 @@
 // AUTHORED-BY Claude Opus 5.5
 "use client";
 import { createPodClient } from "@jeswr/storage-client";
-import { Button, PodMeter } from "@jeswr/suite-ui";
+import { Button, formatBytes, PodMeter } from "@jeswr/suite-ui";
 import { useCapabilities } from "@jeswr/suite-ui/sync";
+import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
+import { nameOf } from "@/apps/drive/lib/files/paths";
+import { hrefFor } from "@/apps/drive/lib/files/urls";
 import { getDemoPod } from "../../lib/demo-pod/browser";
 import { capabilityRows } from "../lib/settings-capabilities";
-import { measureUsage, type UsageReport, usageReport } from "../lib/settings-usage";
+import {
+  type LargestItem,
+  largestItems,
+  measureUsage,
+  type UsageReport,
+  usageReport,
+} from "../lib/settings-usage";
 import { useAccounts } from "../session/accounts-provider";
 import { useDisplayPreferences } from "./display";
 
-type Usage = { id: string; report: UsageReport } | { id: string; failed: true } | null;
+type Usage =
+  | { id: string; report: UsageReport; largest: LargestItem[] }
+  | { id: string; failed: true }
+  | null;
 
 /**
  * Demo pods are measured from their in-browser snapshot (unchanged); real storage is measured
@@ -35,13 +47,16 @@ function useStorageUsage(): { usage: Usage; measuring: boolean; measure: () => v
     const controller = new AbortController();
     const { signal } = controller;
     setUsage(null);
+    const largest = largestItems(storageUrl ?? "");
     if (kind === "demo")
       void getDemoPod()
         .then((pod) => {
-          const used = pod
-            .snapshot()
-            .resources.reduce((total, [, resource]) => total + resource.body.byteLength, 0);
-          if (!signal.aborted) setUsage({ id, report: { status: "known", used } });
+          const used = pod.snapshot().resources.reduce((total, [url, resource]) => {
+            largest.add(url, resource.body.byteLength);
+            return total + resource.body.byteLength;
+          }, 0);
+          if (!signal.aborted)
+            setUsage({ id, largest: largest.items, report: { status: "known", used } });
         })
         .catch(() => {
           if (!signal.aborted) setUsage({ id, failed: true });
@@ -58,9 +73,10 @@ function useStorageUsage(): { usage: Usage; measuring: boolean; measure: () => v
         return fetch(input, init);
       };
       void createPodClient({ storage: storageUrl, fetch: accountFetch, signal })
-        .then(({ storage }) => measureUsage(storage, signal))
+        .then(({ storage }) => measureUsage(storage, signal, undefined, largest.add))
         .then((measurement) => {
-          if (!signal.aborted) setUsage({ id, report: usageReport(measurement) });
+          if (!signal.aborted)
+            setUsage({ id, largest: largest.items, report: usageReport(measurement) });
         })
         .catch(() => {
           if (!signal.aborted) setUsage({ id, failed: true });
@@ -117,6 +133,27 @@ export function StorageSettings() {
           </dl>
         )}
       </section>
+      {usage && "largest" in usage && (
+        <section aria-label="Largest items">
+          <h2>Largest items</h2>
+          <p>
+            Up to 10 visible files with a known size
+            {report?.status === "partial" ? " from the folders we could check" : ""}.
+          </p>
+          {usage.largest.length ? (
+            <ol>
+              {usage.largest.map(({ url, size }) => (
+                <li key={url} style={{ overflowWrap: "anywhere" }}>
+                  <Link href={hrefFor({ url, kind: "file" })}>{nameOf(url)}</Link> ·{" "}
+                  {formatBytes(size)}
+                </li>
+              ))}
+            </ol>
+          ) : (
+            <p>No file sizes available.</p>
+          )}
+        </section>
+      )}
       <section aria-label="Storage capabilities">
         <table className="settings-table">
           <caption>What your storage supports</caption>

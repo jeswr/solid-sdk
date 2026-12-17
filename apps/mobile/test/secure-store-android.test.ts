@@ -33,7 +33,9 @@ describe("Android secure store guardrails", () => {
       expect(activity.indexOf(guard)).toBeLessThan(install);
     }
     expect(activity.indexOf("webView.removeJavascriptInterface(name)")).toBeGreaterThan(install);
-    expect(activity.indexOf("webView.loadUrl(bridge.getAppUrl())")).toBeGreaterThan(install);
+    expect(
+      activity.indexOf("webView.loadUrl(start != null ? start : bridge.getAppUrl())"),
+    ).toBeGreaterThan(install);
 
     const handler = java("SuiteMessageHandler");
     expect(handler).toContain("extends MessageHandler");

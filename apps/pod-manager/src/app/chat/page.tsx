@@ -14,7 +14,6 @@
 import { Suspense, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Loader2, MessagesSquare, Send } from "lucide-react";
-import { toast } from "sonner";
 import { useSession } from "@/components/session-provider";
 import { useChat } from "@/components/use-chat";
 import { useResourceNotifications } from "@/components/use-resource-notifications";
@@ -25,6 +24,7 @@ import {
   Input,
   Label,
   Skeleton,
+  toast,
 } from "@jeswr/suite-ui";
 import { chatContainerUrl } from "@/lib/chat";
 import { sendNotification } from "@/lib/notify-send";

@@ -101,6 +101,9 @@ it.each([
   "valid",
   "tampered",
   "approval expires during resume",
+  "two matching bindings",
+  "second binding differs",
+  "second approval unbound",
 ])("checks the actual prepared invocation before signing (%s)", async (mode) => {
   let now = Date.parse(at);
   const cast = new Cast(() => new Date(now));
@@ -167,6 +170,36 @@ it.each([
   });
   const pending = held.pendingApproval!;
   expect(pending).toBeDefined();
+  if (
+    mode === "two matching bindings" ||
+    mode === "second binding differs" ||
+    mode === "second approval unbound"
+  ) {
+    const state = runtime["state"];
+    const binding = state.pending[pending.actionDigest]?.releaseBinding;
+    if (!binding) throw new Error("Expected a release binding for the held invocation");
+    state.organisationApprovals[pending.actionDigest] = [
+      {
+        type: "OrganisationApproval",
+        id: "urn:test:organisation-approval",
+        signer: "urn:test:reviewer",
+        kid: "urn:test:reviewer-key",
+        actor: sender.actor,
+        actionDigest: pending.actionDigest,
+        conversation: pending.intent.conversation,
+        issuedAt: at,
+        validUntil: "2026-11-13T10:00:00.000Z",
+        ...(mode === "second approval unbound"
+          ? {}
+          : {
+              releaseBinding:
+                mode === "two matching bindings"
+                  ? binding
+                  : { ...binding, fields: { ...binding.fields, input: { amount: 495 } } },
+            }),
+      },
+    ];
+  }
   const original = MessageNode.toNode;
   const spy = vi.spyOn(MessageNode, "toNode").mockImplementation((...args) => {
     const object = args[0];
@@ -180,7 +213,11 @@ it.each([
     const result = await runtime.submitApproval(
       await cast.approval(sender.name, pending.actionDigest, pending.intent.conversation),
     );
-    if (mode === "tampered") {
+    if (
+      mode === "tampered" ||
+      mode === "second binding differs" ||
+      mode === "second approval unbound"
+    ) {
       expect(signing).not.toHaveBeenCalled();
       expect(result).toMatchObject({
         disposition: "rejected",

@@ -20,6 +20,7 @@ import {
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { NativeMigrationNotice } from "@/components/native-migration-notice";
+import { NativeOfflineNotice } from "@/components/native-offline-notice";
 import { useSolidExtension } from "@/lib/session/extension-session";
 import { preloadAppFrame } from "@/shell/app-frame-loaders";
 import { useSuiteEnvironment } from "@/shell/environment";
@@ -147,6 +148,7 @@ function SignIn() {
     <>
       <h1 className="suite-sr-only">{t("signin.title")}</h1>
       <NativeMigrationNotice />
+      <NativeOfflineNotice className="shell-public-note" />
       {adding && (
         <p role="status" className="shell-public-note">
           {t("signin.adding", { name: active.name })}

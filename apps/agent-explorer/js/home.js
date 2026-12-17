@@ -23,7 +23,7 @@
     { view: 'architecture', title: 'Architecture', text: 'The parts of an agent: the core that thinks, and the two gates that decide what comes in and what goes out.' },
     { view: 'message', title: 'Message', text: 'What a verifiable message carries, layer by layer, and what a receiver can check in it.' },
     { view: 'layers', title: 'Layers', text: 'The ' + AX.orderedLayers.length + ' questions two agents must agree on, and the choices for each.' },
-    { view: 'usecases', title: 'Use cases', text: 'Seventy situations, from a mortgage to a hostile counterparty, and how the design copes with each.' },
+    { view: 'usecases', title: 'Use cases', text: function (n) { return (n.useCases ? n.useCases + ' situations' : 'Situations') + ', from a mortgage to a hostile counterparty, and how the design copes with each.'; } },
     { view: 'specs', title: 'Specs', text: 'The draft specifications, with numbered clauses you can cite.' },
     { view: 'conformance', title: 'Conformance', text: 'See which required scenarios have a recorded trace.' },
     { view: 'tests', title: 'Evaluation', text: 'How the design is being tested, and what the tests show so far.' },
@@ -69,7 +69,8 @@
 
     h += '<h2>Where to go next</h2><div class="cards home-guide">';
     GUIDE.filter(function (g) { return have[g.view]; }).forEach(function (g) {
-      h += '<a class="card linkcard" href="' + AX.buildHash(g.view, {}) + '"><h3>' + esc(g.title) + '</h3><p>' + esc(g.text) + '</p></a>';
+      var text = typeof g.text === 'function' ? g.text(n) : g.text;
+      h += '<a class="card linkcard" href="' + AX.buildHash(g.view, {}) + '"><h3>' + esc(g.title) + '</h3><p>' + esc(text) + '</p></a>';
     });
     h += '</div>';
     h += '<p class="start-links"><a class="btn primary" href="' + AX.buildHash('explore', {}) + '">Step through a real run</a>';

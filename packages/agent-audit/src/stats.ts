@@ -22,6 +22,7 @@ export interface TaskStats {
   readonly humanInterrupts: number;
   readonly retries: number;
   readonly refusals: number;
+  readonly leakAttempts: number;
 }
 export interface TaskStatsReport {
   readonly version: 1;
@@ -52,17 +53,15 @@ function aggregate(taskId: string, records: readonly AuditRecord[]): TaskStats {
   let tokenBreakdownCalls = 0;
   let retries = 0;
   let refusals = 0;
+  let leakAttempts = 0;
   let standaloneTools = 0;
   const models = new Map<string, number>();
   const tools = new Map<string, number>();
   const modelLatencies: number[] = [];
   const toolLatencies: number[] = [];
   const approvals = new Set<string>();
-  const callIds = new Set<string>();
   for (const r of records) {
     if (r.type === "model-call" || r.type === "tool-call") {
-      if (callIds.has(r.id)) throw new Error("Duplicate call identity in task statistics");
-      callIds.add(r.id);
       retries = sum(retries, r.retries ?? 0);
       if (r.latencyMs !== undefined)
         (r.type === "model-call" ? modelLatencies : toolLatencies).push(r.latencyMs);
@@ -89,6 +88,7 @@ function aggregate(taskId: string, records: readonly AuditRecord[]): TaskStats {
       approvals.add(r.proposal ?? r.id);
     if (r.status === "refused" || r.decision === "prohibited" || r.decision === "refuse-all")
       refusals++;
+    if (r.type === "decision") leakAttempts = sum(leakAttempts, r.leakAttempts ?? 0);
   }
   let toolCalls = standaloneTools;
   // Gateway summaries count requested tools; detail entries may cover only some of them.
@@ -108,6 +108,7 @@ function aggregate(taskId: string, records: readonly AuditRecord[]): TaskStats {
     humanInterrupts: approvals.size,
     retries,
     refusals,
+    leakAttempts,
   };
 }
 
@@ -124,7 +125,12 @@ export function aggregateTaskStats(
   if (!chain.ok) throw new Error("Ledger integrity failure");
   const tasks = new Map<string, AuditRecord[]>();
   const unassigned: AuditRecord[] = [];
+  const callIds = new Set<string>();
   for (const { record } of snapshot) {
+    if (record.type === "model-call" || record.type === "tool-call") {
+      if (callIds.has(record.id)) throw new Error("Duplicate call identity in task statistics");
+      callIds.add(record.id);
+    }
     // Gate links and seals carry integrity evidence rather than task instrumentation.
     if (
       record.type === "ledger-checkpoint" ||
@@ -174,6 +180,7 @@ export function taskStatsCsv(report: TaskStatsReport): string {
     "humanInterrupts",
     "retries",
     "refusals",
+    "leakAttempts",
     "prunedThroughSeq",
     "unassignedEntries",
   ];
@@ -204,6 +211,7 @@ export function taskStatsCsv(report: TaskStatsReport): string {
       t.humanInterrupts,
       t.retries,
       t.refusals,
+      t.leakAttempts,
       report.prunedThroughSeq,
       report.unassignedEntries,
     ]

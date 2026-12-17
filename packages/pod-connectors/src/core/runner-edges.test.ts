@@ -210,16 +210,38 @@ describe("Pod writer mutation guards", () => {
     expect(pod.bytes(writer.resolve("cover.bin"))).toBeUndefined();
   });
 
-  it("cleans up a refused create under the first strong validator the check observed", async () => {
+  it("never deletes a refused create under a validator the write did not return", async () => {
+    const cleanup = vi.fn(async () => true);
+    const url = `${TEST_POD_ROOT}integrations/toy/a.ttl`;
+    for (const writeEtag of [null, undefined, 'W/"weak"', "*"]) {
+      const error = await requirePrivateWriteConfirmation(
+        "toy",
+        {
+          // A check that still reports validators it saw must not lend them to the cleanup.
+          confirmPrivateWrite: async (_url, _version, observe) => {
+            observe?.('"observed"');
+            return false;
+          },
+          cleanupPrivateWrite: cleanup,
+        },
+        "a.ttl",
+        url,
+        true,
+        writeEtag,
+      ).catch((caught: unknown) => caught);
+      expect(error).toMatchObject({ phase: "after-write", url, removed: false });
+    }
+    expect(cleanup).not.toHaveBeenCalled();
+  });
+
+  it("cleans up a refused create under the strong validator the write returned", async () => {
     const cleanup = vi.fn(async () => true);
     const url = `${TEST_POD_ROOT}integrations/toy/a.ttl`;
     const error = await requirePrivateWriteConfirmation(
       "toy",
       {
         confirmPrivateWrite: async (_url, _version, observe) => {
-          observe?.('W/"weak"');
-          observe?.('"first"');
-          observe?.('"second"');
+          observe?.('"observed"');
           return false;
         },
         cleanupPrivateWrite: cleanup,
@@ -227,12 +249,12 @@ describe("Pod writer mutation guards", () => {
       "a.ttl",
       url,
       true,
-      null,
+      '"written"',
     ).catch((caught: unknown) => caught);
     expect(error).toMatchObject({ phase: "after-write", url, removed: true });
     expect(cleanup).toHaveBeenCalledExactlyOnceWith(
       "a.ttl",
-      expect.objectContaining({ etag: '"first"' }),
+      expect.objectContaining({ etag: '"written"' }),
     );
   });
 });
@@ -295,6 +317,67 @@ describe("session private-destination checks", () => {
               link,
             },
           })
+        : undefined,
+    );
+    expect(await refusedOrFalse(verify)).toBe(false);
+    expect(mutations()).toEqual([]);
+  });
+
+  it.each([
+    "none",
+    "wac",
+    "acp",
+  ] as const)("uses WAC detection when a discovered Solid root has %s OPTIONS evidence", async (model) => {
+    const { verify, mutations } = checks((url, init) => {
+      if (url !== TEST_POD_ROOT) return;
+      if (init?.method === "OPTIONS") {
+        const headers = new Headers();
+        if (model === "wac") headers.set("link", '<.acl>; rel="acl"');
+        if (model === "acp")
+          headers.set("link", '<.acr>; rel="http://www.w3.org/ns/solid/acp#accessControl"');
+        return new Response(null, { status: 204, headers });
+      }
+      return new Response(null, {
+        headers: {
+          "updates-via": "wss://pod.example/socket",
+          "content-type": "text/turtle",
+          etag: '"root"',
+          "wac-allow": 'user="read write append control"',
+          link: `<${TEST_POD_ROOT}.acl>; rel="acl", <http://www.w3.org/ns/ldp#BasicContainer>; rel="type", <http://www.w3.org/ns/pim/space#Storage>; rel="type"`,
+        },
+      });
+    });
+    expect(await verify(target)).toBe(model !== "acp");
+    if (model === "acp") expect(mutations()).toEqual([]);
+  });
+
+  it("settles an unknown discovered model (several OPTIONS rel=acl targets) by WAC detection", async () => {
+    // Discovery leaves the model unknown when the root links several distinct ACL documents;
+    // the session checks then examine the root's advertised ACL and accept only verified WAC.
+    const { verify } = checks((url, init) => {
+      if (url !== TEST_POD_ROOT) return;
+      if (init?.method === "OPTIONS")
+        return new Response(null, {
+          status: 204,
+          headers: { link: '<.acl>; rel="acl", <.other.acl>; rel="acl"' },
+        });
+      return new Response(null, {
+        headers: {
+          "updates-via": "wss://pod.example/socket",
+          "content-type": "text/turtle",
+          etag: '"root"',
+          "wac-allow": 'user="read write append control"',
+          link: `<${TEST_POD_ROOT}.acl>; rel="acl", <http://www.w3.org/ns/ldp#BasicContainer>; rel="type", <http://www.w3.org/ns/pim/space#Storage>; rel="type"`,
+        },
+      });
+    });
+    expect(await verify(target)).toBe(true);
+  });
+
+  it("refuses a discovered root with neither OPTIONS nor HEAD evidence", async () => {
+    const { verify, mutations } = checks((url) =>
+      url === TEST_POD_ROOT
+        ? new Response(null, { headers: { "updates-via": "wss://pod.example/socket" } })
         : undefined,
     );
     expect(await refusedOrFalse(verify)).toBe(false);

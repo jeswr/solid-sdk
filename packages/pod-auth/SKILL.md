@@ -8,6 +8,7 @@ description: Use when integrating @jeswr/pod-auth login, multi-account managers,
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
 <!-- AUTHORED-BY Claude Opus 5.5 -->
 <!-- AUTHORED-BY Claude Fable 5.2 -->
+<!-- AUTHORED-BY GPT-6.3-Astra (OpenAI Codex) -->
 
 # Work with `@jeswr/pod-auth`
 
@@ -31,7 +32,7 @@ refresh CAS and durable retirement. Signing keys are imported non-extractable; b
 | `@jeswr/pod-auth` | `createPodAuth`, credential-bounded fetch, UI hooks and session lifecycle |
 | `@jeswr/pod-auth/react` | Optional `PodAuthProvider` / `usePodAuth` lifecycle mirror |
 | `@jeswr/pod-auth/accounts` | `createAccountManager`, independent account sessions, local switching and restore |
-| `@jeswr/pod-auth/node` | `forClientCredentials` and `forCid` agent factories; opt-in `sessionStore`, `restoreClientCredentials` and `fileSessionStore`; `createNodeOidcClient` and `storageDescriptionRoots` (LWS realm checks) for server brokers |
+| `@jeswr/pod-auth/node` | `forClientCredentials` and `forCid` agent factories; opt-in `sessionStore`, `restoreClientCredentials`, `restoreCid` and `fileSessionStore`; `createNodeOidcClient` and `storageDescriptionRoots` (LWS realm checks) for server brokers |
 | `@jeswr/pod-auth/testing` | Node-only mock OP, mock LWS AS and memory store |
 | `@jeswr/pod-auth/directory` | Provider metadata, WebID/provider address resolution and recent providers |
 | `@jeswr/pod-auth/registration` | CSS v7 self-registration, previews, progress and typed partial failures |
@@ -315,15 +316,18 @@ in memory. Preserve credentials/pointers on transient network/discovery/refresh 
 storage errors. Retain the verbatim ported `decideSilentRestore` decision and tests with attribution.
 
 `refreshTokens` (MOB-P4 S12, native only) moves refresh tokens out of `storage.sessions`: records are
-stored without `refreshToken`, the token is written to the store before its record, read only when a
-refresh needs it (never for `remembered()` or the restore presence check). Legacy records that still
+stored without `refreshToken`, the token is written to the store before its record, read for refresh or
+revocation (never for `remembered()` or the restore presence check). Legacy records that still
 hold a token migrate eagerly, once per instance, before the first non-logout read: every catalogued
 credential, superseded and other contexts included. A token the store already holds for that grant
 wins, and the record is only stripped. Never delete anything on a token store error: restore
 rejects with the store's error and keeps pointer, record and token, so a refused unlock (`cancelled`,
-`background`, `lockout`) leaves the user signed out but restorable. Logout and retirement purge an
+`background`, `lockout`) leaves the user signed out but restorable. Restore passes its cancellation signal
+as `get(grant, { signal })` (only during restore) so the store can dismiss an unlock prompt. Logout and `retireIfOwnedBy` purge an
 unreadable grant without revoking it. Every credential deletion also deletes its token. Without the
-option, records must stay byte-identical to the web format. Tests: `src/refresh-tokens.test.ts`.
+option, records must stay byte-identical to the web format.
+
+Native `reauthorize: true` grant replacement and retirement: read [session store details](references/session-stores.md). See `src/refresh-tokens.test.ts`.
 
 `remembered()` reads only public last-active metadata and currently returns zero or one records. It
 does not load credentials or contact the network. `logout()` revokes when advertised, purges stored
@@ -397,15 +401,22 @@ client-credentials session across processes"). Keep these invariants:
   token; a store writer can delete or replay an earlier record, not plant one; the secret must be
   high-entropy because a record allows offline guessing (under 16 characters nothing is sealed or
   opened); backups matter until expiry.
-- `fileSessionStore`: private directory required (POSIX: refuses a linked, foreign-owned or
-  group/world-writable non-sticky parent), 0600 file owned by the effective user with one hard
-  link, 0700 created parents, every change is lock file + re-read + temp file + rename (safe for
-  several processes; stale locks are taken over only after a second name proves the lock path
-  still holds the dead lock, a writer that lost its lock refuses to write, readers take no lock
-  and accept a link count of zero but not above one),
-  own leftover temp files are swept, foreign files are refused and not overwritten. Ancestors,
-  ACLs and Windows modes are not checked (documented).
-- CID agents do not persist; `forCid` rejects `sessionStore`.
+- Keep record creation (including sealing or signing) inside the queue. Both restore factories
+  accept `signal`. Prevent publication after abort even if a store ignores cancellation.
+- `fileSessionStore` needs a private directory. Reject linked, foreign-owned and group/world-writable
+  POSIX parents, including writable sticky ones. Use a 0600 single-link file and 0700 created
+  parents. Re-read and atomically replace under a populated lock directory. Never evict by age.
+  Never probe a PID across hosts or namespaces. Linux needs procfs for the boot ID, namespace
+  and process start ticks. Require stable host identity across boots. Use atomic directory rename
+  and non-recursive removal, retry busy releases and wait 3 seconds for unverifiable owners.
+  Windows rename may report EPERM or EACCES on contention. Readers take no lock.
+- Foreign locks after container restarts and `breakForeignLock`: see [session store details](references/session-stores.md).
+- `forCid` opts into a 24-hour signed login with `sessionStore`. Bind document URL, key ID and
+  expiry, and persist no private key or Bearer token. `restoreCid` verifies the live method,
+  possession and signature, returns `null` for unusable records and never renews the marker.
+  Invalid slots stay inert until the next login or logout. If logout removal fails, attempt an
+  inert overwrite inside the same queue slot and report the original error. The caller supplies
+  the boundary.
 
 CID mode, also available through core `lws.subject.cid`, requires a caller-owned non-extractable
 ES256 private key. Resolve without credentials/redirects, authorize the exact same-document

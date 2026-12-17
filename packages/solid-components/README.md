@@ -96,6 +96,20 @@ does not prove the original resource is readable. The caller controls any retry;
 the helper never reads data or calls login. Extension rejections propagate, and
 a missing callable capability rejects with `RequestAccessUnavailableError`.
 
+The read elements (`jeswr-task-list`, `jeswr-contact-list`, `jeswr-collection` and the
+others built on the shared read base) can show the button for you. It is opt-in: set
+`onRequestAccess` and a read denied with `AccessDeniedError` (401/403) adds a
+`part="request-access"` button under the error message. A click calls the handler with
+that error, inside the user gesture, so the handler can call `requestAccessAfterDenial`.
+Without a handler, and for other read failures, the error view is unchanged.
+
+```ts
+list.onRequestAccess = (error) => {
+  if (canRequestAccess())
+    void requestAccessAfterDenial(error, { classes: [TASK_CLASS], modes: ["read"], duration: "P30D" });
+};
+```
+
 ## Saving an editable form
 
 Keep the inputs to `jeswr-shacl-form` stable while `save()` validates the draft. Replacing

@@ -150,6 +150,7 @@ export const MARKDOWN_MARK_RULES: Record<string, MarkdownRule & { delimiter?: st
   link: { tag: "a", attributes: ["href", "target", "rel", "class", "title"] },
   bold: { delimiter: "**", tag: "strong", attributes: [] },
   italic: { delimiter: "*", tag: "em", attributes: [] },
+  comment: { tag: "span", attributes: [], omitted: ["id"] },
   suggestionInsert: { tag: "ins", attributes: [], omitted: ["id", "author", "created"] },
   suggestionDelete: { tag: "del", attributes: [], omitted: ["id", "author", "created"] },
   strike: { delimiter: "~~", tag: "del", attributes: [] },

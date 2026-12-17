@@ -71,7 +71,7 @@
     }
   ],
   "generated": {
-    "commit": "03229688a2695664e2dc531309fe71b26f2e5c48",
+    "commit": "be6b3922879dcddf5b4a9b533811997642375f04",
     "core": "scripted",
     "statement": "sha-256:d4144af7918534094c2e4c3454b2c7f1d19a186ee180f31ac34c603e2c52e805"
   },
@@ -145,8 +145,8 @@
       "caption": "The traveller's traveller margin statement: The traveller is an accepted source for this kind of claim.",
       "gateRun": 1,
       "linked": [
-        "sha-256:dcecd3c7f4a56bf579d9bdd79147662244565dd4093fea9f55f9d6ba1297aeb6",
-        "sha-256:0d1e4a00d0085bfcc4ccc22c76ddb2c0769ed2f00be88a7fc77c612bc23418f5"
+        "sha-256:631c90f6577b5dc93511da7fde755e1013e13e533b430d1e2aadf38b8a3c4671",
+        "sha-256:eb1f0b111bfcb9d49e80c2b3b54e94d364632aebf6fab0608c5786be0e5b517f"
       ]
     },
     {
@@ -196,7 +196,7 @@
       "caption": "The traveller's traveller margin statement: its terms allow this: use for Traveller planning.",
       "gateRun": 1,
       "linked": [
-        "sha-256:d848da5edd2bf335c27da68495f65d2f2fc97e971edf90a2e09b50d0dd5db731"
+        "sha-256:0a9ec09c6fc21ee72e6bc99cde56fd337d6e3543cc4106ddb30bf0bec864f63a"
       ]
     },
     {
@@ -243,7 +243,7 @@
       "caption": "The traveller's traveller margin statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:6afded911121c0c767a402941a78af802ce9c8937f979c88767512c660e0f45d"
+        "sha-256:7d7db7ce1b7dec73f4e499cc7ec9b11aa65a4971e860fc886b50c784f6d49bf2"
       ]
     },
     {
@@ -269,7 +269,7 @@
       },
       "caption": "The traveller's traveller margin statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:1d7bc35bde65e581943681a4ddbf8461cc6a7bb4658875108688482ffa9d1d3a"
+        "sha-256:22abc34671c6716941f959802b8058d3f14083fc1fd06729ed02da78964c7a66"
       ]
     },
     {
@@ -359,7 +359,7 @@
       "caption": "The traveller: Accepted, for Rebooking after a cancelled flight only.",
       "gateRun": 1,
       "linked": [
-        "sha-256:b4b6833c9b6f0493a7f130478ae9c2fe6765cb13cb15eeb5f614c78c2609972a"
+        "sha-256:3c29f0d4c50570cbb16acf8885ef523885802a08458deae4e954bafcd606696e"
       ]
     },
     {
@@ -539,7 +539,7 @@
       "caption": "The propose message goes to The traveller’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:059a259e691a3b03a5d4a77747b52728505d4caafb4d9524c8bf351c92162ba3"
+        "sha-256:b3ef98553968a2416fe94c854977f335151328d7ba297c7d3d8f3e5239a7f8b0"
       ]
     },
     {
@@ -965,7 +965,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:76102ef683017f488776a6c02320f7803321f5452c69f44e2276667b914c0d7e"
+        "sha-256:b316489b7ce544f4e294f3ab4a780cdcfdd4df61e3105cdc80cedf56928e3635"
       ]
     },
     {
@@ -1055,7 +1055,7 @@
       "caption": "The airline: Accepted, for Rebooking after a cancelled flight only.",
       "gateRun": 1,
       "linked": [
-        "sha-256:0fc2da0d4a475d56ac1370499661212f5d69f5d07e50a5fcb70c6e9b0b1152cb"
+        "sha-256:7b9db822f66af204187201d67a58ba0ce956a44cc9674b28a830d412682cdb56"
       ]
     },
     {
@@ -1171,7 +1171,7 @@
       "caption": "The gate holds the action and asks The traveller.",
       "gateRun": 1,
       "linked": [
-        "sha-256:05842114de160108041c1605bc8d17f75cc71bee2181d43922309fbccdfc2861"
+        "sha-256:cb593da72eda21a049fe7ff66364d2098fa92734e06d4a0292ad13d1686b3b4d"
       ]
     },
     {

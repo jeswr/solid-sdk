@@ -11,7 +11,6 @@ import { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { ChevronRight, Loader2, Save, Trash2 } from "lucide-react";
-import { toast } from "sonner";
 import { calendarStore, type CalendarEvent } from "@/lib/calendar";
 import { useStore, useItem } from "@/components/use-productivity";
 import { ErrorState } from "@/components/states";
@@ -23,6 +22,7 @@ import {
   Label,
   Skeleton,
   Textarea,
+  toast,
 } from "@jeswr/suite-ui";
 
 /** A sensible default start for a new event: the next whole hour. */

@@ -1,5 +1,5 @@
 {
-  "x-authored-by": "Codex GPT-6.2 Sol (Brief 60-36d)",
+  "x-authored-by": "Codex GPT-6",
   "schema": "agent-trace/0.1",
   "useCase": "mortgage-in-principle",
   "path": "main",
@@ -69,7 +69,7 @@
     }
   ],
   "generated": {
-    "commit": "0b3c17c1b767428113aba3b6d9806e407a2784b1",
+    "commit": "be6b3922879dcddf5b4a9b533811997642375f04",
     "core": "scripted",
     "statement": "sha-256:df3f3493886fcdb431a1c330240219603a7290948106534524c61110e24a726f"
   },
@@ -126,7 +126,7 @@
       "caption": "Sam, the fictional applicant's mandate covers this action.",
       "gateRun": 1,
       "linked": [
-        "sha-256:db04ed19e971b4fad8d5b8e7b95b6a0906e3c730121748e2252c1f77113237aa"
+        "sha-256:c8974e4b9407d5ed972a1f1a0d626af95ed982294b0b9a91dcdd13eeca240857"
       ]
     },
     {
@@ -188,7 +188,7 @@
       "caption": "The fictional lender: Accepted, for Mortgage decision in principle only.",
       "gateRun": 1,
       "linked": [
-        "sha-256:a8fc918bf6f94a5ade432f48ad509aee616da112cf1ba88d041eb3a1bdb88bd6"
+        "sha-256:7b4c51ee904996d6f78793ea8f4c3c29a1b83943ffd6ad89b9ac0534b4d87ce6"
       ]
     },
     {
@@ -368,7 +368,7 @@
       "caption": "The propose message goes to The fictional lender’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:4bbf8cde3aa4b47522eb70aa9a160a46695c7e2462de07f4cf8f4223d9d77657"
+        "sha-256:14ed66647b09c42786d8fd03aed75b1cf24e4e3341d2f8b7cae6e922dfc28662"
       ]
     },
     {
@@ -814,7 +814,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:9591296b97bb3ec1e3ec537da3442f912d808c2f10da9465ad3f092ebde2dfad"
+        "sha-256:9d593539abd8e9391b18e36732a389515070038cc7916129162c44a2a3107949"
       ]
     },
     {
@@ -863,7 +863,7 @@
       "caption": "The fictional lender's mandate covers this action.",
       "gateRun": 1,
       "linked": [
-        "sha-256:3835093138cc61f5b0a90feda30bbde4e1ce39b40f8d26445dca78065e08543b"
+        "sha-256:c3bdde2e603b01bace0d1879ff976b8dac285b6d39ee6626e55c0d2814930a36"
       ]
     },
     {
@@ -1097,7 +1097,7 @@
       "caption": "The propose message goes to Sam’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:29843311e4fea26465864219e1eca5acac3fc5cfc720f831a0344633fed56fe3"
+        "sha-256:3ce091b98faca95abdbe3fc861de815cb3c2a2952f6c68f90d3bf4ed6bff380f"
       ]
     },
     {

@@ -187,6 +187,8 @@ export function validateOptions(options: PodAuthOptions): void {
     }
   }
   const tokens = options.refreshTokens;
+  if (options.onError !== undefined && typeof options.onError !== "function")
+    throw new TypeError("onError must be a function");
   if (
     tokens !== undefined &&
     (!tokens ||

@@ -1,5 +1,6 @@
 import { DataFactory, Store } from 'n3';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { TypeIndexNotPrivateError } from '../src/pod/errors.js';
 import {
   ensureTypeRegistrations,
   ProfileTypeIndexAnchor,
@@ -15,6 +16,8 @@ const PRIVATE_INDEX = 'https://alice.example/settings/privateTypeIndex.ttl';
 const PHOTO_CLASS = 'https://schema.org/Photograph';
 const PHOTOS_CONTAINER = 'https://alice.example/photos/';
 const SOLID = 'http://www.w3.org/ns/solid/terms#';
+/** Storage tests: every index is shown owner-only (the check itself is tested below). */
+const ownerOnly = async () => true;
 
 function profileWithIndex(): string {
   return `
@@ -103,6 +106,7 @@ describe('ensureTypeRegistrations', () => {
       webId: WEBID,
       podRoot: POD,
       registrations: [{ forClass: PHOTO_CLASS, container: PHOTOS_CONTAINER }],
+      verifyOwnerOnly: ownerOnly,
       fetchImpl: pod.fetch,
     });
     expect(res.indexUrl).toBe(PRIVATE_INDEX);
@@ -119,6 +123,7 @@ describe('ensureTypeRegistrations', () => {
       webId: WEBID,
       podRoot: POD,
       registrations: [{ forClass: PHOTO_CLASS, container: PHOTOS_CONTAINER }],
+      verifyOwnerOnly: ownerOnly,
       fetchImpl: pod.fetch,
     };
     await ensureTypeRegistrations(opts);
@@ -133,6 +138,7 @@ describe('ensureTypeRegistrations', () => {
       webId: WEBID,
       podRoot: POD,
       registrations: [{ forClass: PHOTO_CLASS, container: PHOTOS_CONTAINER }],
+      verifyOwnerOnly: ownerOnly,
       fetchImpl: pod.fetch,
     });
     expect(res.bootstrapped).toBe(true);
@@ -151,6 +157,7 @@ describe('ensureTypeRegistrations', () => {
       webId: WEBID,
       podRoot: POD,
       registrations: [{ forClass: PHOTO_CLASS, container: PHOTOS_CONTAINER }],
+      verifyOwnerOnly: ownerOnly,
       fetchImpl: pod.fetch,
     });
     expect(res.bootstrapped).toBe(true);
@@ -174,6 +181,7 @@ describe('ensureTypeRegistrations', () => {
         webId: WEBID,
         podRoot: POD,
         registrations: [{ forClass: PHOTO_CLASS, container: PHOTOS_CONTAINER }],
+        verifyOwnerOnly: ownerOnly,
         fetchImpl: failingCreate,
       }),
     ).rejects.toMatchObject({ status: 500 });
@@ -193,6 +201,7 @@ describe('ensureTypeRegistrations', () => {
       webId: WEBID,
       podRoot: POD,
       registrations: [{ forClass: PHOTO_CLASS, container: PHOTOS_CONTAINER }],
+      verifyOwnerOnly: ownerOnly,
       fetchImpl: (input, init) => {
         requested.push(`${init?.method ?? 'GET'} ${String(input)}`);
         return pod.fetch(input, init);
@@ -204,5 +213,74 @@ describe('ensureTypeRegistrations', () => {
     expect(requested.filter((line) => line.includes(PUBLIC_INDEX))).toEqual([]);
     expect(pod.resources.get(PUBLIC_INDEX)?.body).toBe(publicBody);
     expect(pod.resources.get(res.indexUrl)?.body).toContain(PHOTOS_CONTAINER);
+  });
+});
+
+describe('ensureTypeRegistrations owner-only check (sst-a33d)', () => {
+  const registrations = [{ forClass: PHOTO_CLASS, container: PHOTOS_CONTAINER }];
+  it.each([
+    ['not owner-only', async () => false],
+    [
+      'unreadable',
+      async () => {
+        throw new Error('policy unreadable');
+      },
+    ],
+  ])('refuses to add to an existing index whose access is %s', async (_name, verify) => {
+    const pod = new MockPod();
+    pod.seed(WEBID, profileWithIndex());
+    const body = `@prefix solid: <${SOLID}> .\n`;
+    pod.seed(PRIVATE_INDEX, body);
+    const check = vi.fn(verify);
+    await expect(
+      ensureTypeRegistrations({
+        webId: WEBID,
+        podRoot: POD,
+        registrations,
+        fetchImpl: pod.fetch,
+        verifyOwnerOnly: check,
+      }),
+    ).rejects.toBeInstanceOf(TypeIndexNotPrivateError);
+    expect(check).toHaveBeenCalledWith(PRIVATE_INDEX);
+    expect(pod.resources.get(PRIVATE_INDEX)?.body).toBe(body);
+  });
+  it('does not check when nothing would be written', async () => {
+    const pod = new MockPod();
+    pod.seed(WEBID, profileWithIndex());
+    pod.seed(PRIVATE_INDEX, `@prefix solid: <${SOLID}> .\n`);
+    const opts = { webId: WEBID, podRoot: POD, registrations, fetchImpl: pod.fetch };
+    await ensureTypeRegistrations({ ...opts, verifyOwnerOnly: ownerOnly });
+    const check = vi.fn(async () => false);
+    expect((await ensureTypeRegistrations({ ...opts, verifyOwnerOnly: check })).added).toBe(0);
+    expect(check).not.toHaveBeenCalled();
+  });
+  it('checks a bootstrapped index once, before the profile links it', async () => {
+    const pod = new MockPod();
+    pod.seed(WEBID, bareProfile());
+    const profile = pod.resources.get(PROFILE_DOC)?.body;
+    const refused = vi.fn(async () => false);
+    await expect(
+      ensureTypeRegistrations({
+        webId: WEBID,
+        podRoot: POD,
+        registrations,
+        fetchImpl: pod.fetch,
+        verifyOwnerOnly: refused,
+      }),
+    ).rejects.toBeInstanceOf(TypeIndexNotPrivateError);
+    expect(pod.resources.get(PROFILE_DOC)?.body).toBe(profile);
+    expect(pod.resources.get(PRIVATE_INDEX)?.body).not.toContain('Photograph');
+    const fresh = new MockPod();
+    fresh.seed(WEBID, bareProfile());
+    const allowed = vi.fn(ownerOnly);
+    const res = await ensureTypeRegistrations({
+      webId: WEBID,
+      podRoot: POD,
+      registrations,
+      fetchImpl: fresh.fetch,
+      verifyOwnerOnly: allowed,
+    });
+    expect(res.bootstrapped).toBe(true);
+    expect(allowed.mock.calls).toEqual([[PRIVATE_INDEX]]);
   });
 });

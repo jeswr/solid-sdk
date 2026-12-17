@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { describe, expect, test, vi } from "vitest";
 import {
   createRefreshTokenStore,
@@ -62,6 +63,11 @@ function native() {
         if (state.setError) return reject(state.setError);
         const current = items.get(key)?.version ?? 0;
         if (version !== current) return reject("stale");
+        if (
+          items.get(key)?.value == null &&
+          [...items.values()].filter((entry) => entry.value !== null).length >= 32
+        )
+          return reject("full");
         items.set(key, { value, version: current + 1, gated: userPresence });
         return { version: current + 1 };
       },
@@ -72,7 +78,7 @@ function native() {
       return {};
     }),
     clear: async () => ({}),
-    cancel: async () => ({}),
+    cancel: vi.fn(async () => ({})),
     unlockPreference: async () => ({ enabled: false }),
     setUnlockPreference: async ({ enabled }: { enabled: boolean }) => ({ enabled }),
   } satisfies SecureStorePlugin;
@@ -323,6 +329,92 @@ describe("createRefreshTokenStore", () => {
   });
 });
 
+describe("cancellable reads (sst-nmgf)", () => {
+  /** A gated token whose next native read waits on the prompt until answered or cancelled. */
+  async function prompting() {
+    const s = setup();
+    await s.tokens.set(grantA, "token-a");
+    const reader = s.open();
+    let answer!: (refused: boolean) => void;
+    let asked!: () => void;
+    const askedPromise = new Promise<void>((resolve) => {
+      asked = resolve;
+    });
+    s.plugin.get.mockImplementationOnce(
+      async ({ key }) =>
+        await new Promise((resolve, reject) => {
+          asked();
+          answer = (refused) =>
+            refused
+              ? reject(Object.assign(new Error("native"), { code: "cancelled" }))
+              : resolve({ value: "token-a", version: s.items.get(key)?.version ?? 0 });
+        }),
+    );
+    s.plugin.cancel.mockImplementation(async () => {
+      answer(true);
+      return {};
+    });
+    return { ...s, reader, asked: askedPromise, answer: (refused: boolean) => answer(refused) };
+  }
+
+  test("an already aborted read never reaches native code and wipes nothing", async () => {
+    const s = setup();
+    await s.tokens.set(grantA, "token-a");
+    const reader = s.open();
+    s.plugin.get.mockClear();
+    expect(await code(reader.get(grantA, { signal: AbortSignal.abort() }))).toBe("cancelled");
+    expect(s.plugin.get).not.toHaveBeenCalled();
+    expect((await s.raw(grantA))?.value).toBe("token-a");
+    expect(await reader.get(grantA)).toBe("token-a");
+  });
+
+  test("aborting dismisses the unlock prompt, keeps the token, and the next read asks again", async () => {
+    const s = await prompting();
+    const controller = new AbortController();
+    const reading = s.reader.get(grantA, { signal: controller.signal });
+    await s.asked;
+    controller.abort();
+    expect(await code(reading)).toBe("cancelled");
+    expect(s.plugin.cancel).toHaveBeenCalledOnce();
+    expect((await s.raw(grantA))?.value).toBe("token-a");
+    // Nothing was remembered for the abandoned read: the next one reads (and prompts) again.
+    const prompts = s.state.prompts;
+    expect(await s.reader.get(grantA)).toBe("token-a");
+    expect(s.state.prompts).toBe(prompts + 1);
+  });
+
+  test("a read abandoned while queued behind another never prompts or cancels that one", async () => {
+    const s = await prompting();
+    const first = s.reader.get(grantA);
+    await s.asked;
+    const controller = new AbortController();
+    const listening = vi.spyOn(controller.signal, "addEventListener");
+    const second = s.reader.get(grantA, { signal: controller.signal });
+    // Abort only once the read is queued (it listens after joining the key's queue).
+    await vi.waitFor(() => expect(listening).toHaveBeenCalled());
+    controller.abort();
+    expect(await code(second)).toBe("cancelled");
+    expect(s.plugin.cancel).not.toHaveBeenCalled();
+    // The first read is refused; the abandoned one, now at the head of the queue, stays silent.
+    s.answer(true);
+    expect(await code(first)).toBe("cancelled");
+    await s.reader.get(grantB);
+    expect(s.plugin.get).toHaveBeenCalledTimes(3);
+    expect(s.plugin.cancel).not.toHaveBeenCalled();
+  });
+
+  test("a read with a signal that never aborts returns the token", async () => {
+    const s = await prompting();
+    const controller = new AbortController();
+    const reading = s.reader.get(grantA, { signal: controller.signal });
+    await s.asked;
+    s.answer(false);
+    expect(await reading).toBe("token-a");
+    controller.abort();
+    expect(s.plugin.cancel).not.toHaveBeenCalled();
+  });
+});
+
 describe("regate (sst-72th)", () => {
   test("rewrites held tokens under the new preference without reading or prompting", async () => {
     let unlock = false;
@@ -426,4 +518,31 @@ describe("isUnlockRefused", () => {
     expect(secureStoreFailure(deep)).toBeUndefined();
     expect(secureStoreFailure(new Error("x"))).toBeUndefined();
   });
+});
+
+test("a 32-key bridge reuses retired slots while retaining versions against late writes", async () => {
+  const s = setup();
+  const grant = (i: number) => ({ ...identity, grant: i.toString(16).padStart(64, "0") });
+  const live = () => [...s.items.values()].filter((entry) => entry.value !== null).length;
+  // Leave one free slot alongside a current grant and 30 unrelated live grants.
+  for (let i = 0; i <= 30; i++) await s.tokens.set(grant(i), "fixture-" + i);
+  const oldTab = s.open();
+  expect(await oldTab.get(grant(30))).toBe("fixture-30");
+  for (let i = 31; i <= 70; i++) {
+    await s.tokens.set(grant(i), "fixture-" + i);
+    expect(live()).toBe(32);
+    if (i === 31) {
+      expect(await code(s.tokens.set(grant(99), "overflow"))).toBe("full");
+      expect(await s.tokens.get(grant(30))).toBe("fixture-30");
+      await s.tokens.set(grant(i), "rotated");
+    }
+    await s.tokens.delete(grant(i - 1));
+    expect(live()).toBe(31);
+  }
+  expect(s.state.prompts).toBe(1);
+  expect(await code(oldTab.set(grant(30), "late"))).toBe("stale");
+  expect(await oldTab.get(grant(30))).toBeNull();
+  expect(await s.open().get(grant(70))).toBe("fixture-70");
+  await s.tokens.delete(grant(70));
+  expect(live()).toBe(30);
 });

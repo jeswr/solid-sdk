@@ -28,27 +28,12 @@ export interface ResourceResolution {
   href: string;
 }
 
-/** Fail closed on non-direct children, including encoded separators and credentials. */
-export function isDirectChild(resourceUrl: string, container: string): boolean {
-  try {
-    const url = new URL(resourceUrl);
-    const parent = new URL(container);
-    const rest = url.pathname.slice(parent.pathname.length);
-    return (
-      /^https?:$/.test(url.protocol) &&
-      !url.username &&
-      !url.password &&
-      url.origin === parent.origin &&
-      url.pathname.startsWith(parent.pathname) &&
-      !url.search &&
-      !url.hash &&
-      rest.length > 0 &&
-      !/[\\/]|%2f|%5c/i.test(rest)
-    );
-  } catch {
-    return false;
-  }
-}
+/**
+ * The one direct-child rule (sst-2c9q): pod-access's inbox member check, built on guarded-fetch's
+ * pod scope. Fails closed on other origins, credentials, queries, fragments, nesting, encoded
+ * separators and auxiliary resources (`.acl`, `.meta`).
+ */
+export { isInboxChild as isDirectChild } from "@jeswr/pod-access/notify";
 
 const types: readonly [string, ResourceResolution["app"], string, ResourceResolution["group"]][] = [
   [`${NS.WF}Task`, "tasks", "task", "task"],

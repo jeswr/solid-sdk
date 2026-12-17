@@ -40,6 +40,12 @@ export const IMAGE_GRACE_MS = 24 * 60 * 60 * 1000;
 const HISTORY_FILE_BYTES = 8 * 1024 * 1024;
 const HISTORY_TOTAL_BYTES = 64 * 1024 * 1024;
 const HISTORY_FILES = 2000;
+/**
+ * Pictures, video and sound in Drive's trash cannot name an image (an SVG can, so it is read):
+ * they are skipped without counting toward the caps above, up to this many (sst-d60d N5).
+ */
+const SKIPPED_MEDIA_FILES = 20_000;
+const MEDIA_TYPE = /^(?:image\/(?!svg\+xml)|video\/|audio\/)/i;
 
 /** A safe stop with a cause the user can act on. Messages never carry content or credentials. */
 export class ImageCleanupBlockedError extends Error {
@@ -154,6 +160,50 @@ export function planUnusedNoteImages(
   );
 }
 
+/** A change the shell outbox keeps on this device until the pod can be reached. */
+export interface WaitingWrite {
+  readonly op: string;
+  readonly url: string;
+  readonly contentType?: string | undefined;
+}
+/** Waiting changes are never readable here, so any that may hold text blocks clean-up. */
+const OUTBOX_WAITING =
+  "Changes made offline are still waiting to be sent, so no images were offered for deletion. Try again once they are sent.";
+/** The list of waiting changes could not be read, so it cannot be shown to be empty. */
+export const OUTBOX_UNKNOWN =
+  "Changes saved on this device couldn't be checked, so no images were offered for deletion. Try again in a moment.";
+
+/** The waiting changes, as returned synchronously or once the outbox has loaded. */
+export type WaitingWrites = () => readonly WaitingWrite[] | Promise<readonly WaitingWrite[]>;
+
+/**
+ * The shell outbox's waiting changes, read only after the outbox has loaded them from device
+ * storage (`pending()` is empty until then). Fails closed: a load that failed, or a signed-in
+ * account with no outbox session yet, throws {@link ImageCleanupBlockedError}. Only the demo
+ * account, which never queues changes, has nothing waiting without an outbox.
+ */
+export function outboxWaiting(
+  source: () =>
+    | { outbox: { ready: Promise<unknown>; pending(): readonly WaitingWrite[] } }
+    | null
+    | undefined,
+  demo: boolean,
+): () => Promise<readonly WaitingWrite[]> {
+  return async () => {
+    const current = source();
+    if (!current) {
+      if (demo) return [];
+      throw new ImageCleanupBlockedError(OUTBOX_UNKNOWN);
+    }
+    try {
+      await current.outbox.ready;
+    } catch {
+      throw new ImageCleanupBlockedError(OUTBOX_UNKNOWN);
+    }
+    return current.outbox.pending();
+  };
+}
+
 // Listings are scoped to the normalized pod root, as are the history folders derived from them.
 const relative = (url: string, podRoot: string) => url.slice(podRoot.length);
 
@@ -255,6 +305,7 @@ export class NoteImageCleanup {
   /**
    * Docs version snapshots, update logs and Drive's trash are not decoded; any image whose file
    * name appears in their bytes is kept. Anything unreadable or too large aborts the scan.
+   * Files served as pictures (other than SVG), video or sound are skipped uncounted.
    */
   private async historyTexts(documentUrls: readonly string[]): Promise<string[]> {
     const queue = [
@@ -268,6 +319,7 @@ export class NoteImageCleanup {
     const texts: string[] = [];
     let total = 0;
     let count = 0;
+    let skipped = 0;
     const tooMuch = () =>
       new ImageCleanupBlockedError(
         "There is too much Docs history or Drive trash to check safely, so no images were offered for deletion.",
@@ -289,10 +341,16 @@ export class NoteImageCleanup {
           queue.push(member.url);
           continue;
         }
-        if (++count > HISTORY_FILES) throw tooMuch();
         try {
           const response = await this.http(member.url);
           if (!response.ok) throw new Error("unreadable");
+          const type = (response.headers.get("content-type") ?? "").trim();
+          if (MEDIA_TYPE.test(type)) {
+            void response.body?.cancel().catch(() => {});
+            if (++skipped > SKIPPED_MEDIA_FILES) throw tooMuch();
+            continue;
+          }
+          if (++count > HISTORY_FILES) throw tooMuch();
           const blob = await readCappedBlob(response, HISTORY_FILE_BYTES);
           total += blob.size;
           if (total > HISTORY_TOTAL_BYTES) throw tooMuch();
@@ -323,13 +381,31 @@ export class NoteImageCleanup {
     ]);
   }
 
+  /**
+   * True when the shell outbox holds a write or create in this pod whose body may name an image
+   * (sst-3nlb): its bytes cannot be read from here, so it protects every image. A waiting
+   * delete, and a picture, video or sound file, names none.
+   */
+  private async waiting(writes: WaitingWrites): Promise<boolean> {
+    return (await writes()).some(
+      (item) =>
+        item.op !== "delete" &&
+        item.url.startsWith(this.podRoot) &&
+        !MEDIA_TYPE.test((item.contentType ?? "").trim()),
+    );
+  }
+
   /** Age in ms from Last-Modified; undefined when absent or unusable (treated as too young). */
   private age(head: Response): number | undefined {
     const modified = Date.parse(head.headers.get("last-modified") ?? "");
     return Number.isFinite(modified) ? this.now() - modified : undefined;
   }
 
-  async scan(inUse: () => readonly string[] = () => []): Promise<NoteImageCleanupPlan> {
+  async scan(
+    inUse: () => readonly string[] = () => [],
+    waiting: WaitingWrites = () => [],
+  ): Promise<NoteImageCleanupPlan> {
+    if (await this.waiting(waiting)) throw new ImageCleanupBlockedError(OUTBOX_WAITING);
     const files = await this.files(notesMediaContainer(this.podRoot));
     const unused = await this.unused(files, inUse);
     const images: UnusedNoteImage[] = [];
@@ -369,6 +445,7 @@ export class NoteImageCleanup {
     plan: NoteImageCleanupPlan,
     isOnline: () => boolean = () => navigator.onLine,
     inUse: () => readonly string[] = () => [],
+    waiting: WaitingWrites = () => [],
   ): Promise<NoteImageCleanupResult> {
     // Check the whole supplied plan before any I/O, including forged/stale UI state.
     if (plan.images.some((image) => !mediaFile(image.url, this.podRoot)))
@@ -376,6 +453,7 @@ export class NoteImageCleanup {
     const result = { deleted: 0, kept: 0, failed: 0 };
     if (!plan.images.length) return result;
     if (!isOnline()) return { ...result, stopped: "offline" };
+    if (await this.waiting(waiting)) throw new ImageCleanupBlockedError(OUTBOX_WAITING);
     let unused: Set<string>;
     try {
       // One complete, fail-closed rescan immediately before the deletion batch.
@@ -405,8 +483,12 @@ export class NoteImageCleanup {
       // otherwise it governs only this now-missing UUID URL. Uploads use fresh UUIDs
       // and create-only writes, so leftover grants do not apply to future uploads.
       try {
-        // Immediately before each delete: unsaved drafts (any tab) and the image's age.
-        if (mentioned([...this.draftTexts(), ...inUse()], image.url)) {
+        // Immediately before each delete: unsaved drafts (any tab), changes waiting in the
+        // shell outbox, and the image's age.
+        if (
+          mentioned([...this.draftTexts(), ...inUse()], image.url) ||
+          (await this.waiting(waiting))
+        ) {
           result.kept++;
           continue;
         }

@@ -114,6 +114,10 @@ describe("Contacts empty and error states", () => {
       explanation.compareDocumentPosition(retry as Element) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
     expect(alert?.querySelectorAll("button")).toHaveLength(1);
+    // It is ErrorState's body, so it also describes the alert.
+    const body = explanation.parentElement as Element;
+    expect(body.className).toBe("suite-error-body");
+    expect(alert?.getAttribute("aria-describedby")).toBe(body.id);
     await click(retry as HTMLButtonElement);
     expect(env.retry).toHaveBeenCalledOnce();
   });

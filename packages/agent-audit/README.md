@@ -50,7 +50,8 @@ Records accept the DESIGN §5 kinds: `ingest`, `proposal`, `decision`,
 `gate-decision` and `record-anchor`, plus internal `ledger-checkpoint` records.
 Unknown fields, bodies, prompt text, raw recipient arrays, malformed timestamps,
 non-JSON values and oversized records are rejected. Records are capped at 64 KiB.
-`model-call` accepts identifiers, provider/context and numeric counts only.
+`model-call` carries identifiers, provider and context, and available numeric counts.
+The daemon records `model-call-failed` for failed requests and omits unmeasured token counts.
 Use `hashRecipient(handle, accountId, salt)` with a secret random salt of at least
 32 bytes, retained only in the private runtime store. Hashes are account-bound
 HMAC-SHA-256 (`sha256:<hex>`), matching agent-mandate's recipient vocabulary.
@@ -113,6 +114,15 @@ fetch; redirects, wrong media types and resources over 1 MiB are refused.
 The owner must grant public read to the audit, mandate, approval, status and
 WebID key documents for anonymous verification. An auditor-specific private
 transport can instead be injected through the library API.
+
+The suite's "Share with an auditor" dialog takes the second route: it gives one
+auditor's account `acl:Read` (nothing more) on `agent/audit/`, `agent/mandates/`,
+`agent/proposals/` and `agent/approvals/`, and the auditor passes
+`runAuditCli(args, print, { fetch })` a transport signed in as their own account.
+The walk needs no agent or owner credential; the WebID profile stays public as
+usual. `test/css.test.ts` runs exactly that against an in-memory Community Solid
+Server: the audit fails for the auditor before the grant, passes after it, and
+still fails anonymously, for another account, and with one container unshared.
 
 `auditArtifact({ fetch, root, proposal, at?, ownerWebId?, webIdKeyResolver?,
 statusResolver? })` exposes the same walk. The optional owner pin is independent
@@ -238,7 +248,8 @@ The aggregation rules are:
   runtime. `tokens` sums legacy scalar totals or `inputTokens + outputTokens`.
   The split counters sum only measured breakdowns; `tokenBreakdownCalls` reports
   how many calls supplied both. Missing counters contribute zero; inconsistent
-  or partial breakdowns, duplicate call IDs and unsafe integer sums reject.
+  or partial breakdowns and unsafe integer sums reject. Call IDs must be unique across
+  all retained records, including across task groups and when filtering to one task.
 - `toolCalls` takes the larger of each model's summary and its linked tool-call
   count, then adds standalone tool-call records. Link details with `modelCall`
   to avoid counting the same tools twice. A detail without a retained model call
@@ -252,6 +263,13 @@ The aggregation rules are:
 - `retries` sums model and tool retry counters. `refusals` counts events with
   `status: refused` or decisions `prohibited` / `refuse-all`, once per event.
   Separate refused events remain separate observations.
+- `leakAttempts` sums the optional `leakAttempts` count on `decision` records.
+  A runtime's leak detector sets it when it blocks an action that would send
+  data outside the allowed destinations (the D-1 demo's browser harness does).
+  The record carries the count only, never the blocked value or destination.
+  The field is accepted only on a decision whose `decision` is `prohibited` or
+  `refuse-all` (a permit that claims blocked attempts contradicts itself) and is
+  rejected on every other record kind. Absent counts as 0.
 
 The report includes the pruning sequence and the count of unassigned events in
 the whole input, even when filtering one task. Checkpoints do not become task
@@ -264,6 +282,39 @@ empty task ID when unassigned events exist, even for a named-task filter. An emp
 selection with no unassigned events emits the header only.
 Exports omit owner/agent identities, conversation IRIs and raw event records.
 The hash-chain limits described above also apply to these statistics.
+
+### CSV schema
+
+`taskStatsCsv` writes a header row, then one row per task, CRLF line endings.
+Every non-empty cell is double-quoted; an empty cell means "no value". The
+columns, in order:
+
+| Column | Meaning |
+| --- | --- |
+| `taskId` | Task label; empty for the unassigned-events summary row |
+| `modelCalls` | `model-call` records |
+| `toolCalls` | Tool calls, per the rule above |
+| `inputTokens` | Sum of measured input tokens |
+| `outputTokens` | Sum of measured output tokens |
+| `tokens` | Sum of token totals (legacy scalar or input + output) |
+| `tokenBreakdownCalls` | Model calls that supplied both input and output counts |
+| `modelLatencySamples` | Model calls with a latency |
+| `modelLatencyP50Ms` | Nearest-rank p50 model latency; empty without samples |
+| `modelLatencyP95Ms` | Nearest-rank p95 model latency; empty without samples |
+| `modelLatencyP99Ms` | Nearest-rank p99 model latency; empty without samples |
+| `toolLatencySamples` | Tool calls with a latency |
+| `toolLatencyP50Ms` | Nearest-rank p50 tool latency; empty without samples |
+| `toolLatencyP95Ms` | Nearest-rank p95 tool latency; empty without samples |
+| `toolLatencyP99Ms` | Nearest-rank p99 tool latency; empty without samples |
+| `humanInterrupts` | Distinct proposals with a `confirm-required` decision |
+| `retries` | Sum of model and tool retry counters |
+| `refusals` | Refused events and prohibited / refuse-all decisions |
+| `leakAttempts` | Sum of `leakAttempts` on decision records |
+| `prunedThroughSeq` | Ledger pruning sequence for the whole input; empty when unpruned |
+| `unassignedEntries` | Events without a task ID in the whole input |
+
+JSON (`taskStatsJson`) carries the same counters per task, with latency as a
+`{ samples, p50, p95, p99 }` object and `null` where CSV has an empty cell.
 
 `personal-data-read` is appended to `ENTRY_KINDS`. It requires `tool`, `decision`,
 `reason`, `categories` (1 to 64 IRIs: the categories requested or evaluated, also

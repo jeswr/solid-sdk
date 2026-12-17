@@ -31,7 +31,8 @@ export function protectStore<T extends {}>(store: KvStore<T>): KvStore<T> {
 /** The same classification for an injected refresh-token store (MOB-P4 S12). */
 export function protectTokens(store: RefreshTokenStore): RefreshTokenStore {
   return {
-    get: async (grant) => await protect(() => store.get(grant)),
+    get: async (grant, options) =>
+      await protect(() => (options === undefined ? store.get(grant) : store.get(grant, options))),
     set: async (grant, token) => await protect(() => store.set(grant, token)),
     delete: async (grant) => await protect(() => store.delete(grant)),
   };

@@ -56,6 +56,7 @@ export function InvitationDetail({
   invitees = [],
   onNotify,
   onReshare,
+  onUnshare,
 }: {
   event: Invitation;
   fetch: typeof globalThis.fetch;
@@ -68,6 +69,8 @@ export function InvitationDetail({
   onNotify?: (() => void) | undefined;
   /** Re-applies a published invitation's sharing, e.g. after a failed publication. */
   onReshare?: (() => void) | undefined;
+  /** Withdraws a published invitation's sharing; it becomes a private draft. */
+  onUnshare?: (() => void) | undefined;
 }) {
   const [replies, setReplies] = useState<Reply[]>([]);
   const [invalid, setInvalid] = useState(0);
@@ -286,6 +289,15 @@ export function InvitationDetail({
                     Share again
                   </Button>
                 )}
+                {onUnshare && (
+                  <Button
+                    variant="outline"
+                    onClick={onUnshare}
+                    title="Withdraw everyone else's access; the invitation becomes a private draft"
+                  >
+                    Stop sharing
+                  </Button>
+                )}
                 {event.eventStatus !== EVENT_STATUS.cancelled && (
                   <Button variant="destructive" onClick={onCancel}>
                     Cancel event
@@ -441,6 +453,7 @@ export function OrganiserDetail({ event, onBack }: { event: Invitation; onBack()
   );
   const [editing, setEditing] = useState(false);
   const [cancelling, setCancelling] = useState(false);
+  const [unsharing, setUnsharing] = useState(false);
   const [invitees, setInvitees] = useState<InviteeData[]>([]);
   useEffect(() => {
     let live = true;
@@ -498,6 +511,7 @@ export function OrganiserDetail({ event, onBack }: { event: Invitation; onBack()
               }
             : undefined
         }
+        onUnshare={event.publication === "published" ? () => setUnsharing(true) : undefined}
       />
       <EventForm
         key={editing ? "edit" : "closed"}
@@ -532,6 +546,33 @@ export function OrganiserDetail({ event, onBack }: { event: Invitation; onBack()
               }}
             >
               Confirm cancellation
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
+      <Dialog open={unsharing} onOpenChange={setUnsharing}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Stop sharing {event.name}?</DialogTitle>
+            <DialogDescription>
+              Everyone you invited loses access to the invitation, and it becomes a private draft
+              that only you can see.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="ev-actions">
+            <Button variant="outline" onClick={() => setUnsharing(false)}>
+              Keep sharing
+            </Button>
+            <Button
+              variant="destructive"
+              onClick={() => {
+                setUnsharing(false);
+                void controller.unshare(event).then((done) => {
+                  if (done) toast.success("Invitation is now a private draft");
+                });
+              }}
+            >
+              Stop sharing
             </Button>
           </div>
         </DialogContent>

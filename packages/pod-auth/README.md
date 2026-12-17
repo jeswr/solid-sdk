@@ -3,6 +3,7 @@
 <!-- AUTHORED-BY Claude Opus 5.5 -->
 <!-- AUTHORED-BY Claude Sonnet 5.5 -->
 <!-- AUTHORED-BY Claude Fable 5.2 -->
+<!-- AUTHORED-BY GPT-6.3-Astra (OpenAI Codex) -->
 
 # @jeswr/pod-auth
 
@@ -69,10 +70,11 @@ contexts still refresh, and logout or retirement during the attempt still revoke
 persistently fails refresh with an error other than `invalid_grant`, such as `invalid_client`, which
 restore and a plain login retry without reaching authorization. It rejects with
 `OwnershipChangedError` if the pointer or stored owner names another account. The new grant replaces
-the old one for that context; the old one stays catalogued so logout revokes it, also when the new
-grant has no refresh token. A rejected attempt restores the owner its own write replaced, and only
-while the stored owner is still that attempt's grant. A discarded grant is
-removed locally but not revoked, because per-grant revocation would supersede the shared fence.
+the old one for that context. Web grants stay catalogued for logout, even on an access-only
+replacement. With `refreshTokens`, replacement of a stored grant requires a refresh token and
+retires the previous grant after publication (see below). A rejected attempt restores the previous
+owner only while the stored owner is still that attempt's grant. Rejected attempts discard their new grants
+locally without revoking them.
 Outside a login attempt, an identity mismatch (a later upgrade authenticates someone else, or a
 restore's engine identity contradicts the pointer) signs out as `logout()` does: every catalogued grant
 is revoked before all grants, the owner and the pointer are cleared.
@@ -699,7 +701,7 @@ event timestamps; protocol expiry validation remains in the engine.
 interactive authorization. The same non-extractable ES256 private key and exportable public key are
 persisted beside the refresh token under `(issuer, WebID, actual client_id, DPoP public key)`, within
 the app namespace. Separate grants for the same account keep their own credentials and refresh locks;
-rotation updates only the matching grant. Superseded grants remain available for logout across reloads.
+rotation updates only the matching grant. Logout can find any remaining superseded grants across reloads.
 An unloadable, extractable, mismatched or non-ES256 key discards the credential before redemption.
 Access and ID tokens stay in memory. Rotation is persisted before an identity or restore event is exposed.
 Web Locks serialize refreshes across tabs; Node falls back to keyed FIFO locks within the current realm
@@ -732,9 +734,15 @@ rotation. Without the option nothing changes: records keep their refresh token, 
 
 With it, every record in `storage.sessions` is written without `refreshToken`. The token is written
 first, then the record, so a failed write never leaves a record whose token belongs to another write.
-The DPoP key pair is validated before the token is read, and only reads that need a refresh read it:
-`remembered()` and the restore presence check never do, so a refused unlock prompts at most once per
-restore.
+The DPoP key pair is validated before reading a token for refresh or revocation. Neither
+`remembered()` nor the restore presence check reads a migrated token, so a refused unlock
+prompts at most once per restore.
+
+During `restore()`, `get(grant, { signal })` receives the restore's cancellation signal. It aborts
+once every caller waiting on the restore has cancelled (`restore({ signal })`), or the instance is
+disposed or signs out; a store that shows an unlock prompt should dismiss it and reject. Reads
+outside a restore (refresh on a request, revocation at logout) pass no second argument. A store
+that ignores the signal is still safe: a cancelled restore publishes no identity.
 
 Records that still carry a token (written before the option was set) are moved once per instance,
 before the first read (presence checks included). The move covers every catalogued grant, including
@@ -746,15 +754,32 @@ without the token. The check reads that grant's own, normally empty, entry, so i
 an interrupted move of a gated token. A record that cannot move keeps its token, and the read that
 needs it retries the move and reports any failure. Logout reads a token in place without moving it.
 
-If the token store cannot write a rotated token, the session ends, exactly as a failed
-`storage.sessions` write does: the issuer has already consumed the old token. Signing out revokes
-each grant, so it must read the token: a native store may ask to unlock first, and a cancelled
-unlock purges the grant locally without revoking it.
+With `refreshTokens`, an explicit `reauthorize: true` keeps the previous grant available while
+the new token and its record are saved. Each pending replacement needs one free key. A full store,
+a missing replacement refresh token or a failed publication leaves the previous grant available.
+After publication pod-auth attempts revocation when advertised, then deletes the displaced
+token and record. Other contexts and shared credentials remain untouched. Only HTTP 400 or 401
+with a complete OAuth JSON error of `invalid_client`, `invalid_grant` or `unauthorized_client`
+allows local deletion after an issuer refusal. If the old grant is removed without confirmed
+revocation, including when the issuer has no revocation endpoint, `PodAuthOptions.onError`
+receives a fixed error without credentials or issuer response details. Use it to tell the user
+to review the grant at the issuer. Observer failures leave the new login usable. Ordinary logout
+still reports revocation errors.
 
-A token store error propagates as a storage failure (`restore()` rejects with the store's own error)
-and deletes nothing: the pointer, record and token stay, and no `expired` event fires, so the user is
-signed out but can unlock and restore later. Logout and retirement still purge a grant whose token
-cannot be read, without revoking it. `get` resolving `null` means the token is gone: that grant is
+Reading a displaced token for revocation can prompt for unlock. A refused unlock, failed
+deletion or inconclusive response keeps the replacement usable and the old grant listed for
+logout. This includes 403, 404, 407, 408, 425, 429, server errors and stalled response bodies.
+The next replacement in that context retries deferred cleanup before authorization and stops
+if the retry fails. Completed deletions stay removed from the catalog. Legacy superseded grants
+without a known replacement context stay listed until logout.
+
+A failed write during refresh rotation ends the session because the issuer has already consumed
+the old token. Signing out may prompt for unlock to revoke each grant. A cancelled unlock during
+logout purges the grant locally without revoking it.
+
+A token read error during restore propagates as a storage failure. The pointer, record and token
+stay in place and no `expired` event fires, so the user can unlock and restore later. Logout and
+`retireIfOwnedBy` purge an unreadable grant locally without revoking it. `get` resolving `null` means the token is gone: that grant is
 discarded like any unusable credential. Deleting a grant (logout, `invalid_grant`, a rejected login,
 an invalid record) deletes its token too.
 
@@ -828,6 +853,38 @@ const agent = await forCid({
 
 Node factories accept an optional trusted `fetch`, captured at construction without changing
 `globalThis.fetch`. Protocol endpoint and loopback checks still apply on every hop.
+
+### Restoring a CID agent across processes
+
+`forCid` defaults to memory. Pass a `sessionStore` to record an explicit login. Supply the same
+caller-owned, non-extractable ES256 key on restart. The two Node agent types can share a store.
+
+```ts
+import { fileSessionStore, forCid, restoreCid } from '@jeswr/pod-auth/node';
+
+const options = {
+  documentUrl: 'https://agent.example/id', keyId: 'https://agent.example/id#key-1',
+  privateKey, boundary: ['https://storage.example/agent/'],
+  sessionStore: fileSessionStore('/var/lib/my-agent/session.json'),
+};
+const agent = (await restoreCid(options)) ?? (await forCid(options));
+```
+
+The signed login record binds the document URL, key ID and expiry to a dedicated CID session
+identifier. It contains a version, kind, expiry and signature. Private keys and Bearer tokens
+stay out of the store. Restore checks the signature, the live document's authentication method
+and possession of the caller's key. The boundary comes from the caller. Token exchange still
+requires a trusted LWS challenge.
+
+`restoreCid` requires a store and returns `null` for a missing, expired or unverifiable login,
+including a failed document lookup. It leaves the slot alone so a concurrent login survives.
+A fresh login replaces the record. Restore never extends the 24-hour lifetime. Logout removes
+the record, though a copy can be replayed until expiry by someone with the authorized key.
+If removal fails, logout attempts to overwrite the signed record with an inert marker and
+rejects with the original error. Retry logout when the store recovers. If both operations
+fail, the previous login remains restorable until expiry.
+Both Node restore factories accept an optional `signal` in their options and reject on cancellation.
+An already started store operation may finish. Neither factory falls back to login on its own.
 
 ### Keeping a client-credentials session across processes (`sessionStore`)
 
@@ -904,12 +961,13 @@ It never requests a token: the only network request it makes is issuer discovery
 is then just not restorable. A store call that has not settled after 5 seconds is abandoned and
 treated as failed, so a stalled store delays a login by at most two such waits.
 `onSessionStoreError(error)` is called with the store's own error each time (a fixed `Error` when
-a record could not be sealed). A read that fails makes `restoreClientCredentials` reject with that
+a record could not be sealed). A failed read makes either restore factory reject with that
 error, and a removal that fails during `logout()` makes it reject after the in-memory session is
 gone and the `logout` event was emitted. pod-auth never puts token or key text in an error; a
 custom store must not either.
 
-**Order of store calls.** One agent's calls reach the store one at a time, in the order it issued
+**Order of store calls.** The queue includes signing and sealing in the same 5-second budget
+as the write. One agent's calls reach the store one at a time, in the order it issued
 them, and an abandoned call still runs to its end before the next one starts. So a slow write
 that lands after its 5 seconds can never land after a removal issued later: `logout()` resolves
 only once its removal has run behind that write, or rejects if that takes more than 5 seconds
@@ -922,19 +980,12 @@ provides it.
 only the agent's user can write, such as a 0700 directory of its own:
 
 - It creates the file with mode 0600, and a missing parent directory with mode 0700.
-- Several processes, or several store objects, may share the file. Every change takes a lock file
-  (`<file>.lock`, created exclusively), re-reads the file under it, writes a temporary file in the
-  same directory and renames it over the old one. Changes are applied one after another and none
-  is lost, so a logout in one process cannot be undone by a renewal in another that started
-  earlier, and a crash leaves the old file or the new one, never part of either. A change waits up
-  to 3 seconds for the lock and is then refused (reported like any store failure). A lock older
-  than 2 seconds was left by a writer that died and is taken over; a writer that finds its own
-  lock taken refuses to write.
-- On POSIX it refuses a parent directory that is a symbolic link, is owned by another user, or is
-  writable by group or others without the sticky bit. In such a directory another user could
-  replace the file between a check and its use. A sticky directory you own that others can write
-  is accepted: they cannot read or replace the session file there, but they can stop sessions
-  being stored by creating the session file or a lock file first. Prefer a 0700 directory.
+- Several processes on one machine in one PID namespace can share the file. A writer publishes
+  a populated 0700 directory at `<file>.lock` by atomic rename, re-reads the file, writes a
+  temporary file beside it and renames it into place. Readers see a whole version. Writes apply
+  in lock acquisition order. Coordinate separate agents if logout must also stop future renewals.
+- On POSIX the parent directory must be owned by the effective user, must not be a symlink and
+  must deny group and other writes, even with the sticky bit set. Use a private directory.
 - It refuses to use (rejects, without reading the contents) a symbolic link, anything but a regular
   file, a file with a second hard link, a file over 256 KiB and, on POSIX, a file with any mode bit
   outside 0600 or not owned by the effective user. An empty file is an empty store. A file system
@@ -950,22 +1001,43 @@ only the agent's user can write, such as a 0700 directory of its own:
   can rename further up; ACLs that grant more than the mode bits show are not seen; and a session
   file that is itself a bind mount cannot be renamed over, so nothing is ever stored there (mount
   the directory instead).
-- Limits of the lock. It is a file, checked and then acted on, so two rare cases remain. A writer
-  paused (suspended machine, stopped process) for more than 2 seconds between its last check and
-  its rename can write over a change another writer made meanwhile, which could put back a
-  record a logout removed. And lock age compares the lock file's time with this machine's clock:
-  a clock step of 2 seconds or more, or a file server whose clock differs by that much, makes a
-  live lock look dead or a dead one look live for a while. Do not share the file between machines
-  whose clocks differ by seconds. Anything unusual at the lock path that this store did not put
-  there (a directory, for example) is left alone, and changes are refused until it is removed.
+- A writer waits up to 3 seconds by a monotonic clock, including when it cannot verify the
+  owner. This allows a writer from an earlier version to finish. Paused writers retain their locks.
+  The filesystem must support atomic rename that refuses to replace a populated directory.
+  Automatic recovery removes only a confirmed dead owner's marker. Release retries busy
+  non-recursive directory removals twice, including Windows permission errors from open handles.
+- On Linux the marker binds the host name, machine ID when available, and PID namespace
+  in a fingerprint. A mismatch prevents a PID probe. The store needs
+  `/proc` for the boot ID, PID namespace and process start ticks. These distinguish a reused
+  PID from a live writer. Recovery across a reboot also requires a matching stable
+  `/etc/machine-id`. A Linux chroot or sandbox without these procfs entries cannot write
+  or remove sessions. On other platforms PID reuse can delay recovery. Keep the file local
+  to one machine and PID namespace.
+- **Upgrade note.** Stop older writers before switching protocols. Legacy lock files and
+  PID-only owner markers block changes until removed after confirming all writers have stopped.
+  Move files out of shared writable directories such as `/tmp` into a private directory.
+  A write sweeps matching staging directories of confirmed dead owners. Unidentified staging
+  directories can remain after a crash and contain no session data.
 - On Windows there are no POSIX modes or owners: the directory, mode and owner checks are skipped,
   links are only checked before the open, and the file inherits its directory's permissions. Keep
   it in a directory only the service account can use.
 
+**Container restart recovery.** A persistent volume can retain a lock from a stopped container.
+A restart can change the PID namespace or hostname even on the same boot. A second live
+container can look identical to this case. After the wait, the error names the lock path.
+**Stop all writers using the volume first.** Remove the indicated `<file>.lock` directory and
+retry, or create a store for the recovery operation with
+`fileSessionStore(path, { breakForeignLock: true })`.
+
+The option applies only to the first lock acquisition. It can remove one well-formed foreign
+marker that stayed unchanged for the full wait. Reads leave the option available. A live
+local owner, a malformed marker or a successor never qualifies. Resume normal operation with
+the default store. Breaking a lock while a writer is still running can lose its changes.
+
 Any other `KvStore` (the same `getItem`/`setItem`/`removeItem` shape as `storage.sessions`) works;
 it receives a plain JSON object. Protect it against writers as well as readers, and remember that
 its backups hold a usable token for anyone who also has the client secret, until the token
-expires. CID agents (`forCid`) do not persist sessions and reject a `sessionStore`.
+expires.
 
 The same Node entry exports `createNodeOidcClient`, `ServerAuthorizationState`,
 `exportServerDpopKey`, `importServerDpopKey` and `SERVER_MAX_REPLAY_BODY_BYTES` for trusted

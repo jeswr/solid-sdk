@@ -5,6 +5,7 @@
 import type { StorageClient } from "@jeswr/storage-client";
 import { describe, expect, test } from "vitest";
 import { lwsSetup } from "../../test/lws-roles-helpers.js";
+import { createAccessClient } from "../index.js";
 import { agentUrl } from "../requests-solid/http.js";
 import {
   decideLwsRequest,
@@ -12,6 +13,7 @@ import {
   type LwsRequestEntry,
   listLwsRequests,
   type RoleGrant,
+  readLwsRequest,
   setLwsGrants,
 } from "./index.js";
 import { isReservedTarget, reservedTargets } from "./lws.js";
@@ -121,6 +123,12 @@ describe("E2: advertised endpoints are compared in canonical form", () => {
       },
     }) as unknown as StorageClient;
   test.each([
+    ["https://pod.example/~/grants/", "https://pod.example/grants"],
+    ["https://pod.example/%7e/grants/", "https://pod.example/Grants/x"],
+    ["https://pod.example/~//grants/", "https://pod.example/grants/x"],
+    ["https://pod.example/~%2fgrants/", "https://pod.example/grants"],
+    ["https://pod.example/.lws/grants/", "https://pod.example/~/.LWS/grants/x"],
+    ["https://pod.example/base/~/requests/", "https://pod.example/base/requests/x"],
     ["https://pod.example/%67rants/", "https://pod.example/grants/"],
     ["https://pod.example/%67rants/", "https://pod.example/grants"],
     ["https://pod.example/grants;v=1/", "https://pod.example/grants/x"],
@@ -138,6 +146,54 @@ describe("E2: advertised endpoints are compared in canonical form", () => {
     expect(reserved).toEqual(["https://pod.example/grants"]);
     expect(isReservedTarget("https://pod.example/grantsx", reserved)).toBe(false);
     expect(isReservedTarget("https://pod.example/notes/", reserved)).toBe(false);
+    expect(isReservedTarget("https://pod.example/~name/grants", reserved)).toBe(false);
+    expect(isReservedTarget("https://pod.example/~/grants-old", reserved)).toBe(false);
+    expect(isReservedTarget("https://elsewhere.example/~/grants", reserved)).toBe(false);
+  });
+});
+
+describe("tilde aliases of advertised access services", () => {
+  test.each([
+    "grants",
+    "requests",
+  ] as const)("refuses %s aliases for grants, comments and approvals", async (kind) => {
+    const s = await setup();
+    const service = s[kind];
+    const alias = service.replace("/root/", "/root/~/");
+    const client = createAccessClient(s.options);
+    for (const target of [
+      service,
+      alias,
+      alias.slice(0, -1),
+      `${alias}item`,
+      alias.replace("~", "%7E"),
+      alias.replace("~/", "~//"),
+      alias.replace("~/", "~%2F"),
+    ]) {
+      await expect(setLwsGrants([s.target, target], [viewer], s.options)).rejects.toMatchObject({
+        code: "unsupported",
+      });
+      await expect(
+        setLwsGrants([s.target], [viewer], { ...s.options, commentsContainer: target }),
+      ).rejects.toMatchObject({ code: "unsupported" });
+      await expect(
+        client.share(target, { agent: BOB, modes: ["write"] }, {}),
+      ).rejects.toMatchObject({ code: "unsupported" });
+    }
+    expect(s.storage.listAll).not.toHaveBeenCalled();
+    expect(s.storage.create).not.toHaveBeenCalled();
+    const id = await s.ask([s.policy(), s.policy(BOB, [alias], ["read"])]);
+    const entry = await s.find(id);
+    expect(entry).toMatchObject({ status: "unreadable", reason: "reserved-target" });
+    expect(await readLwsRequest(id, s.options)).toEqual(entry);
+    await expect(decideLwsRequest(entry, { approve: true }, s.options)).rejects.toMatchObject({
+      code: "unsupported",
+    });
+    expect(s.storage.create).not.toHaveBeenCalled();
+    expect(s.storage.delete).not.toHaveBeenCalled();
+    const unrelated = `${s.storage.root}~/notes`;
+    expect((await setLwsGrants([unrelated], [viewer], s.options)).applied).toEqual([unrelated]);
+    expect((await client.grants(unrelated)).map((g) => g.agent)).toEqual([BOB]);
   });
 });
 

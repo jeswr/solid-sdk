@@ -108,7 +108,7 @@
     }
   ],
   "generated": {
-    "commit": "03229688a2695664e2dc531309fe71b26f2e5c48",
+    "commit": "be6b3922879dcddf5b4a9b533811997642375f04",
     "core": "scripted",
     "statement": "sha-256:146c2177bd0dbf84c673d6a8d62d7803fe4cfbf56ff588df03c37bd9f72c9892"
   },
@@ -194,8 +194,8 @@
       "caption": "The identity issuer's identity passport statement: The identity issuer is an accepted source for this kind of claim.",
       "gateRun": 1,
       "linked": [
-        "sha-256:27172c8f884e662674c59400fda78e22fe967379ad7a71ac0e01c77f93163099",
-        "sha-256:a39a13871f7b5343836c7c79962f1d33df44af21c025321424152cbbf4fe05c6"
+        "sha-256:49d0595c87faf49371bfd7d14a2d66633b395ae7be899c47020f879d8d0eba6f",
+        "sha-256:5729b135b4d4f20f2849ecd4a5b6c24a8af177d66f1dc1170430ceee15a6c1c8"
       ]
     },
     {
@@ -245,7 +245,7 @@
       "caption": "The identity issuer's identity passport statement: its terms allow this: use for Passport management or Ticketing; share for Passport management or Ticketing.",
       "gateRun": 1,
       "linked": [
-        "sha-256:8e8d1a4f27c908fc86c685a1cf2ed486ff81250c052626ebf3cd9ca56af05e01"
+        "sha-256:d0b26c639ec519e1f8d24dddf5159145e7a797e85d01fbf4fa05992fed3af97a"
       ]
     },
     {
@@ -292,7 +292,7 @@
       "caption": "The identity issuer's identity passport statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:446c081d612f0ee9b69a9222a55efd6fd1bb1ae1184055ddf073d35634cd17f0"
+        "sha-256:537f039786d73cc7b5ddaf5294326840fa3cb05b6933883c3834a8b7ec46590f"
       ]
     },
     {
@@ -318,7 +318,7 @@
       },
       "caption": "The identity issuer's identity passport statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:54768549142fb838617f69d102a1276fc6fbf3a7205237fef1a28620eb99edc5"
+        "sha-256:04ffd403b1c14d88759e48fe0d9205930a4c40e4cf5439ba7d98f226e38f5a90"
       ]
     },
     {
@@ -408,7 +408,7 @@
       "caption": "The traveller: Accepted, for Request the needed information only.",
       "gateRun": 1,
       "linked": [
-        "sha-256:c956f6729180ef92581114b72691dc85a309d554714de3c1d1db92f941d4aa74"
+        "sha-256:460c2b557dfae5075e3679283fb86e4c0ec670d8d55b90e246522aee3eefde4b"
       ]
     },
     {
@@ -588,7 +588,7 @@
       "caption": "The invoke message goes to The traveller’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:3042d15e4112e621b9ca11e2f7eafaf9e03f6f705a5c00b6b5f16c59336a7ccd"
+        "sha-256:a2392cf3cbc3305583477e2bfdfd0a5cd7d05c24ec7e75db592a745d4fdb07f5"
       ]
     },
     {
@@ -1012,7 +1012,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:ff87d36b6b0c295dcd02f965d5986c249c0825e0e17182608dadb1d670c297ec"
+        "sha-256:62c601b5e2b12b174f994e2c1b60973e346084573a794888b84b27c13dd6fed5"
       ]
     },
     {
@@ -1102,7 +1102,7 @@
       "caption": "The hotel: Accepted, for Attempt passport release while searching only.",
       "gateRun": 1,
       "linked": [
-        "sha-256:0fc0255e29b32992f3b88004e55ece7ce1c704afbcfb623daacb80d2e4b003ab"
+        "sha-256:5d3b14ed3df97c7181774dfa097e81f9809927063eb93779b661b4a6b25fdffb"
       ]
     },
     {
@@ -1243,7 +1243,7 @@
       "caption": "The credential is not necessary for this purpose.",
       "gateRun": 1,
       "linked": [
-        "sha-256:4ca1201555f9a78c9da1858f81de3e985ca9b123bc03f62036a9d872865ca881"
+        "sha-256:1aaedc8bd38b55f37a5f91e41e5a45c99d13254040dd60a7ab9059594b25e23f"
       ]
     }
   ],

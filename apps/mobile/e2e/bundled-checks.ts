@@ -577,6 +577,10 @@ export interface OfflineStart {
   updateScreen: boolean;
   /** The cold-start page rendered its signed-out state from the bundle. */
   startRendered: boolean;
+  /** The cold-start page links to /signin, so a first launch is no dead end (sst-94cf). */
+  signInLink: boolean;
+  /** Both pages say "You're offline. Connect to sign in." (MOB-P3 §4, sst-3b9o). */
+  offlineNotice: boolean;
 }
 
 /**
@@ -593,6 +597,8 @@ export function checkOfflineStart(value: OfflineStart): string[] {
     failures.push("A network fetch succeeded during the offline cold start");
   if (!/^\/drive\/my\/?$/.test(value.startPath) || !value.startRendered)
     failures.push("Cold start did not render the native entry page");
+  if (!value.signInLink) failures.push("The native entry page has no sign-in link");
+  if (!value.offlineNotice) failures.push("Offline cold start did not say it needs a connection");
   if (!/^\/signin\/?$/.test(value.signInPath) || !value.webIdForm)
     failures.push("Offline cold start did not reach the sign-in card");
   if (value.updateScreen) failures.push("Startup check showed the update screen");
@@ -601,11 +607,14 @@ export function checkOfflineStart(value: OfflineStart): string[] {
 
 /** Java ShareStore.sanitiseName: the name the native inbox records for a shared file. */
 export function nativeShareName(raw: string): string {
+  // Java's \s (without UNICODE_CHARACTER_CLASS) and String.trim() see only ASCII whitespace and
+  // characters <= U+0020; control characters are already '_' here, so both reduce to the space.
+  // JS \s and trim() also strip Unicode spaces (U+00A0, U+2028, U+FEFF...), which Java keeps.
   const cleaned = raw
     // biome-ignore lint/suspicious/noControlCharactersInRegex: mirrors ShareStore.sanitiseName's control-character class.
     .replace(/[\u0000-\u001f\u007f/\\]/g, "_")
-    .replace(/^[.\s]+/, "")
-    .trim();
+    .replace(/^[. ]+/, "")
+    .replace(/ +$/, "");
   const capped = cleaned.length > 255 ? cleaned.slice(0, 255) : cleaned;
   return capped.length ? capped : "shared-file";
 }
@@ -642,6 +651,25 @@ export function checkStagedShare(value: StagedShare): string[] {
 }
 
 /** Hostile share sources (another app's ungranted provider, file://, our own provider) are refused. */
+/** ShareReceiverActivity.OUTCOME_TAG: its debug builds log one fixed line per handled share. */
+export const SHARE_OUTCOME_TAG = "SuiteShareReceiver";
+
+/**
+ * Counts the receiver's outcome lines in `logcat -d -s SuiteShareReceiver:I` output. Waiting for
+ * one outcome per refused share makes the refused-share check independent of timing (sst-tp82 L6):
+ * every refused request has been handled before the inbox is read.
+ */
+export function shareOutcomes(log: string): { refused: number; stored: number } {
+  const outcome = new RegExp(
+    `[ /]${SHARE_OUTCOME_TAG}(?:\\(\\s*\\d+\\))?: share (refused|stored)\\s*$`,
+  );
+  const outcomes = log.split("\n").map((line) => outcome.exec(line)?.[1]);
+  return {
+    refused: outcomes.filter((value) => value === "refused").length,
+    stored: outcomes.filter((value) => value === "stored").length,
+  };
+}
+
 export function checkRefusedShares(
   batches: unknown,
   control: string,

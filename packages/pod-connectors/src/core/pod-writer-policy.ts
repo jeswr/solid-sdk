@@ -98,7 +98,12 @@ export async function requirePrivateDestination(
   if (verified !== true) throw new PrivateDestinationError(id);
 }
 
-/** Confirm a successful write. A refused replacement must preserve earlier records. */
+/**
+ * Confirm a successful write. A refused replacement must preserve earlier records. A refused
+ * create is deleted only under the strong ETag the write itself returned: an ETag observed later
+ * may belong to another writer's version, so without one the resource is left in place and the
+ * refusal reports `removed: false` (fail closed).
+ */
 export async function requirePrivateWriteConfirmation(
   id: string,
   writer: Pick<PodWriter, "confirmPrivateWrite" | "cleanupPrivateWrite">,
@@ -109,16 +114,13 @@ export async function requirePrivateWriteConfirmation(
   onRefusal?: (refusal: Promise<PrivateDestinationError>) => void,
 ): Promise<void> {
   const version = writeEtag == null ? {} : { etag: writeEtag };
-  let observed: string | undefined;
   try {
-    const confirmed = await writer.confirmPrivateWrite?.(url, version, (etag) => {
-      if (observed === undefined && isStrongEtag(etag)) observed = etag;
-    });
+    const confirmed = await writer.confirmPrivateWrite?.(url, version);
     if (confirmed === true) return;
   } catch {
     // Keep policy and transport errors out of the host's diagnostics.
   }
-  const etag = isStrongEtag(writeEtag) ? writeEtag : observed;
+  const etag = isStrongEtag(writeEtag) ? writeEtag : undefined;
   const refusal = Promise.resolve().then(async () => {
     let removed = false;
     if (created && isStrongEtag(etag) && writer.cleanupPrivateWrite) {

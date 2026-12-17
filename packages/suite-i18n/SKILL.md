@@ -41,7 +41,7 @@ paint already has the right direction: the persisted active account's own stored
 decides, the device key only when no account is active; it validates stored values exactly like
 `readDeviceLocale` and negotiates browser languages like `negotiateLocale`.
 
-String parameters are bidi-safe: embedded U+202A-U+202E, U+2066-U+2069 and the marks U+200E,
+String and number parameters are bidi-safe (a number is handled as its string): embedded U+202A-U+202E, U+2066-U+2069 and the marks U+200E,
 U+200F and U+061C are stripped, and a value is wrapped in FSI...PDI when it holds a
 right-to-left character (in every locale) or, in a right-to-left locale, any letter or digit.
 So in Arabic nearly every substituted value carries U+2068/U+2069, and an exact-text lookup

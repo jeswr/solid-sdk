@@ -20,7 +20,8 @@ import {
 } from "@jeswr/suite-ui/shell";
 import { OfflinePill } from "@jeswr/suite-ui/sync";
 import { useRouter } from "next/navigation";
-import { type ReactNode, Suspense, useEffect, useRef, useState } from "react";
+import { type ReactNode, Suspense, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { followsDrawerLink } from "@/components/interim-shell/suite-frame";
 import { useRoutePathname } from "@/lib/route-params";
 import { WalkthroughDock } from "@/welcome/walkthrough";
 import { AccountMenu } from "./account/account-menu";
@@ -89,6 +90,21 @@ function useRailBinding(): RailPreferencesBinding {
   };
 }
 
+const desktopQuery = "(min-width: 1024px)";
+const subscribeDesktop = (listener: () => void) => {
+  const media = window.matchMedia(desktopQuery);
+  media.addEventListener("change", listener);
+  return () => media.removeEventListener("change", listener);
+};
+/** The shell frame's own breakpoint: a modal drawer below it, a docked sidebar above. */
+function useDesktop() {
+  return useSyncExternalStore(
+    subscribeDesktop,
+    () => window.matchMedia(desktopQuery).matches,
+    () => false,
+  );
+}
+
 function Frame({
   app: slug,
   pageTitle,
@@ -121,16 +137,51 @@ function Frame({
   }, [title]);
   useRecentTitle(title);
   const [preferences, setPreferences] = useState<ShellPreferences>(defaultShellPreferences);
+  // Below 1024px the sidebar is a modal drawer whose open state lives in memory only: closing it
+  // never overwrites the saved desktop preference, and a reload never reopens it (#620 F4).
+  const desktop = useDesktop();
+  const [drawerOpen, setDrawerOpen] = useState(false);
   const previousPathname = useRef(pathname);
   useEffect(() => {
     if (previousPathname.current === pathname) return;
     previousPathname.current = pathname;
-    if (!preferences.sidebarOpen || window.matchMedia("(min-width: 1024px)").matches) return;
-    // Save the close like the sheet's own close does, so a reload doesn't reopen the drawer.
-    const closed = { ...preferences, sidebarOpen: false };
-    setPreferences(closed);
-    saveShellPreferences(closed);
-  }, [pathname, preferences]);
+    setDrawerOpen(false);
+  }, [pathname]);
+  // Query-only navigation keeps the pathname, so a link followed or a form submitted inside the
+  // drawer closes it too (#620 F3). Links take the drawer down before the route changes. A click
+  // that follows no link here (a modifier key or another button for a new tab or window, an
+  // anchor acting as a button, a link to another browsing context, a download) leaves it open.
+  // `defaultPrevented` cannot tell the rest apart: Next's Link prevents every click it routes.
+  useEffect(() => {
+    if (desktop || !drawerOpen) return;
+    const close = (event: Event) => {
+      if (!(event.target instanceof Element)) return;
+      const drawer = event.target.closest(".suite-sheet-left");
+      if (!drawer) return;
+      if (event.type === "submit") return setDrawerOpen(false);
+      const mouse = event as MouseEvent;
+      const followed = followsDrawerLink({
+        target: event.target,
+        currentTarget: drawer,
+        button: mouse.button,
+        altKey: mouse.altKey,
+        ctrlKey: mouse.ctrlKey,
+        metaKey: mouse.metaKey,
+        shiftKey: mouse.shiftKey,
+      });
+      if (!followed) return;
+      const link = event.target.closest("a[href]") as Element;
+      const context = link.getAttribute("target");
+      if ((context && context !== "_self") || link.hasAttribute("download")) return;
+      setDrawerOpen(false);
+    };
+    document.addEventListener("click", close);
+    document.addEventListener("submit", close);
+    return () => {
+      document.removeEventListener("click", close);
+      document.removeEventListener("submit", close);
+    };
+  }, [desktop, drawerOpen]);
   const railBinding = useRailBinding();
   useEffect(() => {
     try {
@@ -143,8 +194,10 @@ function Frame({
   }, []);
   if (!app) return null;
   const updateShell = (value: ShellPreferences) => {
-    setPreferences(value);
-    saveShellPreferences(value);
+    if (!desktop) setDrawerOpen(value.sidebarOpen ?? false);
+    const saved = desktop ? value : { ...value, sidebarOpen: preferences.sidebarOpen };
+    setPreferences(saved);
+    saveShellPreferences(saved);
   };
   const account = active && <AccountMenu />;
   const apps = withCreateActions(
@@ -160,7 +213,7 @@ function Frame({
         skipLink={false}
         characterShortcuts={characterKeys}
         pageTitle={pageTitle}
-        preferences={preferences}
+        preferences={desktop ? preferences : { ...preferences, sidebarOpen: drawerOpen }}
         onPreferencesChange={updateShell}
         rail={
           <AppRail

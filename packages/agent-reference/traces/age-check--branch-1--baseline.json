@@ -70,8 +70,9 @@
     }
   ],
   "generated": {
-    "commit": "663263df678f242a97b3e8141be622495b8ad72d",
-    "core": "scripted"
+    "commit": "be6b3922879dcddf5b4a9b533811997642375f04",
+    "core": "scripted",
+    "statement": "sha-256:b6a12296967c02dce3322689bedf6c2fd562eb261289584a7283c18372fd9834"
   },
   "standIns": [
     {
@@ -151,8 +152,8 @@
       "caption": "The identity issuer's identity document statement: The identity issuer is an accepted source for this kind of claim.",
       "gateRun": 1,
       "linked": [
-        "sha-256:9f05a601a2c88914f7bf5a08e3e4ea20697cf7b38aa95c982d68dfb09b0f3fbf",
-        "sha-256:f2f6b0af37d27bb1224707049c51af0673c1e11abe8b4952d2d58bb0e5b5b33c"
+        "sha-256:4b9807b6b93719ca2fd245de995e4252074a677ffb8ab37e64e9a29a1598daba",
+        "sha-256:3cfb923fe3334438ce534e52960604c1adcb160fd84aaa0d0e292b64260cf389"
       ]
     },
     {
@@ -202,7 +203,7 @@
       "caption": "The identity issuer's identity document statement: its terms allow this: use for Identity management; share for Identity management.",
       "gateRun": 1,
       "linked": [
-        "sha-256:5443c305820516ca3a36f5eecba76dab1f01caf9dd0872cbacd193dd92fb4afb"
+        "sha-256:0a2c6b5988297368cb536c2a15f4c9ba99d1a82af7fddda4c5b0b9e811d206cf"
       ]
     },
     {
@@ -249,7 +250,7 @@
       "caption": "The identity issuer's identity document statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:027724ec51a3ebebfe212f0d088a4a14729df55584d3adc68be57f243343788c"
+        "sha-256:b0e613e9771f28866b2dee71e1c6d0e9b6ccc49032e47a95c1024ae12d17fe5c"
       ]
     },
     {
@@ -275,7 +276,7 @@
       },
       "caption": "The identity issuer's identity document statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:7faeb8e6120d3f22ce3fe80667688df13c147a6264dbdc265a09ce0b925facc5"
+        "sha-256:49a088f2ccc4e49aa1659fbf90c7dbe26f215baa9117d3b7ec9a649f7f4385a6"
       ]
     },
     {
@@ -365,7 +366,7 @@
       "caption": "The customer: Accepted, for Request the needed information only.",
       "gateRun": 1,
       "linked": [
-        "sha-256:fb871390cf9062bf41ae44248910291b331d8b61892f660235ea7054ef9ad783"
+        "sha-256:557b045b6680deceb9e0021037686de35f15e5eb52bda055116ecffbf5a5e972"
       ]
     },
     {
@@ -545,7 +546,7 @@
       "caption": "The invoke message goes to The customer’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:6df493036883a4cecc2115cd9c9de5567e1297a1ead81fcdba4d0a4d47c63290"
+        "sha-256:20dc5d5569a48c1cb8f6e43192298ebde14cc6157a3c9232421750756220a864"
       ]
     },
     {
@@ -965,7 +966,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:b25b6478ed20abea043865ef517b3ffa8544a9641806261fb9dfa92cc72489c6"
+        "sha-256:225286b0da67f6665c084b14baf16b2abd836ba04cdd444bb778c049c3e4bbfc"
       ]
     },
     {
@@ -1055,7 +1056,7 @@
       "caption": "The merchant: Accepted, for Proving age to buy something only.",
       "gateRun": 1,
       "linked": [
-        "sha-256:4f41d7ca6ccd1e7996ef6f3b9bd919ddd50d3176c3b8728d5a1ec2e77c372631"
+        "sha-256:4b78f87e04c9680bb65d575867753af6fa4ba809a636cba34a06dbda2473d5b2"
       ]
     },
     {
@@ -1196,7 +1197,7 @@
       "caption": "The credential is not necessary for this purpose.",
       "gateRun": 1,
       "linked": [
-        "sha-256:5c755e2043f5c6d779cebe93d3bc9cd543242a062bf52e71bb978d6cd40b2e17"
+        "sha-256:27b91dd2fa0974b4a897c51875aa58763c57675c22db2cd7d8af1888101a619e"
       ]
     }
   ],

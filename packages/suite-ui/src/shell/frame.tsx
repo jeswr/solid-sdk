@@ -106,6 +106,10 @@ export function ShellFrame({
           : null;
   const sidebarExpanded = desktop ? sidebarOpen : narrowSheet === "sidebar";
   const detailsExpanded = desktop ? detailsOpen : narrowSheet === "details";
+  // A drawer the person closed (Escape, overlay, close button, toggle) returns focus to its
+  // toggle. One closed by navigation (a link inside it, or the app on a route change) sends focus
+  // to the new page instead, so keyboard users are not pulled back to the toggle (#620 F2).
+  const drawerClosedByPerson = useRef(false);
   const setSidebar = (open: boolean) => {
     if (!desktop && detailsOpen) details?.onOpenChange?.(false);
     onPreferencesChange({
@@ -115,6 +119,8 @@ export function ShellFrame({
     });
   };
   const setDetails = (open: boolean) => {
+    // Swapping the drawer for the details sheet is the person's choice, not navigation.
+    if (!desktop && sidebarOpen) drawerClosedByPerson.current = true;
     details?.onOpenChange?.(open);
     onPreferencesChange({
       ...preferences,
@@ -122,7 +128,10 @@ export function ShellFrame({
       ...(!desktop && sidebarOpen ? { sidebarOpen: false } : {}),
     });
   };
-  const toggleSidebar = () => setSidebar(!sidebarExpanded);
+  const toggleSidebar = () => {
+    drawerClosedByPerson.current = sidebarExpanded;
+    setSidebar(!sidebarExpanded);
+  };
   const toggleDetails = () => setDetails(!detailsExpanded);
   const restoreFocus = useCallback(
     (label: string) =>
@@ -254,10 +263,17 @@ export function ShellFrame({
             <ShellSheet
               id={sidebarId}
               open={narrowSheet === "sidebar"}
-              onOpenChange={setSidebar}
+              onOpenChange={(open) => {
+                drawerClosedByPerson.current = !open;
+                setSidebar(open);
+              }}
               side="left"
               title={sidebar.label}
-              restoreFocus={() => restoreFocus("Toggle sidebar")}
+              restoreFocus={() => {
+                if (drawerClosedByPerson.current) restoreFocus("Toggle sidebar");
+                else frame.current?.querySelector<HTMLElement>("#main-content")?.focus();
+                drawerClosedByPerson.current = false;
+              }}
             >
               <SidebarNav
                 {...sidebar}

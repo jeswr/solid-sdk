@@ -336,10 +336,40 @@ describe("deriveFeatures: one case per ADR-002 mapping row", () => {
       evidence: "header:Link",
       detail: { model: "acp" },
     });
-    expect(deriveFeatures(solid(), probe({ aclLink: `${SOLID_ROOT}.acl` })).accessControl).toEqual({
+    const acl = (aclLinkType?: "acr" | "acl" | "unverified" | "ambiguous") =>
+      deriveFeatures(
+        solid(),
+        probe({
+          aclLink: `${SOLID_ROOT}.acl`,
+          wacAllow: { user: ["read"], public: [] },
+          ...(aclLinkType && { aclLinkType }),
+        }),
+      ).accessControl;
+    expect(acl("acl")).toEqual({
       state: "available",
       evidence: "header:Link",
       detail: { model: "wac" },
+    });
+    // sst-2c9b: a rel="acl" target that answered as an ACP ACR (CSS 7.2) is ACP.
+    expect(acl("acr")).toEqual({
+      state: "available",
+      evidence: "header:Link",
+      detail: { model: "acp" },
+    });
+    // The classification only adds certainty: an unverified or unclassified single rel="acl"
+    // keeps the WAC reading it always had.
+    for (const type of ["unverified", undefined] as const) {
+      expect(acl(type)).toEqual({
+        state: "available",
+        evidence: "header:Link",
+        detail: { model: "wac" },
+      });
+    }
+    // Several distinct rel="acl" targets decide no model, and WAC-Allow does not settle them.
+    expect(acl("ambiguous")).toEqual({
+      state: "unknown",
+      evidence: "header:Link",
+      detail: { model: "none" },
     });
     expect(
       deriveFeatures(solid(), probe({ wacAllow: { user: ["read"], public: [] } })).accessControl,

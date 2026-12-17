@@ -1,7 +1,11 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 import { extractMediaType, RdfFetchError, SUPPORTED_RDF_MEDIA_TYPES } from "@jeswr/fetch-rdf";
-import { assertWithinPodScope } from "@jeswr/guarded-fetch";
+import {
+  assertWithinPodScope,
+  ResponseBodyLimitError,
+  readBoundedText,
+} from "@jeswr/guarded-fetch";
 import { wacUserAllow } from "@jeswr/storage-client";
 import { NS } from "@jeswr/suite-vocab";
 import type { Term } from "@rdfjs/types";
@@ -10,6 +14,7 @@ import { classificationForType, classifySubject } from "../../lib/model/classify
 import { type DomainItem, nameFromUrl } from "../../lib/model/discovery";
 import {
   inStorage,
+  JSON_LD_MAX_BYTES,
   parseResource,
   primarySubject,
   readResource,
@@ -62,8 +67,23 @@ export async function readItem(
   if (!response.ok) throw new ItemReadError(response.status);
   const contentType = response.headers.get("content-type") ?? "text/turtle";
   const binary = !SUPPORTED_RDF_MEDIA_TYPES.some((type) => type === extractMediaType(contentType));
-  const bytes = new Uint8Array(await response.arrayBuffer());
-  const body = binary ? bytes : new TextDecoder().decode(bytes);
+  // An RDF body is streamed under the same byte cap as every other Home RDF read (fetchRdf's
+  // default), so an oversized document is refused before it is buffered whole. Binary files are
+  // still read whole: capping them changes which files open and needs a product limit.
+  let body: string | Uint8Array<ArrayBuffer>;
+  let size: number;
+  if (binary) {
+    body = new Uint8Array(await response.arrayBuffer());
+    size = body.byteLength;
+  } else {
+    try {
+      body = await readBoundedText(response, JSON_LD_MAX_BYTES, signal);
+    } catch (error) {
+      if (error instanceof ResponseBodyLimitError) throw new ItemReadError(413);
+      throw error;
+    }
+    size = new TextEncoder().encode(body).byteLength;
+  }
   const dataset = binary
     ? (await readResource(session.fetch, new URL(".", target).href, signal)).dataset
     : await parseResource(body as string, contentType, target);
@@ -89,7 +109,7 @@ export async function readItem(
     ...(binary ? { binary: true } : {}),
     contentType,
     writable: canWrite(target, session.storageUrl, response.headers.get("wac-allow")),
-    size: bytes.byteLength,
+    size,
   };
 }
 /**

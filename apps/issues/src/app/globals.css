@@ -92,7 +92,8 @@
   --accent-foreground: oklch(0.43 0.09 75);
   --destructive: oklch(0.55 0.22 27);
   --border: oklch(0.875 0.012 85);
-  --input: oklch(0.875 0.012 85);
+  /* Control boundaries: at least 3:1 against background, card, popover and muted. */
+  --input: oklch(0.6 0.012 85);
   --ring: oklch(0.33 0.08 277);
   --chart-1: oklch(0.45 0.13 277);
   --chart-2: oklch(0.58 0.12 155);
@@ -136,7 +137,7 @@
   --accent-foreground: oklch(0.85 0.1 85);
   --destructive: oklch(0.7 0.18 22);
   --border: oklch(0.38 0.03 275);
-  --input: oklch(0.42 0.032 275);
+  --input: oklch(0.56 0.032 275);
   --ring: oklch(0.79 0.09 275);
   --chart-1: oklch(0.75 0.1 275);
   --chart-2: oklch(0.72 0.13 155);

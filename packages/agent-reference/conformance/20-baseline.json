@@ -1,5 +1,5 @@
 {
-  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol; AUTHORED-BY Codex GPT-6; AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-09); AUTHORED-BY Claude Opus 5.5 (Brief 60-38); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b); AUTHORED-BY Claude Opus 5.5 (Brief 60-36); AUTHORED-BY Codex GPT-6 (Brief 60-38f)",
+  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol; AUTHORED-BY Codex GPT-6; AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-09); AUTHORED-BY Claude Opus 5.5 (Brief 60-38); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b); AUTHORED-BY Claude Opus 5.5 (Brief 60-36); AUTHORED-BY Codex GPT-6 (Brief 60-38f); AUTHORED-BY Claude Fable 5.2 (Brief 70d)",
   "schema": "agent-conformance/0.1",
   "document": "20-baseline.md",
   "requirements": [
@@ -37,7 +37,7 @@
         "mortgage-core--transport-direct-http-live.json"
       ],
       "reasons": [],
-      "note": "All nine required scenarios pass with published baseline traces and mortgage-core also runs over live direct HTTP, but no test or trace shows that ordinary ledger entries are signed as the local-ledger profile requires."
+      "note": "Runs of all nine required scenarios equal their published baseline outlines and mortgage-core also runs over live direct HTTP, which is partial evidence for the engine part only: the expectations are not independently reviewed, no test applies the ordering assertion or the outcome table, mortgage-main--baseline breaks the ordering assertion, the nine traces record one commit that no claim binds to their digests (CF-12a), which configuration the nine are required under is open (30-profile-mortgage.md, first open question), and no test or trace shows that ordinary ledger entries are signed as the local-ledger profile requires."
     },
     {
       "id": "BL-2",
@@ -202,6 +202,19 @@
       "traces": ["mortgage-main--transport-email.json"],
       "reasons": [],
       "note": "Every footer uses the same fixed HTTPS anchor and its HTML contains no remote-fetch elements."
+    },
+    {
+      "id": "BL-14",
+      "status": "partly",
+      "code": [
+        "src/profile/configurations.ts",
+        "src/suites/public-read.ts",
+        "src/gates/inbound.ts"
+      ],
+      "tests": ["test/anonymous.test.ts", "test/runtime-graph-ingress.test.ts"],
+      "traces": ["mortgage-main--baseline.json", "mortgage-main--identity-anonymous.json"],
+      "reasons": [],
+      "note": "The public read configuration lists describe and invoke as the kinds that may arrive without a proof and the baseline lists none, but the published configuration description does not state the list, the integrity result is recorded as intact because the registry version public-read/0.1 pins lacks unsigned-public-request (a recorded Pass code needs no message context), and the direct-http binding rejects every message without a proof."
     }
   ]
 }

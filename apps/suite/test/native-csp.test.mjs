@@ -1,12 +1,12 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
 import { createHash } from "node:crypto";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import { checkNative } from "../scripts/check-native.mjs";
-import { addCsp, assertCspHashes, writeCsp } from "../scripts/csp-hashes.mjs";
+import { addCsp, assertCspHashes, wasmModule, writeCsp } from "../scripts/csp-hashes.mjs";
 import { nativeSettings } from "../scripts/native-settings.mjs";
 
 const inline = 'self.__next_f.push([1,"Flight data"]);';
@@ -88,6 +88,9 @@ it("checks all exported pages, fixture markers and the actual byte budget", asyn
     await writeFile(join(root, "index.html"), html);
     await writeFile(join(root, "404.html"), "<html><head></head><body>404</body></html>");
     await writeFile(join(root, "chunk.js"), "safe");
+    await expect(writeCsp(root)).rejects.toThrow("drop 'wasm-unsafe-eval'");
+    await mkdir(join(root, "_next/static/media"), { recursive: true });
+    await writeFile(join(root, "_next/static/media/sparq_wasm_bg.0a1b2c3d.wasm"), "wasm");
     await writeCsp(root);
     const output = await readFile(join(root, "index.html"), "utf8");
     expect(output).toContain("Content-Security-Policy");
@@ -140,4 +143,46 @@ it("hashes the suite's pre-hydration language script like any other inline scrip
   const result = addCsp(`<html><head><script>${body}</script></head><body></body></html>`);
   expect(result).toContain(`'sha256-${createHash("sha256").update(body).digest("base64")}'`);
   expect(() => assertCspHashes(result)).not.toThrow();
+});
+
+// AUTHORED-BY Claude Opus 5.5
+it.each([
+  ["script-src", "'unsafe-eval'"],
+  ["script-src", "'UNSAFE-INLINE'"],
+  ["script-src", "'unsafe-hashes'"],
+  ["script-src-elem", "'unsafe-inline'"],
+  ["Script-Src-Attr", "'Unsafe-Eval'"],
+])("rejects a policy whose %s allows %s, whatever the hashes say", (directive, keyword) => {
+  const result = addCsp(html);
+  const policy = /content="([^"]*)"/.exec(result)?.[1] ?? "";
+  const unsafe = result.replace(policy, `${policy}; ${directive} ${keyword}`);
+  expect(() => assertCspHashes(unsafe)).toThrow("Unsafe script keyword");
+  // 'wasm-unsafe-eval' only allows WebAssembly compilation and stays accepted.
+  expect(() => assertCspHashes(result)).not.toThrow();
+});
+
+it("checks default-src for unsafe keywords and requires exactly one script-src", () => {
+  const result = addCsp(html);
+  expect(() => assertCspHashes(result)).not.toThrow();
+  expect(() =>
+    assertCspHashes(result.replace("default-src 'none'", "Default-Src 'Unsafe-Inline'")),
+  ).toThrow("Unsafe script keyword in default-src");
+  const script = /script-src [^;]+; /.exec(result)?.[0] ?? "";
+  expect(script).not.toBe("");
+  expect(() => assertCspHashes(result.replace(script, ""))).toThrow("exactly one script-src");
+  expect(() => assertCspHashes(result.replace(script, `${script}${script}`))).toThrow(
+    "exactly one script-src",
+  );
+  // script-src-elem and script-src-attr are separate directives, not a second script-src.
+  expect(result).toContain("script-src-attr 'none'");
+});
+
+it("keeps 'wasm-unsafe-eval' tied to the sparq_wasm_bg module", () => {
+  for (const path of [
+    "/www/_next/static/media/sparq_wasm_bg.1b2c.wasm",
+    "C:\\www\\sparq_wasm_bg.wasm",
+  ])
+    expect(wasmModule.test(path)).toBe(true);
+  for (const path of ["/www/other_bg.wasm", "/www/sparq_wasm_bg.js", "/sparq_wasm_bg/x.wasm"])
+    expect(wasmModule.test(path)).toBe(false);
 });

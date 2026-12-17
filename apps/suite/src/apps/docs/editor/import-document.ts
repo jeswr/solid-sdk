@@ -135,7 +135,7 @@ export async function importDocument(
       "prosemirror",
     );
     doc.getMap("document").set("instanceId", stored.data.instanceId);
-    mirror = incarnationMirror(stored, stored.data.updateLog as string);
+    mirror = incarnationMirror(stored, stored.data.updateLog as string, session.webId);
     const local = new IndexeddbPersistence(mirror, doc);
     const expected = stored;
     const provider = new SolidPersistence({

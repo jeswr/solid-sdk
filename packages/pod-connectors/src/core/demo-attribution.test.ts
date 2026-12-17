@@ -1,6 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 import { DEMO_CONNECTOR, NS } from "@jeswr/suite-vocab";
-import { DataFactory, Store } from "n3";
+import { DataFactory, Store, Writer } from "n3";
 import { describe, expect, it } from "vitest";
 import { IntegrationSyncError } from "./errors.js";
 import { fixtureFetch } from "./fixture-fetch.js";
@@ -66,6 +66,7 @@ function setup() {
     ids: string[],
     writeMode?: NormalisedDoc["writeMode"],
     carried: string[] = [],
+    declare = true,
   ) {
     return runImport({
       adapter: {
@@ -84,7 +85,7 @@ function setup() {
             forClass: CLASSES.MusicRecording,
             dataset,
             writeMode,
-            carriedForward: carried.map(subject),
+            ...(declare ? { carriedForward: carried.map(subject) } : {}),
           });
           return {};
         },
@@ -193,6 +194,65 @@ describe("demo attribution", () => {
     expect(marked("demo")).toBe(true);
   });
 
+  // Review dec16-L6 finding 1: a stored subject without attribution is not evidence of live
+  // data (it may be demo data written before the marker shipped), so only a declared
+  // carriedForward subject escapes the mark.
+  it.each([
+    "replace",
+    "merge",
+  ] as const)("marks an undeclared unattributed subject re-emitted unchanged (%s)", async (writeMode) => {
+    const { run, marked, item, pod, url } = setup();
+    // Unmarked data as a pre-marker demo run (or an unknown writer) would have left it.
+    await run("live", ["old"]);
+    expect(marked("old")).toBe(false);
+    await run("demo", ["demo"], writeMode, ["old"], false);
+    expect(item("old").name).toBe("old");
+    expect(marked("old")).toBe(true);
+    expect(marked("demo")).toBe(true);
+    expect(pod.dataset(url).match(DataFactory.namedNode(DEMO_CONNECTOR.iri)).size).toBe(1);
+  });
+
+  it("marks an unattributed subject whose stored activity is a demo run", async () => {
+    const { run, marked, item, pod, url } = setup();
+    await run("demo", ["old"]);
+    // Strip the marker, leaving the demo run's prov:wasGeneratedBy in place.
+    const stored = pod.dataset(url);
+    const attributed = [
+      ...stored.match(null, DataFactory.namedNode("http://www.w3.org/ns/prov#wasAttributedTo")),
+    ];
+    expect(attributed.length).toBeGreaterThan(0);
+    for (const quad of attributed) stored.delete(quad);
+    const body = new Writer({ format: "text/turtle" }).quadsToString([...stored]);
+    const put = await pod.fetch(url, {
+      method: "PUT",
+      headers: { "content-type": "text/turtle" },
+      body,
+    });
+    expect(put.ok).toBe(true);
+    expect(marked("old")).toBe(false);
+    // The stored subject still names the demo run that generated it.
+    expect(item("old").generatedBy.size).toBe(1);
+    await run("demo", [], "replace", ["old"], false);
+    expect(marked("old")).toBe(true);
+  });
+
+  it("keeps a declared carried-forward live subject unmarked across demo runs", async () => {
+    const { run, marked } = setup();
+    await run("live", ["live"]);
+    await run("demo", ["demo"], "replace", ["live"]);
+    await run("demo", ["demo"], "replace", ["live"]);
+    expect(marked("live")).toBe(false);
+    expect(marked("demo")).toBe(true);
+  });
+
+  it("keeps marking a previously marked subject re-emitted unchanged", async () => {
+    const { run, marked } = setup();
+    await run("demo", ["demo"]);
+    expect(marked("demo")).toBe(true);
+    await run("demo", [], "replace", ["demo"], false);
+    expect(marked("demo")).toBe(true);
+  });
+
   it("marks only new demo items when merging after live data", async () => {
     const { run, marked, item } = setup();
     await run("live", ["live"]);
@@ -274,6 +334,9 @@ describe("demo attribution", () => {
     { iri: "https://source.example/<agent>", label: "Sample" },
     { iri: "https://user@source.example/agent", label: "Sample" },
     { iri: "https://:password@source.example/agent", label: "Sample" },
+    // Admitted by the pattern but not a WHATWG URL: the typed refusal, never a TypeError.
+    { iri: "https://[x", label: "Sample" },
+    { iri: "https://source.example:99999/agent", label: "Sample" },
     { iri: "https://source.example/agent", label: "" },
     { iri: "https://source.example/agent", label: "  " },
     { iri: "https://source.example/agent", label: undefined as unknown as string },
@@ -288,6 +351,28 @@ describe("demo attribution", () => {
     await expect(runImport({ adapter, mode: "demo", podWriter: writer })).resolves.toMatchObject({
       mode: "demo",
     });
+  });
+
+  // Review dec16-L6 finding 2: older WebViews (iOS 16) have no URL.parse.
+  it("validates the demo agent without URL.parse", async () => {
+    const parse = Object.getOwnPropertyDescriptor(URL, "parse");
+    Reflect.deleteProperty(URL, "parse");
+    try {
+      const { writer } = setup();
+      await expect(
+        runImport({
+          adapter,
+          mode: "demo",
+          podWriter: writer,
+          demoAgent: { iri: "https://[x", label: "Sample" },
+        }),
+      ).rejects.toThrow(IntegrationSyncError);
+      await expect(
+        runImport({ adapter, mode: "demo", podWriter: writer, demoAgent: agent }),
+      ).resolves.toMatchObject({ mode: "demo" });
+    } finally {
+      if (parse) Object.defineProperty(URL, "parse", parse);
+    }
   });
 
   it("snapshots a custom agent before awaiting Pod reads", async () => {

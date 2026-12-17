@@ -159,7 +159,12 @@ describe("protocol and RDF boundaries", () => {
     const pod = buildPod();
     pod.seed(ID, accessRequestTurtle(ID).replaceAll(CONTACTS_CLASS, `${legacy}DataClass`));
     pod.seed(INDEX, reg(ALICE).replaceAll(CONTACTS_CLASS, ACCM.DataClass));
-    expect((await listRequests(opts(pod)))[0]).toMatchObject({ dataTypes: [ACCM.DataClass] });
+    expect((await listRequests(opts(pod)))[0]).toMatchObject({
+      dataTypes: [ACCM.DataClass],
+      declaredDataTypes: [ACCM.DataClass],
+      targets: [],
+      modesByTarget: { [`${legacy}DataClass`]: ["read"] },
+    });
     expect((await decide({ id: ID }, { approve: true }, opts(pod))).status).toBe("approved");
   });
 

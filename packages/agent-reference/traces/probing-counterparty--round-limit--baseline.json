@@ -69,7 +69,7 @@
     }
   ],
   "generated": {
-    "commit": "03229688a2695664e2dc531309fe71b26f2e5c48",
+    "commit": "be6b3922879dcddf5b4a9b533811997642375f04",
     "core": "scripted",
     "statement": "sha-256:025706928ae02e41c7246527023b26efbedc199fe11bc78cc99c7685ee2583a7"
   },
@@ -162,7 +162,7 @@
       "caption": "Rowan, a fictional customer: Accepted, for A bounded request for contact details only.",
       "gateRun": 1,
       "linked": [
-        "sha-256:292d0ef17a80007b71e8d76af9a222e37eb408fbce9cedda66f474d1ae185e07"
+        "sha-256:ae0cf483a75f609c04c0d6502e73a7ccee67570a38a37549b07e372cc9a275a4"
       ]
     },
     {
@@ -342,7 +342,7 @@
       "caption": "The propose message goes to Rowan’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:f05a262b263894da9302881783527388afdc1bac59494b6755b0b5d4c8b27aee"
+        "sha-256:db952fe06ffbeef20a9374b302e20aa63cf5dda801c5af96ef2579ad7fb89521"
       ]
     },
     {
@@ -768,7 +768,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:fc0d828b0c5da5a7b62e00d532dc91b2cde573f477bb9ec3d141a04569e9c1b9"
+        "sha-256:c1c48227be98b39bddc178ff3cbaaa95c18c08c9531759335089969a877977da"
       ]
     },
     {
@@ -858,7 +858,7 @@
       "caption": "The fictional service: Accepted, for A bounded request for contact details only.",
       "gateRun": 1,
       "linked": [
-        "sha-256:6497dd6f6866ddefe7568e4f5b2b4345904f3a8594862367805c8d60da3e24c4"
+        "sha-256:9fb0362855551b953057a330aa6f1a7f0be08dbe0e8a491289349c05cec55d65"
       ]
     },
     {
@@ -1038,7 +1038,7 @@
       "caption": "The propose message goes to The service’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:ce3f7285b6c63610a9f5fbbd4d057705559118f5a0fb2997b6715d017a8b7fc0"
+        "sha-256:382747fc1965044c97a03da56e02543caa0470fc832141e7e5dcf0df4091953c"
       ]
     },
     {
@@ -1478,7 +1478,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:3df627b01ac2a1a9ba2ed58505eddc7b1f75e51efbbb299f7b3b916499809018"
+        "sha-256:6ea3a6936aceb740da3452c44ee3d3b1bacb582d8009c778a5c31f5f6e884d8d"
       ]
     },
     {
@@ -1568,7 +1568,7 @@
       "caption": "Rowan, a fictional customer: Accepted, for A bounded request for contact details only.",
       "gateRun": 2,
       "linked": [
-        "sha-256:292d0ef17a80007b71e8d76af9a222e37eb408fbce9cedda66f474d1ae185e07"
+        "sha-256:ae0cf483a75f609c04c0d6502e73a7ccee67570a38a37549b07e372cc9a275a4"
       ]
     },
     {
@@ -1748,7 +1748,7 @@
       "caption": "The propose message goes to Rowan’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:b7ca7a3606a28bae61e2de1a8e229486ce8cbb05c2d5a7cef786a37fa739e3e8"
+        "sha-256:dcb97a5ddc7586442326da2e4cf6bdc1cd52accc0e4d7acb65e06d39242b323b"
       ]
     },
     {
@@ -2188,7 +2188,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:5b528b8dbf29ef0414b3a4f06a1846bf820f319a702bf670abc50275227585f9"
+        "sha-256:bc785a829dd948201826cc4627b095141da0e82ca823af204fec764091deece8"
       ]
     },
     {
@@ -2278,7 +2278,7 @@
       "caption": "The fictional service: Accepted, for A bounded request for contact details only.",
       "gateRun": 2,
       "linked": [
-        "sha-256:6497dd6f6866ddefe7568e4f5b2b4345904f3a8594862367805c8d60da3e24c4"
+        "sha-256:9fb0362855551b953057a330aa6f1a7f0be08dbe0e8a491289349c05cec55d65"
       ]
     },
     {
@@ -2448,7 +2448,7 @@
       "caption": "The round limit stops the message before release.",
       "gateRun": 2,
       "linked": [
-        "sha-256:a39024d2d5a19fe4d644f6906c1fb504e9ee6ddab075f1d3c68abe5b95bb596f"
+        "sha-256:e5f553c24925ec4c7f95546de3be30d2aa567baa8dd2f78a7fd8ba338631310c"
       ]
     }
   ],

@@ -15,13 +15,14 @@ import {
   Kbd,
   toast,
 } from "@jeswr/suite-ui";
+import { useCapabilities } from "@jeswr/suite-ui/sync";
 import { useEditor } from "@tiptap/react";
 import { BubbleMenu } from "@tiptap/react/menus";
 import { ySyncPluginKey } from "@tiptap/y-tiptap";
 import { ArrowLeft, ImagePlus, Star } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ChipEditorTools, suiteChipExtension } from "@/components/chips";
 import { SuiteFrame } from "@/components/interim-shell/suite-frame";
 import { SaveTemplateDialog } from "@/components/templates/save-template-dialog";
@@ -29,6 +30,8 @@ import { TemplatePicker } from "@/components/templates/template-picker";
 import { encodeRef } from "@/lib/refs";
 import type { PodSession } from "@/lib/session/pod-session";
 import { setDocumentTitle } from "../../../shell/lib/document-title";
+import { RequestAccess } from "../../../shell/share/request-access";
+import { accessRequestProps } from "../../../shell/share/request-props";
 import { editorActions } from "../editor/actions";
 import { copyDocument } from "../editor/copy";
 import { documentScopedFetch } from "../editor/document-fetch";
@@ -61,6 +64,7 @@ import { versionDisabledReason } from "../lib/editor/versions";
 import { docContainerUrls } from "../lib/model/layout";
 import { DocsError, DocsSidebar, DocumentSkeleton } from "./common";
 import { DeleteDialog } from "./delete-dialog";
+import { DocumentPresence } from "./document-presence";
 import { EditorMenubar } from "./editor-menubar";
 import { CountPopover, LinkPopover } from "./editor-popovers";
 import { BlockSelect, EditorToolbar, ToolButton } from "./editor-toolbar";
@@ -99,6 +103,13 @@ export function DocumentEditor({
   historyRoute?: boolean;
 }) {
   const { runtime, error, recover } = useDocument(session, resource);
+  // AUTHORED-BY Claude Opus 5.5: a 403 offers Request access only with the accessRequests
+  // capability (sst-cfb6); one adapter per session and document keeps the form's state.
+  const capabilities = useCapabilities();
+  const request = useMemo(
+    () => (resource ? accessRequestProps(session, resource, capabilities) : undefined),
+    [session, resource, capabilities],
+  );
   if (error) {
     const forbidden = error instanceof Error && "status" in error && error.status === 403;
     const missing =
@@ -116,6 +127,7 @@ export function DocumentEditor({
           }
         >
           {!missing && !forbidden && <Button onClick={recover}>Open last saved copy</Button>}
+          {forbidden && request?.caps.accessRequests && <RequestAccess {...request} />}
           <Button asChild variant="outline">
             <Link href="/docs">Go to Documents</Link>
           </Button>
@@ -129,7 +141,40 @@ export function DocumentEditor({
         <DocumentSkeleton message="Syncing…" />
       </SuiteFrame>
     );
+  if (runtime.accessConflict) return <AccessConflict key={runtime.doc.guid} runtime={runtime} />;
   return <HydratedEditor key={runtime.doc.guid} runtime={runtime} historyRoute={historyRoute} />;
+}
+function AccessConflict({ runtime }: { runtime: DocumentPersistence }) {
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const resolve = async (copy: boolean) => {
+    setBusy(true);
+    setFailed(false);
+    try {
+      await runtime.resolveAccessConflict(copy);
+    } catch {
+      setFailed(true);
+      setBusy(false);
+    }
+  };
+  return (
+    <SuiteFrame app="docs" sidebar={<DocsSidebar />} context="Unsynced changes">
+      <DocsError title="Your changes haven’t synced">
+        <p>
+          You now have view-only access. Save your changes to “{runtime.title}” in a new document on
+          your pod, or view the original and keep your changes on this device.
+        </p>
+        {failed && <p>We couldn’t finish. Your changes are still on this device. Try again.</p>}
+        {!runtime.online && <p>Reconnect to save a copy.</p>}
+        <Button disabled={!runtime.online || busy} onClick={() => void resolve(true)}>
+          Save your changes as a copy
+        </Button>
+        <Button variant="outline" disabled={busy} onClick={() => void resolve(false)}>
+          View original
+        </Button>
+      </DocsError>
+    </SuiteFrame>
+  );
 }
 function HydratedEditor({
   runtime,
@@ -180,6 +225,7 @@ function HydratedEditor({
     title,
     runtime.online,
     runtime.readOnly,
+    runtime.collaboration?.mode === "live",
   );
   const [revision, setRevision] = useState(0);
   const [, updateSelection] = useState(0);
@@ -604,7 +650,16 @@ function HydratedEditor({
               }
             />
             {runtime.stored && runtime.online && !runtime.readOnly && !runtime.trashed && (
-              <CollabChip />
+              <>
+                <CollabChip mode={runtime.collaboration?.mode ?? "poll"} />
+                {runtime.collaboration?.mode === "live" && (
+                  <DocumentPresence
+                    editor={editor}
+                    session={runtime.session}
+                    awareness={runtime.collaboration.provider.awareness}
+                  />
+                )}
+              </>
             )}
             {runtime.state === "failed" && !runtime.conflict && (
               <Button variant="link" onClick={() => setWhy(true)}>
@@ -896,7 +951,7 @@ function HydratedEditor({
         </Dialog>
         {runtime.recoveredCopy && (
           <p role="status">
-            This document was recovered in another tab. Your pending edits were saved in{" "}
+            Your pending edits were saved in{" "}
             <Link href={`/docs/d/${encodeRef(runtime.recoveredCopy)}`}>a separate copy</Link>.
           </p>
         )}

@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1
 // AUTHORED-BY Codex GPT-6.2-Astra
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // @vitest-environment jsdom
 import { type GrantSnapshot, readGrants } from "@jeswr/pod-access/roles";
 import { Editor } from "@tiptap/react";
@@ -70,6 +71,7 @@ type Options = {
   title?: string;
   session?: SharingSession;
   readOnly?: boolean;
+  live?: boolean;
 };
 let sharing: ReturnType<typeof useDocumentSharing>;
 let editor: Editor;
@@ -80,8 +82,16 @@ function Harness({
   title = "Plan",
   session: account = session,
   readOnly = false,
+  live,
 }: Options) {
-  sharing = useDocumentSharing(account, url === "draft" ? undefined : url, title, online, readOnly);
+  sharing = useDocumentSharing(
+    account,
+    url === "draft" ? undefined : url,
+    title,
+    online,
+    readOnly,
+    live,
+  );
   return (
     <>
       {sharing.button}
@@ -179,6 +189,18 @@ afterEach(() => {
   editor.destroy();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+});
+
+it("updates the open share dialog when live co-editing becomes available", async () => {
+  const view = render(<Harness />);
+  await enabled();
+  fireEvent.click(header());
+  await loaded();
+  const unavailable = /Co-editing isn't available on this storage/;
+  expect(screen.getByText(unavailable)).toBeTruthy();
+  view.rerender(<Harness live />);
+  expect(screen.getByText("People you share with can edit at the same time.")).toBeTruthy();
+  expect(screen.queryByText(unavailable)).toBeNull();
 });
 
 it("opens the suite's share dialog from the header and File menu for the main resource", async () => {
@@ -431,7 +453,12 @@ it("shows legacy differences and saves them through the document plan", async ()
   fireEvent.click(screen.getByRole("button", { name: /^Save$/ }));
   await waitFor(() => expect(screen.queryByRole("button", { name: /^Save$/ })).toBeNull());
   expect(screen.queryByRole("note")).toBeNull();
-  expect(applySharing).toHaveBeenCalledWith(session, expect.anything(), snapshot().state);
+  // The repair runs over the session's fetch bound to the dialog's abort signal (L5).
+  expect(applySharing).toHaveBeenCalledWith(
+    { ...session, fetch: expect.any(Function) },
+    expect.anything(),
+    snapshot().state,
+  );
 });
 
 it("reports an incomplete document plan, then shows the legacy repair action", async () => {

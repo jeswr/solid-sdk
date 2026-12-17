@@ -100,38 +100,83 @@ const RESERVED_LABELS = [
   ...allCatalogEntries().map(({ name }) => name),
 ];
 
-/** Cyrillic and Greek letters that render like a Latin one, folded before the reserved check. */
-const LOOKALIKES = new Map(
-  Array.from("авекмнорстухіјѕһԁԛԝαβεικνορτυχ").map((letter, index) => [
-    letter,
-    "abekmhopctyxijshdqwabeikvoptux".charAt(index),
-  ]),
-);
+/**
+ * Letters that render like a Latin one, folded before the reserved check: Cyrillic, Greek, the
+ * dotless i and j, and Cherokee capitals (matched through their uppercase form, because
+ * lowercasing turns a Cherokee capital into a small Cherokee letter).
+ */
+const LOOKALIKES = new Map([
+  ...Array.from("авекмнорстухіјѕһԁԛԝαβεικνορτυχıȷ").map(
+    (letter, index) => [letter, "abekmhopctyxijshdqwabeikvoptuxij".charAt(index)] as const,
+  ),
+  ...Array.from("ᎠᎡᎢᎥᎩᎪᎫᎬᏔᎳᎷᎻᎾᏀᏂᏃᏏᏒᏕᏙᏚᏞᏟᏢᏦᏴᏳ").map(
+    (letter, index) => [letter, "drtiyajewwmhoghzbrsvslcpkbg".charAt(index)] as const,
+  ),
+]);
 
 /** The words of a name as a reader sees them: no accents, case, punctuation or look-alikes. */
 function visibleWords(name: string): string[] {
   return name
     .normalize("NFKD")
     .replace(/\p{M}/gu, "")
+    .replace(/./gu, (character) => LOOKALIKES.get(character.toUpperCase()) ?? character)
     .toLowerCase()
     .replace(/./gu, (character) => LOOKALIKES.get(character) ?? character)
     .split(/[^\p{L}\p{N}]+/u)
     .filter(Boolean);
 }
 
+/**
+ * Characters a reader cannot tell apart in common fonts: a capital I, a small l and the digit 1
+ * (after lowercasing, `i`, `l` and `1`), and the letter o and the digit 0.
+ */
+const SAME_SHAPE = new Map([
+  ["i", "l"],
+  ["l", "l"],
+  ["1", "l"],
+  ["0", "o"],
+  ["o", "o"],
+]);
+function sameWord(word: string, reserved: string): boolean {
+  if (word.length !== reserved.length) return false;
+  return Array.from(word).every((character, index) => {
+    const other = reserved[index] as string;
+    return (
+      character === other ||
+      (SAME_SHAPE.has(character) && SAME_SHAPE.get(character) === SAME_SHAPE.get(other))
+    );
+  });
+}
+
 const RESERVED_WORDS = RESERVED_LABELS.map(visibleWords).filter((words) => words.length);
 const MIXED_SCRIPT_WORD =
-  /(?=[\p{L}\p{M}\p{N}]*\p{Script=Latin})(?=[\p{L}\p{M}\p{N}]*[\p{Script=Cyrillic}\p{Script=Greek}])[\p{L}\p{M}\p{N}]+/u;
+  /(?=[\p{L}\p{M}\p{N}]*\p{Script=Latin})(?=[\p{L}\p{M}\p{N}]*[\p{Script=Cyrillic}\p{Script=Greek}\p{Script=Cherokee}])[\p{L}\p{M}\p{N}]+/u;
 
 /**
  * Whether a name reads as one of Home's own labels: the label itself, the label with a decoration
- * after it ("Spotify.", "Spotify Inc"), or either spelled with look-alike letters or accents.
- * "You" and "me" count only as the whole name ("You." is reserved, "You Need A Budget" is not).
+ * after it ("Spotify.", "Spotify Inc"), or either spelled with look-alike letters, digits or
+ * accents. "You" and "me" count only as the whole name, give or take a bracketed note or a number
+ * ("You.", "You (this device)" and "You 2" are reserved; "You Need A Budget" is not).
  */
 function readsAsReserved(name: string): boolean {
   const words = visibleWords(name);
-  if (words.length === 1 && RESERVED_PRONOUNS.includes(words[0] as string)) return true;
-  return RESERVED_WORDS.some((reserved) => reserved.every((word, index) => words[index] === word));
+  const bare = visibleWords(name.replace(/[([{][^)\]}]*[)\]}]?/g, " ")).filter(
+    (word) => !/^\p{N}+$/u.test(word),
+  );
+  if (
+    [words, bare].some(
+      (candidate) =>
+        candidate.length === 1 &&
+        RESERVED_PRONOUNS.some((pronoun) => sameWord(candidate[0] as string, pronoun)),
+    )
+  )
+    return true;
+  return RESERVED_WORDS.some((reserved) =>
+    reserved.every((word, index) => {
+      const candidate = words[index];
+      return candidate !== undefined && sameWord(candidate, word);
+    }),
+  );
 }
 
 /** Every graph/client name crosses this boundary; reserved labels belong to Home alone. */

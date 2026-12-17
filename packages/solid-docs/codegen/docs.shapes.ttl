@@ -61,6 +61,10 @@
   sh:property [ sh:path oa:hasSelector ; sh:name "selector" ; sh:nodeKind sh:IRI ; sh:maxCount 1 ] ;
   sh:property [ sh:path pd:anchorStart ; sh:name "start" ; sh:datatype xsd:string ; sh:minLength 1 ; sh:maxCount 1 ] ;
   sh:property [ sh:path pd:anchorEnd ; sh:name "end" ; sh:datatype xsd:string ; sh:minLength 1 ; sh:maxCount 1 ] ;
+  sh:property [ sh:path [ sh:alternativePath ( schema:mentions oldschema:mentions ) ] ; sh:name "mentions" ; sh:nodeKind sh:IRI ; sh:pattern "^https?://" ] ;
+  sh:property [ sh:path dct:modified ; sh:name "modified" ; sh:datatype xsd:dateTime ; sh:maxCount 1 ] ;
+  sh:property [ sh:path prov:invalidatedAtTime ; sh:name "invalidatedAt" ; sh:datatype xsd:dateTime ; sh:maxCount 1 ] ;
+  sh:property [ sh:path prov:wasInvalidatedBy ; sh:name "invalidatedBy" ; sh:nodeKind sh:IRI ; sh:maxCount 1 ] ;
   sh:property [ sh:path pd:resolved ; sh:name "resolved" ; sh:datatype xsd:boolean ; sh:maxCount 1 ] ;
   sh:property [ sh:path pd:resolvedBy ; sh:name "resolvedBy" ; sh:nodeKind sh:IRI ; sh:maxCount 1 ] ;
   sh:property [ sh:path pd:resolvedAt ; sh:name "resolvedAt" ; sh:datatype xsd:dateTime ; sh:maxCount 1 ] .

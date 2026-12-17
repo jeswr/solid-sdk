@@ -31,6 +31,7 @@ import {
   Skeleton,
   toast,
 } from "@jeswr/suite-ui";
+import { OFFLINE_REASON } from "@jeswr/suite-ui/sync";
 import {
   ArrowDownUp,
   FolderPlus,
@@ -373,7 +374,15 @@ export function FileBrowser(props: FileBrowserProps) {
     )
       return;
     lastUpload.current = uploadRequest.id;
-    (uploadRequest.folder ? folderInput : fileInput).current?.click();
+    const input = uploadRequest.folder ? folderInput : fileInput;
+    // A browser opens its file chooser only during a person's click or key press. A request that
+    // arrives later (the launcher's Upload file once the folder has loaded, a reload) gets a
+    // button to press instead of a click the browser would silently ignore.
+    if (navigator.userActivation?.isActive === false)
+      toast("Choose what to upload", {
+        action: { label: "Choose", onClick: () => input.current?.click() },
+      });
+    else input.current?.click();
   }, [uploadRequest, folder, session.storageUrl]);
 
   const dispatch = useCallback(
@@ -547,6 +556,8 @@ export function FileBrowser(props: FileBrowserProps) {
       }
       case event.key === "." && !mod && !event.altKey && targets.length === 1:
         event.preventDefault();
+        // 04-drive §6: Share needs a connection.
+        if (navigator.onLine === false) return void toast(OFFLINE_REASON);
         return ui.openDialog({ kind: "share", item: targets[0] as DriveItem });
       case (event.key === "Delete" || event.key === "Backspace") && selected.length > 0:
         event.preventDefault();
@@ -1046,7 +1057,14 @@ export function FileBrowser(props: FileBrowserProps) {
               ) : null}
               {columns.includes("shared-by") ? (
                 <td>
-                  <OwnerLabel url={item.url} fallback={new URL(item.url).host} />
+                  {item.announced ? (
+                    // An announced item is requested only when the user opens it (DRV-12):
+                    // owner discovery would tell the sender's server the list was viewed. Opened
+                    // once, it stays sticky like its hydration (views.tsx `announced`).
+                    new URL(item.url).host
+                  ) : (
+                    <OwnerLabel url={item.url} fallback={new URL(item.url).host} />
+                  )}
                 </td>
               ) : null}
               {columns.includes("shared-on") ? <td>{formatModified(item.sharedOn)}</td> : null}

@@ -81,7 +81,7 @@
     }
   ],
   "generated": {
-    "commit": "03229688a2695664e2dc531309fe71b26f2e5c48",
+    "commit": "be6b3922879dcddf5b4a9b533811997642375f04",
     "core": "scripted",
     "statement": "sha-256:3a7eecb1aa64ae334b359cb4c989209a2a245989088dce66385d298f490b69d1"
   },
@@ -159,8 +159,8 @@
       "caption": "The employer's benefit income statement: The employer is an accepted source for this kind of claim.",
       "gateRun": 1,
       "linked": [
-        "sha-256:9f7b26615eec25f158df3e787e77e3a0718d9d49cd65e13edee3ceb217800343",
-        "sha-256:b1323f2c5f95ffe2d87da50870d84b1d9f0de8ffaca82c25ce99ec2bd364eabd"
+        "sha-256:afee577db257fa86918de60d198a5e91c6a25c3755b19000c5d8d06a84a12f2d",
+        "sha-256:620846d6acdf22ce533ee5df4b4c78fc2269563d29a56c2fcd8d7b08f2532dbf"
       ]
     },
     {
@@ -210,7 +210,7 @@
       "caption": "The employer's benefit income statement: its terms allow this: use for Benefit claim; share for Benefit claim.",
       "gateRun": 1,
       "linked": [
-        "sha-256:9cce2bead2c09037b93fe0d91991d9a7b7e55883457398dac0c8a352a57bfbd0"
+        "sha-256:db6f88e070d4e9d61eb3bb13f65cc66a70abc1d68ba1cce9f8b8ece2827dfee2"
       ]
     },
     {
@@ -257,7 +257,7 @@
       "caption": "The employer's benefit income statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:c9959a343e26c64a2be5c04f3fceac9c25eec23bae077fbcbded44a5c53651b7"
+        "sha-256:595680ad0beb055403b46b134a87b2fadf0993e07231bfd94f101628d1b59612"
       ]
     },
     {
@@ -283,7 +283,7 @@
       },
       "caption": "The employer's benefit income statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:9bb4531ad8679ca9a2b6b4cc9a396478f7968dc2a0b55a0e31264e1706679432"
+        "sha-256:0fa7f0ee5372b02a2f228b006bf028a3465cb8a97272044689923c9dc8bd6d24"
       ]
     },
     {
@@ -349,8 +349,8 @@
       "caption": "The landlord's benefit rent statement: The landlord is an accepted source for this kind of claim.",
       "gateRun": 2,
       "linked": [
-        "sha-256:e1a8fd1444cd4ee4f6f4f520091b1899d2c8710074d95cae5da3c6a0aad5b0a2",
-        "sha-256:b16bce2862bf7fd570526ac3ba07d8da2d3438592bd3ff1bd772f8ee3e7f1463"
+        "sha-256:0fdff3deeef0ade143137204443535415a47f3ce6ad6f6cf6f96da0dbd95233e",
+        "sha-256:ab5d6f7b2f2a30fcd495bbe025f1f2e8232ac03ca2d9c7cf59fb71df4b6bcb3c"
       ]
     },
     {
@@ -400,7 +400,7 @@
       "caption": "The landlord's benefit rent statement: its terms allow this: use for Benefit claim; share for Benefit claim.",
       "gateRun": 2,
       "linked": [
-        "sha-256:d4af318ccf6a87653787b88e70f3b5c0660b76ec5a0223fba37431daa75d6a63"
+        "sha-256:bad29181a96f3e2feb2e2860ee069768a5b141e0af6acec808385729604af44a"
       ]
     },
     {
@@ -447,7 +447,7 @@
       "caption": "The landlord's benefit rent statement is admitted.",
       "gateRun": 2,
       "linked": [
-        "sha-256:f2f8f7c58966130f8a27b5a99cd112d9579a0d8b490cbf862db9b3899394fd4e"
+        "sha-256:25e21d976af0fd42563ebe0651fd70a40fdb02cb2c08de8e969a3322b1bdb77a"
       ]
     },
     {
@@ -473,7 +473,7 @@
       },
       "caption": "The landlord's benefit rent statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:54df2ab9377bef92fbc4e37512e57c2ee5b3782749720a4069b8f4b26ab1825b"
+        "sha-256:93dc150864aa0b9c6a97eb775f4dac8b14a1d5750d85e8cada92209331bd188b"
       ]
     },
     {
@@ -539,8 +539,8 @@
       "caption": "The household register's benefit household statement: The household register is an accepted source for this kind of claim.",
       "gateRun": 3,
       "linked": [
-        "sha-256:0d214324521836a707d4467bda0fb04a13e346ddb67cb9e58cc643d49fceb751",
-        "sha-256:a845b58e04c6350d7b0b17f024c6e0458acb92b96311e55ac6aad28181bc5284"
+        "sha-256:ab01b5ac379d85199705ad31b0e92bd5c379a0f408d907c549558aec9be2d561",
+        "sha-256:c2bdc67aa27cb69d30568af389b3a09e89ecab81e2d9ea864c0df19f2b759ee2"
       ]
     },
     {
@@ -590,7 +590,7 @@
       "caption": "The household register's benefit household statement: its terms allow this: use for Benefit claim; share for Benefit claim.",
       "gateRun": 3,
       "linked": [
-        "sha-256:54d410c4449c7a01dd1b2a44a80210fa9eeb21745537e4bd8bce710d61002e21"
+        "sha-256:ab9fdf3ab7afb0c128e3772c56611f511e59b2e61f9ef07fba4f411e46d76b40"
       ]
     },
     {
@@ -645,7 +645,7 @@
         }
       ],
       "linked": [
-        "sha-256:a3d8aee21793d6caabc45fc531c8ce68e72dd3a80a220e318d1cf11137e5a30f"
+        "sha-256:8e8d11dfe469a80cf35f3ca9b4a3ba15faf7bcd3f11eafbdf8aea64c9ff0b0a2"
       ]
     },
     {
@@ -735,7 +735,7 @@
       "caption": "The claimant: Accepted, for Request the needed information only.",
       "gateRun": 1,
       "linked": [
-        "sha-256:1ef623f40fc09e8a87c92ef0f69cd3c71e7b305946142dd94188c7be5ff7f762"
+        "sha-256:a3b19ca529a2a583e0e6b9c55dd48e6d119549abdbaa31f878d12aae10996c88"
       ]
     },
     {
@@ -915,7 +915,7 @@
       "caption": "The invoke message goes to The claimant’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:cc4ae56c3b94508ce295b8b53627436ae68bee4a83b4784b15327e9e3ecca907"
+        "sha-256:5a0469fe315be4c67dcf15f6f4c21e0c550c6377f2ff91c05d5ca59800169dd7"
       ]
     },
     {
@@ -1331,7 +1331,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 4,
       "linked": [
-        "sha-256:d40ce01501c845266d21d6525679918457f9ee7710dbd2c4317e4985194e267c"
+        "sha-256:76712d9002bfe7eaf61ad8ed06344107095d5402ee1e82ad9427ccc6ef28597d"
       ]
     },
     {
@@ -1427,7 +1427,7 @@
       "caption": "A refused source cannot authorize the action.",
       "gateRun": 1,
       "linked": [
-        "sha-256:b5cb9f78c8402f93968a8e07143ff68b605982aeec713a39117ca551702b65b8"
+        "sha-256:626d2872e0e23963174156c7cd2c31b64819521a73b129ea308e7ef2fa86eac5"
       ]
     }
   ],

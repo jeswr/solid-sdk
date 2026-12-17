@@ -122,7 +122,7 @@ describe("MailMarkupWriter persistence", () => {
     expect(pod.get(index as string)).toContain("purchases/");
     expect(pod.get(index as string)).toContain("trips/");
   });
-  it("replays idempotently and applies a newer change email to the same reservation", async () => {
+  it("replays idempotently and applies a newer verified change email to the same reservation", async () => {
     const { pod, run } = setup();
     let first: StoredEmailMarkup;
     await run(async (ctx) => {
@@ -138,6 +138,7 @@ describe("MailMarkupWriter persistence", () => {
       const [changed] = await createMailMarkupWriter(ctx, account).add(
         source(2, {
           messageIri: message("change"),
+          authentication: { dmarc: "pass" },
           dateModified: newer,
           html: jsonLdFixture({
             ...EMAIL_MARKUP_FIXTURES[2],
@@ -157,7 +158,9 @@ describe("MailMarkupWriter persistence", () => {
       ).toBe(1);
     });
     await run(async (ctx) => {
-      const [older] = await createMailMarkupWriter(ctx, account).add(source());
+      const [older] = await createMailMarkupWriter(ctx, account).add(
+        source(2, { authentication: { dmarc: "pass" } }),
+      );
       expect(older?.updated).toBe(false);
       expect(resource(pod, older as StoredEmailMarkup).dateModified).toEqual(newer);
     });
@@ -422,6 +425,7 @@ describe("markup update and re-scan boundaries", () => {
       const [changed] = await writer.add(
         source(0, {
           messageIri: message("order-change"),
+          authentication: { dmarc: "pass" },
           dateModified: new Date("2026-01-03T00:00:00Z"),
           html: jsonLdFixture({
             "@type": "Order",
@@ -471,7 +475,9 @@ describe("markup update and re-scan boundaries", () => {
         reservationFor: { "@type": "Flight", airline: { "@type": "Airline", name: "Example Air" } },
       });
       const [one] = await writer.add(source(2, { html }));
-      const [two] = await writer.add(source(2, { html, messageIri: message("changed") }));
+      const [two] = await writer.add(
+        source(2, { html, messageIri: message("changed"), authentication: { dmarc: "pass" } }),
+      );
       expect(one?.iri).toBeDefined();
       expect(one?.iri).toBe(two?.iri);
     });
@@ -551,7 +557,9 @@ it("identifies a hotel or restaurant as the provider when no booking agent is gi
         reservationFor: { "@type": service, name: "Example venue" },
       });
       const [one] = await writer.add(source(5, { html }));
-      const [two] = await writer.add(source(5, { html, messageIri: message("changed") }));
+      const [two] = await writer.add(
+        source(5, { html, messageIri: message("changed"), authentication: { dmarc: "pass" } }),
+      );
       expect(one?.iri).toBeDefined();
       expect(one?.iri).toBe(two?.iri);
     }
@@ -638,7 +646,7 @@ it("bounds root items across the entire re-scan, including within its final mess
 });
 
 it.each([
-  ["unverified", "unverified", true],
+  ["unverified", "unverified", false],
   ["unverified", "verified", true],
   ["verified", "verified", true],
   ["verified", "unverified", false],
@@ -653,8 +661,10 @@ it.each([
           before === "verified" ? { dmarc: "pass", alignedDomain: "example.test" } : undefined,
       }),
     );
+    const original = pod.get(`${ROOT}${first?.slug}`);
     const next = await writer.add(
       source(2, {
+        html: jsonLdFixture({ ...EMAIL_MARKUP_FIXTURES[2], name: "Changed" }),
         messageIri: message("next"),
         dateModified: new Date("2026-02-01"),
         authentication:
@@ -663,6 +673,16 @@ it.each([
     );
     expect(next.length).toBe(allowed ? 1 : 0);
     if (allowed) expect(next[0]?.iri).toBe(first?.iri);
+    else {
+      expect(pod.get(`${ROOT}${first?.slug}`)).toBe(original);
+      expect(
+        new MailMarkupResource(
+          message("next"),
+          pod.dataset(`${ROOT}${messageSlug(account, "next")}`),
+          DataFactory,
+        ).markupSlugs.size,
+      ).toBe(0);
+    }
     expect(resource(pod, first as StoredEmailMarkup).trust).toBe(allowed ? after : before);
     expect([...resource(pod, first as StoredEmailMarkup).derivedFrom]).toEqual([
       message(allowed ? "next" : "one"),
@@ -692,7 +712,7 @@ it("shares item and write budgets across messages and counts failed attempts", a
     await seed(ctx, message("one"), message("two"), message("three"));
     const writer = createMailMarkupWriter(ctx, account, { maxTotalItems: 2 });
     expect(await writer.add(source())).toHaveLength(1);
-    expect(await writer.add(source(2, { messageIri: message("two") }))).toHaveLength(1);
+    expect(await writer.add(source(3, { messageIri: message("two") }))).toHaveLength(1);
     expect(await writer.add(source(2, { messageIri: message("three") }))).toEqual([]);
     expect(writer.errors).toContain("markup-item-budget-exceeded");
     let attempts = 0;
@@ -758,6 +778,7 @@ it("indexes markup before writes and removes only the current source's resources
       folders: [],
       read: false,
       fallbackId: "two",
+      authentication: { dmarc: "pass" },
       receivedAt: new Date("2026-02-01"),
     });
     await writer.flush();
@@ -826,9 +847,8 @@ it("never uses stored dateSent or legacy dateReceived when re-scanning without t
     expect(
       new MailMarkupResource(`${url}#it`, pod.dataset(url), DataFactory).dateModified,
     ).toBeUndefined();
-    await seed(ctx, message("next"));
     const [next] = await createMailMarkupWriter(ctx, account).add(
-      source(2, { messageIri: message("next"), dateModified: date }),
+      source(2, { dateModified: date }),
     );
     expect(next?.updated).toBe(true);
     expect(markupUrls(pod)).toHaveLength(1);

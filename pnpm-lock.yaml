@@ -274,8 +274,15 @@ importers:
       componentsjs:
         specifier: 5.5.1
         version: 5.5.1
+      playwright:
+        specifier: 1.61.1
+        version: 1.61.1
 
-  apps/agent-explorer: {}
+  apps/agent-explorer:
+    devDependencies:
+      '@jeswr/agent-reference':
+        specifier: workspace:*
+        version: link:../../packages/agent-reference
 
   apps/app-store: {}
 
@@ -877,6 +884,9 @@ importers:
       '@jeswr/solid-api-auth':
         specifier: workspace:*
         version: link:../../packages/solid-api-auth
+      ioredis:
+        specifier: ^5.11.1
+        version: 5.11.1
       jose:
         specifier: ^6.2.3
         version: 6.2.14
@@ -1782,6 +1792,9 @@ importers:
       '@jeswr/reactive-authentication':
         specifier: workspace:*
         version: link:../../packages/reactive-authentication
+      '@jeswr/solid-task-model':
+        specifier: workspace:*
+        version: link:../../packages/solid-task-model
       '@jeswr/storage-client':
         specifier: workspace:*
         version: link:../../packages/storage-client
@@ -1840,9 +1853,6 @@ importers:
       '@jeswr/app-session':
         specifier: workspace:*
         version: link:../../packages/app-session
-      '@jeswr/solid-task-model':
-        specifier: workspace:*
-        version: link:../../packages/solid-task-model
       '@playwright/test':
         specifier: ^1.60.0
         version: 1.61.1
@@ -2337,9 +2347,15 @@ importers:
       '@jeswr/guarded-fetch':
         specifier: workspace:*
         version: link:../../packages/guarded-fetch
+      '@jeswr/pod-access':
+        specifier: workspace:*
+        version: link:../../packages/pod-access
       '@jeswr/solid-photos':
         specifier: workspace:*
         version: link:../../packages/solid-photos
+      '@jeswr/storage-client':
+        specifier: workspace:*
+        version: link:../../packages/storage-client
       '@rdfjs/wrapper':
         specifier: ^0.34.0
         version: 0.34.0
@@ -2859,6 +2875,9 @@ importers:
       '@biomejs/biome':
         specifier: ^2.5.1
         version: 2.5.3
+      '@jeswr/agent-executor':
+        specifier: workspace:*
+        version: link:../../packages/agent-executor
       '@playwright/test':
         specifier: 1.61.1
         version: 1.61.1
@@ -2901,6 +2920,9 @@ importers:
       jsdom:
         specifier: 29.1.1
         version: 29.1.1(@noble/hashes@2.4.0)
+      solid-agent-notify:
+        specifier: workspace:*
+        version: link:../../packages/solid-agent-notify
       tailwindcss:
         specifier: ^4
         version: 4.3.1
@@ -4532,6 +4554,9 @@ importers:
       '@jeswr/solid-listening':
         specifier: workspace:*
         version: link:../solid-listening
+      '@jeswr/solid-mail':
+        specifier: workspace:*
+        version: link:../solid-mail
       '@jeswr/solid-money':
         specifier: workspace:*
         version: link:../solid-money
@@ -6098,9 +6123,6 @@ importers:
       '@jeswr/federation-codegen':
         specifier: workspace:*
         version: link:../federation-codegen
-      '@jeswr/pod-connectors':
-        specifier: workspace:*
-        version: link:../pod-connectors
       '@rdfjs/types':
         specifier: ^2.0.1
         version: 2.0.1

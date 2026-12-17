@@ -122,7 +122,8 @@ test("creates, saves, reloads and formats a document accessibly", async ({ page 
   await page.getByRole("combobox", { name: "Insert a block" }).press("Enter");
   await expect(body.locator("table")).toBeVisible();
   await expect(body.locator("table tr")).toHaveCount(3);
-  await expect(body.locator("table th")).toHaveCount(3);
+  // Header cells start labelled: an empty header is an axe empty-table-header error (sst-5afc).
+  await expect(body.locator("table th")).toHaveText(["Column 1", "Column 2", "Column 3"]);
   await expect(
     page.getByRole("status").filter({ hasText: "Saved to your pod · just now" }),
   ).toBeVisible({ timeout: 15_000 });

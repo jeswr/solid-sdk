@@ -6,10 +6,9 @@
  * its modes, and a one-click "Revoke all" (optimistic, with rollback + a
  * reassuring toast — §6).
  */
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { AppWindow, ChevronRight, ShieldCheck } from "lucide-react";
-import { toast } from "sonner";
 import { EmptyState, ErrorState } from "@/components/states";
 import {
   AppHomepageLink,
@@ -26,6 +25,7 @@ import { TrustedAppsSection } from "@/components/trusted-apps-section";
 import {
   Button,
   Skeleton,
+  toast,
 } from "@jeswr/suite-ui";
 
 /** Stable empty fallback so the section's `apps` identity never churns. */
@@ -38,6 +38,12 @@ export default function ConnectedAppsPage() {
   // Optimistic removals: hide immediately, restore on failure.
   const [removed, setRemoved] = useState<ReadonlySet<string>>(new Set());
   const [busy, setBusy] = useState<ReadonlySet<string>>(new Set());
+
+  // Hide only until the next discovery. A live grant must always be visible.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `apps` is the trigger; a fresh discovery result must clear optimistic hides.
+  useEffect(() => {
+    setRemoved(new Set());
+  }, [apps]);
 
   const visible = (apps ?? []).filter((a) => !removed.has(a.agentId));
 

@@ -1,0 +1,11 @@
+{
+  "x-authored-by": "Claude Opus 5.5 (PR 885 review M1)",
+  "why": "Reviewed paths that need a sparq proof adapter (scripts/install-sparq.mjs) that cannot be installed where the CI shards run. --allow-blocked-adapters skips exactly these, and fails on any other blocked reviewed path or on an entry here that did not come out blocked.",
+  "paths": [
+    "age-check/main (baseline)",
+    "introduction/main (baseline)",
+    "right-to-work/hidden-validity-proof (baseline)",
+    "tenancy-application/main (baseline)",
+    "visa-application/main (baseline)"
+  ]
+}

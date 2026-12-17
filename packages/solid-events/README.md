@@ -67,13 +67,15 @@ both the invitation and reply container before edits or sharing. An anonymous HE
 cannot confirm WAC. For WAC-only hosts, omit the dialect to keep support for public link invitations
 whose HEAD requests are answered anonymously.
 
-On CSS 7.2 with ACP, a bare OPTIONS probe returns no access-control Link. Discovery reports
-an `unknown` access-control state and model `none`. The `rel="acl"` link on HEAD does not
-distinguish WAC from ACP. A host with trusted knowledge of this deployment can pass
-`createEventsRepository({ fetch, storageRoot, owner, storage, acpDialect: "css" })`. Use the same
-account and storage root for the authenticated fetch and the optional `StorageClient`. Supplying
-the client skips discovery. For ACP, its `features.accessControl` must have state `available` and
-`detail.model` set to `acp`. The dialect alone cannot override discovery.
+On CSS 7.2, a bare OPTIONS probe returns no access-control Link, so discovery falls back to HEAD
+and classifies the `rel="acl"` target: an ACP ACR answers with an `acp:AccessControlResource`
+type link, so discovery reports state `available` and model `acp` (a WAC ACL reports `wac`).
+Discovery does not report the ACP dialect, so ACP still needs
+`createEventsRepository({ fetch, storageRoot, owner, acpDialect: "css" })` from trusted deployment
+settings. Passing an existing `storage` client is optional: it skips discovery and must use the
+same account and storage root as the authenticated fetch. For ACP, its `features.accessControl`
+must have state `available` and `detail.model` set to `acp`. The dialect alone cannot override
+discovery.
 Events refuses changes to the access model, unknown or mixed models, LWS and unconfigured ACP.
 ESS uses separate ACR management policies that the sharing editor cannot preserve, so Events
 refuses that dialect on ACP before creation or sharing.
@@ -94,7 +96,18 @@ The explicit `demo: true` adapter ignores any supplied client and requires the i
 non-enforcement header. It is never selected automatically for real storage and does not establish
 actual access enforcement.
 
-Sharing settings are fixed after creation. Saved drafts can be published after confirmation.
+Visibility and the guest-list setting are fixed after creation. Saved drafts can be published after
+confirmation. `unshare(invitation)` stops sharing a published invitation: judged from the stored
+invitation (`cache: "no-store"`, organiser-only, ETag must match), it revokes the audience's grants and
+confirms they are gone, then writes the invitation back as a private draft, which can be published
+again. After the draft write it withdraws access once more, so a `reshare` that read the published
+state before that write cannot leave a shared draft. It throws `UnshareError` (`sharingWithdrawn`
+false: a check before the withdrawal refused, or the withdrawal could not be confirmed, and nothing
+was written, unless `drafted` is true: the draft was written but the second withdrawal could not be
+confirmed; true: access is withdrawn but the draft state could not be written, so `reshare` restores
+sharing if wanted). A cancelling or postponing edit whose write fails after it closed replies
+throws `RepliesClosedError`, only when the invitation was scheduled; its message says the edit was
+not saved only for a 412, and otherwise that it may not have been.
 Cancellation and postponement revoke guest Append grants before writing the new status;
 separate guest Read grants and the organiser's access remain. Reopening replies is deferred.
 Publishing is a multi-resource operation and commits state before it widens access: the `published`
@@ -114,7 +127,8 @@ fails after widening, the grants are revoked and it throws a `PublicationError` 
 `operation: "reshare"`, `draftRestored: false` and its own message (no draft restore is attempted; the
 invitation is left as stored). An `update()` that cancels or postpones a published invitation closes
 replies before its write and again after it, so a reshare overlapping the edit cannot leave reply Append
-open on the new status. A failed creation may leave a recoverable private draft in the organiser's pod. It never grants a
+open on the new status. If that edit's write then fails, replies stay closed (it fails safe) and it
+throws `RepliesClosedError`, telling the organiser that `reshare` reopens them. A failed creation may leave a recoverable private draft in the organiser's pod. It never grants a
 wider audience.
 
 Documents are created at the location the server assigns: if a pod names a document differently from the

@@ -84,7 +84,7 @@
     }
   ],
   "generated": {
-    "commit": "03229688a2695664e2dc531309fe71b26f2e5c48",
+    "commit": "be6b3922879dcddf5b4a9b533811997642375f04",
     "core": "scripted",
     "statement": "sha-256:a4f5c64363c7150074c5e892750981a5bf359c443a4e32142edbc1f1ecad1e21"
   },
@@ -162,8 +162,8 @@
       "caption": "The credit reference agency's payment status statement: The credit reference agency is an accepted source for this kind of claim.",
       "gateRun": 1,
       "linked": [
-        "sha-256:f6b8f52b048bc5963410d92c8618c15322a3fee6e15d9bac284490f5e630b753",
-        "sha-256:98b5c364edcc0977fbeb91cedd5d715a893fb9ae9e6f1b3b2df471c05a871c96"
+        "sha-256:6ee67a09fc2365722a22d74bee2a090e2543128890f968c045079079d882e0cb",
+        "sha-256:72b84d34546bc97d595b63a84baf4efee80b82cc2e1b63f50c76f9e1fa6e8699"
       ]
     },
     {
@@ -213,7 +213,7 @@
       "caption": "The credit reference agency's payment status statement: its terms allow this: .",
       "gateRun": 1,
       "linked": [
-        "sha-256:582648505e8686ca6752b837a5551985fa12e735cd83d8da253ba8eaca96177f"
+        "sha-256:8392622084c4e66a7eecc2478ebba300b231efbf32aa8db2919567d5926006e5"
       ]
     },
     {
@@ -265,7 +265,7 @@
       "caption": "The credit reference agency's payment status statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:21f50055fd8b6e31929f3f340f33469bc334878337449670b3ed2569db774b03"
+        "sha-256:ef333ab446193ed81c54a5f64e0125344b0e2b866adc38daa702ac74d45aa4ed"
       ]
     },
     {
@@ -295,7 +295,7 @@
       },
       "caption": "The credit reference agency's payment status statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:93697bda16452778a51b5082af8124c2b379d97ee74da9ecc5c9ece07a9787ed"
+        "sha-256:372914b7b28fcb61474ea35076e8e785df6e77834da45465407fc2d2cb3f8e2c"
       ]
     },
     {
@@ -361,8 +361,8 @@
       "caption": "The lender which received the payment's payment status statement: The lender which received the payment is an accepted source for this kind of claim.",
       "gateRun": 2,
       "linked": [
-        "sha-256:639e853f6124217abcbd71ea29f4e772f916479cec0134a57ff8789683d82887",
-        "sha-256:d5bf6925be6c51b35143e6a5cf44a488ab66af52464ce029e95e72f2e0859ffd"
+        "sha-256:661ca36853950e7d624d1f893ed99910dbd03c7f793f974e99dae17d6ff82051",
+        "sha-256:4016f69c8f32cef9236b3819b4452246216f2e1cbabae70dfa26a9fd8b4f4dda"
       ]
     },
     {
@@ -412,7 +412,7 @@
       "caption": "The lender which received the payment's payment status statement: its terms allow this: .",
       "gateRun": 2,
       "linked": [
-        "sha-256:c143c4f5841b67baa66af55c021fb1bfa55120d4f224ed943cfb0b4611dd852e"
+        "sha-256:7c1c9326ce6380569fbfc2673ae5e59491c9d0e00660c36e18a33824c24d8866"
       ]
     },
     {
@@ -464,7 +464,7 @@
       "caption": "The lender which received the payment's payment status statement is admitted.",
       "gateRun": 2,
       "linked": [
-        "sha-256:4b735c144af05523e96ae6b000acaaf88bf5e36747e8e0c94e2766bcc6f5d467"
+        "sha-256:48ed7b5f4cb745a141b680ed5237845f6a62c762cc481887dae4fb67d55ab20d"
       ]
     },
     {
@@ -494,7 +494,7 @@
       },
       "caption": "The lender which received the payment's payment status statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:ecd5655e942b8d288f33b02cc031032a9bedeb33f9b4fa609ecdedfb7c2723c4"
+        "sha-256:74adf113192758122934842da60bdcd203efb01af470e353bba53b0be093276f"
       ]
     },
     {
@@ -613,7 +613,7 @@
       "caption": "The credit reference agency: Accepted, for Form the data-use agreement only.",
       "gateRun": 1,
       "linked": [
-        "sha-256:85cdcf945e0625149fb471aada22bff4606634286d8550374eee16782e33e946"
+        "sha-256:e582133e2d1b1fef29ae46ac5e29667468e77e1389ee0e4745902d08897b04ea"
       ]
     },
     {
@@ -765,7 +765,7 @@
       "caption": "The lender which received the payment's payment status statement: its terms allow this: .",
       "gateRun": 1,
       "linked": [
-        "sha-256:c143c4f5841b67baa66af55c021fb1bfa55120d4f224ed943cfb0b4611dd852e"
+        "sha-256:7c1c9326ce6380569fbfc2673ae5e59491c9d0e00660c36e18a33824c24d8866"
       ]
     },
     {
@@ -858,7 +858,7 @@
       "caption": "The propose message goes to The credit reference agency’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:bccb411a08d448dba6487d3ec2d0190e53437cdbf5997cc602dac1ffa95cc58d"
+        "sha-256:98af1cff4e21d032132781606e8d8c1b05ec472708af64dda553e815a6c8b9a4"
       ]
     },
     {
@@ -1356,8 +1356,8 @@
       "caption": "The lender which received the payment's payment status statement: The lender which received the payment is an accepted source for this kind of claim.",
       "gateRun": 1,
       "linked": [
-        "sha-256:ed239b658f0076492819a68b10a7632a606e88763bcd528ce4011a772d76e5b2",
-        "sha-256:fbc8aa475a8925e7a475da857637603b467a3bf0d718beff839ada48bea56b81"
+        "sha-256:279fa570d323304094f6b67504b6e0f55819b1ed5f3383f08956d955f7238d6b",
+        "sha-256:6615bde654159a6377ff6ef0386fe753c209f6e0001ba74a61c08f4698e5b3cd"
       ]
     },
     {
@@ -1411,7 +1411,7 @@
       "caption": "The lender which received the payment's payment status statement: its terms allow this: .",
       "gateRun": 1,
       "linked": [
-        "sha-256:c143c4f5841b67baa66af55c021fb1bfa55120d4f224ed943cfb0b4611dd852e"
+        "sha-256:7c1c9326ce6380569fbfc2673ae5e59491c9d0e00660c36e18a33824c24d8866"
       ]
     },
     {
@@ -1460,7 +1460,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:2f49bcd2ce701c84d7b8fc2b0a5d646cbc05016e033f09225d0ca38ae2d5e3c3"
+        "sha-256:28f1f3e79aaaa062cbd34832e2ee1437522301f90e951a8e63c5313815a432a3"
       ]
     },
     {
@@ -1490,7 +1490,7 @@
       },
       "caption": "The lender which received the payment's payment status statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:766f9ea1aee8c84acaa820394b65d3c8abc9da63846f11e8940e6f1fd6e8fc97"
+        "sha-256:de3d3b9878c68596bc73a1e8de61ae355dbcb32f0f0d9424af730051ae511735"
       ]
     },
     {
@@ -1545,7 +1545,7 @@
       "caption": "Required effect evidence is unavailable or withdrawn.",
       "gateRun": 2,
       "linked": [
-        "sha-256:13affe62c2a25b42e6fe533e0418705110c5e61f4a0a17fd69d3707c1fcf5bf9"
+        "sha-256:c6d2a142a7b2c9e5d1ddb9e07d18a674e9f1c869e8543810521bac81296a370a"
       ]
     },
     {

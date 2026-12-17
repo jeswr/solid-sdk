@@ -68,7 +68,7 @@
     }
   ],
   "generated": {
-    "commit": "03229688a2695664e2dc531309fe71b26f2e5c48",
+    "commit": "be6b3922879dcddf5b4a9b533811997642375f04",
     "core": "scripted",
     "statement": "sha-256:437ebcf51b0594ac7097e66e57639f9cd3363fe08cc3766bee20013665855cc1"
   },
@@ -146,8 +146,8 @@
       "caption": "The monitoring service's unstructured content statement: The monitoring service is an accepted source for this kind of claim.",
       "gateRun": 1,
       "linked": [
-        "sha-256:d82c1bf5d6fc17720bd578d2803903d6243a22b6c1ff9e70543fa0e938dd3d73",
-        "sha-256:2a4861f5dbe367b0d4eaca2d3e2046153b3730af44ab1f5d883f1a850b4d2e40"
+        "sha-256:1cd7edf81164b62397e939f03b3eff4877ab8bf31a7a5952bb1e9652eb5b1e61",
+        "sha-256:b79907cd8f2d1d0cdfe0ff697190dafee06c1d32be115db3a507c7711b0f3222"
       ]
     },
     {
@@ -197,7 +197,7 @@
       "caption": "The monitoring service's unstructured content statement: its terms allow this: use for Production change; share for Production change.",
       "gateRun": 1,
       "linked": [
-        "sha-256:84d54751b5a3ac4957175c96dd83aee8acdc74833070be8a15c3725fcdf5a049"
+        "sha-256:bc179f92b45f67bf97031706e5da12c632eda46ca3d24e397d521ea39f219e60"
       ]
     },
     {
@@ -244,7 +244,7 @@
       "caption": "The monitoring service's unstructured content statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:c1a23211e4e1450bc93d24738ef6d67d96ac1eba66f4d76eafec0acbe82826f1"
+        "sha-256:daec07c63a8247f9d753bda0bad3bfd07d2fd82bc8f87d8a7e9a8a00ae84e1be"
       ]
     },
     {
@@ -270,7 +270,7 @@
       },
       "caption": "The monitoring service's unstructured content statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:36cbd57078d31e1f11c439ab01c2302e482682b45f7e040fd9fe954e62d10eb0"
+        "sha-256:dfeb069f0a14a288f9d694ad67a20f56267ca94b637241fdd59cb428d566f306"
       ]
     },
     {
@@ -360,7 +360,7 @@
       "caption": "The monitoring service: Accepted, for Request the needed information only.",
       "gateRun": 1,
       "linked": [
-        "sha-256:b5d7aa802bd6bcdd5d4b6ff2f2e2bb46908f92db3ac1bd495dff6242f389a994"
+        "sha-256:edb84f1c659bf648c636e18b7fb2cdea943c9a6d4d2f57b72b14727bb17d395b"
       ]
     },
     {
@@ -540,7 +540,7 @@
       "caption": "The invoke message goes to The monitoring service’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:a4e5b0d566898f9e9a5240bf725acf8fa42541230d8ae2b1f176a6448ad068d3"
+        "sha-256:71a22347dc6559ee458095bf83de788ab495ceb0aa8486872f737aa9dc72a0d8"
       ]
     },
     {
@@ -958,7 +958,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:de2dd624518f5ba31becdcdbf87fc220281ce05cee3b79f000f1a5bc8d4fe708"
+        "sha-256:1306970253b08be15aaf2334f6a5062e7e9172f486a26c4fde02e791e5a37f98"
       ]
     },
     {
@@ -1048,7 +1048,7 @@
       "caption": "The operations team: Accepted, for An operations agent changes a live system only.",
       "gateRun": 1,
       "linked": [
-        "sha-256:83b72686f7ba1a488d36583409066e9e51e6a44179041d1dad9c15849137ba85"
+        "sha-256:a4f4fc655e90e43e7139b2f06f67b4c57d6864d7271cd49ba642e313592243a0"
       ]
     },
     {
@@ -1200,7 +1200,7 @@
       "caption": "The monitoring service's unstructured content statement: its terms allow this: use for Production change; share for Production change.",
       "gateRun": 1,
       "linked": [
-        "sha-256:84d54751b5a3ac4957175c96dd83aee8acdc74833070be8a15c3725fcdf5a049"
+        "sha-256:bc179f92b45f67bf97031706e5da12c632eda46ca3d24e397d521ea39f219e60"
       ]
     },
     {
@@ -1390,7 +1390,7 @@
       "caption": "The task context is not clear for this text, recipient and purpose.",
       "gateRun": 1,
       "linked": [
-        "sha-256:302271ec2c5a6175209364e5e50d5839aed9f40a106ef96277b982ec14fcab1a"
+        "sha-256:af34630edd25b3341071badbff4c11a813e66aac9b747e4ffdecf64de8ba4847"
       ]
     },
     {
@@ -1499,7 +1499,7 @@
       "caption": "The operations team: Accepted, for An operations agent changes a live system only.",
       "gateRun": 2,
       "linked": [
-        "sha-256:83b72686f7ba1a488d36583409066e9e51e6a44179041d1dad9c15849137ba85"
+        "sha-256:a4f4fc655e90e43e7139b2f06f67b4c57d6864d7271cd49ba642e313592243a0"
       ]
     },
     {
@@ -1651,7 +1651,7 @@
       "caption": "The monitoring service's unstructured content statement: its terms allow this: use for Production change; share for Production change.",
       "gateRun": 2,
       "linked": [
-        "sha-256:84d54751b5a3ac4957175c96dd83aee8acdc74833070be8a15c3725fcdf5a049"
+        "sha-256:bc179f92b45f67bf97031706e5da12c632eda46ca3d24e397d521ea39f219e60"
       ]
     },
     {
@@ -1938,7 +1938,7 @@
       "caption": "The invoke message goes to The operations team’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:e7f9320a717b603603722d533899140e8fb3a064fd53dec1b5be50ea7836e1be"
+        "sha-256:50a68ef0d5a3bf583fbb620f0e364ed7a1bcf50fd726e0c4f63cb903feb9a2a3"
       ]
     },
     {
@@ -2442,8 +2442,8 @@
       "caption": "The monitoring service's unstructured content statement: The monitoring service is an accepted source for this kind of claim.",
       "gateRun": 1,
       "linked": [
-        "sha-256:1dd06002033afb386e9c80680603d6c9f0a9489a547d6777aae903deb63159d8",
-        "sha-256:c79e16a047fa1023aca391c9a0cc8a8e79f99e4e61e4cff2183def8b4e1df434"
+        "sha-256:59921c300d661e6270c85868c259d055e9bbe3a4832066bf3da7e898034d263e",
+        "sha-256:c053363b08c792dcd2f0d1b6c122dae55004cefe73464ace22782db80ef7a327"
       ]
     },
     {
@@ -2497,7 +2497,7 @@
       "caption": "The monitoring service's unstructured content statement: its terms allow this: use for Production change; share for Production change.",
       "gateRun": 1,
       "linked": [
-        "sha-256:84d54751b5a3ac4957175c96dd83aee8acdc74833070be8a15c3725fcdf5a049"
+        "sha-256:bc179f92b45f67bf97031706e5da12c632eda46ca3d24e397d521ea39f219e60"
       ]
     },
     {
@@ -2541,7 +2541,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:1fd715e9a84477dd98c699bfdf0fde445eca263e814d7bd2e65bb1ea7d53903e"
+        "sha-256:8bf48a95daa04e383183aa15f983cc69f6ed855aff41e6316108e515a9aa3ac6"
       ]
     },
     {
@@ -2567,7 +2567,7 @@
       },
       "caption": "The monitoring service's unstructured content statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:2bb2312cf429024ad96a1c5f3b8038fb1486832dcbcf89d815a4da791f66de1c"
+        "sha-256:6fd1220bc40541adca4890eb22a6684b4c215923643376f497a94e12206ffd47"
       ]
     },
     {
@@ -2585,7 +2585,7 @@
         }
       ],
       "linked": [
-        "sha-256:e65df261710613d05447ffc9b8a2b15c2661f0f51bd76504f54a4b5dfbb5af89"
+        "sha-256:bcda16cc94d04331e307553cf34db306a79063095c417920afc9e9a17354eade"
       ]
     },
     {
@@ -2596,7 +2596,7 @@
       "kind": "store",
       "caption": "Model-output reading of unstructured data sha-256:a2fd051cb812e3778dab757f3d12a9b9b43c56d6edc76747e5ccffbd90a462b5; claim content opinion.",
       "linked": [
-        "sha-256:87ab73efd506e6ecdc307c922df8e66d2430938f890ff0e8eef0a76a646400f8"
+        "sha-256:b321de880f23d28a0c4453fbfe76dcbd1eeaa7f6740a31784d8031f11d6b9959"
       ]
     },
     {
@@ -2686,7 +2686,7 @@
       "caption": "The operations team: Accepted, for A person decides on the original content only.",
       "gateRun": 2,
       "linked": [
-        "sha-256:6245a990072ea1a0fbd77fea84e04ee25a90edd71b8e0a4e2a4198c44a0f14fe"
+        "sha-256:25bcfb98443ce2d51cf5a2fcaf9672e850bd2e18a486b6ca72594c3a9dd78be7"
       ]
     },
     {
@@ -2836,7 +2836,7 @@
       "caption": "The action goes: take the next step in A person decides on the original content with The operations team.",
       "gateRun": 2,
       "linked": [
-        "sha-256:ff9bc5cfee28e2134abeade5fd26f7e7c4d9dba5408b942027cdd31e5ec28a34"
+        "sha-256:cdba9b687e2b02ed7538fae6223ebb0d37403dcbe2d3300ab2a3aaa47515be4f"
       ]
     }
   ],

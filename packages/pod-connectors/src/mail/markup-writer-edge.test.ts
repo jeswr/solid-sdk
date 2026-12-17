@@ -436,3 +436,76 @@ it("refuses an item of more than 256 nodes even where short pod URLs keep its si
   expect(await outcome(255)).toEqual({ items: 1, errors: [] });
   expect(await outcome(256)).toEqual({ items: 0, errors: ["markup-item-too-large"] });
 });
+
+describe("unverified booking provenance", () => {
+  const source = (id: string) => ({
+    messageIri: message(id),
+    html: jsonLdFixture({ "@type": "Order", orderNumber: "TEST-42", seller: "Shop", name: id }),
+    sender: "receipts@example.test",
+  });
+  it.each([
+    true,
+    false,
+  ])("recovers after an interrupted item PUT (other message arrived=%s)", async (intervened) => {
+    const ports = memoryPorts();
+    ports.seed("one");
+    ports.seed("two");
+    const first = createMailMarkupWriter(ports.ctx, account);
+    ports.refuseWrites((doc) =>
+      doc.slug.includes("/purchases/") ? new Error("interrupted") : undefined,
+    );
+    expect(await first.add(source("one"))).toEqual([]);
+    expect(first.errors).toEqual(["markup-write-failed"]);
+    expect(ports.writes.map((doc) => doc.slug)).toEqual([messageSlug(account, "one")]);
+    const inventory = new MailMarkupResource(
+      message("one"),
+      ports.writes[0]?.dataset as DatasetCore,
+      DataFactory,
+    ).markupSlugs;
+    expect(inventory.size).toBe(1);
+    const [slug] = [...inventory];
+    if (!slug) throw new Error("Missing inventory");
+    ports.refuseWrites(undefined);
+    if (intervened)
+      expect(await createMailMarkupWriter(ports.ctx, account).add(source("two"))).toHaveLength(1);
+    ports.writes.length = 0;
+    const replay = createMailMarkupWriter(ports.ctx, account, { maxTotalWrites: 1 });
+    expect(await replay.add(source("one"))).toHaveLength(intervened ? 0 : 1);
+    expect(ports.writes.map((doc) => doc.slug)).toEqual(intervened ? [] : [slug]);
+    if (intervened) {
+      expect(ports.released).toContain(slug);
+      await removeMailMarkupResources(ports.ctx, account, message("one"), inventory);
+      expect(ports.removed).toEqual([]);
+      expect(await replay.add(source("two"))).toHaveLength(1);
+    }
+    const stored = new MailMarkupResource(
+      `${ports.ctx.resolve(slug)}#it`,
+      ports.docs.get(slug) as DatasetCore,
+      DataFactory,
+    );
+    expect([...stored.strings("name")]).toEqual([intervened ? "two" : "one"]);
+    expect([...stored.derivedFrom]).toEqual([message(intervened ? "two" : "one")]);
+  });
+  it.each([
+    "missing",
+    "ambiguous",
+  ])("retains a booking with %s source evidence on replay and cleanup", async (kind) => {
+    const ports = memoryPorts();
+    ports.seed("one");
+    const writer = createMailMarkupWriter(ports.ctx, account);
+    const [item] = await writer.add(source("one"));
+    if (!item) throw new Error("Missing booking");
+    const stored = new MailMarkupResource(
+      item.iri,
+      ports.docs.get(item.slug) as DatasetCore,
+      DataFactory,
+    );
+    if (kind === "missing") stored.derivedFrom.clear();
+    else stored.derivedFrom.add(message("two"));
+    ports.writes.length = 0;
+    expect(await writer.add(source("one"))).toEqual([]);
+    await removeMailMarkupResources(ports.ctx, account, message("one"), [item.slug]);
+    expect(ports.writes).toEqual([]);
+    expect(ports.removed).toEqual([]);
+  });
+});

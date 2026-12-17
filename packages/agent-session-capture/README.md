@@ -142,6 +142,8 @@ The library accepts an `AbortSignal` to cancel file reads and requests.
 ```sh
 solid-capture redact-archive --dry-run   # count what would change; read-only config is enough
 solid-capture redact-archive             # fix it; needs the writable owner configuration
+solid-capture redact-archive --verbose   # also list each counted resource on stderr
+solid-capture redact-archive --allow-unverified  # exit 0 for reviewed oversized tied runs
 ```
 
 Runs `ChatWriter.migrateRedaction` over every conversation in the pod's chat archive with
@@ -159,8 +161,27 @@ configuration" line when the run could not start; run it again. A failed write s
 chat (the rest of it is counted in `conflicts`) so the next run can finish it. The chat
 interop README states what the repair does and does not guarantee, including equal
 timestamps and replay IDs. A chat with more than 64 messages sharing one timestamp cannot be
-proven repaired: it is counted in `failed` and `unverified` on every run, and a second line
-asks you to review it by hand.
+proven repaired: it is counted in `failed` and `unverified` on every run, and a line asks you
+to review it by hand (`--verbose` names it). When nothing else failed or conflicted, the
+"NOT fully redacted" line is not printed, and after your review `--allow-unverified` makes
+such a run exit 0; it never hides another failure or a conflict (sst-0ruv N6). The flag is
+a blanket acknowledgement: it accepts every unverified conversation in that run, including
+ones that appeared after your review, so do not leave it in a script that runs unattended.
+The reminder line is still printed whenever `unverified` is above 0. A report whose
+`failed`, `unverified` or `conflicts` count is not a number exits 1 with the "NOT fully
+redacted" line.
+When `tieRedacted` is above 0, a line says some messages sharing a timestamp are (after a
+dry run: would be) redacted beyond their stored order (sst-0ruv N3); `--dry-run --verbose`
+lists them as `tie-redacted` before anything is written. It does not change the exit status.
+
+`--verbose` (with or without `--dry-run`) prints two shapes of JSON line on stderr, told
+apart by their top-level key: a progress line `{"progress":{"conversation":n,"of":total}}`
+before each conversation (sst-0ruv N4), and one line per counted resource,
+`{"issue":"…","url":"…"}`, naming the owner's own chat resource and the cause (`unreadable`,
+`invalid`, `missing-etag`, `not-owner-only`, …), never chat text (sst-44ba). When the report
+has `notOwnerOnly` above 0, a fixed stderr line says some chats are readable by more than the
+owner. That alone does not change the exit status: those resources were still redacted, and
+the status reports only whether the archive is fully redacted.
 
 ## Content and opt-out
 
@@ -234,6 +255,9 @@ its checkpoint is recorded may be retried with the same create-only ID.
 Private `.sequence-*` files retain opaque source hashes and their assigned sequence
 positions before snapshots are queued. Transcript trimming preserves existing uploaded
 IDs and checkpoint matches; sequence prefixes retain source order on timestamp ties.
+Claude messages without a native ID use their timestamp, role, retained content and
+occurrence among identical rows. Previously uploaded ID-less messages can be captured
+once more when a transcript still contains them after upgrading from line-based IDs.
 Successful snapshots are removed; checkpoints and sequence assignments remain. Failed
 or partial uploads, corrupt entries and unsafe files remain local. Delete unwanted
 snapshots manually, or remove the queue to clear all pending captures, completion

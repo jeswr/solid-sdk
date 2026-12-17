@@ -14,7 +14,6 @@ import { useRouter, useSearchParams } from "next/navigation";
  * list + a "New poll" form.
  */
 import { Suspense, useEffect, useMemo, useRef, useState } from "react";
-import { toast } from "sonner";
 import { ItemRowSkeleton } from "@/components/item-row";
 import { PeoplePicker } from "@/components/people-picker";
 import {
@@ -24,6 +23,7 @@ import {
   Label,
   Skeleton,
   Textarea,
+  toast,
 } from "@jeswr/suite-ui";
 import { useSession } from "@/components/session-provider";
 import { EmptyState, ErrorState } from "@/components/states";

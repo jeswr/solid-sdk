@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Sonnet 5.5
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { type Identity as Claims, sameIssuer } from "@jeswr/reactive-authentication";
 import { createAgentAuth } from "./agent.js";
 import { storageDiscoveryOf } from "./boundary.js";
@@ -52,6 +53,7 @@ export type {
   PodAuth,
   PodAuthOptions,
   RefreshTokenGrant,
+  RefreshTokenReadOptions,
   RefreshTokenStore,
   StorageDiscovery,
 } from "./types.js";
@@ -165,10 +167,13 @@ export function createPodAuth(options: PodAuthOptions): PodAuth {
         requestUrl: request.url,
         context,
       };
-      await providers.fence.commit(
-        generation,
-        async () => await providers.persistence.remember(account, providers.publishing(request)),
-        request.signal,
+      const publishing = providers.publishing(request);
+      await providers.persistence.withPublicationLock(publishing, request.signal, () =>
+        providers.fence.commit(
+          generation,
+          () => providers.persistence.remember(account, publishing),
+          request.signal,
+        ),
       );
       if (current === null) durableSession = await providers.persistence.present(account);
     }
@@ -546,6 +551,9 @@ export function createPodAuth(options: PodAuthOptions): PodAuth {
           await discard(started);
           throw abort.reason;
         }
+        // Native grant retirement can still be in flight when a logout starts.
+        if (started !== epoch) throw new Error("Session changed during authentication");
+        signal.throwIfAborted();
         return snapshot()!;
       })().finally(() => {
         if (wasExpired && current === null) expired = true;

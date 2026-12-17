@@ -1,6 +1,7 @@
 /*
  * Coeliac Diary — app-shell offline service worker.
  * AUTHORED-BY Claude Fable 5
+ * AUTHORED-BY Claude Opus 5.5
  *
  * Delivers cross-app UX invariant #3 (instant offline load): a reopen while
  * offline paints the real app shell from cache instead of the browser's
@@ -104,6 +105,11 @@ async function handleNavigation(request) {
     }
     return fresh;
   } catch {
+    // `/` only redirects to the suite, so it is never cached. Offline, send it to the
+    // fallback route's own URL rather than paint that route's shell under `/` (sst-sljm F8).
+    if (new URL(request.url).pathname === "/") {
+      return Response.redirect(new URL(SHELL_FALLBACK_ROUTE, self.location.origin).href, 302);
+    }
     const exact = await cache.match(request, { ignoreSearch: true });
     if (exact) return exact;
     const fallback = await cache.match(SHELL_FALLBACK_ROUTE);

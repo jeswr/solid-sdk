@@ -1,12 +1,15 @@
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // The Permissions History over an in-memory WAC pod: the owner's access records as
 // `@jeswr/pod-access/requests-solid` writes them, and revocation through the real
 // `@jeswr/pod-access/roles` removeGrant against the pod's ACL documents.
 import { parseRdf } from "@jeswr/fetch-rdf";
+import * as roles from "@jeswr/pod-access/roles";
 import { DataFactory, Store } from "n3";
 import { describe, expect, it, vi } from "vitest";
 import {
   type ActiveHistoryEntry,
+  checkRevokedFolders,
   HistoryChangedError,
   type HistoryEntry,
   HistoryRevokeError,
@@ -14,6 +17,7 @@ import {
   historyFrom,
   IncompleteFolderCheckError,
   isActiveGrant,
+  MAX_COPY_BATCHES,
   placesText,
   readAccessHistory,
   recipientHref,
@@ -276,7 +280,7 @@ describe("access history", () => {
     expect(["granted", "denied", "revoked", "unknown"].map((s) => statusText(s as never))).toEqual([
       "Shared",
       "Denied",
-      "Access removed",
+      "Approval revoked",
       "Status unknown",
     ]);
     expect(placesText(1)).toBe("1 place");
@@ -404,6 +408,8 @@ describe("revoking from the history", () => {
         stillHeld: [],
         keptForOther: [],
         endedForOther: [],
+        unfinished: [],
+        insideOther: [],
       });
       expect(await agentsOn(memory, FOLDER)).toEqual([OWNER]);
       expect(await terms(memory, GRANT, "https://jeswr.org/ns/accm#revokedAt")).toEqual([
@@ -447,6 +453,8 @@ describe("revoking from the history", () => {
       stillHeld: [],
       keptForOther: [FILE],
       endedForOther: [],
+      unfinished: [],
+      insideOther: [],
     });
     expect(await agentsOn(memory, FILE)).toContain(BOB);
     expect(await terms(memory, GRANT, "https://jeswr.org/ns/accm#revokedAt")).toEqual([
@@ -537,6 +545,8 @@ describe("revoking from the history", () => {
             removed: [FILE],
             keptForOther: [],
             endedForOther: [FILE],
+            unfinished: [],
+            insideOther: [],
           });
           expect(await agentsOn(memory, FILE)).not.toContain(BOB);
         }
@@ -879,6 +889,243 @@ describe("revoking a folder approval whose rules were copied into items inside i
     return memory;
   }
 
+  async function legacy(listing = "<manual.ttl>, <run.ttl>") {
+    const memory = withItem(copied(Run, `${FOLDER}.acl`), listing);
+    const manual = `${FOLDER}manual.ttl`;
+    memory.resource(
+      manual,
+      PREFIXES,
+      `${PREFIXES} ${ownerRule(manual, false)} ${bobRule(manual, false)}`,
+    );
+    memory.put(`${FOLDER}.acl`, `${PREFIXES} ${ownerRule(FOLDER, true)}`);
+    memory.put(GRANT, grantBody([FOLDER], '; accm:revokedAt "2026-11-02T09:00:00Z"^^xsd:dateTime'));
+    memory.put(RECEIPT, receiptBody("dpv:ConsentWithdrawn"));
+    const [entry] = await readAccessHistory(memory.fetch, ROOT);
+    if (!entry) throw Error("Expected a revoked entry");
+    const check = (ownerOnly = async () => true) =>
+      checkRevokedFolders(entry, { ...options(memory), ownerOnly, maxResources: 1 });
+    return { memory, check, manual, entry };
+  }
+
+  it("checks legacy revocations in batches without changing manual access or the audit trail", async () => {
+    const { memory, check, manual } = await legacy();
+    expect(await check()).toMatchObject({ removed: [Run], remaining: [manual], partial: false });
+    expect(await agentsOn(memory, Run)).toEqual(expect.arrayContaining([OWNER, CAROL]));
+    expect(await agentsOn(memory, Run)).not.toContain(BOB);
+    expect(await agentsOn(memory, manual)).toContain(BOB);
+    expect((await check()).removed).toEqual([]);
+    expect(memory.writes()).toEqual([`${Run}.acl`]);
+  });
+
+  it("rejects active approvals and the owner's own access before reading any folder", async () => {
+    const { memory, entry } = await legacy();
+    const opts = { ...options(memory), ownerOnly: async () => true };
+    memory.fetch.mockClear();
+    await expect(checkRevokedFolders({ ...entry, status: "granted" }, opts)).rejects.toBeInstanceOf(
+      HistoryChangedError,
+    );
+    await expect(checkRevokedFolders({ ...entry, recipient: OWNER }, opts)).rejects.toBeInstanceOf(
+      UnsupportedAccessError,
+    );
+    expect(memory.fetch).not.toHaveBeenCalled();
+  });
+
+  it("can check a revoked grant while its receipt still records consent", async () => {
+    const { memory, entry, manual } = await legacy();
+    memory.put(RECEIPT, receiptBody());
+    const result = await checkRevokedFolders(entry, {
+      ...options(memory),
+      ownerOnly: async () => true,
+    });
+    expect(result).toEqual({ partial: false, removed: [Run], remaining: [manual], skipped: [] });
+    expect(memory.writes()).toEqual([`${Run}.acl`]);
+  });
+
+  it("stops before the next batch if the root folder's access changed", async () => {
+    const { memory, entry, manual } = await legacy();
+    const result = await checkRevokedFolders(entry, {
+      ...options(memory),
+      ownerOnly: async () => true,
+      maxResources: 1,
+      fetch: async (input, init) => {
+        const response = await memory.fetch(input, init);
+        if (String(input) === manual)
+          memory.put(
+            `${FOLDER}.acl`,
+            `${PREFIXES} ${ownerRule(FOLDER, true)} ${bobRule(FOLDER, true)}`,
+          );
+        return response;
+      },
+    });
+    expect(result).toEqual({ partial: true, removed: [], remaining: [manual], skipped: [] });
+    expect(memory.writes()).toEqual([]);
+    expect(await agentsOn(memory, Run)).toContain(BOB);
+  });
+
+  it("bounds the total number of pending folder checks across batches", async () => {
+    // Every batch queues ten more inheriting folders. Rechecking 10 + 20 + ... + 450
+    // hits the budget before the next batch can reach run.ttl.
+    const folders = Array.from({ length: 450 }, (_, i) => `${FOLDER}${i}/`);
+    const { memory, entry } = await legacy([...folders, Run].map((url) => `<${url}>`).join(", "));
+    for (const url of folders) memory.resource(url, PREFIXES);
+    const inherited = await roles.readAccessModes(FOLDER, {
+      fetch: memory.fetch,
+      root: ROOT,
+      kind: "folder",
+    });
+    const checks = vi.spyOn(roles, "readAccessModes").mockImplementation(async (url) => ({
+      ...inherited,
+      url,
+    }));
+    try {
+      const result = await checkRevokedFolders(entry, {
+        ...options(memory),
+        ownerOnly: async () => true,
+        maxResources: 10,
+      });
+      expect(checks).toHaveBeenCalledTimes(10_000);
+      expect(result).toMatchObject({ partial: true, removed: [] });
+      expect(memory.writes()).toEqual([]);
+      expect(await agentsOn(memory, Run)).toContain(BOB);
+    } finally {
+      checks.mockRestore();
+    }
+  });
+
+  it.each([
+    "direct only",
+    "changed once",
+    "keeps changing",
+  ])("uses the pending folder's current defaults when access is %s", async (change) => {
+    const { memory, entry } = await legacy();
+    const nested = `${FOLDER}a/`;
+    const child = `${nested}child.ttl`;
+    const rules = (inherit: boolean) =>
+      `${PREFIXES} ${ownerRule(nested, true)} ${bobRule(nested, inherit, true)}`;
+    memory.put(FOLDER, `${PREFIXES} <> a ldp:Container; ldp:contains <a/>, <run.ttl>.`);
+    memory.resource(
+      nested,
+      `${PREFIXES} <> a ldp:Container; ldp:contains <child.ttl>.`,
+      rules(false),
+    );
+    memory.resource(
+      child,
+      PREFIXES,
+      `${PREFIXES} ${ownerRule(child, false)} ${copied(child, `${FOLDER}.acl`)}`,
+    );
+    let reads = 0;
+    const fetch: typeof globalThis.fetch = async (input, init) => {
+      const response = await memory.fetch(input, init);
+      if (String(input) === `${nested}.acl` && (init?.method ?? "GET") === "GET") {
+        reads++;
+        // The cursor describes the ACL as read by the walk. Change it before revalidation.
+        if (change !== "direct only" && reads === 1) memory.put(`${nested}.acl`, rules(true));
+        if (change === "keeps changing" && reads === 3) memory.put(`${nested}.acl`, rules(false));
+      }
+      return response;
+    };
+    const result = await checkRevokedFolders(entry, {
+      ...options(memory),
+      fetch,
+      ownerOnly: async () => true,
+      maxResources: 1,
+    });
+    expect(reads).toBeGreaterThan(1);
+    expect(result.partial).toBe(change === "keeps changing");
+    expect(await agentsOn(memory, nested)).toContain(BOB);
+    if (change === "direct only") {
+      expect(result.removed).toEqual([Run, child]);
+      expect(await agentsOn(memory, child)).not.toContain(BOB);
+    } else {
+      expect(await agentsOn(memory, child)).toContain(BOB);
+      if (change === "changed once") {
+        expect(result.removed).toEqual([Run]);
+        expect(result.remaining).toEqual([nested, child]);
+      } else expect(memory.writes()).toEqual([]);
+    }
+  });
+
+  it("refuses a revocation present only in another record", async () => {
+    const { memory, check } = await legacy();
+    memory.put(GRANT, grantBody([FOLDER]));
+    memory.put(
+      DENIAL,
+      `${denialBody} <${GRANT}> accm:revokedAt "2026-11-02T09:00:00Z"^^xsd:dateTime.`,
+    );
+    await expect(check()).rejects.toBeInstanceOf(HistoryChangedError);
+    expect(memory.writes()).toEqual([]);
+  });
+
+  it("stops on cancellation and safely restarts from the beginning", async () => {
+    const { memory, entry, manual, check } = await legacy();
+    const controller = new AbortController();
+    const fetch: typeof globalThis.fetch = async (input, init) => {
+      const response = await memory.fetch(input, init);
+      if (String(input) === manual) controller.abort();
+      return response;
+    };
+    const result = await checkRevokedFolders(entry, {
+      ...options(memory),
+      fetch,
+      ownerOnly: async () => true,
+      signal: controller.signal,
+      maxResources: 1,
+    });
+    expect(result.partial).toBe(true);
+    expect(memory.writes()).toEqual([]);
+    expect(await check()).toMatchObject({ partial: false, removed: [Run] });
+  });
+
+  it("remembers interruptions in a resumed walk, and lets the owner start a fresh check after a stale validator", async () => {
+    const { memory, check, manual } = await legacy();
+    memory.fail("HEAD", manual, 403);
+    memory.fail("PUT", `${Run}.acl`, 412);
+    expect((await check()).partial).toBe(true);
+    expect(memory.writes()).toEqual([`${Run}.acl`]);
+    expect(await agentsOn(memory, Run)).toContain(BOB);
+    memory.fail("HEAD", manual, 403);
+    expect(await check()).toMatchObject({ partial: true, removed: [Run] });
+    expect((await check()).partial).toBe(false);
+  });
+
+  it("rechecks privacy, refuses changed records and skips a folder shared by a newer approval", async () => {
+    const { memory, check } = await legacy();
+    await expect(check(async () => false)).rejects.toThrow(/private/);
+    memory.put(RECEIPT, receiptBody().replace(BOB, CAROL));
+    await expect(check()).rejects.toBeInstanceOf(HistoryChangedError);
+    memory.put(RECEIPT, receiptBody("dpv:ConsentWithdrawn"));
+    memory.put(
+      RECORDS,
+      `${PREFIXES} <> ldp:contains <grant-1.ttl>, <receipt-1.ttl>, <other.ttl>, <other-receipt.ttl>.`,
+    );
+    memory.put(`${RECORDS}other.ttl`, grantBody([FOLDER]).replace(GRANT, `${RECORDS}other.ttl`));
+    memory.put(
+      `${RECORDS}other-receipt.ttl`,
+      receiptBody()
+        .replace(GRANT, `${RECORDS}other.ttl`)
+        .replace(RECEIPT, `${RECORDS}other-receipt.ttl`),
+    );
+    expect(await check()).toMatchObject({ partial: true, skipped: [FOLDER] });
+    memory.put(
+      `${RECORDS}other.ttl`,
+      grantBody([Run.replace("activity", "Activity")]).replace(GRANT, `${RECORDS}other.ttl`),
+    );
+    expect(await check()).toMatchObject({ partial: true, skipped: [FOLDER] });
+    memory.put(
+      `${RECORDS}other.ttl`,
+      grantBody([Run.replace("activity", "%61ctivity")]).replace(GRANT, `${RECORDS}other.ttl`),
+    );
+    await expect(check()).rejects.toBeInstanceOf(HistoryChangedError);
+    expect(memory.writes()).toEqual([]);
+    expect(await agentsOn(memory, Run)).toContain(BOB);
+    memory.put(
+      `${RECORDS}other.ttl`,
+      grantBody([`${ROOT}notes/`]).replace(GRANT, `${RECORDS}other.ttl`),
+    );
+    expect(await check()).toMatchObject({ partial: false, skipped: [], removed: [Run] });
+    expect(memory.writes()).toEqual([`${Run}.acl`]);
+  });
+
   it("removes the copies, keeps everyone else, and marks the approval revoked", async () => {
     const memory = withItem(copied(Run, `${FOLDER}.acl`));
     const outcome = await revokeHistoryGrant(await active(memory), options(memory));
@@ -889,6 +1136,8 @@ describe("revoking a folder approval whose rules were copied into items inside i
       stillHeld: [],
       keptForOther: [],
       endedForOther: [],
+      unfinished: [],
+      insideOther: [],
     });
     expect((await agentsOn(memory, Run)).sort()).toEqual([CAROL, OWNER].sort());
     expect(await terms(memory, GRANT, "https://jeswr.org/ns/accm#revokedAt")).toEqual([
@@ -907,32 +1156,163 @@ describe("revoking a folder approval whose rules were copied into items inside i
     ]);
   });
 
-  it("keeps the approval active when a copy can't be removed, and finishes on retry", async () => {
+  it("keeps the approval active when a copy can't be removed, names it, and a retry finishes it", async () => {
     const memory = withItem(copied(Run, `${FOLDER}.acl`));
     const entry = await active(memory);
     memory.fail("PUT", `${Run}.acl`, 500);
     const error = await revokeHistoryGrant(entry, options(memory)).catch((caught) => caught);
     expect(error).toBeInstanceOf(HistoryRevokeError);
+    expect((error as HistoryRevokeError).removed).toEqual([FOLDER, FILE]);
     expect((error as HistoryRevokeError).failed.map(({ url }) => url)).toEqual([Run]);
-    expect(memory.writes()).not.toContain(GRANT);
     expect(await agentsOn(memory, Run)).toContain(BOB);
-    const outcome = await revokeHistoryGrant(entry, options(memory));
-    expect(outcome).toMatchObject({ removed: [], copiesRemoved: [Run] });
+    expect(memory.writes()).not.toContain(GRANT);
+    // The approval is still active in History, so revoking again finishes the copies.
+    const [retry] = (await readAccessHistory(memory.fetch, ROOT))
+      .filter(isActiveGrant)
+      .filter((other) => other.receipt === RECEIPT);
+    const outcome = await revokeHistoryGrant(retry as ActiveHistoryEntry, options(memory));
+    expect(outcome).toMatchObject({ copiesRemoved: [Run], unfinished: [] });
     expect(await agentsOn(memory, Run)).not.toContain(BOB);
+    expect(await terms(memory, GRANT, "https://jeswr.org/ns/accm#revokedAt")).toEqual([
+      NOW.toISOString(),
+    ]);
   });
 
-  it("does not mark the approval revoked when the folder can't be checked all the way down", async () => {
+  it("fails a folder that can't be checked all the way down, after cleaning up what it reached", async () => {
     const memory = withItem(copied(Run, `${FOLDER}.acl`), "<run.ttl>, <https://elsewhere.test/x>");
     const error = await revokeHistoryGrant(await active(memory), options(memory)).catch(
       (caught) => caught,
     );
     expect(error).toBeInstanceOf(HistoryRevokeError);
-    const [failure] = (error as HistoryRevokeError).failed;
-    expect(failure?.url).toBe(FOLDER);
-    expect(failure?.error).toBeInstanceOf(IncompleteFolderCheckError);
-    // What could be reached was still cleaned up.
+    const failures = (error as HistoryRevokeError).failed;
+    expect(failures.map(({ url }) => url)).toContain(FOLDER);
+    for (const { error: cause } of failures)
+      expect(cause).toBeInstanceOf(IncompleteFolderCheckError);
+    // What could be reached was still cleaned up; the approval stays active.
     expect(await agentsOn(memory, Run)).not.toContain(BOB);
     expect(memory.writes()).not.toContain(GRANT);
+  });
+
+  it("resumes a walk a limit stopped until it is done (sst-56ff)", async () => {
+    const items = Array.from({ length: 5 }, (_, i) => `${FOLDER}item-${i}.ttl`);
+    const memory = withItem(
+      copied(Run, `${FOLDER}.acl`),
+      ["<run.ttl>", ...items.map((url) => `<${url}>`)].join(", "),
+    );
+    for (const url of items)
+      memory.resource(
+        url,
+        PREFIXES,
+        `${PREFIXES} ${ownerRule(url, false)} ${copied(url, `${FOLDER}.acl`)}`,
+      );
+    const walk = vi.spyOn(roles, "removeCopiedGrants");
+    try {
+      const outcome = await revokeHistoryGrant(await active(memory), {
+        ...options(memory),
+        maxResources: 2,
+      });
+      expect(walk.mock.calls.length).toBeGreaterThan(2);
+      expect([...outcome.copiesRemoved].sort()).toEqual([...items, Run].sort());
+      expect(outcome.unfinished).toEqual([]);
+      for (const url of [...items, Run]) expect(await agentsOn(memory, url)).not.toContain(BOB);
+      expect(memory.writes()).toContain(GRANT);
+    } finally {
+      walk.mockRestore();
+    }
+  });
+
+  it(`stops resuming after ${MAX_COPY_BATCHES} calls and names the folder unfinished`, async () => {
+    const memory = withItem(copied(Run, `${FOLDER}.acl`));
+    const walk = vi.spyOn(roles, "removeCopiedGrants").mockResolvedValue({
+      model: "wac",
+      removed: [],
+      remaining: [],
+      failed: [],
+      incomplete: true,
+      unchecked: [],
+      status: "more",
+      next: { folder: FOLDER, agent: BOB, pending: [], sources: [] },
+    });
+    try {
+      const outcome = await revokeHistoryGrant(await active(memory), options(memory));
+      expect(walk).toHaveBeenCalledTimes(MAX_COPY_BATCHES);
+      expect(outcome.unfinished).toEqual([FOLDER]);
+    } finally {
+      walk.mockRestore();
+    }
+  });
+
+  it("keeps an item a folder approval still covers, and leaves the inside of a folder holding another approval's item (sst-ce28)", async () => {
+    // Approval 1 shares the folder (view); approval 2 shares run.ttl inside it (view), whose own
+    // ACL holds a copy of the folder's rule.
+    const memory = withItem(copied(Run, `${FOLDER}.acl`));
+    const Grant2 = `${RECORDS}grant-2.ttl`;
+    const Receipt2 = `${RECORDS}receipt-3.ttl`;
+    memory.put(
+      RECORDS,
+      `${PREFIXES} <> a ldp:Container; ldp:contains <grant-1.ttl>, <receipt-1.ttl>, <grant-2.ttl>, <receipt-3.ttl>.`,
+    );
+    memory.put(GRANT, grantBody([FOLDER]));
+    const grant2 = `${PREFIXES} <${Grant2}> a odrl:Agreement; odrl:assigner <${OWNER}>; odrl:assignee <${BOB}>;
+        odrl:permission [ a odrl:Permission; odrl:action odrl:read; odrl:target <${Run}>; odrl:assignee <${BOB}> ];
+        accm:grantId "2"; dct:created "2026-11-02T09:00:00Z"^^xsd:dateTime.`;
+    const receipt2 = `${PREFIXES} <${Receipt2}> a dpv:ConsentRecord; dpv:hasDataSubject <${OWNER}>;
+        dpv:hasRecipient <${BOB}>; dpv:hasConsentStatus dpv:ConsentGiven; dpv:hasPurpose dpv:ServiceProvision;
+        accm:grantRef <${Grant2}>; dct:created "2026-11-02T09:00:00Z"^^xsd:dateTime.`;
+    memory.put(Grant2, grant2);
+    memory.put(Receipt2, receipt2);
+    const entries = (await readAccessHistory(memory.fetch, ROOT)).filter(isActiveGrant);
+    const folderApproval = entries.find((entry) => entry.grant.url === GRANT);
+    const itemApproval = entries.find((entry) => entry.grant.url === Grant2);
+    if (!folderApproval || !itemApproval) throw new Error("Expected both approvals");
+    // Revoking the item's approval leaves the access the folder's approval gives there.
+    const item = await revokeHistoryGrant(itemApproval, options(memory));
+    expect(item).toMatchObject({ removed: [], keptForOther: [Run] });
+    expect(await agentsOn(memory, Run)).toContain(BOB);
+    // Put the item's approval back as active (as if it were approved again).
+    memory.put(Grant2, grant2);
+    memory.put(Receipt2, receipt2);
+    // Revoking the folder's approval while the item's is active leaves the inside alone.
+    const reread = (await readAccessHistory(memory.fetch, ROOT)).filter(isActiveGrant);
+    const folder = await revokeHistoryGrant(
+      reread.find((entry) => entry.grant.url === GRANT) as ActiveHistoryEntry,
+      options(memory),
+    );
+    expect(folder).toMatchObject({ removed: [FOLDER], copiesRemoved: [], insideOther: [FOLDER] });
+    expect(await agentsOn(memory, Run)).toContain(BOB);
+  });
+
+  it("compares another approval's folder folded, as the folder checks do (L1)", async () => {
+    const memory = withItem(copied(Run, `${FOLDER}.acl`));
+    const Grant2 = `${RECORDS}grant-2.ttl`;
+    const Receipt2 = `${RECORDS}receipt-3.ttl`;
+    memory.put(
+      RECORDS,
+      `${PREFIXES} <> a ldp:Container; ldp:contains <grant-1.ttl>, <receipt-1.ttl>, <grant-2.ttl>, <receipt-3.ttl>.`,
+    );
+    // The folder approval names the folder percent-encoded; the item approval names run.ttl.
+    memory.put(GRANT, grantBody([FOLDER.replace("activity", "%61ctivity")]));
+    memory.put(
+      Grant2,
+      `${PREFIXES} <${Grant2}> a odrl:Agreement; odrl:assigner <${OWNER}>; odrl:assignee <${BOB}>;
+        odrl:permission [ a odrl:Permission; odrl:action odrl:read; odrl:target <${Run}>; odrl:assignee <${BOB}> ];
+        accm:grantId "2"; dct:created "2026-11-02T09:00:00Z"^^xsd:dateTime.`,
+    );
+    memory.put(
+      Receipt2,
+      `${PREFIXES} <${Receipt2}> a dpv:ConsentRecord; dpv:hasDataSubject <${OWNER}>;
+        dpv:hasRecipient <${BOB}>; dpv:hasConsentStatus dpv:ConsentGiven; dpv:hasPurpose dpv:ServiceProvision;
+        accm:grantRef <${Grant2}>; dct:created "2026-11-02T09:00:00Z"^^xsd:dateTime.`,
+    );
+    const item = (await readAccessHistory(memory.fetch, ROOT))
+      .filter(isActiveGrant)
+      .find((entry) => entry.grant.url === Grant2);
+    if (!item) throw new Error("Expected the item approval");
+    expect(await revokeHistoryGrant(item, options(memory))).toMatchObject({
+      removed: [],
+      keptForOther: [Run],
+    });
+    expect(await agentsOn(memory, Run)).toContain(BOB);
   });
 
   it("reports a folder whose copies can't be looked for at all", async () => {
@@ -957,7 +1337,7 @@ describe("revoking a folder approval whose rules were copied into items inside i
     expect(memory.writes()).not.toContain(GRANT);
   });
 
-  it("reports an unreadable folder listing as a folder not fully checked", async () => {
+  it("fails on an unreadable folder listing and keeps the approval active", async () => {
     const memory = withItem(copied(Run, `${FOLDER}.acl`));
     const entry = await active(memory);
     // Once the folder's own rule is removed, its listing can't be read any more.
@@ -972,10 +1352,46 @@ describe("revoking a folder approval whose rules were copied into items inside i
     });
     const error = await revokeHistoryGrant(entry, options(memory)).catch((caught) => caught);
     expect(error).toBeInstanceOf(HistoryRevokeError);
-    const failures = (error as HistoryRevokeError).failed.filter(({ url }) => url === FOLDER);
-    expect(failures.length).toBeGreaterThan(0);
-    for (const { error: cause } of failures)
-      expect(cause).toBeInstanceOf(IncompleteFolderCheckError);
+    expect((error as HistoryRevokeError).failed).toEqual([
+      { url: FOLDER, error: expect.any(IncompleteFolderCheckError) },
+    ]);
     expect(memory.writes()).not.toContain(GRANT);
+  });
+
+  it("fails a walk that ends partial after an earlier batch's failure, naming the folder once", async () => {
+    const memory = withItem(copied(Run, `${FOLDER}.acl`));
+    const next = { folder: FOLDER, agent: BOB, pending: [], sources: [] };
+    const base = { model: "wac" as const, removed: [], remaining: [], incomplete: false };
+    const walk = vi
+      .spyOn(roles, "removeCopiedGrants")
+      .mockResolvedValueOnce({
+        ...base,
+        failed: [{ url: Run, error: new Error("boom") }],
+        unchecked: [`${FOLDER}sub/`],
+        status: "more",
+        next: { ...next, partial: true },
+      })
+      .mockResolvedValueOnce({ ...base, failed: [], unchecked: [], status: "partial" });
+    try {
+      const error = await revokeHistoryGrant(await active(memory), options(memory)).catch(
+        (caught) => caught,
+      );
+      expect(walk).toHaveBeenCalledTimes(2);
+      expect((error as HistoryRevokeError).failed.map(({ url }) => url)).toEqual([
+        Run,
+        `${FOLDER}sub/`,
+      ]);
+      expect(memory.writes()).not.toContain(GRANT);
+      // A walk that ends partial with nothing named still fails, naming the folder.
+      walk.mockResolvedValueOnce({ ...base, failed: [], unchecked: [], status: "partial" });
+      const bare = await revokeHistoryGrant(await active(memory), options(memory)).catch(
+        (caught) => caught,
+      );
+      expect((bare as HistoryRevokeError).failed).toEqual([
+        { url: FOLDER, error: expect.any(IncompleteFolderCheckError) },
+      ]);
+    } finally {
+      walk.mockRestore();
+    }
   });
 });

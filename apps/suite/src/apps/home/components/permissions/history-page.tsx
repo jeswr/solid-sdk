@@ -25,10 +25,12 @@ import {
   toast,
 } from "@jeswr/suite-ui";
 import Link from "next/link";
-import { type RefObject, useRef, useState } from "react";
+import { type RefObject, useEffect, useRef, useState } from "react";
 import { AppHeading } from "@/shell/app-frame";
 import {
   type ActiveHistoryEntry,
+  canCheckFolders,
+  type FolderCheck,
   HistoryChangedError,
   type HistoryEntry,
   HistoryRevokeError,
@@ -48,7 +50,7 @@ import { initials, targetRoleText } from "../../lib/requests/model";
 import { type HistoryBinding, useAccessHistory } from "../../state/history";
 import { useHomeSession } from "../home-app";
 
-export const EMPTY_ACTIVE = "Nothing you approved from a request is still shared.";
+export const EMPTY_ACTIVE = "No active approvals in your records.";
 export const EMPTY_HISTORY = "No answered requests yet. Requests you approve or deny appear here.";
 export const PARTIAL_REVOKE =
   "Some of this access couldn't be removed, so it's still listed. Try again, or remove it from Permissions.";
@@ -167,7 +169,12 @@ export function ActiveGrantRow({
     setError(undefined);
     try {
       const outcome = await onRevoke(entry);
-      toast.success(
+      // Leftovers stay on screen until dismissed: they need the owner to finish them.
+      const notify =
+        outcome.unfinished.length || outcome.insideOther.length
+          ? (text: string) => toast.warning(text, { duration: Infinity })
+          : (text: string) => toast.success(text);
+      notify(
         `Removed the access this approval gave ${name}. ${name} may still have access another way; check Permissions.${
           outcome.alreadyGone.length
             ? ` ${placesText(outcome.alreadyGone.length)} no longer exist, so there was nothing to remove there.`
@@ -183,6 +190,14 @@ export function ActiveGrantRow({
         }${
           outcome.endedForOther.length
             ? ` Another approval gave ${name} less access to ${placesText(outcome.endedForOther.length)}: ${placeList(outcome.endedForOther, storage)}. That access was removed too; share it again in Permissions if ${name} should keep it.`
+            : ""
+        }${
+          outcome.insideOther.length
+            ? ` Another approval still gives ${name} places inside ${placeList(outcome.insideOther, storage)}, so copies of this access in there were left. Check for leftover access once that approval is removed.`
+            : ""
+        }${
+          outcome.unfinished.length
+            ? ` Copies of this access may be left at ${placesText(outcome.unfinished.length)} inside: ${placeList(outcome.unfinished, storage)}. Check for leftover access in History, or remove what's left in Permissions.`
             : ""
         }`,
       );
@@ -258,10 +273,61 @@ export function ActiveGrantRow({
   );
 }
 
+function CheckFolders({ entry, check }: { entry: HistoryEntry; check: HistoryBinding["check"] }) {
+  const running = useRef<AbortController | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState<FolderCheck>();
+  useEffect(() => () => running.current?.abort(), []);
+  const start = async () => {
+    if (running.current) return;
+    const controller = new AbortController();
+    running.current = controller;
+    setBusy(true);
+    setResult(undefined);
+    try {
+      setResult(await check(entry, controller.signal));
+    } catch {
+      setResult({ partial: true, removed: [], remaining: [], skipped: [] });
+    } finally {
+      running.current = null;
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="hm-request-details">
+      <p>
+        Earlier removals may have left copies of folder permissions. Checking removes obsolete
+        copies and keeps direct grants.
+      </p>
+      <Button variant="outline" disabled={busy} onClick={() => void start()}>
+        Check for leftover access
+      </Button>
+      <p role="status">
+        {busy && "Checking folders…"}
+        {result && (
+          <>
+            {result.partial
+              ? "Check incomplete. Access may remain. Try again or review Permissions."
+              : "Folder check finished."}
+            {result.removed.length > 0 &&
+              ` Removed copied grants at ${placesText(result.removed.length)}.`}
+            {result.skipped.length > 0 && " Folders covered by another approval were skipped."}
+            {result.remaining.length > 0 &&
+              ` Other access remains at ${placesText(result.remaining.length)}.`}
+          </>
+        )}
+      </p>
+      <Link href={recipientHref(entry) ?? "/permissions"}>Review permissions</Link>
+    </div>
+  );
+}
+
 export function HistoryRow({
+  check,
   entry,
   name: resolved,
 }: {
+  check: HistoryBinding["check"];
   entry: HistoryEntry;
   name?: string | undefined;
 }) {
@@ -277,6 +343,7 @@ export function HistoryRow({
           {entry.grant && ` · ${placesText(entry.grant.targets.length)}`}
           {entry.revokedAt && ` · Removed ${permissionDate(entry.revokedAt)}`}
         </p>
+        {canCheckFolders(entry) && <CheckFolders entry={entry} check={check} />}
         {entry.status === "approving" && (
           <p className="hm-request-muted">
             Only some of this access may be in place. Finish approving the request from{" "}
@@ -346,6 +413,7 @@ export function HistoryLists({ history, storage }: { history: HistoryBinding; st
           <ul className="hm-request-list">
             {history.entries.map((entry) => (
               <HistoryRow
+                check={history.check}
                 key={entry.receipt}
                 entry={entry}
                 name={entry.recipient ? history.names[entry.recipient] : undefined}

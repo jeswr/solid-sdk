@@ -94,10 +94,28 @@ test("comments sidebar and composer have no axe violations", async ({ page }) =>
   const composer = panel.getByRole("textbox", { name: "Add comment", exact: true });
   await expect(composer).toBeFocused();
   await accessible(page);
-  await composer.fill("Everyone can review this plan.");
-  await panel.getByRole("button", { name: "Comment", exact: true }).click();
-  await expect(panel.getByRole("article")).toContainText("Everyone can review this plan.");
+  await composer.fill("Everyone can review this plan. @");
+  const picker = panel.getByRole("combobox", { name: "Mention people", exact: true });
+  const bob = "https://bob.example/profile/card#me";
+  await expect(composer).toBeFocused();
+  await expect(composer).toHaveValue("Everyone can review this plan. @");
+  await expect(panel.getByText(/Mention picker opened/)).toHaveAttribute("aria-live", "polite");
+  await composer.press("Tab");
+  await expect(picker).toBeFocused();
+  await picker.fill(bob);
+  await picker.press("Enter");
+  await expect(composer).toBeFocused();
   await accessible(page);
+  await panel.getByRole("button", { name: "Comment", exact: true }).press("Enter");
+  await expect(panel.getByRole("article")).toContainText("Everyone can review this plan.");
+  await expect(panel.locator(".docs-mention")).toHaveText("@bob.example");
+  await expect(panel.locator(".docs-mention")).toHaveAttribute("title", bob);
+  await accessible(page);
+  await expect(page.locator('.docs-save[data-state="saved"]')).toHaveCount(1);
+  await page.reload();
+  await page.getByRole("button", { name: "Comments, 1 open" }).press("Enter");
+  await expect(panel.locator(".docs-mention")).toHaveText("@bob.example");
+  await expect(panel.locator(".docs-mention")).toHaveAttribute("title", bob);
 });
 
 test("suggesting mode with a suggestion has no axe violations", async ({ page }) => {
@@ -222,4 +240,122 @@ test("keyboard-only: create, write a heading and paragraph, comment and open Sha
   await page.keyboard.press("Enter");
   await expect(dialog).toBeHidden();
   await expect(share).toBeFocused();
+});
+
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
+async function waitForSave(page: Page) {
+  await expect(page.locator(".docs-save")).toHaveAttribute("title", /Saved to your pod · just now/);
+}
+
+test("DOC-11 keyboard autosave, find and replace, reload and make a separate copy", async ({
+  page,
+}) => {
+  await page.goto("/docs/new");
+  const title = page.getByRole("textbox", { name: "Document title", exact: true });
+  await tabTo(page, title);
+  await page.keyboard.press("Control+a");
+  await page.keyboard.type("Plan");
+  await page.keyboard.press("Enter");
+  const body = page.getByRole("textbox", { name: "Document body", exact: true });
+  await expect(body).toBeFocused();
+  await page.keyboard.type("cat on a mat");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("cat and cat");
+  await expect(page).toHaveURL(/\/docs\/d\//);
+  await waitForSave(page);
+  await page.reload();
+  await expect(title).toHaveValue("Plan");
+  await expect(body.locator("p")).toHaveText(["cat on a mat", "cat and cat"]);
+  await body.press("Control+f");
+  const bar = page.getByRole("region", { name: "Find and replace" });
+  await expect(bar.getByLabel("Find", { exact: true })).toBeFocused();
+  await page.keyboard.type("cat");
+  await expect(bar.getByRole("status")).toHaveText("1 of 3");
+  await bar.getByLabel("Replace", { exact: true }).fill("dog");
+  await accessible(page);
+  const replace = bar.getByRole("button", { name: "Replace all", exact: true });
+  await replace.press("Enter");
+  await expect(bar.getByRole("status")).toHaveText("0 of 0");
+  await page.keyboard.press("Escape");
+  await expect(body).toBeFocused();
+  await expect(body.locator("p")).toHaveText(["dog on a mat", "dog and dog"]);
+  await waitForSave(page);
+  const original = page.url();
+  await page.getByRole("menuitem", { name: "File", exact: true }).press("ArrowDown");
+  await page.getByRole("menuitem", { name: "Make a copy", exact: true }).press("Enter");
+  await expect(title).toHaveValue("Copy of Plan");
+  await expect(page).not.toHaveURL(original);
+  await expect(body.locator("p")).toHaveText(["dog on a mat", "dog and dog"]);
+  await accessible(page);
+});
+
+test("DOC-11 keyboard selection formatting, slash table, reload and print layout", async ({
+  page,
+}) => {
+  const body = await openDocument(page);
+  await body.focus();
+  await page.keyboard.press("Control+Home");
+  await page.keyboard.press("Control+Shift+End");
+  const bubble = page.getByRole("toolbar", { name: "Selection formatting" });
+  await expect(bubble).toBeVisible();
+  await expect(bubble.getByRole("button", { name: /^Bold/ })).toBeVisible();
+  await page.keyboard.press("Control+b");
+  await expect(body.locator("strong")).toHaveText("A clear plan for everyone.");
+  await page.keyboard.press("Control+End");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("/");
+  const filter = page.getByPlaceholder("Insert a block…");
+  await expect(filter).toBeFocused();
+  await page.keyboard.type("tab");
+  await expect(page.getByRole("option", { name: "Table", exact: true })).toBeVisible();
+  await page.keyboard.press("Enter");
+  await expect(body.locator("table tr")).toHaveCount(3);
+  // Header cells start labelled "Column 1" to "Column 3" (an empty header is an axe
+  // empty-table-header failure, sst-5afc), with the first label selected; Tab selects the next
+  // cell's label, so typing renames each column.
+  await expect(body.locator("table th")).toHaveText(["Column 1", "Column 2", "Column 3"]);
+  await page.keyboard.type("Task");
+  await page.keyboard.press("Tab");
+  await page.keyboard.type("Owner");
+  await page.keyboard.press("Tab");
+  await page.keyboard.type("Due");
+  await expect(body.locator("table th")).toHaveText(["Task", "Owner", "Due"]);
+  await waitForSave(page);
+  await page.reload();
+  await expect(body.locator("strong")).toHaveText("A clear plan for everyone.");
+  await expect(body.locator("table tr")).toHaveCount(3);
+  await expect(body.locator("table th")).toHaveText(["Task", "Owner", "Due"]);
+  await accessible(page);
+  await page.getByRole("menuitem", { name: "File", exact: true }).press("ArrowDown");
+  await expect(page.getByRole("menuitem", { name: /^Print\b/ })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await page.emulateMedia({ media: "print" });
+  await expect(page.locator(".docs-editor-shell .ish-topbar")).toBeHidden();
+  await expect(page.locator(".docs-menubar")).toBeHidden();
+  await expect(body).toBeVisible();
+  expect(
+    await page
+      .locator(".docs-page")
+      .evaluate((el) => Math.abs(el.clientWidth - (el.parentElement?.clientWidth ?? 0))),
+  ).toBeLessThanOrEqual(1);
+});
+
+test("DOC-11 heading and checklist shortcuts, typing g d, and Escape twice", async ({ page }) => {
+  const body = await openDocument(page);
+  await body.focus();
+  await page.keyboard.press("Control+End");
+  await page.keyboard.press("Control+Alt+1");
+  await expect(body.getByRole("heading", { level: 1 })).toHaveText("A clear plan for everyone.");
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Control+Shift+9");
+  await page.keyboard.type("g d");
+  // Tiptap's task item node view renders a plain <li data-checked>, without the
+  // data-type its static HTML carries; the checkbox is named by the item's text.
+  await expect(body.locator('ul[data-type="taskList"] > li p')).toHaveText("g d");
+  await expect(body.getByRole("checkbox", { name: "g d", exact: true })).not.toBeChecked();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("textbox", { name: "Document title", exact: true })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("link", { name: "Back to documents", exact: true })).toBeFocused();
+  await accessible(page);
 });

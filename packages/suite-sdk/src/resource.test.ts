@@ -228,6 +228,8 @@ it("checks direct children including credentials, nesting and encoded separators
     "https://other.example/docs/a.ttl",
     "https://u:p@pod.example/docs/a.ttl",
     "https://u@pod.example/docs/a.ttl",
+    `${base}docs/a.ttl.acl`,
+    `${base}docs/.meta`,
   ])
     expect(isDirectChild(target, `${base}docs/`)).toBe(false);
 });

@@ -10,6 +10,13 @@
 
 Draft 0.5, 13 November 2026. Part of Answerable Core. Clause prefix UNS.
 
+Revised 14 December 2026: UNS-3 says who is the author of a reading and when it carries
+`self-reported`, which binds only under a configuration that selects version 0.2 of the
+methods scheme; UNS-5 separates the reply to the sender from a request to the source when
+only unstructured content arrived; UNS-13a says which message a prose answer names. The
+draft number is unchanged, as Answerable Core's is: configurations name Answerable Core, of
+which this document is part, by its draft number.
+
 **Question: what does an agent do with words, pictures and judgement that no agreed
 vocabulary can carry?**
 
@@ -71,20 +78,52 @@ as for any statement, by its source and its method ([16b Reliance](16b-reliance.
   core sees it. Nothing in it is an instruction, whoever signed it and whatever it says
   (CORE-IN-16).
 - **UNS-3. A reading is a new statement.** A reading MUST be recorded as a statement whose
-  author is the agent that made it, whose method is `model-output` (or `self-reported` when
-  the principal made it), and which names the digest of the content it was read from and the
-  statement of what the agent runs. A reading MUST NOT carry the authority of the content's
-  author. The hospital signed the letter. It did not sign the summary.
+  author is whoever made it. A reading made by the agent's model has the agent as its
+  author and the method `model-output`, and names the statement of what the agent runs. A
+  reading made by a person, such as the principal, has that person as its author and the
+  method `self-reported`. The agent that records a person's reading is not its author.
+  Every reading names the digest of the content it was read from. A reading MUST NOT carry
+  the authority of the content's author. The hospital signed the letter. It did not sign
+  the summary.
+
+  `self-reported` is the one method term for a person's own account, whether or not the
+  person is the subject of the claim. It is a method of version 0.2 of the scheme
+  `https://answerableagents.org/ns/methods`: "stated by a person or organization on its
+  own word, with no record, instrument or published rule behind it". `reported-by-subject`
+  stays in the scheme as the narrower case in which the party that states the claim is the
+  party the claim is about. Methods are compared exactly (RL-9), so a domain profile that
+  accepts a person's reading lists `self-reported`, and one does not stand for the other.
+  Which term a reading carries depends on the configuration. Version 0.1 of the scheme and
+  the `precedence-rules` profile that `baseline/0.1` selects have a closed list without
+  `self-reported`, and methods are compared exactly. Under such a configuration a
+  person's reading carries `reported-by-subject` when the person is the party the claim
+  is about. Any other reading by a person has no method the profile accepts: it is
+  recorded with its author and is not relied on (`method-not-accepted`). The requirement
+  to use `self-reported` binds only under a configuration that selects version 0.2 of
+  the scheme and a reliance profile whose list includes it. No published configuration
+  does yet. The domain profiles of the reference implementation already list
+  `self-reported`, which under `baseline/0.1` is a defect in those profiles.
 - **UNS-4. A reading is relied on only where a domain profile says so.** A domain profile
   lists the methods it accepts for each kind of claim (RL-2). `model-output` is accepted
   only where the domain profile lists it. A domain profile SHOULD NOT list it for any
   claim on which an action that binds the principal, pays, or discloses personal data depends.
 - **UNS-5. Ask for the claim.** When an action needs a claim in structured form and it arrived
-  only as unstructured content, the agent asks for more with `structured-form-required` and
-  names the kind of claim. Under Answerable Decision Semantics this is the reliance check
-  giving `ask-more`. The agent SHOULD ask the content's
-  source, not its sender, when they differ: the merchant for the receipt, not the customer
-  for a better photograph.
+  only as unstructured content, the agent does not act on the content and says what is
+  missing with `structured-form-required`, naming the kind of claim. There are two
+  things an agent can then do, and they are different.
+  1. *The reply to the sender.* When the operation of a received message needs the
+     claim, the inbound outcome is ask for more and the reply is a `challenge` to the
+     sender of that message. Under Answerable Decision Semantics this is CORE-IN-21 with
+     its reading: curability is decided first, and the reason is
+     `structured-form-required` only where the content came from a source accepted for
+     the kind and no source rule gives `source-not-authoritative` instead.
+  2. *A request to the source.* When a proposed action needs the claim, the outbound
+     gate stops the action and names the kind of claim and the party to ask
+     (CORE-OUT-15, branch 4). Asking that party is a new action. It is sent only if the
+     mandate covers it and it passes the outbound checks itself (CORE-OUT-12).
+  Where the content's source and its sender differ, the agent SHOULD make the request of
+  item 2 to the source: the merchant for the receipt, not the customer
+  for a better photograph. That request does not take the place of the reply of item 1.
 - **UNS-6. Keep the original.** The record keeps the digest of the unstructured content next
   to every reading of it and every decision that used the reading, so that a person or a
   forum can compare them later.
@@ -140,7 +179,9 @@ prose says. So the check works on what the prose *could* say.
 - **UNS-13a. A prose answer.** An agent MAY answer a request with free text alone only where
   the domain profile for the operation says a prose answer is acceptable. The answer is a
   `deliver` whose text travels as a content part with media type `text/plain`. Its `inReplyTo`
-  names the request and its body names the part. UNS-8 to UNS-13 apply to the text. The receiver treats it as
+  names the message CORE-M-11 says it names: the request, for a first answer, and the
+  challenge that reopened the request, for a replacement. In both cases its body identifies
+  the outstanding request and names the part. UNS-8 to UNS-13 apply to the text. The receiver treats it as
   unstructured content from the sender (UNS-2) and MUST NOT treat it as a structured result
   or a commitment (UNS-12).
 

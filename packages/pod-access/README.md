@@ -1,3 +1,4 @@
+<!-- AUTHORED-BY Codex GPT-6.3-Astra -->
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
 <!-- AUTHORED-BY Codex GPT-6 -->
 
@@ -126,10 +127,18 @@ destination container's member defaults; a source container's own members-only g
 to the source itself), on the model `storage.features` names with a trusted `acpDialect`,
 or per URL as detected (`acpDialect: 'detect'`). It is conservative both ways: the source counts
 only unconditional single-principal grants (public, authenticated agents, a WebID, a group IRI)
-without exclusions, and any source denial makes it `undecided`; every destination grant counts,
+without exclusions; every destination grant counts,
 and a destination clause is covered when one of its principals is (an app- or client-restricted
 grant to a person the source admits is within). Public covers everyone, authenticated agents
 cover any WebID or group, and groups match only the same group IRI (membership is never read).
+A source with ACP denials is decided only in the CSS dialect, whose deny semantics the proof
+models; a source with denials in any other dialect (ESS, even a deny-only policy the strict reader
+accepts) is `undecided`. A CSS source is decided by the symbolic `assertNotWider` proof: the
+source's grants minus every denial found in the documents read (ancestors' and the source's own,
+whatever their scope, which can only narrow it) against every destination grant, ignoring
+destination denials and the exact owner. A counterexample, or a proof too complex to finish, is
+`wider`. Sheets' versions check can use this to compare `versions/` with `workbook.json` across
+inheritance and ACP ancestors (sst-c8a7).
 Whatever the owner-only check would refuse (a missing `WAC-Allow`, unrepresentable or unreadable
 documents, an undecided model) is `undecided`. Like the owner-only check it is a read-time
 comparison, not a lock: compare again after the write (for example with the written document as
@@ -464,6 +473,15 @@ unknown policy fields and malformed documents fail closed instead of becoming un
 grants. Only purpose `eq` and expiry `lteq` constraints fit the current API; other constraints
 return `unsupported`. Date strings require a timezone, a four-digit year and at most millisecond precision.
 
+For display, `createAccessClient(...).requests({ allowPartial: true })` returns an
+`AccessRequestListing` with `{ requests, partial, issues, truncated }`. Each decoded envelope
+contributes all its entries. A malformed envelope contributes none, even if some policies
+inside it are valid. This option uses the same bounded reader as `listLwsRequests` below.
+Pass a definite `storageId` to the factory to get the `AccessClientWithListings` overload
+in TypeScript. The original `AccessClient` interface and no-argument strict array API stay
+available. Raw requests describe what was asked for. Use
+`listLwsRequests` and `decideLwsRequest` for role-based approval and its additional checks.
+
 Revocation resolves ids/agent selectors against the advertised grant listing; it never deletes
 an arbitrary URL supplied as a key. It requires each record's non-wildcard ETag and uses a
 conditional DELETE without retry. Before any deletion it validates all selected envelopes;
@@ -534,7 +552,7 @@ pin DNS and use guarded-fetch's browser policy. Activity IRIs currently require 
 React applications can use `useNotify()` from `@jeswr/suite-sdk` under `PodAuthProvider`; it
 supplies the current actor/fetch and resets the cache on identity changes.
 
-`createInboxReader({ fetch, pinningFetch?, clock?, maxItems?, onTruncated? })` at the same `./notify` subpath
+`createInboxReader({ fetch, pinningFetch?, clock?, maxItems?, onTruncated?, remember? })` at the same `./notify` subpath
 is a thin browser-safe reader wrapper. `inbox(webId)` discovers the owner's inbox or returns
 null (including LWS profiles). `list(inboxUrl, { signal? })` returns `InboxNotification[]`,
 newest first with undated items last and URL ties deterministic. Items carry `url`, `type`
@@ -556,8 +574,13 @@ encoded-slash members are never dereferenced; unreadable members are skipped. Co
 404 or RDF parse failures return `[]`; 401/403 and other container failures reject. Abort rejects
 with `AbortError` and stops new work. `onTruncated(listed, read)` is called once per `list` or
 `listPage` whose container holds more eligible children than `maxItems`. `createNotifyFetch({ fetch, pinningFetch? })` exposes
-the same transport for notification-linked foreign resources. It also refuses a final response
+the same transport for notification-linked foreign resources.
+`remember: true` makes later listings fetch only children the reader has not read, `maxItems` at a
+time, so a large inbox is read a page per listing (see solid-agent-notify's README). It also refuses a final response
 URL different from the requested document if a caller transport ignored manual redirects.
+`createInboxDiscovery({ fetch, webId?, ownStorageRoots? })(webId)` returns `{ inbox, reason?, status? }`
+so an app can tell an unreadable profile (`profile-unreadable`, `network`) from a missing inbox.
+Pass the session `webId` to readers: it partitions the shared ten-minute discovery cache by account.
 
 `createInboxManager({ webId, storageRoots, fetch, pinningFetch?, clock?, maxItems? })`
 discovers the owner's inbox, returning `null` if absent or outside the active storage roots
@@ -615,12 +638,12 @@ summary starting `Shared with you as `), `assignment` (Announce with target), `m
 (Create with target), `invitation` (Offer), or `other`. Share summaries take precedence
 when an Announce also has a target. React consumers use `useInbox()` from suite-sdk.
 
-`readInvitations<T>({ reader, webId, kind?, normalise, exclude?, limit?, signal? })` shares
+`projectInbox<T>({ reader, webId, kind?, normalise, limit?, signal? })` shares
 inbox discovery, kind filtering, projection and newest-first de-duplication. `normalise(item)`
 returns `{ key, value }`, where the key identifies the offered resource; null, empty keys and
-validation exceptions discard malformed items. `exclude` contains accepted resource keys.
-Omitting `kind` makes it a generic inbox projection, as the shell's mixed tray uses it; the
-name and the "Invalid invitation limit" error reflect its first consumer. A `normalise` that
+validation exceptions discard malformed items, and a normaliser drops resources the caller has
+already accepted. Omitting `kind` projects every notification kind, as the shell's mixed tray
+does; Chat passes `kind: "invitation"`. A `normalise` that
 throws drops that item by design, programming errors included, so keep projections small and
 tested. The reader's ordering decides duplicate winners. `limit` defaults to 50 and must be a
 non-negative safe integer; zero performs no I/O. Missing inboxes return empty. With this
@@ -793,7 +816,7 @@ without scoping the target first.
 ```ts
 import { readGrants, setGrants } from "@jeswr/pod-access/roles";
 
-const options = { fetch: authFetch, webId, root: "https://pod.example/" };
+const options = { fetch: authFetch, webId, root: "https://pod.example/", notifier };
 const snapshot = await readGrants(resourceUrl, options);
 const result = await setGrants([resourceUrl], [
   ...snapshot.grants,
@@ -1049,9 +1072,35 @@ announcement was sent and all were delivered. `notify: true` requires an explici
 I/O without one: no default is built from the roles `fetch`, because delivery reads each
 recipient's WebID profile and POSTs to the inbox it names, on origins the recipient chooses, and
 that fetch may carry the session's credentials. Build the notifier from a transport that is safe
-on foreign origins. Behaviour change: `notify: true` used to be record-only.
-`movePreservingAccess` never notifies (a move is not a share), and `removeGrant` and
-`setScopedGrants` only record the flags.
+on foreign origins. `movePreservingAccess` never notifies.
+
+`removeGrant` and `setScopedGrants` now use that same explicit opt-in and require a notifier
+before any I/O. All four Solid mutations capture the notification settings and selected
+principals before the first read. `removeGrant` and `setScopedGrants` deliveries also carry
+`scope` and `outcome`. Read the outcome before interpreting `role`.
+
+| Outcome | Meaning of the notice and delivery |
+| --- | --- |
+| `granted` | A new direct role in this scope. `role` names that direct grant. |
+| `changed` | An existing direct role changed, including a downgrade. `previousRole` names the former role and `role` names its replacement. |
+| `removed` | The former direct `role` was removed. Other access may still apply. `inheritedComments: true` reports remaining inherited comments access. |
+| `inherited` | The former direct `role` was removed and the same WebID still has inherited access in this scope. `inheritedRole` names the remaining role when those modes express one. |
+
+`setScopedGrants` sends one Announce per changed WebID and scope (`folder` or `contents`).
+Changing both can produce two deliveries for one person. Its comparison uses the actual
+direct modes and the validator-checked ancestor modes. Untouched inherited rows stay silent.
+`removeGrant` announces a removed direct role on the `resource`, or `folder-and-contents`
+for a folder edit. The existing refusal for inherited resource grants still applies. Raw
+permissions with no projectable resource role and comments-only cleanup produce no role
+notice. A direct removal makes no promise about groups, public access, or copies on children.
+Only fully applied URLs announce, so an auxiliary write failure, stale snapshot or 412 stays
+silent. A delivery failure leaves the committed permissions in place.
+
+**Interrupted removals can go unannounced.** If the resource ACL or ACR write succeeds
+but the comments-container write fails, `removeGrant` reports the URL in `failed` and
+sends no notice. Re-read both resources before retrying. A retry that only removes Append
+on the comments container sends no resource notice either. That permission alone cannot
+establish which role the recipient previously held on the resource.
 
 All requests use the required injected guarded/authenticated fetch, disable redirects and
 caching, and restrict discovery to `root` (default the origin root). Supply the actual pod
@@ -1105,6 +1154,18 @@ it holds comments-container access that is not the Append of one of its commente
 the agents an unchanged round-trip through `setLwsGrants` reports in `kept`; show them beside the
 rows so the list is not read as complete. `setLwsGrants` ignores `unshown` in `expected`.
 
+For display, `readLwsGrants(url, { ...options, allowPartial: true })` also returns
+`partial`, `issues` and `truncated`. Show known grants and `unshown` alongside the warning
+when `partial` is true. Even an empty partial result leaves access unknown. Its version
+never matches a complete read, including when passed in a version map. Refresh before editing.
+The display limit is 100 grant records that target this resource or its configured comments
+container. A record that targets both counts once. Unrelated grants do not use that limit.
+The storage lists record URLs without their targets, so the reader must decode records to
+check relevance. It scans at most 1,000 distinct service members and reports up to 100
+issues. On larger storages this scan limit can still leave relevant grants unseen.
+The default read, `grants()`, `effective()`, `revoke()`, role edits and approval checks all
+retain strict grant reads.
+
 `setLwsGrants(urls, grants, options)` validates the whole selection before any I/O: WebIDs and the
 public only (agent classes such as `acp:PublicAgent`, `acp:AuthenticatedAgent`,
 `acl:AuthenticatedAgent`, `foaf:Agent` and `odrl:All`, under `http:` or `https:`, are refused as
@@ -1133,9 +1194,15 @@ Failures are reported per URL in `failed`.
 Notifications work as on Solid but need an explicit `notifier` (LWS storage exposes no session
 fetch). Use one comments container per call: version tokens include its records.
 
-`listLwsRequests(options)` returns `{ requests, truncated }`, reading at most `MAX_LWS_REQUESTS`
-(100) members of the access request service (`truncated` when more are listed; duplicates are
-skipped). Because anyone may post there, a member that cannot be read or decoded is listed as
+The service comparison also treats whole `~` path segments as aliases on either side, so
+`~/.lws/grants/` and `.lws/grants/` reserve the same service. Ordinary names such as
+`~notes` remain distinct. This check applies to direct LWS `share`, scoped targets and
+comments containers in `setLwsGrants`, and requests at listing and decision time. It never
+rewrites the URL used for storage I/O.
+
+`listLwsRequests(options)` returns `{ requests, partial, issues, truncated }`, reading at most
+`MAX_LWS_REQUESTS` (100) members of the access request service. Because anyone may post
+there, a member that cannot be read or decoded is listed as
 `{ status: "unreadable", reason: "malformed" }` instead of failing the listing, as are nested
 containers (`container`), envelopes naming several agents (`multiple-agents`), the public
 (`public`) or an agent class (`agent-class`), envelopes with a non-canonical target
@@ -1149,8 +1216,18 @@ purpose?, expiresAt? }` per resource, modes merged) and optional `inbox`. Every 
 id (for example from an LDN notification) is still reachable: `readLwsRequest(id, options)`
 reads only that member of the service and returns its entry, classified as the listing would, or
 `undefined` when the service does not list it; pass the entry to `decideLwsRequest`.
-`createAccessClient().requests()`
-keeps its strict, fail-closed behaviour.
+
+The display readers share `LwsReadEvidence`. `partial` is true for truncation or any
+`LwsReadIssue`. An unreadable member, nested container or duplicate has a scoped `id` and
+reason `unreadable`, `container` or `duplicate`. Invalid member URLs and self-links are skipped
+as `invalid-member` without exposing the URL. A later page failure keeps prior records with
+`listing-failed`. Failure to discover or open the service still rejects. Evidence covers
+entries and errors exposed by `StorageClient.listAll`. Entries filtered inside a backend
+cannot be reported. Tolerant request listings read up to 100 members. Both display readers
+report up to 100 issues. If any limit prevents a complete listing, both `truncated` and
+`partial` are true. Strict reads have no such cap. Role-specific refusals such as a
+reserved request target still appear as unreadable rows even when every record was
+successfully decoded.
 
 `decideLwsRequest(entry, { approve, role?, expiresAt? }, options)` finds the record in the service
 listing, reads only that record, and refuses with `conflict` unless it is still listed with the
@@ -1314,9 +1391,68 @@ missing, or non-request member becomes `{ id, status: "unreadable" }`; container
 Other statuses are `pending`, `approving`, `approved`, and `denied`. Entries carry `requester`,
 notification-local `requesterName?`, `purpose?` (IRI or label), `message?` (the requester's
 `dct:description` note), `dataTypes`, `modes`
-(`read`, `write`, `append`), `modesByType` (a rule targeting a data type applies to that type
-only; a rule with any other target applies to every requested type), `requestedDuration?`, `expiresAt?`, `created?`, `decidedAt?`,
+(`read`, `write`, `append` across the entire offer), `modesByType` (only the rules targeting each
+type, including known aliases), `requestedDuration?`, `expiresAt?`, `created?`, `decidedAt?`,
 and `recorded?`. Foreign dates and durations retain lexical strings. Listing never dereferences requesters or purposes.
+
+Each readable entry also has `declaredDataTypes` (only explicit `accm:dataClass` values),
+`targets` (original ODRL targets other than those classes, comparing known vocabulary aliases),
+and `modesByTarget` (recognized modes on each original target IRI, including class IRIs).
+Repeated targets and modes appear once. Multiple distinct ODRL policies in one notification
+make it unreadable, as do multiple or non-IRI targets or actions on a single permission.
+These fields are optional in the type for older stored entries.
+Class-only offers have empty `targets`. Without declarations, `declaredDataTypes` is empty
+and `dataTypes` falls back to the original targets. Each fallback target gets only its own
+modes. Read on A and Write on B stay separate in `modesByType` and in the decision key.
+In mixed offers only declared classes enter `dataTypes`. Use `modesByTarget` to display
+the individual rules, `modesByType` for class permissions and `previewDecision` for the
+actual resolved grants. A Write rule
+on an explicit document cannot elevate a class with only Read. A class with no rule of
+its own receives no modes. Approving only such classes fails before any write. No listed
+URL is granted directly. The mixed-offer fix changes the decision key for in-flight
+approvals where a resource permission previously widened a declared class. Those
+approvals cannot resume under the narrower key. Existing grants are unchanged.
+
+**Auditing approvals made under the old rule.** Before that fix, a request that declared
+classes spread every rule on another target (an explicit document or an undeclared class)
+onto each declared class, so a Read-only class with a Write on a document was approved as
+Editor on every registered instance, and a class with no rule of its own still received
+the document's modes. `auditClassApprovals({ fetch, webId, storage, signal? })` finds these
+approvals. It only reads: it never seals the records folder, writes or notifies, and it
+rejects unless the records folder is owner-only as `decide()` requires. It returns
+`{ findings, truncated }`, one `ApprovalAuditFinding` per approving or approved decision
+record (at most `MAX_AUDIT_RECORDS`, 300; `truncated` when there are more). Each record is
+matched to its request by recomputing the record's address under the old and the current
+projection, so `legacy: true` means it was pinned under the old rule. Each target reports
+`grantedRole`, the `allowedRole` its classes' own rules give (null for none), the
+`excessModes`, the requester's `currentModes` from the roles layer, and `status`:
+`widened` (excess still held, or current access unreadable), `narrowed` (excess no longer
+held) or `unaffected`; a record that names no requester leaves every target `widened` with
+`currentModes: null`. `narrowTo` proposes the narrowest direct role that keeps every other
+verified, unrevoked, completed (`approved`, not `approving`) approval for the same requester
+on that URL (null: none needed); it does not consider shares made outside access requests,
+and still counts an approval whose access the owner removed outside History. A record that does not validate,
+whose request is gone, unreadable or changed, or a legacy record without per-target class
+provenance is `unverifiable` with a `reason`: all its granted modes count as excess. Records
+keep the granted modes, their classes and the decision time, but not what each class asked (nor
+which projection produced it), so the old-or-current match and `allowedRole` rest on the request
+as it reads at audit time. The audit therefore trusts a request only while nobody but the owner
+holds Write, Append or Control on it, Write or Control on its container (which could delete and
+recreate it), or Control at any scope in an ACL the access walk reads, and no ACL on that walk
+holds an `acl:` rule without `rdf:type acl:Authorization`; otherwise, or when that access cannot
+be read, the record is `unverifiable` with `reason: 'request-writable'`. Access today says nothing
+about the past: a request the owner deleted and an agent with Append on the inbox re-created at
+the same URL reads as owner-only. So the request must also be no newer than the decision: its
+`Last-Modified` must not be later than the decision record's own `Last-Modified` (both server
+times; `decide()` writes the record after the request's Approved status). A later, missing or
+unparsable time makes the record `unverifiable` with `reason: 'request-changed'`, including a
+request the owner edited after deciding and an approval still `approving` whose request has moved
+to Approving. The remaining assumption is that the server's timestamps are honest and monotonic. A grant or receipt
+record that cannot be read makes only its own approval `unverifiable` (`grant-unreadable`). Grant
+and receipt records marked revoked are reported (`revoked: true`) and add nothing to
+`narrowTo`. The audit changes no access. Applying a narrowing (with `removeGrant` and
+`addGrant` from `./roles`) is an owner decision the audit leaves to the app.
+
 A pending or Approving entry carries `recorded: RecordedChoices` (`{ dataTypes, grantedTypes,
 role?, expiresAt? }`) when the owner's own records already pin an approval of it, for example one
 another tab started and did not finish. `dataTypes` are the owner's chosen types, sorted (the
@@ -1585,6 +1721,10 @@ sees "The server's root access rules are unreadable at https://host/" and approv
 The client cannot prove that server-wide policies exclude other readers or controllers, so it
 refuses even when Alice's own ACR is private. An own private ACR cannot cancel inherited public access. Shared roles discovery keeps its
 existing default of skipping ancestors without access links; strict discovery is specific to this proof.
+These ancestor reads (HEAD and GET only) go through the caller's session fetch, so the owner's
+credentials reach same-origin resources above a path-based `storage` root; every other request in
+the approval pipeline stays inside `storage`. A session fetch confined to `storage` makes ACP
+approval and preview refuse rather than skip those ancestors.
 
 A missing own ACR follows the WAC sealing protocol: check emptiness, create an owner-only ACR
 with the unverified mark using `If-None-Match: *`, then re-read privacy and emptiness before minting

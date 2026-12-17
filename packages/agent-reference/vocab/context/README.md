@@ -17,3 +17,7 @@ documents have independent, literal SHA-256 pins; the loader never fetches.
 The standard Data Integrity context puts proof options in a named graph.
 Lossless RDF transport of a signed document therefore uses TriG or N-Quads.
 `toTurtle` refuses datasets with named graphs instead of discarding those graphs.
+
+`store-v1.jsonld` and `store-v1.1.jsonld` are display contexts for stored records, pinned in
+`src/wire/store-contexts.ts`. store/v1 is frozen; store/v1.1 imports it and adds the gate
+attribution terms, one key per term.

@@ -1,7 +1,11 @@
 // AUTHORED-BY Claude Opus 5.5
+
+import { ChatRepairPendingError } from "@jeswr/solid-chat-interop";
 import { describe, expect, it } from "vitest";
 import {
   CHAT_ACP_UNSUPPORTED,
+  CHAT_REPAIR_REQUIRED,
+  CHAT_RESET_REQUIRED,
   CLIENT_IRI_REQUIRED,
   POLICY_MISSING,
   podOutputError,
@@ -27,5 +31,24 @@ describe("podOutputError", () => {
     new Error(`${CLIENT_IRI_REQUIRED} not-an-iri`),
   ])("keeps near-miss and value-bearing messages generic", (error) => {
     expect(podOutputError(error).message).toBe("Pod operation failed");
+  });
+
+  // sst-7427: the typed pending reasons reach the owner instead of a generic failure.
+  it("maps ChatRepairPendingError by code and reason, also from another package instance", () => {
+    expect(podOutputError(new ChatRepairPendingError()).message).toBe(CHAT_REPAIR_REQUIRED);
+    expect(podOutputError(new ChatRepairPendingError("reset-required")).message).toBe(
+      CHAT_RESET_REQUIRED,
+    );
+    const foreign = Object.assign(new Error("x https://pod.example/"), {
+      code: "CHAT_REPAIR_PENDING",
+      reason: "reset-required",
+    });
+    expect(podOutputError(foreign).message).toBe(CHAT_RESET_REQUIRED);
+    // An unknown reason falls back to the non-destructive repair step, never to a reset.
+    expect(
+      podOutputError(Object.assign(new Error("x"), { code: "CHAT_REPAIR_PENDING", reason: "?" }))
+        .message,
+    ).toBe(CHAT_REPAIR_REQUIRED);
+    expect(podOutputError({ code: "CHAT_REPAIR_PENDING" }).message).toBe("Pod operation failed");
   });
 });

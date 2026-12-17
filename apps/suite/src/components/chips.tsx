@@ -74,7 +74,7 @@ export function suiteChipExtension() {
   });
 }
 
-export function useChipSearch(session?: PodSession) {
+export function useChipSearch(session?: PodSession, webIdsOnly = false) {
   const source = useOptionalShellSearchSource();
   const people = useMemo(
     () =>
@@ -87,6 +87,7 @@ export function useChipSearch(session?: PodSession) {
               const loaded = await Promise.allSettled(
                 entries.data.slice(0, 100).map(async (entry) => {
                   const person = await model.loadContact(entry.id);
+                  if (webIdsOnly && !person.data.webId) return undefined;
                   return {
                     iri: person.data.webId ?? entry.id,
                     label: person.data.name,
@@ -95,14 +96,17 @@ export function useChipSearch(session?: PodSession) {
                 }),
               );
               return loaded.flatMap((result) =>
-                result.status === "fulfilled" ? [result.value] : [],
+                result.status === "fulfilled" && result.value ? [result.value] : [],
               );
             },
           })
         : undefined,
-    [session],
+    [session, webIdsOnly],
   );
-  return useMemo(() => createChipSearch(source, people), [source, people]);
+  return useMemo(
+    () => createChipSearch(webIdsOnly ? undefined : source, people),
+    [source, people, webIdsOnly],
+  );
 }
 export function ChipTextarea(props: ComponentProps<"textarea">) {
   const state = usePodSessionState();

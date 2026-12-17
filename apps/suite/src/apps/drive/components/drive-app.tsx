@@ -15,6 +15,8 @@ import { Info } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { AppFrame, AppHeading } from "@/shell/app-frame";
 import { AppSession } from "@/shell/app-session";
+import { useCreateIntent } from "@/shell/create-intent";
+import { useOnline } from "@/shell/lib/use-online";
 import { measureUsage, purgeExpired, trashFolderOf } from "../lib/operations/operations";
 import { DriveFocusBoundary } from "../state/app-focus";
 import { DriveProvider, DriveRootDiscoveryError, useDrive } from "../state/drive-context";
@@ -24,23 +26,57 @@ import { dropHistory } from "../state/versions";
 import { DetailsPane } from "./details";
 import { DriveDialogs } from "./dialogs";
 import { DownloadDock } from "./download-dock";
+import { OfflineItems } from "./offline-items";
 import { PreviewDialog } from "./preview";
 import { isTyping } from "./shortcut-targets";
 import { DriveSidebar, NewMenu } from "./sidebar";
 import { UploadDock } from "./upload-dock";
 
+/**
+ * How far the fixed upload/download docks reach up from the viewport's bottom edge, so the
+ * details pane can scroll its last controls (such as Version history) clear of them; the
+ * file list keeps its own spacer.
+ */
+function useDocksClearance() {
+  // A callback ref: the frame can mount its children after Drive's first render.
+  const [element, setElement] = useState<HTMLDivElement | null>(null);
+  const [clearance, setClearance] = useState(0);
+  useEffect(() => {
+    if (!element) {
+      setClearance(0);
+      return;
+    }
+    const measure = () => {
+      const rect = element.getBoundingClientRect();
+      setClearance(rect.height > 0 ? Math.max(0, Math.ceil(innerHeight - rect.top)) : 0);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    addEventListener("resize", measure);
+    return () => {
+      observer.disconnect();
+      removeEventListener("resize", measure);
+    };
+  }, [element]);
+  return [clearance, setElement] as const;
+}
+
 function DriveChrome({ children }: { children: ReactNode }) {
-  const { client, driveRoot, rootError, retryRoot, changes, invalidate } = useDrive();
+  const { session, client, driveRoot, rootError, retryRoot, changes, invalidate } = useDrive();
   const ui = useDriveUi();
   const [usage, setUsage] = useState<number>();
   const [usageFailed, setUsageFailed] = useState(false);
   const [usageAttempt, setUsageAttempt] = useState(0);
   const [newOpen, setNewOpen] = useState(false);
   const { setDetailsOpen, requestUpload, openDialog, currentFolder } = ui;
+  const [docksClearance, docksRef] = useDocksClearance();
+  const online = useOnline();
 
   // Once per session: purge trash older than 30 days (04-drive §4.9).
   useEffect(() => {
-    if (!driveRoot || !claimPurge(driveRoot)) return;
+    // Never while offline (requiresOnline): this effect runs again on reconnect and purges then.
+    if (!driveRoot || !online || !claimPurge(driveRoot)) return;
     void purgeExpired(client, driveRoot)
       .then(
         (result) => {
@@ -60,7 +96,7 @@ function DriveChrome({ children }: { children: ReactNode }) {
       // Purge can finish deletes before its bookkeeping fails. Refresh every
       // Trash subscriber on settlement, including pods without notifications.
       .finally(() => invalidate(trashFolderOf(driveRoot)));
-  }, [client, driveRoot, invalidate]);
+  }, [client, driveRoot, invalidate, online]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: usageAttempt retries the complete measurement
   useEffect(() => {
@@ -124,6 +160,19 @@ function DriveChrome({ children }: { children: ReactNode }) {
     addEventListener("keydown", onKey);
     return () => removeEventListener("keydown", onKey);
   }, [currentFolder, requestUpload, openDialog, setDetailsOpen]);
+  // The launcher's Upload file and New folder (`?create=…`) act once a folder is open.
+  useCreateIntent({
+    upload: () => {
+      if (!currentFolder) return false;
+      requestUpload(false);
+      return true;
+    },
+    folder: () => {
+      if (!currentFolder) return false;
+      openDialog({ kind: "new-folder", parent: currentFolder });
+      return true;
+    },
+  });
 
   return (
     <AppFrame
@@ -148,7 +197,11 @@ function DriveChrome({ children }: { children: ReactNode }) {
           <Info aria-hidden="true" size={20} />
         </IconButton>
       }
-      details={ui.detailsOpen ? <DetailsPane onClose={() => setDetailsOpen(false)} /> : undefined}
+      details={
+        ui.detailsOpen ? (
+          <DetailsPane onClose={() => setDetailsOpen(false)} clearance={docksClearance} />
+        ) : undefined
+      }
       onDetailsClose={() => setDetailsOpen(false)}
     >
       {rootError ? (
@@ -162,6 +215,7 @@ function DriveChrome({ children }: { children: ReactNode }) {
           <Button variant="outline" onClick={retryRoot}>
             Retry
           </Button>
+          <OfflineItems scope={session} />
         </div>
       ) : (
         children
@@ -169,7 +223,7 @@ function DriveChrome({ children }: { children: ReactNode }) {
       <div className="drv-fab-slot">
         <NewMenu fab />
       </div>
-      <div className="drv-docks">
+      <div className="drv-docks" ref={docksRef}>
         <DownloadDock />
         <UploadDock />
       </div>

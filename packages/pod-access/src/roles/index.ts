@@ -3,6 +3,7 @@
 // AUTHORED-BY Codex GPT-6
 /** Role mapping and conditional Solid sharing; the offline root API remains independent. */
 
+export type { LwsReadEvidence, LwsReadIssue } from "../types.js";
 export {
   addGrant,
   grantsWithRoles,

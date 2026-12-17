@@ -9,6 +9,7 @@ import {
   accountAuth,
   cssAccount,
   expect,
+  pick,
   signIn,
   test,
   tabTo as traverseTabs,
@@ -35,8 +36,8 @@ async function choose(page: Page, select: Locator, option: string, keyboardOnly:
   if (keyboardOnly) {
     await tabTo(page, select);
     await page.keyboard.press("Enter");
-    await page.keyboard.type(option);
-    await page.keyboard.press("Enter");
+    // Wait for Radix Select's deferred focus moves; see pick().
+    await pick(page, option);
   } else {
     await select.click();
     await page.getByRole("option", { name: option, exact: true }).click();

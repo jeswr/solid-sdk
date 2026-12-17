@@ -74,7 +74,7 @@ test("1: first approval sets up this device and publishes assertionMethod", asyn
   await page.getByRole("button", { name: "Approve", exact: true }).click();
   await sheet.getByRole("button", { name: "Set up this device", exact: true }).click();
   await expect(page.getByText("This device can now approve", { exact: true })).toBeVisible();
-  await expect(page.getByText("Approved (waiting for agent)")).toBeVisible();
+  await expect(page.getByText("Approved — the agent will send within a minute")).toBeVisible();
   expect(
     await (await daemonDouble(page).fetch("https://alice.demo.pod/profile/card")).text(),
   ).toContain("assertionMethod");
@@ -136,10 +136,35 @@ test("2: live queue proposal verifies, sends and appears in Activity", async ({ 
   );
   await accessible(page, info, "detail");
   await page.getByRole("button", { name: "Approve", exact: true }).click();
-  await expect(page.getByText("Approved (waiting for agent)", { exact: true })).toBeVisible();
+  await expect(
+    page.getByText("Approved — the agent will send within a minute", { exact: true }),
+  ).toBeVisible();
   await expect(
     page.getByRole("button", { name: "Stop the agent", exact: true }).last(),
   ).toBeVisible();
+  // The signed approval verifies against the owner's published key before the agent acts on it.
+  await expect
+    .poll(async () =>
+      loadedRecords(
+        await readApprovals(
+          daemon.client,
+          createAgentVerifier({ fetch: daemon.fetch, webId: DEMO_WEBID }),
+        ),
+      )
+        .filter((a) => a.approves === proposal.id)
+        .map(({ decision, termsDigest, verification }) => ({
+          decision,
+          termsDigest,
+          verification,
+        })),
+    )
+    .toEqual([
+      {
+        decision: "approve",
+        termsDigest: proposal.intent.termsDigest,
+        verification: "verified",
+      },
+    ]);
   await expect.poll(() => daemon.tick(proposal)).toBe("sent");
   await expect(page.getByText("Sent", { exact: true })).toBeVisible();
   await accessible(page, info, "sent");
@@ -181,7 +206,7 @@ test("2 keyboard: review and approve without a pointer", async ({ page }, info) 
     page.getByRole("dialog").getByRole("button", { name: "Set up this device", exact: true }),
   ).toBeFocused();
   await page.keyboard.press("Enter");
-  await expect(page.getByText("Approved (waiting for agent)")).toBeVisible();
+  await expect(page.getByText("Approved — the agent will send within a minute")).toBeVisible();
   const { daemon, proposal } = await proposalOnPod(page);
   await expect.poll(() => daemon.tick(proposal)).toBe("sent");
   await expect(page.getByText("Sent", { exact: true })).toBeVisible();
@@ -206,7 +231,7 @@ test("3: changed terms refuse the old approval and enable a new approval", async
   await setup(page);
   await open(page, "approvals/send-reply");
   await page.getByRole("button", { name: "Approve", exact: true }).click();
-  await expect(page.getByText("Approved (waiting for agent)")).toBeVisible();
+  await expect(page.getByText("Approved — the agent will send within a minute")).toBeVisible();
   const { daemon, proposal } = await proposalOnPod(page);
   const changed = await daemon.edit(proposal);
   await expect.poll(() => daemon.tick(changed)).toBe("terms-digest-mismatch");
@@ -338,7 +363,7 @@ test("prohibitions stay disabled, and bulk approval requires matching kinds and 
   await expect(page.getByRole("button", { name: "Approve all", exact: true })).toBeEnabled();
   await accessible(page, info, "bulk-selected");
   await page.getByRole("button", { name: "Approve all", exact: true }).click();
-  await expect(page.getByText("Approved (waiting for agent)")).toHaveCount(2);
+  await expect(page.getByText("Approved — the agent will send within a minute")).toHaveCount(2);
   await expect.poll(() => daemon.tick(first)).toBe("sent");
   await expect.poll(() => daemon.tick(second)).toBe("sent");
   const approvals = loadedRecords(
@@ -518,7 +543,7 @@ test("allow similar signs a separate approval and a rule bounded to seven days",
   await page
     .getByRole("button", { name: "Approve and allow similar for 7 days", exact: true })
     .click();
-  await expect(page.getByText("Approved (waiting for agent)")).toBeVisible();
+  await expect(page.getByText("Approved — the agent will send within a minute")).toBeVisible();
   await expect
     .poll(async () => {
       const current = await loadVerifiedMandate(daemon.client, session);
@@ -582,7 +607,7 @@ test("6: revoking permissions after approval refuses the queued item", async ({ 
   await setup(page);
   await open(page, "approvals/send-reply");
   await page.getByRole("button", { name: "Approve", exact: true }).click();
-  await expect(page.getByText("Approved (waiting for agent)")).toBeVisible();
+  await expect(page.getByText("Approved — the agent will send within a minute")).toBeVisible();
   const { daemon, proposal } = await proposalOnPod(page);
   await open(page, "permissions");
   await page.getByRole("button", { name: "Stop using these permissions", exact: true }).click();
@@ -600,8 +625,23 @@ test("returning from approval details restores focus to the reviewed row", async
   await open(page);
   await page.getByRole("link", { name: "Review Calendar invitation", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Approval details", exact: true })).toBeVisible();
-  if ((page.viewportSize()?.width ?? 1280) < 768) {
-    await page.getByRole("dialog").getByRole("button", { name: "Close", exact: true }).click();
+  const viewport = page.viewportSize() ?? { width: 1280, height: 800 };
+  if (viewport.width < 768) {
+    // On small screens the detail is a bottom sheet: full width, anchored to the bottom edge.
+    const sheet = page.getByRole("dialog");
+    await expect
+      .poll(async () => {
+        const box = await sheet.boundingBox();
+        return (
+          box && {
+            left: Math.round(box.x),
+            width: Math.round(box.width),
+            bottom: Math.round(box.y + box.height),
+          }
+        );
+      })
+      .toEqual({ left: 0, width: viewport.width, bottom: viewport.height });
+    await sheet.getByRole("button", { name: "Close", exact: true }).click();
   } else {
     await page.goBack();
   }

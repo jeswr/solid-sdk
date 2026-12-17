@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Fable 5.2
 import { toast } from "@jeswr/suite-ui";
 import { type CompletionPlan, planComplete, toastCopy } from "../lib/views/completion";
 import { type SkipPlan, skipToastCopy } from "../lib/views/skip";

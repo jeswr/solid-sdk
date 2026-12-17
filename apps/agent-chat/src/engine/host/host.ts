@@ -7,7 +7,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06e)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06e-b)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06f-c)
-import type { DeviceKey } from "@jeswr/agent-consent";
+import { type DeviceKey, minorUnitDigits, toMajor, toMinor } from "@jeswr/agent-consent";
 import {
   type AgentRuntime,
   applicationTermsFor,
@@ -663,10 +663,15 @@ export class EngineHost {
 
   limitOption(ask: PrincipalAsk): { store: string; amount: number; raising: boolean } | undefined {
     if (ask.kind !== "approval" || ask.intent.action !== "pay") return undefined;
-    const { amount, payee: store } = ask.intent.parameters;
-    if (typeof store !== "string" || typeof amount !== "number") return undefined;
+    const { amount, currency, payee: store } = ask.intent.parameters;
+    if (typeof store !== "string" || typeof amount !== "number" || currency !== "USD")
+      return undefined;
     const meter = this.meters().find((entry) => entry.store === store);
-    return { store, amount: Math.round(amount * 100) + (meter?.used.minor ?? 0), raising: !!meter };
+    return {
+      store,
+      amount: toMinor(amount, currency) + (meter?.used.minor ?? 0),
+      raising: !!meter,
+    };
   }
 
   get readOnly(): boolean {
@@ -2965,7 +2970,7 @@ export class EngineHost {
     if (!text?.includes(PROTECTION_PLAN.name)) return undefined;
     const taskId = newUrn();
     const params = {
-      amount: PROTECTION_PLAN.price.minor / 100,
+      amount: toMajor(PROTECTION_PLAN.price.minor, PROTECTION_PLAN.price.currency),
       currency: PROTECTION_PLAN.price.currency,
     };
     await shopper.runTask({
@@ -3530,9 +3535,10 @@ export class EngineHost {
         service: variant ? `${product.name}, ${variant}` : product.name,
         invoice,
         compensation: {
-          amount: ((product.price.minor + feesFor(storeById(product.store)).minor) / 100).toFixed(
-            2,
-          ),
+          amount: toMajor(
+            product.price.minor + feesFor(storeById(product.store)).minor,
+            product.price.currency,
+          ).toFixed(minorUnitDigits(product.price.currency)),
           currency: product.price.currency,
           payee: product.store,
         },

@@ -66,6 +66,7 @@ const TEXT_LIMIT = 1024 * 1024;
 const RDF_TYPE = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
 
 type Loaded =
+  | { status: "office"; text: string; format: string }
   | { status: "loading" }
   | { status: "error" }
   | { status: "blob"; url: string }
@@ -165,7 +166,18 @@ function useLoadedFile(
         live = false;
       };
     }
+    const controller = new AbortController();
     const run = async (): Promise<Loaded> => {
+      if (kind === "docx" || kind === "xlsx" || kind === "pptx") {
+        const { OFFICE_LIMIT, officePreview } = await import("../lib/preview/office");
+        controller.signal.throwIfAborted();
+        const blob = await client.readLimited(item.url, OFFICE_LIMIT, {
+          signal: controller.signal,
+        });
+        if (!blob) return { status: "error" };
+        const text = await officePreview(kind, new Uint8Array(await blob.arrayBuffer()));
+        return { status: "office", text, format: kind };
+      }
       if (kind === "rdf") {
         const result = await client.readRdf(item.url);
         return result ? { status: "rdf", quads: [...result.dataset] } : { status: "error" };
@@ -213,6 +225,7 @@ function useLoadedFile(
     );
     return () => {
       live = false;
+      controller.abort();
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
   }, [
@@ -316,12 +329,32 @@ export function PreviewBody({
           <ItemIcon item={item} size={48} />
         </div>
         <h2>Can't preview this file</h2>
+        {/\.(docx?|xlsx?|pptx?|docm|xlsm|pptm)$/i.test(item.name) && (
+          <p>
+            Only readable DOCX, XLSX and PPTX files up to 8 MB support local preview. Download this
+            file to open it in another app.
+          </p>
+        )}
         <Button onClick={() => void actions.download(item)}>
           <Download aria-hidden="true" size={16} /> Download
         </Button>
       </div>
     );
   }
+  if (loaded.status === "office")
+    return (
+      <div className="drv-preview-scroll">
+        <p className="drv-preview-note">
+          Read-only text preview · Converted on this device · Up to 100,000 characters
+          {loaded.format === "xlsx"
+            ? " · First 5 sheets, 100 rows and 26 columns per sheet"
+            : loaded.format === "pptx"
+              ? " · First 30 slide files in number order"
+              : ""}
+        </p>
+        <pre className="drv-preview-text">{loaded.text}</pre>
+      </div>
+    );
   if (loaded.status === "rdf") return <RdfSummary quads={loaded.quads} />;
   if (loaded.status === "handoff") return <NativePdfHandoff key={item.url} item={item} />;
   if (loaded.status === "text") {

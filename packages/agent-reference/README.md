@@ -92,9 +92,15 @@ The browser map substitutes loaders that report the archives are unavailable.
 `traces/<scenario>--<configuration>.json` (plus `traces/index.json`); the Turbo `test` task
 runs it first. Scenario configurations run in parallel child processes, one per core
 (`--jobs=<n>` sets the count; `--jobs=1` and `--record-outlines` run in one process), and
-results are written in the same order as a sequential run. Expected outlines are committed in `outlines/`; a test fails when a
-run departs from them. After an intended change, use `pnpm run scenarios --record-outlines`
-and review the diff. The five maintained mortgage outlines retain their original array format.
+results are written in the same order as a sequential run. The CLI checks each runnable
+default or alternative path against its committed expectation in `outlines/` before
+publishing the traces. A missing or empty expectation fails the run. The five maintained
+mortgage outlines retain their original array format. A reviewed path blocked because a
+proof adapter is not installed also fails the run; `--allow-blocked-adapters` (or
+`AGENT_REFERENCE_ALLOW_BLOCKED_ADAPTERS=1`), for environments that cannot install the
+adapters, skips exactly the five paths listed in `scripts/blocked-adapter-paths.json` and
+fails on any other blocked path or on a listed path that ran. Those five are therefore not
+compared where the flag is set, which includes every CI shard.
 
 Traces carry outcomes, trust-resolution paths, labelled facts and declared stand-ins. New
 cases use the core reason registry; the public pilot extension-code union remains available
@@ -148,10 +154,14 @@ Data imports include the `.json` suffix, for example
 `./scenarios/*.json`, `./profiles/*.json`, `./schemas/*.json` and `./outlines/*.json`;
 code such as `@jeswr/agent-reference/scenarios/common` resolves to the built module.
 `runScenario()` runs the main path and each branch in a fresh synthetic world,
-using real runtimes, signatures and gates. It checks branch outcomes and outlines.
+using real runtimes, signatures and gates. Library runs use the inline expectations for
+the default selection and the committed outline files for alternatives. Callers can
+provide an `expectedOutline` reader, for example when running an alternative in a browser.
 `pnpm run scenarios` writes runnable traces and `scenario-runs.json`, which also
-names every blocked path and its reason. `--record-outlines` explicitly records
-new expectations for review; ordinary runs fail on drift.
+names every blocked path and its reason. After an intended behaviour change, explicitly
+record expectations with `pnpm run scenarios --record-outlines --scenario=<id> --configuration=<id>`
+and review the outline diff before committing it. Use `--configuration=baseline` to select
+the default path group.
 
 Scripts use literal JSON and whole-value references such as
 `{ "$ref": "steps.request.conversation" }`. They can start exchanges, route
@@ -509,7 +519,16 @@ segment when reading an instance opened for recovery.
 
 The store ontology and SHACL shapes are published in `vocab/answerable-stores.ttl`
 and `vocab/answerable-stores.shacl.ttl`. The separately pinned
-`vocab/context/store-v1.jsonld` context is for display. The engine keeps the scenario
+`vocab/context/store-v1.1.jsonld` context is for display. It imports
+`vocab/context/store-v1.jsonld`, which is unchanged so that views written before it read the
+same, and adds the gate attribution terms (awp's `recordAction` is `recordActionId` there,
+because store/v1 protects `recordAction` as `odrl:action`). Both are pinned by SHA-256 in
+`src/wire/store-contexts.ts`; changing a definition needs a new version. Gate rows record
+the clause (`recordRule`) apart from the rule or policy applied (`recordAppliedRule` when it
+is an IRI, `recordAppliedRuleId` otherwise), what their digest is a digest of
+(`recordDigestBasis`), and the configuration the recording agent had in force, from its own
+state, never from an unverified message (`configuration-state/none-selected` when it had
+none). The engine keeps the scenario
 ledger in memory and builds record graphs only when a consumer requests them.
 
 The closed lists of the specification (reason codes, verdicts, outcomes, message kinds,

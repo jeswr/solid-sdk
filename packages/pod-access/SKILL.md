@@ -2,6 +2,7 @@
 name: pod-access
 description: Use when maintaining @jeswr/pod-access Solid WAC/ACP or LWS ODRL sharing, access grants and requests, offline policy translation, bounded access proofs or notification delivery and inbox reading.
 ---
+<!-- AUTHORED-BY Codex GPT-6.3-Astra -->
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
 <!-- AUTHORED-BY Codex GPT-6 -->
 
@@ -44,7 +45,7 @@ For nominal Solid document destinations whose parents may be missing, use root
 `createOwnerOnlyDestinationVerifier({ podRoot, ownerWebId, openStorage, signal?, acpDialect? })` (without
 `acpDialect` ACP pods always refuse; `'detect'` uses `checkOwnerOnlyAuto`; a refusal or a rejection other than a
 guard refusal removes the empty containers it created). Opt-in `checkPresetAccess` (judged under the pod's own
-model) and root `checkAudienceWithin` (a source container's members-only grants never count) only add refusals
+model) and root `checkAudienceWithin` (members-only source grants never count; non-CSS source denials stay undecided) only add refusals
 (README). It returns an async boolean verifier, lazily opens the selected storage, and may create empty parents
 at exact URLs before checking each parent and an existing target's own policy. For a session guard, use the
 verifier's `beforeWrite(url, guard)` variant. It checks the guard immediately before each missing container is
@@ -111,9 +112,7 @@ LWS access grants and requests (`createAccessClient`) and the LWS role layer (`.
 discovery, envelope encoding, revocation, role projection, reserved or non-canonical targets,
 agent classes, request listing caps or approval binding.
 
-Share notifications: `setGrants`/`addGrant` `notify` delivers after all writes, for applied URLs
-and changed WebID roles only, never throwing (`notification.deliveries`). `notify: true` requires
-an explicit `notifier`; never build one from the session fetch (foreign origins).
+Share notifications (`notify`, `notifier`, `ShareDelivery` outcomes): read [request and notification details](references/requests-and-notifications.md) first.
 `./requests-solid` `request()` is the only request sender: session `fetch` only inside the targets'
 described pim:Storage root (a discovered inbox only for its `solid:owner`), else `publicFetch` or `no-inbox`; Location only inside the inbox; `readGrantsWithReceipts` annotates only rows whose current role matches a live receipt.
 
@@ -157,8 +156,8 @@ refuse redirects. Node hostname targets require an authenticated `pinningFetch` 
 ordinary auth fetch as DNS-pinned); browsers keep the guard's DNS limitation. Parse via fetch-rdf
 with remote contexts refused.
 
-`createInboxReader({ fetch, pinningFetch?, clock?, maxItems?, onTruncated? })` wraps the client
-reader. `inbox(webId)` returns the owner's inbox or null (LWS too). `list(inboxUrl, { signal? })`
+`createInboxReader({ fetch, pinningFetch?, clock?, maxItems?, onTruncated?, remember? })` wraps the
+client reader (`remember` pages unread children across listings). `inbox(webId)` returns the owner's inbox or null (LWS too). `list(inboxUrl, { signal? })`
 returns `InboxNotification[]` newest first, undated last, deterministic URL ties. Reuse the shared
 pure scope/parser/ordering helpers and discovery cache; never import the Node transport into the
 client entry. Fetch at most maxItems children (default 50, maximum 500; sidecars excluded), six
@@ -172,6 +171,9 @@ valid untyped dates stay readable. Require an ActivityStreams property or an `as
 (unrelated RDF is skipped; unknown types with recognizable properties are kept).
 `createNotifyFetch(options)` guards notification-linked foreign resources alike, rejecting a changed
 final URL if the transport ignored manual redirects.
+`createInboxDiscovery({ fetch, webId?, ownStorageRoots? })(webId)` returns `{ inbox, reason?, status? }`
+so an app can tell an unreadable profile (`profile-unreadable`, `network`) from a missing inbox.
+Pass the session `webId` to readers: it partitions the shared ten-minute discovery cache by account.
 
 `createInboxManager({ webId, storageRoots, fetch, pinningFetch?, clock?, maxItems? })` returns null
 unless the discovered inbox is strictly below a trusted active storage root (from the authenticated
@@ -203,7 +205,7 @@ only, any port. Never propagate a development-discovered cache entry into a stri
 
 `notificationKind(n)`: Announce share summaries, then Announce targets, Create targets and Offer map
 to share/assignment/mention/invitation; all else is other. Keep wrapper/builder coverage 100%.
-`readInvitations` (inbox projection, de-duplication, capping) and `withAbortSignal` (request
+`projectInbox` (inbox projection, de-duplication, capping) and `withAbortSignal` (request
 deadline plus caller lifetime; use it rather than copying transport wrappers) are specified in the
 README. With `createInboxReader`, discovery failures read as no inbox (empty); listing 404 is empty;
 listing 401/403, 5xx and network failures reject. Fence every await; reuse the reader.
@@ -296,6 +298,8 @@ later one. A finish racing a revoke can still re-apply one target: revoke again 
 
 `request()` (typed `AccessRequestError` codes) and `denyUnreadable` are detailed in README; `decide()` cannot yet approve single-resource requests.
 
+`listRequests` display fields and class approval rules are in [request and notification details](references/requests-and-notifications.md).
+
 Public profile UIs reuse exported `publicHttpsUrl(url)` and `publicTransport(publicFetch, signal?)`.
 The former validates public HTTPS URLs (URL classification only; DNS-checking fetch is required in
 Node). The latter forces `credentials: "omit"` and `redirect: "error"`, refuses 3xx and bounds
@@ -380,7 +384,7 @@ preflight/results and conditional conflict contract, with no automatic 412 retry
 expiry/purpose before any I/O. Test snapshots after JSON round trips, stale own/source validators,
 absence races, preservation of unrelated RDF, creation/replacement preconditions and replay no-ops.
 
-`notify`/`message` only record a no-op delivery hook (SDK-APP-07). `decide()` lives in `./requests-solid`.
+`message` supplies optional notification content (SDK-APP-07). `decide()` lives in `./requests-solid`.
 `movePreservingAccess` is exported from `./roles` (see README.md). The root remains the migrator's offline API;
 its security and proof semantics must remain unchanged. `@jeswr/fetch-rdf` is an existing
 workspace runtime dependency for role HTTP parsing. Keep exactOptionalPropertyTypes enabled.
@@ -495,5 +499,4 @@ nobody. Dropped WAC rules (here and in `replaceWac`) take the blank nodes only t
 referenced rule keeps its non-WAC statements, the document's own subject (seal, securing mark) is never removed, and only
 IRIs count as principals. In `commentsContainer` a seal removes only the Append of commenters it drops. Conditional or conjoined rules are refused unchanged. Every call then returns
 `checkOwnerOnly`'s verdict on the effective policy, so inherited owner-only ACP member policies
-pass and any other grant, untyped rule or unknown model refuses. Existing members keep their
-own ACL/ACR: write only new member names. The dialect defaults to CSS (ESS fails closed).
+pass and any other grant, untyped rule or unknown model refuses. Existing members keep their own ACL/ACR: write only new member names. The dialect defaults to CSS (ESS fails closed).

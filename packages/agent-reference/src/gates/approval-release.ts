@@ -6,6 +6,7 @@ import { actionDigest } from "../mechanisms/mandate.js";
 import { isClaimEvidence, unverifiedEvidenceClaim } from "../mechanisms/selective.js";
 import type { ActionIntentNode, MessageNode } from "../model/message-nodes.js";
 import type { PaymentTaskBudget } from "../settlement/types.js";
+import { messageSubject } from "../trace/gate-subject.js";
 import type { TraceSink } from "../trace/recorder.js";
 import { intentEvidenceMatches } from "../wire/approval-release.js";
 
@@ -23,6 +24,8 @@ export function checkApprovalRelease(input: {
   binding: ApprovalReleaseBinding;
   termsDigest?: string;
   paymentMatches?: boolean;
+  /** The digest of the message's signed document under its configuration's suite. */
+  messageDigest?: string;
   sink?: TraceSink;
 }): boolean {
   const m = input.message.live;
@@ -52,12 +55,19 @@ export function checkApprovalRelease(input: {
     carried.every((e) => intentEvidenceMatches(e.value, input.binding.intentDigest)) &&
     input.paymentMatches !== false;
   if (!valid) {
+    const recordSubject = {
+      ...(input.messageDigest
+        ? messageSubject(input.messageDigest, "document", m.id)
+        : messageSubject(digestOf(m), "message-object", m.id)),
+      configuration: m.configuration,
+    };
     input.sink?.emit({
       part: "outbound-gate",
       kind: "check",
       check: "limits-approval",
       verdict: "fail",
       reason: "approval-mismatch",
+      recordSubject,
       caption: "The message differs from the intent or terms the principal approved.",
     });
     input.sink?.emit({
@@ -65,6 +75,7 @@ export function checkApprovalRelease(input: {
       kind: "decision",
       outcome: "stop",
       reason: "approval-mismatch",
+      recordSubject,
       caption: "The gate stops the changed message before signing.",
     });
   }

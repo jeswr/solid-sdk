@@ -657,6 +657,13 @@
               "pattern": "^sha-256:[a-f0-9]{64}$"
             }
           },
+          "contextReason": {
+            "type": "string",
+            "enum": [
+              "no-agreement",
+              "evidence-invalid"
+            ]
+          },
           "fault": {
             "type": "string",
             "pattern": "^[a-z0-9][a-z0-9-]*$"

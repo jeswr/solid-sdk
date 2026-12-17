@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5
 import { chromium, expect, type FullConfig } from "@playwright/test";
 
 export default async function warmShell(config: FullConfig) {
@@ -26,7 +27,9 @@ export default async function warmShell(config: FullConfig) {
   // HTTP warming does not run SignIn's client-side shell preload. Finish that
   // compilation in a throwaway browser before an OIDC popup can be interrupted
   // by the resulting Fast Refresh. No test session or credentials are injected.
-  const browser = await chromium.launch();
+  // The same pre-installed browser the tests use when SUITE_E2E_CHROMIUM names one.
+  const executablePath = process.env.SUITE_E2E_CHROMIUM;
+  const browser = await chromium.launch(executablePath ? { executablePath } : {});
   try {
     const page = await browser.newPage();
     await page.goto(new URL("/signin", baseURL).href, { timeout: 120_000 });

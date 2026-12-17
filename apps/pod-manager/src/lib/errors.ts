@@ -99,6 +99,14 @@ export class SharingError extends PodDataError {
 // AUTHORED-BY Codex GPT-6.1-Sol
 export { ResourceWriteError } from "@jeswr/pod-connectors/pod/resource";
 
+/** No item-specific validator was available for a conditional edit. */
+export class MissingEtagError extends PodDataError {
+  constructor() {
+    super("Your pod didn’t provide a usable version tag (ETag). Pod Manager can’t save this edit safely.");
+    this.name = "MissingEtagError";
+  }
+}
+
 /** A single item could not be read or parsed from the pod. */
 export class ItemReadError extends PodDataError {
   readonly url: string;

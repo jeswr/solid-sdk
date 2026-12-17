@@ -23,7 +23,7 @@
       "tests": ["test/agreements.test.ts", "test/agreement-credential.test.ts"],
       "traces": ["mortgage-main--commitments-agreement-credential.json"],
       "reasons": [],
-      "note": "The profile specifies a version of the offer with exact terms, parties and acceptance deadline."
+      "note": "The profile specifies a version of the offer with exact terms, parties and acceptance deadline; the cited agreement-credential trace is a run of a Sketch profile under a configuration that cannot be claimed, so it shows the behaviour but is not evidence of conformance."
     },
     {
       "id": "CM-3",
@@ -32,7 +32,7 @@
       "tests": ["test/agreements.test.ts", "test/agreement-credential.test.ts"],
       "traces": ["mortgage-main--commitments-agreement-credential.json"],
       "reasons": [],
-      "note": "The profile identifies the digest that all acceptances must share."
+      "note": "The profile identifies the digest that all acceptances must share; the cited agreement-credential trace is a run of a Sketch profile under a configuration that cannot be claimed, so it shows the behaviour but is not evidence of conformance."
     },
     {
       "id": "CM-4",
@@ -45,7 +45,7 @@
       "tests": ["test/agreements.test.ts", "test/agreement-credential.test.ts"],
       "traces": ["mortgage-main--one-proof-missing--commitments-agreement-credential.json"],
       "reasons": [],
-      "note": "An acceptance links the exact offer and identifies an eligible acceptor and its authority."
+      "note": "An acceptance links the exact offer and identifies an eligible acceptor and its authority; the cited agreement-credential trace is a run of a Sketch profile under a configuration that cannot be claimed, so it shows the behaviour but is not evidence of conformance."
     },
     {
       "id": "CM-5",
@@ -63,7 +63,7 @@
       "tests": ["test/agreements.test.ts", "test/agreement-credential.test.ts"],
       "traces": ["mortgage-main--commitments-agreement-credential.json"],
       "reasons": [],
-      "note": "The profile states which verified proofs and conditions are required before both parties are bound."
+      "note": "The profile states which verified proofs and conditions are required before both parties are bound; the cited agreement-credential trace is a run of a Sketch profile under a configuration that cannot be claimed, so it shows the behaviour but is not evidence of conformance."
     },
     {
       "id": "CM-7",
@@ -198,7 +198,7 @@
       "tests": ["test/settlement/payment-checks.test.ts", "test/settlement/x402-suite.test.ts"],
       "traces": ["mortgage-main--settlement-x402.json", "mortgage-main--baseline.json"],
       "reasons": [],
-      "note": "The gate produces a payment instruction scoped to payee, exact amount, currency and expiry."
+      "note": "The gate produces a payment instruction scoped to payee, exact amount, currency and expiry; the cited x402 trace is a run of a Sketch profile under a configuration that cannot be claimed, so it shows the behaviour but is not evidence of conformance."
     },
     {
       "id": "CM-15",

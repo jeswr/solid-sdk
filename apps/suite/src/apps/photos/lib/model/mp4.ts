@@ -706,6 +706,19 @@ function definedLength(bytes: Uint8Array, atom: Atom, parent: string): number | 
     }
     case "esds":
       return esDescriptor(bytes, atom).end - atom.payload;
+    case "tmcd": {
+      // A sample entry's tmcd is trimmed through its prefix; this is gmhd's timecode media
+      // information. Its tcmi keeps the FullBox header and the fixed text style fields; the
+      // display font name (a Pascal string) and anything after it are zero-filled, leaving an
+      // empty name. Any other content is zero-filled whole.
+      if (parent !== "gmhd") return undefined;
+      const tcmi =
+        size >= 33 &&
+        typeAt(bytes, atom.payload + 4) === "tcmi" &&
+        cursorAt(bytes, atom, 0).uint(4) >= 33 &&
+        cursorAt(bytes, atom, 0).uint(4) <= size;
+      return tcmi ? 32 : 0;
+    }
     case "sidx": {
       readable(version <= 1);
       const header = version === 1 ? 32 : 24;
@@ -852,7 +865,8 @@ interface Track {
   descriptions: number;
 }
 
-function staticSamples(bytes: Uint8Array, table: Atom, track: Track, ranges: DataRange[]) {
+/** Records the track's sample extents and returns its sample count. */
+function staticSamples(bytes: Uint8Array, table: Atom, track: Track, ranges: DataRange[]): number {
   const sizes = one(table, "stsz", "stz2");
   const sizeReader = cursor(bytes, sizes);
   readable(sizeReader.uint(4) === 0);
@@ -914,6 +928,7 @@ function staticSamples(bytes: Uint8Array, table: Atom, track: Track, ranges: Dat
     ranges.push({ start, end: start + length, remove: track.remove });
   }
   readable(used === sampleCount);
+  return sampleCount;
 }
 
 function itemExtents(bytes: Uint8Array, atom: Atom, erase: DataRange[]) {
@@ -1159,7 +1174,13 @@ export function stripVideoLocation(
     const remove = !atom.keep || trackIsRemoved(bytes, handlerType, descriptions);
     const track = { remove, descriptions: descriptions.length };
     tracks.set(id, track);
-    staticSamples(bytes, table, track, ranges);
+    const samples = staticSamples(bytes, table, track, ranges);
+    // sdtp holds one flags byte per sample after its FullBox header: bytes past them are not kept.
+    for (const flags of table.children)
+      if (flags.type === "sdtp") {
+        readable(flags.end - flags.payload >= 4);
+        flags.defined = Math.min(flags.end - flags.payload, 4 + samples);
+      }
     if (remove) atom.keep = false;
   }
   for (const atom of atoms)
@@ -1238,4 +1259,21 @@ export function stripVideoLocation(
     if (atom.keep) for (const [from, to] of atom.zero ?? []) bytes.fill(0, from, to);
   }
   return bytes;
+}
+
+/** An MP4/MOV's metadata and, when location was to be removed, the stripped copy. */
+export interface MovieReading {
+  metadata: VideoMetadata;
+  stripped?: Blob;
+}
+
+/**
+ * Read an MP4/MOV once: its metadata, then (with `strip`) a copy with location removed, in the
+ * original's media type. Throws `VideoLocationError` when location cannot be removed safely.
+ */
+export async function readMovie(original: Blob, strip: boolean): Promise<MovieReading> {
+  const bytes = new Uint8Array(await original.arrayBuffer());
+  const metadata = readVideoMetadata(bytes);
+  if (!strip) return { metadata };
+  return { metadata, stripped: new Blob([stripVideoLocation(bytes)], { type: original.type }) };
 }

@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Sonnet 5.5
+// AUTHORED-BY Claude Opus 5.5
 // An item that arrived as an inbox announcement stays preview-only once opened, and Drive's
 // Shared view never requests an announced URL on its own.
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -7,7 +8,9 @@ import { h, mount } from "./drive-ui-dom";
 
 const mocks = vi.hoisted(() => ({
   client: { list: vi.fn(), stat: vi.fn(), createFolder: vi.fn() },
+  inbox: { items: [] as unknown[] },
 }));
+vi.mock("../src/apps/drive/state/shared-inbox", () => ({ useSharedInbox: () => mocks.inbox }));
 vi.mock("../src/apps/drive/lib/client/client", async (original) => ({
   ...(await original<typeof import("../src/apps/drive/lib/client/client")>()),
   createSolidDriveClient: () => mocks.client,
@@ -103,4 +106,67 @@ it("the Shared view requests an opened URL on its own only if it was not announc
   // The announced rows are still listed, from the stored metadata.
   expect(view.host.querySelectorAll("[data-url]")).toHaveLength(3);
   await view.unmount();
+});
+
+it("an announced row never opened shows the sender's host without owner discovery (sst-a2d0)", async () => {
+  // A pod no other test in this file touches: on a loaded CI shard an earlier test's settling
+  // capability probe can still reach its own sender's root after that test has unmounted.
+  const sender = "https://carol.example/pod/";
+  mocks.inbox = {
+    items: [
+      {
+        url: `${sender}launch.ttl`,
+        name: "Launch plan",
+        app: "docs",
+        kind: "document",
+        sharedBy: `${sender}profile#me`,
+        role: "Editor",
+        source: "inbox",
+        announced: true,
+      },
+    ],
+  };
+  const fetch = vi.spyOn(globalThis, "fetch");
+  try {
+    const view = await mount(wrap(h(SharedView)));
+    const row = view.host.querySelector(`[data-url="${sender}launch.ttl"]`);
+    expect(row?.textContent).toContain("carol.example");
+    expect(row?.textContent).toContain("Editor");
+    // Nothing reaches the sender's pod (the item, or its folder for owner lookup).
+    expect(
+      fetch.mock.calls.map(([url]) => String(url)).filter((url) => url.startsWith(sender)),
+    ).toEqual([]);
+    expect(mocks.client.stat).not.toHaveBeenCalled();
+    await view.unmount();
+  } finally {
+    fetch.mockRestore();
+    mocks.inbox = { items: [] };
+  }
+});
+
+it("an announced row opened before still shows the sender's host without owner discovery (security L4)", async () => {
+  localStorage.setItem(
+    prefsKey,
+    JSON.stringify({
+      openedShared: [
+        { url: `${SENDER}opened.txt`, openedAt: "2026-10-28T10:00:00Z", announced: true },
+      ],
+    }),
+  );
+  const fetch = vi.spyOn(globalThis, "fetch");
+  try {
+    const view = await mount(wrap(h(SharedView)));
+    const row = view.host.querySelector(`[data-url="${SENDER}opened.txt"]`);
+    expect(row?.textContent).toContain("bob.example");
+    // Nothing reaches the sender's pod (the item, or its folder for owner lookup). On a loaded
+    // CI shard an earlier test's settling work can still hit the origin root, so only
+    // requests into the pod count.
+    expect(
+      fetch.mock.calls.map(([url]) => String(url)).filter((url) => url.startsWith(SENDER)),
+    ).toEqual([]);
+    expect(mocks.client.stat).not.toHaveBeenCalled();
+    await view.unmount();
+  } finally {
+    fetch.mockRestore();
+  }
 });

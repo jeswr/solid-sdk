@@ -5,6 +5,7 @@ import { click, h, mount } from "./drive-ui-dom";
 
 const mocks = vi.hoisted(() => ({
   client: {},
+  session: { mode: "demo" },
   changes: { subscribeSubtree: () => () => {} },
   restore: vi.fn(async () => undefined),
   openDialog: vi.fn(),
@@ -26,6 +27,7 @@ vi.mock("../src/apps/drive/state/drive-context", () => ({
     client: mocks.client,
     driveRoot: "https://pod.test/drive/",
     changes: mocks.changes,
+    session: mocks.session,
   }),
 }));
 vi.mock("../src/apps/drive/state/ui", () => ({

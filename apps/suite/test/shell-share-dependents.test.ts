@@ -26,6 +26,7 @@ type Call = [string, string, ...unknown[]];
 /** Per-URL policies with hooks to fail or skip a write, and a log of every call. */
 class FakeAccess implements SharingAdapter {
   readonly calls: Call[] = [];
+  readonly signals: (AbortSignal | undefined)[] = [];
   readonly states = new Map<string, SharingState>();
   failLoad = new Set<string>();
   /** A write to one of these URLs throws; with `commit`, it lands first. */
@@ -60,6 +61,8 @@ class FakeAccess implements SharingAdapter {
   }
   async setPerson(url: string, webId: string, role: ShareRole | null, opts?: ShareWriteOptions) {
     this.calls.push(["setPerson", url, webId, role, opts?.narrowOnly ?? false]);
+    this.signals.push(opts?.signal);
+    opts?.signal?.throwIfAborted();
     const state = this.state(url);
     const current = state.people.find((person) => person.webId === webId);
     if (opts?.narrowOnly && role && (!current || rank[role] > rank[current.role]))
@@ -71,6 +74,8 @@ class FakeAccess implements SharingAdapter {
   }
   async setGeneral(url: string, general: SharingState["general"], opts?: ShareWriteOptions) {
     this.calls.push(["setGeneral", url, general.mode, general.role, opts?.narrowOnly ?? false]);
+    this.signals.push(opts?.signal);
+    opts?.signal?.throwIfAborted();
     this.write(url, () => {
       this.state(url).general = structuredClone(general);
     });
@@ -548,5 +553,29 @@ describe("DependentSharingAdapter revocations", () => {
     expect((await adapter.load(TARGET, signal())).updateWarning).toBe(
       `Linked file access couldn't be confirmed: ${DRAWING}`,
     );
+  });
+});
+
+describe("DependentSharingAdapter write signals (sst-5a2f)", () => {
+  it("passes the caller's signal to every widening and target write", async () => {
+    const { access, adapter } = await loaded();
+    const controller = new AbortController();
+    await adapter.setPerson(TARGET, BOB, "viewer", { signal: controller.signal });
+    await adapter.setGeneral(
+      TARGET,
+      { mode: "link", role: "viewer" },
+      { signal: controller.signal },
+    );
+    expect(access.signals.length).toBeGreaterThan(0);
+    expect(access.signals.every((given) => given === controller.signal)).toBe(true);
+  });
+  it("stops a cancelled grant before any write", async () => {
+    const { access, adapter } = await loaded();
+    const controller = new AbortController();
+    controller.abort();
+    await expect(
+      adapter.setPerson(TARGET, BOB, "viewer", { signal: controller.signal }),
+    ).rejects.toBeDefined();
+    expect(access.writes()).toEqual([]);
   });
 });

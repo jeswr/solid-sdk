@@ -68,6 +68,15 @@
       "traces": [],
       "reasons": [],
       "note": "The control vocabularies are concept schemes in vocab/answerable-registries.ttl; no reference profile adds a term to one during an exchange."
+    },
+    {
+      "id": "SM-8",
+      "status": "not-met",
+      "code": [],
+      "tests": [],
+      "traces": [],
+      "reasons": [],
+      "note": "Added 15 December 2026. The mortgage scenarios run under baseline/0.1 and public-read/0.1, which do not list vocab/purposes/mortgage/0.1; the configurations of MG-4 are not yet described in vocab/answerable-profiles.ttl, and the test MG-6 names does not exist yet."
     }
   ]
 }

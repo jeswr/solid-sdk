@@ -292,6 +292,161 @@ describe("archive repair follow-ups (sst-y39x, sst-0ruv)", () => {
     expect(await run(tidy)).toMatchObject({ report: { failed: 0 }, issues: [] });
   });
 
+  // AUTHORED-BY Claude Opus 5.5
+  it("rewrites a deleted message in place despite its typed tombstone literal (sst-666d)", async () => {
+    const Xsd = "http://www.w3.org/2001/XMLSchema#";
+    const Deleted = "http://schema.org/dateDeleted";
+    const withLiteral = async (
+      object: ReturnType<typeof DataFactory.literal> | "accessor",
+    ): Promise<{ pod: AuditPod; target: string }> => {
+      const pod = new AuditPod();
+      const [url] = await seed(pod, "Plain title", [
+        { id: "msg-1", role: "user", text: `Saved ${TOKEN} later`, createdAt: DAY1 },
+      ]);
+      const target = url as string;
+      const dataset = await parseRdf(pod.text(target), "text/turtle", { baseIRI: target });
+      if (object === "accessor")
+        new As2MessageDoc(`${target}#it`, dataset, DataFactory).deletedAt = new Date(DAY2);
+      else
+        dataset.add(
+          DataFactory.quad(
+            DataFactory.namedNode(`${target}#it`),
+            DataFactory.namedNode(Deleted),
+            object,
+          ),
+        );
+      pod.set(target, await storeToTurtle(dataset));
+      return { pod, target };
+    };
+    // Another writer's soft delete, written through the typed accessor (xsd:dateTime).
+    const { pod, target } = await withLiteral("accessor");
+    expect(pod.text(target)).toContain("dateTime");
+    const { report, issues } = await run(pod);
+    expect(issues).toEqual([]);
+    expect(report).toMatchObject({ messagesRewritten: 1, messagesReplaced: 0, failed: 0 });
+    expect(pod.text(target)).not.toContain(TOKEN);
+    const after = new As2MessageDoc(
+      `${target}#it`,
+      await parseRdf(pod.text(target), "text/turtle", { baseIRI: target }),
+      DataFactory,
+    );
+    expect(after.content).toBe("Saved [REDACTED TOKEN] later");
+    expect(after.deletedAt?.toISOString()).toBe(DAY2);
+    // Other well-typed structural values are excluded too.
+    for (const literal of [
+      DataFactory.literal("true", DataFactory.namedNode(`${Xsd}boolean`)),
+      DataFactory.literal("42", DataFactory.namedNode(`${Xsd}integer`)),
+      DataFactory.literal("2026-10-25", DataFactory.namedNode(`${Xsd}date`)),
+    ]) {
+      const typed = await withLiteral(literal);
+      expect((await run(typed.pod)).report).toMatchObject({ messagesRewritten: 1, failed: 0 });
+    }
+    // Strings, language strings, ill-typed, over-long and unknown-datatype values still refuse.
+    for (const literal of [
+      DataFactory.literal(DAY2),
+      DataFactory.literal(DAY2, DataFactory.namedNode(`${Xsd}string`)),
+      DataFactory.literal(DAY2, "en"),
+      DataFactory.literal(`${DAY2} ${OTHER_TOKEN}`, DataFactory.namedNode(`${Xsd}dateTime`)),
+      DataFactory.literal("not a date", DataFactory.namedNode(`${Xsd}dateTime`)),
+      DataFactory.literal("1".repeat(64), DataFactory.namedNode(`${Xsd}integer`)),
+      DataFactory.literal(DAY2, DataFactory.namedNode("https://example.org/when")),
+    ]) {
+      const refused = await withLiteral(literal);
+      const snapshot = refused.pod.everything();
+      expect((await run(refused.pod)).issues).toEqual([{ url: refused.target, issue: "invalid" }]);
+      expect(refused.pod.everything()).toBe(snapshot);
+    }
+  });
+
+  // AUTHORED-BY Claude Opus 5.5
+  it("counts and names fields over-redacted because of a timestamp tie (sst-0ruv N3)", async () => {
+    const pod = new AuditPod();
+    const Day3 = "2026-10-26T12:00:00.000Z";
+    const [first, opener, later] = (await seed(pod, "Plain title", [
+      { id: "a", role: "user", text: "Thanks, an unrelated question", createdAt: DAY1 },
+      {
+        id: "b",
+        role: "assistant",
+        text: "PEM files start with -----BEGIN RSA PRIVATE KEY-----",
+        createdAt: DAY1,
+      },
+      { id: "c", role: "user", text: "And a later follow-up", createdAt: Day3 },
+    ])) as [string, string, string];
+    // Stored order (a, b, c) covers b from its BEGIN and all of c. Tied, "a" could follow
+    // "b", so it is covered too: that one field is the over-redaction to report.
+    for (const dryRun of [true, false]) {
+      const { report, issues } = await run(pod, { dryRun });
+      expect(report).toMatchObject({ tieRedacted: 1, failed: 0, messagesRewritten: 3 });
+      expect(issues).toEqual([{ url: first, issue: "tie-redacted" }]);
+    }
+    expect(pod.text(first)).not.toContain("unrelated");
+    expect(pod.text(opener)).toContain("PEM files start with");
+    expect(pod.text(later)).not.toContain("follow-up");
+    expect((await run(pod)).report).not.toHaveProperty("tieRedacted");
+    // Without a tie, cross-field redaction is never counted.
+    const plain = new AuditPod();
+    await seed(plain, `Deploy with ${TOKEN}`, [
+      { id: "m1", role: "user", text: `Use ${TOKEN} now`, createdAt: DAY1 },
+      { id: "m2", role: "assistant", text: `Saved ${TOKEN} later`, createdAt: DAY2 },
+    ]);
+    const result = await run(plain);
+    expect(result.report).toMatchObject({ messagesRewritten: 2, failed: 0 });
+    expect(result.report).not.toHaveProperty("tieRedacted");
+  });
+
+  // AUTHORED-BY Claude Opus 5.5
+  it("reports progress before each conversation (sst-0ruv N4)", async () => {
+    const pod = new AuditPod();
+    await seed(pod, "Plain title", [
+      { id: "m1", role: "user", text: `Use ${TOKEN} now`, createdAt: DAY1 },
+    ]);
+    const progress: unknown[] = [];
+    const report = await new ChatWriter(pod).migrateRedaction({
+      dryRun: true,
+      onProgress: (p) => progress.push(p),
+    });
+    expect(report.conversations).toBe(1);
+    expect(progress).toEqual([{ conversation: 1, of: 1 }]);
+  });
+
+  // AUTHORED-BY Claude Opus 5.5
+  it("derives replay IDs from the canonical instant of a non-canonical stored timestamp (F13)", async () => {
+    const pod = new AuditPod();
+    const [legacy] = (await seed(pod, "Plain title", [
+      { role: "user", text: `Use ${TOKEN} now`, createdAt: DAY1 },
+    ])) as [string];
+    // Another writer stored the same instant in a different lexical form.
+    const local = "2026-10-24T13:00:00+01:00";
+    const dataset = await parseRdf(pod.text(legacy), "text/turtle", { baseIRI: legacy });
+    const published = [...dataset].find((q) => q.predicate.value.endsWith("#published"));
+    if (published?.object.termType !== "Literal") throw new Error("no published");
+    dataset.delete(published);
+    dataset.add(
+      DataFactory.quad(
+        published.subject,
+        published.predicate,
+        DataFactory.literal(local, published.object.datatype),
+      ),
+    );
+    pod.set(legacy, await storeToTurtle(dataset));
+    expect(pod.text(legacy)).toContain(local);
+    expect((await run(pod)).report).toMatchObject({ messagesReplaced: 1, failed: 0 });
+    const replay = `${CHAT}m-${await derivedId("user", "Use [REDACTED TOKEN] now", DAY1)}.ttl`;
+    expect(pod.resources.has(replay)).toBe(true);
+    expect(pod.resources.has(legacy)).toBe(false);
+    // A replay of the original, in either lexical form, adds no duplicate.
+    for (const createdAt of [local, DAY1]) {
+      const saved = await new ChatWriter(pod).save({
+        provider: "claude",
+        conversationId: "thread-1",
+        title: "Plain title",
+        channel: "mcp",
+        messages: [{ role: "user", text: `Use ${TOKEN} now`, createdAt }],
+      });
+      expect(saved).toMatchObject({ saved: 0, skipped: 1 });
+    }
+  });
+
   it("counts two legacy messages that differ only in a secret as merged (F8)", async () => {
     const pod = new AuditPod();
     const urls = await seed(pod, "Plain title", [

@@ -7,7 +7,7 @@
  * in "My data".
  *
  * Fields: `vcard:fn` (formatted name), `vcard:hasEmail`, `vcard:hasTelephone`,
- * `vcard:note`.
+ * `vcard:organization-name`, `vcard:note`.
  *
  * **Email / telephone modelling choice.** The vCard ontology models
  * `hasEmail`/`hasTelephone` as object properties pointing at `vcard:Email` /
@@ -20,23 +20,30 @@
  * staying re-readable by other vCard-aware Solid apps.
  */
 import {
-  LiteralAs,
-  LiteralFrom,
+  Contact as SharedContact,
+  personSubject,
+  VCARD,
+  VCARD_HAS_EMAIL,
+  VCARD_HAS_TELEPHONE,
+  VCARD_INDIVIDUAL,
+  VCARD_NOTE,
+  VCARD_ORGANIZATION_NAME,
+  VCARD_URL,
+} from "@jeswr/solid-task-model";
+import type { DatasetCore } from "@rdfjs/types";
+import {
   NamedNodeAs,
   NamedNodeFrom,
   OptionalAs,
   OptionalFrom,
-  SetFrom,
+  TermAs,
   TermWrapper,
 } from "@rdfjs/wrapper";
 import { DataFactory, Store } from "n3";
 import { createStore, type ProductivityStore, type StoreConfig } from "./productivity-store.js";
 
-const VCARD = "http://www.w3.org/2006/vcard/ns#";
-const RDF_TYPE = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
-
 /** The RDF class a contact is stamped + registered with. */
-export const CONTACT_CLASS = `${VCARD}Individual`;
+export const CONTACT_CLASS = VCARD_INDIVIDUAL;
 
 /** Container slug under the pod root. */
 export const CONTACTS_SLUG = "contacts/";
@@ -47,6 +54,7 @@ const PREFIXES = { vcard: VCARD } as const;
 export interface Contact {
   /** Full name — `vcard:fn`. */
   fn: string;
+  organization?: string;
   /** Email address (bare, no `mailto:`) — `vcard:hasEmail`. */
   email?: string;
   /** Phone number (bare, no `tel:`) — `vcard:hasTelephone`. */
@@ -62,47 +70,49 @@ export interface Contact {
 }
 
 /** Typed `@rdfjs/wrapper` view of a single contact's subject. */
-export class ContactDoc extends TermWrapper {
-  get types(): Set<string> {
-    return SetFrom.subjectPredicate(this, RDF_TYPE, NamedNodeAs.string, NamedNodeFrom.string);
-  }
-  mark(): this {
-    this.types.add(CONTACT_CLASS);
-    return this;
-  }
+export class ContactDoc extends SharedContact {
   get fn(): string | undefined {
-    return OptionalFrom.subjectPredicate(this, `${VCARD}fn`, LiteralAs.string);
+    return this.name;
   }
   set fn(v: string | undefined) {
-    OptionalAs.object(this, `${VCARD}fn`, v, LiteralFrom.string);
+    this.name = v;
+  }
+  /** LiteralAs.string would otherwise display a blank node ID or an IRI. */
+  private isLiteral(predicate: string): boolean {
+    return OptionalFrom.subjectPredicate(this, predicate, TermAs.instance(TermWrapper))?.termType === "Literal";
+  }
+  get organizationName(): string | undefined {
+    return this.isLiteral(VCARD_ORGANIZATION_NAME) ? this.organization?.trim() || undefined : undefined;
+  }
+  get noteText(): string | undefined {
+    return this.isLiteral(VCARD_NOTE) ? this.note : undefined;
   }
   /** `vcard:hasEmail` as a `mailto:` IRI (raw, scheme included). */
   get emailUri(): string | undefined {
-    return OptionalFrom.subjectPredicate(this, `${VCARD}hasEmail`, NamedNodeAs.string);
+    return OptionalFrom.subjectPredicate(this, VCARD_HAS_EMAIL, NamedNodeAs.string);
   }
   set emailUri(v: string | undefined) {
-    OptionalAs.object(this, `${VCARD}hasEmail`, v, NamedNodeFrom.string);
+    OptionalAs.object(this, VCARD_HAS_EMAIL, v, NamedNodeFrom.string);
   }
   /** `vcard:hasTelephone` as a `tel:` IRI (raw, scheme included). */
   get phoneUri(): string | undefined {
-    return OptionalFrom.subjectPredicate(this, `${VCARD}hasTelephone`, NamedNodeAs.string);
+    return OptionalFrom.subjectPredicate(this, VCARD_HAS_TELEPHONE, NamedNodeAs.string);
   }
   set phoneUri(v: string | undefined) {
-    OptionalAs.object(this, `${VCARD}hasTelephone`, v, NamedNodeFrom.string);
+    OptionalAs.object(this, VCARD_HAS_TELEPHONE, v, NamedNodeFrom.string);
   }
-  get note(): string | undefined {
-    return OptionalFrom.subjectPredicate(this, `${VCARD}note`, LiteralAs.string);
+  override get webId(): string | undefined {
+    return super.webId;
   }
-  set note(v: string | undefined) {
-    OptionalAs.object(this, `${VCARD}note`, v, LiteralFrom.string);
+  override set webId(v: string | undefined) {
+    OptionalAs.object(this, VCARD_URL, v, NamedNodeFrom.string);
   }
-  /** The contact's WebID — `vcard:url` (a NamedNode IRI). */
-  get webId(): string | undefined {
-    return OptionalFrom.subjectPredicate(this, `${VCARD}url`, NamedNodeAs.string);
-  }
-  set webId(v: string | undefined) {
-    OptionalAs.object(this, `${VCARD}url`, v, NamedNodeFrom.string);
-  }
+}
+
+/** Keep PM's original #it subject when present. DAV cards use #this. */
+function contactSubject(url: string, dataset: DatasetCore): ContactDoc {
+  const local = new ContactDoc(`${url}#it`, dataset, DataFactory);
+  return local.isIndividual ? local : new ContactDoc(personSubject(url), dataset, DataFactory);
 }
 
 /** Strip a `mailto:`/`tel:` scheme for display; `undefined` passes through. */
@@ -139,15 +149,16 @@ export function toTel(phone: string | undefined): string | undefined {
 /** Parse a contact document into a {@link Contact}, or `undefined` if not one. */
 export function parseContact(
   itemUrl: string,
-  dataset: import("@rdfjs/types").DatasetCore,
+  dataset: DatasetCore,
 ): Contact | undefined {
-  const doc = new ContactDoc(`${itemUrl}#it`, dataset, DataFactory);
+  const doc = contactSubject(itemUrl, dataset);
   if (!doc.types.has(CONTACT_CLASS)) return undefined;
   return {
     fn: doc.fn ?? "",
-    email: stripScheme(doc.emailUri),
-    phone: stripScheme(doc.phoneUri),
-    note: doc.note,
+    organization: doc.organizationName,
+    email: stripScheme(doc.emails[0]),
+    phone: stripScheme(doc.phones[0]),
+    note: doc.noteText,
     webId: doc.webId,
   };
 }
@@ -157,6 +168,7 @@ export function buildContact(itemUrl: string, contact: Contact): Store {
   const store = new Store();
   const doc = new ContactDoc(`${itemUrl}#it`, store, DataFactory).mark();
   doc.fn = contact.fn || undefined;
+  doc.organization = contact.organization?.trim() || undefined;
   doc.emailUri = toMailto(contact.email);
   doc.phoneUri = toTel(contact.phone);
   doc.note = contact.note || undefined;
@@ -171,6 +183,33 @@ export const CONTACTS_CONFIG: StoreConfig<Contact> = {
   prefixes: PREFIXES,
   parse: parseContact,
   build: buildContact,
+  edit(url, data, dataset, current) {
+    const doc = contactSubject(url, dataset);
+    if (data.fn !== current.fn) doc.fn = data.fn || undefined;
+    if (data.note !== current.note) doc.note = data.note || undefined;
+    // An older caller omitting the key leaves the organization untouched.
+    if ("organization" in data && data.organization !== current.organization) {
+      doc.organization = data.organization?.trim() || undefined;
+    }
+    // Leave structured values intact on unrelated edits. The form owns
+    // only the primary address and number, even on a multi-value DAV card.
+    const structured = doc.id === personSubject(url);
+    if (data.email !== current.email) {
+      const email = toMailto(data.email);
+      if (structured || doc.emails.length > 1) doc.setEmails([...(email ? [email] : []), ...doc.emails.slice(1)]);
+      else doc.emailUri = email;
+    }
+    if (data.phone !== current.phone) {
+      const phone = toTel(data.phone);
+      if (structured || doc.phones.length > 1) doc.setPhones([...(phone ? [phone] : []), ...doc.phones.slice(1)]);
+      else doc.phoneUri = phone;
+    }
+    if (data.webId !== current.webId) {
+      const webId = data.webId?.trim() || undefined;
+      if (structured) doc.setWebId(webId);
+      else doc.webId = webId;
+    }
+  },
 };
 
 /** Build a Contacts store bound to the active pod + WebID. */

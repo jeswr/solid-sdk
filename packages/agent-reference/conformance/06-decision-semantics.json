@@ -1,11 +1,11 @@
 {
-  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol; AUTHORED-BY Codex GPT-6; AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-09); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14); AUTHORED-BY Claude Opus 5.5 (Brief 60-38); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38c); AUTHORED-BY Claude Opus 5.5 (Brief 60-36); AUTHORED-BY Codex GPT-6 (Brief 60-38f); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-36d); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38h); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43); AUTHORED-BY Claude Fable 5.2 (Brief 60-45)",
+  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol; AUTHORED-BY Codex GPT-6; AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-09); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14); AUTHORED-BY Claude Opus 5.5 (Brief 60-38); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38c); AUTHORED-BY Claude Opus 5.5 (Brief 60-36); AUTHORED-BY Codex GPT-6 (Brief 60-38f); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-36d); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38h); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43); AUTHORED-BY Claude Fable 5.2 (Brief 60-45); AUTHORED-BY Claude Fable 5.2 (Brief 70d)",
   "schema": "agent-conformance/0.1",
   "document": "06-decision-semantics.md",
   "requirements": [
     {
       "id": "CORE-C-1",
-      "status": "met",
+      "status": "partly",
       "code": ["src/gates/inbound.ts", "src/gates/outbound.ts", "src/gates/common.ts"],
       "tests": ["test/traces.test.ts", "test/confinement.test.ts", "test/engine.test.ts"],
       "traces": [
@@ -13,20 +13,56 @@
         "mortgage-main--profile-key-swapped--identity-webid.json"
       ],
       "reasons": [],
-      "note": "The gates sequence the checks and stop processing before source assessment when integrity fails."
+      "note": "The gates run the checks in the phases of CORE-C-1c and stop before source assessment when integrity fails, but no test asserts the order per gate run, and the payment evaluation in mortgage-main--baseline records two passes over the action in one gate run."
+    },
+    {
+      "id": "CORE-C-1a",
+      "status": "partly",
+      "code": ["src/gates/outbound.ts"],
+      "tests": ["test/traces.test.ts", "test/outbound-content-binding.test.ts"],
+      "traces": ["mortgage-core--baseline.json", "mortgage-main--baseline.json"],
+      "reasons": [],
+      "note": "The outbound gate evaluates the action (checkAction) and then the built message (checkMessageRelease) before the evidence check, and all nine required baseline outlines show both stages, but no test asserts that the message stage never runs after an action-stage verdict that is not pass or not-applicable."
+    },
+    {
+      "id": "CORE-C-1b",
+      "status": "partly",
+      "code": ["src/gates/outbound.ts", "src/gates/inbound.ts"],
+      "tests": ["test/traces.test.ts"],
+      "traces": ["mortgage-main--baseline.json"],
+      "reasons": [],
+      "note": "Item verdicts and message-stage verdicts are emitted under the check's own id with a reason code each and are compared through the outlines, but no test states the rule apart from outline equality."
+    },
+    {
+      "id": "CORE-C-1c",
+      "status": "not-met",
+      "code": ["src/gates/outbound.ts", "src/gates/inbound.ts", "src/runtime/agent.ts"],
+      "tests": [],
+      "traces": [],
+      "reasons": [],
+      "note": "No test applies the ordering assertion to gate runs. Applied by hand to the committed traces it holds for every inbound run and 96 of 97 outbound runs of the nine required baseline scenarios; the exception is the payment run in mortgage-main--baseline, where a second pass over the action is not a new gate run. Other published traces also break it: runs of some data access profiles record source before integrity, and some re-evaluations after a hold share a gate run."
+    },
+    {
+      "id": "CORE-C-1d",
+      "status": "partly",
+      "code": ["src/trace/types.ts", "src/runtime/agent.ts"],
+      "tests": [],
+      "traces": ["mortgage-main--baseline.json"],
+      "reasons": [],
+      "note": "Trace events carry a gateRun number for each agent and gate, but the field is optional, a re-evaluation after an approval can keep the number of the run that asked, and no test asserts one decision for each run."
     },
     {
       "id": "CORE-C-2",
-      "status": "met",
+      "status": "partly",
       "code": ["src/gates/inbound.ts", "src/gates/outbound.ts", "src/gates/common.ts"],
       "tests": ["test/traces.test.ts", "test/confinement.test.ts"],
-      "traces": ["mortgage-main--baseline.json", "mortgage-over-ask--baseline.json"],
+      "traces": ["mortgage-main--baseline.json", "mortgage-over-ask--baseline.json", "insurance-claim-photos--baseline.json"],
       "reasons": [],
-      "note": "Admission and release require pass or reasoned not-applicable verdicts from every applicable check."
+      "note": "Admission and release require pass or reasoned not-applicable verdicts from the checks of the final evaluation, but the evaluation after an approval is recorded in the gate run that asked, so published outbound runs hold an ask-principal verdict and end in go, as run 2 of insurance-claim-photos--baseline does at events 81 to 86."
     },
     {
       "id": "CORE-C-3",
-      "status": "met",
+      "status": "partly",
       "code": ["src/gates/inbound.ts", "src/gates/outbound.ts", "src/gates/quality.ts"],
       "tests": [
         "test/terms-rulings.test.ts",
@@ -38,7 +74,7 @@
         "expenses--baseline.json"
       ],
       "reasons": ["indeterminate-policy"],
-      "note": "The gates keep indeterminate results from becoming permission and can seek a remedy or approval when allowed."
+      "note": "The gates keep indeterminate results from becoming permission and can seek a remedy or approval when allowed, but two published runs end an outbound gate run in ask-more outside CORE-OUT-15: a wait for an unreachable record store, and a missed acknowledgement recorded with result-uncertain."
     },
     {
       "id": "CORE-C-4",
@@ -59,8 +95,30 @@
       "note": "Verdicts carry registry reason codes and clause refs, and settlement checks cite their commitments clauses (CM-10 to CM-15), but refs from every other layer name only the core clause, not the layer clause applied."
     },
     {
+      "id": "CORE-C-7",
+      "status": "partly",
+      "code": [
+        "src/runtime/agent.ts",
+        "src/gates/inbound.ts",
+        "src/gates/outbound.ts",
+        "src/trace/types.ts"
+      ],
+      "tests": [
+        "test/capabilities.test.ts",
+        "test/no-step-down.test.ts",
+        "test/approval-release.test.ts"
+      ],
+      "traces": [
+        "flat-share--baseline.json",
+        "consent-for-a-child--branch-1--baseline.json",
+        "mortgage-out-of-limit--baseline.json"
+      ],
+      "reasons": ["source-unknown", "approval-required"],
+      "note": "Messages from an unknown sender, under a weaker configuration or under a recorded objection are held without reaching the core, and step-up holds bind the exact action, but no test shows a held message expiring into a refusal, and the trace, audit and registry types do not yet name the outcome table at version 0.2; the step-up hold cited in mortgage-out-of-limit--baseline.json is the retention exception of MG-9 (an approval for an offer above the limits, then approval-denied), not the stop that MG-8 now gives that scenario."
+    },
+    {
       "id": "CORE-IN-1",
-      "status": "met",
+      "status": "partly",
       "code": [
         "src/gates/inbound.ts",
         "src/gates/common.ts",
@@ -90,7 +148,7 @@
         "bad-signature",
         "sender-key-mismatch"
       ],
-      "note": "Integrity verifies proofs against independently sourced keys and publishes failures for an unpinned signer, malformed or unsigned input, invalid signatures and a sender key mismatch."
+      "note": "Integrity verifies proofs against independently sourced keys and publishes failures for an unpinned signer, malformed or unsigned input, invalid signatures and a sender key mismatch. A public request passes integrity with intact and the rule text for signed messages, where CORE-IN-1 now requires unsigned-public-request and the public-request rule."
     },
     {
       "id": "CORE-IN-2",
@@ -118,6 +176,19 @@
         "replay-conflict"
       ],
       "note": "Time, audience and replay checks run, and published runs refuse a wrong audience, an expired, not-yet-valid or over-long window and changed content under a seen identifier."
+    },
+    {
+      "id": "CORE-IN-2a",
+      "status": "partly",
+      "code": ["src/gates/inbound.ts", "src/runtime/agent.ts"],
+      "tests": [
+        "test/sender-rate.test.ts",
+        "test/scenario-runs.test.ts",
+        "test/refusal-scenarios.test.ts"
+      ],
+      "traces": ["mortgage-replay--baseline.json"],
+      "reasons": ["replay-conflict"],
+      "note": "An exact redelivery is reported as a duplicate and returns the first reply without a second evaluation, and changed content under a seen identifier fails with replay-conflict, but no test covers a redelivery while the first evaluation is held or after the window has closed, the replay key is not shown to be scoped to the sender, and no trace records the outbound gate run for a reply that is sent again; the inbound gate checks the proof, then the audience, then the time window, and the runtime checks the replay key after them, which is the order the clause states, but no test asserts that order."
     },
     {
       "id": "CORE-IN-3",
@@ -174,15 +245,19 @@
     },
     {
       "id": "CORE-IN-6",
-      "status": "met",
+      "status": "partly",
       "code": ["src/gates/common.ts", "src/suites/trust-federation.ts", "src/trust/resolver.ts"],
-      "tests": ["test/traces.test.ts", "test/trust-federation-mortgage.test.ts"],
+      "tests": [
+        "test/traces.test.ts",
+        "test/trust-federation-mortgage.test.ts",
+        "test/register-freshness.test.ts"
+      ],
       "traces": [
         "mortgage-main--trust-federation.json",
         "mortgage-main--chain-with-a-gap--trust-federation.json"
       ],
       "reasons": ["lookup-failed"],
-      "note": "The lookup records who was asked, their signed answer or failure and the applicable freshness."
+      "note": "The lookup records who was asked and their signed answer or failure, but the trace keeps only the question, path and answer, and no cited assertion checks how fresh each answer was at the decision or covers an expired answer on a non-empty path."
     },
     {
       "id": "CORE-IN-7",
@@ -409,7 +484,7 @@
     },
     {
       "id": "CORE-IN-21",
-      "status": "met",
+      "status": "partly",
       "code": ["src/gates/inbound.ts", "src/runtime/agent.ts"],
       "tests": ["test/needed-claims-scenarios.test.ts", "test/claim-failures.test.ts"],
       "traces": [
@@ -417,7 +492,16 @@
         "small-business-loan--needed-claim-left-out--baseline.json"
       ],
       "reasons": ["evidence-missing"],
-      "note": "Missing required claim kinds elicit a challenge before core execution while fit statements are retained."
+      "note": "Missing required claim kinds elicit a challenge before core execution while fit statements are retained, but the gate always challenges a missing kind and does not first decide whether any statement could cover it, so the refuse that the curability rule requires is not implemented."
+    },
+    {
+      "id": "CORE-IN-22",
+      "status": "partly",
+      "code": ["src/gates/inbound.ts", "src/runtime/agent.ts"],
+      "tests": ["test/no-step-down.test.ts", "test/authority-chain.test.ts"],
+      "traces": ["consent-for-a-child--branch-1--baseline.json"],
+      "reasons": ["approval-required"],
+      "note": "The inbound gate holds a message offered under a weaker configuration and one that meets a recorded objection, with approval-required, and the cited branch records the objection hold at events 14 to 16 without showing its completion, but no test asserts that inbound ask-principal appears only in these cases and under CORE-IN-19."
     },
     {
       "id": "CORE-OUT-1",
@@ -573,12 +657,16 @@
     },
     {
       "id": "CORE-OUT-8",
-      "status": "met",
+      "status": "partly",
       "code": ["src/gates/outbound.ts", "src/runtime/agent.ts", "src/gates/approvals.ts"],
-      "tests": ["test/traces.test.ts", "test/challenge-record-key.test.ts"],
+      "tests": [
+        "test/challenge-approval.test.ts",
+        "test/traces.test.ts",
+        "test/challenge-record-key.test.ts"
+      ],
       "traces": ["mortgage-main--baseline.json"],
       "reasons": ["assurance-insufficient"],
-      "note": "A peer's stronger-assurance challenge leads to a fresh approval request in the requested form."
+      "note": "A peer's stronger-assurance challenge leads to a fresh approval request and a retry, and test/challenge-approval.test.ts asserts the challenge and the approval that answers it, but no cited assertion shows that the approver asked is the one the mandate authorizes for the action or that the request states the form the peer asked for."
     },
     {
       "id": "CORE-OUT-9",
@@ -609,6 +697,15 @@
       ],
       "note": "No committed trace shows an execution-failed conclusion for a definite execution failure.",
       "bead": "sst-ans.327"
+    },
+    {
+      "id": "CORE-OUT-9a",
+      "status": "partly",
+      "code": ["src/gates/outbound.ts", "src/runtime/agent.ts"],
+      "tests": ["test/pod-mirror.test.ts"],
+      "traces": ["mortgage-main--mirror-unreachable--accountability-pod-mirror.json"],
+      "reasons": ["record-unavailable"],
+      "note": "The gate keeps the approved action waiting while the independent record store is unreachable and releases it once the write succeeds, but it records a decision with the outcome ask-more for the wait, it releases on the verdicts given before the wait instead of evaluating the action again in a new gate run, and no test shows the wait ending in a stop when the time allowed runs out."
     },
     {
       "id": "CORE-OUT-10",
@@ -679,6 +776,21 @@
       ],
       "reasons": [],
       "note": "The mandate evaluates named effects and their scoped parameters without widening an unspecified grant."
+    },
+    {
+      "id": "CORE-OUT-15",
+      "status": "partly",
+      "code": ["src/gates/outbound.ts"],
+      "tests": ["test/content-parts.test.ts", "test/claim-failures.test.ts"],
+      "traces": [
+        "discharge-letter--baseline.json",
+        "insurance-claim-photos--branch-1--baseline.json",
+        "mortgage-main--mirror-unreachable--accountability-pod-mirror.json",
+        "incident-notice--branch-1--baseline.json",
+        "introduction--branch-1--baseline.json"
+      ],
+      "reasons": ["structured-form-required"],
+      "note": "The outbound gate records the support verdict under fitness and stops with a request for structured evidence, but published runs also record ask-more for a wait on the record store (record-unavailable) and for a missed acknowledgement (result-uncertain), and the payment path can end in ask-more from a settlement check; no test walks the six branches of the support part in order, and the cited insurance branch records the request for structured evidence at events 41 to 42 without showing it answered; the RL-8 hold of branch 3 is recorded under limits-approval with method-not-accepted (introduction--branch-1--baseline.json, events 21 to 23), as the clause says, and no published outbound fitness verdict is pass, which branch 1 allows."
     }
   ]
 }

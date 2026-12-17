@@ -17,7 +17,6 @@ import {
   Plus,
   Upload,
 } from "lucide-react";
-import { toast } from "sonner";
 import {
   calendarStore,
   groupByDay,
@@ -29,6 +28,7 @@ import { EmptyState, ErrorState } from "@/components/states";
 import { ItemRowSkeleton } from "@/components/item-row";
 import {
   Button,
+  toast,
 } from "@jeswr/suite-ui";
 import { formatTime } from "@/lib/format";
 import { exportICal, importICal } from "@/lib/ical";

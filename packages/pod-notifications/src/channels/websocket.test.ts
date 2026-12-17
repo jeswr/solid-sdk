@@ -105,7 +105,9 @@ function fixture(protocol: "solid" | "lws" = "solid", root = "https://pod.exampl
     },
     posts: () => fetch.mock.calls.filter(([, init]) => init?.method === "POST"),
     deletes: () => fetch.mock.calls.filter(([, init]) => init?.method === "DELETE"),
-    discoveries: () => fetch.mock.calls.filter(([, init]) => init?.method === "HEAD"),
+    // One description read per discovery. Root HEADs are not counted: the Solid capability probe
+    // sends one more when OPTIONS carries no access-control link (sst-2c9b).
+    discoveries: () => fetch.mock.calls.filter(([url]) => String(url) === description),
   };
 }
 function network(online = true) {

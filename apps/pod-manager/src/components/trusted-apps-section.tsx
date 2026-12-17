@@ -11,11 +11,11 @@
  */
 import { useEffect, useState } from "react";
 import { Globe, ShieldCheck } from "lucide-react";
-import { toast } from "sonner";
 import {
   Badge,
   Button,
   Separator,
+  toast,
 } from "@jeswr/suite-ui";
 import {
   usePermissionsBackend,

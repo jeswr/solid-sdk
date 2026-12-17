@@ -6,6 +6,7 @@ import mammoth from "mammoth/mammoth.browser";
 import { SaxesParser } from "saxes";
 import { baseExtensions } from "../../editor/extensions";
 import { normaliseImageDestination } from "../editor/destination";
+import { imageAlignment } from "../editor/image-figure";
 import { indentLevel as blockIndent, INDENT_STEP_PT } from "../editor/styles";
 import { type DocxBlockMetadata, identifyDocxBlocks } from "./docx-metadata";
 import { readNumbering } from "./docx-numbering";
@@ -19,6 +20,8 @@ import { DOCX_FORMATTING_WARNING, reportSkipped, type SkippedItem } from "./skip
 export type { SkippedItem } from "./skipped";
 export { MAX_IMPORT_BYTES };
 
+/** Marks a Caption-style paragraph in Mammoth's HTML until figures() consumes it. */
+const CAPTION_CLASS = "suite-docx-caption";
 const paragraphStyles = new Map<string, string>([
   ["Horizontal Rule", "hr:fresh"],
   ["Title", "h1:fresh"],
@@ -31,6 +34,8 @@ const paragraphStyles = new Map<string, string>([
   ["Code", "pre:separator('\n')"],
   // The suite marks indented paragraphs so they never read as a list continuation.
   ["Indented", "p:fresh"],
+  // Word's built-in caption style; figures() attaches it to the image before it.
+  ["Caption", `p.${CAPTION_CLASS}:fresh`],
 ]);
 // Mammoth's style-name matching is case insensitive, including Word's built-in names.
 const paragraphPaths = new Map(
@@ -336,7 +341,52 @@ export async function importDocx(data: ArrayBuffer, options: DocxImportOptions) 
     html = html.replaceAll(image.placeholder, src);
     options.progress({ completed: index + 1, total: images.length });
   }
-  return { html: sanitiseImport(html, inspected.skipped), skipped: inspected.skipped };
+  return { html: sanitiseImport(figures(html), inspected.skipped), skipped: inspected.skipped };
+}
+
+/** The image of a paragraph that holds one image (optionally linked) and no text. */
+function soleImage(paragraph: Element | null): Element | null {
+  if (paragraph?.tagName !== "P" || paragraph.textContent?.trim()) return null;
+  const [only, ...rest] = paragraph.children;
+  if (!only || rest.length) return null;
+  if (only.tagName === "IMG") return only;
+  const [image, ...others] = only.children;
+  return only.tagName === "A" && image?.tagName === "IMG" && !others.length ? only : null;
+}
+
+/**
+ * Turn image paragraphs back into the editor's figures (sst-eb46): a left, centre or right
+ * aligned image paragraph keeps its alignment, and a Caption-style paragraph right after an
+ * image becomes its caption. A caption with no image before it stays an ordinary paragraph.
+ */
+export function figures(html: string): string {
+  const template = document.createElement("template");
+  template.innerHTML = html;
+  for (const paragraph of [...template.content.querySelectorAll("p")]) {
+    const captioned = paragraph.classList.contains(CAPTION_CLASS);
+    if (captioned) {
+      paragraph.classList.remove(CAPTION_CLASS);
+      if (!paragraph.classList.length) paragraph.removeAttribute("class");
+    }
+    const host = captioned ? paragraph.previousElementSibling : paragraph;
+    const image = soleImage(host);
+    if (!host || !image) continue;
+    const align = imageAlignment((host as HTMLElement).style?.textAlign);
+    // An image with a caption after it waits for that caption; one with neither stays as is.
+    if (!captioned && (host.nextElementSibling?.classList.contains(CAPTION_CLASS) || !align))
+      continue;
+    const figure = template.ownerDocument.createElement("figure");
+    if (align) figure.setAttribute("style", `text-align: ${align}`);
+    figure.append(image);
+    if (captioned) {
+      const caption = template.ownerDocument.createElement("figcaption");
+      caption.textContent = paragraph.textContent;
+      figure.append(caption);
+      paragraph.remove();
+    }
+    host.replaceWith(figure);
+  }
+  return template.innerHTML;
 }
 
 async function uploadImage(

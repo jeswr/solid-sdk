@@ -7,6 +7,11 @@
 
 Draft 0.5, 13 November 2026. Layer 4 of the paper's seven gaps.
 
+Revised 15 December 2026 after the review of 12 December 2026: `register-chain` fixes its
+cap on delegations at three replies and no longer calls it a parameter. That change is
+version 0.2 of `register-chain`. Version 0.1 is unchanged: it is the text at the revision
+its registry entry pins, and it stays selectable as published (CORE-L-15).
+
 **Question: why should I accept this party or source at all?**
 
 ## What this layer decides
@@ -83,7 +88,16 @@ A lookup runs in this order and stops at the first source that answers.
    kind of party or claim. The root's reply is a signed delegation.
 3. **The register named.** The agent asks it about the party. The reply is a signed answer
    under TF-5. A register may delegate once more, for instance from a national regulator to
-   a sector body; the profile parameter caps the number of hops, and the default is three.
+   a sector body. Version 0.2 fixes the cap at three signed replies in one lookup, counted
+   from the root's delegation to the answer about the party: the root's delegation, at
+   most one further delegation, and the answer. The cap is part of this version and is
+   not a parameter: a configuration cannot change it. A lookup that would need a fourth
+   reply stops and gives `indeterminate` (`lookup-failed`), never acceptance (TF-7).
+   Version 0.1 made the cap a parameter with a default of three and gave the parameter
+   no description. A configuration that
+   selects version 0.1 is read as the pinned text says, and a configuration takes this
+   cap by selecting version 0.2. Version 0.2 has no description in the registry on 15
+   December 2026, so no published configuration selects it yet.
 
 Each reply passes the inbound checks. The integrity check verifies it with the sending party's
 key, and the trust framework check evaluates it against the delegation above it. The agent

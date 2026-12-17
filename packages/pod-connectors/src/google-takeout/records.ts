@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 /**
  * Takeout `Records.json` (raw Location History points) → stays.
  *
@@ -12,10 +13,8 @@
  *    `timestampMs`) from 2000 to 2099. A time that is not a real calendar time
  *    (`2026-02-30`, `T24:00:00`) is not usable. Anything else is skipped and counted.
  *    Points are grouped by device (`deviceTag`, else `deviceId`, else one unnamed device) and
- *    each device is reduced on its own, so two devices reporting in turn do not break each
- *    other's stays. The rule needs time order within a device, which Takeout provides; one
- *    point is held back so that a single record out of order (one wrong clock reading, early
- *    or late) is skipped and counted alone instead of everything after it.
+ *    each device is reduced on its own. Within a device Takeout provides time order. Hold
+ *    back two points so a pair of future clock readings cannot discard the rest of the file.
  * 2. A usable point whose `accuracy` is above 100 m is dropped (not counted as skipped: it is
  *    a valid record that cannot place the device within the stay radius). A missing or
  *    non-numeric `accuracy` is treated as unknown and kept.
@@ -38,26 +37,15 @@
  * continues the history, addresses the same stays (the last stay of the earlier export keeps
  * its id and gets its later end time). An export that begins later (history auto-delete) can
  * cut its first stay short; the importer then continues the stored stay it falls inside
- * (`adoptStoredEdges`), so the id is kept. Only a stored stay that began before the file's
- * window is continued, and only by the device whose points open the window: a stored stay
- * inside the window is one the file derives itself or prunes. Ids carry no device: two devices
- * whose stays start in the same millisecond keep the longer one, and the other is counted as
- * skipped.
+ * (`adoptStoredEdges`). Ids carry no device. Resolve simultaneous starts by duration and
+ * coordinates, counting the others as skipped.
  *
- * Window: the first and the last accepted point of a device have only one neighbour, so the
- * hold-back in step 1 cannot judge them, and one wrong clock reading there (year 2000, year
- * 2098) must not decide what the file speaks for. A device's window therefore runs from its
- * second accepted point to its second-to-last one. The file's window is the earliest such
- * start to the latest such end over all devices: it is file-wide, not per device, because a
- * stored stay does not say which device it came from. For the same reason the stay that
- * starts at a device's first or second kept point is its head, and the stay closed by a
- * device's last point (or still open after it) is its tail.
- *
- * Pruning: a stored stay is removed only when this file did not write it and either it lies
- * wholly inside the window, or the file derived a stay with the same start and left it out
- * (`staysToKeep`).
+ * Coverage: a pair of bad timestamps at either end must not widen the deletion window.
+ * Intersect the trimmed device windows and the months each device actually observed.
+ * A known start or a uniquely matched cut can also be reconciled at the edges.
  */
 import type { DatasetCore } from "@rdfjs/types";
+import { Container } from "@solid/object";
 import { DataFactory, Store } from "n3";
 import type { FileImportContext } from "../core/file-import.js";
 import type { NormalisedDoc } from "../core/types.js";
@@ -225,38 +213,27 @@ export interface RecordsResult {
    * cap and stays dropped because another device's stay starts in the same millisecond.
    */
   readonly skipped: number;
-  /**
-   * The period this file speaks for: from the earliest second accepted point of a device to
-   * the latest second-to-last one, so that no single record sets either bound.
-   * `[Infinity, -Infinity]` when no device has two accepted points.
-   */
+  /** Intersection of all devices' third through third-last kept fixes. */
   readonly window: readonly [first: number, last: number];
-  /**
-   * At most one: the stay that begins at the first or second kept point of the device whose
-   * points open the window (possibly cut short by the start of the file).
-   */
+  /** Last covered millisecond per observed month, including contiguous months only. */
+  readonly coveredUntil?: ReadonlyMap<string, number>;
+  /** Stays beginning at one of their device's first three kept fixes. */
   readonly heads: readonly Stay[];
-  /**
-   * Per device, the stay closed by its last accepted point or still open after it (possibly
-   * cut short by the end of the file).
-   */
+  /** Stays still open or closed by one of their device's last two kept fixes. */
   readonly tails: readonly Stay[];
 }
 
 interface Device {
   readonly deriver: StayDeriver;
-  /** Time of the last accepted point. */
   last: number;
-  /** Time of the accepted point before `last`: where this device's window ends. */
-  previous: number;
-  /** Time of the second accepted point: where this device's window starts. */
-  second: number | undefined;
-  /** The one point held back to judge the order of the next. */
-  held: Point | undefined;
-  /** Times of the first and second kept points: a stay starting at either is the head. */
-  first: number | undefined;
-  next: number | undefined;
-  head: Stay | undefined;
+  readonly held: Point[];
+  earlier?: Point;
+  readonly first: number[];
+  readonly recent: number[];
+  readonly closed: (Stay | undefined)[];
+  /** At most 1,200 entries under the fixed point date limits. */
+  readonly months: Set<number>;
+  nextMonth: number;
 }
 
 /** The device never leaves this module: it only separates the tracks. */
@@ -276,32 +253,36 @@ export function recordsSink(
   complete: (result: RecordsResult | undefined) => Promise<void>,
 ): EntrySink {
   const stays: Stay[] = [];
-  const tails: Stay[] = [];
+  const heads = new Set<Stay>();
+  const tails = new Set<Stay>();
   const devices = new Map<string, Device>();
   let failed = false;
   let records = 0;
   let skipped = 0;
-  let first = Number.POSITIVE_INFINITY;
-  let last = Number.NEGATIVE_INFINITY;
-  const keep = (stay: Stay | undefined, device: Device, edge?: Stay[]) => {
+  const keep = (stay: Stay | undefined, device: Device) => {
     if (!stay) return;
     if (stays.length >= limits.maxStays) {
       skipped++;
       return;
     }
     stays.push(stay);
-    // A stay that starts at the first kept point holds the second, so only one stay matches.
-    if (stay.start === device.first || stay.start === device.next) device.head = stay;
-    edge?.push(stay);
+    if (device.first.includes(stay.start)) heads.add(stay);
+    return stay;
   };
-  const accept = (device: Device, point: Point, edge?: Stay[]) => {
-    if (device.last !== Number.NEGATIVE_INFINITY) device.second ??= point.time;
-    device.previous = device.last;
+  const accept = (device: Device, point: Point) => {
     device.last = point.time;
     if (point.poor) return;
-    if (device.first === undefined) device.first = point.time;
-    else device.next ??= point.time;
-    keep(device.deriver.add(point.latitude, point.longitude, point.time), device, edge);
+    if (point.time >= device.nextMonth) {
+      const date = new Date(point.time);
+      device.months.add(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), 1));
+      device.nextMonth = Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 1);
+    }
+    if (device.first.length < 3) device.first.push(point.time);
+    device.recent.push(point.time);
+    if (device.recent.length > 3) device.recent.shift();
+    const stay = device.deriver.add(point.latitude, point.longitude, point.time);
+    device.closed.push(keep(stay, device));
+    if (device.closed.length > 2) device.closed.shift();
   };
   const deviceFor = (key: string): Device | undefined => {
     let device = devices.get(key);
@@ -309,12 +290,12 @@ export function recordsSink(
       device = {
         deriver: new StayDeriver(),
         last: Number.NEGATIVE_INFINITY,
-        previous: Number.NEGATIVE_INFINITY,
-        second: undefined,
-        held: undefined,
-        first: undefined,
-        next: undefined,
-        head: undefined,
+        held: [],
+        first: [],
+        recent: [],
+        closed: [],
+        months: new Set(),
+        nextMonth: 0,
       };
       devices.set(key, device);
     }
@@ -329,11 +310,26 @@ export function recordsSink(
       return;
     }
     const held = device.held;
-    device.held = point;
-    if (!held) return;
-    // Later than both its neighbours: the held record is the one out of order.
-    if (point.time < held.time) skipped++;
-    else accept(device, held);
+    // A fix before both pending points may be one early outlier or the first good
+    // fix after two future outliers. Wait for the next point to disambiguate.
+    if (device.earlier) {
+      if (device.earlier.time <= point.time && point.time < (held[0] as Point).time) {
+        held.length = 0;
+        held.push(device.earlier);
+        skipped += 2;
+      } else skipped++;
+      device.earlier = undefined;
+    }
+    if (held.length === 2 && point.time < (held[0] as Point).time) {
+      device.earlier = point;
+      return;
+    }
+    if (held.length && point.time < (held[held.length - 1] as Point).time) {
+      held.pop();
+      skipped++;
+    }
+    held.push(point);
+    if (held.length > 2) accept(device, held.shift() as Point);
   });
   return {
     async push(bytes, final) {
@@ -351,28 +347,53 @@ export function recordsSink(
         await complete(undefined);
         return;
       }
-      let lead: Device | undefined;
+      let first = Number.NEGATIVE_INFINITY;
+      let last = Number.POSITIVE_INFINITY;
+      let months: Set<number> | undefined;
       for (const device of devices.values()) {
-        // A device exists only once its first point is held, and one is held from then on.
-        // Its last point may be the wrong one, so a stay that point closes is a tail too.
-        accept(device, device.held as Point, tails);
-        keep(device.deriver.end(), device, tails);
-        // A device with a single accepted point has no point with a neighbour: no window.
-        if (device.second === undefined) continue;
-        // Devices are visited in the order they first appear, so a tie has a fixed winner.
-        if (device.second < first) {
-          first = device.second;
-          lead = device;
-        }
-        last = Math.max(last, device.previous);
+        if (device.earlier) skipped++;
+        for (const point of device.held) accept(device, point);
+        for (const stay of [...device.closed, keep(device.deriver.end(), device)])
+          if (stay) tails.add(stay);
+        first = Math.max(first, device.first[2] ?? Number.POSITIVE_INFINITY);
+        last = Math.min(last, device.recent[0] ?? Number.NEGATIVE_INFINITY);
+        if (!months) months = device.months;
+        else for (const slug of months) if (!device.months.has(slug)) months.delete(slug);
       }
-      // A device that starts after the window opens begins mid-file: it has no head.
-      const heads = lead?.head ? [lead.head] : [];
-      // Devices close their stays at different times; ids are start times, so one per start.
-      stays.sort((a, b) => a.start - b.start || b.end - a.end);
+      const window: RecordsResult["window"] =
+        devices.size && first <= last
+          ? [first, last]
+          : [Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY];
+      // Months are inserted chronologically. A missing month interrupts coverage even
+      // when the stored stay began in a month the export did observe.
+      const coveredUntil = new Map<string, number>();
+      let following: number | undefined;
+      let until = last;
+      for (const start of [...(months ?? [])].reverse()) {
+        const date = new Date(start);
+        const end = Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 1);
+        if (following !== end) until = Math.min(end - 1, last);
+        if (start <= last && first <= until) coveredUntil.set(staySlug(start), until);
+        following = start;
+      }
+      // Give equal-duration ties the same winner even when the device blocks are reversed.
+      stays.sort(
+        (a, b) =>
+          a.start - b.start ||
+          b.end - a.end ||
+          a.latitude - b.latitude ||
+          a.longitude - b.longitude,
+      );
       const unique = stays.filter((stay, i) => stay.start !== stays[i - 1]?.start);
       skipped += stays.length - unique.length;
-      await complete({ stays: unique, skipped, window: [first, last], heads, tails });
+      await complete({
+        stays: unique,
+        skipped,
+        window,
+        coveredUntil,
+        heads: unique.filter((stay) => heads.has(stay)),
+        tails: unique.filter((stay) => tails.has(stay)),
+      });
     },
   };
 }
@@ -445,74 +466,125 @@ export function staysToKeep(
   document: string,
   window: readonly [first: number, last: number],
   derived: ReadonlySet<number> = new Set(),
+  retired?: ReadonlyMap<number, Stay>,
 ): string[] {
   const keep: string[] = [];
-  for (const [subject, stay] of storedStays(existing, document))
-    if (!stay || (!derived.has(stay.start) && (stay.start < window[0] || stay.end > window[1])))
+  for (const [subject, stay] of storedStays(existing, document)) {
+    if (!stay) {
       keep.push(subject);
+      continue;
+    }
+    // A replacement may be in another month. Only retire the suffix actually read before
+    // the merge, never a concurrent extension or correction.
+    const old = retired?.get(stay.start);
+    if (
+      old
+        ? old.end !== stay.end || old.latitude !== stay.latitude || old.longitude !== stay.longitude
+        : !derived.has(stay.start) && (stay.start < window[0] || stay.end > window[1])
+    )
+      keep.push(subject);
+  }
   return keep;
 }
 
 /**
- * Join the file's edge stays to the stays already stored, so an export that starts or ends
- * inside a stored stay continues it instead of duplicating or shortening it:
- * - the head stay (cut short by the start of the file) that begins inside a stored stay at the
- *   same place, in the same or the previous month document, takes that stay's start (so its
- *   id), position and the later of the two ends, but only when the stored stay began before
- *   the file's window: one that began inside it is a stay the file derives or prunes itself
- *   (another device's, when two devices are at one place);
- * - a tail stay (cut short by the end of the file) whose stored stay of the same id ends
- *   later takes the stored end and position.
- * `read` returns the stored document for a slug, if any. Result is in start order.
+ * A stay can span any number of months. Inspect only direct, canonical month children of
+ * this container, plus the adjacent documents for writers that don't return listings.
+ * The point date range bounds this set even for an untrusted listing.
+ */
+async function edgeMonths(
+  heads: readonly Stay[],
+  tails: readonly Stay[],
+  ctx: Pick<FileImportContext, "resolve" | "releaseRead">,
+  read: (slug: string) => Promise<DatasetCore | undefined>,
+): Promise<Set<string>> {
+  const slugs = new Set<string>();
+  for (const head of heads) {
+    slugs.add(staySlug(head.start));
+    slugs.add(staySlug(head.start, -1));
+  }
+  for (const tail of tails) slugs.add(staySlug(tail.start));
+  if (!slugs.size) return slugs;
+  const base = ctx.resolve(STAY_ROOT);
+  const listing = await read(STAY_ROOT);
+  ctx.releaseRead?.(STAY_ROOT);
+  if (listing) {
+    const latest = staySlug(Math.max(...heads.map((h) => h.start), ...tails.map((t) => t.end)));
+    for (const child of new Container(base, listing, DataFactory).contains) {
+      const name = child.value.slice(base.length);
+      if (!child.value.startsWith(base) || !/^20\d{2}-(?:0[1-9]|1[0-2])\.ttl$/.test(name)) continue;
+      if (STAY_ROOT + name <= latest) slugs.add(STAY_ROOT + name);
+    }
+  }
+  return slugs;
+}
+
+/**
+ * Match cuts in either import order. Each edge and each stored stay must have exactly
+ * one partner. Identifiers carried by the file itself never belong to another device's
+ * cut. Keep only one candidate (or an ambiguity marker) per edge while scanning.
  */
 export async function adoptStoredEdges(
   result: Pick<RecordsResult, "stays" | "heads" | "tails" | "window">,
-  ctx: Pick<FileImportContext, "resolve">,
+  ctx: Pick<FileImportContext, "resolve" | "releaseRead">,
   read: (slug: string) => Promise<DatasetCore | undefined>,
+  retired?: Map<number, Stay>,
 ): Promise<Stay[]> {
-  const cache = new Map<string, Stay[]>();
-  const stored = async (slug: string): Promise<Stay[]> => {
-    let stays = cache.get(slug);
-    if (!stays) {
-      const existing = await read(slug);
-      stays = existing
-        ? [...storedStays(existing, ctx.resolve(slug)).values()].filter(
-            (stay) => stay !== undefined,
-          )
-        : [];
-      cache.set(slug, stays);
-    }
-    return stays;
-  };
-  // A stored stay this file derives itself belongs to one of its devices: a head never continues it.
-  const own = new Set(result.stays.map((stay) => stay.start));
-  const adopted: Stay[] = [];
-  for (const stay of result.stays) {
-    let next = stay;
-    if (result.heads.includes(stay)) {
-      const cover = [
-        ...(await stored(staySlug(stay.start))),
-        ...(await stored(staySlug(stay.start, -1))),
-      ]
-        .filter(
-          (old) =>
-            old.start < result.window[0] &&
-            !own.has(old.start) &&
-            old.start < stay.start &&
-            old.end >= stay.start &&
-            metresBetween(old.latitude, old.longitude, stay.latitude, stay.longitude) <=
-              STAY_RADIUS_METRES,
-        )
-        .sort((a, b) => b.start - a.start)[0];
-      if (cover) next = { ...cover, end: Math.max(cover.end, stay.end) };
-    }
-    if (result.tails.includes(stay)) {
-      const start = next.start;
-      const same = (await stored(staySlug(start))).find((old) => old.start === start);
-      if (same && same.end > next.end) next = same;
-    }
-    adopted.push(next);
+  const { heads, tails, stays, window } = result;
+  const own = new Set(stays.map((stay) => stay.start));
+  const exact = new Set<number>();
+  const same = new Map<number, Stay>();
+  const candidates = new Map<Stay, Stay | null>();
+  for (const slug of await edgeMonths(heads, tails, ctx, read)) {
+    const existing = await read(slug);
+    let used = false;
+    if (existing)
+      for (const old of storedStays(existing, ctx.resolve(slug)).values()) {
+        if (!old || staySlug(old.start) !== slug) continue;
+        if (own.has(old.start)) {
+          exact.add(old.start);
+          if (tails.some((tail) => tail.start === old.start && tail.end < old.end)) {
+            same.set(old.start, old);
+            used = true;
+          }
+          continue;
+        }
+        const near = (stay: Stay) =>
+          metresBetween(old.latitude, old.longitude, stay.latitude, stay.longitude) <=
+          STAY_RADIUS_METRES;
+        const matches = heads.filter(
+          (head) =>
+            old.start < window[0] && old.start < head.start && head.start <= old.end && near(head),
+        );
+        // An older export can supply the missing prefix of a suffix stored by a newer export.
+        // Only join when the caller can reconcile that superseded identifier after the merge.
+        if (retired)
+          for (const tail of tails)
+            if (
+              tail.start < old.start &&
+              old.start <= tail.end &&
+              tail.end <= old.end &&
+              near(tail)
+            )
+              matches.push(tail);
+        for (const edge of matches) {
+          const unique = matches.length === 1 && !candidates.has(edge);
+          candidates.set(edge, unique ? old : null);
+          if (unique && old.start < edge.start) used = true;
+        }
+      }
+    // Retain conditional writes for adopted data. Don't cache the whole history.
+    if (!used) ctx.releaseRead?.(slug);
   }
+  const adopted = stays.map((stay) => {
+    const longer = same.get(stay.start);
+    const match = candidates.get(stay);
+    // An exact start is stronger evidence than a spatial match with a second device.
+    if (!match || exact.has(stay.start)) return longer ?? stay;
+    if (match.start < stay.start) return { ...match, end: Math.max(match.end, stay.end) };
+    retired?.set(match.start, match);
+    return { ...stay, end: Math.max(match.end, longer?.end ?? stay.end) };
+  });
   return adopted.sort((a, b) => a.start - b.start);
 }
 
@@ -527,7 +599,9 @@ export function* stayDocuments(
   stays: readonly Stay[],
   semanticVisits: readonly number[],
   ctx: Pick<FileImportContext, "resolve">,
+  months?: Iterable<string>,
 ): Generator<NormalisedDoc> {
+  const empty = new Set(months);
   const visits = union(semanticVisits);
   let visit = 0;
   let slug = "";
@@ -544,6 +618,7 @@ export function* stayDocuments(
     if (next !== slug) {
       if (slug) yield doc();
       slug = next;
+      empty.delete(slug);
       dataset = new Store();
     }
     while (visit < visits.length && (visits[visit + 1] as number) <= stay.start) visit += 2;
@@ -562,4 +637,9 @@ export function* stayDocuments(
     );
   }
   if (slug) yield doc();
+  // No stay starts here, but a complete export may still account for earlier stays.
+  for (slug of empty) {
+    dataset = new Store();
+    yield doc();
+  }
 }

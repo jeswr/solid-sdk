@@ -10,7 +10,7 @@
  */
 import { useCallback } from "react";
 import type { StoredMeal, StoredSymptom } from "../cache/diary-store";
-import { type NewMealInput, type NewSymptomInput, cloneForRelog, newMealRecord, newSymptomRecord } from "../diary/log";
+import { type NewMealInput, type NewSymptomInput, newMealRecord, newSymptomRecord } from "../diary/log";
 import { syncMeal, syncSymptom } from "../diary/sync";
 import { podErrorMessage } from "../pod/errors";
 import { useSession } from "./context";
@@ -56,25 +56,6 @@ export function useDiaryActions() {
     [requireCtx],
   );
 
-  const relogMeal = useCallback(
-    async (meal: StoredMeal): Promise<LogResult<StoredMeal>> => {
-      const ctx = requireCtx();
-      const record = cloneForRelog(meal, ctx.storageRoot);
-      await ctx.store.putMeal(record);
-      const syncing = (async () => {
-        try {
-          await syncMeal({ storage: ctx.storage, webId: ctx.webId, storageRoot: ctx.storageRoot }, record);
-          await ctx.store.markMealSync(record.ulid, "synced");
-        } catch (err) {
-          await ctx.store.markMealSync(record.ulid, "error", podErrorMessage(err));
-          throw err;
-        }
-      })();
-      return { record, syncing };
-    },
-    [requireCtx],
-  );
-
   const logSymptom = useCallback(
     async (input: Omit<NewSymptomInput, "storageRoot">): Promise<LogResult<StoredSymptom>> => {
       const ctx = requireCtx();
@@ -94,5 +75,5 @@ export function useDiaryActions() {
     [requireCtx],
   );
 
-  return { logMeal, relogMeal, logSymptom };
+  return { logMeal, logSymptom };
 }

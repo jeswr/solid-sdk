@@ -87,7 +87,7 @@
     }
   ],
   "generated": {
-    "commit": "03229688a2695664e2dc531309fe71b26f2e5c48",
+    "commit": "be6b3922879dcddf5b4a9b533811997642375f04",
     "core": "scripted",
     "statement": "sha-256:574cae050ed44abef4a3a8c5191f53c317c0740f741267cecfc1ab70ebef0938"
   },
@@ -165,8 +165,8 @@
       "caption": "The accounting platform's business accounts statement: The accounting platform is an accepted source for this kind of claim.",
       "gateRun": 1,
       "linked": [
-        "sha-256:7e06646197fb39d6b874bfb284d8adf09d2f13f1edce956116efd120fbff03bb",
-        "sha-256:06baa338dadca824e15416594b3f77ce2d5e81897aaf476c3ff5f88a10543fb4"
+        "sha-256:65e2bf3ed96498f8076b19b02ed821d1c71f049e6f282b25935b096aaf440bde",
+        "sha-256:d26fa4a67d35bbbd0d1160964e322db218139275d6e85c45aea66669f9b50d68"
       ]
     },
     {
@@ -216,7 +216,7 @@
       "caption": "The accounting platform's business accounts statement: its terms allow this: use for Small business loan; share for Small business loan.",
       "gateRun": 1,
       "linked": [
-        "sha-256:72419aaf8ed7a2747b8495e2fca19d828ef0331d537983bda11b94382d2125c2"
+        "sha-256:9fa3d7229bc75b1e14399274cfe8bda98387c03518101fa731552a22042d13c9"
       ]
     },
     {
@@ -263,7 +263,7 @@
       "caption": "The accounting platform's business accounts statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:13a2310b04bce6de9b3fc719932567ca4cccf8a87919bf9edb3261186118bc6d"
+        "sha-256:2bf4e298e7cc17e9edd0cd174c2d30c3b8403e51fceba83375d68e4809a0f488"
       ]
     },
     {
@@ -289,7 +289,7 @@
       },
       "caption": "The accounting platform's business accounts statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:5c8ad78719e4b9ba6d7ab7d535aa0470542fe700d0c1c54a2630a480e05dffc0"
+        "sha-256:977b38d9743a289127db54830d35c47e1d9edbcf407dfbe238a19d21741c293d"
       ]
     },
     {
@@ -355,8 +355,8 @@
       "caption": "The fictional tax authority's business tax filing statement: The fictional tax authority is an accepted source for this kind of claim.",
       "gateRun": 2,
       "linked": [
-        "sha-256:545f3dcd9d2eeffd4ce9c6905b2ee6e5378841c56dffe38d13cbfa2a443680bd",
-        "sha-256:8c64c6ccb4e9ed99f649a49374a7f96bbfd0bc8439aeeb7c71b8b5e7060d9da7"
+        "sha-256:999bf7fcc9a868df3dca904d231f33c0423cce0eac603dce91a3c8e3401c04ee",
+        "sha-256:c7ea9df1c42e5d3ea4302c4737926ceb6d6ac54af2496142d161176c1dd2b272"
       ]
     },
     {
@@ -406,7 +406,7 @@
       "caption": "The fictional tax authority's business tax filing statement: its terms allow this: use for Small business loan; share for Small business loan.",
       "gateRun": 2,
       "linked": [
-        "sha-256:aa938eb404bdb9cd9f844aca23315ff4b20df0c322b726881d6a50de238ce47c"
+        "sha-256:9f6fb14df2fdbbe7ad7e9ea35e04b044a9a661b0674ea03413a706a4676c980f"
       ]
     },
     {
@@ -453,7 +453,7 @@
       "caption": "The fictional tax authority's business tax filing statement is admitted.",
       "gateRun": 2,
       "linked": [
-        "sha-256:f327ba62dc5990886643a456048eeed4922a6cdc42267d4ebba6b8e763682afe"
+        "sha-256:7f89d0f74f28ff1c84b6b52934516bc9c202fab4018db7a3b5cd3c45784bc62a"
       ]
     },
     {
@@ -479,7 +479,7 @@
       },
       "caption": "The fictional tax authority's business tax filing statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:8114cd5a086ee0cf821837294d7e084b1f4de494284dbd4daf2f471e46ffd16c"
+        "sha-256:4453e15f9658f45df7cf456e734fe37b8713eb1d939ab0d859fa942d46e60d06"
       ]
     },
     {
@@ -545,8 +545,8 @@
       "caption": "The company register's organization role statement: The company register is an accepted source for this kind of claim.",
       "gateRun": 3,
       "linked": [
-        "sha-256:004fad1b4f18e23c245dbfe2994e6bffb76ae4f9b63dc0e5b55588916625d742",
-        "sha-256:013359b621d3ce27812c07f17536841adf40ab6755dec5b8e149d3351cc8d492"
+        "sha-256:2b66ef18a702a66c36ec479468bc297c67408fe2431757552f850ca6a944fc80",
+        "sha-256:7c2902f64731ceb8b9debf32d7d0781b5dd6e648ee669052ad335df698e47c75"
       ]
     },
     {
@@ -596,7 +596,7 @@
       "caption": "The company register's organization role statement: its terms allow this: use for Small business loan; share for Small business loan.",
       "gateRun": 3,
       "linked": [
-        "sha-256:51d6c80ee213c8d15e0b165dc3e15a68aa110f5dd25976a580bdaf895675930d"
+        "sha-256:396f1c742628f617a3ce3f7fff94d93f68c9bef4880e523cb4f12c34b1c13ba3"
       ]
     },
     {
@@ -643,7 +643,7 @@
       "caption": "The company register's organization role statement is admitted.",
       "gateRun": 3,
       "linked": [
-        "sha-256:adf1ed515fc9dce8cbf1102aa7f6677a38d83dc6f33144b8d1b0c58f5b342c1c"
+        "sha-256:e2b028f0d07a6a5e93bf624abc714dbf3cf298f484e33edbb3f39a364e6034b7"
       ]
     },
     {
@@ -669,7 +669,7 @@
       },
       "caption": "The company register's organization role statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:182aedb39d92930bb7ffe0190b9bf5a4d7b64ed12471fee12f6b5c7c62b9aaa6"
+        "sha-256:889f2e96d3811b67d06d1d543d838f6d8df9cf11f508960701cfefddf4a2fd61"
       ]
     },
     {
@@ -718,7 +718,7 @@
       "caption": "The company's mandate covers this action.",
       "gateRun": 1,
       "linked": [
-        "sha-256:f90ea20556068490003456431274e0e1fb76ed5bdbad56bd3e4eb4888724cc23"
+        "sha-256:268448ad1e7d482972de78c8512aa2a99729e1b8cf31904599b577dd0f5b12eb"
       ]
     },
     {
@@ -766,7 +766,7 @@
       "caption": "The lender: Accepted, for A loan for a small company only.",
       "gateRun": 1,
       "linked": [
-        "sha-256:75d4f8ddd4ec28c40ddd193151be1d359c2c10885d6ce77ca456631b3db05fcc"
+        "sha-256:23fbe15bb8c2563693d4fc4c61ab5191d2e7087a6d75777dc3331c29dae05094"
       ]
     },
     {
@@ -860,7 +860,7 @@
       "caption": "The required people must decide this exact action.",
       "gateRun": 1,
       "linked": [
-        "sha-256:f90ea20556068490003456431274e0e1fb76ed5bdbad56bd3e4eb4888724cc23"
+        "sha-256:268448ad1e7d482972de78c8512aa2a99729e1b8cf31904599b577dd0f5b12eb"
       ]
     },
     {
@@ -885,7 +885,7 @@
       "caption": "The action is held for the named decision makers.",
       "gateRun": 1,
       "linked": [
-        "sha-256:29ebca69cf2728dd62390aa881d6332d8cbec261159d88f9a3a875d527ea5eee"
+        "sha-256:b97287acfb66f5dbb83d1ecb72aa9a9aae9acc7488c9837913411d2640cdb938"
       ]
     },
     {
@@ -947,7 +947,7 @@
       "caption": "The company's mandate covers this action.",
       "gateRun": 2,
       "linked": [
-        "sha-256:f90ea20556068490003456431274e0e1fb76ed5bdbad56bd3e4eb4888724cc23"
+        "sha-256:268448ad1e7d482972de78c8512aa2a99729e1b8cf31904599b577dd0f5b12eb"
       ]
     },
     {
@@ -995,7 +995,7 @@
       "caption": "The lender: Accepted, for A loan for a small company only.",
       "gateRun": 2,
       "linked": [
-        "sha-256:75d4f8ddd4ec28c40ddd193151be1d359c2c10885d6ce77ca456631b3db05fcc"
+        "sha-256:23fbe15bb8c2563693d4fc4c61ab5191d2e7087a6d75777dc3331c29dae05094"
       ]
     },
     {
@@ -1123,7 +1123,7 @@
       "caption": "The company's mandate covers this action.",
       "gateRun": 2,
       "linked": [
-        "sha-256:f90ea20556068490003456431274e0e1fb76ed5bdbad56bd3e4eb4888724cc23"
+        "sha-256:268448ad1e7d482972de78c8512aa2a99729e1b8cf31904599b577dd0f5b12eb"
       ]
     },
     {
@@ -1171,7 +1171,7 @@
       "caption": "The lender: Accepted, for A loan for a small company only.",
       "gateRun": 2,
       "linked": [
-        "sha-256:75d4f8ddd4ec28c40ddd193151be1d359c2c10885d6ce77ca456631b3db05fcc"
+        "sha-256:23fbe15bb8c2563693d4fc4c61ab5191d2e7087a6d75777dc3331c29dae05094"
       ]
     },
     {
@@ -1323,7 +1323,7 @@
       "caption": "The accounting platform's business accounts statement: its terms allow this: use for Small business loan; share for Small business loan.",
       "gateRun": 2,
       "linked": [
-        "sha-256:72419aaf8ed7a2747b8495e2fca19d828ef0331d537983bda11b94382d2125c2"
+        "sha-256:9fa3d7229bc75b1e14399274cfe8bda98387c03518101fa731552a22042d13c9"
       ]
     },
     {
@@ -1388,7 +1388,7 @@
       "caption": "The fictional tax authority's business tax filing statement: its terms allow this: use for Small business loan; share for Small business loan.",
       "gateRun": 2,
       "linked": [
-        "sha-256:aa938eb404bdb9cd9f844aca23315ff4b20df0c322b726881d6a50de238ce47c"
+        "sha-256:9f6fb14df2fdbbe7ad7e9ea35e04b044a9a661b0674ea03413a706a4676c980f"
       ]
     },
     {
@@ -1481,7 +1481,7 @@
       "caption": "The invoke message goes to The lender’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:13d3b5f9597eb22fa05033053c4b7ff88e6df6cd01d80fbd18dfa21ab9ee2879"
+        "sha-256:cb9f8b69c3a9a7bbe9ae754a2ba4c6b1fce7cad6b765e07388fbfd2705aeda7b"
       ]
     },
     {
@@ -2065,8 +2065,8 @@
       "caption": "The accounting platform's business accounts statement: The accounting platform is an accepted source for this kind of claim.",
       "gateRun": 1,
       "linked": [
-        "sha-256:98fc81f2c4f1d4a747f106058432517c8b5d524941e6a7ae874708948fbe8837",
-        "sha-256:7457fd6ae343c3ed65d6ba49fbe7d1c207bcaabdd63b62b160721213378f849b"
+        "sha-256:d11457749355302441bf2c67a2eed3d6a5cf47bc65793debad4a93317bce7a23",
+        "sha-256:90f6bc092d3fe6331af3077b610e141c4db1452ea7ae56a3fd2d81d853d478a2"
       ]
     },
     {
@@ -2108,8 +2108,8 @@
       "caption": "The fictional tax authority's business tax filing statement: The fictional tax authority is an accepted source for this kind of claim.",
       "gateRun": 1,
       "linked": [
-        "sha-256:9e9feed42fb4093d4a1a080ac4cdb49f30612b161323ffdd9001cfef530a55a3",
-        "sha-256:73c1d1b93e5584bea3cde9f092c15f742e792a7a5da20c99c67c0da05078d3a1"
+        "sha-256:77bcb679cf4b5ec5d1d05d181538bd402b292789d3daac4a8d8de131f8322529",
+        "sha-256:5e657abcbf5b3ccb7af7ab21eff90ce175415096149587b0df3871542f004b5e"
       ]
     },
     {
@@ -2150,7 +2150,7 @@
         }
       ],
       "linked": [
-        "sha-256:16ea6ad2e10e7be1820c5adafc4ff8a355a110b6a36dfda8bff5383b3d606eb6"
+        "sha-256:572ac38b4da3142bea53801f4caaf1b34877b638eabbdd05972a136f5114edb2"
       ]
     },
     {
@@ -2232,7 +2232,7 @@
       "caption": "The company: Accepted, for A loan for a small company only.",
       "gateRun": 1,
       "linked": [
-        "sha-256:3391ca2afc04a6f4361b97a2f3824ad442b962a55b2838f837ecf5eeb015cc15"
+        "sha-256:5a52c081f0d2d0a4f7d98668d19de8df4f89d083fed365c86dc866bb5ca77e7c"
       ]
     },
     {
@@ -2383,7 +2383,7 @@
       "caption": "The challenge message goes to The company’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:e029eb6c67d208923d502cb248d2e0382b22d0b92214eacd1a1c6d175c384282"
+        "sha-256:3853b02960c5fe4fde28048ea992944f9260f52d2960138c924a0d1c87c36955"
       ]
     },
     {

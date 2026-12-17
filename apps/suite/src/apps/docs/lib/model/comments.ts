@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 import { RdfFetchError } from "@jeswr/fetch-rdf";
 import { isDirectChild } from "@jeswr/solid-docs/layout";
+import { wacAllowOf } from "@jeswr/storage-client";
 import { Container } from "@solid/object";
 import { DataFactory, Store } from "n3";
 import { ResourceWriteError } from "./errors";
@@ -14,6 +15,7 @@ import {
   type CommentThread,
   type DocumentComment,
   readComment,
+  setCommentAnchor,
   setCommentResolution,
   setCommentText,
 } from "@jeswr/solid-docs/comments";
@@ -25,6 +27,7 @@ export class DocumentCommentStore {
     readonly container: string,
     readonly document: string,
     private readonly http: typeof fetch,
+    private readonly owner?: (actor: string) => Promise<boolean>,
   ) {}
   private location(url: string) {
     if (!isDirectChild(url, this.container) || !url.endsWith(".ttl"))
@@ -80,14 +83,26 @@ export class DocumentCommentStore {
           a.root.url.localeCompare(b.root.url),
       );
   }
-  async create(text: string, creator: string, anchor: CommentAnchor, now = new Date()) {
-    return this.publish(text, creator, this.document, anchor, now);
+  async create(
+    text: string,
+    creator: string,
+    anchor: CommentAnchor,
+    now = new Date(),
+    mentions?: readonly string[],
+  ) {
+    return this.publish(text, creator, this.document, anchor, now, mentions);
   }
-  async reply(root: DocumentComment, text: string, creator: string, now = new Date()) {
+  async reply(
+    root: DocumentComment,
+    text: string,
+    creator: string,
+    now = new Date(),
+    mentions?: readonly string[],
+  ) {
     const current = (await this.read(root.url)).comment;
     if (current.kind !== "root" || current.target !== this.document)
       throw new Error("Invalid reply target");
-    return this.publish(text, creator, root.url, undefined, now);
+    return this.publish(text, creator, root.url, undefined, now, mentions);
   }
   private async publish(
     text: string,
@@ -95,8 +110,39 @@ export class DocumentCommentStore {
     target: string,
     anchor: CommentAnchor | undefined,
     now: Date,
+    mentions?: readonly string[],
   ) {
     if (!text.trim()) throw new Error("Enter a comment.");
+    const permission = await this.http(this.container, {
+      method: "HEAD",
+      cache: "no-store",
+      redirect: "error",
+    });
+    const allow = wacAllowOf(permission.headers);
+    if (
+      (permission.status === 403 && !allow?.append && !allow?.write) ||
+      permission.status === 401 ||
+      (allow && !allow.write && !allow.append)
+    )
+      throw new ResourceWriteError(this.container, permission.ok ? 403 : permission.status);
+    const people = [...new Set(mentions)];
+    if (
+      people.length > 20 ||
+      people.some((webId) => {
+        try {
+          const url = new URL(webId);
+          return (
+            !["https:", "http:"].includes(url.protocol) ||
+            url.username ||
+            url.password ||
+            webId.length > 2048
+          );
+        } catch {
+          return true;
+        }
+      })
+    )
+      throw new Error("Choose up to 20 people with valid WebIDs.");
     const slug = `${crypto.randomUUID()}.ttl`;
     const comment: DocumentComment = {
       url: `${this.container}${slug}`,
@@ -108,6 +154,7 @@ export class DocumentCommentStore {
       kind: anchor ? "root" : "reply",
       anchor,
       resolved: false,
+      ...(people.length ? { mentions: people } : {}),
     };
     const dataset = buildComment(comment);
     // POST needs only Append on the comments container; commenters cannot PUT-create.
@@ -154,6 +201,14 @@ export class DocumentCommentStore {
     if (comment.creator !== actor)
       throw new Error("You can only edit or delete your own comments.");
   }
+  async refreshAnchor(entry: DocumentComment, anchor: CommentAnchor, actor: string) {
+    const { dataset, comment, etag } = await this.read(entry.url);
+    this.own(comment, actor);
+    if (!etag || etag !== entry.etag || comment.kind !== "root" || comment.target !== this.document)
+      throw changed();
+    setCommentAnchor(entry.url, dataset, anchor);
+    await writeRdf(entry.url, dataset, { fetchImpl: this.http, etag });
+  }
   async edit(entry: DocumentComment, text: string, actor: string) {
     const { dataset, comment } = await this.read(entry.url);
     this.own(comment, actor);
@@ -166,17 +221,20 @@ export class DocumentCommentStore {
     await deleteRdf(entry.url, this.http, entry.etag);
   }
   async delete(entry: DocumentComment, actor: string) {
-    const { comment } = await this.read(entry.url);
-    this.own(comment, actor);
+    const { comment, dataset } = await this.read(entry.url);
+    if (comment.creator !== actor && !(await this.owner?.(actor))) this.own(comment, actor);
     if (comment.etag !== entry.etag) throw changed();
     const thread =
       comment.kind === "root"
         ? (await this.list()).find(({ root }) => root.url === entry.url)
         : undefined;
-    // The root goes first and conditionally: if it changed meanwhile, nothing is
-    // deleted. Replies follow best effort; list() already hides orphaned replies.
+    if (thread?.replies.length) {
+      setCommentText(entry.url, dataset, "[Comment deleted]", new Date(), []);
+      await writeRdf(entry.url, dataset, { fetchImpl: this.http, etag: entry.etag });
+      return "tombstone";
+    }
     await this.remove(entry);
-    if (thread) await Promise.allSettled(thread.replies.map((reply) => this.remove(reply)));
+    return "removed";
   }
 }
 export function commentError(error: unknown): string {

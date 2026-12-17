@@ -24,6 +24,7 @@ const capabilities = z.strictObject({
   grantExpiry: z.boolean().optional(),
   grantPurpose: z.boolean().optional(),
   accessRequests: z.boolean().optional(),
+  realtimeCollab: z.boolean().optional(),
   liveUpdates: z.boolean().optional(),
   serverSearch: z.boolean().optional(),
   notifyAgents: z.boolean().optional(),
@@ -40,27 +41,47 @@ const jsonCapabilities = z
   })
   .pipe(capabilities);
 
-export const suiteEnvSchema = z.object({
-  NEXT_PUBLIC_SUITE_MCP_URL: mcpUrl.optional(),
-  NEXT_PUBLIC_SUITE_IDP: https.optional(),
-  NEXT_PUBLIC_SUITE_IDP_NAME: z.string().trim().min(1).default("your provider"),
-  NEXT_PUBLIC_SUITE_IDP_ACCOUNT_URL: https.optional(),
-  NEXT_PUBLIC_SHOW_BACKLOG_APPS: z
-    .enum(["0", "1"])
-    .default("0")
-    .transform((v) => v === "1"),
-  NEXT_PUBLIC_SUITE_DEMO: z
-    .enum(["0", "1"])
-    .default("1")
-    .transform((v) => v !== "0"),
-  NEXT_PUBLIC_SUITE_KNOWN_PROVIDERS: z
-    .string()
-    .default("https://solidcommunity.net/,https://login.inrupt.com/,https://teamid.live/")
-    .transform((value) => value.split(",").map((url) => url.trim()))
-    .pipe(z.array(https).min(1)),
-  SUITE_TEST_CAPS: jsonCapabilities.prefault("{}"),
-});
+const loopback = new Set(["localhost", "127.0.0.1", "[::1]"]);
+/**
+ * A development build may name a plain-HTTP identity provider on a loopback host (a local CSS),
+ * matching /signup's own loopback rule; every other build keeps HTTPS only (sst-6d96).
+ */
+const devIdp = z.union([
+  https,
+  z.url({ protocol: /^http$/ }).refine((value) => {
+    const { hostname } = new URL(value);
+    return loopback.has(hostname) || hostname.endsWith(".localhost");
+  }),
+]);
+
+function envSchema(development: boolean) {
+  return z.object({
+    NEXT_PUBLIC_SUITE_MCP_URL: mcpUrl.optional(),
+    NEXT_PUBLIC_SUITE_IDP: (development ? devIdp : https).optional(),
+    NEXT_PUBLIC_SUITE_IDP_NAME: z.string().trim().min(1).default("your provider"),
+    NEXT_PUBLIC_SUITE_IDP_ACCOUNT_URL: https.optional(),
+    NEXT_PUBLIC_SHOW_BACKLOG_APPS: z
+      .enum(["0", "1"])
+      .default("0")
+      .transform((v) => v === "1"),
+    NEXT_PUBLIC_SUITE_DEMO: z
+      .enum(["0", "1"])
+      .default("1")
+      .transform((v) => v !== "0"),
+    NEXT_PUBLIC_SUITE_KNOWN_PROVIDERS: z
+      .string()
+      .default("https://solidcommunity.net/,https://login.inrupt.com/,https://teamid.live/")
+      .transform((value) => value.split(",").map((url) => url.trim()))
+      .pipe(z.array(https).min(1)),
+    SUITE_TEST_CAPS: jsonCapabilities.prefault("{}"),
+  });
+}
+export const suiteEnvSchema = envSchema(false);
 export type SuiteEnv = z.output<typeof suiteEnvSchema>;
+export interface SuiteEnvOptions {
+  /** A development build: allows a loopback plain-HTTP NEXT_PUBLIC_SUITE_IDP. */
+  development?: boolean;
+}
 
 /** Strict pure parser; callers can distinguish invalid configuration without exposing its values. */
 export class SuiteEnvError extends Error {
@@ -71,8 +92,11 @@ export class SuiteEnvError extends Error {
     this.fields = fields;
   }
 }
-export function parseSuiteEnv(record: Record<string, unknown>): SuiteEnv {
-  const result = suiteEnvSchema.safeParse(record);
+export function parseSuiteEnv(
+  record: Record<string, unknown>,
+  { development = false }: SuiteEnvOptions = {},
+): SuiteEnv {
+  const result = envSchema(development).safeParse(record);
   if (!result.success)
     throw new SuiteEnvError([
       ...new Set(result.error.issues.map((issue) => String(issue.path[0]))),
@@ -108,12 +132,13 @@ export function suiteEnv(): SuiteEnv {
       SUITE_TEST_CAPS: process.env.SUITE_TEST_CAPS,
     }),
   };
-  const result = suiteEnvSchema.safeParse(record);
+  const options = { development: process.env.NODE_ENV === "development" };
+  const result = envSchema(options.development).safeParse(record);
   if (!result.success) {
     const fields = [...new Set(result.error.issues.map((issue) => String(issue.path[0])))];
     console.warn(new SuiteEnvError(fields).message);
     for (const field of fields) delete record[field];
   }
-  cached = parseSuiteEnv(record);
+  cached = parseSuiteEnv(record, options);
   return cached;
 }

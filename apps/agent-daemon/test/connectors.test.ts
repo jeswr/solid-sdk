@@ -490,7 +490,8 @@ it("passes the host's private-destination checks to settings, state and every ru
   const state = `${ROOT}integrations/spotify/state.json`;
   expect(verify).toHaveBeenCalledWith(`${ROOT}integrations/connections.json`);
   expect(verify).toHaveBeenCalledWith(state);
-  expect(confirm).toHaveBeenCalledWith(state, expect.anything(), expect.any(Function));
+  // No ETag observer: a refused create is only ever deleted under the ETag its own write returned.
+  expect(confirm).toHaveBeenCalledWith(state, expect.anything(), undefined);
   // The run's writer carries the per-run checks, bound to the run's signal.
   expect(checks).toHaveBeenCalledWith(expect.any(AbortSignal));
   expect(writer?.verifyPrivateDestination).toBe(verify);
@@ -542,4 +543,169 @@ it("rebuilds the shared store checks after one throws, so a Pod hiccup does not 
   expect(runner).not.toHaveBeenCalled();
   await job.tick();
   expect(runner).toHaveBeenCalledOnce();
+});
+
+const row = { connectorId: "spotify", account: "fixture", enabled: true };
+const checkpoint = `${ROOT}integrations/spotify/state.json`;
+
+it("keeps a settings refusal through polling, failed checks and cancellation until an explicit fresh check", async () => {
+  const h = fixture();
+  await seed(h, [row]);
+  let allow = false;
+  const verify = vi.fn(async () => allow);
+  const checks = vi.fn(() => ({ ...ownerOnly, verifyPrivateDestination: verify }));
+  const runner = vi.fn(okRun);
+  const job = createConnectorsJob({
+    ...h.options,
+    privateDestination: checks,
+    runner,
+    tokenSource: { accessToken: async () => "synthetic" },
+  });
+  h.pod.requests.length = 0;
+  await expect(job.tick()).rejects.toBeInstanceOf(PrivateDestinationError);
+  expect(await job.recheckPrivateDestination("settings")).toBe(false);
+  allow = true;
+  verify.mockRejectedValueOnce(new Error("secret"));
+  expect(await job.recheckPrivateDestination("settings")).toBe(false);
+  const controller = new AbortController();
+  verify.mockImplementationOnce(async () => {
+    controller.abort();
+    return true;
+  });
+  expect(await job.recheckPrivateDestination("settings", controller.signal)).toBe(false);
+  await job.list();
+  await expect(job.tick()).rejects.toBeInstanceOf(PrivateDestinationError);
+  expect(verify).toHaveBeenCalledTimes(4);
+  expect(runner).not.toHaveBeenCalled();
+  expect(await job.recheckPrivateDestination("settings")).toBe(true);
+  expect(checks.mock.calls.length).toBeGreaterThanOrEqual(5);
+  expect(h.pod.requests.filter((r) => r.method !== "GET")).toEqual([]);
+  await job.tick();
+  expect(runner).toHaveBeenCalledOnce();
+});
+
+it("binds recovery to the checked connection and never resumes with a superseded account", async () => {
+  const h = fixture();
+  const config = await seed(h, [row]);
+  let now = AT,
+    allow = false;
+  const verify = vi.fn(async (url: string) => url !== checkpoint || allow);
+  const runner = vi.fn(okRun);
+  const job = createConnectorsJob({
+    ...h.options,
+    now: () => now,
+    privateDestination: () => ({ ...ownerOnly, verifyPrivateDestination: verify }),
+    runner,
+    tokenSource: { accessToken: async () => "synthetic" },
+  });
+  await job.tick();
+  allow = true;
+  expect(await job.recheckPrivateDestination({ ...row, account: "missing" })).toBe(false);
+  const other = { ...row, account: "other" };
+  verify.mockImplementationOnce(async (url) => {
+    expect(url).toBe(checkpoint);
+    await config.read();
+    await config.write([other]);
+    return true;
+  });
+  expect(await job.recheckPrivateDestination(row)).toBe(false);
+  await job.tick();
+  expect(runner).not.toHaveBeenCalled();
+  expect(h.pod.resources.has(checkpoint)).toBe(false);
+  expect(await job.recheckPrivateDestination(row)).toBe(false);
+  verify.mockImplementationOnce(async () => {
+    await config.read();
+    await config.write([{ ...other, enabledAt: new Date(now).toISOString() }]);
+    return true;
+  });
+  expect(await job.recheckPrivateDestination(other)).toBe(false);
+  expect(await job.recheckPrivateDestination(other)).toBe(true);
+  now += 86_400_000;
+  await job.tick();
+  expect(runner).toHaveBeenCalledOnce();
+  expect(JSON.parse(h.pod.resources.get(checkpoint)?.body ?? "{}").accounts).toHaveProperty(
+    "other",
+  );
+});
+
+it("requires both ports, guards container creation during recheck and confirms every resumed write", async () => {
+  const h = fixture();
+  await seed(h, [row]);
+  let now = AT;
+  const verify = Object.assign(
+    vi.fn(async () => true),
+    {
+      beforeWrite: vi.fn(async (_url: string, guard: () => Promise<never> | undefined) => {
+        const blocked = guard();
+        if (blocked) return blocked;
+        return true;
+      }),
+    },
+  );
+  let confirm = false;
+  const confirmation = vi.fn(async () => confirm);
+  const checks = vi.fn(
+    (): ReturnType<NonNullable<ConnectorsJobOptions["privateDestination"]>> => ({
+      verifyPrivateDestination: verify,
+      confirmPrivateWrite: confirmation,
+    }),
+  );
+  const runner = vi.fn(okRun);
+  const job = createConnectorsJob({
+    ...h.options,
+    now: () => now,
+    privateDestination: checks,
+    runner,
+    tokenSource: { accessToken: async () => "synthetic" },
+  });
+  await job.tick();
+  expect(confirmation).toHaveBeenCalledOnce();
+  expect(runner).not.toHaveBeenCalled();
+  expect(h.pod.requests.filter((r) => r.method === "PUT" && r.url === checkpoint)).toHaveLength(1);
+  expect(h.pod.resources.has(checkpoint)).toBe(false);
+  confirm = true;
+  checks.mockReturnValueOnce({ verifyPrivateDestination: verify });
+  expect(await job.recheckPrivateDestination(row)).toBe(false);
+  expect(await job.recheckPrivateDestination(row)).toBe(false);
+  now += 86_400_000;
+  await job.tick();
+  expect(confirmation).toHaveBeenCalledOnce();
+  expect(runner).not.toHaveBeenCalled();
+  verify.beforeWrite.mockResolvedValueOnce(true);
+  expect(await job.recheckPrivateDestination(row)).toBe(true);
+  now += 86_400_000;
+  await job.tick();
+  expect(runner).toHaveBeenCalledOnce();
+  expect(confirmation).toHaveBeenCalledTimes(3);
+});
+
+it("discards a late owner check when polling has resumed", async () => {
+  const h = fixture();
+  await seed(h, [row]);
+  let entered!: () => void;
+  let release!: (value: boolean) => void;
+  const started = new Promise<void>((resolve) => {
+    entered = resolve;
+  });
+  const response = new Promise<boolean>((resolve) => {
+    release = resolve;
+  });
+  const verify = vi.fn(async () => false);
+  const job = createConnectorsJob({
+    ...h.options,
+    privateDestination: () => ({ ...ownerOnly, verifyPrivateDestination: verify }),
+  });
+  await expect(job.tick()).rejects.toBeInstanceOf(PrivateDestinationError);
+  verify.mockImplementationOnce(() => {
+    entered();
+    return response;
+  });
+  const late = job.recheckPrivateDestination("settings");
+  await started;
+  await expect(job.tick()).rejects.toBeInstanceOf(PrivateDestinationError);
+  release(true);
+  expect(await late).toBe(false);
+  verify.mockResolvedValue(true);
+  await expect(job.tick()).rejects.toBeInstanceOf(PrivateDestinationError);
+  expect(verify).toHaveBeenCalledTimes(2);
 });

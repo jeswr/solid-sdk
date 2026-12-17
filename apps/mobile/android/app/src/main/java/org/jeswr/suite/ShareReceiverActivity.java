@@ -12,6 +12,7 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.OpenableColumns;
+import android.util.Log;
 import android.widget.Toast;
 import java.util.ArrayList;
 import java.util.List;
@@ -26,6 +27,8 @@ import java.util.concurrent.Executors;
 public class ShareReceiverActivity extends Activity {
 
     private static final ExecutorService COPIER = Executors.newSingleThreadExecutor();
+    /** Logcat tag of the debug-only outcome line; the e2e driver reads it by this name. */
+    static final String OUTCOME_TAG = "SuiteShareReceiver";
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -48,6 +51,9 @@ public class ShareReceiverActivity extends Activity {
                 // RejectedShare, IOException or a SecurityException from the sender's provider.
             }
             boolean ok = stored;
+            // Debug builds only, fixed text only: the real-suite e2e counts these outcomes so it
+            // knows every refused share has been handled before it checks the inbox (sst-tp82 L6).
+            if (BuildConfig.DEBUG) Log.i(OUTCOME_TAG, ok ? "share stored" : "share refused");
             new Handler(Looper.getMainLooper()).post(() -> finishShare(ok));
         });
     }

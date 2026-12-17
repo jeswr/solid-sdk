@@ -248,8 +248,10 @@ describe("isInsidePodRoot", () => {
     ["blob:https://storage.example/alice/photos/", false],
     ["https://storage.example/alice/photos/../albums/", true],
     ["https://storage.example/alice/./photos/", true],
-    // An encoded dot inside a name is not a dot segment; guarded-fetch does not refuse it.
-    ["https://storage.example/alice/photos/2026%2E05/", true],
+    // The shared strict pod-root check (guarded-fetch `isWithinPodRoot`, sst-unew) refuses any
+    // percent-encoded dot left in the path, as Health, Mail, Money and Music always did: a
+    // registration spelled this way falls back to the conventional root.
+    ["https://storage.example/alice/photos/2026%2E05/", false],
   ])("%s → %s", (url, expected) => {
     expect(isInsidePodRoot(url, root)).toBe(expected);
   });

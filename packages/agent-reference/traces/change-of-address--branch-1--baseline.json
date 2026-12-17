@@ -408,7 +408,7 @@
     }
   ],
   "generated": {
-    "commit": "03229688a2695664e2dc531309fe71b26f2e5c48",
+    "commit": "be6b3922879dcddf5b4a9b533811997642375f04",
     "core": "scripted",
     "statement": "sha-256:869d06b26b91eebc1f0372347fe3c38f5e9ecbad7b920eaf885989ca9e0a25fa"
   },
@@ -482,8 +482,8 @@
       "caption": "The fictional address register's contact address statement: The fictional address register is an accepted source for this kind of claim.",
       "gateRun": 1,
       "linked": [
-        "sha-256:ae31c564856caf6f5584ff7f30940655dc167705abd83e2e5172bd5365e177cb",
-        "sha-256:d4e524f82991895c9eb78aafb27d70d3b328242fa0819c7cbad456bd80371e16"
+        "sha-256:a75a45f0a3a5f2cf6e0823a33332d9d738c4a33b4b13bae231901ab5e6101810",
+        "sha-256:de64e1b84259b6169db9fb266b9d2907397159dba0e947bf7476811cae84cb4b"
       ]
     },
     {
@@ -533,7 +533,7 @@
       "caption": "The fictional address register's contact address statement: its terms allow this: use for Change of address; share for Change of address.",
       "gateRun": 1,
       "linked": [
-        "sha-256:a51a0176831a4d3809cfc5885d2f960f842c079328701ed9140e393e740355e5"
+        "sha-256:0ea4b87e6bc1bcf98c18ef0d18d19b33c62cc074830b6b9606bf62de993af60e"
       ]
     },
     {
@@ -580,7 +580,7 @@
       "caption": "The fictional address register's contact address statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:b7a9d01e8670478e538d0d92e30d780438b1695f3d824701c402bffbebd2fd34"
+        "sha-256:15c2e442a6f8c00a3819ccb9926133d0422a2ca1aa35e82227f1b7d60c1b032f"
       ]
     },
     {
@@ -606,7 +606,7 @@
       },
       "caption": "The fictional address register's contact address statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:387a08809c41193e6d94adc2c4f100e25bc21151db0fdb2c2d76e12811b42ea7"
+        "sha-256:0295cfae2d4d013a61d181219d133af8273abbdea225c476e9740cfefb43fd01"
       ]
     },
     {
@@ -648,7 +648,7 @@
         }
       ],
       "reason": "within-mandate",
-      "caption": "The person's mandate covers this action.",
+      "caption": "The person's mandate covers this action, with approval.",
       "gateRun": 1
     },
     {
@@ -696,7 +696,7 @@
       "caption": "Fictional organization 21: Accepted, for Telling everyone about a new address only.",
       "gateRun": 1,
       "linked": [
-        "sha-256:2b48bd5d1f295516732a10282088322feea40cda13ec490dfff391d4f7761376"
+        "sha-256:97831ff46a6e00b85cb98528685f10d1dd73fdb7f360936c01397f032896ff2b"
       ]
     },
     {
@@ -790,7 +790,7 @@
       "caption": "The mandate says to ask The person first.",
       "gateRun": 1,
       "linked": [
-        "sha-256:585a28b09e01c35e1daf3b7ff7259e8cb57e1156dc4f9661cc07347797873a7c"
+        "sha-256:a4c0768b04c65c9dca26b74e0f2f53db6c803dc3580b93c3b26afa8da6f3b19d"
       ]
     },
     {
@@ -815,7 +815,7 @@
       "caption": "The gate holds the action and asks The person.",
       "gateRun": 1,
       "linked": [
-        "sha-256:eda3ce3e304437f6ea5d68e8635f59f4bd9542a65a26f0937232c2db3423ac72"
+        "sha-256:baf74502bd439112a7726ffefc4304bb8a0c875b9f01b248a2b637fda137e44c"
       ]
     },
     {

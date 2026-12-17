@@ -47,8 +47,9 @@ the user's pod: check the origin before fetching it with credentials.
 The root and `/message`, `/thread`, `/folder`, `/attachment`, `/mailbox`,
 `/serialise` and `/vocab` entries expose the corresponding model modules.
 Vocabulary exports retain the app's exact names and IRIs, including
-`http://schema.org/`, SIOC and Dublin Core. A test compares them with the shared
-pod-connectors constants; pod-connectors is not a runtime dependency.
+`http://schema.org/`, SIOC and Dublin Core. This module is the single source of the
+mail IRIs: `@jeswr/pod-connectors/mail/constants` re-exports it, and its parity test
+lives there. solid-mail never depends on pod-connectors.
 
 ## Generated core and facade
 

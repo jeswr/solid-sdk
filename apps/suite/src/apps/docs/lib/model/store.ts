@@ -19,6 +19,7 @@ import {
   toSlug,
 } from "@jeswr/solid-docs/layout";
 import { DOCUMENT_CLASS, NS, PREFIXES } from "@jeswr/solid-docs/vocab";
+import { wacAllowOf } from "@jeswr/storage-client";
 import { termsEqual } from "@jeswr/suite-vocab";
 import { Container, ContainerDataset } from "@solid/object";
 import { DataFactory, Store } from "n3";
@@ -35,6 +36,7 @@ import { discoverRegistrations, ensureTypeRegistrations } from "./type-index.js"
 import { DocumentUpdateStore } from "./update-store.js";
 
 export interface StoredDocument {
+  readOnly?: true;
   url: string;
   etag: string | null;
   data: PodDocument;
@@ -124,9 +126,16 @@ export class DocsStore {
 
   async read(url: string): Promise<StoredDocument | undefined> {
     this.assertScope(url);
-    const { dataset, etag } = await readRdf(url, this.fetchImpl);
+    const { dataset, etag, response } = await readRdf(url, this.fetchImpl);
     const data = parseDocument(url, dataset);
-    return data === undefined ? undefined : { url, etag, data };
+    return data === undefined
+      ? undefined
+      : {
+          url,
+          etag,
+          data,
+          ...(wacAllowOf(response.headers)?.write === false && { readOnly: true }),
+        };
   }
 
   /** Claim only the version that was opened, preserving all existing RDF and history. */

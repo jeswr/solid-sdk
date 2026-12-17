@@ -3,10 +3,13 @@
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // Runs the shared contract against a real redis-server when one is installed, so the commit
 // script and SET NX PX are exercised by Redis itself and not only by the in-process fake.
+import { Redis } from "ioredis";
 import { describe, expect, test } from "vitest";
 import { hasRedisServer, startRedis } from "../test/live-redis.js";
 import { relayStoreContract } from "../test/store-contract.js";
+import { ioredisConnector } from "./redis-client.js";
 import { RedisRelayStore } from "./redis-store.js";
+import type { RedisConnection } from "./store-config.js";
 
 // With RELAY_REQUIRE_LIVE_REDIS=1 (`pnpm run test:redis-live`) a missing binary fails the run
 // instead of silently skipping the live contract (sst-395s). The gate's relay-redis job
@@ -30,6 +33,32 @@ describe.skipIf(!hasRedisServer)("real redis-server", () => {
       exactClock: false,
       advance: (ms) => new Promise((resolve) => setTimeout(resolve, ms + 250)),
       close: server.close,
+    };
+  });
+
+  // The shipped connector (ioredis) against the same contract: reply types, nil and the script.
+  relayStoreContract("RedisRelayStore over the shipped ioredis connector", async () => {
+    const server = await startRedis();
+    const connections: RedisConnection[] = [];
+    const open = () => {
+      const connection = ioredisConnector({
+        // Same options as production, pointed at the test server's Unix socket.
+        create: (options) =>
+          new Redis({ ...options, host: undefined, port: undefined, path: server.path }),
+      })(new URL("redis://localhost"));
+      connections.push(connection);
+      return new RedisRelayStore(connection);
+    };
+    return {
+      stores: [open(), open()],
+      ttl: 60_000,
+      expiryTtl: 50,
+      exactClock: false,
+      advance: (ms) => new Promise((resolve) => setTimeout(resolve, ms + 250)),
+      async close() {
+        for (const connection of connections) connection.close();
+        await server.close();
+      },
     };
   });
 

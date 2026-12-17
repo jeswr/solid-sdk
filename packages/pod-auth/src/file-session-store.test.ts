@@ -1,4 +1,7 @@
 // AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import {
   chmodSync,
   existsSync,
@@ -17,18 +20,17 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import {
   createFileSessionStore,
   fileSessionStore,
   MAX_SESSION_FILE_BYTES,
-  SESSION_LOCK_STALE_MS,
   SESSION_LOCK_WAIT_MS,
 } from "./file-session-store.js";
 import { forClientCredentials, restoreClientCredentials } from "./node.js";
 import { createMockOp } from "./testing.js";
 
-type Call = "lstat" | "fstat" | "open" | "rename" | "rm" | "readdir" | "link";
+type Call = "lstat" | "fstat" | "open" | "rename" | "rm" | "readdir" | "rmdir";
 /** Faults injected around the real file system calls of the module under test. */
 const faults = vi.hoisted(() => ({
   /** Runs before a call; may change the file system or throw to fail the call. */
@@ -39,6 +41,8 @@ const faults = vi.hoisted(() => ({
     | undefined,
   /** A file that reports a small size and then yields more than the limit. */
   grow: false,
+  /** Selected host or process metadata for deterministic reboot and PID-reuse fixtures. */
+  metadata: new Map<string, string | Error>(),
 }));
 vi.mock("node:fs/promises", async (original) => {
   const actual = await original<typeof import("node:fs/promises")>();
@@ -54,6 +58,12 @@ vi.mock("node:fs/promises", async (original) => {
         });
   return {
     ...actual,
+    readFile: async (path: string, encoding: BufferEncoding) => {
+      const value = faults.metadata.get(path);
+      if (value instanceof Error) throw value;
+      return value ?? actual.readFile(path, encoding);
+    },
+    readlink: async (path: string) => faults.metadata.get(path) ?? actual.readlink(path),
     lstat: async (path: string) => {
       faults.before?.("lstat", path);
       return patched(await actual.lstat(path), faults.stat?.("lstat", path));
@@ -66,9 +76,9 @@ vi.mock("node:fs/promises", async (original) => {
       faults.before?.("rename", from, to);
       return await actual.rename(from, to);
     },
-    link: async (from: string, to: string) => {
-      faults.before?.("link", from, to);
-      return await actual.link(from, to);
+    rmdir: async (path: string) => {
+      faults.before?.("rmdir", path);
+      return await actual.rmdir(path);
     },
     rm: async (path: string, options: object) => {
       faults.before?.("rm", path);
@@ -110,6 +120,7 @@ afterEach(() => {
   faults.before = undefined;
   faults.stat = undefined;
   faults.grow = false;
+  faults.metadata.clear();
   process.geteuid = geteuid;
   vi.restoreAllMocks();
   chmodSync(directory, 0o700);
@@ -128,7 +139,6 @@ const aged = (path: string, ms: number) => {
   const then = new Date(Date.now() - ms);
   utimesSync(path, then, then);
 };
-const isAside = (path: string) => /\.lock\.[0-9a-f-]{36}\.tmp$/.test(path);
 const failing = (code: string) => Object.assign(new Error(`${code}: injected`), { code });
 
 test("stores, reads back and removes values in a 0600 file inside a 0700 directory it created", async () => {
@@ -266,8 +276,8 @@ test.each([
   [0o755, true],
   [0o750, true],
   [0o700, true],
-  [0o1777, true],
-  [0o1770, true],
+  [0o1777, false],
+  [0o1770, false],
 ])("a parent directory with mode %o is accepted: %s", async (bits, accepted) => {
   const content = envelope({ k: { accessToken: secret } });
   writeFileSync(file, content, { mode: 0o600 });
@@ -696,9 +706,9 @@ test("a removal re-reads under the lock: an entry another writer already removed
   await store.setItem("b", { v: 2 });
   const without = envelope({ b: { v: 2 } });
   let inode: number | undefined;
-  faults.before = (call, path) => {
+  faults.before = (call, _path, to) => {
     // Between this store's first look and its lock, another process removes the same entry.
-    if (call === "open" && path === lock && inode === undefined) {
+    if (call === "rename" && to === lock && inode === undefined) {
       writeFileSync(file, without, { mode: 0o600 });
       inode = statSync(file).ino;
     }
@@ -709,159 +719,585 @@ test("a removal re-reads under the lock: an entry another writer already removed
   expect(readdirSync(directory)).toEqual(["sessions.json"]);
 });
 
-test("a change waits for another writer's lock and is refused when it is not released", async () => {
-  const store = fileSessionStore(file);
-  await store.setItem("k", { v: 1 });
-  const before = readFileSync(file, "utf8");
-  // Injected time: the lock's clock and its retry sleep, so no real waiting and no real races.
-  let clock = Date.now();
-  const sleeps: number[] = [];
-  let onSleep: (() => void) | undefined;
-  const timed = () =>
-    createFileSessionStore(file, {
-      now: () => clock,
-      sleep: async (ms) => {
-        sleeps.push(ms);
-        clock += ms;
-        onSleep?.();
+// Capture a real marker instead of duplicating the host fingerprint algorithm here.
+async function markerFor(platform = process.platform) {
+  const parent = mkdtempSync(join(tmpdir(), "pod-auth-marker-"));
+  const path = join(parent, "probe");
+  let marker = "";
+  try {
+    await createFileSessionStore(path, { platform }).setItem("probe", {
+      toJSON() {
+        marker = readdirSync(`${path}.lock`).join("");
+        return {};
       },
     });
-  // Another live writer: it keeps its lock fresh for longer than anyone waits.
-  writeFileSync(lock, "", { mode: 0o600 });
-  onSleep = () => utimesSync(lock, new Date(clock), new Date(clock));
-  const started = clock;
-  const set = await rejection(() => timed().setItem("k", { v: 2 }));
-  expect(set?.message).toBe("Session file refused: another writer holds its lock");
-  // It waited exactly the bound, in short retries, and not a retry longer.
-  expect(clock - started).toBe(SESSION_LOCK_WAIT_MS);
-  expect(new Set(sleeps)).toEqual(new Set([20]));
-  const remove = await rejection(() => timed().removeItem("k"));
-  expect(remove?.message).toBe("Session file refused: another writer holds its lock");
-  // Nothing changed, the other writer's lock is still there, and reads never needed it.
-  expect(readFileSync(file, "utf8")).toBe(before);
-  expect(readdirSync(directory).sort()).toEqual(["sessions.json", "sessions.json.lock"]);
-  expect(await store.getItem("k")).toEqual({ v: 1 });
-  // Once it is released the waiting change goes through.
-  let waited = 0;
-  onSleep = () => {
-    if (++waited === 5) rmSync(lock);
-  };
-  await timed().setItem("k", { v: 3 });
-  expect(waited).toBe(5);
-  expect(await store.getItem("k")).toEqual({ v: 3 });
-  // A live lock just short of the stale time is not taken over; at the stale time it is.
-  writeFileSync(lock, "", { mode: 0o600 });
-  const made = statSync(lock).mtimeMs;
-  onSleep = undefined;
-  const limits = { lockStaleMs: 1_000, lockWaitMs: 40, sleep: async () => {} };
-  let reads = 0;
-  const almost = createFileSessionStore(file, {
-    ...limits,
-    now: () => made + (reads++ === 0 ? 0 : 999),
-  });
-  expect((await rejection(() => almost.setItem("k", { v: 4 })))?.message).toBe(
-    "Session file refused: another writer holds its lock",
-  );
-  expect(existsSync(lock)).toBe(true);
-  await createFileSessionStore(file, { ...limits, now: () => made + 1_000 }).setItem("k", {
-    v: 5,
-  });
-  expect(await store.getItem("k")).toEqual({ v: 5 });
-  expect(readdirSync(directory)).toEqual(["sessions.json"]);
+    return marker;
+  } finally {
+    rmSync(parent, { recursive: true, force: true });
+  }
+}
+let suffix: string;
+beforeAll(async () => {
+  suffix = (await markerFor()).split(".").slice(2).join(".");
 });
+const owner = (pid = process.pid) => join(lock, `${pid}.${uuid}.${suffix}`);
+function heldBy(pid = process.pid) {
+  mkdirSync(lock, { mode: 0o700 });
+  mkdirSync(owner(pid));
+}
+const releaseLock = () => rmSync(lock, { recursive: true, force: true });
 
-test("a lock left by a writer that died is taken over", async () => {
-  const store = fileSessionStore(file);
-  writeFileSync(lock, "", { mode: 0o600 });
-  aged(lock, SESSION_LOCK_STALE_MS + 1_000);
-  await store.setItem("k", { v: 1 });
-  expect(await store.getItem("k")).toEqual({ v: 1 });
-  expect(readdirSync(directory)).toEqual(["sessions.json"]);
-  // A dead lock that is a link is moved away like any other; its target is never touched.
-  const target = join(directory, "target");
-  writeFileSync(target, "keep");
-  symlinkSync(target, lock);
-  const old = new Date(Date.now() - SESSION_LOCK_STALE_MS - 1_000);
-  const { lutimesSync } = await import("node:fs");
-  lutimesSync(lock, old, old);
-  await store.setItem("k", { v: 2 });
-  expect(await store.getItem("k")).toEqual({ v: 2 });
-  expect(readFileSync(target, "utf8")).toBe("keep");
-  expect(readdirSync(directory).sort()).toEqual(["sessions.json", "target"]);
+function holdMarker(marker: string) {
+  mkdirSync(lock, { mode: 0o700 });
+  const path = join(lock, marker);
+  mkdirSync(path);
+  return path;
+}
+
+const machinePath = "/etc/machine-id";
+const bootPath = "/proc/sys/kernel/random/boot_id";
+const namespacePath = "/proc/self/ns/pid";
+const statPath = (pid: number | "self") => `/proc/${pid}/stat`;
+const procStat = (ticks: number) =>
+  `${process.pid} (worker ) one) S ${"0 ".repeat(18)}${ticks} 12 34\n`;
+const linuxHost = () => {
+  faults.metadata.set(machinePath, "a".repeat(32));
+  faults.metadata.set(bootPath, uuid);
+  faults.metadata.set(namespacePath, "pid:[100]");
+  faults.metadata.set(statPath("self"), procStat(123));
+  faults.metadata.set(statPath(process.pid), procStat(123));
+};
+
+test.each([
+  "reboot",
+  "PID reuse",
+])("a stale owner with this process's live PID is recovered after %s", async (change) => {
+  linuxHost();
+  const store = createFileSessionStore(file, { platform: "linux", sleep: async () => {} });
+  await store.setItem("login", { secret });
+  const marker = await markerFor("linux");
+  expect(marker.endsWith(`.${uuid}.123`)).toBe(true);
+  expect(marker).not.toContain("a".repeat(32));
+  holdMarker(marker);
+  if (change === "reboot") faults.metadata.set(bootPath, uuid.replace("0f", "1f"));
+  else {
+    faults.metadata.set(statPath("self"), procStat(234));
+    faults.metadata.set(statPath(process.pid), procStat(234));
+  }
+  await store.removeItem("login");
+  expect(readdirSync(directory)).toEqual([]);
 });
 
 test.each([
-  ["before this waiter gave it a second name", "link"],
-  ["after this waiter gave it a second name", "lstat"],
-] as const)("a dead lock another waiter took over %s is left alone", async (_name, moment) => {
-  const store = fileSessionStore(file);
-  writeFileSync(lock, "", { mode: 0o600 });
-  aged(lock, SESSION_LOCK_STALE_MS + 1_000);
-  let live: { ino: number; mtimeMs: number } | undefined;
-  let checked: { ino: number; mtimeMs: number } | undefined;
-  faults.before = (call, path) => {
-    const takeover =
-      moment === "link" ? call === "link" && path === lock : call === "lstat" && isAside(path);
-    if (takeover && live === undefined) {
-      // A faster waiter removed the dead lock and now holds a live one under the same name.
-      rmSync(lock);
-      writeFileSync(lock, "", { mode: 0o600 });
-      live = statSync(lock);
-      // The live holder finishes a little later.
-      setTimeout(() => rmSync(lock), 150);
-    }
-    // What this waiter's clean-up of its second name finds at the lock path.
-    if (call === "rm" && isAside(path) && checked === undefined) checked = statSync(lock);
-  };
-  await store.setItem("k", { v: 1 });
-  // The live lock was never moved or removed by this waiter, not even for a moment.
-  expect(live).toBeDefined();
-  expect(checked?.ino).toBe(live!.ino);
-  expect(checked?.mtimeMs).toBe(live!.mtimeMs);
-  expect(await store.getItem("k")).toEqual({ v: 1 });
-  expect(readdirSync(directory)).toEqual(["sessions.json"]);
+  "host",
+  "namespace",
+  "unverified reboot",
+])("refuses a foreign lock (%s) even if the PID appears dead", async (change) => {
+  linuxHost();
+  if (change === "unverified reboot") faults.metadata.set(machinePath, failing("ENOENT"));
+  const path = holdMarker(await markerFor("linux"));
+  if (change === "host") faults.metadata.set(machinePath, "b".repeat(32));
+  if (change === "namespace") faults.metadata.set(namespacePath, "pid:[101]");
+  if (change === "unverified reboot") faults.metadata.set(bootPath, uuid.replace("0f", "1f"));
+  const probe = vi.spyOn(process, "kill").mockImplementation(() => {
+    throw failing("ESRCH");
+  });
+  const timer = lockTimer();
+  const store = createFileSessionStore(file, { platform: "linux", ...timer });
+  const error = await rejection(() => store.removeItem("login"));
+  expect(timer.now()).toBe(SESSION_LOCK_WAIT_MS);
+  expect(error?.message).toContain("host");
+  expect(error?.message).toContain(`Stop all writers, then remove ${lock} and retry`);
+  expect(probe).not.toHaveBeenCalled();
+  expect(existsSync(path)).toBe(true);
 });
 
-test("a dead lock that disappears while it is examined is simply retried", async () => {
-  const store = fileSessionStore(file);
-  writeFileSync(lock, "", { mode: 0o600 });
-  aged(lock, SESSION_LOCK_STALE_MS + 1_000);
-  let once = false;
-  faults.before = (call, from) => {
-    if (call === "link" && from === lock && !once) {
-      once = true;
-      rmSync(lock);
-    }
+function lockTimer(afterWait?: (tick: number) => void) {
+  let tick = 0;
+  return {
+    now: () => tick,
+    sleep: async (ms: number) => {
+      tick += ms;
+      afterWait?.(tick);
+    },
   };
-  await store.setItem("k", { v: 1 });
-  expect(once).toBe(true);
-  expect(await store.getItem("k")).toEqual({ v: 1 });
-  expect(readdirSync(directory)).toEqual(["sessions.json"]);
+}
+
+test("breaking a foreign lock requires explicit boolean opt-in", () => {
+  expect(() => fileSessionStore(file, { breakForeignLock: "true" as never })).toThrow("boolean");
 });
 
-test("eight waiters on one dead lock all write, and none knocks out another", async () => {
-  for (let round = 0; round < 10; round++) {
-    writeFileSync(lock, "", { mode: 0o600 });
-    aged(lock, SESSION_LOCK_STALE_MS + 1_000);
-    const results = await Promise.all(
-      Array.from({ length: 8 }, (_unused, index) =>
-        rejection(() => fileSessionStore(file).setItem(`r${round}w${index}`, { index })),
-      ),
-    );
-    expect(results).toEqual(Array.from({ length: 8 }, () => undefined));
-  }
-  expect(Object.keys(JSON.parse(readFileSync(file, "utf8")).entries).length).toBe(80);
-  expect(readdirSync(directory)).toEqual(["sessions.json"]);
+test("the public store requires an own recovery option and only consumes it on a mutation", async () => {
+  const marker = (await markerFor()).split(".");
+  marker[2] = "f".repeat(32);
+  const held = holdMarker(marker.join("."));
+  let tick = 0;
+  vi.spyOn(performance, "now").mockImplementation(() => tick);
+  faults.before = (call, _path, to) => {
+    if (call === "rename" && to === lock) tick += SESSION_LOCK_WAIT_MS;
+  };
+  const inherited = fileSessionStore(file, Object.create({ breakForeignLock: true }));
+  await expect(inherited.setItem("k", { secret })).rejects.toThrow("Stop all writers");
+  expect(existsSync(held)).toBe(true);
+  const store = fileSessionStore(file, { breakForeignLock: true });
+  expect(await store.getItem("k")).toBeNull();
+  await store.setItem("k", { secret });
+  expect(existsSync(lock)).toBe(false);
+  expect(await store.getItem("k")).toEqual({ secret });
 });
 
-test("a lock that cannot be created fails the change with the file system's error", async () => {
-  const store = fileSessionStore(file);
-  const failure = failing("EROFS");
-  faults.before = (call, path) => {
-    if (call === "open" && path === lock) throw failure;
-  };
-  await expect(store.setItem("k", { v: 1 })).rejects.toBe(failure);
+test("one explicit recovery lets a restarted container log out after a bounded wait", async () => {
+  linuxHost();
+  faults.metadata.set(machinePath, failing("ENOENT"));
+  await createFileSessionStore(file, { platform: "linux" }).setItem("login", { secret });
+  const marker = await markerFor("linux");
+  const held = holdMarker(marker);
+  faults.metadata.set(namespacePath, "pid:[101]");
+  const timer = lockTimer(() => expect(existsSync(held)).toBe(true));
+  const store = createFileSessionStore(file, {
+    platform: "linux",
+    breakForeignLock: true,
+    ...timer,
+  });
+  expect(await store.getItem("login")).toEqual({ secret });
+  await store.removeItem("login");
+  expect(timer.now()).toBe(SESSION_LOCK_WAIT_MS);
   expect(readdirSync(directory)).toEqual([]);
+  const next = holdMarker(marker);
+  await expect(store.setItem("login", { secret })).rejects.toThrow("Stop all writers");
+  expect(timer.now()).toBe(2 * SESSION_LOCK_WAIT_MS);
+  expect(existsSync(next)).toBe(true);
+});
+
+test.each([
+  "wait",
+  "release",
+])("a different foreign writer cannot be broken during %s", async (phase) => {
+  linuxHost();
+  const first = holdMarker(await markerFor("linux"));
+  const successor = await markerFor("linux");
+  faults.metadata.set(namespacePath, "pid:[101]");
+  let next: string | undefined;
+  function replace() {
+    releaseLock();
+    next = holdMarker(successor);
+  }
+  const timer = lockTimer((tick) => {
+    if (phase === "wait" && tick === 60) replace();
+  });
+  const store = createFileSessionStore(file, {
+    platform: "linux",
+    breakForeignLock: true,
+    ...timer,
+  });
+  faults.before = (call, path) => {
+    if (phase === "release" && call === "rmdir" && path === first) replace();
+  };
+  await expect(store.setItem("k", { secret })).rejects.toThrow();
+  expect(timer.now()).toBe(SESSION_LOCK_WAIT_MS);
+  expect(next).toBe(join(lock, successor));
+  expect(readdirSync(lock)).toEqual([successor]);
+  expect(existsSync(file)).toBe(false);
+});
+
+test.each([
+  "foreign",
+  "legacy",
+  "unverifiable",
+  "unknown",
+])("waits for a %s owner to release normally", async (kind) => {
+  linuxHost();
+  const marker = await markerFor("linux");
+  holdMarker(kind === "legacy" ? `${process.pid}.${uuid}` : kind === "unknown" ? "other" : marker);
+  if (kind === "foreign") faults.metadata.set(namespacePath, "pid:[101]");
+  if (kind === "unverifiable")
+    vi.spyOn(process, "kill").mockImplementation(() => {
+      throw failing("EPERM");
+    });
+  const timer = lockTimer((tick) => {
+    if (tick === 60) releaseLock();
+  });
+  const store = createFileSessionStore(file, { platform: "linux", ...timer });
+  await store.setItem("after", { v: 1 });
+  expect(timer.now()).toBe(60);
+  expect(await store.getItem("after")).toEqual({ v: 1 });
+});
+
+test("explicit recovery never evicts a verified live owner", async () => {
+  heldBy();
+  const store = createFileSessionStore(file, { breakForeignLock: true, lockWaitMs: 0 });
+  await expect(store.setItem("k", { secret })).rejects.toThrow("another writer");
+  expect(existsSync(owner())).toBe(true);
+  expect(existsSync(file)).toBe(false);
+});
+
+test.each([
+  [statPath("self"), "0 (other) S 0"],
+  [statPath("self"), `${process.pid} (unclosed`],
+  [statPath(process.pid), `${process.pid} (short) S`],
+  [statPath(process.pid), procStat(123).replace("123", "bad")],
+  [bootPath, "unknown"],
+  [namespacePath, "unknown"],
+] as const)("ambiguous process metadata at %s fails closed (%s)", async (path, bad) => {
+  linuxHost();
+  const held = holdMarker(await markerFor("linux"));
+  faults.metadata.set(path, bad);
+  const store = createFileSessionStore(file, { platform: "linux", lockWaitMs: 0 });
+  await expect(store.setItem("k", { secret })).rejects.toThrow("cannot determine lock process");
+  expect(existsSync(held)).toBe(true);
+  expect(existsSync(file)).toBe(false);
+});
+
+test.each([
+  "EPERM",
+  "EACCES",
+])("Windows rename %s waits for a live writer, then removes an empty lock", async (code) => {
+  const held = holdMarker(await markerFor("win32"));
+  let waits = 0;
+  const store = createFileSessionStore(file, {
+    platform: "win32",
+    now: () => waits * 20,
+    sleep: async () => {
+      if (++waits === 1) rmSync(held, { recursive: true });
+    },
+  });
+  faults.before = (call, _path, to) => {
+    if (call === "rename" && to === lock && existsSync(lock)) throw failing(code);
+  };
+  await store.setItem("k", { secret });
+  expect(waits).toBe(2);
+  expect(await store.getItem("k")).toEqual({ secret });
+  expect(existsSync(lock)).toBe(false);
+});
+
+test("foreign versions, malformed owner fields and multiple markers never permit takeover", async () => {
+  const store = createFileSessionStore(file, { lockWaitMs: 0, breakForeignLock: true });
+  const marker = `${process.pid}.${uuid}.${suffix}`;
+  for (const invalid of [
+    marker.replace(suffix, `bad.${suffix.split(".").slice(1).join(".")}`),
+    `${process.pid}.${uuid}`,
+    `abc.${uuid}.${suffix}`,
+    `0.${uuid}.${suffix}`,
+    `2147483648.${uuid}.${suffix}`,
+    `0${marker}`,
+    `${process.pid}.bad.${suffix}`,
+    `${marker}bad`,
+  ]) {
+    const held = holdMarker(invalid);
+    await expect(store.setItem("k", { secret })).rejects.toThrow("unrecognized lock owner");
+    expect(existsSync(held)).toBe(true);
+    releaseLock();
+  }
+  heldBy();
+  mkdirSync(join(lock, "other"));
+  await expect(store.setItem("k", { secret })).rejects.toThrow("unrecognized lock owner");
+  expect(readdirSync(lock)).toHaveLength(2);
+});
+
+test("a paused writer remains exclusive across clock jumps, until release or a bounded refusal", async () => {
+  const store = fileSessionStore(file);
+  await store.setItem("k", { v: 1 });
+  heldBy();
+  aged(lock, 86_400_000);
+  let tick = 0;
+  let releaseAt = Infinity;
+  const waiting = createFileSessionStore(file, {
+    now: () => tick,
+    sleep: async (ms) => {
+      tick += ms;
+      if (tick === releaseAt) releaseLock();
+    },
+  });
+  await expect(waiting.setItem("k", { v: 2 })).rejects.toThrow("another writer holds its lock");
+  expect(tick).toBe(SESSION_LOCK_WAIT_MS);
+  await expect(waiting.removeItem("k")).rejects.toThrow("another writer holds its lock");
+  expect(tick).toBe(2 * SESSION_LOCK_WAIT_MS);
+  expect(existsSync(owner())).toBe(true);
+  expect(await store.getItem("k")).toEqual({ v: 1 });
+  releaseAt = tick + 60;
+  await waiting.setItem("k", { v: 3 });
+  expect(tick).toBe(releaseAt);
+  expect(await store.getItem("k")).toEqual({ v: 3 });
+  expect(readdirSync(directory)).toEqual(["sessions.json"]);
+});
+
+test("one live child writer excludes a competing process and a crashed child leaves a recoverable lock", async () => {
+  const source = new URL("./file-session-store.ts", import.meta.url).href;
+  const store = fileSessionStore(file);
+  await store.setItem("first", { n: 1 });
+  // The child signals from inside the real critical section. No wall-time sleeps.
+  const child = spawn(
+    process.execPath,
+    [
+      "--input-type=module",
+      "-e",
+      `
+    import {createFileSessionStore} from ${JSON.stringify(source)};
+    const store=createFileSessionStore(process.argv[1]);
+    await store.setItem("paused",{toJSON(){
+      process.send("locked");
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0);
+    }});
+  `,
+      file,
+    ],
+    { stdio: ["ignore", "ignore", "inherit", "ipc"] },
+  );
+  const exited = once(child, "exit");
+  try {
+    const [status] = await Promise.race([once(child, "message"), exited]);
+    expect(status).toBe("locked");
+    aged(lock, 86_400_000);
+    const contender = createFileSessionStore(file, { lockWaitMs: 0 });
+    await expect(contender.setItem("second", { n: 2 })).rejects.toThrow(
+      "another writer holds its lock",
+    );
+    expect(await store.getItem("first")).toEqual({ n: 1 });
+    expect(await store.getItem("second")).toBeNull();
+  } finally {
+    child.kill("SIGKILL");
+    await exited;
+  }
+  expect(existsSync(lock)).toBe(true);
+  await store.setItem("second", { n: 2 });
+  expect(JSON.parse(readFileSync(file, "utf8")).entries).toEqual({
+    first: { n: 1 },
+    second: { n: 2 },
+  });
+  expect(readdirSync(directory)).toEqual(["sessions.json"]);
+});
+
+function deadHolder() {
+  const pid = 123456;
+  heldBy(pid);
+  const kill = process.kill.bind(process);
+  vi.spyOn(process, "kill").mockImplementation((id, signal) => {
+    if (id === pid && signal === 0) throw failing("ESRCH");
+    return kill(id, signal);
+  });
+  return owner(pid);
+}
+
+test.each([
+  "marker",
+  "directory",
+])("a stale waiter at %s removal cannot remove a live successor", async (moment) => {
+  const dead = deadHolder();
+  let swapped = false;
+  faults.before = (call, path) => {
+    if (call === "rmdir" && path === (moment === "marker" ? dead : lock) && !swapped) {
+      swapped = true;
+      releaseLock();
+      heldBy();
+    }
+  };
+  const waiting = createFileSessionStore(file, { lockWaitMs: 0 });
+  await expect(waiting.setItem("k", { v: 1 })).rejects.toThrow("another writer holds its lock");
+  expect(swapped).toBe(true);
+  expect(existsSync(owner())).toBe(true);
+  expect(existsSync(file)).toBe(false);
+  releaseLock();
+  await waiting.setItem("k", { v: 1 });
+  expect(await waiting.getItem("k")).toEqual({ v: 1 });
+});
+
+test("a lock disappearing during inspection is retried", async () => {
+  heldBy();
+  let removed = false;
+  faults.before = (call, path) => {
+    if (call === "readdir" && path === lock && !removed) {
+      removed = true;
+      releaseLock();
+    }
+  };
+  const sleep = vi.fn(async () => {});
+  const store = createFileSessionStore(file, { sleep });
+  await store.setItem("k", { v: 1 });
+  expect(removed).toBe(true);
+  expect(await store.getItem("k")).toEqual({ v: 1 });
+});
+
+test("a release interrupted between marker and directory removal is recoverable", async () => {
+  heldBy();
+  let removed = false;
+  faults.before = (call, path) => {
+    if (call === "readdir" && path === lock && !removed) {
+      removed = true;
+      rmSync(owner(), { recursive: true });
+    }
+  };
+  const store = createFileSessionStore(file, { sleep: async () => {} });
+  await store.setItem("k", { v: 1 });
+  expect(removed).toBe(true);
+  expect(await store.getItem("k")).toEqual({ v: 1 });
+  expect(readdirSync(directory)).toEqual(["sessions.json"]);
+});
+
+test("eight concurrent waiters reclaim a dead holder without losing updates", async () => {
+  deadHolder();
+  const sleep = async () => await new Promise<void>((done) => setImmediate(done));
+  await Promise.all(
+    Array.from({ length: 8 }, (_, i) =>
+      createFileSessionStore(file, { sleep }).setItem(String(i), { i }),
+    ),
+  );
+  expect(Object.keys(JSON.parse(readFileSync(file, "utf8")).entries)).toHaveLength(8);
+  expect(readdirSync(directory)).toEqual(["sessions.json"]);
+});
+
+test.each([
+  "EPERM",
+  "EACCES",
+  "ENOSYS",
+  "ENOTSUP",
+  "EROFS",
+])("unsupported lock publication is reported immediately (%s)", async (code) => {
+  const failure = failing(code);
+  faults.before = (call, _path, to) => {
+    if (call === "rename" && to === lock) throw failure;
+  };
+  const sleep = vi.fn();
+  await expect(
+    createFileSessionStore(file, { sleep, platform: "darwin" }).setItem("k", { secret }),
+  ).rejects.toBe(failure);
+  expect(sleep).not.toHaveBeenCalled();
+  expect(readdirSync(directory)).toEqual([]);
+});
+
+test.each([
+  "acquire",
+  "write",
+])("a secondary release error preserves the original %s failure", async (step) => {
+  const primary = failing("EROFS");
+  const cleanup = vi.fn(() => {
+    throw failing("EBUSY");
+  });
+  faults.before = (call, _path, to) => {
+    if (call === "rename" && to === (step === "acquire" ? lock : file)) throw primary;
+    if (call === "rmdir") cleanup();
+  };
+  const store = createFileSessionStore(file, lockTimer());
+  await expect(store.setItem("k", { secret })).rejects.toBe(primary);
+  expect(cleanup).toHaveBeenCalledTimes(3);
+  expect(existsSync(file)).toBe(false);
+});
+
+test.each([
+  ["EBUSY", "marker"],
+  ["EBUSY", "directory"],
+  ["EPERM", "marker"],
+])("a transient %s removing the %s retries before returning from the write", async (code, step) => {
+  const pause = vi.fn(async () => {});
+  const store = createFileSessionStore(file, { platform: "win32", sleep: pause });
+  let attempts = 0;
+  faults.before = (call, path) => {
+    if (call === "rmdir" && (step === "marker" ? path !== lock : path === lock) && ++attempts < 3)
+      throw failing(code);
+  };
+  await store.setItem("key", { v: 1 });
+  expect(attempts).toBe(3);
+  expect(pause).toHaveBeenCalledTimes(2);
+  expect(existsSync(lock)).toBe(false);
+  expect(await store.getItem("key")).toEqual({ v: 1 });
+});
+
+test("Windows rename permission denial without a lock preserves the original error", async () => {
+  const failure = failing("EACCES");
+  faults.before = (call, _path, to) => {
+    if (call === "rename" && to === lock) throw failure;
+  };
+  const timer = lockTimer();
+  const store = createFileSessionStore(file, { platform: "win32", ...timer });
+  await expect(store.setItem("k", { secret })).rejects.toBe(failure);
+  expect(timer.now()).toBe(SESSION_LOCK_WAIT_MS);
+  expect(readdirSync(directory)).toEqual([]);
+});
+
+test("only a confirmed dead writer's matching populated staging directory is swept", async () => {
+  const marker = await markerFor();
+  const staging = (pid: number) => `${lock}.${pid}.${uuid}.pending`;
+  const stage = (pid: number, contents?: string) => {
+    mkdirSync(staging(pid));
+    if (contents) mkdirSync(join(staging(pid), contents));
+  };
+  const dead = 123456;
+  const original = process.kill.bind(process);
+  vi.spyOn(process, "kill").mockImplementation((id, signal) => {
+    if (id === dead) throw failing("ESRCH");
+    return original(id, signal);
+  });
+  stage(dead, `${dead}.${uuid}.${suffix}`);
+  stage(process.pid, `${process.pid}.${uuid}.${suffix}`);
+  stage(dead + 1, marker); // Mismatched name.
+  stage(dead + 2); // No owner information.
+  stage(dead + 3, `${dead + 3}.${uuid}`); // Legacy marker.
+  symlinkSync(staging(process.pid), staging(dead + 4));
+  await fileSessionStore(file).setItem("k", { secret });
+  expect(existsSync(staging(dead))).toBe(false);
+  for (const pid of [process.pid, dead + 1, dead + 2, dead + 3, dead + 4])
+    expect(existsSync(staging(pid))).toBe(true);
+});
+
+test("a failed directory removal reports the failure and leaves a recoverable empty lock", async () => {
+  const store = fileSessionStore(file);
+  const failure = failing("EIO");
+  faults.before = (call, path) => {
+    if (call === "rmdir" && path === lock) throw failure;
+  };
+  await expect(store.setItem("k", { secret })).rejects.toBe(failure);
+  expect(readdirSync(lock)).toEqual([]);
+  faults.before = undefined;
+  await store.setItem("next", { v: 1 });
+  expect(await store.getItem("k")).toEqual({ secret });
+  expect(await store.getItem("next")).toEqual({ v: 1 });
+  expect(existsSync(lock)).toBe(false);
+});
+
+test("uncertain liveness and unsupported cleanup never result in takeover", async () => {
+  heldBy();
+  const probe = vi.spyOn(process, "kill").mockImplementation(() => {
+    throw failing("EPERM");
+  });
+  const timer = lockTimer();
+  const store = createFileSessionStore(file, timer);
+  await expect(store.setItem("k", { secret })).rejects.toMatchObject({ code: "EPERM" });
+  expect(timer.now()).toBe(SESSION_LOCK_WAIT_MS);
+  expect(existsSync(owner())).toBe(true);
+  probe.mockRestore();
+  releaseLock();
+  const dead = deadHolder();
+  faults.before = (call, path) => {
+    if (call === "rmdir" && path === dead) throw failing("ENOTSUP");
+  };
+  await expect(store.setItem("k", { secret })).rejects.toMatchObject({ code: "ENOTSUP" });
+  expect(existsSync(dead)).toBe(true);
+  expect(existsSync(file)).toBe(false);
+});
+
+test("legacy files, symlinks and unrecognized owners are refused without following or removing them", async () => {
+  const store = createFileSessionStore(file, { lockWaitMs: 0, breakForeignLock: true });
+  const target = join(directory, "target");
+  mkdirSync(target);
+  mkdirSync(join(target, `123.${uuid}`));
+  symlinkSync(target, lock);
+  // Some file systems report collisions with links as EEXIST.
+  faults.before = (call, _path, to) => {
+    if (call === "rename" && to === lock) throw failing("EEXIST");
+  };
+  await expect(store.setItem("k", { secret })).rejects.toThrow("unrecognized lock path");
+  faults.before = undefined;
+  expect(lstatSync(lock).isSymbolicLink()).toBe(true);
+  expect(readdirSync(target)).toEqual([`123.${uuid}`]);
+  rmSync(lock);
+  writeFileSync(lock, "legacy");
+  await expect(store.setItem("k", { secret })).rejects.toThrow();
+  expect(readFileSync(lock, "utf8")).toBe("legacy");
+  rmSync(lock);
+  mkdirSync(lock);
+  mkdirSync(join(lock, "other"));
+  await expect(store.setItem("k", { secret })).rejects.toThrow("unrecognized lock");
+  expect(readdirSync(lock)).toEqual(["other"]);
+  expect(existsSync(file)).toBe(false);
 });
 
 test.each([
@@ -877,14 +1313,14 @@ test.each([
   faults.before = (call, path) => {
     if (call === "readdir" && path === directory && existsSync(lock) && !taken) {
       taken = true;
-      rmSync(lock);
-      if (replaced) writeFileSync(lock, "", { mode: 0o600 });
+      releaseLock();
+      if (replaced) heldBy();
     }
   };
   const refusal = "Session file refused: its lock was taken by another writer";
   expect((await rejection(() => store.setItem("a", { v: 3 })))?.message).toBe(refusal);
   expect(readFileSync(file, "utf8")).toBe(before);
-  rmSync(lock, { force: true });
+  releaseLock();
   // The same holds for the removal of the last entry, which would delete the file.
   await store.removeItem("b");
   taken = false;

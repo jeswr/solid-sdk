@@ -739,7 +739,7 @@ it("ignores typed reply subjects other than their document's generated #it subje
     expect(await read(body + me)).toMatchObject({ invalid: 0, replies: [{ url, agent: OWNER }] });
     // Only the generated #it subject is parsed (validateRsvp re-parses on its own fixture IRI).
     expect(
-      parse.mock.calls.map(([subject]) => subject).filter((s) => !s.includes("validation.example")),
+      parse.mock.calls.map(([subject]) => subject).filter((s) => !s.includes("validation.invalid")),
     ).toEqual([url]);
   } finally {
     parse.mockRestore();

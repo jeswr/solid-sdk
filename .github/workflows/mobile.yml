@@ -11,6 +11,8 @@ on:
       - "packages/suite-native/**"
       - ".github/workflows/mobile.yml"
       - ".github/scripts/mobile-lock-scope.py"
+      # The bundled iOS step builds its policy with addCsp (sst-fe8d).
+      - "apps/suite/scripts/csp-hashes.mjs"
       - "pnpm-lock.yaml"
   push:
     branches: [main]
@@ -19,6 +21,8 @@ on:
       - "packages/suite-native/**"
       - ".github/workflows/mobile.yml"
       - ".github/scripts/mobile-lock-scope.py"
+      # The bundled iOS step builds its policy with addCsp (sst-fe8d).
+      - "apps/suite/scripts/csp-hashes.mjs"
       - "pnpm-lock.yaml"
   workflow_dispatch:
 
@@ -67,7 +71,8 @@ jobs:
           # HEAD is the PR merge commit; its first parent is the base. Any difference under the
           # mobile paths, or any git error, means the native jobs run.
           if ! git diff --quiet --no-renames HEAD^1 HEAD -- apps/mobile packages/suite-native \
-            .github/workflows/mobile.yml .github/scripts/mobile-lock-scope.py; then
+            apps/suite/scripts/csp-hashes.mjs .github/workflows/mobile.yml \
+            .github/scripts/mobile-lock-scope.py; then
             echo "run=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
@@ -371,7 +376,7 @@ jobs:
               print(f"udid={udid}", file=output)
           PY
       - name: Pre-boot the iPhone simulator
-        timeout-minutes: 6
+        timeout-minutes: 9
         env:
           SIMULATOR_UDID: ${{ steps.simulator.outputs.udid }}
         run: |
@@ -384,6 +389,16 @@ jobs:
             if (!String(error.stderr).includes('current state: Booted')) throw error;
           }
           execFileSync('xcrun', ['simctl', 'bootstatus', udid, '-b'], { timeout: 240000, stdio: 'inherit' });
+          // The fixture test's foreign link opens Safari. Its first launch on a fresh simulator
+          // (data migration, first-run setup) once kept the app from reactivating within
+          // XCUITest's launch timeout (sst-3090), so pay that cost here. Best effort only.
+          try {
+            execFileSync('xcrun', ['simctl', 'launch', udid, 'com.apple.mobilesafari'], { timeout: 120000, stdio: 'inherit' });
+            execFileSync('sleep', ['10']);
+            execFileSync('xcrun', ['simctl', 'terminate', udid, 'com.apple.mobilesafari'], { timeout: 30000, stdio: 'inherit' });
+          } catch (error) {
+            console.log(`Safari warm-up skipped: ${error.message}`);
+          }
           JS
       - name: Sync the fixture origin into the Debug iOS shell
         run: pnpm --filter @jeswr/app-mobile run sync:ios

@@ -52,10 +52,9 @@ export function useCommentAuthors(session: PodSession, threads: CommentThread[])
   useEffect(() => {
     let live = true;
     const authors = new Set(
-      threads.flatMap(({ root, replies }) => [
-        root.creator,
-        ...replies.map((reply) => reply.creator),
-      ]),
+      threads.flatMap(({ root, replies }) =>
+        [root, ...replies].flatMap((comment) => [comment.creator, ...(comment.mentions ?? [])]),
+      ),
     );
     setResolved((previous) => ({
       lookup,

@@ -149,6 +149,20 @@ function keys(catalog: object, prefix = ""): string[] {
 }
 
 describe("catalog contracts", () => {
+  it.each([
+    ["en", "Comment text", "Reply text"],
+    ["ar", "نص التعليق", "نص الرد"],
+    ["de", "Kommentartext", "Antworttext"],
+    ["es", "Texto del comentario", "Texto de la respuesta"],
+    ["fr", "Texte du commentaire", "Texte de la réponse"],
+    ["pt", "Texto do comentário", "Texto da resposta"],
+  ] as const)("%s distinguishes composer labels from actions", (locale, comment, reply) => {
+    const { t } = createSuiteI18n(locale);
+    expect(t("document.commentText")).toBe(comment);
+    expect(t("document.replyText")).toBe(reply);
+    expect(t("document.commentText")).not.toBe(t("document.comment"));
+    expect(t("document.replyText")).not.toBe(t("document.reply"));
+  });
   it.each(Object.entries(catalogs))("%s translates every English key", (_locale, catalog) => {
     expect(keys(en).filter((key) => !keys(catalog).includes(key))).toEqual([]);
   });
@@ -258,7 +272,7 @@ describe("bidi isolation of interpolated values", () => {
     expect(formatMessage("Account: {name}", { name: "Ada Lovelace" })).toBe(
       "Account: Ada Lovelace",
     );
-    expect(formatMessage("{n} items", { n: 3 }, "ar")).toBe("3 items");
+    expect(formatMessage("{n} items", { n: 3 })).toBe("3 items");
     expect(formatMessage("{name}", { name: "- /" }, "ar")).toBe("- /");
     expect(formatMessage("{name}", { name: "1234 -" })).toBe("1234 -");
     expect(formatMessage("{name}", { name: "日本" }, "ja")).toBe("日本");
@@ -270,6 +284,11 @@ describe("bidi isolation of interpolated values", () => {
     expect(formatMessage("{host}", { host: "10.0.0.1 8080" }, "ar")).toBe(
       `${Fsi}10.0.0.1 8080${Pdi}`,
     );
+  });
+  it("isolates numeric parameters in a right-to-left locale, where a sign or decimal can reorder", () => {
+    expect(formatMessage("{n} items", { n: 3 }, "ar")).toBe(`${Fsi}3${Pdi} items`);
+    expect(formatMessage("الرصيد {n}", { n: -5.5 }, "ar")).toBe(`الرصيد ${Fsi}-5.5${Pdi}`);
+    expect(formatMessage("Balance {n}", { n: -5.5 })).toBe("Balance -5.5");
   });
   it("isolates right-to-left values in a right-to-left locale too, and scripts not listed by name", () => {
     expect(formatMessage("{name}", { name: "مريم" }, "ar")).toBe(`${Fsi}مريم${Pdi}`);
@@ -371,5 +390,31 @@ describe("missing parameters", () => {
     expect(missing("{n, plural, other {{r, select, other {#}}}}")("a", { n: 1 })).toBe("1");
     expect(formatMessage("#")).toBe("#");
     vi.restoreAllMocks();
+  });
+});
+
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
+describe("presence messages", () => {
+  it.each([
+    ["es", "1 persona aquí", "2 personas aquí", "editando", "viendo"],
+    ["de", "1 Person hier", "2 Personen hier", "bearbeitet", "liest"],
+    [
+      "fr",
+      "1 personne présente",
+      "2 personnes présentes",
+      "en cours de modification",
+      "en consultation",
+    ],
+    ["pt", "1 pessoa aqui", "2 pessoas aqui", "a editar", "a ver"],
+    ["ar", "شخص واحد هنا", "شخصان هنا", "يعدّل", "يعرض"],
+  ] as const)("translates singular, plural and activities in %s", (locale, one, two, editing, viewing) => {
+    const { t } = createSuiteI18n(locale);
+    expect(t("presence.group", { count: 1 })).toBe(one);
+    expect(t("presence.group", { count: 2 })).toBe(two);
+    expect(t("presence.editing")).toBe(editing);
+    expect(t("presence.viewing")).toBe(viewing);
+    const overflow = t("presence.overflow", { count: 3, names: "Ada, Bea, Cy" });
+    expect(overflow).toContain("Ada, Bea, Cy");
+    expect(overflow).not.toContain("and 3 more");
   });
 });

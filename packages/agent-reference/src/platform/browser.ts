@@ -1,7 +1,9 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-09-b)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-09-c)
+// AUTHORED-BY Claude Opus 5.5 (L1 train 1: gzipped embedded files)
 import { Buffer } from "./browser-buffer.js";
+import { gunzipSync } from "./browser-gzip.js";
 import { packageFiles } from "./package-files.js";
 
 export {
@@ -106,7 +108,7 @@ export {
 function embeddedFile(name: string): Buffer {
   const encoded = Object.hasOwn(packageFiles, name) ? packageFiles[name] : undefined;
   if (encoded === undefined) throw new Error(`Unknown embedded package file: ${name}`);
-  return Buffer.from(encoded, "base64");
+  return gunzipSync(Buffer.from(encoded, "base64"));
 }
 
 export { embeddedFile as packageFile };

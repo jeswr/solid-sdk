@@ -1135,6 +1135,11 @@ it("shows the privacy refusal and keeps the calendar name available to retry", a
   expect(mounted.host.textContent).toContain(
     "Your pod could not confirm that this calendar would stay private, so it was not created.",
   );
+  // The dialog names the real reason too, not "try another name" (sst-46o4 item 5).
+  const alert = document.querySelector('.cal-create [role="alert"]');
+  expect(alert?.textContent).toBe(
+    "Your pod could not confirm that this calendar would stay private, so it was not created.",
+  );
   expect(document.querySelector<HTMLInputElement>("#cal-name")?.value).toBe("Private");
 });
 

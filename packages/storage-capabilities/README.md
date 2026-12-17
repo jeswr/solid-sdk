@@ -107,7 +107,21 @@ unrecognised context URLs are refused (SSD-CLI-15).
 
 `probe(root, fetch, { signal?, now? })` uses OPTIONS, then HEAD if OPTIONS fails or is unsupported.
 It returns parsed Accept-Patch, Accept-Post, WAC-Allow, ACL/ACP links and Allow with raw header
-evidence. Denied HEAD responses can still supply observations. Run it only for Solid; LWS
+evidence. When a successful OPTIONS carries no access-control link (as on CSS 7.2), a HEAD of the
+root may add its `rel="acl"` / `acp:accessControl` links; nothing else from HEAD replaces the
+OPTIONS observation. A single `rel="acl"` link without an ACP link is classified by a HEAD of its
+same-origin target (`aclLinkType`). The classification only adds certainty: an
+`acp:AccessControlResource` type link on the target makes the model ACP (CSS 7.2 with ACP); a
+2xx/401/403 without one (`acl`), or a target that could not be checked (`unverified`: another
+origin, a redirect, a transport failure or another status such as 404/405/5xx), keeps the WAC
+reading a `rel="acl"` link always had, except for a link that only the supplementary HEAD supplied
+after an OPTIONS with neither an access link nor WAC-Allow: an `unverified` target drops that link
+again, so the OPTIONS observation decides (`unknown`), as before HEAD was consulted. A CSS 7.2 ACP
+pod whose ACR check fails is therefore `unknown`, never WAC; `capabilities()` caches that probe with
+the description until the description expires (its `Cache-Control` max-age, else one hour; a 304
+revalidation keeps it). Several distinct `rel="acl"` targets (`ambiguous`) also
+leave the model `unknown`. ACP is never reported without the type link or an `acp:accessControl`
+link. Denied HEAD responses can still supply observations. Run it only for Solid; LWS
 descriptions are authoritative. See "Feature flags" below for `deriveFeatures` and `capabilities()`.
 
 Resource target guards:

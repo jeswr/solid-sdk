@@ -761,6 +761,9 @@ export function alternativeInstalled(ctx: GateContext, id: string): boolean {
   return true;
 }
 
+/** The shape of a specification clause identifier, such as CORE-IN-1 or CM-6. */
+export const SPEC_CLAUSE = /^(?:[A-Z]+-)+\d+[a-z]?$/;
+
 /** The core clause each check applies (01-core). */
 export const CHECK_CLAUSE: Readonly<Record<Check, string>> = {
   P1: "CM-10",
@@ -826,9 +829,14 @@ export function refsFor(
     : {};
 }
 
-/** Refs for a check event, with the core clause the check applies. */
-export function checkRefs(ctx: GateContext, check: Check): { refs?: readonly TraceRef[] } {
-  return refsFor(ctx, CHECK_LAYERS[check], CHECK_CLAUSE[check]);
+/** Refs for a check event, preferring the deciding specification clause when it is known. */
+export function checkRefs(
+  ctx: GateContext,
+  check: Check,
+  ruleId?: string,
+): { refs?: readonly TraceRef[] } {
+  const clause = ruleId && SPEC_CLAUSE.test(ruleId) ? ruleId : CHECK_CLAUSE[check];
+  return refsFor(ctx, CHECK_LAYERS[check], clause);
 }
 
 export function defaultName(iri: string | undefined): string {

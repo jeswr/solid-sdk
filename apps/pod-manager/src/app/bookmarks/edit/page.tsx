@@ -13,7 +13,6 @@ import { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { ChevronRight, Loader2, Save, Trash2 } from "lucide-react";
-import { toast } from "sonner";
 import { bookmarksStore, parseTagsInput, type Bookmark } from "@/lib/bookmarks";
 import { useStore, useItem } from "@/components/use-productivity";
 import { ErrorState } from "@/components/states";
@@ -24,6 +23,7 @@ import {
   Label,
   Skeleton,
   Textarea,
+  toast,
 } from "@jeswr/suite-ui";
 
 /** Validate that a string is an absolute http(s) URL. */

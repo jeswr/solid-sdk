@@ -28,6 +28,13 @@ it("copies owned assets while preserving external Markdown and other-document im
     `![owned](${owned})\n\n![external](${external})\n\n![pasted](${foreign})`,
     "images.md",
   ).json;
+  const thread = new URL("comments/source.ttl", stored.url).href;
+  json.content?.push({
+    type: "paragraph",
+    content: [
+      { type: "text", text: "Quoted text", marks: [{ type: "comment", attrs: { id: thread } }] },
+    ],
+  });
   const copy = await copyDocument(store, stored, session, json);
   expect(copy.data.body).toContain(`${copy.data.assets}owned.png`);
   expect(copy.data.body).toContain(external);
@@ -42,6 +49,8 @@ it("copies owned assets while preserving external Markdown and other-document im
   try {
     await provider.whenSynced;
     const replay = JSON.stringify(yDocToProsemirrorJSON(doc, "prosemirror"));
+    expect(replay).toContain("Quoted text");
+    expect(replay).not.toContain(thread);
     expect(replay).toContain(external);
     expect(replay).toContain(foreign);
     expect(replay).toContain(`${copy.data.assets}owned.png`);

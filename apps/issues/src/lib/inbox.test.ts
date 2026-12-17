@@ -1,6 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 import { describe, expect, it, vi } from "vitest";
-import { readInbox, resolveOwnInbox } from "./inbox";
+import { ProfileUnreadableError, readInbox, resolveOwnInbox } from "./inbox";
 
 const WEBID = "https://8.8.8.8/alice/profile/card#me";
 const OWN = ["https://8.8.8.8/alice/"];
@@ -51,6 +51,54 @@ describe("resolveOwnInbox (own-pod SSRF guard)", () => {
         }),
     ) as unknown as typeof fetch;
     expect(await resolveOwnInbox(WEBID, OWN, doFetch)).toBeUndefined();
+  });
+});
+
+describe("own profile read failures (int10 615-F2, F4)", () => {
+  it("throws a retryable error when the profile is unreadable, instead of reporting no inbox", async () => {
+    const unavailable = vi.fn(
+      async () => new Response("down", { status: 503 }),
+    ) as unknown as typeof fetch;
+    await expect(resolveOwnInbox(WEBID, OWN, unavailable)).rejects.toMatchObject({
+      name: "ProfileUnreadableError",
+      status: 503,
+    });
+    await expect(readInbox(WEBID, OWN, unavailable)).rejects.toBeInstanceOf(ProfileUnreadableError);
+    const offline = vi.fn(async () => {
+      throw new TypeError("offline");
+    }) as unknown as typeof fetch;
+    await expect(readInbox(WEBID, OWN, offline)).rejects.toBeInstanceOf(ProfileUnreadableError);
+  });
+
+  it("re-reads the profile on every load, so refresh and account switches see fresh discovery", async () => {
+    let body = `${PREFIXES}\n<${WEBID}> solid:oidcIssuer <https://idp.example/> .`;
+    const doFetch = vi.fn(async (url: string) =>
+      String(url) === INBOX
+        ? new Response(`${PREFIXES}\n<${INBOX}> a ldp:Container .`, {
+            headers: { "content-type": "text/turtle" },
+          })
+        : new Response(body, { headers: { "content-type": "text/turtle" } }),
+    ) as unknown as typeof fetch;
+    expect((await readInbox(WEBID, OWN, doFetch)).inboxUrl).toBeUndefined();
+    body = `${PREFIXES}\n<${WEBID}> ldp:inbox <${INBOX}> .`;
+    expect((await readInbox(WEBID, OWN, doFetch)).inboxUrl).toBe(INBOX);
+  });
+
+  it("does not share discovery across loads over the bare global fetch", async () => {
+    const doFetch = vi.fn(
+      async () =>
+        new Response(`${PREFIXES}\n<${WEBID}> ldp:inbox <${INBOX}> .`, {
+          headers: { "content-type": "text/turtle" },
+        }),
+    );
+    vi.stubGlobal("fetch", doFetch);
+    try {
+      await resolveOwnInbox(WEBID, OWN);
+      await resolveOwnInbox(WEBID, OWN);
+      expect(doFetch).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
 
