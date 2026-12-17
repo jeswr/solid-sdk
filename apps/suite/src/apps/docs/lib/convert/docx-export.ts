@@ -343,10 +343,15 @@ export async function toDocx(json: JSONContent, readImage: ReadExportImage): Pro
               children: [new TextRun(`[Image unavailable: ${alt}]`)],
             });
           }
-          // A caption follows its image as an italic paragraph with the same alignment.
+          // A caption follows its image as an italic paragraph with the same alignment, in
+          // Word's built-in Caption style, which import reads back as the image's caption.
           const caption = imageCaption(node.attrs?.caption);
           if (caption)
-            addParagraph({ ...aligned, children: [new TextRun({ text: caption, italics: true })] });
+            addParagraph({
+              ...aligned,
+              style: "Caption",
+              children: [new TextRun({ text: caption, italics: true })],
+            });
           break;
         }
         case "table": {
@@ -415,6 +420,7 @@ export async function toDocx(json: JSONContent, readImage: ReadExportImage): Pro
         { id: "TaskChecked", name: "Task Checked" },
         { id: "TaskUnchecked", name: "Task Unchecked" },
         { id: "HorizontalRule", name: "Horizontal Rule" },
+        { id: "Caption", name: "Caption", basedOn: "Normal", run: { italics: true } },
         ...continuationStyles.values(),
         ...quoteStyles.values(),
       ],

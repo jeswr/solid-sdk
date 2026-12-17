@@ -33,6 +33,11 @@ export interface TaskComment {
 export interface TaskCommentThread {
   root: TaskComment;
   replies: TaskComment[];
+  /**
+   * The root resource is gone (removed elsewhere or not listed): `root` is a stand-in reading
+   * {@link DELETED_COMMENT}, kept so its replies stay visible and their authors can delete them.
+   */
+  orphaned?: true;
 }
 function only(subject: Node, predicate: string): Node {
   const values = [...subject.nodes(predicate)];
@@ -190,11 +195,15 @@ export class TaskCommentStore {
   }
   /** Resources that failed transiently in the last listing (not malformed, absent or forbidden). */
   failed = new Set<string>();
+  /** Every member URL of the comments folder in the last listing, before any filter or cap. */
+  private listed = new Set<string>();
   private async resources(strict = false) {
     const entries: (Resource & { comment: TaskComment })[] = [];
     const failed = new Set<string>();
     if (!strict) this.failed = failed;
-    let candidates = (await this.io.members(this.container)).filter(
+    const members = await this.io.members(this.container);
+    if (!strict) this.listed = new Set(members.map(({ url }) => url));
+    let candidates = members.filter(
       ({ url }) =>
         isDirectChild(url, this.container) && url.endsWith(".ttl") && forTask(url, this.name),
     );
@@ -234,15 +243,44 @@ export class TaskCommentStore {
   }
   async list(): Promise<TaskCommentThread[]> {
     const entries = (await this.resources()).map(({ comment }) => comment);
-    return entries
-      .filter((entry) => entry.kind === "root")
-      .sort(oldest)
-      .map((root) => ({
-        root,
-        replies: entries
-          .filter((entry) => entry.kind === "reply" && entry.target === root.id)
-          .sort(oldest),
-      }));
+    const roots = entries.filter((entry) => entry.kind === "root").sort(oldest);
+    const threads: TaskCommentThread[] = roots.map((root) => ({
+      root,
+      replies: entries
+        .filter((entry) => entry.kind === "reply" && entry.target === root.id)
+        .sort(oldest),
+    }));
+    // Replies whose root is missing are still this task's comments (sst-sqg8). A root that is
+    // still listed but was not shown (it failed to load, was cut by the listing cap, is
+    // malformed or belongs to another task) is not deleted: its replies stay hidden.
+    const ids = new Set(roots.map((root) => root.id));
+    const orphans = new Map<string, TaskComment[]>();
+    for (const reply of entries.sort(oldest))
+      if (
+        reply.kind === "reply" &&
+        !ids.has(reply.target) &&
+        !this.listed.has(reply.target.slice(0, -3))
+      )
+        orphans.set(reply.target, [...(orphans.get(reply.target) ?? []), reply]);
+    for (const [target, replies] of orphans) {
+      const first = replies[0] as TaskComment;
+      threads.push({
+        root: {
+          url: target.slice(0, -3),
+          id: target,
+          etag: null,
+          text: DELETED_COMMENT,
+          creator: "",
+          created: first.created,
+          target: this.target,
+          kind: "root",
+          deleted: true,
+        },
+        replies,
+        orphaned: true,
+      });
+    }
+    return threads.sort((a, b) => oldest(a.root, b.root));
   }
   /**
    * Remove this task's root comments and their replies, each with If-Match. Used after the task

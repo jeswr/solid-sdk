@@ -274,4 +274,29 @@ describe("Tasks share notices", () => {
     ).toBe(false);
     expect(f.sent).toEqual([]);
   });
+
+  it("checks a current grant for the assignment notice, read-only", async () => {
+    const f = await fixture();
+    await f.adapter.setPerson(f.project.url, bob, "editor");
+    f.sessionFetch.mockClear();
+    expect(await f.adapter.granted(bob)).toBe(true);
+    // A WebID added to #members by an Editor holds no grant.
+    expect(await f.adapter.granted(carol)).toBe(false);
+    expect(
+      f.sessionFetch.mock.calls.some(
+        ([, init]) => !["GET", "HEAD"].includes(init?.method ?? "GET"),
+      ),
+    ).toBe(false);
+    await f.adapter.setPerson(f.project.url, bob, null);
+    expect(await f.adapter.granted(bob)).toBe(false);
+    // Someone who cannot read the access rules cannot check; a failed read refuses.
+    f.intercept((url) =>
+      url === `${f.project.url}.acl` ? new Response(null, { status: 403 }) : undefined,
+    );
+    expect(await f.adapter.granted(bob)).toBeUndefined();
+    f.intercept((url) =>
+      url === `${f.project.url}.acl` ? new Response(null, { status: 500 }) : undefined,
+    );
+    expect(await f.adapter.granted(bob)).toBe(false);
+  });
 });

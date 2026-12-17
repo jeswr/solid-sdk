@@ -493,6 +493,23 @@ export class TasksSharingAdapter implements SharingAdapter {
     if (failed) throw new ShareError("network");
   }
   /**
+   * Whether `webId` holds a grant on the project right now, for the assignment notice
+   * (06-tasks §5.7). `#members` lives in the tracker, which every Editor can write, so it
+   * cannot decide who may be told about a task. Undefined when this account cannot read the
+   * access rules (it is not a manager of the project); false when they could not be read.
+   * Read-only, like `notify`.
+   */
+  async granted(webId: string): Promise<boolean | undefined> {
+    try {
+      const { people } = await this.enqueue(() =>
+        this.readGrantees(this.options.trackerUrl, new AbortController().signal),
+      );
+      return people.some((person) => person.webId === webId);
+    } catch (error) {
+      return error instanceof ShareError && error.code === "forbidden" ? undefined : false;
+    }
+  }
+  /**
    * Who the project is shared with, for `notify`: a strictly read-only path. Unlike
    * `readState` it never creates an access document or tightens the folder, so a
    * notice can never change access, even on a project whose access was never set.

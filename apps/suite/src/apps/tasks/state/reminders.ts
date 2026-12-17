@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6.2-Astra
+// AUTHORED-BY Claude Fable 5.2
 "use client";
 import { toast } from "@jeswr/suite-ui";
 import { useEffect, useRef } from "react";

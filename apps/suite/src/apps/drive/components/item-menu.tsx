@@ -26,6 +26,7 @@ import {
   DropdownMenuSubTrigger,
   toast,
 } from "@jeswr/suite-ui";
+import { OFFLINE_REASON } from "@jeswr/suite-ui/sync";
 import {
   AppWindow,
   Check,
@@ -49,6 +50,7 @@ import {
   Table2,
   Trash2,
 } from "lucide-react";
+import { useOnline } from "@/shell/lib/use-online";
 import type { DriveItem } from "../lib/client/client";
 import { isOwnStorage } from "../lib/client/ownership";
 import { isWorkbookLike } from "../lib/client/workbook";
@@ -97,6 +99,7 @@ export function useItemMenu(
   const openWithSheets = useOpenWithSheets(targets.length === 1 ? targets[0] : undefined);
   const hasWorkbook = targets.some(isWorkbookLike);
   const writable = targets.every((item) => isOwnStorage(item.url, session.storageUrl));
+  const online = useOnline();
   const [first] = targets;
   if (!first) return [];
   const single = targets.length === 1;
@@ -155,6 +158,8 @@ export function useItemMenu(
       id: "share",
       label: "Share",
       icon: Share2,
+      // 04-drive §6: Share is requiresOnline.
+      ...(online ? {} : { disabled: true, hint: OFFLINE_REASON }),
       onSelect: () => ui.openDialog({ kind: "share", item: first }),
     });
     entries.push({

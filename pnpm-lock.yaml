@@ -1750,6 +1750,9 @@ importers:
       '@jeswr/reactive-authentication':
         specifier: workspace:*
         version: link:../../packages/reactive-authentication
+      '@jeswr/solid-task-model':
+        specifier: workspace:*
+        version: link:../../packages/solid-task-model
       '@jeswr/storage-client':
         specifier: workspace:*
         version: link:../../packages/storage-client
@@ -1808,9 +1811,6 @@ importers:
       '@jeswr/app-session':
         specifier: workspace:*
         version: link:../../packages/app-session
-      '@jeswr/solid-task-model':
-        specifier: workspace:*
-        version: link:../../packages/solid-task-model
       '@playwright/test':
         specifier: ^1.60.0
         version: 1.61.1

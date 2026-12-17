@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Fable 5.2
 /**
  * Archived projects (06-tasks §5.2): trackers carrying `prov:invalidatedAtTime`, newest
  * first. The Issues trackers keep their own lifecycle and are never listed here.

@@ -15,8 +15,14 @@ vi.mock("../src/apps/drive/lib/versions", async (original) => ({
   purgeHistory: mocks.purgeHistory,
 }));
 
-const { carryHistory, discoverServerVersions, dropHistory, keepVersionBeforeReplace } =
-  await import("../src/apps/drive/state/versions");
+const {
+  carryHistory,
+  discoverServerVersions,
+  dropHistory,
+  keepVersionAgainst,
+  keepVersionBeforeReplace,
+  reportVersionLost,
+} = await import("../src/apps/drive/state/versions");
 
 const DRIVE = "https://pod.example/drive/";
 const storage = { root: "https://pod.example/" };
@@ -131,6 +137,85 @@ describe("keepVersionBeforeReplace", () => {
       keepVersionBeforeReplace({ client, driveRoot: DRIVE, session: demo }, `${DRIVE}a`),
     ).resolves.toBe(false);
     expect(debug).toHaveBeenCalled();
+  });
+});
+
+describe("keepVersionAgainst (review dec16 M4)", () => {
+  const body = new Blob(["old"]);
+  const reading = (etag?: string) => ({
+    readVersion: vi.fn(async () => ({ body, ...(etag ? { etag } : {}) })),
+  });
+
+  it("skips files Drive cannot keep versions of and storages that keep them", async () => {
+    const client = reading('"a"');
+    expect(
+      await keepVersionAgainst(
+        { client: client as never, driveRoot: undefined, session: session() },
+        `${DRIVE}a`,
+        '"a"',
+      ),
+    ).toBe("kept");
+    mocks.createPodClient.mockResolvedValue(features("available"));
+    expect(
+      await keepVersionAgainst(
+        { client: client as never, driveRoot: DRIVE, session: session() },
+        `${DRIVE}a`,
+        '"a"',
+      ),
+    ).toBe("kept");
+    expect(client.readVersion).not.toHaveBeenCalled();
+  });
+
+  it("keeps the content it read once, when that read is the version the save replaces", async () => {
+    const client = reading('"a"');
+    const demo = session("demo");
+    expect(
+      await keepVersionAgainst(
+        { client: client as never, driveRoot: DRIVE, session: demo },
+        `${DRIVE}a`,
+        '"a"',
+      ),
+    ).toBe("kept");
+    expect(client.readVersion).toHaveBeenCalledOnce();
+    expect(mocks.saveAppVersion).toHaveBeenCalledWith(client, DRIVE, `${DRIVE}a`, {
+      webId: "https://pod.example/profile#me",
+      captured: { body, etag: '"a"' },
+    });
+  });
+
+  it("keeps nothing when the file changed, and says when no copy could be kept", async () => {
+    const demo = session("demo");
+    const changed = reading('"b"');
+    expect(
+      await keepVersionAgainst(
+        { client: changed as never, driveRoot: DRIVE, session: demo },
+        `${DRIVE}a`,
+        '"a"',
+      ),
+    ).toBe("conflict");
+    const unvalidated = reading();
+    expect(
+      await keepVersionAgainst(
+        { client: unvalidated as never, driveRoot: DRIVE, session: demo },
+        `${DRIVE}a`,
+        '"a"',
+      ),
+    ).toBe("lost");
+    expect(mocks.saveAppVersion).not.toHaveBeenCalled();
+    const debug = vi.spyOn(console, "debug").mockImplementation(() => undefined);
+    const offline = { readVersion: vi.fn().mockRejectedValue(new TypeError("Failed to fetch")) };
+    expect(
+      await keepVersionAgainst(
+        { client: offline as never, driveRoot: DRIVE, session: demo },
+        `${DRIVE}a`,
+        '"a"',
+      ),
+    ).toBe("lost");
+    expect(debug).toHaveBeenCalled();
+  });
+
+  it("reports a lost copy by file name", () => {
+    expect(() => reportVersionLost(`${DRIVE}notes%20one.txt`)).not.toThrow();
   });
 });
 

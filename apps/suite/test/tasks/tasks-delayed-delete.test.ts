@@ -98,16 +98,29 @@ it("settles every pending delete and waits for its write, failed or not", async 
     async () => {
       await Promise.resolve();
       landed = true;
+      return true;
     },
     vi.fn(),
   );
   queue.schedule("b", vi.fn(), () => Promise.reject(new Error("offline")), vi.fn());
   queue.schedule("c", vi.fn(), vi.fn(), vi.fn());
-  expect(await queue.settle()).toBe(true);
+  // sst-c3af: a failed write (b) or one that reports no deletion (c) is not finished.
+  expect(await queue.settle()).toBe(false);
   expect(landed).toBe(true);
   expect(queue.undo("a")).toBe(false);
   expect(await queue.settle()).toBe(true);
   await queue.finish("a");
+});
+
+it("settle reports a delete that resolved without deleting as unfinished", async () => {
+  for (const outcome of [undefined, false]) {
+    const queue = new DelayedDeletes();
+    queue.schedule("a", vi.fn(), async () => outcome, vi.fn());
+    expect(await queue.settle()).toBe(false);
+  }
+  const queue = new DelayedDeletes();
+  queue.schedule("a", vi.fn(), () => true, vi.fn());
+  expect(await queue.settle()).toBe(true);
 });
 
 it("settle also waits for flushed writes and for deletes scheduled while it waits", async () => {
@@ -118,12 +131,20 @@ it("settle also waits for flushed writes and for deletes scheduled while it wait
     "a",
     vi.fn(),
     () =>
-      new Promise<void>((resolve) => {
+      new Promise<boolean>((resolve) => {
         land = () => {
           order.push("a");
           // A delete confirmed during the wait commits in the same settle.
-          queue.schedule("b", vi.fn(), () => order.push("b"), vi.fn());
-          resolve();
+          queue.schedule(
+            "b",
+            vi.fn(),
+            () => {
+              order.push("b");
+              return true;
+            },
+            vi.fn(),
+          );
+          resolve(true);
         };
       }),
     vi.fn(),

@@ -205,6 +205,13 @@ export interface WorkbookService {
     base: WorkbookVersion,
     options?: { force?: boolean; title?: string; snapshotCurrent?: boolean },
   ): Promise<SaveResult>;
+  /**
+   * Deletes `collab/<instanceId>/` of an own workbook once `workbook.json` names another
+   * instance, as it does after a restore: nothing reads a superseded log, which would otherwise
+   * keep every earlier cell value readable by the sharing audience (sst-kk7a). Refuses the
+   * current instance's log; a missing log is already done.
+   */
+  discardLog?(container: string, instanceId: string): Promise<void>;
   /** Updates only the title in `index.ttl` (If-Match). */
   rename(container: string, title: string, base: WorkbookVersion): Promise<SaveResult>;
   /** New workbook with the same snapshot, titled `title`. */

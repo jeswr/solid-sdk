@@ -10,6 +10,8 @@ import { serializeTurtle, writeRdf } from "../src/apps/docs/lib/model/rdf-io";
 import {
   ImageCleanupBlockedError,
   NoteImageCleanup,
+  OUTBOX_UNKNOWN,
+  outboxWaiting,
   planUnusedNoteImages,
   storedDraftTexts,
 } from "../src/apps/notes/lib/image-cleanup";
@@ -808,7 +810,7 @@ it("checks shared history folders only once and keeps images named there", async
     expect(http.mock.calls.filter(([input]) => input === url)).toHaveLength(1);
 });
 
-it("stops before reading a 2,001st history file", async () => {
+it("stops at a 2,001st history file without reading its body", async () => {
   const { store, override, http } = await fixture();
   const trash = `${POD}.trash/`;
   const files = Array.from({ length: 2001 }, (_, index) => `${trash}entry-${index}`);
@@ -820,10 +822,65 @@ it("stops before reading a 2,001st history file", async () => {
     return undefined;
   });
   await expect(store.imageCleanup.scan()).rejects.toThrow("too much Docs history");
+  // The 2,001st is requested (its media type decides whether it counts), never read.
   expect(http.mock.calls.filter(([url]) => String(url).startsWith(`${trash}entry-`))).toHaveLength(
-    2000,
+    2001,
   );
 });
+
+// sst-d60d N5 / sst-fk8u: pictures, video and sound in Drive's trash never trip the caps.
+it("skips pictures, video and sound in Drive's trash without counting them, but reads SVG", async () => {
+  const { store, override, http } = await fixture();
+  const trash = `${POD}.trash/`;
+  const media = Array.from({ length: 2100 }, (_, index) => `${trash}photo-${index}`);
+  const svg = `${trash}drawing.svg`;
+  const listing = await listingBody(trash, [...media, svg]);
+  const types = ["image/jpeg", "video/mp4", "AUDIO/mpeg", " image/png"];
+  let svgBody = "nothing here";
+  override.mockImplementation(async (url) => {
+    if (url === trash) return new Response(listing, { headers: { "content-type": "text/turtle" } });
+    if (url === svg) return new Response(svgBody, { headers: { "content-type": "image/svg+xml" } });
+    if (url.startsWith(trash)) {
+      const index = Number(url.slice(`${trash}photo-`.length));
+      // A body whose cancellation fails is still skipped.
+      if (index === 0)
+        return new Response(
+          new ReadableStream({
+            cancel() {
+              throw new Error("cancel failed");
+            },
+          }),
+          { headers: { "content-type": "image/png" } },
+        );
+      // Declared over the per-file cap: never read, so no cap applies.
+      return new Response("x", {
+        headers: {
+          "content-type": types[index % types.length] as string,
+          "content-length": String(9 * 1024 * 1024),
+        },
+      });
+    }
+    return undefined;
+  });
+  expect(urls(await store.imageCleanup.scan())).toEqual([IMAGE]);
+  expect(http.mock.calls.filter(([url]) => url === svg)).toHaveLength(1);
+  svgBody = '<svg><image href="bird.png"/></svg>';
+  expect(urls(await store.imageCleanup.scan())).toEqual([]);
+});
+
+it("stops after 20,000 skipped media files in Drive's trash", async () => {
+  const { store, override } = await fixture();
+  const trash = `${POD}.trash/`;
+  const media = Array.from({ length: 20_001 }, (_, index) => `${trash}p${index}`);
+  const listing = await listingBody(trash, media);
+  override.mockImplementation(async (url) => {
+    if (url === trash) return new Response(listing, { headers: { "content-type": "text/turtle" } });
+    if (url.startsWith(trash))
+      return new Response(null, { headers: { "content-type": "image/png" } });
+    return undefined;
+  });
+  await expect(store.imageCleanup.scan()).rejects.toThrow("too much Docs history");
+}, 60_000);
 
 it("blocks cleanup when individually allowed history files exceed 64 MiB together", async () => {
   const { store, override, http } = await fixture();
@@ -874,4 +931,82 @@ it("offers the image when Docs history does not mention it, and fails closed whe
       : undefined,
   );
   await expect(store.imageCleanup.scan()).rejects.toThrow("too much Docs history");
+});
+
+// sst-3nlb: changes waiting in the shell outbox cannot be read, so they protect every image.
+it("blocks while the shell outbox holds a write that may name an image, but not for deletes or media", async () => {
+  const { store, http } = await fixture();
+  const write = { op: "write", url: `${POD}notes/elsewhere.ttl`, contentType: "text/turtle" };
+  const harmless = [
+    { op: "delete", url: `${POD}notes/gone.ttl` },
+    { op: "create", url: `${POD}photos/a.jpg`, contentType: "image/jpeg" },
+    { op: "write", url: "https://other.example/notes/a.ttl", contentType: "text/turtle" },
+  ];
+  await expect(
+    store.imageCleanup.scan(undefined, () => [...harmless, write]),
+  ).rejects.toMatchObject({
+    name: "ImageCleanupBlockedError",
+    message: expect.stringContaining("waiting to be sent"),
+  });
+  const plan = await store.imageCleanup.scan(undefined, () => harmless);
+  expect(plan.images.map(({ url }) => url)).toEqual([IMAGE]);
+  // Untyped waiting creates count as text too.
+  const untyped = { op: "create", url: `${POD}docs/new.ttl` };
+  http.mockClear();
+  await expect(
+    store.imageCleanup.delete(
+      plan,
+      () => true,
+      undefined,
+      () => [untyped],
+    ),
+  ).rejects.toThrow("waiting to be sent");
+  expect(deletes(http)).toEqual([]);
+  // A change queued during the batch keeps the remaining images.
+  let calls = 0;
+  const later = () => (++calls > 1 ? [write] : []);
+  expect(await store.imageCleanup.delete(plan, () => true, undefined, later)).toEqual({
+    deleted: 0,
+    kept: 1,
+    failed: 0,
+  });
+  expect(deletes(http)).toEqual([]);
+});
+
+// M3 (dec16 review): the outbox's list is empty until it has loaded from device storage.
+it("reads the shell outbox only once loaded, and fails closed when it cannot be read", async () => {
+  const write = { op: "write", url: `${POD}notes/a.ttl` };
+  expect(await outboxWaiting(() => null, true)()).toEqual([]);
+  await expect(outboxWaiting(() => undefined, false)()).rejects.toMatchObject({
+    name: "ImageCleanupBlockedError",
+    message: OUTBOX_UNKNOWN,
+  });
+  const failed = Promise.reject(new Error("IndexedDB unavailable"));
+  failed.catch(() => {});
+  const broken = outboxWaiting(() => ({ outbox: { ready: failed, pending: () => [] } }), false);
+  await expect(broken()).rejects.toBeInstanceOf(ImageCleanupBlockedError);
+  let hydrated = false;
+  let load: () => void = () => {};
+  const ready = new Promise<void>((resolve) => {
+    load = resolve;
+  });
+  const loading = outboxWaiting(
+    () => ({ outbox: { ready, pending: () => (hydrated ? [write] : []) } }),
+    false,
+  )();
+  hydrated = true;
+  load();
+  expect(await loading).toEqual([write]);
+
+  const { store, http } = await fixture();
+  await expect(store.imageCleanup.scan(undefined, broken)).rejects.toMatchObject({
+    name: "ImageCleanupBlockedError",
+    message: OUTBOX_UNKNOWN,
+  });
+  const plan = await store.imageCleanup.scan();
+  http.mockClear();
+  await expect(store.imageCleanup.delete(plan, () => true, undefined, broken)).rejects.toThrow(
+    OUTBOX_UNKNOWN,
+  );
+  expect(deletes(http)).toEqual([]);
 });

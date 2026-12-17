@@ -31,6 +31,7 @@ import {
   Skeleton,
   toast,
 } from "@jeswr/suite-ui";
+import { OFFLINE_REASON } from "@jeswr/suite-ui/sync";
 import {
   ArrowDownUp,
   FolderPlus,
@@ -555,6 +556,8 @@ export function FileBrowser(props: FileBrowserProps) {
       }
       case event.key === "." && !mod && !event.altKey && targets.length === 1:
         event.preventDefault();
+        // 04-drive §6: Share needs a connection.
+        if (navigator.onLine === false) return void toast(OFFLINE_REASON);
         return ui.openDialog({ kind: "share", item: targets[0] as DriveItem });
       case (event.key === "Delete" || event.key === "Backspace") && selected.length > 0:
         event.preventDefault();
@@ -1054,7 +1057,14 @@ export function FileBrowser(props: FileBrowserProps) {
               ) : null}
               {columns.includes("shared-by") ? (
                 <td>
-                  <OwnerLabel url={item.url} fallback={new URL(item.url).host} />
+                  {item.announced ? (
+                    // An announced item is requested only when the user opens it (DRV-12):
+                    // owner discovery would tell the sender's server the list was viewed. Opened
+                    // once, it stays sticky like its hydration (views.tsx `announced`).
+                    new URL(item.url).host
+                  ) : (
+                    <OwnerLabel url={item.url} fallback={new URL(item.url).host} />
+                  )}
                 </td>
               ) : null}
               {columns.includes("shared-on") ? <td>{formatModified(item.sharedOn)}</td> : null}

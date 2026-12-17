@@ -332,12 +332,20 @@ function AssigneeField({
               .then(async (saved) => {
                 // Re-picking the current assignee is not a new assignment.
                 if (!saved || !tasks.groupSession || !assignee || assignee === previous) return;
-                const delivered = await announceAssignment(tasks.groupSession, {
-                  assignee,
-                  task: saved.task.id,
-                  tracker: project.tracker.id,
-                  title: saved.task.title ?? view.title,
-                });
+                // A manager tells only people the access rules grant now: `#members` is
+                // writable by every Editor. Others cannot read the rules and rely on it.
+                const granted =
+                  tasks.sharingAvailable && canAnnounce(tasks.groupSession)
+                    ? await tasks.shareAdapter(project).granted(assignee)
+                    : undefined;
+                const delivered =
+                  granted !== false &&
+                  (await announceAssignment(tasks.groupSession, {
+                    assignee,
+                    task: saved.task.id,
+                    tracker: project.tracker.id,
+                    title: saved.task.title ?? view.title,
+                  }));
                 setUndelivered(delivered ? undefined : assignee);
               });
           }}

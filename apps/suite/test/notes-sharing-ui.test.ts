@@ -231,7 +231,9 @@ it("lists only the owner's Notes images and shares them only after the owner's e
       role: "viewer",
     }),
   );
-  expect(change).toHaveBeenCalledExactlyOnceWith(image, bob, "viewer");
+  expect(change).toHaveBeenCalledExactlyOnceWith(image, bob, "viewer", {
+    signal: expect.any(AbortSignal),
+  });
   expect((await adapter.load(docs, new AbortController().signal)).people).not.toContainEqual(
     expect.objectContaining({ webId: bob }),
   );

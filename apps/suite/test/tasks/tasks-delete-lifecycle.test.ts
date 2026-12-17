@@ -136,3 +136,51 @@ it("commits a delete still inside its Undo window before an account switch, and 
   await unmount();
   expect(switching.handlers.size).toBe(0);
 });
+
+it("reports a delete that fails inside the switch bound as unfinished (sst-c3af)", async () => {
+  const pod = new Pod();
+  let failDeletes = false;
+  const fetch: typeof globalThis.fetch = async (input, init) =>
+    failDeletes && init?.method === "DELETE"
+      ? new Response(null, { status: 500 })
+      : pod.fetch(input, init);
+  const session: PodSession = {
+    mode: "demo",
+    webId,
+    displayName: "Alice",
+    storageUrl: storage,
+    fetch,
+    subscribe: () => () => {},
+    reset: async () => {},
+  };
+  let tasks: TasksContextValue | undefined;
+  function Consumer() {
+    tasks = useTasks();
+    return null;
+  }
+  switching.handlers.clear();
+  const { unmount } = await mount(h(TasksProvider, { session, children: h(Consumer) }));
+  await act(async () => {
+    await vi.waitFor(() => expect(tasks?.status).toBe("ready"));
+  });
+  const context = tasks as TasksContextValue;
+  const inbox = context.projects[0];
+  if (!inbox) throw new Error("Missing Inbox");
+  await act(async () => {
+    await context.loadTasks(inbox);
+    await context.createTask(inbox, { title: "Delete that fails" });
+  });
+  const view = context.cache.getSnapshot().views[0];
+  if (!view) throw new Error("Missing task");
+  await act(() => deleteTask(view, context));
+  failDeletes = true;
+  const [handler] = switching.handlers;
+  let settled: unknown;
+  await act(async () => {
+    settled = await handler?.({ webId, storageUrl: storage });
+  });
+  // The switch shows the unfinished notice instead of treating the failure as done.
+  expect(settled).toBe(false);
+  expect(pod.files.has(view.url)).toBe(true);
+  await unmount();
+});

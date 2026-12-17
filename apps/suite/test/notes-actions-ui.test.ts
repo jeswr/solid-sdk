@@ -25,6 +25,8 @@ const mocks = vi.hoisted(() => ({
     },
     destinations: [] as string[],
     openFailures: 0,
+    /** Whether the Docs audience is within the note's (sst-37f3). */
+    within: false as boolean,
   },
   editor: undefined as Editor | undefined,
 }));
@@ -62,6 +64,9 @@ vi.mock("@jeswr/storage-client", async (original) => ({
 vi.mock("@jeswr/pod-access", async (original) => ({
   ...(await original<typeof import("@jeswr/pod-access")>()),
   checkOwnerOnly: async () => mocks.owner.note,
+  checkOwnerOnlyAuto: async () => mocks.owner.note,
+  checkAudienceWithin: async () =>
+    mocks.owner.within ? { within: true } : { within: false, reason: "wider" },
   createOwnerOnlyDestinationVerifier: () => async (url: string) => {
     mocks.owner.destinations.push(url);
     return mocks.owner.destination;
@@ -140,6 +145,7 @@ beforeEach(() => {
   mocks.owner.note = { private: true };
   mocks.owner.destinations = [];
   mocks.owner.openFailures = 0;
+  mocks.owner.within = false;
   mocks.createDoc.mockReset();
   localStorage.clear();
   const save = vi.fn(async (baseline, input) => ({ ...baseline, ...input, etag: '"v2"' }));
@@ -891,6 +897,24 @@ it("refuses a note shared with specific people when Docs is not owner-only (N2)"
   expect(mocks.toast.error).toHaveBeenCalledWith(
     expect.stringContaining("can't be confirmed as private"),
   );
+});
+
+it("copies a note shared with specific people into a Docs folder within its audience (sst-37f3)", async () => {
+  mocks.createDoc.mockResolvedValue(createdDocument());
+  mocks.context.attempt = (work: () => Promise<unknown>) => {
+    void work();
+  };
+  mocks.owner.destination = false;
+  mocks.owner.confirmed = false;
+  mocks.owner.within = true;
+  mocks.owner.note = {
+    private: false,
+    reasons: [{ reason: "non-owner", subject: "agent", modes: ["read"] }],
+  };
+  await mount(h(NoteDialog, { note: note() }));
+  await openDocs("Copy to Docs");
+  expect(mocks.createDoc).toHaveBeenCalledOnce();
+  expect(mocks.toast.error).not.toHaveBeenCalled();
 });
 
 it("refuses Move to Docs when the written copy cannot be confirmed private, keeping the note (sst-yavk)", async () => {

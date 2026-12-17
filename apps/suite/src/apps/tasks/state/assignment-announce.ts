@@ -9,6 +9,13 @@
  * the session's credential-free `publicFetch` (as profile reads do): LDN inboxes accept
  * public appends, and no session token reaches another origin. Sessions without one never
  * announce.
+ *
+ * Discovery and delivery deliberately share that one fetch (sst-pbcm review). An authenticated
+ * delivery leg would send the session's access token and a DPoP proof to whatever inbox the
+ * recipient's profile names, on any origin, for no gain on servers whose inboxes accept public
+ * appends; the recipient cannot trust the `as:actor` of an unauthenticated notice either way.
+ * The SDK client keeps its SSRF guards (HTTPS only, no redirects, bounded bodies and time) on
+ * both legs.
  */
 import { assignmentAnnounce, createNotify, type Notify } from "@jeswr/pod-access/notify";
 import type { PodSession } from "@/lib/session/types";

@@ -13,6 +13,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuShortcut,
   DropdownMenuTrigger,
+  PodMeter,
   toast,
 } from "@jeswr/suite-ui";
 import {
@@ -34,7 +35,6 @@ import { useState } from "react";
 import { ExtensionSessionError } from "../../../lib/session/extension-pod-session";
 import { usePodSessionState } from "../../../lib/session/pod-session";
 import { nameOf } from "../lib/client/client";
-import { formatFileSize } from "../lib/files";
 import { hrefFor } from "../lib/files/urls";
 import { useDrive } from "../state/drive-context";
 import { changeSaved, resolveShortcut, useSavedItems } from "../state/saved-items";
@@ -220,9 +220,12 @@ export function DriveSidebar({
               </Button>
             </>
           ) : usage === undefined ? (
-            "Measuring usage…"
+            // 04-drive §5.6: "Calculating…" until the walk resolves; the list never waits on it.
+            <PodMeter state={{ status: "loading" }} />
           ) : (
-            `${formatUsage(usage)} used`
+            // No storage reports a quota yet (caps.quota), so PodMeter says "X used (no limit
+            // reported)"; with a quota it would say "X of Y used".
+            <PodMeter used={Math.max(0, Math.round(usage))} />
           )}
         </div>
         {session.mode === "demo" ? (
@@ -275,8 +278,4 @@ export function DriveSidebar({
       </div>
     </div>
   );
-}
-
-function formatUsage(bytes: number): string {
-  return formatFileSize(Math.max(0, Math.round(bytes)));
 }

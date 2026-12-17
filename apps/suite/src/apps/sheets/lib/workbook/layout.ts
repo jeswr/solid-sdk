@@ -105,6 +105,35 @@ export async function storageVerdict(
   }
 }
 
+/** The deepest owner pod path (in segments) a shared-workbook link may name. */
+export const OWNER_MAX_SEGMENTS = 8;
+
+/**
+ * storageVerdict for a shared workbook's owner pod, tightened for private pod roots
+ * (sst-57a3). When the owner pod gives no typed answer, each container between the origin
+ * root and the owner pod is asked too: storages never overlap (Solid Protocol §4.1), so an
+ * ancestor that says it is a pim:Storage means the owner pod is only a folder inside it, and the
+ * link is refused (false). The origin root itself is not asked, since some servers mark `/` as a
+ * storage above their per-user pods. Otherwise the answer stays undefined (the depth rule).
+ * An owner path of more than OWNER_MAX_SEGMENTS segments is refused (false) unasked.
+ */
+export async function ownerStorageVerdict(
+  owner: string,
+  fetch: typeof globalThis.fetch,
+): Promise<boolean | undefined> {
+  // A link-supplied owner path deeper than OWNER_MAX_SEGMENTS is refused before any
+  // request, so a crafted link cannot make the browser send hundreds of probes (review L3).
+  if (new URL(owner).pathname.split("/").filter(Boolean).length > OWNER_MAX_SEGMENTS) return false;
+  const verdict = await storageVerdict(owner, fetch);
+  if (verdict !== undefined) return verdict;
+  const origin = new URL("/", owner).href;
+  for (let parent = new URL("../", owner).href; parent !== origin; ) {
+    if (await storageVerdict(parent, fetch)) return false;
+    parent = new URL("../", parent).href;
+  }
+  return undefined;
+}
+
 /** The two authoritative files read by openShared. Derived sheets and comments need no grant. */
 export function sharedWorkbookFiles(container: string) {
   const { index, snapshot } = workbookLayout(container);

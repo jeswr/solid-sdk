@@ -116,6 +116,7 @@ export default defineConfig({
         "src/apps/sheets/lib/sharing.ts",
         "src/apps/sheets/lib/routes.ts",
         "src/shell/share/verified-wac-adapter.ts",
+        "src/shell/share/dependent-adapter.ts",
         "src/apps/sheets/hooks/use-workbook.ts",
         "src/apps/sheets/lib/engine/**/*.ts",
         "src/apps/sheets/lib/hyperlinks.ts",

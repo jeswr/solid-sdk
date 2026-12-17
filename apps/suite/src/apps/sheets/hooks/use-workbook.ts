@@ -167,10 +167,16 @@ export function useWorkbook(container: string) {
     restore: async (snapshot: Snapshot, loaded?: SnapshotSaved) => {
       if (!writer.current || writer.current.workbook.readOnly)
         throw new Error("Write access required");
+      const previous = writer.current.workbook.snapshot.id;
       await writer.current.restore(snapshot);
       // The restore is published. A failed reload must not report it as failed: the
       // caller remounts onto the writer's snapshot, which is the restored workbook.
       await reload(loaded).catch(() => undefined);
+      // The superseded co-editing log is never read again: delete it, best effort, so its
+      // earlier cell values stop being readable by the sharing audience (sst-kk7a). Other
+      // open clients check currency before touching their log, so they retire, not fail.
+      if (typeof previous === "string" && previous !== snapshot.id)
+        void service.discardLog?.(container, previous).catch(() => undefined);
     },
     retry: (force = false) => writer.current?.retry(force),
     flush: () => writer.current?.flush(),
