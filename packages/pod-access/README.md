@@ -1434,9 +1434,17 @@ provenance is `unverifiable` with a `reason`: all its granted modes count as exc
 keep the granted modes, their classes and the decision time, but not what each class asked (nor
 which projection produced it), so the old-or-current match and `allowedRole` rest on the request
 as it reads at audit time. The audit therefore trusts a request only while nobody but the owner
-holds Write, Append or Control on it, or Write or Control on its container (which could delete and
-recreate it); otherwise, or when that access cannot be read, the record is `unverifiable` with
-`reason: 'request-writable'`. A request the owner rewrote is still trusted. A grant or receipt
+holds Write, Append or Control on it, Write or Control on its container (which could delete and
+recreate it), or Control at any scope in an ACL the access walk reads, and no ACL on that walk
+holds an `acl:` rule without `rdf:type acl:Authorization`; otherwise, or when that access cannot
+be read, the record is `unverifiable` with `reason: 'request-writable'`. Access today says nothing
+about the past: a request the owner deleted and an agent with Append on the inbox re-created at
+the same URL reads as owner-only. So the request must also be no newer than the decision: its
+`Last-Modified` must not be later than the decision record's own `Last-Modified` (both server
+times; `decide()` writes the record after the request's Approved status). A later, missing or
+unparsable time makes the record `unverifiable` with `reason: 'request-changed'`, including a
+request the owner edited after deciding and an approval still `approving` whose request has moved
+to Approving. The remaining assumption is that the server's timestamps are honest and monotonic. A grant or receipt
 record that cannot be read makes only its own approval `unverifiable` (`grant-unreadable`). Grant
 and receipt records marked revoked are reported (`revoked: true`) and add nothing to
 `narrowTo`. The audit changes no access. Applying a narrowing (with `removeGrant` and

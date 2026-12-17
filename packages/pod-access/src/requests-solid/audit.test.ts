@@ -269,6 +269,12 @@ describe("auditClassApprovals (sst-2b0c)", () => {
       status: "unverifiable",
       reason: "request-changed",
     });
+    // Even when no newer than the record, a request that matches neither projection is changed.
+    changed.pod.seed(changed.url, changed.pod.body(changed.url) as string);
+    expect((await auditClassApprovals(opts(changed.pod))).findings[0]).toMatchObject({
+      status: "unverifiable",
+      reason: "request-changed",
+    });
 
     const unreadable = await legacyApproval();
     unreadable.pod.seed(REQUEST, `<${REQUEST}> a <${ODRL.Offer}> .`);
@@ -289,9 +295,16 @@ describe("auditClassApprovals (sst-2b0c)", () => {
     `<#owner> a <${ACL.Authorization}>; <${ACL.agent}> <${OWNER}>; <${ACL.accessTo}> <${REQUEST}>; <${ACL.mode}> <${ACL.Read}>, <${ACL.Write}>, <${ACL.Control}> .\n${extra}`;
 
   it("reports an approval unverifiable while anyone but the owner can change its request", async () => {
-    const { pod } = await legacyApproval();
+    const { pod, url } = await legacyApproval();
     pod.seed(REQUEST, await offer(Rewritten, [CONTACTS_CLASS, CALENDAR]));
-    // Owner-only, the rewritten request is trusted: only the owner could have rewritten it.
+    // Rewritten after the decision: whoever wrote it, it is not the request that was decided
+    // (dec16 delta review N1). Owner-only access today does not make it trusted.
+    expect((await auditClassApprovals(opts(pod))).findings[0]).toMatchObject({
+      status: "unverifiable",
+      reason: "request-changed",
+    });
+    // Written before the record's last write, owner-only, it is trusted.
+    pod.seed(url, pod.body(url) as string);
     const trusted = (await auditClassApprovals(opts(pod))).findings[0];
     expect(trusted).toMatchObject({ status: "unaffected", legacy: false });
     const grants = [
@@ -325,7 +338,8 @@ describe("auditClassApprovals (sst-2b0c)", () => {
     expect((await auditClassApprovals(opts(pod))).findings[0]).toMatchObject({
       reason: "request-writable",
     });
-    // A public Append on the inbox only creates new notifications: the request stays trusted.
+    // A public Append on the inbox only creates new notifications: a request no newer than the
+    // record stays trusted (one re-created at the same URL is newer: see the next test).
     pod.seed(
       `${INBOX}.acl`,
       (pod.body(`${INBOX}.acl`) as string).replace(
@@ -336,6 +350,103 @@ describe("auditClassApprovals (sst-2b0c)", () => {
     expect((await auditClassApprovals(opts(pod))).findings[0]).toMatchObject({
       status: "unaffected",
     });
+  });
+
+  it("reports a widened approval unverifiable once its request is deleted and re-created at its old URL (dec16 delta N1)", async () => {
+    const { pod } = await legacyApproval();
+    // The usual LDN inbox: the owner holds everything, the public may only append.
+    pod.seed(
+      `${INBOX}.acl`,
+      `<#owner> a <${ACL.Authorization}>; <${ACL.agent}> <${OWNER}>; <${ACL.accessTo}> <${INBOX}>; <${ACL.default}> <${INBOX}>; <${ACL.mode}> <${ACL.Read}>, <${ACL.Write}>, <${ACL.Control}> .
+<#public> a <${ACL.Authorization}>; <${ACL.agentClass}> <http://xmlns.com/foaf/0.1/Agent>; <${ACL.accessTo}> <${INBOX}>; <${ACL.mode}> <${ACL.Append}> .`,
+    );
+    // 1. The legacy approval is found.
+    const [first] = (await auditClassApprovals(opts(pod))).findings;
+    expect(first).toMatchObject({ status: "widened", legacy: true });
+    expect(first?.targets.map((t) => t.allowedRole)).toEqual(["viewer", "viewer", null]);
+    // 2. The owner deletes the processed notification.
+    pod.delete(REQUEST);
+    expect((await auditClassApprovals(opts(pod))).findings[0]).toMatchObject({
+      status: "unverifiable",
+      reason: "request-missing",
+    });
+    // 3. The requester posts a new notification to the same URL asking what the old rule spread.
+    // Before the fix this read `unaffected`, legacy: false, Editor allowed and kept everywhere.
+    pod.seed(REQUEST, await offer(Rewritten, [CONTACTS_CLASS, CALENDAR]));
+    const [finding] = (await auditClassApprovals(opts(pod))).findings;
+    expect(finding).toMatchObject({
+      status: "unverifiable",
+      reason: "request-changed",
+      requester: REQUESTER,
+    });
+    expect(finding?.targets.map((t) => [t.url, t.allowedRole, t.narrowTo, t.status])).toEqual([
+      [ALICE, null, null, "widened"],
+      [CAROL, null, null, "widened"],
+      [REPORT, null, null, "widened"],
+    ]);
+  });
+
+  it("reports an approval unverifiable when the server shows no usable modification time", async () => {
+    const { pod, url } = await legacyApproval();
+    // Without a time on either side, or with one that does not parse, nothing shows the request
+    // predates the decision.
+    for (const [target, value] of [
+      [REQUEST, null],
+      [url, null],
+      [REQUEST, "yesterday"],
+      [url, "not a date"],
+    ] as const) {
+      const fetchFn: typeof fetch = async (input, init) => {
+        const response = await pod.fetch(input, init);
+        if (String(input) !== target || (init?.method ?? "GET") !== "GET") return response;
+        const headers = new Headers(response.headers);
+        if (value === null) headers.delete("last-modified");
+        else headers.set("last-modified", value);
+        return new Response(await response.text(), { status: response.status, headers });
+      };
+      expect(
+        (await auditClassApprovals({ ...opts(pod), fetch: fetchFn })).findings[0],
+      ).toMatchObject({ status: "unverifiable", reason: "request-changed" });
+    }
+    // With the times intact, the request predates the record.
+    expect((await auditClassApprovals(opts(pod))).findings[0]?.status).toBe("widened");
+  });
+
+  it("reports an approval unverifiable when a non-owner holds Control on an ancestor or a rule is untyped (dec16 delta N3)", async () => {
+    const rootAcl = (extra: string) =>
+      `<#owner> a <${ACL.Authorization}>; <${ACL.agent}> <${OWNER}>; <${ACL.accessTo}> <${POD}>; <${ACL.default}> <${POD}>; <${ACL.mode}> <${ACL.Read}>, <${ACL.Write}>, <${ACL.Control}> .\n${extra}`;
+    for (const extra of [
+      // Control on the root itself only: it can rewrite the root ACL to reach the request.
+      `<#req> a <${ACL.Authorization}>; <${ACL.agent}> <${REQUESTER}>; <${ACL.accessTo}> <${POD}>; <${ACL.mode}> <${ACL.Control}> .`,
+      `<#grp> a <${ACL.Authorization}>; <${ACL.agentGroup}> <${POD}groups#g>; <${ACL.accessTo}> <${POD}>; <${ACL.mode}> <${ACL.Control}> .`,
+      `<#pub> a <${ACL.Authorization}>; <${ACL.agentClass}> <http://xmlns.com/foaf/0.1/Agent>; <${ACL.accessTo}> <${POD}>; <${ACL.mode}> <${ACL.Control}> .`,
+      // No rdf:type: ignored by the roles reader, honoured by a lenient server.
+      `<#untyped> <${ACL.agent}> <${REQUESTER}>; <${ACL.default}> <${POD}>; <${ACL.mode}> <${ACL.Write}> .`,
+    ]) {
+      const { pod } = await legacyApproval();
+      pod.seed(`${POD}.acl`, rootAcl(extra));
+      expect((await auditClassApprovals(opts(pod))).findings[0]).toMatchObject({
+        status: "unverifiable",
+        reason: "request-writable",
+      });
+    }
+    // An inbox ACL of untyped rules only shows no access model at all.
+    const { pod } = await legacyApproval();
+    pod.seed(
+      `${INBOX}.acl`,
+      `<#untyped> <${ACL.agent}> <${OWNER}>; <${ACL.accessTo}> <${INBOX}>; <${ACL.mode}> <${ACL.Read}> .`,
+    );
+    expect((await auditClassApprovals(opts(pod))).findings[0]).toMatchObject({
+      reason: "request-writable",
+    });
+    // The owner's own Control rules, however many, change nothing.
+    pod.seed(
+      `${INBOX}.acl`,
+      `<#a> a <${ACL.Authorization}>; <${ACL.agent}> <${OWNER}>; <${ACL.accessTo}> <${INBOX}>; <${ACL.default}> <${INBOX}>; <${ACL.mode}> <${ACL.Read}>, <${ACL.Write}>, <${ACL.Control}> .
+<#b> a <${ACL.Authorization}>; <${ACL.agent}> <${OWNER}>; <${ACL.accessTo}> <${INBOX}>; <${ACL.mode}> <${ACL.Control}> .
+<#c> a <${ACL.Authorization}>; <${ACL.agentClass}> <http://xmlns.com/foaf/0.1/Agent>; <${ACL.accessTo}> <${INBOX}>; <${ACL.mode}> <${ACL.Append}> .`,
+    );
+    expect((await auditClassApprovals(opts(pod))).findings[0]?.status).toBe("widened");
   });
 
   it("reports the reviewer's widened approval unverifiable once the requester can rewrite it", async () => {
