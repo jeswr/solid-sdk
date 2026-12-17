@@ -108,7 +108,8 @@ of Answerable Decision Semantics). CORE-C-1c gives the order a gate run keeps.
 | Accountability | `evidence` |
 
 The support part of the outbound mandate check (CORE-OUT-15) records its verdicts under
-`fitness` at the outbound gate. Checks that a profile adds keep their own identifiers:
+`fitness` at the outbound gate, except where they turn on a person's approval under RL-8:
+those are recorded under `limits-approval`. Checks that a profile adds keep their own identifiers:
 `P1` to `P8` and `receipt` for settlement.
 
 ## 3. Where the lines are

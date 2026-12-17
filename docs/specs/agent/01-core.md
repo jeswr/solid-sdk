@@ -278,8 +278,8 @@ on.
   field of CORE-M-2 or CORE-M-3, fails as any message does, with the code for that
   failure. A message that is not eligible, because the configuration does not list its
   kind or because it names or carries what CORE-M-13 forbids, is refused with
-  `unsigned-not-allowed`. An eligible request outside its time window is refused with
-  `expired`. One meant for another agent is refused with the code for that. One that
+  `unsigned-not-allowed`. An eligible request meant for another agent is refused with
+  `wrong-audience`. One outside its time window is refused with `expired`. One that
   reuses an identifier with different content is refused with `replay-conflict`. A
   conformance test asserts `expired` for a public request that is late and otherwise
   eligible, and `unsigned-not-allowed` for a late request of a kind that is not listed.
@@ -712,16 +712,19 @@ registry: `unsigned-public-request`, in the Pass group, with the IRI
 `https://answerableagents.org/ns/reason-codes/unsigned-public-request` (MW-1a). It means that a message with
 no proof was accepted as a public request under CORE-E-1a: its form, time window, audience
 and identifier were checked, and nothing was established about its sender or about
-alteration on the way. The published registry, message context version 1 and `public-read/0.1` are fixed and are
-not edited. The code joins the table in the next version of the registry, with the next
-version of the message context that defines it (CORE-X-2a) and a public read
-configuration, `public-read/0.2`, that pins both. The requirement of CORE-E-1a to record
-this code binds under a configuration that pins a registry and a context that define it.
-Under `public-read/0.1` no code the pinned context defines says what CORE-E-1a requires,
-so no implementation can meet that part of CORE-E-1a under that version. An
-implementation there records the code its pinned context gives, and its claim says that
-the recording rule of CORE-E-1a is not met (CF-10). The rest of CORE-E-1a applies under
-every version.
+alteration on the way. The published registry (`reason-codes/0.1`) and `public-read/0.1`
+are fixed and are not edited. The code joins the table in the next version of the
+registry, and a public read configuration, `public-read/0.2`, pins that version. Codes of
+the Pass group are recorded and never sent (CORE-X-2a, CORE-X-4), so no version of the
+message context needs to define it: the message context defines no Pass code today, and
+`intact` is recorded without it. The requirement of CORE-E-1a to record this code binds
+under a configuration that pins a registry version that lists it. Under `public-read/0.1`
+the pinned registry has no code that says what CORE-E-1a requires, so no implementation
+can meet that part of CORE-E-1a under that version. An implementation there records the
+nearest code its pinned registry gives, and its claim says that the recording rule of
+CORE-E-1a is not met (CF-10). The rest of CORE-E-1a applies under every version. The
+code's IRI sits beside the IRIs of the group concepts, such as
+`https://answerableagents.org/ns/reason-codes/pass`; a code is never given a group's name.
 
 A question that is established carries a code from the Pass group, so that every entry in
 the record has a reason code (CORE-R-2). The codes in the last group are the only ones a

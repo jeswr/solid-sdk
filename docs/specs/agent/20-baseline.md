@@ -69,9 +69,10 @@ service answers it only from what its description offers to everyone (DA-18).
   baseline configuration lists no
   kind: under `baseline/0.1` every message carries a proof.
   Two things about `public-read/0.1` are known gaps, and a claim under it says so
-  (CF-10). The registry and the message context it pins do not define
-  `unsigned-public-request`, so the recording rule of CORE-E-1a cannot be met under this
-  version. The code is to be pinned by `public-read/0.2`, and `public-read/0.1` is not
+  (CF-10). The registry version it pins does not list `unsigned-public-request`, so the
+  recording rule of CORE-E-1a cannot be met under this version. The code is recorded and
+  never sent, so it needs no new message context; it is to be pinned through the next
+  registry version by `public-read/0.2`, and `public-read/0.1` is not
   edited (Answerable Core, section 9). And the `direct-http` binding of the reference
   implementation rejects every message without a proof, so it does not yet carry a
   public request.

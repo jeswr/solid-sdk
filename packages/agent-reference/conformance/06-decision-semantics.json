@@ -188,7 +188,7 @@
       ],
       "traces": ["mortgage-replay--baseline.json"],
       "reasons": ["replay-conflict"],
-      "note": "An exact redelivery is reported as a duplicate and returns the first reply without a second evaluation, and changed content under a seen identifier fails with replay-conflict, but no test covers a redelivery while the first evaluation is held or after the window has closed, the replay key is not shown to be scoped to the sender, and no trace records the outbound gate run for a reply that is sent again."
+      "note": "An exact redelivery is reported as a duplicate and returns the first reply without a second evaluation, and changed content under a seen identifier fails with replay-conflict, but no test covers a redelivery while the first evaluation is held or after the window has closed, the replay key is not shown to be scoped to the sender, and no trace records the outbound gate run for a reply that is sent again; the inbound gate checks the proof, then the audience, then the time window, and the runtime checks the replay key after them, which is the order the clause states, but no test asserts that order."
     },
     {
       "id": "CORE-IN-3",
@@ -786,10 +786,11 @@
         "discharge-letter--baseline.json",
         "insurance-claim-photos--branch-1--baseline.json",
         "mortgage-main--mirror-unreachable--accountability-pod-mirror.json",
-        "incident-notice--branch-1--baseline.json"
+        "incident-notice--branch-1--baseline.json",
+        "introduction--branch-1--baseline.json"
       ],
       "reasons": ["structured-form-required"],
-      "note": "The outbound gate records the support verdict under fitness and stops with a request for structured evidence, but published runs also record ask-more for a wait on the record store (record-unavailable) and for a missed acknowledgement (result-uncertain), and the payment path can end in ask-more from a settlement check; no test walks the six branches of the support part in order, and the cited insurance branch records the request for structured evidence at events 41 to 42 without showing it answered."
+      "note": "The outbound gate records the support verdict under fitness and stops with a request for structured evidence, but published runs also record ask-more for a wait on the record store (record-unavailable) and for a missed acknowledgement (result-uncertain), and the payment path can end in ask-more from a settlement check; no test walks the six branches of the support part in order, and the cited insurance branch records the request for structured evidence at events 41 to 42 without showing it answered; the RL-8 hold of branch 3 is recorded under limits-approval with method-not-accepted (introduction--branch-1--baseline.json, events 21 to 23), as the clause says, and no published outbound fitness verdict is pass, which branch 1 allows."
     }
   ]
 }

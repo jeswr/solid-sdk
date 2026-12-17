@@ -148,6 +148,11 @@ on stage 4 alone. Every other stage applies unchanged: the limits, the pinned co
 the defined names and the shape of the root for its kind. A document with no proof that
 is not a public request fails at stage 5 or 7 with `unsigned-not-allowed`.
 
+The table covers reading. The other integrity checks of a message, its audience, its time
+window and its replay key, come after the proof, in the order CORE-IN-2a of
+[Answerable Decision Semantics](06-decision-semantics.md) gives: audience, then time
+window, then replay key.
+
 - **MW-10. Pinned contexts only.** The reader accepts a fixed list of contexts: this
   design's, Verifiable Credentials 2.0, Data Integrity, and the ODRL terms it uses. Each
   is a file the reader ships, checked against a digest written into the reader. Any other

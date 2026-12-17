@@ -202,7 +202,7 @@ because the gate records no `decision` and no verdict for it.
 
   | Phase | Inbound check ids | Outbound check ids |
   |---|---|---|
-  | 1 | `integrity` | `mandate`, and `fitness` for the support part (CORE-OUT-15) |
+  | 1 | `integrity` | `mandate`, and `fitness` for the support part (CORE-OUT-15, branches 4 to 6) |
   | 2 | `source` | `recipient` |
   | 3 | `authority` | `disclosure`, `data-terms` (action stage) |
   | 4 | `terms` | `limits-approval` |
@@ -305,10 +305,11 @@ rules. Deciding to accept an issuer is validation, not verification.
   is the digest of the whole document in the canonical form of the configuration's
   authenticity profile. Two deliveries are identical when the replay key and that digest
   are equal. The proof value is not compared, and a copy written out again in a form
-  MW-16 allows is identical. The time window is checked first, then the proof where there
-  is one, then the replay key: a delivery outside its window fails with `expired` whether
-  or not it is identical, and a delivery whose proof does not verify fails as any message
-  does and is not a retry. There are three cases.
+  MW-16 allows is identical. The proof is checked first where there is one, then the
+  audience, then the time window, then the replay key: a delivery whose proof does not
+  verify fails as any message does and is not a retry, a delivery meant for another agent
+  fails with `wrong-audience`, and a delivery outside its window fails with `expired`
+  whether or not it is identical. There are three cases.
   1. *First delivery.* The identifier has not been seen. The message is evaluated.
   2. *Identical retry.* The replay key has been seen and the digest is the same. The
      message is not evaluated again. The inbound gate gives no verdict and no outcome for
@@ -640,9 +641,12 @@ CORE-OUT-7. A prohibition still stops the action.
 
 - **CORE-OUT-15. Support, and asking for it.** The mandate check has a support part. It
   asks whether every claim the action depends on is admitted, or is covered for this action
-  under RL-8. It runs with the first part of the mandate check, and a trace records its
-  verdicts under the check id `fitness` at the outbound gate. For each claim the action depends on, the
-  support part takes the first of these branches that applies.
+  under RL-8. It runs with the first part of the mandate check. A trace records the
+  verdicts of branches 4 to 6 below under the check id `fitness` at the outbound gate, in
+  phase 1 of CORE-C-1c. The verdicts of branches 2 and 3 turn on a person's approval, and
+  a trace records them under `limits-approval`, with the step-up authorization of
+  CORE-OUT-7, in phase 4. Branch 1 MAY give no recorded verdict. For each claim the action
+  depends on, the support part takes the first of these branches that applies.
   1. *Admitted.* The claim is admitted and still fit. The verdict is `pass`.
   2. *Approved under RL-8.* The claim is not admitted, and an approval that CORE-OUT-7
      accepts covers this exact action and names the statement. The verdict is `pass`

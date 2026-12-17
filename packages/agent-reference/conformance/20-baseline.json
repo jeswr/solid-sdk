@@ -214,7 +214,7 @@
       "tests": ["test/anonymous.test.ts", "test/runtime-graph-ingress.test.ts"],
       "traces": ["mortgage-main--baseline.json", "mortgage-main--identity-anonymous.json"],
       "reasons": [],
-      "note": "The public read configuration lists describe and invoke as the kinds that may arrive without a proof and the baseline lists none, but the published configuration description does not state the list, the integrity result is recorded as intact because the pinned registry and context lack unsigned-public-request, and the direct-http binding rejects every message without a proof."
+      "note": "The public read configuration lists describe and invoke as the kinds that may arrive without a proof and the baseline lists none, but the published configuration description does not state the list, the integrity result is recorded as intact because the registry version public-read/0.1 pins lacks unsigned-public-request (a recorded Pass code needs no message context), and the direct-http binding rejects every message without a proof."
     }
   ]
 }
