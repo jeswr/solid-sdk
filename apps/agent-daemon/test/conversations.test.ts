@@ -1019,7 +1019,7 @@ it("stops renewing a failing turn's budget after MAX_WINDOWS, bounding model cal
   h.converse.mockRejectedValue(new Error("bug"));
   await h.turn(0, "Hello");
   const w = watcher(h, { now: () => clock });
-  for (let window = 0; window < MAX_WINDOWS + 3; window++) {
+  for (let round = 0; round < MAX_WINDOWS + 3; round++) {
     for (let i = 0; i < MAX_ATTEMPTS + 2; i++) await w.pass();
     clock += RECHECK_MS;
   }
