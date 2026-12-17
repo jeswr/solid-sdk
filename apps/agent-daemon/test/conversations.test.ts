@@ -37,6 +37,7 @@ import {
   createConversationWatcher,
   MAX_ATTEMPTS,
   MAX_CONVERSATIONS_PER_PASS,
+  MAX_WINDOWS,
   MODIFIED_MARGIN_MS,
   parseCommand,
   RECHECK_MS,
@@ -1010,6 +1011,38 @@ it("renews a spent failure budget after RECHECK_MS, auditing the give-up once pe
   clock += RECHECK_MS;
   await w.pass();
   expect((await h.turns()).map((t) => t.text)).toEqual(["Hello", "Back."]);
+});
+
+it("stops renewing a failing turn's budget after MAX_WINDOWS, bounding model calls", async () => {
+  const h = harness();
+  let clock = AT;
+  h.converse.mockRejectedValue(new Error("bug"));
+  await h.turn(0, "Hello");
+  const w = watcher(h, { now: () => clock });
+  for (let window = 0; window < MAX_WINDOWS + 3; window++) {
+    for (let i = 0; i < MAX_ATTEMPTS + 2; i++) await w.pass();
+    clock += RECHECK_MS;
+  }
+  expect(h.converse).toHaveBeenCalledTimes(MAX_ATTEMPTS * MAX_WINDOWS);
+  // A new owner turn has its own budget.
+  h.converse.mockResolvedValue({ reply: "Back.", proposals: [], calls: [] });
+  await h.turn(1, "Are you there?");
+  await w.pass();
+  expect((await h.turns()).map((t) => t.text)).toEqual(["Hello", "Are you there?", "Back."]);
+});
+
+it("audits the model calls when the model's output fails validation", async () => {
+  const h = harness();
+  h.converse.mockResolvedValue({
+    reply: "Here.",
+    proposals: [{ ...sendProposal, intent: "not an intent" } as never],
+    calls: [call("bad")],
+  });
+  await h.turn(0, "Hello");
+  const w = watcher(h);
+  await w.pass();
+  expect(w.options.recordCalls).toHaveBeenCalledWith([call("bad")], expect.anything());
+  expect(await h.turns()).toHaveLength(1);
 });
 
 it("renews a spent listing budget after RECHECK_MS, so a conversation is not silenced", async () => {

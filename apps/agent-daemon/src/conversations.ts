@@ -33,6 +33,12 @@ const MAX_RESERVATIONS = 5;
 /** Conversations whose turns are listed in one pass; the rest wait for the next pass. */
 export const MAX_CONVERSATIONS_PER_PASS = 32;
 /**
+ * Failure windows per owner turn (or conversation listing) in this process. After the last one
+ * is spent the key stays spent until a new owner turn or a restart, so a turn that always fails
+ * costs at most MAX_ATTEMPTS * MAX_WINDOWS model calls.
+ */
+export const MAX_WINDOWS = 4;
+/**
  * A settled conversation is listed again after this long even if its container looks unchanged,
  * and a spent failure budget is renewed this long after its first failure.
  */
@@ -118,13 +124,19 @@ export function createConversationWatcher(o: ConversationWatcherOptions) {
    * Failed attempts per owner turn (or per conversation listing) in this process, and when the
    * first of them happened: the budget is renewed RECHECK_MS later.
    */
-  const failures = new Map<string, { count: number; since: number }>();
-  /** The current failure window of `key`, forgetting one that has expired. */
+  const failures = new Map<string, { count: number; since: number; windows: number }>();
+  /**
+   * The current failure window of `key`. An expired window opens the next one, until
+   * MAX_WINDOWS have been spent; the last one never expires in this process.
+   */
   const budget = (key: string, at: number) => {
     const current = failures.get(key);
-    if (current && at - current.since < RECHECK_MS) return current;
-    failures.delete(key);
-    return undefined;
+    if (!current) return undefined;
+    if (at - current.since < RECHECK_MS || current.windows + 1 >= MAX_WINDOWS) return current;
+    current.windows++;
+    current.count = 0;
+    current.since = at;
+    return current;
   };
   const spent = (key: string, at: number) => (budget(key, at)?.count ?? 0) >= MAX_ATTEMPTS;
   /** Conversations checked in this process, for the order of unchanged ones. */
@@ -297,21 +309,27 @@ export function createConversationWatcher(o: ConversationWatcherOptions) {
         text = generated.reply;
       }
       const calls = generated?.calls ?? [];
-      result = checkedProposalResult({
-        calls,
-        proposals: (generated?.proposals ?? []).map((untrusted) =>
-          podRecordSchema.parse({
-            ...untrusted,
-            type: "action-proposal",
-            id: o.workspace.proposalLocation(untrusted.id),
-            state: "proposed",
-            wasGeneratedBy:
-              calls.find((call) => call.id === untrusted.wasGeneratedBy)?.id ??
-              `urn:sha256:${digestOf({ source: turn.id, id: untrusted.id }).slice(8)}`,
-          }),
-        ),
-        reply: { text, state: "pending" },
-      });
+      try {
+        result = checkedProposalResult({
+          calls,
+          proposals: (generated?.proposals ?? []).map((untrusted) =>
+            podRecordSchema.parse({
+              ...untrusted,
+              type: "action-proposal",
+              id: o.workspace.proposalLocation(untrusted.id),
+              state: "proposed",
+              wasGeneratedBy:
+                calls.find((call) => call.id === untrusted.wasGeneratedBy)?.id ??
+                `urn:sha256:${digestOf({ source: turn.id, id: untrusted.id }).slice(8)}`,
+            }),
+          ),
+          reply: { text, state: "pending" },
+        });
+      } catch (error) {
+        // Model calls that were made are audited even when their output fails validation.
+        await o.recordCalls(calls, task);
+        throw error;
+      }
       // Replay data is durable before any proposal, audit record or turn escapes.
       await o.results.put(key, result);
     }
@@ -326,7 +344,7 @@ export function createConversationWatcher(o: ConversationWatcherOptions) {
    */
   async function giveUp(attempt: Attempt, message: string): Promise<boolean> {
     const at = o.now();
-    const current = budget(attempt.key, at) ?? { count: 0, since: at };
+    const current = budget(attempt.key, at) ?? { count: 0, since: at, windows: 0 };
     current.count++;
     failures.set(attempt.key, current);
     o.log?.(scrubLog(message));

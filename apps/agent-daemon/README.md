@@ -797,8 +797,10 @@ next poll (at most 30 seconds) unless the server reports it.
   most three times in a five-minute window. Once those attempts are spent, a
   `conversation` audit record (`status: not-sent`, `reason: retry-budget-exhausted`)
   records the give-up; five minutes after the first failure the budget is renewed and the
-  turn is tried again. A give-up in a later window repeats the same record id, which the
-  audit treats as a replay.
+  turn is tried again, for at most four windows (twelve model calls); after that the turn
+  is left until a new owner turn or a restart. Calls whose output fails validation are
+  audited before the error is raised. A give-up in a later window repeats the same record
+  id, which the audit treats as a replay.
 - **Failure isolation.** A failure in one conversation (a pod read, a publication
   invariant, a malformed name) is logged, counted against that turn's three attempts (or,
   before a turn is known, the conversation listing's, also renewed after five minutes) and
