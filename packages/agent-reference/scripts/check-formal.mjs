@@ -34,7 +34,7 @@ if (process.argv.includes("--markdown")) {
   // Traces carry the gate run identifier (CORE-C-1d) and the outcome of each decision,
   // which the CF-7 outlines leave out.
   const files = readdirSync(new URL("../traces/", import.meta.url))
-    .filter((name) => name.endsWith(".json"))
+    .filter((name) => name.endsWith(".json") && name !== "index.json")
     .sort();
   const findings = [];
   let decisions = 0;
@@ -42,7 +42,7 @@ if (process.argv.includes("--markdown")) {
   let affected = 0;
   for (const file of files) {
     const trace = JSON.parse(packageText(`traces/${file}`));
-    const entries = trace.events ?? [];
+    const entries = trace.events;
     const gateEvents = entries.filter((e) => e.part?.endsWith("-gate"));
     decisions += gateEvents.filter((e) => e.kind === "decision").length;
     runs += new Set(gateEvents.map((e) => `${e.agent}/${e.part}/${e.gateRun}`)).size;

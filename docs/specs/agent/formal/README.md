@@ -232,7 +232,7 @@ What remains:
   check), 3 `reason-group` and one decision without checks, as before.
 
 No rule is unreachable, no clause is missing or drifted, and no concept or registry code is
-undefined. One trace file has no events. The report gives the first example of each kind
+undefined. The report gives the first example of each kind
 with a zero-based event index.
 
 ```text
@@ -240,7 +240,7 @@ SHACL: 0 findings
 Model: 120 clauses, 16 decision rules, 98 reason codes
   overlap: 11   https://answerableagents.org/ns/rule/hold-objection / https://answerableagents.org/ns/rule/replace at 1 (integrity=pass source=fail(curable=true) authority=ask-principal)
   reason-order: 2   https://answerableagents.org/ns/rule/public-request puts wrong-audience before expired; https://answerableagents.org/ns/rule/public-request-integrity the reverse
-Traces: 337 files, 8329 gate runs, 8281 gate decisions, 183 files with findings
+Traces: 336 files, 8329 gate runs, 8281 gate decisions, 183 files with findings
   check-order: 311  age-check--baseline.json[45] owner-agent outbound-gate mandate after evidence
   context-reason: 42  mortgage-fee-refusals--receipt-differs--baseline.json[160] sams-agent inbound-gate check receipt-mismatch -> evidence-invalid
   missing-check: 44  cohort-count--branch-1--baseline.json[941] computer-agent outbound-gate mandate, recipient, limits-approval
