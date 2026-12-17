@@ -105,7 +105,11 @@ in `localStorage`, and native code gates every write while it is on, so a page s
 downgrade it; turning it off asks the device owner to confirm (sst-72th). `nativeUnlock()` and
 `setNativeUnlock(enabled)` are the backend's API for the toggle under Settings > Account >
 Account security, which the accounts context offers as `nativeUnlock` and which shows only in the
-native app (sst-e090); a change re-gates the tokens held in memory at once.
+native app (sst-e090); a change re-gates the tokens held in memory at once. `nativeUnlock()`
+answers `{ enabled, available }`: `available` is the secure store's `status().userPresence`
+(false when the status cannot be read). Without a screen lock nothing is gated whatever the
+preference says, so Settings shows the toggle off and disabled with "Set a screen lock on this
+device to use this." instead of claiming protection the device cannot give.
 
 Signing out of an account whose grant stayed locked asks to unlock it first, because pod-auth
 purges a grant it cannot read without revoking it at the issuer. A refused unlock keeps the
@@ -120,7 +124,9 @@ again; a refusal rejects with `cancelled` and never falls through to a login ove
 grant. A provider-address sign-in that races a refused start-up restore is cancelled too. Only a
 refusal during the attempt for the account it may land in cancels it: the WebID being signed in,
 or for a provider address any account that was not live when the attempt began. A refused
-refresh of a live account prompts for that account, not for the sign-in (sst-c9cf). While
+refresh of a live account prompts for that account, not for the sign-in (sst-c9cf), unless the
+provider login then lands in that same account: a refusal during the attempt for the WebID the
+login returns cancels it before the session is accepted. While
 another account is live, an unlocked account still needs a new login, because the manager can
 only restore every core at once. A recorded grant that another tab has since replaced reads as
 missing on its next read, and that read clears the record.

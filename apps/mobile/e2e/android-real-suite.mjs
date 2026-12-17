@@ -1202,15 +1202,28 @@ async function trustedRun(tlsDir) {
             path: location.pathname,
             rendered,
             offlineNotice,
-            signInLink: !!document.querySelector('a[href="/signin"]'),
+            signInLink: !!document.querySelector('.drv-boot a[href="/signin"]'),
             online: navigator.onLine,
           };
         })()`),
       60000,
     ).finally(() => clearInterval(trailProbe));
     report.offlineTrail = undefined;
-    // The entry's sign-in link (checked below) leads here; the sign-in route must also load offline.
-    await navigate("/signin");
+    // Follow the gate's own sign-in link (checked below); the sign-in route must also load
+    // offline. The marker, as in navigate(), tells the new document from the old one. Without the
+    // link, load the route anyway so the report still records both checks.
+    if (start.signInLink) {
+      const leaving = Math.random().toString(36).slice(2);
+      await app.evaluate(`(() => {
+        window.__mob07bLeaving = ${JSON.stringify(leaving)};
+        document.querySelector('.drv-boot a[href="/signin"]').click();
+      })()`);
+      await poll("sign-in link followed", () =>
+        app.evaluate(
+          `window.__mob07bLeaving !== ${JSON.stringify(leaving)} && /^\\/signin\\/?$/.test(location.pathname) && document.readyState === 'complete'`,
+        ),
+      );
+    } else await navigate("/signin");
     const signIn = await poll(
       // The static card precedes hydration; wait for the offline notice hydration adds.
       "offline sign-in card and offline notice",

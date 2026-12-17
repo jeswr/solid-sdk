@@ -531,6 +531,35 @@ describe("native Solid shell over pod-auth", () => {
         expect(nativeBindings.secureStore.setUnlockPreference).not.toHaveBeenCalled();
       });
 
+      it.each([
+        [
+          "no screen lock",
+          async () => ({ available: true, userPresence: false, hardwareBacked: true }),
+        ],
+        [
+          "no secure store",
+          async () => ({ available: false, userPresence: true, hardwareBacked: false }),
+        ],
+        [
+          "an unreadable status",
+          async () => {
+            throw new Error("status failed");
+          },
+        ],
+      ])("reports unlock unavailable on a device with %s (sst-e090)", async (_label, status) => {
+        vi.stubGlobal("window", {});
+        nativeBindings.secureStore.status.mockImplementationOnce(status);
+        nativeBindings.preference.enabled = true;
+        try {
+          await expect(nativeHarness().backend.nativeUnlock()).resolves.toEqual({
+            enabled: true,
+            available: false,
+          });
+        } finally {
+          nativeBindings.preference.enabled = false;
+        }
+      });
+
       it("turning unlock on re-gates the tokens this run holds, without a prompt", async () => {
         vi.stubGlobal("window", {});
         nativeBindings.secureItems.clear();
@@ -539,11 +568,11 @@ describe("native Solid shell over pod-auth", () => {
         await tokens.set(grant, "refresh-token");
         const key = await refreshTokenGrantKey(grant);
         expect(nativeBindings.secureItems.get(key)?.userPresence).toBe(false);
-        expect(await h.backend.nativeUnlock()).toBe(false);
+        expect(await h.backend.nativeUnlock()).toEqual({ enabled: false, available: true });
         const reads = nativeBindings.secureStore.get.mock.calls.length;
         try {
           await h.backend.setNativeUnlock(true);
-          expect(await h.backend.nativeUnlock()).toBe(true);
+          expect(await h.backend.nativeUnlock()).toEqual({ enabled: true, available: true });
           expect(nativeBindings.secureItems.get(key)).toMatchObject({
             value: "refresh-token",
             userPresence: true,
@@ -570,7 +599,7 @@ describe("native Solid shell over pod-auth", () => {
           );
           const error = await h.backend.setNativeUnlock(false).catch((caught: unknown) => caught);
           expect(isUnlockRefused(error)).toBe(true);
-          expect(await h.backend.nativeUnlock()).toBe(true);
+          expect(await h.backend.nativeUnlock()).toEqual({ enabled: true, available: true });
           expect(
             nativeBindings.secureItems.get(await refreshTokenGrantKey(grant))?.userPresence,
           ).toBe(true);
@@ -589,7 +618,7 @@ describe("native Solid shell over pod-auth", () => {
         );
         try {
           await expect(h.backend.setNativeUnlock(true)).resolves.toBeUndefined();
-          expect(await h.backend.nativeUnlock()).toBe(true);
+          expect(await h.backend.nativeUnlock()).toEqual({ enabled: true, available: true });
         } finally {
           nativeBindings.preference.enabled = false;
         }
@@ -829,7 +858,7 @@ describe("native Solid shell over pod-auth", () => {
       } satisfies Identity;
       const aliceGrant = { ...grant, grant: "a".repeat(64) };
       /** Bob locked and Alice live; while the attempt resolves its target, one read is refused. */
-      async function refusedDuring(refusedGrant: typeof grant) {
+      async function refusedDuring(refusedGrant: typeof grant, lands: Identity = carol) {
         const h = await lockedBob().start();
         h.resolveTarget.mockImplementationOnce(async (input) => {
           nativeBindings.secureStore.get.mockRejectedValueOnce(
@@ -843,7 +872,7 @@ describe("native Solid shell over pod-auth", () => {
             ? { kind: "webid", webId: input }
             : { kind: "issuer", issuer: input };
         });
-        h.manager.add.mockImplementationOnce(async () => h.commit(carol));
+        h.manager.add.mockImplementationOnce(async () => h.commit(lands));
         return h;
       }
 
@@ -853,6 +882,14 @@ describe("native Solid shell over pod-auth", () => {
       ])("a refused refresh of a live account does not cancel signing in with %s", async (_label, hint) => {
         const h = await refusedDuring(aliceGrant);
         expect((await h.backend.signIn(hint)).webId).toBe(carol.webId);
+        expect(h.manager.add).toHaveBeenCalledOnce();
+      });
+
+      it("a provider-address login that lands in the live account it refused to unlock is cancelled", async () => {
+        const h = await refusedDuring(aliceGrant, alice);
+        await expect(h.backend.signIn({ issuer: alice.issuer })).rejects.toMatchObject({
+          code: "cancelled",
+        });
         expect(h.manager.add).toHaveBeenCalledOnce();
       });
 
@@ -873,18 +910,25 @@ describe("native Solid shell over pod-auth", () => {
         const h = await lockedBob().start();
         // Another tab signed Bob in afresh: pod-auth deleted the old grant's key.
         nativeBindings.secureItems.clear();
-        h.manager.add.mockImplementationOnce(async () => h.commit(bob));
-        expect((await h.backend.signIn({ webId: bob.webId })).webId).toBe(bob.webId);
-        expect(h.manager.add).toHaveBeenCalledOnce();
-        // The record is gone: signing out reads no locked grant first.
-        const reads = nativeBindings.secureStore.get.mock.calls.length;
-        await h.backend.signOut({
+        const bobAccount = {
           id: `solid:${bob.webId}`,
-          kind: "solid",
+          kind: "solid" as const,
           webId: bob.webId,
           storageUrl: "https://pod.example/bob/",
           name: bob.webId,
-        });
+        };
+        // Isolate the clear-on-read path: the login fails, so no token write can clear the record.
+        const before = nativeBindings.secureStore.get.mock.calls.length;
+        const writes = nativeBindings.secureStore.set.mock.calls.length;
+        h.manager.add.mockRejectedValueOnce(new Error("login failed"));
+        await expect(h.backend.signIn({ webId: bob.webId })).rejects.toBeDefined();
+        expect(h.manager.add).toHaveBeenCalledOnce();
+        // Exactly one read of the recorded grant: it answered missing (no prompt, no refusal).
+        expect(nativeBindings.secureStore.get.mock.calls.length).toBe(before + 1);
+        expect(nativeBindings.secureStore.set.mock.calls.length).toBe(writes);
+        // That read cleared the record: signing out reads no locked grant first.
+        const reads = nativeBindings.secureStore.get.mock.calls.length;
+        await h.backend.signOut(bobAccount);
         expect(nativeBindings.secureStore.get.mock.calls.length).toBe(reads);
       });
     });
