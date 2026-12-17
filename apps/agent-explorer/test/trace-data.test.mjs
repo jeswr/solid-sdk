@@ -3,7 +3,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-16)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-32b)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-32c)
-// AUTHORED-BY Claude Opus 5.5 (L1 fix-apps: source digests)
+// AUTHORED-BY Claude Opus 5.5 (L1 fix-apps: source digests, approval hold rendering)
 import assert from "node:assert/strict";
 import { execFile, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -1480,4 +1480,83 @@ test("the hosted artifact keeps the UTF-8 meta and includes the Paper link targe
       readFileSync(join(dir, "paper", file)),
     );
   }
+});
+
+test("Explore renders the mortgage approval hold on the stage and in the step summary", async (t) => {
+  const dir = bundleFixture(t);
+  const file = "mortgage-out-of-limit--baseline.json";
+  writeTraceIndex(dir, [file]);
+  writeReferenceRuns(dir, [file]);
+  copyFileSync(join(root, "traces", file), join(dir, "traces", file));
+  const { linkedTable } = JSON.parse(readFileSync(join(root, "traces", file), "utf8"));
+  if (linkedTable) {
+    mkdirSync(join(dir, "traces/linked"), { recursive: true });
+    copyFileSync(join(root, "traces", linkedTable), join(dir, "traces", linkedTable));
+  }
+  const bundle = { window: {} };
+  vm.runInNewContext(buildPublicBundle(dir).output, bundle);
+  const setup = browser(
+    async (url) => ({
+      ok: true,
+      json: async () => traceData.restore(JSON.parse(readFileSync(join(dir, url), "utf8"))),
+    }),
+    bundle.window.AGENT_EXPLORER_DATA,
+  );
+  for (const name of ["diagram", "phone"])
+    vm.runInContext(readFileSync(root + "js/" + name + ".js", "utf8"), setup.context);
+  const { E, container, node } = exploreDOM(setup);
+  node(".stage").clientWidth = 1200;
+  await E.mount(container, { scenario: "mortgage-out-of-limit", seq: 86, level: "steps" });
+  // Sam's outbound gate is the second gate drawn; its outcome strip follows the cursor.
+  const outbound = () => {
+    const strips = node("#stage-figure").innerHTML.match(
+      /<g class="outcome v-[a-z]+">.*?<\/text><\/g>|No outcome yet/g,
+    );
+    const strip = strips[1];
+    return strip === "No outcome yet"
+      ? strip
+      : strip.match(/class="outcome v-([a-z]+)".*>([^<]+)<\/text><\/g>$/).slice(1);
+  };
+  const at = async (seq, level = "checks") => {
+    await E.apply({ scenario: "mortgage-out-of-limit", seq, level });
+    const event = E.state.trace.events[E.state.idx];
+    // Checks replay one event at a time; Steps snaps to the last event of step 11.
+    if (level === "checks") assert.equal(event.seq, seq);
+    else assert.equal(event.step, 11);
+  };
+  await at(86);
+  assert.equal(outbound(), "No outcome yet");
+  for (const seq of [87, 88, 89]) {
+    await at(seq);
+    assert.deepEqual(outbound(), ["askp", "Step-up authorization"], `event ${seq} holds`);
+  }
+  await at(90);
+  assert.deepEqual(outbound(), ["fail", "Stop"]);
+  await at(91);
+  assert.equal(outbound(), "No outcome yet");
+  await at(88);
+  assert.deepEqual(outbound(), ["askp", "Step-up authorization"], "scrubbing back to the hold");
+
+  // The step summary keeps the hold beside the decision that resolves it, in order.
+  await at(88, "steps");
+  const summary = node("#inspector").innerHTML.match(
+    /<section class="step-sum">[\s\S]*?<\/section>/,
+  )[0];
+  const heads = Array.from(summary.matchAll(/<div class="gate-sum-head">([\s\S]*?)<\/div>/g), (m) =>
+    m[1]
+      .replace(/<[^>]+>/g, " ")
+      .replace(/\s+/g, " ")
+      .trim(),
+  );
+  assert.deepEqual(heads, [
+    "Sam’s agent Inbound gate Admit",
+    "Sam’s agent Outbound gate Step-up authorization then Stop",
+    "Sam’s agent Outbound gate Go",
+    "North Bank’s agent Inbound gate Admit",
+  ]);
+  assert.match(
+    summary,
+    /<span class="gate-sum-outcome"><span class="pill v-askp">Step-up authorization<\/span><span class="muted small">then<\/span><span class="pill v-fail">Stop<\/span><\/span>/,
+  );
+  E.unmount();
 });
