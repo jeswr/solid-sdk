@@ -646,6 +646,7 @@ export class Engine {
       ...(import.meta.env.MODE === "real" && this.testReal
         ? {
             counterStatus: host.counterStatus,
+            podSessionDiscardable: host.podSessionDiscardable,
             wallet: host.wallet,
             testSpend: host.testSpend,
             testUnverifiedSpend: host.testUnverifiedSpend,
@@ -926,6 +927,23 @@ export class Engine {
       this.#update({ resetting: false });
     } catch (error) {
       this.reportError(error);
+      this.#sync();
+      this.#update({ resetting: false });
+    }
+  }
+
+  /** Test mode: start over on this browser, discarding the session the pod holds. */
+  async discardPodSession() {
+    if (import.meta.env.MODE !== "real" || !this.#host || this.#state.resetting) return;
+    this.#update({ resetting: true, working: false });
+    try {
+      await this.#writes;
+      await this.#host.discardPodSession();
+      this.#actionError = undefined;
+      await this.#refreshChat();
+    } catch (error) {
+      this.reportError(error);
+    } finally {
       this.#sync();
       this.#update({ resetting: false });
     }

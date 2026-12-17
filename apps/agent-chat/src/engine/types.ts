@@ -173,6 +173,8 @@ export interface EngineState {
   readonly needsSetup: boolean;
   readonly startupError?: string;
   readonly counterStatus?: CounterStatus;
+  /** Test mode only: this browser has no saved session and may discard the pod's one. */
+  readonly podSessionDiscardable?: boolean;
   readonly wallet?: import("./host/real-wallet.js").TestWalletView;
   readonly testSpend?: number;
   readonly testUnverifiedSpend?: number;

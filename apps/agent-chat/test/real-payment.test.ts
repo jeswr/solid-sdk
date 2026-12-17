@@ -330,6 +330,7 @@ async function fixture(
       testRealTransaction: transaction,
       podCounter: {
         binding: `sha-256:${"a".repeat(64)}`,
+        retire: async () => undefined,
         async request(operation, point) {
           if (!podReachable) return "unverifiable";
           if (operation === "advance") counter = point;

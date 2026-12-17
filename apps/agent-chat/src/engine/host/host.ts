@@ -275,6 +275,10 @@ export class EngineHost {
   #counterStatus?: CounterStatus;
   #counterPoint?: SealedCounterCheckpoint;
   #counterSeal?: string;
+  /** Set when this browser had no saved session and found an existing pod record. */
+  #freshBehind = false;
+  /** A retired-session checkpoint awaiting the restore that adopts it. */
+  #retiredPoint?: SealedCounterCheckpoint;
   #pendingSpend?: string;
   #realMarket?: ReturnType<typeof networkedWorld>;
   #realHolds = new Map<string, HeldRealPayment>();
@@ -518,6 +522,54 @@ export class EngineHost {
     return import.meta.env.MODE === "real" && this.testReal
       ? (this.#counterStatus ?? "unverifiable")
       : undefined;
+  }
+
+  /** Only a browser without its own saved session may discard the pod's session. */
+  get podSessionDiscardable(): boolean {
+    return (
+      import.meta.env.MODE === "real" &&
+      this.testReal &&
+      this.#counterStatus === "local-behind" &&
+      this.#freshBehind &&
+      this.#writer &&
+      !this.#closed
+    );
+  }
+
+  /**
+   * Start a new test-mode session on this browser, discarding the session the pod holds. The
+   * pod record advances one step past that session, so every copy of it stays stopped. An older
+   * copy of a session can never use this: it is offered only when this browser has none.
+   */
+  discardPodSession(): Promise<void> {
+    return this.#serial(async () => {
+      if (import.meta.env.MODE !== "real") throw new Error(READ_ONLY);
+      if (!this.podSessionDiscardable)
+        throw new Error(
+          "Only a browser with no saved test-mode session can discard the pod's session.",
+        );
+      const counter = this.#options?.podCounter;
+      const retired = await counter?.retire().catch(() => undefined);
+      if (!counter || !retired) {
+        this.#freshBehind = false;
+        this.#publish();
+        throw new Error(POD_UNVERIFIED);
+      }
+      this.#retiredPoint = { ...retired, binding: counter.binding };
+      this.#counterStatus = undefined;
+      this.#stopped = false;
+      this.#epoch++;
+      const storage = this.#storage;
+      const saved = storage ? await storage.load() : undefined;
+      this.#discard();
+      if (saved) this.#observe(saved);
+      try {
+        await this.#restore(saved);
+      } finally {
+        this.#retiredPoint = undefined;
+        this.#publish();
+      }
+    });
   }
 
   get deviceKid(): string | undefined {
@@ -1964,6 +2016,7 @@ export class EngineHost {
       this.#realPaymentNotice = undefined;
       this.#testSpend = 0;
       this.#testUnverifiedSpend = 0;
+      this.#freshBehind = false;
       if (this.#counterStatus !== "local-behind") this.#counterStatus = undefined;
     }
     this.#ready = false;
@@ -2175,9 +2228,17 @@ export class EngineHost {
           this.#pendingSpend = this.#counterPoint.pendingIntent;
         }
       } else if (fresh && isLedgerCommitment(binding)) {
-        const genesis = { value: 0, commitment: "", previous: null, binding };
-        await this.#checkCounter("check", genesis);
-        if (this.#counterStatus === "missing") this.#counterPoint = genesis;
+        const retired = this.#retiredPoint;
+        if (retired?.binding === binding) {
+          // The pod now holds this checkpoint; the next save advances from it.
+          await this.#checkCounter("check", retired);
+          if (this.#counterStatus === "in-sync") this.#counterPoint = retired;
+        } else {
+          const genesis = { value: 0, commitment: "", previous: null, binding };
+          await this.#checkCounter("check", genesis);
+          if (this.#counterStatus === "missing") this.#counterPoint = genesis;
+          this.#freshBehind = this.#counterStatus === "local-behind";
+        }
       }
       if (this.#counterPoint && this.#counterSeal)
         await this.#checkCounter("check", this.#counterPoint);

@@ -31,7 +31,8 @@ export type ToHost =
   | { type: "chat-flushed"; id: number; ok: boolean }
   | { type: "chat-confirmed"; id: number; status: "ready" | "busy" | "failed" }
   | { type: "verification"; id: number; result: AuthorizationResult }
-  | { type: "pod-counter-result"; id: number; status: CounterStatus };
+  | { type: "pod-counter-result"; id: number; status: CounterStatus }
+  | { type: "pod-counter-retired"; id: number; checkpoint?: CounterCheckpoint };
 
 export interface Failure {
   readonly name: string;
@@ -56,7 +57,8 @@ export type FromHost =
   | { type: "confirm-chat-flush"; id: number }
   | { type: "flush-chat-done"; id: number }
   | { type: "verify"; id: number; callId: number; args: Parameters<Authorize> }
-  | { type: "pod-counter"; id: number; operation: CounterOperation; checkpoint: CounterCheckpoint };
+  | { type: "pod-counter"; id: number; operation: CounterOperation; checkpoint: CounterCheckpoint }
+  | { type: "pod-counter-retire"; id: number };
 
 export interface Endpoint<Incoming, Outgoing> {
   postMessage(message: Outgoing): void;
