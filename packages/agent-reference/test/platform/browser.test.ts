@@ -45,7 +45,10 @@ function oracleText(input: string, encoding: (typeof encodings)[number]) {
     const cut = input.split("").findIndex((char) => char.charCodeAt(0) > 0xff);
     return cut < 0 ? input : input.slice(0, cut - (cut % 2));
   }
-  return input.replace(/[^\u0000-\u00ff]/g, "");
+  return input
+    .split("")
+    .filter((char) => char.charCodeAt(0) <= 0xff)
+    .join("");
 }
 
 function bytesOf(bytes: Uint8Array) {
