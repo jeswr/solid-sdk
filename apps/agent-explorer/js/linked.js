@@ -7,6 +7,7 @@
   const contextFiles = new Map([
     ["https://w3id.org/jeswr/awp/context/v1", ["v1.jsonld", "Message context"]],
     ["https://w3id.org/jeswr/awp/context/store/v1", ["store-v1.jsonld", "Store context"]],
+    ["https://w3id.org/jeswr/awp/context/store/v1.1", ["store-v1.1.jsonld", "Store context"]],
     ["https://w3id.org/jeswr/awp/context/odrl/v1", ["odrl-v1.jsonld", "ODRL context"]],
     ["https://w3id.org/jeswr/awp/context/scenario/v1", ["scenario-v1.jsonld", "Scenario context"]],
   ]);

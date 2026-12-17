@@ -53,6 +53,15 @@ test("packet and store views highlight both panes and fold the context", () => {
   }
 });
 
+test("a store v1.1 view links its context file", () => {
+  const { html, packet } = linked();
+  const v11 = "https://w3id.org/jeswr/awp/context/store/v1.1";
+  const doc = JSON.stringify({ label: "x", "@context": v11 });
+  const shown = html(packet({ jsonld: doc, context: v11, rdf: turtle }), { id: "test", context: true });
+  assert.match(shown, /Open the context/);
+  assert.match(shown, /store-v1\.1\.jsonld/);
+});
+
 test("single formats and old packets still render", () => {
   const { html, packet, entries } = linked();
   for (const input of [{ turtle }, { jsonld }, packet({ trig: turtle })]) {
