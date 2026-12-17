@@ -83,7 +83,7 @@
     }
   ],
   "generated": {
-    "commit": "011e72a33b07c65584e79fea0d47b16e10ebea7f",
+    "commit": "be6b3922879dcddf5b4a9b533811997642375f04",
     "core": "scripted",
     "statement": "sha-256:215bed2460f98378407ada1614c69cb78da3f668070e8f166a738fd311a240a5"
   },
@@ -165,8 +165,8 @@
       "caption": "The fictional vehicle register's vehicle keeper statement: The fictional vehicle register is an accepted source for this kind of claim.",
       "gateRun": 1,
       "linked": [
-        "sha-256:f53fde719af8d37565f56d73bff4b39e85b208a4b2ff72bb0c05f2e1c6e9acd1",
-        "sha-256:838f55be93f54b9852b5eb965ce34c5cef7ba64f1a96b62fe94a154d33a76fb5"
+        "sha-256:98a6672b4cd8414757b0e3cbdeeda87fb0f147093b305b71c66fffd520462005",
+        "sha-256:4de114abe7fd767853b1f520580acb1c924f72b37f739bb70088741dfb8f3e6a"
       ]
     },
     {
@@ -216,7 +216,7 @@
       "caption": "The fictional vehicle register's vehicle keeper statement: its terms allow this: use for Sell a car; share for Sell a car.",
       "gateRun": 1,
       "linked": [
-        "sha-256:2a3c52510b29c919e86f6ec1f09853b383e007cb5a992bd743b989a76af1ec16"
+        "sha-256:254110105623746538cbc7ee7454cde599f8e1af95dbc779a5c6d59d3f3b224e"
       ]
     },
     {
@@ -263,7 +263,7 @@
       "caption": "The fictional vehicle register's vehicle keeper statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:9a4823fa25eeaf0d3ccd00e1a827299c346fbec61db33c3727efb353b955fcca"
+        "sha-256:062cff6d55d3c12f136a2394d71097b904eaa2923f46bf98889897ee23016151"
       ]
     },
     {
@@ -289,7 +289,7 @@
       },
       "caption": "The fictional vehicle register's vehicle keeper statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:a87bd3651c34e3ac56fb4729ee0f0b55f86bb476e89e3b4654c893b6cd2d3343"
+        "sha-256:49fabf4e642ee00033ec0c569b2efafd1a2338ac7fe1310367863125a6aae8a7"
       ]
     },
     {
@@ -379,7 +379,7 @@
       "caption": "The seller: Accepted, for Selling a used car to a stranger only.",
       "gateRun": 1,
       "linked": [
-        "sha-256:556f40997badec8c104eb08c1e4aaf76a979d704a84d609033f2e57838d11623"
+        "sha-256:31346a7c7c931d323e8a42899bffe9f980dc50811f2fb2ceb2009e06663dd9cf"
       ]
     },
     {
@@ -671,7 +671,7 @@
       "caption": "The action goes: take the next step in Selling a used car to a stranger with The seller.",
       "gateRun": 1,
       "linked": [
-        "sha-256:703a6c4ad8e60be848e7bd55935e1daf2f4ca0e0ebb912be16e023fc19c4e6aa"
+        "sha-256:87230a3024ffd18dc311970422a80f6b68b5849a828d9defff113a8ba75d965b"
       ]
     }
   ],

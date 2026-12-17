@@ -65,7 +65,7 @@
     }
   ],
   "generated": {
-    "commit": "011e72a33b07c65584e79fea0d47b16e10ebea7f",
+    "commit": "be6b3922879dcddf5b4a9b533811997642375f04",
     "core": "scripted",
     "statement": "sha-256:dcde23d13451cded1a94fc572f89e80127562adf69d4d919456c2165dc807323"
   },
@@ -117,7 +117,7 @@
       "caption": "Alex, a fictional flatmate's mandate covers this action.",
       "gateRun": 1,
       "linked": [
-        "sha-256:0fc568238c35f730ba8845c9c96632ee3dc7d08926ea6a53bf8e171239af326d"
+        "sha-256:a2afb2b6e61772b639fcd0d1f75e405d0da49583f67a400452643f93707ccd0f"
       ]
     },
     {
@@ -165,7 +165,7 @@
       "caption": "Blair, a fictional flatmate: Accepted, for flat-share only.",
       "gateRun": 1,
       "linked": [
-        "sha-256:3ec5d84970805cbca6af1706beeda35ddf573941500ad215bb5cde750a291cbe"
+        "sha-256:fd734f000cc69ddbb9f79ade8e35a07719e721bb100155af1e7df0bf86cd663a"
       ]
     },
     {
@@ -345,7 +345,7 @@
       "caption": "The propose message goes to Blair’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:9a47ec41807dc47fa7bd14ee636f22ab5b844fdf4737a0e21bef7df98f9d69d5"
+        "sha-256:56008c18b0e8cc461d05f4cb64939087c712c9bd4af5b0a67660653ffc83b8dd"
       ]
     },
     {
@@ -688,7 +688,7 @@
       "caption": "The runtime holds the message without showing it to the core.",
       "gateRun": 1,
       "linked": [
-        "sha-256:20cb678fc45fd10a964764bfafa5203f982ca78f10fd2af07ec7c6880a352547"
+        "sha-256:cc89d0789ae7b9abd12a96a79203b6766f867c4e8bbd8cd7cba35aa75a923061"
       ]
     },
     {
@@ -975,7 +975,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:67797f46c9d7f7d984c23cdeb5c128189da11bfd4d505d8ffacc4ebcb08c5a10"
+        "sha-256:0d6aa1507a6c947f0b2d775a20423808905bb66cbcdb2c66d246fb015bca00ac"
       ]
     },
     {
@@ -1024,7 +1024,7 @@
       "caption": "Blair, a fictional flatmate's mandate covers this action.",
       "gateRun": 1,
       "linked": [
-        "sha-256:fef83f3971411122334c8a5c45000436c12200d5523fc2298853372b6965bcb7"
+        "sha-256:309305808d01b7e66a1a6f9ebaa92924d93c832d5cfa002012cdb8930ef76634"
       ]
     },
     {
@@ -1224,7 +1224,7 @@
       "caption": "The accept message goes to Alex’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:24b9db26220128691f50509ede8377fb6c482d1d47fa38299c6b3bfe56b6a0f8"
+        "sha-256:946c431a91ea5f86e0bc533e64e5a82576d1fac00c6e0f0cf5d75bed0f5fbd7b"
       ]
     },
     {
@@ -1618,7 +1618,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:83b5fe6f7eb7d4deea0e8fc8d87e729767524d5e29813fa29bd7f4f1f5f71e50"
+        "sha-256:fc31f376249dd981bc861f1f5796006f6456c7e166c0537ca811534b2543c9c3"
       ]
     },
     {
@@ -1629,7 +1629,7 @@
       "kind": "record",
       "caption": "28 entries in this agent's hash-chained record; the chain verifies.",
       "linked": [
-        "sha-256:bd1dd45206c36000283b5098c85d4205123fe0353e1ce04f833f3befbdb06bcb"
+        "sha-256:87040f17908188b914a7cdb74d4714d65cedf181deedb3fd08e73dc63ca44324"
       ]
     },
     {
@@ -1640,7 +1640,7 @@
       "kind": "record",
       "caption": "23 entries in this agent's hash-chained record; the chain verifies.",
       "linked": [
-        "sha-256:fd4b2787c1e2d3d709b9912b42a2046be028c2d36b46a8a269cd049f6a98affc"
+        "sha-256:e1e10c797869c9df9f834709c31e420646a2628c4060efe649d52a03111d70e7"
       ]
     }
   ],

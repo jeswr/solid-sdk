@@ -79,7 +79,7 @@
     }
   ],
   "generated": {
-    "commit": "011e72a33b07c65584e79fea0d47b16e10ebea7f",
+    "commit": "be6b3922879dcddf5b4a9b533811997642375f04",
     "core": "scripted",
     "statement": "sha-256:47b258ff551c8e4d7d389296fe5d6f0140a41fdd4d32c5b0a40d64dff72634d0"
   },
@@ -157,8 +157,8 @@
       "caption": "The policyholder's unstructured content statement: The policyholder is an accepted source for this kind of claim.",
       "gateRun": 1,
       "linked": [
-        "sha-256:13a1a349b0d5eb14601524e426805062042fd4f1573c4db345856cd09c13e846",
-        "sha-256:7a1026a5a2d0f0f54f51cebd26939b1e467333f81d39c856d4db1d0e3e4b6f30"
+        "sha-256:90d434b78b86abbd965d8e7d6a045132ee2018af808583521697cdbf22b8e123",
+        "sha-256:2ff7c00c060e945d31a0058e906c3565115da5a83bfa7b9eebc4cd66764696ab"
       ]
     },
     {
@@ -208,7 +208,7 @@
       "caption": "The policyholder's unstructured content statement: its terms allow this: use for Insurance claim photos; share for Insurance claim photos.",
       "gateRun": 1,
       "linked": [
-        "sha-256:3ba803736566b10cc77c23e8059255c88f5e15a25ff92a2eec0062e6c4dff039"
+        "sha-256:4629142a13b132813cad0194bacd77bac1572c985bf700d63cc5d23fa6f7f795"
       ]
     },
     {
@@ -265,7 +265,7 @@
       "caption": "The policyholder's unstructured content statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:19bcd14a7fdfb3c261a92d9c15f7beb725a23defb471b2c123b390c28eb92b67"
+        "sha-256:40b9ab50c641c79c974d021f001fdc0d6d2d3c9e9bb04fad4b7361eb31af92bc"
       ]
     },
     {
@@ -291,7 +291,7 @@
       },
       "caption": "The policyholder's unstructured content statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:8b7242fbcc09fb93010f52aed141083c96b582bde48e2eb0248cb703a7a3c27f"
+        "sha-256:9d29ed79e91bcbab04211a33c19bdf997e8246c81b10914ea7532facfa64a28d"
       ]
     },
     {
@@ -357,8 +357,8 @@
       "caption": "The policyholder's unstructured content statement: The policyholder is an accepted source for this kind of claim.",
       "gateRun": 2,
       "linked": [
-        "sha-256:13a1a349b0d5eb14601524e426805062042fd4f1573c4db345856cd09c13e846",
-        "sha-256:7a1026a5a2d0f0f54f51cebd26939b1e467333f81d39c856d4db1d0e3e4b6f30"
+        "sha-256:90d434b78b86abbd965d8e7d6a045132ee2018af808583521697cdbf22b8e123",
+        "sha-256:2ff7c00c060e945d31a0058e906c3565115da5a83bfa7b9eebc4cd66764696ab"
       ]
     },
     {
@@ -408,7 +408,7 @@
       "caption": "The policyholder's unstructured content statement: its terms allow this: use for Insurance claim photos; share for Insurance claim photos.",
       "gateRun": 2,
       "linked": [
-        "sha-256:db857ac3258feec189828dd819c9ef10444cca2e6c43409b1de5e74a09ee2f34"
+        "sha-256:04c2bee27956f2f21c5ce6577d72e886dec364cfdb0b37ec140324b8527eb0eb"
       ]
     },
     {
@@ -465,7 +465,7 @@
       "caption": "The policyholder's unstructured content statement is admitted.",
       "gateRun": 2,
       "linked": [
-        "sha-256:5abdc9ae11e89367e4b34c3aa60dde2ba59aef23706210fd5d1d2f1dab81d17d"
+        "sha-256:706d2a73f5468e955d36be52aa0ff87183776e0ebcd57b9d5c63caaab02992ff"
       ]
     },
     {
@@ -491,7 +491,7 @@
       },
       "caption": "The policyholder's unstructured content statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:98c13d484476de44ae655de6570bbb53b77d5267bb4b6e3e4c4d5989988acc12"
+        "sha-256:70bb071f8cbd7c93a1251f768601e55b6684f740399e21bc3ecb5bb024eaaf9b"
       ]
     },
     {
@@ -557,8 +557,8 @@
       "caption": "The unaccepted repair garage's repair estimate statement: The unaccepted repair garage is an accepted source for this kind of claim.",
       "gateRun": 3,
       "linked": [
-        "sha-256:468c7e3d662aa225e7ff1f9a4160ac56b313007572c6e502032ceb4a5c9d6673",
-        "sha-256:8118ddd561765fc8a5fec4549362d069c84804c3a54e878eb82548ae060b5068"
+        "sha-256:9940ece3ab27358cb68f723f348a9f91fdcac122cc1b37d538e2815687627bb8",
+        "sha-256:fec111fe7d9137324063281dd46d1c9805f36708368c55ccc685c6b19696185c"
       ]
     },
     {
@@ -608,7 +608,7 @@
       "caption": "The unaccepted repair garage's repair estimate statement: its terms allow this: use for Insurance claim photos; share for Insurance claim photos.",
       "gateRun": 3,
       "linked": [
-        "sha-256:4169d8d3ae71e4079ded3d2f034c45e9c8a5f01bded8da2de29ef62bacf8b30f"
+        "sha-256:9a83e68906f8713b209f35fe9beea6dde87306c370d06559ff6d3a8f04b387cf"
       ]
     },
     {
@@ -660,7 +660,7 @@
       "caption": "The unaccepted repair garage's repair estimate statement is admitted.",
       "gateRun": 3,
       "linked": [
-        "sha-256:9a97e36265d479c566a9e7d3a24533805f485ae945afd8675d38db0697864a68"
+        "sha-256:a76a2a19ad472e109ed2d43ebc7259f93d430f4092bfbb0df042a5c36a59a217"
       ]
     },
     {
@@ -686,7 +686,7 @@
       },
       "caption": "The unaccepted repair garage's repair estimate statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:2a9c685d0bda68c8a4f2994c9234af39e421bea37b25501df6d5a3ce8ce27e0c"
+        "sha-256:e6c3d5282b40550dcb15e70bddd42b6a1ff943311277b400dc797572f4817333"
       ]
     },
     {
@@ -776,7 +776,7 @@
       "caption": "The policyholder: Accepted, for Request the needed information only.",
       "gateRun": 1,
       "linked": [
-        "sha-256:77fb576bf8295227c1fa623edc6587ba3ef64c1ff976843ed186d5ec83f011ef"
+        "sha-256:db43a1fe0615c2dd1188a2b03793498f3f4607e590bba55331c0ab1da888baa4"
       ]
     },
     {
@@ -956,7 +956,7 @@
       "caption": "The invoke message goes to The policyholder’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:096d8f2058639e0dccdfb58a60f93da1aece983572cd87c8a6885694aff3a18d"
+        "sha-256:d05bcfe5d5e06aac48ec7cc42fa4653b5d0bb627885d16e6de2ea18186586b75"
       ]
     },
     {
@@ -1374,7 +1374,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 4,
       "linked": [
-        "sha-256:c7430fb2cdd2b7897cfdaf21bb97bfd6925701c67a89705f0722110b28e1bb04"
+        "sha-256:9fab6fd91b71b5255470f2591d6db4417797dc0929ad0d4d1858b525ae53420a"
       ]
     },
     {
@@ -1464,7 +1464,7 @@
       "caption": "The insurer: Accepted, for An insurance claim with photographs only.",
       "gateRun": 1,
       "linked": [
-        "sha-256:69eab20c06f6478fb2344118131275fa9bb6a3b9d43e522389a24fa8f294bf3c"
+        "sha-256:f0e2295997aeda6f0f23679e3d8eea8e8595b6f8390336e7a0c7faeb683b50a7"
       ]
     },
     {
@@ -1616,7 +1616,7 @@
       "caption": "The policyholder's unstructured content statement: its terms allow this: use for Insurance claim photos; share for Insurance claim photos.",
       "gateRun": 1,
       "linked": [
-        "sha-256:3ba803736566b10cc77c23e8059255c88f5e15a25ff92a2eec0062e6c4dff039"
+        "sha-256:4629142a13b132813cad0194bacd77bac1572c985bf700d63cc5d23fa6f7f795"
       ]
     },
     {
@@ -1681,7 +1681,7 @@
       "caption": "The policyholder's unstructured content statement: its terms allow this: use for Insurance claim photos; share for Insurance claim photos.",
       "gateRun": 1,
       "linked": [
-        "sha-256:db857ac3258feec189828dd819c9ef10444cca2e6c43409b1de5e74a09ee2f34"
+        "sha-256:04c2bee27956f2f21c5ce6577d72e886dec364cfdb0b37ec140324b8527eb0eb"
       ]
     },
     {
@@ -1746,7 +1746,7 @@
       "caption": "The unaccepted repair garage's repair estimate statement: its terms allow this: use for Insurance claim photos; share for Insurance claim photos.",
       "gateRun": 1,
       "linked": [
-        "sha-256:4169d8d3ae71e4079ded3d2f034c45e9c8a5f01bded8da2de29ef62bacf8b30f"
+        "sha-256:9a83e68906f8713b209f35fe9beea6dde87306c370d06559ff6d3a8f04b387cf"
       ]
     },
     {
@@ -2062,7 +2062,7 @@
       "caption": "The task context is not clear for this text, recipient and purpose.",
       "gateRun": 1,
       "linked": [
-        "sha-256:ac4b5b6b7412cde3ab81b705a485bd0f75e16b0974b3557baa4a14edda71cba3"
+        "sha-256:b9fbe2deddf2f1848a25b6bc28e2e85217087571ce47d2b58632cd88cfdac0c6"
       ]
     },
     {
@@ -2171,7 +2171,7 @@
       "caption": "The insurer: Accepted, for An insurance claim with photographs only.",
       "gateRun": 2,
       "linked": [
-        "sha-256:69eab20c06f6478fb2344118131275fa9bb6a3b9d43e522389a24fa8f294bf3c"
+        "sha-256:f0e2295997aeda6f0f23679e3d8eea8e8595b6f8390336e7a0c7faeb683b50a7"
       ]
     },
     {
@@ -2323,7 +2323,7 @@
       "caption": "The policyholder's unstructured content statement: its terms allow this: use for Insurance claim photos; share for Insurance claim photos.",
       "gateRun": 2,
       "linked": [
-        "sha-256:3ba803736566b10cc77c23e8059255c88f5e15a25ff92a2eec0062e6c4dff039"
+        "sha-256:4629142a13b132813cad0194bacd77bac1572c985bf700d63cc5d23fa6f7f795"
       ]
     },
     {
@@ -2388,7 +2388,7 @@
       "caption": "The policyholder's unstructured content statement: its terms allow this: use for Insurance claim photos; share for Insurance claim photos.",
       "gateRun": 2,
       "linked": [
-        "sha-256:db857ac3258feec189828dd819c9ef10444cca2e6c43409b1de5e74a09ee2f34"
+        "sha-256:04c2bee27956f2f21c5ce6577d72e886dec364cfdb0b37ec140324b8527eb0eb"
       ]
     },
     {
@@ -2453,7 +2453,7 @@
       "caption": "The unaccepted repair garage's repair estimate statement: its terms allow this: use for Insurance claim photos; share for Insurance claim photos.",
       "gateRun": 2,
       "linked": [
-        "sha-256:4169d8d3ae71e4079ded3d2f034c45e9c8a5f01bded8da2de29ef62bacf8b30f"
+        "sha-256:9a83e68906f8713b209f35fe9beea6dde87306c370d06559ff6d3a8f04b387cf"
       ]
     },
     {
@@ -2866,7 +2866,7 @@
       "caption": "The invoke message goes to The insurer’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:5c025efa4fc6e6079eb8b02dcd7b8149c53cb73e8e0021391eace1e6307294f4"
+        "sha-256:513292df5a4c7fa3f4b350127ce383f5e44f3064f613bc4c2ed3531b510a8ee4"
       ]
     },
     {
@@ -3746,8 +3746,8 @@
       "caption": "The policyholder's unstructured content statement: The policyholder is an accepted source for this kind of claim.",
       "gateRun": 1,
       "linked": [
-        "sha-256:0d12c9f44354becf41933c9304d597765b59ebabfe83f1198a6cf9c82088c886",
-        "sha-256:5528837c982f583905d0da1aadafedb2f47ff4f90562c1818c650bb4eeeeddaf"
+        "sha-256:76ba49490f7be7bb2b5e962b45425312f019c49dddf13828301a69c45bc2ab46",
+        "sha-256:635128f243a2bc3e705196d1dffce62cff71ef0559447f0f433f25f7b2a3f7d1"
       ]
     },
     {
@@ -3789,8 +3789,8 @@
       "caption": "The policyholder's unstructured content statement: The policyholder is an accepted source for this kind of claim.",
       "gateRun": 1,
       "linked": [
-        "sha-256:0d12c9f44354becf41933c9304d597765b59ebabfe83f1198a6cf9c82088c886",
-        "sha-256:5528837c982f583905d0da1aadafedb2f47ff4f90562c1818c650bb4eeeeddaf"
+        "sha-256:76ba49490f7be7bb2b5e962b45425312f019c49dddf13828301a69c45bc2ab46",
+        "sha-256:635128f243a2bc3e705196d1dffce62cff71ef0559447f0f433f25f7b2a3f7d1"
       ]
     },
     {
@@ -3879,7 +3879,7 @@
       "caption": "The policyholder's unstructured content statement: its terms allow this: use for Insurance claim photos; share for Insurance claim photos.",
       "gateRun": 1,
       "linked": [
-        "sha-256:3ba803736566b10cc77c23e8059255c88f5e15a25ff92a2eec0062e6c4dff039"
+        "sha-256:4629142a13b132813cad0194bacd77bac1572c985bf700d63cc5d23fa6f7f795"
       ]
     },
     {
@@ -3910,7 +3910,7 @@
       "caption": "The policyholder's unstructured content statement: its terms allow this: use for Insurance claim photos; share for Insurance claim photos.",
       "gateRun": 1,
       "linked": [
-        "sha-256:db857ac3258feec189828dd819c9ef10444cca2e6c43409b1de5e74a09ee2f34"
+        "sha-256:04c2bee27956f2f21c5ce6577d72e886dec364cfdb0b37ec140324b8527eb0eb"
       ]
     },
     {
@@ -4013,7 +4013,7 @@
         }
       ],
       "linked": [
-        "sha-256:3f2bb44fa58a38c75b55bdcd52bf4d1de7f4289ecbf79a47495fb0559a45e397"
+        "sha-256:56ca0220cf5e68ac9f19d16d1a2eaa4c7390eea75da95a1b2f790ab15a97bde8"
       ]
     },
     {
@@ -4095,7 +4095,7 @@
       "caption": "The policyholder: Accepted, for An insurance claim with photographs only.",
       "gateRun": 2,
       "linked": [
-        "sha-256:77fb576bf8295227c1fa623edc6587ba3ef64c1ff976843ed186d5ec83f011ef"
+        "sha-256:db43a1fe0615c2dd1188a2b03793498f3f4607e590bba55331c0ab1da888baa4"
       ]
     },
     {
@@ -4314,7 +4314,7 @@
       "caption": "The challenge message goes to The policyholder’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:5d281682208d0a40985b0d046ccf079e1248d6cee0a9169e4107b1a675e6fc61"
+        "sha-256:6775684fb6d3981ac35b35d94eaeba7edf4e59df80848c8b6242aac4dbbcd2aa"
       ]
     },
     {
@@ -4534,7 +4534,7 @@
       "caption": "A refused source cannot authorize the action.",
       "gateRun": 3,
       "linked": [
-        "sha-256:68bcc394e3d36f3e946c8cfbd5073fa71c6eaeffef5f729fe1c58e1e2320bc80"
+        "sha-256:148ceb9c11dbf4908ca0747de5bee448c4c6c3959392bcf9d0c49153cfb8037d"
       ]
     }
   ],

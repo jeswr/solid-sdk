@@ -70,7 +70,7 @@
     }
   ],
   "generated": {
-    "commit": "011e72a33b07c65584e79fea0d47b16e10ebea7f",
+    "commit": "be6b3922879dcddf5b4a9b533811997642375f04",
     "core": "scripted",
     "statement": "sha-256:d8776a8f297979b85b17c2757b367517aff8d906e28f7d6c32cf3b798a248422"
   },
@@ -144,8 +144,8 @@
       "caption": "The customer's delivery address statement: The customer is an accepted source for this kind of claim.",
       "gateRun": 1,
       "linked": [
-        "sha-256:9150b468c4ee51e595fc1dd91b19f0a7ff3ed0f03c25aa3cf3cc8e7b23b89b5f",
-        "sha-256:5a61838d310367cc6ae11534c2df8fe30eb333c0b3fd123e4fb99d0fa2599cbb"
+        "sha-256:047e52411ecd8aa3ad3340179a9691aeea4f30823aa8dbf2b4663eda26509221",
+        "sha-256:9d854df9f1bb90455a5b1d672837f6d654f6378c0933c9718622fe26a1700817"
       ]
     },
     {
@@ -195,7 +195,7 @@
       "caption": "The customer's delivery address statement: its terms allow this: use for Delivery.",
       "gateRun": 1,
       "linked": [
-        "sha-256:b1b7f3e8d212484d5d42a532dbafc13260ed045ca5da6218204be3305e6ba3c3"
+        "sha-256:f642f61222a5e70e7380ecf4b537d28738b69bfd4f8925e807a1d2e53b332153"
       ]
     },
     {
@@ -242,7 +242,7 @@
       "caption": "The customer's delivery address statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:52e1dd2328c8597d8494499d4b9534bce4fdd2cb3906f4e17da639b0c113fc81"
+        "sha-256:714334cabcc09e5633241131d017aa69f1dd9b01d79474d50ad639de3e8d77ae"
       ]
     },
     {
@@ -268,7 +268,7 @@
       },
       "caption": "The customer's delivery address statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:981397af515ef3eb8388d6043c52948d979f04df82166768b139b78a74ccca0b"
+        "sha-256:d40ed8893720c9fd60f39b2ef9cb3f05ecd1a3f81cf0c4a6d3547f282622ab48"
       ]
     },
     {
@@ -358,7 +358,7 @@
       "caption": "The retailer: Accepted, for Request the needed information only.",
       "gateRun": 1,
       "linked": [
-        "sha-256:efef87915b6c572833ef2b90ec77b1885b773bd7b4ca1890be62ee389a2d771d"
+        "sha-256:7101683d834b81afda1a822f01097727b387ff5585991f80acf84bad97a2041d"
       ]
     },
     {
@@ -538,7 +538,7 @@
       "caption": "The invoke message goes to The retailer’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:11c6ead3d0bbc621fbe71caab47c137baa9d48f47c64c8cd74849f41a5926355"
+        "sha-256:b9ad25e005a98205693cfbca8df8cd245f169294cb7baf3327b06aa2d625598c"
       ]
     },
     {
@@ -954,7 +954,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:af590f40cd3c328ba6ac7ee0ac6400cee1855db48af59a62b205fb405848e3c7"
+        "sha-256:a41cf0c9102de72bdb5581e1c105ebd0bbd43bd4ddd6cf15412d90fde1590771"
       ]
     },
     {
@@ -1044,7 +1044,7 @@
       "caption": "The tax authority: Accepted, for A service agent hands a customer to a partner's agent only.",
       "gateRun": 1,
       "linked": [
-        "sha-256:486727b51c96d735649bb5f27e4a23bdd1506e17484fa243140f51e0b4bcde3c"
+        "sha-256:f85de960a2b72c2f82f872bf261013d0f04af91e93ca0f0fad8f737463ad96be"
       ]
     },
     {
@@ -1196,7 +1196,7 @@
       "caption": "The customer's delivery address statement: its terms forbid this (use for Delivery).",
       "gateRun": 1,
       "linked": [
-        "sha-256:b1b7f3e8d212484d5d42a532dbafc13260ed045ca5da6218204be3305e6ba3c3"
+        "sha-256:f642f61222a5e70e7380ecf4b537d28738b69bfd4f8925e807a1d2e53b332153"
       ]
     },
     {
@@ -1221,7 +1221,7 @@
       "caption": "The actual credential's terms prohibit release.",
       "gateRun": 1,
       "linked": [
-        "sha-256:252b40059107dfd1c46f9d188d693aa4c91b7bbbb39545e530a77872fc26a0de"
+        "sha-256:c34ad37ead78ecfe7a2c46c1f5e7bd247cef0d454369c23b88502dde3254f6da"
       ]
     }
   ],

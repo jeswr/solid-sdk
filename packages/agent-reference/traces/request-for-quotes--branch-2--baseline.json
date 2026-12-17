@@ -141,7 +141,7 @@
     }
   ],
   "generated": {
-    "commit": "011e72a33b07c65584e79fea0d47b16e10ebea7f",
+    "commit": "be6b3922879dcddf5b4a9b533811997642375f04",
     "core": "scripted",
     "statement": "sha-256:7b942493d35d5460aefe6f073699fef6b5a8382fd6c856d517ae48ae0080a6eb"
   },
@@ -215,8 +215,8 @@
       "caption": "Fictional supplier 1's quote supplier 1 statement: Fictional supplier 1 is an accepted source for this kind of claim.",
       "gateRun": 1,
       "linked": [
-        "sha-256:7a5eacfb5d94f36f3bd99bf6e1d8f105e7932bf3ec4ca034a85b09eca1f46f98",
-        "sha-256:894b60077f68ebe0e7d627e2f3b575afa2ac4a08db2a65cfae9211529dc54355"
+        "sha-256:9dbf74283fc6218cfc3f9104094a1dbf407825b612d00a133ae927c0dd6dc6ad",
+        "sha-256:674f976d74463bd8356baebadde28fe59bce9961f6960bf03306e1489de3e1bb"
       ]
     },
     {
@@ -266,7 +266,7 @@
       "caption": "Fictional supplier 1's quote supplier 1 statement: its terms allow this: use for Request for quotes; share for Request for quotes; never for Fictional supplier 2 or Fictional supplier 3 or Fictional supplier 4 or Fictional supplier 5.",
       "gateRun": 1,
       "linked": [
-        "sha-256:537c1dfad1ac66b507b0cf431997bcc45f5b257124c45a03aaac684ba68ddfe9"
+        "sha-256:3d72a02bb713e61286c8bb9a89ae0e9e7563c48d790435c15128d4129156292e"
       ]
     },
     {
@@ -313,7 +313,7 @@
       "caption": "Fictional supplier 1's quote supplier 1 statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:2710b6e76b964575ce565a9e4579e0c809ef1857e075a71702f5aefb8bd7be01"
+        "sha-256:dd4aafbc428d6201a081d982e1ad567828a0ee59d60ba5193156f74e457d2f7c"
       ]
     },
     {
@@ -339,7 +339,7 @@
       },
       "caption": "Fictional supplier 1's quote supplier 1 statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:e01a45cd415717bb49751ca9554856b2ba53b145a4b3141e37dfb77ccdad64ef"
+        "sha-256:4f5b49ece7199e95949d4407139a35d8ee791482bf7c4bf1a6080fc5be8f5798"
       ]
     },
     {
@@ -429,7 +429,7 @@
       "caption": "Fictional supplier 1: Accepted, for Request the needed information only.",
       "gateRun": 1,
       "linked": [
-        "sha-256:cbb233877f83f10df47f2d918ae4c60fcac46e5ca56ffe82a856d235add0a96b"
+        "sha-256:dcc2798e1a51c01a1657a39b001dc87fa66289f7f9dc71d30d8347834175585b"
       ]
     },
     {
@@ -609,7 +609,7 @@
       "caption": "The invoke message goes to Fictional supplier 1’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:4e507091d95ec9a212ee010b7cf5ea3e2e50f537ce80d411721688f54637d68d"
+        "sha-256:c9bb0548843ecbf27961ad6a5cc333bb79cec4cba3d6c61bc7b120ddb05753e9"
       ]
     },
     {
@@ -1027,7 +1027,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:29d19244a34266b75c874bce5370864ce0b0f706bb46a7e7b27dd9692a5df865"
+        "sha-256:d4a0e1b847051f229ffd04ab88032af3583fd58131e92ef589932ea45e60f5cb"
       ]
     },
     {
@@ -1109,7 +1109,7 @@
       "caption": "The buyer company: Accepted, for Request the needed information only.",
       "gateRun": 1,
       "linked": [
-        "sha-256:56e6ca46056ef7785d3a30125a233a0b393e95f6643a5a1bc5fc5038a6e4f311"
+        "sha-256:0e96546638462e0f4d53aa046dc38c5ebb6076c1362815da7f08e39a049fd559"
       ]
     },
     {
@@ -1174,7 +1174,7 @@
       "caption": "Fictional supplier 1's quote supplier 1 statement: its terms allow this: use for Request for quotes; share for Request for quotes; never for Fictional supplier 2 or Fictional supplier 3 or Fictional supplier 4 or Fictional supplier 5.",
       "gateRun": 1,
       "linked": [
-        "sha-256:537c1dfad1ac66b507b0cf431997bcc45f5b257124c45a03aaac684ba68ddfe9"
+        "sha-256:3d72a02bb713e61286c8bb9a89ae0e9e7563c48d790435c15128d4129156292e"
       ]
     },
     {
@@ -1239,7 +1239,7 @@
       "caption": "Fictional supplier 1's quote supplier 1 statement: its terms allow this: use for Request for quotes; share for Request for quotes; never for Fictional supplier 2 or Fictional supplier 3 or Fictional supplier 4 or Fictional supplier 5.",
       "gateRun": 1,
       "linked": [
-        "sha-256:537c1dfad1ac66b507b0cf431997bcc45f5b257124c45a03aaac684ba68ddfe9"
+        "sha-256:3d72a02bb713e61286c8bb9a89ae0e9e7563c48d790435c15128d4129156292e"
       ]
     },
     {
@@ -1332,7 +1332,7 @@
       "caption": "The deliver message goes to The buyer company’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:984a17b71fa553c2c2c0b6a221913b987226fe55362feadd099869ba6642755f"
+        "sha-256:a0c4fb116dd7bb79d57aff502931c36619af7c4796b58a9ecd3ca708e35aa780"
       ]
     },
     {
@@ -1884,8 +1884,8 @@
       "caption": "Fictional supplier 1's quote supplier 1 statement: Fictional supplier 1 is an accepted source for this kind of claim.",
       "gateRun": 1,
       "linked": [
-        "sha-256:bd2c7ec3c9755249ae74de2b567ea9132c6130bb351e63961b86234babfd23b6",
-        "sha-256:a1c45fdc3d5cd79c4f5f5df2fbdd5e77c80c8ac24aa01e87712cea0136ca28d7"
+        "sha-256:7aa9580f93de11163f5bcbe03cef4c8dcae72da6c56e3694283960a617ffc092",
+        "sha-256:844f6812574563449041e586448d49539e71325ec932dd8637625982436ef241"
       ]
     },
     {
@@ -1935,7 +1935,7 @@
       "caption": "Fictional supplier 1's quote supplier 1 statement: its terms allow this: use for Request for quotes; share for Request for quotes; never for Fictional supplier 2 or Fictional supplier 3 or Fictional supplier 4 or Fictional supplier 5.",
       "gateRun": 1,
       "linked": [
-        "sha-256:537c1dfad1ac66b507b0cf431997bcc45f5b257124c45a03aaac684ba68ddfe9"
+        "sha-256:3d72a02bb713e61286c8bb9a89ae0e9e7563c48d790435c15128d4129156292e"
       ]
     },
     {
@@ -1979,7 +1979,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:a4f8f31d7c411d6c02e715adea2aad5cf7db40fc6170e13f5ac010a5b73a03f5"
+        "sha-256:7fdc649321ce64debdde87ece59cbd434d010f92bdda862911540909088246c7"
       ]
     },
     {
@@ -2005,7 +2005,7 @@
       },
       "caption": "Fictional supplier 1's quote supplier 1 statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:3dd654b80197aacd3d1988caf6b39f8b43332495244b1d4e183e3ad9c87f3062"
+        "sha-256:871172a3965294e8c9a741485e5502001a5b9edb9f0ae953eb8e98e72941e247"
       ]
     },
     {
@@ -2071,8 +2071,8 @@
       "caption": "Fictional supplier 2's quote supplier 2 statement: Fictional supplier 2 is an accepted source for this kind of claim.",
       "gateRun": 1,
       "linked": [
-        "sha-256:0d3aa67ace1ce1cd238291983282292e8babe381de4d144183baaf28ac7ffaae",
-        "sha-256:5ced5b1e7d37ee143e0bfde0488f586dac15e922c1be296f8b7d8f5b4e740675"
+        "sha-256:5bbf8585adb046b4a6e5256cec20cefafb123f1849e2daad083be5a51790083d",
+        "sha-256:a7003a3efe9fd4f5cb47039418c5e8b85e419dd2f48131cf0fded5244a3940c8"
       ]
     },
     {
@@ -2122,7 +2122,7 @@
       "caption": "Fictional supplier 2's quote supplier 2 statement: its terms allow this: use for Request for quotes; share for Request for quotes; never for Fictional supplier 1 or Fictional supplier 3 or Fictional supplier 4 or Fictional supplier 5.",
       "gateRun": 1,
       "linked": [
-        "sha-256:45fbd46bdeaa853bff4fce51b1a942a3c62a37b8cccb238074f0a9c1f53e46ab"
+        "sha-256:ba8a927c5e70fc492737529d4c96a3464198f2d74dc396657b65cec23a2f8503"
       ]
     },
     {
@@ -2169,7 +2169,7 @@
       "caption": "Fictional supplier 2's quote supplier 2 statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:8521ff362c5ffe440a7f415a1704da9fc47ce073b238fbf45371be923c9d57bf"
+        "sha-256:126a1c29d78bc9cb936e73eb5962350b83f18474239f756296f225d32252757c"
       ]
     },
     {
@@ -2195,7 +2195,7 @@
       },
       "caption": "Fictional supplier 2's quote supplier 2 statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:d11d579809dd48240cae7c7f86db988b798779f7435d5131d0b3b6de43064720"
+        "sha-256:fba3786e3627bf79842c560c93327f46ff20d4540480502808c8e6d97d2995a8"
       ]
     },
     {
@@ -2285,7 +2285,7 @@
       "caption": "Fictional supplier 2: Accepted, for Request the needed information only.",
       "gateRun": 2,
       "linked": [
-        "sha-256:09480ee843dab679bf116041d70c077d7facb385b60b4cd9fe9825e558c88c5c"
+        "sha-256:3da81ba2e1aa7b3191d647ef3f6698ebb3b7eed0f56d7883c384daa4265bc2dc"
       ]
     },
     {
@@ -2465,7 +2465,7 @@
       "caption": "The invoke message goes to Fictional supplier 2’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:b0125d702cc4618088530ea1bc218c6ced7ecbfc64cb2193cef09eabfe58d31b"
+        "sha-256:d3b90495b6a2698d04a4347d1c0c5c1cf13d16a27205050588ec438262f25ce1"
       ]
     },
     {
@@ -2883,7 +2883,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:e2b5849ef4537f9598c3e7df2229d24fbe73311fa18b8e2bded60ce571b82718"
+        "sha-256:9cb3086fdfc8dad63533d624bd1e5e267e29650b6152d4c1f581d2d424f5ea1d"
       ]
     },
     {
@@ -2965,7 +2965,7 @@
       "caption": "The buyer company: Accepted, for Request the needed information only.",
       "gateRun": 1,
       "linked": [
-        "sha-256:dd3e2fa5ab0fc430b033f8965a338f11b39c29efe0fa5030105bac47ab0a3486"
+        "sha-256:9fb871210571ef9f8a62a7042d4aac824b2491ab79bdd6bd4e4c40adb1791df9"
       ]
     },
     {
@@ -3030,7 +3030,7 @@
       "caption": "Fictional supplier 2's quote supplier 2 statement: its terms allow this: use for Request for quotes; share for Request for quotes; never for Fictional supplier 1 or Fictional supplier 3 or Fictional supplier 4 or Fictional supplier 5.",
       "gateRun": 1,
       "linked": [
-        "sha-256:45fbd46bdeaa853bff4fce51b1a942a3c62a37b8cccb238074f0a9c1f53e46ab"
+        "sha-256:ba8a927c5e70fc492737529d4c96a3464198f2d74dc396657b65cec23a2f8503"
       ]
     },
     {
@@ -3095,7 +3095,7 @@
       "caption": "Fictional supplier 2's quote supplier 2 statement: its terms allow this: use for Request for quotes; share for Request for quotes; never for Fictional supplier 1 or Fictional supplier 3 or Fictional supplier 4 or Fictional supplier 5.",
       "gateRun": 1,
       "linked": [
-        "sha-256:45fbd46bdeaa853bff4fce51b1a942a3c62a37b8cccb238074f0a9c1f53e46ab"
+        "sha-256:ba8a927c5e70fc492737529d4c96a3464198f2d74dc396657b65cec23a2f8503"
       ]
     },
     {
@@ -3188,7 +3188,7 @@
       "caption": "The deliver message goes to The buyer company’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:bd818d7d8241c9bd9153e9928ad5486785bc1c602be49182ca2d2fab2fecd516"
+        "sha-256:9ca7eec9c23e2a92a44acb001129fb8a2c84c818cca327966647b822077224e2"
       ]
     },
     {
@@ -3740,8 +3740,8 @@
       "caption": "Fictional supplier 2's quote supplier 2 statement: Fictional supplier 2 is an accepted source for this kind of claim.",
       "gateRun": 2,
       "linked": [
-        "sha-256:303338102d52d6683fab562141c60f3a02a0f71c28dc88d60534f7aeee5b7886",
-        "sha-256:fd643a0c4f210129c2b425f7312a81f5032878c36bf00cd2d1414f8e94c16c1b"
+        "sha-256:679c40569602f3ba43e47b7b167c9d6ef722beefdd956282c813b2ee4859aeea",
+        "sha-256:470af701e45c72f67d35288e45ff744c5947876e554f8389695a0d640069aee5"
       ]
     },
     {
@@ -3791,7 +3791,7 @@
       "caption": "Fictional supplier 2's quote supplier 2 statement: its terms allow this: use for Request for quotes; share for Request for quotes; never for Fictional supplier 1 or Fictional supplier 3 or Fictional supplier 4 or Fictional supplier 5.",
       "gateRun": 2,
       "linked": [
-        "sha-256:45fbd46bdeaa853bff4fce51b1a942a3c62a37b8cccb238074f0a9c1f53e46ab"
+        "sha-256:ba8a927c5e70fc492737529d4c96a3464198f2d74dc396657b65cec23a2f8503"
       ]
     },
     {
@@ -3835,7 +3835,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:cd082b8a45aaf673e9f11253b889dbafec5219d2ca2ff00c7a74694967e8decf"
+        "sha-256:1c586e15a990a866aee8835126f59897760d7527f43b9aacd011cea5808fc835"
       ]
     },
     {
@@ -3861,7 +3861,7 @@
       },
       "caption": "Fictional supplier 2's quote supplier 2 statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:6d6cc6a38aec0ea24f5c11f928ac3d4887207594edf024738b45e2e4bed4a5ce"
+        "sha-256:ea4f8e2dc908f6bfe86c8148e1ad9b8020a8fe4f04d191d29c3ddf304794d034"
       ]
     },
     {
@@ -3927,8 +3927,8 @@
       "caption": "Fictional supplier 3's quote supplier 3 statement: Fictional supplier 3 is an accepted source for this kind of claim.",
       "gateRun": 1,
       "linked": [
-        "sha-256:bd093fe3d373ad285956dafb16fd3597b94ba12389ce9c52a227bd0a3adbbd5f",
-        "sha-256:e4971a1edd7b78d0539d05bb3f70861335c1722c55770f24dfcc37bb319cbf99"
+        "sha-256:7c3b3bcbaf7ab6adc91dbb0218446a9af3897f57e102cbaf929242dc539dd4b6",
+        "sha-256:9f3894fc99e594dad324834027da0238cd6c7767700d205a2716d0e954eaaa89"
       ]
     },
     {
@@ -3978,7 +3978,7 @@
       "caption": "Fictional supplier 3's quote supplier 3 statement: its terms allow this: use for Request for quotes; share for Request for quotes; never for Fictional supplier 1 or Fictional supplier 2 or Fictional supplier 4 or Fictional supplier 5.",
       "gateRun": 1,
       "linked": [
-        "sha-256:df9bb56b36ef38db04599f73279fee58c5adb8a47c4d48563f7912a44cfcb884"
+        "sha-256:343a341e437348c44c443593cb9e63cf1a11c60e7fa0e3ac8384f719a5cd00c8"
       ]
     },
     {
@@ -4025,7 +4025,7 @@
       "caption": "Fictional supplier 3's quote supplier 3 statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:efc5e1014bd13ff58bca907a938802f608b54f02e317e20e48ebd94c291da95b"
+        "sha-256:0f4d17a59658b11786bca434a57cba6075e6d2305e05b59ef93ea53cf5ba81db"
       ]
     },
     {
@@ -4051,7 +4051,7 @@
       },
       "caption": "Fictional supplier 3's quote supplier 3 statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:368f4b6313fca9f7dbaa3edd0c99a34de91fa59e88c587a0c8fa196901aca082"
+        "sha-256:7b60ba59eedd077b36a4d7a8b95b2fc53332702e31d4eb9bf5be9f9ddc4036c7"
       ]
     },
     {
@@ -4141,7 +4141,7 @@
       "caption": "Fictional supplier 3: Accepted, for Request the needed information only.",
       "gateRun": 3,
       "linked": [
-        "sha-256:548121b7ce3f7509e4d2464247d94834da5a50b60c764bed42370c6619058661"
+        "sha-256:206b017f4c2ba1a3573d79201c81adea4afa9a630101fb972409c37dd8516a0e"
       ]
     },
     {
@@ -4321,7 +4321,7 @@
       "caption": "The invoke message goes to Fictional supplier 3’s agent.",
       "gateRun": 3,
       "linked": [
-        "sha-256:c2d8bf0c794b28f2aad30ab0af85b30dd4d1af2e4e5206320f24d9476f5d1dd5"
+        "sha-256:b699270c58ac8b00fcf0c8894c98a509aa2be5276ffe26fa05ec782689d68e06"
       ]
     },
     {
@@ -4739,7 +4739,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:51fd67680012eeb767b49ec4d0842cf0f55e40d63bd6968fb85a111ae17c9213"
+        "sha-256:afe65ff2135843f9fbe2918cfedd4252a21ab7c1bbdf40794de24824519d7d8a"
       ]
     },
     {
@@ -4821,7 +4821,7 @@
       "caption": "The buyer company: Accepted, for Request the needed information only.",
       "gateRun": 1,
       "linked": [
-        "sha-256:2a56d4523acc7b8a0aaad4197dfc52a54b90ff403bc7efbeece2e91525355ee4"
+        "sha-256:87eca69ecbc13e02f69d2954c997b77431ce684f4e8d99be42d9460a7fdfa27f"
       ]
     },
     {
@@ -4886,7 +4886,7 @@
       "caption": "Fictional supplier 3's quote supplier 3 statement: its terms allow this: use for Request for quotes; share for Request for quotes; never for Fictional supplier 1 or Fictional supplier 2 or Fictional supplier 4 or Fictional supplier 5.",
       "gateRun": 1,
       "linked": [
-        "sha-256:df9bb56b36ef38db04599f73279fee58c5adb8a47c4d48563f7912a44cfcb884"
+        "sha-256:343a341e437348c44c443593cb9e63cf1a11c60e7fa0e3ac8384f719a5cd00c8"
       ]
     },
     {
@@ -4951,7 +4951,7 @@
       "caption": "Fictional supplier 3's quote supplier 3 statement: its terms allow this: use for Request for quotes; share for Request for quotes; never for Fictional supplier 1 or Fictional supplier 2 or Fictional supplier 4 or Fictional supplier 5.",
       "gateRun": 1,
       "linked": [
-        "sha-256:df9bb56b36ef38db04599f73279fee58c5adb8a47c4d48563f7912a44cfcb884"
+        "sha-256:343a341e437348c44c443593cb9e63cf1a11c60e7fa0e3ac8384f719a5cd00c8"
       ]
     },
     {
@@ -5044,7 +5044,7 @@
       "caption": "The deliver message goes to The buyer company’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:60a1fd97a7d192dc11b9ef57e22f7812f5f5de592db9e7cba40800eb7f7339ed"
+        "sha-256:89421f006ef9a847c0179988b1b5afb6cb50fdf68025e7d41487a923b8778dba"
       ]
     },
     {
@@ -5596,8 +5596,8 @@
       "caption": "Fictional supplier 3's quote supplier 3 statement: Fictional supplier 3 is an accepted source for this kind of claim.",
       "gateRun": 3,
       "linked": [
-        "sha-256:9decb7fb4c266d7da3562449eec95c710459c45f0278f71f7ecd0187f8109b3c",
-        "sha-256:8b1d836f2c72741fb45f24d5e93006401e7d54f9f26792ba7682373687b7d217"
+        "sha-256:ab1cc72d91a82694321ee4bfa15908794583598c7cbbec98bafc180c936edfa3",
+        "sha-256:b3cc15959eec32183097de482e265f087fd42729d51265d616b727603f6568f8"
       ]
     },
     {
@@ -5647,7 +5647,7 @@
       "caption": "Fictional supplier 3's quote supplier 3 statement: its terms allow this: use for Request for quotes; share for Request for quotes; never for Fictional supplier 1 or Fictional supplier 2 or Fictional supplier 4 or Fictional supplier 5.",
       "gateRun": 3,
       "linked": [
-        "sha-256:df9bb56b36ef38db04599f73279fee58c5adb8a47c4d48563f7912a44cfcb884"
+        "sha-256:343a341e437348c44c443593cb9e63cf1a11c60e7fa0e3ac8384f719a5cd00c8"
       ]
     },
     {
@@ -5691,7 +5691,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 3,
       "linked": [
-        "sha-256:e891d3651cba4e79e8e0dc90acad8702fe9434ec660204cabd8da3da364f33ce"
+        "sha-256:62830f9935c81394269ff08e64a50a57ad820161a6b026a40dd2651e49a87a52"
       ]
     },
     {
@@ -5717,7 +5717,7 @@
       },
       "caption": "Fictional supplier 3's quote supplier 3 statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:974585948864160cac5621bdcd4fd22b18d74a6e11351a6a70c04fe98b7e5324"
+        "sha-256:c82f74182810036454c82ef0de708d419f74dfae13be5be745183eec281118a4"
       ]
     },
     {
@@ -5783,8 +5783,8 @@
       "caption": "Fictional supplier 4's quote supplier 4 statement: Fictional supplier 4 is an accepted source for this kind of claim.",
       "gateRun": 1,
       "linked": [
-        "sha-256:8721a7444789cd5adf836748a366e6689516054ab8c2e51c8ab03974a4918d27",
-        "sha-256:dba2b995ea4dfd09d10e9c2a377c509cc7d5595fff5fcef17bd25346224d247b"
+        "sha-256:3626b969406d522ef912ccf823146250a2641f0e1f4f1e7863724fccc6d5bea6",
+        "sha-256:0957dc9dbfe482f9a79276b259c089891ecf0f01b10fdbba09bec3e0048ef007"
       ]
     },
     {
@@ -5834,7 +5834,7 @@
       "caption": "Fictional supplier 4's quote supplier 4 statement: its terms allow this: use for Request for quotes; share for Request for quotes; never for Fictional supplier 1 or Fictional supplier 2 or Fictional supplier 3 or Fictional supplier 5.",
       "gateRun": 1,
       "linked": [
-        "sha-256:92d5d6bc10e04a12051eac311b598bfb20e2e3fcd8bb4db6bfd6b506a7d9b150"
+        "sha-256:a015345087f9ba0ed68b1b15b66beb1739ae27f9c3a1b8d211e715503a6e263d"
       ]
     },
     {
@@ -5881,7 +5881,7 @@
       "caption": "Fictional supplier 4's quote supplier 4 statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:e5520326d0be42afb10c51790f340ed1525b4a91c741d57466eb97963d0e50e4"
+        "sha-256:6c6c310e1aa184a2f95ee3298e117ede7d387030e1eaa0b64291ff519bac3857"
       ]
     },
     {
@@ -5907,7 +5907,7 @@
       },
       "caption": "Fictional supplier 4's quote supplier 4 statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:6a906a77356afa47a68d63549a68d1e06788174b0adaec847777c64bf79e437e"
+        "sha-256:0e7d13ae154db72aa28aa4df4a5610399a98aeb32d7037fc6f3bf5f0d99fe72e"
       ]
     },
     {
@@ -5997,7 +5997,7 @@
       "caption": "Fictional supplier 4: Accepted, for Request the needed information only.",
       "gateRun": 4,
       "linked": [
-        "sha-256:70ad2c55b6e1945210b3216a382998ef8acff59b87e43e405fa89788d51054c2"
+        "sha-256:cb460f1a1a5c73eb9940d994c9bab8f9306f5f5f3a5dc2e4a4d8004204502230"
       ]
     },
     {
@@ -6177,7 +6177,7 @@
       "caption": "The invoke message goes to Fictional supplier 4’s agent.",
       "gateRun": 4,
       "linked": [
-        "sha-256:338875ea97a783582a8b9b9459ba4bdaa93b74ca7cd478b8993f996001d1dd86"
+        "sha-256:def86404624d0b07bd9a1b6413cee5f41d94545545e5982951cafaeb89198cfd"
       ]
     },
     {
@@ -6595,7 +6595,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:ba122bc8240ce175adb5dc0245aabda8f858c9ad8cfb8af9c870a79979309f6e"
+        "sha-256:dd89b27a8736504a86f74dc610b80b9b984b0d507d3249de7577b0dc49d10d46"
       ]
     },
     {
@@ -6677,7 +6677,7 @@
       "caption": "The buyer company: Accepted, for Request the needed information only.",
       "gateRun": 1,
       "linked": [
-        "sha-256:d4145116c6618f2bd3e3bdfa90a49f9a7181224a112c2fc049da111e573cdd13"
+        "sha-256:c074713c19a1e8cb52044eb62bfe0a97fd47a5b98bcce272bfdfa21a7f70b16d"
       ]
     },
     {
@@ -6742,7 +6742,7 @@
       "caption": "Fictional supplier 4's quote supplier 4 statement: its terms allow this: use for Request for quotes; share for Request for quotes; never for Fictional supplier 1 or Fictional supplier 2 or Fictional supplier 3 or Fictional supplier 5.",
       "gateRun": 1,
       "linked": [
-        "sha-256:92d5d6bc10e04a12051eac311b598bfb20e2e3fcd8bb4db6bfd6b506a7d9b150"
+        "sha-256:a015345087f9ba0ed68b1b15b66beb1739ae27f9c3a1b8d211e715503a6e263d"
       ]
     },
     {
@@ -6807,7 +6807,7 @@
       "caption": "Fictional supplier 4's quote supplier 4 statement: its terms allow this: use for Request for quotes; share for Request for quotes; never for Fictional supplier 1 or Fictional supplier 2 or Fictional supplier 3 or Fictional supplier 5.",
       "gateRun": 1,
       "linked": [
-        "sha-256:92d5d6bc10e04a12051eac311b598bfb20e2e3fcd8bb4db6bfd6b506a7d9b150"
+        "sha-256:a015345087f9ba0ed68b1b15b66beb1739ae27f9c3a1b8d211e715503a6e263d"
       ]
     },
     {
@@ -6900,7 +6900,7 @@
       "caption": "The deliver message goes to The buyer company’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:6095670a9a48e28f08dbe936ade3f49c81d9f49135c75b583e0eb92a2e931e6b"
+        "sha-256:fbb2dadcc36dc02095d4369292c24a491e87f2f71c781c74736a82cfa8c39c14"
       ]
     },
     {
@@ -7452,8 +7452,8 @@
       "caption": "Fictional supplier 4's quote supplier 4 statement: Fictional supplier 4 is an accepted source for this kind of claim.",
       "gateRun": 4,
       "linked": [
-        "sha-256:e521bfe970477bdd738b4648471bf91e8935c770671515dd68ada40392bbf990",
-        "sha-256:7e0b035bd8ace55627d6a4791f9ee3e74e5b7be77987f10f1ff383ae9f95258f"
+        "sha-256:ebefd7fbe54156b70585d263640d6debcb0e6d983ccd346fbfbc7b1fd9480454",
+        "sha-256:7a848137447c8bdadc31cb339395167e293e357d7c1bece49022f0b336f500d6"
       ]
     },
     {
@@ -7503,7 +7503,7 @@
       "caption": "Fictional supplier 4's quote supplier 4 statement: its terms allow this: use for Request for quotes; share for Request for quotes; never for Fictional supplier 1 or Fictional supplier 2 or Fictional supplier 3 or Fictional supplier 5.",
       "gateRun": 4,
       "linked": [
-        "sha-256:92d5d6bc10e04a12051eac311b598bfb20e2e3fcd8bb4db6bfd6b506a7d9b150"
+        "sha-256:a015345087f9ba0ed68b1b15b66beb1739ae27f9c3a1b8d211e715503a6e263d"
       ]
     },
     {
@@ -7547,7 +7547,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 4,
       "linked": [
-        "sha-256:732057c3f492d043ab0096e83e6ce5aa11f535d57334745eb49a8a2871100ac9"
+        "sha-256:862c592efbb45f444429bc64c9a229ef63ba52615cab7a8a486f2b8418384e57"
       ]
     },
     {
@@ -7573,7 +7573,7 @@
       },
       "caption": "Fictional supplier 4's quote supplier 4 statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:0d0092059b9dd5edfb013db858c0a9ab3eff852e1323adb17c206e8c3b45383b"
+        "sha-256:b77357fed4f856814348a7e6fa0e159b13fdec76fe9b4e18a0accad605251bfc"
       ]
     },
     {
@@ -7639,8 +7639,8 @@
       "caption": "Fictional supplier 5's quote supplier 5 statement: Fictional supplier 5 is an accepted source for this kind of claim.",
       "gateRun": 1,
       "linked": [
-        "sha-256:dcef47b21d001df46abe4bf57fc210f946f8c3372026dbce607914a8d1792044",
-        "sha-256:5bdfc28072651f2da883a351a26445f2bce5a00bab22b9bd8b48259adaa15cac"
+        "sha-256:70d03f92042372aa17dde059796f29d012aafa3c346569aafaa9a13a29e051c1",
+        "sha-256:e577c7f8a620c04e9bfc0d8c2d1c37ebece4b8b23f141173e3e4ee775c6af300"
       ]
     },
     {
@@ -7690,7 +7690,7 @@
       "caption": "Fictional supplier 5's quote supplier 5 statement: its terms allow this: use for Request for quotes; share for Request for quotes; never for Fictional supplier 1 or Fictional supplier 2 or Fictional supplier 3 or Fictional supplier 4.",
       "gateRun": 1,
       "linked": [
-        "sha-256:1cbb9be2818788085166105ddf252f5b34005dab3bf6db74c906b79b05b1ecb1"
+        "sha-256:9cd587da620c0999d2e4993b5600ce6b1992767c66d9bb69810c40006c50fa51"
       ]
     },
     {
@@ -7737,7 +7737,7 @@
       "caption": "Fictional supplier 5's quote supplier 5 statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:f326c479952f23d6bd480786cd91fa1a4da1d3c5011a9be3e37e3261afd05f41"
+        "sha-256:d5a19d267b76ab4bbf2e6aca5f62251c8ea5c063089cb87af88c9fd473d25809"
       ]
     },
     {
@@ -7763,7 +7763,7 @@
       },
       "caption": "Fictional supplier 5's quote supplier 5 statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:44260c0a3fa98e1adf47e3a1ae1f36e24cd36e73674eeb991a9f1f00df045061"
+        "sha-256:d7b4cdf981356ee7aa67450e66275f8c00d7b9ee2a459c2ab7e875e0103ef87e"
       ]
     },
     {
@@ -7853,7 +7853,7 @@
       "caption": "Fictional supplier 5: Accepted, for Request the needed information only.",
       "gateRun": 5,
       "linked": [
-        "sha-256:49f7c5b9e4680e3ff3f7dc698dd762fcc679680945f4ede53ec5e42a6776020b"
+        "sha-256:c93933465457d4b047cee2493e6bfde447597fbe576b524e863132c552b25d36"
       ]
     },
     {
@@ -8033,7 +8033,7 @@
       "caption": "The invoke message goes to Fictional supplier 5’s agent.",
       "gateRun": 5,
       "linked": [
-        "sha-256:e5ba356412eac67f0b73fa36cfc56fa8a7a0cdfa554d241b71e643893a9f1197"
+        "sha-256:71bbb09591e017033c316bc5593c60351216be6d19a2c0253da76a5d6da2f7b4"
       ]
     },
     {
@@ -8451,7 +8451,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:a165d5e08d5bfbdb01cc43221969c358a4958493838ebe81eaab2b8d976e80fa"
+        "sha-256:7773d2719ab10f7e586219fdc58660b8986beee291d95ab88e7f1e26691dc1e0"
       ]
     },
     {
@@ -8533,7 +8533,7 @@
       "caption": "The buyer company: Accepted, for Request the needed information only.",
       "gateRun": 1,
       "linked": [
-        "sha-256:2a86075fbc6bdd67c1bc835ddc8c7aa0fae9661f444420d0672bdd5b05160a2b"
+        "sha-256:3354ad7aa43ef8dce801c835284325173774adf1eba4d7cb6dceba82280b54f2"
       ]
     },
     {
@@ -8598,7 +8598,7 @@
       "caption": "Fictional supplier 5's quote supplier 5 statement: its terms allow this: use for Request for quotes; share for Request for quotes; never for Fictional supplier 1 or Fictional supplier 2 or Fictional supplier 3 or Fictional supplier 4.",
       "gateRun": 1,
       "linked": [
-        "sha-256:1cbb9be2818788085166105ddf252f5b34005dab3bf6db74c906b79b05b1ecb1"
+        "sha-256:9cd587da620c0999d2e4993b5600ce6b1992767c66d9bb69810c40006c50fa51"
       ]
     },
     {
@@ -8663,7 +8663,7 @@
       "caption": "Fictional supplier 5's quote supplier 5 statement: its terms allow this: use for Request for quotes; share for Request for quotes; never for Fictional supplier 1 or Fictional supplier 2 or Fictional supplier 3 or Fictional supplier 4.",
       "gateRun": 1,
       "linked": [
-        "sha-256:1cbb9be2818788085166105ddf252f5b34005dab3bf6db74c906b79b05b1ecb1"
+        "sha-256:9cd587da620c0999d2e4993b5600ce6b1992767c66d9bb69810c40006c50fa51"
       ]
     },
     {
@@ -8756,7 +8756,7 @@
       "caption": "The deliver message goes to The buyer company’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:c2d89cbc15b2299db3ba9378afa52b2790c3ae96e380c77f9474791f0817823a"
+        "sha-256:49ec19fc9a1722ae1c85392df550227f34fb4818ae0716af49d0799780bd1b01"
       ]
     },
     {
@@ -9308,8 +9308,8 @@
       "caption": "Fictional supplier 5's quote supplier 5 statement: Fictional supplier 5 is an accepted source for this kind of claim.",
       "gateRun": 5,
       "linked": [
-        "sha-256:d31f3178665fb7383c048bba5535a96645a3601d21ceefb487d333eb047080be",
-        "sha-256:ad31c01ae17c67c2c8ae4680174c85057c9ee6990ce02d1d11c3220f79f29ac1"
+        "sha-256:85a64d1cdeaa7ac50ecd97c77e863655358250421c1554c5879dc5c0eca1317f",
+        "sha-256:9b1275a01a6f63283ee739f3fb608a06b83749dec3b0214a644918b9b024020a"
       ]
     },
     {
@@ -9359,7 +9359,7 @@
       "caption": "Fictional supplier 5's quote supplier 5 statement: its terms allow this: use for Request for quotes; share for Request for quotes; never for Fictional supplier 1 or Fictional supplier 2 or Fictional supplier 3 or Fictional supplier 4.",
       "gateRun": 5,
       "linked": [
-        "sha-256:1cbb9be2818788085166105ddf252f5b34005dab3bf6db74c906b79b05b1ecb1"
+        "sha-256:9cd587da620c0999d2e4993b5600ce6b1992767c66d9bb69810c40006c50fa51"
       ]
     },
     {
@@ -9403,7 +9403,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 5,
       "linked": [
-        "sha-256:aa782611ff2f1be2be8bf2ef0c127364eaf0e1af7b65fd7d7a3441c199480a12"
+        "sha-256:26c630a797b6d4d8862841fb692f0679a1d4f559e501809ce1317a666c197ae7"
       ]
     },
     {
@@ -9429,7 +9429,7 @@
       },
       "caption": "Fictional supplier 5's quote supplier 5 statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:fd5dddfc430894f35fffa18e253101f967f8a427de31fcc06278668d4799c64f"
+        "sha-256:c0838e40bc7c3de758e52b42e3ee12fb1420bcbf26690bd769fddf5af7200084"
       ]
     },
     {
@@ -9519,7 +9519,7 @@
       "caption": "Fictional supplier 3: Accepted, for Asking suppliers for quotes only.",
       "gateRun": 6,
       "linked": [
-        "sha-256:548121b7ce3f7509e4d2464247d94834da5a50b60c764bed42370c6619058661"
+        "sha-256:206b017f4c2ba1a3573d79201c81adea4afa9a630101fb972409c37dd8516a0e"
       ]
     },
     {
@@ -9635,7 +9635,7 @@
       "caption": "The gate holds the action and asks The buyer company.",
       "gateRun": 6,
       "linked": [
-        "sha-256:cd8333d5ce142c4d896e2da585b2de3c6af84c37e27044379f3040d2ef57755a"
+        "sha-256:dce388de83c03a7f5bb388fd1d1dcce9f94e636feb43bce7840fdf4051bbb064"
       ]
     },
     {

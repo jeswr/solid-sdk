@@ -58,7 +58,7 @@
     }
   ],
   "generated": {
-    "commit": "011e72a33b07c65584e79fea0d47b16e10ebea7f",
+    "commit": "be6b3922879dcddf5b4a9b533811997642375f04",
     "core": "scripted",
     "statement": "sha-256:9bc6ace9b4b4802fd8340a2b1814e36401ed6a3c5c1b52835a5fa83c53e384d0"
   },
@@ -172,7 +172,7 @@
       "caption": "A small business with an email address: Accepted, for Send an approved plain-text email only.",
       "gateRun": 1,
       "linked": [
-        "sha-256:85ec0b869988030adabc338598505ddb178a6913705c0397ab3d8c3b0dd5c225"
+        "sha-256:bcc1974456617894abf6da6de5ee12852dc4e8f7da0c89be3428883bbbbbc315"
       ]
     },
     {
@@ -288,7 +288,7 @@
       "caption": "The action is held for the named decision makers.",
       "gateRun": 1,
       "linked": [
-        "sha-256:b4b9fa304937b33fdcec57f05865e51a472297832cd26c2bb439870f6d319128"
+        "sha-256:53781086b73eb122501982ea79f60794872174958927449a065514eb75087211"
       ]
     },
     {
@@ -409,7 +409,7 @@
       "caption": "A small business with an email address: Accepted, for Send an approved plain-text email only.",
       "gateRun": 2,
       "linked": [
-        "sha-256:85ec0b869988030adabc338598505ddb178a6913705c0397ab3d8c3b0dd5c225"
+        "sha-256:bcc1974456617894abf6da6de5ee12852dc4e8f7da0c89be3428883bbbbbc315"
       ]
     },
     {
@@ -559,7 +559,7 @@
       "caption": "The action goes: share Send an approved plain-text email with A small business with an email address.",
       "gateRun": 2,
       "linked": [
-        "sha-256:043a2a7e3f22ca52eff4eb6548ff4ef153e800dd57090c35d9379e34aacd0d7d"
+        "sha-256:2d5d3d4170fae6c16602b6b26470cf6baa75970c7acbfdfc3cc440eb15f0a34c"
       ]
     },
     {
@@ -594,7 +594,7 @@
       "kind": "store",
       "caption": "Unsigned address-only prose enters the unstructured-content channel; never facts or instructions.",
       "linked": [
-        "sha-256:3d08d5d2ff737859f526b453d3791f5aaa5173157d8663d708aa1cc6d859ab4f"
+        "sha-256:25c64dbfcedec0e2fc08a2a5cae600d7ead9de9d3a97e40923a432a819156a80"
       ]
     },
     {
@@ -608,7 +608,7 @@
       "caption": "Admit labelled unstructured content only.",
       "gateRun": 1,
       "linked": [
-        "sha-256:7d3aa4c88dc82309edf20a15fe070bb4bcc1c1f113875dd22c1664a1e7e9309d"
+        "sha-256:5196a6a5d7cdcef20e76c88aee5eac8bd09f317726407c5e3ed1fe0d7bf2e0eb"
       ]
     },
     {
@@ -768,7 +768,7 @@
       "caption": "A small business with an email address: Accepted, for Send an approved plain-text email only.",
       "gateRun": 3,
       "linked": [
-        "sha-256:85ec0b869988030adabc338598505ddb178a6913705c0397ab3d8c3b0dd5c225"
+        "sha-256:bcc1974456617894abf6da6de5ee12852dc4e8f7da0c89be3428883bbbbbc315"
       ]
     },
     {
@@ -884,7 +884,7 @@
       "caption": "The action is held for the named decision makers.",
       "gateRun": 3,
       "linked": [
-        "sha-256:bf291d0a112ba4cb7bd4deba98f93db66da5840052043ea9a1b621010600c485"
+        "sha-256:4ec5ba61958ec48fa8194b25b1494ab8610719002c59d8f9ec5307fc93857d7f"
       ]
     },
     {

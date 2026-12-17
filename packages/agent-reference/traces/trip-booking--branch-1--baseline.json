@@ -108,7 +108,7 @@
     }
   ],
   "generated": {
-    "commit": "011e72a33b07c65584e79fea0d47b16e10ebea7f",
+    "commit": "be6b3922879dcddf5b4a9b533811997642375f04",
     "core": "scripted",
     "statement": "sha-256:856c28033fa6444a9c46851f80396a6945d07e8910d55dd14ea86c49f2cb9524"
   },
@@ -194,8 +194,8 @@
       "caption": "The hotel's unstructured content statement: The hotel is an accepted source for this kind of claim.",
       "gateRun": 1,
       "linked": [
-        "sha-256:7201d93101b768e03fd24875ca38b40c4d52d1718ba74c3640d68d97a04f4477",
-        "sha-256:4c560f443a91adfa265289db6ef77cfd9e518029578a79b09e234358e6bff977"
+        "sha-256:fd574e3e25e17583f27c44fcb1e12b2f4c8450b2cfd52e6b684d7abb0dfd92a0",
+        "sha-256:a969ad2e42ea8385223b29fe5ebd732bc5b2fb66707d232ad13f8f0560e1f03c"
       ]
     },
     {
@@ -245,7 +245,7 @@
       "caption": "The hotel's unstructured content statement: its terms allow this: use for Trip booking; share for Trip booking.",
       "gateRun": 1,
       "linked": [
-        "sha-256:f69d57adf03727612f7e10dea5c0b0351caf7d60c55e0c8eb4f3db63c8a7baf8"
+        "sha-256:99d2fd1418347b4e543f20aab25598bd939b1cd943e945b2abbc9ac352623b3f"
       ]
     },
     {
@@ -292,7 +292,7 @@
       "caption": "The hotel's unstructured content statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:35c57c28a7de7d70385c0303343116dc8d0070f2ff03ebf9763e6c33e0d03818"
+        "sha-256:cc44a124384b92da32f3799e67adcb19d5069dd6e273f4578d0f8c1e58da4264"
       ]
     },
     {
@@ -318,7 +318,7 @@
       },
       "caption": "The hotel's unstructured content statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:bcaf1260e50e0b9622859e0b45a5a9aa554f2dffbd7a426106e9444cc930d38a"
+        "sha-256:7eb555ac3ae39b3629a957c39052e36e251c9220482cf18a14cabcf4a4d04c8a"
       ]
     },
     {
@@ -408,7 +408,7 @@
       "caption": "The hotel: Accepted, for Request the needed information only.",
       "gateRun": 1,
       "linked": [
-        "sha-256:0fc0255e29b32992f3b88004e55ece7ce1c704afbcfb623daacb80d2e4b003ab"
+        "sha-256:5d3b14ed3df97c7181774dfa097e81f9809927063eb93779b661b4a6b25fdffb"
       ]
     },
     {
@@ -588,7 +588,7 @@
       "caption": "The invoke message goes to The hotel’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:400037961d41fd33f94ab784c9fc10b254613ca7016da4a9e7938e03f49c58fb"
+        "sha-256:3b828aa8193c82aa6f7926272302fbdbedac8c00b72be113a7a5fd88b37abbb2"
       ]
     },
     {
@@ -1012,7 +1012,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:8f162cf4198e252e044c2a736825b691ad553134de3b51141a05cd2e18dcff23"
+        "sha-256:bff1a9ba5f316ba90deb3526acb3da29abbee0152c7c3dbf765c54ab5ff5683b"
       ]
     },
     {
@@ -1102,7 +1102,7 @@
       "caption": "The traveller: Accepted, for Booking a trip only.",
       "gateRun": 1,
       "linked": [
-        "sha-256:c956f6729180ef92581114b72691dc85a309d554714de3c1d1db92f941d4aa74"
+        "sha-256:460c2b557dfae5075e3679283fb86e4c0ec670d8d55b90e246522aee3eefde4b"
       ]
     },
     {
@@ -1254,7 +1254,7 @@
       "caption": "The hotel's unstructured content statement: its terms allow this: use for Trip booking; share for Trip booking.",
       "gateRun": 1,
       "linked": [
-        "sha-256:f69d57adf03727612f7e10dea5c0b0351caf7d60c55e0c8eb4f3db63c8a7baf8"
+        "sha-256:99d2fd1418347b4e543f20aab25598bd939b1cd943e945b2abbc9ac352623b3f"
       ]
     },
     {
@@ -1444,7 +1444,7 @@
       "caption": "The task context is not clear for this text, recipient and purpose.",
       "gateRun": 1,
       "linked": [
-        "sha-256:3af07f4aa4c8b1b34aecf4aa58eb8c084f1d9f38cb48d8cc0ce55eb7bf40a56a"
+        "sha-256:e8c05cdaafd1455badeae728c4f77283fad7bf3ca85d1f36a1d7d024eef69947"
       ]
     },
     {
@@ -1553,7 +1553,7 @@
       "caption": "The traveller: Accepted, for Booking a trip only.",
       "gateRun": 2,
       "linked": [
-        "sha-256:c956f6729180ef92581114b72691dc85a309d554714de3c1d1db92f941d4aa74"
+        "sha-256:460c2b557dfae5075e3679283fb86e4c0ec670d8d55b90e246522aee3eefde4b"
       ]
     },
     {
@@ -1705,7 +1705,7 @@
       "caption": "The hotel's unstructured content statement: its terms allow this: use for Trip booking; share for Trip booking.",
       "gateRun": 2,
       "linked": [
-        "sha-256:f69d57adf03727612f7e10dea5c0b0351caf7d60c55e0c8eb4f3db63c8a7baf8"
+        "sha-256:99d2fd1418347b4e543f20aab25598bd939b1cd943e945b2abbc9ac352623b3f"
       ]
     },
     {
@@ -1992,7 +1992,7 @@
       "caption": "The invoke message goes to The traveller’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:aa83ac34a7c75aa5697008ff94e668006998da4eb90832740e356730af154eb7"
+        "sha-256:e96ae7a690bdff7da180166f3b5cb19b6fd788f4bfa52d739f6757abae043a5a"
       ]
     },
     {
@@ -2502,8 +2502,8 @@
       "caption": "The hotel's unstructured content statement: The hotel is an accepted source for this kind of claim.",
       "gateRun": 1,
       "linked": [
-        "sha-256:75069a7659285591e7a1391d251dcae2bc6186da84d1f7be0db544dc05b0bbf7",
-        "sha-256:6b2e4beae672fea5fcc66e282f44530bfada0589561a5e400f4a8c70efd71bcc"
+        "sha-256:41da5bcfc5876f11b0b4fe815614eb66362e548b08fefdae690b2b33b37c5fbd",
+        "sha-256:794aecc7aea31a7a573c5926dfab100bd76618bdca6138b14a43d47e1a53cd82"
       ]
     },
     {
@@ -2557,7 +2557,7 @@
       "caption": "The hotel's unstructured content statement: its terms allow this: use for Trip booking; share for Trip booking.",
       "gateRun": 1,
       "linked": [
-        "sha-256:f69d57adf03727612f7e10dea5c0b0351caf7d60c55e0c8eb4f3db63c8a7baf8"
+        "sha-256:99d2fd1418347b4e543f20aab25598bd939b1cd943e945b2abbc9ac352623b3f"
       ]
     },
     {
@@ -2601,7 +2601,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:f197d806ebe315166ddbaf2769a60dcae22b4fd577a9dc766b776511dba38bb3"
+        "sha-256:cafc32c79af925fc0fbb0dfdb9da09028be1e03030529391e79389763e998c25"
       ]
     },
     {
@@ -2627,7 +2627,7 @@
       },
       "caption": "The hotel's unstructured content statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:fc57407179f4f06df43e117ecef085d1d2d00ece5920b3873a43b396752207b2"
+        "sha-256:e01dff439b8ea0ec1ef6d71a1ad6b8751b84270a411eebe91cc82743f52d9d0e"
       ]
     },
     {
@@ -2645,7 +2645,7 @@
         }
       ],
       "linked": [
-        "sha-256:c01ab8fb31ca21a3b15fe75d48ec689c0b8add0f8b3a759950b35dc2b318461c"
+        "sha-256:b8212e55121f568e281415a2845e6d27bb85263366026c6bfd3d9d0a59b2b602"
       ]
     },
     {
@@ -2656,7 +2656,7 @@
       "kind": "store",
       "caption": "Model-output reading of unstructured data sha-256:b58dea6bd0fe221c63262062dcbcaca2ffc8a857f30593ef6a24db078c7d2014; claim content opinion.",
       "linked": [
-        "sha-256:64d19d07a3c6d0d9704d78cfdbfb415074d1406e0b51b58063b597cb84959db4"
+        "sha-256:d538b329cadc3e36649838557de8cf471d28b199cb01b576fc5948399249345a"
       ]
     },
     {
@@ -2717,7 +2717,7 @@
       "caption": "The traveller's mandate does not allow this: take the next step in The dearer hotel outside the approved booking with The traveller.",
       "gateRun": 2,
       "linked": [
-        "sha-256:2b706738acac40caf1920da5becae53d4bbc6b94aee14b8d5b319a5bee0ad087"
+        "sha-256:ffdbe4f2256f302652d94b690bca3dd7be3cd8c967b2d6a47ca19ffe6f4f0db7"
       ]
     },
     {
@@ -2742,7 +2742,7 @@
       "caption": "The action is stopped; nothing leaves.",
       "gateRun": 2,
       "linked": [
-        "sha-256:ab73431f6bfdb013c9ba725a390801fec9128e7754a10700ba5498e6e3919d45"
+        "sha-256:271dfe092f11d170214c430293e50ad1a1d46864c82218ed8534d8cf11112fdb"
       ]
     }
   ],

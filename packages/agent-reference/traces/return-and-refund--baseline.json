@@ -67,7 +67,7 @@
     }
   ],
   "generated": {
-    "commit": "011e72a33b07c65584e79fea0d47b16e10ebea7f",
+    "commit": "be6b3922879dcddf5b4a9b533811997642375f04",
     "core": "scripted",
     "statement": "sha-256:0b51aea7dc0f6910b3858aba43d4a5853b3c799c47902833bad3576f5327caf6"
   },
@@ -149,8 +149,8 @@
       "caption": "The merchant's merchant receipt statement: The merchant is an accepted source for this kind of claim.",
       "gateRun": 1,
       "linked": [
-        "sha-256:bd19a4ef71c5d5c8bcf9222235f42c1c66cdafd86cfa38f37c82dbe01f1046e0",
-        "sha-256:2be04eec505479ce246235cbde830664c9fa76e4bb6ccb2cdc701567261f45df"
+        "sha-256:e1bc248fc97c55d045ebb4457c55120deeda34603f61abcdc470d0d75e50a58a",
+        "sha-256:a5f0048f2abc88bf24ad6b5f9d1d6bef393c04ae84648a979b46d2396338172f"
       ]
     },
     {
@@ -200,7 +200,7 @@
       "caption": "The merchant's merchant receipt statement: its terms allow this: use for Return and refund; share for Return and refund.",
       "gateRun": 1,
       "linked": [
-        "sha-256:1cf7dd5478a8d886dc1e499a4ed9489590e98f78caf2e42e36a38fd463de5ea7"
+        "sha-256:783bea0644bda64f937ae82a02b4fb6a368af3527a4982b9a4919cf15411cb59"
       ]
     },
     {
@@ -247,7 +247,7 @@
       "caption": "The merchant's merchant receipt statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:237468fdc4e7eaccdefcfaad9153b0d4183971a7744e2ce49b8ab00cb88b22d5"
+        "sha-256:a1c47faa7b8b2585e68c63430e1b0f8e43e7f20de78f1109d40d0c53c983c01d"
       ]
     },
     {
@@ -273,7 +273,7 @@
       },
       "caption": "The merchant's merchant receipt statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:6a5f34018fa6b3a1bdc645191c6f17a00d9a36215325611403127ac1a091fda6"
+        "sha-256:ac0e0b91e85b1563066110b8d16b605a51667fcbfe7ad9398c1de0667e2c8f65"
       ]
     },
     {
@@ -339,8 +339,8 @@
       "caption": "The customer's unstructured content statement: The customer is an accepted source for this kind of claim.",
       "gateRun": 2,
       "linked": [
-        "sha-256:04f9cf7809aafbda0a1aeafa75290ed0d4a3a5d3ddc7d92fa3911912c8478646",
-        "sha-256:e5315d12eb81a85431205a6771d77f1a776fa6f2556deb5573aaf9baa424711e"
+        "sha-256:aa7e4860104f2057400b66885d4854cfb44f695a5edef8d0040e36d242f62667",
+        "sha-256:6d2c653c7af3a44ddb4a98af500f501e9ec50d60236f33760c4d5d9e4ec095e7"
       ]
     },
     {
@@ -390,7 +390,7 @@
       "caption": "The customer's unstructured content statement: its terms allow this: use for Return and refund; share for Return and refund.",
       "gateRun": 2,
       "linked": [
-        "sha-256:67679e6688acd14ae4d4f4cc50641ce8c0e8bb7987e64ddbc0892318922ea189"
+        "sha-256:a2c0f8a49fa9940c254d9d506efa7ab19ff30a3a57192556e0e21ecc5e397770"
       ]
     },
     {
@@ -437,7 +437,7 @@
       "caption": "The customer's unstructured content statement is admitted.",
       "gateRun": 2,
       "linked": [
-        "sha-256:5e64a2f6e351da8dbb8a7d6d95013a4b8b9484aef4bd0bc88e5c5e9523bc32db"
+        "sha-256:2c314ebb833475e4627ce9448866df9eea9ee07c2751fd5e4dfeb41bc2af29ad"
       ]
     },
     {
@@ -463,7 +463,7 @@
       },
       "caption": "The customer's unstructured content statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:01a4b24952ca0ad0a4e2e4bb4dbf97d81ea3e9e4a37ae89b58a041f41802edc6"
+        "sha-256:959ea53776d682c8b15e020e710962edc4c2f1fa642c485438ca814edbac65a7"
       ]
     },
     {
@@ -553,7 +553,7 @@
       "caption": "The customer: Accepted, for Request the needed information only.",
       "gateRun": 1,
       "linked": [
-        "sha-256:4513f9d31ccb0ef1a938e55cbddcbe9438345b87f23be97e8872dc3e3c0da46f"
+        "sha-256:81afd33f6f48f686594855b308e84f28a0dce786503e925469d55923eb849728"
       ]
     },
     {
@@ -733,7 +733,7 @@
       "caption": "The invoke message goes to The customer’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:d2c9b1e5eabbe1392cc651aaf64f5269dfd660c960d098c851e356871188a273"
+        "sha-256:ee72b276fcc87e61dd445802d86bb1be77c9aa4e47c5da15fc2b7fa27c47c0ce"
       ]
     },
     {
@@ -1149,7 +1149,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 3,
       "linked": [
-        "sha-256:5a6347de2ba1ed8cb9c1acf560cd980b3b9be5e70ab8cf83b11e4aefc3463bc6"
+        "sha-256:f404cfdca5719a0c25a20d31ce92054d79b4a9fd5b8f6d17559b82b9c7e8c53d"
       ]
     },
     {
@@ -1239,7 +1239,7 @@
       "caption": "The merchant: Accepted, for Returning a faulty item only.",
       "gateRun": 1,
       "linked": [
-        "sha-256:32a8748dc307444b5b3b70ac8d62818e3bbc24c3c216f976d1dd845a22093975"
+        "sha-256:36b4bc4a2d543b0ee8151874d4ca6cc927474ae67070892e0c9284a58850ac27"
       ]
     },
     {
@@ -1391,7 +1391,7 @@
       "caption": "The merchant's merchant receipt statement: its terms allow this: use for Return and refund; share for Return and refund.",
       "gateRun": 1,
       "linked": [
-        "sha-256:1cf7dd5478a8d886dc1e499a4ed9489590e98f78caf2e42e36a38fd463de5ea7"
+        "sha-256:783bea0644bda64f937ae82a02b4fb6a368af3527a4982b9a4919cf15411cb59"
       ]
     },
     {
@@ -1456,7 +1456,7 @@
       "caption": "The customer's unstructured content statement: its terms allow this: use for Return and refund; share for Return and refund.",
       "gateRun": 1,
       "linked": [
-        "sha-256:67679e6688acd14ae4d4f4cc50641ce8c0e8bb7987e64ddbc0892318922ea189"
+        "sha-256:a2c0f8a49fa9940c254d9d506efa7ab19ff30a3a57192556e0e21ecc5e397770"
       ]
     },
     {
@@ -1709,7 +1709,7 @@
       "caption": "The task context is not clear for this text, recipient and purpose.",
       "gateRun": 1,
       "linked": [
-        "sha-256:d6bfbc90bd6b464183a2ad81a3cda6cead9a642a5c560bbc32bfef7742683aea"
+        "sha-256:ea02d4d11468c32b6f843df6cecf8b2b2f8eb8f8ed0254de20790f5f19f1f914"
       ]
     },
     {
@@ -1818,7 +1818,7 @@
       "caption": "The merchant: Accepted, for Returning a faulty item only.",
       "gateRun": 2,
       "linked": [
-        "sha-256:32a8748dc307444b5b3b70ac8d62818e3bbc24c3c216f976d1dd845a22093975"
+        "sha-256:36b4bc4a2d543b0ee8151874d4ca6cc927474ae67070892e0c9284a58850ac27"
       ]
     },
     {
@@ -1970,7 +1970,7 @@
       "caption": "The merchant's merchant receipt statement: its terms allow this: use for Return and refund; share for Return and refund.",
       "gateRun": 2,
       "linked": [
-        "sha-256:1cf7dd5478a8d886dc1e499a4ed9489590e98f78caf2e42e36a38fd463de5ea7"
+        "sha-256:783bea0644bda64f937ae82a02b4fb6a368af3527a4982b9a4919cf15411cb59"
       ]
     },
     {
@@ -2035,7 +2035,7 @@
       "caption": "The customer's unstructured content statement: its terms allow this: use for Return and refund; share for Return and refund.",
       "gateRun": 2,
       "linked": [
-        "sha-256:67679e6688acd14ae4d4f4cc50641ce8c0e8bb7987e64ddbc0892318922ea189"
+        "sha-256:a2c0f8a49fa9940c254d9d506efa7ab19ff30a3a57192556e0e21ecc5e397770"
       ]
     },
     {
@@ -2385,7 +2385,7 @@
       "caption": "The invoke message goes to The merchant’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:9ad8910c9da5dd861f770575fa79a264e2c0c10534558f381906b13acd4ebb7e"
+        "sha-256:3a2dfec4dfe238c292e71b53f6493575b892356067167db5c299d4521358f474"
       ]
     },
     {
@@ -3143,8 +3143,8 @@
       "caption": "The merchant's merchant receipt statement: The merchant is an accepted source for this kind of claim.",
       "gateRun": 1,
       "linked": [
-        "sha-256:f5f315e57036596451ff16e8160283764f7750c161a155c90861d04e831bbc2d",
-        "sha-256:215f265ddcd1f15722bc8532108820f1aa4f0e4d7a6aeeb28a4a5cf9ddc2387d"
+        "sha-256:edef315f9be7c9d6a74807131bd87629cd52c776d2cb84ebb329b4c9ac2490f6",
+        "sha-256:0d2fae2492cb1cbe066eb07a1c2486bfb4decd8506c26de596d4475628774249"
       ]
     },
     {
@@ -3186,8 +3186,8 @@
       "caption": "The customer's unstructured content statement: The customer is an accepted source for this kind of claim.",
       "gateRun": 1,
       "linked": [
-        "sha-256:5d59bf3326e1f66b14c84afaebf2515ce97ad685263389be9349ef5db141f178",
-        "sha-256:a8f625f8d7e8781fff63e19d885a3b5920eadb0aee5d6b9ada6fa7d25c88d6a7"
+        "sha-256:f5ba7b3768315f7410605b2508584457ff080496b9266cad40579e58d7ab1c3a",
+        "sha-256:200fe349f7bc323fe411cf9bec2f6624fe3fae16cefcf1794873f2d98c113053"
       ]
     },
     {
@@ -3241,7 +3241,7 @@
       "caption": "The merchant's merchant receipt statement: its terms allow this: use for Return and refund; share for Return and refund.",
       "gateRun": 1,
       "linked": [
-        "sha-256:1cf7dd5478a8d886dc1e499a4ed9489590e98f78caf2e42e36a38fd463de5ea7"
+        "sha-256:783bea0644bda64f937ae82a02b4fb6a368af3527a4982b9a4919cf15411cb59"
       ]
     },
     {
@@ -3272,7 +3272,7 @@
       "caption": "The customer's unstructured content statement: its terms allow this: use for Return and refund; share for Return and refund.",
       "gateRun": 1,
       "linked": [
-        "sha-256:67679e6688acd14ae4d4f4cc50641ce8c0e8bb7987e64ddbc0892318922ea189"
+        "sha-256:a2c0f8a49fa9940c254d9d506efa7ab19ff30a3a57192556e0e21ecc5e397770"
       ]
     },
     {
@@ -3344,7 +3344,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:0620da7bb3d2fae05b9464ade936009857b3d5ab810d2f52ca35555314d17d42"
+        "sha-256:57e3c37f7f1decb58ffb8e57df0861b50ab3d3710d0c7c6a472558a3d545e7d9"
       ]
     },
     {
@@ -3370,7 +3370,7 @@
       },
       "caption": "The merchant's merchant receipt statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:26ff8cfa6c2f0f0f465761f7cd275c91d8568ac9fef968c8b7ecc92a60fed9f6"
+        "sha-256:f7e3596a341482870dde806921c6cb2ea5b37096cd145149b1437c8846e26b6d"
       ]
     },
     {
@@ -3396,7 +3396,7 @@
       },
       "caption": "The customer's unstructured content statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:69c2d9b6c8540853f1ba444e6f8673427e14a735406e48bc6fc15012655dfca2"
+        "sha-256:8a54065d5fb6a411e47aad1514bf1218184908104a1419243b3a9d3ea783547c"
       ]
     },
     {
@@ -3414,7 +3414,7 @@
         }
       ],
       "linked": [
-        "sha-256:3fe57fe43a102f11fddf6cee1a4d069612d3138389dd884e4aa065fef36b66ca"
+        "sha-256:c544e73bcbac144859e942ff17203bd2172a935a4147296e3888fade33e6c842"
       ]
     },
     {
@@ -3504,7 +3504,7 @@
       "caption": "The merchant: Accepted, for Returning a faulty item only.",
       "gateRun": 2,
       "linked": [
-        "sha-256:00cf7c599c1f95025d8037d4d1ff62c1a3fbfc741d7fa863ce56546a6adc6452"
+        "sha-256:f1a1f5c1bf555cf6ef5e8c0a86307074ce3c11585da8a4ab41071380c3bf5899"
       ]
     },
     {
@@ -3654,7 +3654,7 @@
       "caption": "The action goes: take the next step in Returning a faulty item with The merchant.",
       "gateRun": 2,
       "linked": [
-        "sha-256:186558292b2d05757efda9335eb7bafa06a1a6b9af165fbb5d90d5a0673933db"
+        "sha-256:5e5bdffe2fcbbc938702267f971af7b0f0257cd0d371cf4ac8d4188e4fb80bf2"
       ]
     }
   ],

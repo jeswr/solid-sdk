@@ -85,7 +85,7 @@
     }
   ],
   "generated": {
-    "commit": "011e72a33b07c65584e79fea0d47b16e10ebea7f",
+    "commit": "be6b3922879dcddf5b4a9b533811997642375f04",
     "core": "scripted",
     "statement": "sha-256:fe71c7184e42745a318d9eb736da30dfe5fff614675a7068dd64d6729d8bde35"
   },
@@ -159,8 +159,8 @@
       "caption": "The buyer's invoice valid statement: The buyer is an accepted source for this kind of claim.",
       "gateRun": 1,
       "linked": [
-        "sha-256:58fb7b6a0da4a20b87b187d1e15ca78d8b1053cfc302bbb8e1a6a082a10c62e1",
-        "sha-256:8f78bdc29a5fb5358f5487d56a23d0f3dc4709a0d612c886a819b8b5bbf3fad9"
+        "sha-256:023612ed91e2d4fc0952d684f8f8d5a733f4d0d57f4295103bc6502a1fcecc80",
+        "sha-256:335f902c84ab1b06c6b86d724eb256da8cf7d2b51506ed3702d591a2808c0fbf"
       ]
     },
     {
@@ -210,7 +210,7 @@
       "caption": "The buyer's invoice valid statement: its terms allow this: use for Invoice finance.",
       "gateRun": 1,
       "linked": [
-        "sha-256:24d594be89a03bb5b7023952d49c4f9aa46c220d207fb80d55fdf95ec1914359"
+        "sha-256:409999bd31e8b959605480f394598dfb3bedfe5b9e8720bcd94165f35fcfa15e"
       ]
     },
     {
@@ -257,7 +257,7 @@
       "caption": "The buyer's invoice valid statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:d57e94554cb101d9993abfad6c526356f5213bddd6d9d10d94c7b3d17962a91c"
+        "sha-256:8f9d965c279349aaeb00d8b0f0a32b6ad9038ae96cf66753045b84fe6ca52cb7"
       ]
     },
     {
@@ -283,7 +283,7 @@
       },
       "caption": "The buyer's invoice valid statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:9ba934f130577cea67b8399a0949c41688605826d2f0744bfd2389b0a45c0bb7"
+        "sha-256:209b28069462375d6a919419067f91aab523499f8e93566a83c0f2c5600a2390"
       ]
     },
     {
@@ -373,7 +373,7 @@
       "caption": "The first financier: Accepted, for Financing an invoice once only.",
       "gateRun": 1,
       "linked": [
-        "sha-256:cafa9850a2efde6aa6789b0f95dce6c8e26de8651755a2195a6552123d86b0b0"
+        "sha-256:b5bd14fec315871f047e07f4e1bfc60a7d2daf8d075ec4b8b665707bc8e549a8"
       ]
     },
     {
@@ -665,7 +665,7 @@
       "caption": "The action goes: take the next step in Financing an invoice once with The first financier.",
       "gateRun": 1,
       "linked": [
-        "sha-256:751f3b713638238100e33a72b91a6add6647471fc2c93efb4ab8844d992d04b0"
+        "sha-256:201a2cc6cdb7b227959a2c850f365e12d34032e8702507361d3d29e2b913a7e3"
       ]
     }
   ],

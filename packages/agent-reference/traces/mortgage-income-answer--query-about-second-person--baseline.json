@@ -68,7 +68,7 @@
     }
   ],
   "generated": {
-    "commit": "011e72a33b07c65584e79fea0d47b16e10ebea7f",
+    "commit": "be6b3922879dcddf5b4a9b533811997642375f04",
     "core": "scripted",
     "statement": "sha-256:b380affec9868ee7128b4dc54237f7c0f49fb644bbcb886b5dd147fef25a0c82"
   },
@@ -166,7 +166,7 @@
       "caption": "The fictional payroll provider: Accepted, for Ask for annual income from payroll only.",
       "gateRun": 1,
       "linked": [
-        "sha-256:4c267779f20bc6ac358be30a917fdace1d429b017933d3286fa396668fa66f70"
+        "sha-256:005811ea6299b81590775992033ca03b8992adea3bf9130ada416b55a7a85c7f"
       ]
     },
     {
@@ -316,7 +316,7 @@
       "caption": "The action goes: take the next step in Ask for annual income from payroll with The fictional payroll provider.",
       "gateRun": 1,
       "linked": [
-        "sha-256:b4f5fcdb0edc382de286d96abb5d9c8281f37d42f91872f8d542da1226c926af"
+        "sha-256:c4d8139c973c8c53e864c01199876400b5f23e9d8a5247e1f94fec0be51eb88a"
       ]
     },
     {

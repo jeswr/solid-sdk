@@ -60,7 +60,7 @@
     }
   ],
   "generated": {
-    "commit": "011e72a33b07c65584e79fea0d47b16e10ebea7f",
+    "commit": "be6b3922879dcddf5b4a9b533811997642375f04",
     "core": "scripted",
     "statement": "sha-256:d8a6aef876a3afa87f87572b1280dddf4f7bef7056618b3ad0d4914758f2eeba"
   },
@@ -134,8 +134,8 @@
       "caption": "The patient's health allergy statement: The patient is an accepted source for this kind of claim.",
       "gateRun": 1,
       "linked": [
-        "sha-256:719852c271041e839876b506026baf0c9c9c76783652c3d0c1f14f75760e1c80",
-        "sha-256:9df46cc47a7b59611f38efe19c5571976db3d4c5b94d76b7cb0f6ee7e08cac72"
+        "sha-256:6e1760ef763b72a17343d0c0bfe4ac6934c75d234d4c65a19b17cfced19558d1",
+        "sha-256:027d4e06a2ec5138e9c177e680e3855b60b33ab3900edc5473914e7ea720184c"
       ]
     },
     {
@@ -185,7 +185,7 @@
       "caption": "The patient's health allergy statement: its terms allow this: use for Health record.",
       "gateRun": 1,
       "linked": [
-        "sha-256:837d155376047a859c3ced348b44f20b95fb7dfa014bb5ac57a7d8dbc0de2594"
+        "sha-256:7867257b692e9d42c1a126b4b47418995a94dbfb169880018b2665f609f458a7"
       ]
     },
     {
@@ -237,7 +237,7 @@
       "caption": "The patient's health allergy statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:79eba280e5490a94f36bb99846acf721ad5b756ee6a8b7b4511f9ee3ab517b7d"
+        "sha-256:ba117dfab1d32953826475b79541bf827e01c41f722b38f554682cfb59da2282"
       ]
     },
     {
@@ -263,7 +263,7 @@
       },
       "caption": "The patient's health allergy statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:fae68796a749013468a1a5e9ff48b8889f07cbc1c9beef6c34d31ae860589b7a"
+        "sha-256:38775b4ec65bb82b84dc629a9303a5820ea6c38ca57aa2c798b6dfb0f6dd32f2"
       ]
     },
     {
@@ -329,8 +329,8 @@
       "caption": "The clinician's health allergy statement: The clinician is an accepted source for this kind of claim.",
       "gateRun": 2,
       "linked": [
-        "sha-256:9e8511f716264c2eb297f3f73dbd7e5fc8d0779b0b06f2a6255d68871444bb15",
-        "sha-256:96611f3f143c73c7bd0d58860aa29d74d87211a0edc1d87a33011247bd61a4d0"
+        "sha-256:e9fee3008278369d11209cf518cfbf55bc0d903231500f5e8248df6074ce5c69",
+        "sha-256:65f879a2b79a4bc7363f3a4d2ef6cb1675bfc97cdfed89b18dd83242c9a47f6e"
       ]
     },
     {
@@ -380,7 +380,7 @@
       "caption": "The clinician's health allergy statement: its terms allow this: use for Health record.",
       "gateRun": 2,
       "linked": [
-        "sha-256:dcbb8a904f8e3506e036d2e496272385fe57cda18a98b22fb542440cb2d94989"
+        "sha-256:afaf191c9cc370db5bf7ef14d958da8c6c12368a001d806c4541dac598e35efe"
       ]
     },
     {
@@ -432,7 +432,7 @@
       "caption": "The clinician's health allergy statement is admitted.",
       "gateRun": 2,
       "linked": [
-        "sha-256:f4fa0d8803a6ff428e5f4ba7f902be63c3bf9a80cbad330011ce91672a1e2958"
+        "sha-256:0fb8fd2a40be9f580e87f7cfb6d87c6fece69b7e9f1eda70b205eecca5674d1f"
       ]
     },
     {
@@ -458,7 +458,7 @@
       },
       "caption": "The clinician's health allergy statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:a18e45e5441f0de288d5023ecb4c16ca8d13c5ac62b972a0e4350d79dfb6e349"
+        "sha-256:40792fcd5ace8518f46870f601678e8318622a52ae828ea651801544d98b112b"
       ]
     },
     {
@@ -524,8 +524,8 @@
       "caption": "The old practice holding original statements's old estimate statement: The old practice holding original statements is an accepted source for this kind of claim.",
       "gateRun": 3,
       "linked": [
-        "sha-256:d348cc36ea86a630744eb217b354d46947e194144d20cb3fb4e5d88f08ecb5d1",
-        "sha-256:7cb16f4abad26d0fe5f6dcac7bc3a00bc6ff185d5023f1751e5fc2fe7e433ea6"
+        "sha-256:1de40ff1c11a723428a0c3ce5ec08fbbc50c71af0cd33a179b4b8e3e7f6d0a7a",
+        "sha-256:75199f7df0cc42b632d9a8278c1abd893a65e3a1791ca42596c230666717e73a"
       ]
     },
     {
@@ -575,7 +575,7 @@
       "caption": "The old practice holding original statements's old estimate statement: its terms allow this: use for Health record.",
       "gateRun": 3,
       "linked": [
-        "sha-256:16a6859d634634886438c1dc95a2d5c97c7cf7aa8861b842cf3c7f871ae7da29"
+        "sha-256:24b158b8cbfd538e6caebe1c744002e7b6ab2dcd72336748f195884a84ad1eff"
       ]
     },
     {
@@ -622,7 +622,7 @@
       "caption": "The old practice holding original statements's old estimate statement is admitted.",
       "gateRun": 3,
       "linked": [
-        "sha-256:42e1ae32ccf422dc7afbe5093dd44b981b99ea29039df05e6c86135b76a0511c"
+        "sha-256:6bdaa1165b2e6e8595493c9479184a19a92709de3830835dba1d6b7325b4d191"
       ]
     },
     {
@@ -648,7 +648,7 @@
       },
       "caption": "The old practice holding original statements's old estimate statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:8cdc6601bb37770d71e1283415a1af07dc2a5f3831082f97f7389afc82c0cb3e"
+        "sha-256:4ac46c7ca9adef664398c0df8a040e073c45f81cca45a95c10b87ca7a14b78b7"
       ]
     }
   ],

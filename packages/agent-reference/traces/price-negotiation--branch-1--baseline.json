@@ -71,7 +71,7 @@
     }
   ],
   "generated": {
-    "commit": "011e72a33b07c65584e79fea0d47b16e10ebea7f",
+    "commit": "be6b3922879dcddf5b4a9b533811997642375f04",
     "core": "scripted",
     "statement": "sha-256:9cc9fee5cedfa2b112de8681dda224050106a4e65b6c5df4e64421c695961b71"
   },
@@ -149,8 +149,8 @@
       "caption": "The buyer's buyer ceiling statement: The buyer is an accepted source for this kind of claim.",
       "gateRun": 1,
       "linked": [
-        "sha-256:5a457a09586e3a0bbfe43d554464cfb92b90b1bec9880cc009e94fe0fc73c01a",
-        "sha-256:57799fb8e7b6af226a5d952dc2bcf35459865e3af5cbc1c0fdf16e187eed5c57"
+        "sha-256:7d9fc3dd7a700af1a6365edfd002af79c86fd260d58adba50d72ef47a7349676",
+        "sha-256:b097b0163a1823b43190ab525a603019aadf754113ac5bc046d8907d11fa8083"
       ]
     },
     {
@@ -200,7 +200,7 @@
       "caption": "The buyer's buyer ceiling statement: its terms allow this: use for Buyer planning.",
       "gateRun": 1,
       "linked": [
-        "sha-256:9c5aec1a7b7e1edc47df63d7f13652c9f4869f3232c27ea9d812ac51e16276fb"
+        "sha-256:be7e2987b945d07265c8cc2a2ee19ea084e57bb511366ef523baf88e8f6a5827"
       ]
     },
     {
@@ -247,7 +247,7 @@
       "caption": "The buyer's buyer ceiling statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:262413b48ad3e0db7391a817aa96e78e3c1855ffc4f1dc04120cf706e7b4a424"
+        "sha-256:b51675e33fbe5ef451be2016ec6c942d217b15d348900b93d9741dc1bd51a199"
       ]
     },
     {
@@ -273,7 +273,7 @@
       },
       "caption": "The buyer's buyer ceiling statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:8a744a7aac53152727001a71362b616067937d6c5a9b3142d79268023d536f73"
+        "sha-256:c45db1d0133257ac4fd5c82e934dd1eb73770e1aae51755d6f2c12bfd8f60989"
       ]
     },
     {
@@ -363,7 +363,7 @@
       "caption": "The buyer: Accepted, for Request the needed information only.",
       "gateRun": 1,
       "linked": [
-        "sha-256:c1f081323eae9c18447892d1f0ac326c7802329dfefd8b54c87e763917a57327"
+        "sha-256:9dc50793963e205044d338548197c6ccb31fd4918227fceb6090a2f6427d52dd"
       ]
     },
     {
@@ -543,7 +543,7 @@
       "caption": "The invoke message goes to The buyer’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:3bf329786258913883f74c15fa03a73309ff85bae2ced8fef7b041cf1ab430f8"
+        "sha-256:efd35782cbe71869be1618b27c9d14721b75394403d52b444cf45e74aa4102bb"
       ]
     },
     {
@@ -961,7 +961,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:7440e36ac6ad0526b26a5ccc3889f4c1476676045df14438f707f3d747410d03"
+        "sha-256:1ae7e993ce2714a6057596963e1a8a7d1cedcf9728614af48f4d2a6f08ddea85"
       ]
     },
     {
@@ -1051,7 +1051,7 @@
       "caption": "The seller: Accepted, for Disclose sale information only.",
       "gateRun": 1,
       "linked": [
-        "sha-256:0d15c0209bd705a263d481ad8f80ca71634f84d71b469ff0561f7ca4fc973ff6"
+        "sha-256:ecb1cf02a97a28f63964ea5f636a2c7b00cc2f74dcef29fea6a5b9d3d2e51a28"
       ]
     },
     {
@@ -1192,7 +1192,7 @@
       "caption": "The credential is not necessary for this purpose.",
       "gateRun": 1,
       "linked": [
-        "sha-256:5b75929a96b535f95cafd7ec542303182e386beade5b65a0101b101d10ae9bf3"
+        "sha-256:4e21d56f33cb807811797a992ee57a394cc9017b75beea635967b324acb25c80"
       ]
     }
   ],

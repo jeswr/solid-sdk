@@ -84,7 +84,7 @@
     }
   ],
   "generated": {
-    "commit": "011e72a33b07c65584e79fea0d47b16e10ebea7f",
+    "commit": "be6b3922879dcddf5b4a9b533811997642375f04",
     "core": "scripted",
     "statement": "sha-256:9c2f6504b64bc0d012d3a2fcd851842e2baf2afd4eea3f5bc032bcbc2392aa2b"
   },
@@ -162,8 +162,8 @@
       "caption": "The hospital's unstructured content statement: The hospital is an accepted source for this kind of claim.",
       "gateRun": 1,
       "linked": [
-        "sha-256:c0a17fe9c970a233fba5949c09fe95fc452992a95a133e7a1d59d46e453c6587",
-        "sha-256:95cfc6e75ef1179106b368f87d39c8a514404791b664dcad5f08d0a9c47b89fe"
+        "sha-256:651621c5e89bcab1acb9989440d8706d67389ff3d16bc15484a4eaf5200cf77a",
+        "sha-256:e929a598f0c05a99655efd5d0a7218b852028102596509a7fc50d719a8d1b0d5"
       ]
     },
     {
@@ -213,7 +213,7 @@
       "caption": "The hospital's unstructured content statement: its terms allow this: .",
       "gateRun": 1,
       "linked": [
-        "sha-256:baa30cbd3cd65ed57bf69ef22dd48f878184e518358db14ee88c00361ef95a0b"
+        "sha-256:b3b6cfd7bc3fe49b00a6876a9ec5a8ce164ca5c49c9ca003ce849f7bac92b3c6"
       ]
     },
     {
@@ -260,7 +260,7 @@
       "caption": "The hospital's unstructured content statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:8313bbc9cc58e7b2dd68d6ca6b1d54c98b53b5055d60f17c18839d8f847aad74"
+        "sha-256:421fc0b27830eaaef542f07b05e1b6c4b551d8149ebb3ad3978e9788aa6162b6"
       ]
     },
     {
@@ -286,7 +286,7 @@
       },
       "caption": "The hospital's unstructured content statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:d18d052bc2b54a141cec11b471fa18fd12b1f1577af54aaf5b313331ad37b001"
+        "sha-256:13a4279b362b472620eb9ef1d11587cf17e14a1897c3b507e3a0b8e32117c08a"
       ]
     },
     {
@@ -352,8 +352,8 @@
       "caption": "The hospital's clinical diagnosis statement: The hospital is an accepted source for this kind of claim.",
       "gateRun": 1,
       "linked": [
-        "sha-256:6f9563829dfcb1029060d8bc58d51b7bd6401c5d06c59356f660b558d53f681a",
-        "sha-256:0f25bb3d679aaa9752237fe7cf137c43a55c8b340c1022c7f54e4cc4ced46bb6"
+        "sha-256:0fbf03e18ea42a9d56a01135acc1f497e6069e7f2bf2367003d025fa8ea889c2",
+        "sha-256:98ee934829d098cde8c98afc23eeb558675b2071646d39ce63286bb3f3dc8b94"
       ]
     },
     {
@@ -403,7 +403,7 @@
       "caption": "The hospital's clinical diagnosis statement: its terms allow this: .",
       "gateRun": 1,
       "linked": [
-        "sha-256:553107ee3f43456f1e57014c33dd6f1ae88e3106b197ccde8248477d381eb7f5"
+        "sha-256:66d684b8478a9b4b4000f24cea8cb27e012dd4db1c1c7afd1b3c8f7daeac1bcc"
       ]
     },
     {
@@ -450,7 +450,7 @@
       "caption": "The hospital's clinical diagnosis statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:86b140a23aa6e4777f794eecf299f04d20b858339b727bc344ea1b6ad1ab5880"
+        "sha-256:9f9749deb2e10dfcdb5a300a3694172dc2bf60581ed41f809a295f302a41cc50"
       ]
     },
     {
@@ -476,7 +476,7 @@
       },
       "caption": "The hospital's clinical diagnosis statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:cfb6ca8adeda3290618a3d7d87ce50d662352fc592b37893933a824652ce03d9"
+        "sha-256:e35e17736cfa2d1a1dd40bf8a60e4bc0398fcdc154676c8d3c360916b2cd60de"
       ]
     },
     {
@@ -571,7 +571,7 @@
       "caption": "The family practice: Accepted, for the unlabelled resource only.",
       "gateRun": 1,
       "linked": [
-        "sha-256:cdac5cd79ce8d01fef0102690fb34939a63e0aa722556131f4ee29d9c4996808"
+        "sha-256:7e4107b4a03f9fd070f15c8fe3d02ede5c04c38568495e6c72658d0ef3f747e7"
       ]
     },
     {
@@ -723,7 +723,7 @@
       "caption": "The hospital's unstructured content statement: its terms allow this: .",
       "gateRun": 1,
       "linked": [
-        "sha-256:baa30cbd3cd65ed57bf69ef22dd48f878184e518358db14ee88c00361ef95a0b"
+        "sha-256:b3b6cfd7bc3fe49b00a6876a9ec5a8ce164ca5c49c9ca003ce849f7bac92b3c6"
       ]
     },
     {
@@ -879,7 +879,7 @@
       "caption": "The invoke message goes to The family practice’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:7ae2c5a00000b36d4d0fc107c59c94ce4499eec766ee189503f367924bad7ccb"
+        "sha-256:cd5eb5a7975fe3198f0672851f74975d57a200b62ef764a5b1de5c0ab537b00d"
       ]
     },
     {
@@ -1343,8 +1343,8 @@
       "caption": "The hospital's unstructured content statement: The hospital is an accepted source for this kind of claim.",
       "gateRun": 1,
       "linked": [
-        "sha-256:72cad8f0e2c466f15339f9f621e9feabf5bbe10260bc31dfb796e0869a594208",
-        "sha-256:90d2cee9cd961ac4ef13128620797c16bbbac2ddb55e6e48767b614bef382a4e"
+        "sha-256:d8e07dbe6839ccaf5dea37d70c0861d4475afeac34505d63b8934f1008761606",
+        "sha-256:2071d59c35ca5245361b9106413fc8ed7e250467e94418e90e202c214460a112"
       ]
     },
     {
@@ -1398,7 +1398,7 @@
       "caption": "The hospital's unstructured content statement: its terms allow this: .",
       "gateRun": 1,
       "linked": [
-        "sha-256:baa30cbd3cd65ed57bf69ef22dd48f878184e518358db14ee88c00361ef95a0b"
+        "sha-256:b3b6cfd7bc3fe49b00a6876a9ec5a8ce164ca5c49c9ca003ce849f7bac92b3c6"
       ]
     },
     {
@@ -1447,7 +1447,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:704c07cb34ec393992e30a1b44be1adf72ea5c7bfaef7feacf206d2a39ae7626"
+        "sha-256:1f8b4a55935cc0e94071821cff544727e41c56fd15ec58db5f3bb7b83f2e9a07"
       ]
     },
     {
@@ -1473,7 +1473,7 @@
       },
       "caption": "The hospital's unstructured content statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:d47e8b5b16812b098271b9e7ecafb27a273f8762aa859b9a71d5ea5ae164a891"
+        "sha-256:f68225f41401a8c11a10916740bd6a126115fb8329214f765052896a5521ce20"
       ]
     },
     {
@@ -1491,7 +1491,7 @@
         }
       ],
       "linked": [
-        "sha-256:de395e182613b933115d3b21822718b378bb3c047e6e9f205dc7fc0a8ec07ebe"
+        "sha-256:5485ff6d51baa9bf10cf8bdfab0c5ded1b4328302bd4d9382bf273993fd6c205"
       ]
     },
     {
@@ -1502,7 +1502,7 @@
       "kind": "store",
       "caption": "Model-output reading of unstructured data sha-256:8a6d3211ff32ce891e8cae6b1e2845474e6d4fbd75f93ec8c99140e8031518d3; claim clinical diagnosis.",
       "linked": [
-        "sha-256:486c9221ff2a31556d42f2cd5502dd2ddff99369bfb558bb6c07de05f8a24f98"
+        "sha-256:6c480be2cfd5965c1819e9b47b73b66626169e614c2d93479d8c5a6665e1fed3"
       ]
     },
     {
@@ -1610,7 +1610,7 @@
         }
       ],
       "linked": [
-        "sha-256:2760185fbcdfa98c2ba6181b4cb880f5db1087039c5c681ff6f6e1d66819428a"
+        "sha-256:fe9a6607e900ba6aa1d14e7f6dd7c695a917cddefc4e79156f1d5632b7baae46"
       ]
     },
     {
@@ -1697,7 +1697,7 @@
       "caption": "The hospital: Accepted, for the unlabelled resource only.",
       "gateRun": 2,
       "linked": [
-        "sha-256:92236d627abf176fba4f2069d487bfa064177c1746e807d89a3ab0d7f817c927"
+        "sha-256:f4f662c4b132c2805eaebd361a7cfab1590bc81bfaf1a5e9544c47acd12faaa3"
       ]
     },
     {
@@ -1848,7 +1848,7 @@
       "caption": "The describe message goes to The hospital’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:1dda02a16baaca24f009f74fa0db5c74e11fcda0e4c5aa14426c54990daec0a4"
+        "sha-256:f094f99eb6ea6286ab74e2ba6a730419435ec34fdd082afdb7310373e03fd69c"
       ]
     },
     {
@@ -2172,7 +2172,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:b27e77e987e87b4f29856ec65e0cbcf3bd4a677f33e18df0b79c4a42f8734468"
+        "sha-256:df8c504efa97833d569d44fda74471447156a25b73f6a2018c1f803be7da7953"
       ]
     },
     {
@@ -2384,7 +2384,7 @@
       "caption": "The description message goes to The family practice’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:a628186d6eba25d8f475a50dfca479d7fdce7b89017e683d5f68abc0cb9a9ac2"
+        "sha-256:80a4c476be238d7f1780175a4a95b26c22b3fe3f77e77a7ee8b245015b3a4051"
       ]
     },
     {
@@ -3437,7 +3437,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:a988661f88156c694495127211c56433dc3954cb9582e49e17dff408e3a5d87a"
+        "sha-256:c2247273c0b88d728b9b76b1e1e3ff7aa703fcc9778ceccafd26a63879dbc62a"
       ]
     },
     {
@@ -3524,7 +3524,7 @@
       "caption": "The hospital: Accepted, for the unlabelled resource only.",
       "gateRun": 3,
       "linked": [
-        "sha-256:92236d627abf176fba4f2069d487bfa064177c1746e807d89a3ab0d7f817c927"
+        "sha-256:f4f662c4b132c2805eaebd361a7cfab1590bc81bfaf1a5e9544c47acd12faaa3"
       ]
     },
     {
@@ -3675,7 +3675,7 @@
       "caption": "The unsupported message goes to The hospital’s agent.",
       "gateRun": 3,
       "linked": [
-        "sha-256:a5530cfdb972f64e10d2329ea66c83e0000f24475169b091628bb6c653a4b857"
+        "sha-256:7fa8d8962178c5fdddfe898cf86f9c01bbc9dcc368ebe180f1b816dbaf7b9797"
       ]
     },
     {
@@ -3890,7 +3890,7 @@
         }
       ],
       "linked": [
-        "sha-256:aa9b58820f37f180d5d992ca85c655542a14acc4d0e4717972f4e384755122b1"
+        "sha-256:bd54dfec8863e344db5868731eb8cc9354c08ac29c9950744e209994e8b39802"
       ]
     },
     {
@@ -3901,7 +3901,7 @@
       "kind": "record",
       "caption": "50 entries in this agent's hash-chained record; the chain verifies.",
       "linked": [
-        "sha-256:e43307ef62eb5665e591e0a2c1333c0c939dfef9f1356ce1f17199fc2775e5bc"
+        "sha-256:1cec24e5be8f103d1287b6a2e864b19a5cb36aaa2faa5469ae248abeac089558"
       ]
     }
   ],

@@ -69,7 +69,7 @@
     }
   ],
   "generated": {
-    "commit": "011e72a33b07c65584e79fea0d47b16e10ebea7f",
+    "commit": "be6b3922879dcddf5b4a9b533811997642375f04",
     "core": "scripted",
     "statement": "sha-256:c67617dd4e70b749ee20e4eb73f687fce61dc20bf13451da73c38d7218bead99"
   },
@@ -126,7 +126,7 @@
       "caption": "Sam, the fictional applicant's mandate covers this action.",
       "gateRun": 1,
       "linked": [
-        "sha-256:d3af9575ea242fe9ef4a4cc704ae2b07183b2e419bbae4c3a8fb473bcdd4df72"
+        "sha-256:8e8d552a6149e4130a5d62490bc2262240b0c27051f9b6a486ad7e6d1ecafe62"
       ]
     },
     {
@@ -188,7 +188,7 @@
       "caption": "The fictional lender: Accepted, for Mortgage decision in principle only.",
       "gateRun": 1,
       "linked": [
-        "sha-256:a8fc918bf6f94a5ade432f48ad509aee616da112cf1ba88d041eb3a1bdb88bd6"
+        "sha-256:7b4c51ee904996d6f78793ea8f4c3c29a1b83943ffd6ad89b9ac0534b4d87ce6"
       ]
     },
     {
@@ -368,7 +368,7 @@
       "caption": "The propose message goes to The fictional lender’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:379e885983d98dc0fdab3e42f56b3b39b5f5584292c329dfae1486eaf644baea"
+        "sha-256:f45fa86d28d863570a11052e743cdc32b7e7c197ee5b5de90b6418fd37da8bbb"
       ]
     },
     {
@@ -569,7 +569,7 @@
       "caption": "Sam, the fictional applicant's mandate covers this action.",
       "gateRun": 2,
       "linked": [
-        "sha-256:d3af9575ea242fe9ef4a4cc704ae2b07183b2e419bbae4c3a8fb473bcdd4df72"
+        "sha-256:8e8d552a6149e4130a5d62490bc2262240b0c27051f9b6a486ad7e6d1ecafe62"
       ]
     },
     {
@@ -631,7 +631,7 @@
       "caption": "The fictional lender: Accepted, for Mortgage decision in principle only.",
       "gateRun": 2,
       "linked": [
-        "sha-256:a8fc918bf6f94a5ade432f48ad509aee616da112cf1ba88d041eb3a1bdb88bd6"
+        "sha-256:7b4c51ee904996d6f78793ea8f4c3c29a1b83943ffd6ad89b9ac0534b4d87ce6"
       ]
     },
     {
@@ -811,7 +811,7 @@
       "caption": "The propose message goes to The fictional lender’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:28b16d8097a589291552b690897f154db4fce9f08d4089bce198c150e8afb636"
+        "sha-256:66c237f3ef540135a1ec58739453428213c48de49fc049860152bce1a260be5f"
       ]
     },
     {

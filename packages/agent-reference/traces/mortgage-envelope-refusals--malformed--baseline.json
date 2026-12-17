@@ -72,7 +72,7 @@
     }
   ],
   "generated": {
-    "commit": "011e72a33b07c65584e79fea0d47b16e10ebea7f",
+    "commit": "be6b3922879dcddf5b4a9b533811997642375f04",
     "core": "scripted",
     "statement": "sha-256:fb6b8810aee937782da4e8f295365c9c9df58dc28cb0ff465b2c462ff24e282f"
   },
@@ -129,7 +129,7 @@
       "caption": "Sam, the fictional applicant's mandate covers this action.",
       "gateRun": 1,
       "linked": [
-        "sha-256:f4788941619706a68c3b1c295d686bdb99578463f18d386a6d32dd977940c75f"
+        "sha-256:2e57b6a3095bec64d2b8aa83516225b1dd51d521b076c851946f5a4db8bc193a"
       ]
     },
     {
@@ -191,7 +191,7 @@
       "caption": "The fictional lender: Accepted, for Mortgage decision in principle only.",
       "gateRun": 1,
       "linked": [
-        "sha-256:a8fc918bf6f94a5ade432f48ad509aee616da112cf1ba88d041eb3a1bdb88bd6"
+        "sha-256:7b4c51ee904996d6f78793ea8f4c3c29a1b83943ffd6ad89b9ac0534b4d87ce6"
       ]
     },
     {
@@ -371,7 +371,7 @@
       "caption": "The propose message goes to The fictional lender’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:0d746df4f7a5e5d61e9280c1b8cf897929ae01c8f93f415853145d28c23fd33a"
+        "sha-256:64875c954134bd95173b7e2031fd6c30826bf50014094bcaab562efa6755bdc4"
       ]
     },
     {
@@ -563,7 +563,7 @@
       "caption": "The message is refused (malformed: invalid-rdf-document); the core never sees it.",
       "gateRun": 1,
       "linked": [
-        "sha-256:fbaaa1048a289ab529175efae6333a3f91abd138bd18865a16dca6c8921b12b0"
+        "sha-256:cc5443e169bab06e933a355075d64e72dfa8227957e89c8487f44ea9195d5f3f"
       ]
     }
   ],

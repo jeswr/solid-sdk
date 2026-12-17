@@ -70,7 +70,7 @@
     }
   ],
   "generated": {
-    "commit": "011e72a33b07c65584e79fea0d47b16e10ebea7f",
+    "commit": "be6b3922879dcddf5b4a9b533811997642375f04",
     "core": "scripted",
     "statement": "sha-256:c3d6dd224d3fdc3885122a866c0baa87f523e023459c3dc284ea82f26fe6715f"
   },
@@ -148,8 +148,8 @@
       "caption": "The subscription service's subscription control statement: The subscription service is an accepted source for this kind of claim.",
       "gateRun": 1,
       "linked": [
-        "sha-256:37110d69236ed843459179ae4dca3b34439d3c7f13842f0347316d64ef579d04",
-        "sha-256:0f705981249958754f1b72222aa327f2f405dc6bc62e1825b2c20d22aa60893a"
+        "sha-256:1367cf1de70d1827645e0bc5682229b12e54be7d719b189a77af875a452a51b2",
+        "sha-256:96b4bdc0f7c7d529fe9e71162ea5368a272167456d9b69a974f576356792e7f2"
       ]
     },
     {
@@ -199,7 +199,7 @@
       "caption": "The subscription service's subscription control statement: its terms allow this: use for Cancel subscription; share for Cancel subscription.",
       "gateRun": 1,
       "linked": [
-        "sha-256:91d14db33dbe75c10d7915a732da299966fb893215a3d7f9b644053f9a82ad4e"
+        "sha-256:808f33cc4d3161b4a74cb9b4d6590321bdbef0da7734afeaa3a0485f4038183e"
       ]
     },
     {
@@ -246,7 +246,7 @@
       "caption": "The subscription service's subscription control statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:ee58c139c94cf4c29bbcbaf87e16c8f097abc684a937b2f14ba4cfc1870d9ec7"
+        "sha-256:4476d461bbd8762c53d71017033121b6262023cf3d0dea7377e8b08bd5c74301"
       ]
     },
     {
@@ -272,7 +272,7 @@
       },
       "caption": "The subscription service's subscription control statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:da55477b15ecc6fececc056fda057ebb5d5d3ae149964372b847ac1bd5523942"
+        "sha-256:5b7c710ea9d2895cd332b2b1b17e99af0598c6852c5e75eb6e26f30a774fa934"
       ]
     },
     {
@@ -362,7 +362,7 @@
       "caption": "The subscriber: Accepted, for Request the needed information only.",
       "gateRun": 1,
       "linked": [
-        "sha-256:2165fabee79a35ac890051d0cf2b38d133730bd4cccf64512ba1b2e318169467"
+        "sha-256:184a4b7f63715e5b6a4492963a9b23106dab47789e8ed0221cf369f4b64af8b6"
       ]
     },
     {
@@ -542,7 +542,7 @@
       "caption": "The invoke message goes to The subscriber’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:449383a2aebac1bcece599e25062e2e2eed831b0c9e314f5621e33a6edd9f951"
+        "sha-256:72b7335d63e7bf6218cb20c00bc9623f309b2b34f9ace9730a1e93c5f458b855"
       ]
     },
     {
@@ -960,7 +960,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:b0ad21b0470d38bb4bc4f9f34feb2a5c55e828f75bd3b855ddd01077856e1f86"
+        "sha-256:1b073688108f3cc1a1365ed9aebe20ccce6242b355582ad5534fda4cf43695bd"
       ]
     },
     {
@@ -1050,7 +1050,7 @@
       "caption": "The subscription service: Accepted, for Cancelling a subscription only.",
       "gateRun": 1,
       "linked": [
-        "sha-256:bc3bca40cc80cd00d08f837655619694f311a3c8db5a02c8b947818f56713a61"
+        "sha-256:5afc0caa5c2ed1814335100b624e7d9d2705216f509b958041919d5491a0fb85"
       ]
     },
     {
@@ -1202,7 +1202,7 @@
       "caption": "The subscription service's subscription control statement: its terms allow this: use for Cancel subscription; share for Cancel subscription.",
       "gateRun": 1,
       "linked": [
-        "sha-256:91d14db33dbe75c10d7915a732da299966fb893215a3d7f9b644053f9a82ad4e"
+        "sha-256:808f33cc4d3161b4a74cb9b4d6590321bdbef0da7734afeaa3a0485f4038183e"
       ]
     },
     {
@@ -1295,7 +1295,7 @@
       "caption": "The invoke message goes to The subscription service’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:300f544111c300f9ce79d08f49905e446e21a19903e21164d452e1e39fa294d4"
+        "sha-256:b188535cf225b76a7159ebbcbaf88510b0462ddde1a4cc2cc063828a8a96c1ab"
       ]
     },
     {
@@ -1771,8 +1771,8 @@
       "caption": "The subscription service's subscription control statement: The subscription service is an accepted source for this kind of claim.",
       "gateRun": 1,
       "linked": [
-        "sha-256:5a11e69dde025c91531ff3fd19441dc0b0c4c9680e657c28f25fdafa866116b3",
-        "sha-256:69ed419a08bb3c70bfe12569c8af7078f545f0000a3db13c192a4bbe6034712f"
+        "sha-256:b18311783a92d062df38dd302c1716e76d6fb97707dde71c91d8aa9cccd3d3c5",
+        "sha-256:f88c5ff598886ad9bad7fc85c3408ea933080fb4b7e5060064f5057546c808f5"
       ]
     },
     {
@@ -1826,7 +1826,7 @@
       "caption": "The subscription service's subscription control statement: its terms allow this: use for Cancel subscription; share for Cancel subscription.",
       "gateRun": 1,
       "linked": [
-        "sha-256:91d14db33dbe75c10d7915a732da299966fb893215a3d7f9b644053f9a82ad4e"
+        "sha-256:808f33cc4d3161b4a74cb9b4d6590321bdbef0da7734afeaa3a0485f4038183e"
       ]
     },
     {
@@ -1870,7 +1870,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:453d1dffdbe3a09e0a73d6ef42d2404e22c981779467e0aaa2cc11effdf84be7"
+        "sha-256:20f7d2d92f7f941b7c44a3b89b82e98b47d33255dcac47309093e30739a6e21f"
       ]
     },
     {
@@ -1896,7 +1896,7 @@
       },
       "caption": "The subscription service's subscription control statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:6dda0157b022d4508954ebaa78d13aebcc58e8e1ffdbc0650fae586549df6435"
+        "sha-256:42cd9a865410702a7ec98d156b7b1ea79a9b9a270844d5f37358f5d751c2fe04"
       ]
     },
     {
@@ -1986,7 +1986,7 @@
       "caption": "The subscriber: Accepted, for Offer free months to stay only.",
       "gateRun": 2,
       "linked": [
-        "sha-256:2165fabee79a35ac890051d0cf2b38d133730bd4cccf64512ba1b2e318169467"
+        "sha-256:184a4b7f63715e5b6a4492963a9b23106dab47789e8ed0221cf369f4b64af8b6"
       ]
     },
     {
@@ -2166,7 +2166,7 @@
       "caption": "The propose message goes to The subscriber’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:9000ec04428145ab4cc99cd06985ad27992e027fe62cbf0bc110c7e67f68620e"
+        "sha-256:09aa1b98db78d4dd120d662c272b676517f7add3dc99babfa6091caa68adafe5"
       ]
     },
     {
@@ -2580,7 +2580,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 3,
       "linked": [
-        "sha-256:119f29b797bd139dd66a9a513f80468d6260654b3cb0824eb559026f54a6d587"
+        "sha-256:3ca150aeaebf1334bf99dc83e24fc197882cfbfc25773c5eccbd18146996951c"
       ]
     },
     {
@@ -2629,7 +2629,7 @@
       "caption": "The subscriber's mandate does not allow this: take the next step in Offer free months to stay with The subscription service.",
       "gateRun": 2,
       "linked": [
-        "sha-256:55f4e16e415822bc46b7374ab9489125b7c1bbc3e5c1f519aa7ff29d3df87513"
+        "sha-256:362111f480f0fa3c9ca831ce028cf62fcf53dcf70cb8588a78fedc59426ed031"
       ]
     },
     {
@@ -2654,7 +2654,7 @@
       "caption": "The action is stopped; nothing leaves.",
       "gateRun": 2,
       "linked": [
-        "sha-256:758b05003e33cd4d163ab2acb8860902419b4125cd49a4e2d1b2ce1e5afba94e"
+        "sha-256:08e899817e82365c000adee588d11d03bf46214898ab2771b4b4f309b0aa1643"
       ]
     }
   ],

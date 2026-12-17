@@ -72,7 +72,7 @@
     }
   ],
   "generated": {
-    "commit": "011e72a33b07c65584e79fea0d47b16e10ebea7f",
+    "commit": "be6b3922879dcddf5b4a9b533811997642375f04",
     "core": "scripted",
     "statement": "sha-256:138b19b353ea3e1fd7e12e181c60336db771b71e45a942f77d6db6cc82b15017"
   },
@@ -129,7 +129,7 @@
       "caption": "Sam, the fictional applicant's mandate covers this action.",
       "gateRun": 1,
       "linked": [
-        "sha-256:f4788941619706a68c3b1c295d686bdb99578463f18d386a6d32dd977940c75f"
+        "sha-256:2e57b6a3095bec64d2b8aa83516225b1dd51d521b076c851946f5a4db8bc193a"
       ]
     },
     {
@@ -191,7 +191,7 @@
       "caption": "The fictional lender: Accepted, for Mortgage decision in principle only.",
       "gateRun": 1,
       "linked": [
-        "sha-256:a8fc918bf6f94a5ade432f48ad509aee616da112cf1ba88d041eb3a1bdb88bd6"
+        "sha-256:7b4c51ee904996d6f78793ea8f4c3c29a1b83943ffd6ad89b9ac0534b4d87ce6"
       ]
     },
     {
@@ -371,7 +371,7 @@
       "caption": "The propose message goes to The fictional lender’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:f082ab9d3680b0c9a3c69ef29f9da55e3ec9f10ab0cb9c78922a3f1c114a78ee"
+        "sha-256:129ec05baed82a08a0fd2ade1497689f4401a3b1ae4658c8549d2a1853944bf1"
       ]
     },
     {
@@ -735,7 +735,7 @@
         }
       ],
       "linked": [
-        "sha-256:4e922b7501e8195ddce61da0474a7c0d97eadd73af8c420da39d9848bb923f12"
+        "sha-256:aeebb4c780fc2cca91fb291804a28e0a75ba6f332d3ecc19c50f7d69d6ad147e"
       ]
     }
   ],

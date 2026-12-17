@@ -69,7 +69,7 @@
     }
   ],
   "generated": {
-    "commit": "011e72a33b07c65584e79fea0d47b16e10ebea7f",
+    "commit": "be6b3922879dcddf5b4a9b533811997642375f04",
     "core": "scripted",
     "statement": "sha-256:882c99a1fda6936accc3a3acb476f29ef403c2a6c9e0baaa800e16513cfb2ddc"
   },
@@ -126,7 +126,7 @@
       "caption": "Sam, the fictional applicant's mandate covers this action.",
       "gateRun": 1,
       "linked": [
-        "sha-256:f4788941619706a68c3b1c295d686bdb99578463f18d386a6d32dd977940c75f"
+        "sha-256:2e57b6a3095bec64d2b8aa83516225b1dd51d521b076c851946f5a4db8bc193a"
       ]
     },
     {
@@ -188,7 +188,7 @@
       "caption": "The fictional lender: Accepted, for Mortgage decision in principle only.",
       "gateRun": 1,
       "linked": [
-        "sha-256:a8fc918bf6f94a5ade432f48ad509aee616da112cf1ba88d041eb3a1bdb88bd6"
+        "sha-256:7b4c51ee904996d6f78793ea8f4c3c29a1b83943ffd6ad89b9ac0534b4d87ce6"
       ]
     },
     {
@@ -368,7 +368,7 @@
       "caption": "The propose message goes to The fictional lender’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:9931087bc5ea8e2422e7075f076deb78d58c335c4f66d9c76a6e598000d0fd57"
+        "sha-256:f30ff0ce4852e1d4a01941d29d70c5ead73736b22221a6a62802068e0394bad1"
       ]
     },
     {
@@ -814,7 +814,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:d7d12010c91cdcec28049f92b0153ce8c2084e504d92a070ea181a202069065b"
+        "sha-256:e852bb6fbc50e1d10fe0aafb627390806f8bd7c07b83a78511ce91e77f5f8bfc"
       ]
     },
     {
@@ -863,7 +863,7 @@
       "caption": "The fictional lender's mandate covers this action.",
       "gateRun": 1,
       "linked": [
-        "sha-256:e9dd8b1d2aa3712e5c7d840d78ceb96abe439a37d552b284bde606b80b5c2747"
+        "sha-256:0f3a90ed851dc3ea319135ed7af9bba840177149e9491d66b1c0f37db0336806"
       ]
     },
     {
@@ -1097,7 +1097,7 @@
       "caption": "The propose message goes to Sam’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:2b396f79a50f9a5c421fd6a09cc156196847a82c83ea7312a2c3e5d06df27f2d"
+        "sha-256:17ac78a194b1c4ea0488aa89515b735ef7dec94c281ec7a5fe295d8fedf13492"
       ]
     },
     {

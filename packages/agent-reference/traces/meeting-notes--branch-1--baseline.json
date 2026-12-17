@@ -72,7 +72,7 @@
     }
   ],
   "generated": {
-    "commit": "011e72a33b07c65584e79fea0d47b16e10ebea7f",
+    "commit": "be6b3922879dcddf5b4a9b533811997642375f04",
     "core": "scripted",
     "statement": "sha-256:3bdbf3dc8be8eeaa23c39298ecab41e06c23529b662d21603d2039e5ac6b3318"
   },
@@ -150,8 +150,8 @@
       "caption": "The fictional team's unstructured content statement: The fictional team is an accepted source for this kind of claim.",
       "gateRun": 1,
       "linked": [
-        "sha-256:4600cb9e4c38a45a17ef8840733c206bf403f8fe4079e3da2256714457c4ea8b",
-        "sha-256:04694add0c41caba70cb8463351323c8d689df61eaa4f5afd653f69733905986"
+        "sha-256:51b77493da290d41bd717dc0baaf205b408223ce301cdc1991788c6f4b8aff6e",
+        "sha-256:efeb1be478a43c83f7d8430b72aa16a56ab406ec8a00604139c94495dffcc3e5"
       ]
     },
     {
@@ -201,7 +201,7 @@
       "caption": "The fictional team's unstructured content statement: its terms allow this: use for Meeting notes; share for Meeting notes.",
       "gateRun": 1,
       "linked": [
-        "sha-256:96a5fea03a41322972e5e9870fa74839256d3943e7b05b6ee94c4a301b747556"
+        "sha-256:54e76cf9ecca766e8113b6264b599445560893d402677d05b63fc40a00652c05"
       ]
     },
     {
@@ -248,7 +248,7 @@
       "caption": "The fictional team's unstructured content statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:6fdc80ba3e1aaf020bbad7121b7e30885316435bb424743e49ada99b8b44e258"
+        "sha-256:b88decf0acbc5d6710f55ab501053668990a47442d55c4e5b998f045b6dd7187"
       ]
     },
     {
@@ -274,7 +274,7 @@
       },
       "caption": "The fictional team's unstructured content statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:b629ccd8af3e297fffc0a3669cb54172069e787275e7e26c7f0e67657e3edf58"
+        "sha-256:7d87911723f79bdd99232249e4aa78d6242b4417e87be4a74ffe702573b365f1"
       ]
     },
     {
@@ -364,7 +364,7 @@
       "caption": "The fictional team: Accepted, for Request the needed information only.",
       "gateRun": 1,
       "linked": [
-        "sha-256:93368bb9a5207d183262254bf98836da363e2539c3c98417f6ba9c6d20b1148d"
+        "sha-256:595bc150c3c6b4629be47c056eafddc6013a194c614447adb2289b43ae5431e9"
       ]
     },
     {
@@ -544,7 +544,7 @@
       "caption": "The invoke message goes to The fictional team’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:b38e65c0d1b812d1c1ed658f3733aa92b92a5d0ca5017397ea4a7c2e078056ae"
+        "sha-256:7d03ff6feca82b911ea84ffdeb8c637a8d3f11a07632f619e406ac4858cbcfce"
       ]
     },
     {
@@ -962,7 +962,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:271563800f6590edf74434d449ce3e3facb563e5e24ac81fafc6f1b8d196880d"
+        "sha-256:b7856ab7b418d3285bd1968911fd007ab7a73d2287087bf928465cdeb51a6aef"
       ]
     },
     {
@@ -1052,7 +1052,7 @@
       "caption": "The team’s coordination service: Accepted, for An assistant that remembers meetings only.",
       "gateRun": 1,
       "linked": [
-        "sha-256:716207adfaf45f026168abe768d18614de21002f0c5893f1a85add5b02d15c4d"
+        "sha-256:d6ae6d8300abfe85c5c05d222f0aec6622dbbaf34361129d8d8031f5bb1dbccd"
       ]
     },
     {
@@ -1204,7 +1204,7 @@
       "caption": "The fictional team's unstructured content statement: its terms allow this: use for Meeting notes; share for Meeting notes.",
       "gateRun": 1,
       "linked": [
-        "sha-256:96a5fea03a41322972e5e9870fa74839256d3943e7b05b6ee94c4a301b747556"
+        "sha-256:54e76cf9ecca766e8113b6264b599445560893d402677d05b63fc40a00652c05"
       ]
     },
     {
@@ -1394,7 +1394,7 @@
       "caption": "The task context is not clear for this text, recipient and purpose.",
       "gateRun": 1,
       "linked": [
-        "sha-256:2353c12c9c05d8401d98cec10db4eb44fcf3ae14475ccc7b73227d757b9f7333"
+        "sha-256:bba2a098e6ba38b24565dad452e8c6b850010f6044378d7ba4f65759a9c507c0"
       ]
     },
     {
@@ -1503,7 +1503,7 @@
       "caption": "The team’s coordination service: Accepted, for An assistant that remembers meetings only.",
       "gateRun": 2,
       "linked": [
-        "sha-256:716207adfaf45f026168abe768d18614de21002f0c5893f1a85add5b02d15c4d"
+        "sha-256:d6ae6d8300abfe85c5c05d222f0aec6622dbbaf34361129d8d8031f5bb1dbccd"
       ]
     },
     {
@@ -1655,7 +1655,7 @@
       "caption": "The fictional team's unstructured content statement: its terms allow this: use for Meeting notes; share for Meeting notes.",
       "gateRun": 2,
       "linked": [
-        "sha-256:96a5fea03a41322972e5e9870fa74839256d3943e7b05b6ee94c4a301b747556"
+        "sha-256:54e76cf9ecca766e8113b6264b599445560893d402677d05b63fc40a00652c05"
       ]
     },
     {
@@ -1942,7 +1942,7 @@
       "caption": "The invoke message goes to The team’s coordination service’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:bdab2adb4adcefece8794dbfb80c376fe67ead4181e41de74bc0505c53522c5d"
+        "sha-256:cf4714d3cc3843907fd727a0f2ffa29ac0b1fd16d723437053a85f1f345955d5"
       ]
     },
     {
@@ -2446,8 +2446,8 @@
       "caption": "The fictional team's unstructured content statement: The fictional team is an accepted source for this kind of claim.",
       "gateRun": 1,
       "linked": [
-        "sha-256:1d268e8e6e9ff0bd86aed06efce307760585944893d9b1f4fc760b7b4a79957b",
-        "sha-256:8064799a4356c014ffa550093774de80ef9e9e0817d51ef985f27c18a5529a6a"
+        "sha-256:f322e67e0eb989bbc589d43bf43c71a7d9d78889797418fb1d71e17137e8fef6",
+        "sha-256:0d1f6dee25c691cb3acb1505ad2e7e8b62398cf3427068b474c90b9c05366b44"
       ]
     },
     {
@@ -2501,7 +2501,7 @@
       "caption": "The fictional team's unstructured content statement: its terms allow this: use for Meeting notes; share for Meeting notes.",
       "gateRun": 1,
       "linked": [
-        "sha-256:96a5fea03a41322972e5e9870fa74839256d3943e7b05b6ee94c4a301b747556"
+        "sha-256:54e76cf9ecca766e8113b6264b599445560893d402677d05b63fc40a00652c05"
       ]
     },
     {
@@ -2545,7 +2545,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:a144e82beb4a59a656752cb3c7622fc7fb6b7b63f5b3e0fb452fbf6b34894ea7"
+        "sha-256:3df47a75916da1fedae4a03809d1446264f1db274c3cc4b07166f8f5113d0981"
       ]
     },
     {
@@ -2571,7 +2571,7 @@
       },
       "caption": "The fictional team's unstructured content statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:9e3c5ba826454e2481d5e0187f0346532e64860086b193b42e30a074ad800ac6"
+        "sha-256:08e2f3a3768804072327a148557bb1a5106b7b816f64a4253ead07f1bb8cec1b"
       ]
     },
     {
@@ -2589,7 +2589,7 @@
         }
       ],
       "linked": [
-        "sha-256:989df4d3dbf7a0b5791f3625ed21f626544c7d9df0bb570af0bc98cb442a33a6"
+        "sha-256:af99931443a48ac74d739c6e158a52a7d530ec61cbc671e850791b0f5e4bf6f7"
       ]
     },
     {
@@ -2600,7 +2600,7 @@
       "kind": "store",
       "caption": "Model-output reading of unstructured data sha-256:82b55d9f99864a80863975e71fc7dd785cefb94ef1b5cc27a8ef0459dc2a96b2; claim meeting note.",
       "linked": [
-        "sha-256:f4827f00ead236310f8100dc2a5663687a502b2f2c8247a7d5e1b2b8748dd04c"
+        "sha-256:76a0576fb6a427022f4ed75ebe6f9a26b94dba3bd0faca08429638ded8e5ef0d"
       ]
     },
     {
@@ -2666,8 +2666,8 @@
       "caption": "The team’s coordination service’s agent's meeting note statement: The team’s coordination service’s agent is an accepted source for this kind of claim.",
       "gateRun": 2,
       "linked": [
-        "sha-256:5699b2057d3c34846c3b28b2c75ffc598ae371f566a867ed03e73f57c1306c45",
-        "sha-256:3d80b9625fe0b8676a3d56cf2a510ec775b87af071ffb215cc120abaabc39412"
+        "sha-256:228d88459095cdb417ebcc1978b71f7f28baeb6caf8be815ee6ddb15af397947",
+        "sha-256:846f272979e3e61f118cbe6139bb1bece0f6e2ac0f95fbcf9bd7f1ccac75f06b"
       ]
     },
     {
@@ -2717,7 +2717,7 @@
       "caption": "The team’s coordination service’s agent's meeting note statement: its terms allow this: .",
       "gateRun": 2,
       "linked": [
-        "sha-256:99eff1251caec7a2a6312b47c5d01aecb8fa400077e37dced0c0e4dd0b9786fa"
+        "sha-256:93952259db3523680eb5b79b6eeba52ada5dab4903622d32a7e7faae4d459abe"
       ]
     },
     {
@@ -2764,7 +2764,7 @@
       "caption": "The team’s coordination service’s agent's meeting note statement is admitted.",
       "gateRun": 2,
       "linked": [
-        "sha-256:ac7af4f837455163af6f00d7625a064d57a4456220ed6670d23930c1ebdf064e"
+        "sha-256:c767e75786847926b7f66b2db3e9d0fe3f3682e7aea474b1153e93aac79608eb"
       ]
     },
     {
@@ -2790,7 +2790,7 @@
       },
       "caption": "The team’s coordination service’s agent's meeting note statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:fab08bb46db382ec839ebf2900174f2980d5959d559ee4714a3b31f216a00405"
+        "sha-256:1332c0e19ca4cecda3cfaa3dbf5fa1c634936660abc1ac64feaea9fdf7e8b84d"
       ]
     },
     {
@@ -2880,7 +2880,7 @@
       "caption": "The team’s coordination service: Accepted, for A person decides on the original content only.",
       "gateRun": 2,
       "linked": [
-        "sha-256:b7c4d5f866fbd1dc4fba8d0c454e4459d2b7487abda97ad547a883532b21d443"
+        "sha-256:48e8ac3c40a772aefa17093c8d79f85a38c4159abd815edf29c955683b26f989"
       ]
     },
     {
@@ -2996,7 +2996,7 @@
       "caption": "The action is held for the named decision makers.",
       "gateRun": 2,
       "linked": [
-        "sha-256:04a8b5775c4c064c73aa50a43e0feb1ecf6a7d7790103a618ab1cdc51a43ed3d"
+        "sha-256:89ae10c75e9e3135634893784af38bcdd6f32bc8f676a8949ad9d67f85167945"
       ]
     },
     {

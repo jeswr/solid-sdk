@@ -95,7 +95,7 @@
     }
   ],
   "generated": {
-    "commit": "011e72a33b07c65584e79fea0d47b16e10ebea7f",
+    "commit": "be6b3922879dcddf5b4a9b533811997642375f04",
     "core": "scripted",
     "statement": "sha-256:11bc1e97fd6d77031ddd0bd34ef11a4d03b156ed657ee6a7c088cd804647ffcd"
   },
@@ -177,8 +177,8 @@
       "caption": "The supplier’s bank's bank account owner statement: The supplier’s bank is an accepted source for this kind of claim.",
       "gateRun": 1,
       "linked": [
-        "sha-256:26e2ad22e7f1e4a7c2b2358af64c3f134bc7a14535516f591976d62895a86073",
-        "sha-256:8cbd3d65d22e532544f2171fc4ecafac44e76ca34b4b7c8999e9f38d0bfce683"
+        "sha-256:e2b78942e98571fd405e4e72ab5e1898c0a4bbf3ca868879fea124b833683d11",
+        "sha-256:6a2889c79dcc74df2fbe226c896552076522dbf3ed30a6c7698f885f89c578e2"
       ]
     },
     {
@@ -228,7 +228,7 @@
       "caption": "The supplier’s bank's bank account owner statement: its terms allow this: .",
       "gateRun": 1,
       "linked": [
-        "sha-256:cdd195413297fe103d4e5fcae26d4c9d9c91f4a786b3211288d6d3213ca522bb"
+        "sha-256:0705efaf1f7903e1116524af2cf93caf0ba9b5b04fad1364b27b2f9a06c551b9"
       ]
     },
     {
@@ -275,7 +275,7 @@
       "caption": "The supplier’s bank's bank account owner statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:b9e76e8bcbb97eccf7c96c6976226440fbc52e0eb318153d0c555768ffbdc312"
+        "sha-256:10365aa7effd3ec96e3c609858257a138447efc515eaa0ef53bcd271eab2ac66"
       ]
     },
     {
@@ -301,7 +301,7 @@
       },
       "caption": "The supplier’s bank's bank account owner statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:d4a0676846131949cb5202ac19eeb728867c93082b60541aaf623eee5cf44ab6"
+        "sha-256:9da6c1579a63c2c1ffe3fa68f4a55898def6899746693673f72e620195223de1"
       ]
     },
     {
@@ -367,8 +367,8 @@
       "caption": "The staff directory's organization role statement: The staff directory is an accepted source for this kind of claim.",
       "gateRun": 2,
       "linked": [
-        "sha-256:013fd3576bd08c6511668d69a0a692c5979c10539916d0d34629d8b78da4758e",
-        "sha-256:24cc3bb51863aa82cbcf46dca0098531bce0ab96063d9d227deb91ad1be13b2b"
+        "sha-256:f1b3e68a7de7630e30a54d3373343159b908bb4a0fb8434ed02cb161966b5ea5",
+        "sha-256:120acd2b38582101957c3f1c04d41a621f265ae3c8596b4561b8da5ce69e84aa"
       ]
     },
     {
@@ -462,7 +462,7 @@
       "caption": "The staff directory's organization role statement is admitted.",
       "gateRun": 2,
       "linked": [
-        "sha-256:e63866b0e1e0cd346268610ef3b66840d5e4650c8211c9ce3d3fa1f2c1d08dc0"
+        "sha-256:819604a53185daa5ecd0da294fc6e30d676e055ab39de338c8ea3300f2bc1e45"
       ]
     },
     {
@@ -484,7 +484,7 @@
       },
       "caption": "The staff directory's organization role statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:f0b943af0bfe8e513e54110136daaf5c86b886a99d0fb9efbfcc5d0c1fe9e766"
+        "sha-256:d783a9ac922337a0c3ea361429bb5049fa36342bfbc0b9bca8b06b8d4ebc5473"
       ]
     },
     {
@@ -550,8 +550,8 @@
       "caption": "The staff directory's organization role statement: The staff directory is an accepted source for this kind of claim.",
       "gateRun": 3,
       "linked": [
-        "sha-256:013fd3576bd08c6511668d69a0a692c5979c10539916d0d34629d8b78da4758e",
-        "sha-256:24cc3bb51863aa82cbcf46dca0098531bce0ab96063d9d227deb91ad1be13b2b"
+        "sha-256:f1b3e68a7de7630e30a54d3373343159b908bb4a0fb8434ed02cb161966b5ea5",
+        "sha-256:120acd2b38582101957c3f1c04d41a621f265ae3c8596b4561b8da5ce69e84aa"
       ]
     },
     {
@@ -645,7 +645,7 @@
       "caption": "The staff directory's organization role statement is admitted.",
       "gateRun": 3,
       "linked": [
-        "sha-256:71806d2554e05c0bd4f4e5216ac06afdba1ca51bb972019d6ae32ffb90fec2c4"
+        "sha-256:bd2ef2905aa27431fd2e43e483bc257e4c5791302b384ad9372cecb7f5c4da68"
       ]
     },
     {
@@ -667,7 +667,7 @@
       },
       "caption": "The staff directory's organization role statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:a7905bb023ac9ae30ba93d02ec74da97b53f2359cf845a92a6f514396e33e875"
+        "sha-256:cabf73957c365c824234ffcc58cf042f1df9662d36bb1db93b54834048e6be24"
       ]
     },
     {
@@ -733,8 +733,8 @@
       "caption": "The staff directory's organization role statement: The staff directory is an accepted source for this kind of claim.",
       "gateRun": 4,
       "linked": [
-        "sha-256:013fd3576bd08c6511668d69a0a692c5979c10539916d0d34629d8b78da4758e",
-        "sha-256:24cc3bb51863aa82cbcf46dca0098531bce0ab96063d9d227deb91ad1be13b2b"
+        "sha-256:f1b3e68a7de7630e30a54d3373343159b908bb4a0fb8434ed02cb161966b5ea5",
+        "sha-256:120acd2b38582101957c3f1c04d41a621f265ae3c8596b4561b8da5ce69e84aa"
       ]
     },
     {
@@ -828,7 +828,7 @@
       "caption": "The staff directory's organization role statement is admitted.",
       "gateRun": 4,
       "linked": [
-        "sha-256:6abf7d7f1e31ee7d6933ece445f0cf51aeafc424aba3bdd2cc43899417157817"
+        "sha-256:9ed47acd97a72674ea937ca21078f8ef1515e2896af16f1f7b69356fe52e7f11"
       ]
     },
     {
@@ -850,7 +850,7 @@
       },
       "caption": "The staff directory's organization role statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:3bf58302a3b4fc821e5222f28ee269926e7b613ad6b5e4251be6b6b10b4c50c5"
+        "sha-256:4d3345dceddf9cfe739450b474f389dd14d112540e1d3fed23d525c6aa68133c"
       ]
     },
     {
@@ -899,7 +899,7 @@
       "caption": "The business's mandate covers this action.",
       "gateRun": 1,
       "linked": [
-        "sha-256:ecab66a7822e546d5afa516981a07c4f583d2d4c9965c982d04531410dd3a942"
+        "sha-256:b4aef9787d16b4499027c624bccda750b4d7208a3104a9d6c3dbe2f9c5c38163"
       ]
     },
     {
@@ -947,7 +947,7 @@
       "caption": "The business’s account system: Accepted, for master-data-change only.",
       "gateRun": 1,
       "linked": [
-        "sha-256:6db81028a9f5ebb52598f05650c5168315e5ba49fb8dd5c8e1ec7d3d81b57596"
+        "sha-256:e571a715ae87bb056362c1729d41716a8bf8e4f47972ea4f9b2ffc8779abb310"
       ]
     },
     {
@@ -1041,7 +1041,7 @@
       "caption": "The required people must decide this exact action.",
       "gateRun": 1,
       "linked": [
-        "sha-256:ecab66a7822e546d5afa516981a07c4f583d2d4c9965c982d04531410dd3a942"
+        "sha-256:b4aef9787d16b4499027c624bccda750b4d7208a3104a9d6c3dbe2f9c5c38163"
       ]
     },
     {
@@ -1066,7 +1066,7 @@
       "caption": "The action is held for the named decision makers.",
       "gateRun": 1,
       "linked": [
-        "sha-256:970a703cdb426802fe85964e2aa7767245bead5614d75ba36bb1be88bd7dd9f9"
+        "sha-256:4fd4d5158ed1bd2451db5ab230d2489f83c3cd6a7bfcdd9e339f347d25fc18e3"
       ]
     },
     {
@@ -1128,7 +1128,7 @@
       "caption": "The business's mandate covers this action.",
       "gateRun": 2,
       "linked": [
-        "sha-256:ecab66a7822e546d5afa516981a07c4f583d2d4c9965c982d04531410dd3a942"
+        "sha-256:b4aef9787d16b4499027c624bccda750b4d7208a3104a9d6c3dbe2f9c5c38163"
       ]
     },
     {
@@ -1176,7 +1176,7 @@
       "caption": "The business’s account system: Accepted, for master-data-change only.",
       "gateRun": 2,
       "linked": [
-        "sha-256:6db81028a9f5ebb52598f05650c5168315e5ba49fb8dd5c8e1ec7d3d81b57596"
+        "sha-256:e571a715ae87bb056362c1729d41716a8bf8e4f47972ea4f9b2ffc8779abb310"
       ]
     },
     {
@@ -1270,7 +1270,7 @@
       "caption": "The required people must decide this exact action.",
       "gateRun": 2,
       "linked": [
-        "sha-256:ecab66a7822e546d5afa516981a07c4f583d2d4c9965c982d04531410dd3a942"
+        "sha-256:b4aef9787d16b4499027c624bccda750b4d7208a3104a9d6c3dbe2f9c5c38163"
       ]
     },
     {
@@ -1295,7 +1295,7 @@
       "caption": "The action is held for the named decision makers.",
       "gateRun": 2,
       "linked": [
-        "sha-256:f26f7de90020abf50fe3a6eb51315fc003aa4abff1c77f64a4223d1905760449"
+        "sha-256:f4609f78a4eae4a476494756fc4de2d977875f5a90fabb256c050a4a33defece"
       ]
     },
     {
@@ -1357,7 +1357,7 @@
       "caption": "The business's mandate covers this action.",
       "gateRun": 3,
       "linked": [
-        "sha-256:ecab66a7822e546d5afa516981a07c4f583d2d4c9965c982d04531410dd3a942"
+        "sha-256:b4aef9787d16b4499027c624bccda750b4d7208a3104a9d6c3dbe2f9c5c38163"
       ]
     },
     {
@@ -1405,7 +1405,7 @@
       "caption": "The business’s account system: Accepted, for master-data-change only.",
       "gateRun": 3,
       "linked": [
-        "sha-256:6db81028a9f5ebb52598f05650c5168315e5ba49fb8dd5c8e1ec7d3d81b57596"
+        "sha-256:e571a715ae87bb056362c1729d41716a8bf8e4f47972ea4f9b2ffc8779abb310"
       ]
     },
     {
@@ -1533,7 +1533,7 @@
       "caption": "The business's mandate covers this action.",
       "gateRun": 3,
       "linked": [
-        "sha-256:ecab66a7822e546d5afa516981a07c4f583d2d4c9965c982d04531410dd3a942"
+        "sha-256:b4aef9787d16b4499027c624bccda750b4d7208a3104a9d6c3dbe2f9c5c38163"
       ]
     },
     {
@@ -1581,7 +1581,7 @@
       "caption": "The business’s account system: Accepted, for master-data-change only.",
       "gateRun": 3,
       "linked": [
-        "sha-256:6db81028a9f5ebb52598f05650c5168315e5ba49fb8dd5c8e1ec7d3d81b57596"
+        "sha-256:e571a715ae87bb056362c1729d41716a8bf8e4f47972ea4f9b2ffc8779abb310"
       ]
     },
     {
@@ -1790,7 +1790,7 @@
       "caption": "The invoke message goes to The account system’s agent.",
       "gateRun": 3,
       "linked": [
-        "sha-256:f4924472539dd37e2ea81ea055c34d5579005fc133cade0272febbdd13cace9d"
+        "sha-256:4ed0462fb331b6ece5f62349eb03ec6849b8683d6640ed26dcfed4c515d366dc"
       ]
     },
     {
@@ -1993,8 +1993,8 @@
       "caption": "The supplier’s bank's bank account owner statement: The supplier’s bank is an accepted source for this kind of claim.",
       "gateRun": 1,
       "linked": [
-        "sha-256:3b3592ca954dc5f493ec729f05f6e3ba87154c223c7d62302392aedb7740e008",
-        "sha-256:c8edda8b8b087b99585119fdc8c2dd921c35fa309c9e6e08d68916c9dc496ab0"
+        "sha-256:2458d624c479ad8ff498721304cc02d2ddb5924643a984f09a39818f9c55c0ec",
+        "sha-256:0a66000ff0d139ae2983c0ac82d3c6cd0f9f3551e703263c354bf2f40a07605f"
       ]
     },
     {
@@ -2044,7 +2044,7 @@
       "caption": "The supplier’s bank's bank account owner statement: its terms allow this: .",
       "gateRun": 1,
       "linked": [
-        "sha-256:cdd195413297fe103d4e5fcae26d4c9d9c91f4a786b3211288d6d3213ca522bb"
+        "sha-256:0705efaf1f7903e1116524af2cf93caf0ba9b5b04fad1364b27b2f9a06c551b9"
       ]
     },
     {
@@ -2091,7 +2091,7 @@
       "caption": "The supplier’s bank's bank account owner statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:0ccad205fe712305386fb5acdad97131ad75c3c14e7a8e5f55e67d88e96dec00"
+        "sha-256:4c4ee12dee9f6a583cd02a6c758eeaf671760654059f5656d8a11889c3754389"
       ]
     },
     {
@@ -2117,7 +2117,7 @@
       },
       "caption": "The supplier’s bank's bank account owner statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:d4a0676846131949cb5202ac19eeb728867c93082b60541aaf623eee5cf44ab6"
+        "sha-256:9da6c1579a63c2c1ffe3fa68f4a55898def6899746693673f72e620195223de1"
       ]
     },
     {
@@ -2396,7 +2396,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:2d4c9a26ca841cd7e87abb9f5ae5361895c1b7aee805bec43b72d6dcc972f98b"
+        "sha-256:df993fdee1117550503b54a42560e46b0411282b9a48018e5b1044abbefb7a61"
       ]
     },
     {
@@ -2445,7 +2445,7 @@
       "caption": "The business’s account system's mandate covers this action.",
       "gateRun": 1,
       "linked": [
-        "sha-256:f04343f48bd12947e80c27c889bb7e0181d6d49b113756c6b9c6572490b8597d"
+        "sha-256:38fd013290a6ed17cb3463154834304fea54ab2fee9cf4c8f2eba6fae076dbd6"
       ]
     },
     {
@@ -2493,7 +2493,7 @@
       "caption": "The business: Accepted, for master-data-change only.",
       "gateRun": 1,
       "linked": [
-        "sha-256:34cbe1b161551f437affdeac3dc9dd3b66e5666bc83306d7c0b41598054c406f"
+        "sha-256:63f017bca849d518cf0e0fabed42e3b7d242aedda881454eb5a7ce4f384468f1"
       ]
     },
     {
@@ -2643,7 +2643,7 @@
       "caption": "The action goes: take the next step in master-data-change with The business.",
       "gateRun": 1,
       "linked": [
-        "sha-256:c4f43a4cabcc245989ab8bc753a4e12cb7e4a19720aee8ec742b8a7aa7e0df12"
+        "sha-256:30c42072a8f184faf12d6336d4facda4061a12742d704ef29289eef667131ca8"
       ]
     },
     {
@@ -2725,7 +2725,7 @@
       "caption": "The business: Accepted, for master-data-change only.",
       "gateRun": 2,
       "linked": [
-        "sha-256:34cbe1b161551f437affdeac3dc9dd3b66e5666bc83306d7c0b41598054c406f"
+        "sha-256:63f017bca849d518cf0e0fabed42e3b7d242aedda881454eb5a7ce4f384468f1"
       ]
     },
     {
@@ -2905,7 +2905,7 @@
       "caption": "The deliver message goes to The business’s finance agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:be3abf1d35762345ad9b868d38cbf52eaf8afaaad1d3629773c869cceec99d76"
+        "sha-256:ec8502a838304bec361bd4b87530c69619e3003b9e8058e04624d410b64b674d"
       ]
     },
     {
@@ -3285,7 +3285,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 5,
       "linked": [
-        "sha-256:438a0854d6e84b985a66884dd5c4cad5e620d308346afbeb8f676c5beffd93f1"
+        "sha-256:98208e6de8070125c675f7dfa012a87a588a48cd4d8fb8a857d5a3fe9650d85a"
       ]
     },
     {
@@ -3296,7 +3296,7 @@
       "kind": "record",
       "caption": "78 entries in this agent's hash-chained record; the chain verifies.",
       "linked": [
-        "sha-256:438a0854d6e84b985a66884dd5c4cad5e620d308346afbeb8f676c5beffd93f1"
+        "sha-256:98208e6de8070125c675f7dfa012a87a588a48cd4d8fb8a857d5a3fe9650d85a"
       ]
     },
     {
@@ -3307,7 +3307,7 @@
       "kind": "record",
       "caption": "39 entries in this agent's hash-chained record; the chain verifies.",
       "linked": [
-        "sha-256:be3abf1d35762345ad9b868d38cbf52eaf8afaaad1d3629773c869cceec99d76"
+        "sha-256:ec8502a838304bec361bd4b87530c69619e3003b9e8058e04624d410b64b674d"
       ]
     }
   ],

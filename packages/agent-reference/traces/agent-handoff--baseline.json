@@ -74,7 +74,7 @@
     }
   ],
   "generated": {
-    "commit": "011e72a33b07c65584e79fea0d47b16e10ebea7f",
+    "commit": "be6b3922879dcddf5b4a9b533811997642375f04",
     "core": "scripted",
     "statement": "sha-256:0296940a492cb0e8fe8b51f82572b0faddddf801494a48fb4970e94eb86b659f"
   },
@@ -148,8 +148,8 @@
       "caption": "A taxpayer's delivery address statement: A taxpayer is an accepted source for this kind of claim.",
       "gateRun": 1,
       "linked": [
-        "sha-256:7afbf02072f9eb1e9d21c632e84b32beee84db24ea2078b8ca579df9144b4eae",
-        "sha-256:2958f6b223c5a0338ae7e7b4bccdaaa26c8a060b9d4892f4e8ab68749b281cc9"
+        "sha-256:a7d8d19f7faef58216c8cadfceb7f44d51114d775b3ef5c5af7f2ad9ae213f6b",
+        "sha-256:37e0a50fa61636cce115e876fcd9fa98e90c4a3b383839f7fb79545b2e57f73d"
       ]
     },
     {
@@ -199,7 +199,7 @@
       "caption": "A taxpayer's delivery address statement: its terms allow this: use for Delivery; share for Delivery; never for Marketing.",
       "gateRun": 1,
       "linked": [
-        "sha-256:af7ef06dc0f200b42d052669688a56471675bed3f72f0b02e1370b062dcd6005"
+        "sha-256:61a10900dd80f528f89b348921c1c43f4bcaac7f097b9d93c8da7d4e17853746"
       ]
     },
     {
@@ -246,7 +246,7 @@
       "caption": "A taxpayer's delivery address statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:1e65e44baf070eeb058fdb497663ef78ea7d19ebb8d3cc7d963adb27bdf7263e"
+        "sha-256:970190fff4e470f34b5c4ec3f83cca46de2941cf12428c227a6ffdbc7aef8669"
       ]
     },
     {
@@ -272,7 +272,7 @@
       },
       "caption": "A taxpayer's delivery address statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:3e6ab72a0329cd44ad8d4806672eea902a91642492c2314a7e98ae8ebe85de86"
+        "sha-256:d86945c31fe99a4d9cda418fde1f30cc8eba33a1bf12c494f64da82dd30823b8"
       ]
     },
     {
@@ -362,7 +362,7 @@
       "caption": "The tax authority: Accepted, for A service agent hands a customer to a partner's agent only.",
       "gateRun": 1,
       "linked": [
-        "sha-256:c76d9edfd6fe414eaa030958d8f83c0d11d438e4b568ff63d8a4176af6e52236"
+        "sha-256:b5bb49f102990257a60a66d80920698528c7793185d3b327a0cfccf8ba18037f"
       ]
     },
     {
@@ -514,7 +514,7 @@
       "caption": "A taxpayer's delivery address statement: its terms allow this: use for Delivery; share for Delivery; never for Marketing.",
       "gateRun": 1,
       "linked": [
-        "sha-256:af7ef06dc0f200b42d052669688a56471675bed3f72f0b02e1370b062dcd6005"
+        "sha-256:61a10900dd80f528f89b348921c1c43f4bcaac7f097b9d93c8da7d4e17853746"
       ]
     },
     {
@@ -607,7 +607,7 @@
       "caption": "The invoke message goes to The receiving agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:86ca4cb9dec4466701c833380a84b48fabcb7d94146fe5572e9fbf2c27269680"
+        "sha-256:089284a393dd7242d4f6723d516f28eb301b5424600d797b0aaaa9a1d4b14cc4"
       ]
     },
     {
@@ -1149,8 +1149,8 @@
       "caption": "A taxpayer's delivery address statement: A taxpayer is an accepted source for this kind of claim.",
       "gateRun": 1,
       "linked": [
-        "sha-256:8efab5a8b7421304bafde82f76d5d63ab7c9853cac3fd463e06951e03d4087c6",
-        "sha-256:c55d6f1cccda8427f653d9157b43421bffd2992da6b1793ad60aef28bd5f5361"
+        "sha-256:e0a228886686071d8dac3313224d168be37d517654a4e2a00187db598f37a5bb",
+        "sha-256:c807e90911ce699d3c0c4653ec927558d10f886bb7994837956aa7379de04a24"
       ]
     },
     {
@@ -1204,7 +1204,7 @@
       "caption": "A taxpayer's delivery address statement: its terms allow this: use for Delivery; share for Delivery; never for Marketing.",
       "gateRun": 1,
       "linked": [
-        "sha-256:af7ef06dc0f200b42d052669688a56471675bed3f72f0b02e1370b062dcd6005"
+        "sha-256:61a10900dd80f528f89b348921c1c43f4bcaac7f097b9d93c8da7d4e17853746"
       ]
     },
     {
@@ -1248,7 +1248,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:97254f08eb0b68531c2342f23d26a0a49d65acffec3b8c726c27ee7483328740"
+        "sha-256:08e1de1ef0458b1681c0e80bf4cc402c38622018c37e038449ce27ae23fae9e4"
       ]
     },
     {
@@ -1274,7 +1274,7 @@
       },
       "caption": "A taxpayer's delivery address statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:98518af9887b47c9cf0b6af8718db3598e41a5a7c10e8e98880910d6841faeb8"
+        "sha-256:1e637743846fe67c39dee19640c0fa4edb780e6e42e9cd47561b47c19f130dd2"
       ]
     }
   ],

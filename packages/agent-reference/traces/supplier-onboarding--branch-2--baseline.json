@@ -84,7 +84,7 @@
     }
   ],
   "generated": {
-    "commit": "011e72a33b07c65584e79fea0d47b16e10ebea7f",
+    "commit": "be6b3922879dcddf5b4a9b533811997642375f04",
     "core": "scripted",
     "statement": "sha-256:c92213ec8bcaa6f86ef7cba5e8869b7f81f2d2560446822a8e43e54f00bcce38"
   },
@@ -166,8 +166,8 @@
       "caption": "The fictional company register's company exists statement: The fictional company register is an accepted source for this kind of claim.",
       "gateRun": 1,
       "linked": [
-        "sha-256:5822ae091d40c00f759e55acb7fbfc3e7a5f611018b8b5902ae12b3ed66a297b",
-        "sha-256:60f8c0b6a5728c6c6ee10b83532656e7c4e88171331e2260496cdbc71731c112"
+        "sha-256:f67e54824a7dfff84a81da797958c5a8d1fb9eedf83c66ca63e63eaf07699f45",
+        "sha-256:f5e04cca007c103d0fa58e448cf7bb67e8e5469ac415467df509374f307305c7"
       ]
     },
     {
@@ -217,7 +217,7 @@
       "caption": "The fictional company register's company exists statement: its terms allow this: .",
       "gateRun": 1,
       "linked": [
-        "sha-256:63b9a16c2b7b4f7e2dd1e7a4aeb0d30beabfc9b2f69deb19cb2dadc0fc3e5ce9"
+        "sha-256:44187a1c0949d1a177408f5347a2b36b29f822d1c2cea6e6899b58c8bf8cb9e2"
       ]
     },
     {
@@ -264,7 +264,7 @@
       "caption": "The fictional company register's company exists statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:a86fbc7a3fe83df000e8bfa18a0612d92ce2938efc0c4d4a2965eddf07311e59"
+        "sha-256:e16367a78ad672bd1a7c5a567c680e13c33341d02df80592100b83c51e35f090"
       ]
     },
     {
@@ -290,7 +290,7 @@
       },
       "caption": "The fictional company register's company exists statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:870481fe66d14d457e7a2218d7adf2493cd924db2e443562a872f3cf2978ac96"
+        "sha-256:da996259c1a0ff171ec45de1d02ad364a47659d4576ef8eef3fd684f7123101b"
       ]
     },
     {
@@ -383,7 +383,7 @@
       "caption": "The supplier’s bank's bank account owner statement is refused and kept out of memory.",
       "gateRun": 2,
       "linked": [
-        "sha-256:76ef611bb1027406d82bc498d11492d93bd35680859662bcb8733370bdcbc437"
+        "sha-256:b599ced4f65c1856aa67d4552bd22477bb892ac82054749824f0d3a5528b2ee7"
       ]
     },
     {
@@ -449,8 +449,8 @@
       "caption": "The fictional certifier's certificate statement: The fictional certifier is an accepted source for this kind of claim.",
       "gateRun": 3,
       "linked": [
-        "sha-256:022cf375a93201b47e3512ede9f255521c37ed30685a58eea2887e517862765a",
-        "sha-256:493375e2b1075d7010fb40eddc548f6438e6652535e684e3d347a5e3000e21d3"
+        "sha-256:48490e8daa1554fb9314c3de25ab07ba390ee95abdde30b4728ef59ed7b88d1a",
+        "sha-256:9893d4297c6bce2e4cac21f6b92d757a8f27f8f653db354bf9f5c50fc665ba99"
       ]
     },
     {
@@ -500,7 +500,7 @@
       "caption": "The fictional certifier's certificate statement: its terms allow this: .",
       "gateRun": 3,
       "linked": [
-        "sha-256:ebf873ba74a3046a78356eeb0b407fb0032cfcf4ca2accd778b9846684fc0aef"
+        "sha-256:9978b78f5924bddb63e264b2ddc33b834070c031c547b041f5cf0a7cf5015e4e"
       ]
     },
     {
@@ -547,7 +547,7 @@
       "caption": "The fictional certifier's certificate statement is admitted.",
       "gateRun": 3,
       "linked": [
-        "sha-256:ef58e0df219bb83bc6d1aaef2d62760fab8546546977bef51d96788a561e04ee"
+        "sha-256:e08c992ffcd2497083761a5860519485cbd0b38a1dec65bd4bd8178efa493cb5"
       ]
     },
     {
@@ -573,7 +573,7 @@
       },
       "caption": "The fictional certifier's certificate statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:735b5513b92042b4d9a5d68c887f5fbac7a84f1e60508e3addad65cfb46ab14f"
+        "sha-256:b41650eedc2942b9ac93f7841d58526c0eb6b9a50c6249299e7a215d70eb2528"
       ]
     },
     {
@@ -669,7 +669,7 @@
       "caption": "A refused source cannot authorize the action.",
       "gateRun": 1,
       "linked": [
-        "sha-256:e75a1032ca25cc93a4f2638f2e4b007b2103433cd5706a850d33087ec70a49cb"
+        "sha-256:00d0b08ef4d6f35ca8c3722138b9eb541cea7a3ac060c9206aadc0df05e1466f"
       ]
     }
   ],

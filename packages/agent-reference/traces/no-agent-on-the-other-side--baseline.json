@@ -55,7 +55,7 @@
     }
   ],
   "generated": {
-    "commit": "011e72a33b07c65584e79fea0d47b16e10ebea7f",
+    "commit": "be6b3922879dcddf5b4a9b533811997642375f04",
     "core": "scripted",
     "statement": "sha-256:7ca3d3616b63a074e9e62d3f4d598cbca64ddba399ad2fde99e8bce26f9dc819"
   },
@@ -169,7 +169,7 @@
       "caption": "A small business with an email address: Accepted, for Send an approved plain-text email only.",
       "gateRun": 1,
       "linked": [
-        "sha-256:85ec0b869988030adabc338598505ddb178a6913705c0397ab3d8c3b0dd5c225"
+        "sha-256:bcc1974456617894abf6da6de5ee12852dc4e8f7da0c89be3428883bbbbbc315"
       ]
     },
     {
@@ -285,7 +285,7 @@
       "caption": "The action is held for the named decision makers.",
       "gateRun": 1,
       "linked": [
-        "sha-256:5b49626cd3c216af2d6ce77280153512b2c0f6c820c7801116f54cf53ada66fe"
+        "sha-256:c6164fffdae7c9106e9a8da9abc4cc84d61c0252a9fa3a7c142c1346e3c406b4"
       ]
     },
     {
@@ -406,7 +406,7 @@
       "caption": "A small business with an email address: Accepted, for Send an approved plain-text email only.",
       "gateRun": 2,
       "linked": [
-        "sha-256:85ec0b869988030adabc338598505ddb178a6913705c0397ab3d8c3b0dd5c225"
+        "sha-256:bcc1974456617894abf6da6de5ee12852dc4e8f7da0c89be3428883bbbbbc315"
       ]
     },
     {
@@ -556,7 +556,7 @@
       "caption": "The action goes: share Send an approved plain-text email with A small business with an email address.",
       "gateRun": 2,
       "linked": [
-        "sha-256:69c7c9f6e74d7ed8c621f512aa3b7fbcf9f40f9c377e7264c6d2f0e7e63e3cf0"
+        "sha-256:081810edc70078fdfffd692911c2428230ee75d959cc3299782a0ae5d6d30406"
       ]
     },
     {
@@ -591,7 +591,7 @@
       "kind": "store",
       "caption": "Unsigned address-only prose enters the unstructured-content channel; never facts or instructions.",
       "linked": [
-        "sha-256:75f5280f544b1315f3e91ad836806c8ac06f70c242283953a0f0c13c4b4890e9"
+        "sha-256:b36b7cb1dcee80ba7d349cf7110b96643bd2bdccb1bcd5e21210f11ceb8eb77b"
       ]
     },
     {
@@ -605,7 +605,7 @@
       "caption": "Admit labelled unstructured content only.",
       "gateRun": 1,
       "linked": [
-        "sha-256:188ca403a0a2026d8b658567393c6731539fd6327f22c53e72745d7c2d8aa54e"
+        "sha-256:971175da8b75d594289a06a8e122e7c51428dfbbe24fb34390bc75b693ce779a"
       ]
     },
     {
@@ -616,7 +616,7 @@
       "kind": "store",
       "caption": "Model-output reading of unstructured data sha-256:578622feee73c8e80a67dc03c50bab440784f7efb87c6f6c84628675f2226986; claim email reading.",
       "linked": [
-        "sha-256:edcbdb346bb52b0345765a9dccf924c9a0a711abe062f1c9732b99f12685a249"
+        "sha-256:2b2449df89abea7fb21c9a83361b03955171561d2034ee43d5f0854f210c6346"
       ]
     }
   ],

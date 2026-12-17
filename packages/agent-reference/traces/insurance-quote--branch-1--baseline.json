@@ -74,7 +74,7 @@
     }
   ],
   "generated": {
-    "commit": "011e72a33b07c65584e79fea0d47b16e10ebea7f",
+    "commit": "be6b3922879dcddf5b4a9b533811997642375f04",
     "core": "scripted",
     "statement": "sha-256:4f3a3c8da8013f45223044ebe2e8c0595bf004beb20a6ea8cb8e1e36f9683237"
   },
@@ -156,8 +156,8 @@
       "caption": "The driver's identity details statement: The driver is an accepted source for this kind of claim.",
       "gateRun": 1,
       "linked": [
-        "sha-256:fd8e342a03f6c55539c56dba95ad1d1be2e22f3d14224bc4f4b70ac52a305a83",
-        "sha-256:2c6cab6ea85c9b9389100a40f729a6807e61ae6749015fac283b4345b1b5fc3b"
+        "sha-256:f7c4faa0924a171be7f9bba397ec1e8daf9cec2473629619cfb6f9112bc0278c",
+        "sha-256:be3e8cea5ce916eab48fff9cce3d4c0925ec13cd0a804328f9d0c0c91dea3384"
       ]
     },
     {
@@ -207,7 +207,7 @@
       "caption": "The driver's identity details statement: its terms allow this: use for Driver record; share for Driver record.",
       "gateRun": 1,
       "linked": [
-        "sha-256:7061eb0843da9948218c0b4297469080c484062f525b466408015aff6aa6b9f4"
+        "sha-256:a5b7dbaae2d32a833049cd564084cca969d0522ad3cb4333fa213ea522215e59"
       ]
     },
     {
@@ -254,7 +254,7 @@
       "caption": "The driver's identity details statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:16aa04c88d512a947c84d41f86e53c2da45796f1933c6e9a41b793e28c84455b"
+        "sha-256:26b5bd4027c5a25d6f7057c8a29bbdbe418a41cf5a0b510bdd1a876a5c226cb0"
       ]
     },
     {
@@ -280,7 +280,7 @@
       },
       "caption": "The driver's identity details statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:5ea1165cfd5af220d9bc7bad28ac857dc250b79cce2aede850dc9c950ee3935d"
+        "sha-256:abd3d44c550b87be32b767a3eb51f67f1bb5c40d8e00f1435588d810166e7cad"
       ]
     },
     {
@@ -370,7 +370,7 @@
       "caption": "The driver: Accepted, for Request the needed information only.",
       "gateRun": 1,
       "linked": [
-        "sha-256:e820c05432896120b21034152e7e72350e788a56a8afd50586eab3db0a5d9207"
+        "sha-256:1a9f654a69235626573b9f0074f521eb3974da16a02809ca10d2096aeb763e64"
       ]
     },
     {
@@ -550,7 +550,7 @@
       "caption": "The invoke message goes to The driver’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:3c95554ce2aac361374017c7155af20b994485cafc67a5934fcc6b9c945ed399"
+        "sha-256:5ad091ed40443ded2b02c664d462893188d696571eacc0952f5f6b8de3c2753d"
       ]
     },
     {
@@ -970,7 +970,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:05d44cd272539891ab5faac3a34a6ae27992d572d0005a4d158bcfedc458e887"
+        "sha-256:cc8c57cf37b1f96ebcd98c9c165f0967f9e1acddf963da23b5ccbbb14da688e0"
       ]
     },
     {
@@ -1060,7 +1060,7 @@
       "caption": "The insurer: Accepted, for An insurance quote with the least disclosure only.",
       "gateRun": 1,
       "linked": [
-        "sha-256:96d2fe1260231656d617007679c72d5802b057864cea4e6617f08e48d69b545c"
+        "sha-256:87380d2cecaf68039357d65e4750fc1b9589a3712248f735ea79362c62437cc8"
       ]
     },
     {
@@ -1201,7 +1201,7 @@
       "caption": "The credential is not necessary for this purpose.",
       "gateRun": 1,
       "linked": [
-        "sha-256:41a2737c7dceff4d77d7986452a6d1fe6209709e49106913778dc9c532e07519"
+        "sha-256:984f1717e666ff6472fb02fc284ea720a4b411992f104104777508361784895e"
       ]
     }
   ],

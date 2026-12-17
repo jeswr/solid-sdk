@@ -68,7 +68,7 @@
     }
   ],
   "generated": {
-    "commit": "011e72a33b07c65584e79fea0d47b16e10ebea7f",
+    "commit": "be6b3922879dcddf5b4a9b533811997642375f04",
     "core": "scripted",
     "statement": "sha-256:0f720446f811b89f970696cc4e94f0b735b3c8c5d666cb1a97b6461527557a54"
   },
@@ -146,8 +146,8 @@
       "caption": "The company's personal data copy statement: The company is an accepted source for this kind of claim.",
       "gateRun": 1,
       "linked": [
-        "sha-256:81782e294d699fc498a18f934f2496b43efda0c6d59452203a443e1b76a1ece6",
-        "sha-256:2380e8fa552642636bd5460e9930e800d9beadafae04874b58bf2c18a2acce07"
+        "sha-256:e3faeec51ad79e5c1c6477feeda673aae82cd83b42fc87cb9d622d83584d704a",
+        "sha-256:0d072136f62fbfa0813bd3de6d66c431cfc7e2a4e8225a4c1b694dcd8db0944b"
       ]
     },
     {
@@ -197,7 +197,7 @@
       "caption": "The company's personal data copy statement: its terms allow this: use for Subject access request; share for Subject access request.",
       "gateRun": 1,
       "linked": [
-        "sha-256:7833dfa7149a6b38ca4aa766abcfba107b31e3c66a1d3cfcc992a87f8a3a45f2"
+        "sha-256:528fc9d4938aef050bbcc576feac126abb13e775a5c0c0c10cb9aa45fbf618b1"
       ]
     },
     {
@@ -244,7 +244,7 @@
       "caption": "The company's personal data copy statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:e382b5acc687597de65c5cc049677a59d34c9bec3aafcadde2674186c9be94d8"
+        "sha-256:7b4b477d6f61d5213334b4df3bb157b8da367cf89f6b67e8dca958d9620a08d8"
       ]
     },
     {
@@ -270,7 +270,7 @@
       },
       "caption": "The company's personal data copy statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:bec344b61160dd94399734455adbe2291f4ec6d0eb442b630cb47e3b3ed696c8"
+        "sha-256:5437c255740354da14220b9dc6e2f6e2c77159c46713c06ea10c3b2cf5e919a2"
       ]
     },
     {
@@ -360,7 +360,7 @@
       "caption": "The company: Accepted, for Asking a company what it holds about you only.",
       "gateRun": 1,
       "linked": [
-        "sha-256:3a9126123f2b9461a07f956b33048e1ba5d55a1549a9adce72c0b63e88165f58"
+        "sha-256:6139a6151e482aabbaa6f6f6c050744ffb90c831c7dca200e6fc0f8da26003c8"
       ]
     },
     {
@@ -540,7 +540,7 @@
       "caption": "The invoke message goes to The company’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:32e1f8630a90c2dd9b4913129ed35341b10bdcad99748b732abecd58b8f932dc"
+        "sha-256:e318f239f5b4a44fe23ca8d6f676a85524efac6f055faffca38c0704523e23e5"
       ]
     },
     {
@@ -956,7 +956,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:7d251614d427771c97f93a0e6ff2f467161b3e1f9970089ab47f4043487e0b22"
+        "sha-256:7bb0e84f6001216a5fd7446ad5021a083c81342c57cf34000660115a0325946f"
       ]
     },
     {
@@ -1038,7 +1038,7 @@
       "caption": "The person: Accepted, for Asking a company what it holds about you only.",
       "gateRun": 1,
       "linked": [
-        "sha-256:c20197e5d162febe7c0464cf920c13a78f899856c00f5a8eeb8d077ff4fc9098"
+        "sha-256:99611bc803c83def0db309b8e44614591a86e0b88adfc60c665e8bfba94c0804"
       ]
     },
     {
@@ -1103,7 +1103,7 @@
       "caption": "The company's personal data copy statement: its terms allow this: use for Subject access request; share for Subject access request.",
       "gateRun": 1,
       "linked": [
-        "sha-256:7833dfa7149a6b38ca4aa766abcfba107b31e3c66a1d3cfcc992a87f8a3a45f2"
+        "sha-256:528fc9d4938aef050bbcc576feac126abb13e775a5c0c0c10cb9aa45fbf618b1"
       ]
     },
     {
@@ -1168,7 +1168,7 @@
       "caption": "The company's personal data copy statement: its terms allow this: use for Subject access request; share for Subject access request.",
       "gateRun": 1,
       "linked": [
-        "sha-256:7833dfa7149a6b38ca4aa766abcfba107b31e3c66a1d3cfcc992a87f8a3a45f2"
+        "sha-256:528fc9d4938aef050bbcc576feac126abb13e775a5c0c0c10cb9aa45fbf618b1"
       ]
     },
     {
@@ -1261,7 +1261,7 @@
       "caption": "The deliver message goes to The person’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:6fb6eb543d00f420d191a302fd404df80740d9ea24a1ed07b5a0e31373b7ca78"
+        "sha-256:99c8ccaf2aa7179c7e9f4f2062993acece6a99c46f640b58cc6818a0c7ee8043"
       ]
     },
     {
@@ -1713,8 +1713,8 @@
       "caption": "The company's personal data copy statement: The company is an accepted source for this kind of claim.",
       "gateRun": 1,
       "linked": [
-        "sha-256:4b4c1b23f95c6f862f00f083592a1b6190a334a921e933f46220fb6dd4d71f9f",
-        "sha-256:1a66303de774773695ca7def7d93c5c6935b2669d8ff5e89874e1edf00945ede"
+        "sha-256:93d78c088cdec7b11be2e4b10e92c5682948b101f77dd07b089e4e8c9ae9df0b",
+        "sha-256:626d27759297ffdb5a74e7a6a3be47c8e75856c5553feaa3031bc03fea0d9368"
       ]
     },
     {
@@ -1764,7 +1764,7 @@
       "caption": "The company's personal data copy statement: its terms allow this: use for Subject access request; share for Subject access request.",
       "gateRun": 1,
       "linked": [
-        "sha-256:7833dfa7149a6b38ca4aa766abcfba107b31e3c66a1d3cfcc992a87f8a3a45f2"
+        "sha-256:528fc9d4938aef050bbcc576feac126abb13e775a5c0c0c10cb9aa45fbf618b1"
       ]
     },
     {
@@ -1808,7 +1808,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:9498cebc17d5ca821b9c766d4257b211b18b9ac084a55d1a759dcc64c5d928b9"
+        "sha-256:209381a77ece4b7d369ab4bda4598a5fc5999f8da87816e90c62aefcc139de48"
       ]
     },
     {
@@ -1834,7 +1834,7 @@
       },
       "caption": "The company's personal data copy statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:297d6113e289a6f152bfb835f2ed63be43f4a0904756b7e0a570a4adac94a233"
+        "sha-256:f62050e8dfac08489f5c142a66a74f3fa69a932cd6cf3bd70f3a4e37bb559c15"
       ]
     },
     {
@@ -1845,7 +1845,7 @@
       "kind": "record",
       "caption": "22 entries in this agent's hash-chained record; the chain verifies.",
       "linked": [
-        "sha-256:01d464c55048da49f097ea4e17a9044344f207b48200deb399c722a11b5561d0"
+        "sha-256:02b7cc2c7c522d374fcd4576057b67a6027acb68933539201d9d020288f13df9"
       ]
     }
   ],

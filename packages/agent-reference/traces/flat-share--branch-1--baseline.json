@@ -68,7 +68,7 @@
     }
   ],
   "generated": {
-    "commit": "011e72a33b07c65584e79fea0d47b16e10ebea7f",
+    "commit": "be6b3922879dcddf5b4a9b533811997642375f04",
     "core": "scripted",
     "statement": "sha-256:ce4902cbe0036c8de2afc4f16e3ddfc1d23ce54fbf1c73d74b671972cd3f2cc4"
   },
@@ -120,7 +120,7 @@
       "caption": "Alex, a fictional flatmate's mandate covers this action.",
       "gateRun": 1,
       "linked": [
-        "sha-256:0fc568238c35f730ba8845c9c96632ee3dc7d08926ea6a53bf8e171239af326d"
+        "sha-256:a2afb2b6e61772b639fcd0d1f75e405d0da49583f67a400452643f93707ccd0f"
       ]
     },
     {
@@ -168,7 +168,7 @@
       "caption": "Blair, a fictional flatmate: Accepted, for flat-share only.",
       "gateRun": 1,
       "linked": [
-        "sha-256:3ec5d84970805cbca6af1706beeda35ddf573941500ad215bb5cde750a291cbe"
+        "sha-256:fd734f000cc69ddbb9f79ade8e35a07719e721bb100155af1e7df0bf86cd663a"
       ]
     },
     {
@@ -348,7 +348,7 @@
       "caption": "The propose message goes to Blair’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:5f3ec944cc920ee7795eaf491146ce7378f03662ca0fa46cea553ef056ba37ae"
+        "sha-256:01bf70ae2054b7786d7f5cecbc921a8e1528f21253e09a1c7f98693403e2294e"
       ]
     },
     {
@@ -691,7 +691,7 @@
       "caption": "The runtime holds the message without showing it to the core.",
       "gateRun": 1,
       "linked": [
-        "sha-256:842dbcc898df18d4bad99f30b3a89cda6c7ab1759da4c2b81207850c3e4b3d28"
+        "sha-256:8ac9dc37c53ac5336f505f08cf5043de18aa732d8c88b50726a7059b8ba0078b"
       ]
     },
     {
@@ -743,7 +743,7 @@
       "caption": "The held message is refused.",
       "gateRun": 2,
       "linked": [
-        "sha-256:a3f3c4cd32f780e30452b0a6139388853dc8329a134e1d071aee4d8cf83b79e1"
+        "sha-256:f7b35ddad1b1737b6c89d99a29bade78a8383c29d55e7953631ba3458ff55f9c"
       ]
     }
   ],

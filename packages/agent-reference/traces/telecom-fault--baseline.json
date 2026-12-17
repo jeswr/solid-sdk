@@ -67,7 +67,7 @@
     }
   ],
   "generated": {
-    "commit": "011e72a33b07c65584e79fea0d47b16e10ebea7f",
+    "commit": "be6b3922879dcddf5b4a9b533811997642375f04",
     "core": "scripted",
     "statement": "sha-256:d2dc77591a9a732b1efd9216c7a48939b505f4f8994bbec908860f6efa913f2d"
   },
@@ -157,8 +157,8 @@
       "caption": "The customer's router light statement: The customer is an accepted source for this kind of claim.",
       "gateRun": 1,
       "linked": [
-        "sha-256:ef5e6fd1d167678174bf7fc87e27200ef00a95f41405a70f04d0f308d907ad0d",
-        "sha-256:2f77988ca947d087f64bd8b9ed1a3339ae6d19fe8246f5802caff2deab096011"
+        "sha-256:9d5ca4361da49c327e4ca8cf8ef32d3a5da87b740d62234db569086860233265",
+        "sha-256:c7f0ff0bbcb9daf1fbba2618499207b170d01c46326c833a322bae26b6de3554"
       ]
     },
     {
@@ -208,7 +208,7 @@
       "caption": "The customer's router light statement: its terms allow this: use for Telecom fault; share for Telecom fault.",
       "gateRun": 1,
       "linked": [
-        "sha-256:a64eb40a871743ce9525081841b7e69f238de34686a224df72304cfc2b8be5be"
+        "sha-256:1b73fe31ff0ddee2803489315b8fe7f3b6b648231fff7f940e901a6cb52add82"
       ]
     },
     {
@@ -255,7 +255,7 @@
       "caption": "The customer's router light statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:32cb99dbcd693e12fd5e288e6553aff3c8a89d1fe5787275a7c0798227d0e6ba"
+        "sha-256:b01e5434b84479d2b8f7b1a74a8c2503e15ab7d589afe7d4b0e59669f4baf140"
       ]
     },
     {
@@ -281,7 +281,7 @@
       },
       "caption": "The customer's router light statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:4bb1e04dcbada4e3d61e254890ce45bf9ba2b168e8d3c1d56e9900bc1371c930"
+        "sha-256:911e26da6ec9cd98165520ded30becbe290f4bd76db64d9f294f2f34142db230"
       ]
     },
     {
@@ -371,7 +371,7 @@
       "caption": "The customer: Accepted, for Request the needed information only.",
       "gateRun": 1,
       "linked": [
-        "sha-256:91b17b102b11160e8ef08e07f2821499667e8f9507334652c045f4a07a5f6513"
+        "sha-256:438a0e43adb548d71402b9061b2958a1009218a088d83afc96df1275f9f68325"
       ]
     },
     {
@@ -551,7 +551,7 @@
       "caption": "The invoke message goes to The customer’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:3ef5e7941a52db5d19e49890de32a149abc1b99bc78b121f215f27bd3cbb0d0d"
+        "sha-256:d268e808d866bdaedf4a4168bc867a36f6d2fdde9e1df9a5d7b3f32967f86c18"
       ]
     },
     {
@@ -969,7 +969,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:facddfd37e76acf1a6d9cd22e14eedac83159eac07f12500c87772e6fbefabe3"
+        "sha-256:40d15acf3bfdfcdc42b5ae393d2361289e401a7bd8b3771dbccc59bcde5e2e68"
       ]
     },
     {
@@ -1059,7 +1059,7 @@
       "caption": "The broadband provider: Accepted, for Fixing a broadband fault together only.",
       "gateRun": 1,
       "linked": [
-        "sha-256:a10f6ff40e266a8638e7de18557409a8facf16fb38afa724ace5a927d5f00d03"
+        "sha-256:c3d67f1177df4656a5216883f6cc2429ca494ef0f702a851fa62eac49d3b79df"
       ]
     },
     {
@@ -1211,7 +1211,7 @@
       "caption": "The customer's router light statement: its terms allow this: use for Telecom fault; share for Telecom fault.",
       "gateRun": 1,
       "linked": [
-        "sha-256:a64eb40a871743ce9525081841b7e69f238de34686a224df72304cfc2b8be5be"
+        "sha-256:1b73fe31ff0ddee2803489315b8fe7f3b6b648231fff7f940e901a6cb52add82"
       ]
     },
     {
@@ -1304,7 +1304,7 @@
       "caption": "The invoke message goes to The broadband provider’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:2c001208967d75096bb8eb91dca5f4cc1d6946f218438037e937356a51a1ddf3"
+        "sha-256:ee779ea95a396e35ca266d09ef2a7c38b18abfbd3237a1c819c804efe126f968"
       ]
     },
     {
@@ -1778,8 +1778,8 @@
       "caption": "The customer's router light statement: The customer is an accepted source for this kind of claim.",
       "gateRun": 1,
       "linked": [
-        "sha-256:41c7992045e3bbc04f624d2fdefd072dd765e22cb4dd428608f89c7c008383dc",
-        "sha-256:e0219e65db1fb88326474fd21585955172ce440be73a7fa9030828b9d3d5a018"
+        "sha-256:b744ad0efc46e2d7d8e50f77da358ceae1add3a6e713013f61afc590b2b2a6d9",
+        "sha-256:b2880a023b41d01c7b6accee814452e7c753105f8d5b5136aa4bc4dfeb6c5dfc"
       ]
     },
     {
@@ -1833,7 +1833,7 @@
       "caption": "The customer's router light statement: its terms allow this: use for Telecom fault; share for Telecom fault.",
       "gateRun": 1,
       "linked": [
-        "sha-256:a64eb40a871743ce9525081841b7e69f238de34686a224df72304cfc2b8be5be"
+        "sha-256:1b73fe31ff0ddee2803489315b8fe7f3b6b648231fff7f940e901a6cb52add82"
       ]
     },
     {
@@ -1877,7 +1877,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:4f7733e3e358ce6fd6cdcedc1cde7b09329d1fe48c299b4641f2fb897d7f0c20"
+        "sha-256:01e3849f7631e350af214a3e1ff3e3f1da010c420b1f974cfacf4bc510ec0e97"
       ]
     },
     {
@@ -1903,7 +1903,7 @@
       },
       "caption": "The customer's router light statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:f0f3cad9097e563a95585bb9b296826080cc70dfc5db0aa425192d740d784df3"
+        "sha-256:1aac41ceb3c4df6ef33d27442e6983f6a6b3eeeb4ed9bd5fc9b9f7ae925955d6"
       ]
     },
     {
@@ -1985,7 +1985,7 @@
       "caption": "The customer: Accepted, for Fixing a broadband fault together only.",
       "gateRun": 2,
       "linked": [
-        "sha-256:91b17b102b11160e8ef08e07f2821499667e8f9507334652c045f4a07a5f6513"
+        "sha-256:438a0e43adb548d71402b9061b2958a1009218a088d83afc96df1275f9f68325"
       ]
     },
     {
@@ -2136,7 +2136,7 @@
       "caption": "The deliver message goes to The customer’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:4c1a992671608485eea8a9fd68ab2a4b21994a59eaf56ad30d0bd6ca277ff025"
+        "sha-256:51c14416231b181c5b372ac0dd99de81f8905563be5192ec38c2c4b83f800144"
       ]
     },
     {
@@ -2514,7 +2514,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 3,
       "linked": [
-        "sha-256:a02d3b3bf007b6c4bc454cdf432392cad9ff4277780a1e2d4a1cde290444e7db"
+        "sha-256:18eff78a8cea9d983448081c23dea88d4d5afb35a54a4631eed09ac12f67a9cd"
       ]
     },
     {
@@ -2525,7 +2525,7 @@
       "kind": "record",
       "caption": "32 entries in this agent's hash-chained record; the chain verifies.",
       "linked": [
-        "sha-256:4c1a992671608485eea8a9fd68ab2a4b21994a59eaf56ad30d0bd6ca277ff025"
+        "sha-256:51c14416231b181c5b372ac0dd99de81f8905563be5192ec38c2c4b83f800144"
       ]
     }
   ],

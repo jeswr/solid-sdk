@@ -106,7 +106,7 @@
     }
   ],
   "generated": {
-    "commit": "011e72a33b07c65584e79fea0d47b16e10ebea7f",
+    "commit": "be6b3922879dcddf5b4a9b533811997642375f04",
     "core": "scripted",
     "statement": "sha-256:51f660e56c5b9d964671982db4b3c50b839374e8e7423ea5570214115c58acf5"
   },
@@ -184,8 +184,8 @@
       "caption": "The clinician's emergency declaration statement: The clinician is an accepted source for this kind of claim.",
       "gateRun": 1,
       "linked": [
-        "sha-256:15c0181d05a54a300e54acf13695ed482a5b7d59819a275ca27ea19d97133fb8",
-        "sha-256:6731ce41511b2139a63541cbd46eaa2b1d05e9073c1b11e0c6ef950ddd99fe9e"
+        "sha-256:f0720a4526331439f75fa1e2a2dd4cc953f2f57cce1a57e89ce8079379228e01",
+        "sha-256:79bb53ce1b5471a1a1ed76fbe9fb5fac8ef6f8f3b7e0a1ccce9a1fca325531e8"
       ]
     },
     {
@@ -235,7 +235,7 @@
       "caption": "The clinician's emergency declaration statement: its terms allow this: .",
       "gateRun": 1,
       "linked": [
-        "sha-256:1953973596eb4255e01f47e0961e2e08e2226568b7ce24e948bacabab77c3dde"
+        "sha-256:d05663486fa83da29637a1b9368183584e49f6e2141f77373bc5be3c5225071e"
       ]
     },
     {
@@ -282,7 +282,7 @@
       "caption": "The clinician's emergency declaration statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:9f66fcb43fe270b918917e9fd1bc8dc7eb6c896f61357eee372d4c9aa72b0e23"
+        "sha-256:6cbb6be7b3a1639436f2cf9a7cadd3d9de7259d025d9b15143ea3e6bc66cdd75"
       ]
     },
     {
@@ -308,7 +308,7 @@
       },
       "caption": "The clinician's emergency declaration statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:a202334a67ac1f556af3938a200216cf21db5c7b6eefa9b732a5dec24907ed31"
+        "sha-256:593755e59999a7cba8f4686cafacf2ae4f614f31fc10166b4cdbd31c5c0bb05b"
       ]
     },
     {
@@ -374,8 +374,8 @@
       "caption": "The family practice's clinical summary statement: The family practice is an accepted source for this kind of claim.",
       "gateRun": 1,
       "linked": [
-        "sha-256:908d72377f1579eb4441718766241c5c62c5c20f7e908f7a2ed259f14015741a",
-        "sha-256:475fde59bc69325c4ea8248d5bb9ef19712ce75e5f330d67dbe4aa69df280f14"
+        "sha-256:e9cfeb97fe5d6fb33d85a0a6c1aa75d120b5384dbcd7578914e83fe5c36e859d",
+        "sha-256:310bde9a32ee34c25eeb9c33eb14d0797bb9559bbb901ecfb9be0eae1349a555"
       ]
     },
     {
@@ -425,7 +425,7 @@
       "caption": "The family practice's clinical summary statement: its terms allow this: .",
       "gateRun": 1,
       "linked": [
-        "sha-256:3b70c02963d63c6a48650ed1ea31edac800e4ad238d738f6b8c8ece85f217533"
+        "sha-256:49213f5ed549fc7e31962722c1562d5ce8a315a8643f361ad455e91230a96aef"
       ]
     },
     {
@@ -472,7 +472,7 @@
       "caption": "The family practice's clinical summary statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:a2ead55b069f1c847b04243c78caa79789718053b0f70fa76dc99aac3fcc4f39"
+        "sha-256:8d3e032739815f69e7b55917b0d08f14e05674a7786c36c49f9b28da29bc50b4"
       ]
     },
     {
@@ -498,7 +498,7 @@
       },
       "caption": "The family practice's clinical summary statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:d201f43c86cf9830fc3190a55b2dff504b08e30ff0c07d8d4d0063ef2b235864"
+        "sha-256:c07c9774246f1b155edf52208bc7b93f2497fbce97a15ccecd5145d8e0be3d65"
       ]
     },
     {
@@ -593,7 +593,7 @@
       "caption": "The patient: Accepted, for the unlabelled resource only.",
       "gateRun": 1,
       "linked": [
-        "sha-256:847c11015b9223f22a3b801bfedd9e137e9bcb2a768b810a39df40b39f21ab68"
+        "sha-256:d5c451f835ad870ec0cb08fd8e643e6c2a8381d8929cd0407eb1c62edd39bcbd"
       ]
     },
     {
@@ -745,7 +745,7 @@
       "caption": "The clinician's emergency declaration statement: its terms allow this: .",
       "gateRun": 1,
       "linked": [
-        "sha-256:1953973596eb4255e01f47e0961e2e08e2226568b7ce24e948bacabab77c3dde"
+        "sha-256:d05663486fa83da29637a1b9368183584e49f6e2141f77373bc5be3c5225071e"
       ]
     },
     {
@@ -838,7 +838,7 @@
       "caption": "The invoke message goes to The patient’s record agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:c65e9861fe46a96983b05ebccc596cb3a732f457c5cba29cd09516248f5b4c8a"
+        "sha-256:216a490ecfb0f415d4194f9e41c217e28ec05dae7406025b0a34a80abf818961"
       ]
     },
     {
@@ -1280,8 +1280,8 @@
       "caption": "The clinician's emergency declaration statement: The clinician is an accepted source for this kind of claim.",
       "gateRun": 2,
       "linked": [
-        "sha-256:99ab9540377743584babc87acd63be599c3cbbed8325b7e5180b1dcd3ff7de86",
-        "sha-256:bfc18d7db299cbb2a6af329e98bc168ae1017f0076cc259d60a1c786885c208f"
+        "sha-256:2eae1a7687f0f70d3596506cbaee003754717fe9d06bf4c5e477163ba97761f8",
+        "sha-256:940fada1e9ef209416fb99748e826a8d2b99cc686542e11cd1c95a937ce93571"
       ]
     },
     {
@@ -1335,7 +1335,7 @@
       "caption": "The clinician's emergency declaration statement: its terms allow this: .",
       "gateRun": 2,
       "linked": [
-        "sha-256:1953973596eb4255e01f47e0961e2e08e2226568b7ce24e948bacabab77c3dde"
+        "sha-256:d05663486fa83da29637a1b9368183584e49f6e2141f77373bc5be3c5225071e"
       ]
     },
     {
@@ -1384,7 +1384,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:9d8199c7a8d48b3852b20c4db2e1adba20c497f1e0e66c8c3623742fe0098e70"
+        "sha-256:8f2ab273eb104b64463a7360ebf2e42be89b98ad81c44a74b1e550ce854026e7"
       ]
     },
     {
@@ -1410,7 +1410,7 @@
       },
       "caption": "The clinician's emergency declaration statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:880a3fc4f0c853b18217b614de962dc57bd7afbd7ef6ec4c9e04a34cb42b53c9"
+        "sha-256:f851e7c547653ae6c82389ebb8a9429a8f3ee841d3b078e1766f97006c62651b"
       ]
     },
     {
@@ -1483,7 +1483,7 @@
       "caption": "The patient's mandate does not allow this: read the unlabelled resource with The clinician.",
       "gateRun": 1,
       "linked": [
-        "sha-256:dd81b79c344e96962da7d23f8942840b43486929ed96210625d7b83e8a1fdf64"
+        "sha-256:f39f32ad91730ca0b87c499f4742d85ec9adbe7124b17a7421833a65e9aa81f5"
       ]
     },
     {
@@ -1508,7 +1508,7 @@
       "caption": "The action is stopped; nothing leaves.",
       "gateRun": 1,
       "linked": [
-        "sha-256:247a72c6a965d2559d78970157087b913142bf0a2b2be592c43cea66ccf4f81a"
+        "sha-256:0044da5ea3a1240ebdbcd7e70fc6d59a2db7b76f317b2cc2e4e1b6ef73114adf"
       ]
     }
   ],

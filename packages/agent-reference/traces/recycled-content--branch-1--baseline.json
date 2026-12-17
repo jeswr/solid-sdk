@@ -75,7 +75,7 @@
     }
   ],
   "generated": {
-    "commit": "011e72a33b07c65584e79fea0d47b16e10ebea7f",
+    "commit": "be6b3922879dcddf5b4a9b533811997642375f04",
     "core": "scripted",
     "statement": "sha-256:3a09daabdfad14849837f4d604af9883b7ef73c7b25b9cc6976c26359ff877f4"
   },
@@ -161,8 +161,8 @@
       "caption": "The supplying tier's material recycled fraction statement: The supplying tier is an accepted source for this kind of claim.",
       "gateRun": 1,
       "linked": [
-        "sha-256:abe16cbcc3a02225173c82aed57644139669d6e26ec96ccc879339baa7df422d",
-        "sha-256:5e57a2699e2bc6371a28ab7c53d40296db4edb7c25e70c4d34ebdefd293814d4"
+        "sha-256:3fa01c83f344e28454742cab7707abe25a724f64c06a99becc4d388f587dd730",
+        "sha-256:3e7b75d110da62a85e060ad07b8a524dab5e534174f8dab4f4079ea07c45ab34"
       ]
     },
     {
@@ -212,7 +212,7 @@
       "caption": "The supplying tier's material recycled fraction statement: its terms allow this: use for Recycled content; share for Recycled content.",
       "gateRun": 1,
       "linked": [
-        "sha-256:8699dc60890c0758784677e6d577d716e989738163be9df29df2262e305d822b"
+        "sha-256:18e49ff5466f8ba76f73a9b85cb1eb34ae7fe32ca7cee67ec8852d79982d7a5e"
       ]
     },
     {
@@ -287,7 +287,7 @@
         }
       ],
       "linked": [
-        "sha-256:9693fb09a45dd16d3d3617093d5a9ce930d9613420fd9d9387af68d46dbba771"
+        "sha-256:2d70a12f21bbd1649f537399e4fbaaed274d9cd3f7ac5f27148326213cea5a80"
       ]
     }
   ],

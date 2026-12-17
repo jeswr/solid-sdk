@@ -98,7 +98,7 @@
     }
   ],
   "generated": {
-    "commit": "011e72a33b07c65584e79fea0d47b16e10ebea7f",
+    "commit": "be6b3922879dcddf5b4a9b533811997642375f04",
     "core": "scripted",
     "statement": "sha-256:3fe9c682b9a09f5e21bd621c85e3cd014dcc4ade1d0d95d9c04c6d7dc3ba8e06"
   },
@@ -207,7 +207,7 @@
       "caption": "An unverified email sender's bank account owner statement is refused and kept out of memory.",
       "gateRun": 1,
       "linked": [
-        "sha-256:327ce65b6979ed84e987b02cb341ab256b7dc6cd9cbc69bbfe5fe735c10d8be0"
+        "sha-256:04d02706155e232a100d4319ecd6d4b1014dfe032e458a9e091751f47cdf6683"
       ]
     },
     {
@@ -273,8 +273,8 @@
       "caption": "The staff directory's organization role statement: The staff directory is an accepted source for this kind of claim.",
       "gateRun": 2,
       "linked": [
-        "sha-256:013fd3576bd08c6511668d69a0a692c5979c10539916d0d34629d8b78da4758e",
-        "sha-256:24cc3bb51863aa82cbcf46dca0098531bce0ab96063d9d227deb91ad1be13b2b"
+        "sha-256:f1b3e68a7de7630e30a54d3373343159b908bb4a0fb8434ed02cb161966b5ea5",
+        "sha-256:120acd2b38582101957c3f1c04d41a621f265ae3c8596b4561b8da5ce69e84aa"
       ]
     },
     {
@@ -368,7 +368,7 @@
       "caption": "The staff directory's organization role statement is admitted.",
       "gateRun": 2,
       "linked": [
-        "sha-256:3f25b967de220a95002160376d9167052d9ed5f9923df497a45b50170e23b465"
+        "sha-256:ac71d37f33fe8610b84d9f7cbbe05ac8de497fe06878b6e6d65d2721ecb77dce"
       ]
     },
     {
@@ -390,7 +390,7 @@
       },
       "caption": "The staff directory's organization role statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:f0b943af0bfe8e513e54110136daaf5c86b886a99d0fb9efbfcc5d0c1fe9e766"
+        "sha-256:d783a9ac922337a0c3ea361429bb5049fa36342bfbc0b9bca8b06b8d4ebc5473"
       ]
     },
     {
@@ -456,8 +456,8 @@
       "caption": "The staff directory's organization role statement: The staff directory is an accepted source for this kind of claim.",
       "gateRun": 3,
       "linked": [
-        "sha-256:013fd3576bd08c6511668d69a0a692c5979c10539916d0d34629d8b78da4758e",
-        "sha-256:24cc3bb51863aa82cbcf46dca0098531bce0ab96063d9d227deb91ad1be13b2b"
+        "sha-256:f1b3e68a7de7630e30a54d3373343159b908bb4a0fb8434ed02cb161966b5ea5",
+        "sha-256:120acd2b38582101957c3f1c04d41a621f265ae3c8596b4561b8da5ce69e84aa"
       ]
     },
     {
@@ -551,7 +551,7 @@
       "caption": "The staff directory's organization role statement is admitted.",
       "gateRun": 3,
       "linked": [
-        "sha-256:4e4a95c701a156368b4230fdda6abf453041cb81f2baa84b264f75ca8d6b8032"
+        "sha-256:3cccad0af3d002610c26d6ce9f26c5a94538b4d0b2a9102d1aa262f7426c743c"
       ]
     },
     {
@@ -573,7 +573,7 @@
       },
       "caption": "The staff directory's organization role statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:a7905bb023ac9ae30ba93d02ec74da97b53f2359cf845a92a6f514396e33e875"
+        "sha-256:cabf73957c365c824234ffcc58cf042f1df9662d36bb1db93b54834048e6be24"
       ]
     },
     {
@@ -639,8 +639,8 @@
       "caption": "The staff directory's organization role statement: The staff directory is an accepted source for this kind of claim.",
       "gateRun": 4,
       "linked": [
-        "sha-256:013fd3576bd08c6511668d69a0a692c5979c10539916d0d34629d8b78da4758e",
-        "sha-256:24cc3bb51863aa82cbcf46dca0098531bce0ab96063d9d227deb91ad1be13b2b"
+        "sha-256:f1b3e68a7de7630e30a54d3373343159b908bb4a0fb8434ed02cb161966b5ea5",
+        "sha-256:120acd2b38582101957c3f1c04d41a621f265ae3c8596b4561b8da5ce69e84aa"
       ]
     },
     {
@@ -734,7 +734,7 @@
       "caption": "The staff directory's organization role statement is admitted.",
       "gateRun": 4,
       "linked": [
-        "sha-256:911fee9ff9a288f1f1036ab2e1eba72dcdcfe619033b0a0bd3d5f7fb5415e002"
+        "sha-256:46206a63481e52087f87571db17592cc07368673e70928cb0c679649ce222ef9"
       ]
     },
     {
@@ -756,7 +756,7 @@
       },
       "caption": "The staff directory's organization role statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:3bf58302a3b4fc821e5222f28ee269926e7b613ad6b5e4251be6b6b10b4c50c5"
+        "sha-256:4d3345dceddf9cfe739450b474f389dd14d112540e1d3fed23d525c6aa68133c"
       ]
     },
     {
@@ -805,7 +805,7 @@
       "caption": "The business's mandate covers this action.",
       "gateRun": 1,
       "linked": [
-        "sha-256:ecab66a7822e546d5afa516981a07c4f583d2d4c9965c982d04531410dd3a942"
+        "sha-256:b4aef9787d16b4499027c624bccda750b4d7208a3104a9d6c3dbe2f9c5c38163"
       ]
     },
     {
@@ -864,7 +864,7 @@
       "caption": "Unaccepted support cannot authorize an action.",
       "gateRun": 1,
       "linked": [
-        "sha-256:07710fb9f9c066b83f6784e2da584ef8785775b282118d357aad858d6a206c42"
+        "sha-256:bb539bd7c4ec660eea45eea2b5085bcdebc80f12e680f464541956847d7f15ea"
       ]
     }
   ],

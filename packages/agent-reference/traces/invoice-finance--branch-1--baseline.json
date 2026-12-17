@@ -88,7 +88,7 @@
     }
   ],
   "generated": {
-    "commit": "011e72a33b07c65584e79fea0d47b16e10ebea7f",
+    "commit": "be6b3922879dcddf5b4a9b533811997642375f04",
     "core": "scripted",
     "statement": "sha-256:330b4a933b34b7d35dee155e49da7d4e9ab4d4904211f6befe67b6b2cdd0bb36"
   },
@@ -162,8 +162,8 @@
       "caption": "The buyer's invoice valid statement: The buyer is an accepted source for this kind of claim.",
       "gateRun": 1,
       "linked": [
-        "sha-256:58fb7b6a0da4a20b87b187d1e15ca78d8b1053cfc302bbb8e1a6a082a10c62e1",
-        "sha-256:8f78bdc29a5fb5358f5487d56a23d0f3dc4709a0d612c886a819b8b5bbf3fad9"
+        "sha-256:023612ed91e2d4fc0952d684f8f8d5a733f4d0d57f4295103bc6502a1fcecc80",
+        "sha-256:335f902c84ab1b06c6b86d724eb256da8cf7d2b51506ed3702d591a2808c0fbf"
       ]
     },
     {
@@ -213,7 +213,7 @@
       "caption": "The buyer's invoice valid statement: its terms allow this: use for Invoice finance.",
       "gateRun": 1,
       "linked": [
-        "sha-256:24d594be89a03bb5b7023952d49c4f9aa46c220d207fb80d55fdf95ec1914359"
+        "sha-256:409999bd31e8b959605480f394598dfb3bedfe5b9e8720bcd94165f35fcfa15e"
       ]
     },
     {
@@ -260,7 +260,7 @@
       "caption": "The buyer's invoice valid statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:6f716e0ccd598a7218570dffffc187b163512d4a1bd3eb3f84a025ee51a9d8f2"
+        "sha-256:a57869a7c1dcacda8b22b759137827b669ee04254b87799cdd4127e1f25032fe"
       ]
     },
     {
@@ -286,7 +286,7 @@
       },
       "caption": "The buyer's invoice valid statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:9ba934f130577cea67b8399a0949c41688605826d2f0744bfd2389b0a45c0bb7"
+        "sha-256:209b28069462375d6a919419067f91aab523499f8e93566a83c0f2c5600a2390"
       ]
     },
     {
@@ -376,7 +376,7 @@
       "caption": "The first financier: Accepted, for Financing an invoice once only.",
       "gateRun": 1,
       "linked": [
-        "sha-256:cafa9850a2efde6aa6789b0f95dce6c8e26de8651755a2195a6552123d86b0b0"
+        "sha-256:b5bd14fec315871f047e07f4e1bfc60a7d2daf8d075ec4b8b665707bc8e549a8"
       ]
     },
     {
@@ -668,7 +668,7 @@
       "caption": "The action goes: take the next step in Financing an invoice once with The first financier.",
       "gateRun": 1,
       "linked": [
-        "sha-256:63d2a232e21f6d7480be5400407aca4d7e8050498e5f84bca01f6222a2e945f8"
+        "sha-256:cf6fabe3521f67cb03aa8cf29bfd9cbfd08dae4e71b6cee9bfc672c6bc572dab"
       ]
     },
     {
@@ -734,8 +734,8 @@
       "caption": "The buyer's invoice valid statement: The buyer is an accepted source for this kind of claim.",
       "gateRun": 1,
       "linked": [
-        "sha-256:82571c28c6f740e6eb595df3aee02ac8d324de0e267507629f7bff480b4f0302",
-        "sha-256:d8a928dfad18e37d51236f974ebc29ac728cfdae87b00b39af7ed35a928bc86d"
+        "sha-256:2adb244ac19a555ac0e4627f1470b12ae17c59edb31792c1237fce289370a1f4",
+        "sha-256:1347229bc5eae660bb4f488259efa62500ea010cc456b32556e18ed74ea5d205"
       ]
     },
     {
@@ -785,7 +785,7 @@
       "caption": "The buyer's invoice valid statement: its terms allow this: use for Invoice finance.",
       "gateRun": 1,
       "linked": [
-        "sha-256:24d594be89a03bb5b7023952d49c4f9aa46c220d207fb80d55fdf95ec1914359"
+        "sha-256:409999bd31e8b959605480f394598dfb3bedfe5b9e8720bcd94165f35fcfa15e"
       ]
     },
     {
@@ -832,7 +832,7 @@
       "caption": "The buyer's invoice valid statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:8a2b634d564710485119b918c1a9328a8d9753b07ec7d8f0d3e3c4afb5462357"
+        "sha-256:f60b48e3213ad4d3550f945663e421f77acc4dcaa0cd6118078af9cdcac99401"
       ]
     },
     {
@@ -858,7 +858,7 @@
       },
       "caption": "The buyer's invoice valid statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:9ba934f130577cea67b8399a0949c41688605826d2f0744bfd2389b0a45c0bb7"
+        "sha-256:209b28069462375d6a919419067f91aab523499f8e93566a83c0f2c5600a2390"
       ]
     },
     {
@@ -948,7 +948,7 @@
       "caption": "The second financier: Accepted, for Financing an invoice once only.",
       "gateRun": 1,
       "linked": [
-        "sha-256:e930263f8e924f5d13054d93e28538074e032d77d1f126fd6e4a82f992013e41"
+        "sha-256:82609a7281b2696d35aa40213797acd9b3b65de553a88a5157fa5736864caa2f"
       ]
     },
     {
@@ -1165,7 +1165,7 @@
       "caption": "Required effect evidence is unavailable or withdrawn.",
       "gateRun": 1,
       "linked": [
-        "sha-256:ea169fab266b0f6cd2e8de2de4e5bcdd299f65054f3159d6c618c8029b8c2482"
+        "sha-256:6305d4d4a8f5d5c79ca9061e419bec347676e314bc61c4230cc62710cdf44a4d"
       ]
     }
   ],

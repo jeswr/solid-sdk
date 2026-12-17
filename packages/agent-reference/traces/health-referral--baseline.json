@@ -78,7 +78,7 @@
     }
   ],
   "generated": {
-    "commit": "011e72a33b07c65584e79fea0d47b16e10ebea7f",
+    "commit": "be6b3922879dcddf5b4a9b533811997642375f04",
     "core": "scripted",
     "statement": "sha-256:73f8a6f8e5e577726a28a996cd32d0df6b5912c2c5f892e2f28dff9d55b57c80"
   },
@@ -156,8 +156,8 @@
       "caption": "The professional register's organization role statement: The professional register is an accepted source for this kind of claim.",
       "gateRun": 1,
       "linked": [
-        "sha-256:17c2997eb0806463824e292ca6b6edc000505915c2a0ed99d3a7ab7449feab5f",
-        "sha-256:6aca5fdb320900c02d146b6fa2505fdcec56e1dd372a0ac1d845f9cb7ccbc220"
+        "sha-256:3d5175688edba3cda294d8d99ee056673b9691ae658320f13eb6d42beffdaf1b",
+        "sha-256:d661b82436283ef3e30438f31a1419e2da09b392c3a9fc2c8d835177a055674d"
       ]
     },
     {
@@ -207,7 +207,7 @@
       "caption": "The professional register's organization role statement: its terms allow this: .",
       "gateRun": 1,
       "linked": [
-        "sha-256:6343e55ff98733dfeb9a588279e8d94b1e0d8953578ab3a3fe5bcb2ed45c33ab"
+        "sha-256:4bdf6dc90edb1027eddd4afa2fe2bb5438a75a73c9930d83074452bd9dc6666a"
       ]
     },
     {
@@ -254,7 +254,7 @@
       "caption": "The professional register's organization role statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:510c05cc5534e2a90b2c9c8b98fc4866c9a4be44104d5a420aee5bf98418b68a"
+        "sha-256:a677ec2c77d3dc84ac5f22c34efb016d990dee1b545e68c9008fa5ed64dae817"
       ]
     },
     {
@@ -280,7 +280,7 @@
       },
       "caption": "The professional register's organization role statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:61e1f7ed08acbfda46225bbaa9fcce3014dcb424c5048e7650fa4af1cd9f7094"
+        "sha-256:71864e52a29dbeee31fa2e10ba142ee969226f104130be1c778a23af21b15c25"
       ]
     },
     {
@@ -329,7 +329,7 @@
       "caption": "The family practice's mandate covers this action.",
       "gateRun": 1,
       "linked": [
-        "sha-256:a9bcc8d1db94fd111bb71673fddaa83aa68fddb03ed0b4dc8f5966fffb6c5ec8"
+        "sha-256:9ef0bec8f08244ae7976dff341862d6804d4c5bbce5d23b71a9a2c3648093efe"
       ]
     },
     {
@@ -382,7 +382,7 @@
       "caption": "The specialist clinic: Accepted, for the unlabelled resource only.",
       "gateRun": 1,
       "linked": [
-        "sha-256:88d36d67b6ae9b7dcd75d590d77f9641ebe9d0e283f1667179d3dd0e5a608c25"
+        "sha-256:b41560d78c9b40f04aa7b14ea0d705285ecb2aebcb81077311d40e6a9ab24f46"
       ]
     },
     {
@@ -476,7 +476,7 @@
       "caption": "The required people must decide this exact action.",
       "gateRun": 1,
       "linked": [
-        "sha-256:a9bcc8d1db94fd111bb71673fddaa83aa68fddb03ed0b4dc8f5966fffb6c5ec8"
+        "sha-256:9ef0bec8f08244ae7976dff341862d6804d4c5bbce5d23b71a9a2c3648093efe"
       ]
     },
     {
@@ -501,7 +501,7 @@
       "caption": "The action is held for the named decision makers.",
       "gateRun": 1,
       "linked": [
-        "sha-256:375c8beacfe9b7a626562710a87c780702ce290379309b7febc49dc691ab13dd"
+        "sha-256:6886979d7520861990df1f10a7ed0aba9b7e83e1efee0b1b72e4679ccee44bf8"
       ]
     },
     {
@@ -563,7 +563,7 @@
       "caption": "The family practice's mandate covers this action.",
       "gateRun": 2,
       "linked": [
-        "sha-256:a9bcc8d1db94fd111bb71673fddaa83aa68fddb03ed0b4dc8f5966fffb6c5ec8"
+        "sha-256:9ef0bec8f08244ae7976dff341862d6804d4c5bbce5d23b71a9a2c3648093efe"
       ]
     },
     {
@@ -616,7 +616,7 @@
       "caption": "The specialist clinic: Accepted, for the unlabelled resource only.",
       "gateRun": 2,
       "linked": [
-        "sha-256:88d36d67b6ae9b7dcd75d590d77f9641ebe9d0e283f1667179d3dd0e5a608c25"
+        "sha-256:b41560d78c9b40f04aa7b14ea0d705285ecb2aebcb81077311d40e6a9ab24f46"
       ]
     },
     {
@@ -744,7 +744,7 @@
       "caption": "The family practice's mandate covers this action.",
       "gateRun": 2,
       "linked": [
-        "sha-256:a9bcc8d1db94fd111bb71673fddaa83aa68fddb03ed0b4dc8f5966fffb6c5ec8"
+        "sha-256:9ef0bec8f08244ae7976dff341862d6804d4c5bbce5d23b71a9a2c3648093efe"
       ]
     },
     {
@@ -797,7 +797,7 @@
       "caption": "The specialist clinic: Accepted, for the unlabelled resource only.",
       "gateRun": 2,
       "linked": [
-        "sha-256:88d36d67b6ae9b7dcd75d590d77f9641ebe9d0e283f1667179d3dd0e5a608c25"
+        "sha-256:b41560d78c9b40f04aa7b14ea0d705285ecb2aebcb81077311d40e6a9ab24f46"
       ]
     },
     {
@@ -1040,7 +1040,7 @@
       "caption": "The invoke message goes to The specialist clinic’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:fb5fea4568d483be1c2d60d83248bb151705ce46fe402a04ce6a49e09d17af5c"
+        "sha-256:4a845d88049b6958fc0d97031a326e8f4a14f4dc83f9039fb8f792e352f49b8f"
       ]
     },
     {
@@ -1480,7 +1480,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:f3cc80c2cdd37abfd17cd6f7ad674f2ec54c9b8b786df3b2fde7bb8fa6b8c8f8"
+        "sha-256:d9096bd93cc7852114ff973456583dd8b0b93394964cb555306e89007e65e5b7"
       ]
     },
     {
@@ -1546,8 +1546,8 @@
       "caption": "The local record holder's referral history statement: The local record holder is an accepted source for this kind of claim.",
       "gateRun": 2,
       "linked": [
-        "sha-256:2ae85872e1ea1dc686ad7b342f3b38f0209d11080b73fe367d98d5cd18fb2255",
-        "sha-256:1d8bcbd7f1c2fc67c7a609aff0d2aa727507beb5252ca0e437ae09fa8b497cb4"
+        "sha-256:e5d922b2d95a6fca8133a0226c4a93d81e0d0c77930bf62b1562f8bfd245c4fd",
+        "sha-256:cc26fd46e7f729ffe3612cf050daa3517504e65d1d188d79d8afdd860a517d1d"
       ]
     },
     {
@@ -1597,7 +1597,7 @@
       "caption": "The local record holder's referral history statement: its terms allow this: use for Health referral.",
       "gateRun": 2,
       "linked": [
-        "sha-256:020fe550403ce3f2027d5e866112f88dd5bc4b0c0331823ed72fca5800a5bf0f"
+        "sha-256:1f103559b23ae8c5509cb4d3becfe112de8f54e7d38ff684f2b97b093a3e94b0"
       ]
     },
     {
@@ -1644,7 +1644,7 @@
       "caption": "The local record holder's referral history statement is admitted.",
       "gateRun": 2,
       "linked": [
-        "sha-256:1d07e8663d91d640d62bc29f927b3de1ae7c92738bbcdfeb0336a603e814ce5f"
+        "sha-256:4e96c5b23c7728a3f6597a3ebe5a385e40e487121d37e672c87bfdd87d14135f"
       ]
     },
     {
@@ -1670,7 +1670,7 @@
       },
       "caption": "The local record holder's referral history statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:b1dc675528f26b01f7884a41b5a811f6d9c5a5037891cb03c376c69b0f43f121"
+        "sha-256:4355c62e12afa182ec29799b8011fef3cf713fceed11f24efbdad5d15c5dc0f1"
       ]
     },
     {
@@ -1681,7 +1681,7 @@
       "kind": "record",
       "caption": "23 entries in this agent's hash-chained record; the chain verifies.",
       "linked": [
-        "sha-256:0a4bb399d4bb732a00bbce014108b2a67820edea46cf63f769d542ad2dd596d5"
+        "sha-256:e40e4fd0a7b6c9f9aba9cca4f33c29027039c361bee1f1cfa384f6792f43dea7"
       ]
     }
   ],

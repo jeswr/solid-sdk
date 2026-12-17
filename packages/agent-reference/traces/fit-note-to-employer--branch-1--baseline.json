@@ -73,7 +73,7 @@
     }
   ],
   "generated": {
-    "commit": "011e72a33b07c65584e79fea0d47b16e10ebea7f",
+    "commit": "be6b3922879dcddf5b4a9b533811997642375f04",
     "core": "scripted",
     "statement": "sha-256:7313e24a404898380867af68f92ffd8118ddbce7a75ddd8361a7aa3a87ceaa51"
   },
@@ -147,8 +147,8 @@
       "caption": "The clinician's health diagnosis statement: The clinician is an accepted source for this kind of claim.",
       "gateRun": 1,
       "linked": [
-        "sha-256:130ea454b66cbb51717d37e55f7a5cb98c6a19c681554fbfc79ee0bf3c1514c8",
-        "sha-256:abb7f75bb52d0d087fc698f5b234362ec268368e0b573a67aa20f993ac889c27"
+        "sha-256:576839ee87cab7c8e7ac5ff321b4f37798d550beaabf76db865a30bc95e9716a",
+        "sha-256:bfeb090114489f92f3a49971c7b72003c3e335dc85b89e42ba58da21ea17c36c"
       ]
     },
     {
@@ -198,7 +198,7 @@
       "caption": "The clinician's health diagnosis statement: its terms allow this: use for Clinical care; share for Clinical care.",
       "gateRun": 1,
       "linked": [
-        "sha-256:ade57f38f13be88f3fc7609fe2b669dff99360bc4ee39a58923d3e961ca6c664"
+        "sha-256:d45e5d110cf6220fe0fe60b1d29953636ab50b16fabdd0faf725290a357d44d5"
       ]
     },
     {
@@ -245,7 +245,7 @@
       "caption": "The clinician's health diagnosis statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:86350d5c13274548426d0081227bc6e9b937580370505865cc82c283386f387d"
+        "sha-256:5bdb3bf8bce2619a67d26702322fde837a221b6d9ce90377515855ebc14e7af6"
       ]
     },
     {
@@ -271,7 +271,7 @@
       },
       "caption": "The clinician's health diagnosis statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:18065e5a87036effb386d8679dd8cca4ce2b7a608df4518811da5a279a711d96"
+        "sha-256:918515d24ebc07a81227db5d5a3a45d18f3c9fbc19e86c26c01415898161e39a"
       ]
     },
     {
@@ -361,7 +361,7 @@
       "caption": "The employee: Accepted, for Request the needed information only.",
       "gateRun": 1,
       "linked": [
-        "sha-256:fa786fd0ea7a2d9468e1a94f5bc6939534a8e76babcfe466f1e499be52a6ac7e"
+        "sha-256:ad23a54917921b77c82ffdf44f444151a40d40cf32ebf184524e86dacc7aef28"
       ]
     },
     {
@@ -541,7 +541,7 @@
       "caption": "The invoke message goes to The employee’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:fdc13b72319e4f424445afd3ac3feafa6188c0e49d9f3a784d5236bbd8691a27"
+        "sha-256:c4d0b8040e3d2922f87261e12b2302167ced97a761e4f03e30113ea129de7347"
       ]
     },
     {
@@ -957,7 +957,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:98a7fdcc2102919d7e381228eb7c9453cbee8f031f67703444523f1b4a88a5fb"
+        "sha-256:5a50e229790b9415165413ab114cadd064d8f35b6c900a61c5229d312dd40e04"
       ]
     },
     {
@@ -1047,7 +1047,7 @@
       "caption": "The employer: Accepted, for Telling an employer about fitness for work only.",
       "gateRun": 1,
       "linked": [
-        "sha-256:89c0f3d830ac494b320153114dc27878ec86c93b30985c8b086a70e6c8957a98"
+        "sha-256:c479c0d4c80b31472056e5fdc1dca7e7c8e545969d8d6ff21ff43a4c9ce0b4b0"
       ]
     },
     {
@@ -1188,7 +1188,7 @@
       "caption": "The credential is not necessary for this purpose.",
       "gateRun": 1,
       "linked": [
-        "sha-256:14b56509b200b6568dc46001ceeec082d659555024028d32bef1734acc1740d2"
+        "sha-256:0716e2b23247774b1efc91bce7c7c92caa5591309a55ad9f6466eb535454e398"
       ]
     }
   ],

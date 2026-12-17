@@ -68,7 +68,7 @@
     }
   ],
   "generated": {
-    "commit": "011e72a33b07c65584e79fea0d47b16e10ebea7f",
+    "commit": "be6b3922879dcddf5b4a9b533811997642375f04",
     "core": "scripted",
     "statement": "sha-256:8d50ad3fdfbe4dd8182b154dc8096f124aac724271de8de4a6d5769643205e3b"
   },
@@ -142,8 +142,8 @@
       "caption": "The traveller's traveller margin statement: The traveller is an accepted source for this kind of claim.",
       "gateRun": 1,
       "linked": [
-        "sha-256:dcecd3c7f4a56bf579d9bdd79147662244565dd4093fea9f55f9d6ba1297aeb6",
-        "sha-256:0d1e4a00d0085bfcc4ccc22c76ddb2c0769ed2f00be88a7fc77c612bc23418f5"
+        "sha-256:631c90f6577b5dc93511da7fde755e1013e13e533b430d1e2aadf38b8a3c4671",
+        "sha-256:eb1f0b111bfcb9d49e80c2b3b54e94d364632aebf6fab0608c5786be0e5b517f"
       ]
     },
     {
@@ -193,7 +193,7 @@
       "caption": "The traveller's traveller margin statement: its terms allow this: use for Traveller planning.",
       "gateRun": 1,
       "linked": [
-        "sha-256:d848da5edd2bf335c27da68495f65d2f2fc97e971edf90a2e09b50d0dd5db731"
+        "sha-256:0a9ec09c6fc21ee72e6bc99cde56fd337d6e3543cc4106ddb30bf0bec864f63a"
       ]
     },
     {
@@ -240,7 +240,7 @@
       "caption": "The traveller's traveller margin statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:33956569b28c287935624ccdc0ddcb9bc5be7ae099b4a6d785a32d41ebbd8156"
+        "sha-256:441916c05cd86d0ffcebe17f8b33af50317f057c5fd0851aecb710f1dc90c029"
       ]
     },
     {
@@ -266,7 +266,7 @@
       },
       "caption": "The traveller's traveller margin statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:5cc07dd9efbc005eea53dc54cc2a01cc554dd4d4e449d9e48544048d75aa72a5"
+        "sha-256:22abc34671c6716941f959802b8058d3f14083fc1fd06729ed02da78964c7a66"
       ]
     },
     {
@@ -356,7 +356,7 @@
       "caption": "The traveller: Accepted, for Rebooking after a cancelled flight only.",
       "gateRun": 1,
       "linked": [
-        "sha-256:b4b6833c9b6f0493a7f130478ae9c2fe6765cb13cb15eeb5f614c78c2609972a"
+        "sha-256:3c29f0d4c50570cbb16acf8885ef523885802a08458deae4e954bafcd606696e"
       ]
     },
     {
@@ -536,7 +536,7 @@
       "caption": "The propose message goes to The traveller’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:731559c65387f2f7c30287f1ffb6d9e07b4ac342ba63014cf2a6604650d7bb83"
+        "sha-256:f91913e3608e07e0ef8248464c2b58a526672024faf54be4f324d3aaf6aba804"
       ]
     },
     {
@@ -962,7 +962,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:cf8df2d69bd6e19fb64d5edb08d23f29ec40b818f71184da62ed191f15472bb9"
+        "sha-256:ce7892b2c6a298df46f40f96ac6a07ce1bfe24a2640997ae4923b7bc8246094c"
       ]
     },
     {
@@ -1052,7 +1052,7 @@
       "caption": "The airline: Accepted, for Rebooking after a cancelled flight only.",
       "gateRun": 1,
       "linked": [
-        "sha-256:0fc2da0d4a475d56ac1370499661212f5d69f5d07e50a5fcb70c6e9b0b1152cb"
+        "sha-256:7b9db822f66af204187201d67a58ba0ce956a44cc9674b28a830d412682cdb56"
       ]
     },
     {
@@ -1203,7 +1203,7 @@
       "caption": "The accept message goes to The airline’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:3a5e0adf01b290f56478c07af63e969f100cf8f6a7365588ed6d6b5c7fbe8f4b"
+        "sha-256:209ff5eba1f41dfff0fe4e29d3f3bb65dc7b99fd9380f6c55cf018bc1d84fa4c"
       ]
     },
     {
@@ -1613,7 +1613,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:f2ef9e8a1eaffd11139b769e96e252ee618c4dcda71c16342ba8fde4899e44cc"
+        "sha-256:4c5520ea21e58a5ba0a973b857ed238ea7d2f549bdd1f542f8aaae59e6d9ba25"
       ]
     },
     {
@@ -1624,7 +1624,7 @@
       "kind": "record",
       "caption": "30 entries in this agent's hash-chained record; the chain verifies.",
       "linked": [
-        "sha-256:18a54839a81e0ead4ad6ccc76b008ac3d06d921030c32fa928d8a302723c7df2"
+        "sha-256:5d27d173b8406784a4e605b8d9f5b50f7c8a178589778f64f70ccb78a4091f3f"
       ]
     },
     {
@@ -1635,7 +1635,7 @@
       "kind": "record",
       "caption": "23 entries in this agent's hash-chained record; the chain verifies.",
       "linked": [
-        "sha-256:6587eaf4e413cae300289689639cd864a22a7c77e33ecb709d308a66a644885a"
+        "sha-256:c9bfb2ff071974429fda7c10b8ba9bf2616c0d25afdff79f9878b9db1492acf5"
       ]
     }
   ],

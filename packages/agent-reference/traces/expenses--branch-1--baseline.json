@@ -83,7 +83,7 @@
     }
   ],
   "generated": {
-    "commit": "011e72a33b07c65584e79fea0d47b16e10ebea7f",
+    "commit": "be6b3922879dcddf5b4a9b533811997642375f04",
     "core": "scripted",
     "statement": "sha-256:df2f118461f1f19a1160803d501baf9553d9dd04a2996be1f85c663f16021150"
   },
@@ -165,8 +165,8 @@
       "caption": "The merchant's invoice statement: The merchant is an accepted source for this kind of claim.",
       "gateRun": 1,
       "linked": [
-        "sha-256:0223a3805054e6c221f4eb81b7aca87c6d40564b84daa0cf6f9ec5bfcc203c67",
-        "sha-256:21e3ab2f284e2fbe17a3e9c9879f04fcd0e6c7315e631bcec2fd68562a2fc79d"
+        "sha-256:e468d294c0d1632df1fd537138b32a49cb385e47b444024c032cc885ccb2cecb",
+        "sha-256:f0ed6ae88c31a4cbdbceb64ddb4504cb808db6529e086385c1604d01d9b0966c"
       ]
     },
     {
@@ -216,7 +216,7 @@
       "caption": "The merchant's invoice statement: its terms allow this: use for Expenses; share for Expenses.",
       "gateRun": 1,
       "linked": [
-        "sha-256:0bdad6efc43fa21c204b7dfd0faba38056f56dc8a3ff76e104e7149f795da850"
+        "sha-256:9fd94f6a15b9b6bf617c2d6b353f882f42845d567aba05350e6b0d37271da793"
       ]
     },
     {
@@ -263,7 +263,7 @@
       "caption": "The merchant's invoice statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:085ec5e3692eb244354a506fbb506e958888175a1d5ee21779542cce69daf2c6"
+        "sha-256:78857a7909b79059b813e4a628e424a80d4b13402357f8b640a545eac6a5431e"
       ]
     },
     {
@@ -289,7 +289,7 @@
       },
       "caption": "The merchant's invoice statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:9ee2b4e21b550486f34b21ae6812294277ebd1c9c717376b2c5ea923567da233"
+        "sha-256:94bf5a464ccfee7404a71fb2bbb166c18668adb363cdbcbe02d6547e8592e897"
       ]
     },
     {
@@ -379,7 +379,7 @@
       "caption": "The employer: Accepted, for File and agree an expense claim only.",
       "gateRun": 1,
       "linked": [
-        "sha-256:56b01ab9369b51a3a9ec91166405a9a4a79f5814ad39f3cffdefb0e52099c1f1"
+        "sha-256:a7443bb158b1a963d39b75ca0e8e33254d20b571ec108170371c6453e8a249ee"
       ]
     },
     {
@@ -621,7 +621,7 @@
         "sameDocument": "The protocol object and lifted facts are the same RDF document."
       },
       "linked": [
-        "sha-256:0bdad6efc43fa21c204b7dfd0faba38056f56dc8a3ff76e104e7149f795da850"
+        "sha-256:9fd94f6a15b9b6bf617c2d6b353f882f42845d567aba05350e6b0d37271da793"
       ]
     },
     {
@@ -849,7 +849,7 @@
         "sameDocument": "The protocol object and lifted facts are the same RDF document."
       },
       "linked": [
-        "sha-256:52a86fae1307b656a5cd92672078941defb551b7a2b9ca5b4501268b9dcd9bd6"
+        "sha-256:cb3f9857fe907be9cd23d78c19f6a5bfa6dcd81e55e81f7b092587012a1eeff3"
       ]
     },
     {
@@ -1250,8 +1250,8 @@
       "caption": "The merchant's invoice statement: The merchant is an accepted source for this kind of claim.",
       "gateRun": 1,
       "linked": [
-        "sha-256:d8cfe9a1da5a06b07681505f6fa44e0d22370da090841e7a78a4dc29361cc3b0",
-        "sha-256:96c0b7fdcc69ca6843dbf42c1813103befe67b292ed48e05f412097c5890346a"
+        "sha-256:d146df7db8c1586ad7be45ffa988340a86626dadc76f267dba3d3929db022dfb",
+        "sha-256:e1e4d81aede71e4ab24154d06323009eaf0e767ee89e090678dd01869ee9cc3e"
       ]
     },
     {
@@ -1301,7 +1301,7 @@
       "caption": "The merchant's invoice statement: its terms allow this: use for Expenses; share for Expenses.",
       "gateRun": 1,
       "linked": [
-        "sha-256:0bdad6efc43fa21c204b7dfd0faba38056f56dc8a3ff76e104e7149f795da850"
+        "sha-256:9fd94f6a15b9b6bf617c2d6b353f882f42845d567aba05350e6b0d37271da793"
       ]
     },
     {
@@ -1348,7 +1348,7 @@
       "caption": "The merchant's invoice statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:fba9a71720ee593fefbcd73891762a4b98f3684a8ae7c5bec00c7d4af2e17daf"
+        "sha-256:e22a01a58a053275b6ed8449951998e6b36ea9e3a5486f08016500a5d3343547"
       ]
     },
     {
@@ -1374,7 +1374,7 @@
       },
       "caption": "The merchant's invoice statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:9ee2b4e21b550486f34b21ae6812294277ebd1c9c717376b2c5ea923567da233"
+        "sha-256:94bf5a464ccfee7404a71fb2bbb166c18668adb363cdbcbe02d6547e8592e897"
       ]
     },
     {
@@ -1977,8 +1977,8 @@
         "sameDocument": "The protocol object and lifted facts are the same RDF document."
       },
       "linked": [
-        "sha-256:d8cfe9a1da5a06b07681505f6fa44e0d22370da090841e7a78a4dc29361cc3b0",
-        "sha-256:96c0b7fdcc69ca6843dbf42c1813103befe67b292ed48e05f412097c5890346a"
+        "sha-256:d146df7db8c1586ad7be45ffa988340a86626dadc76f267dba3d3929db022dfb",
+        "sha-256:e1e4d81aede71e4ab24154d06323009eaf0e767ee89e090678dd01869ee9cc3e"
       ]
     },
     {
@@ -2122,7 +2122,7 @@
         "sameDocument": "The protocol object and lifted facts are the same RDF document."
       },
       "linked": [
-        "sha-256:0bdad6efc43fa21c204b7dfd0faba38056f56dc8a3ff76e104e7149f795da850"
+        "sha-256:9fd94f6a15b9b6bf617c2d6b353f882f42845d567aba05350e6b0d37271da793"
       ]
     },
     {
@@ -2256,7 +2256,7 @@
         "sameDocument": "The protocol object and lifted facts are the same RDF document."
       },
       "linked": [
-        "sha-256:e73d15ddffac8fa2aa70e8346ac15fa93bf9842e1b721959ca786c753efa6894"
+        "sha-256:d074367a67bb35731e9240b42c46edc64274a9e4d0fba87cd678acb9d8ea99ae"
       ]
     },
     {
@@ -2305,7 +2305,7 @@
       "caption": "The employer's mandate covers this action.",
       "gateRun": 1,
       "linked": [
-        "sha-256:eed7ce3f65877b2312be4fce772f887fbf6d98d432aad7d33ce03b0fd09a6f48"
+        "sha-256:a5f025fd046578f3e1e489182187857d09eb97f66c0d42bc79a710abdee8afd5"
       ]
     },
     {
@@ -2353,7 +2353,7 @@
       "caption": "The employee: Accepted, for File and agree an expense claim only.",
       "gateRun": 1,
       "linked": [
-        "sha-256:9982349c7ffc6916fca7cafdfbccffd881f46e79a0132734fc4e7a93fa11e37a"
+        "sha-256:4304c8a6e8efbd50dccfa7ba78ad7c76ec1cb8254e096923b2f431e0d3b05783"
       ]
     },
     {
@@ -2469,7 +2469,7 @@
       "caption": "The gate holds the action and asks The employer.",
       "gateRun": 1,
       "linked": [
-        "sha-256:4245352145685efc6d8bb8206ffd34a2d6152abe05f4df7107274f63de17fdf1"
+        "sha-256:8b81dc5ed56f1afbca89543af53ffcd1146dcea66002e17c889dad2547f6160a"
       ]
     },
     {

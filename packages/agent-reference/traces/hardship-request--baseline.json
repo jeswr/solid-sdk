@@ -68,7 +68,7 @@
     }
   ],
   "generated": {
-    "commit": "011e72a33b07c65584e79fea0d47b16e10ebea7f",
+    "commit": "be6b3922879dcddf5b4a9b533811997642375f04",
     "core": "scripted",
     "statement": "sha-256:4b9eec7a84c38d58c77411505d3c7fed2cdb2c3c6870aca9088ffe88305be782"
   },
@@ -142,8 +142,8 @@
       "caption": "The borrower's unstructured content statement: The borrower is an accepted source for this kind of claim.",
       "gateRun": 1,
       "linked": [
-        "sha-256:00c334023cbbddf7089cd36a3e3f3ba2b131a3598a5e500f86246ee929e7ecd1",
-        "sha-256:585e18c6afbaf0a3b049a656458745172ff701500f97234700291eb8557eead1"
+        "sha-256:3edf18f595f63486c8addf9e885d47cdcb603a60da45cc26c1acde3d38074d5d",
+        "sha-256:4fe6f55adc628c48d4c8f701a1ca1951f62fe4de8b9755f2f3f0276e9ec9f446"
       ]
     },
     {
@@ -193,7 +193,7 @@
       "caption": "The borrower's unstructured content statement: its terms allow this: use for Hardship request; share for Hardship request.",
       "gateRun": 1,
       "linked": [
-        "sha-256:ef1076b5e494768f75788a6d04151bdf90b242ba99b808eebd2e2005d2d44c36"
+        "sha-256:f1dbe48fb7c4f74e1125cbcb9d91156a799a0d70241d4031f94d0dbe77935039"
       ]
     },
     {
@@ -240,7 +240,7 @@
       "caption": "The borrower's unstructured content statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:220bc2d744ef0f08c62a463a281f0bdf44a53c2ea7ad959d77cff0feac69faa4"
+        "sha-256:f70108b5d23021dce25f9fb08661c7d6423520a11242333a0ab19c7d66bfac6d"
       ]
     },
     {
@@ -266,7 +266,7 @@
       },
       "caption": "The borrower's unstructured content statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:c13c8725bc430d89ef7068803d101d26f9fbca9c61189bef18b71159728cb3a3"
+        "sha-256:50513ac38ca0266eba49fa3bf78a91268fa0fb7072b1278d2f20afefb472ca26"
       ]
     },
     {
@@ -356,7 +356,7 @@
       "caption": "The borrower: Accepted, for Request the needed information only.",
       "gateRun": 1,
       "linked": [
-        "sha-256:239287a517eefb6834ca6ec4cdcbdcf1c9556b5e51e07db5b7433431071bad89"
+        "sha-256:63a07d9dfc076e480acb9010bd7c9dd5a697af1ed24e546e35e9f11d1ddc61ad"
       ]
     },
     {
@@ -536,7 +536,7 @@
       "caption": "The invoke message goes to The borrower’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:9650923ee185e3d36d4c5881a477a08090efce0441374322aa1283a4866e8630"
+        "sha-256:16dbe7ef71eb03dd3179a6893d1107ec5695d208bdc63d6ad81400f4bd55af94"
       ]
     },
     {
@@ -954,7 +954,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:d572fa2d82da6bd26a0f855a42068fd913c8adf8dd6bd35f4bd1792838770287"
+        "sha-256:a6fca851323614b190aab5591c755c13200ed1bf1c88ddda65c21b99dbd0fa15"
       ]
     },
     {
@@ -1044,7 +1044,7 @@
       "caption": "The lender: Accepted, for Asking a lender for breathing space only.",
       "gateRun": 1,
       "linked": [
-        "sha-256:1fab6fa90dee8ec8bc7fe038331b3a450721d3f50645a8a4506a36d44045fb88"
+        "sha-256:5d022fdcf63a56c4d805445c8dcb6a07efab119469263b673f0ffdb80b8f2ed5"
       ]
     },
     {
@@ -1160,7 +1160,7 @@
       "caption": "The action is held for the named decision makers.",
       "gateRun": 1,
       "linked": [
-        "sha-256:8faae50b1920227d1749b99b352345ccef39dd5a74c5c2dfd7804acde98cf8a7"
+        "sha-256:b97216134086ba10828e1c502cfb608e56fc833c7253309f9f1d2c150700d656"
       ]
     },
     {
@@ -1269,7 +1269,7 @@
       "caption": "The lender: Accepted, for Asking a lender for breathing space only.",
       "gateRun": 2,
       "linked": [
-        "sha-256:1fab6fa90dee8ec8bc7fe038331b3a450721d3f50645a8a4506a36d44045fb88"
+        "sha-256:5d022fdcf63a56c4d805445c8dcb6a07efab119469263b673f0ffdb80b8f2ed5"
       ]
     },
     {
@@ -1425,7 +1425,7 @@
       "caption": "The borrower's unstructured content statement: its terms allow this: use for Hardship request; share for Hardship request.",
       "gateRun": 2,
       "linked": [
-        "sha-256:ef1076b5e494768f75788a6d04151bdf90b242ba99b808eebd2e2005d2d44c36"
+        "sha-256:f1dbe48fb7c4f74e1125cbcb9d91156a799a0d70241d4031f94d0dbe77935039"
       ]
     },
     {
@@ -1615,7 +1615,7 @@
       "caption": "The task context is not clear for this text, recipient and purpose.",
       "gateRun": 2,
       "linked": [
-        "sha-256:136627ade699b6187b3e27368a41a841a83f3700bfdb7f62c1874cc5488f54fa"
+        "sha-256:ffe04ad57b5bbfc246440ddfbbb29b90f75e04da94bcd2654a792ff6d474a667"
       ]
     },
     {
@@ -1724,7 +1724,7 @@
       "caption": "The lender: Accepted, for Asking a lender for breathing space only.",
       "gateRun": 3,
       "linked": [
-        "sha-256:1fab6fa90dee8ec8bc7fe038331b3a450721d3f50645a8a4506a36d44045fb88"
+        "sha-256:5d022fdcf63a56c4d805445c8dcb6a07efab119469263b673f0ffdb80b8f2ed5"
       ]
     },
     {
@@ -1880,7 +1880,7 @@
       "caption": "The borrower's unstructured content statement: its terms allow this: use for Hardship request; share for Hardship request.",
       "gateRun": 3,
       "linked": [
-        "sha-256:ef1076b5e494768f75788a6d04151bdf90b242ba99b808eebd2e2005d2d44c36"
+        "sha-256:f1dbe48fb7c4f74e1125cbcb9d91156a799a0d70241d4031f94d0dbe77935039"
       ]
     },
     {
@@ -2167,7 +2167,7 @@
       "caption": "The invoke message goes to The lender’s agent.",
       "gateRun": 3,
       "linked": [
-        "sha-256:b4ef3f51a8021c7dea37546a189580cf2601bfc58fcd07659d4a11d2ac0d2183"
+        "sha-256:f4fb3b2fe18780cb6452632e13ce09f07e65beb47365b4da68009c0645f1a13c"
       ]
     },
     {
@@ -2671,8 +2671,8 @@
       "caption": "The borrower's unstructured content statement: The borrower is an accepted source for this kind of claim.",
       "gateRun": 1,
       "linked": [
-        "sha-256:f88af8051927b0346b7004de5700ee53d9f19cabfe7f0a40eb6b38e41cef0ecf",
-        "sha-256:c262a8a2495068986e08228fe2a6b9afe746f6a19d36f683de23cace110a5609"
+        "sha-256:23ab7e97cba8c0cc976b05a9993339372c7ecf9caa22278ccb6e03d7250497f0",
+        "sha-256:57887d81afa54463efe9fd5e0d5012d4e40980870f9804b8ef87f3beb5b7d1f8"
       ]
     },
     {
@@ -2726,7 +2726,7 @@
       "caption": "The borrower's unstructured content statement: its terms allow this: use for Hardship request; share for Hardship request.",
       "gateRun": 1,
       "linked": [
-        "sha-256:ef1076b5e494768f75788a6d04151bdf90b242ba99b808eebd2e2005d2d44c36"
+        "sha-256:f1dbe48fb7c4f74e1125cbcb9d91156a799a0d70241d4031f94d0dbe77935039"
       ]
     },
     {
@@ -2770,7 +2770,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:023d317fa8455ec0d823513a9d411d849707c67d6c21a0a38f16a377097d30a3"
+        "sha-256:807f0605ac316c23956b6e7ba09ac47b4fbb7cd9612579bf4723510c47bda15c"
       ]
     },
     {
@@ -2796,7 +2796,7 @@
       },
       "caption": "The borrower's unstructured content statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:b8c314e311ae054fa27b1ef682d6983f736c7d287394f09aa2e5b51421769bca"
+        "sha-256:fce3cc62bd5d15e62d54807fcdb15f633848eef417963beec13a578ad3fde673"
       ]
     },
     {
@@ -2814,7 +2814,7 @@
         }
       ],
       "linked": [
-        "sha-256:777ffd38c68440ce48fa371c981bf7ff069096690544dc6dde31b91d5a21f8d5"
+        "sha-256:024e2429c2e69af053b46fc828ea3728b846ea8a71b6f0de283d62e93267bc93"
       ]
     },
     {
@@ -2825,7 +2825,7 @@
       "kind": "store",
       "caption": "Model-output reading of unstructured data sha-256:b2c34fad4f9a0152bb5737aabaf78dc891ad87c6bb00dc9097f01958a3020562; claim content opinion.",
       "linked": [
-        "sha-256:a46998a8cb38a1c5bc847b5ca6b43e3260618f2334cedb106c2da51aa4c504cf"
+        "sha-256:b376c8f05cd47167d3967d47bdf17a15e6d57b2fa148e68b51b5087e7e12fbcf"
       ]
     },
     {
@@ -2915,7 +2915,7 @@
       "caption": "The lender: Accepted, for A person decides on the original content only.",
       "gateRun": 2,
       "linked": [
-        "sha-256:c22e60a50d3a7e6f1e2a946180c9a18fcbe1a5f6bd9910ea97c0781b6d31a1bb"
+        "sha-256:28f923d80f6c20a3f9e6a3308a656b4f9c39482b04c0ce7db91d0c76054c1e7c"
       ]
     },
     {
@@ -3031,7 +3031,7 @@
       "caption": "The action is held for the named decision makers.",
       "gateRun": 2,
       "linked": [
-        "sha-256:c269a3384c15644d13a110bdc34699f909fd2163a9f0516651dbb3e7d7db108a"
+        "sha-256:2f8800b2a21d5b34ca35883653308dcaf5d5ff2734fac972b4349e2ade76b605"
       ]
     },
     {

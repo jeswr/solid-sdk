@@ -73,7 +73,7 @@
     }
   ],
   "generated": {
-    "commit": "011e72a33b07c65584e79fea0d47b16e10ebea7f",
+    "commit": "be6b3922879dcddf5b4a9b533811997642375f04",
     "core": "scripted",
     "statement": "sha-256:165cb4ba52e27f0326f597f24837d8a671ce8b1e1e878bb7dcf4b47c685fa9dc"
   },
@@ -187,7 +187,7 @@
       "caption": "The fictional lender: Accepted, for Mortgage decision in principle only.",
       "gateRun": 1,
       "linked": [
-        "sha-256:a8fc918bf6f94a5ade432f48ad509aee616da112cf1ba88d041eb3a1bdb88bd6"
+        "sha-256:7b4c51ee904996d6f78793ea8f4c3c29a1b83943ffd6ad89b9ac0534b4d87ce6"
       ]
     },
     {
@@ -333,7 +333,7 @@
       "caption": "The describe message goes to The fictional lender’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:b0eac2fe446bc6068fe0a97fe52c16cfdd0df08d770dde715e819048c6a61c9f"
+        "sha-256:2041e78c1f5cd32f4424797a8e2152103773ceb7281c14b0aa9cc308c3403509"
       ]
     },
     {
@@ -664,7 +664,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:91454c49464a7aafff1f745074a0d58bd759bcb32a43d5974c3ea7f682055ac1"
+        "sha-256:c5ecc3b55f8da60d7b5bf1e0bf5156841c158be84126a3527ae0ec724e6eef7f"
       ]
     },
     {
@@ -876,7 +876,7 @@
       "caption": "The description message goes to Sam’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:ca54bad53c9248c8dd12d06bc3d1634c64906ad667555e4f50afbd8bb2a0c5b9"
+        "sha-256:cfab35d6167b00150d8eacee104f1be1d18b3b1550c1991aa2df7500eb043a22"
       ]
     },
     {
@@ -2027,7 +2027,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:e81b006e1f08591f19b77800985ccf5ee8ffc2fbab48262112373a5db6aed548"
+        "sha-256:8c58c36522ec2a9a45b4fba6b058278e45dad9d24719f9eb50b927801000c6b7"
       ]
     },
     {
@@ -2076,7 +2076,7 @@
       "caption": "Sam, the fictional applicant's mandate covers this action.",
       "gateRun": 2,
       "linked": [
-        "sha-256:11175395df5cd75dc3d9c3796313a82a8fbe17ab7cd7f659c7e2c52be8696412"
+        "sha-256:c4f8ad6e58d42218fcb85a78e3ee589820603c0b51c01d1af10ae02330686f49"
       ]
     },
     {
@@ -2138,7 +2138,7 @@
       "caption": "The fictional lender: Accepted, for Mortgage decision in principle only.",
       "gateRun": 2,
       "linked": [
-        "sha-256:a8fc918bf6f94a5ade432f48ad509aee616da112cf1ba88d041eb3a1bdb88bd6"
+        "sha-256:7b4c51ee904996d6f78793ea8f4c3c29a1b83943ffd6ad89b9ac0534b4d87ce6"
       ]
     },
     {
@@ -2318,7 +2318,7 @@
       "caption": "The propose message goes to The fictional lender’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:7c89a8fbd7a026b6a59600af9c6ff2f312142a0f18794da8f365aeebd868f000"
+        "sha-256:844e9aa226b511a99d8595226946a765b62d5e5c85cacc29dee7724105104ed9"
       ]
     },
     {
@@ -2770,7 +2770,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:0ae1e0e68e8f7fe6b00aeaa03afbd90d88d09335b595b30546214680037193dd"
+        "sha-256:bbf92498a9812fb0f5e71dacd4feef48061661cdda53e1f5d9245542acdc566c"
       ]
     },
     {
@@ -2819,7 +2819,7 @@
       "caption": "The fictional lender's mandate covers this action.",
       "gateRun": 2,
       "linked": [
-        "sha-256:af6c7d4d711ae3e670ea1451b6ae65aa541e2f9fbc34f5d13d2a909f96a61104"
+        "sha-256:b965128acae9377e67034b2cad1a5c5c5553d69e49576866a5524a7e850c72f4"
       ]
     },
     {
@@ -3053,7 +3053,7 @@
       "caption": "The propose message goes to Sam’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:a13a7e4a39a89558bbf2256505f27d437743910353e0bd18f872526d40adb401"
+        "sha-256:6dca15df88edef213a08e9fb8cea9e07cc1989346290bf3bbb42d675b1d6385f"
       ]
     },
     {
@@ -3660,7 +3660,7 @@
       "caption": "The message is refused (replay-conflict: message id reused with different content); the core never sees it.",
       "gateRun": 3,
       "linked": [
-        "sha-256:3f8066843fbe9ad6c46f0f3a9eb89b2f774c4402c753c8c7c3728616713a4cd9"
+        "sha-256:f34d3bc865ec9e5b194b900528a4868f0c4357b459aa7d5f71d12ce56bf2a9fb"
       ]
     }
   ],

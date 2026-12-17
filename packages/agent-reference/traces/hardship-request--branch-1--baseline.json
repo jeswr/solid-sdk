@@ -71,7 +71,7 @@
     }
   ],
   "generated": {
-    "commit": "011e72a33b07c65584e79fea0d47b16e10ebea7f",
+    "commit": "be6b3922879dcddf5b4a9b533811997642375f04",
     "core": "scripted",
     "statement": "sha-256:6b272ea11c3253439356305b6c569cc601e46c3addad4fc51ba2ce48606e3fc9"
   },
@@ -145,8 +145,8 @@
       "caption": "The borrower's health diagnosis statement: The borrower is an accepted source for this kind of claim.",
       "gateRun": 1,
       "linked": [
-        "sha-256:2ef7c46781010301c6407de48c0ea6cb8050a7c29b06328889148a82719c4caf",
-        "sha-256:528e317fda97b26ec1893d673b50686297c3b80e1a3d79222d8174cb05117feb"
+        "sha-256:7ab8752489985a8a4cf502491785ca158550a59d15d6db3cdec28c4f40b84dd8",
+        "sha-256:fa30e267b28c083348d744cb41226f5cb973849b5fc2194b180beaedd4199e2f"
       ]
     },
     {
@@ -196,7 +196,7 @@
       "caption": "The borrower's health diagnosis statement: its terms allow this: use for Hardship request; share for Hardship request.",
       "gateRun": 1,
       "linked": [
-        "sha-256:001719e6bece6e1179eb96aaf979dd3d6b8e809b2b0ee494c9e5a84a81af6999"
+        "sha-256:665ec21014e84d98b7afa3cd06a8ef7d2095fffd94d9f78bc65b7f269c9274e9"
       ]
     },
     {
@@ -243,7 +243,7 @@
       "caption": "The borrower's health diagnosis statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:6a0db6f9349a9d5e8797dc6856517663f2e0657f0ab613648daf8213f2151a9b"
+        "sha-256:420a6cdb88e70efd32119b68d787ea124c2d5f0213715abf3689f48daf007802"
       ]
     },
     {
@@ -269,7 +269,7 @@
       },
       "caption": "The borrower's health diagnosis statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:43c01e32acad7410b188bdbb14e52c3818bae49ec6ecab4d28d56d7c157583a5"
+        "sha-256:9276fc12d526c6916e62cc1cbe6efef4a7fb465e2f9311154666bbbf7e7e6b65"
       ]
     },
     {
@@ -359,7 +359,7 @@
       "caption": "The borrower: Accepted, for Request the needed information only.",
       "gateRun": 1,
       "linked": [
-        "sha-256:239287a517eefb6834ca6ec4cdcbdcf1c9556b5e51e07db5b7433431071bad89"
+        "sha-256:63a07d9dfc076e480acb9010bd7c9dd5a697af1ed24e546e35e9f11d1ddc61ad"
       ]
     },
     {
@@ -539,7 +539,7 @@
       "caption": "The invoke message goes to The borrower’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:c671fa032a2d87f1a6fc4999eb876288cd1965be3b7cd737364455225e64f011"
+        "sha-256:f813ae4f29678882fc41e82c54d5db8e5f515e4b6199e66d919893c2872f0310"
       ]
     },
     {
@@ -957,7 +957,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:457f6753a6d7c3c0d7b4f8306d37b342a3288081fb14472840aab391366daf16"
+        "sha-256:12bdf6214678a19f8cc3db7b30bdb942960b35198fd5ba7dea4effd5a21ae621"
       ]
     },
     {
@@ -1047,7 +1047,7 @@
       "caption": "The lender: Accepted, for Asking a lender for breathing space only.",
       "gateRun": 1,
       "linked": [
-        "sha-256:1fab6fa90dee8ec8bc7fe038331b3a450721d3f50645a8a4506a36d44045fb88"
+        "sha-256:5d022fdcf63a56c4d805445c8dcb6a07efab119469263b673f0ffdb80b8f2ed5"
       ]
     },
     {
@@ -1163,7 +1163,7 @@
       "caption": "The action is held for the named decision makers.",
       "gateRun": 1,
       "linked": [
-        "sha-256:dcaf80249d6402461bf9b4ba42e2630f0e0119b9653e567bf99a02569e022c9b"
+        "sha-256:323f1f60a46633bab0dda890ec9a4da173cff12ef5b26c6e9ac2a7180f1ee7cf"
       ]
     },
     {
@@ -1215,7 +1215,7 @@
       "caption": "The borrower declined; the action is stopped.",
       "gateRun": 2,
       "linked": [
-        "sha-256:26e271e190f4f59b2d6c0ea9b03aba44a63f71f8a256b3722bb4048ee6801b86"
+        "sha-256:3d760356352d4b45438f1e07d756bde66d3fc11e20073db4939d4ce743ab6759"
       ]
     }
   ],

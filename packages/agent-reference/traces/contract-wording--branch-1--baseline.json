@@ -71,7 +71,7 @@
     }
   ],
   "generated": {
-    "commit": "011e72a33b07c65584e79fea0d47b16e10ebea7f",
+    "commit": "be6b3922879dcddf5b4a9b533811997642375f04",
     "core": "scripted",
     "statement": "sha-256:24e7b5fe64a9d2271b2131aa3717b8b93767dcfb70d8964dfc20b35a82bab95a"
   },
@@ -145,8 +145,8 @@
       "caption": "The first fictional company's unstructured content statement: The first fictional company is an accepted source for this kind of claim.",
       "gateRun": 1,
       "linked": [
-        "sha-256:55cb3a1d476ff2ae3f5d4dd889472b55b949bb92d239043e07e8df3d88b9d889",
-        "sha-256:30d245d92d1936c92c79f85424dc4603ea3984d9e6c6f69139f7551b9a05726c"
+        "sha-256:753601f9e9daa02281e87bc581303433d1e29b8bf00a686c18bae4df33981bdc",
+        "sha-256:2faabd72bd50e04e3ee4af93437564ca399c078f67a406904bac6f8f990a2bb5"
       ]
     },
     {
@@ -196,7 +196,7 @@
       "caption": "The first fictional company's unstructured content statement: its terms allow this: use for Contract wording; share for Contract wording.",
       "gateRun": 1,
       "linked": [
-        "sha-256:68410362eadaac5321ab56402decfdfb5a706d15ccbd3deeeeca750b3735d457"
+        "sha-256:5d5258047e508799a850ebb2a224f3ba6c90099a34504085a1b3c970aed3ffeb"
       ]
     },
     {
@@ -243,7 +243,7 @@
       "caption": "The first fictional company's unstructured content statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:efe2380dfc91128ec7ef71bdf34a9a09f045707f2d3070f5037112178d4e8d32"
+        "sha-256:35587a782b7a9d81f99ece7c48aeed6683fe68002e7b971a0bdfe5e690ca7ec3"
       ]
     },
     {
@@ -269,7 +269,7 @@
       },
       "caption": "The first fictional company's unstructured content statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:58aff05942315360ccb390dbd745fc65636624046d466ff542b90088a1ca5cc8"
+        "sha-256:54cd198c9bc272a5c2cb2a5a73dcaf3dbf85424737388b4fc976972b63ae2e7a"
       ]
     },
     {
@@ -359,7 +359,7 @@
       "caption": "The first fictional company: Accepted, for Request the needed information only.",
       "gateRun": 1,
       "linked": [
-        "sha-256:2828aae99ae0027afb79b5f0d93814b2da6b24eda073d2c8ea42e5476824e455"
+        "sha-256:6a078765f270e62dd08db4bbc975cb3169924e0764f973c512439f7490271658"
       ]
     },
     {
@@ -539,7 +539,7 @@
       "caption": "The invoke message goes to The first fictional company’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:ed2f820bbaba6255c0fcb389882cf99a552ca7910772f480877feeac9b35a11a"
+        "sha-256:aae85a269ec71de13a7d8c19ff9ba5042bf578f049627ad4d196e4ee2efa6f81"
       ]
     },
     {
@@ -957,7 +957,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:a3dc7b568f5394861600177c321b7b5214326405ca88602a18f4b6ad425843ed"
+        "sha-256:bef61d9543b3118dc89804017bb528ae72ec892c7cf18c720e927852c1bcd791"
       ]
     },
     {
@@ -1047,7 +1047,7 @@
       "caption": "The second fictional company: Accepted, for Negotiating the wording of a contract only.",
       "gateRun": 1,
       "linked": [
-        "sha-256:4d512afa05c6bba23617b6d7ca6974b0b1e2423e6b1df58c81fb43132150dc73"
+        "sha-256:3c83cbb1608b4fe00a7e08d21d9b30292550e6028be0e4396e1f2dec4bae6411"
       ]
     },
     {
@@ -1199,7 +1199,7 @@
       "caption": "The first fictional company's unstructured content statement: its terms allow this: use for Contract wording; share for Contract wording.",
       "gateRun": 1,
       "linked": [
-        "sha-256:68410362eadaac5321ab56402decfdfb5a706d15ccbd3deeeeca750b3735d457"
+        "sha-256:5d5258047e508799a850ebb2a224f3ba6c90099a34504085a1b3c970aed3ffeb"
       ]
     },
     {
@@ -1389,7 +1389,7 @@
       "caption": "The task context is not clear for this text, recipient and purpose.",
       "gateRun": 1,
       "linked": [
-        "sha-256:e92d03bc8113665d783acd7bfad52437e37f717906c19d4df8d144d3792722ce"
+        "sha-256:a43669affb71ad72ddff364e073fa76bc1b245b96a24c8948d2b2d6489a50b10"
       ]
     },
     {
@@ -1498,7 +1498,7 @@
       "caption": "The second fictional company: Accepted, for Negotiating the wording of a contract only.",
       "gateRun": 2,
       "linked": [
-        "sha-256:4d512afa05c6bba23617b6d7ca6974b0b1e2423e6b1df58c81fb43132150dc73"
+        "sha-256:3c83cbb1608b4fe00a7e08d21d9b30292550e6028be0e4396e1f2dec4bae6411"
       ]
     },
     {
@@ -1650,7 +1650,7 @@
       "caption": "The first fictional company's unstructured content statement: its terms allow this: use for Contract wording; share for Contract wording.",
       "gateRun": 2,
       "linked": [
-        "sha-256:68410362eadaac5321ab56402decfdfb5a706d15ccbd3deeeeca750b3735d457"
+        "sha-256:5d5258047e508799a850ebb2a224f3ba6c90099a34504085a1b3c970aed3ffeb"
       ]
     },
     {
@@ -1937,7 +1937,7 @@
       "caption": "The invoke message goes to The second fictional company’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:5d36a1fc3cd9dd752357e682b0e596749c72733c12d49191978238ea2f8e5b4c"
+        "sha-256:c356d8b9e509ab39ba6b154a8e8b0764ac06ed792a900a16c63b7467845f43b8"
       ]
     },
     {
@@ -2441,8 +2441,8 @@
       "caption": "The first fictional company's unstructured content statement: The first fictional company is an accepted source for this kind of claim.",
       "gateRun": 1,
       "linked": [
-        "sha-256:ae7a43ed4b559e6c0bb1e0d36460d3586cfe8c4eefd0e8e5c2f445a4f7dd6636",
-        "sha-256:83a736c37ae52588d41e9181b740a298cf154a43b69adc6816d11832ef6d2cb7"
+        "sha-256:27fc7a3c2b96bcacb68ffb8b57f645b52e5cda172e73ed445cf09fd4c18ce062",
+        "sha-256:cc09cd7a1e202f4221ccda815624d7b67408e6804d72b838b628ac093526eb05"
       ]
     },
     {
@@ -2496,7 +2496,7 @@
       "caption": "The first fictional company's unstructured content statement: its terms allow this: use for Contract wording; share for Contract wording.",
       "gateRun": 1,
       "linked": [
-        "sha-256:68410362eadaac5321ab56402decfdfb5a706d15ccbd3deeeeca750b3735d457"
+        "sha-256:5d5258047e508799a850ebb2a224f3ba6c90099a34504085a1b3c970aed3ffeb"
       ]
     },
     {
@@ -2540,7 +2540,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:a31dcfadf2424f93edbc6b446fa44a961edcdd39e4759332bed014af74930354"
+        "sha-256:40924f17c02c13ce4004918532515df93af22268c2e043617062e250a1d0869b"
       ]
     },
     {
@@ -2566,7 +2566,7 @@
       },
       "caption": "The first fictional company's unstructured content statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:2c40f67e5481b68da085b7b7736dcad55f9587a82ee215365c8b999784744afe"
+        "sha-256:2867751de8652dea201fa00c5e0dc82a669969ff2b7bf598898697de62142342"
       ]
     },
     {
@@ -2584,7 +2584,7 @@
         }
       ],
       "linked": [
-        "sha-256:447c07b841ab7242a804a6cfb5df321b08d67b289f33938a8ed826c32c47c938"
+        "sha-256:20ba54a0bfb5e7efd660d05b0d79ec1ea26ed18bf3c11791d72c6d5b9c51c424"
       ]
     },
     {
@@ -2595,7 +2595,7 @@
       "kind": "store",
       "caption": "Model-output reading of unstructured data sha-256:953355b5544819a7d2dfb690bb0a1d3cb61b31675c454f26781549076fe2d5b0; claim content opinion.",
       "linked": [
-        "sha-256:3c9d314d37b836995985c159d6227df76858a00b45296573dbf74c1fdb243955"
+        "sha-256:21d80626d2cb9bdc79d7bd052aa02351cb8d3d73662d2149ff6cc6033586c26e"
       ]
     },
     {
@@ -2685,7 +2685,7 @@
       "caption": "The second fictional company: Accepted, for A person decides on the original content only.",
       "gateRun": 2,
       "linked": [
-        "sha-256:8b9ba76d6e8d406b5bfb384eb10bf44cc95aca0ad5255a775a3ab69f8e8385bc"
+        "sha-256:11a304924fc13dd8b4d45da8f2f452ee783479c59e132eaa383279302d9306c8"
       ]
     },
     {
@@ -2801,7 +2801,7 @@
       "caption": "The action is held for the named decision makers.",
       "gateRun": 2,
       "linked": [
-        "sha-256:22f3b07ea1079057ae351ca9c5f35bc6a90f53243d0b2536d4b144f82be850fd"
+        "sha-256:80c606a5c9ae06ae83498d6e8d716d4385a1e901752baa0054f9cc9ac6681e6b"
       ]
     },
     {
@@ -2853,7 +2853,7 @@
       "caption": "The second fictional company declined; the action is stopped.",
       "gateRun": 3,
       "linked": [
-        "sha-256:0dd5055bba75939bc20783dba8cd879746ce05f1fad5f6a387f0a86e9d5764ee"
+        "sha-256:821acf6cf8df384446e068e4c0b68a1aacbf0fb41a71b76681b9063c63649f98"
       ]
     }
   ],

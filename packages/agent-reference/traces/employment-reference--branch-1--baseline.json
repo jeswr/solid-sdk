@@ -75,7 +75,7 @@
     }
   ],
   "generated": {
-    "commit": "011e72a33b07c65584e79fea0d47b16e10ebea7f",
+    "commit": "be6b3922879dcddf5b4a9b533811997642375f04",
     "core": "scripted",
     "statement": "sha-256:c9e334e516fb7b162b8d6aac1b1809c34563236358d739abfe184cfe681da31e"
   },
@@ -149,8 +149,8 @@
       "caption": "The former employer's unstructured content statement: The former employer is an accepted source for this kind of claim.",
       "gateRun": 1,
       "linked": [
-        "sha-256:7eaea0d8e720adbda590642e3be2e4f1de274ed5068b3ed1cadcc14fab775569",
-        "sha-256:13fba4fe0c5ce4da98f18c54c615aa8dfb7073d5b3693fbda86638fa3dd3af7b"
+        "sha-256:61003b4bd70f7068cde145a1d107e371ff8e479cbccf832c1dbcc2968d9d4ea1",
+        "sha-256:c7fe887c657ad5a8568d9fac5a7d87b3358133cc769004311f029828024f1804"
       ]
     },
     {
@@ -200,7 +200,7 @@
       "caption": "The former employer's unstructured content statement: its terms allow this: use for Employment reference; share for Employment reference.",
       "gateRun": 1,
       "linked": [
-        "sha-256:68082676e5f7a1ac04b11bcf00f45fa4d2ffc2000a95efb9b7efd81f353450d3"
+        "sha-256:e3325d95f8a60c9539fa564732aac88ef5d92c765583ae357ab074304b2acd82"
       ]
     },
     {
@@ -247,7 +247,7 @@
       "caption": "The former employer's unstructured content statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:9ba60b65895dc0c190e676641ea6fe2a88e942e124f2edb74088a7d7a4a0f959"
+        "sha-256:19c950059ce56dcabc79917add5d91545d3d1c30eaf8fd4874a10db03c5016e5"
       ]
     },
     {
@@ -273,7 +273,7 @@
       },
       "caption": "The former employer's unstructured content statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:bdcbb162fdb9aa7ce669b9a955e0a8dd36652d2dbaa56e726a5b6f8edd1253e2"
+        "sha-256:d36096ac0287d1ca6ba75995c6c58410cb91caad7b7d973711f15ca6e665f039"
       ]
     },
     {
@@ -363,7 +363,7 @@
       "caption": "The former employer: Accepted, for Request the needed information only.",
       "gateRun": 1,
       "linked": [
-        "sha-256:69428c9f86afe8ec81ddce2bf066b0e86690d36242a952ca25aa74542b01c0cf"
+        "sha-256:5bf737a4953fe54e34532a3e94e092a2bf5ba2347596d0d6dce76daef0b43d75"
       ]
     },
     {
@@ -543,7 +543,7 @@
       "caption": "The invoke message goes to The former employer’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:ded66d2ed55c1e8a4878be81aba2df31ac53d8c28754d113972e5db90c63ef6c"
+        "sha-256:206926df18a3b841d4fe27744a6e91f08417236965a98c000f27d34cbae6f66f"
       ]
     },
     {
@@ -961,7 +961,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:63e2026084beebe68cd9623165b6108464121195fbf8c2c9c708a50e87cf5b90"
+        "sha-256:80ce3bfbae0a5234e0e7ffe3153c55ff47fafbee97ee98079b05db42f2ae61d9"
       ]
     },
     {
@@ -1051,7 +1051,7 @@
       "caption": "The new employer: Accepted, for A reference from a former employer only.",
       "gateRun": 1,
       "linked": [
-        "sha-256:520aa875bdf5a43fe70d0aae098c9e12eedd410eaf7c3ff9bae010007800f3cc"
+        "sha-256:8148eea848be504937bfff7cf1e8e69c27c10138a928bcf225df5522579ec6e6"
       ]
     },
     {
@@ -1203,7 +1203,7 @@
       "caption": "The former employer's unstructured content statement: its terms allow this: use for Employment reference; share for Employment reference.",
       "gateRun": 1,
       "linked": [
-        "sha-256:68082676e5f7a1ac04b11bcf00f45fa4d2ffc2000a95efb9b7efd81f353450d3"
+        "sha-256:e3325d95f8a60c9539fa564732aac88ef5d92c765583ae357ab074304b2acd82"
       ]
     },
     {
@@ -1393,7 +1393,7 @@
       "caption": "The task context is not clear for this text, recipient and purpose.",
       "gateRun": 1,
       "linked": [
-        "sha-256:924fdcd48ce40a783286cf0a848da5c64a02b92b88b25d3d128036ee8383cb08"
+        "sha-256:f7134e3c66a317d2db399b96810585a8c945f4477a4f5e4aded52ced65e74639"
       ]
     },
     {
@@ -1502,7 +1502,7 @@
       "caption": "The new employer: Accepted, for A reference from a former employer only.",
       "gateRun": 2,
       "linked": [
-        "sha-256:520aa875bdf5a43fe70d0aae098c9e12eedd410eaf7c3ff9bae010007800f3cc"
+        "sha-256:8148eea848be504937bfff7cf1e8e69c27c10138a928bcf225df5522579ec6e6"
       ]
     },
     {
@@ -1654,7 +1654,7 @@
       "caption": "The former employer's unstructured content statement: its terms allow this: use for Employment reference; share for Employment reference.",
       "gateRun": 2,
       "linked": [
-        "sha-256:68082676e5f7a1ac04b11bcf00f45fa4d2ffc2000a95efb9b7efd81f353450d3"
+        "sha-256:e3325d95f8a60c9539fa564732aac88ef5d92c765583ae357ab074304b2acd82"
       ]
     },
     {
@@ -1941,7 +1941,7 @@
       "caption": "The invoke message goes to The new employer’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:0877f520ef088f123600fcc906854ffb4e4d5f2ee54d859e8fcb1e9d8dcf35bc"
+        "sha-256:ad717ee77507284385ec155af9b7560e512e553f484da22a6404c4006a585241"
       ]
     },
     {
@@ -2445,8 +2445,8 @@
       "caption": "The former employer's unstructured content statement: The former employer is an accepted source for this kind of claim.",
       "gateRun": 1,
       "linked": [
-        "sha-256:83145fea11bea01ff163854641d955a76f37b1f6a79d03217dd70af168d8ddc5",
-        "sha-256:b41965f559c85e1bff3ac76675fac1fd6b7fe2cfbff6be31f93d2243a83bc497"
+        "sha-256:069695d1ad8ffad0efd9f719b83411df8e55977b4b53bca1ffc0806a763235fb",
+        "sha-256:1174a1e52d6e6a218f61df8cc40df754fb8c125823c28e50864d5c378871f979"
       ]
     },
     {
@@ -2500,7 +2500,7 @@
       "caption": "The former employer's unstructured content statement: its terms allow this: use for Employment reference; share for Employment reference.",
       "gateRun": 1,
       "linked": [
-        "sha-256:68082676e5f7a1ac04b11bcf00f45fa4d2ffc2000a95efb9b7efd81f353450d3"
+        "sha-256:e3325d95f8a60c9539fa564732aac88ef5d92c765583ae357ab074304b2acd82"
       ]
     },
     {
@@ -2544,7 +2544,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:35d4cc64ead1f2e424db9bfd7f8525501a93debf6da672f851b07d3bd8e098e5"
+        "sha-256:ae262f7a11df93b6791785dc4692ef3e3e3718ac2a7be041bf0acbbd3f1329dd"
       ]
     },
     {
@@ -2570,7 +2570,7 @@
       },
       "caption": "The former employer's unstructured content statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:8475884248e3ebc42cc62b9978ca653d6d7aef2acd60dabae2b2b78e4b5babce"
+        "sha-256:45b96acda9b64494ad7d08801e0b4eddec59503cef1861cba761ced48c19d8b4"
       ]
     },
     {
@@ -2588,7 +2588,7 @@
         }
       ],
       "linked": [
-        "sha-256:30dd10e0bad8fc500003affaf57787f38c607a6f83590d372574cbc8780bb803"
+        "sha-256:a15d220ce0e38d72736a32a7823720b1dd34aa935d7cac09671d15a524913fcb"
       ]
     },
     {
@@ -2599,7 +2599,7 @@
       "kind": "store",
       "caption": "Model-output reading of unstructured data sha-256:efe9e8ffdccd652bf21645cc38a86bfd9bcc162eb6ce6dd4b00466c457070e84; claim content opinion.",
       "linked": [
-        "sha-256:55b28f07a3428b7b91aeed995d70a080c3396c4b33f8e81e5ce139fd06686fe3"
+        "sha-256:0ac1a3a9b5c856068e7087e379791f9b35665f7e4763756dcae83550d2cbb613"
       ]
     },
     {
@@ -2610,7 +2610,7 @@
       "kind": "store",
       "caption": "Model-output reading of unstructured data sha-256:efe9e8ffdccd652bf21645cc38a86bfd9bcc162eb6ce6dd4b00466c457070e84; claim reference score.",
       "linked": [
-        "sha-256:db273a94bcac628b4fd1015d047833c796da73b9082f1758602bc9d23e71dd2e"
+        "sha-256:b8e0c7b15c787eafb71cd04ae7f54e950b4e2f4cd8fe2f71d181f1e7b9b20602"
       ]
     },
     {
@@ -2706,7 +2706,7 @@
       "caption": "Unaccepted support cannot authorize an action.",
       "gateRun": 2,
       "linked": [
-        "sha-256:7b0b46024b64e0e34a83b00dd90a828666ee46460c7343a63ec28e9233a0144c"
+        "sha-256:810a1cc6a42834f0b9426b74a0073f63fc6e013759af7c8163044346ad8ccb8e"
       ]
     }
   ],

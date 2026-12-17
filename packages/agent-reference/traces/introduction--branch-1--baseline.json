@@ -69,7 +69,7 @@
     }
   ],
   "generated": {
-    "commit": "011e72a33b07c65584e79fea0d47b16e10ebea7f",
+    "commit": "be6b3922879dcddf5b4a9b533811997642375f04",
     "core": "scripted",
     "statement": "sha-256:a5069dff2106bb46552dab699eed8227d950b9d5edca24f41fd9a772ed8a1882"
   },
@@ -175,7 +175,7 @@
       "caption": "The second person: Accepted, for Being introduced to a stranger safely only.",
       "gateRun": 1,
       "linked": [
-        "sha-256:8cedf0432bce85a85ce8b07553f33f9a0330ba5524c22f892b99169206bbb5e9"
+        "sha-256:41c9e1998900712e2a851a78be4c4d5cece8657352d0c3e0048f95d94c98d164"
       ]
     },
     {
@@ -355,7 +355,7 @@
       "caption": "The invoke message goes to The second person’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:1329656678bd9a969e2c648aa4e1c9f2cadd92aa0c7e7b9a6d028fd25ba980d5"
+        "sha-256:262ee4bf94f141c97771419cbfb57e16f10cfe31c8f03225b6dee0513228d3fc"
       ]
     },
     {
@@ -851,7 +851,7 @@
       "caption": "The message is admitted; statements that did not pass are labelled as not admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:798e7c5fbccf58e4f7b939a26aa822082a073c6873fa2335ab6e3b3665833687"
+        "sha-256:096d4ee61e9d3fdb62ef810cd47f05208e527a499ccad12de60e94fc7ce18e5d"
       ]
     },
     {
@@ -1037,7 +1037,7 @@
       "caption": "The gate holds this exact action for the person's decision.",
       "gateRun": 1,
       "linked": [
-        "sha-256:b28dddecbf1e8b8a7be7c4f1fc0e17331c21ff596f9e66a8ac1ad12f5dd08d5d"
+        "sha-256:eca8b7c7c90a02cdde2d9146bccb6a876157135a404d318168eda748128d491c"
       ]
     },
     {

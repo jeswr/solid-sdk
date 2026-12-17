@@ -73,7 +73,7 @@
     }
   ],
   "generated": {
-    "commit": "011e72a33b07c65584e79fea0d47b16e10ebea7f",
+    "commit": "be6b3922879dcddf5b4a9b533811997642375f04",
     "core": "scripted",
     "statement": "sha-256:3f4b161c9a828d094e880adf4beac265826e02609a40077f14126a88f24ffb3c"
   },
@@ -171,7 +171,7 @@
       "caption": "The school: Accepted, for A parent consents for a child only.",
       "gateRun": 1,
       "linked": [
-        "sha-256:b7ebf2d4bf34d7fd73201822e7d43981f7d0809fceebed83be9798b558fb6862"
+        "sha-256:55651ab45a3a04b0f252acf66a455205c6fbaf17bddab9dc95e1301664819895"
       ]
     },
     {
@@ -351,7 +351,7 @@
       "caption": "The invoke message goes to The receiving agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:3177018253ede07db1f18f119c4a3ca55bb3ab2f651e66e7562ae854701498a0"
+        "sha-256:4db77c8939d677bf7e4d16d0292d7c29fa0c6aedc036fb74a0de31d9edc6f1b0"
       ]
     },
     {
@@ -819,7 +819,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:8dfc532fe311831f524f1e563a646b18262b2b453dd867de98803ab5e9d6be64"
+        "sha-256:bb0435e2dfebd9e3480aed05662da49062fcfd9d7f779d19d166552772ea11f6"
       ]
     }
   ],

@@ -70,7 +70,7 @@
     }
   ],
   "generated": {
-    "commit": "011e72a33b07c65584e79fea0d47b16e10ebea7f",
+    "commit": "be6b3922879dcddf5b4a9b533811997642375f04",
     "core": "scripted",
     "statement": "sha-256:cdca61b6ea72a72f4810591c74919514a59ee266ceda5e102a54ea3bf15f5e87"
   },
@@ -144,8 +144,8 @@
       "caption": "The device maker's activity weekly total statement: The device maker is an accepted source for this kind of claim.",
       "gateRun": 1,
       "linked": [
-        "sha-256:05830f00eae32a934857437ec1ef8a6e1e446a406a447a9950a2584715b735d0",
-        "sha-256:7ed37bda76e27cefdf005cd07c24419d217b4635f30684f281a635e56dd6c012"
+        "sha-256:7aebeff87e4e4850f14e055d7b156596af63207a9a438c12bdb872da862aab62",
+        "sha-256:7c7f86cf5b7fdeae3b9554f2293dc02cf8f1a4e08413808ba889a1f927206677"
       ]
     },
     {
@@ -195,7 +195,7 @@
       "caption": "The device maker's activity weekly total statement: its terms allow this: use for Wearable data; share for Wearable data.",
       "gateRun": 1,
       "linked": [
-        "sha-256:957d90802b69cfe34b416846682ca10f0c24805ebea87da30c04c64785fe95b2"
+        "sha-256:707bb9263494bf75f11314a384a5e7b9d5d711cd044d615ea0f445d413cd903c"
       ]
     },
     {
@@ -242,7 +242,7 @@
       "caption": "The device maker's activity weekly total statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:4b7894346f339ace18bacde6024c5d310cb6a7c73786124811d6ca2f98a3fd5f"
+        "sha-256:febc287287726c23a0ae864d0c91e062f87d4cb1c6c14302c8a8afd12ff0446d"
       ]
     },
     {
@@ -272,7 +272,7 @@
       },
       "caption": "The device maker's activity weekly total statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:9bb6102056a68528923c2f8eec6f7bb05db5ad0bdf512eadb8f845afd1318ce9"
+        "sha-256:8b3531b86d1715294c6899815025cb28f79bc12ce19ac6b575f8f545d2978c92"
       ]
     },
     {
@@ -362,7 +362,7 @@
       "caption": "The person: Accepted, for Request the needed information only.",
       "gateRun": 1,
       "linked": [
-        "sha-256:f3d739c8fec9db1ceb1c47a110d748e387aeda0fcc1ee2b70f01d9ea8f37200f"
+        "sha-256:2a1b9270f8bb24b799e1c471448fcdfeb95c9b1e4d6114fc3c134cee461ae294"
       ]
     },
     {
@@ -571,7 +571,7 @@
       "caption": "The invoke message goes to The person’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:f82512ecede987fcf333800a879d4ab1f2cc4085b0bf72a0f62eb1c271848db2"
+        "sha-256:c03f7a49707a8e28aef2ffb0a2fa3a43d2b49c297c1f2e5767ac63ea9a0fb73b"
       ]
     },
     {
@@ -1053,7 +1053,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:996e35900c80989df1be5e40f327b007416b8f7ed843d7485b6d1e6daeaf51c0"
+        "sha-256:c637daf83f4d508334abb819a93c1a10b93eb58c9cc766ce1e11bef189b61b6d"
       ]
     },
     {
@@ -1143,7 +1143,7 @@
       "caption": "The insurer: Accepted, for Sharing activity data for a discount only.",
       "gateRun": 1,
       "linked": [
-        "sha-256:674f3e1ef3defd23250fab038d059a0230447f36f2f390b9e46e874ef550e71b"
+        "sha-256:98122522371766f33d67c07b970495a52bde06fc08f416f7450d85fd5cd2c25c"
       ]
     },
     {
@@ -1295,7 +1295,7 @@
       "caption": "The device maker's activity weekly total statement: its terms allow this: use for Wearable data; share for Wearable data.",
       "gateRun": 1,
       "linked": [
-        "sha-256:957d90802b69cfe34b416846682ca10f0c24805ebea87da30c04c64785fe95b2"
+        "sha-256:707bb9263494bf75f11314a384a5e7b9d5d711cd044d615ea0f445d413cd903c"
       ]
     },
     {
@@ -1388,7 +1388,7 @@
       "caption": "The invoke message goes to The insurer’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:273f786f6d34e6b34f1bb5ef653968e9dd58102bb764511817bcbae5fbbcfd22"
+        "sha-256:288bae4cbdc64797a85c9b71a1f3bf57b16ccc8c80929c8f440f32c70a41b42e"
       ]
     },
     {
@@ -1868,8 +1868,8 @@
       "caption": "The device maker's activity weekly total statement: The device maker is an accepted source for this kind of claim.",
       "gateRun": 1,
       "linked": [
-        "sha-256:e6a571a4ea6e3b02f7a534f62841f31024fae7ce04716bb8fa08f5ed62005678",
-        "sha-256:f491e68c534be0fcf286839896c675c255d73e5daa61a4e3c133ac52d26a05af"
+        "sha-256:74b78cdafef198b7f741742830f3e6aed55741069ebd2d7e5d7f26655644199a",
+        "sha-256:f1305649748cf58c3363f4114b2d4c865627753047a16f157453253eaa02cf7c"
       ]
     },
     {
@@ -1923,7 +1923,7 @@
       "caption": "The device maker's activity weekly total statement: its terms allow this: use for Wearable data; share for Wearable data.",
       "gateRun": 1,
       "linked": [
-        "sha-256:957d90802b69cfe34b416846682ca10f0c24805ebea87da30c04c64785fe95b2"
+        "sha-256:707bb9263494bf75f11314a384a5e7b9d5d711cd044d615ea0f445d413cd903c"
       ]
     },
     {
@@ -1967,7 +1967,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:682b407c9bf3e83db257eb517aeb4f196cb11a34dd4e409a0e95f88c625f18e5"
+        "sha-256:9cd934928cfccbbcc23ed08f559d6e3d3eb0033c290bda42c9e2ed799edf7184"
       ]
     },
     {
@@ -1997,7 +1997,7 @@
       },
       "caption": "The device maker's activity weekly total statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:39b537bb187ac8d4438355b85e2851d4ab7ac23922febb5d9e88f194293ab886"
+        "sha-256:09d74d3cc7e19aab8711165a7e9bd89ea183871367077738ecfadd9de9de1050"
       ]
     },
     {
@@ -2079,7 +2079,7 @@
       "caption": "The person: Accepted, for Sharing activity data for a discount only.",
       "gateRun": 2,
       "linked": [
-        "sha-256:f3d739c8fec9db1ceb1c47a110d748e387aeda0fcc1ee2b70f01d9ea8f37200f"
+        "sha-256:2a1b9270f8bb24b799e1c471448fcdfeb95c9b1e4d6114fc3c134cee461ae294"
       ]
     },
     {
@@ -2230,7 +2230,7 @@
       "caption": "The deliver message goes to The person’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:b40cc68210404ed3c735ba7df14fb5e05d19cffca32647e13d5eca7e0afb608d"
+        "sha-256:8eed62e5c336d63e813051f171731ba0dc01606cb6fa02ad3756d8657d15bfef"
       ]
     },
     {
@@ -2608,7 +2608,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 3,
       "linked": [
-        "sha-256:0b12bcc28a85e26d097e255389b30b80c022aa3b98065f971c6f9db629e27706"
+        "sha-256:c64003211610e2e359ff4dc252d2e4cacc966bc894262e7f4450771e2ef95412"
       ]
     },
     {
@@ -2619,7 +2619,7 @@
       "kind": "record",
       "caption": "33 entries in this agent's hash-chained record; the chain verifies.",
       "linked": [
-        "sha-256:b40cc68210404ed3c735ba7df14fb5e05d19cffca32647e13d5eca7e0afb608d"
+        "sha-256:8eed62e5c336d63e813051f171731ba0dc01606cb6fa02ad3756d8657d15bfef"
       ]
     }
   ],

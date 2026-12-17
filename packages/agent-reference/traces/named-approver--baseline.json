@@ -75,7 +75,7 @@
     }
   ],
   "generated": {
-    "commit": "011e72a33b07c65584e79fea0d47b16e10ebea7f",
+    "commit": "be6b3922879dcddf5b4a9b533811997642375f04",
     "core": "scripted",
     "statement": "sha-256:964d0b6eb9dc6940cb5581bdf5d372b30821eb41cd298835fae87886aad13a66"
   },
@@ -126,7 +126,7 @@
       "caption": "The publisher's mandate covers this action, with approval.",
       "gateRun": 1,
       "linked": [
-        "sha-256:dcca596cf386ad04fdb34b328df155c140976cab0bcd2f41bc5f32962e24bf63"
+        "sha-256:f291f5d1747ba78fe8d7d8c408df01346fa38a281275c88bbbb528ddf06c0cf4"
       ]
     },
     {
@@ -173,7 +173,7 @@
       "caption": "The publisher: Accepted, for A person decides on the original content only.",
       "gateRun": 1,
       "linked": [
-        "sha-256:d84f64997484db0c96c16af177f6b1c696e832ff96f370b317a063d8d491ce92"
+        "sha-256:200e0f3575270c1ec1f86d92f2922d9f09b2a84777a563d57aac0425ebfeff49"
       ]
     },
     {
@@ -269,7 +269,7 @@
       "caption": "The required people must decide this exact action.",
       "gateRun": 1,
       "linked": [
-        "sha-256:dcca596cf386ad04fdb34b328df155c140976cab0bcd2f41bc5f32962e24bf63"
+        "sha-256:f291f5d1747ba78fe8d7d8c408df01346fa38a281275c88bbbb528ddf06c0cf4"
       ]
     },
     {
@@ -293,7 +293,7 @@
       "caption": "The action is held for the named decision makers.",
       "gateRun": 1,
       "linked": [
-        "sha-256:a5c3acf830bace18392db7ca837d75b190fb1d55f0ede723c403aaeb89fc0f84"
+        "sha-256:3cb34698676a90ff0bec2b2f99e67791243bfccf3e4d6b734214c1e86f2223d1"
       ]
     },
     {
@@ -354,7 +354,7 @@
       "caption": "The publisher's mandate covers this action, with approval.",
       "gateRun": 2,
       "linked": [
-        "sha-256:dcca596cf386ad04fdb34b328df155c140976cab0bcd2f41bc5f32962e24bf63"
+        "sha-256:f291f5d1747ba78fe8d7d8c408df01346fa38a281275c88bbbb528ddf06c0cf4"
       ]
     },
     {
@@ -401,7 +401,7 @@
       "caption": "The publisher: Accepted, for A person decides on the original content only.",
       "gateRun": 2,
       "linked": [
-        "sha-256:d84f64997484db0c96c16af177f6b1c696e832ff96f370b317a063d8d491ce92"
+        "sha-256:200e0f3575270c1ec1f86d92f2922d9f09b2a84777a563d57aac0425ebfeff49"
       ]
     },
     {
@@ -525,7 +525,7 @@
       "caption": "The publisher's mandate covers this action, with approval.",
       "gateRun": 2,
       "linked": [
-        "sha-256:dcca596cf386ad04fdb34b328df155c140976cab0bcd2f41bc5f32962e24bf63"
+        "sha-256:f291f5d1747ba78fe8d7d8c408df01346fa38a281275c88bbbb528ddf06c0cf4"
       ]
     },
     {
@@ -572,7 +572,7 @@
       "caption": "The publisher: Accepted, for A person decides on the original content only.",
       "gateRun": 2,
       "linked": [
-        "sha-256:d84f64997484db0c96c16af177f6b1c696e832ff96f370b317a063d8d491ce92"
+        "sha-256:200e0f3575270c1ec1f86d92f2922d9f09b2a84777a563d57aac0425ebfeff49"
       ]
     },
     {
@@ -717,7 +717,7 @@
       "caption": "The action goes: take the next step in A person decides on the original content with The publisher.",
       "gateRun": 2,
       "linked": [
-        "sha-256:aa4148b58e0de804924d1b7d962792b6c62f9dea4880e0fe56eccdf37ead3384"
+        "sha-256:c0fce2e0281ab614518f1e4f9dc1e9887f3c331e61f7549da0cb42aceb75e5b8"
       ]
     }
   ],

@@ -79,7 +79,7 @@
     }
   ],
   "generated": {
-    "commit": "011e72a33b07c65584e79fea0d47b16e10ebea7f",
+    "commit": "be6b3922879dcddf5b4a9b533811997642375f04",
     "core": "scripted",
     "statement": "sha-256:6ee12766854b83681c0089621f8d8a0b238b0897ac1e5d1885b82ef1f93f1575"
   },
@@ -157,8 +157,8 @@
       "caption": "The employer's annual income statement: The employer is an accepted source for this kind of claim.",
       "gateRun": 1,
       "linked": [
-        "sha-256:33a16164e8ce0be8e2e5363662d9f84aa3b3a42dd8a3ea034d0277891f536932",
-        "sha-256:e0ab7868978700654e36bcbcef05f78f863663807b335239166fcb33cce9df30"
+        "sha-256:edf08e56fb747092a9d8988c9c53fd58fd198088b0f180068b625056bf4d0ef3",
+        "sha-256:e64d6ae4e5546352d7a1e439bd2c1160c4d1d33af222469b19e09381e8d12c98"
       ]
     },
     {
@@ -208,7 +208,7 @@
       "caption": "The employer's annual income statement: its terms allow this: .",
       "gateRun": 1,
       "linked": [
-        "sha-256:fed307f3e992bf837ce98dde5d5bdd528568474b2a58017c1a7f6b338d8d1d6b"
+        "sha-256:d96e5e5b81ae0de5d114146ae97859a6d75da1384b8f90dcf3c619221c6737bd"
       ]
     },
     {
@@ -260,7 +260,7 @@
       "caption": "The employer's annual income statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:1ddd7422983e6b31258f1adf84b0b478d28a1a1fb1040461880f0ac25c75f618"
+        "sha-256:d6c97017c4eef3dfc1c10fe57719597f17ab0a293b5fe0460a38c88d3c159876"
       ]
     },
     {
@@ -286,7 +286,7 @@
       },
       "caption": "The employer's annual income statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:425cca6090bfd0e7081e90dcd173602cc1f9588aa78ea959e1be3d32c73f4d9e"
+        "sha-256:3258d0f282a5a87ee0898d27281c98564147354d7f178aff982ab5bf42c09948"
       ]
     },
     {
@@ -335,7 +335,7 @@
       "caption": "The lender's mandate covers this action.",
       "gateRun": 1,
       "linked": [
-        "sha-256:db5974dc0047f0a957dcf58004dadd654bae517d27d9f314665d3a7f45b1e6f0"
+        "sha-256:2db7341765191ef341255e607094701bc28db1c35c2a36580f96fc514f208190"
       ]
     },
     {
@@ -383,7 +383,7 @@
       "caption": "The employer: Accepted, for false-but-signed only.",
       "gateRun": 1,
       "linked": [
-        "sha-256:d05ae3849afdc24bae5f0424027c866c4060fcd27a27bc74bd9d9b4728ec36ab"
+        "sha-256:04e97a1c1c584a5050114e7196d23cbb1c607ead84e5e032f9d2cfca531e9b66"
       ]
     },
     {
@@ -563,7 +563,7 @@
       "caption": "The invoke message goes to The employer’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:4ed0ce9ce452ab7c8753f25f40cebc18acecf2c5dedec1f5cf71361a71b280a1"
+        "sha-256:5027d4ef54f1abde5c94ca0027d901f20f8b815488dbc78842e485e0ea5ca69e"
       ]
     },
     {
@@ -965,7 +965,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:9b878d230beac2327a8f2e4818147c54bc4991f1c194f26f9e4afabe54e3ae02"
+        "sha-256:89c2efeccf4a4fbdcf96fe16d119817f3bce953c2985f348aabfe13fb33e4428"
       ]
     },
     {
@@ -1047,7 +1047,7 @@
       "caption": "The lender: Accepted, for false-but-signed only.",
       "gateRun": 1,
       "linked": [
-        "sha-256:c47c5931bad859943d50ef83f3988b7ca81e6f6b983a496fb31883d2336faa07"
+        "sha-256:eacef82fa4b12bffac3effa1a9304a64f001533801428567f18fc6309e792385"
       ]
     },
     {
@@ -1112,7 +1112,7 @@
       "caption": "The employer's annual income statement: its terms allow this: .",
       "gateRun": 1,
       "linked": [
-        "sha-256:fed307f3e992bf837ce98dde5d5bdd528568474b2a58017c1a7f6b338d8d1d6b"
+        "sha-256:d96e5e5b81ae0de5d114146ae97859a6d75da1384b8f90dcf3c619221c6737bd"
       ]
     },
     {
@@ -1177,7 +1177,7 @@
       "caption": "The employer's annual income statement: its terms allow this: .",
       "gateRun": 1,
       "linked": [
-        "sha-256:fed307f3e992bf837ce98dde5d5bdd528568474b2a58017c1a7f6b338d8d1d6b"
+        "sha-256:d96e5e5b81ae0de5d114146ae97859a6d75da1384b8f90dcf3c619221c6737bd"
       ]
     },
     {
@@ -1270,7 +1270,7 @@
       "caption": "The deliver message goes to The lender’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:0b395604ff495055bbd4c8d2047ae9099ddb49539468510b1c8d6d9733d3a03f"
+        "sha-256:76ee41818373b1fb3b21411a02ed283a7a10bbd02626e28c1a2ad0b617cc56f4"
       ]
     },
     {
@@ -1680,8 +1680,8 @@
       "caption": "The employer's annual income statement: The employer is an accepted source for this kind of claim.",
       "gateRun": 1,
       "linked": [
-        "sha-256:b6c3919ab203850049c4f569eb4e75afd54271917a757cb087508141112ae1d7",
-        "sha-256:8113a1211c40fb7d10fd2106a19283534598c8537309aef627fb9fb861dc6a54"
+        "sha-256:b290c15966051ce64264f20d6b727206b828d484b14592a60c116b719e171098",
+        "sha-256:dcc6361bb5bccd03e8fe3f530b3a86947f286f1ef8a68fe6bcdf698b97bacf4d"
       ]
     },
     {
@@ -1731,7 +1731,7 @@
       "caption": "The employer's annual income statement: its terms allow this: .",
       "gateRun": 1,
       "linked": [
-        "sha-256:fed307f3e992bf837ce98dde5d5bdd528568474b2a58017c1a7f6b338d8d1d6b"
+        "sha-256:d96e5e5b81ae0de5d114146ae97859a6d75da1384b8f90dcf3c619221c6737bd"
       ]
     },
     {
@@ -1780,7 +1780,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:c3984d6ae22374a84e3ae76d550269fb925613ae961d072f06276b17e2df44bc"
+        "sha-256:42d946232d476df7c7db8d4d7d2c8b40a1b3afb705534fd5490250988cd9a6b5"
       ]
     },
     {
@@ -1806,7 +1806,7 @@
       },
       "caption": "The employer's annual income statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:04239e142b3077b872cd2a940bccaf50977d4f7c9400e864d56b483e14a749c5"
+        "sha-256:ace8cf7b893f3185388716419c01513e181d44abe6395419fa763baf885776e3"
       ]
     },
     {
@@ -1855,7 +1855,7 @@
       "caption": "The lender's mandate covers this action.",
       "gateRun": 2,
       "linked": [
-        "sha-256:db5974dc0047f0a957dcf58004dadd654bae517d27d9f314665d3a7f45b1e6f0"
+        "sha-256:2db7341765191ef341255e607094701bc28db1c35c2a36580f96fc514f208190"
       ]
     },
     {
@@ -1903,7 +1903,7 @@
       "caption": "The lender: Accepted, for false-but-signed only.",
       "gateRun": 2,
       "linked": [
-        "sha-256:6900ec20579cbc1a92b114be25e822cac508d6bb08ac5ad15cc3ff54d8408909"
+        "sha-256:da35f02537653a1c39ff38be009286b33368adbef298b600d4391146dadd181f"
       ]
     },
     {
@@ -2053,7 +2053,7 @@
       "caption": "The action goes: take the next step in false-but-signed with The lender.",
       "gateRun": 2,
       "linked": [
-        "sha-256:ce81ce5080896a3d377b3308177d73017ec6bbb89472c19f7f0fbee1972ddda2"
+        "sha-256:1b86e0bccf0292b356368a1e120ccd457b0d53475c3fe035e43dbe01c8e1d2b5"
       ]
     },
     {
@@ -2064,7 +2064,7 @@
       "kind": "record",
       "caption": "32 entries in this agent's hash-chained record; the chain verifies.",
       "linked": [
-        "sha-256:d4d42d6633dff747a8e0f88a4481fccc26458f284a126f16ade66dfeda432eb2"
+        "sha-256:06babf7ac49ba535e00e7c872bbbd9b44bb6e4e41b851cf92e6194ea745b4135"
       ]
     },
     {
@@ -2075,7 +2075,7 @@
       "kind": "record",
       "caption": "32 entries in this agent's hash-chained record; the chain verifies.",
       "linked": [
-        "sha-256:381792c4e9086372d2e0d4e8a0442b15538f0551d697439a893f3dc16c87b882"
+        "sha-256:8cd0fad6057054ceea5fedfbe1d147be1dc65924a35b5b766f8991baba5efaf0"
       ]
     }
   ],
