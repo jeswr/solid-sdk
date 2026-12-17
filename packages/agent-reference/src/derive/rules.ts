@@ -588,6 +588,24 @@ export function evaluateRule(options: {
   };
   return evaluate(options.rule, 1);
 }
+/**
+ * IE-7 (PR 886 review M1): an annualised statement states the reporting period it covers and,
+ * when its inputs share a currency, that currency. A statement that drops either, or names a
+ * currency its inputs do not share, is not the figure the rule computed, whatever its assurance.
+ */
+function qualifiersHold(
+  rule: DerivationRule,
+  qualifiers: { readonly period: unknown; readonly currency: unknown },
+  inputCurrencies: readonly unknown[],
+): boolean {
+  if (rule.template !== "annualise-consecutive-months") return true;
+  if (!period.safeParse(qualifiers.period).success) return false;
+  const [code] = inputCurrencies;
+  return typeof code === "string" && inputCurrencies.every((currency) => currency === code)
+    ? qualifiers.currency === code
+    : qualifiers.currency === undefined;
+}
+
 export function verifyDerivation(
   statement: JsonObject,
   options: Omit<Parameters<typeof evaluateRule>[0], "rule" | "deriver" | "assurance">,
@@ -659,6 +677,14 @@ export function verifyDerivation(
   const declared = new Set(leaves(rule));
   if (d.inputs.some((input) => !declared.has(String((input as JsonObject).claimType))))
     return { ok: false, reason: "derivation-not-verified" };
+  if (
+    !qualifiersHold(
+      rule,
+      { period: statement.period, currency: statement.currency },
+      (d.inputs as JsonObject[]).map((input) => input.currency),
+    )
+  )
+    return { ok: false, reason: "derivation-not-verified" };
   if (d.assurance === "attested") {
     if (
       !options.attestedDerivers?.some(
@@ -702,10 +728,8 @@ export function verifyDerivation(
     digestOf(d.inputs) === digestOf(expected.inputs) &&
     digestOf(d.chain) === digestOf(expected.chain) &&
     digestOf(statement.terms) === digestOf(result.statement.terms) &&
-    (statement.currency === undefined || statement.currency === result.statement.currency) &&
-    (statement.period === undefined ||
-      (result.statement.period !== undefined &&
-        digestOf(statement.period) === digestOf(result.statement.period))) &&
+    digestOf(statement.currency ?? null) === digestOf(result.statement.currency ?? null) &&
+    digestOf(statement.period ?? null) === digestOf(result.statement.period ?? null) &&
     statement.asOf === result.statement.asOf
     ? { ok: true, statement, inputs: result.inputs }
     : { ok: false, reason: "derivation-not-verified" };

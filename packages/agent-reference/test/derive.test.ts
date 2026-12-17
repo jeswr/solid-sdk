@@ -115,6 +115,9 @@ async function fixture() {
   };
   return { options, memory, statement, admit, gate, key, events };
 }
+const without = (statement: JsonObject, key: string): JsonObject =>
+  Object.fromEntries(Object.entries(statement).filter(([name]) => name !== key));
+
 it("annualises actual admitted consecutive inputs and pins both rule and input bytes", async () => {
   const { options } = await fixture();
   const result = evaluateRule(options);
@@ -135,6 +138,10 @@ it("annualises actual admitted consecutive inputs and pins both rule and input b
     { ...result.statement, currency: "USD" },
     { ...result.statement, period: { start: "2025-11", end: "2026-10" } },
     { ...result.statement, asOf: "2026-11-12T00:00:00Z" },
+    // PR 886 review M1: an unqualified figure is not the figure the rule computed.
+    without(result.statement, "currency"),
+    without(result.statement, "period"),
+    without(without(result.statement, "currency"), "period"),
     {
       ...result.statement,
       derivation: { ...(result.statement.derivation as JsonObject), inputs: [] },
@@ -283,6 +290,40 @@ it("by-source requires the source itself and the receiver's accepted rule", asyn
   expect(
     verifyDerivation({ ...result.statement, issuer: "urn:someone-else" }, { ...options, rules }),
   ).toMatchObject({ ok: false, reason: "deriver-not-accepted" });
+  // PR 886 review M1: the rule declares a period and its inputs a currency; both must stay.
+  for (const stripped of [
+    { ...result.statement, currency: undefined },
+    { ...result.statement, period: undefined },
+    { ...result.statement, currency: "USD" },
+    { ...result.statement, period: { start: "2025-11" } },
+  ])
+    expect(
+      verifyDerivation(JSON.parse(JSON.stringify(stripped)), { ...options, rules }),
+    ).toMatchObject({
+      ok: false,
+      reason: "derivation-not-verified",
+    });
+});
+
+it("an attested annualised figure keeps the period and currency its inputs declare", async () => {
+  const { options } = await fixture();
+  const rules = [ruleSchema.parse({ ...baseRule, assurances: ["attested"] })];
+  const result = evaluateRule({ ...options, rules, assurance: "attested" });
+  if (!result.ok) throw new Error("derive");
+  const attested = {
+    ...options,
+    rules,
+    attestedDerivers: [{ deriver: source, rule: baseRule.id, purposes: [purpose] }],
+  };
+  expect(verifyDerivation(result.statement, attested).ok).toBe(true);
+  for (const stripped of [
+    without(result.statement, "currency"),
+    without(result.statement, "period"),
+  ])
+    expect(verifyDerivation(stripped, attested)).toMatchObject({
+      ok: false,
+      reason: "derivation-not-verified",
+    });
 });
 
 it("the real inbound gate refuses a re-signed wrong derivation and does not admit its bytes as support", async () => {
