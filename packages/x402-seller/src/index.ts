@@ -231,6 +231,27 @@ export async function createX402Seller({
       let attemptedSettlement = retry !== undefined;
       let completed = false;
       try {
+        const expected: ExpectedTransfer = {
+          network: requirements.network,
+          asset: requirements.asset,
+          authorization: auth,
+          signature: payload.payload.signature,
+        };
+        const check = (txHash?: string) => confirmOnChain?.({ expected, txHash });
+        const hint = () => retry?.settlement?.transaction || undefined;
+        let txHash: string | undefined;
+        // A store with no record of this authorization may be another instance, or a restart,
+        // after this exact signed authorization already settled. Confirm that on chain before
+        // verify, which would refuse the used nonce and leave the payer without a receipt.
+        if (!retry && confirmOnChain) {
+          txHash = await check();
+          if (txHash !== undefined) {
+            attemptedSettlement = true;
+            const order = JSON.stringify(await fulfill(orderId));
+            if (order === undefined) throw new Error();
+            retry = { order };
+          }
+        }
         if (!retry) {
           const verification = facilitatorVerificationSchema.parse(
             await facilitator.verify(
@@ -256,16 +277,8 @@ export async function createX402Seller({
           retry = { order };
         }
 
-        const expected: ExpectedTransfer = {
-          network: requirements.network,
-          asset: requirements.asset,
-          authorization: auth,
-          signature: payload.payload.signature,
-        };
-        const check = (txHash?: string) => confirmOnChain?.({ expected, txHash });
-        const hint = () => retry?.settlement?.transaction || undefined;
-        let txHash: string | undefined;
-        if (attemptedSettlement && confirmOnChain) txHash = await check(hint());
+        if (txHash === undefined && attemptedSettlement && confirmOnChain)
+          txHash = await check(hint());
         if (txHash === undefined && !confirmOnChain && retry.settlement?.success)
           txHash = retry.settlement.transaction;
         if (txHash === undefined) {

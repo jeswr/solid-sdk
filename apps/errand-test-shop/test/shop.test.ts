@@ -288,6 +288,8 @@ async function setup(
     untrustedEvidence?: "absent" | "contradictory" | "malformed";
     facilitatorHint?: "wrong hash" | "pending reply";
     useChainHook?: boolean;
+    /** Serve paid retries from a second shop instance with its own nonce store. */
+    retryOnNewInstance?: boolean;
     shopDepth?: string;
     bytesOverload?: boolean;
     badQuote?:
@@ -345,29 +347,32 @@ async function setup(
       };
     return { ...result, transaction: txHash };
   });
-  const shop = await createShop(
-    {
-      ERRAND_SHOP_ORIGIN: origin,
-      ERRAND_SHOP_PAYTO: payTo,
-      ERRAND_SHOP_SIGNING_JWK: JSON.stringify(shopKey.privateJwk),
-      ERRAND_SHOP_ALLOWED_ORIGINS: caller,
-      ...(options.useChainHook
-        ? {
-            ERRAND_SHOP_RPC_URL: "https://base-sepolia-rpc.example",
-            ERRAND_SHOP_MIN_CONFIRMATIONS: options.shopDepth ?? "3",
-          }
-        : {}),
-    },
-    {
-      facilitator: {
-        verify,
-        settle,
-        supported: () => ({ kinds: [], extensions: [], signers: {} }),
+  const shopInstance = () =>
+    createShop(
+      {
+        ERRAND_SHOP_ORIGIN: origin,
+        ERRAND_SHOP_PAYTO: payTo,
+        ERRAND_SHOP_SIGNING_JWK: JSON.stringify(shopKey.privateJwk),
+        ERRAND_SHOP_ALLOWED_ORIGINS: caller,
+        ...(options.useChainHook
+          ? {
+              ERRAND_SHOP_RPC_URL: "https://base-sepolia-rpc.example",
+              ERRAND_SHOP_MIN_CONFIRMATIONS: options.shopDepth ?? "3",
+            }
+          : {}),
       },
-      now: () => time,
-      rpcFetch,
-    },
-  );
+      {
+        facilitator: {
+          verify,
+          settle,
+          supported: () => ({ kinds: [], extensions: [], signers: {} }),
+        },
+        now: () => time,
+        rpcFetch,
+      },
+    );
+  const shop = await shopInstance();
+  const retryShop = options.retryOnNewInstance ? await shopInstance() : shop;
   const fetch = vi.fn<typeof globalThis.fetch>(async (request, init) => {
     const incoming = new Request(request, init);
     const signed = incoming.headers.has(X402_HEADERS.signature);
@@ -388,7 +393,7 @@ async function setup(
       );
       return quote;
     }
-    const response = await shop(incoming);
+    const response = await (signed && !firstPaid ? retryShop : shop)(incoming);
     if (firstPaid && options.failDelivery === "timeout") throw new Error("Disconnected");
     if (firstPaid && options.failDelivery === "502") return new Response(null, { status: 502 });
     if (firstPaid && options.failDelivery === "pending" && payment)
@@ -1158,6 +1163,26 @@ it("recovers the same release after the payer loses its receipt and restarts", a
   expect(second.correlation).toBe(first.correlation);
   expect(second.payload.payload.authorization).toEqual(first.payload.payload.authorization);
   expect((await rebuilt.settleResource(second.order)).receipt.orderId).toBe(orderId);
+  expect(f.settle).toHaveBeenCalledOnce();
+  expect(f.ledger.entries).toHaveLength(1);
+});
+
+it("issues the lost receipt when the retry reaches another shop instance", async () => {
+  // Review finding M4 on #845: the replay store is per instance on Vercel.
+  const f = await setup({ useChainHook: true, failDelivery: "timeout", retryOnNewInstance: true });
+  const first = await f.approvedOrder();
+  await expect(f.suite.settleResource(first.order)).rejects.toMatchObject({
+    reason: "settled-without-receipt",
+  });
+  f.setTime(now + 15);
+  const rebuilt = f.makeSuite();
+  const second = await f.approvedOrder(rebuilt);
+  expect(second.signature).toBe(first.signature);
+  const paid = await rebuilt.settleResource(second.order);
+  expect(paid.receipt).toMatchObject({ orderId });
+  expect(paid.receipt.txHash).toBe(f.ledger.entries[0]?.digest.replace("sha-256:", "0x"));
+  // The second instance confirmed the transfer on chain instead of re-verifying a used nonce.
+  expect(f.verify).toHaveBeenCalledOnce();
   expect(f.settle).toHaveBeenCalledOnce();
   expect(f.ledger.entries).toHaveLength(1);
 });
