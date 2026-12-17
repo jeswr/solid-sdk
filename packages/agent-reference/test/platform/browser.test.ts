@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-09-c)
+// AUTHORED-BY Claude Opus 5.5
 import { expect, it, vi } from "vitest";
 import * as browser from "../../src/platform/browser.js";
 import * as node from "../../src/platform/index.js";
@@ -31,6 +32,24 @@ const cases = Array.from({ length: samples }, () => {
   );
   return { bytes, hostile, unicode };
 });
+
+/**
+ * The oracle input for one encoding. Node changed how it decodes UTF-16 units above 0xff in
+ * hex and base64 text between 24.22 and 24.24 (it used to decode their low byte), and CI runners
+ * carry both. The shim follows 24.24: such a unit ends a hex decode and is skipped by base64. The
+ * oracle sees the Latin-1 text that means the same thing on every Node version.
+ */
+function oracleText(input: string, encoding: (typeof encodings)[number]) {
+  if (encoding === "utf8") return input;
+  if (encoding === "hex") {
+    const cut = input.split("").findIndex((char) => char.charCodeAt(0) > 0xff);
+    return cut < 0 ? input : input.slice(0, cut - (cut % 2));
+  }
+  return input
+    .split("")
+    .filter((char) => char.charCodeAt(0) <= 0xff)
+    .join("");
+}
 
 function bytesOf(bytes: Uint8Array) {
   return node.Buffer.from(bytes).toString("hex");
@@ -107,7 +126,7 @@ it("matches Node's Buffer text encodings on valid, malformed and seeded inputs",
   for (const encoding of encodings) {
     for (const input of text) {
       expect(bytesOf(browser.Buffer.from(input, encoding))).toBe(
-        bytesOf(node.Buffer.from(input, encoding)),
+        bytesOf(node.Buffer.from(oracleText(input, encoding), encoding)),
       );
       expect(browser.Buffer.byteLength(input, encoding)).toBe(
         node.Buffer.byteLength(input, encoding),
@@ -218,7 +237,7 @@ it("matches SHA-256 and HMAC across seeded encodings and chunk boundaries", () =
             continue;
           }
           expect(actual.update(input, encoding)).toBe(actual);
-          oracle.update(input, encoding);
+          oracle.update(oracleText(input, encoding), encoding);
           actual.update(bytes);
           // Node ignores inputEncoding on byte input, including this engine call shape.
           oracle.update(bytes);

@@ -4,6 +4,7 @@ import { parseRdf } from "@jeswr/fetch-rdf";
 import { serialize } from "@jeswr/rdf-serialize";
 import {
   type ChatConversation,
+  ChatRepairPendingError,
   ChatWriter,
   ConversationProvenanceDoc,
   chatConversationId,
@@ -17,6 +18,7 @@ import { DataFactory, Store } from "n3";
 import { describe, expect, it, vi } from "vitest";
 import type { SolidMcpConfig } from "../src/auth.js";
 import { createChatPodPort, registerChatTools } from "../src/chat-tools.js";
+import { CHAT_REPAIR_REQUIRED, CHAT_RESET_REQUIRED } from "../src/output.js";
 import { POD_READ_TIMEOUT_MS } from "../src/pod-operation.js";
 import { createFetchPodPort, type PodPort } from "../src/pod-port.js";
 import { createSolidMcpServer } from "../src/server.js";
@@ -650,6 +652,45 @@ describe("MCP chat tools over the scoped fetch port", () => {
       expect(after.messages).toHaveLength(2);
       expect(after.messages[0]).toEqual(before);
     } finally {
+      await client.close();
+    }
+  });
+
+  // AUTHORED-BY Claude Opus 5.5
+  it("tells the owner why chat_save is blocked by a pending repair and how to reset (sst-7427)", async () => {
+    const pod = fakePod();
+    const client = await connect({
+      fetch: pod.fetch,
+      podRoot: ROOT,
+      webId: OWNER,
+      readOnly: false,
+    });
+    const save = vi.spyOn(ChatWriter.prototype, "save");
+    try {
+      for (const [reason, expected] of [
+        ["repair-required", CHAT_REPAIR_REQUIRED],
+        ["reset-required", CHAT_RESET_REQUIRED],
+      ] as const) {
+        save.mockRejectedValueOnce(new ChatRepairPendingError(reason));
+        const result = await client.callTool({ name: "chat_save", arguments: input });
+        expect(result.isError).toBe(true);
+        const text = (result.content as { text: string }[])[0]?.text;
+        expect(text).toBe(expected);
+        expect(text).toContain(`reason ${reason}`);
+        expect(text).not.toContain(ROOT);
+      }
+      expect(CHAT_REPAIR_REQUIRED).toContain("solid-capture redact-archive");
+      // The reset is owner-only and destructive: the tool output points to the owner and the
+      // README, never to a method or call signature an agent could follow.
+      expect(CHAT_RESET_REQUIRED).toContain("Ask the pod owner");
+      expect(CHAT_RESET_REQUIRED).toContain('"Resetting a stale repair"');
+      expect(CHAT_RESET_REQUIRED).not.toMatch(/Recovery|ifMatch|ChatWriter|\w\(/);
+      // Any other save failure stays the fixed generic diagnostic.
+      save.mockRejectedValueOnce(new Error(`Chat repair pending at ${ROOT}secret`));
+      const other = await client.callTool({ name: "chat_save", arguments: input });
+      expect((other.content as { text: string }[])[0]?.text).toBe("Pod operation failed");
+    } finally {
+      save.mockRestore();
       await client.close();
     }
   });

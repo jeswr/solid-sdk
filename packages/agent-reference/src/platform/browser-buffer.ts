@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
+// AUTHORED-BY Claude Opus 5.5
 
 export type Encoding = "utf8" | "hex" | "base64" | "base64url";
 
@@ -39,8 +40,9 @@ function fromHex(text: string): Buffer {
   const bytes = new Buffer(Math.floor(text.length / 2));
   let i = 0;
   for (; i < bytes.length; i++) {
-    const high = asHex(text.charCodeAt(i * 2) & 255);
-    const low = asHex(text.charCodeAt(i * 2 + 1) & 255);
+    // Node (24.24 and later) treats UTF-16 units above 0xff as invalid hex, ending the decode.
+    const high = asHex(text.charCodeAt(i * 2));
+    const low = asHex(text.charCodeAt(i * 2 + 1));
     if (high < 0 || low < 0) break;
     bytes[i] = (high << 4) | low;
   }
@@ -53,8 +55,10 @@ function fromBase64(text: string): Buffer {
   let bits = 0;
   let length = 0;
   for (let i = 0; i < text.length; i++) {
-    // Node decodes the low byte of each UTF-16 unit, even in non-ASCII input.
-    const char = String.fromCharCode(text.charCodeAt(i) & 255);
+    // Node (24.24 and later) skips UTF-16 units above 0xff rather than decoding their low byte.
+    const code = text.charCodeAt(i);
+    if (code > 255) continue;
+    const char = String.fromCharCode(code);
     if (char === "=") break;
     const digit = char === "-" ? 62 : char === "_" ? 63 : base64.indexOf(char);
     if (digit < 0) continue;

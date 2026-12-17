@@ -1,6 +1,16 @@
 // AUTHORED-BY Codex GPT-6
+import type {
+  BaseQuad,
+  NamedNode,
+  Quad_Graph,
+  Quad_Object,
+  Quad_Predicate,
+  Quad_Subject,
+  Term,
+} from "@rdfjs/types";
 import { DataFactory as df, Store } from "n3";
 import { expect, it, vi } from "vitest";
+import { budgetFactory } from "../src/budgets.js";
 import { type ParseRdfOptions, parseRdf, parseRdfSync } from "../src/index.js";
 import { TURTLE_SAMPLE } from "./helpers.js";
 
@@ -109,4 +119,72 @@ it.each([
       },
     }),
   ).rejects.toMatchObject({ cause: { message: "Fictional factory failure" } });
+});
+
+// AUTHORED-BY Claude Opus 5.5 (review int14 F9)
+it("calls a class-instance factory's prototype methods instead of N3's", async () => {
+  class ClassFactory {
+    readonly graph = df.defaultGraph();
+    namedNode(value: string) {
+      return df.namedNode(value);
+    }
+    blankNode(value?: string) {
+      return df.blankNode(value);
+    }
+    literal(value: string, languageOrDatatype?: string | NamedNode) {
+      return df.literal(value, languageOrDatatype);
+    }
+    variable(value: string) {
+      return df.variable(value);
+    }
+    defaultGraph() {
+      return this.graph;
+    }
+    quad(
+      subject: Quad_Subject,
+      predicate: Quad_Predicate,
+      object: Quad_Object,
+      graph?: Quad_Graph,
+    ) {
+      return df.quad(subject, predicate, object, graph);
+    }
+    fromTerm(term: Term) {
+      return df.fromTerm(term as never);
+    }
+    fromQuad(quad: BaseQuad) {
+      return df.fromQuad(quad as never);
+    }
+  }
+  const factory = new ClassFactory();
+  const defaultGraph = vi.spyOn(factory, "defaultGraph");
+  const variable = vi.spyOn(factory, "variable");
+  const fromTerm = vi.spyOn(factory, "fromTerm");
+  const fromQuad = vi.spyOn(factory, "fromQuad");
+  const { factory: wrapped } = budgetFactory(
+    { factory: factory as unknown as ParseRdfOptions["factory"] },
+    new AbortController().signal,
+  );
+  expect(wrapped.defaultGraph()).toBe(factory.graph);
+  expect(defaultGraph).toHaveBeenCalled();
+  wrapped.variable?.("v");
+  expect(variable).toHaveBeenCalledWith("v");
+  wrapped.fromTerm(df.namedNode("urn:x"));
+  expect(fromTerm).toHaveBeenCalled();
+  wrapped.fromQuad(df.quad(df.namedNode("urn:s"), df.namedNode("urn:p"), df.literal("o")));
+  expect(fromQuad).toHaveBeenCalled();
+  // A factory without the optional methods falls back to N3's.
+  const minimal = budgetFactory(
+    { factory: { ...df, variable: undefined } as unknown as ParseRdfOptions["factory"] },
+    new AbortController().signal,
+  ).factory;
+  expect(minimal.variable?.("w").termType).toBe("Variable");
+});
+
+it("counts an RDF 1.2 { language, direction } literal argument against the term budgets", () => {
+  const budget = budgetFactory({ maxTermLength: 8 }, new AbortController().signal);
+  budget.start();
+  const literal = budget.factory.literal as (value: string, tag: unknown) => unknown;
+  expect(() => literal("a", { language: "en", direction: "ltr" })).not.toThrow();
+  expect(() => literal("a", { language: "x".repeat(9) })).toThrow(/maxTermLength/);
+  expect(() => literal("a", { language: "en", direction: "y".repeat(9) })).toThrow(/maxTermLength/);
 });

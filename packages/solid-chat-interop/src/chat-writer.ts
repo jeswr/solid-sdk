@@ -26,7 +26,7 @@ import { ConversationProvenanceDoc } from "./conversation-provenance.js";
 import { entities } from "./generated/model.js";
 import { safeHttpIri } from "./iri.js";
 import { storeToTurtle } from "./reconcile.js";
-import { redactConversation, redactSecrets } from "./redact.js";
+import { redactConversation, redactSecretFields, redactSecrets } from "./redact.js";
 import { PROV_ACTIVITY, PROV_AGENT, RDF_TYPE } from "./vocab.js";
 
 /** Structural subset of DESIGN §3 PodPort; implementations enforce pod scope. */
@@ -117,16 +117,23 @@ export type ChatRedactionIssue =
   /** A recovery plan could not be verified, started, resumed or completed. */
   | "unconverged"
   /** Effective access is not proven owner-only (counted in `notOwnerOnly`, not `failed`). */
-  | "not-owner-only";
+  | "not-owner-only"
+  /** The repair's text for this field differs from stored-order redaction because it shares
+   * a timestamp with neighbours; usually extra redaction, but not always (counted in
+   * `tieRedacted`, not `failed`; sst-0ruv N3). */
+  | "tie-redacted";
 export interface ChatRedactionOptions {
   /** Count what would change without writing or deleting anything. */
   dryRun?: boolean;
   /**
    * Called once for each count added to `failed` (and for each resource not proven
-   * owner-only) with the resource's URL and the cause, so the owner can find it. The URL
+   * owner-only, and each field counted in `tieRedacted`) with the resource's URL and the cause, so the owner can find it. The URL
    * holds only the provider and IDs; never forward it beyond the owner.
    */
   onIssue?: (issue: { url: string; issue: ChatRedactionIssue }) => void;
+  /** Called before each conversation is checked, with its 1-based position and the number
+   * found, so a long run shows progress (sst-0ruv N4). Content-free. */
+  onProgress?: (progress: { conversation: number; of: number }) => void;
 }
 /** Counts from {@link ChatWriter.migrateRedaction}; with `dryRun`, what would change. */
 export interface ChatRedactionReport {
@@ -158,6 +165,16 @@ export interface ChatRedactionReport {
    * unredacted text; the repair does not change access. Present only when the port can
    * verify access and the count is above 0 (sst-3aca). */
   notOwnerOnly?: number;
+  /** Fields whose planned text differs from stored-order redaction (redacting the
+   * conversation in its stored order). Mostly this is the deliberate over-redaction of
+   * messages sharing a timestamp, which are redacted as if stored in any order (a tied
+   * message with an unterminated PEM BEGIN covers every other tied message and every later
+   * one; see the README). Review them, with `onIssue`,
+   * before a real run: redaction cannot be undone. A difference is not always extra
+   * redaction (an already-redacted tied sibling can be treated differently), so read the
+   * count as "fields to review". Reporting only; it never affects writes. Also reported on a
+   * dry run. Present only when above 0 (sst-0ruv N3). */
+  tieRedacted?: number;
 }
 
 export function chatPortStatus(error: unknown): number | undefined {
@@ -707,8 +724,10 @@ export class ChatWriter {
       report.failed++;
       options.onIssue?.({ url, issue });
     };
-    for (const candidate of await this.conversationCandidates(CHAT_PROVIDERS)) {
+    const candidates = await this.conversationCandidates(CHAT_PROVIDERS);
+    for (const candidate of candidates) {
       report.conversations++;
+      options.onProgress?.({ conversation: report.conversations, of: candidates.length });
       const loaded = await this.loadConversation(candidate, failed);
       if (loaded === undefined) continue;
       const { stored, metadata, listed, fields, scope } = loaded;
@@ -742,6 +761,24 @@ export class ChatWriter {
         }
       }
       if (refused) continue;
+      // AUTHORED-BY Claude Opus 5.5
+      // Surface fields where the any-ordering treatment of ties differs from stored-order
+      // redaction (sst-0ruv N3), before any write and on a dry run.
+      // A resumed plan's stored text is already partly redacted, so only a fresh plan counts.
+      if (
+        (recovery === undefined || recovery.value === IDLE) &&
+        fields.some((f, i) => i > 1 && f.createdAt === fields[i - 1]?.createdAt)
+      ) {
+        const ordered = redactSecretFields(fields.map((f) => f.text));
+        for (const i of plan.changes) {
+          if (plan.targets[i]?.text === ordered[i]) continue;
+          report.tieRedacted = (report.tieRedacted ?? 0) + 1;
+          options.onIssue?.({
+            url: stored[i - 1]?.resource ?? metadata.metadataUrl,
+            issue: "tie-redacted",
+          });
+        }
+      }
       if (plan.unverified) {
         report.unverified++;
         failed(candidate.url, "unverified");
@@ -1324,12 +1361,45 @@ function messageLiteralPredicates(): ReadonlySet<string> {
   return savedLiteralPredicates;
 }
 
-/** Every literal in a stored message document except the saved message's own fields. */
+// AUTHORED-BY Claude Opus 5.5
+const XSD = "http://www.w3.org/2001/XMLSchema#";
+// Bounded lexical forms: a long digit run could still carry part of a secret.
+const INTEGER = /^[+-]?\d{1,20}$/;
+const NUMBER = /^(?=.{1,40}$)(?:[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d{1,4})?|[+-]?INF|NaN)$/;
+const DECIMAL = /^(?=.{1,40}$)[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/;
+const ZONE = String.raw`(?:Z|[+-](?:(?:0\d|1[0-3]):[0-5]\d|14:00))`;
+const DAY = String.raw`-?\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])`;
+const CLOCK = String.raw`(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,9})?|24:00:00(?:\.0{1,9})?`;
+/** Lexical spaces too narrow to carry text, so redaction has nothing to find in them
+ * (sst-666d). Strings, language strings, unknown datatypes and ill-typed values still count. */
+const STRUCTURAL_LITERALS: ReadonlyMap<string, RegExp> = new Map([
+  [`${XSD}boolean`, /^(?:true|false|0|1)$/],
+  ...["integer", "int", "long", "short", "byte", "nonNegativeInteger", "positiveInteger"].map(
+    (name) => [`${XSD}${name}`, INTEGER] as const,
+  ),
+  [`${XSD}decimal`, DECIMAL],
+  [`${XSD}double`, NUMBER],
+  [`${XSD}float`, NUMBER],
+  [`${XSD}dateTime`, new RegExp(`^${DAY}T(?:${CLOCK})${ZONE}?$`)],
+  [`${XSD}dateTimeStamp`, new RegExp(`^${DAY}T(?:${CLOCK})${ZONE}$`)],
+  [`${XSD}date`, new RegExp(`^${DAY}${ZONE}?$`)],
+  [`${XSD}time`, new RegExp(`^(?:${CLOCK})${ZONE}?$`)],
+]);
+function structuralLiteral(term: Term): boolean {
+  return (
+    term.termType === "Literal" &&
+    STRUCTURAL_LITERALS.get(term.datatype.value)?.test(term.value) === true
+  );
+}
+
+/** Every literal in a stored message document except the saved message's own fields and
+ * well-typed structural values such as another writer's `schema:dateDeleted` (sst-666d). */
 function extraLiterals(subject: string, dataset: DatasetCore): string[] {
   const known = messageLiteralPredicates();
   return [...dataset].flatMap((quad) =>
     quad.object.termType === "Literal" &&
-    !(quad.subject.value === subject && known.has(quad.predicate.value))
+    !(quad.subject.value === subject && known.has(quad.predicate.value)) &&
+    !structuralLiteral(quad.object)
       ? [quad.object.value]
       : [],
   );
