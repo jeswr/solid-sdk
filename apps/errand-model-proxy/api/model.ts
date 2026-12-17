@@ -49,11 +49,29 @@ function integer(value: string | undefined, minimum: number) {
   return number;
 }
 
+/** Any sign of a hosted or production runtime. Memory stores are for local use only. */
+function deployed(env: NodeJS.ProcessEnv): boolean {
+  return (
+    Boolean(env.VERCEL) ||
+    Boolean(env.VERCEL_ENV) ||
+    Boolean(env.VERCEL_URL) ||
+    env.NODE_ENV === "production"
+  );
+}
+
 function configureStores(env: NodeJS.ProcessEnv, fetch: FetchTransport) {
   const redisUrl = env.UPSTASH_REDIS_REST_URL;
   const redisToken = env.UPSTASH_REDIS_REST_TOKEN;
   if (redisUrl === undefined && redisToken === undefined) {
     if (env.ERRAND_MODEL_ALLOW_MEMORY_STORES !== "1") return undefined;
+    if (deployed(env)) {
+      // Per-instance counters reset on every cold start, so the daily cap would not hold.
+      console.error(
+        "Errand model proxy: In-memory quota stores are refused on a deployed instance. " +
+          "Set UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN.",
+      );
+      return undefined;
+    }
     return {
       rateLimitStore: createMemoryRateLimitStore(),
       spendStore: createMemorySpendStore(),

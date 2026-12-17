@@ -124,7 +124,8 @@ it.each([
   mode,
   config,
 }) => {
-  stubConfig({ ...config, VERCEL: "1" });
+  // Memory stores are refused on a deployed instance, so the memory case runs locally.
+  stubConfig({ ...config, VERCEL: mode === "memory" ? undefined : "1" });
   const waitUntil = vi.fn<(promise: Promise<void>) => void>();
   vi.stubGlobal(requestContext, { get: () => ({ waitUntil }) });
   const encoder = new TextEncoder();

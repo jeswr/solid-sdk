@@ -360,3 +360,27 @@ it("turns off up-front thinking for claude-sonnet-5-5 and admits its echoed thin
   expect(forwarded.messages).toEqual(body.messages);
   expect(upstream).toHaveBeenCalledOnce();
 });
+
+it.each([
+  { VERCEL: "1" },
+  { VERCEL: "true" },
+  { VERCEL_ENV: "production" },
+  { VERCEL_ENV: "preview" },
+  { VERCEL_URL: "errand-model-proxy.vercel.app" },
+  { NODE_ENV: "production" },
+])("refuses in-memory stores on a deployed instance (%j)", async (deployment) => {
+  // Review finding H2 on #845: per-instance counters would reset the daily cap per instance.
+  stubConfig({ ...memoryConfig, ...deployment });
+  const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  const fetch = vi.fn();
+  vi.stubGlobal("fetch", fetch);
+  const { modelConfigured, POST } = await import("../api/model.ts");
+  expect(modelConfigured).toBe(false);
+  const response = await POST(post());
+  expect(response.status).toBe(503);
+  expect(await response.text()).toBe("Model proxy unavailable");
+  expect(error).toHaveBeenCalledWith(
+    expect.stringContaining("In-memory quota stores are refused on a deployed instance"),
+  );
+  expect(fetch).not.toHaveBeenCalled();
+});

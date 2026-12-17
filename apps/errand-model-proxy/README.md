@@ -21,10 +21,10 @@ Set these variables in the server environment. The function reads them at startu
 | `ERRAND_MODEL_CACHE_READ_PRICE`, `ERRAND_MODEL_CACHE_WRITE_PRICE` | The model's cache prices in the same units, as nonnegative integers. |
 | `UPSTASH_REDIS_REST_URL` | Required in Upstash mode. The database's HTTPS REST endpoint. |
 | `UPSTASH_REDIS_REST_TOKEN` | Required in Upstash mode. The database's REST token with permission to update quota counters. Set it as a sensitive variable. |
-| `ERRAND_MODEL_ALLOW_MEMORY_STORES` | Set to `1` to enable memory mode when both Upstash variables are unset. |
+| `ERRAND_MODEL_ALLOW_MEMORY_STORES` | Local use only. Set to `1` to enable memory mode when both Upstash variables are unset. Refused on a deployed instance. |
 
 - **Upstash mode** uses a dedicated Redis database shared across function instances. Set both Upstash variables. The `errand:model` prefix covers the shared rate counters and UTC-day spend budget. The proxy uses Redis whenever both variables are set, even with the memory opt-in. A missing or invalid member of the pair fails closed.
-- **Memory mode** requires both Upstash variables to be unset and `ERRAND_MODEL_ALLOW_MEMORY_STORES=1`. Each function instance counts its own rate and daily spend, and its counters reset when the instance restarts. Traffic routed across Vercel instances can exceed these limits in aggregate.
+- **Memory mode** is for local development and tests only. It requires both Upstash variables to be unset and `ERRAND_MODEL_ALLOW_MEMORY_STORES=1`, and it is refused (the function logs why and answers 503) whenever `VERCEL`, `VERCEL_ENV` or `VERCEL_URL` is set or `NODE_ENV` is `production`. Each process counts its own rate and daily spend, and its counters reset when it restarts, so a hosted deployment must use Upstash mode.
 
 Both modes limit each IP to 20 requests per minute, with IPv6 grouped by /64 and capped at 100 requests per minute per /48. Each instance allows eight concurrent upstream requests. The body limit is 64 KiB, with at most 12 tools and 2,048 output tokens per request. Each request reserves estimated input cost plus the full output cap against the UTC-day budget before calling Anthropic. See the [model proxy threat model](../../packages/agent-model-anthropic/README.md#threat-model).
 

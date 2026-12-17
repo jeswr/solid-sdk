@@ -20,6 +20,9 @@ const settings = {
   UPSTASH_REDIS_REST_TOKEN: redisToken,
   ERRAND_MODEL_ALLOW_MEMORY_STORES: undefined,
   VERCEL: undefined,
+  VERCEL_ENV: undefined,
+  VERCEL_URL: undefined,
+  NODE_ENV: "test",
 };
 
 export const model = settings.ERRAND_MODEL_ID;
