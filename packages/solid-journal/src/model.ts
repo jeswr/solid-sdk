@@ -16,7 +16,7 @@ export const entryEntity = entities.Entry;
 
 /** The generated writer drops invalid fields; refuse an invalid required record before I/O. */
 export function validateEntry(data: EntryData): EntryData {
-  const url = "https://journal.example/validation.ttl";
+  const url = "https://journal.invalid/validation.ttl";
   // Give a friendly error instead of the generated optional-enum writer's silent drop.
   if (data.mood !== undefined && !MOODS.includes(data.mood))
     throw new TypeError("Choose a mood from the list");

@@ -3,12 +3,7 @@ import { Store } from 'n3';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { photosStore } from '../src/photos/stores.js';
 import { ResourceDeleteError, ResourceWriteError } from '../src/pod/errors.js';
-import {
-  deleteResource,
-  ensureContainer,
-  freshRdf,
-  writeResource,
-} from '../src/pod/rdf.js';
+import { deleteResource, ensureContainer, freshRdf, writeResource } from '../src/pod/rdf.js';
 import { MockPod } from './helpers/mock-pod.js';
 
 /**
@@ -67,7 +62,7 @@ describe('default public-fetch paths', () => {
       WEBID,
       `<${WEBID}> <http://www.w3.org/ns/solid/terms#oidcIssuer> <https://idp.example/> .`,
     );
-    const store = photosStore({ podRoot: POD, webId: WEBID });
+    const store = photosStore({ podRoot: POD, webId: WEBID, verifyOwnerOnly: async () => true });
     const { url } = await store.create({ name: 'X', contentUrl: '', keywords: [], exif: {} });
     expect(url.startsWith(`${POD}photos/`)).toBe(true);
   });

@@ -66,12 +66,22 @@ export type VerifyDestination = (
 ) => Promise<boolean>;
 /** After-write check: the stored version (bound to `etag` when given) and its container are owner-only. */
 export type ConfirmPrivateWrite = (url: string, version: { etag?: string }) => Promise<boolean>;
+/**
+ * Before-write check of a document that does not exist yet: any access document already set up
+ * for it is absent or owner-only. Resolves true only when it is; false or a throw refuses.
+ */
+export type VerifyNewDocument = (url: string) => Promise<boolean>;
 export interface PhotoStorageOptions {
   /**
    * Checked on the containing container before every RDF document write (albums, trash,
    * edits). Required: a caller that cannot check must not get a writer.
    */
   verifyDestination: VerifyDestination;
+  /**
+   * When given, checked on every document this client creates (create-only writes and each
+   * upload's original, thumbnail and item) before it is written (sst-88cf).
+   */
+  verifyNewDocument?: VerifyNewDocument;
 }
 function strongEtag(etag: string | null): string | undefined {
   return etag !== null && /^"[^"\r\n]*"$/.test(etag) ? etag : undefined;
@@ -114,6 +124,20 @@ export function photoStorage(
       throw new PrivateDestinationError();
     }
   }
+  /** Refuse before creating any of `urls` when an access document already set up for it is not owner-only. */
+  async function presetVerified(urls: readonly string[]) {
+    const check = options.verifyNewDocument;
+    if (!check) return;
+    for (const url of urls) {
+      let ok = false;
+      try {
+        ok = await check(documentUrl(url));
+      } catch {
+        /* An unreadable policy is a refusal. */
+      }
+      if (!ok) throw new PrivateDestinationError();
+    }
+  }
   async function read(url: string) {
     return fetchRdf(documentUrl(url), { fetch: scoped, headers: { "cache-control": "no-cache" } });
   }
@@ -129,6 +153,7 @@ export function photoStorage(
   }
   async function write(url: string, dataset: DatasetCore, precondition: Precondition) {
     await verified(options.verifyDestination, new URL(".", documentUrl(url)).href);
+    if ("create" in precondition) await presetVerified([url]);
     return put(url, await serializePhotos(dataset), "text/turtle", precondition);
   }
   async function remove(url: string, etag: string) {
@@ -275,6 +300,7 @@ export function photoStorage(
         await verified(verifyDestination, new URL(path, root).href);
       const create = { create: true } as const;
       const { contentUrl, thumbnailUrl } = prepared.photo;
+      await presetVerified([contentUrl, thumbnailUrl as string, prepared.itemUrl]);
       const original = await put(contentUrl, prepared.original, prepared.original.type, create);
       const thumbnail = await put(thumbnailUrl as string, prepared.thumbnail, "image/webp", create);
       const result = await put(

@@ -76,6 +76,7 @@ it("filters sync to m.direct rooms, bounds pages and commits the baseline only a
     carriage: "matrix-event/0.1",
     endToEndEncrypted: false,
     sendSupported: true,
+    description: expect.stringContaining("Megolm-encrypted when the sender has a crypto adapter"),
     rateLimit: { perRecipient: 0, perDay: 0 },
   });
   expect(r.binding.origins).toEqual(new Set([homeserver]));
@@ -428,6 +429,10 @@ it("receives delayed keys while preserving pending ciphertext and replaying late
       if (!keyAvailable) throw new Error("key has not arrived");
       return { ...value, type: "m.room.message", content: { msgtype: "m.text", body: "unlocked" } };
     },
+    outgoing: async () => [],
+    markSent: async () => {},
+    shareRoomKey: async () => {},
+    encrypt: async () => ({}),
   };
   const r = reader(
     [

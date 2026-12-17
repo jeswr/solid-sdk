@@ -133,7 +133,16 @@ function GroupsPanel({ session }: { session: GroupsSession }) {
     setResolved("");
     // Announced only when the decision and the refresh after it both succeeded: a failed refresh
     // shows its error alone, never next to the outcome.
-    if (await act((directory) => directory.verifyFolder(folder.folder, decision, folder.documents)))
+    if (
+      await act((directory) =>
+        directory.verifyFolder(
+          folder.folder,
+          decision,
+          folder.documents,
+          Object.fromEntries(folder.contents.map((content) => [content.url, content.etag])),
+        ),
+      )
+    )
       setResolved(RESOLVED[folder.folder][decision]);
     setOutcome((count) => count + 1);
   }

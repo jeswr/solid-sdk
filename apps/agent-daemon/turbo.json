@@ -1,0 +1,16 @@
+// AUTHORED-BY Claude Opus 5.5
+{
+  "$schema": "https://turborepo.dev/schema.json",
+  "extends": ["//"],
+  "tasks": {
+    // Demo D-1 (demos/d1-mortgage.test.ts) fails instead of skipping its browser run when
+    // D1_REQUIRE_BROWSER=1; Turbo's strict env mode would otherwise strip it. The root
+    // test task's dependsOn (typecheck) is inherited. Pass-through, not hashed:
+    // GITHUB_ACTIONS lets the test assert in CI that the workspace's Playwright was
+    // launched, and PLAYWRIGHT_BROWSERS_PATH finds browsers installed outside ~/.cache.
+    "test": {
+      "env": ["D1_REQUIRE_BROWSER"],
+      "passThroughEnv": ["GITHUB_ACTIONS", "PLAYWRIGHT_BROWSERS_PATH"]
+    }
+  }
+}

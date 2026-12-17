@@ -97,6 +97,11 @@ jobs:
       # suite-coverage job below.
       SUITE_TEST_SHARD: ${{ matrix.suiteShard }}
       AFFECTED: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && ' ' || '--affected' }}
+      # AUTHORED-BY Claude Opus 5.5
+      # Demo D-1's run B (apps/agent-daemon/demos/d1-mortgage.test.ts) drives Chromium. On the
+      # agents shard a missing browser fails the test instead of skipping it, and the test
+      # checks that it launched the workspace's pinned Playwright.
+      D1_REQUIRE_BROWSER: ${{ matrix.name == 'agents' && '1' || '' }}
     steps:
       # Two commits are enough for `--affected`: a pull request is checked out as its merge
       # with the base, so the base is HEAD^1.
@@ -127,6 +132,14 @@ jobs:
           key: turbo-${{ matrix.name }}-${{ github.sha }}
           restore-keys: turbo-${{ matrix.name }}-
       - run: pnpm install --frozen-lockfile
+      # The Chromium of the agent daemon's pinned playwright devDependency, which D-1's
+      # browser loader imports (apps/agent-daemon/demos/d1/browser.ts). If the apt mirrors
+      # are unreachable, fall back to the browser download alone.
+      - name: Install the pinned Chromium (agents shard, D-1 run B)
+        if: matrix.name == 'agents'
+        run: |
+          timeout 600 pnpm --filter @jeswr/app-agent-daemon exec playwright install --with-deps chromium \
+            || { echo "::warning::playwright --with-deps failed; installing Chromium without system deps"; pnpm --filter @jeswr/app-agent-daemon exec playwright install chromium; }
       # The root checks and every affected package's lint run once, on `rest`. `--only`
       # (below) stops each lint task from running `//#lint:root` a second time.
       - name: Root checks

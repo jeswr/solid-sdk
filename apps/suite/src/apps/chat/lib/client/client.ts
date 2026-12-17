@@ -71,6 +71,7 @@ import {
   deliverInvitations,
   deliveryFetch,
   INBOX_SCAN_LIMIT,
+  type InboxCut,
   type InvitationDelivery,
   type InvitationRoomCache,
   type InvitationScan,
@@ -194,17 +195,12 @@ function slug(name: string): string {
 }
 /** Reaction sources kept for toggles; least recently loaded documents are evicted first. */
 const MAX_REACTION_SOURCES = 512;
-/** Attach cancellation without changing the RDF model's fetch seam. */
+/** Attach cancellation without changing the RDF model's fetch seam (pod-access's one helper). */
 function abortableFetch(
   fetch: typeof globalThis.fetch,
   signal?: AbortSignal,
 ): typeof globalThis.fetch {
-  if (!signal) return fetch;
-  return (input, init) => {
-    signal.throwIfAborted();
-    // The RDF model never passes its own signal, so this one is the only one.
-    return fetch(input, { ...init, signal });
-  };
+  return signal ? withAbortSignal(fetch, signal) : fetch;
 }
 export class ChatClient {
   readonly fetch: typeof globalThis.fetch;
@@ -218,7 +214,7 @@ export class ChatClient {
   private readonly profiles = new Map<string, Promise<string>>();
   private readonly resolvedNames = new Map<string, string>();
   private invitationSignal = new AbortController().signal;
-  private inboxTruncated = false;
+  private inboxTruncated: InboxCut = false;
   private invitationQueue: Promise<unknown> = Promise.resolve();
   private invitationScan:
     | {
@@ -252,8 +248,13 @@ export class ChatClient {
     this.inboxReader = createInboxReader({
       fetch: withAbortSignal(sessionFetch, () => this.invitationSignal),
       maxItems: INBOX_SCAN_LIMIT,
-      onTruncated: () => {
-        this.inboxTruncated = true;
+      // Each scan reads only children this client has not read, so an inbox over the limit is
+      // read a page per scan and flooding cannot hide later invitations for good (sst-r0im), up
+      // to the listing's byte budget: children past that cut are never listed, and the scan
+      // says so (`listingCut`) instead of promising that later scans read further.
+      remember: true,
+      onTruncated: (_listed, _read, cut) => {
+        this.inboxTruncated = cut;
       },
     });
     httpIri(webId);

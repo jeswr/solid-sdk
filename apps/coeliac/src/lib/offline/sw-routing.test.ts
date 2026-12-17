@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Fable 5
+// AUTHORED-BY Claude Opus 5.5
 /**
  * Executes the real `public/sw.js` in a headless mock ServiceWorkerGlobalScope
  * and drives its install/activate/fetch/message handlers. The load-bearing
@@ -248,6 +249,21 @@ describe("service worker — instant offline load (UX invariant #3)", () => {
       mode: "navigate",
     });
     expect(await response?.text()).toBe(`body:${ORIGIN}/log`);
+  });
+
+  it("redirects an offline navigation to '/' to the '/log' URL instead of painting its shell there", async () => {
+    await runLifecycle("install");
+    fakeSelf.fetch = vi.fn(async () => {
+      throw new Error("offline");
+    });
+    const { intercepted, response } = await dispatchFetch({
+      url: `${ORIGIN}/?utm=1`,
+      method: "GET",
+      mode: "navigate",
+    });
+    expect(intercepted).toBe(true);
+    expect(response?.status).toBe(302);
+    expect(response?.headers.get("Location")).toBe(`${ORIGIN}/log`);
   });
 
   it("returns a 503 offline document when nothing is cached at all", async () => {

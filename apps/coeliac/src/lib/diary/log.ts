@@ -53,23 +53,6 @@ export function newMealRecord(input: NewMealInput): StoredMeal {
   };
 }
 
-/**
- * Clone a past meal as a fresh log at `at` (default now) — the one-tap "Log again"
- * re-log shortcut (DESIGN §5.1.2). New ULID + URL + startTime; same items/exposures.
- */
-export function cloneForRelog(meal: StoredMeal, storageRoot: string, at: Date = new Date()): StoredMeal {
-  return newMealRecord({
-    storageRoot,
-    items: structuredClone(meal.items),
-    exposures: structuredClone(meal.exposures),
-    at,
-    context: meal.context,
-    portion: meal.portion,
-    venue: meal.venue,
-    note: meal.note,
-  });
-}
-
 /** Inputs for a new symptom log. `onset` defaults to now. */
 export interface NewSymptomInput {
   storageRoot: string;

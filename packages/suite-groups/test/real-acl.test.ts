@@ -22,12 +22,17 @@ import {
   SECURING_RACE,
   SETTINGS_UNSAFE,
   SETTINGS_UNVERIFIED,
+  type UnverifiedFolder,
 } from "../src/index.js";
 
+/** The previewed version of each shown document, as the Suite passes it. */
+function versionsOf(shown: UnverifiedFolder | undefined) {
+  return Object.fromEntries((shown?.contents ?? []).map((content) => [content.url, content.etag]));
+}
 /** Keep exactly the documents the owner was shown for `kind`. */
 async function keep(directory: GroupDirectory, kind: GroupFolder) {
   const shown = (await directory.unverified()).find((found) => found.folder === kind);
-  return directory.verifyFolder(kind, "keep", shown?.documents ?? []);
+  return directory.verifyFolder(kind, "keep", shown?.documents ?? [], versionsOf(shown));
 }
 const root = "https://pod.example/owner/";
 const owner = "https://pod.example/profile#me";
@@ -362,6 +367,7 @@ describe("settings written under an earlier untrusted policy (review round 2)", 
           {
             url: settings,
             inherits: true,
+            etag: expect.any(String),
             kind: "settings",
             family: group.id,
             spaces: [{ group: group.id, urls: [`${root}private/`] }],
@@ -413,7 +419,12 @@ describe("a groups folder whose seal an external editor dropped (review round 5,
           { url: doc(team.id), name: "Team", members: [mallory] },
         ]
           .sort((a, b) => a.url.localeCompare(b.url))
-          .map((preview) => ({ ...preview, kind: "group", inherits: true })),
+          .map((preview) => ({
+            ...preview,
+            kind: "group",
+            inherits: true,
+            etag: expect.any(String),
+          })),
         planted: false,
         keepable: true,
       },
@@ -771,6 +782,7 @@ describe("leftovers of an interrupted securing pass are never kept (review round
           {
             url: settings,
             inherits: true,
+            etag: expect.any(String),
             kind: "settings",
             family: null,
             spaces: [{ group: group.id, urls: [`${root}private/`] }],

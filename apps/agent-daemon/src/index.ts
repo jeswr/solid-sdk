@@ -3,6 +3,7 @@
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-80c)
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-80d)
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-80f)
+// AUTHORED-BY Claude Opus 5.5
 
 export type { CliHost, CliHostOptions, CliIo, CompositionRequest, RunOptions } from "./cli.js";
 export { configureCli, createCliHost, runCli, runConfiguredCli } from "./cli.js";
@@ -50,5 +51,14 @@ export {
   type RememberOutcome,
   type SettleOptions,
 } from "./remember.js";
+export {
+  createRememberCommand,
+  guardRememberQueue,
+  MAX_REMEMBER_FACT_LENGTH,
+  type OwnerTurn,
+  type RememberCommand,
+  type RememberCommandOptions,
+  RememberNotQueuedError,
+} from "./remember-command.js";
 export type * from "./types.js";
 export { PodWorkspace } from "./workspace.js";

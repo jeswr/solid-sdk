@@ -304,7 +304,7 @@ test("rejects oversized containers and skips oversized members", async () => {
   const onTruncated = vi.fn();
   const reader = createInboxReader({ fetch, onTruncated });
   expect((await reader.listPage(inbox)).truncated).toBe(true);
-  expect(onTruncated).toHaveBeenCalledExactlyOnceWith(0, 0);
+  expect(onTruncated).toHaveBeenCalledExactlyOnceWith(0, 0, "bytes");
   fetch.mockResolvedValueOnce(listing([`${inbox}n`]));
   expect(await reader.list(inbox)).toEqual([]);
 });
@@ -396,7 +396,7 @@ test("reports an oversized non-RDF listing through onTruncated", async () => {
     members: [],
     truncated: true,
   });
-  expect(onTruncated).toHaveBeenCalledExactlyOnceWith(0, 0);
+  expect(onTruncated).toHaveBeenCalledExactlyOnceWith(0, 0, "bytes");
 });
 
 test("reports a byte-budget truncation through onTruncated even under maxItems", async () => {
@@ -412,7 +412,11 @@ test("reports a byte-budget truncation through onTruncated even under maxItems",
   expect(page.truncated).toBe(true);
   expect(page.members.length).toBeGreaterThan(0);
   expect(page.members.length).toBeLessThan(100);
-  expect(onTruncated).toHaveBeenCalledExactlyOnceWith(page.members.length, page.members.length);
+  expect(onTruncated).toHaveBeenCalledExactlyOnceWith(
+    page.members.length,
+    page.members.length,
+    "bytes",
+  );
 });
 
 test("a truncated JSON-LD listing returns explicit truncation without enabling remote contexts", async () => {
@@ -532,7 +536,7 @@ test("reports an over-limit listing through onTruncated, and not one that exactl
   const onTruncated = vi.fn();
   const over = await createInboxReader({ fetch, maxItems: 2, onTruncated }).list(inbox);
   expect(over).toHaveLength(2);
-  expect(onTruncated).toHaveBeenCalledExactlyOnceWith(3, 2);
+  expect(onTruncated).toHaveBeenCalledExactlyOnceWith(3, 2, "items");
   onTruncated.mockClear();
   const exact = await createInboxReader({ fetch, maxItems: 3, onTruncated }).list(inbox);
   expect(exact).toHaveLength(3);
@@ -551,4 +555,148 @@ test("a throwing onTruncated callback fails the read", async () => {
   await expect(createInboxReader({ fetch, maxItems: 1, onTruncated }).list(inbox)).rejects.toThrow(
     "callback failed",
   );
+});
+
+// AUTHORED-BY Claude Opus 5.5
+test("remember pages through an inbox larger than maxItems, one page per listing", async () => {
+  const members = Array.from({ length: 5 }, (_, i) => `${inbox}${i}`);
+  const fetch = vi.fn<typeof globalThis.fetch>().mockImplementation(async (url) => {
+    if (url === inbox) return listing(members);
+    return note(String(url).slice(inbox.length));
+  });
+  const onTruncated = vi.fn();
+  const reader = createInboxReader({ fetch, maxItems: 2, remember: true, onTruncated });
+  const urls = (page: { notifications: { url: string }[] }) =>
+    page.notifications.map((item) => item.url).sort();
+  const first = await reader.listPage(inbox);
+  expect(urls(first)).toEqual(members.slice(0, 2));
+  expect(first.truncated).toBe(true);
+  expect(onTruncated).toHaveBeenLastCalledWith(5, 2, "items");
+  fetch.mockClear();
+  const second = await reader.listPage(inbox);
+  // Only new children are fetched; remembered ones come back without a request.
+  expect(fetch.mock.calls.map(([url]) => url)).toEqual([inbox, ...members.slice(2, 4)]);
+  expect(urls(second)).toEqual(members.slice(0, 4));
+  expect(second.truncated).toBe(true);
+  expect(onTruncated).toHaveBeenLastCalledWith(5, 4, "items");
+  onTruncated.mockClear();
+  const third = await reader.listPage(inbox);
+  expect(urls(third)).toEqual(members);
+  expect(third.truncated).toBe(false);
+  expect(onTruncated).not.toHaveBeenCalled();
+  fetch.mockClear();
+  // A complete, remembered inbox costs one listing request.
+  expect(await reader.list(inbox)).toHaveLength(5);
+  expect(fetch.mock.calls.map(([url]) => url)).toEqual([inbox]);
+});
+
+test("remember retries unreadable children with a reserved share, and counts waiting ones as unread", async () => {
+  let members = [`${inbox}bad`, `${inbox}a`];
+  let badOk = false;
+  const fetch = vi.fn<typeof globalThis.fetch>().mockImplementation(async (url) => {
+    if (url === inbox) return listing(members);
+    if (url === `${inbox}bad` && !badOk) return new Response("no", { status: 500 });
+    return note();
+  });
+  const reader = createInboxReader({ fetch, maxItems: 2, remember: true });
+  expect((await reader.list(inbox)).map((item) => item.url)).toEqual([`${inbox}a`]);
+  members = [`${inbox}bad`, `${inbox}a`, `${inbox}b`, `${inbox}c`];
+  fetch.mockClear();
+  const page = await reader.listPage(inbox);
+  // A tenth of the budget (rounded up: one read) goes to the failed child; c waits, unread.
+  expect(fetch.mock.calls.map(([url]) => url)).toEqual([inbox, `${inbox}b`, `${inbox}bad`]);
+  expect(page.truncated).toBe(true);
+  badOk = true;
+  fetch.mockClear();
+  const retried = await reader.list(inbox);
+  expect(fetch.mock.calls.map(([url]) => url)).toEqual([inbox, `${inbox}c`, `${inbox}bad`]);
+  expect(retried.map((item) => item.url).sort()).toEqual(members.slice().sort());
+});
+
+test("remember reports truncated while children that failed to read wait for budget (M2)", async () => {
+  const members = Array.from({ length: 6 }, (_, i) => `${inbox}${i}`);
+  let failing = true;
+  const fetch = vi.fn<typeof globalThis.fetch>().mockImplementation(async (url) => {
+    if (url === inbox) return listing(members);
+    if (failing) return new Response("no", { status: 503 });
+    return note(String(url).slice(inbox.length));
+  });
+  const onTruncated = vi.fn();
+  const reader = createInboxReader({ fetch, maxItems: 3, remember: true, onTruncated });
+  // The whole first page fails: three failed, three never read.
+  const first = await reader.listPage(inbox);
+  expect(first.notifications).toEqual([]);
+  expect(first.truncated).toBe(true);
+  failing = false;
+  // Two new children and one retry fit; one new and two failed children still wait.
+  const second = await reader.listPage(inbox);
+  expect(second.notifications).toHaveLength(3);
+  expect(second.truncated).toBe(true);
+  expect(onTruncated).toHaveBeenLastCalledWith(6, 3, "items");
+  const third = await reader.listPage(inbox);
+  expect(third.notifications).toHaveLength(6);
+  expect(third.truncated).toBe(false);
+  // With no new children, failed ones use the whole budget.
+  failing = true;
+  const fourth = await reader.listPage(inbox);
+  expect(fourth.truncated).toBe(false);
+});
+
+// AUTHORED-BY Claude Opus 5.5
+test("remember with maxItems 1 reads new children before retrying an unreadable one (D1)", async () => {
+  let members = [`${inbox}bad`];
+  const fetch = vi.fn<typeof globalThis.fetch>().mockImplementation(async (url) => {
+    if (url === inbox) return listing(members);
+    if (url === `${inbox}bad`) return new Response("no", { status: 500 });
+    return note(String(url).slice(inbox.length));
+  });
+  const reader = createInboxReader({ fetch, maxItems: 1, remember: true });
+  expect(await reader.list(inbox)).toEqual([]);
+  members = [`${inbox}bad`, `${inbox}a`];
+  fetch.mockClear();
+  const page = await reader.listPage(inbox);
+  expect(fetch.mock.calls.map(([url]) => url)).toEqual([inbox, `${inbox}a`]);
+  expect(page.notifications.map((item) => item.url)).toEqual([`${inbox}a`]);
+  expect(page.truncated).toBe(true);
+  fetch.mockClear();
+  // With nothing new, the unreadable child is retried.
+  await reader.listPage(inbox);
+  expect(fetch.mock.calls.map(([url]) => url)).toEqual([inbox, `${inbox}bad`]);
+});
+
+test("remember forgets unlisted children, keeps non-activities and isolates inboxes", async () => {
+  const other = "https://8.8.4.4/other/";
+  let members = [`${inbox}a`, `${inbox}rdf`];
+  const fetch = vi.fn<typeof globalThis.fetch>().mockImplementation(async (url) => {
+    if (url === inbox) return listing(members);
+    if (url === other) return turtle(`<${other}> <http://www.w3.org/ns/ldp#contains> <${other}a>.`);
+    if (url === `${inbox}rdf`) return turtle("<#x> <https://example.org/p> 1.");
+    return note(String(url));
+  });
+  const reader = createInboxReader({ fetch, remember: true });
+  expect(await reader.list(inbox)).toHaveLength(1);
+  expect(await reader.list(other)).toHaveLength(1);
+  members = [`${inbox}rdf`];
+  fetch.mockClear();
+  expect(await reader.list(inbox)).toEqual([]);
+  members = [`${inbox}a`, `${inbox}rdf`];
+  await reader.list(inbox);
+  // `a` was forgotten while unlisted, so it is read again; the non-activity is not.
+  expect(fetch.mock.calls.map(([url]) => url)).toEqual([inbox, inbox, `${inbox}a`]);
+});
+
+test("remember returns copies and does not remember a child whose read was aborted", async () => {
+  const controller = new AbortController();
+  const fetch = vi.fn<typeof globalThis.fetch>().mockImplementation(async (url) => {
+    if (url === inbox) return listing([`${inbox}a`]);
+    controller.abort();
+    return note();
+  });
+  const reader = createInboxReader({ fetch, remember: true });
+  await expect(reader.list(inbox, { signal: controller.signal })).rejects.toThrow();
+  fetch.mockClear();
+  const [item] = await reader.list(inbox);
+  expect(fetch.mock.calls.map(([url]) => url)).toEqual([inbox, `${inbox}a`]);
+  (item as { summary?: string }).summary = "changed";
+  expect((await reader.list(inbox))[0]?.summary).toBe("hello");
 });

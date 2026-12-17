@@ -552,16 +552,11 @@ test("a calendar is not created when the pod cannot confirm it would stay privat
   const dialog = page.getByRole("dialog", { name: "Create calendar", exact: true });
   await dialog.getByRole("textbox", { name: "Name", exact: true }).fill("Shared plans");
   await dialog.getByRole("button", { name: "Create", exact: true }).click();
-  // Calendar pages currently mount two toast regions, so the message can show in both.
-  await expect(
-    page
-      .locator("[data-sonner-toast]")
-      .filter({
-        hasText:
-          "Your pod could not confirm that this calendar would stay private, so it was not created.",
-      })
-      .first(),
-  ).toBeVisible();
+  const refusal =
+    "Your pod could not confirm that this calendar would stay private, so it was not created.";
+  await expect(page.locator("[data-sonner-toast]").filter({ hasText: refusal })).toHaveCount(1);
+  // The dialog names the same reason rather than suggesting another name (sst-46o4).
+  await expect(dialog.getByRole("alert")).toHaveText(refusal);
   await expect(dialog).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(dialog).toBeHidden();
