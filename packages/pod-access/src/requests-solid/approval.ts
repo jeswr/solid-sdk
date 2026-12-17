@@ -391,6 +391,8 @@ async function receipt(
 /**
  * A pinned decision belongs to this request only if it names this requester, approves only data
  * types this request asked for, and grants no mode beyond the role those types' requests map to.
+ * When the snapshot records which types reached each target (`targetDataTypes`), each target is
+ * bounded by its own types' requests, not by the union over every approved type.
  */
 function withinRequest(snapshot: Snapshot, entry: RequestEntry): boolean {
   if (
@@ -400,15 +402,31 @@ function withinRequest(snapshot: Snapshot, entry: RequestEntry): boolean {
     !snapshot.dataTypes.every((type) => Object.hasOwn(entry.modesByType, type))
   )
     return false;
-  const asked = snapshot.dataTypes.flatMap((type) => entry.modesByType[type] as RequestMode[]);
-  const allowed = asked.includes("write")
-    ? ROLE_MODES.editor
-    : asked.includes("read")
-      ? ROLE_MODES.viewer
-      : [];
-  return Object.values(snapshot.targetModes ?? {}).every(
-    (modes) => Array.isArray(modes) && modes.every((mode) => allowed.includes(mode)),
-  );
+  const roleOf = (types: readonly string[]): readonly RequestMode[] => {
+    const asked = types.flatMap((type) =>
+      Object.hasOwn(entry.modesByType, type) ? (entry.modesByType[type] as RequestMode[]) : [],
+    );
+    return asked.includes("write")
+      ? ROLE_MODES.editor
+      : asked.includes("read")
+        ? ROLE_MODES.viewer
+        : [];
+  };
+  const allowed = roleOf(snapshot.dataTypes);
+  const perTarget =
+    snapshot.targetDataTypes !== null && typeof snapshot.targetDataTypes === "object"
+      ? snapshot.targetDataTypes
+      : undefined;
+  return Object.entries(snapshot.targetModes ?? {}).every(([target, modes]) => {
+    if (!Array.isArray(modes)) return false;
+    let bound = allowed;
+    if (perTarget) {
+      const types = Object.hasOwn(perTarget, target) ? perTarget[target] : undefined;
+      if (!Array.isArray(types)) return false;
+      bound = roleOf(types);
+    }
+    return modes.every((mode) => bound.includes(mode));
+  });
 }
 
 /** Sorted, unique strings: the only form decide() records a list of data types in. */

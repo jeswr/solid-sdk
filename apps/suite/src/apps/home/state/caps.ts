@@ -17,6 +17,8 @@ export interface Discovered {
   flags: CapFlags;
   /** The storage client the server search runs on; present only after discovery. */
   storage: StorageClient;
+  /** The storage description's `id` (LWS grants name it; it can differ from the root). */
+  storageId: string;
 }
 
 const discoveries = new WeakMap<
@@ -37,7 +39,11 @@ export function discoverCaps(
     storage: session.storageUrl,
     fetch: session.fetch,
   }).then(
-    ({ storage, features }) => ({ flags: deriveSuiteCaps(features), storage }),
+    ({ storage, features, description }) => ({
+      flags: deriveSuiteCaps(features),
+      storage,
+      storageId: description.id,
+    }),
     () => {
       // A failed discovery is retried by the next caller, never held for the session.
       if (discoveries.get(session.fetch)?.value === value) discoveries.delete(session.fetch);
@@ -50,6 +56,7 @@ export function discoverCaps(
 
 export interface HomeCapsState extends HomeCaps {
   storage?: StorageClient;
+  storageId?: string;
 }
 
 export function useHomeCaps(
@@ -74,7 +81,7 @@ export function useHomeCaps(
   return useMemo(
     () => ({
       ...homeCaps(discovered?.flags, overrides),
-      ...(discovered ? { storage: discovered.storage } : {}),
+      ...(discovered ? { storage: discovered.storage, storageId: discovered.storageId } : {}),
     }),
     [discovered, overrides],
   );

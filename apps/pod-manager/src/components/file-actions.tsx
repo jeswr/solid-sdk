@@ -14,7 +14,6 @@
 import { useSession } from "@/components/session-provider";
 import { useRef, useState } from "react";
 import { FolderPlus, FilePlus, Upload, Loader2 } from "lucide-react";
-import { toast } from "sonner";
 import {
   childContainerUrl,
   childResourceUrl,
@@ -36,6 +35,7 @@ import {
   Button,
   Input,
   Label,
+  toast,
 } from "@jeswr/suite-ui";
 
 /** Friendly copy for a write failure, distinguishing the "already exists" case. */

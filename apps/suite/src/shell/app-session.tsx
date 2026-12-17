@@ -3,8 +3,8 @@
 "use client";
 import { Button, Toaster } from "@jeswr/suite-ui";
 import { type ComponentType, Fragment, type ReactNode, Suspense } from "react";
-import { type PodSession, PodSessionProvider, usePodSessionState } from "@/lib/session/pod-session";
-import { AppSessionGuard, useAppShell } from "./app-frame";
+import { type PodSession, PodSessionProvider } from "@/lib/session/pod-session";
+import { AppSessionGuard, PodSessionGate, useAppShell } from "./app-frame";
 
 interface AppSessionProps {
   name: string;
@@ -16,23 +16,18 @@ interface AppSessionProps {
   children: (session: PodSession) => ReactNode;
 }
 
+/** The one session switch is PodSessionGate (#620 F1); this adds the shared app copy. */
 function SessionGate({ name, className, signedOut, retry, children }: AppSessionProps) {
-  const state = usePodSessionState();
   const shell = useAppShell();
-  if (state.status === "ready")
-    return (
-      <Fragment
-        key={JSON.stringify([state.session.mode, state.session.webId, state.session.storageUrl])}
-      >
-        {children(state.session)}
-      </Fragment>
-    );
   return (
-    <div className={className} role={state.status === "error" ? "alert" : "status"}>
-      {state.status === "loading" ? (
-        `Opening your ${name}…`
-      ) : state.status === "signed-out" ? (
-        <>
+    <PodSessionGate
+      loading={
+        <div className={className} role="status">
+          Opening your {name}…
+        </div>
+      }
+      signedOut={
+        <div className={className} role="status">
           <h1>Sign in to open your {name}</h1>
           {/* Under the shell a signed-out page is not a preview: offer the way back in (#620 F13). */}
           {shell ? (
@@ -42,19 +37,26 @@ function SessionGate({ name, className, signedOut, retry, children }: AppSession
           ) : (
             signedOut
           )}
-        </>
-      ) : (
-        <>
+        </div>
+      }
+      error={(_cause, mode) => (
+        <div className={className} role="alert">
           <h1>Can't open your {name}</h1>
           <p>
-            {state.mode === "extension"
+            {mode === "extension"
               ? "This browser couldn't open your pod through the Solid extension."
               : "This browser couldn't open the demo pod's storage."}
           </p>
           {retry && <Button onClick={() => location.reload()}>Retry</Button>}
-        </>
+        </div>
       )}
-    </div>
+    >
+      {(session) => (
+        <Fragment key={JSON.stringify([session.mode, session.webId, session.storageUrl])}>
+          {children(session)}
+        </Fragment>
+      )}
+    </PodSessionGate>
   );
 }
 

@@ -135,6 +135,28 @@ it("protects imported records Home shows no card for", async () => {
   }
 });
 
+// #551 F5: a record stamped only with prov:wasAttributedTo is a sibling record too.
+it("protects an attributed record of a type Home shows no card for", async () => {
+  const { session, controller, pod, fetch } = await setup();
+  const target = `${root}integrations/goodreads/mixed.ttl`;
+  const mixed = `@prefix s: <https://schema.org/>. @prefix prov: <http://www.w3.org/ns/prov#>.
+    <#book> a s:Book; s:name "A book"; prov:wasAttributedTo <https://importer.example/#agent>.
+    <#odd> s:name "Kept"; prov:wasAttributedTo <https://importer.example/#agent>.`;
+  await pod.fetch(target, {
+    method: "PUT",
+    headers: { "content-type": "text/turtle" },
+    body: mixed,
+  });
+  try {
+    const { item } = await readItem(session, target, `${target}#book`);
+    expect(itemActions(item, root).map((action) => action.id)).not.toContain("delete");
+    expect(await controller.remove(item, vi.fn())).toBe(false);
+    expect(fetch.mock.calls.some(([, init]) => init?.method === "DELETE")).toBe(false);
+  } finally {
+    controller.dispose();
+  }
+});
+
 it("protects every record when shared document subjects use URL aliases", async () => {
   const { session, controller, pod, fetch } = await setup();
   const target = `${root}integrations/netflix/media/viewing-history.ttl`;

@@ -251,9 +251,19 @@ export class GroupDirectory {
     this.settingsUrl = new URL("state.json", this.settingsContainer).href;
     this.notify = notify ?? createNotify({ fetch: session.fetch, webId: session.webId });
   }
-  private options(url: string) {
+  private options(url: string, signal?: AbortSignal) {
+    const fetch = this.session.fetch;
     return {
-      fetch: this.session.fetch,
+      fetch: signal
+        ? (((input, init) => {
+            signal.throwIfAborted();
+            // Keep a request's own signal too (pod-access sends none today).
+            return fetch(input, {
+              ...init,
+              signal: AbortSignal.any([signal, init?.signal ?? signal]),
+            });
+          }) satisfies typeof globalThis.fetch)
+        : fetch,
       webId: this.session.webId,
       root: this.session.storage.root,
       model: "wac" as const,
@@ -863,7 +873,17 @@ export class GroupDirectory {
       return results;
     });
   }
-  async share(id: string, resource: string | readonly string[], role: "viewer" | "editor") {
+  /**
+   * Grant the group `role` on each resource, then notify its members once. AUTHORED-BY Claude
+   * Opus 5.5: `signal` stops the grant writes (each request is aborted) and the notifications
+   * that would follow; grants already written stay, so callers reload after an abort.
+   */
+  async share(
+    id: string,
+    resource: string | readonly string[],
+    role: "viewer" | "editor",
+    { signal }: { signal?: AbortSignal } = {},
+  ) {
     this.document(id);
     if (role !== "viewer" && role !== "editor")
       throw new Error("Groups can be given Viewer or Editor access only");
@@ -872,14 +892,17 @@ export class GroupDirectory {
     if (!target) throw new Error("Choose a resource to share");
     for (const url of resources) this.target(url);
     if (!(await this.list()).some((group) => group.id === id)) throw new Error("Group not found");
-    for (const url of resources)
+    for (const url of resources) {
+      signal?.throwIfAborted();
       check(
         await addGrant(
           [url],
           { agent: { type: "group", id }, role, inherited: false, source: "" },
-          this.options(url),
+          this.options(url, signal),
         ),
       );
+    }
+    signal?.throwIfAborted();
     return this.notifyOnce(id, target, shareNotification(target, role).summary as string);
   }
   /**

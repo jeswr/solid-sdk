@@ -79,7 +79,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 <Menu className="size-5" aria-hidden="true" />
               </Button>
             </SheetTrigger>
-            <SheetContent side="left" className="w-72 p-0">
+            <SheetContent side="left" className="max-h-dvh! w-72 rounded-none! p-0">
               <SheetTitle className="sr-only">Navigation</SheetTitle>
               <div className="flex h-16 items-center px-5">
                 <Brand />

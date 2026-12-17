@@ -162,6 +162,7 @@ export const en = {
     automatic: "Follow browser language",
     saved: "Saved",
     visitOnly: "Changes are saved for this visit only",
+    legacyReview: "Review your legacy plan",
   },
   appearance: {
     theme: "Theme",
@@ -245,6 +246,11 @@ export const en = {
     earlier: "Earlier",
     unread: "{count, plural, one {Notifications, # unread} other {Notifications, # unread}}",
     "new": "{count, plural, one {# new notification} other {# new notifications}}",
+    summary: "Summary",
+    yourAgent: "Your agent",
+    omitted:
+      "{count, plural, one {# more notification in the tray} other {# more notifications in the tray}}",
+    summaryMarkAll: "Mark all as read",
   },
   navigation: {
     apps: "Apps",
@@ -280,6 +286,16 @@ export const en = {
   startup: {
     title: "Update needed",
     body: "This device's web view is missing features Solid Suite needs to keep your sign-in safe. Update the system (and, on Android, Android System WebView), then open the app again.",
+    signInAgain: "Sign in again to continue",
+  },
+  shortcuts: {
+    title: "Keyboard shortcuts",
+    description: "Shortcuts pause while you type. Command shortcuts work everywhere.",
+    find: "Find a shortcut",
+    action: "Action",
+    keys: "Keys",
+    empty: "No matching shortcuts",
+    characterKeys: "Use single-key shortcuts (such as / and g then d)",
   },
   common: {
     loading: "Loading…",

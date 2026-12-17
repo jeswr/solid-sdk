@@ -180,6 +180,21 @@ describe("WAC sharing adapter", () => {
       ),
     ).toBe(true);
   });
+  it("honours an aborted write signal before its PUT and passes it to the request (sst-5a2f)", async () => {
+    const { adapter, fetch } = await server();
+    await adapter.load(FILE, signal());
+    const puts = () => fetch.mock.calls.filter(([, init]) => init?.method === "PUT");
+    const aborted = new AbortController();
+    aborted.abort();
+    await expect(
+      adapter.setPerson(FILE, BOB, "viewer", { signal: aborted.signal }),
+    ).rejects.toBeDefined();
+    expect(puts()).toHaveLength(0);
+    const live = new AbortController();
+    await adapter.setPerson(FILE, BOB, "viewer", { signal: live.signal });
+    expect(puts()).toHaveLength(1);
+    expect(puts()[0]?.[1]?.signal).toBe(live.signal);
+  });
   it("sets and restricts anonymous link access without changing owner rows", async () => {
     const { adapter } = await server();
     await adapter.load(FILE, signal());

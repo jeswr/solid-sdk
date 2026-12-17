@@ -129,6 +129,8 @@ are consumed once, including dismissal or failure. `appinstalled` and display-mo
 clear deferred prompts. Render install controls only in Settings; installed apps hide them.
 `createInstallPromptStore()` provides isolated stores for tests or independent roots;
 `useInstallPrompt(store)` accepts one. No listeners or browser globals are used during SSR.
+Render `INSTALL_PROMPT_BOOT_SCRIPT` (`./pwa-boot`, importable from a server layout) inline in the document head to hold a prompt that fires
+before hydration; `start` takes it over (a CSP must hash the script).
 
 ## Accounts (`SDK-APP-02`)
 
@@ -396,8 +398,9 @@ no DNS); anything else is dropped. Every projected item carries `announced: true
 preview-only (`previewOnly: item.announced`) however the record was later merged. A `published` claim later than
 `now + SHARED_CLOCK_SKEW_MS` (5 minutes) is dropped, so a future date can neither pin an item to
 the top nor outrank a hide. Sender, title and role are unverified assertions. `fromAnotherPod`
-flags an actor that cannot be placed in the resource's pod: different origins always, and on
-the user's own host pod roots at the user's storage depth (path-based multi-pod hosts). Callers
+flags an actor that cannot be placed in the resource's pod: different origins always, on
+the user's own host pod roots at the user's storage depth (path-based multi-pod hosts), and
+on other hosts the pod a `<pod>/profile/card` WebID names (other WebID layouts compare origins). Callers
 display the resource origin first and label announcement senders and roles as unverified. No
 grants or resource reads occur here.
 
@@ -414,8 +417,8 @@ read through `publicFetch` (or a credential-free global fetch), and an inbox out
 read.
 
 `readSharedInbox({ webId, storageUrl, fetch, publicFetch?, pinningFetch?, signal?, maxItems? })`
-is the Shared with me read, confined the same way. It returns `{ status: "ok", notifications,
-truncated, limit }`, `{ status: "none" }` (a profile naming no inbox, or a missing inbox) or
+is the Shared with me read, confined the same way. It returns `{ status: "ok", inbox, notifications,
+truncated, limit }` (`inbox` is the container read), `{ status: "none" }` (a profile naming no inbox, or a missing inbox) or
 `{ status: "failed", reason }` with `reason` one of `network`, `forbidden`, `lws-no-ldn` (an LWS
 profile has no LDN inbox) or `outside-storage`, so callers can show an error with Retry instead of
 an empty state. The bound is `SHARED_INBOX_LIMIT` (100, Requests' bound); one extra member is read
@@ -437,7 +440,8 @@ the user's storage or with an actor from another pod. Document references omit f
 the task subject. `classifySharedItem` delegates to this resolver. `sharedApps` exports the
 runtime list underlying `SharedApp`.
 
-`isDirectChild` is the common fail-closed document layout check; `isSuiteDocsDocument` applies
+`isDirectChild` is the common fail-closed document layout check (pod-access's `isInboxChild`
+re-exported: one rule, which also refuses `.acl`/`.meta`/dot-named members); `isSuiteDocsDocument` applies
 it to Drive's native Docs scope. `mergeSharedItems(...sources)` deduplicates exact URLs newest
 first (undated last), fills missing fields, and prefers names from local app/open sources over
 inbox titles regardless of date. Inputs are never mutated. `latestSharedEntries` preserves

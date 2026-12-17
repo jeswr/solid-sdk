@@ -232,6 +232,8 @@ export function RoomView({
   const isJoined = joined.data?.some((room) => room.url === url);
   useEffect(() => {
     setCurrentRoom(url);
+    // Leaving the room (to search or a new chat) drops its details toggle (#620 F5).
+    return () => setCurrentRoom((current) => (current === url ? undefined : current));
   }, [url, setCurrentRoom]);
   useEffect(() => {
     if (jump.current.seek !== seek) {

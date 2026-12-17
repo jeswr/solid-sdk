@@ -1,10 +1,12 @@
 // AUTHORED-BY Codex GPT-6
 "use client";
+import { useT } from "@jeswr/suite-i18n/react";
 import { createSecureStore, isNativeApp } from "@jeswr/suite-native";
 import { useEffect, useRef, useState } from "react";
 
 /** Mounted only on the sign-in surface: consume when the person can see the notice. */
 export function NativeMigrationNotice() {
+  const t = useT();
   const [visible, setVisible] = useState(false);
   const request = useRef<Promise<boolean> | null>(null);
   const live = useRef(false);
@@ -31,7 +33,7 @@ export function NativeMigrationNotice() {
   }, []);
   return visible ? (
     <p role="status" className="shell-public-note">
-      Sign in again to continue
+      {t("startup.signInAgain")}
     </p>
   ) : null;
 }

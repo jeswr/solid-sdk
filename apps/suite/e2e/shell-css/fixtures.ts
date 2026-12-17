@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5
 import { randomUUID } from "node:crypto";
 import AxeBuilder from "@axe-core/playwright";
 import { forClientCredentials } from "@jeswr/pod-auth/node";
@@ -87,6 +88,20 @@ async function hideDevOverlay(page: Page) {
     sheet.replaceSync("nextjs-portal { display: none !important; }");
     document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
   });
+}
+
+/**
+ * In a select just opened with Enter, move to an option by typing its label and pick it with
+ * Enter. Radix Select focuses the selected option only once its content is positioned, and moves
+ * focus to a typeahead match in a deferred task: keys sent before either lands reach the wrong
+ * element, so Enter would re-pick the option that still has focus. Wait for each focus move.
+ */
+export async function pick(page: Page, option: string) {
+  const listbox = page.getByRole("listbox");
+  await expect(listbox.locator('[role="option"]:focus')).toHaveCount(1);
+  await page.keyboard.type(option);
+  await expect(listbox.getByRole("option", { name: option, exact: true })).toBeFocused();
+  await page.keyboard.press("Enter");
 }
 
 /** Interactive OIDC only: never inject a demo account, stub OAuth, or bypass issuer checks. */

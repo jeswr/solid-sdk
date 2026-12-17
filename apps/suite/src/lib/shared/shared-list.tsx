@@ -1,10 +1,22 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 "use client";
-import type { SharedItem } from "@jeswr/suite-sdk/shared";
+import { type SharedItem, sharedItemName } from "@jeswr/suite-sdk/shared";
 import { AppIcon, Badge, Button } from "@jeswr/suite-ui";
 import Link from "next/link";
+import { useEffect, useRef, useState } from "react";
 import { appLabel, sharedItemHref, sharedSender } from "./items";
 
+/** A whitespace-only name (a URL ending `%20`, say) would leave the link with no accessible name. */
+export function rowName(item: SharedItem): string {
+  return item.name.trim() || sharedItemName(item.url).trim() || new URL(item.url).hostname;
+}
+
+/**
+ * After a Remove, focus moves to the link of the row that took its place (or the row above it
+ * when the last row went), so it never falls to the page body (504-F9). When no row is left the
+ * list unmounts and its owner places focus.
+ */
 export function SharedList({
   items,
   remove,
@@ -14,14 +26,25 @@ export function SharedList({
   remove?: (url: string) => void;
   storageUrl?: string;
 }) {
+  const list = useRef<HTMLUListElement>(null);
+  const [removed, setRemoved] = useState<{ index: number; url: string }>();
+  useEffect(() => {
+    // Wait for the row to leave: focusing its own link would lose focus again on unmount.
+    if (!removed || items.some((item) => item.url === removed.url)) return;
+    setRemoved(undefined);
+    const links = (list.current as HTMLUListElement).querySelectorAll<HTMLAnchorElement>(
+      "a.shared-name",
+    );
+    links[Math.min(removed.index, links.length - 1)]?.focus();
+  }, [items, removed]);
   return (
-    <ul className="shared-list" aria-label="Shared items">
-      {items.map((item) => (
+    <ul ref={list} className="shared-list" aria-label="Shared items">
+      {items.map((item, index) => (
         <li key={item.url} className="shared-row">
           <AppIcon app={item.app} size={32} decorative />
           <div className="shared-details">
             <Link href={sharedItemHref(item, storageUrl)} className="shared-name">
-              {item.name}
+              {rowName(item)}
             </Link>
             <p className="hm-muted">
               {new URL(item.url).origin} · {appLabel(item.app)}
@@ -45,8 +68,11 @@ export function SharedList({
             <Button
               variant="ghost"
               size="sm"
-              aria-label={`Remove ${item.name} from Shared with me`}
-              onClick={() => remove(item.url)}
+              aria-label={`Remove ${rowName(item)} from Shared with me`}
+              onClick={() => {
+                setRemoved({ index, url: item.url });
+                remove(item.url);
+              }}
             >
               Remove
             </Button>

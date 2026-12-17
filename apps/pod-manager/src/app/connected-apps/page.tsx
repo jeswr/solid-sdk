@@ -9,7 +9,6 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { AppWindow, ChevronRight, ShieldCheck } from "lucide-react";
-import { toast } from "sonner";
 import { EmptyState, ErrorState } from "@/components/states";
 import {
   AppHomepageLink,
@@ -26,6 +25,7 @@ import { TrustedAppsSection } from "@/components/trusted-apps-section";
 import {
   Button,
   Skeleton,
+  toast,
 } from "@jeswr/suite-ui";
 
 /** Stable empty fallback so the section's `apps` identity never churns. */

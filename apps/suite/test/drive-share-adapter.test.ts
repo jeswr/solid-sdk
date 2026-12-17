@@ -358,3 +358,23 @@ it("maps save failures without claiming a save, and keeps only a verified snapsh
   expect(adapter.snapshot(FILE)?.resource).toBe(FILE);
   expect(adapter.saving).toBe(false);
 });
+
+it("aborts a repair's requests through the dialog's signal (L5)", async () => {
+  const requests: (AbortSignal | null | undefined)[] = [];
+  const base = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+    requests.push(init?.signal);
+    return new Response(null);
+  });
+  const adapter = new DriveSharingAdapter({ ...session, fetch: base as typeof fetch });
+  await adapter.load(FILE, signal());
+  const controller = new AbortController();
+  apply.mockImplementationOnce(async (used) => {
+    await used.fetch(FILE);
+    controller.abort();
+    await used.fetch(FILE, { signal: new AbortController().signal });
+    return snapshot();
+  });
+  await expect(adapter.repair(FILE, controller.signal)).rejects.toBeInstanceOf(DriveShareError);
+  expect(requests).toHaveLength(1);
+  expect(requests[0]?.aborted).toBe(true);
+});

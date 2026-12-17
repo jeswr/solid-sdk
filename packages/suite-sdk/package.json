@@ -40,6 +40,10 @@
       "types": "./dist/pwa.d.ts",
       "default": "./dist/pwa.js"
     },
+    "./pwa-boot": {
+      "types": "./dist/pwa-boot.d.ts",
+      "default": "./dist/pwa-boot.js"
+    },
     "./offline": {
       "types": "./dist/offline.d.ts",
       "default": "./dist/offline.js"

@@ -14,7 +14,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { toast } from "sonner";
+import { toast } from "@jeswr/suite-ui";
 import { allowInsecureLoopback } from "@/lib/auth-environment";
 import { PopupLoginController } from "@/lib/popup-login";
 import { fetchProfile, type PodProfile } from "@/lib/profile";
