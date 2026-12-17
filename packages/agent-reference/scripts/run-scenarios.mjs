@@ -41,7 +41,8 @@ const selected = process.argv.find((arg) => arg.startsWith("--scenario="))?.slic
 // the run fails, so a reviewed expectation is never skipped in silence. Environments that
 // cannot install the adapters (the CI shards: scripts/install-sparq.mjs needs tarballs that
 // are not in the repository) opt in with --allow-blocked-adapters or
-// AGENT_REFERENCE_ALLOW_BLOCKED_ADAPTERS=1; every path that skips is then printed.
+// AGENT_REFERENCE_ALLOW_BLOCKED_ADAPTERS=1, which skips only the paths committed in
+// scripts/blocked-adapter-paths.json; every path that skips is then printed.
 const allowBlockedAdapters =
   process.argv.includes("--allow-blocked-adapters") ||
   process.env.AGENT_REFERENCE_ALLOW_BLOCKED_ADAPTERS === "1";
@@ -357,8 +358,32 @@ try {
   finished = true;
   for (const child of children) child.kill();
 }
+// The opt-in covers exactly the committed list (PR 885 review M1): a reviewed path blocked
+// for any other reason, or blocked but not listed, fails; so does a listed path that the
+// selection covers and that did not come out blocked, so the list cannot go stale.
+const allowedBlocked = allowBlockedAdapters
+  ? JSON.parse(readFileSync(join(root, "scripts", "blocked-adapter-paths.json"), "utf8")).paths
+  : [];
+const tolerated = unverified.filter(
+  (entry) => entry.missingAdapter && allowedBlocked.includes(entry.label),
+);
+const stale = allowedBlocked.filter((label) => {
+  const [, scenario, configuration] = /^([^/]+)\/.* \(([^)]+)\)$/.exec(label) ?? [];
+  return (
+    (!selected || selected === scenario) &&
+    (!selectedConfiguration || selectedConfiguration === configuration) &&
+    !tolerated.some((entry) => entry.label === label)
+  );
+});
+if (stale.length)
+  throw new Error(
+    [
+      `${stale.length} path(s) in scripts/blocked-adapter-paths.json did not come out blocked:`,
+      ...stale.map((label) => `  ${label}`),
+      "Remove them from the list (or stop passing --allow-blocked-adapters where the adapters are installed).",
+    ].join("\n"),
+  );
 if (unverified.length) {
-  const tolerated = allowBlockedAdapters ? unverified.filter((entry) => entry.missingAdapter) : [];
   const failed = unverified.filter((entry) => !tolerated.includes(entry));
   if (tolerated.length) {
     const rule = "!".repeat(78);
@@ -380,10 +405,10 @@ if (unverified.length) {
         `${failed.length} path(s) with a reviewed expectation came out blocked and were not compared:`,
         ...failed.map(
           (entry) =>
-            `  ${entry.label}: ${entry.missingAdapter ? `the ${entry.missingAdapter.replace(/\/[^/]*$/, "")} adapter package (${entry.missingAdapter}) is not installed` : entry.blocked}; ${entry.reviewed}`,
+            `  ${entry.label}: ${entry.missingAdapter ? `the ${entry.missingAdapter.replace(/\/[^/]*$/, "")} adapter package (${entry.missingAdapter}) is not installed${allowBlockedAdapters ? ", and the path is not in scripts/blocked-adapter-paths.json" : ""}` : entry.blocked}; ${entry.reviewed}`,
         ),
         failed.some((entry) => entry.missingAdapter)
-          ? "Install the adapters with node scripts/install-sparq.mjs <tarball>, or, where they cannot be installed, pass --allow-blocked-adapters (or AGENT_REFERENCE_ALLOW_BLOCKED_ADAPTERS=1) to skip those paths loudly."
+          ? "Install the adapters with node scripts/install-sparq.mjs <tarball>, or, where they cannot be installed, pass --allow-blocked-adapters (or AGENT_REFERENCE_ALLOW_BLOCKED_ADAPTERS=1) to skip the paths listed in scripts/blocked-adapter-paths.json loudly."
           : "If the path is meant to be blocked now, remove its outline and re-record with --record-outlines.",
       ].join("\n"),
     );

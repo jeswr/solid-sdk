@@ -95,7 +95,12 @@ runs it first. Scenario configurations run in parallel child processes, one per 
 results are written in the same order as a sequential run. The CLI checks each runnable
 default or alternative path against its committed expectation in `outlines/` before
 publishing the traces. A missing or empty expectation fails the run. The five maintained
-mortgage outlines retain their original array format.
+mortgage outlines retain their original array format. A reviewed path blocked because a
+proof adapter is not installed also fails the run; `--allow-blocked-adapters` (or
+`AGENT_REFERENCE_ALLOW_BLOCKED_ADAPTERS=1`), for environments that cannot install the
+adapters, skips exactly the five paths listed in `scripts/blocked-adapter-paths.json` and
+fails on any other blocked path or on a listed path that ran. Those five are therefore not
+compared where the flag is set, which includes every CI shard.
 
 Traces carry outcomes, trust-resolution paths, labelled facts and declared stand-ins. New
 cases use the core reason registry; the public pilot extension-code union remains available

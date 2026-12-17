@@ -115,6 +115,7 @@ it.skipIf(existsSync(join(import.meta.dirname, "../.sparq/sparq-zk-result")))(
       "publish-scenario-runs.mjs",
       "recorded-joint.mjs",
       "write-scenario-traces.mjs",
+      "blocked-adapter-paths.json",
     ])
       copyFileSync(join(source, "scripts", file), join(root, "scripts", file));
     for (const directory of ["dist", "profiles", "scenarios"])
@@ -189,6 +190,28 @@ it.skipIf(existsSync(join(import.meta.dirname, "../.sparq/sparq-zk-result")))(
     run = invoke();
     expect(run.status, run.stderr).toBe(0);
     expect(run.stderr).toContain("NOT compared with their outlines");
+
+    // The opt-in covers only the committed list: another blocked reviewed path still fails,
+    // and so does a listed path that did not come out blocked.
+    const allowList = join(root, "scripts", "blocked-adapter-paths.json");
+    const listed = read(allowList);
+    writeFileSync(
+      allowList,
+      JSON.stringify({ ...listed, paths: listed.paths.filter((p: string) => !p.startsWith(id)) }),
+    );
+    writeFileSync(manifest, JSON.stringify({ paths: [runsRow] }));
+    run = invoke();
+    expect(run.status, run.stderr).toBe(1);
+    expect(run.stderr).toContain(`${id}/main (baseline)`);
+    expect(run.stderr).toContain("not in scripts/blocked-adapter-paths.json");
+    writeFileSync(
+      allowList,
+      JSON.stringify({ ...listed, paths: [...listed.paths, `${id}/branch-1 (baseline)`] }),
+    );
+    run = invoke();
+    expect(run.status, run.stderr).toBe(1);
+    expect(run.stderr).toContain(`${id}/branch-1 (baseline)`);
+    expect(run.stderr).toContain("did not come out blocked");
   },
   60_000,
 );

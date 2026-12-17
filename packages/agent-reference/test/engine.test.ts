@@ -313,6 +313,24 @@ describe("data contracts", () => {
   });
 });
 
+// PR 885 review L3: an outline whose path no longer runs is never read, so nothing else fails.
+it("commits an outline for exactly the paths the manifest records as runs", () => {
+  const manifest = JSON.parse(readFileSync(join(root, "scenario-runs.json"), "utf8")) as {
+    paths: { status: string; trace?: string }[];
+  };
+  const runs = manifest.paths
+    .filter(({ status }) => status === "runs")
+    .map(({ trace }) => required(trace))
+    .sort();
+  const outlines = readdirSync(join(root, "outlines")).sort();
+  expect(outlines.filter((file) => !runs.includes(file))).toEqual([]);
+  expect(runs.filter((file) => !outlines.includes(file))).toEqual([]);
+  for (const file of outlines) {
+    const outline = JSON.parse(readFileSync(join(root, "outlines", file), "utf8"));
+    expect((Array.isArray(outline) ? outline : outline.entries).length, file).toBeGreaterThan(0);
+  }
+});
+
 it("applies hostile wire mutations to a real inbound verification", async () => {
   const { profile, scenario } = loaded();
   const hostile = {
