@@ -254,6 +254,8 @@ export function deepLinkPath(link: string): string | null {
   if (!match) return null;
   const path = match[1] || "/";
   if (path.startsWith("//") || /%2f|%5c|%00|%2e/i.test(path)) return null;
+  // A first segment decoding to a leading "_" (_capacitor_file_, _capacitor_content_, _next…).
+  if (/^\/(?:_|%5f)/i.test(path)) return null;
   if (path.split("/").some((segment) => segment === "." || segment === "..")) return null;
   return match[2] === undefined ? path : `${path}?${match[2]}`;
 }

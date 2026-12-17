@@ -27,7 +27,7 @@ export function assertCspHashes(html) {
     html,
   )?.[1];
   if (!policy) throw new Error("Missing Content-Security-Policy meta");
-  const scripts = /(?:^|;)\s*script-src\s+([^;]+)/.exec(policy)?.[1]?.split(/\s+/) ?? [];
+  const scripts = /(?:^|;)\s*script-src\s+([^;]+)/i.exec(policy)?.[1]?.split(/\s+/) ?? [];
   // The attribute parser must account for every script start tag; anything it cannot parse
   // would otherwise go unhashed and unchecked.
   const starts = html.match(/<script\b/gi)?.length ?? 0;
@@ -36,13 +36,17 @@ export function assertCspHashes(html) {
   if (starts !== closed) throw new Error("Unparseable script element");
   // Hashes lock inline script; these keywords would reopen eval or inline script whatever
   // the hashes say. CSP names and keywords are case-insensitive, and every occurrence of a
-  // script directive is checked (fail closed, though browsers honour only the first).
+  // script directive is checked (fail closed, though browsers honour only the first), as is
+  // default-src, the fallback whenever a script directive is absent.
   for (const [, directive, value] of policy.matchAll(
-    /(?:^|;)\s*(script-src(?:-elem|-attr)?)\s+([^;]+)/gi,
+    /(?:^|;)\s*(script-src(?:-elem|-attr)?|default-src)\s+([^;]+)/gi,
   )) {
     if (value.split(/\s+/).some((source) => unsafeScriptKeywords.has(source.toLowerCase())))
       throw new Error(`Unsafe script keyword in ${directive.toLowerCase()}`);
   }
+  // addCsp emits exactly one script-src; without it scripts fall back to default-src unhashed.
+  if (policy.match(/(?:^|;)\s*script-src\s/gi)?.length !== 1)
+    throw new Error("Native CSP needs exactly one script-src");
   for (const body of inlineBodies(html, "script")) {
     if (!scripts.includes(hash(body))) throw new Error("Missing inline-script CSP hash");
   }

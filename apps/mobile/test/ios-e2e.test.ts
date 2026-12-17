@@ -246,6 +246,8 @@ describe("iOS host driver verdict and cleanup", () => {
     missing = false,
     cleanupFails = false,
     debug = false,
+    now,
+    attemptMs = [25 * 60 * 1000, 25 * 60 * 1000],
   }: {
     xcodeFails?: boolean;
     launchTimeouts?: number;
@@ -253,8 +255,12 @@ describe("iOS host driver verdict and cleanup", () => {
     missing?: boolean;
     cleanupFails?: boolean;
     debug?: boolean;
+    now?: () => number;
+    attemptMs?: number[];
   } = {}) {
     let launches = 0;
+    let builds = 0;
+    const log = vi.fn();
     const close = vi.fn(async () => {
       if (cleanupFails) throw new Error("close failed");
       return [];
@@ -262,7 +268,7 @@ describe("iOS host driver verdict and cleanup", () => {
     const startServer = vi.fn(async () => ({ suiteOrigin: suite, foreignOrigin: foreign, close }));
     const run = vi.fn(async (binary: string, args: string[], timeout?: number) => {
       if (binary === "xcodebuild") {
-        expect(timeout).toBe(25 * 60 * 1000);
+        expect(timeout).toBe(attemptMs[builds++]);
         expect(args).toContain(
           "-only-testing:AppUITests/FixtureTests/testFixtureAndForeignNavigation",
         );
@@ -293,10 +299,10 @@ describe("iOS host driver verdict and cleanup", () => {
       }
       return output();
     });
-    const report = await runIOS({ destination, artifacts: directory, run, startServer });
+    const report = await runIOS({ destination, artifacts: directory, run, startServer, now, log });
     expect(close).toHaveBeenCalledOnce();
     expect(JSON.parse(await readFile(join(directory, "report-ios.json"), "utf8"))).toEqual(report);
-    return { report, run };
+    return { report, run, log };
   }
   test("passes only complete fixture and navigation evidence", async () => {
     const { report } = await scenario();
@@ -330,6 +336,7 @@ describe("iOS host driver verdict and cleanup", () => {
     expect(once.report).not.toHaveProperty("xcodebuildError");
     const builds = once.run.mock.calls.filter(([binary]) => binary === "xcodebuild");
     expect(builds).toHaveLength(2);
+    expect(once.log).toHaveBeenCalledWith(expect.stringMatching(/^::warning::.*rerunning once/));
     const twice = await scenario({ launchTimeouts: 2 });
     expect(twice.report.status).toBe("failed");
     expect(twice.run.mock.calls.filter(([binary]) => binary === "xcodebuild")).toHaveLength(2);
@@ -338,6 +345,33 @@ describe("iOS host driver verdict and cleanup", () => {
     const failed = await scenario({ xcodeFails: true });
     expect(failed.run.mock.calls.filter(([binary]) => binary === "xcodebuild")).toHaveLength(1);
     expect(failed.report).not.toHaveProperty("launchRetry");
+  });
+  test("a rerun gets only what is left of the 30-minute budget, and none under 5 minutes", async () => {
+    const minute = 60 * 1000;
+    const clock = (times: number[]) => {
+      let i = 0;
+      return () => times[Math.min(i++, times.length - 1)] ?? 0;
+    };
+    // Start, first attempt (25 min left capped), after a 20-minute first attempt: 10 left.
+    const short = await scenario({
+      launchTimeouts: 1,
+      now: clock([0, 0, 20 * minute, 20 * minute]),
+      attemptMs: [25 * minute, 10 * minute],
+    });
+    expect(short.report.status).toBe("passed");
+    expect(short.report).toHaveProperty("launchRetry");
+    // A 26-minute first attempt leaves 4 minutes: no rerun, a warning, and the failure stands.
+    const late = await scenario({
+      launchTimeouts: 1,
+      now: clock([0, 0, 26 * minute]),
+      attemptMs: [25 * minute],
+    });
+    expect(late.report.status).toBe("failed");
+    expect(late.report).not.toHaveProperty("launchRetry");
+    expect(late.run.mock.calls.filter(([binary]) => binary === "xcodebuild")).toHaveLength(1);
+    expect(late.log).toHaveBeenCalledWith(
+      expect.stringMatching(/^::warning::.*too little to rerun/),
+    );
   });
   test("recognises only XCUITest's own launch timeout", () => {
     expect(

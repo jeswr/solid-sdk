@@ -90,6 +90,30 @@ public final class BundledServer {
             && (decodedPath.startsWith(NATIVE_FILE_PREFIX) || decodedPath.startsWith(NATIVE_CONTENT_PREFIX));
     }
 
+    /** What the shell does with a request that may name a device file. */
+    public enum NativeFileAction {
+        /** Not a device file at a local origin: handle it as any other request. */
+        NONE,
+        /** A document (main frame or frame navigation): refused in both modes. */
+        REFUSE,
+        /** Bundled mode: served only as sandboxed media (E5). */
+        SANDBOX,
+        /** Remote mode: a subresource, left to Capacitor's local server as before. */
+        PASS,
+    }
+
+    /**
+     * Device files are never a document, whichever mode the shell runs in: in remote mode a
+     * document at {@code /_capacitor_content_/<authority>/x.html} would commit another app's
+     * content provider at the suite origin, bridge and all (sst-gths review finding 1).
+     */
+    public static NativeFileAction nativeFileAction(String decodedPath, boolean localOrigin, boolean bundledMode,
+            boolean document) {
+        if (!localOrigin || !isNativeFilePath(decodedPath)) return NativeFileAction.NONE;
+        if (document) return NativeFileAction.REFUSE;
+        return bundledMode ? NativeFileAction.SANDBOX : NativeFileAction.PASS;
+    }
+
     /**
      * Device files are served only as images, audio or video (E5); everything else is refused.
      * SVG is a document format that can carry script, so it is refused too.
