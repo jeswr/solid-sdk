@@ -2,7 +2,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6.2 Sol
-import { formatMoney } from "@jeswr/agent-consent";
+import { formatMoney, toMinor } from "@jeswr/agent-consent";
 import type { OwnerApproval } from "@jeswr/agent-reference/host";
 import { decodeJwt, decodeProtectedHeader } from "jose";
 import type { EngineHost, MandateDrafts, PrincipalAsk } from "./host/host.js";
@@ -45,6 +45,18 @@ export { AGENT_NAME, PERSONAS, PRINCIPAL, SIGN_INS } from "./presentation.js";
 export type { Authorize, SpendingLimit };
 export type MandateRuleView = ReturnType<EngineHost["mandateRules"]>[number];
 export type LimitView = SpendingMeter & { label: string; summary: string };
+/**
+ * A recorded major-unit amount for display, converted with agent-consent's ISO 4217 table.
+ * A code without an ISO 4217 minor unit is shown as recorded rather than guessed.
+ */
+export function amountText(amount: number, currency: string): string {
+  try {
+    return formatMoney({ currency, minor: toMinor(amount, currency) });
+  } catch {
+    return `${amount} ${currency}`;
+  }
+}
+
 type LimitOption = NonNullable<ReturnType<EngineHost["limitOption"]>>;
 type ChatChange = (chat: SavedChat) => Partial<SavedChat> | undefined;
 interface ChatContext {
@@ -688,7 +700,7 @@ export class Engine {
       if (typeof amount === "number" && typeof currency === "string")
         facts.push({
           label: "Amount",
-          value: formatMoney({ currency, minor: Math.round(amount * 100) }),
+          value: amountText(amount, currency),
         });
       if (ask.kind === "approval" && ask.disclosure) {
         if (ask.intent.purpose) facts.push({ label: "Purpose", value: ask.intent.purpose });
@@ -1187,7 +1199,7 @@ export class Engine {
     if (result.status !== "decided") return;
     const { decision, sent } = result;
     const party = this.#getHost().partyName(decision.lender);
-    const headline = `Decision in principle: up to ${formatMoney({ minor: decision.amount * 100, currency: decision.currency })}`;
+    const headline = `Decision in principle: up to ${amountText(decision.amount, decision.currency)}`;
     const entry = this.#newActivity({
       outcome: "go",
       filter: "shared",

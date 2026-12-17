@@ -1,7 +1,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6.2 Sol
-import { money } from "@jeswr/agent-consent";
+import { money, toMajor } from "@jeswr/agent-consent";
 import type { CoreTools } from "./host/tools.js";
 
 type Text = { role: "user" | "assistant"; content: string };
@@ -186,7 +186,10 @@ export function liveCore(sample: SampleFn): Core {
             normalized.variant as string | undefined,
           );
         if (tool.name === "search_products" && normalized.max_price_usd !== undefined)
-          normalized.max_price_usd = money(normalized.max_price_usd as number, "USD").minor / 100;
+          normalized.max_price_usd = toMajor(
+            money(normalized.max_price_usd as number, "USD").minor,
+            "USD",
+          );
         return dispatch(JSON.stringify([tool.name, normalized]), () => tool.execute(normalized));
       },
     }));

@@ -38,8 +38,13 @@ catalogue spec alone: run `python3 scripts/use-cases.src.py` to regenerate
 `docs/specs/agent/35-use-cases.md` as well. The bundler requires every runnable
 reference path in the explorer index, recordings and catalogue, and refuses an
 indexed path the reference no longer runs unless its recording is a development
-fixture. It compares the restored events with the corresponding reference
-outline before writing a bundle. The explorer's gate depends on
+fixture. The import records the sha-256 of each source trace and linked table in
+`data/scenario-runs.json`; the bundler hashes the reference's traces and refuses a
+recording whose source changed since it was imported (re-import with the command
+above), then compares the restored events with the corresponding reference outline
+before writing a bundle. It also refuses an empty reference manifest (test fixtures set
+`AX_ALLOW_EMPTY_REFERENCE=1`), fixture recordings in a public build (`AX_PUBLIC=1`), and
+catalogue runs with no recording. The explorer's gate depends on
 `@jeswr/agent-reference`, so a reference change runs these checks before it merges.
 
 The explorer copy replaces attachment base64 `bytes` longer than 2 KB (2048 bytes)

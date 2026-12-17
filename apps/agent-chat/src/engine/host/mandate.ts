@@ -1,6 +1,6 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06e-b)
-import { isMoney, periodEnd } from "@jeswr/agent-consent";
+import { isMoney, periodEnd, toMajor, toMinor } from "@jeswr/agent-consent";
 import type { OwnerMandate, RuntimeState } from "@jeswr/agent-reference/host";
 import type { SpendingLimit, SpendingMeter } from "./tools.js";
 
@@ -54,8 +54,8 @@ export function spendingRule(limit: SpendingLimit): Rule {
     ],
     limit: {
       currency,
-      perAction: (cap?.minor ?? minor) / 100,
-      perPeriod: limit.kind === "monthly" ? minor / 100 : UNBOUNDED_MONTH,
+      perAction: toMajor(cap?.minor ?? minor, currency),
+      perPeriod: limit.kind === "monthly" ? toMajor(minor, currency) : UNBOUNDED_MONTH,
       period: "calendar-month",
     },
   });
@@ -75,9 +75,22 @@ export function spendingLimit(rule: Rule): SpendingLimit | undefined {
   )
     return undefined;
   const amount = (major: number) => ({
-    minor: Math.round(major * 100),
+    minor: toMinor(major, limit.currency),
     currency: limit.currency,
   });
+  try {
+    return readLimit(recipient, limit, amount);
+  } catch {
+    // An unknown currency or an amount outside the supported range is no store limit.
+    return undefined;
+  }
+}
+
+function readLimit(
+  recipient: string,
+  limit: NonNullable<PaymentRule["limit"]>,
+  amount: (major: number) => SpendingLimit["limit"],
+): SpendingLimit {
   if (limit.perPeriod === UNBOUNDED_MONTH)
     return { store: recipient, kind: "per-purchase", limit: amount(limit.perAction) };
   return {

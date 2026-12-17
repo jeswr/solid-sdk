@@ -10,7 +10,7 @@
  * Inputs are already verified: spending rules and approvals come from records whose device
  * signatures the caller checked (signing.ts), never from the model or a counterparty.
  */
-import { formatMoney, isMoney, MAX_MINOR, type Money } from "./money.js";
+import { formatMoney, isMoney, type Money, maxMinor } from "./money.js";
 import { checkSpend, type SpendCheck, type SpendRecord } from "./spend.js";
 import { describeRule, exceededLimit } from "./summary.js";
 import type {
@@ -110,6 +110,7 @@ function recipientStep(action: ProposedAction, approved: boolean): Step {
 /** Reconcile the whole purchase before trusting its declared total for any authority. */
 function purchaseAmountError(action: PurchaseAction): string | undefined {
   if (!isMoney(action.total)) return "The purchase total is not a valid amount.";
+  const max = maxMinor(action.total.currency);
   let minor = 0;
   for (const item of action.items) {
     if (!isMoney(item.price)) return "Every item must have a valid non-negative price.";
@@ -118,7 +119,7 @@ function purchaseAmountError(action: PurchaseAction): string | undefined {
     if (item.price.currency !== action.total.currency)
       return "Item prices and the total must use the same currency.";
     // Check the remaining capacity before multiplying or adding, so arithmetic stays exact.
-    if (item.price.minor > Math.floor((MAX_MINOR - minor) / item.qty))
+    if (item.price.minor > Math.floor((max - minor) / item.qty))
       return "The items and fees exceed the maximum supported purchase amount.";
     minor += item.price.minor * item.qty;
   }
@@ -126,7 +127,7 @@ function purchaseAmountError(action: PurchaseAction): string | undefined {
     if (!isMoney(fee.amount)) return "Every fee must be a valid non-negative amount.";
     if (fee.amount.currency !== action.total.currency)
       return "Fees and the total must use the same currency.";
-    if (fee.amount.minor > MAX_MINOR - minor)
+    if (fee.amount.minor > max - minor)
       return "The items and fees exceed the maximum supported purchase amount.";
     minor += fee.amount.minor;
   }
