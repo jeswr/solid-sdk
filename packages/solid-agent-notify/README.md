@@ -46,12 +46,17 @@ reference the activity relative to the stored notification URL; no remote contex
 second 415 is returned with its status.
 Discovery follows at most three same-origin redirects of the WebID document (for example
 `/alice` to `/alice/profile/card`): each hop is a fresh request through the same guarded transport.
+The hop uses the guard's sanitised `Location`, so its query is dropped; a malformed or non-HTTP(S)
+`Location` is not followed.
 Cross-origin hops, port or scheme changes and browser opaque redirects (which carry no `Location`)
 stay refused. Recipient inboxes must use port 443; a recipient whose inbox listens on another
 port cannot be notified (the guard's production port gate is deliberately not loosened for
-foreign hosts). When the sender passes `ownStorageRoots`, another agent's inbox inside them is
-refused as `invalid-target`, so a recipient's profile cannot make the sender write into its own
-pod; notifying oneself is unaffected.
+foreign hosts). When the sender passes `ownStorageRoots`, another agent's inbox that may lie inside
+them is refused as `invalid-target`; notifying oneself is unaffected. The comparison is a
+deny-list and refuses on doubt: unreserved percent-escapes (`%61` for `a`) are decoded and
+repeated slashes merged on both sides, an inbox on a storage origin whose path holds an encoded
+`/` or `\` (`%2F`, `%5C`) is refused, and an unparseable root refuses every inbox. It covers
+the roots the sender passes; a storage the sender does not list is not protected.
 The session `webId` binds the actor; mismatches return `invalid-actor`. Non-HTTPS optional
 object/target links are omitted. Reasons are `no-inbox`, `forbidden` (inbox 401/403),
 `lws-no-ldn`, `invalid-target`, `profile-unreadable`, and `network`. HTTP failures retain `status`.

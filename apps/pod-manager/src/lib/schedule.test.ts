@@ -414,6 +414,12 @@ describe("aggregatePollRsvps — organiser-side loop closure", () => {
       "https://9.9.9.9/schedule-responses/r.ttl",
       "https://9.9.9.8/schedule-responses/r.ttl",
     ],
+    [
+      "a path layout with an encoded delimiter (dec16 review L5)",
+      "https://9.9.9.9/dan/profile/card#me",
+      "https://9.9.9.9/dan/schedule-responses/r.ttl",
+      "https://9.9.9.9/dan/..%2Fmallory/schedule-responses/r.ttl",
+    ],
   ])("without readable storage, binds to the <pod>/profile/card container in %s (int10 615-F9)", async (_layout, actor, own, forged) => {
     const requested: string[] = [];
     const fetchImpl = vi.fn(async (input: RequestInfo | URL) => {
