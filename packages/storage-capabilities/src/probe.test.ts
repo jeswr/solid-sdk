@@ -185,6 +185,55 @@ describe("probe: rel=acl classification", () => {
     });
   });
 
+  test.each([
+    ["a 404", `<.acl>; rel="acl"`, { status: 404 }],
+    ["a 500", `<.acl>; rel="acl"`, { status: 500 }],
+    ["a redirect", `<.acl>; rel="acl"`, { status: 302, headers: { location: `${ROOT}x` } }],
+    ["a transport failure", `<.acl>; rel="acl"`, new TypeError("offline")],
+    ["another origin", `<https://other.example/alice/.acl>; rel="acl"`, { status: 200 }],
+  ] as const)("an unverified target (%s) of a link only HEAD supplied is dropped: OPTIONS decides", async (_label, link, reply) => {
+    // dec16 delta N2: before the supplementary HEAD, an OPTIONS without access link or WAC-Allow
+    // read as unknown. A HEAD link whose target could not be checked must not turn that into WAC.
+    const { fetch } = server({
+      [`OPTIONS ${ROOT}`]: { status: 204, headers: { "accept-patch": "text/n3" } },
+      [`HEAD ${ROOT}`]: { status: 200, headers: { link } },
+      [`HEAD ${ROOT}.acl`]: reply,
+    });
+    const result = await probe(ROOT, fetch);
+    expect(result.aclLink).toBeUndefined();
+    expect(result.aclLinkType).toBeUndefined();
+    expect(result.acceptPatch).toEqual(["text/n3"]);
+    expect(result.evidence.map(({ header }) => header.toLowerCase())).toEqual(["accept-patch"]);
+    expect(deriveFeatures(solidRoot(), result).accessControl).toEqual({
+      state: "unknown",
+      evidence: "header:none",
+      detail: { model: "none" },
+    });
+  });
+
+  test("CSS 7.2 ACP whose ACR HEAD fails is unknown, never WAC", async () => {
+    const { fetch, calls } = server({
+      [`OPTIONS ${ROOT}`]: { status: 204 },
+      [`HEAD ${ROOT}`]: { status: 200, headers: { link: RootLinks(".acr") } },
+      [`HEAD ${ROOT}.acr`]: { status: 503 },
+    });
+    const result = await probe(ROOT, fetch);
+    expect(calls).toEqual([`OPTIONS ${ROOT}`, `HEAD ${ROOT}`, `HEAD ${ROOT}.acr`]);
+    expect(result.aclLink).toBeUndefined();
+    expect(deriveFeatures(solidRoot(), result).accessControl.state).toBe("unknown");
+  });
+
+  test("a link only HEAD supplied stays when OPTIONS WAC-Allow already decides WAC", async () => {
+    const { fetch } = server({
+      [`OPTIONS ${ROOT}`]: { status: 204, headers: { "wac-allow": 'user="read",public=""' } },
+      [`HEAD ${ROOT}`]: { status: 200, headers: { link: `<.acl>; rel="acl"` } },
+      [`HEAD ${ROOT}.acl`]: { status: 500 },
+    });
+    const result = await probe(ROOT, fetch);
+    expect(result).toMatchObject({ aclLink: `${ROOT}.acl`, aclLinkType: "unverified" });
+    expect(deriveFeatures(solidRoot(), result).accessControl.detail.model).toBe("wac");
+  });
+
   test("an ACR type link anchored elsewhere does not make the target an ACR", async () => {
     const { fetch } = server({
       [`OPTIONS ${ROOT}`]: { status: 204, headers: { link: `<.acl>; rel="acl"` } },

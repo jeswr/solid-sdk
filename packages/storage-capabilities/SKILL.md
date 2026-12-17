@@ -175,6 +175,9 @@ transport failure, other status such as 404/405/5xx). Several distinct `rel="acl
 `ambiguous` and nothing is requested. The classification only adds certainty: feature derivation
 reads `acr` as ACP, `ambiguous` as `unknown` (WAC-Allow does not settle it), and `acl`,
 `unverified` or no classification as WAC, exactly as a `rel="acl"` link read before sst-2c9b.
+Exception: a link only the supplementary HEAD supplied (OPTIONS had no access link and no
+WAC-Allow) is dropped when `unverified`, so OPTIONS decides (`unknown`); the probe, and so that
+`unknown`, is cached with the description until it expires.
 ACP is never derived without the ACR type link or an `acp:accessControl` link. Parsed-cache
 version 4 drops probes cached before this classification.
 
