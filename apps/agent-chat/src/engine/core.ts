@@ -216,9 +216,11 @@ export function liveCore(sample: SampleFn, testReal = false): Core {
       },
     );
     try {
-      const system = shoppingOnly
-        ? `${SYSTEM} This is test mode with testnet money only. Mortgage and lender tools are unavailable. The test shop accepts Base Sepolia USDC. Describe a purchase as settled only after the payment tool confirms it.`
-        : SYSTEM;
+      // The test-real prompt is compiled only into real-mode builds, never the public bundle.
+      const system =
+        import.meta.env.MODE === "real" && shoppingOnly
+          ? `${SYSTEM} This is test mode with testnet money only. Mortgage and lender tools are unavailable. The test shop accepts Base Sepolia USDC. Describe a purchase as settled only after the payment tool confirms it.`
+          : SYSTEM;
       const result = await sample(
         [{ role: "user", content: system }, ...context.history, { role: "user", content: text }],
         { tools: [...offered, proposed], cache: false, ...(shoppingOnly ? { signal } : {}) },
