@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
@@ -65,4 +66,4 @@ it("confines environment access to the Node-only VeSync credentials and CLI vaul
     "VESYNC_EMAIL",
     "VESYNC_PASSWORD",
   ]);
-});
+}, 30_000); // Parses every source file's AST: CPU-bound, past 5 s on a loaded CI runner under coverage.
