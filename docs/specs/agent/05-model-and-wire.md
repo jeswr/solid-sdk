@@ -4,7 +4,15 @@
 <!-- AUTHORED-BY Claude Fable 5.2 -->
 # The model and the wire
 
-Draft 0.2, 14 December 2026. Normative.
+Draft 0.1, 13 November 2026. Normative.
+
+Revised 14 December 2026, and 17 December 2026: the section "Reading a document" gives the
+stages of reading and their error precedence, and how the remaining integrity checks follow
+them (CORE-IN-2a); MW-13 says when each limit applies; MW-18 lists the structured documents,
+and MW-18a gives the digest of content that is not one, with three test vectors; a public
+request carries its context in the document; the `describe` example is rewritten in the
+published message context. The draft number is unchanged, as for the other documents revised
+on those dates.
 
 **Question: what, exactly, is a message made of, and does every part of the agent read it
 the same way?**
@@ -147,6 +155,11 @@ the checks of CORE-E-1a, in the order of precedence that clause gives, and stage
 on stage 4 alone. Every other stage applies unchanged: the limits, the pinned contexts,
 the defined names and the shape of the root for its kind. A document with no proof that
 is not a public request fails at stage 5 or 7 with `unsigned-not-allowed`.
+
+The table covers reading. The other integrity checks of a message, its audience, its time
+window and its replay key, come after the proof, in the order CORE-IN-2a of
+[Answerable Decision Semantics](06-decision-semantics.md) gives: audience, then time
+window, then replay key.
 
 - **MW-10. Pinned contexts only.** The reader accepts a fixed list of contexts: this
   design's, Verifiable Credentials 2.0, Data Integrity, and the ODRL terms it uses. Each

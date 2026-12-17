@@ -37,7 +37,7 @@
         "mortgage-core--transport-direct-http-live.json"
       ],
       "reasons": [],
-      "note": "Runs of all nine required scenarios equal their published baseline outlines and mortgage-core also runs over live direct HTTP, which is partial evidence for the engine part only: the expectations are not independently reviewed, no test applies the ordering assertion or the outcome table, mortgage-main--baseline breaks the ordering assertion, the nine traces record two commits, and no test or trace shows that ordinary ledger entries are signed as the local-ledger profile requires."
+      "note": "Runs of all nine required scenarios equal their published baseline outlines and mortgage-core also runs over live direct HTTP, which is partial evidence for the engine part only: the expectations are not independently reviewed, no test applies the ordering assertion or the outcome table, mortgage-main--baseline breaks the ordering assertion, the nine traces record one commit that no claim binds to their digests (CF-12a), which configuration the nine are required under is open (30-profile-mortgage.md, first open question), and no test or trace shows that ordinary ledger entries are signed as the local-ledger profile requires."
     },
     {
       "id": "BL-2",
@@ -214,7 +214,7 @@
       "tests": ["test/anonymous.test.ts", "test/runtime-graph-ingress.test.ts"],
       "traces": ["mortgage-main--baseline.json", "mortgage-main--identity-anonymous.json"],
       "reasons": [],
-      "note": "The public read configuration lists describe and invoke as the kinds that may arrive without a proof and the baseline lists none, but the published configuration description does not state the list, the integrity result is recorded as intact because the pinned registry and context lack unsigned-public-request, and the direct-http binding rejects every message without a proof."
+      "note": "The public read configuration lists describe and invoke as the kinds that may arrive without a proof and the baseline lists none, but the published configuration description does not state the list, the integrity result is recorded as intact because the registry version public-read/0.1 pins lacks unsigned-public-request (a recorded Pass code needs no message context), and the direct-http binding rejects every message without a proof."
     }
   ]
 }

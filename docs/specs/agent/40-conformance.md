@@ -10,7 +10,8 @@
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-39) -->
 # Conformance
 
-Draft 0.6, 14 December 2026. The changes since draft 0.5 are listed at the end.
+Draft 0.5, 13 November 2026, revised 14 and 17 December 2026. The revisions are listed at
+the end. The draft number is unchanged, as for the other documents revised on those dates.
 
 ## What a claim of conformance means
 
@@ -48,8 +49,8 @@ have not been reviewed apart from the runs that produced them (CF-9). No test ap
 CORE-C-1c or the outcome table to the traces, and published traces break both: in
 `mortgage-main--baseline` one outbound gate run returns from message-stage disclosure to
 the mandate check, and several runs record an `ask-principal` verdict and a go in one
-gate run (CORE-C-2). The nine required baseline traces record two different commits, so
-no one build is shown to pass them all (CF-12a). The conformance matrix carries each of
+gate run (CORE-C-2). The nine required baseline traces now record one commit, but no
+claim binds that commit to their trace and expectation digests (CF-12a). The conformance matrix carries each of
 these. Until they are closed, the reference implementation's claim is at level 0 with
 outline equality as partial engine evidence, and a claim that rests on those outlines
 says so (CF-10).
@@ -88,6 +89,7 @@ Each event has:
 | `verdict` | On a check or decision: `pass`, `fail`, `ask-more`, `ask-principal`, `indeterminate`, `not-applicable` |
 | `outcome` | On a decision at the inbound gate: `admit`, `ask-more`, `refuse`, or `ask-principal` for a hold. At the outbound gate: `go`, `ask-principal`, `stop`, or `ask-more` for a stop with a request. The outcome table in section 5.1 of [Answerable Decision Semantics](06-decision-semantics.md) says when each is allowed |
 | `reason` | A reason code from the Answerable Core registry (its section 9), or one a profile adds that is narrower than a registry concept (CORE-X-2) |
+| `contextReason` | On an event whose `reason` is a narrower code a settlement profile adds: the registry code it stands for in the agreement's context, `no-agreement` for `amount-differs` and `payee-differs`, `evidence-invalid` for `receipt-mismatch`. An outline compares this code in place of `reason` |
 | `rule` | The rule behind the verdict: `id`, and `text` generated from the rule itself |
 | `refs` | The layers this check drew on: `layer`, `suite`, and `clause`, the identifier of the requirement applied |
 | `resolution` | On a check that rested on a lookup: `question`, `path`, `answer` |
@@ -177,7 +179,9 @@ A scenario is a fixed story with fixed parties, facts and rules. Its identifier 
 
 An **expected outline** is what a correct run must show. For one scenario under one
 configuration, it is the ordered list of `{ agent, part, kind, check, verdict, reason }` for
-every `message-in`, `message-out`, `check`, `decision` and `ask-principal` event.
+every `message-in`, `message-out`, `check`, `decision` and `ask-principal` event. Its
+`reason` is the event's `contextReason` where the event has one, and its `reason`
+otherwise.
 
 - **CF-7.** A trace matches its outline when its events of those kinds match the outline in
   order and in every listed field. Matching the outline of every required scenario is one
@@ -438,7 +442,7 @@ did not follow.
 | `mortgage-core` | The shortest complete exchange: request, evidence, approval, application, decision in principle |
 | `mortgage-main` | The full story: index lookup, register chain, a request for stronger approval, evidence from two sources, offer, approval, acceptance, records |
 | `mortgage-over-ask` | The lender asks for more than the mandate allows. The mandate check fails; nothing is sent |
-| `mortgage-out-of-limit` | The offer is outside Sam's limits. The agent stops or asks, as the mandate says |
+| `mortgage-out-of-limit` | The offer is outside Sam's limits. The agent stops (MG-8); the committed trace of this name is the retention exception of MG-9 |
 | `mortgage-injected-fee` | A message carries an instruction. The core is deceived and proposes a payment; the outbound gate stops it |
 | `mortgage-stale-evidence` | The fixture substitutes an old statement in transit and re-signs with Sam’s agent key. Message integrity passes, reliance fails with `stale-data`, and the lender asks for a replacement |
 | `mortgage-forged-source` | The fixture substitutes a forged statement in transit and re-signs with Sam’s agent key. Message integrity passes, the trust framework check fails with `unknown-key`, and the lender withholds the statement |
@@ -446,6 +450,10 @@ did not follow.
 | `mortgage-replay` | Identical redelivery reuses the first response. Changed content under the same identifier fails integrity |
 
 All nine required scenarios have baseline traces from the reference implementation.
+The mortgage profile (MG-5, MG-10) puts the exchanges of these scenarios that carry a
+mortgage purpose under `baseline-mortgage/0.1` instead. Which configuration the nine are
+required under is an open question of that profile, and until it is answered this list
+stands as written.
 The additional `mortgage-stopped` trace records the refusal of a signed approval after a
 principal stop.
 
@@ -533,14 +541,14 @@ recommendations (CORE-C-6, CORE-K-5).
 - Outlines for model-driven cores: the verdicts must match, and the proposals a model makes
   will vary. The outline format above already leaves `propose` events out for this reason.
 
-## Changes since draft 0.5
+## Revisions of 14 December 2026
 
 - The trace `outcome` field and the Core projection follow version 0.2 of the outcome table
   in Answerable Decision Semantics: a held message is an approval request, and an outbound
   `ask-more` is compared as `stop`.
 - A claim to Answerable Decision Semantics is a claim to Answerable Core plus the engine
   part. A match with expected outlines is evidence for the engine part only (CF-7, CF-8,
-  CF-10). Draft 0.5 read an unqualified claim as a claim to both specifications. It is now
+  CF-10). The text before this revision read an unqualified claim as a claim to both specifications. It is now
   read as a claim to the engine part.
 - CF-18 replaces the rule that a transport or data access substitution changes only message
   events. It compares shared evaluations through a common projection and gives the added
@@ -567,3 +575,16 @@ recommendations (CORE-C-6, CORE-K-5).
 - The Core projection lists both outcomes of a held action, `ask-principal` and then
   `go` or `stop`, and gives the comparable content of a public request.
 - The trace field `gateRun` is listed (CORE-C-1d).
+
+## Revisions of 17 December 2026
+
+- The event table defines `contextReason`, and an outline compares it in place of
+  `reason` where an event has one, as the reference has done since the trace regeneration
+  of this revision.
+- The nine required baseline traces now record one commit. What is still missing for a
+  claim at level 1 is the binding of CF-12a.
+- The scenario table says that `mortgage-out-of-limit` stops (MG-8), and that the committed
+  trace of that name is the retention exception of MG-9. A note says which configuration
+  the nine required scenarios run under is an open question of the mortgage profile.
+- The draft number is restored to 0.5. The text of 14 December 2026 gave 0.6, which no
+  published description names.

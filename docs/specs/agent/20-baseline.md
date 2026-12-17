@@ -6,7 +6,14 @@
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-34b) -->
 # Baseline configuration
 
-Draft 0.6, 14 December 2026.
+Draft 0.5, 13 November 2026.
+
+Revised 14 December 2026, and 17 December 2026: the identity row and the limit on
+unlinkability say that a party is named by a web address and its key by a thumbprint, as the
+`pinned-key` section says; a query under `public-read/0.1` is a public catalogue query
+(DA-18); BL-14 states which requests `public-read/0.1` lets travel without a proof and its
+two known gaps. None of this changes what `baseline/0.1` or `public-read/0.1` selects. The
+draft number is unchanged, as for the other documents revised on those dates.
 
 ## Why there is a baseline
 
@@ -69,9 +76,10 @@ service answers it only from what its description offers to everyone (DA-18).
   baseline configuration lists no
   kind: under `baseline/0.1` every message carries a proof.
   Two things about `public-read/0.1` are known gaps, and a claim under it says so
-  (CF-10). The registry and the message context it pins do not define
-  `unsigned-public-request`, so the recording rule of CORE-E-1a cannot be met under this
-  version. The code is to be pinned by `public-read/0.2`, and `public-read/0.1` is not
+  (CF-10). The registry version it pins does not list `unsigned-public-request`, so the
+  recording rule of CORE-E-1a cannot be met under this version. The code is recorded and
+  never sent, so it needs no new message context; it is to be pinned through the next
+  registry version by `public-read/0.2`, and `public-read/0.1` is not
   edited (Answerable Core, section 9). And the `direct-http` binding of the reference
   implementation rejects every message without a proof, so it does not yet carry a
   public request.

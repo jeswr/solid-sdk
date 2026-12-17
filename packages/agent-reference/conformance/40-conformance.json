@@ -105,7 +105,7 @@
         "mortgage-claim--baseline.json"
       ],
       "reasons": [],
-      "note": "The runner compares the ordered projected events of a baseline run against the expected outline and fails on drift, but a run under an alternative configuration does not fail on drift (src/engine/run.ts), and the comparison covers the engine part only."
+      "note": "The runner compares the ordered projected events of every runnable default or alternative path with its committed outline and fails on drift (src/engine/run.ts, scripts/run-scenarios.mjs; #885 is in the same train), and an outline entry's reason is the event's contextReason where it has one (a settlement refusal compares as no-agreement or evidence-invalid, src/trace/types.ts), which the field list of CF-7 and the event table of section 1 now name; the comparison covers the engine part only."
     },
     {
       "id": "CF-8",
@@ -138,7 +138,7 @@
       "tests": ["test/engine.test.ts"],
       "traces": ["mortgage-main--baseline.json"],
       "reasons": [],
-      "note": "The runner compares a baseline run with its committed outline, but a run under an alternative configuration does not fail on drift, scripts/run-scenarios.mjs then writes the observed outline into outlines/ beside the expectations, 76 branch definitions in scenarios/*.json carry an empty outline array (branches 3 to 14 of scenarios/mortgage-main.json among them) while all 336 files in outlines/ are nonempty, no outline is marked as reviewed, and no Core projection is published for a claim to Answerable Core alone."
+      "note": "With #885 in the same train every runnable default or alternative path is compared with its committed outline and fails on drift, and scripts/run-scenarios.mjs writes outlines only in the explicit --record-outlines step, never for an empty outline; still not met: 75 branch definitions in scenarios/*.json carry an empty inline outline array (most branches of scenarios/mortgage-main.json among them) while all 336 files in outlines/ are nonempty, no outline is marked as reviewed apart from the run that recorded it, and no Core projection is published for a claim to Answerable Core alone."
     },
     {
       "id": "CF-10",
@@ -246,7 +246,7 @@
         "mortgage-replay--baseline.json"
       ],
       "reasons": [],
-      "note": "Startup refuses a claim whose required scenarios lack passing runs in the host manifest and the committed manifest lists passing outline comparisons for the baseline scenarios, which is partial engine evidence and not a level 1 claim, but whether a claim for a non-baseline configuration must also cover the baseline scenarios is undecided (sst-ans.96), so that behaviour stays as it is. The nine required baseline traces record two different commits, so the committed manifest does not show one build passing all of them.",
+      "note": "Startup refuses a claim whose required scenarios lack passing runs in the host manifest and the committed manifest lists passing outline comparisons for the baseline scenarios, which is partial engine evidence and not a level 1 claim, but whether a claim for a non-baseline configuration must also cover the baseline scenarios is undecided (sst-ans.96), so that behaviour stays as it is. The nine required baseline traces now record one commit (011e72a3, regenerated in this train), but no claim binds that commit to the trace and expectation digests (CF-12a).",
       "bead": "sst-ans.96"
     },
     {
@@ -256,7 +256,7 @@
       "tests": ["test/conformance-claim.test.ts"],
       "traces": [],
       "reasons": [],
-      "note": "The claim validator accepts scenario status labels only; it has no entry for each scenario, branch and configuration and checks no trace digest, expectation digest or commit, a test signs a claim that names a made-up commit, and the nine required baseline traces come from two commits."
+      "note": "The claim validator accepts scenario status labels only; it has no entry for each scenario, branch and configuration and checks no trace digest, expectation digest or commit, a test signs a claim that names a made-up commit, and although the nine required baseline traces now come from one commit, nothing binds a claim to it."
     },
     {
       "id": "CF-18",
@@ -268,7 +268,7 @@
         "mortgage-main--baseline.json"
       ],
       "reasons": [],
-      "note": "The runner stamps the events a configuration adds, compares the unfed checks of the shared events with the baseline in order and judges each added segment on its own, but the added segments have no separately published outline or segment identifier, the by-reference trace has no outbound run for the request to the pod, branches that exist only under an alternative configuration have no declared shared prefix, and a run under an alternative configuration does not fail on outline drift."
+      "note": "The runner stamps the events a configuration adds, compares the unfed checks of the shared events with the baseline in order and judges each added segment on its own, but the added segments have no separately published outline or segment identifier, the by-reference trace has no outbound run for the request to the pod, branches that exist only under an alternative configuration have no declared shared prefix (a run under an alternative configuration now fails on outline drift, with #885 in the same train)."
     }
   ]
 }

@@ -11,6 +11,10 @@ status answer must be, and `mandate-signed` and `mandate-credential` say what a 
 answer is. The draft number is unchanged because the published profile versions are
 pinned to it.
 
+Revised 17 December 2026: the changes of 15 December 2026 to `mandate-signed` and
+`mandate-credential` are version 0.2 of each profile, as each section now says. Version 0.1,
+the pinned text, is unchanged.
+
 **Question: may this agent do this for this person?**
 
 ## What this layer decides
@@ -81,6 +85,12 @@ step-up authorization.
 
 ### `mandate-signed`
 
+*Versions.* The form of a status answer, and the rule for a mandate that names no place to
+check status, added on 15 December 2026 are version 0.2 of `mandate-signed`. Version 0.1 is
+the text its registry entry pins (`ans:definedAt`), and it is unchanged (CORE-L-15): a
+configuration that selects version 0.1 is not bound by them. Version 0.2 has no description
+in the registry on 17 December 2026, so it cannot yet be selected.
+
 The mandate is an ODRL policy, signed as a JWS with a key the principal controls. It names
 the agent by its key thumbprint (AU-3), lists permissions and prohibitions, and marks the
 actions that need approval first. It has a start and an end.
@@ -132,6 +142,12 @@ want a lender to see that the agent may also deal with other lenders needs one m
 relationship, or the credential profile with selective disclosure.
 
 ### `mandate-credential`
+
+*Versions.* The form of a status answer added on 15 December 2026 is version 0.2 of
+`mandate-credential`. Version 0.1 is the text its registry entry pins (`ans:definedAt`), and
+it is unchanged (CORE-L-15): a configuration that selects version 0.1 is not bound by it.
+Version 0.2 has no description in the registry on 17 December 2026, so it cannot yet be
+selected.
 
 The same ODRL policy is the subject of a verifiable credential issued by the principal, or
 by an identity provider on the principal's instruction. Status uses a status list with

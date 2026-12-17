@@ -12,6 +12,12 @@ such an agent and the variants that fit different settings. Where it cites a req
 either specification, the requirement is in that specification and not here. An
 implementation may be built differently, as long as it meets Answerable Core's obligations.
 
+Revised 14 December 2026, and 17 December 2026: the record holds one entry per verdict, not
+per check; the disclosure and conditions of use checks give verdicts in both stages of an
+outbound evaluation; and the support part of the outbound mandate check records under
+`fitness`, or under `limits-approval` where a person's approval under RL-8 decides it
+(CORE-OUT-15). Not normative; no requirement changed.
+
 Sections 8 and 9 carry text that was once normative in Answerable Core. Its clauses keep
 their identifiers so that earlier citations still resolve. They are now recommendations.
 
@@ -108,7 +114,8 @@ of Answerable Decision Semantics). CORE-C-1c gives the order a gate run keeps.
 | Accountability | `evidence` |
 
 The support part of the outbound mandate check (CORE-OUT-15) records its verdicts under
-`fitness` at the outbound gate. Checks that a profile adds keep their own identifiers:
+`fitness` at the outbound gate, except where they turn on a person's approval under RL-8:
+those are recorded under `limits-approval`. Checks that a profile adds keep their own identifiers:
 `P1` to `P8` and `receipt` for settlement.
 
 ## 3. Where the lines are

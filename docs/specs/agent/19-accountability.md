@@ -11,6 +11,10 @@ Revised 15 December 2026 after the review of 12 December 2026: AC-4a states the 
 policy every profile needs, and `local-ledger` and `pod-mirror` apply it. The draft number
 is unchanged because the published profile versions are pinned to it.
 
+Revised 17 December 2026: the record policies added on 15 December 2026 to `local-ledger`
+and `pod-mirror` are version 0.2 of each profile, as each section now says. Version 0.1, the
+pinned text, is unchanged.
+
 **Question: what happens when something goes wrong?**
 
 ## What this layer decides
@@ -88,6 +92,12 @@ also kept and in the route to redress.
 | `reputation-post` | Public reputation | Sketch | | Research | `https://answerableagents.org/ns/profile/accountability/reputation-post` |
 
 ### `local-ledger`
+
+*Versions.* The record policy of this profile, added on 15 December 2026, is version 0.2 of
+`local-ledger`. Version 0.1 is the text its registry entry pins (`ans:definedAt`), and it is
+unchanged (CORE-L-15): a configuration that selects version 0.1 is not bound by it.
+Version 0.2 has no description in the registry on 17 December 2026, so it cannot yet be
+selected.
 
 Each agent keeps its own record. An entry holds: a sequence number, the time, the message
 or action it concerns by digest, the check, the verdict, the reason code, the clause
@@ -284,6 +294,12 @@ receipt for the acceptance carrying that digest. The fee is not in those terms. 
 not need North Bank's cooperation to show this.
 
 ### `pod-mirror`
+
+*Versions.* The record policy of this profile, added on 15 December 2026, is version 0.2 of
+`pod-mirror`. Version 0.1 is the text its registry entry pins (`ans:definedAt`), and it is
+unchanged (CORE-L-15): a configuration that selects version 0.1 is not bound by it.
+Version 0.2 has no description in the registry on 17 December 2026, so it cannot yet be
+selected.
 
 As the baseline, and each entry is also written to a pod the principal controls, at a
 provider that is separate from the agent's operator. The principal can read their record

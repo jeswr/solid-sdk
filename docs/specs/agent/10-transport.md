@@ -3,7 +3,12 @@
 <!-- AUTHORED-BY Claude Fable 5.2 -->
 # Transport
 
-Draft 0.6, 14 December 2026. Layer: plumbing.
+Draft 0.5, 13 November 2026. Layer: plumbing.
+
+Revised 14 December 2026: TR-5 says what makes a retry the same message and what a receiver
+does with it (CORE-IN-2a). The words on public requests in `direct-http` are version 0.2 of
+that profile, as its section says. The draft number is unchanged because the configurations
+and the layer versions published in the registry name it.
 
 **Question: how does a message get there?**
 
@@ -71,6 +76,12 @@ reads anything from the carriage.
 | `solid-inbox` | Solid inbox | Sketch | Solid Protocol, Linked Web Storage | Community draft, working draft | `https://answerableagents.org/ns/profile/transport/solid-inbox` |
 
 ### `direct-http`
+
+*Versions.* The words on public requests added on 14 December 2026 are version 0.2 of
+`direct-http`. Version 0.1 is the text its registry entry pins (`ans:definedAt`), and it is
+unchanged (CORE-L-15): a configuration that selects version 0.1 is not bound by them.
+Version 0.1 carries signed messages only, as the reference binding does (BL-14). Version 0.2
+has no description in the registry on 17 December 2026, so it cannot yet be selected.
 
 The sender makes an HTTPS POST to the receiver's endpoint with the message as the
 body. The message is signed, or it is a public request (CORE-M-13) where the
