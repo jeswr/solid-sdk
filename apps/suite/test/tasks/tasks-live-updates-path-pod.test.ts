@@ -102,6 +102,9 @@ describe("Tasks live updates on a path-based pod", () => {
       `HEAD ${storageUrl}`,
       `GET ${host}/.well-known/solid`,
       `OPTIONS ${storageUrl}`,
+      // The capability probe reads the root's access-control links from HEAD when OPTIONS
+      // carries none (sst-2c9b).
+      `HEAD ${storageUrl}`,
       `POST ${subscribe}`,
       `POST ${subscribe}`,
     ]);
