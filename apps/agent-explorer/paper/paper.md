@@ -502,7 +502,7 @@ The checks and the properties do not correspond one to one. Most checks are name
 
 ### C. Table 4: the interruptions and the spread of runs
 
-Besides one question to the family, the interruptions were requests for one-time codes (websites), for consent (organization-specific APIs) or for mandate approval (the standard-API setups without standing mandates). In the websites setup, the middle half of runs made 105 to 115 language-model calls. Person time is simulated. Cost:. Each component in Table 4 is the median of that component over the 5 runs, so the components need not sum to the median total; runtime startup is one further part of the total. The two conventional-code setups still made 2 language-model calls at the median.
+Besides one question to the family, the interruptions were requests for one-time codes (websites), for consent (organization-specific APIs) or for mandate approval (the standard-API setups without standing mandates). In the websites setup, the middle half of runs made 105 to 115 language-model calls. Person time is simulated. Each component in Table 4 is the median of that component over the 5 runs, so the components need not sum to the median total; runtime startup is one further part of the total. The two conventional-code setups still made 2 language-model calls at the median.
 
 ### D. Section 6: the prompt-injection experiments
 
