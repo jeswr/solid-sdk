@@ -25,11 +25,20 @@ html = html.replace(/<td>●<\/td>/g, '<td class="mark" aria-label="yes">●</td
 // columns fit the page width; its cells hold only OWASP risk numbers.
 html = html.replace(/<div class="table-wrap"><table>\s*(?:<colgroup>(?:(?!<\/colgroup>)[\s\S])*<\/colgroup>\s*)?(<thead>\s*<tr class="header">\s*<th>Failure<\/th>)([\s\S]*?)<\/thead>/, (_, head, rest) =>
   `<div class="table-wrap"><table class="matrix">${head}${rest.replace(/<th>([^<]*)<\/th>/g, '<th class="rot"><span>$1</span></th>').replace('<span>Semantic interoperability</span>', '<span>Semantic<br>interoperability</span>')}</thead>`);
+// Table 1's first body row names each group's concern; it becomes a header row with each
+// concern spanning its properties' columns.
+html = html.replace(/(<table class="matrix"><thead>)([\s\S]*?<\/thead>\s*<tbody>)\s*<tr class="odd">\s*<td><em>Concern<\/em><\/td>([\s\S]*?)<\/tr>/, (_, open, head, cells) => {
+  const tds = [...cells.matchAll(/<td>(?:<em>([^<]*)<\/em>)?<\/td>/g)].map((m) => m[1] || '');
+  const groups = [];
+  for (const name of tds) if (name) groups.push([name, 1]); else if (groups.length) groups[groups.length - 1][1] += 1;
+  const row = `<tr class="groups"><th></th>${groups.map(([n, s]) => `<th class="grp" colspan="${s}">${n}</th>`).join('')}</tr>`;
+  return `${open}\n${row}${head}`;
+});
 // Table 4 (the measured runs) drops pandoc's equal column widths so the setup names get room,
 // and groups its four time columns under one "Time (s)" header.
-html = html.replace(/<div class="table-wrap"><table>\s*(?:<colgroup>(?:(?!<\/colgroup>)[\s\S])*<\/colgroup>\s*)?<thead>\s*<tr class="header">\s*<th>Setup<\/th>\s*(<th[^>]*>Language-model calls<\/th>)\s*<th[^>]*>Total time<\/th>\s*<th[^>]*>Language model<\/th>\s*<th[^>]*>Person<\/th>\s*<th[^>]*>Network and servers<\/th>\s*(<th[^>]*>Interruptions<\/th>)\s*(<th[^>]*>Cost<\/th>)\s*<\/tr>/, (_, calls, stops, cost) => {
+html = html.replace(/<div class="table-wrap"><table>\s*(?:<colgroup>(?:(?!<\/colgroup>)[\s\S])*<\/colgroup>\s*)?<thead>\s*<tr class="header">\s*<th>Setup<\/th>\s*(<th[^>]*>Language-model calls<\/th>)\s*<th[^>]*>Total time<\/th>\s*<th[^>]*>Language model<\/th>\s*<th[^>]*>((?:Simulated )?[Pp]erson)<\/th>\s*<th[^>]*>Network and servers<\/th>\s*(<th[^>]*>Interruptions<\/th>)\s*(<th[^>]*>Cost<\/th>)\s*<\/tr>/, (_, calls, person, stops, cost) => {
   const span = (th) => th.replace('<th', '<th rowspan="2"');
-  const sub = ['Total', 'Language model', 'Person', 'Network and servers'].map((t) => `<th class="num">${t}</th>`).join('');
+  const sub = ['Total', 'Language model', person, 'Network and servers'].map((t) => `<th class="num">${t}</th>`).join('');
   return `<div class="table-wrap"><table class="results"><thead><tr class="header"><th rowspan="2">Setup</th>${span(calls)}<th class="group" colspan="4">Time (s)</th>${span(stops)}${span(cost)}</tr><tr class="header">${sub}</tr>`;
 });
 // A colgroup never spans a table boundary, so each pattern above matches only its own table.
