@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Fable 5.2
 // Aggregation ported from apps/access-manager/src/lib/grants.ts (byAgent / shareLines).
 import type { Subject } from "@jeswr/pod-access";
 import { DataFactory } from "n3";

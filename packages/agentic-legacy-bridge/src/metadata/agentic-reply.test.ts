@@ -367,3 +367,107 @@ describe("lowering: the urn inReplyTo object survives addInterpretation", () => 
     expect(objects[0]?.object.value).toBe(RAW_URN);
   });
 });
+
+describe("dual-read of the agentic namespace (sst-ild.12 phase 1)", () => {
+  const Legacy = "https://w3id.org/jeswr/agentic#";
+  const Canonical = "https://jeswr.org/ns/agentic#";
+
+  function blockWith(mutate: (block: Record<string, unknown>) => void): string {
+    const block = JSON.parse(ACCEPT_BLOCK) as Record<string, unknown>;
+    mutate(block);
+    return JSON.stringify(block);
+  }
+
+  function subjectOf(block: Record<string, unknown>): Record<string, unknown> {
+    return block.credentialSubject as Record<string, unknown>;
+  }
+
+  it.each([
+    Legacy,
+    Canonical,
+  ])("recognises a block typed with the full AgenticReply IRI under %s", (ns) => {
+    const text = blockWith((b) => {
+      b.type = ["VerifiableCredential", `${ns}AgenticReply`];
+    });
+    const out = extractAgenticReplyStructural([text], CTX);
+    expect(out.interpretations.find((i) => i.predicate === RDF_TYPE)?.object).toEqual({
+      kind: "iri",
+      value: SCHEMA_ACCEPT_ACTION,
+    });
+  });
+
+  it("does not recognise a near-miss namespace", () => {
+    const text = blockWith((b) => {
+      b.type = ["VerifiableCredential", "https://jeswr.org/ns/agentic/AgenticReply"];
+    });
+    expect(extractAgenticReplyStructural([text], CTX).interpretations).toEqual([]);
+  });
+
+  it("hands a signed block to the verifier deep-equal to JSON.parse of the input (no normalisation)", async () => {
+    const text = blockWith((b) => {
+      b.type = ["VerifiableCredential", `${Canonical}AgenticReply`];
+      const s = subjectOf(b);
+      delete s["agentic:inReplyTo"];
+      s[`${Canonical}inReplyTo`] = RAW_URN;
+    });
+    const seen: Record<string, unknown>[] = [];
+    const out = await extractAgenticReply([text], CTX, {
+      verify: (credential) => {
+        seen.push(structuredClone(credential));
+        return { verified: true, issuer: "https://jeswr.org/agent" };
+      },
+    });
+    expect(seen).toHaveLength(1);
+    expect(seen[0]).toEqual(JSON.parse(text));
+    expect(out.verified).toBe(true);
+    // The emitted interpretation predicate stays the write spelling.
+    expect(out.interpretations.find((i) => i.predicate === AGENTIC_IN_REPLY_TO)?.object).toEqual({
+      kind: "iri",
+      value: RAW_URN,
+    });
+    expect(out.interpretations.some((i) => i.predicate.startsWith(Canonical))).toBe(false);
+  });
+
+  it.each([Legacy, Canonical])("reads inReplyTo under the full IRI in %s", (ns) => {
+    const text = blockWith((b) => {
+      const s = subjectOf(b);
+      delete s["agentic:inReplyTo"];
+      s[`${ns}inReplyTo`] = RAW_URN;
+    });
+    const out = extractAgenticReplyStructural([text], CTX);
+    expect(out.interpretations.find((i) => i.predicate === AGENTIC_IN_REPLY_TO)?.object).toEqual({
+      kind: "iri",
+      value: RAW_URN,
+    });
+  });
+
+  it("reads inReplyTo when every spelling agrees", () => {
+    const text = blockWith((b) => {
+      const s = subjectOf(b);
+      s[`${Legacy}inReplyTo`] = RAW_URN;
+      s[`${Canonical}inReplyTo`] = RAW_URN;
+    });
+    const out = extractAgenticReplyStructural([text], CTX);
+    expect(out.interpretations.filter((i) => i.predicate === AGENTIC_IN_REPLY_TO)).toHaveLength(1);
+  });
+
+  it.each([
+    "inReplyTo",
+    "agentic:inReplyTo",
+    `${Legacy}inReplyTo`,
+  ])("drops inReplyTo when the canonical full IRI conflicts with %s (fail closed)", (key) => {
+    const text = blockWith((b) => {
+      const s = subjectOf(b);
+      delete s["agentic:inReplyTo"];
+      s[key] = RAW_URN;
+      s[`${Canonical}inReplyTo`] = "urn:agentic:raw:other999";
+    });
+    const out = extractAgenticReplyStructural([text], CTX);
+    expect(out.interpretations.some((i) => i.predicate === AGENTIC_IN_REPLY_TO)).toBe(false);
+    // The rest of the block still reads; only the ambiguous linkage is withheld.
+    expect(out.interpretations.find((i) => i.predicate === RDF_TYPE)?.object).toEqual({
+      kind: "iri",
+      value: SCHEMA_ACCEPT_ACTION,
+    });
+  });
+});

@@ -102,6 +102,7 @@ import {
   SCHEMA_URL,
   XSD_INTEGER,
 } from "./vocab.js";
+import { normalizeAgenticDataset } from "./vocab-compat.js";
 import {
   MAX_MESSAGES_PER_DELIVERY,
   parseWhatsAppDelivery,
@@ -835,7 +836,16 @@ async function readGraph(
   // a non-compliant / hostile server can NEVER route through the remote-`@context`-fetching
   // JSON-LD parser. `parseRdf` is the sanctioned parse; forcing its Turtle path keeps it
   // hermetic (never `new Parser().parse(...)` inline, never a bespoke parser).
-  const dataset = await parseRdf(text, SWEEP_ACCEPT, { baseIRI: url });
+  const parsed = await parseRdf(text, SWEEP_ACCEPT, { baseIRI: url });
+  // Dual-read (sst-ild.12): re-spell either agentic spelling to the write namespace, so a
+  // canonical-spelled anchor is swept like a legacy one. An alias conflict (one predicate under
+  // both spellings with different objects) THROWS: for a graph resource the loop's catch makes
+  // it a free skip (never an empty graph that would be rewritten); for the listing it fails the
+  // sweep, like any other unreadable listing.
+  const dataset = normalizeAgenticDataset(parsed);
+  if (dataset === undefined) {
+    throw new Error(`sweep read refused: conflicting agentic spellings in ${url}`);
+  }
   return { dataset, etag: res.headers.get("etag") };
 }
 

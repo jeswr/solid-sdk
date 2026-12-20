@@ -25,8 +25,45 @@ export const DCT = "http://purl.org/dc/terms/";
 export const ACL = "http://www.w3.org/ns/auth/acl#";
 /** Linked Data Platform — the container `ldp:contains` listing the sweep walks (M2.5a). */
 export const LDP = "http://www.w3.org/ns/ldp#";
-/** The ONE minted namespace (reliability + raw-message anchor). w3id redirect = needs:user. */
-export const AGENTIC = "https://w3id.org/jeswr/agentic#";
+/**
+ * Canonical home of the minted namespace (the suite-vocab LEGACY_NAMESPACES catch-all target;
+ * suite-vocab has no NS.AGENTIC entry yet). Phase 1 of sst-ild.12 only READS this spelling.
+ */
+export const CANONICAL_AGENTIC_NS = "https://jeswr.org/ns/agentic#";
+/**
+ * The legacy spelling, and the phase-1 WRITE namespace. Never rewrite a hashed or signed graph
+ * (pattern documents, the signed AgenticReply credential): those are checked over the bytes
+ * received. The w3id redirect was never registered (needs:user).
+ */
+export const LEGACY_AGENTIC_NS = "https://w3id.org/jeswr/agentic#";
+/**
+ * The ONE minted namespace (reliability + raw-message anchor), in the spelling this build
+ * WRITES. Readers accept both spellings (see `vocab-compat.ts`). Phase 2a changes this one line.
+ */
+export const AGENTIC: string = LEGACY_AGENTIC_NS;
+
+/** Re-spell a legacy agentic IRI in the canonical namespace; any other string is returned unchanged. */
+export function canonicalAgenticIri(iri: string): string {
+  return iri.startsWith(LEGACY_AGENTIC_NS)
+    ? CANONICAL_AGENTIC_NS + iri.slice(LEGACY_AGENTIC_NS.length)
+    : iri;
+}
+
+/** Re-spell a canonical agentic IRI in the legacy namespace; any other string is returned unchanged. */
+export function legacyAgenticIri(iri: string): string {
+  return iri.startsWith(CANONICAL_AGENTIC_NS)
+    ? LEGACY_AGENTIC_NS + iri.slice(CANONICAL_AGENTIC_NS.length)
+    : iri;
+}
+
+/**
+ * Re-spell an agentic IRI (either spelling) in the WRITE namespace {@link AGENTIC}: the form every
+ * `AGENTIC_*` constant has. Defined from `AGENTIC`, so it reverses direction when that flips.
+ * Only the two exact `#` bases match; other `https://w3id.org/jeswr/` IRIs are returned unchanged.
+ */
+export function writeSpellingAgenticIri(iri: string): string {
+  return AGENTIC === LEGACY_AGENTIC_NS ? legacyAgenticIri(iri) : canonicalAgenticIri(iri);
+}
 /**
  * The `jeswr/a2a-rdf-extension` vocabulary (https://w3id.org/jeswr/a2a-rdf/v1) — REUSED,
  * not minted: its `protocolHash` term is the existing suite mechanism for content-addressing

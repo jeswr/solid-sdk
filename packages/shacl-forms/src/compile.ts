@@ -507,7 +507,7 @@ export function compileForm(shapes: DatasetCore, shapeIri: string): FormModel {
       reject(
         "competing class target",
         q.subject.value,
-        "a shape targets a class this form writes on a node it does not validate",
+        "a shape targets a class this form writes on its own root or nested node that the shape does not validate",
       );
   }
   const freeze = (value: unknown): void => {

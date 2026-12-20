@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Fable 5.2
 import { createFormatters, negotiateLocale } from "./locale.js";
 import { type CompiledMessage, compileMessage, messageParameters } from "./message.js";
 import type { Catalog, Parameters, PartialCatalog, Translator } from "./types.js";

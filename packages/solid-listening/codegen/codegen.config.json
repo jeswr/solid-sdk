@@ -83,7 +83,8 @@
     {
       "name": "Listen",
       "targetClass": "https://jeswr.org/ns/sectors/media#PlaybackEvent",
-      "subject": { "convention": "self" }
+      "subject": { "convention": "self" },
+      "fields": { "msPlayed": { "decimal": "exact" } }
     }
   ]
 }

@@ -10,6 +10,7 @@
  * through the one proposals-scoped write tool. Both paths land the SAME proposal records the
  * outbox executor governs — so the deterministic path is fully exercised without an API key.
  */
+import { normalizeAgenticDataset } from "@jeswr/agentic-legacy-bridge";
 import type { PodFetch } from "../config.js";
 import { isSafeContainer } from "../config.js";
 import { createProposal } from "../pod/proposal-store.js";
@@ -67,6 +68,11 @@ export async function runActorOnce(options: RunActorOptions): Promise<RunActorRe
     } catch {
       continue; // an unreadable graph never aborts the pass
     }
+    // Dual-read (sst-ild.12): either agentic spelling; a graph with conflicting values across
+    // spellings is skipped like an unreadable one (no proposal is derived from it).
+    const normalized = normalizeAgenticDataset(store);
+    if (normalized === undefined) continue;
+    store = normalized;
     const inbound = readInboundContext(store);
     const interps = readInterpretations(store);
     const proposals = deriveProposals(interps, {

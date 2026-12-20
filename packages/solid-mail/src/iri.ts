@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY Claude Opus 5.5
 /**
  * Scheme policy for the mail model's IRI fields. Pod data is untrusted: an IRI field
  * may hold `javascript:`, `data:` or `file:` values, which must never reach a link or a
@@ -35,35 +36,104 @@ function refuse(name: string, accept: IriPolicy, value: unknown): void {
     throw new TypeError(`The mail model refuses this IRI scheme for ${name}`);
 }
 
-/** A live view of a generated IRI set that hides, and refuses to add, disallowed members. */
+/**
+ * A live view of a generated IRI set that hides, and refuses to add, disallowed members.
+ * It is a real `Set` (`instanceof Set`, ES2025 set methods). Iteration, `size` and
+ * `forEach` read the generated set directly through a private snapshot; the ES2025
+ * methods, which read the receiver's own entries natively, first copy the accepted
+ * members into those entries (`sync`).
+ */
+class GuardedSet extends Set<string> {
+  readonly #base: Set<string>;
+  readonly #name: string;
+  readonly #accept: IriPolicy;
+  constructor(base: Set<string>, name: string, accept: IriPolicy) {
+    super();
+    this.#base = base;
+    this.#name = name;
+    this.#accept = accept;
+  }
+  /** Refresh the view's own entries from the generated set. */
+  sync(): this {
+    super.clear();
+    for (const value of this.#base) if (this.#accept(value)) super.add(value);
+    return this;
+  }
+  override add(value: string): this {
+    refuse(this.#name, this.#accept, value);
+    this.#base.add(value);
+    return this;
+  }
+  // Removal is never refused, so a caller can still delete a member it cannot read.
+  override delete(value: string): boolean {
+    super.delete(value);
+    return this.#base.delete(value);
+  }
+  override has(value: string): boolean {
+    return this.#accept(value) && this.#base.has(value);
+  }
+  override clear(): void {
+    super.clear();
+    this.#base.clear();
+  }
+  /**
+   * A private copy of the accepted members. Iterators run over this copy, never over the
+   * view's own entries, because `sync()` clears and refills those: a native iterator live
+   * across that refill would revisit the refilled entries and never finish.
+   */
+  #snapshot(): Set<string> {
+    const accepted = new Set<string>();
+    for (const value of this.#base) if (this.#accept(value)) accepted.add(value);
+    return accepted;
+  }
+  override forEach(
+    callback: (value: string, key: string, set: Set<string>) => void,
+    thisArg?: unknown,
+  ): void {
+    for (const value of this.#snapshot()) callback.call(thisArg, value, value, this);
+  }
+  override get size(): number {
+    let count = 0;
+    for (const value of this.#base) if (this.#accept(value)) count += 1;
+    return count;
+  }
+  override keys() {
+    return this.#snapshot().keys();
+  }
+  override values() {
+    return this.#snapshot().values();
+  }
+  override entries() {
+    return this.#snapshot().entries();
+  }
+  override [Symbol.iterator]() {
+    return this.#snapshot()[Symbol.iterator]();
+  }
+}
+// The ES2025 set methods read the receiver's own entries directly, so sync them first.
+// Declared by name because this package compiles against an older `lib`.
+for (const method of [
+  "union",
+  "intersection",
+  "difference",
+  "symmetricDifference",
+  "isSubsetOf",
+  "isSupersetOf",
+  "isDisjointFrom",
+]) {
+  const native: unknown = Reflect.get(Set.prototype, method);
+  if (typeof native !== "function") continue;
+  Object.defineProperty(GuardedSet.prototype, method, {
+    value(this: GuardedSet, ...args: unknown[]) {
+      return Reflect.apply(native, this.sync(), args);
+    },
+    writable: true,
+    configurable: true,
+  });
+}
+
 function guardedSet(base: Set<string>, name: string, accept: IriPolicy): Set<string> {
-  const members = () => [...base].filter(accept);
-  const view = {
-    add(value: string) {
-      refuse(name, accept, value);
-      base.add(value);
-      return view;
-    },
-    // Removal is never refused, so a caller can still delete a member it cannot read.
-    delete: (value: string) => base.delete(value),
-    has: (value: string) => accept(value) && base.has(value),
-    clear: () => base.clear(),
-    forEach(callback: (value: string, key: string, set: Set<string>) => void, thisArg?: unknown) {
-      for (const value of members()) callback.call(thisArg, value, value, view);
-    },
-    keys: () => members().values(),
-    values: () => members().values(),
-    entries: () =>
-      members()
-        .map((value): [string, string] => [value, value])
-        [Symbol.iterator](),
-    [Symbol.iterator]: () => members().values(),
-    get size() {
-      return members().length;
-    },
-    [Symbol.toStringTag]: "Set",
-  } as unknown as Set<string>;
-  return view;
+  return new GuardedSet(base, name, accept);
 }
 
 /**

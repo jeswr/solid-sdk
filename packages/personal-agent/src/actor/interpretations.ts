@@ -7,7 +7,11 @@
  * queries on a `parseRdf` result (never a bespoke parser). Only DETERMINISTIC, high-confidence
  * interpretations feed the Actor's autonomous proposals; residual prose is left for the LLM.
  */
-import { normalizeEmailAddress, vocab } from "@jeswr/agentic-legacy-bridge";
+import {
+  normalizeAgenticDataset,
+  normalizeEmailAddress,
+  vocab,
+} from "@jeswr/agentic-legacy-bridge";
 import type { DatasetCore } from "@rdfjs/types";
 import { DataFactory } from "n3";
 import { firstIriOf, firstLiteralOf, objectsOf, subjectsOf } from "../pod/rdf-query.js";
@@ -46,9 +50,15 @@ export interface InboundContext {
   readonly senderEmail?: string;
 }
 
-/** Read every reified interpretation node from an inbound-message graph. */
-export function readInterpretations(store: DatasetCore): ReadInterpretation[] {
+/**
+ * Read every reified interpretation node from an inbound-message graph. Either agentic
+ * spelling is read (sst-ild.12); a graph with conflicting values across spellings yields no
+ * interpretations, so nothing autonomous can be derived from it.
+ */
+export function readInterpretations(input: DatasetCore): ReadInterpretation[] {
   const out: ReadInterpretation[] = [];
+  const store = normalizeAgenticDataset(input);
+  if (store === undefined) return out;
   for (const subject of subjectsOf(
     store,
     vocab.RDF_TYPE,
@@ -82,8 +92,14 @@ function optional<K extends string>(key: K, value: string | undefined): Partial<
   return value === undefined ? {} : ({ [key]: value } as Record<K, string>);
 }
 
-/** Read the raw-message anchor, channel, and sender reply address from a graph. */
-export function readInboundContext(store: DatasetCore): InboundContext {
+/**
+ * Read the raw-message anchor, channel, and sender reply address from a graph. Either agentic
+ * spelling is read (sst-ild.12); a graph with conflicting values across spellings yields an
+ * empty context (no anchor, so no proposal can be linked to it).
+ */
+export function readInboundContext(input: DatasetCore): InboundContext {
+  const store = normalizeAgenticDataset(input);
+  if (store === undefined) return {};
   const anchorTerm = subjectsOf(
     store,
     vocab.RDF_TYPE,

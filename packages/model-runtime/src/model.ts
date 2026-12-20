@@ -1326,6 +1326,62 @@ function canLimitMigration(
   return 2 * count + scope.ownerCount * (1 + count) + 4 + 2 * projection <= MAX_CLASS_READS;
 }
 
+/**
+ * Whether a build must run the migration for `request` on its own result store.
+ *
+ * A build writes into a fresh store that holds only the canonical terms it has written
+ * itself. A requested migration rewrites only `request.iri`, and only when that subject
+ * carries one of the field's alias predicates (or, for `mark`, one of the owner's alias
+ * types): that is the exact condition `migrateAliases` acts on. Without such a term the
+ * migration is a no-op, so its audit compares identical before/after projections and could
+ * only fail on its read budget, which a fresh build's own size (a large set, many
+ * composite nodes, other owners in the manifest) must not exhaust. The probe reads the
+ * actual partial store, so a field whose alias equals a predicate written earlier in the
+ * same build, or an alias list changed after admission, still migrates. Builds with a
+ * custom factory keep the full audit. Field guards and the final write-constraint
+ * validation always run. Live edits deliberately keep the audit (and its budget) even
+ * when it is a no-op: see the README's "Write costs and limits".
+ */
+function freshMigrationNeeded(
+  store: Store,
+  factory: DataFactory,
+  { owner, iri, field }: MigrationRequest,
+): boolean {
+  if (factory !== N3DataFactory) return true;
+  // A malformed alias (reachable only by mutating an admitted manifest) keeps the full
+  // path, whose validation rejects it.
+  const aliases = field ? field.aliasPredicates : owner.aliasTypeIris;
+  if (aliases?.some((alias) => !isSafeAbsoluteIri(alias))) return true;
+  if (field)
+    return !!field.aliasPredicates?.some((alias) => store.countQuads(iri, alias, null, null));
+  return !!owner.aliasTypeIris?.some((alias) => store.countQuads(iri, RDF_TYPE, alias, null));
+}
+
+/**
+ * Whether a request-less (whole-store) canonicalisation can change `store`: only when some
+ * subject carries an alias predicate or alias type of a migration-context owner. Without
+ * one, `migrateAliases` touches nothing (it acts per subject on exactly those terms, and
+ * restores link classes only where it deletes an alias type), so the audit could only fail
+ * on its read budget. Unsafe aliases and a custom factory keep the full audit.
+ */
+function storeMigrationNeeded(
+  store: Store,
+  context: MigrationContext,
+  factory: DataFactory,
+): boolean {
+  if (factory !== N3DataFactory) return true;
+  for (const manifest of [context.manifest, ...context.checkAlso])
+    for (const entity of manifest.entities)
+      for (const node of isCompositeEntity(entity) ? entity.nodes : [entity]) {
+        const types = node.aliasTypeIris ?? [];
+        const predicates = node.fields.flatMap((f) => f.aliasPredicates ?? []);
+        if ([...types, ...predicates].some((alias) => !isSafeAbsoluteIri(alias))) return true;
+        if (types.some((alias) => store.countQuads(null, RDF_TYPE, alias, null))) return true;
+        if (predicates.some((alias) => store.countQuads(null, alias, null, null))) return true;
+      }
+  return false;
+}
+
 /** Commit only a checked migration; a failed check cannot change the live dataset. */
 function migrateBeforeWrite(
   doc: TermWrapper,
@@ -1703,7 +1759,9 @@ function assembleEntity(
         ...node.fields.flatMap((field) => field.aliasPredicates ?? []),
       ]);
     return serializeTurtle(
-      canonicalizeAliases(store, context, factory),
+      storeMigrationNeeded(store, context, factory)
+        ? canonicalizeAliases(store, context, factory)
+        : new Store([...store.match()]),
       manifest.prefixes,
       aliases,
     );
@@ -1738,26 +1796,16 @@ function makeEntity(
   const build = (resourceUrl: string, data: EntityData): Store => {
     const store = new Store();
     const doc = new Wrapper(subject(resourceUrl), store, factory);
-    // A fresh scalar store has only canonical terms. Even at the manifest
-    // caps the old audit always fits: 64 × 64 owners × (candidate + one
-    // type read), two projections of ≤256 fields and a few focus checks.
-    const migration =
-      factory === N3DataFactory && isolatedScalarOwner(entity, migrationManifest)
-        ? undefined
-        : migrationManifest;
-    markUnchecked(doc, entity, migration);
+    const request = { owner: entity, iri: doc.value };
+    markUnchecked(
+      doc,
+      entity,
+      freshMigrationNeeded(store, factory, request) ? migrationManifest : undefined,
+    );
     for (const plan of plans) {
-      // Also check the actual partial store in case the exposed manifest's
-      // aliases were changed after admission.
-      if (
-        migration ||
-        plan.field.aliasPredicates?.some((alias) => store.countQuads(doc.value, alias, null, null))
-      )
-        migrateBeforeWrite(doc, migrationManifest, {
-          owner: entity,
-          iri: doc.value,
-          field: plan.field,
-        });
+      const field = { ...request, field: plan.field };
+      if (freshMigrationNeeded(store, factory, field))
+        migrateBeforeWrite(doc, migrationManifest, field);
       writeFlatField(doc, plan, data);
     }
     // Validate the final built state once, so jointly valid fields work in any order.
@@ -2599,13 +2647,16 @@ function makeCompositeEntity(
       if (!force && !subtreeHasData(rt, data)) return undefined;
       const iri = nodeIri(rt, resourceUrl);
       const doc = new rt.Wrapper(iri, store, factory);
-      markUnchecked(doc, rt.node, migrationManifest);
+      const request = { owner: rt.node, iri: doc.value };
+      markUnchecked(
+        doc,
+        rt.node,
+        freshMigrationNeeded(store, factory, request) ? migrationManifest : undefined,
+      );
       for (const plan of rt.plans) {
-        migrateBeforeWrite(doc, migrationManifest, {
-          owner: rt.node,
-          iri: doc.value,
-          field: plan.field,
-        });
+        const field = { ...request, field: plan.field };
+        if (freshMigrationNeeded(store, factory, field))
+          migrateBeforeWrite(doc, migrationManifest, field);
         writeFlatField(doc, plan, data);
       }
       for (const nf of rt.nested) {

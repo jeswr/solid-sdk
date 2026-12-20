@@ -86,7 +86,7 @@ export interface LibraryArtistEntity {
 export interface ListenData {
   "atTime": string;
   "hadParticipant"?: string;
-  "msPlayed"?: number;
+  "msPlayed"?: string;
   "playedWork": string;
   "agent"?: string;
   "endTime"?: Date;
@@ -97,7 +97,7 @@ export interface ListenData {
 export interface ListenWrapper extends EntityWrapper {
   "atTime"?: string;
   "hadParticipant"?: string;
-  "msPlayed"?: number;
+  "msPlayed"?: string;
   "playedWork"?: string;
   "agent"?: string;
   "endTime"?: Date;

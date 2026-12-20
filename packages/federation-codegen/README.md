@@ -64,10 +64,14 @@ ontology (OWL/RDFS) + SHACL profile + codegen config
   `error` violations block; an unbounded-set `missing-cardinality`
   is an advisory `warning`.
 - **Exact decimals (opt-in):** `"decimal": "exact"` on a field in `codegen.config.json`
-  (flat entity or composite node field) types an `xsd:decimal` field as `string` and emits
+  (flat entity or composite node field) types an `xsd:decimal` or plain `xsd:integer`
+  field as `string` and emits
   `"decimal": "exact"` into `model.json`, so drift tests pin the choice. The runtime keeps
   the lexical byte-for-byte (`10.50`, `9007199254740993.01`) within a closed 64-character
-  grammar. Compilation rejects it on other datatypes (including integer subtypes), IRI
+  grammar; an exact `xsd:integer` additionally has no fraction, so an integer above
+  `Number.MAX_SAFE_INTEGER` keeps every digit (solid-listening `Listen.msPlayed`).
+  Compilation rejects it on other datatypes (including the bounded and signed integer
+  subtypes), IRI
   fields, `sh:in`, `sh:hasValue` and any `sh:minInclusive` / `sh:maxInclusive` that is not a
   safe integer (integer bounds compile to guards the runtime compares by exact value);
   fidelity requires its config provenance. Unconfigured

@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY Claude Opus 5.5
 import { DataFactory, Store } from "n3";
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -144,7 +145,7 @@ describe("F4: values are read once", () => {
     const result = validate(advisory, loop);
     expect(result.valid).toBe(false);
     expect(result.issues).toContainEqual(
-      expect.objectContaining({ key: "child.", message: "Expected an acyclic values object" }),
+      expect.objectContaining({ key: "child", message: "Expected an acyclic values object" }),
     );
     expect(() => build(advisory, SUBJECT, loop)).toThrow(TypeError);
   });

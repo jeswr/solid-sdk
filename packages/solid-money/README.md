@@ -47,7 +47,9 @@ term; the caller validates the rest of its record and links that term through `a
 
 Pod data is untrusted. Every resource IRI the snapshots return (record IDs, accounts,
 categories, links and a balance's `account`) is a safe http(s) IRI: a `javascript:`,
-`data:`, `file:` or `urn:` value never projects, and the writers refuse one.
+`data:`, `file:` or `urn:` value never projects, and the writers refuse one. An http(s)
+IRI with userinfo (`https://user:secret@host/x`) is not refused: it projects and can be
+written, so never display one or use it as a link without your own check.
 `MoneyNode` preserves the public partial-edit API using generated property descriptors;
 it implements only the representation gaps below locally. `addAmounts`, `runningBalance`,
 `latestBalance`, category-tree validation, month routing and statement value parsers are

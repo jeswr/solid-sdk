@@ -64,6 +64,7 @@ import {
   XSD_BOOLEAN,
   XSD_DATE_TIME,
 } from "./vocab.js";
+import { normalizeAgenticDataset } from "./vocab-compat.js";
 
 const { namedNode, literal } = DataFactory;
 const DCT_DESCRIPTION = `${DCT}description`;
@@ -621,7 +622,12 @@ export function parseRelationship(
 
   let store: Store;
   try {
-    store = new Store(new Parser({ format: "text/turtle" }).parse(turtle));
+    // Dual-read (sst-ild.12): either agentic spelling; an alias conflict fails closed.
+    const normalized = normalizeAgenticDataset(
+      new Store(new Parser({ format: "text/turtle" }).parse(turtle)),
+    );
+    if (normalized === undefined) return undefined;
+    store = normalized;
   } catch {
     return undefined;
   }
