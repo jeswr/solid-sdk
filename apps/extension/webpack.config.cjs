@@ -32,6 +32,8 @@ module.exports = {
   },
   resolve: {
     extensions: ['.ts', '.js'],
+    // How the Suite's calendar modules import their siblings.
+    alias: { '@': path.resolve(__dirname, '../suite/src') },
     // The Suite's calendar modules name their TypeScript siblings with a .js extension.
     extensionAlias: { '.js': ['.js', '.ts'] },
   },

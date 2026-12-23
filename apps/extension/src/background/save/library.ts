@@ -8,8 +8,9 @@
 import { parseBookmark } from '@jeswr/solid-bookmark';
 import { createBookmarkRepository } from '@jeswr/solid-bookmark/pod';
 import { openRecipeStore, parseRecipe, type RecipeData } from '@jeswr/solid-recipe';
+import type { CalendarEvent } from '@jeswr/solid-scheduling/events';
 import { createPodClient, type StorageClient, StorageError } from '@jeswr/storage-client';
-import { type CalendarEvent, calendarIO } from '../../../../suite/src/apps/calendar/lib/model';
+import { calendarIO } from '../../../../suite/src/apps/calendar/lib/model/io';
 import {
   type CalendarAccount,
   createCalendar,

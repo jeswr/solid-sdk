@@ -5,9 +5,9 @@
  */
 import { createBookmarkRepository } from '@jeswr/solid-bookmark/pod';
 import { openRecipeStore } from '@jeswr/solid-recipe';
+import { parseEvent } from '@jeswr/solid-scheduling/events';
 import { createPodClient } from '@jeswr/storage-client';
 import type { BrowserContext, Page } from '@playwright/test';
-import { parseEvent } from '../../../suite/src/apps/calendar/lib/model/rdf';
 import { expect, test } from '../fixtures';
 import { ownerFetch } from '../setup/owner-fetch';
 import { openPopup, performLogin, TEST_WEBID, WORK_WEBID } from './helpers';
