@@ -59,7 +59,16 @@ async function readSelection(list: FileList) {
   return { files, oversized, ignored, media };
 }
 
-export function KeepImportDialog({ open, close }: { open: boolean; close: () => void }) {
+export function KeepImportDialog({
+  open,
+  close,
+  onCloseAutoFocus,
+}: {
+  open: boolean;
+  close: () => void;
+  /** Where the keyboard goes afterwards: the menu item that opened this has gone. */
+  onCloseAutoFocus?: (event: Event) => void;
+}) {
   const { notes, store, updatePrefs, refresh, active, archived, trashed } = useNotesContext();
   const lists = [active, archived, trashed];
   // Duplicates are found against every note, so wait until all three lists have loaded.
@@ -183,7 +192,10 @@ export function KeepImportDialog({ open, close }: { open: boolean; close: () => 
 
   return (
     <Dialog open={open} onOpenChange={(next) => !next && dismiss()}>
-      <DialogContent className="notes-keep-import">
+      <DialogContent
+        className="notes-keep-import"
+        {...(onCloseAutoFocus ? { onCloseAutoFocus } : {})}
+      >
         <DialogTitle>Import from Google Keep</DialogTitle>
         <DialogDescription>
           Choose the Keep folder from your Google Takeout download, or the note files inside it.

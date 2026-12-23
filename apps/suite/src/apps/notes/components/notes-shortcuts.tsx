@@ -28,11 +28,14 @@ export function NotesShortcuts({
   state,
   focused,
   focus,
+  reorder,
 }: {
   notes: readonly StoredNote[];
   state: ReturnType<typeof useNotesSelection>;
   focused: string | undefined;
   focus: (url: string) => void;
+  /** Moves a card among those of its section; absent where the list has a fixed order. */
+  reorder?: (url: string, step: 1 | -1) => void;
 }) {
   const [help, setHelp] = useState(false);
   const context = useNotesContext();
@@ -80,6 +83,21 @@ export function NotesShortcuts({
   const bindings = [
     { keys: "j", label: "Next note", run: () => moveFocus(1) },
     { keys: "k", label: "Previous note", run: () => moveFocus(-1) },
+    ...(reorder
+      ? (
+          [
+            ["Shift+J", "Move note later", 1],
+            ["Shift+K", "Move note earlier", -1],
+          ] as const
+        ).map(([keys, label, step]) => ({
+          keys,
+          label,
+          run: () => {
+            const current = activeNote();
+            if (current) reorder(current.url, step);
+          },
+        }))
+      : []),
     { keys: "o", label: "Open note", run: open },
     {
       keys: "Enter",

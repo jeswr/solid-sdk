@@ -10,6 +10,7 @@ import { selectNotes } from "../src/apps/notes/lib/model/query";
 import { createNotesStore } from "../src/apps/notes/lib/model/store";
 import {
   formatReminder,
+  reminderChoices,
   reminderInput,
   reminderPreset,
 } from "../src/apps/notes/lib/reminders/dates";
@@ -160,6 +161,7 @@ describe("local reminder dates (Europe/London)", () => {
       ["week", "2026-11-16T07:00:00Z", "2026-11-23T08:00:00.000Z"],
       ["week", "2026-11-15T20:00:00Z", "2026-11-16T08:00:00.000Z"],
       ["tomorrow", "2026-03-28T12:00:00Z", "2026-03-29T07:00:00.000Z"],
+      ["evening", "2026-11-11T20:00:00Z", "2026-11-12T18:00:00.000Z"],
       ["today", "2026-07-01T16:00:00Z", "2026-07-01T19:00:00.000Z"],
     ] as const;
     for (const [preset, current, expected] of cases) {
@@ -168,11 +170,26 @@ describe("local reminder dates (Europe/London)", () => {
       expect(now.toISOString()).toBe(new Date(current).toISOString());
     }
   });
+  it("offers only choices that still make sense, each with its time", () => {
+    const list = (at: string) =>
+      reminderChoices(new Date(at)).map(({ label, time }) => `${label} ${time}`);
+    expect(list("2026-11-11T12:00:00Z")).toEqual([
+      "Later today 20:00",
+      "Tomorrow morning 08:00",
+      "Tomorrow evening 18:00",
+      "Next week Mon 08:00",
+    ]);
+    expect(list("2026-11-11T19:00:00Z")).toEqual([
+      "Tomorrow morning 08:00",
+      "Tomorrow evening 18:00",
+      "Next week Mon 08:00",
+    ]);
+  });
   it("formats stable English calendar labels and local datetime inputs", () => {
     expect(formatReminder(ISO, new Date())).toBe("Today, 20:00");
     expect(formatReminder("2026-11-12T08:00:00Z", NOW)).toBe("Tomorrow, 08:00");
-    expect(formatReminder("2026-11-13T08:05:00Z", NOW)).toBe("13 Nov, 08:05");
-    expect(formatReminder("2027-01-01T00:01:00Z", NOW)).toBe("1 Jan 2027, 00:01");
+    expect(formatReminder("2026-11-13T08:05:00Z", NOW)).toBe("Fri 13 Nov, 08:05");
+    expect(formatReminder("2027-01-01T00:01:00Z", NOW)).toBe("Fri 1 Jan 2027, 00:01");
     expect(formatReminder("2027-01-01T08:00:00Z", new Date("2026-12-31T20:00:00Z"))).toBe(
       "Tomorrow, 08:00",
     );

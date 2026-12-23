@@ -149,13 +149,21 @@ describe("plain text", () => {
 describe("preferences", () => {
   it("validates colours and defaults, toggles pins, prunes and rekeys without mutation", () => {
     const defaults = notesPreferencesSchema.parse({});
-    expect(defaults).toEqual({ pinned: [], view: "grid", colours: {} });
+    expect(defaults).toEqual({
+      pinned: [],
+      view: "grid",
+      colours: {},
+      order: [],
+      showTicked: false,
+    });
     expect(NoteColour.options).toHaveLength(11);
     expect(notesPreferencesSchema.safeParse({ colours: { a: "invisible" } }).success).toBe(false);
     const prefs = {
       pinned: ["a", "b"],
       view: "list" as const,
       colours: { a: "red" as const, b: "teal" as const },
+      order: ["b", "a"],
+      showTicked: true,
     };
     expect(togglePinned(defaults, "a").pinned).toEqual(["a"]);
     expect(togglePinned(prefs, "a").pinned).toEqual(["b"]);
@@ -163,11 +171,15 @@ describe("preferences", () => {
       pinned: ["b"],
       view: "list",
       colours: { b: "teal" },
+      order: ["b"],
+      showTicked: true,
     });
     expect(rekeyPreferences(prefs, "a", "b")).toEqual({
       pinned: ["b"],
       view: "list",
       colours: { b: "red" },
+      order: ["b"],
+      showTicked: true,
     });
     expect(rekeyPreferences(prefs, "a", "a")).toEqual(prefs);
     expect(rekeyPreferences(prefs, "missing", "z")).toEqual(prefs);
@@ -177,6 +189,8 @@ describe("preferences", () => {
       pinned: ["a", "b", "z"],
       view: "list",
       colours: { a: "red", b: "teal", z: "red" },
+      order: ["b", "a", "z"],
+      showTicked: true,
     });
     expect(carryPreferences({ ...defaults, colours: { a: "red" } }, "a", "z")).toEqual({
       ...defaults,

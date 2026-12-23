@@ -79,7 +79,33 @@ function useNotesValue(session: PodSession) {
   const refresh = useCallback(async () => {
     await Promise.all([loadedActive.refresh(), loadedArchived.refresh(), loadedTrashed.refresh()]);
   }, [loadedActive.refresh, loadedArchived.refresh, loadedTrashed.refresh]);
-  const mutations = useNotesMutations(store, refresh);
+  const patches = useRef({
+    active: loadedActive,
+    archived: loadedArchived,
+    trashed: loadedTrashed,
+  });
+  patches.current = { active: loadedActive, archived: loadedArchived, trashed: loadedTrashed };
+  /** This device's own acknowledged write goes into the lists without reading them all again. */
+  const commit = useCallback((previous: StoredNote | undefined, saved: StoredNote | undefined) => {
+    for (const location of ["active", "archived", "trashed"] as const)
+      patches.current[location].patch((notes) => {
+        const place = saved?.location === location ? saved : undefined;
+        const index = place ? notes.findIndex((note) => note.url === place.url) : -1;
+        // An answer that arrives late never replaces a newer version of the note.
+        if (
+          place &&
+          index >= 0 &&
+          (notes[index]?.localGeneration ?? 0) > (place.localGeneration ?? 0)
+        )
+          return notes;
+        const rest = notes.filter((note) => note.url !== previous?.url || note.url === place?.url);
+        if (!place) return rest.length === notes.length ? notes : rest;
+        return index >= 0
+          ? rest.map((note) => (note.url === place.url ? place : note))
+          : [...rest, place];
+      });
+  }, []);
+  const mutations = useNotesMutations(store, refresh, commit);
   const createNow = async (
     input: NoteChanges,
     pinned: boolean,
@@ -129,9 +155,9 @@ function useNotesValue(session: PodSession) {
   const [, redrawDrafts] = useState(0);
   rebaseRef.current = changes.rebase;
   useEffect(() => {
-    const unsubscribe = pending.subscribe((_url, saved) => {
+    const unsubscribe = pending.subscribe((url, saved) => {
       redrawDrafts((value) => value + 1);
-      if (saved) void refresh();
+      if (saved) commit({ ...saved, url }, saved);
     });
     for (const entry of pending.all()) {
       if (
@@ -143,7 +169,7 @@ function useNotesValue(session: PodSession) {
     }
     void pending.retry();
     return unsubscribe;
-  }, [pending, store, refresh]);
+  }, [pending, store, commit]);
   // A capture already in the pod shows once, even before its queue entry is gone.
   const sent = new Set(active.data?.map((note) => note.instanceId));
   const projected = mutations.project([
@@ -182,18 +208,34 @@ function useNotesValue(session: PodSession) {
     setSharedNotes({});
     setCollaborators({});
     setSharingPending(true);
+    const knownShared: Record<string, boolean> = {};
+    const knownPeople: Record<string, string[]> = {};
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const publish = () => {
+      clearTimeout(timer);
+      timer = undefined;
+      setSharedNotes({ ...knownShared });
+      setCollaborators({ ...knownPeople });
+    };
     void discoverNoteShares(
       JSON.parse(shareUrls),
       session,
       controller.signal,
       (url, shared, people) => {
-        setSharedNotes((current) => ({ ...current, [url]: shared }));
-        setCollaborators((current) => ({ ...current, [url]: people }));
+        knownShared[url] = shared;
+        knownPeople[url] = people;
+        // One redraw for many answers: with hundreds of notes, one each would stall typing.
+        timer ??= setTimeout(publish, 250);
       },
     ).finally(() => {
-      if (!controller.signal.aborted) setSharingPending(false);
+      if (controller.signal.aborted) return;
+      publish();
+      setSharingPending(false);
     });
-    return () => controller.abort();
+    return () => {
+      controller.abort();
+      clearTimeout(timer);
+    };
   }, [shareUrls, session, shareRevision]);
   const router = useRouter();
   const pathname = usePathname();
@@ -351,6 +393,7 @@ function useNotesValue(session: PodSession) {
     trashed,
     notes,
     refresh,
+    commit,
     mutations,
     labels,
     persistLabels,

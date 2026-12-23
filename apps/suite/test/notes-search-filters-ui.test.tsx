@@ -131,6 +131,8 @@ beforeEach(() => {
         [trash.url]: "purple",
       },
       view: "grid",
+      order: [],
+      showTicked: false,
     },
     session: {
       webId: `${root}#me`,

@@ -3,7 +3,7 @@
 import { beforeEach, expect, it, vi } from "vitest";
 import { NoteMoveBlockedError } from "../src/apps/notes/lib/model/errors";
 import type { StoredNote } from "../src/apps/notes/lib/model/store";
-import { act, click, deferred, h, mount } from "./drive-ui-dom";
+import { act, click, deferred, h, key, mount } from "./drive-ui-dom";
 
 const mocks = vi.hoisted(() => ({
   context: {} as Record<string, unknown>,
@@ -82,6 +82,7 @@ beforeEach(() => {
     archived: loadedList(),
     trashed: loadedList(),
     refresh: vi.fn(async () => {}),
+    commit: vi.fn(),
     labels: [],
     persistLabels: vi.fn(),
     openShare: vi.fn(),
@@ -90,7 +91,12 @@ beforeEach(() => {
 
 it("opens from the sidebar and imports a Takeout folder with pins, colours and archive", async () => {
   const ui = await mount(h(NotesSidebar));
-  await click(button("Import from Keep"));
+  await key(button("More"), "ArrowDown");
+  await click(
+    [...document.querySelectorAll('[role="menuitem"]')].find(
+      (element) => element.textContent?.trim() === "Import from Keep",
+    ) as Element,
+  );
   expect(text()).toContain("Import from Google Keep");
   const folder = document.querySelector<HTMLInputElement>('input[aria-label="Keep folder"]');
   expect(folder?.hasAttribute("webkitdirectory")).toBe(true);

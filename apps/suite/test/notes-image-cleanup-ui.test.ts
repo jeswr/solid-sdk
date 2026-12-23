@@ -35,9 +35,13 @@ function button(label: string) {
   return found as HTMLButtonElement;
 }
 async function open() {
-  const trigger = button("Clean up unused images");
+  const trigger = button("More");
   await act(() => trigger.focus());
-  await click(trigger);
+  await key(trigger, "ArrowDown");
+  const item = [...document.querySelectorAll('[role="menuitem"]')].find(
+    (element) => element.textContent?.trim() === "Clean up unused images",
+  );
+  await click(item as Element);
   return trigger;
 }
 

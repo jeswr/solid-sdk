@@ -77,13 +77,16 @@ function button(label: string): HTMLButtonElement {
   return element as HTMLButtonElement;
 }
 async function fill(label: string, value: string) {
-  const element = document.querySelector<HTMLInputElement>(`[aria-label="${label}"]`);
+  const element = document.querySelector<HTMLInputElement | HTMLTextAreaElement>(
+    `[aria-label="${label}"]`,
+  );
   expect(element).toBeTruthy();
   await act(() => {
-    Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")?.set?.call(
-      element,
-      value,
-    );
+    const prototype =
+      element?.tagName === "TEXTAREA"
+        ? window.HTMLTextAreaElement.prototype
+        : window.HTMLInputElement.prototype;
+    Object.getOwnPropertyDescriptor(prototype, "value")?.set?.call(element, value);
     element?.dispatchEvent(new Event("input", { bubbles: true }));
   });
 }
@@ -95,7 +98,7 @@ beforeEach(() => {
   mocks.context = {
     offline: { queued: [], retry: vi.fn(), discard: vi.fn() },
     offlineChanges: { changes: [], retry: vi.fn(), discard: vi.fn(), queue: vi.fn() },
-    prefs: { pinned: [], colours: {}, view: "grid" },
+    prefs: { pinned: [], colours: {}, view: "grid", order: [], showTicked: false },
     session: {
       webId: `https://pod.example/#${++serial}`,
       storageUrl: "https://pod.example/",
@@ -122,6 +125,8 @@ beforeEach(() => {
     archived: resource,
     trashed: resource,
     refresh: vi.fn(async () => {}),
+    commit: vi.fn(),
+    updatePrefs: vi.fn(),
     store: {
       containers: { active: "https://pod.example/notes/" },
       purgeTrash: vi.fn(async () => ({ deleted: [], failed: [] })),
@@ -138,7 +143,7 @@ it("sets and removes a card reminder, renders its chip and omits the control in 
   const save = vi.mocked((mocks.context.mutations as { save: ReturnType<typeof vi.fn> }).save);
   const ui = await mount(h(NoteCard, { note: original }));
   await click(button("Remind me"));
-  await click(button("Later today"));
+  await click(button("Later today20:00"));
   expect(save).toHaveBeenCalledExactlyOnceWith(original, { reminder: "2026-11-11T20:00:00.000Z" });
   const saved = await save.mock.results[0]?.value;
   await ui.render(h(NoteCard, { note: saved }));
@@ -190,7 +195,7 @@ it("flushes text before a dialog reminder change and uses the new ETag for the n
   const ui = await mount(h(NoteDialog, { note: original }));
   await fill("Note title", "Before reminder");
   await click(button("Remind me"));
-  await click(button("Tomorrow"));
+  await click(button("Tomorrow morning08:00"));
   expect(save).toHaveBeenCalledTimes(2);
   expect(save.mock.calls[0]?.[1]).toMatchObject({ title: "Before reminder" });
   expect(save.mock.calls[1]?.[0].title).toBe("Before reminder");
@@ -237,7 +242,7 @@ it("waits for a card reminder PUT before opening with the acknowledged ETag", as
   mocks.context.mutations = { save: reminderSave };
   const ui = await mount(h(NoteCard, { note: original }));
   await click(button("Remind me"));
-  await click(button("Tomorrow"));
+  await click(button("Tomorrow morning08:00"));
   expect(button("Original").disabled).toBe(true);
   await click(button("Original"));
   expect(mocks.context.openNote).not.toHaveBeenCalled();

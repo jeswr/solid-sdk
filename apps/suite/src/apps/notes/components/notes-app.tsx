@@ -2,11 +2,9 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 "use client";
-import { IconButton, LoadingSkeleton, toast } from "@jeswr/suite-ui";
-import { Grid2X2, List } from "lucide-react";
+import { LoadingSkeleton, toast } from "@jeswr/suite-ui";
 import { useRouter, useSearchParams } from "next/navigation";
 import { type ReactNode, useEffect, useRef, useState } from "react";
-import { TemplateLauncher } from "@/components/templates/template-picker";
 import { decodeRef } from "@/lib/refs";
 import { useRoutePathname } from "@/lib/route-params";
 import { PodSessionProvider, usePodSessionState } from "@/lib/session/pod-session";
@@ -101,8 +99,7 @@ function NotesRoutes() {
 function NotesChrome({ children }: { children: ReactNode }) {
   const filters = parseNoteSearch(useSearchParams());
   const router = useRouter();
-  const { store, session, refresh, prefs, updatePrefs, notes, openNote, offline, offlineChanges } =
-    useNotesContext();
+  const { store, session, refresh, notes, openNote, offline, offlineChanges } = useNotesContext();
   const [purgeFailures, setPurgeFailures] = useState<NoteFailure[]>([]);
   useNoteReminders(
     session.webId,
@@ -140,25 +137,6 @@ function NotesChrome({ children }: { children: ReactNode }) {
         query: filters.q,
         onSubmit: (q) => router.push(noteSearchHref({ ...filters, q })),
       }}
-      actions={
-        <>
-          <TemplateLauncher app="notes" session={session} beforeOpen={refresh} />
-          <IconButton
-            label={prefs.view === "grid" ? "List view" : "Grid view"}
-            variant="ghost"
-            aria-pressed={prefs.view === "list"}
-            onClick={() =>
-              updatePrefs((value) => ({ ...value, view: value.view === "grid" ? "list" : "grid" }))
-            }
-          >
-            {prefs.view === "grid" ? (
-              <List size={20} aria-hidden="true" />
-            ) : (
-              <Grid2X2 size={20} aria-hidden="true" />
-            )}
-          </IconButton>
-        </>
-      }
     >
       <NotesDeviceStatus
         savedAt={offline.fromDevice}

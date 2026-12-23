@@ -15,6 +15,8 @@ type MockNotesContext = {
   archived: { data: StoredNote[] };
   trashed: { data: StoredNote[] };
   refresh: ReturnType<typeof vi.fn>;
+  commit: ReturnType<typeof vi.fn>;
+  updatePrefs: ReturnType<typeof vi.fn>;
   store: object;
   move: ReturnType<typeof vi.fn<(note: StoredNote, action: string) => Promise<StoredNote>>>;
   mutations: { save: ReturnType<typeof vi.fn>; deleteForever: ReturnType<typeof vi.fn> };
@@ -117,7 +119,13 @@ beforeEach(() => {
   localStorage.clear();
   vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
   const notes = [saved("Alpha"), saved("Beta"), saved("Gamma")];
-  const prefs: NotesPreferences = { pinned: [saved("Alpha").url], colours: {}, view: "grid" };
+  const prefs: NotesPreferences = {
+    pinned: [saved("Alpha").url],
+    colours: {},
+    view: "grid",
+    order: [],
+    showTicked: false,
+  };
   const move = vi.fn(async (note: StoredNote, action: string) => {
     mocks.context.notes = mocks.context.notes.filter((item: StoredNote) => item.url !== note.url);
     return {
@@ -151,6 +159,8 @@ beforeEach(() => {
     archived: { data: [] },
     trashed: { data: [] },
     refresh: vi.fn(async () => {}),
+    commit: vi.fn(),
+    updatePrefs: vi.fn(),
     store: {},
     move,
     mutations: { save, deleteForever: vi.fn(async () => {}) },

@@ -1,38 +1,163 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import { Button, IconButton, toast } from "@jeswr/suite-ui";
 import { Archive, ArchiveRestore, Pin, PinOff, RotateCcw, Trash2, Users } from "lucide-react";
-import { useEffect, useId, useState } from "react";
+import { memo, useEffect, useId, useRef, useState } from "react";
 import { useConnectionState } from "@/shell/sync/connection-state";
 import { cardTextExcerpt } from "../lib/excerpt";
 import { firstNoteImage } from "../lib/images";
-import { NoteCover } from "./note-cover";
-import { NoteDocsActions } from "./note-docs-actions";
-import { ShareNote } from "./share-note";
-
-/** Spec: a card shows the first six lines; the grapheme cap bounds one very long line. */
-const EXCERPT_LINES = 6;
-const EXCERPT_GRAPHEMES = 400;
-const OFFLINE_SAVED =
-  "Saved on this device. The change will be made in your notes when you're back online.";
-
 import type { StoredNote } from "../lib/model/store";
 import { noteText } from "../lib/model/text";
 import { isQueuedNote } from "../lib/offline/capture-queue";
 import { hasQueuedChange, type NoteChange } from "../lib/offline/change-queue";
-import { checklistItems, toggleChecklistItem } from "../lib/ui/checklist";
+import {
+  cardChecklist,
+  checklistItems,
+  textBesideChecklist,
+  toggleChecklistItem,
+} from "../lib/ui/checklist";
 import { getPendingDrafts } from "../state/draft-registry";
 import { useNotesContext } from "../state/notes-context";
 import { offerReminderPermission } from "../state/reminders";
+import { type NoteMove, useMoveWithUndo } from "../state/undo-move";
+import { useLongPress } from "../state/use-long-press";
+import { useNearViewport } from "../state/use-near-viewport";
 import { ColourPicker, ConfirmDialog, LabelChips, LabelPicker } from "./controls";
+import { NoteCover } from "./note-cover";
+import { NoteDocsActions } from "./note-docs-actions";
 import { ReminderChip, ReminderPicker } from "./reminder-picker";
+import { ShareNote } from "./share-note";
+
+/** A card shows the first lines; the grapheme cap bounds one very long line. */
+const EXCERPT_LINES = 8;
+/** Beside a checklist the items matter more, so its text keeps to a few lines. */
+const EXCERPT_LINES_WITH_ITEMS = 3;
+const EXCERPT_GRAPHEMES = 400;
+const OFFLINE_SAVED =
+  "Saved on this device. The change will be made in your notes when you're back online.";
+
+/** The text under a card's title; a first line that only repeats the title is left out. */
+export function cardExcerpt(title: string, text: string, limit: number): string {
+  const lines = text.split("\n");
+  const first = lines[0] as string;
+  if (title && (first === title || (title.endsWith("…") && first.startsWith(title.slice(0, -1)))))
+    lines.shift();
+  return cardTextExcerpt(lines.slice(0, limit).join("\n"), EXCERPT_GRAPHEMES);
+}
+
+interface CardTextProps {
+  id: string;
+  title: string;
+  body: string;
+  labels: readonly string[];
+  reminder: string | undefined;
+  now: Date | undefined;
+  shared: boolean;
+  queued: boolean;
+  changing: boolean;
+  disabled: boolean;
+  itemsDisabled: boolean;
+  podRoot: string;
+  fetchImpl: typeof fetch;
+  onOpen: (event: React.MouseEvent<HTMLButtonElement>) => void;
+  onToggle: (index: number) => void;
+}
+
+/**
+ * What a card says. It redraws only when that changes: the list redraws for every save and
+ * selection, and with hundreds of notes their text must not be laid out again each time.
+ */
+const CardText = memo(
+  function CardText(props: CardTextProps) {
+    const { id, title, body, podRoot } = props;
+    const [cover, setCover] = useState<ReturnType<typeof firstNoteImage>>();
+    useEffect(() => {
+      setCover(firstNoteImage(body, podRoot));
+    }, [body, podRoot]);
+    // An item ticked here stays where it is until the card is drawn afresh, so that a slip of
+    // the finger can be put right.
+    const [recent, setRecent] = useState<ReadonlySet<number>>(new Set());
+    const items = checklistItems(body);
+    const list = cardChecklist(items, recent);
+    const excerpt = cardExcerpt(
+      title,
+      items.length ? textBesideChecklist(body) : noteText(body),
+      items.length ? EXCERPT_LINES_WITH_ITEMS : EXCERPT_LINES,
+    );
+    return (
+      <>
+        <button
+          type="button"
+          className="notes-card-body"
+          disabled={props.disabled}
+          onClick={props.onOpen}
+        >
+          {cover && <NoteCover {...cover} fetchImpl={props.fetchImpl} />}
+          <h3 id={id} className={title || !(items.length || excerpt) ? undefined : "sr-only"}>
+            {title || "Untitled note"}
+          </h3>
+          {excerpt && <p className="notes-excerpt">{excerpt}</p>}
+        </button>
+        {items.length > 0 && (
+          <ul className="notes-checklist-preview">
+            {list.shown.map(({ item, index }) => (
+              <li key={`task-${index.toString()}`} data-indent={item.indent ? "true" : undefined}>
+                <label>
+                  <input
+                    type="checkbox"
+                    aria-label={item.text || `Item ${index + 1}`}
+                    checked={item.checked}
+                    disabled={props.itemsDisabled}
+                    onChange={() => {
+                      setRecent((current) => new Set([...current, index]));
+                      props.onToggle(index);
+                    }}
+                  />
+                  <span data-checked={item.checked}>{item.text || "Empty item"}</span>
+                </label>
+              </li>
+            ))}
+            {(list.more > 0 || list.ticked > 0) && (
+              <li className="notes-more-items">
+                {[list.more ? `+${list.more} more` : "", list.ticked ? `${list.ticked} ticked` : ""]
+                  .filter(Boolean)
+                  .join(" · ")}
+              </li>
+            )}
+          </ul>
+        )}
+        <div className="notes-card-meta">
+          {props.queued && <span className="notes-device-chip">Saved on this device</span>}
+          {props.changing && <span className="notes-device-chip">Change waiting</span>}
+          <ReminderChip value={props.reminder} {...(props.now ? { now: props.now } : {})} />
+          <LabelChips labels={props.labels} />
+          {props.shared && (
+            <span className="notes-shared-indicator">
+              <Users size={14} aria-hidden="true" />
+              Shared
+            </span>
+          )}
+        </div>
+      </>
+    );
+  },
+  (before, after) =>
+    (Object.keys(after) as (keyof CardTextProps)[]).every((key) =>
+      key === "labels"
+        ? before.labels.length === after.labels.length &&
+          before.labels.every((label, index) => label === after.labels[index])
+        : Object.is(before[key], after[key]),
+    ),
+);
 
 export function NoteCard({
   note,
   now = new Date(),
   selection,
+  reorder,
 }: {
   note: StoredNote;
   now?: Date;
@@ -42,6 +167,8 @@ export function NoteCard({
     busy: boolean;
     toggle: (range: boolean) => void;
   };
+  /** Moves among the cards of this section; absent where the list has an order of its own. */
+  reorder?: { earlier?: (() => void) | undefined; later?: (() => void) | undefined } | undefined;
 }) {
   const {
     prefs,
@@ -50,7 +177,6 @@ export function NoteCard({
     colour,
     attempt,
     mutations,
-    move,
     create,
     session,
     sharedNotes,
@@ -60,15 +186,11 @@ export function NoteCard({
   } = useNotesContext();
   const connection = useConnectionState();
   const id = useId();
-  const [cover, setCover] = useState<ReturnType<typeof firstNoteImage>>();
-  useEffect(() => {
-    setCover(firstNoteImage(note.body, session.storageUrl));
-  }, [note.body, session.storageUrl]);
+  const { moveWithUndo } = useMoveWithUndo();
   const [sharing, setSharing] = useState<StoredNote>();
   const [deleting, setDeleting] = useState<StoredNote>();
   const pending = note.etag === null && note.url.includes("/pending-");
   const [busy, setBusy] = useState(false);
-  const items = checklistItems(note.body);
   const pinned = prefs.pinned.includes(note.url);
   const run = (work: () => Promise<unknown>) => {
     if (busy || pending) return;
@@ -82,20 +204,53 @@ export function NoteCard({
     });
   };
   /** Offline, a move waits on this device like the selection toolbar's moves. */
-  const relocate = (action: "archive" | "unarchive" | "trash" | "restore") =>
+  const relocate = (action: NoteMove) =>
     run(async () => {
-      if (connection === "online") return move(note, action);
+      if (connection === "online") return moveWithUndo(note, action);
       offlineChanges.queue([note], { type: action });
       toast.success(OFFLINE_SAVED);
     });
+  const card = useRef<HTMLElement>(null);
+  const near = useNearViewport(card, busy);
+  const open = (event: React.MouseEvent, opener: HTMLElement) => {
+    if (press.consumeClick()) return;
+    if (selection && (selection.active || event.shiftKey)) selection.toggle(event.shiftKey);
+    else openNote(note, opener);
+  };
+  // The text keeps the same two handlers for as long as it says the same thing.
+  const latest = useRef({ open, toggle: (_index: number) => {} });
+  latest.current = {
+    open,
+    toggle: (index) =>
+      run(() => mutations.save(note, { body: toggleChecklistItem(note.body, index) })),
+  };
+  const [handlers] = useState(() => ({
+    onOpen: (event: React.MouseEvent<HTMLButtonElement>) =>
+      latest.current.open(event, event.currentTarget),
+    onToggle: (index: number) => latest.current.toggle(index),
+  }));
+  const press = useLongPress(() => {
+    if (selection && !selection.busy && !busy && !pending) selection.toggle(false);
+  });
   return (
+    // biome-ignore lint/a11y/useKeyWithClickEvents: the card's title is a button that does the same
     <article
+      ref={card}
       className="notes-card"
       data-note-url={note.url}
       data-selected={selection?.checked || undefined}
       aria-labelledby={id}
       data-note-colour={prefs.colours[note.url] ?? "default"}
       aria-busy={pending || busy}
+      {...press.handlers}
+      onClick={(event) => {
+        const target = event.target as Element;
+        // Menus and dialogs of this card render elsewhere in the page but bubble through here.
+        if (busy || pending || !event.currentTarget.contains(target)) return;
+        if (target.closest("a, button, input, label")) return;
+        const opener = event.currentTarget.querySelector<HTMLElement>(".notes-card-body");
+        if (opener) open(event, opener);
+      }}
     >
       {selection && (
         <label className="notes-card-select">
@@ -109,58 +264,24 @@ export function NoteCard({
           <span aria-hidden="true">✓</span>
         </label>
       )}
-      <button
-        type="button"
-        className="notes-card-body"
+      <CardText
+        id={id}
+        title={note.title}
+        body={note.body}
+        labels={note.labels}
+        reminder={note.reminder}
+        now={note.reminder ? now : undefined}
+        shared={sharedNotes?.[note.url] === true}
+        queued={isQueuedNote(note)}
+        changing={hasQueuedChange(note)}
         disabled={busy || pending}
-        onClick={(event) => {
-          if (selection && (selection.active || event.shiftKey)) selection.toggle(event.shiftKey);
-          else openNote(note, event.currentTarget);
-        }}
-      >
-        {cover && <NoteCover {...cover} fetchImpl={session.fetch} />}
-        <h3 id={id}>{note.title || "Untitled note"}</h3>
-        {items.length === 0 && note.body && (
-          <p className="notes-excerpt">
-            {cardTextExcerpt(
-              noteText(note.body).split("\n").slice(0, EXCERPT_LINES).join("\n"),
-              EXCERPT_GRAPHEMES,
-            )}
-          </p>
-        )}
-      </button>
-      {items.length > 0 && (
-        <ul className="notes-checklist-preview">
-          {items.slice(0, 5).map((item, index) => (
-            <li key={`task-${index.toString()}`}>
-              <label>
-                <input
-                  type="checkbox"
-                  aria-label={item.text || `Item ${index + 1}`}
-                  checked={item.checked}
-                  disabled={busy || pending || note.readOnly || note.location === "trashed"}
-                  onChange={() =>
-                    run(() => mutations.save(note, { body: toggleChecklistItem(note.body, index) }))
-                  }
-                />
-                <span data-checked={item.checked}>{item.text || "Empty item"}</span>
-              </label>
-            </li>
-          ))}
-          {items.length > 5 && <li className="notes-more-items">+{items.length - 5} more</li>}
-        </ul>
-      )}
-      {isQueuedNote(note) && <span className="notes-device-chip">Saved on this device</span>}
-      {hasQueuedChange(note) && <span className="notes-device-chip">Change waiting</span>}
-      {sharedNotes?.[note.url] === true && (
-        <span className="notes-shared-indicator">
-          <Users size={14} aria-hidden="true" />
-          Shared
-        </span>
-      )}
-      <LabelChips labels={note.labels} />
-      <ReminderChip value={note.reminder} now={now} />
-      {!note.readOnly && (
+        itemsDisabled={busy || pending || !!note.readOnly || note.location === "trashed"}
+        podRoot={session.storageUrl}
+        fetchImpl={session.fetch}
+        {...handlers}
+      />
+      {!note.readOnly && !near && <div className="notes-card-actions" />}
+      {!note.readOnly && near && (
         <div className="notes-card-actions">
           {note.location === "trashed" ? (
             <>
@@ -271,6 +392,16 @@ export function NoteCard({
                 >
                   Make a copy
                 </Button>
+                {reorder && (
+                  <>
+                    <Button variant="ghost" disabled={!reorder.earlier} onClick={reorder.earlier}>
+                      Move earlier
+                    </Button>
+                    <Button variant="ghost" disabled={!reorder.later} onClick={reorder.later}>
+                      Move later
+                    </Button>
+                  </>
+                )}
                 <Button
                   variant="ghost"
                   disabled={busy || pending}
@@ -283,7 +414,7 @@ export function NoteCard({
                     })
                   }
                 >
-                  Collaborator
+                  Share
                 </Button>
                 <Button
                   variant="ghost"

@@ -154,12 +154,14 @@ beforeEach(() => {
     create: vi.fn(async () => note()),
     store: { save, read: vi.fn(), assertMovable: vi.fn(async () => {}) },
     refresh: vi.fn(async () => {}),
+    commit: vi.fn(),
+    updatePrefs: vi.fn(),
     session: {
       fetch: vi.fn(),
       storageUrl: "https://pod.example/",
       webId: "https://pod.example/#me",
     },
-    prefs: { pinned: [], colours: {} },
+    prefs: { pinned: [], colours: {}, view: "grid", order: [], showTicked: false },
     pin: vi.fn(),
     colour: vi.fn(),
     closeNote: vi.fn(),
@@ -178,7 +180,7 @@ it("opens the capture bar from the first-run primary action", async () => {
     active: resource,
     archived: resource,
     trashed: resource,
-    prefs: { pinned: [], colours: {}, view: "grid" },
+    prefs: { pinned: [], colours: {}, view: "grid", order: [], showTicked: false },
   });
   await mount(h(NotesGrid));
   await click(button("Create a note"));
@@ -199,7 +201,7 @@ it("retries a failed Notes list instead of presenting it as an empty list", asyn
     active: resource,
     archived: resource,
     trashed: resource,
-    prefs: { pinned: [], colours: {}, view: "grid" },
+    prefs: { pinned: [], colours: {}, view: "grid", order: [], showTicked: false },
   });
   await mount(h(NotesGrid));
   expect(document.querySelector('[data-category="unreachable"]')).toBeTruthy();
@@ -586,7 +588,7 @@ it.each([
   mocks.context.mutations = { deleteForever: deletion };
   (mocks.context.store as Record<string, unknown>).deleteForever = deletion;
   mocks.context.notes = [confirmed];
-  mocks.context.prefs = { pinned: [], colours: {}, view: "grid", manualOrder: [] };
+  mocks.context.prefs = { pinned: [], colours: {}, view: "grid", order: [], showTicked: false };
   const resource = { data: [confirmed], loading: false };
   Object.assign(mocks.context, { active: resource, archived: resource, trashed: resource });
   const render = (n: StoredNote) =>
@@ -611,6 +613,7 @@ it("offers Add to Tasks only for notes with unchecked checklist items", async ()
   const checklist =
     '<ul data-type="taskList"><li data-type="taskItem" data-checked="false"><label><input type="checkbox"><span></span></label><div><p>Buy milk</p></div></li></ul>';
   const ui = await mount(h(NoteDialog, { note: { ...note(), body: checklist } }));
+  await click(button("More note actions"));
   await click(button("Add to Tasks"));
   expect(document.body.textContent).toContain("Each unchecked item becomes a task");
   expect(document.body.textContent).toContain("Buy milk");
@@ -618,6 +621,8 @@ it("offers Add to Tasks only for notes with unchecked checklist items", async ()
   expect(document.body.textContent).not.toContain("Each unchecked item becomes a task");
   await ui.unmount();
   await mount(h(NoteDialog, { note: note() }));
+  await click(button("More note actions"));
+  expect(button("Make a copy")).toBeTruthy();
   expect(
     [...document.querySelectorAll("button")].some((b) => b.textContent?.trim() === "Add to Tasks"),
   ).toBe(false);
@@ -777,7 +782,7 @@ it("empty trash reports refused notes and continues deleting the rest", async ()
     active: {},
     archived: {},
     trashed: { data: [shared, unknown, unshared], loading: false },
-    prefs: { pinned: [], colours: {}, view: "grid", manualOrder: [] },
+    prefs: { pinned: [], colours: {}, view: "grid", order: [], showTicked: false },
     store: { deleteForever: deletion },
   });
   await mount(h(NotesGrid, { view: "trashed" }));

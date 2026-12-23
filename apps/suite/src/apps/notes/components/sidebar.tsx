@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import {
   Button,
@@ -8,18 +9,37 @@ import {
   DialogContent,
   DialogDescription,
   DialogTitle,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
   IconButton,
   Input,
   toast,
 } from "@jeswr/suite-ui";
-import { Archive, Bell, Import, Pencil, Search, StickyNote, Tag, Trash2 } from "lucide-react";
+import {
+  Archive,
+  Bell,
+  ChevronDown,
+  ImageMinus,
+  Import,
+  MoreHorizontal,
+  Pencil,
+  Search,
+  StickyNote,
+  Tag,
+  Trash2,
+} from "lucide-react";
 import Link from "next/link";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useRoutePathname } from "@/lib/route-params";
 import { useNotesContext } from "../state/notes-context";
 import { ConfirmDialog } from "./controls";
 import { ImageCleanup } from "./image-cleanup";
 import { KeepImportDialog } from "./keep-import";
+
+/** Labels listed before the rest fold away. */
+const LABELS_SHOWN = 6;
 
 function LabelRow({ label }: { label: string }) {
   const { store, refresh, labels, persistLabels } = useNotesContext();
@@ -96,55 +116,79 @@ export function NotesSidebar() {
   const pathname = useRoutePathname();
   const [editing, setEditing] = useState(false);
   const [importing, setImporting] = useState(false);
+  const more = useRef<HTMLButtonElement>(null);
+  const toMore = (event: Event) => {
+    event.preventDefault();
+    more.current?.focus();
+  };
+  const [cleaning, setCleaning] = useState(false);
+  const [allLabels, setAllLabels] = useState(false);
   const [name, setName] = useState("");
-  const destinations = [
-    { href: "/notes", label: "Notes", icon: StickyNote },
-    { href: "/notes/search", label: "Search", icon: Search },
-    { href: "/notes/reminders", label: "Reminders", icon: Bell },
-    ...labels.map((label) => ({
-      href: `/notes/label/${encodeURIComponent(label)}`,
-      label,
-      icon: Tag,
-    })),
-  ];
+  const labelHref = (label: string) => `/notes/label/${encodeURIComponent(label)}`;
+  // One label over the limit takes the row that "Show all" would, so it is simply listed.
+  const folded = !allLabels && labels.length > LABELS_SHOWN + 1;
+  const shown = folded
+    ? labels.filter((label, index) => index < LABELS_SHOWN || pathname === labelHref(label))
+    : labels;
+  const place = (href: string, label: string, Icon: typeof Tag) => (
+    <Link
+      key={href}
+      href={href}
+      aria-current={
+        pathname === href || (href === "/notes" && pathname.startsWith("/notes/n/"))
+          ? "page"
+          : undefined
+      }
+    >
+      <Icon size={19} aria-hidden="true" />
+      <span>{label}</span>
+    </Link>
+  );
   return (
     <div className="notes-sidebar">
       <nav aria-label="Notes folders">
-        {destinations.map(({ href, label, icon: Icon }) => (
-          <Link
-            key={href}
-            href={href}
-            aria-current={
-              pathname === href || (href === "/notes" && pathname.startsWith("/notes/n/"))
-                ? "page"
-                : undefined
-            }
-          >
-            <Icon size={19} aria-hidden="true" />
-            <span>{label}</span>
-          </Link>
-        ))}
-        <Button variant="ghost" onClick={() => setEditing(true)}>
-          <Pencil size={18} aria-hidden="true" />
-          Edit labels
-        </Button>
+        {place("/notes", "Notes", StickyNote)}
+        {place("/notes/reminders", "Reminders", Bell)}
+        {place("/notes/search", "Search", Search)}
+        <div className="notes-sidebar-heading">
+          <h2>Labels</h2>
+          <IconButton label="Edit labels" variant="ghost" onClick={() => setEditing(true)}>
+            <Pencil size={16} aria-hidden="true" />
+          </IconButton>
+        </div>
+        {shown.map((label) => place(labelHref(label), label, Tag))}
+        {folded && (
+          <Button variant="ghost" onClick={() => setAllLabels(true)}>
+            <ChevronDown size={19} aria-hidden="true" />
+            Show all {labels.length} labels
+          </Button>
+        )}
         <hr />
-        {[
-          { href: "/notes/archive", label: "Archive", icon: Archive },
-          { href: "/notes/trash", label: "Trash", icon: Trash2 },
-        ].map(({ href, label, icon: Icon }) => (
-          <Link key={href} href={href} aria-current={pathname === href ? "page" : undefined}>
-            <Icon size={19} aria-hidden="true" />
-            {label}
-          </Link>
-        ))}
-        <Button variant="ghost" onClick={() => setImporting(true)}>
-          <Import size={18} aria-hidden="true" />
-          Import from Keep
-        </Button>
-        <ImageCleanup />
+        {place("/notes/archive", "Archive", Archive)}
+        {place("/notes/trash", "Trash", Trash2)}
+        <DropdownMenu modal={false}>
+          <DropdownMenuTrigger asChild>
+            <Button ref={more} variant="ghost">
+              <MoreHorizontal size={19} aria-hidden="true" />
+              More
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="start">
+            <DropdownMenuItem onSelect={() => setImporting(true)}>
+              <Import aria-hidden="true" />
+              Import from Keep
+            </DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => setCleaning(true)}>
+              <ImageMinus aria-hidden="true" />
+              Clean up unused images
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
       </nav>
-      {importing && <KeepImportDialog open close={() => setImporting(false)} />}
+      {cleaning && <ImageCleanup close={() => setCleaning(false)} onCloseAutoFocus={toMore} />}
+      {importing && (
+        <KeepImportDialog open close={() => setImporting(false)} onCloseAutoFocus={toMore} />
+      )}
       <Dialog open={editing} onOpenChange={setEditing}>
         <DialogContent className="notes-edit-labels">
           <DialogTitle>Edit labels</DialogTitle>

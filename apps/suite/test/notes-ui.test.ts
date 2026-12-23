@@ -82,7 +82,7 @@ describe("checklist projection and conditional edits", () => {
       ),
     ).toEqual([
       { text: "Parent & literal &lt;", checked: true },
-      { text: "Child", checked: false },
+      { text: "Child", checked: false, indent: 1 },
     ]);
     expect(checklistItems("")).toEqual([]);
     expect(checklistItems('<li data-type="taskItem"><p></p></li>')).toEqual([
