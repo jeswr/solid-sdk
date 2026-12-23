@@ -141,6 +141,8 @@ test("opened without a network, the app says so instead of asking for a new sign
 }) => {
   const { page } = phone;
   await phone.open("/signin/");
+  // The page saves its own, empty, list of accounts as it starts: put this one in after that.
+  await page.waitForFunction(() => localStorage.getItem("suite.accounts.v1") !== null);
   const webId = "https://pod.example/alice/profile/card#me";
   await page.evaluate(
     ([key, value]) => localStorage.setItem(key as string, value as string),
