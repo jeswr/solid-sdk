@@ -8,7 +8,7 @@ import {
   type RecurrenceRule,
   type Reminder,
   WEEKDAYS,
-} from "./types";
+} from "./types.js";
 
 export function httpIri(value: string): string {
   const iri = safeHttpIri(value);

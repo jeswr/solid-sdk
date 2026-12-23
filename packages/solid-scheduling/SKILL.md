@@ -31,8 +31,9 @@ once and written to both `sched:completedAt` and `prov:endedAtTime`; an explicit
 `src/suite-calendar.ts` is the Suite Calendar facade over the generated `CalendarDocument`
 and `CalendarEvent` entities, on the app's exact `jsched:`/schema.org/`dct:` IRIs. It adds
 only the second event class (`schema:Event`). Event dates, `jsched:summary`,
-`jsched:inCalendar`, recurrence and reminders stay in the Suite app (README "Suite Calendar"
-says why); its divergences are pinned in `test/suite-calendar-compatibility.test.ts`.
+`jsched:inCalendar`, recurrence and reminders are hand-written in `src/events/` (README "Suite
+Calendar" says why). Import whole events, validation and recurrence expansion from
+`@jeswr/solid-scheduling/events`; the generated view's divergences are pinned in `test/suite-calendar-compatibility.test.ts`.
 
 `scheduling.shacl.ttl` is the published package profile (Task, RecurrenceRule, Reminder,
 Calendar); `codegen/scheduling.shapes.ttl` is the generation input derived from it, with

@@ -3,7 +3,7 @@
 // AUTHORED-BY Claude Fable 5.2
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
-import { buildEvent, serializeDataset } from "../../src/apps/calendar/lib/model/rdf";
+import { buildEvent, serializeDataset } from "@jeswr/solid-scheduling/events";
 import type { DemoPodSnapshot } from "../../src/lib/demo-pod/pod";
 import { accessible, chooseView, editDemo, prepareCalendar } from "./fixtures";
 

@@ -1,8 +1,8 @@
 // AUTHORED-BY Codex GPT-6
 import { RRule } from "rrule";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { expandEvent } from "../../src/apps/calendar/lib/model/recurrence";
-import type { CalendarEvent } from "../../src/apps/calendar/lib/model/types";
+import type { CalendarEvent } from "../src/events/index.js";
+import { expandEvent } from "../src/events/index.js";
 
 const date = (value: string) => new Date(value);
 const event: CalendarEvent = {

@@ -158,7 +158,14 @@ The Suite Calendar model (see [Suite Calendar](#suite-calendar)): `buildCalendar
 `SCHEDULING_PROPOSALS_PATH`. Kept off the root so a browser bundle never pulls in
 `node:fs`.
 
-Subpath exports: `@jeswr/solid-scheduling/vocab`, `/shape`,
+`./events` (no network, no storage access): the Suite's whole event model, shared by the
+Calendar app and the assistant server. `buildCalendar`/`parseCalendar`,
+`buildEvent`/`parseEvent`, `serializeDataset`/`deserializeDataset`, the validators,
+`expandEvent(event, from, to, timeZone)` for repeating events, `wallClock`/`fromWallClock`
+for daylight-saving-safe conversion, and `computeFireTimes`. Its rules are described in
+[the app's model README](../../apps/suite/src/apps/calendar/lib/model/README.md).
+
+Subpath exports: `@jeswr/solid-scheduling/vocab`, `/shape`, `/events`,
 `/scheduling.shacl.ttl`, `/scheduling.proposals.ttl`.
 
 ### Exact divergences from the hand-written model

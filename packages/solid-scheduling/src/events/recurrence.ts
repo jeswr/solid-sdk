@@ -1,8 +1,8 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
-import { RRule } from "rrule";
-import type { CalendarDate, CalendarEvent, RecurrenceRule } from "./types";
-import { asDate, durationMilliseconds, validateEvent, validateRule } from "./validation";
+import { RRule } from "./rrule.js";
+import type { CalendarDate, CalendarEvent, RecurrenceRule } from "./types.js";
+import { asDate, durationMilliseconds, validateEvent, validateRule } from "./validation.js";
 
 /** Encode the zone's wall-clock fields as UTC fields for rrule's floating-date API. */
 export function wallClock(date: Date, timeZone: string): Date {
