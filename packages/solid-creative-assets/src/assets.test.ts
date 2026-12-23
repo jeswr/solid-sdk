@@ -1,10 +1,11 @@
 // AUTHORED-BY Claude Sonnet 5.5
+// AUTHORED-BY Claude Opus 5.6
 import { readFileSync } from "node:fs";
 import { parseRdf } from "@jeswr/fetch-rdf";
 import type { DatasetCore } from "@rdfjs/types";
 import { DataFactory, Store } from "n3";
 import { describe, expect, it } from "vitest";
-import { ALICE, DOC, fullImage, graphOf, mesh, splat, video } from "../test/fixtures.js";
+import { ALICE, audio, DOC, fullImage, graphOf, mesh, splat, video } from "../test/fixtures.js";
 import {
   type AssetDescription,
   buildAssetDocument,
@@ -47,6 +48,19 @@ describe("asset description documents round trip", () => {
 
   it("round-trips a video with its duration and a minimal generation", () => {
     expect(parseAssetDocument(DOC, buildAssetDocument(DOC, video))).toEqual(video);
+  });
+
+  it("round-trips audio with its duration, cover art and generation", () => {
+    const store = buildAssetDocument(DOC, audio);
+    expect(parseAssetDocument(DOC, store)).toEqual(audio);
+    expect(
+      store.countQuads(namedNode(it0), namedNode(RDF_TYPE), namedNode(CLASSES.audio), null),
+    ).toBe(1);
+  });
+
+  it("does not write dimensions for audio", () => {
+    const sized = { ...audio, asset: { ...audio.asset, width: 10 } } as AssetDescription;
+    expect(parseAssetDocument(DOC, buildAssetDocument(DOC, sized))).toEqual(audio);
   });
 
   it("round-trips a mesh and a gaussian splat, told apart by encodingFormat", () => {

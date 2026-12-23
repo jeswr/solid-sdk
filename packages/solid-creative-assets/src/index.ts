@@ -1,7 +1,8 @@
 // AUTHORED-BY Claude Sonnet 5.5
+// AUTHORED-BY Claude Opus 5.6
 /**
  * `@jeswr/solid-creative-assets`: a generated typed model for AI-generated creative assets
- * saved to a Solid pod (images, video, 3D, project documents, collections) with PROV-O
+ * saved to a Solid pod (images, video, audio, 3D, project documents, collections) with PROV-O
  * generation provenance. Browser-safe: no `node:*` imports.
  *
  * @packageDocumentation
@@ -9,6 +10,7 @@
 export {
   type AiModelData,
   type AssetDescription,
+  type AudioAssetData,
   buildAssetDocument,
   type CollectionData,
   type Described,

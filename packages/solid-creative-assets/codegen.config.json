@@ -36,6 +36,20 @@
       }
     },
     {
+      "targetClass": "https://schema.org/AudioObject",
+      "name": "Audio",
+      "subject": {
+        "convention": "self"
+      },
+      "fields": {
+        "keywords": {
+          "trim": true,
+          "dropBlank": true,
+          "sortOnRead": true
+        }
+      }
+    },
+    {
       "targetClass": "https://schema.org/3DModel",
       "name": "Model3D",
       "subject": {
