@@ -92,7 +92,7 @@
   margin: var(--space-1) 0 0;
   color: var(--foreground-muted);
 }
-/* The kind of data, on a colour of its own. Lightness is fixed, so contrast holds for any hue. */
+/* The kind of data, on a tint of one chart colour. The icon leans to the text colour for contrast. */
 .hm-connect-logo {
   display: inline-grid;
   place-items: center;
@@ -100,12 +100,8 @@
   width: 44px;
   height: 44px;
   border-radius: var(--radius-md);
-  background: oklch(0.93 0.045 var(--connect-hue));
-  color: oklch(0.42 0.12 var(--connect-hue));
-}
-.dark .hm-connect-logo {
-  background: oklch(0.33 0.06 var(--connect-hue));
-  color: oklch(0.88 0.08 var(--connect-hue));
+  background: color-mix(in oklab, var(--connect-colour) 18%, var(--background));
+  color: color-mix(in oklab, var(--connect-colour) 60%, var(--foreground));
 }
 .hm-connect-incomplete,
 .hm-connect-offline {
