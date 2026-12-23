@@ -5,7 +5,7 @@ import { seedDemoSession } from "./demo-session";
 // The demo a visitor sees: the other specs open it without its story.
 test.use({ storageState: { cookies: [], origins: [] } });
 test.beforeEach(async ({ page }) => {
-  await seedDemoSession(page);
+  await seedDemoSession(page, { story: true });
 });
 /** Fails on the messages that apps show when they cannot read the pod. */
 async function shows(page: Page, path: string, ...texts: string[]) {
@@ -27,7 +27,7 @@ test("every app of the demo tells the same story", async ({ page }) => {
   await shows(page, "/mail", "Bram Kerst");
   await shows(page, "/chat", "Lisbon weekend", "Carol Wilder");
   await shows(page, "/trips", "A long weekend in Lisbon");
-  await shows(page, "/places", "Little Lantern garden");
+  await shows(page, "/places", "The little blue house");
   await shows(page, "/photos/albums", "Ghent trip");
   await shows(page, "/money", "Groceries");
   await shows(page, "/contacts?q=Carol+Wilder", "Carol Wilder");

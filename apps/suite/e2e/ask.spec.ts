@@ -2,7 +2,9 @@
 // AUTHORED-BY Claude Opus 5.5
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
+import { seedDemoSession } from "./demo-session";
 
+test.beforeEach(({ page }) => seedDemoSession(page));
 test("asks the demo pod, follows citations and handles scoped empty retrieval accessibly", async ({
   page,
 }) => {

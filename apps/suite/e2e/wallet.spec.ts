@@ -3,9 +3,11 @@
 import AxeBuilder from "@axe-core/playwright";
 import { credentialToJsonLd, generateKeyPairForSuite, issue } from "@jeswr/solid-vc";
 import { expect, test } from "@playwright/test";
+import { seedDemoSession } from "./demo-session";
 
 test.use({ locale: "en-GB" });
 test.beforeEach(async ({ page }) => {
+  await seedDemoSession(page);
   await page.clock.setFixedTime(new Date("2026-11-11T12:00:00Z"));
   await page.route("**/__wallet-reset", (route) =>
     route.fulfill({ contentType: "text/html", body: "<!doctype html><title>Wallet reset</title>" }),

@@ -71,6 +71,34 @@ export async function buildDemoSeed(_now: number): Promise<never> {
 }
 `,
 );
+// Shared code asks these whether an address belongs to the demo; on native none does.
+await writeFile(
+  join(stage, "src/lib/demo-pod/constants.ts"),
+  `// AUTHORED-BY Claude Opus 5.6
+export const DEMO_ROOT = "https://demo.invalid/";
+export const DEMO_WEBID = "https://demo.invalid/profile/card#me";
+export function isDemoAddress(_value: string): boolean {
+  return false;
+}
+export function demoPublicFetch(_session: unknown): typeof globalThis.fetch {
+  return (input, init) => globalThis.fetch(input, init);
+}
+`,
+);
+await writeFile(
+  join(stage, "src/lib/demo-pod/search.ts"),
+  `// AUTHORED-BY Claude Opus 5.6
+export async function demoSearchSeed(): Promise<never[]> {
+  return [];
+}
+`,
+);
+// Apps import their samples beside their real data code, and those take their dates from here.
+await mkdir(join(stage, "src/lib/demo-pod/story"));
+await cp(
+  join(root, "src/lib/demo-pod/story/facts.ts"),
+  join(stage, "src/lib/demo-pod/story/facts.ts"),
+);
 // The shell's demo account and demo search items, without the seed's names or data.
 await writeFile(
   join(stage, "src/shell/session/demo-backend.ts"),
