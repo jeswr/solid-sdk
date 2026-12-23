@@ -222,6 +222,7 @@ describe('the save form', () => {
     expect(document.activeElement).toBe(field('account'));
     expect(root.textContent).toContain('Alex (evil.example)');
     type('account', '9');
+    expect(alertText()).toBe('');
     expect(root.textContent).toContain('Saves to evil.example.');
     expect(root.textContent).toContain('A website added this account.');
     await submit();
@@ -356,6 +357,7 @@ describe('the save form', () => {
       expect(alertText()).toBe('Choose a calendar.');
       expect(document.activeElement).toBe(field('calendar'));
       type('calendar', calendar('Family', audience).url);
+      expect(alertText()).toBe('');
       expect(root.querySelector('#save-calendar-hint')?.textContent).toContain(text);
       await expectAccessible(document);
       await submit();

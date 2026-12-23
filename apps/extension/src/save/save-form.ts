@@ -286,7 +286,7 @@ export function mountSaveForm(root: HTMLElement, options: SaveFormOptions): Save
             ...(kind === 'event' ? [] : [PRIVATE]),
             ...(account.addedByPage ? ['A website added this account.'] : []),
           ].join(' ')
-        : 'Choose the account to save to.';
+        : '';
     }
     /** An event waits for its calendars, so nothing is saved before saying who can see it. */
     function refreshSubmit(): void {
@@ -376,6 +376,7 @@ export function mountSaveForm(root: HTMLElement, options: SaveFormOptions): Save
       );
       select.addEventListener('change', () => {
         held.calendar = select.value;
+        error.textContent = '';
         tell();
       });
       tell();
@@ -608,6 +609,7 @@ export function mountSaveForm(root: HTMLElement, options: SaveFormOptions): Save
       );
       select.addEventListener('change', () => {
         profileId = select.value;
+        error.textContent = '';
         calendars = undefined;
         values.event.calendar = '';
         drawAccount();

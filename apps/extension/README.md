@@ -34,9 +34,19 @@ check first; nothing is written until **Save** is pressed.
 Events go to the Calendar, not to `@jeswr/solid-events`, because that package describes
 events a person hosts and invites others to. Folder, format, Type Index entry and the check that
 the folder is private are the packages' own. The form says when the page is already saved,
-which is best effort: it reads at most 2,000 entries within 8 seconds, skips pods whose server
-chooses its own folder addresses, and never blocks a save. **Undo** deletes the new resource with
-`If-Match`, so one that has changed since is left alone.
+which is best effort: it reads at most 2,000 entries, 8 seconds at a time and remembering what it
+has read, skips pods whose server chooses its own folder addresses, and never blocks a first save.
+**Undo** deletes the new resource with `If-Match`, so one that has changed since is left alone, and
+leads back to the same form with its edits.
+
+The form always says who can see the save. A calendar may be shared, so its readers are read from
+the pod (the calendar and its events folder) when the form opens and again at the save, which stops
+if more people can see it than the form said. Only a calendar nobody else can see is chosen for the
+person; otherwise they pick. "My calendar" is created only when the pod has no calendar, not when
+one could not be loaded.
+
+When a write leaves without a usable answer, or the worker stops, the form says that the save can't
+be confirmed and looks in the pod before offering to save again.
 
 How it stays safe (`src/background/save/`):
 
@@ -207,13 +217,17 @@ The worker API accepts the following messages **only from browser-attested exten
 | Message | Fields |
 |---|---|
 | `SOLID_PROFILES_LIST` | none |
-| `SOLID_PROFILE_ADD` | `address`, a provider or an account address (interactive login; keeps the existing default) |
+| `SOLID_PROFILE_ADD` | `address`, a provider or an account address (interactive login; keeps the existing default unless a website added it) |
 | `SOLID_PROFILE_RENAME` | `profileId`, `label` |
 | `SOLID_PROFILE_REMOVE` | `profileId` |
 | `SOLID_PROFILE_SET_DEFAULT` | `profileId` |
 
-A successful legacy `SOLID_LOGIN` selects the logged-in profile as default. Re-login updates
-only the same WebID. Removing the default selects the oldest survivor; an empty store has no
+A `SOLID_LOGIN` from the extension selects the logged-in profile as default. One from a web page
+never does while the person has an account of their own: it marks a new account `addedByPage`. The
+mark goes when the person signs in to that account from the extension or sets it as the default.
+Until then the save form never preselects it, and the person's next own account replaces it as the
+default. Re-login updates
+only the same WebID. Removing the default selects the oldest survivor the person added, if any; an empty store has no
 default. Per-origin bindings and the consent profile picker are implemented. `requestAccess`
 requires a click, opens extension-owned consent, and shows the selected profile's pinned class targets.
 Approved class grants nest under `{origin, profileId, scope: {pods, classes}, createdAt, expiresAt}`.
