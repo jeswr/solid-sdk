@@ -104,6 +104,8 @@ export interface Profile {
   readonly avatar?: string;
   readonly sessionState: 'active' | 'signed-out' | 'removing';
   readonly dpopKeyRef: string;
+  /** A web page started this account's first sign-in, and the person hasn't chosen it since. */
+  readonly addedByPage?: boolean;
 }
 
 /** Accepted only from browser-attested popup/side-panel contexts. */

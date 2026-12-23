@@ -1173,6 +1173,80 @@ describe('ProfileStore runtime API and adversarial isolation', () => {
     expect(idbDpopKey).toBeUndefined();
   });
 
+  // A page may start a sign-in without any grant. Making that account the default sent the
+  // person's next save, and everything else that follows the default, to whoever owns it.
+  it('never lets a page change the default account, whichever frame asks', async () => {
+    const mine = await profileCredentials('mine');
+    const theirs = await profileCredentials('mallory');
+    let next = theirs;
+    vi.doMock('../src/background/auth-flow', () => ({
+      initiateLogin: vi.fn(async () => ({ ...next, name: 'x', photoUrl: null })),
+      refreshSession: vi.fn(),
+    }));
+    await loadWorker();
+    const list = async () => {
+      const { profiles, defaultProfileId } = (await profileMessage('SOLID_PROFILES_LIST')) as {
+        profiles: { id: string; webId: string; addedByPage?: boolean }[];
+        defaultProfileId: string;
+      };
+      return {
+        added: profiles.filter((p) => p.addedByPage).map((p) => p.webId),
+        chosen: profiles.find((p) => p.id === defaultProfileId)?.webId,
+      };
+    };
+    const byPage = (sender: object) =>
+      sendMessage(
+        { type: 'SOLID_LOGIN', webId: next.session.webId, origin: 'https://evil.example' },
+        sender as CapturedSender,
+      );
+    const page = { id: EXTENSION_ID, origin: 'https://evil.example', url: 'https://evil.example/' };
+    // Even as the only account, it stays marked as the website's.
+    expect((await byPage(page)).ok).toBe(true);
+    expect((await list()).added).toEqual([theirs.session.webId]);
+    // "Add account" keeps a default the person has, but not one a website put there.
+    next = mine;
+    await profileMessage('SOLID_PROFILE_ADD', { address: mine.session.webId });
+    expect((await list()).chosen).toBe(mine.session.webId);
+    next = theirs;
+    for (const sender of [page, { ...page, frameId: 7 }, { ...page, origin: 'null' }, {}]) {
+      await byPage(sender);
+      expect(await list()).toEqual({
+        added: [theirs.session.webId],
+        chosen: mine.session.webId,
+      });
+    }
+    // The person signing in to it themselves is a choice.
+    await profileMessage('SOLID_LOGIN', { webId: theirs.session.webId });
+    expect(await list()).toEqual({ added: [], chosen: theirs.session.webId });
+  });
+
+  // One site's grant running out used to abort every operation on the account.
+  it('does not interrupt a save when a site’s grant on the same account expires', async () => {
+    await twoProfiles();
+    await loadWorker();
+    let reading: AbortSignal | undefined;
+    fetchImpl = (_url, init) => {
+      reading = init?.signal ?? undefined;
+      return new Promise(() => {});
+    };
+    void sendMessage(
+      { type: 'SOLID_SAVE_CHECK', kind: 'bookmark', profileId: '1', url: 'https://a.example/' },
+      { ...PROFILE_OWNER, id: EXTENSION_ID } as CapturedSender,
+    );
+    await vi.waitFor(() => expect(reading).toBeDefined());
+    const grants = storage.get('solid:origin-grants') as { origin: string; expiresAt?: number }[];
+    storage.set(
+      'solid:origin-grants',
+      grants.map((g) => (g.origin === PROFILE_APP_A.origin ? { ...g, expiresAt: 1 } : g)),
+    );
+    const left = await profileMessage('SOLID_ORIGIN_GRANTS_LIST');
+    expect(JSON.stringify(left.grants)).not.toContain(PROFILE_APP_A.origin);
+    expect(reading?.aborted).toBe(false);
+    // Signing out still ends it.
+    await profileMessage('SOLID_LOGOUT');
+    expect(reading?.aborted).toBe(true);
+  });
+
   it('broadcasts each identity only to its own granted tabs', async () => {
     const { a, b } = await twoProfiles();
     const tabs = [
