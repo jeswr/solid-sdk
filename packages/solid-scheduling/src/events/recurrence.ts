@@ -1,7 +1,14 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 import { RRule } from "./rrule.js";
-import type { CalendarDate, CalendarEvent, RecurrenceRule } from "./types.js";
+import {
+  type CalendarDate,
+  type CalendarEvent,
+  type RecurrenceRule,
+  WEEKDAYS,
+  type Weekday,
+} from "./types.js";
 import { asDate, durationMilliseconds, validateEvent, validateRule } from "./validation.js";
 
 /** Building a formatter costs far more than using one, and a long series converts every date. */
@@ -47,18 +54,23 @@ export function fromWallClock(
   timeZone: string,
   gap: "reject" | "offset-before" = "reject",
 ): Date {
+  return resolveWall(wall, (at) => +wallClock(new Date(at), timeZone) - at, gap);
+}
+function resolveWall(
+  wall: Date,
+  offsetAt: (at: number) => number,
+  gap: "reject" | "offset-before" = "reject",
+): Date {
   let earliest = Infinity;
   let afterGap = Infinity;
   // Sample both sides of a transition, then test each observed offset explicitly.
   // An overlap has two matching instants; a gap has none.
   for (const delta of [-86400000, 0, 86400000]) {
-    const sample = new Date(+wall + delta);
-    const offset = +wallClock(sample, timeZone) - +sample;
-    const candidate = new Date(+wall - offset);
-    const resolved = +wallClock(candidate, timeZone);
-    if (resolved === +wall) earliest = Math.min(earliest, +candidate);
+    const candidate = +wall - offsetAt(+wall + delta);
+    const resolved = candidate + offsetAt(candidate);
+    if (resolved === +wall) earliest = Math.min(earliest, candidate);
     // In a gap, applying the old offset shifts the wall time forward by the gap.
-    if (resolved > +wall) afterGap = Math.min(afterGap, +candidate);
+    if (resolved > +wall) afterGap = Math.min(afterGap, candidate);
   }
   if (Number.isFinite(earliest)) return new Date(earliest);
   if (gap === "offset-before" && Number.isFinite(afterGap)) return new Date(afterGap);
@@ -83,7 +95,80 @@ export function toRRule(rule: RecurrenceRule, start: CalendarDate, timeZone = "U
     bymonth: rule.byMonth?.length ? rule.byMonth : null,
   });
 }
-/** Half-open range; exceptions do not extend COUNT, and UNTIL is inclusive. */
+const DAY = 86_400_000;
+/** Dates one call works through: a daily event for 68 years. More is refused, never cut short. */
+const MAX_DATES = 25_000;
+const LONGEST_MONTH = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+const WEEK = Object.keys(WEEKDAYS) as Weekday[];
+const given = <T>(values: readonly T[] | undefined): readonly T[] | undefined =>
+  values?.length ? values : undefined;
+const commonFactor = (a: number, b: number): number => (b ? commonFactor(b, a % b) : a);
+
+/** rrule looks for a date that can never come until the year 9999, which takes seconds. */
+function neverHappens(rule: RecurrenceRule, start: Date): boolean {
+  const { frequency, interval = 1 } = rule;
+  const byDay = given(rule.byDay);
+  if (frequency === "DAILY" && interval % 7 === 0 && byDay)
+    if (!byDay.includes(WEEK[(start.getUTCDay() + 6) % 7] as Weekday))
+      // Every date is the same weekday as the first.
+      return true;
+  const fixedDay = !byDay && !given(rule.byMonthDay);
+  const month = start.getUTCMonth() + 1;
+  let months = given(rule.byMonth) ?? LONGEST_MONTH.map((_, at) => at + 1);
+  if (frequency === "YEARLY" && fixedDay && !given(rule.byMonth)) months = [month];
+  if (frequency === "MONTHLY") {
+    const step = commonFactor(interval, 12);
+    months = months.filter((value) => (value - month) % step === 0);
+  }
+  const days =
+    given(rule.byMonthDay) ??
+    (fixedDay && (frequency === "MONTHLY" || frequency === "YEARLY")
+      ? [start.getUTCDate()]
+      : undefined);
+  return !months.some(
+    (value) => !days || days.some((day) => day <= (LONGEST_MONTH[value - 1] as number)),
+  );
+}
+
+/**
+ * The same series from a later start: a whole number of intervals on, and before `after`, so
+ * every date from `after` is unchanged. Only right when nothing counts from the first date.
+ */
+function startNear(rule: RecurrenceRule, start: Date, after: Date): [RecurrenceRule, Date] {
+  const { frequency, interval = 1 } = rule;
+  if (frequency === "DAILY" || frequency === "WEEKLY") {
+    const step = interval * (frequency === "DAILY" ? DAY : 7 * DAY);
+    const skip = Math.floor((+after - +start) / step) - 1;
+    return [rule, skip > 0 ? new Date(+start + skip * step) : start];
+  }
+  const step = interval * (frequency === "MONTHLY" ? 1 : 12);
+  const gone =
+    (after.getUTCFullYear() - start.getUTCFullYear()) * 12 +
+    after.getUTCMonth() -
+    start.getUTCMonth();
+  const skip = Math.floor(gone / step) - 1;
+  if (skip <= 0) return [rule, start];
+  // The first of the month exists in every month; what the old start stood for is spelled out.
+  const near = new Date(start);
+  near.setUTCDate(1);
+  near.setUTCMonth(near.getUTCMonth() + skip * step);
+  const fixedDay = !given(rule.byDay) && !given(rule.byMonthDay);
+  return [
+    {
+      ...rule,
+      ...(fixedDay ? { byMonthDay: [start.getUTCDate()] } : {}),
+      ...(fixedDay && frequency === "YEARLY" && !given(rule.byMonth)
+        ? { byMonth: [start.getUTCMonth() + 1] }
+        : {}),
+    },
+    near,
+  ];
+}
+
+/**
+ * Half-open range; exceptions do not extend COUNT, and UNTIL is inclusive. Throws a RangeError
+ * when the dates could only be found by working through tens of thousands of others.
+ */
 export function expandEvent(
   event: CalendarEvent,
   from: Date,
@@ -105,8 +190,12 @@ export function expandEvent(
     +date < +to && (duration ? +date + duration > +from : +date >= +from);
   if (!event.recurrence) return overlaps(start) ? [event] : [];
   const zone = typeof event.start === "string" ? "UTC" : (event.timeZone ?? timeZone);
-  const rule = event.recurrence;
   const floatingStart = wallClock(start, zone);
+  if (neverHappens(event.recurrence, floatingStart)) return [];
+  // A day has at most one date, so a COUNT no smaller than the days up to the range changes
+  // nothing, and the series need not be counted from its start.
+  const uncounted = (event.recurrence.count ?? 0) > (+to - +start) / DAY + 3;
+  const rule = uncounted ? { ...event.recurrence, count: undefined } : event.recurrence;
   const floatingFrom = wallClock(new Date(+from - duration), zone);
   const floatingTo = wallClock(to, zone);
   // Pad for offset changes at range boundaries; exact filtering follows conversion.
@@ -117,11 +206,23 @@ export function expandEvent(
   // UTC UNTIL plus a day bounds wall times for offsets on either side of zero;
   // keep the exact instant comparison after conversion. Set rrule's own UNTIL
   // so it also stops while seeking a range that starts beyond the cutoff.
+  const after = rule.count === undefined ? new Date(+floatingFrom - DAY) : floatingStart;
+  const [near, nearStart] = startNear(rule, floatingStart, after);
   const generation = toRRule(
-    { ...rule, count: undefined, until: typeof rule.until === "string" ? rule.until : undefined },
-    event.start,
-    zone,
+    { ...near, count: undefined, until: typeof rule.until === "string" ? rule.until : undefined },
+    nearStart,
   );
+  // Neighbouring dates share their samples of the zone, which are slow to take.
+  const offsets = new Map<number, number>();
+  const offsetAt = (at: number) => {
+    let offset = zone === "UTC" ? 0 : offsets.get(at);
+    if (offset === undefined) {
+      offset = +wallClock(new Date(at), zone) - at;
+      offsets.set(at, offset);
+    }
+    return offset;
+  };
+  let visited = 0;
   const bounded =
     rule.until === undefined || typeof rule.until === "string"
       ? generation
@@ -129,35 +230,33 @@ export function expandEvent(
           ...generation.origOptions,
           until: asDate(new Date(Math.min(+rule.until + 86400000, +floatingTo + 86400000))),
         });
-  bounded.between(
-    rule.count === undefined ? new Date(+floatingFrom - 86400000) : floatingStart,
-    new Date(+floatingTo + 86400000),
-    true,
-    (wall) => {
-      let date: Date;
-      try {
-        // DTSTART identifies an explicit instant, including the later overlap.
-        date = +wall === +floatingStart ? start : fromWallClock(wall, zone);
-      } catch {
-        return true;
-      }
-      dates.push({ wall, date });
-      return rule.count === undefined || dates.length < rule.count;
-    },
-  );
+  bounded.between(after, new Date(+floatingTo + 86400000), true, (wall) => {
+    if (++visited > MAX_DATES) throw new RangeError("Recurrence is too long to expand");
+    let date: Date;
+    try {
+      // DTSTART identifies an explicit instant, including the later overlap.
+      date = +wall === +floatingStart ? start : resolveWall(wall, offsetAt);
+    } catch {
+      return true;
+    }
+    dates.push({ wall, date });
+    return rule.count === undefined || dates.length < rule.count;
+  });
   const until =
     rule.until === undefined
       ? Infinity
       : typeof rule.until === "string"
         ? +fromWallClock(new Date(+asDate(rule.until) + 86399999), zone)
         : +asDate(rule.until);
+  const exceptions = new Set(
+    (rule.exceptDate ?? []).map((ex) => (typeof ex === "string" ? ex : +ex)),
+  );
   return dates.flatMap(({ wall, date }) => {
     if (
       +date > until ||
       !overlaps(date) ||
-      rule.exceptDate?.some((ex) =>
-        typeof ex === "string" ? wall.toISOString().slice(0, 10) === ex : +ex === +date,
-      )
+      (exceptions.size &&
+        (exceptions.has(+date) || exceptions.has(wall.toISOString().slice(0, 10))))
     )
       return [];
     const convert = (d: Date): CalendarDate =>
