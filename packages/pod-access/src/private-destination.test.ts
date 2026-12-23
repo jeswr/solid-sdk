@@ -690,6 +690,50 @@ describe("owner-only destination checks: review int3 A-3 to A-7", () => {
     }
   });
 
+  // The CSS dialect cannot tell what a new member of the root would get, so the root's own rules
+  // decide, as they do for any other container.
+  it.each([
+    ["an owner-only", ownerWebId, true],
+    ["somebody else's", "https://eve.example/profile/card#me", false],
+  ])("creates a container in %s CSS-dialect ACP root (%s): %s", async (_, agent, allowed) => {
+    const acr = (resource: string, who: string) => `
+      @prefix acl: <http://www.w3.org/ns/auth/acl#>.
+      @prefix acp: <http://www.w3.org/ns/solid/acp#>.
+      <> a acp:AccessControlResource; acp:resource <${resource}>;
+        acp:accessControl <#c>; acp:memberAccessControl <#c>.
+      <#c> acp:apply <#p>.
+      <#p> acp:allow acl:Read, acl:Write, acl:Control; acp:allOf <#m>.
+      <#m> acp:agent <${who}>.`;
+    const documents = new Map([
+      [root, ""],
+      [`${root}.acr`, acr(root, agent)],
+    ]);
+    const created: string[] = [];
+    const { storage } = storageFor(undefined, "acp", async (input, init) => {
+      const url = String(input);
+      if (init?.method === "PUT") {
+        created.push(url);
+        documents.set(url, "").set(`${url}.acr`, acr(url, ownerWebId));
+        return new Response(null, { status: 201 });
+      }
+      const body = documents.get(url);
+      if (body === undefined) return new Response(null, { status: 404 });
+      const links = [`<${url}.acr>; rel="acl"`];
+      if (url === root) links.push('<http://www.w3.org/ns/pim/space#Storage>; rel="type"');
+      return new Response(init?.method === "HEAD" ? null : body, {
+        headers: { link: links.join(", "), etag: '"v1"', "content-type": "text/turtle" },
+      });
+    });
+    const checks = createOwnerOnlyDestinationChecks({
+      podRoot: root,
+      ownerWebId,
+      openStorage: () => storage,
+      acpDialect: "css",
+    });
+    expect(await checks.verifyPrivateDestination(target)).toBe(allowed);
+    expect(created).toEqual(allowed ? [container] : []);
+  });
+
   it("A-6: a rejected open is not cached for verification or confirmation", async () => {
     const controller = new AbortController();
     const { storage, base } = storageFor();

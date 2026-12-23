@@ -71,14 +71,14 @@ export function checkIOSRealSuite(evidence, seed, server) {
   }
   const { offline, online, share, empty, browser } = evidence ?? {};
   if (
-    offline?.entry !== "/drive/my" ||
+    offline?.entry !== "/signin" ||
     offline.form !== true ||
     offline.reachable !== false ||
-    online?.entry !== "/drive/my" ||
+    online?.entry !== "/signin" ||
     online.form !== true ||
     online.reachable !== true
   )
-    failures.push("Missing offline Drive entry, sign-in card or loopback control");
+    failures.push("Missing offline first launch, sign-in card or loopback control");
   if (
     browser?.passwordSubmitted !== true ||
     browser.consentSubmitted !== true ||
@@ -117,7 +117,7 @@ export function checkIOSRealSuite(evidence, seed, server) {
     share?.discarded !== true ||
     share.pending !== 0 ||
     share.staleRefused !== true ||
-    empty?.drive !== true ||
+    empty?.home !== true ||
     empty.pending !== 0
   )
     failures.push("Staged share was not consumed exactly once");

@@ -87,8 +87,8 @@ checks every HTML page's inline-script hashes, and reports uncompressed bundle b
 runs the export and this independent check, failing above 40,000,000 bytes.
 
 `pnpm --filter @jeswr/app-suite test:native-browser` checks startup of `www/`, then builds an
-isolated export in `.native-stage/browser/www/` with a fixed in-memory pod session and page-local
-navigation controls around the real Drive folder view. The E3 static server uses
+isolated export in `.native-stage/browser/www/` with page-local navigation controls around the
+real Drive folder view, and signs in to the demo pod there. The E3 static server uses
 `route-resolver.mjs` for HTML, Flight and prefetch files. Playwright proxies only the TCP
 transport to that server: the browser sees `https://localhost` and the export's unchanged final
 CSP. External requests, CSP violations, browser errors and document reloads fail the run.

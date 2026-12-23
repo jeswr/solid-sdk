@@ -13,8 +13,9 @@ const executablePath = process.env.SUITE_E2E_CHROMIUM;
 const reuseExistingServer = process.env.SUITE_E2E_REUSE_SERVER === "1";
 export default defineConfig({
   testDir: "./e2e",
-  // Visual baselines and live-CSS scenarios have separate, opt-in configs and stay out of CI.
-  testIgnore: ["**/visual/**", "**/shell-css/**", "**/live/**"],
+  // Visual baselines, live-CSS scenarios and the phone app (playwright.phone.config.ts) have
+  // their own configs.
+  testIgnore: ["**/visual/**", "**/shell-css/**", "**/live/**", "**/phone/**"],
   outputDir: "../../artifacts/playwright/DS-01",
   fullyParallel: true,
   workers: 2,

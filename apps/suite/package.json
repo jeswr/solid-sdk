@@ -24,7 +24,8 @@
     "generate:icons": "node scripts/generate-pwa-icons.mjs",
     "build:native": "node scripts/build-native.mjs",
     "check:native": "node scripts/check-native.mjs www",
-    "test:native-browser": "node test/native-browser/run.mjs"
+    "test:native-browser": "node test/native-browser/run.mjs",
+    "test:phone": "playwright test -c playwright.phone.config.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "1.4.0",
