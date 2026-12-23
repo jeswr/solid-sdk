@@ -129,6 +129,21 @@ export interface UploadInput {
   metadata?: CaptureMetadata | undefined;
 }
 
+/** The file name extension of an original, by its media type. */
+const EXTENSIONS: Record<string, string> = {
+  "image/jpeg": "jpg",
+  "image/png": "png",
+  "image/webp": "webp",
+  "image/tiff": "tif",
+  "image/heic": "heic",
+  "image/avif": "avif",
+  "video/mp4": "mp4",
+  "video/quicktime": "mov",
+  "video/webm": "webm",
+};
+/** The extensions that an upload gives an original, and so the only ones Photos manages. */
+export const isOriginalExtension = (value: string) => Object.values(EXTENSIONS).includes(value);
+
 /** Pure orchestration with an injected encoder; no DOM, clock or random IDs. */
 export async function preparePhoto(
   storage: string,
@@ -141,18 +156,7 @@ export async function preparePhoto(
     throw new TypeError("Expected a storage container URL");
   const root = new URL(base).href;
   const id = identifier(input.id);
-  const extensions: Record<string, string> = {
-    "image/jpeg": "jpg",
-    "image/png": "png",
-    "image/webp": "webp",
-    "image/tiff": "tif",
-    "image/heic": "heic",
-    "image/avif": "avif",
-    "video/mp4": "mp4",
-    "video/quicktime": "mov",
-    "video/webm": "webm",
-  };
-  const extension = extensions[input.original.type];
+  const extension = EXTENSIONS[input.original.type];
   if (!extension) throw new TypeError("Unsupported photo or video media type");
   const created = isoDate(now);
   const video = input.original.type.startsWith("video/");

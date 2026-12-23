@@ -9,6 +9,11 @@ import { fileOrientation } from "./file-orientation";
  * never dropped; the others go, oldest first, once they pass the limit.
  */
 const LIMIT = 160 * 2 ** 20;
+/**
+ * Pictures that are only pixels. An SVG is a document: opened by itself from an object URL it
+ * would run as part of the suite, so one is never given an address here.
+ */
+const PASSIVE = /^image\/(?:jpeg|png|webp|gif|avif|heic|heif|tiff|bmp)$/;
 
 interface Entry {
   readonly url: string;
@@ -53,11 +58,12 @@ export function createMediaCache({ fetch, storageUrl }: Media, limit = LIMIT) {
       ready: scoped(url, { signal: abort.signal }).then(async (response) => {
         if (!response.ok) throw new Error("Media unavailable");
         const blob = await response.blob();
-        if (!blob.type.startsWith("image/")) throw new Error("Unexpected media type");
+        const type = blob.type.split(";", 1)[0]?.trim().toLowerCase() ?? "";
+        if (!PASSIVE.test(type)) throw new Error("Unexpected media type");
         const orientation = await fileOrientation(blob);
         abort.signal.throwIfAborted();
         const loaded = {
-          src: URL.createObjectURL(blob),
+          src: URL.createObjectURL(new Blob([blob], { type })),
           size: blob.size,
           orientation,
         };
@@ -111,7 +117,7 @@ export function createMediaCache({ fetch, storageUrl }: Media, limit = LIMIT) {
 }
 export type MediaCache = ReturnType<typeof createMediaCache>;
 
-const caches = new WeakMap<object, MediaCache>();
+const caches = new Map<object, MediaCache>();
 /** One cache for each session or shared folder that pictures are read from. */
 export function mediaCache(source: Media): MediaCache {
   let cache = caches.get(source);
@@ -120,4 +126,9 @@ export function mediaCache(source: Media): MediaCache {
     caches.set(source, cache);
   }
   return cache;
+}
+/** Frees every picture, of the person's own library and of what others shared. */
+export function clearMediaCaches() {
+  for (const cache of caches.values()) cache.clear();
+  caches.clear();
 }
