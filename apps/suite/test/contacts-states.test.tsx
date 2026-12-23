@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Fable 5.2
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { click, h, mount } from "./drive-ui-dom";
 
@@ -18,6 +19,7 @@ vi.mock("next/navigation", () => ({
 }));
 vi.mock("next/link", () => ({ default: "a" }));
 vi.mock("../src/apps/contacts/state/contacts-context", () => ({
+  useAddressBook: () => ({ book: null, data: { people: [], groups: [] } }),
   useContacts: () => ({
     status: env.status,
     error: env.error,
@@ -81,7 +83,7 @@ describe("Contacts empty and error states", () => {
 
   it("keeps the first-run actions out of an empty Starred view", async () => {
     const { host } = await mount(list("/contacts/starred"));
-    expect(host.querySelector("h3")?.textContent).toBe("No matches");
+    expect(host.querySelector("h3")?.textContent).toBe("No starred contacts yet");
     expect(host.textContent).toContain("Star a contact to find them here.");
     expect(host.querySelector('a[href="/contacts/new"]')).not.toBeNull();
     expect(host.querySelector('a[href="/contacts/import"]')).toBeNull();

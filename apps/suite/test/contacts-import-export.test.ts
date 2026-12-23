@@ -112,16 +112,14 @@ describe("vCard preview and export", () => {
   it("validates source URLs instead of silently dropping an unsafe WebID", () => {
     const unsafe = previewVcards(card("Unsafe", "URL:javascript:alert(1)\r\n"), [])[0];
     expect(unsafe?.include).toBe(false);
-    expect(unsafe?.warnings).toContain(
-      "Enter an absolute HTTPS WebID (HTTP is allowed only on localhost).",
-    );
+    expect(unsafe?.warnings).toContain("Enter the whole account address, starting with https://.");
     const multiple = previewVcards(
       card("Multiple", "URL:https://example.org/one\r\nURL:https://example.org/two\r\n"),
       [],
     )[0];
     expect(multiple?.data.webId).toBe("https://example.org/one");
     expect(multiple?.warnings).toContain(
-      "Only the first URL can be saved as a WebID. Keep the original file for additional URLs.",
+      "Only the first web address can be saved, as their Solid account. Keep the original file for the others.",
     );
   });
   // AUTHORED-BY Claude Opus 5.5

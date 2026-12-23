@@ -42,3 +42,15 @@ export function useRecentActivity(
   }, [session, key]);
   return found?.key === key ? found.activity : undefined;
 }
+/** Call when an email or message is started, so it shows on the card afterwards. */
+export function useForgetRecent(): () => void {
+  const state = usePodSessionState();
+  const session = state.status === "ready" ? state.session : undefined;
+  return () => {
+    if (session)
+      void import("./recent").then(
+        ({ forgetRecent }) => forgetRecent(session),
+        () => {},
+      );
+  };
+}

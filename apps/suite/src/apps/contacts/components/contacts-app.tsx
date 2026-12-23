@@ -27,8 +27,8 @@ function MigrationBanner() {
     <section className="con-migration" aria-label="Pod Manager contacts">
       <p>
         {data.flat.length === 1
-          ? "1 contact from Pod Manager isn't in your address book yet"
-          : `${data.flat.length} contacts from Pod Manager aren't in your address book yet`}
+          ? "1 contact is still in Pod Manager"
+          : `${data.flat.length} contacts are still in Pod Manager`}
       </p>
       <Button
         variant="outline"

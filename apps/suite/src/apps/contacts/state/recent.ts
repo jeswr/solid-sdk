@@ -31,7 +31,7 @@ const CHAT_DAYS = 7;
 type SampledMessage = Awaited<ReturnType<MailClient["folderSample"]>>[number];
 export interface MailSample {
   messages: readonly SampledMessage[];
-  /** A folder held at least as many messages as were read, so others may be missing. */
+  /** An account was left out, or a folder held at least as many messages as were read, so others may be missing. */
   partial: boolean;
 }
 export interface RecentEmail {
@@ -81,8 +81,9 @@ export function mailSearchHref(emails: readonly string[]): string {
 export async function sampleMail(
   client: Pick<MailClient, "accounts" | "folderSample">,
 ): Promise<MailSample> {
-  const accounts = (await client.accounts()).slice(0, MAX_ACCOUNTS);
-  let partial = false;
+  const all = await client.accounts();
+  const accounts = all.slice(0, MAX_ACCOUNTS);
+  let partial = all.length > accounts.length;
   const messages = new Map<string, SampledMessage>();
   for (const account of accounts)
     for (const [folder, cap] of RECENT_FOLDERS) {
@@ -182,6 +183,10 @@ function sources(session: PodSession): Sources {
   const fresh = { at: Date.now() };
   sessions.set(session, fresh);
   return fresh;
+}
+/** Reads again for the next card: the user has gone off to write to someone. */
+export function forgetRecent(session: PodSession): void {
+  sessions.delete(session);
 }
 
 /**

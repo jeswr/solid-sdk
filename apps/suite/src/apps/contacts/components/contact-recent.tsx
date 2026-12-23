@@ -45,7 +45,7 @@ export function ContactRecent({
       <ul>
         {chat && (
           <li>
-            <Link href={chat.href}>
+            <Link href={chat.href} prefetch={false}>
               <MessageCircle size={16} aria-hidden="true" />
               <span className="con-recent-text">
                 <span className="con-recent-title">Chat with {name}</span>
@@ -61,7 +61,7 @@ export function ContactRecent({
         )}
         {activity.emails.map((email) => (
           <li key={email.id}>
-            <Link href={email.href} data-unread={email.unread || undefined}>
+            <Link href={email.href} prefetch={false} data-unread={email.unread || undefined}>
               <Mail size={16} aria-hidden="true" />
               <span className="con-recent-text">
                 <span className="con-recent-title">{email.subject}</span>
@@ -76,7 +76,7 @@ export function ContactRecent({
         ))}
       </ul>
       {activity.emails.length > 0 && (
-        <Link className="con-recent-more" href={activity.searchHref}>
+        <Link className="con-recent-more" href={activity.searchHref} prefetch={false}>
           {activity.partial ? "Search all mail with" : "See all mail with"} {name}
         </Link>
       )}

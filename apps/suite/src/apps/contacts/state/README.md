@@ -20,13 +20,25 @@
 - Trash: `data.trash` lists trashed contacts newest first (`data.trashIncomplete` when some could
   not be read). `restoreTrash(url)`, `purge(urls)` (delete for ever) and `emptyTrash()`.
 - Labels use `createLabel(name)`, `renameLabel(id, name)`, `deleteLabel(id)` and
-  `setLabel(contactId, labelId, add)`. `migrate()` returns `{ moved, failed }`.
+  `setLabel(contactId, labelId, add)`; `createLabel` resolves with the new label's ID. `migrate()` returns `{ moved, failed }`.
+- Several at once: `deleteMany(ids)` deletes one after another and resolves with a token for each
+  that went, so `undoMany(tokens)` brings back exactly those; it rejects only when none went.
+  `setLabels(ids, labelId, add)` changes a label's members in one write and resolves with the
+  contacts it changed: the same call with those and `!add` undoes it.
 - `useStarred()` supplies the WebID-scoped `stars` set and `toggle(id)`.
 - `useUsage()` (from `use-usage.tsx`, below `UsageProvider`, which the Contacts app mounts inside
-  `ContactsProvider`) supplies `usage` and `record(id)`. The card records an email, call or Solid
-  profile visit; `usage.ts` keeps at most 200 counts per WebID in localStorage and
+  `ContactsProvider`) supplies `usage` and `record(id)`. The card records an email, message, call or
+  public profile visit made from it; `usage.ts` keeps at most 200 counts per WebID in localStorage and
   `frequentContacts()` ranks them (count, then most recent) for `/contacts/frequent`. A blocked
   store skips the count silently; the action still happens.
+- `useRecentActivity(...)` (`use-recent.tsx`, `recent.ts`) supplies the card's Recent section: the
+  latest emails with the person, and the direct chat with them. It starts after the card has
+  painted and loads its code separately. Mail has no index by person and its search reads every
+  message, so it reads a bounded sample once (`RECENT_*`: 50 inbox, 40 sent and 30 archived
+  messages, over at most two accounts), keeps it for five minutes for every contact, and links to
+  Mail's search for the rest (`partial` when a folder holds more than the sample). A folder's order
+  is not by date, so in a larger mailbox the sample may miss the newest message. The chat part
+  reads at most 25 rooms and the last seven days. Failures show nothing.
 - `useDuplicates()` returns likely duplicate `groups` (from `merge.ts`: the dedupe library's
   email/phone/WebID clusters, split at pairs the user dismissed) and `dismiss(contactIds)`, which
   remembers every pair of that group per WebID in localStorage, like stars.
@@ -68,8 +80,14 @@ surviving duplicate gets back the links already removed. Rejections are `MergeFa
 Deleting a duplicate discards whatever its document holds beyond what the merge carries: its UID,
 creation date and unchosen name/organisation/note/WebID by design, and also contact-point types,
 other properties (addresses, birthdays, other apps' RDF) and other subjects. `mergeLosses` finds the
-latter, like migration's lossless check, and the review lists them before the merge. There is no
-Undo; the review asks for confirmation instead.
+latter, like migration's lossless check, and the review lists them before the merge.
+
+`merge` resolves with a `MergeToken` when it can be undone: the primary document as it was and
+as merged, the labels it gained, and each removed copy with its labels. `undoMerge(token)`
+re-creates the copies from their own RDF, then puts the primary's fields and labels back. It
+refuses with `MergeChangedError` when the primary was edited since, rather than losing that edit.
+The token lives in memory for as long as the toast offers it; a merge finished from the journal
+after a reload has none.
 
 ## People index names
 

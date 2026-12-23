@@ -1,0 +1,153 @@
+// AUTHORED-BY Claude Opus 5.6
+import { describe, expect, it, vi } from "vitest";
+import { ContactsController } from "../src/apps/contacts/state/controller";
+import { ContactsReadCache, contactsCacheKey } from "../src/apps/contacts/state/offline-cache";
+import { ContactsOutbox, contactsOutboxKey } from "../src/apps/contacts/state/outbox";
+import {
+  ALICE,
+  BOB,
+  BOOK,
+  FRIENDS,
+  INDEX,
+  listContainers,
+  MemoryIntentStorage,
+  PEOPLE,
+  ROOT,
+  setup,
+  VCARD_PREFIX,
+} from "./contacts-support";
+
+const WEBID = `${ROOT}profile/card#me`;
+const IDS = [`${ALICE}#this`, `${BOB}#this`];
+const LABEL = `${FRIENDS}#this`;
+
+async function harness() {
+  const { pod } = await setup();
+  listContainers(pod);
+  pod.seed(
+    PEOPLE,
+    `${VCARD_PREFIX} <${ALICE}#this> vcard:fn "Alice"; vcard:inAddressBook <${BOOK}#this>.
+     <${BOB}#this> vcard:fn "Bob"; vcard:inAddressBook <${BOOK}#this>.`,
+  );
+  pod.seed(BOB, `${VCARD_PREFIX} <#this> a vcard:Individual; vcard:fn "Bob".`);
+  pod.seed(`${ROOT}profile/card`, "<#me> <https://example.org/p> <https://example.org/o> .");
+  pod.seed(
+    INDEX,
+    `@prefix solid: <http://www.w3.org/ns/solid/terms#>. ${VCARD_PREFIX} <#book> a solid:TypeRegistration; solid:forClass vcard:AddressBook; solid:instance <${BOOK}#this>.`,
+  );
+  const link = { offline: false };
+  const errors = vi.fn();
+  const deleted = vi.fn();
+  const storage = new MemoryIntentStorage();
+  const controller = new ContactsController(
+    async (input, init) => {
+      if (link.offline) throw new TypeError("Failed to fetch");
+      return pod.fetch(input, init);
+    },
+    ROOT,
+    WEBID,
+    errors,
+    () => storage,
+    deleted,
+    new ContactsReadCache(new MemoryIntentStorage(), contactsCacheKey(WEBID, ROOT), {
+      offline: () => link.offline,
+    }),
+    new ContactsOutbox(new MemoryIntentStorage(), contactsOutboxKey(WEBID, ROOT)),
+  );
+  await controller.refresh();
+  expect(controller.getSnapshot().status, String(controller.getSnapshot().error)).toBe("ready");
+  const names = () => controller.getSnapshot().data.people.map((person) => person.data.name);
+  const members = () => controller.getSnapshot().data.groups[0]?.data.members ?? [];
+  return { controller, pod, link, errors, deleted, names, members };
+}
+
+describe("changing several contacts at once", () => {
+  it("moves them to the trash with one reload, and one undo brings all of them back", async () => {
+    const { controller, pod, deleted, names, members } = await harness();
+    const books = () => pod.requests.filter((request) => request.url === INDEX).length;
+    const deletion = controller.deleteMany([...IDS, IDS[0] as string]);
+    // Shown at once, before anything is written.
+    expect(names()).toEqual([]);
+    expect(controller.getSnapshot().data.trash).toHaveLength(2);
+    const before = books();
+    const tokens = await deletion;
+    expect(tokens).toHaveLength(2);
+    expect(books()).toBe(before);
+    expect([pod.files.has(ALICE), pod.files.has(BOB)]).toEqual([false, false]);
+    // The caller announces them together.
+    expect(deleted).not.toHaveBeenCalled();
+    await controller.undoMany(tokens);
+    expect(names().sort()).toEqual(["Alice", "Bob"]);
+    expect(members()).toEqual([IDS[0]]);
+    expect(controller.getSnapshot().data.trash).toEqual([]);
+    // A single delete still announces itself.
+    await controller.delete(IDS[1] as string);
+    expect(deleted).toHaveBeenCalledOnce();
+  });
+
+  it("keeps going when one delete is refused, and returns the ones that can be undone", async () => {
+    const { controller, pod, errors, names } = await harness();
+    pod.fail = (url, method) =>
+      url === ALICE && method === "DELETE" ? new Response(null, { status: 403 }) : undefined;
+    const tokens = await controller.deleteMany(IDS);
+    expect(tokens).toHaveLength(1);
+    expect(names()).toEqual(["Alice"]);
+    expect(errors).toHaveBeenCalled();
+  });
+
+  it("rejects when none could be deleted", async () => {
+    const { controller, names } = await harness();
+    await expect(controller.deleteMany([`${ROOT}contacts/people/gone.ttl#this`])).rejects.toThrow(
+      "Contact no longer exists.",
+    );
+    expect(names()).toHaveLength(2);
+  });
+
+  it("queues the deletes made offline, and undo takes them out of the queue", async () => {
+    const { controller, link, deleted, names } = await harness();
+    link.offline = true;
+    await controller.refresh();
+    const tokens = await controller.deleteMany(IDS);
+    expect(names()).toEqual([]);
+    expect(controller.getSnapshot().queued).toBe(2);
+    expect(deleted).not.toHaveBeenCalled();
+    await controller.undoMany(tokens);
+    expect(names()).toEqual(["Alice", "Bob"]);
+    expect(controller.getSnapshot().queued).toBeUndefined();
+  });
+
+  it("labels them in one write, and says which it changed so the same call undoes it", async () => {
+    const { controller, pod, members } = await harness();
+    const writes = pod.writes.length;
+    const labelling = controller.setLabels([...IDS, ...IDS], LABEL, true);
+    expect(members()).toEqual(IDS);
+    // Alice already had the label.
+    expect(await labelling).toEqual([IDS[1]]);
+    expect(pod.writes.slice(writes).map((request) => request.url)).toEqual([FRIENDS]);
+    expect(await controller.setLabels(IDS, LABEL, true)).toEqual([]);
+    expect(pod.writes).toHaveLength(writes + 1);
+    await controller.setLabels([IDS[1] as string], LABEL, false);
+    expect((await controller.model.loadGroup(FRIENDS)).data.members).toEqual([IDS[0]]);
+  });
+
+  it("starts a label that had no members, and leaves out a contact deleted meanwhile", async () => {
+    const { controller } = await harness();
+    const label = await controller.createLabel("Walkers");
+    const group = controller.getSnapshot().data.groups.at(-1);
+    delete group?.data.members;
+    const removal = controller.delete(IDS[0] as string);
+    const labelling = controller.setLabels(IDS, label, true);
+    await removal;
+    await labelling;
+    expect((await controller.model.loadGroup(label)).data.members).toEqual([IDS[1]]);
+  });
+
+  it("queues labels chosen offline", async () => {
+    const { controller, link, members } = await harness();
+    link.offline = true;
+    await controller.refresh();
+    expect(await controller.setLabels(IDS, LABEL, true)).toEqual([IDS[1]]);
+    expect(members()).toEqual(IDS);
+    expect(controller.getSnapshot().queued).toBe(1);
+  });
+});

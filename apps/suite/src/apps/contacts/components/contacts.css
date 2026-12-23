@@ -612,6 +612,15 @@
   .con-list-heading h1 {
     font-size: 20px;
   }
+  /* The sidebar has the count: here it would push the buttons onto a second line. */
+  .con-list-heading .con-count-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
   .con-table:not([data-selecting]) tr > :first-child {
     display: none;
   }
@@ -713,7 +722,14 @@
 .con-point-row {
   display: flex;
   gap: 8px;
-  align-items: center;
+  align-items: flex-start;
+}
+/* Beside the input, not the label above it. */
+.con-point-row > button {
+  margin-top: 32px;
+}
+.con-form fieldset > button {
+  justify-self: start;
 }
 .con-point-row .con-field {
   flex: 1;
@@ -772,6 +788,7 @@
   font-size: 13px;
 }
 .con-duplicate {
+  margin: 8px 0 0;
   font-size: 13px;
   padding: 8px;
   border: 1px solid var(--border);
@@ -1190,4 +1207,8 @@
 .con-form-sheet .con-form > .con-form-actions {
   bottom: -24px;
   padding-bottom: 24px;
+  background: var(--surface);
+}
+.dark .con-form-sheet .con-form > .con-form-actions {
+  background: var(--surface-3);
 }

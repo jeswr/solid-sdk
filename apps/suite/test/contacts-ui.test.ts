@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.6
 
 import { createElement, type ReactNode, useSyncExternalStore } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -7,6 +8,7 @@ import { act, click, h, key, mount } from "./drive-ui-dom";
 
 const env = vi.hoisted(() => ({
   href: "/contacts",
+  left: [] as string[],
   width: 1280,
   state: {} as object,
   listeners: new Set<() => void>(),
@@ -36,9 +38,11 @@ vi.mock("next/link", () => ({
     href,
     children,
     onClick,
+    prefetch,
     ...props
   }: {
     href: string;
+    prefetch?: boolean;
     children: ReactNode;
     onClick?: (event: React.MouseEvent<HTMLAnchorElement>) => void;
   }) =>
@@ -47,11 +51,14 @@ vi.mock("next/link", () => ({
       {
         ...props,
         href,
+        "data-prefetch": prefetch === false ? "off" : undefined,
         onClick: (event: React.MouseEvent<HTMLAnchorElement>) => {
           onClick?.(event);
           if (!event.defaultPrevented) {
             event.preventDefault();
-            env.push(href);
+            // Another app's page: noted, and the test stays in Contacts.
+            if (href.startsWith("/contacts")) env.push(href);
+            else env.left.push(href);
           }
         },
       },
@@ -80,6 +87,7 @@ import { ContactsApp } from "../src/apps/contacts/components/contacts-app";
 import { ContactsModel } from "../src/apps/contacts/lib/model/book";
 import { useAddressBook } from "../src/apps/contacts/state/contacts-context";
 import { decodeContactRef } from "../src/apps/contacts/state/data";
+import { MailClient } from "../src/apps/mail/lib/client";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import { buildDemoSeed, DEMO_ROOT, DEMO_WEBID } from "../src/lib/demo-pod/seed";
 import { seedContacts } from "../src/lib/demo-pod/seed-contacts";
@@ -89,6 +97,7 @@ beforeEach(() => {
   vi.stubGlobal("DocumentFragment", window.DocumentFragment);
   vi.stubGlobal("HTMLOptionElement", window.HTMLOptionElement);
   env.href = "/contacts";
+  env.left = [];
   env.width = 1280;
   env.listeners.clear();
   localStorage.clear();
@@ -225,6 +234,37 @@ function button(host: ParentNode, text: string) {
   return result;
 }
 
+/** Opens a menu with the keyboard, as its trigger allows without a pointer. */
+async function menu(trigger: Element | null | undefined) {
+  if (!trigger) throw new Error("Missing menu trigger");
+  await act(async () => (trigger as HTMLElement).focus());
+  await key(trigger, "Enter");
+  const open = document.querySelector('[role="menu"]');
+  if (!open) throw new Error("The menu did not open");
+  return open;
+}
+function menuItem(text: string) {
+  const item = [...document.querySelectorAll('[role^="menuitem"]')].find(
+    (element) => element.textContent === text,
+  );
+  if (!item) throw new Error(`Missing menu item ${text}`);
+  return item;
+}
+/** The latest toast with this text; `undo` presses its action. */
+function shownToast(text: string) {
+  const call = vi.mocked(toast).mock.calls.findLast((entry) => entry[0] === text);
+  const action = call?.[1]?.action;
+  return {
+    shown: call !== undefined,
+    undo: async () => {
+      if (!action || typeof action !== "object" || !("onClick" in action))
+        throw new Error(`No action on ${text}`);
+      const view = await mount(h("button", { onClick: action.onClick }, "Undo"));
+      await click(button(view.host, "Undo"));
+      await view.unmount();
+    },
+  };
+}
 describe("Contacts rendered behavior with the existing Drive DOM harness", () => {
   it("shows the copy saved on this device when the pod can't be reached, and Try again returns to it", async () => {
     // AUTHORED-BY Claude Opus 5.5
@@ -444,14 +484,14 @@ describe("Contacts rendered behavior with the existing Drive DOM harness", () =>
       expect(view.host.querySelector(".con-detail-header")?.textContent).toContain("Amir Vale"),
     );
     expect(Boolean(view.host.querySelector(".ish-details"))).toBe(width >= 1024);
-    const input = view.host.querySelector<HTMLInputElement>('[role="combobox"]');
-    if (!input) throw new Error("Missing Labels input");
-    await act(async () => input.focus());
-    expect(input.getAttribute("aria-expanded")).toBe("true");
-    await key(input, "Escape");
-    expect(input.getAttribute("aria-expanded")).toBe("false");
+    // Escape closes an open menu first, and the contact only after that.
+    const add = view.host.querySelector('[aria-label="Add a label to Amir Vale"]');
+    const open = await menu(add);
+    expect(add?.getAttribute("aria-expanded")).toBe("true");
+    await key(open, "Escape");
+    await settle(() => expect(document.querySelector('[role="menu"]')).toBeNull());
     expect(env.href).toContain("/contacts/c/");
-    expect(document.activeElement).toBe(input);
+    await settle(() => expect(document.activeElement).toBe(add));
     await key(document.activeElement as Element, "Escape");
     await settle(() => {
       expect(env.href).toBe("/contacts");
@@ -504,9 +544,9 @@ describe("Contacts rendered behavior with the existing Drive DOM harness", () =>
     );
     await settle(() => expect(view.host.querySelector(".con-save")?.textContent).toBe(""));
     expect(
-      view.host.querySelector('.con-detail a[href="mailto:lane.work@example.org"]'),
+      view.host.querySelector('.con-point a[href="/mail/compose?to=lane.work%40example.org"]'),
     ).not.toBeNull();
-    expect(view.host.querySelector('.con-detail a[href="tel:+12025550193"]')).not.toBeNull();
+    expect(view.host.querySelector('.con-point a[href="tel:+12025550193"]')).not.toBeNull();
     await click(view.host.querySelector('.con-detail a[href$="/edit"]') as Element);
     await fill(field("name"), "Edited Lane Person");
     await act(async () => {
@@ -676,8 +716,15 @@ describe("Contacts rendered behavior with the existing Drive DOM harness", () =>
       expect(view.host.querySelector(".con-detail-header")?.textContent).toContain("Ada Fern"),
     );
     const detail = view.host.querySelector(".con-detail") as HTMLElement;
-    expect(detail.querySelector('a[href="mailto:ada.fern@example.org"]')).not.toBeNull();
-    await click(button(detail, "Delete"));
+    expect(
+      detail.querySelector('a[href="/mail/compose?to=ada.fern%40example.org"]'),
+    ).not.toBeNull();
+    // Opening a card must not send the person's address anywhere: Next would prefetch the links.
+    const outside = [...detail.querySelectorAll('a[href^="/mail"], a[href^="/chat"]')];
+    expect(outside.length).toBeGreaterThan(0);
+    expect(outside.filter((a) => a.getAttribute("data-prefetch") !== "off")).toEqual([]);
+    await menu(detail.querySelector('[aria-label="More for Ada Fern"]'));
+    await click(menuItem("Delete"));
     await click(
       button(document.querySelector('[role="alertdialog"]') as Element, "Delete contact"),
     );
@@ -687,15 +734,7 @@ describe("Contacts rendered behavior with the existing Drive DOM harness", () =>
     await settle(() =>
       expect(toast).toHaveBeenCalledWith("Contact moved to Trash", expect.anything()),
     );
-    const options = vi
-      .mocked(toast)
-      .mock.calls.find((call) => call[0] === "Contact moved to Trash")?.[1];
-    const undo = options?.action;
-    if (!undo || typeof undo !== "object" || !("onClick" in undo))
-      throw new Error("Missing Undo action");
-    const undoView = await mount(h("button", { onClick: undo.onClick }, "Undo"));
-    await click(button(undoView.host, "Undo"));
-    await undoView.unmount();
+    await shownToast("Contact moved to Trash").undo();
     await settle(() => expect(findRow(view.host, "Ada Fern").textContent).toContain("Family"));
     await view.unmount();
   });
@@ -734,7 +773,7 @@ describe("Contacts rendered behavior with the existing Drive DOM harness", () =>
         ),
       );
       expect(view.host.textContent).toContain(
-        "People you email, call or visit from their card appear here.",
+        "When you email, message or call someone from their contact, they appear here",
       );
       expect(view.host.querySelector('.con-list a[href="/contacts/import"]')).toBeNull();
       await act(async () => env.push("/contacts"));
@@ -747,12 +786,19 @@ describe("Contacts rendered behavior with the existing Drive DOM harness", () =>
           expect(view.host.querySelector(".con-detail-header")?.textContent).toContain(name),
         );
         const detail = view.host.querySelector(".con-detail") as HTMLElement;
-        const links = detail.querySelectorAll<HTMLAnchorElement>(
-          '.con-contact-points a[href^="mailto:"], .con-contact-points a[href^="tel:"], .con-profile a',
+        const actions = [...detail.querySelectorAll<HTMLAnchorElement>(".con-quick a")];
+        // Message needs an account, which only Bob has.
+        const wanted = name === "Bob Meadow" ? ["Email", "Message"] : ["Email"];
+        for (const action of wanted)
+          await click(actions.find((link) => link.textContent === action) as Element);
+        expect(env.left.splice(0)).toEqual(
+          name === "Bob Meadow"
+            ? [
+                "/mail/compose?to=bob.meadow%40example.org",
+                "/chat/new?with=https%3A%2F%2Fbob.demo.pod%2Fprofile%2Fcard%23me",
+              ]
+            : ["/mail/compose?to=ada.fern%40example.org"],
         );
-        expect(links.length).toBeGreaterThan(0);
-        const times = name === "Bob Meadow" ? 2 : 1;
-        for (let i = 0; i < times; i++) await click(links[0] as Element);
         await click(button(detail, "Back to contacts"));
       }
       const nav = view.host.querySelector('a[href="/contacts/frequent"]') as HTMLElement;
@@ -805,11 +851,13 @@ describe("Contacts rendered behavior with the existing Drive DOM harness", () =>
       await key(row, "Enter");
       await settle(() => expect(view.host.querySelector(".con-detail-header")).not.toBeNull());
       await click(
-        view.host.querySelector('.con-detail a[href="mailto:ada.fern@example.org"]') as Element,
+        view.host.querySelector(
+          '.con-point a[href="/mail/compose?to=ada.fern%40example.org"]',
+        ) as Element,
       );
       expect(toast.error).not.toHaveBeenCalled();
       const nav = view.host.querySelector('a[href="/contacts/frequent"]') as HTMLElement;
-      expect(nav.textContent).toBe("Frequently contacted0");
+      expect(nav.textContent).toBe("Frequently contacted");
     } finally {
       setItem.mockRestore();
       document.removeEventListener("click", stay);
@@ -847,10 +895,10 @@ describe("Contacts rendered behavior with the existing Drive DOM harness", () =>
       const profile = () => view.host.querySelector(".con-profile") as HTMLElement;
       await settle(() => expect(profile()).not.toBeNull());
       expect(remote).not.toHaveBeenCalled();
-      expect(profile().textContent).toContain("This reads the profile from bob.example.");
-      await click(button(profile(), "Look up public profile"));
+      expect(profile().textContent).toContain("Asks bob.example for their role, email and phone.");
+      await click(button(profile(), "Show profile details"));
       await settle(() =>
-        expect(profile().querySelector("a")?.textContent).toBe("Open Solid profile: Bob M."),
+        expect(profile().querySelector("a")?.textContent).toBe("Bob M.bob.example"),
       );
       expect(profile().querySelector("button")).toBeNull();
       const card = profile().querySelector('[aria-label="Public profile of Bob Meadow"]');
@@ -878,11 +926,11 @@ describe("Contacts rendered behavior with the existing Drive DOM harness", () =>
       again.focus();
       await key(again, "Enter");
       await settle(() => expect(profile()?.querySelector("button")).not.toBeNull());
-      await click(button(profile(), "Look up public profile"));
+      await click(button(profile(), "Show profile details"));
       await settle(() =>
         expect(profile().textContent).toContain("No public details found at bob.example."),
       );
-      expect(profile().querySelector("a")?.textContent).toBe("Open Solid profile");
+      expect(profile().querySelector("a")?.textContent).toBe("Public profilebob.example");
     } finally {
       globalThis.fetch = pageFetch;
       await view.unmount();
@@ -904,7 +952,7 @@ describe("Contacts rendered behavior with the existing Drive DOM harness", () =>
     await key(bob, "Enter");
     const profile = () => view.host.querySelector(".con-profile") as HTMLElement;
     await settle(() =>
-      expect(profile()?.querySelector("a")?.textContent).toMatch(/^Open Solid profile: \S/),
+      expect(profile()?.querySelector("a")?.textContent).toBe("Alice Wilderalice.demo.pod"),
     );
     expect(profile().querySelector("button")).toBeNull();
     expect(profile().querySelector(".suite-typed-view")).not.toBeNull();
@@ -921,7 +969,9 @@ describe("Contacts rendered behavior with the existing Drive DOM harness", () =>
       await key(row, "Enter");
       await settle(() => expect(view.host.querySelector(".con-detail-header")).not.toBeNull());
       const mail = () =>
-        view.host.querySelector('.con-detail a[href="mailto:ada.fern@example.org"]') as Element;
+        view.host.querySelector(
+          '.con-point a[href="/mail/compose?to=ada.fern%40example.org"]',
+        ) as Element;
       await click(mail());
       // Another tab records Bob without this tab seeing a storage event.
       const stored = JSON.parse(localStorage.getItem(storeKey) ?? "[]");
@@ -940,6 +990,169 @@ describe("Contacts rendered behavior with the existing Drive DOM harness", () =>
       document.removeEventListener("click", stay);
       await view.unmount();
     }
+  });
+
+  // AUTHORED-BY Claude Opus 5.6
+  it("shows labels as chips, removes one, and adds an existing or a new one", async () => {
+    const view = await setup();
+    const row = findRow(view.host, "Ada Fern");
+    row.focus();
+    await key(row, "Enter");
+    const chips = () =>
+      [...view.host.querySelectorAll(".con-label-chip")].map((chip) => chip.textContent);
+    await settle(() => expect(chips()).toContain("Family"));
+    const others = chips().filter((name) => name !== "Family");
+    await click(view.host.querySelector('[aria-label="Remove label Family"]') as Element);
+    expect(chips()).toEqual(others);
+    expect(document.activeElement?.closest(".con-labels")).not.toBeNull();
+    await menu(view.host.querySelector('[aria-label="Add a label to Ada Fern"]'));
+    await click(menuItem("Family"));
+    expect(chips()).toContain("Family");
+    await click(menuItem("New label…"));
+    const field = await vi.waitFor(() => {
+      const input = view.host.querySelector<HTMLInputElement>(".con-label-new input");
+      if (!input) throw new Error("No name field");
+      return input;
+    });
+    // The name of a label that exists adds that one; there is never a second copy.
+    await fill(field, "Walkers");
+    await act(async () => {
+      field.form?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+    await settle(() => expect(chips()).toContain("Walkers"));
+    expect(view.host.querySelector('nav[aria-label="Labels"]')?.textContent).toContain("Walkers1");
+    await view.unmount();
+  });
+  it("selects several contacts, then labels, deletes and restores them together", async () => {
+    const view = await setup();
+    const select = (name: string) =>
+      click(findRow(view.host, name).querySelector('[aria-label^="Select "]') as Element);
+    const bar = () => view.host.querySelector('[aria-label="Selected contacts"]') as Element;
+    expect(bar()).toBeNull();
+    await select("Ada Fern");
+    await select("Amir Vale");
+    expect(env.href).toBe("/contacts");
+    expect(bar().textContent).toContain("2 selected");
+    await menu(button(bar(), "Label"));
+    await click(menuItem("Book club"));
+    await settle(() => expect(toast).toHaveBeenCalled());
+    const said = vi.mocked(toast).mock.lastCall?.[0] as string;
+    expect(said).toMatch(/^Added Book club to [12] contacts?$/);
+    await settle(() => expect(findRow(view.host, "Amir Vale").textContent).toContain("Book club"));
+    await click(button(bar(), "Delete"));
+    await click(
+      button(document.querySelector('[role="alertdialog"]') as Element, "Delete 2 contacts"),
+    );
+    expect(bar()).toBeNull();
+    await settle(() => expect(shownToast("2 contacts moved to Trash").shown).toBe(true));
+    expect(view.host.querySelector(".con-list-heading")?.textContent).toContain("38 contacts");
+    // One toast for both, not one each.
+    expect(shownToast("Contact moved to Trash").shown).toBe(false);
+    await shownToast("2 contacts moved to Trash").undo();
+    await settle(() =>
+      expect(view.host.querySelector(".con-list-heading")?.textContent).toContain("40 contacts"),
+    );
+    expect(findRow(view.host, "Ada Fern").textContent).toContain("Family");
+    // Leaving the view leaves nothing selected behind.
+    await select("Ada Fern");
+    await click(button(bar(), "Select all 40"));
+    expect(bar().textContent).toContain("40 selected");
+    await act(async () => env.push("/contacts/starred"));
+    await settle(() => expect(bar()).toBeNull());
+    await view.unmount();
+  });
+  it("selects by tapping on a phone, only after Select", async () => {
+    env.width = 375;
+    const view = await setup();
+    await click(button(view.host.querySelector(".con-list") as Element, "Select"));
+    const cell = () => findRow(view.host, "Ada Fern").querySelector(".con-name") as Element;
+    await click(cell());
+    expect(env.href).toBe("/contacts");
+    expect(view.host.querySelector(".con-selection")?.textContent).toContain("1 selected");
+    await click(view.host.querySelector('[aria-label="Clear selection"]') as Element);
+    expect(view.host.querySelector(".con-selection")).toBeNull();
+    await click(cell());
+    await settle(() => expect(env.href).toContain("/contacts/c/"));
+    await view.unmount();
+  });
+  it("jumps to a letter's first contact", async () => {
+    const view = await setup();
+    const restoreFrames = withFrames();
+    try {
+      await click(view.host.querySelector('[aria-label="Jump to a letter"]') as Element);
+      const letters = document.querySelector(".con-letters") as Element;
+      await click(button(letters, "M"));
+      await settle(() => expect(document.querySelector(".con-letters")).toBeNull());
+      expect(
+        (view.host.querySelector(".suite-table-viewport") as HTMLElement).scrollTop,
+      ).toBeGreaterThan(0);
+    } finally {
+      await view.unmount();
+      restoreFrames();
+    }
+  });
+  it("shows recent mail with a person after the card, and nothing for someone without any", async () => {
+    const view = await setup();
+    const client = new MailClient(view.fetch, DEMO_ROOT, DEMO_WEBID, "demo");
+    await client.importMailbox(
+      "home",
+      (async function* () {
+        yield new TextEncoder().encode(
+          [
+            "From - Thu Jan  1 10:00:00 2026",
+            "Message-ID: <a@example.org>",
+            "Date: Thu, 01 Jan 2026 10:00:00 +0000",
+            "From: Ada <ada.fern@example.org>",
+            "To: alice@example.org",
+            "Subject: Star party",
+            "X-Gmail-Labels: Inbox",
+            "",
+            "Bring a coat.",
+            "",
+          ].join("\n"),
+        );
+      })(),
+    );
+    const open = async (name: string) => {
+      const row = findRow(view.host, name);
+      row.focus();
+      await key(row, "Enter");
+      await settle(() =>
+        expect(view.host.querySelector(".con-detail-header")?.textContent).toContain(name),
+      );
+    };
+    await open("Ada Fern");
+    await settle(() =>
+      expect(view.host.querySelector(".con-recent")?.textContent).toContain("Star party"),
+    );
+    const links = [...view.host.querySelectorAll<HTMLAnchorElement>(".con-recent a")];
+    expect(links[0]?.getAttribute("href")).toMatch(/^\/mail\/t\//);
+    expect(links.at(-1)?.getAttribute("href")).toMatch(/^\/mail\/search\?q=/);
+    await click(button(view.host.querySelector(".con-detail") as Element, "Back to contacts"));
+    await open("Amir Vale");
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 600));
+    });
+    expect(view.host.querySelector(".con-recent")).toBeNull();
+    await view.unmount();
+  });
+  it("lists the next birthdays above all contacts, and only there", async () => {
+    const now = new Date();
+    const day = `${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+    const view = await setup();
+    await act(async () => {
+      const model = new ContactsModel(view.fetch, DEMO_ROOT);
+      const book = await model.loadAddressBook();
+      const entry = (await model.loadPeople(book)).data.find((item) => item.name === "Ada Fern");
+      const person = await model.loadContact(entry?.id as string);
+      await model.updateContact(book, person, { ...person.data, birthday: `1960-${day}` });
+      await env.refresh();
+    });
+    const strip = () => view.host.querySelector('[aria-label="Upcoming birthdays"]');
+    await settle(() => expect(strip()?.textContent).toBe("Ada Fern today"));
+    await act(async () => env.push("/contacts/starred"));
+    await settle(() => expect(strip()).toBeNull());
+    await view.unmount();
   });
 });
 

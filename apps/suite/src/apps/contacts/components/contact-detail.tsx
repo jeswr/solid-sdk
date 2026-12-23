@@ -50,6 +50,7 @@ import {
   messageHref,
   projectContact,
 } from "../state/data";
+import { useForgetRecent } from "../state/use-recent";
 import { useUsage } from "../state/use-usage";
 import { downloadContacts } from "./contact-export";
 import { ContactLabels } from "./contact-labels";
@@ -85,6 +86,7 @@ export function ContactDetail({ contactRef, onClose }: { contactRef: string; onC
   const { stars, toggle } = useStarred();
   const { record } = useUsage();
   const session = usePodSessionState();
+  const forgetRecent = useForgetRecent();
   const [confirm, setConfirm] = useState(false);
   // A contact's photo can be on any host, so fetching it on open would tell that host who
   // looked and when (a tracking beacon). It loads only after the person asks (review L8).
@@ -166,7 +168,10 @@ export function ContactDetail({ contactRef, onClose }: { contactRef: string; onC
           const id = contact.id;
           const emails = (person.data.emails ?? []).map((email) => email.replace(/^mailto:/i, ""));
           const phones = person.data.phones ?? [];
-          const used = () => record(id);
+          const used = () => {
+            record(id);
+            forgetRecent();
+          };
           return (
             <>
               <header className="con-detail-header">
@@ -193,6 +198,7 @@ export function ContactDetail({ contactRef, onClose }: { contactRef: string; onC
                     <Button asChild>
                       <Link
                         href={composeHref(emails[0])}
+                        prefetch={false}
                         onClick={used}
                         aria-label={`Email ${person.data.name}`}
                       >
@@ -205,6 +211,7 @@ export function ContactDetail({ contactRef, onClose }: { contactRef: string; onC
                     <Button variant="outline" asChild>
                       <Link
                         href={messageHref(webId)}
+                        prefetch={false}
                         onClick={used}
                         aria-label={`Message ${person.data.name}`}
                       >
@@ -232,6 +239,7 @@ export function ContactDetail({ contactRef, onClose }: { contactRef: string; onC
                   <div className="con-point" key={email}>
                     <Link
                       href={composeHref(email)}
+                      prefetch={false}
                       aria-label={`Email ${person.data.name}: ${email}`}
                       onClick={used}
                     >

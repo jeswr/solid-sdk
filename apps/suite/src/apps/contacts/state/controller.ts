@@ -1587,7 +1587,8 @@ export class ContactsController {
    * changed, so the same call can be undone.
    */
   async setLabels(ids: readonly string[], label: string, add: boolean): Promise<string[]> {
-    const members = this.group(this.current.data, label).data.members ?? [];
+    const membersOf = (group: Snapshot<ContactGroupData>) => group.data.members ?? [];
+    const members = membersOf(this.group(this.current.data, label));
     const changed = [...new Set(ids)].filter((id) => members.includes(id) !== add);
     if (!changed.length) return changed;
     if (this.queues()) {
@@ -1598,10 +1599,7 @@ export class ContactsController {
       ...group,
       data: {
         ...group.data,
-        members: changed.reduce(
-          (all: string[], id) => withMember(all, id, add),
-          group.data.members ?? [],
-        ),
+        members: changed.reduce((all: string[], id) => withMember(all, id, add), membersOf(group)),
       },
     });
     await this.mutate({

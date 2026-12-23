@@ -341,7 +341,7 @@ export function ContactsList({
         <h1 id="con-list-title" ref={heading} tabIndex={-1}>
           {title}
         </h1>
-        <span role="status" aria-live="polite">
+        <span role="status" aria-live="polite" className={query ? undefined : "con-count-only"}>
           {/* Only a loaded book has a count: "0 contacts" beside a load error would be false. */}
           {state.status === "ready" &&
             `${items.length} ${items.length === 1 ? "contact" : "contacts"}${query ? ` matching “${query}”` : ""}`}
@@ -361,12 +361,14 @@ export function ContactsList({
                 Select
               </Button>
             )}
-            <Button size="sm" className="con-only-drawer" asChild>
-              <Link href="/contacts/new">
-                <Plus size={16} aria-hidden="true" />
-                New<span className="sr-only"> contact</span>
-              </Link>
-            </Button>
+            {(items.length > 0 || query) && (
+              <Button size="sm" className="con-only-drawer" asChild>
+                <Link href="/contacts/new">
+                  <Plus size={16} aria-hidden="true" />
+                  New<span className="sr-only"> contact</span>
+                </Link>
+              </Button>
+            )}
           </div>
         )}
       </div>

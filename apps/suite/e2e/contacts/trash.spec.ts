@@ -1,12 +1,15 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY Claude Opus 5.6
 import { expect, type Page } from "@playwright/test";
 import {
   accessible,
+  cardAction,
   contactCount as count,
   navigateContacts as navigation,
   contactRow as row,
+  searchContacts,
   test,
 } from "./helpers";
 
@@ -21,7 +24,7 @@ async function deleteContact(page: Page, name: string, remaining: number) {
   await row(page, name).press("Enter");
   const detail = page.getByRole("region", { name: "Contact details", exact: true });
   await expect(detail.getByRole("heading", { name })).toBeVisible();
-  await detail.getByRole("button", { name: "Delete", exact: true }).click();
+  await cardAction(page, "Delete");
   const dialog = page.getByRole("alertdialog");
   await expect(dialog).toContainText("It moves to Trash, where you can restore it for 30 days.");
   await dialog.getByRole("button", { name: "Delete contact", exact: true }).click();
@@ -49,9 +52,7 @@ test("a deleted contact moves to Trash and is restored with its labels", async (
   await expect(trashItem(page, "Ada Fern")).toBeVisible();
   await navigation(page, /^All contacts/);
   await expect(count(page)).toHaveText("39 contacts");
-  const search = page.getByRole("searchbox", { name: "Search Contacts", exact: true });
-  await search.fill("Ada Fern");
-  await search.press("Enter");
+  await searchContacts(page, "Ada Fern");
   await expect(page.getByRole("heading", { name: "No matches", exact: true })).toBeVisible();
   await navigation(page, /^Family/);
   await expect(row(page, "Ada Fern")).toHaveCount(0);
