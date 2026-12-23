@@ -1,16 +1,19 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import type { Account } from "@jeswr/agent-model";
+import { Button, Input } from "@jeswr/suite-ui";
 import {
-  Badge,
-  Button,
-  Tooltip,
-  TooltipContent,
-  TooltipProvider,
-  TooltipTrigger,
-} from "@jeswr/suite-ui";
-import { Brain, Calendar, CreditCard, Mail, Plug } from "lucide-react";
+  Brain,
+  Calendar,
+  CircleCheck,
+  CircleHelp,
+  CreditCard,
+  Mail,
+  Plug,
+  Signature,
+} from "lucide-react";
 import Link from "next/link";
 import {
   type KeyboardEvent as ReactKeyboardEvent,
@@ -23,7 +26,10 @@ import {
   approvalExplanation,
   approvalKind,
   approvedLabel,
-  previewParts,
+  formatMoney,
+  isEmailProposal,
+  proposalSentence,
+  readablePreview,
 } from "../lib/approval-details";
 import type { Row } from "../lib/client";
 import { collection, isComplete, metadataOf } from "../lib/collections";
@@ -46,6 +52,7 @@ import { createAgentSigner } from "../lib/sign";
 import { useApprovalQueue } from "../lib/use-queue";
 import { AgentControl } from "./agent-control";
 import { useApprovalDevice } from "./approval-key-setup-sheet";
+import { EarlierRequests } from "./earlier-requests";
 import { DetailScreen, QueryRows, Screen } from "./states";
 import { OfflineBanner, useDaemonStatus } from "./status-pill";
 import { useAgentClock } from "./use-agent-clock";
@@ -134,47 +141,132 @@ function useQueue(): Query<Row<PendingApproval>[]> {
   return { ...base, data: collection(data, metadataOf(base.data)) };
 }
 
-function Recipient({ hash, accounts }: { hash: string; accounts: Account[] }) {
-  const own = accounts.find((account) => account.channelHandleHash === hash);
+const ICONS: Record<string, typeof Mail> = {
+  send: Mail,
+  remember: Brain,
+  book: Calendar,
+  pay: CreditCard,
+  connect: Plug,
+  sign: Signature,
+};
+const rowKey = (row: PendingApproval) => `${row.proposal.id} ${row.proposal.intent.termsDigest}`;
+const lapse = (row: PendingApproval) =>
+  formatRelativeTime(row.expiresIn, 0, true)
+    .replace("Expires", "Lapses")
+    .replace("Expired", "Lapsed");
+
+/** Exactly what would be sent or saved, as text. Anything left out of it is one step away. */
+function RequestPreview({ row, accounts }: { row: PendingApproval; accounts: Account[] }) {
+  const [all, setAll] = useState(false);
+  const { proposal } = row;
+  const email = isEmailProposal(proposal, accounts);
+  const preview = readablePreview(proposal.renderedPreview, email);
+  const shown = proposalSentence(proposal, accounts).detail;
+  const long = preview.text.length > 700 || preview.text.split("\n").length > 12;
   return (
-    <TooltipProvider>
-      <Tooltip>
-        <TooltipTrigger asChild>
-          {/* biome-ignore lint/a11y/noNoninteractiveTabindex: keyboard users can reveal the full recipient hash */}
-          <span tabIndex={0} title={hash}>
-            <Badge variant="outline">
-              {own?.label ?? "Someone else"} · {hash.slice(0, 8)}
-            </Badge>
-          </span>
-        </TooltipTrigger>
-        <TooltipContent>{hash}</TooltipContent>
-      </Tooltip>
-    </TooltipProvider>
+    <div className="agent-request-preview">
+      <section aria-label="What your agent prepared" data-clamped={(long && !all) || undefined}>
+        {(preview.to || (preview.subject && !shown.includes(preview.subject))) && (
+          <dl>
+            {preview.to && (
+              <div>
+                <dt>To</dt>
+                <dd>{preview.to}</dd>
+              </div>
+            )}
+            {preview.subject && !shown.includes(preview.subject) && (
+              <div>
+                <dt>Subject</dt>
+                <dd>{preview.subject}</dd>
+              </div>
+            )}
+          </dl>
+        )}
+        {preview.destination.length > 0 && (
+          <dl>
+            <div>
+              <dt>Goes to</dt>
+              <dd>{preview.destination.join(", ")}</dd>
+            </div>
+          </dl>
+        )}
+        <p className="agent-plaintext">{preview.text}</p>
+        {preview.footer && <p className="agent-plaintext agent-preview-footer">{preview.footer}</p>}
+      </section>
+      {long && (
+        <Button variant="link" aria-expanded={all} onClick={() => setAll((value) => !value)}>
+          {all ? "Show less" : "Show all of it"}
+        </Button>
+      )}
+      {preview.partial && (
+        <details>
+          <summary>See everything your agent sent with this request</summary>
+          <pre>{proposal.renderedPreview}</pre>
+        </details>
+      )}
+    </div>
   );
 }
-function ApprovalSummary({ row, accounts }: { row: PendingApproval; accounts: Account[] }) {
-  const { proposal, reason } = row;
-  const kind = approvalKind(proposal.intent.action);
-  const icons = { send: Mail, remember: Brain, book: Calendar, pay: CreditCard, connect: Plug };
-  const Icon = icons[kind as keyof typeof icons] ?? Mail;
+
+function RequestHeading({
+  row,
+  accounts,
+  heading: Heading = "h3",
+}: {
+  row: PendingApproval;
+  accounts: Account[];
+  heading?: "h2" | "h3";
+}) {
+  const Icon = ICONS[approvalKind(row.proposal.intent.action)] ?? CircleHelp;
+  const { title, detail } = proposalSentence(row.proposal, accounts);
   return (
-    <>
-      <Icon size={18} aria-hidden="true" />
-      <span>{kind}</span>
-      <strong>{String(proposal.intent.parameters.summary ?? proposal.intent.action)}</strong>
-      <Badge variant="secondary">{proposal.intent.binding}</Badge>
-      <Recipient hash={proposal.intent.recipientHash} accounts={accounts} />
-      <span>
-        {proposal.intent.amount.value} {proposal.intent.amount.currency}
+    <div className="agent-request-head">
+      <span className="agent-request-icon" aria-hidden="true">
+        <Icon size={18} />
       </span>
-      <span>{formatRelativeTime(row.expiresIn, 0, true)}</span>
-      <Badge variant={reason === "Never" ? "destructive" : "secondary"}>{reason}</Badge>
-      <span>
-        {reason === "Never" ? "Your permissions never allow this" : row.explanation?.reason}
-      </span>
-    </>
+      <div>
+        <Heading>{title}</Heading>
+        {detail && <p className="agent-muted">{detail}</p>}
+      </div>
+    </div>
   );
 }
+
+/** Why the person is being asked, or why this can't happen, and how long there is to decide. */
+function RequestReason({ row }: { row: PendingApproval }) {
+  return (
+    <div className="agent-request-why">
+      {row.needsNewApproval && row.state === "pending" && (
+        <p>
+          <strong>This changed after you decided, so it needs a new decision.</strong>
+        </p>
+      )}
+      <p className="agent-muted">
+        {row.explanation?.reason ?? "Checking your permissions"}.{" "}
+        {row.state === "pending" && `${lapse(row)}.`}
+      </p>
+    </div>
+  );
+}
+
+function DecisionState({ row }: { row: PendingApproval }) {
+  if (row.state === "pending") return null;
+  return (
+    <div className="agent-decided" data-state={row.state}>
+      {row.state === "approved" ? (
+        <>
+          <p>{approvedLabel(row.proposal.intent.action)}</p>
+          <AgentControl stopped={false} link />
+        </>
+      ) : row.state === "sent" ? (
+        <p>{approvalKind(row.proposal.intent.action) === "send" ? "Sent" : "Done"}</p>
+      ) : (
+        <p>Declined. Your agent won't do this.</p>
+      )}
+    </div>
+  );
+}
+
 function ApprovalDetail({
   row,
   accounts,
@@ -190,10 +282,16 @@ function ApprovalDetail({
 }) {
   const [confirmation, setConfirmation] = useState("");
   const [copyState, setCopyState] = useState("");
-  const preview = previewParts(row.proposal.renderedPreview);
+  // Each re-check withdraws the option until it is confirmed again: disable it, don't remove it.
+  const [offerSimilar, setOfferSimilar] = useState(false);
+  useEffect(() => {
+    if (row.similarAllowed) setOfferSimilar(true);
+  }, [row.similarAllowed]);
+  const never = row.reason === "Never";
+  const { amount, action: kindOfAction } = row.proposal.intent;
   const needsConfirmation =
-    row.proposal.intent.amount.value > 0 ||
-    ["pay", "Transfer", "https://jeswr.org/ns/agent#Transfer"].includes(row.proposal.intent.action);
+    amount.value > 0 ||
+    ["pay", "Transfer", "https://jeswr.org/ns/agent#Transfer"].includes(kindOfAction);
   const action = useRef(decide);
   action.current = decide;
   useEffect(() => {
@@ -229,112 +327,223 @@ function ApprovalDetail({
     return () => document.removeEventListener("keydown", key);
   }, [row, busy]);
   return (
-    <article className="agent-card">
-      <div className="agent-row">
-        <ApprovalSummary row={row} accounts={accounts} />
-      </div>
-      <h2>Preview prepared by the agent</h2>
-      <section aria-label="Preview prepared by the agent">
-        <pre>
-          {preview.text}
-          <span className="agent-preview-footer">{preview.footer}</span>
-        </pre>
-      </section>
-      <p>Rule requiring approval: {row.explanation?.rule ?? "Checking your permissions"}</p>
-      <Link href="/agent/permissions">View permissions</Link>
+    <article className="agent-card agent-request">
+      <RequestHeading row={row} accounts={accounts} heading="h2" />
+      <RequestPreview row={row} accounts={accounts} />
+      <RequestReason row={row} />
       <div role="status">
         <DecisionState row={row} />
       </div>
+      {row.state === "pending" && (
+        <>
+          {never && <NeverNote />}
+          <div className="agent-request-actions" data-sticky>
+            {!never && (
+              <Button disabled={busy} onClick={() => decide(row, "approve")}>
+                Approve
+              </Button>
+            )}
+            <Button variant="outline" disabled={busy} onClick={() => decide(row, "deny")}>
+              Decline
+            </Button>
+            <span className="agent-shortcuts agent-muted">
+              {never ? (
+                <>
+                  Press <kbd>D</kbd> to decline
+                </>
+              ) : (
+                <>
+                  Press <kbd>A</kbd> to approve or <kbd>D</kbd> to decline
+                </>
+              )}
+            </span>
+          </div>
+          {offerSimilar && !never && (
+            <section className="agent-similar" aria-label="Allow this for a while">
+              <p>
+                Expecting this again? For 7 days your agent can do the same thing for the same
+                person, from the same account, without asking you
+                {amount.value > 0
+                  ? `, up to ${formatMoney(amount.value, amount.currency)} each time`
+                  : ""}
+                .
+              </p>
+              {needsConfirmation && (
+                <label htmlFor="agent-similar-confirm">
+                  Type CONFIRM to allow similar actions
+                  <Input
+                    id="agent-similar-confirm"
+                    value={confirmation}
+                    autoComplete="off"
+                    onChange={(e) => setConfirmation(e.target.value)}
+                  />
+                </label>
+              )}
+              <Button
+                variant="outline"
+                disabled={
+                  busy || !row.similarAllowed || (needsConfirmation && confirmation !== "CONFIRM")
+                }
+                onClick={() => similar(row)}
+              >
+                Approve and allow similar for 7 days
+              </Button>
+            </section>
+          )}
+        </>
+      )}
       <details>
-        <summary>Advanced</summary>
-        <p>Terms digest</p>
-        <p>Your approval is tied to this terms digest.</p>
-        <code>{row.proposal.intent.termsDigest}</code>
+        <summary>Technical details</summary>
+        <dl className="agent-facts">
+          <dt>Permission that applies</dt>
+          <dd>{row.explanation?.rule ?? "Checking your permissions"}</dd>
+          <dt>Your signed decision</dt>
+          <dd>
+            {row.verification === "verified"
+              ? "Signature checked"
+              : row.verification === "unchecked"
+                ? "None yet"
+                : "Signature could not be verified"}
+          </dd>
+          <dt>Sent through</dt>
+          <dd>{row.proposal.intent.binding}</dd>
+          <dt>Recipient's fingerprint</dt>
+          <dd>
+            <code>{row.proposal.intent.recipientHash}</code>
+          </dd>
+          <dt>Fingerprint of these exact terms</dt>
+          <dd>
+            <code>{row.proposal.intent.termsDigest}</code>
+          </dd>
+        </dl>
+        <p className="agent-muted">
+          Your approval only counts for these exact terms. If anything changes, you are asked again.
+        </p>
         <Button
           variant="outline"
           onClick={async () => {
             try {
               await navigator.clipboard.writeText(row.proposal.intent.termsDigest);
-              setCopyState("Digest copied");
+              setCopyState("Copied");
             } catch {
-              setCopyState("Couldn't copy the digest. Select the text to copy it.");
+              setCopyState("Couldn't copy it. Select the text to copy it.");
             }
           }}
         >
-          Copy digest
+          Copy the fingerprint
         </Button>
         <p role="status">{copyState}</p>
         {row.explanation?.ruleDetails && (
-          <>
-            <p>Permission rule</p>
-            <section aria-label="Permission rule">
-              <pre>
-                <code>{row.explanation.ruleDetails}</code>
-              </pre>
-            </section>
-          </>
+          <section aria-label="Permission rule">
+            <pre>
+              <code>{row.explanation.ruleDetails}</code>
+            </pre>
+          </section>
         )}
-        <p>
-          {row.verification === "verified"
-            ? "Verified"
-            : row.verification === "unchecked"
-              ? "Unchecked"
-              : "Signature could not be verified"}
-        </p>
+        <Link href="/agent/permissions">See your permissions</Link>
       </details>
-      <div className="agent-row">
-        <Button
-          disabled={busy || row.reason === "Never" || row.state !== "pending"}
-          onClick={() => decide(row, "approve")}
-        >
-          Approve
-        </Button>
-        {needsConfirmation && (
-          <label>
-            Type CONFIRM to allow similar actions
-            <input
-              aria-label="Type CONFIRM to allow similar actions"
-              value={confirmation}
-              onChange={(e) => setConfirmation(e.target.value)}
-            />
-          </label>
-        )}
-        <Button
-          disabled={
-            busy ||
-            row.reason === "Never" ||
-            !row.similarAllowed ||
-            row.state !== "pending" ||
-            (needsConfirmation && confirmation !== "CONFIRM")
-          }
-          onClick={() => similar(row)}
-        >
-          Approve and allow similar for 7 days
-        </Button>
-        <Button
-          variant="outline"
-          disabled={busy || row.state !== "pending"}
-          onClick={() => decide(row, "deny")}
-        >
-          Deny
-        </Button>
-      </div>
     </article>
   );
 }
-function DecisionState({ row }: { row: PendingApproval }) {
+function NeverNote() {
   return (
-    <div>
-      {row.state === "approved" && (
-        <>
-          <p>{approvedLabel(row.proposal.intent.action)}</p>
-          <AgentControl stopped={false} link />
-        </>
+    <p className="agent-notice" data-tone="warn">
+      Your agent can't do this, and approving isn't possible. To allow it, change what your agent
+      may do in <Link href="/agent/permissions">Permissions</Link>.
+    </p>
+  );
+}
+/** Arrow keys step through the requests, wrapping at either end. */
+function stepThroughRequests(event: ReactKeyboardEvent<HTMLAnchorElement>) {
+  if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+  event.preventDefault();
+  const links = [
+    ...(event.currentTarget
+      .closest(".agent-page")
+      ?.querySelectorAll<HTMLAnchorElement>("[data-agent-approval-link]") ?? []),
+  ];
+  const index = links.indexOf(event.currentTarget);
+  links[(index + (event.key === "ArrowDown" ? 1 : links.length - 1)) % links.length]?.focus();
+}
+function RequestCard({
+  row,
+  accounts,
+  busy,
+  decide,
+  selection,
+}: {
+  row: PendingApproval;
+  accounts: Account[];
+  busy: boolean;
+  decide(row: PendingApproval, decision: "approve" | "deny"): void;
+  selection?: { checked: boolean; change(checked: boolean): void } | undefined;
+}) {
+  const { title, detail } = proposalSentence(row.proposal, accounts);
+  const never = row.reason === "Never";
+  const decided = useRef<HTMLDivElement>(null);
+  const acting = useRef(false);
+  // The buttons go once a decision is made, so keep the reader's place on this card.
+  useEffect(() => {
+    if (row.state === "pending" || !acting.current) return;
+    acting.current = false;
+    decided.current?.focus();
+  }, [row.state]);
+  const act = (decision: "approve" | "deny") => {
+    acting.current = true;
+    decide(row, decision);
+  };
+  return (
+    <li className="agent-card agent-request" data-never={never || undefined}>
+      {selection && (
+        <label className="agent-check agent-select">
+          <input
+            type="checkbox"
+            checked={selection.checked}
+            onChange={(event) => selection.change(event.target.checked)}
+          />
+          Select <span className="sr-only">{[title, detail].filter(Boolean).join(", ")}</span>
+        </label>
       )}
-      {row.state === "sent" && <p>Sent</p>}
-      {row.state === "denied" && <p>Denied</p>}
-      {row.needsNewApproval && <p>Needs a new approval</p>}
-    </div>
+      <RequestHeading row={row} accounts={accounts} />
+      <RequestPreview row={row} accounts={accounts} />
+      <RequestReason row={row} />
+      <div ref={decided} tabIndex={-1} className="agent-focus-target">
+        <DecisionState row={row} />
+      </div>
+      <div className="agent-request-actions">
+        {row.state === "pending" && (
+          <>
+            {!never && (
+              <Button
+                disabled={busy}
+                aria-label={`Approve: ${title}`}
+                onClick={() => act("approve")}
+              >
+                Approve
+              </Button>
+            )}
+            <Button
+              variant="outline"
+              disabled={busy}
+              aria-label={`Decline: ${title}`}
+              onClick={() => act("deny")}
+            >
+              Decline
+            </Button>
+          </>
+        )}
+        <Link
+          data-agent-approval-link
+          data-agent-approval-id={row.proposal.id}
+          aria-label={`Details: ${[title, detail].filter(Boolean).join(", ")}`}
+          onClick={() => saveTabState("agent.approvals.returnFocus", row.proposal.id)}
+          href={`/agent/approvals/${encodeURIComponent(resourceSlug(row.proposal.id) ?? "")}`}
+          onKeyDown={stepThroughRequests}
+        >
+          Details
+        </Link>
+      </div>
+    </li>
   );
 }
 export function ApprovalsScreen({ id }: { id?: string }) {
@@ -348,6 +557,8 @@ export function ApprovalsScreen({ id }: { id?: string }) {
   const [optimistic, setOptimistic] = useState<
     Record<string, { digest: string; state: "approved" | "denied" }>
   >({});
+  const [selecting, setSelecting] = useState(false);
+  const [here, setHere] = useState<ReadonlySet<string>>(new Set());
   const [busy, setBusy] = useState(false);
   const inFlight = useRef(false);
   const [error, setError] = useState(false);
@@ -468,6 +679,7 @@ export function ApprovalsScreen({ id }: { id?: string }) {
           }
         }
         setSelected(new Map());
+        if (bulk) setSelecting(false);
       };
       void run()
         .catch((error) => {
@@ -498,25 +710,82 @@ export function ApprovalsScreen({ id }: { id?: string }) {
       : [];
   const decisionNotice = [
     ["approved", "approved and waiting for the agent"],
-    ["denied", "denied"],
-    ["sent", "sent"],
+    ["denied", "declined"],
+    ["sent", "done"],
   ]
     .flatMap(([state, label]) => {
       const count = rows.filter((row) => row.state === state).length;
       return count ? [`${count} ${count === 1 ? "request" : "requests"} ${label}.`] : [];
     })
     .join(" ");
-  const content = (
+  const decideHere = (row: PendingApproval, decision: "approve" | "deny") => {
+    // A decided card stays where it is, so the next one never slides under a second click.
+    setHere((current) => new Set(current).add(rowKey(row)));
+    decide([row], decision);
+  };
+  const waiting = rows.filter(
+    (row) => row.reason !== "Never" && (row.state === "pending" || here.has(rowKey(row))),
+  );
+  const never = rows.filter(
+    (row) => row.reason === "Never" && (row.state === "pending" || here.has(rowKey(row))),
+  );
+  const underWay = rows.filter((row) => row.state === "approved" && !here.has(rowKey(row)));
+  const open = waiting.filter((row) => row.state === "pending");
+  // Several at once only ever means the same action for the same person.
+  const several = open.some((row) =>
+    open.some((other) => other !== row && canBulkApprove([row, other])),
+  );
+  const chosen = rows.filter(
+    (row) => selected.get(row.proposal.id) === row.proposal.intent.termsDigest,
+  );
+  const stopSelecting = () => {
+    setSelecting(false);
+    setSelected(new Map());
+  };
+  const card = (row: PendingApproval) => (
+    <RequestCard
+      key={row.proposal.id}
+      row={row}
+      accounts={own}
+      busy={busy}
+      decide={decideHere}
+      selection={
+        selecting && row.state === "pending" && row.reason !== "Never"
+          ? {
+              checked: selected.get(row.proposal.id) === row.proposal.intent.termsDigest,
+              change(checked) {
+                setSelectionNotice("");
+                setSelected((current) => {
+                  const next = new Map(current);
+                  if (checked) next.set(row.proposal.id, row.proposal.intent.termsDigest);
+                  else next.delete(row.proposal.id);
+                  return next;
+                });
+              },
+            }
+          : undefined
+      }
+    />
+  );
+  const notices = (
     <>
       <OfflineBanner status={status} />
       {!id && (
-        <p role="status" aria-live="polite">
+        <p
+          role="status"
+          aria-live="polite"
+          className={selectionNotice ? "agent-notice" : "sr-only"}
+        >
           {[selectionNotice, decisionNotice].filter(Boolean).join(" ")}
         </p>
       )}
-      {error && <p role="alert">Couldn't save your decision. Try again.</p>}
+      {error && (
+        <p role="alert" className="agent-notice" data-tone="bad">
+          Couldn't save your decision. Try again.
+        </p>
+      )}
       {pendingRevocation && (
-        <div role="alert">
+        <div role="alert" className="agent-notice" data-tone="bad">
           <p>{pendingRevocation.message}</p>
           <Button
             disabled={busy}
@@ -538,9 +807,18 @@ export function ApprovalsScreen({ id }: { id?: string }) {
           </Button>
         </div>
       )}
-      <QueryRows query={query} empty="Nothing waiting for you">
-        {() => {
-          if (id) {
+    </>
+  );
+  if (id)
+    return (
+      <DetailScreen
+        title="Approval request"
+        back={{ href: "/agent/approvals", label: "Approvals" }}
+        className="agent-approval-detail"
+      >
+        {notices}
+        <QueryRows query={query} empty="This request isn't waiting for you any more">
+          {() => {
             const row = rows.find((row) => resourceSlug(row.proposal.id) === id);
             return row ? (
               <ApprovalDetail
@@ -552,84 +830,99 @@ export function ApprovalsScreen({ id }: { id?: string }) {
                 similar={(row) => decide([row], "approve", true)}
               />
             ) : (
-              <p>This proposal is no longer waiting for approval.</p>
+              <p>
+                This request isn't waiting for you any more. You can find it under Earlier in{" "}
+                <Link href="/agent/approvals">Approvals</Link>.
+              </p>
             );
-          }
-          const chosen = rows.filter(
-            (row) => selected.get(row.proposal.id) === row.proposal.intent.termsDigest,
-          );
-          return (
-            <>
-              <Button
-                disabled={busy || !canBulkApprove(chosen)}
-                onClick={() => decide(chosen, "approve", false, true)}
-              >
-                Approve all
-              </Button>
-              <ul className="agent-list" aria-label="Approval requests">
-                {rows.map((row) => (
-                  <li key={row.proposal.id} className="agent-card">
-                    <label className="agent-row">
-                      <input
-                        type="checkbox"
-                        checked={selected.get(row.proposal.id) === row.proposal.intent.termsDigest}
-                        disabled={row.state !== "pending" || row.reason === "Never"}
-                        onChange={(event) => {
-                          setSelectionNotice("");
-                          const checked = event.target.checked;
-                          setSelected((current) => {
-                            const next = new Map(current);
-                            if (checked) next.set(row.proposal.id, row.proposal.intent.termsDigest);
-                            else next.delete(row.proposal.id);
-                            return next;
-                          });
-                        }}
-                      />
-                      Select{" "}
-                      {String(row.proposal.intent.parameters.summary ?? row.proposal.intent.action)}
-                    </label>
-                    <div className="agent-row">
-                      <ApprovalSummary row={row} accounts={own} />
-                    </div>
-                    <DecisionState row={row} />
-                    <Link
-                      data-agent-approval-link
-                      data-agent-approval-id={row.proposal.id}
-                      onClick={() => saveTabState("agent.approvals.returnFocus", row.proposal.id)}
-                      href={`/agent/approvals/${encodeURIComponent(resourceSlug(row.proposal.id) ?? "")}`}
-                      onKeyDown={(event: ReactKeyboardEvent<HTMLAnchorElement>) => {
-                        if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
-                        event.preventDefault();
-                        const links = [
-                          ...(event.currentTarget
-                            .closest("ul")
-                            ?.querySelectorAll<HTMLAnchorElement>("[data-agent-approval-link]") ??
-                            []),
-                        ];
-                        const index = links.indexOf(event.currentTarget);
-                        links[
-                          (index + (event.key === "ArrowDown" ? 1 : links.length - 1)) %
-                            links.length
-                        ]?.focus();
-                      }}
-                    >
-                      Review{" "}
-                      {String(row.proposal.intent.parameters.summary ?? row.proposal.intent.action)}
-                    </Link>
-                  </li>
-                ))}
-              </ul>
-            </>
-          );
+          }}
+        </QueryRows>
+      </DetailScreen>
+    );
+  return (
+    <Screen
+      title="Approvals"
+      lead="Things your agent wants to do, and needs your say-so for."
+      actions={
+        several && !selecting ? (
+          <Button variant="outline" onClick={() => setSelecting(true)}>
+            Select several
+          </Button>
+        ) : undefined
+      }
+    >
+      {notices}
+      <QueryRows
+        query={query}
+        empty={{
+          title: "Nothing waiting for you",
+          body: "When your agent needs your say-so, the request appears here with exactly what it would do.",
         }}
+      >
+        {() => (
+          <>
+            {selecting && (
+              <div className="agent-select-bar">
+                <p>
+                  {chosen.length === 0
+                    ? "Choose requests that do the same thing for the same person."
+                    : canBulkApprove(chosen)
+                      ? `${chosen.length} selected`
+                      : "These differ in what they do or who they are for. Approve them one at a time."}
+                </p>
+                <Button
+                  disabled={busy || !canBulkApprove(chosen)}
+                  onClick={() => decide(chosen, "approve", false, true)}
+                >
+                  Approve all
+                </Button>
+                <Button variant="outline" disabled={busy} onClick={stopSelecting}>
+                  Done selecting
+                </Button>
+              </div>
+            )}
+            {waiting.length > 0 && (
+              <ul className="agent-requests" aria-label="Approval requests">
+                {waiting.map(card)}
+              </ul>
+            )}
+            {!waiting.length && query.status === "ready" && query.data.length > 0 && (
+              <p className="agent-caught-up">
+                <CircleCheck size={18} aria-hidden="true" /> You're all caught up. Nothing is
+                waiting for you.
+              </p>
+            )}
+            {never.length > 0 && (
+              <section className="agent-section" aria-labelledby="agent-never-requests">
+                <div>
+                  <h2 id="agent-never-requests">Not allowed by your permissions</h2>
+                  <p className="agent-muted">
+                    Your agent asked for {never.length === 1 ? "this" : "these"}, but it can't
+                    happen unless you change its <Link href="/agent/permissions">permissions</Link>.
+                  </p>
+                </div>
+                <ul className="agent-requests" aria-label="Requests that aren't allowed">
+                  {never.map(card)}
+                </ul>
+              </section>
+            )}
+            {underWay.length > 0 && (
+              <section className="agent-section" aria-labelledby="agent-under-way">
+                <h2 id="agent-under-way">Approved and on the way</h2>
+                <ul className="agent-requests" aria-label="Approved requests">
+                  {underWay.map((row) => (
+                    <li key={row.proposal.id} className="agent-card agent-request">
+                      <RequestHeading row={row} accounts={own} />
+                      <DecisionState row={row} />
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
+          </>
+        )}
       </QueryRows>
-    </>
-  );
-  return id ? (
-    <DetailScreen title="Approval details" back="/agent/approvals">
-      {content}
-    </DetailScreen>
-  ) : (
-    <Screen title="Approvals">{content}</Screen>
+      <EarlierRequests accounts={own} hidden={here} />
+    </Screen>
   );
 }

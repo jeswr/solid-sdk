@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import {
   AlertDialog,
@@ -15,6 +16,7 @@ import {
 } from "@jeswr/suite-ui";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useAgentWorkspace } from "../lib/hooks";
+import { AGENT_COMMANDS } from "../lib/setup-steps";
 import { createAgentSigner } from "../lib/sign";
 import { useApprovalDevice } from "./approval-key-setup-sheet";
 
@@ -136,7 +138,8 @@ export function AgentControl({
                 </p>
               )}
               <p>
-                If you also stopped it on the agent's computer, run <code>awp resume</code> there.
+                If you also stopped it on the agent's computer, run{" "}
+                <code>{AGENT_COMMANDS.resume}</code> there.
               </p>
               <label htmlFor="agent-resume-confirmation">Type RESUME to confirm</label>
               <Input

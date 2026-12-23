@@ -8,6 +8,7 @@ import { accountBinding, providerName } from "./accounts";
 import type { AgentClient } from "./client";
 import { actionNames, proposalIntent } from "./mandate-rules";
 import type { ProfileSession } from "./profile";
+import { proposalCardState } from "./proposal-state";
 import { type DisplayApproval, readApprovals } from "./readers";
 import { createAgentVerifier } from "./verify";
 
@@ -303,25 +304,57 @@ export function readApprovalHistory(client: AgentClient, session: ProfileSession
   });
 }
 
-/** Expiry is a view of proposal records, not an audit entry authored by the browser. */
-export function expiredApprovals(
+export interface EarlierRequest {
+  proposal: ActionProposal;
+  outcome: "done" | "declined" | "lapsed" | "not-done" | "unsure";
+  at: string;
+}
+/**
+ * Requests that need nothing more from the person, newest first. Read from the requests and what
+ * was decided and done about them, not written to the activity log by this app. "Lapsed" says
+ * that nothing happened, so it needs complete evidence.
+ */
+export function earlierRequests(
   proposals: readonly ActionProposal[],
   outbox: readonly Transmission[],
   approvals: readonly DisplayApproval[],
   now: number,
-): ActionProposal[] {
+  complete: boolean,
+): EarlierRequest[] {
+  const latest = <T>(items: T[], at: (item: T) => string) =>
+    items.sort((a, b) => Date.parse(at(b)) - Date.parse(at(a)))[0];
   return proposals
-    .filter(
-      (proposal) =>
-        ["proposed", "approved", "expired"].includes(proposal.state) &&
-        Date.parse(proposal.validUntil) <= now &&
-        !approvals.some(
-          (approval) =>
-            approval.approves === proposal.id &&
-            approval.verification === "verified" &&
-            approval.decision === "deny",
-        ) &&
-        !outbox.some((tx) => tx.proposal === proposal.id),
-    )
-    .sort((a, b) => Date.parse(b.validUntil) - Date.parse(a.validUntil));
+    .flatMap((proposal): EarlierRequest[] => {
+      const attempts = outbox.filter((tx) => tx.proposal === proposal.id);
+      const sent = attempts.find((tx) => tx.status === "sent");
+      if (sent) return [{ proposal, outcome: "done", at: sent.endedAt ?? sent.startedAt }];
+      // A request that changed after it was declined is asking again.
+      const denial = latest(
+        approvals.filter(
+          (a) =>
+            a.approves === proposal.id &&
+            a.verification === "verified" &&
+            a.decision === "deny" &&
+            a.termsDigest === proposal.intent.termsDigest,
+        ),
+        (a) => a.createdAt,
+      );
+      if (denial) return [{ proposal, outcome: "declined", at: denial.createdAt }];
+      const lapsed = Date.parse(proposal.validUntil) <= now;
+      const state = proposalCardState(proposal, approvals, outbox, now);
+      const attempt = latest(attempts, (tx) => tx.startedAt);
+      if (state === "sent") return [{ proposal, outcome: "done", at: proposal.createdAt }];
+      if (state === "failed" || state === "denied")
+        return [
+          {
+            proposal,
+            outcome: attempt?.status === "uncertain" ? "unsure" : "not-done",
+            at: attempt?.startedAt ?? proposal.createdAt,
+          },
+        ];
+      return complete && lapsed && !attempt
+        ? [{ proposal, outcome: "lapsed", at: proposal.validUntil }]
+        : [];
+    })
+    .sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
 }

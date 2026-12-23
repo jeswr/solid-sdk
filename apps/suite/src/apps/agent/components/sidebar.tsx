@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import { CountBadge } from "@jeswr/suite-ui";
 import {
@@ -41,11 +42,13 @@ export function AgentSidebar() {
                 aria-current={pathname.startsWith(`/agent/${slug}`) ? "page" : undefined}
               >
                 <Icon size={18} aria-hidden="true" />
-                {label}
+                <span>{label}</span>
                 {slug === "approvals" && queue.status === "ready" && (
                   <CountBadge
                     count={
-                      loadedRecords(queue.data).filter((row) => row.state === "pending").length
+                      loadedRecords(queue.data).filter(
+                        (row) => row.state === "pending" && row.reason !== "Never",
+                      ).length
                     }
                     label="waiting for approval"
                   />
@@ -55,11 +58,9 @@ export function AgentSidebar() {
           ))}
         </ul>
       </nav>
-      <p className="agent-demo">
-        Your personal agent
-        <br />
-        Records from your demo pod
-      </p>
+      {status.demo && (
+        <p className="agent-demo">This is a demo agent. Its messages and people are made up.</p>
+      )}
     </div>
   );
 }
