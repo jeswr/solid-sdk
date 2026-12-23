@@ -21,6 +21,8 @@ import { NotificationsTray } from "../src/shell/notifications/notifications-tray
 import { NotificationSessionProvider } from "../src/shell/notifications/provider";
 
 beforeEach(() => {
+  // Dismissals are kept on the device, so each test starts without any.
+  localStorage.clear();
   vi.stubGlobal("HTMLFormElement", window.HTMLFormElement);
   vi.stubGlobal("HTMLSelectElement", window.HTMLSelectElement);
   vi.stubGlobal("HTMLOptionElement", window.HTMLOptionElement);

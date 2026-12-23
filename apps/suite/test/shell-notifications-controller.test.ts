@@ -1,8 +1,25 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 import { expect, it, vi } from "vitest";
 import type { NotificationSource, SuiteNotification } from "../src/shell/lib/notifications-model";
-import { createNotificationsController } from "../src/shell/notifications/controller";
+import {
+  createNotificationsController,
+  SOURCE_DEADLINE_MS,
+} from "../src/shell/notifications/controller";
 import { demoNotifications } from "../src/shell/notifications/demo-source";
+import {
+  changesNotificationState,
+  createNotificationDismissals,
+  createNotificationReadState,
+} from "../src/shell/notifications/read-state";
+
+function memory() {
+  const values = new Map<string, string>();
+  return {
+    values,
+    getItem: (key: string) => values.get(key) ?? null,
+    setItem: (key: string, value: string) => void values.set(key, value),
+  };
+}
 
 it("merges partial results, preserves local reads and dismissal across stale source listings and retries failures", async () => {
   const items = demoNotifications();
@@ -64,7 +81,7 @@ it("fences overlapping refreshes and account teardown even when sources ignore A
   expect(next.getSnapshot().items).toEqual([]);
   expect(old.getSnapshot().items).toHaveLength(6);
 });
-it("clears failed optional agent results and keeps core readiness independent of read-save errors", async () => {
+it("keeps the last good optional agent results and keeps core readiness independent of read-save errors", async () => {
   const items = demoNotifications();
   const item = items[0];
   if (!item) throw new Error("Expected a core notification");
@@ -91,7 +108,8 @@ it("clears failed optional agent results and keeps core readiness independent of
     error: expect.stringContaining("Couldn't save"),
   });
   expect(await controller.refresh()).toBe(true);
-  expect(controller.getSnapshot().items).toHaveLength(1);
+  // A failure doesn't mean the agent's items are gone (review finding 15).
+  expect(controller.getSnapshot().items).toHaveLength(2);
   expect(controller.getSnapshot()).toMatchObject({
     coreReady: true,
     error: expect.stringContaining("Couldn't save"),
@@ -193,4 +211,159 @@ it("a superseded refresh does not retry pending reads", async () => {
   await second;
   expect(markRead).toHaveBeenCalledTimes(2);
   controller.stop();
+});
+
+it("shows each source as it answers and gives up on one that hangs, keeping the rest", async () => {
+  vi.useFakeTimers();
+  try {
+    const items = demoNotifications();
+    let aborted = false;
+    const controller = createNotificationsController([
+      {
+        id: "hung",
+        list: (signal) => {
+          signal.addEventListener("abort", () => {
+            aborted = true;
+          });
+          return new Promise(() => {});
+        },
+      },
+      { id: "inbox", list: async () => items },
+    ]);
+    const done = controller.refresh();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(controller.getSnapshot()).toMatchObject({ loading: true, unread: 4 });
+    expect(controller.getSnapshot().items).toHaveLength(6);
+    await vi.advanceTimersByTimeAsync(SOURCE_DEADLINE_MS);
+    expect(await done).toBe(true);
+    expect(aborted).toBe(true);
+    expect(controller.getSnapshot()).toMatchObject({ loading: false, coreReady: false });
+    expect(controller.getSnapshot().error).toContain("Couldn't load");
+    expect(controller.getSnapshot().items).toHaveLength(6);
+    expect(vi.getTimerCount()).toBe(0);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+it("doesn't announce old items as new after a source fails for a while", async () => {
+  const [first, second] = demoNotifications();
+  if (!first || !second) throw new Error("Expected notifications");
+  const list = vi
+    .fn()
+    .mockResolvedValueOnce([first])
+    .mockRejectedValueOnce(new Error("offline"))
+    .mockResolvedValueOnce([first])
+    .mockResolvedValue([first, second]);
+  const onNew = vi.fn();
+  const late = vi.fn().mockRejectedValueOnce(new Error("offline")).mockResolvedValue([second]);
+  const controller = createNotificationsController(
+    [{ id: "requests", optional: true, list }],
+    undefined,
+    onNew,
+  );
+  for (let i = 0; i < 3; i++) await controller.refresh();
+  expect(onNew).not.toHaveBeenCalled();
+  await controller.refresh();
+  expect(onNew).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: second.id }));
+  // A source that failed at first: what it lists next is history too.
+  onNew.mockClear();
+  const other = createNotificationsController(
+    [
+      { id: "inbox", list: async () => [first] },
+      { id: "requests", optional: true, list: late },
+    ],
+    undefined,
+    onNew,
+  );
+  await other.refresh();
+  await other.refresh();
+  expect(other.getSnapshot().items).toHaveLength(2);
+  expect(onNew).not.toHaveBeenCalled();
+});
+it("remembers dismissals on this device, with undo, until their source drops the item", async () => {
+  const storage = memory();
+  const [first, second, third] = demoNotifications();
+  if (!first || !second || !third) throw new Error("Expected notifications");
+  let items = [first, second, third];
+  const open = () =>
+    createNotificationsController(
+      [{ id: "inbox", list: async () => items }],
+      undefined,
+      undefined,
+      undefined,
+      createNotificationDismissals("alice", storage),
+    );
+  const shown = (controller: ReturnType<typeof open>) =>
+    controller
+      .getSnapshot()
+      .items.map((item) => item.id)
+      .sort();
+  const controller = open();
+  await controller.refresh();
+  controller.dismiss(first.id);
+  const entry = controller.dismiss(second.id);
+  const reopened = open();
+  await reopened.refresh();
+  expect(shown(reopened)).toEqual([third.id]);
+  const signal = new AbortController().signal;
+  await entry?.undo(signal);
+  const undone = open();
+  await undone.refresh();
+  expect(shown(undone)).toEqual([second.id, third.id].sort());
+  await entry?.redo?.(signal);
+  // An empty answer may hide a failure, and one listing may be partial: neither forgets.
+  items = [];
+  await controller.refresh();
+  items = [third];
+  await controller.refresh();
+  items = [first, second, third];
+  await controller.refresh();
+  expect(shown(controller)).toEqual([third.id]);
+  items = [first, third];
+  await controller.refresh();
+  await controller.refresh();
+  expect([...createNotificationDismissals("alice", storage).load()]).toEqual([first.id]);
+  items = [first, second, third];
+  await controller.refresh();
+  expect(shown(controller)).toEqual([second.id, third.id].sort());
+});
+it("ignores saved dismissals it can't read", () => {
+  const storage = memory();
+  storage.setItem(
+    "suite:notification-dismissals:alice",
+    JSON.stringify({ version: 1, accountId: "alice", ids: ["{", '["inbox","one"]'] }),
+  );
+  expect([...createNotificationDismissals("alice", storage).load()]).toEqual(["one"]);
+});
+it("follows another tab's read marks and dismissals", async () => {
+  const storage = memory();
+  const [first, second] = demoNotifications();
+  if (!first || !second) throw new Error("Expected notifications");
+  const open = () =>
+    createNotificationsController(
+      [{ id: "inbox", list: async () => [first, second] }],
+      undefined,
+      undefined,
+      createNotificationReadState("alice", storage),
+      createNotificationDismissals("alice", storage),
+    );
+  const one = open();
+  const two = open();
+  await one.refresh();
+  await two.refresh();
+  await one.markRead(first.id);
+  one.dismiss(second.id);
+  expect(two.getSnapshot().unread).toBe(2);
+  two.sync();
+  expect(two.getSnapshot()).toMatchObject({ unread: 0, items: [{ id: first.id }] });
+  const plain = createNotificationsController([{ id: "inbox", list: async () => [first] }]);
+  await plain.refresh();
+  await plain.markRead(first.id);
+  plain.dismiss(first.id);
+  plain.sync();
+  expect(plain.getSnapshot().items).toEqual([]);
+  const keys = [...storage.values.keys()];
+  expect(keys).toHaveLength(2);
+  for (const key of [...keys, null]) expect(changesNotificationState({ key }, "alice")).toBe(true);
+  expect(changesNotificationState({ key: keys[0] as string }, "bob")).toBe(false);
 });

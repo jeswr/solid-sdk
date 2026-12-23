@@ -28,7 +28,11 @@ import { immediateDesktopNotification, notifyImmediately } from "./digest";
 import type { StoredDigest } from "./digest-store";
 import { localNotificationSource } from "./local-store";
 import { createPodNotificationSource } from "./pod-source";
-import { createNotificationReadState } from "./read-state";
+import {
+  changesNotificationState,
+  createNotificationDismissals,
+  createNotificationReadState,
+} from "./read-state";
 import { createAccessRequestSource } from "./request-source";
 import { useDigest } from "./use-digest";
 
@@ -156,6 +160,7 @@ export function NotificationSessionProvider({
             });
         },
         createNotificationReadState(accountId),
+        createNotificationDismissals(accountId),
       ),
     [sources, decider, accountId],
   );
@@ -168,6 +173,13 @@ export function NotificationSessionProvider({
       controller.stop();
     };
   }, [controller, liveUpdates, sources]);
+  useEffect(() => {
+    const changed = (event: StorageEvent) => {
+      if (changesNotificationState(event, accountId)) controller.sync();
+    };
+    window.addEventListener("storage", changed);
+    return () => window.removeEventListener("storage", changed);
+  }, [controller, accountId]);
   // Register polling first so a visibility wake cannot supersede the digest's fresh listing.
   const digest = useDigest(accountId, controller, saved, digestReady);
   return (
