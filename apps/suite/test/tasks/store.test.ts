@@ -186,7 +186,8 @@ describe("project discovery and first use", () => {
     const verify = vi.fn(async (url: string) => url !== denied);
     const tasks = store(pod, { ensurePrivateTasksAccess: verify, typeIndex: false });
     await expect(tasks.bootstrapInbox()).rejects.toMatchObject({ status: 403, url: denied });
-    expect(verify).toHaveBeenCalledWith(denied, webId);
+    // Reopening only reads, so its checks may share reads; those before a write never do.
+    expect(verify).toHaveBeenCalledWith(denied, webId, expect.anything());
     expect(pod.mutations()).toHaveLength(writes);
     expect(pod.files.get(inbox.url)).toEqual(tracker);
     expect(pod.files.get(inbox.tracker.stateStore as string)).toEqual(container);

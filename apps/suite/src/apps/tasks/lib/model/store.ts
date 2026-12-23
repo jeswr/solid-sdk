@@ -175,8 +175,9 @@ export class TaskStore {
     const target = url ?? new URL("tasks/", this.options.storage).href;
     // Only an empty app root may be created before protection is established.
     if (url === undefined) await this.io.container(target);
-    if ((await verify(target, this.options.webId, sweep)) !== true)
-      throw new ModelError(403, target);
+    const { webId } = this.options;
+    const confirmed = await (sweep ? verify(target, webId, sweep) : verify(target, webId));
+    if (confirmed !== true) throw new ModelError(403, target);
   }
   /**
    * Reopen an Inbox whose creation finished, with reads and access checks alone. Only a tracker
