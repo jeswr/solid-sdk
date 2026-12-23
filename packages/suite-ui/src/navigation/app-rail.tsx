@@ -12,6 +12,7 @@ import {
 } from "../components/ui/tooltip.js";
 import { AppLauncher, type AppLauncherProps } from "./app-launcher.js";
 import { AppGlyph, suiteApps, useNavigationApps, visibleNavigationApps } from "./apps.js";
+import { NavigationLink } from "./navigation-link.js";
 import { usePreferences } from "./preferences.js";
 
 export interface AppRailProps extends Omit<AppLauncherProps, "trigger"> {
@@ -63,14 +64,14 @@ export function AppRail({
           <TooltipProvider key={app.slug}>
             <Tooltip>
               <TooltipTrigger asChild>
-                <a
+                <NavigationLink
                   className="suite-rail-button"
                   href={app.basePath}
                   aria-label={app.name}
                   aria-current={app.slug === currentApp ? "page" : undefined}
                 >
                   <AppGlyph app={app.slug} />
-                </a>
+                </NavigationLink>
               </TooltipTrigger>
               <TooltipContent side="right">{app.name}</TooltipContent>
             </Tooltip>

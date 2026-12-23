@@ -33,7 +33,7 @@ export async function navigateContacts(page: Page, name: RegExp) {
   if (narrow) await page.getByRole("button", { name: "Open navigation", exact: true }).click();
   const navigation = narrow
     ? page.getByRole("dialog", { name: "Navigation", exact: true })
-    : page.getByRole("complementary", { name: "Contacts navigation", exact: true });
+    : page.getByRole("navigation", { name: "Contacts navigation", exact: true });
   await navigation.getByRole("link", { name }).click();
   if (narrow) await expect(navigation).toBeHidden();
 }

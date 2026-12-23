@@ -64,11 +64,15 @@ test("welcome preserves the demo return route", async ({ page }) => {
   );
   await page.getByRole("button", { name: "Try it with a demo pod" }).click();
   await expect(page).toHaveURL(/\/drive\/my$/);
+  await page
+    .getByRole("button", { name: /^Account: / })
+    .filter({ visible: true })
+    .click();
   await expect(page.getByRole("link", { name: "Give feedback", exact: true })).toHaveAttribute(
     "href",
     "/feedback",
   );
-  await expect(page.getByRole("link", { name: "Give feedback", exact: true })).toBeInViewport();
+  await page.keyboard.press("Escape");
   await expect(page.getByRole("complementary", { name: "Walkthrough guide" })).toHaveCount(0);
 });
 

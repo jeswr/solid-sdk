@@ -8,6 +8,7 @@ import {
   AppRail,
   type AppSlug,
   BottomTabBar,
+  NavigationLinkProvider,
   type RailPreferences,
   type RailPreferencesBinding,
   RailPreferencesProvider,
@@ -39,6 +40,7 @@ import { useShellSearchSource } from "./search/search-context";
 import { useAccounts } from "./session/accounts-provider";
 import { SessionGuard } from "./session/session-guard";
 import { useOptionalPreferences } from "./settings/preferences";
+import { ShellLink } from "./shell-link";
 import { GlobalShortcuts } from "./shortcuts/global-shortcuts";
 import { ShortcutsProvider, useShortcutSettings } from "./shortcuts/provider";
 import { useRecentTitle } from "./sync/offline-provider";
@@ -143,7 +145,7 @@ function Frame({
     ? `${pageTitle === app.name ? app.name : `${pageTitle} · ${app.name}`} · Solid Suite`
     : undefined;
   useEffect(() => {
-    if (title) setDocumentTitle(title);
+    if (title) setDocumentTitle(title, document, "shell");
   }, [title]);
   useRecentTitle(title);
   const [preferences, setPreferences] = useState<ShellPreferences>(defaultShellPreferences);
@@ -218,79 +220,81 @@ function Frame({
     (href) => router.push(href),
   );
   return (
-    <RailPreferencesProvider value={railBinding}>
-      <ShellFrame
-        skipLink={false}
-        app={slug}
-        heading={heading}
-        flush={flush}
-        characterShortcuts={characterKeys}
-        pageTitle={pageTitle}
-        preferences={desktop ? preferences : { ...preferences, sidebarOpen: drawerOpen }}
-        onPreferencesChange={updateShell}
-        rail={
-          <AppRail
-            currentApp={slug}
-            apps={apps}
-            showBacklog={env.NEXT_PUBLIC_SHOW_BACKLOG_APPS}
-            account={account}
-            notifications={<NotificationsBell onOpenSync={() => setSyncOpen(true)} />}
-          />
-        }
-        tabBar={
-          <BottomTabBar
-            currentApp={slug}
-            apps={apps}
-            showBacklog={env.NEXT_PUBLIC_SHOW_BACKLOG_APPS}
-          />
-        }
-        sidebar={
-          sidebar === undefined
-            ? {
-                label: t("shell.sections", { name: app.name }),
-                sections: app.sidebar?.({ pathname }) ?? [],
-              }
-            : sidebar && {
-                ...sidebar,
-                brand: (
-                  <>
-                    <AppIcon app={slug} size={32} decorative />
-                    {app.name}
-                  </>
-                ),
-              }
-        }
-        {...(details ? { details } : {})}
-        topBar={{
-          appName: app.name,
-          context,
-          contextOnly,
-          actions,
-          account: <div className="shell-mobile-account">{account}</div>,
-          bell: <NotificationsBell mobile />,
-          offlinePill: <OfflinePill snapshot={sync} onOpen={() => setSyncOpen(true)} />,
-          search:
-            search !== undefined ? (
-              search
-            ) : (
-              <GlobalSearch
-                source={searchSource ?? shellSource}
-                scope={{ app: slug, label: app.name }}
-                onOpen={(result) => router.push(result.href)}
-                onSeeAll={(query, scope) =>
-                  router.push(
-                    `/search?q=${encodeURIComponent(query)}${scope ? `&scope=${scope}` : ""}`,
-                  )
+    <NavigationLinkProvider value={ShellLink}>
+      <RailPreferencesProvider value={railBinding}>
+        <ShellFrame
+          skipLink={false}
+          app={slug}
+          heading={heading}
+          flush={flush}
+          characterShortcuts={characterKeys}
+          pageTitle={pageTitle}
+          preferences={desktop ? preferences : { ...preferences, sidebarOpen: drawerOpen }}
+          onPreferencesChange={updateShell}
+          rail={
+            <AppRail
+              currentApp={slug}
+              apps={apps}
+              showBacklog={env.NEXT_PUBLIC_SHOW_BACKLOG_APPS}
+              account={account}
+              notifications={<NotificationsBell onOpenSync={() => setSyncOpen(true)} />}
+            />
+          }
+          tabBar={
+            <BottomTabBar
+              currentApp={slug}
+              apps={apps}
+              showBacklog={env.NEXT_PUBLIC_SHOW_BACKLOG_APPS}
+            />
+          }
+          sidebar={
+            sidebar === undefined
+              ? {
+                  label: t("shell.sections", { name: app.name }),
+                  sections: app.sidebar?.({ pathname }) ?? [],
                 }
-              />
-            ),
-        }}
-      >
-        {children}
-      </ShellFrame>
-      <ShellSyncSheet open={syncOpen} onOpenChange={setSyncOpen} />
-      <WalkthroughDock />
-    </RailPreferencesProvider>
+              : sidebar && {
+                  ...sidebar,
+                  brand: (
+                    <>
+                      <AppIcon app={slug} size={32} decorative />
+                      {app.name}
+                    </>
+                  ),
+                }
+          }
+          {...(details ? { details } : {})}
+          topBar={{
+            appName: app.name,
+            context,
+            contextOnly,
+            actions,
+            account: <div className="shell-mobile-account">{account}</div>,
+            bell: <NotificationsBell mobile />,
+            offlinePill: <OfflinePill snapshot={sync} onOpen={() => setSyncOpen(true)} />,
+            search:
+              search !== undefined ? (
+                search
+              ) : (
+                <GlobalSearch
+                  source={searchSource ?? shellSource}
+                  scope={{ app: slug, label: app.name }}
+                  onOpen={(result) => router.push(result.href)}
+                  onSeeAll={(query, scope) =>
+                    router.push(
+                      `/search?q=${encodeURIComponent(query)}${scope ? `&scope=${scope}` : ""}`,
+                    )
+                  }
+                />
+              ),
+          }}
+        >
+          {children}
+        </ShellFrame>
+        <ShellSyncSheet open={syncOpen} onOpenChange={setSyncOpen} />
+        <WalkthroughDock />
+      </RailPreferencesProvider>
+    </NavigationLinkProvider>
   );
 }
 

@@ -21,6 +21,7 @@ import { reportProblemUrl } from "../lib/report-problem";
 import { appForPath } from "../registry";
 import { useAccounts } from "../session/accounts-provider";
 import { useDisplayPreferences } from "../settings/display";
+import { ShellLink } from "../shell-link";
 import { ShortcutHelpSheet } from "../shortcuts/help-sheet";
 import { AccountAvatar, AccountCard } from "./account-card";
 
@@ -159,7 +160,7 @@ export function AccountMenu() {
               {t("account.shortcuts")}
             </Button>
             <Button asChild variant="ghost" className="justify-start">
-              <a href="/feedback">{t("shell.feedback")}</a>
+              <ShellLink href="/feedback">{t("shell.feedback")}</ShellLink>
             </Button>
             <Button asChild variant="ghost" className="justify-start">
               <a

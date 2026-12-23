@@ -12,6 +12,7 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from "../components/ui/tooltip.js";
+import { NavigationLink } from "../navigation/navigation-link.js";
 
 export interface PaneToggle {
   open: boolean;
@@ -58,7 +59,7 @@ export function TopBar({
         <TooltipProvider>
           <Tooltip>
             <TooltipTrigger asChild>
-              <a
+              <NavigationLink
                 className="suite-shell-icon-button suite-back"
                 href={back.href}
                 aria-label={back.label}
@@ -69,7 +70,7 @@ export function TopBar({
                   className="suite-rtl-mirror"
                   aria-hidden="true"
                 />
-              </a>
+              </NavigationLink>
             </TooltipTrigger>
             <TooltipContent>{back.label}</TooltipContent>
           </Tooltip>

@@ -12,6 +12,7 @@ import {
   useNavigationApps,
   visibleNavigationApps,
 } from "./apps.js";
+import { NavigationLink } from "./navigation-link.js";
 
 export function BottomTabBar({
   currentApp,
@@ -26,7 +27,7 @@ export function BottomTabBar({
       {mobileApps.map((slug) => {
         const app = visible.find((item) => item.slug === slug);
         return app ? (
-          <a
+          <NavigationLink
             className="suite-tab"
             key={slug}
             href={app.basePath}
@@ -34,7 +35,7 @@ export function BottomTabBar({
           >
             <AppGlyph app={slug} />
             <span>{app.name}</span>
-          </a>
+          </NavigationLink>
         ) : (
           <span key={slug} />
         );

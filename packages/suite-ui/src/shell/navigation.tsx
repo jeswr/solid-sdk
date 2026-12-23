@@ -5,6 +5,7 @@
 import { ChevronDown, type LucideIcon } from "lucide-react";
 import { Collapsible } from "radix-ui";
 import { type ReactNode, useId } from "react";
+import { NavigationLink } from "../navigation/navigation-link.js";
 
 export interface SidebarItem {
   id: string;
@@ -43,7 +44,11 @@ function Section({
     <ul aria-labelledby={headingId}>
       {section.items.map(({ id, label, href, icon: Icon, count, current }) => (
         <li key={id}>
-          <a href={href} aria-current={current ? "page" : undefined} onClick={onNavigate}>
+          <NavigationLink
+            href={href}
+            aria-current={current ? "page" : undefined}
+            onClick={onNavigate}
+          >
             {Icon && <Icon size={20} strokeWidth={1.75} aria-hidden="true" />}
             <span className="suite-nav-label">{label}</span>
             {/* The space keeps label and count separate words in the link's name. */}
@@ -53,7 +58,7 @@ function Section({
                 <span className="suite-nav-count">{count}</span>
               </>
             )}
-          </a>
+          </NavigationLink>
         </li>
       ))}
     </ul>

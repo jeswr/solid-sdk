@@ -10,9 +10,9 @@ async function accessible(page: Page) {
 }
 
 test("single-key shortcuts can be turned off, and the switch stays reachable", async ({ page }) => {
-  await page.goto("/signin?next=%2Fsearch");
+  await page.goto("/signin?next=%2Fdrive%2Fmy");
   await page.getByRole("button", { name: "Try it with a demo pod" }).click();
-  await expect(page).toHaveURL(/\/search$/);
+  await expect(page).toHaveURL(/\/drive\/my$/);
   await page.getByRole("heading", { level: 1 }).click();
 
   const help = page.getByRole("dialog", { name: "Keyboard shortcuts" });
