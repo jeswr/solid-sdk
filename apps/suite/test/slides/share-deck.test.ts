@@ -54,6 +54,8 @@ it("shares the single deck file and says images are shared separately", async ()
     name: "Deck",
     kind: "document",
     caps: { publicLinks: true },
+    groupSession: session,
+    groupsRemoveOnly: true,
     suiteHref: `https://suite.example/slides?deck=${encodeURIComponent(url)}`,
   });
   expect(fixtures.adapters).toEqual([[session]]);

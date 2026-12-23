@@ -19,6 +19,7 @@ export function GroupSharing({
   onRemoved,
   onSharing,
   hold,
+  removeOnly = false,
   targets = [url],
 }: {
   session: GroupsSession;
@@ -34,6 +35,11 @@ export function GroupSharing({
    * release once the write settles or times out, never earlier (also not on unmount: sst-5446).
    */
   hold?(): () => void;
+  /**
+   * AUTHORED-BY Claude Opus 5.6: name the groups that have access and let the owner remove it,
+   * without offering to add one (for items that aren't shared with groups from their own app).
+   */
+  removeOnly?: boolean;
   targets?: string[] | undefined;
 }) {
   const connection = useNeedsConnection();
@@ -175,51 +181,56 @@ export function GroupSharing({
       <h3>Groups</h3>
       {connection.disabled && <p role="status">{connection.reason}</p>}
       {message && <p role="status">{message}</p>}
-      <fieldset disabled={!ready || saving || disabled || connection.disabled} className="su-stack">
-        <legend className="sr-only">Share with a group</legend>
-        <PeoplePicker
-          label="Add groups"
-          addLabel="Add group"
-          contacts={{
-            people: groups
-              .filter(
-                (group) =>
-                  !grants.some(
-                    (grant) => grant.agent.type === "group" && grant.agent.id === group.id,
-                  ),
-              )
-              .map((group) => ({
-                webId: group.id,
-                displayName: `${group.name} · ${group.members.length} members`,
-              })),
-            state: { kind: "ready" },
-          }}
-          value={selected}
-          onChange={setSelected}
-          query={query}
-          onQueryChange={setQuery}
-          useProfile={profile}
-        />
-        <label htmlFor={id}>Group role</label>
-        <select
-          id={id}
-          className="su-input"
-          value={role}
-          onChange={(event) => setRole(event.target.value as "viewer" | "editor")}
+      {!removeOnly && (
+        <fieldset
+          disabled={!ready || saving || disabled || connection.disabled}
+          className="su-stack"
         >
-          <option value="viewer">Viewer</option>
-          <option value="editor">Editor</option>
-        </select>
-        <Button
-          disabled={
-            !selected.length ||
-            !selected.every((person) => groups.some((group) => group.id === person.webId))
-          }
-          onClick={() => void save()}
-        >
-          Share with group
-        </Button>
-      </fieldset>
+          <legend className="sr-only">Share with a group</legend>
+          <PeoplePicker
+            label="Add groups"
+            addLabel="Add group"
+            contacts={{
+              people: groups
+                .filter(
+                  (group) =>
+                    !grants.some(
+                      (grant) => grant.agent.type === "group" && grant.agent.id === group.id,
+                    ),
+                )
+                .map((group) => ({
+                  webId: group.id,
+                  displayName: `${group.name} · ${group.members.length} members`,
+                })),
+              state: { kind: "ready" },
+            }}
+            value={selected}
+            onChange={setSelected}
+            query={query}
+            onQueryChange={setQuery}
+            useProfile={profile}
+          />
+          <label htmlFor={id}>Group role</label>
+          <select
+            id={id}
+            className="su-input"
+            value={role}
+            onChange={(event) => setRole(event.target.value as "viewer" | "editor")}
+          >
+            <option value="viewer">Viewer</option>
+            <option value="editor">Editor</option>
+          </select>
+          <Button
+            disabled={
+              !selected.length ||
+              !selected.every((person) => groups.some((group) => group.id === person.webId))
+            }
+            onClick={() => void save()}
+          >
+            Share with group
+          </Button>
+        </fieldset>
+      )}
       {grants.map((grant) => {
         if (grant.agent.type !== "group") return null;
         const groupId = grant.agent.id;
@@ -229,6 +240,8 @@ export function GroupSharing({
             <strong>
               {group?.name ?? groupId} · {grant.role}
             </strong>
+            {group && <span className="su-account-id">{groupId}</span>}
+            {grant.inherited && <p>This access comes from a folder. Remove it there.</p>}
             <details>
               <summary>{group?.members.length ?? "Unknown"} members</summary>
               <ul>

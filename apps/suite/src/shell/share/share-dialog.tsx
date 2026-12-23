@@ -63,6 +63,7 @@ import {
   type SharingAdapter,
   type SharingState,
 } from "./types";
+import { useAccountCheck } from "./use-account-check";
 import { InsideNotices, useInsideAccess } from "./use-inside-access";
 
 export interface ShareDialogProps {
@@ -77,6 +78,8 @@ export interface ShareDialogProps {
   contacts?: SharingPerson[];
   groupSession?: GroupsSession | undefined;
   groupTargets?: string[] | undefined;
+  /** AUTHORED-BY Claude Opus 5.6: list groups with access for removal, without adding any. */
+  groupsRemoveOnly?: boolean;
   notice?: ReactNode;
   /** `run` gets a signal the dialog aborts when it stops waiting (timeout or close). */
   additionalAction?: { label: string; run: (signal?: AbortSignal) => Promise<void> };
@@ -100,7 +103,6 @@ export interface ShareSaveEvent {
 }
 /** The dialog's toasts render in its own region, inside the modal's focus trap. */
 const SHARE_TOASTER = "share-dialog";
-const emptyProfile = () => ({ loading: false });
 /** AUTHORED-BY Claude Opus 5.5: how long the reload that confirms a write may take. */
 export const SAVE_RELOAD_TIMEOUT_MS = 15_000;
 /**
@@ -206,7 +208,8 @@ function SharingContent({
   contacts = [],
   groupSession,
   groupTargets,
-  useProfile = emptyProfile,
+  groupsRemoveOnly = false,
+  useProfile,
   mobile,
   notice,
   additionalAction,
@@ -332,6 +335,10 @@ function SharingContent({
   }, [adapter, url, attempt]);
   // Access rules hold only Account IDs, so names come from each person's public profile.
   const session = useContext(SessionContext);
+  const accounts = useAccountCheck(
+    selected.map((person) => person.webId),
+    new Set(contacts.map((person) => person.webId)),
+  );
   const unnamed = (state?.people ?? []).filter((person) => !person.name);
   const profileName = useDisplayNames(unnamed.map((person) => person.webId));
   const named = (person: SharePerson): SharePerson => {
@@ -491,6 +498,15 @@ function SharingContent({
       true,
     );
   }
+  // "Add" pressed while an account is still being looked up: it goes ahead once every account is
+  // found, and otherwise stops at the warning, so the person decides with it in view.
+  const [adding, setAdding] = useState(false);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: runs when the look-ups settle.
+  useEffect(() => {
+    if (!adding || accounts.checking) return;
+    setAdding(false);
+    if (selected.length && !accounts.missing.length) void add();
+  }, [adding, accounts.checking]);
   async function add() {
     if (sharingGrantPolicy(current.current).disabled) return;
     const newRole = roles.includes(role) ? role : "viewer";
@@ -600,11 +616,28 @@ function SharingContent({
                   state: { kind: "ready" },
                 }}
                 value={selected}
-                onChange={setSelected}
+                onChange={(people) => {
+                  setAdding(false);
+                  setSelected(people);
+                }}
                 query={query}
                 onQueryChange={setQuery}
-                useProfile={useProfile}
+                useProfile={useProfile ?? accounts.profile}
               />
+              {accounts.missing.length > 0 && (
+                <div role="alert" className={styles.unknown}>
+                  <p>Couldn't find an account at:</p>
+                  <ul>
+                    {accounts.missing.map((webId) => (
+                      <li key={webId}>{webId}</li>
+                    ))}
+                  </ul>
+                  <p>
+                    Check the address with the person before you add it. If it's wrong, they won't
+                    get access, and someone else might.
+                  </p>
+                </div>
+              )}
               <RoleSelect
                 label="New person's role"
                 value={roles.includes(role) ? role : "viewer"}
@@ -635,10 +668,14 @@ function SharingContent({
                 </>
               )}
               <RequiresOnline>
-                <Button disabled={grantsDisabled || !selected.length} onClick={() => void add()}>
-                  Add
+                <Button
+                  disabled={grantsDisabled || !selected.length}
+                  onClick={() => (accounts.checking ? setAdding(true) : void add())}
+                >
+                  {accounts.missing.length ? "Add anyway" : "Add"}
                 </Button>
               </RequiresOnline>
+              {adding && <span role="status">Checking the account…</span>}
               {saving === "add" && <span role="status">Saving access…</span>}
             </fieldset>
           </section>
@@ -816,11 +853,12 @@ function SharingContent({
                 ))}
             </ul>
           </section>
-          {groupSession && (
+          {groupSession && (!groupsRemoveOnly || !!state.groups?.length) && (
             <GroupSharing
               session={groupSession}
               url={url}
               targets={groupTargets}
+              removeOnly={groupsRemoveOnly}
               disabled={disabled}
               hold={guard.acquire}
               onSharing={inside.stop}
