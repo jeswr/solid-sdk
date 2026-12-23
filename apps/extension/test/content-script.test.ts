@@ -46,7 +46,14 @@ it('stamps origin and activation in ISOLATED, ignoring page-supplied authority a
   for (const [message] of sendMessage.mock.calls)
     expect(message).toMatchObject({ stampedOrigin: 'https://ungranted.example' });
   expect(sendMessage.mock.calls[2][0]).toMatchObject({ userActivated: false });
+  post('SOLID_LOGIN');
+  expect(sendMessage.mock.lastCall?.[0]).toMatchObject({
+    origin: 'https://ungranted.example',
+    userActivated: false,
+  });
   activation.isActive = true;
+  post('SOLID_LOGIN');
+  expect(sendMessage.mock.lastCall?.[0]).toMatchObject({ userActivated: true });
   post('SOLID_REQUEST_ACCESS');
   expect(sendMessage.mock.lastCall?.[0]).toMatchObject({
     stampedOrigin: 'https://ungranted.example',
@@ -60,6 +67,8 @@ it('stamps origin and activation in ISOLATED, ignoring page-supplied authority a
   post('SOLID_FORMFILL_CHECK');
   post('SOLID_ORIGIN_GRANT_PROFILE');
   post('SOLID_ORIGIN_GRANT_REVOKE');
+  post('SOLID_GET_PENDING_LOGIN');
+  post('SOLID_LOGIN_DECISION');
   expect(sendMessage).not.toHaveBeenCalled();
 });
 

@@ -1,5 +1,11 @@
 import { expect, test } from '../fixtures';
-import { completeOidcLogin, grantOrigin, signInAccountId, TEST_WEBID } from './helpers';
+import {
+  clickClosingControl,
+  completeOidcLogin,
+  grantOrigin,
+  signInAccountId,
+  TEST_WEBID,
+} from './helpers';
 
 const TEST_SITE = 'http://localhost:8080';
 const APP_SITE = 'http://localhost:8081';
@@ -38,15 +44,29 @@ test('a website declares its own client identifier via window.solid.setClientId'
     timeout: 5_000,
   });
 
-  // The app reads its own Client ID Document URL and calls solid.setClientId(), then logs in.
-  const loginPagePromise = context.waitForEvent('page');
+  // The app reads its own Client ID Document URL and calls solid.setClientId(), then logs in
+  // from a click. The extension asks first, naming the site and the account.
   await page.evaluate((webId) => {
-    (window as unknown as { solid: { login(id: string): Promise<void> } }).solid
-      .login(webId)
-      .then(() => {
-        document.body.dataset.loginComplete = 'true';
-      });
+    const button = document.createElement('button');
+    button.textContent = 'Fixture sign in';
+    button.addEventListener('click', () => {
+      (window as unknown as { solid: { login(id: string): Promise<void> } }).solid
+        .login(webId)
+        .then(() => {
+          document.body.dataset.loginComplete = 'true';
+        });
+    });
+    document.body.appendChild(button);
   }, TEST_WEBID);
+  const confirmPromise = context.waitForEvent('page');
+  await page.getByRole('button', { name: 'Fixture sign in' }).click();
+  const confirm = await confirmPromise;
+  await expect(confirm.getByRole('heading', { level: 1 })).toHaveText(
+    `${APP_SITE} asks you to sign in`,
+  );
+  await expect(confirm.locator('#account')).toHaveText(TEST_WEBID);
+  const loginPagePromise = context.waitForEvent('page');
+  await clickClosingControl(confirm, confirm.getByRole('button', { name: 'Continue' }));
   await completeOidcLogin(await loginPagePromise);
   await expect(page.locator('body')).toHaveAttribute('data-login-complete', 'true');
   await grantOrigin(context, page);

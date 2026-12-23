@@ -27,7 +27,9 @@ beforeEach(() => {
   exchangeSucceeds = true;
   discovery = {};
   mintIdToken = () =>
-    new jose.SignJWT(claims).setProtectedHeader({ alg: 'ES256', kid: 'k1' }).sign(signingKeys.privateKey);
+    new jose.SignJWT(claims)
+      .setProtectedHeader({ alg: 'ES256', kid: 'k1' })
+      .sign(signingKeys.privateKey);
   vi.stubGlobal('chrome', {
     runtime: { lastError: undefined },
     storage: {
@@ -148,7 +150,9 @@ describe('profile-owned auth credentials', () => {
     ['belongs to another sign-in', { nonce: 'fixture-other' }],
   ])('rejects an ID token that %s and keeps the stored credentials', async (_name, changed) => {
     claims = changed;
-    await expect(initiateLogin({ webId: WEBID, clientId: CLIENT })).rejects.toThrow(/ID token|account/);
+    await expect(initiateLogin({ webId: WEBID, clientId: CLIENT })).rejects.toThrow(
+      /ID token|account/,
+    );
     expect(storage.get('solid:session')).toEqual({ accessToken: 'fixture-legacy-unchanged' });
   });
 

@@ -61,7 +61,10 @@ async function verified(token: string, keys: jose.JSONWebKeySet): Promise<jose.J
 }
 
 /** Resolve with the signed-in account, or throw with the check that failed. */
-export async function verifyIdToken(token: unknown, expected: IdTokenExpectations): Promise<string> {
+export async function verifyIdToken(
+  token: unknown,
+  expected: IdTokenExpectations,
+): Promise<string> {
   if (typeof token !== 'string') throw new Error('The provider returned no ID token.');
   let claims: jose.JWTPayload;
   try {

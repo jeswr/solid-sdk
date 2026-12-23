@@ -24,7 +24,7 @@ import {
 } from './client-id';
 import { createDpopProof, dpopThumbprint, generateDpopKeyPair } from './core/dpop';
 import { sameIssuer, verifyIdToken } from './core/id-token';
-import { isLoopbackHost } from './core/origin-policy';
+import { isSecureUrl } from './core/origin-policy';
 import { parseWebIdProfile, selectIssuer } from './core/webid';
 import {
   type AuthParams,
@@ -46,14 +46,8 @@ interface OidcConfig {
 }
 
 /** The `https:` everywhere / `http:` loopback-only transport guard (RFC 8252 §8.3). */
-export function isSecureTransport(value: unknown): value is string {
-  if (typeof value !== 'string' || !URL.canParse(value)) return false;
-  const url = new URL(value);
-  return url.protocol === 'https:' || (url.protocol === 'http:' && isLoopbackHost(url.hostname));
-}
-
-function assertSecureTransport(value: unknown): asserts value is string {
-  if (!isSecureTransport(value)) throw new Error(`Refusing to use insecure transport: ${value}`);
+function assertSecureTransport(value: string): void {
+  if (!isSecureUrl(value)) throw new Error(`Refusing to use insecure transport: ${value}`);
 }
 
 async function fetchOidcConfig(issuer: string): Promise<OidcConfig> {
