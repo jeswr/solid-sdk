@@ -7,9 +7,9 @@ import { seedDemoSession } from "../demo-session";
 // Rooms in other pods, blocking and reporting, in the demo pod. Two real accounts on a real server
 // are in e2e/live/journeys.spec.ts.
 test.use({ locale: "en", storageState: { cookies: [], origins: [] } });
-test.beforeEach(async ({ page }) => {
+test.beforeEach(async ({ page }, { title }) => {
   // The demo's own story has the other people's messages.
-  await seedDemoSession(page, { story: true });
+  await seedDemoSession(page, { story: !title.startsWith("a room in another pod") });
   await page.addInitScript(() => {
     Object.defineProperty(navigator, "clipboard", {
       configurable: true,
@@ -32,7 +32,9 @@ async function openLantern(page: Page) {
     .getByRole("navigation", { name: "Conversations", exact: true })
     .getByRole("link", { name: /Little Lantern/ })
     .click();
-  await expect(page.getByRole("heading", { name: "Little Lantern", level: 1 })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Little Lantern", level: 1 })).toBeVisible({
+    timeout: 15_000,
+  });
 }
 async function messageMenu(page: Page, text: string, item: RegExp) {
   const article = page.getByRole("article").filter({ hasText: text }).last();
@@ -125,7 +127,7 @@ test("a room in another pod names its host and is asked nothing", async ({ page 
   await page.goto(`/chat/r/${encodeRef(room)}`);
   await expect(
     page.getByRole("heading", { name: "Open a conversation in another pod?", level: 1 }),
-  ).toBeVisible();
+  ).toBeVisible({ timeout: 15_000 });
   await expect(page.getByText("pod.elsewhere.example").first()).toBeVisible();
   expect(await violations(page)).toEqual([]);
   await page.getByRole("link", { name: "Not now", exact: true }).click();

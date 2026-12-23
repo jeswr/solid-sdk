@@ -278,6 +278,7 @@ Chat sends nothing to another pod until the person agrees to open that exact roo
   direction overrides, times held to the day a message is stored under, and only messages inside
   the room. Creator controls (add, remove, moderate, repair access) need the room to be in one's
   own pod. Profile names are never asked of a private or local address (`publicHost`).
+  At most 500 people are asked in a session (`MAX_PROFILES`).
 - **Isolation.** `joinedRooms` never waits for another pod. `RemoteRooms` (state) reads each open
   room on its own and asks a failing one after 30 s, doubling to 10 minutes. The name shown while a
   room is closed is this device's copy (`ChatLocalState.knownRoom`), removed on leaving.
@@ -297,6 +298,7 @@ on failure), and the list every minute. A demo pod reports its own changes and i
   out of unread counts, previews, reactions and search. Their messages stay in `messages()`; the
   timeline collapses them. A direct conversation with them, and invitations that name them alone,
   are not listed. The person is not told and keeps whatever access they have.
+  The name they had when blocked is kept on this device, so the list does not ask their server.
 - `report` sends one `as:Announce` of the message to the room's creator through the shared
   notifier, with the reason, note, address and quoted text as its content. There is no flag verb
   in the notifier's vocabulary. Nothing goes to anyone else.
