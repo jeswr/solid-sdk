@@ -228,9 +228,11 @@ function ServiceCard({
   const app = connected ? appLinkFor(entry.id) : undefined;
   const action = !connected
     ? ACTIONS[entry.status]
-    : entry.status === "import"
-      ? "Add another file"
-      : "Sync again";
+    : sample && !worksNow(entry)
+      ? "Manage sample data"
+      : entry.status === "import"
+        ? "Add another file"
+        : "Sync again";
   return (
     <article
       className="hm-connect-card"

@@ -127,7 +127,7 @@ test("a dropped Google Takeout archive is recognised and listed in Home", async 
   await page.getByRole("link", { name: "See in Media" }).click();
   await expect(page).toHaveURL("/home/media");
   await expect(page.getByText(/How to prune a fern/).first()).toBeVisible();
-  await page.goto("/contacts");
+  await page.goto("/home/socials");
   await expect(page.getByText("Alex Example").first()).toBeVisible();
 });
 

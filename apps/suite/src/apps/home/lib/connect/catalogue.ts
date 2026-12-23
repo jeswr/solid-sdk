@@ -3,7 +3,7 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6.2
 // AUTHORED-BY Claude Opus 5.6
-import { type createRegistry, fileAdapterById } from "@jeswr/pod-connectors";
+import { type createRegistry, exportGuideFor, fileAdapterById } from "@jeswr/pod-connectors";
 import { EMAIL_MARKUP_TYPES, SCHEMA as MAIL_SCHEMA } from "@jeswr/pod-connectors/mail";
 import { NS } from "@jeswr/suite-vocab";
 import { classificationForSourceClass } from "../model/classify";
@@ -161,6 +161,8 @@ export function filterCatalogue(
   return entries.filter(
     (entry) =>
       (!domains.length || domains.some((id) => entry.domains.includes(id))) &&
-      `${entry.name} ${entry.whatYouGet}`.toLowerCase().includes(query),
+      `${entry.name} ${entry.whatYouGet} ${exportGuideFor(entry.id)?.recognisedAs ?? ""}`
+        .toLowerCase()
+        .includes(query),
   );
 }

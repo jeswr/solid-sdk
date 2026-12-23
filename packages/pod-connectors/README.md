@@ -2092,6 +2092,48 @@ Synthetic fixtures are inline in the `*.test.ts` files (never compiled into `dis
 in the shared Tier-C SHACL/provenance harness; Pocket output is also validated against
 `@jeswr/solid-bookmark`'s SHACL shape.
 
+## Strava and Reddit exports
+
+`fileAdapterById("strava")` reads the account ZIP or the `activities.csv` inside it;
+`fileAdapterById("reddit")` reads the data-request ZIP or one of `saved_posts.csv`,
+`saved_comments.csv` and `subscribed_subreddits.csv`. Both share their live connector's id,
+model and documents. Strava needs the English column names and does not read the original
+activity files in the ZIP. Reddit's files hold links, not post text, so a title is the words in the link.
+
+Netflix, Goodreads, Amazon, Uber and ChatGPT write nothing when a file has no record they can
+read: the runner reports "No importable records" and the previous import stays as it was.
+
+## Recognising a dropped file
+
+`detectExport(file, signal?)` says which adapter reads a file. It looks at content, never at
+the name alone, and never writes. It reads the first 64 KiB of a file; in a ZIP it reads
+at most `MAX_SNIFFED_ENTRIES` (24) members under one `MAX_SNIFFED_BYTES` (16 MiB) inflation budget.
+The result is one of:
+
+| `kind` | Meaning |
+|---|---|
+| `recognised` | `match` has the `adapterId`, and the ZIP `member` or bank `csvFormat` when there is one |
+| `choose` | a ZIP holds files for several services: `matches` |
+| `elsewhere` | another app reads it (`contacts`, `calendar`, `mail`, `bookmarks`, `photos`) |
+| `unknown` | with a `reason`, such as `empty`, `archive-locked` or `spreadsheet` |
+
+When a match names a `member`, pass `openArchiveMember(file, member)` to the adapter instead of
+the ZIP. HSBC UK statements have no header line; their three columns are recognised and reported
+as `csvFormat: "hsbc-uk"`, which the bank reader needs. A new file adapter needs a shape in `src/detect/`, a guide
+and a sample in `test/export-samples.ts`; tests fail without them.
+
+`EXPORT_GUIDES` / `exportGuideFor(id)` hold how to get each file: `steps`, `requestUrl`, `wait`,
+`chooseFile`, `note` and a `source` graded `official`, `general` or `community`.
+Services move their menus: recheck a guide against its source before editing it.
+
+`removeSampleData(writer, urls, signal?)` deletes demo imports and returns `{ removed, kept }`.
+It only touches documents in the connector's own folder whose every subject is attributed solely
+to `DEMO_CONNECTOR`, and deletes with `If-Match`. Anything edited, shared with real data or
+without a strong ETag is kept.
+
+`parseBankCsv(text, limit, options, onSkip)` reports each row it leaves out, for hosts that put
+statements in their own ledger. `pocketLinks(file, hooks)` yields Pocket's links likewise.
+
 ## Recording fixtures
 
 ```ts

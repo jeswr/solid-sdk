@@ -187,14 +187,30 @@ messages and keep the in-memory download available.
 
 ## WHOOP connection
 
-Home → Connect services → WHOOP offers its fixture-backed demo/OAuth connection and
-**Import an export file** under one catalogue entry in Body & Health. Configure
-`NEXT_PUBLIC_CONNECTOR_WHOOP_CLIENT_ID` with the host's registered public client id
-and `NEXT_PUBLIC_CONNECTOR_WHOOP_TOKEN_PROXY_URL` with its token-exchange proxy for OAuth.
-The file option accepts WHOOP's Data Export ZIP or an individual CSV and
-uses the shared pod-connectors adapter. See that package's README for input caps,
+WHOOP reads a Data Export ZIP or CSV without configuration, and signs in when its client id
+and token proxy are set (see Connect services). See the pod-connectors README for input caps,
 metric coverage and unsupported scores. Imports keep the connector container layout;
 the Health app's current fixed storage root and metric catalogue are unchanged.
+
+## Connect services
+
+`/connect` takes any export file, recognises it with `detectExport`, and adds it only after
+the person confirms. Bank statements go through Money's importer and Pocket links into Bookmarks;
+other files go through their pod-connectors adapter. `lib/connect/app-links.ts` names the app
+that shows a service's data: list one only if it reads that data, and keep the test that proves it.
+
+A service that needs sign-in is folded under "Not available here yet" until its public client id
+is set at build time: `NEXT_PUBLIC_CONNECTOR_<SERVICE>_CLIENT_ID` for `SPOTIFY`, `GITHUB`,
+`STRAVA`, `REDDIT`, `DISCORD`, `TWITCH`, `NOTION`, `DROPBOX` and `WHOOP`, and
+`NEXT_PUBLIC_CONNECTOR_<SERVICE>_TOKEN_PROXY_URL` for `GITHUB`, `STRAVA`, `DISCORD`, `TWITCH`,
+`NOTION` and `WHOOP`. These values are public; client secrets belong in the proxy.
+Without a client id GitHub asks for a personal access token instead. It is held in memory for that
+import, sent only to `api.github.com`, and never stored. `NEXT_PUBLIC_SHOW_COMING_SOON_CONNECTORS=1`
+lists services awaiting approval. Levoit (VeSync) runs from the command line only: see "Connect
+your Levoit purifiers" in the pod-connectors README.
+
+Sample data is added only on request, needs a tick in a real account, and is removed from
+the service's page.
 
 ## Home cards
 

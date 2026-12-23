@@ -209,6 +209,7 @@ function ServiceFlow({ entry }: { entry: ConnectorEntry }) {
                 <p className="hm-connect-sync">
                   <span aria-hidden="true" className="hm-connect-dot" />
                   {relativeSync(connection.lastSync, Date.now())}
+                  {connection.mode === "demo" && samples.length > 0 && " with sample data"}
                 </p>
               )}
             </div>

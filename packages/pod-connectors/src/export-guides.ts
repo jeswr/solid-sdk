@@ -239,7 +239,7 @@ export const EXPORT_GUIDES: Readonly<Record<string, ExportGuide>> = {
     requestUrl: "https://takeout.google.com",
     wait: "Google says most exports arrive the same day, though large ones can take several days.",
     chooseFile: "Choose the ZIP as it is. If Google split it into parts, add them one at a time.",
-    note: "The download link stops working after about a week.",
+    note: "The download link stops working after about a week. Contacts are listed in Home; to have them in the Contacts app too, open the ZIP and add its contacts file there.",
     source: official("https://support.google.com/accounts/answer/3024190"),
   },
   letterboxd: {
