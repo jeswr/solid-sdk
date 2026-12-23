@@ -117,7 +117,8 @@ test("shares a folder as Editor and persists the row after reopening", async ({ 
 test("removes access copied from the folder's default once the file has its own sharing", async ({
   page,
 }) => {
-  const Seeded = "https://bob.demo.pod/profile/card#me";
+  // https://bob.demo.pod/profile/card#me, named from its profile.
+  const Seeded = "Bob Meadow";
   const Carol = "https://carol.example.org/profile#me";
   await resetDemo(page);
   await page.goto("/drive");
@@ -126,7 +127,7 @@ test("removes access copied from the folder's default once the file has its own 
     .filter({ has: page.getByText("Work", { exact: true }) });
   await work.focus();
   await page.keyboard.press("Enter");
-  await expect(page.getByRole("heading", { level: 2, name: "Work", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "Work", exact: true })).toBeVisible();
   const row = page
     .locator("tr[data-url]")
     .filter({ has: page.getByText("Report.pdf", { exact: true }) });
