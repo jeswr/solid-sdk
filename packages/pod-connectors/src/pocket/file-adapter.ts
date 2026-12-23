@@ -107,6 +107,8 @@ export const pocketFileAdapter: FileImportAdapter = {
       category: "documents",
       forClass: CLASSES.Bookmark,
       dataset: store,
+      // Pocket's ZIP splits long lists over several files: each adds to the others.
+      writeMode: "merge",
     });
   },
 };

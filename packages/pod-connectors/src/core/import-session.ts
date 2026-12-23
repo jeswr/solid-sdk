@@ -255,9 +255,7 @@ export function createImportSession(
     dataset: Store,
   ): Promise<Store> {
     const details = storedDetails(previous, dataset, url, connectorRoot);
-    const loss = doc.recomputed
-      ? undefined
-      : replacementLoss(doc, url, connectorRoot, previous, dataset);
+    const loss = replacementLoss(doc, url, connectorRoot, previous, dataset);
     if (loss && loss !== "parts" && !keepAll)
       keepAll = (await options.onReplace?.(loss)) !== "replace";
     options.signal?.throwIfAborted();
@@ -313,7 +311,7 @@ export function createImportSession(
     // Only adapter-supplied subjects replace existing descriptions; provenance adds the URL.
     let dataset = doc.writeMode === "merge" ? mergeItems(previous?.dataset, incoming) : incoming;
     refuseRealData(url, previous?.dataset);
-    if (options.onReplace && previous && !attribution)
+    if (options.onReplace && previous && !attribution && !doc.recomputed)
       dataset = await protect(doc, url, previous.dataset, dataset);
     const fallback = safeIri(input.sourceUrl) ?? source;
     const document = new Provenance(url, dataset, DataFactory);
@@ -422,7 +420,10 @@ export function createImportSession(
       await confirmWrittenDestination(slug, url, writeCreated === true, writeEtag);
     return result;
   }
-  async function remove(slug: string): Promise<void> {
+  async function remove(
+    slug: string,
+    { superseded = false }: { readonly superseded?: boolean } = {},
+  ): Promise<void> {
     if (!writer.remove) throw new IntegrationSyncError(id, "This host cannot delete resources.");
     const url = writer.resolve(slug);
     if (url.split(/[?#]/, 1)[0] === writer.resolve(RUNS))
@@ -430,7 +431,7 @@ export function createImportSession(
     if (refusesRealData && !reads.has(url)) await read(slug);
     const previous = reads.get(url);
     refuseRealData(url, previous?.dataset);
-    if (options.onReplace && (await holdsData(slug, previous))) {
+    if (options.onReplace && !superseded && (await holdsData(slug, previous))) {
       reads.delete(url);
       return;
     }

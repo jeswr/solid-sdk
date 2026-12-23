@@ -5,6 +5,7 @@
  */
 import { DataFactory, Store } from "n3";
 import { describe, expect, it, vi } from "vitest";
+import { STRAVA_GPX } from "../test/activity-fixtures.js";
 import {
   AMAZON_CSV,
   APPLE_XML,
@@ -13,12 +14,17 @@ import {
   GOODREADS_CSV,
   LETTERBOXD_DIARY,
   NETFLIX_CSV,
+  POCKET_CSV,
+  SPOTIFY_EXTENDED_JSON,
   STEAM_JSON,
   STORYGRAPH_CSV,
   STRAVA_CSV,
+  TAKEOUT_ACTIVITY,
+  TAKEOUT_VCF,
   TELEGRAM_CHAT_JSON,
   UBER_CSV,
   WHATSAPP_TXT,
+  WHOOP_SLEEPS,
   zipOf,
 } from "../test/export-samples.js";
 import { type FileImportAdapter, runFileImport } from "./core/file-import.js";
@@ -82,7 +88,7 @@ const document = (pod: MemoryPod, id: string, slug: string) => {
 };
 
 describe("a second file from the same service", () => {
-  it.each<[string, string, string]>([
+  it.each<[string, string | Uint8Array, string | Uint8Array]>([
     ["netflix", NETFLIX_CSV, 'Title,Date\n"Night Ferry",3/1/2026\n'],
     ["amazon-orders", AMAZON_CSV, AMAZON_CSV.replace("111-0000001", "222-0000002")],
     ["uber", UBER_CSV, UBER_CSV.replaceAll("2026-04-01", "2026-05-01")],
@@ -95,6 +101,14 @@ describe("a second file from the same service", () => {
     ["whatsapp", WHATSAPP_TXT, WHATSAPP_TXT.replaceAll("14/02/2026", "15/02/2026")],
     ["garmin", GARMIN_CSV, GARMIN_CSV.replace("2026-06-01", "2026-06-08")],
     ["garmin", GARMIN_CSV, GARMIN_CSV.replace("Running", "Cycling")],
+    ["whoop", WHOOP_SLEEPS, WHOOP_SLEEPS.replaceAll("2026-06-0", "2026-06-1")],
+    [
+      "spotify",
+      new TextEncoder().encode(SPOTIFY_EXTENDED_JSON),
+      new TextEncoder().encode(SPOTIFY_EXTENDED_JSON.replace("2026-01-02T03", "2026-01-02T05")),
+    ],
+    ["activity-files", STRAVA_GPX, STRAVA_GPX.replaceAll("2026-", "2025-")],
+    ["pocket", POCKET_CSV, POCKET_CSV.replaceAll("ferns", "moss")],
   ])("adds to what %s brought before", async (id, first, second) => {
     const pod = await createStorageMemoryPod();
     await add(id, pod, first);
@@ -310,4 +324,22 @@ describe("a Strava activity whose type changed", () => {
     );
     expect(counts(pod)).toEqual([false, true]);
   });
+});
+
+it("keeps everything from an earlier Google Takeout when a later one holds less", async () => {
+  const pod = await createStorageMemoryPod();
+  const takeout = (activity: string, contacts: string) =>
+    zipOf({
+      "Takeout/My Activity/YouTube/MyActivity.json": activity,
+      "Takeout/Contacts/All Contacts/All Contacts.vcf": contacts,
+    });
+  const keep = vi.fn(async () => "keep" as const) as never;
+  const second = TAKEOUT_VCF.replaceAll("Alex", "Sam").replaceAll("alex", "sam");
+  await add("google-takeout", pod, takeout(TAKEOUT_ACTIVITY, TAKEOUT_VCF + second), "t.zip", keep);
+  const before = records(pod, "google-takeout");
+  const later = TAKEOUT_ACTIVITY.replaceAll("fern", "rose").replace("2026-05", "2026-06");
+  await add("google-takeout", pod, takeout(later, second), "t.zip", keep);
+  const after = records(pod, "google-takeout");
+  expect(after).toEqual(expect.arrayContaining(before));
+  expect(after.length).toBe(before.length + 1);
 });

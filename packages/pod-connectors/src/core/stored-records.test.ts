@@ -223,6 +223,9 @@ describe("deleting a document", () => {
     await run(pod, remove, { onReplace: vi.fn() });
     expect(pod.get(FILE)).toBeDefined();
     expect(pod.bytes(`${ROOT}${file.slug}`)).toBeDefined();
+    await run(pod, (ctx) => ctx.remove(SLUG, { superseded: true }), { onReplace: vi.fn() });
+    expect(pod.get(FILE)).toBeUndefined();
+    await run(pod, (ctx) => ctx.write(doc(STORED)));
     await run(pod, remove);
     expect(pod.get(FILE)).toBeUndefined();
   });

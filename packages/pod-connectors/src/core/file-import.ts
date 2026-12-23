@@ -78,7 +78,7 @@ export interface FileImportContext {
   /** Store a non-RDF resource (see `ImportContext.writeBinary`). */
   writeBinary(doc: BinaryDoc): Promise<WrittenBinary>;
   /** Delete a resource (see `ImportContext.remove`). */
-  remove(slug: string): Promise<void>;
+  remove: ImportContext["remove"];
   /** Report progress to the UI. */
   progress(p: ImportProgress): void;
   /** Count a malformed or oversized source record omitted by the adapter. */
@@ -192,8 +192,8 @@ export async function runFileImport(opts: RunFileImportOptions): Promise<ImportR
       skip: () => skipped++,
       write: checked(session.write),
       writeBinary: checked(session.writeBinary),
-      remove: checked(async (slug: string) => {
-        await session.remove(slug);
+      remove: checked(async (...args: Parameters<ImportContext["remove"]>) => {
+        await session.remove(...args);
         removed = true;
       }),
       signal,

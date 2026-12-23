@@ -158,8 +158,9 @@ export interface NormalisedDoc {
    */
   readonly superseded?: readonly string[];
   /**
-   * The source recomputes this list on every run (this month's top artists), so records leaving
-   * it are not lost data and a replacement needs no question.
+   * The source recomputes this list on every run (this month's top artists), or the adapter has
+   * reconciled it with what is stored (a mail folder's contents), so what leaves it is not lost
+   * data and a replacement needs no question.
    */
   readonly recomputed?: boolean;
 }
@@ -247,9 +248,11 @@ export interface ImportContext {
   writeBinary(doc: BinaryDoc): Promise<WrittenBinary>;
   /**
    * Delete a resource the source deleted (RDF or binary). Missing resources are not an
-   * error. Throws `IntegrationSyncError` when the host writer has no delete port.
+   * error. Throws `IntegrationSyncError` when the host writer has no delete port. A host that
+   * asks about losses keeps a resource that holds data, unless the adapter says it is
+   * `superseded`: everything in it is stored elsewhere by now.
    */
-  remove(slug: string): Promise<void>;
+  remove(slug: string, options?: { readonly superseded?: boolean }): Promise<void>;
   /** Report progress to the UI. */
   progress(p: ImportProgress): void;
   /** Incremental cursor from the previous import of this adapter, if any. */
