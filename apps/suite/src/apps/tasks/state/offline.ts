@@ -19,6 +19,7 @@ export const TASKS_REPLAY = "tasks.intent.v1";
 export const DEPENDENCY_MESSAGE = "An earlier Tasks change must sync first";
 export const SKIPPED_MESSAGE = "An earlier Tasks change was not applied, so this one was held back";
 const APPLIED_LIMIT = 1000;
+const READ_SAVE_MS = 400;
 /** Per-document cap for the localStorage read cache; larger documents pass through uncached. */
 const CACHE_DOCUMENT_LIMIT = 1024 * 1024;
 type CacheStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
@@ -266,7 +267,19 @@ export class TasksOffline {
       ...(this.queued === undefined ? {} : { queued: this.queued }),
     };
   }
+  // Each save writes every cached document, so opening a long list saves its reads together.
+  // Writes and lost access still save at once.
+  private saveTimer: ReturnType<typeof setTimeout> | undefined;
+  private saveRead() {
+    this.saveTimer ??= setTimeout(this.flushReads, READ_SAVE_MS);
+  }
+  /** Save reads that are still waiting, before the page or the account goes away. */
+  readonly flushReads = () => {
+    if (this.saveTimer !== undefined) this.save();
+  };
   private save() {
+    clearTimeout(this.saveTimer);
+    this.saveTimer = undefined;
     if (this.cleared) return;
     const record = this.replayRecord();
     const write = (documents: Iterable<[string, Saved]>) =>
@@ -298,6 +311,8 @@ export class TasksOffline {
    */
   clear() {
     this.cleared = true;
+    clearTimeout(this.saveTimer);
+    this.saveTimer = undefined;
     this.documents.clear();
     this.versions.clear();
     this.changes.clear();
@@ -472,7 +487,7 @@ export class TasksOffline {
           if (latest) return latest;
           this.keepVersion(url, cached);
           this.documents.set(url, saved);
-          this.save();
+          this.saveRead();
           return this.response(url, saved);
         } else if ([401, 403, 404, 410].includes(response.status)) {
           this.evict(url);

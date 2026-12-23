@@ -419,6 +419,7 @@ it("over the storage quota, still saves the replay state and this device's unsen
   const body = await serialize(createTask(remote, { title: "Big".repeat(2000), state: "open" }));
   f.pod.seed(remote, body);
   await offline.fetch(remote);
+  offline.flushReads();
   expect(Object.keys(record().documents)).toEqual([remote]);
   // A full quota: the cached read no longer fits, but this device's unsent document does.
   const documents = (offline as unknown as { documents: Map<string, unknown> }).documents;
@@ -437,4 +438,39 @@ it("over the storage quota, still saves the replay state and this device's unsen
   limit = 0;
   expect(() => offline.markApplied("entry-1")).not.toThrow();
   expect(record().applied).toEqual([]);
+});
+
+it("saves the reads of a long list together, at the latest when the page goes away", async () => {
+  const f = await setup();
+  const setItem = vi.fn();
+  const offline = new TasksOffline({
+    ...f.offlineOptions,
+    storage: { getItem: () => null, setItem, removeItem: vi.fn() },
+  });
+  const urls = Array.from({ length: 20 }, (_, index) => `${storage}tasks/read-${index}.ttl`);
+  for (const url of urls)
+    f.pod.seed(url, await serialize(createTask(url, { title: "Read", state: "open" })));
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    for (const url of urls) await offline.fetch(url);
+    expect(setItem).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1000);
+    expect(setItem).toHaveBeenCalledOnce();
+    const saved = JSON.parse(setItem.mock.calls[0]?.[1] as string).documents;
+    expect(Object.keys(saved)).toEqual(urls);
+    // Nothing is waiting: leaving the page writes nothing more.
+    offline.flushReads();
+    expect(setItem).toHaveBeenCalledOnce();
+    await offline.fetch(urls[0] as string);
+    offline.flushReads();
+    expect(setItem).toHaveBeenCalledTimes(2);
+    // Reads that wait when the account goes away are dropped with it.
+    await offline.fetch(urls[0] as string);
+    offline.clear();
+    setItem.mockClear();
+    vi.advanceTimersByTime(1000);
+    expect(setItem).not.toHaveBeenCalled();
+  } finally {
+    vi.useRealTimers();
+  }
 });

@@ -10,7 +10,7 @@ import {
   Input,
 } from "@jeswr/suite-ui";
 import { ChevronDown, ChevronRight, Ellipsis, Plus } from "lucide-react";
-import { type ReactNode, useId, useLayoutEffect, useRef, useState } from "react";
+import { memo, type ReactNode, useId, useLayoutEffect, useRef, useState } from "react";
 import type { Swimlane } from "../lib/board/swimlanes";
 import type { DropContainer } from "../lib/dnd/types";
 import type { StoredProject } from "../lib/model/store";
@@ -19,12 +19,14 @@ import type { ProjectGroups, Row } from "../lib/views/project-groups";
 import { expandedRows } from "../lib/views/tree";
 import { focusAddTask } from "../state/add-focus";
 import { TaskListFocus, useTaskListFocus } from "../state/list-focus";
+import { useNearRows } from "../state/near-rows";
 import { useTasksPreferences } from "../state/preferences";
 import { useTasks } from "../state/tasks-context";
 import { AddTaskRow } from "./add-task-row";
 import { WipLimitDialog } from "./board/wip-limit-dialog";
 import { useDropTarget } from "./dnd/use-task-drag";
-import { TaskRow } from "./task-row";
+import { LightRow } from "./light-row";
+import { TaskRow, type TaskRowProps } from "./task-row";
 import { useCollapsedTasks } from "./tree-controls";
 
 /** A drop zone appending to a section (or No section): the add row in lists. */
@@ -207,6 +209,94 @@ export function TaskList(props: Parameters<typeof TaskListBody>[0]) {
   );
 }
 
+/** Completing further rows as the list scrolls must not draw the complete ones again. */
+const FullRow = memo(function FullRow({
+  row,
+  tree,
+  expanded,
+  hasChildren,
+  focus,
+  ...props
+}: Pick<TaskRowProps, "row" | "container" | "showProject" | "tabIndex"> & {
+  tree: ReturnType<typeof useCollapsedTasks> | undefined;
+  expanded: boolean;
+  hasChildren: boolean;
+  focus: ReturnType<typeof useTaskListFocus>;
+}) {
+  const { url } = row.task;
+  return (
+    <TaskRow
+      {...props}
+      row={row}
+      tree={tree && { expanded, hasChildren, setExpanded: tree.setExpanded }}
+      onFocus={() => focus?.onFocus(url)}
+      onMove={(direction) => focus?.onMove(url, direction)}
+    />
+  );
+});
+
+/** One table of rows, with nesting where `tree` is given. */
+function TaskTable({
+  rows,
+  label,
+  container,
+  tree,
+  showProject,
+}: {
+  rows: Row[];
+  label: string;
+  container: DropContainer | undefined;
+  tree: ReturnType<typeof useCollapsedTasks> | undefined;
+  showProject: boolean;
+}) {
+  const focus = useTaskListFocus();
+  const nearRows = useNearRows();
+  const shown = tree ? expandedRows(rows, tree.collapsed) : rows;
+  const complete = nearRows.complete(shown.map((row) => row.task.url));
+  // A row is a parent when a deeper row of this table names it.
+  const depths = new Map<string, number>();
+  for (const { task, depth } of tree ? rows : [])
+    if (task.parentId) depths.set(task.parentId, Math.max(depth, depths.get(task.parentId) ?? 0));
+  return (
+    // biome-ignore lint/a11y/useAriaPropsSupportedByRole: both branches are interactive grids supporting multiple selection.
+    <table
+      role={tree ? "treegrid" : "grid"}
+      aria-multiselectable="true"
+      aria-label={label}
+      className="tsk-list"
+    >
+      <tbody>
+        {shown.map((row) => {
+          const { id, url } = row.task;
+          const tabIndex = url === focus?.activeUrl ? 0 : -1;
+          return complete.has(url) ? (
+            <FullRow
+              key={url}
+              row={row}
+              container={container}
+              showProject={showProject}
+              tabIndex={tabIndex}
+              tree={tree}
+              expanded={tree ? !tree.collapsed.has(id) : false}
+              hasChildren={(depths.get(id) ?? 0) > row.depth}
+              focus={focus}
+            />
+          ) : (
+            <LightRow
+              key={url}
+              task={row.task}
+              depth={row.depth}
+              tabIndex={tabIndex}
+              selected={focus?.selection.has(url) ?? false}
+              watch={nearRows.watch}
+            />
+          );
+        })}
+      </tbody>
+    </table>
+  );
+}
+
 /** Sections and flat views share rows and one roving focus cursor across the visible list. */
 function TaskListBody({
   project,
@@ -234,38 +324,13 @@ function TaskListBody({
   // A group can collapse without rerendering the persistent focus owner.
   useLayoutEffect(() => focus?.refresh());
   const renderRows = (rows: Row[], label: string, container: DropContainer | undefined) => (
-    // biome-ignore lint/a11y/useAriaPropsSupportedByRole: both branches are interactive grids supporting multiple selection.
-    <table
-      role={groups ? "treegrid" : "grid"}
-      aria-multiselectable="true"
-      aria-label={label}
-      className="tsk-list"
-    >
-      <tbody>
-        {(groups ? expandedRows(rows, tree.collapsed) : rows).map((row) => (
-          <TaskRow
-            key={row.task.url}
-            row={row}
-            tree={
-              groups
-                ? {
-                    expanded: !tree.collapsed.has(row.task.id),
-                    setExpanded: tree.setExpanded,
-                    hasChildren: rows.some(
-                      (child) => child.task.parentId === row.task.id && child.depth > row.depth,
-                    ),
-                  }
-                : undefined
-            }
-            showProject={showProject}
-            tabIndex={row.task.url === focus?.activeUrl ? 0 : -1}
-            onFocus={() => focus?.onFocus(row.task.url)}
-            onMove={(direction) => focus?.onMove(row.task.url, direction)}
-            container={container}
-          />
-        ))}
-      </tbody>
-    </table>
+    <TaskTable
+      rows={rows}
+      label={label}
+      container={container}
+      tree={groups ? tree : undefined}
+      showProject={showProject}
+    />
   );
   return (
     <div className="tsk-task-list">
