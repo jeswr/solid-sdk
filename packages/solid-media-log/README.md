@@ -53,7 +53,7 @@ under an observed ETag. A confirmed write whose read-back fails returns `unconfi
 a null ETag.
 
 Discovery follows scoped SDK locations and paginated listing. View scans cap source locations
-at 32, use six concurrent resource reads and a 20-second deadline, and return partial records
+at 32, use twelve concurrent resource reads and a 20-second deadline, and return partial records
 with `incomplete` and `skipped: [{url, reason}]`. There is no 1,000-record cap. Only unscanned
 sources (discovery/listing failures, retryable or oversized resource reads, source caps or timeouts) set
 `incomplete` and prevent imports. Individual invalid entries and forbidden/non-RDF resources,
@@ -65,7 +65,7 @@ in later scans. Initialisation, including container HEAD/create, has a 20-second
 complete scans. Cancelling a caller's wait does not cancel shared initialisation for concurrent loads
 or saves. Only an unreadable primary container (first page, outside a timeout) fails the load. Other source failures
 never discard readable records. `load({complete: true, signal})` scans every source without the
-view's deadline, still at six reads at a time; imports use it to check duplicates against the
+view's deadline, still at twelve reads at a time; imports use it to check duplicates against the
 entire library and refuse to write when that scan is incomplete. Callers can cancel this scan.
 When the WebID is foreign to Solid storage or LWS lacks optional type search,
 `connectorDiscoveryUnavailable` identifies a scan limited to the verified media container.

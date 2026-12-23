@@ -16,6 +16,7 @@ import {
 } from "react";
 import type { AccountsContextValue } from "@/shell/session/accounts-provider";
 import { getDemoPod, resetDemoPod } from "../demo-pod/browser";
+import { coalesceReads } from "./coalesce-reads";
 import { ABSENT, useSolidExtension } from "./extension-session";
 import { openNativePodCache } from "./native-pod-cache";
 import type { PodSession, SessionState } from "./types";
@@ -130,10 +131,13 @@ export function ShellPodSessionProvider({
       if (!usable(sending)) throw new Error("Sign in to continue");
       return response;
     };
+    const send = coalesceReads((input, init) =>
+      (nativeCache.current?.cache.fetch ?? authenticatedFetch)(input, init),
+    );
     const fetch: typeof globalThis.fetch = async (input, init) => {
       const sending = maySend(init);
       if (!usable(sending)) throw new Error("Sign in to continue");
-      const response = await (nativeCache.current?.cache.fetch ?? authenticatedFetch)(input, init);
+      const response = await send(input, init);
       if (!usable(sending)) throw new Error("Sign in to continue");
       return response;
     };

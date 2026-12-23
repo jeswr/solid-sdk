@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
+// AUTHORED-BY Claude Opus 5.6
 import {
   type EntryData,
   type JournalEntry,
@@ -70,12 +71,12 @@ export class JournalController {
     };
     for (const listener of this.listeners) listener();
   }
-  async load() {
+  async load(list: JournalStore["list"] = (options) => this.store.list(options)) {
     const generation = ++this.readGeneration;
     const writes = this.generation;
     try {
       let skipped = 0;
-      const entries = await this.store.list({ onPrivacySkip: () => skipped++ });
+      const entries = await list({ onPrivacySkip: () => skipped++ });
       if (generation !== this.readGeneration || writes !== this.generation || this.edits.length)
         return;
       this.baseline = new Map(entries.map((entry) => [entry.url, entry]));

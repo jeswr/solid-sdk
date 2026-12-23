@@ -137,6 +137,8 @@ export function deliveryJobs({ full, suite, relay, changed }) {
           "e2e/shell/sign-in.spec.ts",
           "e2e/welcome/welcome.spec.ts",
           "e2e/groups.spec.ts",
+          // Every app must stay quick to open: a budget on the pod requests it waits for.
+          "e2e/open-speed.spec.ts",
         ].join(" "),
       },
       {

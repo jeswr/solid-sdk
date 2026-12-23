@@ -582,12 +582,11 @@ test("calendar creation can retry after its document succeeds but its container 
     const put = IDBObjectStore.prototype.put;
     let rejected = false;
     IDBObjectStore.prototype.put = function (value, key) {
-      const stored = value as { snapshot?: DemoPodSnapshot };
+      // A saved commit holds the entries that it changed; a snapshot holds them all.
+      const stored = value as { snapshot?: DemoPodSnapshot } & Partial<DemoPodSnapshot>;
+      const containers = (stored.snapshot ?? stored).containers;
       const request = put.call(this, value, key);
-      if (
-        !rejected &&
-        stored.snapshot?.containers.some(([url]) => url.endsWith("/calendar/retry-calendar/"))
-      ) {
+      if (!rejected && containers?.some(([url]) => url.endsWith("/calendar/retry-calendar/"))) {
         rejected = true;
         this.transaction.abort();
       }

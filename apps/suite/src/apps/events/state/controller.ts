@@ -1,3 +1,4 @@
+// AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
@@ -51,10 +52,13 @@ export class EventsController {
     this.state = { ...this.state, ...patch, events: [...rows.values()], saving: this.edits.size };
     if (this.active) for (const listener of this.listeners) listener();
   }
-  async refresh() {
+  /** `first`: a listing already under way for the opening. It is ignored once anything else has
+   * refreshed or saved, because it may then be older than what is shown. */
+  async refresh(first?: Promise<Invitation[]>) {
     const generation = ++this.generation;
     try {
-      const events = await this.repository.list();
+      let events = first && generation === 1 ? await first.catch(() => []) : [];
+      if (!events.length) events = await this.repository.list();
       if (!this.active || generation !== this.generation) return;
       this.confirmed = new Map(events.map((e) => [e.url, e]));
       this.emit({ loading: false, error: false });

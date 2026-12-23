@@ -157,7 +157,7 @@ describe("private Health diary on the demo pod", () => {
       [unknown.url, `${diary.base}2026-11/unreadable.ttl`].sort(),
     );
   });
-  it("reads only overlapping months, shares cached listings and bounds entry concurrency to six", async () => {
+  it("reads only overlapping months, shares cached listings and bounds entry concurrency to twelve", async () => {
     let count = false,
       active = 0,
       peak = 0;
@@ -184,7 +184,7 @@ describe("private Health diary on the demo pod", () => {
     };
     expect(await diary.list(range, { cached: true })).toHaveLength(13);
     expect(reads.some((url) => url.includes("2026-09/"))).toBe(false);
-    expect(peak).toBe(6);
+    expect(peak).toBe(12);
     const before = reads.length;
     await diary.list(range, { cached: true });
     expect(reads).toHaveLength(before);

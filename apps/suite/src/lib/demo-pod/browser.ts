@@ -3,10 +3,13 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 /**
- * Browser demo storage. Requests arriving together share a snapshot commit,
- * with a revision compare-and-set in one IndexedDB transaction. A stale tab
- * replays the batch against the winner, including HTTP preconditions. Responses
- * and notifications are released only after the commit is durable.
+ * Browser demo storage. Requests arriving together share one commit, with a
+ * revision compare-and-set in one IndexedDB transaction. A stale tab replays the
+ * batch against the winner, including HTTP preconditions. Responses and
+ * notifications are released only after the commit is durable.
+ *
+ * The pod is stored as a full snapshot plus a log of later commits (storage.ts), so an
+ * edit costs what it changed rather than a copy of the whole pod.
  */
 
 import { discardUnsentChat } from "../../apps/chat/state/discard-unsent";
@@ -14,71 +17,11 @@ import { DEMO_PLAIN_KEY, FRIENDS_ROOT, isDemoAddress } from "./constants";
 import { migrateDemoHealthPrivacy } from "./migrate-health";
 import { createDemoPod, type DemoPod, type DemoPodSnapshot } from "./pod";
 import { buildDemoSeed, DEMO_ROOT, DEMO_WEBID } from "./seed";
+import { clearStored, commit, isCurrent, openDb, readStored, type StoredPod } from "./storage";
 
-const DB_NAME = "solid-suite-demo";
-const STORE = "pods";
-const KEY = DEMO_ROOT;
+export { DemoStorageError } from "./storage";
+
 const CHANNEL = "solid-suite-demo-changes";
-
-interface StoredPod {
-  readonly revision: string;
-  readonly snapshot: DemoPodSnapshot;
-}
-
-/** Thrown when the browser refuses storage, so the demo never accepts edits it would lose. */
-export class DemoStorageError extends Error {
-  constructor(cause: unknown) {
-    super("This browser won't let the demo pod save anything", { cause });
-    this.name = "DemoStorageError";
-  }
-}
-
-/** Without an IndexedDB global (non-browser runtimes) the pod lives in memory. */
-function openDb(): Promise<IDBDatabase | undefined> {
-  if (typeof indexedDB === "undefined") return Promise.resolve(undefined);
-  return new Promise((resolve, reject) => {
-    const request = indexedDB.open(DB_NAME, 1);
-    request.onupgradeneeded = () => request.result.createObjectStore(STORE);
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(new DemoStorageError(request.error));
-  });
-}
-
-function storedPod(value: StoredPod | DemoPodSnapshot | undefined): StoredPod | undefined {
-  // Migrate the previous snapshot format on the next successful commit.
-  if (value && "version" in value)
-    return value.version === 1 ? { revision: "legacy", snapshot: value } : undefined;
-  return value;
-}
-
-function readStored(db: IDBDatabase): Promise<StoredPod | undefined> {
-  return new Promise((resolve, reject) => {
-    const request = db.transaction(STORE).objectStore(STORE).get(KEY);
-    request.onsuccess = () => resolve(storedPod(request.result));
-    request.onerror = () => reject(request.error);
-  });
-}
-
-/** The read, revision comparison and write all run in the same IDB transaction. */
-function commit(
-  db: IDBDatabase,
-  expected: string | undefined,
-  snapshot: DemoPodSnapshot,
-): Promise<boolean> {
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE, "readwrite");
-    const store = tx.objectStore(STORE);
-    const request = store.get(KEY);
-    let committed = false;
-    request.onsuccess = () => {
-      if (storedPod(request.result)?.revision !== expected) return;
-      store.put({ revision: crypto.randomUUID(), snapshot } satisfies StoredPod, KEY);
-      committed = true;
-    };
-    tx.oncomplete = () => resolve(committed);
-    tx.onabort = tx.onerror = () => reject(tx.error);
-  });
-}
 
 let current: Promise<DemoPod> | undefined;
 let dispose: (() => void) | undefined;
@@ -199,19 +142,29 @@ async function connect(db: IDBDatabase | undefined): Promise<DemoPod> {
   // Upgrade saved demos atomically before exposing them. Never overwrite a
   // concurrent tab's changes or a policy that differs from the old fixture.
   while (stored && (await migrateDemoHealthPrivacy(view))) {
-    if (await commit(db, stored.revision, view.snapshot())) break;
+    const upgraded = await commit(db, stored, view.snapshot());
+    if (upgraded) {
+      stored = upgraded;
+      break;
+    }
     stored = await readStored(db);
     view = await open(stored);
   }
+  /** The durable state `view` was built from. */
+  let base = stored;
   // Every tab must end up with the same pod, so a new one is used only once it is saved.
-  const openSaved = async (): Promise<DemoPod> => {
+  const reload = async (): Promise<void> => {
     for (;;) {
       const saved = await readStored(db);
       const opened = await open(saved);
-      if (saved || (await commit(db, undefined, opened.snapshot()))) return opened;
+      const durable = saved ?? (await commit(db, undefined, opened.snapshot()));
+      if (!durable) continue;
+      view = opened;
+      base = durable;
+      return;
     }
   };
-  if (!stored) view = await openSaved();
+  if (!base) await reload();
 
   const channel =
     typeof BroadcastChannel === "undefined" ? undefined : new BroadcastChannel(CHANNEL);
@@ -225,9 +178,6 @@ async function connect(db: IDBDatabase | undefined): Promise<DemoPod> {
   };
   const notify = (url: string) => {
     for (const listener of listeners) listener(url);
-  };
-  const reload = async () => {
-    view = await openSaved();
   };
   if (channel)
     channel.onmessage = (event: MessageEvent<unknown>) => {
@@ -261,9 +211,11 @@ async function connect(db: IDBDatabase | undefined): Promise<DemoPod> {
       const durable = batch.some((request) => request.durable);
       for (;;) {
         // Plain read batches use the view refreshed by BroadcastChannel. A batch with
-        // a mutation or a conditional read starts from the latest durable revision.
-        const latest = durable ? await readStored(db) : undefined;
-        const trial = durable ? await open(latest) : view;
+        // a mutation or a conditional read runs on a copy of the view, and its responses
+        // are released only once that view is proven to be the latest durable revision.
+        const trial = durable
+          ? createDemoPod({ root: DEMO_ROOT, snapshot: view.snapshot() })
+          : view;
         const changed: string[] = [];
         const unsubscribe = trial.subscribe((url) => changed.push(url));
         const responses: Response[] = [];
@@ -283,7 +235,17 @@ async function connect(db: IDBDatabase | undefined): Promise<DemoPod> {
           unsubscribe();
         }
         if (!active) throw new Error("Demo pod session was reset");
-        if (dirty && !(await commit(db, latest?.revision, trial.snapshot()))) continue;
+        if (dirty) {
+          const committed = await commit(db, base, trial.snapshot());
+          if (!committed) {
+            await reload();
+            continue;
+          }
+          base = committed;
+        } else if (durable && !(await isCurrent(db, base))) {
+          await reload();
+          continue;
+        }
         view = trial;
         for (const url of new Set(changed)) {
           notify(url);
@@ -340,12 +302,7 @@ export async function resetDemoPod(): Promise<void> {
   await discardUnsentChat({ webId: DEMO_WEBID, storageUrl: DEMO_ROOT });
   const db = await openDb();
   if (db) {
-    await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(STORE, "readwrite");
-      tx.objectStore(STORE).delete(KEY);
-      tx.oncomplete = () => resolve();
-      tx.onabort = tx.onerror = () => reject(tx.error);
-    });
+    await clearStored(db);
     db.close();
   }
   const channel =

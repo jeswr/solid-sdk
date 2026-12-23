@@ -1,3 +1,4 @@
+// AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY Claude Sonnet 5.5
 import type { TypeIndex } from "@jeswr/pod-type-index";
 import { StorageError } from "@jeswr/storage-client";
@@ -49,6 +50,32 @@ describe.each(["solid", "lws"] as const)("%s Type Index registration", (protocol
     expect(register).toHaveBeenLastCalledWith("http://schema.org/PresentationDigitalDocument", {
       container: repo.container,
     });
+  });
+  it("can open the collection before its registration finishes, except where creates need it", async () => {
+    let finish!: () => void;
+    const register = vi.fn(
+      () =>
+        new Promise<undefined>((resolve) => {
+          finish = () => resolve(undefined);
+        }),
+    );
+    const repo = createDeckRepository(storage(), {
+      profile,
+      index: { register } as unknown as TypeIndex,
+    });
+    let opened = false;
+    const opening = repo.initialise({ deferRegistration: true }).then(() => {
+      opened = true;
+    });
+    await vi.waitFor(() => expect(register).toHaveBeenCalledOnce());
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(opened).toBe(protocol === "solid");
+    expect(repo.registration).toEqual({ state: "pending" });
+    if (protocol === "solid") expect(await repo.list()).toEqual({ decks: [], broken: [] });
+    finish();
+    await opening;
+    await repo.registered;
+    expect(repo.registration).toEqual({ state: "registered" });
   });
   it("opens when the WebID profile is outside the storage", async () => {
     const pod = storage();

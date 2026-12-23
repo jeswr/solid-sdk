@@ -1,6 +1,8 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 import { assertWithinPodScope, normalizePodBase } from "@jeswr/guarded-fetch";
+import { createOwnerOnlySweep, type OwnerOnlySweep } from "@jeswr/pod-access";
 import { createTypeIndex, type TypeIndex } from "@jeswr/pod-type-index";
 import { createPodClient, type StorageClient, StorageError } from "@jeswr/storage-client";
 import { createSolidBackend } from "@jeswr/storage-client/solid";
@@ -26,7 +28,14 @@ export interface JournalEntry extends EntryData {
 export interface JournalStore {
   readonly container: string;
   readonly registrationWarning?: string | undefined;
-  initialize(): Promise<void>;
+  /**
+   * Create or verify the private folder, then register it in the private Type Index. With
+   * `opening`, the entries are read alongside the folder check, the next `list()` publishes
+   * them without checking the folder a second time, and registering is left to `register()`.
+   */
+  initialize(options?: { opening?: boolean }): Promise<void>;
+  /** Add the initialised folder to the private Type Index, updating `registrationWarning`. */
+  register(): Promise<void>;
   makePrivate(): Promise<void>;
   list(options?: { onPrivacySkip?: (url: string) => void }): Promise<JournalEntry[]>;
   read(url: string): Promise<JournalEntry>;
@@ -38,6 +47,28 @@ export interface JournalStore {
 const PHOTO_TYPES = new Set(["image/jpeg", "image/png", "image/webp", "image/gif"]);
 const PHOTO_MAX_BYTES = 10 * 1024 * 1024;
 const ENTRY_MAX_BYTES = 16 * 1024 * 1024;
+const LIST_CONCURRENCY = 12;
+/** Run `work` over every item, `LIST_CONCURRENCY` at a time; the first failure or an abort ends it. */
+async function forEachConcurrent<T>(
+  items: readonly T[],
+  signal: AbortSignal,
+  work: (item: T) => Promise<void>,
+): Promise<void> {
+  const queue = items.values();
+  let failed = false;
+  const worker = async () => {
+    for (const item of queue) {
+      if (failed || signal.aborted) return;
+      try {
+        await work(item);
+      } catch (error) {
+        failed = true;
+        throw error;
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: LIST_CONCURRENCY }, worker));
+}
 async function entryBody(url: string, data: EntryData): Promise<string> {
   const body = await serializeEntry(url, data);
   if (new TextEncoder().encode(body).byteLength > ENTRY_MAX_BYTES)
@@ -61,6 +92,8 @@ export function createJournalStore(
   const interrupted = new WeakMap<EntryData, { url: string; etag: string | null }>();
   let container = new URL("journal/", storage.root).href;
   let registrationWarning: string | undefined;
+  /** What `initialize({ opening: true })` read; one listing takes it, any write drops it. */
+  let opened: { entries: Promise<JournalEntry[]>; skipped: string[] } | undefined;
   const privacy = (seal = false) =>
     protectJournal(storage, container, owner, fetch, seal, acpDialect);
   const owned = (url: string) => {
@@ -73,14 +106,70 @@ export function createJournalStore(
     )
       throw new TypeError("Resource is outside your journal");
   };
-  const readEntry = async (url: string): Promise<JournalEntry | null> => {
-    owned(url);
-    await verifyJournalResource(storage, url, owner, acpDialect);
+  const parseEntry = async (url: string): Promise<JournalEntry | null> => {
     const read = await storage.readRdf(url, { maxBytes: ENTRY_MAX_BYTES });
     if (read.dataset.size === 0) return null;
     const data = entryEntity.parse(url, read.dataset);
     if (!data) throw new Error("A journal entry couldn't be read. Your data has not been changed.");
     return { ...data, url, etag: read.etag };
+  };
+  const readEntry = async (url: string): Promise<JournalEntry | null> => {
+    owned(url);
+    await verifyJournalResource(storage, url, owner, acpDialect);
+    return parseEntry(url);
+  };
+  const readEntries = async (
+    sweep: OwnerOnlySweep,
+    signal: AbortSignal,
+    onPrivacySkip?: (url: string) => void,
+  ): Promise<JournalEntry[]> => {
+    const urls: string[] = [];
+    for await (const item of storage.listAll(container, { maxBytes: 4 * 1024 * 1024 })) {
+      if (item.kind === "container" || !new URL(item.url).pathname.endsWith(".ttl")) continue;
+      owned(item.url);
+      urls.push(item.url);
+    }
+    const entries: JournalEntry[] = [];
+    await forEachConcurrent(urls, signal, async (url) => {
+      // Read alongside the check, but let nothing out unless the check passes.
+      const [checked, read] = await Promise.allSettled([
+        verifyJournalResource(storage, url, owner, acpDialect, sweep),
+        parseEntry(url),
+      ]);
+      if (checked.status === "rejected") {
+        // Without a reporting consumer, refuse an incomplete export/list entirely.
+        if (!(checked.reason instanceof JournalPrivacyError) || !onPrivacySkip)
+          throw checked.reason;
+        onPrivacySkip(url);
+      } else if (read.status === "rejected") throw read.reason;
+      else if (read.value) entries.push(read.value);
+    });
+    return entries.sort(
+      (a, b) => b.created.getTime() - a.created.getTime() || a.url.localeCompare(b.url),
+    );
+  };
+  /** Check the folder and read its entries together. `entries` is only for after `checked`. */
+  const observe = (onPrivacySkip?: (url: string) => void) => {
+    const sweep = createOwnerOnlySweep();
+    const stop = new AbortController();
+    const entries = readEntries(sweep, stop.signal, onPrivacySkip);
+    const checked = protectJournal(storage, container, owner, fetch, false, acpDialect, sweep);
+    // Either can be abandoned: a refused folder's entries, or a check of a folder not yet made.
+    entries.catch(() => {});
+    checked.catch(() => stop.abort());
+    return { checked, entries };
+  };
+  const register = async () => {
+    registrationWarning = undefined;
+    try {
+      await index?.register(ENTRY_CLASS, { container }, { index: "private" });
+    } catch (error) {
+      if (error instanceof JournalPrivacyError) registrationWarning = error.message;
+      else if (error instanceof StorageError && error.code === "invalid-response")
+        registrationWarning =
+          "Journal registration needs a valid private Type Index and preferences document.";
+      else throw error;
+    }
   };
   return {
     get container() {
@@ -89,12 +178,22 @@ export function createJournalStore(
     get registrationWarning() {
       return registrationWarning;
     },
-    async initialize() {
-      let created = false;
+    async initialize({ opening = false } = {}) {
+      opened = undefined;
+      const skipped: string[] = [];
+      // An existing folder is checked while it is looked up. Both this verdict and the entries
+      // are dropped when the folder is missing: the folder made below gets a check of its own.
+      const lookup = storage.head(container);
+      const first = opening ? observe((url) => skipped.push(url)) : undefined;
+      const checked = first?.checked ?? privacy();
+      checked.catch(() => {});
       try {
-        await storage.head(container);
+        await lookup;
+        await checked;
+        if (first) opened = { entries: first.entries, skipped };
       } catch (error) {
         if (!(error instanceof StorageError) || error.code !== "not-found") throw error;
+        let created = false;
         try {
           container = (
             await storage.create(storage.root, null, { name: "journal", kind: "container" })
@@ -104,50 +203,31 @@ export function createJournalStore(
           if (!(cause instanceof StorageError) || cause.code !== "conflict") throw cause;
           await storage.head(container);
         }
+        await privacy(created);
       }
-      await privacy(created);
-      registrationWarning = undefined;
-      try {
-        await index?.register(ENTRY_CLASS, { container }, { index: "private" });
-      } catch (error) {
-        if (error instanceof JournalPrivacyError) registrationWarning = error.message;
-        else if (error instanceof StorageError && error.code === "invalid-response")
-          registrationWarning =
-            "Journal registration needs a valid private Type Index and preferences document.";
-        else throw error;
-      }
+      if (!opening) await register();
     },
+    register,
     async makePrivate() {
       await privacy(true);
     },
-    async list(options) {
-      await privacy();
-      const entries: JournalEntry[] = [];
-      const load = async (url: string) => {
-        try {
-          const entry = await readEntry(url);
-          if (entry) entries.push(entry);
-        } catch (error) {
-          if (!(error instanceof JournalPrivacyError)) throw error;
-          // Without a reporting consumer, refuse an incomplete export/list entirely.
-          if (!options?.onPrivacySkip) throw error;
-          options.onPrivacySkip(url);
-        }
-      };
-      let batch: string[] = [];
-      for await (const item of storage.listAll(container, { maxBytes: 4 * 1024 * 1024 })) {
-        if (item.kind === "container" || !new URL(item.url).pathname.endsWith(".ttl")) continue;
-        owned(item.url);
-        batch.push(item.url);
-        if (batch.length === 6) {
-          await Promise.all(batch.map(load));
-          batch = [];
-        }
+    async list({ onPrivacySkip } = {}) {
+      const first = opened;
+      opened = undefined;
+      if (first) {
+        const entries = await first.entries;
+        if (first.skipped.length && !onPrivacySkip)
+          throw new JournalPrivacyError("Couldn't verify private journal entry access");
+        for (const url of first.skipped) onPrivacySkip?.(url);
+        return entries;
       }
-      await Promise.all(batch.map(load));
-      return entries.sort(
-        (a, b) => b.created.getTime() - a.created.getTime() || a.url.localeCompare(b.url),
-      );
+      const skipped: string[] = [];
+      const { checked, entries } = observe(onPrivacySkip && ((url) => void skipped.push(url)));
+      await checked;
+      const listed = await entries;
+      // Reported only now: a folder that fails its check says nothing about what it holds.
+      for (const url of skipped) onPrivacySkip?.(url);
+      return listed;
     },
     async read(url) {
       owned(url);
@@ -157,6 +237,7 @@ export function createJournalStore(
       return entry;
     },
     async save(data, existing) {
+      opened = undefined;
       const clean = validateEntry(data);
       await privacy();
       if (existing) {
@@ -239,6 +320,7 @@ export function createJournalStore(
     },
 
     async remove(entry) {
+      opened = undefined;
       owned(entry.url);
       if (!entry.etag) throw new Error("Reload this entry before deleting it");
       await privacy();

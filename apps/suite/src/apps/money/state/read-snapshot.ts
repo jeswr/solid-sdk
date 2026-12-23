@@ -1,9 +1,11 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 import { fetchRdf, RdfFetchError } from "@jeswr/fetch-rdf";
 import { refuseRedirects } from "@jeswr/guarded-fetch";
 import { Container } from "@solid/object";
 import { DataFactory } from "n3";
+import { createConcurrentMapper } from "@/lib/parallel";
 import { type AccountSummary, currentBalanceOf } from "../lib/data/accounts";
 import type { BudgetFile } from "../lib/data/budget";
 import { loadCategories, withCategoryLinks } from "../lib/data/categories";
@@ -18,26 +20,44 @@ export interface ReadProblem {
   error: unknown;
 }
 
-/** A missing collection is first use; a member advertised by a listing is required. */
+/** Money documents read at the same time. */
+const READS_AT_ONCE = 12;
+
+/**
+ * A missing collection is first use; a member advertised by a listing is required.
+ *
+ * The collections and their members are read together, but the answers are taken in a fixed
+ * order: the Money folder, the account and transaction lists, then each document. So the error
+ * thrown, the problems reported and the rows do not depend on which answer came first.
+ */
 export async function readMoneySnapshot(client: MoneyClient, today: string) {
   const store = storeOf(client);
   const problems: ReadProblem[] = [];
   const root = moneyRoot(client);
-  let members = new Set<string>();
-  try {
-    const result = await fetchRdf(root, { fetch: refuseRedirects(client.fetch) });
-    members = new Set(
-      [...new Container(root, result.dataset, DataFactory).contains].map((n) => n.value),
-    );
-  } catch (error) {
-    if (!(error instanceof RdfFetchError && error.status === 404)) throw error;
-  }
+  const limited = createConcurrentMapper(READS_AT_ONCE);
+  /** Start a read now; a failure is handled where its result is awaited. */
+  const begin = <T>(read: () => Promise<T>): Promise<T> => {
+    const reading = limited([read], (start) => start()).then(([value]) => value as T);
+    reading.catch(() => {});
+    return reading;
+  };
+  const indexed = begin(async () => {
+    try {
+      const result = await fetchRdf(root, { fetch: refuseRedirects(client.fetch) });
+      return new Set(
+        [...new Container(root, result.dataset, DataFactory).contains].map((n) => n.value),
+      );
+    } catch (error) {
+      if (!(error instanceof RdfFetchError && error.status === 404)) throw error;
+      return new Set<string>();
+    }
+  });
   const indexedClient: MoneyClient = {
     ...client,
     fetch: async (input, init) => {
       const response = await client.fetch(input, init);
       const url = input instanceof Request ? input.url : String(input);
-      if (response.status === 404 && members.has(url)) throw new MoneyIoError(404);
+      if (response.status === 404 && (await indexed).has(url)) throw new MoneyIoError(404);
       return response;
     },
   };
@@ -48,7 +68,7 @@ export async function readMoneySnapshot(client: MoneyClient, today: string) {
   };
   const listing = async (path: string, skipForeign = false) => {
     const loaded = await store.read(path);
-    if (!loaded.exists && members.has(loaded.url)) throw new MoneyIoError(404);
+    if (!loaded.exists && (await indexed).has(loaded.url)) throw new MoneyIoError(404);
     return [...new Container(loaded.url, loaded.document.dataset, DataFactory).contains].flatMap(
       (n) => {
         try {
@@ -62,8 +82,30 @@ export async function readMoneySnapshot(client: MoneyClient, today: string) {
     );
   };
   // Read the main indexes before item reads: a failed index cannot masquerade as an empty list.
-  const accountUrls = await listing("accounts/");
-  const transactionUrls = await listing("transactions/");
+  const accountsListed = begin(() => listing("accounts/"));
+  const transactionsListed = begin(() => listing("transactions/"));
+  const categoriesRead = begin(() => loadCategories(indexedClient));
+  const rulesRead = begin(() => loadRules(indexedClient));
+  const members = (urls: string[]) =>
+    urls.map((url) => ({ url, loading: begin(() => required(url)) }));
+  const budgetsBase = store.resolve("budgets/");
+  const budgetsListed = begin(() => listing("budgets/", true)).then((urls) =>
+    members(
+      urls.filter(
+        (url) =>
+          url.startsWith(budgetsBase) &&
+          /^\d{4}-(0[1-9]|1[0-2])\.ttl$/.test(url.slice(budgetsBase.length)),
+      ),
+    ),
+  );
+  budgetsListed.catch(() => {});
+  await indexed;
+  const accountUrls = await accountsListed;
+  const transactionUrls = await transactionsListed;
+  const transactionReads = members(
+    transactionUrls.filter((url) => /\/transactions\/\d{4}-\d{2}\.ttl$/.test(url)),
+  );
+  const accountReads = members(accountUrls);
   const transactions: Transaction[] = [];
   const collect = async (kind: ReadProblem["kind"], url: string, read: () => Promise<void>) => {
     try {
@@ -72,16 +114,16 @@ export async function readMoneySnapshot(client: MoneyClient, today: string) {
       problems.push({ kind, url, error });
     }
   };
-  for (const url of transactionUrls.filter((url) => /\/transactions\/\d{4}-\d{2}\.ttl$/.test(url)))
+  for (const { url, loading } of transactionReads)
     await collect("transactions", url, async () => {
-      const { document } = await required(url);
+      const { document } = await loading;
       // Keep what an unreadable category link names, so usage counts still see the record.
       transactions.push(...document.transactions().map((row) => withCategoryLinks(document, row)));
     });
   const accountDocuments: Awaited<ReturnType<typeof required>>[] = [];
-  for (const url of accountUrls)
+  for (const { url, loading } of accountReads)
     await collect("accounts", url, async () => {
-      const loaded = await required(url);
+      const loaded = await loading;
       // Validate each document before including it in the cross-document balance lookup.
       loaded.document.accounts();
       loaded.document.balances();
@@ -108,7 +150,7 @@ export async function readMoneySnapshot(client: MoneyClient, today: string) {
     });
   let categories: Awaited<ReturnType<typeof loadCategories>> = { categories: [], upgraded: false };
   await collect("categories", store.resolve("categories.ttl"), async () => {
-    const result = await loadCategories(indexedClient);
+    const result = await categoriesRead;
     categoryTree(result.categories);
     categories = result;
   });
@@ -116,7 +158,7 @@ export async function readMoneySnapshot(client: MoneyClient, today: string) {
   let rulesProblem: "invalid" | "unavailable" | undefined;
   await collect("rules", store.resolve("rules.json"), async () => {
     try {
-      rules = (await loadRules(indexedClient)).rules;
+      rules = (await rulesRead).rules;
     } catch (error) {
       rulesProblem = error instanceof RulesFileError ? "invalid" : "unavailable";
       throw error;
@@ -124,24 +166,20 @@ export async function readMoneySnapshot(client: MoneyClient, today: string) {
   });
   const budgets: BudgetFile[] = [];
   let budgetProblem: unknown;
-  await collect("budgets", store.resolve("budgets/"), async () => {
-    let urls: string[];
+  await collect("budgets", budgetsBase, async () => {
+    let budgetReads: Awaited<typeof budgetsListed>;
     try {
-      urls = await listing("budgets/", true);
+      budgetReads = await budgetsListed;
     } catch (error) {
       budgetProblem = error;
       throw error;
     }
-    for (const url of urls) {
-      const name = url.slice(store.resolve("budgets/").length);
-      if (!url.startsWith(store.resolve("budgets/")) || !/^\d{4}-(0[1-9]|1[0-2])\.ttl$/.test(name))
-        continue;
+    for (const { url, loading } of budgetReads)
       await collect("budgets", url, async () => {
-        const loaded = await required(url);
-        const month = name.slice(0, 7);
+        const loaded = await loading;
+        const month = url.slice(budgetsBase.length, budgetsBase.length + 7);
         budgets.push({ month, assignments: readBudget(loaded.document, url, month) });
       });
-    }
   });
   const has = (kind: ReadProblem["kind"]) => problems.some((problem) => problem.kind === kind);
   return {

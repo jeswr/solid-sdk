@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 import { fetchRdf } from "@jeswr/fetch-rdf";
 import { assertWithinPodScope } from "@jeswr/guarded-fetch";
 import { checkOwnerOnly } from "@jeswr/pod-access";
@@ -39,6 +40,14 @@ export function tripsTypeIndex(
     });
     return { ...result, contentType: result.contentType ?? "text/turtle" };
   };
+  // Registration follows the check of the private index at once and starts by reading the same
+  // profile: hand it that copy, once. A retry after a conflict reads the profile again.
+  let checked: ReturnType<typeof readProfile> | undefined;
+  const takeProfile = (signal?: AbortSignal) => {
+    const profile = checked ?? readProfile(signal);
+    checked = undefined;
+    return profile;
+  };
   const verify = async (url: string) => {
     const scoped = assertWithinPodScope(storage.root, url);
     if (
@@ -62,10 +71,10 @@ export function tripsTypeIndex(
     ...storage,
     isWithinStorage: (url) => url === owner || url === profileUrl || storage.isWithinStorage(url),
     readRdf: (url, options) =>
-      url === profileUrl ? readProfile(options?.signal) : storage.readRdf(url, options),
+      url === profileUrl ? takeProfile(options?.signal) : storage.readRdf(url, options),
     head: async (url, options) => {
       if (url !== profileUrl) return storage.head(url, options);
-      const { contentType, etag } = await readProfile(options?.signal);
+      const { contentType, etag } = await (checked ?? readProfile(options?.signal));
       // Only pod observations can supply auxiliary-resource or access metadata.
       return {
         url: profileUrl,
@@ -101,8 +110,10 @@ export function tripsTypeIndex(
     fetch,
   });
   async function verifyPrivateIndex() {
+    checked = undefined;
     if (storage.protocol !== "solid") return;
-    const profileData = await readProfile();
+    const reading = readProfile();
+    const profileData = await reading;
     const agent = new TermWrapper(owner, profileData.dataset, DataFactory);
     const indexes = new Set<string>();
     const direct = OptionalFrom.subjectPredicate(agent, PRIVATE, NamedNodeAs.string);
@@ -122,6 +133,7 @@ export function tripsTypeIndex(
     if (!indexes.size)
       throw new TypeIndexSetupError("Set up a private Type Index before registering Trips");
     for (const url of indexes) await verify(url);
+    checked = reading;
   }
   return { index, verifyPrivateIndex };
 }

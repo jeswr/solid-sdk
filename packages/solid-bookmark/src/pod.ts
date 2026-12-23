@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 import { checkOwnerOnly } from "@jeswr/pod-access";
 import { createTypeIndex, type TypeIndex } from "@jeswr/pod-type-index";
 import { serialize } from "@jeswr/rdf-serialize";
@@ -37,6 +38,8 @@ export interface BookmarkListing {
 export type BookmarkRegistrationStatus = "pending" | "registered" | "failed";
 export interface BookmarkRepository {
   readonly registration: BookmarkRegistrationStatus;
+  /** Settles, never rejects, with any registration under way: `list()` on Solid doesn't wait. */
+  readonly registrationSettled?: Promise<void>;
   initialize(): Promise<void>;
   list(): Promise<BookmarkListing>;
   create(data: BookmarkData): Promise<StoredBookmark>;
@@ -59,6 +62,7 @@ function checkSize(body: string): void {
     throw new RangeError("Bookmark exceeds the 1 MiB limit");
 }
 const READ_TIMEOUT_MS = 10_000;
+const READ_CONCURRENCY = 8;
 const readOptions = () => ({
   maxBytes: BOOKMARK_MAX_BYTES,
   signal: AbortSignal.timeout(READ_TIMEOUT_MS),
@@ -143,7 +147,7 @@ export function createBookmarkRepository(options: {
       return false;
     }
   };
-  const initialize = async (): Promise<void> => {
+  const openCollection = (): Promise<void> => {
     ready ??= (async () => {
       const settings = storage.protocol === "lws" ? options.collectionStorage : undefined;
       if (container !== conventional && (await openContainer(container))) {
@@ -180,9 +184,13 @@ export function createBookmarkRepository(options: {
       ready = undefined;
       throw error;
     });
-    await ready;
-    if (!registering && (registration === "registered" || attempts >= 2)) return;
-    registering ??= (async () => {
+    return ready;
+  };
+  /** Joins the attempt under way, or starts one while any is left. Never rejects. */
+  const register = (): Promise<void> => {
+    if (registering) return registering;
+    if (registration === "registered" || attempts >= 2) return Promise.resolve();
+    const task = (async () => {
       attempts++;
       try {
         const index =
@@ -204,10 +212,15 @@ export function createBookmarkRepository(options: {
           reason: error instanceof StorageError ? error.code : "unknown",
         });
       }
-    })();
-    const task = registering;
-    await task;
-    if (registering === task) registering = undefined;
+    })().finally(() => {
+      registering = undefined;
+    });
+    registering = task;
+    return task;
+  };
+  const initialize = async (): Promise<void> => {
+    await openCollection();
+    await register();
   };
   const read = async (url: string): Promise<StoredBookmark | undefined> => {
     const result = await storage.readRdf(url, readOptions());
@@ -218,21 +231,33 @@ export function createBookmarkRepository(options: {
     get registration() {
       return registration;
     },
+    get registrationSettled() {
+      return registering ?? Promise.resolve();
+    },
     initialize,
     async list() {
-      await initialize();
+      await openCollection();
+      // Registration only helps other apps find the folder. On LWS it sends nothing.
+      const registered = register();
+      if (storage.protocol === "lws") await registered;
       const records: StoredBookmark[] = [];
       const skipped: BookmarkListing["skipped"] = [];
-      for await (const entry of storage.listAll(container, { maxBytes: 4_000_000 })) {
-        if (entry.kind === "container") continue;
-        try {
-          const record = await read(entry.url);
-          if (record) records.push(record);
-        } catch (error) {
-          const reason = error instanceof StorageError ? error.code : "unknown";
-          if (reason === "unauthenticated") throw error;
-          skipped.push({ url: entry.url, reason });
-          if (reason === "rate-limited") break;
+      const urls: string[] = [];
+      for await (const entry of storage.listAll(container, { maxBytes: 4_000_000 }))
+        if (entry.kind !== "container") urls.push(entry.url);
+      for (let start = 0; start < urls.length; start += READ_CONCURRENCY) {
+        const group = urls.slice(start, start + READ_CONCURRENCY);
+        const results = await Promise.allSettled(group.map(read));
+        for (const [index, result] of results.entries()) {
+          if (result.status === "fulfilled") {
+            if (result.value) records.push(result.value);
+            continue;
+          }
+          const reason = result.reason instanceof StorageError ? result.reason.code : "unknown";
+          if (reason === "unauthenticated") throw result.reason;
+          skipped.push({ url: group[index] as string, reason });
+          // Later results of this group are dropped too: the listing ends at the refusal.
+          if (reason === "rate-limited") return { items: records, skipped };
         }
       }
       return { items: records, skipped };

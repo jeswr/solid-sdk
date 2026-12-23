@@ -116,6 +116,9 @@ their original spelling because they have no fixed minute equivalent.
 containers on Solid and conditionally registers them in the private Type Index.
 LWS collections use server-assigned URLs and type markers in the root listing.
 Index failures appear as `registrationError` while the store remains usable.
+With `deferRegistration: true` the store opens without waiting for the index, which only
+helps other apps find the recipes; await `store.registration` (it never rejects) before
+reading `registrationError`.
 
 `recipeStore(storage, container, planContainer?, ownerWebId?)` accepts an existing
 client and defaults to co-location. The owner WebID enables write attempts.

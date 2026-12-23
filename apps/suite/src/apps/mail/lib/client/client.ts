@@ -297,16 +297,20 @@ export class MailClient {
     // Only the folder's 404 means an empty page; dangling members must surface errors.
     const folder = await this.store.load(documentOf(folderIri), true);
     if (!folder.exists) return { items: [], total: 0, next: null };
-    const page = await loadThreads(this.store, folderIri, offset, limit);
-    const own = await this.own(this.root(account));
+    const [page, own] = await Promise.all([
+      loadThreads(this.store, folderIri, offset, limit),
+      this.own(this.root(account)),
+    ]);
     return {
       ...page,
       items: page.items.map(({ id, messages }) => row(id, messages, own)),
     };
   }
   async thread(threadIri: string): Promise<ThreadView> {
-    const own = await this.own(this.rootOf(threadIri));
-    const messages = await loadThread(this.store, threadIri);
+    const [own, messages] = await Promise.all([
+      this.own(this.rootOf(threadIri)),
+      loadThread(this.store, threadIri),
+    ]);
     const views: MessageView[] = [];
     for (const message of messages) {
       const text = message.body ?? "";

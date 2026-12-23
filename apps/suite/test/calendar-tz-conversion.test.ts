@@ -151,3 +151,31 @@ describe("secondary-zone display", () => {
     });
   });
 });
+
+it("finds the same instants as trying every minute offset, around each zone's clock changes", () => {
+  for (const [zone, day] of [
+    ["Pacific/Apia", "2011-12-30"],
+    ["Pacific/Apia", "2011-12-31"],
+    ["Australia/Lord_Howe", "2024-04-07"],
+    ["America/Caracas", "2016-05-01"],
+    ["Asia/Pyongyang", "2018-05-05"],
+    ["America/St_Johns", "2006-10-29"],
+    ["Europe/London", "2024-10-27"],
+  ] as const)
+    for (const time of ["00:00:00", "00:01:00", "01:30:00", "02:15:00", "23:45:00"]) {
+      const wall = `${day}T${time}`;
+      const every: number[] = [];
+      for (let offset = 840; offset >= -840; offset--) {
+        const instant = epoch(`${wall}Z`) - offset * 60_000;
+        if (instantToWallClock(instant, zone).wallTime === wall) every.push(instant);
+      }
+      const find = (choice: OverlapChoice) => {
+        try {
+          return wallClockToInstant(wall, zone, choice);
+        } catch {
+          return undefined;
+        }
+      };
+      expect([find("earlier"), find("later")], `${zone} ${wall}`).toEqual([every[0], every.at(-1)]);
+    }
+}, 30_000);
