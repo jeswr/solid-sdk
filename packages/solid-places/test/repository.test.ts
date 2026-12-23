@@ -2,6 +2,7 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
+// AUTHORED-BY Claude Opus 5.6
 import { readFileSync } from "node:fs";
 import { parseRdf } from "@jeswr/fetch-rdf";
 import {
@@ -521,7 +522,7 @@ it.each([
 });
 it("propagates non-404 folder HEAD failures", async () => {
   const f = await fixture();
-  vi.mocked(f.storage.head).mockRejectedValueOnce(new Error("Offline"));
+  vi.mocked(f.storage.head).mockRejectedValue(new Error("Offline"));
   await expect(f.repo.initialize()).rejects.toThrow("Offline");
 });
 it("rejects odd partial and untyped non-owner ACL grants through the shared helper", async () => {
@@ -704,7 +705,7 @@ it("never records proofs from a check that straddles initialize", async () => {
       .mock.calls.some(([parent, , options]) => parent === month && options?.kind !== "container"),
   ).toBe(false);
 });
-it("skips and counts a shared visit shard without reading it, keeping other history", async () => {
+it("skips and counts a shared visit shard without handing out what it holds, keeping other history", async () => {
   const f = await fixture();
   await f.repo.initialize();
   await f.repo.importTimeline(input);
@@ -716,21 +717,14 @@ it("skips and counts a shared visit shard without reading it, keeping other hist
     await writeWac(ownerPolicy("https://stranger.example/me", true), month, acl),
     { contentType: "text/turtle", ifMatch: current.etag! },
   );
-  const listed = vi.spyOn(f.storage, "listAll");
-  const reads = vi.mocked(f.storage.read).mock.calls.length;
+  // The shard is read alongside its check. Nothing in it counts, not even a file it would skip.
+  await f.memory.create(month, "{", { name: "malformed.ttl", contentType: "text/turtle" });
   expect(await f.repo.load()).toMatchObject({
     places: [expect.anything()],
     visits: [],
     journeys: [expect.anything()],
     skipped: 1,
   });
-  expect(listed.mock.calls.some(([url]) => url === month)).toBe(false);
-  expect(
-    vi
-      .mocked(f.storage.read)
-      .mock.calls.slice(reads)
-      .some(([url]) => url.startsWith(month) && url !== acl),
-  ).toBe(false);
 });
 it("bounds the resource count and unexpected shard depth", async () => {
   const f = await fixture();
@@ -1050,8 +1044,8 @@ it("re-exposes live and replayed access reads with buffered accessors over the r
     await f.repo.importTimeline(input);
     const reads = vi.mocked(f.storage.read).mock.calls.length;
     seen.length = 0;
-    expect((await f.repo.load()).visits).toHaveLength(1);
-    // One live month ACL read in the load; the visit's inherited check replays it.
+    await f.repo.importTimeline(input);
+    // One live month ACL read in the import; the existing visit's inherited check replays it.
     expect(
       vi
         .mocked(f.storage.read)
@@ -1465,11 +1459,11 @@ describe("trusted access configuration", () => {
     vi.clearAllMocks();
     await expect(f.repo.savePlace(place, { notes: "Secret" })).rejects.toThrow(PlacesPrivacyError);
     await expect(f.repo.importTimeline(input)).rejects.toThrow(PlacesPrivacyError);
+    expect(vi.mocked(f.storage.read).mock.calls.some(([url]) => url === place.url)).toBe(false);
     expect(await f.repo.load()).toMatchObject({ places: [], skipped: 1 });
     expect(await f.repo.initialize()).toMatchObject({
       registrationWarning: expect.stringContaining("Type Index"),
     });
-    expect(vi.mocked(f.storage.read).mock.calls.some(([url]) => url === place.url)).toBe(false);
     noWrites(f);
   });
   it("only writes a record after independently confirming its own ACR and removes a failed empty create conditionally", async () => {
@@ -1659,6 +1653,157 @@ describe("trusted access configuration", () => {
     });
     await expect(f.repo.initialize()).rejects.toThrow(PlacesPrivacyError);
     expect(policyPuts(f)).toEqual([]);
+  });
+});
+
+describe("opening Places to show it", () => {
+  const collection = `${root}places/places/`;
+  /** An existing history, and a second repository that opens it. */
+  async function reopening() {
+    const f = await fixture();
+    await f.repo.initialize();
+    await f.repo.importTimeline(input);
+    const onRegistrationWarning = vi.fn();
+    const repo = createPlacesRepository(f.storage, f.transport, owner, {
+      opening: { onRegistrationWarning },
+    });
+    vi.mocked(f.storage.create).mockClear();
+    return { ...f, repo, onRegistrationWarning, listed: vi.spyOn(f.storage, "listAll") };
+  }
+  const share = async (f: Awaited<ReturnType<typeof fixture>>, url: string) => {
+    const acl = `${url}.acl`;
+    const current = await f.memory.head(acl);
+    await f.memory.write(
+      acl,
+      await writeWac(ownerPolicy("https://stranger.example/me", true), url, acl),
+      { contentType: "text/turtle", ifMatch: current.etag ?? "missing" },
+    );
+  };
+  const listings = (f: { listed: { mock: { calls: unknown[][] } } }) =>
+    f.listed.mock.calls.filter(([url]) => url === collection).length;
+
+  it("reads the history once, with each policy read once, and checks afresh next time", async () => {
+    const f = await reopening();
+    vi.mocked(f.storage.read).mockClear();
+    expect(await f.repo.initialize()).toEqual({});
+    const snapshot = await f.repo.load();
+    expect(snapshot).toMatchObject({ skipped: 0 });
+    expect([snapshot.places, snapshot.visits, snapshot.journeys].map((all) => all.length)).toEqual([
+      1, 1, 1,
+    ]);
+    expect(listings(f)).toBe(1);
+    const policies = vi
+      .mocked(f.storage.read)
+      .mock.calls.map(([url]) => url)
+      .filter((url) => url.startsWith(`${root}places/`) && url.endsWith(".acl"));
+    expect(new Set(policies).size).toBe(policies.length);
+    await share(f, collection);
+    await expect(f.repo.load()).rejects.toThrow(PlacesPrivacyError);
+  });
+  it("doesn't wait for registration, and hands its warning over", async () => {
+    const f = await reopening();
+    await f.transport(`${root}settings/privateTypeIndex.ttl.acl`, {
+      method: "PUT",
+      body: await writeWac(
+        ownerPolicy("https://stranger.example/me"),
+        `${root}settings/privateTypeIndex.ttl`,
+        `${root}settings/privateTypeIndex.ttl.acl`,
+      ),
+    });
+    expect(await f.repo.initialize()).toEqual({});
+    expect(f.onRegistrationWarning).not.toHaveBeenCalled();
+    expect((await f.repo.load()).places).toHaveLength(1);
+    await vi.waitFor(() =>
+      expect(f.onRegistrationWarning).toHaveBeenCalledExactlyOnceWith(
+        expect.stringContaining("Type Index"),
+      ),
+    );
+  });
+  it("never hands out what it read when a folder turns out to be shared", async () => {
+    const f = await reopening();
+    await share(f, `${root}places/journeys/`);
+    await expect(f.repo.initialize()).rejects.toThrow(PlacesPrivacyError);
+    expect(listings(f)).toBe(1);
+    await expect(f.repo.load()).rejects.toThrow("Open private");
+    expect(f.storage.create).not.toHaveBeenCalled();
+  });
+  it("provisions an empty pod, then loads it", async () => {
+    const f = await fixture();
+    const repo = createPlacesRepository(f.storage, f.transport, owner, {
+      opening: { onRegistrationWarning: vi.fn() },
+    });
+    expect(await repo.initialize()).toEqual({});
+    expect(await repo.load()).toEqual({ places: [], visits: [], journeys: [], skipped: 0 });
+    expect(
+      await checkOwnerOnly({ storage: f.storage, url: collection, ownerWebId: owner }),
+    ).toEqual({ private: true });
+  });
+  it("still refuses an existing folder that only inherits its privacy and holds files", async () => {
+    const f = await reopening();
+    const acl = await f.memory.head(`${collection}.acl`);
+    await f.memory.delete(`${collection}.acl`, { ifMatch: acl.etag ?? "missing" });
+    await expect(f.repo.initialize()).rejects.toThrow("Make this Places folder private");
+  });
+  it("drops what it read once this repository imports or saves", async () => {
+    const f = await reopening();
+    await f.repo.initialize();
+    await f.repo.importTimeline(input);
+    const [place] = (await f.repo.load()).places;
+    if (!place) throw new Error("Missing place");
+    await f.repo.initialize();
+    await f.repo.savePlace(place, { name: "Renamed" });
+    expect((await f.repo.load()).places[0]?.data.name).toBe("Renamed");
+  });
+  it("reads at most twelve files at once and keeps the listing's order", async () => {
+    const f = await fixture();
+    await f.repo.initialize();
+    for (let i = 0; i < 40; i++) {
+      const name = `${i}.ttl`;
+      await f.memory.create(
+        collection,
+        await entities.Place.serialize(collection + name, {
+          ...(input.places[0] as (typeof input.places)[number]).data,
+          name: `Place ${i}`,
+        }),
+        { name, contentType: "text/turtle" },
+      );
+    }
+    const listed: string[] = [];
+    for await (const { url } of f.memory.listAll(collection))
+      if (url.endsWith(".ttl")) listed.push(url);
+    let active = 0;
+    let peak = 0;
+    vi.mocked(f.storage.read).mockImplementation(async (...args) => {
+      if (!args[0].endsWith(".ttl")) return f.memory.read(...args);
+      peak = Math.max(peak, ++active);
+      await new Promise((resolve) => setTimeout(resolve, 12 - (peak % 12)));
+      active--;
+      return f.memory.read(...args);
+    });
+    expect((await f.repo.load()).places.map(({ url }) => url)).toEqual(listed);
+    expect(peak).toBe(12);
+  });
+  it("counts a listed file outside the pod as skipped without asking for it", async () => {
+    const f = await fixture();
+    await f.repo.initialize();
+    const foreign = "https://elsewhere.example/one.ttl";
+    const listAll = f.storage.listAll.bind(f.storage);
+    f.storage.listAll = async function* (url, options) {
+      yield* listAll(url, options);
+      if (url === collection)
+        yield {
+          url: foreign,
+          kind: "resource",
+          contentType: null,
+          size: null,
+          modified: null,
+          etag: null,
+          displayName: null,
+          types: [],
+        };
+    };
+    expect(await f.repo.load()).toMatchObject({ places: [], skipped: 1 });
+    expect(vi.mocked(f.storage.read).mock.calls.some(([url]) => url === foreign)).toBe(false);
   });
 });
 

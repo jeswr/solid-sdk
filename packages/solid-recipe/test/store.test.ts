@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 
 import { checkOwnerOnly } from "@jeswr/pod-access";
 import { StorageError } from "@jeswr/storage-client";
@@ -332,4 +333,93 @@ it("skips an oversized representation through the storage reader's byte cap", as
     plans: [],
     skipped: [{ url: oversized.url, reason: "unreadable" }],
   });
+});
+
+describe("opening an existing recipe box", () => {
+  const Recipes = "https://pod.example/recipes/";
+  const Plans = "https://pod.example/meal-plans/";
+  const input = { storageUrl: "https://pod.example/", webId: OWNER, fetch };
+  function pod(known?: () => Promise<Map<string, string[]>>) {
+    const storage = createMemoryStorage({ root: "https://pod.example/", protocol: "solid" });
+    wiring.client.mockResolvedValue({ storage, features: storage.features });
+    wiring.register.mockReset().mockResolvedValue(undefined);
+    if (known)
+      wiring.index.mockImplementationOnce(() => ({ register: wiring.register, findAll: known }));
+    return storage;
+  }
+  const both = async () =>
+    new Map([
+      ["http://schema.org/Recipe", [Recipes]],
+      ["https://jeswr.org/ns/recipe#MealPlan", [Plans]],
+    ]);
+
+  it("writes nothing when both folders are registered, and still checks that they are private", async () => {
+    pod(both);
+    expect((await openRecipeStore(input)).registrationError).toBeUndefined();
+    expect(wiring.register).not.toHaveBeenCalled();
+    pod(both);
+    vi.mocked(checkOwnerOnly).mockImplementation(async ({ url }) =>
+      url === Plans ? { private: false, reasons: [] } : { private: true },
+    );
+    try {
+      expect((await openRecipeStore(input)).registrationError).toMatchObject({
+        name: "RecipePrivacyError",
+      });
+    } finally {
+      vi.mocked(checkOwnerOnly).mockResolvedValue({ private: true });
+    }
+  });
+
+  it("registers both when one is missing or the index can't be read", async () => {
+    pod(async () => new Map([["http://schema.org/Recipe", [Recipes]]]));
+    await openRecipeStore(input);
+    expect(wiring.register).toHaveBeenCalledTimes(2);
+    pod(async () => {
+      throw new Error("offline");
+    });
+    await openRecipeStore(input);
+    expect(wiring.register).toHaveBeenCalledTimes(2);
+  });
+
+  it("can return before registration finishes, and reports its failure later", async () => {
+    pod();
+    let fail!: (error: Error) => void;
+    wiring.register.mockImplementationOnce(
+      () =>
+        new Promise((_resolve, reject) => {
+          fail = reject;
+        }),
+    );
+    const store = await openRecipeStore({ ...input, deferRegistration: true });
+    expect(await store.list()).toEqual({ recipes: [], plans: [], skipped: [] });
+    expect(store.registrationError).toBeUndefined();
+    await vi.waitFor(() => expect(wiring.register).toHaveBeenCalled());
+    fail(new Error("index denied"));
+    await store.registration;
+    expect(store.registrationError).toMatchObject({ message: "index denied" });
+  });
+});
+
+it("reads several files at once, in listing order, and starts no more after one fails", async () => {
+  const { store, storage } = await setup();
+  for (let index = 0; index < 20; index++)
+    await store.create(
+      { ...recipe, name: `Soup ${index}` },
+      `soup-${String(index).padStart(2, "0")}.ttl`,
+    );
+  const original = storage.read.bind(storage);
+  let active = 0;
+  let most = 0;
+  const read = vi.spyOn(storage, "read").mockImplementation(async (url, options) => {
+    most = Math.max(most, ++active);
+    await new Promise((resolve) => setTimeout(resolve, url.includes("soup-00") ? 10 : 1));
+    active--;
+    return original(url, options);
+  });
+  const names = (await store.list()).recipes.map(({ data }) => data.name);
+  expect(names).toEqual(Array.from({ length: 20 }, (_, index) => `Soup ${index}`));
+  expect(most).toBe(8);
+  read.mockReset().mockRejectedValue(new Error("denied"));
+  await expect(store.list()).rejects.toThrow("denied");
+  expect(read).toHaveBeenCalledTimes(8);
 });

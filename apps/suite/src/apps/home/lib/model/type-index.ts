@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 // Read-only port of PM type-index.ts. Index bootstrap/registration belongs to the later SDK.
 import { canonicalize, NS } from "@jeswr/suite-vocab";
 import type { DatasetCore } from "@rdfjs/types";
@@ -66,13 +67,19 @@ export async function readTypeIndexes(
   ];
   const locations: RegisteredLocation[] = [];
   const failures: DiscoveryFailure[] = [];
-  for (const { url, preferences, via } of pending) {
+  const read = budget.readAhead(fetch);
+  for (const [index, { url, preferences, via }] of pending.entries()) {
     try {
       if (!inStorage(url, storage))
         throw new TypeError(
           `${preferences ? "Preferences Document" : "Type Index"} is outside the selected storage`,
         );
-      const resource = await budget.read(fetch, url);
+      const resource = await read(url, () =>
+        pending
+          .slice(index + 1)
+          .map((next) => next.url)
+          .filter((next) => inStorage(next, storage)),
+      );
       if (!resource) break;
       const { dataset } = resource;
       if (preferences) {

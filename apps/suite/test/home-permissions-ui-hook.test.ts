@@ -628,3 +628,23 @@ it.each([
   expect(binding.rows[0]?.members).toEqual(available ? [bob.id] : undefined);
   expect(binding.rows[0]?.name).toBe(available ? "Family" : undefined);
 });
+
+it("checks the pod again after a change, stopping the check it replaces, but not for the agent's heartbeat", async () => {
+  await mount(h(Probe));
+  const checks = () => mocks.load.mock.calls.map(([options]) => options.signal as AbortSignal);
+  expect(checks()).toHaveLength(1);
+  vi.useFakeTimers();
+  const change = async (path: string) => {
+    for (const listener of listeners) listener(`${ROOT}${path}`);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(300);
+    });
+  };
+  // Every page that shows the agent's status rewrites this, so each open used to check twice.
+  await change("agent/control/heartbeat.ttl");
+  expect(checks()).toHaveLength(1);
+  expect(checks()[0]?.aborted).toBe(false);
+  await change("notes/new.ttl");
+  expect(checks()).toHaveLength(2);
+  expect(checks().map(({ aborted }) => aborted)).toEqual([true, false]);
+});

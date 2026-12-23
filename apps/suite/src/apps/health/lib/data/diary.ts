@@ -357,11 +357,11 @@ export function createDiaryStore(fetch: typeof globalThis.fetch, storage: string
       }
     }
   }
-  // One six-slot pool for every consumer. Entry/mutation reads precede queued listing reads.
+  // One twelve-slot pool for every consumer. Entry/mutation reads precede queued listing reads.
   let activeReads = 0;
   const waiting: (() => void)[] = [];
   async function readDocument(url: string, priority = false) {
-    if (activeReads >= 6)
+    if (activeReads >= 12)
       await new Promise<void>((resolve) => {
         if (priority) waiting.unshift(resolve);
         else waiting.push(resolve);

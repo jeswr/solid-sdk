@@ -230,3 +230,30 @@ describe("single-question state and consent", () => {
     }
   });
 });
+describe("while the pod is still being read", () => {
+  it("keeps the question and answers it, with the latest filter, once the index is ready", async () => {
+    const sources = retrieval();
+    const controller = new AskController(undefined, undefined, false);
+    await controller.ask("passport", undefined, true, true);
+    expect(controller.getSnapshot()).toMatchObject({ status: "preparing", recent: ["passport"] });
+    await controller.reask("notes", true, true);
+    await controller.ready(sources);
+    expect(sources.retrieve).toHaveBeenCalledExactlyOnceWith("passport", "notes");
+    expect(controller.getSnapshot()).toMatchObject({
+      status: "answered",
+      recent: ["passport"],
+      retrieval: sources,
+    });
+  });
+  it("answers nothing by itself, and releases an index that arrives after closing", async () => {
+    const idle = new AskController(undefined, undefined, false);
+    await idle.ready(retrieval());
+    expect(idle.getSnapshot().status).toBe("idle");
+    const closed = new AskController(undefined, undefined, false);
+    closed.dispose();
+    const late = retrieval();
+    await closed.ready(late);
+    expect(late.dispose).toHaveBeenCalledOnce();
+    expect(closed.getSnapshot().retrieval).toBeUndefined();
+  });
+});

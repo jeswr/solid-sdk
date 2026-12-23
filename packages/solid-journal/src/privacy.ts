@@ -1,6 +1,12 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Sonnet 5.5
-import { checkOwnerOnly, type OwnerOnlyOptions, type OwnerOnlyResult } from "@jeswr/pod-access";
+// AUTHORED-BY Claude Opus 5.6
+import {
+  checkOwnerOnly,
+  type OwnerOnlyOptions,
+  type OwnerOnlyResult,
+  type OwnerOnlySweep,
+} from "@jeswr/pod-access";
 import { isRoleError, readGrants, setGrants } from "@jeswr/pod-access/roles";
 import type { StorageClient } from "@jeswr/storage-client";
 
@@ -37,8 +43,15 @@ function verdict(
   url: string,
   owner: string,
   acpDialect: JournalAcpDialect,
+  sweep: OwnerOnlySweep | undefined,
 ): Promise<OwnerOnlyResult> {
-  return checkOwnerOnly({ storage, url, ownerWebId: owner, ...(acpDialect && { acpDialect }) });
+  return checkOwnerOnly({
+    storage,
+    url,
+    ownerWebId: owner,
+    ...(acpDialect && { acpDialect }),
+    sweep,
+  });
 }
 /** Only an owner-versus-others finding can be repaired by sealing; anything else is unverifiable. */
 function isShared(result: OwnerOnlyResult): boolean {
@@ -52,7 +65,8 @@ function isShared(result: OwnerOnlyResult): boolean {
 /**
  * Verify the journal folder is owner-only, or, with `seal`, first give it owner-only access.
  * Sealing is for a folder this caller just created and for the user's explicit "make private"
- * repair; every other call only verifies and never writes an access document.
+ * repair; every other call only verifies and never writes an access document. A `sweep` shares
+ * the policy reads of one listing; never pass one to a check that guards a write.
  */
 export async function protectJournal(
   storage: StorageClient,
@@ -61,6 +75,7 @@ export async function protectJournal(
   fetch: typeof globalThis.fetch,
   seal = false,
   acpDialect?: JournalAcpDialect,
+  sweep?: OwnerOnlySweep,
 ): Promise<void> {
   if (seal) {
     const options = {
@@ -85,7 +100,7 @@ export async function protectJournal(
       });
     }
   }
-  const result = await verdict(storage, container, owner, acpDialect);
+  const result = await verdict(storage, container, owner, acpDialect, sweep);
   if (result.private) return;
   if (!seal && isShared(result))
     throw new JournalPrivacyError(
@@ -102,8 +117,9 @@ export async function verifyJournalResource(
   url: string,
   owner: string,
   acpDialect?: JournalAcpDialect,
+  sweep?: OwnerOnlySweep,
 ): Promise<void> {
-  const result = await verdict(storage, url, owner, acpDialect);
+  const result = await verdict(storage, url, owner, acpDialect, sweep);
   if (result.private) return;
   throw new JournalPrivacyError(
     isShared(result)

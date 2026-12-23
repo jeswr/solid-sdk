@@ -117,7 +117,7 @@ export async function snapshotPresent(
       }
     }
   };
-  await Promise.all(Array.from({ length: Math.min(6, unique.length) }, worker));
+  await Promise.all(Array.from({ length: Math.min(12, unique.length) }, worker));
   return new MailboxDataset(dataset, DataFactory);
 }
 export function documentOf(iri: string): string {

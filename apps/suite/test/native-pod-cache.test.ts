@@ -187,6 +187,8 @@ it.each([
 });
 
 it("relays a changed body once even if the ETag is unchanged and the subscriber rereads", async () => {
+  // Reads join only within a few milliseconds of each other, so hold the clock still.
+  vi.useFakeTimers({ toFake: ["performance"] });
   const value = accounts();
   await mount(tree(value));
   const pod = session();
@@ -204,8 +206,10 @@ it("relays a changed body once even if the ETag is unchanged and the subscriber 
     for (let index = 0; index < reads.length; index++)
       expect(await reads[index]).toBe("changed body");
     expect(listener).toHaveBeenCalledOnce();
-    expect(value.fetch).toHaveBeenCalledTimes(3);
+    // The subscriber's read shares the request that brought the change.
+    expect(value.fetch).toHaveBeenCalledTimes(2);
   } finally {
+    vi.useRealTimers();
     stop();
   }
 });

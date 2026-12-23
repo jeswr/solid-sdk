@@ -20,7 +20,8 @@ it.each([
     storageUrl: "https://pod.example/",
     webId: "https://pod.example/me",
   } as unknown as PodSession;
-  await openPlaces(session);
+  const warn = vi.fn();
+  await openPlaces(session, warn);
   expect(createPodClient).toHaveBeenCalledWith({
     fetch: mode === "demo" ? expect.any(Function) : session.fetch,
     storage: session.storageUrl,
@@ -30,11 +31,12 @@ it.each([
     storageUrl: session.storageUrl,
     owner: session.webId,
     storage: "session-client",
+    opening: { onRegistrationWarning: warn },
   });
 });
 it("propagates storage discovery failures", async () => {
   vi.mocked(openPlacesRepository).mockRejectedValueOnce(new Error("Offline"));
-  await expect(openPlaces({} as PodSession)).rejects.toThrow("Offline");
+  await expect(openPlaces({} as PodSession, vi.fn())).rejects.toThrow("Offline");
 });
 // AUTHORED-BY Claude Opus 5.5
 const root = "https://pod.example/";
@@ -45,12 +47,10 @@ async function demoTransport(metadata: Record<string, string>) {
       headers: { "x-solid-demo-access-control": "none", "wac-allow": 'user="read"' },
     });
   });
-  await openPlaces({
-    mode: "demo",
-    fetch,
-    storageUrl: root,
-    webId: `${root}me`,
-  } as unknown as PodSession);
+  await openPlaces(
+    { mode: "demo", fetch, storageUrl: root, webId: `${root}me` } as unknown as PodSession,
+    vi.fn(),
+  );
   const transport = vi.mocked(createPodClient).mock.lastCall?.[0].fetch as typeof globalThis.fetch;
   return { fetch, transport };
 }

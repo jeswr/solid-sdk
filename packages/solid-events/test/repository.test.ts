@@ -1,3 +1,4 @@
+// AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Codex GPT-6
 
@@ -529,6 +530,29 @@ it("lists healthy invitations after a corrupt folder and reports the failure", a
   });
   expect(await reader.list()).toEqual([event]);
   expect(notice).toHaveBeenCalledOnce();
+});
+it("reads eight invitations at once and keeps the listing's order", async () => {
+  const { repository, fetch } = harness();
+  for (let index = 0; index < 10; index++)
+    await repository.create({ ...eventData(), publication: "draft" }, [], `event-${index}`);
+  const listed = (await repository.list()).map(({ url }) => url);
+  let active = 0;
+  let most = 0;
+  const reader = createEventsRepository({
+    fetch: async (input, init) => {
+      const url = input instanceof Request ? input.url : String(input);
+      most = Math.max(most, ++active);
+      // The first invitation answers last.
+      await new Promise((resolve) => setTimeout(resolve, url === listed[0] ? 20 : 1));
+      active--;
+      return fetch(input, init);
+    },
+    storageRoot: ROOT,
+    owner: OWNER,
+  });
+  expect((await reader.list()).map(({ url }) => url)).toEqual(listed);
+  expect(listed).toHaveLength(10);
+  expect(most).toBe(8);
 });
 it("cancels public guest appending and retains visible guest Read access", async () => {
   const { repository, storage } = harness();

@@ -176,6 +176,7 @@ export function HomePage({ domain }: { domain: string }) {
           <HomePod
             items={data.items}
             used={data.used}
+            measuring={data.measuring}
             access={access}
             status={data.status}
             now={now}

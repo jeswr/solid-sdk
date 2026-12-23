@@ -2,9 +2,10 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Sonnet 5.5
 // AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY Claude Opus 5.6
 import { parseRdf } from "@jeswr/fetch-rdf";
 import { assertWithinPodScope } from "@jeswr/guarded-fetch";
-import { checkOwnerOnly } from "@jeswr/pod-access";
+import { checkOwnerOnly, createOwnerOnlySweep, type OwnerOnlySweep } from "@jeswr/pod-access";
 import { setGrants } from "@jeswr/pod-access/roles";
 import type { TypeIndex } from "@jeswr/pod-type-index";
 import { createPodClient, type StorageClient, StorageError } from "@jeswr/storage-client";
@@ -36,9 +37,10 @@ export interface StorePorts {
    * Owner-only access for a Trips container or document. With `created` (this call just made
    * the resource and has written nothing into it) the port may establish owner-only access
    * and must then verify it. Otherwise it must only verify: it never changes the access of a
-   * resource the user already had. Refusals are a {@link TripsPrivacyError}.
+   * resource the user already had. Refusals are a {@link TripsPrivacyError}. `sweep` joins the
+   * checks of one load; it is never passed before a write.
    */
-  protect(url: string, folder: boolean, created: boolean): Promise<void>;
+  protect(url: string, folder: boolean, created: boolean, sweep?: OwnerOnlySweep): Promise<void>;
   verifyPrivateIndex?(): Promise<void>;
   /** Budget for reading the user's own Trips containers; exceeding it gives a partial notice. */
   loadBudget?: { maxPages?: number; timeoutMs?: number };
@@ -47,6 +49,8 @@ export interface StorePorts {
 export const DEFAULT_LOAD_BUDGET = { maxPages: 100, timeoutMs: 60_000 } as const;
 /** Scanned documents read and verified at once; the total number of requests is unchanged. */
 const SCAN_CONCURRENCY = 4;
+/** The user's own documents read at once when Trips opens. */
+const LOAD_CONCURRENCY = 8;
 const DOCUMENT_BYTES = 512 * 1024;
 
 function strongEtag(etag: string | null): boolean {
@@ -96,6 +100,35 @@ function definiteRefusal(error: unknown): boolean {
   if (error.code === "scope" || error.code === "unsupported") return true;
   return error.status !== null && error.status >= 400 && error.status < 500 && error.status !== 408;
 }
+/** Results keep the order of `items`; `run` handles its own failures. */
+async function mapLimited<T, U>(
+  items: readonly T[],
+  limit: number,
+  run: (item: T) => Promise<U>,
+): Promise<U[]> {
+  const results = new Array<U>(items.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const at = next++;
+      results[at] = await run(items[at] as T);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return results;
+}
+export interface TripsInitialiseOptions {
+  /**
+   * Return before the Type Index is updated. The outcome follows in `registration`; await
+   * `registered` for it.
+   */
+  deferRegistration?: boolean;
+  /**
+   * Also read the user's trips, beside the folder checks when both folders already exist. The
+   * snapshot is returned only once those checks have finished, and a failed check still rejects.
+   */
+  load?: boolean;
+}
 const documentOf = (id: string) => id.split("#")[0] as string;
 export function createTripsStore(ports: StorePorts) {
   const { storage, index, protect } = ports;
@@ -114,15 +147,21 @@ export function createTripsStore(ports: StorePorts) {
   /** Folders (by URL) that already existed and could not be verified owner-only. */
   const unprivate = new Set<string>();
   let registration: TripsRegistration = { status: "pending" };
+  let registered: Promise<TripsRegistration> | undefined;
   let manualExists = true;
-  async function folder(parent: string, name: string) {
-    const expected = new URL(`${name}/`, parent).href;
-    let url = expected;
-    let created: Awaited<ReturnType<StorageClient["create"]>> | undefined;
+  async function exists(url: string) {
     try {
-      await storage.head(expected);
+      await storage.head(url);
+      return true;
     } catch (error) {
       if (!(error instanceof StorageError) || error.code !== "not-found") throw error;
+      return false;
+    }
+  }
+  async function folder(parent: string, name: string, found: Promise<boolean>) {
+    let url = new URL(`${name}/`, parent).href;
+    let created: Awaited<ReturnType<StorageClient["create"]>> | undefined;
+    if (!(await found)) {
       created = await storage.create(parent, null, { name, kind: "container" });
       url = assertWithinPodScope(parent, created.url, { allowRoot: false });
     }
@@ -170,21 +209,39 @@ export function createTripsStore(ports: StorePorts) {
     }
     return registration;
   }
-  async function initialise() {
-    base = await folder(storage.root, "trips");
-    manual = new URL("reservations/", base).href;
+  async function initialise(options: TripsInitialiseOptions = {}) {
+    const trips = new URL("trips/", storage.root).href;
+    const reservations = new URL("reservations/", trips).href;
+    // Both folders exist on every reopen: look for them, and check them, side by side.
+    const found = exists(trips);
+    const manualFound = exists(reservations);
+    // Its failure is reported when the reservations folder is reached below.
+    manualFound.catch(() => undefined);
+    base = trips;
+    manual = reservations;
     manualExists = true;
-    if (unprivate.has(base)) {
+    let snapshot: TripSnapshot | undefined;
+    if ((await found) && (await manualFound)) {
+      const checks = Promise.all([
+        folder(storage.root, "trips", found),
+        folder(trips, "reservations", manualFound),
+      ]);
+      const early = options.load ? load() : undefined;
+      early?.catch(() => undefined);
+      await checks;
+      snapshot = await early;
+    } else {
+      base = await folder(storage.root, "trips", found);
+      manual = new URL("reservations/", base).href;
+      const present = manual === reservations ? manualFound : exists(manual);
       // Do not add folders inside one the user shares. An existing one is only verified.
-      try {
-        await storage.head(manual);
-        manual = await folder(base, "reservations");
-      } catch (error) {
-        if (!(error instanceof StorageError) || error.code !== "not-found") throw error;
-        manualExists = false;
-      }
-    } else manual = await folder(base, "reservations");
-    await register();
+      if (unprivate.has(base) && !(await present)) manualExists = false;
+      else manual = await folder(base, "reservations", present);
+      if (options.load) snapshot = await load();
+    }
+    registered = register();
+    if (!options.deferRegistration) await registered;
+    return snapshot;
   }
   async function read(url: string, signal?: AbortSignal, headers?: RequestInit["headers"]) {
     const scoped = assertWithinPodScope(storage.root, documentOf(url));
@@ -268,6 +325,7 @@ export function createTripsStore(ports: StorePorts) {
    */
   function trustCheck(signal: AbortSignal) {
     const containers = new Map<string, Promise<true | { error: unknown }>>();
+    const sweep = createOwnerOnlySweep();
     /** Resolves to `true`, or to the verification failure (any failure means "not trusted"). */
     const bounded = (check: Promise<void>) => {
       let onAbort = () => {};
@@ -289,7 +347,7 @@ export function createTripsStore(ports: StorePorts) {
     const container = async (url: string) => {
       let ok = containers.get(url);
       if (!ok) {
-        ok = bounded(protect(url, true, false));
+        ok = bounded(protect(url, true, false, sweep));
         containers.set(url, ok);
       }
       const outcome = await ok;
@@ -303,8 +361,11 @@ export function createTripsStore(ports: StorePorts) {
     const document = async (url: string) => {
       const parent = new URL(".", url).href;
       if (parent === base) return false;
-      if (!(await container(parent))) return false;
-      return (await bounded(protect(url, false, false))) === true;
+      const [folderPrivate, own] = await Promise.all([
+        container(parent),
+        bounded(protect(url, false, false, sweep)),
+      ]);
+      return folderPrivate && own === true;
     };
     return { container, document };
   }
@@ -313,44 +374,55 @@ export function createTripsStore(ports: StorePorts) {
       reservations: Reservation[] = [];
     const notice: ReadNotice = { skipped: 0, capped: false };
     const signal = AbortSignal.timeout(budget.timeoutMs);
-    const docs = new Set(
-      manualExists ? await documents(manual, notice, signal, Infinity, budget.maxPages) : [],
-    );
-    for (const url of await documents(base, notice, signal, Infinity, budget.maxPages)) {
-      try {
-        const { dataset, etag } = await read(url, signal);
-        const trip = parseTrip(`${url}#it`, dataset);
-        if (trip) {
-          trips.push({ ...trip, etag });
-          for (const id of trip.reservations) docs.add(documentOf(id));
-        } else notice.skipped++;
-      } catch {
-        notice.skipped++;
-        notice.capped ||= signal.aborted;
-      }
-    }
     const trust = trustCheck(signal);
     // An empty reservations/ has no document to trigger the check: its sharing state is still
     // refreshed on every load (cached, so a non-empty folder costs no second verification).
     // A timeout here drops nothing; the state stays as last verified.
-    if (manualExists) await trust.container(manual).catch(() => undefined);
-    for (const url of docs) {
+    const refreshed = manualExists ? trust.container(manual).catch(() => undefined) : undefined;
+    const [bookings, itineraries] = await Promise.all([
+      manualExists ? documents(manual, notice, signal, Infinity, budget.maxPages) : [],
+      documents(base, notice, signal, Infinity, budget.maxPages),
+    ]);
+    const docs = new Set(bookings);
+    const found = await mapLimited(itineraries, LOAD_CONCURRENCY, async (url) => {
+      try {
+        const { dataset, etag } = await read(url, signal);
+        const trip = parseTrip(`${url}#it`, dataset);
+        if (trip) return { ...trip, etag };
+        notice.skipped++;
+      } catch {
+        notice.skipped++;
+        notice.capped ||= signal.aborted;
+      }
+      return undefined;
+    });
+    for (const trip of found) {
+      if (!trip) continue;
+      trips.push(trip);
+      for (const id of trip.reservations) docs.add(documentOf(id));
+    }
+    const booked = await mapLimited([...docs], LOAD_CONCURRENCY, async (url) => {
       try {
         const scoped = assertWithinPodScope(storage.root, url);
-        const checked = await trust.document(scoped);
-        const { dataset, etag } = await read(scoped, signal);
+        const [checked, { dataset, etag }] = await Promise.all([
+          trust.document(scoped),
+          read(scoped, signal),
+        ]);
         const verified = trusted(scoped, etag, checked);
         const parsed = parseReservations(dataset, scoped, {
           manual: verified && isManualDocument(scoped),
           untrusted: !verified,
         });
-        reservations.push(...parsed);
         if (!parsed.length) notice.skipped++;
+        return parsed;
       } catch {
         notice.skipped++;
         notice.capped ||= signal.aborted;
+        return [];
       }
-    }
+    });
+    reservations.push(...booked.flat());
+    await refreshed;
     return { trips, reservations, notice };
   }
   async function saveTrip(trip: Trip): Promise<Trip> {
@@ -545,6 +617,10 @@ export function createTripsStore(ports: StorePorts) {
     get registration(): TripsRegistration {
       return registration;
     },
+    /** Settles with the outcome of the registration `initialise` started; never rejects. */
+    get registered(): Promise<TripsRegistration> {
+      return registered ?? Promise.resolve(registration);
+    },
     /** Folders that already existed, were left untouched and are not verified owner-only. */
     get sharedFolders(): string[] {
       return [...unprivate];
@@ -608,9 +684,9 @@ export async function openTripsStore(
     storage,
     index,
     verifyPrivateIndex,
-    protect: async (url, folder, created) => {
+    protect: async (url, folder, created, sweep) => {
       if (demo) return; // Explicit session fixture, never inferred from RDF.
-      await verified(url, folder, created);
+      await verified(url, folder, created, sweep);
     },
   });
 }
@@ -626,12 +702,18 @@ export function verifiedOwnerOnly(
   establish: (url: string, folder: boolean) => Promise<boolean>,
   acpDialect?: TripsAcpDialect,
 ): StorePorts["protect"] {
-  return async (url, folder, created) => {
+  return async (url, folder, created, sweep) => {
     if (created && !(await establish(url, folder)))
       throw new TripsPrivacyError("Could not establish owner-only Trips storage", "unestablished");
     if (
       !(
-        await checkOwnerOnly({ storage, url, ownerWebId: owner, ...(acpDialect && { acpDialect }) })
+        await checkOwnerOnly({
+          storage,
+          url,
+          ownerWebId: owner,
+          sweep,
+          ...(acpDialect && { acpDialect }),
+        })
       ).private
     )
       throw created

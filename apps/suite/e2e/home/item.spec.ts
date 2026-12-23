@@ -1,8 +1,9 @@
 // AUTHORED-BY Codex GPT-6
+
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
-import type { DemoPodSnapshot } from "../../src/lib/demo-pod/pod";
 import { seedDemoSession } from "../demo-session";
+import { savedSnapshot } from "../demo-storage";
 
 test.beforeEach(({ page }) => seedDemoSession(page));
 
@@ -24,30 +25,15 @@ async function accessible(page: Page) {
 }
 /** Read the durable demo pod, including the actual conditional-write validators. */
 async function resource(page: Page, url: string) {
-  return page.evaluate(async (url) => {
-    const db = await new Promise<IDBDatabase>((resolve, reject) => {
-      const request = indexedDB.open("solid-suite-demo", 1);
-      request.onsuccess = () => resolve(request.result);
-      request.onerror = () => reject(request.error);
-    });
-    try {
-      const stored = await new Promise<{ snapshot: DemoPodSnapshot }>((resolve, reject) => {
-        const request = db.transaction("pods").objectStore("pods").get("https://alice.demo.pod/");
-        request.onsuccess = () => resolve(request.result);
-        request.onerror = () => reject(request.error);
-      });
-      const found = stored.snapshot.resources.find(([key]) => key === url)?.[1];
-      return found
-        ? {
-            body: new TextDecoder().decode(found.body),
-            etag: found.etag,
-            contentType: found.contentType,
-          }
-        : null;
-    } finally {
-      db.close();
-    }
-  }, url);
+  const { resources } = await savedSnapshot(page);
+  const found = resources.find(([key]) => key === url)?.[1];
+  return found
+    ? {
+        body: new TextDecoder().decode(found.body),
+        etag: found.etag,
+        contentType: found.contentType,
+      }
+    : null;
 }
 
 test("scenario 3: contact detail, saved name, and a concurrent demo pod write", async ({

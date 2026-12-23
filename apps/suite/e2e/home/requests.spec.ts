@@ -6,10 +6,12 @@
 //   SUITE_TEST_CAPS='{"accessRequests":true,"grantExpiry":true}'  scenario 9 (expiring access)
 //   SUITE_TEST_CAPS='{"accessRequests":true}'                     scenario 9 (WAC: no expiry)
 //   SUITE_TEST_CAPS unset                                         scenario 10
+
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
 import { Parser } from "n3";
 import { seedDemoSession } from "../demo-session";
+import { savedSnapshot } from "../demo-storage";
 
 test.beforeEach(({ page }) => seedDemoSession(page));
 
@@ -55,32 +57,10 @@ async function accessible(page: Page) {
 
 /** Every stored document under `prefix` in the durable demo pod the page uses. */
 async function podDocuments(page: Page, prefix: string): Promise<[string, string][]> {
-  return page.evaluate(
-    async ({ root, prefix }) => {
-      const db = await new Promise<IDBDatabase>((resolve, reject) => {
-        const request = indexedDB.open("solid-suite-demo", 1);
-        request.onsuccess = () => resolve(request.result);
-        request.onerror = () => reject(request.error);
-      });
-      try {
-        const stored = await new Promise<{
-          snapshot: { resources: [string, { body: Uint8Array }][] };
-        }>((resolve, reject) => {
-          const request = db.transaction("pods").objectStore("pods").get(root);
-          request.onsuccess = () => resolve(request.result);
-          request.onerror = () => reject(request.error);
-        });
-        return stored.snapshot.resources
-          .filter(([id]) => id.startsWith(prefix))
-          .map(
-            ([id, resource]) => [id, new TextDecoder().decode(resource.body)] as [string, string],
-          );
-      } finally {
-        db.close();
-      }
-    },
-    { root: ROOT, prefix },
-  );
+  const { resources } = await savedSnapshot(page);
+  return resources
+    .filter(([id]) => id.startsWith(prefix))
+    .map(([id, resource]) => [id, new TextDecoder().decode(resource.body)]);
 }
 function objects(turtle: string, baseIRI: string, predicate: string): string[] {
   return new Parser({ baseIRI })

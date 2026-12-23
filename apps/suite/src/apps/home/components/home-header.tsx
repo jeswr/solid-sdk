@@ -51,6 +51,8 @@ export function HomeHeader({
 export interface HomePodProps {
   items: readonly DomainItem[];
   used: number | undefined;
+  /** The storage total is still being counted. */
+  measuring?: boolean;
   status: "loading" | "ready" | "error" | "offline";
   now: number;
   quota?: number;
@@ -71,7 +73,16 @@ function accessHeadline(access: HomeAccess | undefined): string {
 }
 
 /** How full the pod is and who can see into it. */
-export function HomePod({ items, used, status, now, quota, access, onRetry }: HomePodProps) {
+export function HomePod({
+  items,
+  used,
+  measuring = false,
+  status,
+  now,
+  quota,
+  access,
+  onRetry,
+}: HomePodProps) {
   const t = useT();
   const latest = sortItems(items.filter((item) => item.modified))[0];
   return (
@@ -96,7 +107,7 @@ export function HomePod({ items, used, status, now, quota, access, onRetry }: Ho
             ) : (
               <>
                 {used === undefined ? (
-                  <p>Storage usage unavailable</p>
+                  <p>{measuring ? "Checking storage usage…" : "Storage usage unavailable"}</p>
                 ) : (
                   <PodMeter used={used} {...(quota === undefined ? {} : { quota })} />
                 )}

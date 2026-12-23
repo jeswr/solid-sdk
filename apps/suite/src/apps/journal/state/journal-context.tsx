@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import { JournalPrivacyError, type JournalStore } from "@jeswr/solid-journal";
 import { toast } from "@jeswr/suite-ui";
@@ -10,6 +11,8 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
+import { lendFirstLoad } from "@/lib/lend-first-load";
+import { warnRegistrationFailed } from "@/lib/registration-notice";
 import type { PodSession } from "@/lib/session/pod-session";
 import { ensureSample } from "../demo/sample";
 import { openJournalData } from "../lib/data/store";
@@ -49,20 +52,37 @@ export function JournalProvider({
     let stop: (() => void) | undefined;
     let opening: JournalStore | undefined;
     void (async () => {
-      const store = await openJournalData(session);
-      opening = store;
-      await store.initialize();
+      const journal = await openJournalData(session);
+      const { store, take } = lendFirstLoad(journal, "list");
+      opening = journal;
+      await journal.initialize({ opening: true });
       await ensureSample(session, store);
       if (!live) return;
-      const controller = new JournalController(store, () =>
+      const controller = new JournalController(journal, () =>
         toast.error("Couldn't save your journal. Your words are kept here for retry."),
       );
-      setValue({ controller, store });
-      await controller.load();
+      setValue({ controller, store: journal });
+      // Registering only helps other apps find the journal, so it never holds up the entries.
+      void journal.register().then(
+        () => {
+          // Show the warning registration may have left on the store.
+          if (live && journal.registrationWarning) setValue({ controller, store: journal });
+        },
+        () => {
+          if (live) warnRegistrationFailed("Journal entries");
+        },
+      );
+      // The demo's sample check has just listed the journal; don't list it again. It reports no
+      // skipped entries, so a journal it could not list whole is read as usual.
+      await controller.load(
+        session.mode === "demo"
+          ? (options) => take().catch(() => journal.list(options))
+          : undefined,
+      );
       if (!live) return;
       stop = session.subscribe((url) => {
         if (
-          (url === session.storageUrl || url.startsWith(store.container)) &&
+          (url === session.storageUrl || url.startsWith(journal.container)) &&
           !controller.getSnapshot().saving
         )
           void controller.load();

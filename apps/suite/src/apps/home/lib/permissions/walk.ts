@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 // Bounded BFS ported from apps/access-manager/src/lib/storage-walk.ts; ACL resolution
 // ported from apps/access-manager/src/lib/acl.ts (readEffectiveAcl).
 import { RdfFetchError, SUPPORTED_RDF_MEDIA_TYPES } from "@jeswr/fetch-rdf";
@@ -83,6 +84,9 @@ export function readWacPolicy(
   return policy;
 }
 class BudgetError extends Error {}
+/** Visits whose requests travel together, and the most requests one visit can send early. */
+const WARM_VISITS = 24;
+const WARM_REQUESTS = 3;
 export interface LoadPermissionsOptions {
   fetch: typeof globalThis.fetch;
   storage: string;
@@ -190,8 +194,42 @@ export async function loadPermissions(
   const seen = new Set<string>();
   const start = options.resource ? assertWithinPodScope(storage, options.resource) : storage;
   const queue = [{ url: start, depth: 0, isContainer: start.endsWith("/") }];
-  for (const visit of queue) {
+  const contents = new Map<string, ReturnType<typeof readResource>>();
+  const readable = (visit: (typeof queue)[number], headers: Headers) =>
+    visit.isContainer ||
+    SUPPORTED_RDF_MEDIA_TYPES.some((type) => type === headers.get("content-type")?.split(";")[0]);
+  const once = (known: typeof contents, url: string) => {
+    let pending = known.get(url);
+    if (!pending) {
+      pending = readResource(scoped, url, signal);
+      pending.catch(() => {});
+      known.set(url, pending);
+    }
+    return pending;
+  };
+  /**
+   * Send the requests of one coming visit early: the resource's headers, then its content and
+   * its own policy. The loop takes the same answers in its own order, so findings, failures and
+   * their order stay those of one visit at a time.
+   */
+  const warm = async (visit: (typeof queue)[number]) => {
+    try {
+      const { ok, headers } = await scoped(visit.url, { method: "HEAD" });
+      if (ok && readable(visit, headers)) once(contents, visit.url);
+      once(aclDocuments, aclLink(headers, visit.url) ?? `${visit.url}.acl`);
+    } catch {
+      // The loop meets the same failure and reports it.
+    }
+  };
+  let warmed = 0;
+  for (const [position, visit] of queue.entries()) {
     if (exhausted) break;
+    // Close to the request limit, go one by one: what is left goes to the visits in order.
+    if (position >= warmed && maxRequests - requests >= WARM_VISITS * WARM_REQUESTS) {
+      const coming = queue.slice(position, position + WARM_VISITS);
+      warmed = position + coming.length;
+      for (const next of coming) if (!seen.has(next.url)) void warm(next);
+    }
     if (seen.has(visit.url)) continue;
     seen.add(visit.url);
     const inspection = await inspect(visit.url);
@@ -199,11 +237,9 @@ export async function loadPermissions(
     // Content is only needed for classification and discovering children. Its
     // failure must not hide an independently readable access-control document.
     try {
-      const rdf = SUPPORTED_RDF_MEDIA_TYPES.some(
-        (type) => type === headers.get("content-type")?.split(";")[0],
-      );
-      if (inspection.readable && (visit.isContainer || rdf)) {
-        const resource = await readResource(scoped, visit.url, signal);
+      if (inspection.readable && readable(visit, headers)) {
+        const resource = await once(contents, visit.url);
+        contents.delete(visit.url);
         const primary = primarySubject(resource.dataset, visit.url);
         if (!classes.get(visit.url)?.dataType && primary)
           classes.set(visit.url, classifySubject(primary, options.webId));
@@ -239,12 +275,7 @@ export async function loadPermissions(
         if (acpHeaders(headers) && !aclLink(headers, current)) throw new UnsupportedAccessError();
         let document: Awaited<ReturnType<typeof readResource>>;
         try {
-          let pending = aclDocuments.get(endpoint);
-          if (!pending) {
-            pending = readResource(scoped, endpoint, signal);
-            aclDocuments.set(endpoint, pending);
-          }
-          document = await pending;
+          document = await once(aclDocuments, endpoint);
         } catch (error) {
           if (error instanceof RdfFetchError && error.status === 404) {
             current = parent(current, storage);

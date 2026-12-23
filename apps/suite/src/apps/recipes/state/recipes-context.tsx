@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import { openRecipeStore, RecipePrivacyError } from "@jeswr/solid-recipe";
 import { StorageError } from "@jeswr/storage-client";
@@ -12,6 +13,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
+import { lendFirstLoad } from "@/lib/lend-first-load";
 import type { PodSession } from "@/lib/session/pod-session";
 import { ensureSample } from "../demo/sample";
 import { createRecipeState, type RecipeState } from "./recipe-state";
@@ -36,17 +38,21 @@ export function RecipesProvider({
     setError(false);
     void openRecipeStore({
       ...session,
+      deferRegistration: true,
       ...(session.mode === "demo" ? { protocol: "solid" as const } : {}),
     })
-      .then(async (store) => {
+      .then(async (recipes) => {
         if (!live) return;
+        const { store, take } = lendFirstLoad(recipes, "list");
         await ensureSample(session, store);
         if (!live) return;
-        if (store.registrationError)
-          toast.error(
-            "Recipes work, but your pod's Type Index could not be updated. Reopen Recipes to try again.",
-          );
-        opened = createRecipeState(store, (error) => {
+        void Promise.resolve(recipes.registration).then(() => {
+          if (live && recipes.registrationError)
+            toast.error(
+              "Recipes work, but your pod's Type Index could not be updated. Reopen Recipes to try again.",
+            );
+        });
+        opened = createRecipeState(recipes, (error) => {
           if (error instanceof RecipePrivacyError) toast.error(error.message);
           else if (error instanceof StorageError && error.code === "precondition-failed")
             toast.error("This recipe changed. Reload it and reopen the editor before saving.");
@@ -56,7 +62,7 @@ export function RecipesProvider({
         stop = session.subscribe(() => {
           void opened?.refresh();
         });
-        await opened.refresh();
+        await opened.refresh(take);
       })
       .catch(() => {
         if (live) setError(true);
