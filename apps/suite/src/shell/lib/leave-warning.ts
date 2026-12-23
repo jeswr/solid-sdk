@@ -17,3 +17,20 @@ export function warnBeforeLeaving(unsaved: () => boolean = () => true): () => vo
 }
 
 export const leavingNeedsWarning = () => [...holders.values()].some((unsaved) => unsaved());
+
+let ask: ((go: () => void) => void) | undefined;
+
+/** The phone app shows the question itself. Returns the release. */
+export function answerLeaving(question: (go: () => void) => void): () => void {
+  ask = question;
+  return () => {
+    if (ask === question) ask = undefined;
+  };
+}
+
+/** Moves within the app: at once, after the app's own question, or by a load that asks. */
+export function leaveBy(go: () => void, load: () => void): void {
+  if (!leavingNeedsWarning()) go();
+  else if (ask) ask(go);
+  else load();
+}

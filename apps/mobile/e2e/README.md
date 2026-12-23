@@ -352,11 +352,10 @@ Scenarios 15 to 17 cover intent deep links and notification taps (sst-gths).
    refusals come from the native sub-frame 403 and media-only MIME filter alone.
 10. **Offline cold start** (before sign-in). Remove the 8443 reverse (confirmed absent from
     `adb reverse --list`), enable airplane mode (confirmed by `airplane_mode_on`), clear the
-    app's data and launch it. From `/` the bundle must reach the native entry, `/drive/my/`
-    (the native build's `/` redirects there; see `apps/suite/scripts/build-native.mjs`), and
-    render its signed-out state with a link to `/signin` and the spec's "You're offline. Connect
-    to sign in." copy. The driver then loads `/signin`, which must show the WebID sign-in card
-    (its form present) and the same offline copy, with no update screen and no CSP violation.
+    app's data and launch it. From `/` the bundle must open `/signin` by itself
+    (`apps/suite/src/shell/phone/entry.tsx`) and show the WebID sign-in card (its form present)
+    and the spec's "You're offline. Connect to sign in." copy, with no update screen and no CSP
+    violation.
     The WebView must report `navigator.onLine === false`, and `no-cors` fetches of
     `https://example.com/` and the pod origin must both fail. The driver then turns airplane
     mode off, restores the reverse and returns to `/signin` before sign-in.

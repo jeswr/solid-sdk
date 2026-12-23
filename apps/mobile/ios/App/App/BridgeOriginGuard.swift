@@ -1,6 +1,7 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY GPT-5.6 Codex
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 import WebKit
 
 /// Wraps Capacitor's `bridge` script-message handler: Capacitor does not check which frame sent a
@@ -93,5 +94,19 @@ final class UIDelegateOriginGuard: NSObject, WKUIDelegate {
         } else {
             completionHandler(nil)
         }
+    }
+
+    /// Capacitor grants every camera and microphone request from any frame. Now that Info.plist has
+    /// usage strings (for the system camera behind a file picker), iOS would honour that, so only
+    /// the suite's own page may ask, and the person is asked each time.
+    static func capture(isMainFrame: Bool, origin: SuiteOrigin?, allowed: SuiteOrigin) -> WKPermissionDecision {
+        return BridgeOriginGuard.allows(isMainFrame: isMainFrame, origin: origin, allowed: allowed) ? .prompt : .deny
+    }
+
+    func webView(_ webView: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin,
+                 initiatedByFrame frame: WKFrameInfo, type: WKMediaCaptureType,
+                 decisionHandler: @escaping (WKPermissionDecision) -> Void) {
+        decisionHandler(Self.capture(isMainFrame: frame.isMainFrame, origin: SuiteOrigin(securityOrigin: origin),
+                                     allowed: allowed))
     }
 }

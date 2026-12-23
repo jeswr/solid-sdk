@@ -70,6 +70,9 @@ function bundledConfig(env: MobileEnv): CapacitorConfig {
     },
     ios: {
       ...remote.ios,
+      // The export draws under the system bars and adds the insets itself (suite phone.css); the
+      // web view must not add them a second time.
+      contentInset: "never",
       // App-bound domains name remote hosts; the local scheme needs none (E6).
       limitsNavigationsToAppBoundDomains: false,
       webContentsDebuggingEnabled: debug,
