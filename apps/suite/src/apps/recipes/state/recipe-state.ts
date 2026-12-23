@@ -40,6 +40,18 @@ export interface SaveOptions {
   onFailed?: (() => void) | undefined;
 }
 
+/** A week with some days changed. A cleared day is left out, not kept as an empty value. */
+function changeDays(plan: PlanRecord["data"], changes: DayChanges): PlanRecord["data"] {
+  const next = { ...plan };
+  for (const day of DAYS) {
+    if (!(day in changes)) continue;
+    const subject = changes[day];
+    if (subject === undefined) delete next[day];
+    else next[day] = subject;
+  }
+  return next;
+}
+
 /** Recipe-specific serial queue: failed intents leave the confirmed baseline intact. */
 export function createRecipeState(store: RecipeStore, onError: (error: unknown) => void) {
   let confirmed: Content = { recipes: [], plans: [] };
@@ -208,16 +220,18 @@ export function createRecipeState(store: RecipeStore, onError: (error: unknown) 
     /** Delete a recipe, take it out of every meal plan and remove its picture. */
     remove(url: string, onSaved?: () => void) {
       const without = (value: Content) => value.recipes.filter((item) => item.url !== url);
-      const cleared = (plan: PlanRecord): DayChanges | undefined => {
+      const cleared = (plan: PlanRecord): PlanRecord["data"] | undefined => {
         const days = DAYS.filter((day) => plan.data[day] === recipeSubject(url));
-        return days.length ? Object.fromEntries(days.map((day) => [day, undefined])) : undefined;
+        return days.length
+          ? changeDays(plan.data, Object.fromEntries(days.map((day) => [day, undefined])))
+          : undefined;
       };
       enqueue({
         onSaved,
         apply: (value) => ({
           ...value,
           recipes: without(value),
-          plans: value.plans.map((plan) => ({ ...plan, data: { ...plan.data, ...cleared(plan) } })),
+          plans: value.plans.map((plan) => ({ ...plan, data: cleared(plan) ?? plan.data })),
         }),
         async run(value) {
           const original = value.recipes.find((item) => item.url === url);
@@ -227,11 +241,7 @@ export function createRecipeState(store: RecipeStore, onError: (error: unknown) 
           for (const plan of value.plans) {
             const changes = cleared(plan);
             // The recipe is gone whatever happens here; a plan that can't be saved shows a gap.
-            plans.push(
-              changes
-                ? await store.savePlan({ ...plan.data, ...changes }, plan).catch(() => plan)
-                : plan,
-            );
+            plans.push(changes ? await store.savePlan(changes, plan).catch(() => plan) : plan);
           }
           const recipes = without(value);
           await tidyPicture(original.data.image, recipes);
@@ -244,7 +254,7 @@ export function createRecipeState(store: RecipeStore, onError: (error: unknown) 
       const patch = (plan?: PlanRecord): PlanRecord => ({
         url: plan?.url ?? `local:plan:${week}`,
         etag: plan?.etag ?? "",
-        data: { ...plan?.data, name: week, ...changes },
+        data: changeDays({ ...plan?.data, name: week }, changes),
       });
       const replace = (value: Content, next: PlanRecord): Content => ({
         ...value,
