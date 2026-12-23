@@ -90,8 +90,8 @@ export function sourceLine(item: PodItem, clock: Clock, meant?: PodOccurrence): 
       case "place":
         return [shortWhen(meant?.start, clock), item.location ?? firstLine(item.text)];
       case "sheet":
-        // The first row that says something, not the name of the table it is in.
-        return [firstLine(item.text?.split("\n").find((line) => line.includes(": ")) ?? item.text)];
+        // Its first words are the name of a table, or a row that the answer is not about.
+        return ["Spreadsheet"];
       case "journal":
       case "media":
         return [shortWhen(item.date, clock, false), firstLine(item.text) || item.location];
