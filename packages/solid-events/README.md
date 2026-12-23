@@ -90,6 +90,26 @@ After publication, Events checks that the active grants cover the intended audie
 Revocation unlinks policies and may leave detached definitions. Events checks active grants for
 withdrawal and separately verifies the parent. If the scope reader cannot distinguish existing
 Append from inherited Append after a prior revocation, reshare refuses before changing access.
+
+`addInvitees(invitation, guests)` and `removeInvitee(invitation, webId)` change who is invited after
+creation. Both are organiser-only and judged from the stored invitation (`cache: "no-store"`, ETag must
+match); neither rewrites the invitation document. Adding saves the new InviteAction records first, so nobody
+has access without being on the guest list, then grants exactly the new WebIDs what publishing grants
+(Read on the invitation, Append on `rsvps/` while it is scheduled, inherited Read for a visible guest list)
+and verifies it; nobody else's access is renewed. If anything fails, or the invitation changed meanwhile,
+only the new guests' access is withdrawn and confirmed gone and their records are removed again. Removing
+withdraws and confirms first, deletes the record, then withdraws once more in case an overlapping `reshare`
+read the old list. Failures throw `InviteesError` (`operation`, `accessWithdrawn`; when it is false, the
+person stays on the guest list so a later removal or `unshare` still covers them). Drafts change records
+only. A link invitation keeps its public access: named guests there are a list, not an audience. Replies a
+removed guest sent are kept.
+
+`remove(invitation)` deletes a private draft or a cancelled invitation with its replies, guest list and Type
+Index entry. Anything else is refused, as is a folder that holds other files. A cancelled invitation that is
+still shared is first withdrawn as `unshare` does (`UnshareError` if that can't be confirmed, and nothing is
+deleted). The invitation document goes last and conditionally, so a deletion that stops half way still shows
+the invitation and can be repeated.
+
 Policy checks, content writes and grant changes are separate requests. No check locks an ancestor.
 
 The explicit `demo: true` adapter ignores any supplied client and requires the in-browser fixture's
@@ -204,8 +224,6 @@ The first cut has no durable outbox and cannot guarantee writes after browser te
 
 ## Deferred
 
-- Add to calendar: needs extraction: calendar ics writer. No shared ICS writer was found in packages;
-  solid-dav-bridge supplies a parser, not a writer. `eventToIcs` is deferred with the UI action.
 - All-day date/dateTime choice: generator closed admission rejects sh:or.
 - Audience changes and reopening cancelled/postponed replies.
 - ESS ACP and LWS sharing, own-pod authorship verification and cross-device anonymous receipts.
@@ -216,5 +234,7 @@ The first cut has no durable outbox and cannot guarantee writes after browser te
 - Co-hosts.
 - Comments thread.
 
-Invitee notification delivery is available through pod-access/notify as an explicit organiser action.
+Invitee notification delivery is available through pod-access/notify as an explicit organiser action. The
+Offer names the invitation's address and says "You're invited to an event"; it leaves out the event's name and
+date, because other people may be able to read an inbox. The recipient sees those by opening the invitation.
 Before merging, the lead must arrange the code-quality process's Claude review of this new package.

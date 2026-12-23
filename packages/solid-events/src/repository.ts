@@ -34,6 +34,7 @@ import {
   preflightAccess,
   publishAccess,
   revokeAccess,
+  revokeGuests,
   sealNewResource,
   sharing,
   withdrawReplyRead,
@@ -188,6 +189,27 @@ export class UnshareError extends Error {
     this.name = "UnshareError";
     this.sharingWithdrawn = sharingWithdrawn;
     this.drafted = drafted;
+  }
+}
+/** Changing who is invited failed. `accessWithdrawn` is false when a guest who should have no
+ * access may still have it, which the message tells the organiser to check. */
+export class InviteesError extends Error {
+  readonly operation: "add" | "remove";
+  readonly accessWithdrawn: boolean;
+  constructor(operation: "add" | "remove", accessWithdrawn: boolean, cause: unknown) {
+    super(
+      operation === "add"
+        ? accessWithdrawn
+          ? "Couldn't invite these people. They have no access to the invitation. Try again."
+          : "Couldn't invite these people, and couldn't confirm that they have no access. Check the invitation's sharing settings."
+        : accessWithdrawn
+          ? "Their access was withdrawn, but they couldn't be taken off the guest list. Try again."
+          : "Couldn't confirm that their access was withdrawn, so they are still on the guest list. Try again.",
+      { cause },
+    );
+    this.name = "InviteesError";
+    this.operation = operation;
+    this.accessWithdrawn = accessWithdrawn;
   }
 }
 export interface EventsRepositoryOptions {
@@ -599,6 +621,12 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
     return readInvitation(fetch, files[0].url);
   }
   async function readInvitees(eventUrl: string, storage: StorageClient): Promise<InviteeData[]> {
+    return (await inviteeRecords(eventUrl, storage)).map(({ guest }) => guest);
+  }
+  async function inviteeRecords(
+    eventUrl: string,
+    storage: StorageClient,
+  ): Promise<{ url: string; guest: InviteeData }[]> {
     const container = assertWithinPodScope(base, new URL("invitees/", eventUrl).href);
     const verify =
       model === "acp"
@@ -607,16 +635,48 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
     await verify?.(container);
     const members = await readContainerMembers(fetch, container, { scope: base });
     if (!members) return [];
-    const result: InviteeData[] = [];
+    const result: { url: string; guest: InviteeData }[] = [];
     for (const { url } of members) {
       if (url.endsWith(".ttl")) {
         await verify?.(url);
         const read = await fetchRdf(url, { fetch });
         const guest = entities.Invitee.parse(url, read.dataset);
-        if (guest?.event === entities.Event.subject(eventUrl)) result.push(guest);
+        if (guest?.event === entities.Event.subject(eventUrl)) result.push({ url, guest });
       }
     }
     return result;
+  }
+  // Never a copy the browser HTTP cache kept: a stale `published` body must not widen a draft.
+  const fresh: typeof globalThis.fetch = (input, init) =>
+    fetch(input, { ...init, cache: "no-store" });
+  /** The stored invitation behind the caller's snapshot. Sharing decisions are made from what is
+   * stored, never the snapshot, and refused when it has changed since. */
+  async function judged(existing: Invitation, action: string) {
+    existing = { ...existing };
+    assertWithinPodScope(base, existing.url);
+    if (existing.organizer !== owner)
+      throw new TypeError(`Only the organiser can ${action} this invitation`);
+    if (!existing.etag) throw new Error(`A version is required to ${action} this invitation`);
+    const client = await getClient();
+    const stored = await readInvitation(fresh, existing.url);
+    if (stored.etag !== existing.etag)
+      throw new StorageError("precondition-failed", {
+        url: existing.url,
+        method: "PUT",
+        status: 412,
+      });
+    if (stored.organizer !== owner)
+      throw new TypeError(`Only the organiser can ${action} this invitation`);
+    return { ...client, stored };
+  }
+  async function discard(storage: StorageClient, url: string, recursive = false) {
+    try {
+      const { etag } = await storage.head(url);
+      if (!etag) throw new Error("A version is required to delete this");
+      await storage.delete(url, { ifMatch: etag, recursive });
+    } catch (error) {
+      if (!(error instanceof StorageError) || error.code !== "not-found") throw error;
+    }
   }
   return {
     base,
@@ -796,25 +856,7 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
     /** Share a published invitation again, e.g. after a failed publication could not restore its
      * private draft state. Explicit and organiser-only: an edit never widens a published invitation. */
     async reshare(existing: Invitation): Promise<Invitation> {
-      existing = { ...existing };
-      assertWithinPodScope(base, existing.url);
-      if (existing.organizer !== owner)
-        throw new TypeError("Only the organiser can share this invitation");
-      if (!existing.etag) throw new Error("A version is required to share this invitation");
-      const { storage } = await getClient();
-      // Decide from the stored invitation, never the caller's snapshot, and never from a copy
-      // the browser HTTP cache kept: a stale `published` body must not widen a restored draft.
-      const fresh: typeof globalThis.fetch = (input, init) =>
-        fetch(input, { ...init, cache: "no-store" });
-      const stored = await readInvitation(fresh, existing.url);
-      if (stored.etag !== existing.etag)
-        throw new StorageError("precondition-failed", {
-          url: existing.url,
-          method: "PUT",
-          status: 412,
-        });
-      if (stored.organizer !== owner)
-        throw new TypeError("Only the organiser can share this invitation");
+      const { storage, stored } = await judged(existing, "share");
       if (stored.publication !== "published")
         throw new Error("Only a published invitation can be shared again");
       const invitees = await readInvitees(stored.url, storage);
@@ -836,23 +878,7 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
      * access and confirm it is gone, then record the invitation as a private draft. Explicit and
      * organiser-only, judged from the stored invitation. A draft can be published again later. */
     async unshare(existing: Invitation): Promise<Invitation> {
-      existing = { ...existing };
-      assertWithinPodScope(base, existing.url);
-      if (existing.organizer !== owner)
-        throw new TypeError("Only the organiser can stop sharing this invitation");
-      if (!existing.etag) throw new Error("A version is required to stop sharing this invitation");
-      const { storage } = await getClient();
-      const fresh: typeof globalThis.fetch = (input, init) =>
-        fetch(input, { ...init, cache: "no-store" });
-      const stored = await readInvitation(fresh, existing.url);
-      if (stored.etag !== existing.etag)
-        throw new StorageError("precondition-failed", {
-          url: existing.url,
-          method: "PUT",
-          status: 412,
-        });
-      if (stored.organizer !== owner)
-        throw new TypeError("Only the organiser can stop sharing this invitation");
+      const { storage, stored } = await judged(existing, "stop sharing");
       if (stored.publication !== "published") throw new Error("This invitation isn't shared");
       const { url, etag, ...data } = stored;
       // Narrow first: once access is confirmed withdrawn, a failed state write only leaves an
@@ -883,10 +909,140 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
       return readInvitation(fetch, url);
     },
     invitees: async (event: Invitation) => readInvitees(event.url, (await getClient()).storage),
+    /** Invite more people after creation. Their records are saved first, so nobody ever has access
+     * without being on the guest list. On a published invitation for named guests, exactly the new
+     * people are then given what publishing gives; nobody else's access is renewed or changed.
+     * If that fails, their access is withdrawn and their records are removed again. */
+    async addInvitees(
+      existing: Invitation,
+      guests: readonly InviteeData[],
+    ): Promise<InviteeData[]> {
+      guests = guests.map((guest) => ({ ...guest }));
+      const { storage, stored } = await judged(existing, "invite people to");
+      const { url } = stored;
+      const known = await readInvitees(url, storage);
+      const taken = new Set([owner, ...known.map((guest) => guest.webId)]);
+      const added = guests
+        .filter((guest) => !guest.webId || (!taken.has(guest.webId) && taken.add(guest.webId)))
+        .map((guest) => ({ ...guest, event: entities.Event.subject(url) }));
+      if (!added.length) return known;
+      for (const guest of added) validateInvitee(guest);
+      const sharing = stored.publication === "published" && stored.visibility === "invitees";
+      if (sharing) await preflightAccess(storage, session, url, stored, acpDialect, known);
+      const folder = await container(storage, new URL(".", url).href, "invitees");
+      const saved: string[] = [];
+      const all = [...known, ...added];
+      try {
+        for (const guest of added)
+          saved.push(
+            (
+              await createDocument(storage, folder, `guest-${crypto.randomUUID()}.ttl`, (at) =>
+                entities.Invitee.serialize(at, guest),
+              )
+            ).url,
+          );
+        if (sharing) {
+          await publishAccess(storage, url, stored, all, acpDialect, added);
+          // An edit that overlapped (stop sharing, cancel) decides over this one.
+          const again = await readInvitation(fresh, url);
+          if (again.etag !== stored.etag)
+            throw new StorageError("precondition-failed", { url, method: "PUT", status: 412 });
+        }
+      } catch (cause) {
+        const webIds = added.flatMap((guest) => (guest.webId ? [guest.webId] : []));
+        try {
+          if (sharing) await revokeGuests(storage, url, owner, webIds, acpDialect);
+        } catch {
+          // Their records stay, so stopping sharing or removing them still covers them.
+          throw new InviteesError("add", false, cause);
+        }
+        for (const guest of saved) await discard(storage, guest).catch(() => undefined);
+        throw new InviteesError("add", true, cause);
+      }
+      return all;
+    },
+    /** Take someone off the guest list. Their access is withdrawn and confirmed gone before the
+     * record is deleted, and withdrawn once more afterwards, because a reshare that read the list
+     * before the deletion may have granted it again. On a link invitation only the record goes:
+     * anyone with the link can still open it. Replies they sent are kept. */
+    async removeInvitee(existing: Invitation, webId: string): Promise<InviteeData[]> {
+      const { storage, stored } = await judged(existing, "remove people from");
+      const { url } = stored;
+      if (webId === owner) throw new TypeError("The organiser can't be removed");
+      const sharing = stored.publication === "published" && stored.visibility === "invitees";
+      const withdraw = () =>
+        sharing ? revokeGuests(storage, url, owner, [webId], acpDialect) : Promise.resolve();
+      const records = await inviteeRecords(url, storage);
+      try {
+        if (sharing) await preflightAccess(storage, session, url, stored, acpDialect);
+        await withdraw();
+      } catch (cause) {
+        throw new InviteesError("remove", false, cause);
+      }
+      try {
+        for (const record of records)
+          if (record.guest.webId === webId) await discard(storage, record.url);
+      } catch (cause) {
+        throw new InviteesError("remove", true, cause);
+      }
+      try {
+        await withdraw();
+      } catch (cause) {
+        throw new InviteesError("remove", false, cause);
+      }
+      return records.map(({ guest }) => guest).filter((guest) => guest.webId !== webId);
+    },
+    /** Delete a private draft or a cancelled invitation, with its replies and guest list. A
+     * cancelled one that is still shared is unshared first. The invitation document goes last, so
+     * a deletion that stops half way still shows it and can be repeated. */
+    async remove(existing: Invitation): Promise<void> {
+      const { storage, features, stored } = await judged(existing, "delete");
+      const { url, etag, ...data } = stored;
+      if (data.publication === "published" && data.eventStatus !== EVENT_STATUS.cancelled)
+        throw new Error("Cancel this event or stop sharing it before deleting it");
+      const folder = new URL(".", url).href;
+      const parts = [new URL("rsvps/", url).href, new URL("invitees/", url).href];
+      const members = (await readContainerMembers(fetch, folder, { scope: base })) ?? [];
+      if (
+        members.some(
+          (member) =>
+            member.url !== url && !parts.includes(member.url) && !/\.ac[lr]$/.test(member.url),
+        )
+      )
+        throw new Error("This event's folder holds other files, so it wasn't deleted");
+      if (data.publication === "published")
+        try {
+          const invitees = await readInvitees(url, storage);
+          await preflightAccess(storage, session, url, data, acpDialect);
+          await revokeAccess(storage, url, data, invitees, acpDialect);
+        } catch (cause) {
+          throw new UnshareError(false, cause);
+        }
+      for (const part of parts) await discard(storage, part, true);
+      await storage.delete(url, { ifMatch: etag as string });
+      // Nothing is left to show or to find: tidying up is best effort.
+      await discard(storage, folder).catch(() => undefined);
+      try {
+        await createTypeIndex({ storage, features, profile: owner, fetch }).unregister(
+          entities.Event.typeIri,
+          { instance: url },
+          { index: "private" },
+        );
+      } catch {
+        // A leftover hint names nothing that can be read.
+      }
+    },
     async notify(event: Invitation, webIds: readonly string[]) {
       const notify = createNotify({ fetch: options.fetch, webId: owner });
       return Promise.all(
-        webIds.map((webId) => notify(webId, { ...roomInvitation(event.url), actor: owner })),
+        // No name or date: an inbox can be readable by others, and the invitation says them.
+        webIds.map((webId) =>
+          notify(webId, {
+            ...roomInvitation(event.url),
+            summary: "You're invited to an event",
+            actor: owner,
+          }),
+        ),
       );
     },
   };

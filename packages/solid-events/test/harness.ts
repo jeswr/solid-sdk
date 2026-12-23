@@ -116,13 +116,17 @@ export function harness(owner = OWNER, model: "wac" | "acp" = "wac", rel = "acl"
   const register: Mock<(...args: unknown[]) => Promise<unknown>> = vi
     .fn()
     .mockResolvedValue(undefined);
-  vi.mocked(createTypeIndex).mockReturnValue({ register } as unknown as ReturnType<
+  const unregister: Mock<(...args: unknown[]) => Promise<unknown>> = vi
+    .fn()
+    .mockResolvedValue(undefined);
+  vi.mocked(createTypeIndex).mockReturnValue({ register, unregister } as unknown as ReturnType<
     typeof createTypeIndex
   >);
   return {
     storage,
     fetch,
     register,
+    unregister,
     repository: createEventsRepository({ fetch, storageRoot: ROOT, owner }),
   };
 }

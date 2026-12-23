@@ -226,10 +226,14 @@ function checkAudience(
   audience: readonly Agent[],
   replies: boolean,
   phase: "before" | "after",
+  /** Whose grants must be there afterwards; all of the audience unless only some were added. */
+  granted: readonly Agent[] = audience,
 ) {
   const read = !replies || guestListAvailable(event);
   const append = replies && event.eventStatus === EVENT_STATUS.scheduled;
-  const invited = new Set(audience.map((agent) => (typeof agent === "string" ? agent : null)));
+  const keys = (agents: readonly Agent[]) =>
+    new Set(agents.map((agent) => (typeof agent === "string" ? agent : null)));
+  const invited = keys(audience);
   const readers = new Set<string | null>();
   const appenders = new Set<string | null>();
   for (const { agent, modes, id } of grants) {
@@ -244,7 +248,7 @@ function checkAudience(
   }
   if (
     phase === "after" &&
-    ((read && readers.size !== invited.size) || (append && appenders.size !== invited.size))
+    [...keys(granted)].some((key) => (read && !readers.has(key)) || (append && !appenders.has(key)))
   )
     throw new Error("Cannot confirm all invitation grants");
 }
@@ -257,6 +261,7 @@ async function assertReplyAccess(
   replies: string,
   event: EventData,
   audience: readonly Agent[],
+  granted: readonly Agent[],
 ): Promise<void> {
   const grants = await access.grants(replies);
   if (access.model() === "acp") {
@@ -267,6 +272,7 @@ async function assertReplyAccess(
       audience,
       true,
       "after",
+      granted,
     );
   }
   const readers = new Set(
@@ -290,18 +296,22 @@ async function assertReplyAccess(
  * The public (a link invitation) never gets Read on the reply container or its replies, and a
  * guest list is never served from raw replies to link holders. Named invitees get inherited
  * Read for a visible guest list; Append is never inherited by replies.
- * Callers must have committed the published state first and revoke on failure. */
+ * Callers must have committed the published state first and revoke on failure.
+ * `added`: grant only these invitees, who must be among `invitees`; nobody else's access is
+ * renewed, and the rest of the list only says whose existing access is expected. */
 export async function publishAccess(
   storage: StorageClient,
   eventUrl: string,
   event: EventData,
   invitees: readonly InviteeData[],
   acpDialect?: AcpDialect,
+  added: readonly InviteeData[] = invitees,
 ): Promise<void> {
   const access = sharing(storage, acpDialect);
   const audience = audienceOf(event, invitees);
+  const granted = audienceOf(event, added);
   const replies = new URL("rsvps/", eventUrl).href;
-  for (const agent of audience) {
+  for (const agent of granted) {
     // Configure reply access before exposing the invitation.
     if (event.eventStatus === EVENT_STATUS.scheduled)
       await access.share(replies, { agent, modes: ["append"] }, {});
@@ -309,7 +319,7 @@ export async function publishAccess(
       await access.share(replies, { agent, modes: ["read"] }, { inherit: true });
     await access.share(eventUrl, { agent, modes: ["read"] }, {});
   }
-  await assertReplyAccess(access, replies, event, audience);
+  await assertReplyAccess(access, replies, event, audience, granted);
   if (access.model() === "acp") {
     const grants = await access.grants(eventUrl);
     requireOrganizer(grants, event.organizer);
@@ -319,6 +329,7 @@ export async function publishAccess(
       audience,
       false,
       "after",
+      granted,
     );
     await confirmParent(storage, eventUrl, event.organizer, acpDialect);
   }
@@ -358,6 +369,37 @@ export async function revokeAccess(
       throw new Error("Couldn't confirm that sharing was withdrawn");
   }
   if (access.model() === "acp") await confirmParent(storage, eventUrl, event.organizer, acpDialect);
+}
+
+/** Withdraw some named guests from an invitation that stays shared with everyone else, then
+ * re-read both documents to confirm that none of them has access left. The organiser and every
+ * other agent keep theirs: on ACP a policy that also covers anyone else is left alone, so the
+ * confirmation fails instead of taking their access too. */
+export async function revokeGuests(
+  storage: StorageClient,
+  eventUrl: string,
+  owner: string,
+  webIds: readonly string[],
+  acpDialect?: AcpDialect,
+): Promise<void> {
+  const access = sharing(storage, acpDialect);
+  const acp = access.model() === "acp";
+  const leaving = new Set(webIds.filter((webId) => webId !== owner));
+  const left = ({ agent }: AccessGrant) => typeof agent === "string" && leaving.has(agent);
+  const targets = [eventUrl, new URL("rsvps/", eventUrl).href];
+  for (const url of targets) {
+    if (acp) {
+      const grants = await access.grants(url).catch(() => []);
+      const kept = new Set(grants.filter((grant) => !left(grant)).map((grant) => grant.id));
+      for (const id of new Set(grants.filter(left).map((grant) => grant.id)))
+        if (id && !kept.has(id)) await access.revoke(url, id).catch(() => undefined);
+    } else for (const webId of leaving) await access.revoke(url, webId).catch(() => undefined);
+  }
+  for (const url of targets) {
+    const grants = await access.grants(url);
+    if (acp) requireOrganizer(grants, owner);
+    if (grants.some(left)) throw new Error("Couldn't confirm that access was withdrawn");
+  }
 }
 
 async function confirmParent(

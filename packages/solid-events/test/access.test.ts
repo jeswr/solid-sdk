@@ -17,6 +17,7 @@ import {
   closeReplies,
   publishAccess,
   revokeAccess,
+  revokeGuests,
   sealNewResource,
   withdrawReplyRead,
 } from "../src/access.js";
@@ -342,6 +343,26 @@ describe("revokeAccess", () => {
     expect(access.revoke.mock.calls).toEqual([
       [eventUrl, "#safe"],
       [replies, "#safe"],
+    ]);
+  });
+  it("leaves an ACP policy that a guest shares with somebody else, and says so", async () => {
+    const { storage } = pod();
+    const access = accessFixture();
+    access.model.mockReturnValue("acp");
+    access.revoke.mockRejectedValue(new Error("offline"));
+    access.grants.mockResolvedValue([
+      { agent: OWNER, id: "#owner", modes: ["read", "write", "control"] },
+      { agent: TAVI, id: "#both", modes: ["read"] },
+      { agent: CLEO, id: "#both", modes: ["read"] },
+      { agent: CLEO, modes: ["read"] },
+      { agent: CLEO, id: "#own", modes: ["read"] },
+    ]);
+    await expect(revokeGuests(storage, eventUrl, OWNER, [CLEO, OWNER], "css")).rejects.toThrow(
+      "confirm that access was withdrawn",
+    );
+    expect(access.revoke.mock.calls).toEqual([
+      [eventUrl, "#own"],
+      [replies, "#own"],
     ]);
   });
   it("withdraws every grant for the audience and confirms by re-reading", async () => {
