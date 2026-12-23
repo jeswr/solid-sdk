@@ -498,8 +498,11 @@ export function createProviders(
   let sessionRequest: Request | undefined;
   /** The URL whose context holds the account's session: login, restore or reactive sign-in. */
   let established = bootstrapUri;
-  const setSession = (request: Request | undefined) => {
+  /** The session is a Solid-OIDC one, whose token the account's own storage takes directly. */
+  let solidSession = false;
+  const setSession = (request: Request | undefined, solid = false) => {
     sessionRequest = request;
+    solidSession = solid && request !== undefined;
     established = request?.url ?? bootstrapUri;
   };
   const establishedUrl = () => established;
@@ -937,6 +940,13 @@ export function createProviders(
     announce = true,
   ): TokenProvider => ({
     fence,
+    // On request, the account's own storage gets the credentials on the first attempt. A publicly readable
+    // resource there (CSS makes every pod root one) never answers 401, so a reactive request would
+    // be answered as a stranger's: the owner would see a read-only pod. Grants and extra origins
+    // stay reactive, and an attempt without a usable session starts unauthenticated.
+    ...(solid && announce && options.preemptive === true
+      ? { preempts: (request: Request) => solidSession && boundary.allowsOwn(request.url) }
+      : {}),
     matches: async (request, challenge) => {
       // The imported DPoP matcher is broad; LWS/UMA challenges belong to their own providers.
       if (
@@ -992,7 +1002,7 @@ export function createProviders(
         protocol,
         selected ?? (await selectionFor(request, interactive ? hint : attemptHint)),
       );
-      if (!granted) setSession(request);
+      if (!granted) setSession(request, solid);
       return upgraded;
     },
     invalidate: async (request, challenge) => {
@@ -1197,7 +1207,7 @@ export function createProviders(
         throw new Error("Restored identity does not match the remembered account");
       }
       await hooks.session(request, claims, "solid-oidc", selected);
-      setSession(request);
+      setSession(request, true);
       return claims;
     },
     logout: async () => await persistence.exclusive(logout),
@@ -1340,6 +1350,6 @@ export function createProviders(
       loginContext = { selected, context, root: await boundary.contextKey(new Request(root)) };
     // Later requests keep the account login selected instead of asking for a WebID again.
     hint = selected;
-    setSession(request);
+    setSession(request, true);
   }
 }

@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Fable 5.2
+
 import { fetchRdf, RdfFetchError } from "@jeswr/fetch-rdf";
 import { createPodScopedFetch, podScopedUrl, refuseRedirects } from "@jeswr/guarded-fetch";
 import { createOwnerOnlyDestinationChecks } from "@jeswr/pod-access";
@@ -9,6 +10,7 @@ import { verifyPrivateDemoAccess } from "@jeswr/pod-access/roles";
 import { createPodClient } from "@jeswr/storage-client";
 import { termsEqual } from "@jeswr/suite-vocab";
 import { DataFactory } from "n3";
+import { containerExists } from "@/lib/existing-container";
 import type { PodSession } from "@/lib/session/pod-session";
 import {
   ensureTypeRegistrations,
@@ -325,7 +327,7 @@ export async function createCalendar(
         body: "",
       },
     );
-    if (!response.ok && (options.exclusive || response.status !== 412))
+    if (!response.ok && (options.exclusive || !containerExists(response)))
       throw new CalendarHttpError(response.status, response.headers.get("etag"));
     // Only a folder this attempt created may be removed; a 412 adopted an existing one, unless
     // an earlier call of this same attempt made it.

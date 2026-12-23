@@ -12,7 +12,7 @@ import { createServer as createNetServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { LIVE_PORT, POD_ORIGIN, SUITE_ORIGIN } from "./origins.mjs";
+import { LIVE_PORT, POD_ORIGIN, PUBLIC_ENV, SUITE_ORIGIN } from "./origins.mjs";
 
 const app = fileURLToPath(new URL("../..", import.meta.url));
 const scratch = mkdtempSync(join(tmpdir(), "suite-live-"));
@@ -78,7 +78,9 @@ const proxy = createServer(
       response.writeHead(answer.statusCode, answer.rawHeaders);
       answer.pipe(response);
     });
-    out.on("error", () => (response.headersSent ? response.destroy() : response.writeHead(502).end()));
+    out.on("error", () =>
+      response.headersSent ? response.destroy() : response.writeHead(502).end(),
+    );
     response.on("close", () => out.destroy());
     request.pipe(out);
   },
@@ -134,10 +136,20 @@ await new Promise((resolve, reject) => {
   proxy.once("error", reject);
   proxy.listen(LIVE_PORT, "127.0.0.1", resolve);
 });
-start(["node_modules/next/dist/bin/next", "start", "--hostname", "127.0.0.1", "-p", `${suitePort}`], {
-  NODE_ENV: "production",
-  NEXT_PUBLIC_SUITE_ORIGIN: SUITE_ORIGIN,
-});
+// SUITE_LIVE_DEV=1 serves the working tree instead of a build, for trying a change by hand.
+const dev = process.env.SUITE_LIVE_DEV === "1";
+start(
+  [
+    "node_modules/next/dist/bin/next",
+    ...(dev ? ["dev", "--webpack"] : ["start"]),
+    ...["--hostname", "127.0.0.1", "-p", `${suitePort}`],
+  ],
+  {
+    NODE_ENV: dev ? "development" : "production",
+    ...(dev ? { SUITE_E2E: "1", ...PUBLIC_ENV } : {}),
+    NEXT_PUBLIC_SUITE_ORIGIN: SUITE_ORIGIN,
+  },
+);
 start(["--require", "./e2e/live/hosts.cjs", "e2e/shell-css/server.mjs"], {
   SUITE_CSS_PORT: `${podPort}`,
   SUITE_CSS_ORIGIN: `${POD_ORIGIN}/`,
