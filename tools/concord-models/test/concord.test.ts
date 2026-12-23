@@ -373,6 +373,23 @@ describe("release", () => {
     sync(dir);
     check(dir);
 
+    // Nor is a class of the ontology's own taken for a rule class, though it has a sh:targetClass and no shape.
+    const own = async (name: string, more: string) => {
+      writeFileSync(file("concord.json"), JSON.stringify({ fields: {} }));
+      await pull(
+        dir,
+        async (ending) =>
+          (await release("1.0.0", rules)(ending)) +
+          (ending === ".ttl"
+            ? ` x:A a owl:Class . ${holder("rules")} ${holder(name)} x:q a owl:ObjectProperty ${more} .`
+            : ""),
+      );
+      return readFileSync(file("ontology.ttl"), "utf8");
+    };
+    expect(await own("kind", "")).toContain("#A-kind>");
+    expect(await own("may", `; <${RDFS}range> x:A-may`)).toMatch(/#A-may> a owl:Class/);
+    expect(await own("may", "")).not.toContain("A-may");
+
     // A rule class is no record, so it can't be given a shape. Without any, the release's own file will do.
     writeFileSync(file("concord.json"), JSON.stringify({ fields: { [`${X}A-rules`]: {} } }));
     await expect(pull(dir, profile)).rejects.toThrow(/doesn't declare/);

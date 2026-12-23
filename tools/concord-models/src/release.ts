@@ -62,6 +62,8 @@ function classesOf(turtle: string): Set<string> {
   return new Set(classes.filter((c) => c.termType === "NamedNode").map((c) => c.value));
 }
 
+const SUBCLASS_OF = DataFactory.namedNode("http://www.w3.org/2000/01/rdf-schema#subClassOf");
+
 /**
  * The ontology without its rule classes, or undefined if it has none. Concord keeps a profile's rules
  * about borrowed classes, and all advice, on classes made for the purpose. Its shapes show those rules
@@ -71,10 +73,20 @@ function withoutRuleClasses(ontology: string, shapes: string): string | undefine
   const store = new Store(new Parser({ blankNodePrefix: "" }).parse(ontology));
   const target = DataFactory.namedNode(TARGET_CLASS);
   const shaped = new Store(new Parser().parse(shapes));
-  // An ordinary class that happens to have a sh:targetClass has a shape, like every class of the ontology.
+  // As Concord tells them apart: by their name, by holding a rule, and by nothing referring to them. Any
+  // other class with a sh:targetClass is the ontology's own, so the generator still sees it.
   const held = store
     .getSubjects(target, null, null)
-    .filter((s) => s.termType === "NamedNode" && !shaped.countQuads(null, target, s, null));
+    .filter(
+      (s) =>
+        s.termType === "NamedNode" &&
+        /-(rules|should|may)(-\d+)?$/.test(s.value) &&
+        store
+          .getObjects(s, SUBCLASS_OF, null)
+          .some((superclass) => superclass.termType === "BlankNode") &&
+        !store.countQuads(null, null, s, null) &&
+        !shaped.countQuads(null, target, s, null),
+    );
   if (!held.length) return undefined;
   const lists = store.extractLists();
   const writer = new Writer({

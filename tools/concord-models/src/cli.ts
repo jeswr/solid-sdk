@@ -4,8 +4,9 @@
  * Run in a package's folder:
  *   concord-models pull <source>   take a release: its address or path without the ending, such
  *                                  as https://<concord>/def/journal/1.0.0 or ./journal
- *   concord-models sync            remake codegen/shapes.ttl from the pinned release
- *   concord-models check           fail if codegen/shapes.ttl or the copied release was edited
+ *   concord-models sync            remake codegen/shapes.ttl, and codegen/ontology.ttl if the release
+ *                                  has rule classes, from the pinned release
+ *   concord-models check           fail if one of those files or the copied release was edited
  */
 import { readFile } from "node:fs/promises";
 import { check, pull, type Source, sync } from "./release.ts";
