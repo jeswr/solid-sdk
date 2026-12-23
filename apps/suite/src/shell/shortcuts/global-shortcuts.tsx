@@ -12,8 +12,11 @@ import {
 } from "../search/command-palette";
 import { paletteCreateActions, usePaletteRecent } from "../search/palette-sources";
 import { useOptionalAccounts } from "../session/accounts-context";
+import { useOptionalPreferences } from "../settings/preferences";
 import { ShortcutHelpSheet } from "./help-sheet";
 import { useShortcut, useShortcutSettings } from "./provider";
+
+const searchBox = () => document.querySelector<HTMLElement>("[data-global-search]");
 
 const destinations = [
   ["h", "Home", "/home"],
@@ -61,7 +64,13 @@ export function GlobalShortcuts({
   const accounts = useOptionalAccounts();
   const { characterKeys } = useShortcutSettings();
   const accountRecent = usePaletteRecent(paletteOpen && !recent, accounts?.active?.id);
-  const toggleTheme = () => setTheme(resolvedTheme === "dark" ? "light" : "dark");
+  const preferences = useOptionalPreferences();
+  const toggleTheme = () => {
+    const next = resolvedTheme === "dark" ? "light" : "dark";
+    // The saved choice decides the theme (AppearanceEffect), so a theme set beside it is undone.
+    if (preferences?.ready) preferences.update("theme", next);
+    else setTheme(next);
+  };
   // Shell actions: the theme toggle (Shift+D) and a switch to each other signed-in account.
   const actions: PaletteCreateAction[] = [
     {
@@ -85,12 +94,17 @@ export function GlobalShortcuts({
   };
   useShortcut({
     id: "global.search",
-    when: () => !isShortcutLayerTarget(document.activeElement),
+    when: () => {
+      if (isShortcutLayerTarget(document.activeElement)) return false;
+      // Behind an open form or dialog the page is hidden, even when focus is on nothing.
+      const box = searchBox();
+      return !box?.closest('[aria-hidden="true"], [inert]');
+    },
     keys: "/",
     label: "Focus global search",
     group: "Global",
     run: () => {
-      const target = document.querySelector<HTMLElement>("[data-global-search]");
+      const target = searchBox();
       if (target?.tagName === "BUTTON") target.click();
       else target?.focus();
     },

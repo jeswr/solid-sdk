@@ -34,6 +34,7 @@ import type { SearchSource } from "./lib/search-results";
 import { defaultPreferences } from "./lib/settings-preferences";
 import { NotificationsBell } from "./notifications/notifications-bell";
 import { appRegistry, visibleApps } from "./registry";
+import { useRouteFocus } from "./route-focus";
 import { GlobalSearch } from "./search/global-search";
 import { useShellSearchSource } from "./search/search-context";
 import { useAccounts } from "./session/accounts-provider";
@@ -140,13 +141,21 @@ function Frame({
   const app = appRegistry
     .map((item) => ({ ...item, name: t(`apps.${item.slug}`) }))
     .find((item) => item.slug === slug);
+  // The shell's own pages (Search, Notifications, Settings) show Home's frame but aren't Home.
+  const area =
+    slug !== "home" || pathname === "/home" || pathname.startsWith("/home/")
+      ? app?.name
+      : pathname.startsWith("/settings/")
+        ? t("settings.title")
+        : undefined;
   const title = app
-    ? `${pageTitle === app.name ? app.name : `${pageTitle} · ${app.name}`} · Solid Suite`
+    ? [...new Set([pageTitle, ...(area ? [area] : []), "Solid Suite"])].join(" · ")
     : undefined;
   useEffect(() => {
     if (title) setDocumentTitle(title, document, "shell");
   }, [title]);
   useRecentTitle(title);
+  useRouteFocus(pathname);
   const [preferences, setPreferences] = useState<ShellPreferences>(defaultShellPreferences);
   // Below 1024px the sidebar is a modal drawer whose open state lives in memory only: closing it
   // never overwrites the saved desktop preference, and a reload never reopens it (#620 F4).

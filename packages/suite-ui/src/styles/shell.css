@@ -274,6 +274,11 @@
 .suite-main[data-flush] {
   padding: 0;
 }
+/* Focus lands here after a skip link or a move to another app; a ring around the whole page
+   would say nothing about where the next Tab goes. */
+.suite-shell .suite-main:focus-visible {
+  outline: none;
+}
 .suite-main > h1 {
   margin: 0 0 var(--space-4);
   font-size: var(--text-xl);
