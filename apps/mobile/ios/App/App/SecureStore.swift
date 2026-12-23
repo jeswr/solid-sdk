@@ -1,5 +1,6 @@
 // AUTHORED-BY GPT-5.6 Codex
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 import Foundation
 import Security
 
@@ -38,7 +39,7 @@ final class SecureStoreCancellation {
     func documentChanged() {
         lock.lock()
         defer { lock.unlock() }
-        // Every KVO navigation signal and every main-frame commit invalidates the old document.
+        // Every load that starts and every main-frame commit invalidates the old document.
         // A read begun during provisional loading belongs to that generation until commit.
         documentGeneration &+= 1
     }
