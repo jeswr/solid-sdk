@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import {
   AlertDialog,
@@ -54,7 +55,7 @@ import { type MoveSubmenu, openMoveSubmenu } from "../state/menu-shortcut";
 import { useTasksShortcuts } from "../state/shortcuts";
 import { useTasks } from "../state/tasks-context";
 import { changeTaskDepth } from "../state/tree-actions";
-import { reopenTask, rescheduleTasks } from "../state/view-actions";
+import { clearTaskDue, reopenTask, rescheduleTasks, setTaskDue } from "../state/view-actions";
 import { AssigneeAvatar } from "./assignee-avatar";
 import { useTaskDrag } from "./dnd/use-task-drag";
 import { useIssueAccess } from "./issues/use-issue-access";
@@ -198,7 +199,7 @@ export function TaskRow({
         tasks.tasks[view.projectUrl]?.items.some((item) => item.url === view.url && item.etag),
     );
   };
-  const onKeyDown = useTasksShortcuts(selectedTasks().length > 0, (command) => {
+  const onKeyDown = useTasksShortcuts((command) => {
     if (command.type === "focus") return onMove(command.direction);
     if (command.type === "open") return router.push(href);
     if (command.type === "clear") return focus?.clearSelection();
@@ -217,6 +218,9 @@ export function TaskRow({
       const selected = editableViews(selectedTasks(), tasks);
       focus?.clearSelection();
       if (selected.length) void completeTasks(selected, tasks);
+      else if (!editableViews([task], tasks).length) return;
+      else if (task.state === "closed") void reopenTask(task, tasks);
+      else void completeTask(task, tasks, { animate: true });
     }
     if (command.type === "edit") setEditing(true);
     if (command.type === "delete") void deleteTask(task, tasks);
@@ -487,6 +491,16 @@ export function TaskRow({
           onSelect={(dayKey) => {
             void rescheduleTasks([task], dayKey, tasks);
           }}
+          onDue={(due) => {
+            void setTaskDue(task, due, tasks);
+          }}
+          onClear={
+            task.due || task.allDay
+              ? () => {
+                  void clearTaskDue(task, tasks);
+                }
+              : undefined
+          }
           onCloseFocus={() => {
             document
               .querySelector<HTMLElement>(`[data-tsk-row="${CSS.escape(task.url)}"]`)

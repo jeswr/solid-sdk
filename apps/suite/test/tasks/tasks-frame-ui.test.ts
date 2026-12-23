@@ -156,7 +156,7 @@ it.each([
 });
 
 describe("Tasks row deletion and focus", () => {
-  it("prunes a selected task when rescheduling removes it from Today, so e edits the focused row", async () => {
+  it("prunes a selected task when rescheduling removes it from Today, so e completes only the focused row", async () => {
     const result = await frameCache();
     cache = result.cache;
     const today = new Date();
@@ -190,12 +190,12 @@ describe("Tasks row deletion and focus", () => {
     await act(() => remaining.focus());
     await key(remaining, "e");
     await act(async () => {
-      await vi.waitFor(() => expect(host.querySelector(".tsk-inline-title input")).toBeTruthy());
+      await vi.waitFor(async () =>
+        expect((await result.store.readTask(second.url)).task.state).toBe("closed"),
+      );
     });
     expect((await result.store.readTask(first.url)).task.state).toBe("open");
-    expect((await result.store.readTask(second.url)).task.state).toBe("open");
     // Returning to this view does not resurrect the old selection.
-    await key(host.querySelector(".tsk-inline-title input") as Element, "Escape");
     await act(() =>
       cache.updateTask(first, (task) => {
         task.allDay = dayKey(today);

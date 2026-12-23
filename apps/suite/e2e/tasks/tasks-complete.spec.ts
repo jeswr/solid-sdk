@@ -337,12 +337,12 @@ test("priority, selection, title editing, dates and Alt+Down persist through the
   await expect(row).toHaveAttribute("aria-selected", "true");
   await row.press("x");
   await expect(row).toHaveAttribute("aria-selected", "false");
-  await row.press("e");
+  await row.press("F2");
   const title = page.getByRole("textbox", { name: "Task title", exact: true });
   await title.fill("Cancelled");
   await title.press("Escape");
   await expect(row).toBeFocused();
-  await row.press("e");
+  await row.press("F2");
   await title.fill("Renamed");
   await title.press("Enter");
   const renamed = rowFor(page, "Renamed");
@@ -536,9 +536,9 @@ test("a selection that leaves Today does not complete a hidden task", async ({ p
   const remaining = rowFor(page, "Still today");
   await remaining.focus();
   await remaining.press("e");
-  await expect(page.getByRole("textbox", { name: "Task title", exact: true })).toBeVisible();
+  await expect(remaining).toBeHidden();
+  // The hidden row was selected, but only the row in view is completed.
   expect((await readTask(page, url)).state).toBe("open");
-  await page.keyboard.press("Escape");
 });
 
 test.describe("touch targets and selection", () => {

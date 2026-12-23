@@ -32,11 +32,11 @@ function query<T extends Element>(selector: string): T {
   return found;
 }
 function input() {
-  return query<HTMLInputElement>(`input[placeholder="${TASK_PLACEHOLDER}"]`);
+  return query<HTMLTextAreaElement>(`textarea[placeholder="${TASK_PLACEHOLDER}"]`);
 }
 async function type(text: string) {
   await act(async () => {
-    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set;
     setter?.call(input(), text);
     input().dispatchEvent(new Event("input", { bubbles: true }));
   });
@@ -46,10 +46,16 @@ async function key(key: string) {
     input().dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
   });
 }
+/** What a screen reader hears: text marked as decoration does not count. */
+function spokenText(element: Element) {
+  const copy = element.cloneNode(true) as Element;
+  for (const hidden of copy.querySelectorAll("[aria-hidden]")) hidden.remove();
+  return copy.textContent?.trim();
+}
 async function clickText(text: string) {
   const scope = document.querySelector('[role="alertdialog"]') ?? document;
   const button = [...scope.querySelectorAll("button")].find(
-    (button) => button.textContent === text,
+    (button) => spokenText(button) === text,
   );
   if (!button) throw new Error(`Missing button ${text}`);
   await act(async () => {
@@ -76,6 +82,7 @@ async function paste(text: string) {
   });
 }
 beforeEach(async () => {
+  sessionStorage.clear();
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) =>
     setTimeout(() => callback(0), 0),
@@ -123,7 +130,7 @@ describe("composer component with the real cache and model", () => {
     );
     expect(query<HTMLButtonElement>('button[type="submit"]').disabled).toBe(true);
     await type("Pay rent tomorrow 5pm #Home @bills p2");
-    const chips = query<HTMLFieldSetElement>(".tsk-composer-chips").textContent;
+    const chips = query("form.tsk-composer").textContent;
     for (const label of ["Due Tomorrow 17:00", "Create project 'Home'", "@bills", "P2"])
       expect(chips).toContain(label);
     const homeUrl = `${cache.store.projects}home.ttl`;
@@ -375,7 +382,7 @@ describe("composer component with the real cache and model", () => {
     });
     expect(cache.getSnapshot().views[0]?.priority).toBe(4);
     expect(input().value).toBe("Call");
-    expect(query(".tsk-composer-controls").textContent).toContain("Priority P2");
+    expect(query(".tsk-composer-chips").textContent).toContain("Priority P2");
     await submit(inbox.url, 2);
     expect(cache.getSnapshot().views.map((task) => task.priority)).toEqual([4, 2]);
     expect(input().value).toBe("");
@@ -547,7 +554,7 @@ describe("composer component with the real cache and model", () => {
     expect(cache.getSnapshot().tasks[inbox.url]?.items[0]?.task.types.has(section.id)).toBe(true);
     expect(query(".tsk-composer-chips").textContent).toContain("Doing");
     await key("Escape");
-    expect(document.querySelector("input[placeholder]")).toBeNull();
+    expect(document.querySelector("textarea[placeholder]")).toBeNull();
     expect(query(".tsk-ghost").textContent).toContain("Add task");
   });
 });

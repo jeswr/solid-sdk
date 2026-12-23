@@ -32,6 +32,8 @@ export interface ComposeContext {
 }
 export interface ComposeResult {
   title: string;
+  /** Typed in its own field; the parser never sets it. */
+  description?: string;
   due?: ComposeDue;
   recurrence?: RecurrenceRule;
   priority: 1 | 2 | 3 | 4;

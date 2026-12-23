@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import {
   AlertDialog,
@@ -35,9 +36,14 @@ import {
   TagInput,
   toast,
 } from "@jeswr/suite-ui";
-import { X } from "lucide-react";
-import { useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
-import { applyControls, type ComposeOverrides, rebaseKeepText } from "../../lib/compose/draft";
+import { Bell, Flag, FolderPlus, Mic, Repeat2, Square, Tag, X } from "lucide-react";
+import { type ReactNode, useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
+import {
+  applyControls,
+  type ComposeOverrides,
+  preferTyped,
+  rebaseKeepText,
+} from "../../lib/compose/draft";
 import { needsConfirm } from "../../lib/compose/paste";
 import {
   composeContext,
@@ -56,12 +62,13 @@ import {
 } from "../../lib/compose/quick-add";
 import type { StoredProject, StoredTask } from "../../lib/model/store";
 import { offerNotificationPermission } from "../../state/reminders";
+import { draftKey, readDraft, useKeepDraft, writeDraft } from "../../state/session-draft";
 import { useTasks } from "../../state/tasks-context";
 import { DueControl } from "./due-control";
+import { TitleField } from "./title-field";
 import { useDictation } from "./use-dictation";
 
-export const TASK_PLACEHOLDER =
-  "Add a task… e.g. Pay rent tomorrow 5pm #Home @bills p2 every month";
+export const TASK_PLACEHOLDER = "Add a task… e.g. Pay rent Friday 5pm p2";
 const mediaQuery = "(max-width: 767px)";
 function subscribeMobile(callback: () => void) {
   const media = matchMedia(mediaQuery);
@@ -88,14 +95,17 @@ export function Composer({
   due,
   onClose,
   modal = false,
+  labels,
 }: {
   project: StoredProject;
   sectionId?: string | undefined;
   due?: ComposeDue | undefined;
   onClose: () => void;
   modal?: boolean;
+  /** Labels every new task starts with, as in a label's own view. */
+  labels?: string[] | undefined;
 }) {
-  const { cache, projects } = useTasks();
+  const { cache, projects, webId } = useTasks();
   const mobile = useSyncExternalStore(
     subscribeMobile,
     () => matchMedia(mediaQuery).matches,
@@ -113,16 +123,28 @@ export function Composer({
       : {}),
     ...(due ? { due } : {}),
   }));
-  const [text, setText] = useState("");
+  // Each place to add from keeps its own words, so a reload gives them back where they were typed.
+  const [storageKey] = useState(() =>
+    draftKey(
+      webId,
+      modal ? "quick-add" : `${project.url} ${sectionId ?? ""} ${due?.allDay ?? ""}`.trim(),
+    ),
+  );
+  const [restored] = useState(() => readDraft(storageKey));
+  const [text, setText] = useState(restored.title ?? "");
+  const [description, setDescription] = useState(restored.description ?? "");
+  useKeepDraft(storageKey, { title: text, description });
+  const [added, setAdded] = useState("");
   const [keepText, setKeepText] = useState(new Set<ChipId>());
-  const [controls, setControls] = useState<ComposeOverrides>({});
+  const [initial] = useState<ComposeOverrides>(() => (labels?.length ? { labels } : {}));
+  const [controls, setControls] = useState<ComposeOverrides>(initial);
   const [discard, setDiscard] = useState(false);
   const [batch, setBatch] = useState<PasteBatch>();
   const [confirmPaste, setConfirmPaste] = useState(false);
   const [pasteFailed, setPasteFailed] = useState(false);
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
-  const input = useRef<HTMLInputElement>(null);
+  const input = useRef<HTMLTextAreaElement>(null);
   const revision = useRef(0);
   const preparedSave = useRef<DraftSave | undefined>(undefined);
   const requestCloseRef = useRef<() => void>(() => {});
@@ -160,10 +182,14 @@ export function Composer({
     revision.current++;
     try {
       setKeepText(rebaseKeepText(text, next, keepText, ctx));
+      // What was typed last wins over a choice made earlier with a button.
+      const typed = parseQuickAdd(next, ctx);
+      setControls((previous) => preferTyped(previous, parsed, typed));
     } catch {
       // An invalid previous phrase must not prevent the next edit from recovering.
       setKeepText(new Set());
     }
+    setAdded("");
     setNow(new Date());
     setText(next);
   };
@@ -183,7 +209,7 @@ export function Composer({
   }, []);
   const requestClose = () => {
     dictation.cancel();
-    if (text.trim() || batch) setDiscard(true);
+    if (text.trim() || description.trim() || batch) setDiscard(true);
     else onClose();
   };
   requestCloseRef.current = requestClose;
@@ -274,7 +300,10 @@ export function Composer({
       try {
         const draft = applyControls(parseQuickAdd(text, current), controls, current, text);
         if (!draft.canSubmit) return;
-        preparedSave.current = { revision: revision.current, draft };
+        preparedSave.current = {
+          revision: revision.current,
+          draft: description.trim() ? { ...draft, description: description.trim() } : draft,
+        };
       } catch {
         toast.error(parseFailure);
         return;
@@ -295,8 +324,10 @@ export function Composer({
         revision.current++;
         preparedSave.current = undefined;
         setText("");
+        setDescription("");
+        setAdded(prepared.draft.title);
         setKeepText(new Set());
-        setControls({});
+        setControls(initial);
         setLabelName("");
         setNow(new Date());
       }
@@ -343,16 +374,45 @@ export function Composer({
     }
   }
   const titleLabel = sectionId ? "Task title in section" : "Task title";
+  const chipOf = (kind: Chip["kind"]) => result.chips.find((chip) => chip.kind === kind);
+  const removeButton = (chip: Chip) => (
+    <button
+      type="button"
+      className="tsk-chip-remove"
+      aria-label={`Remove ${chip.label}`}
+      onClick={() => remove(chip)}
+    >
+      <X size={14} aria-hidden="true" />
+    </button>
+  );
+  const listed = (kind: Chip["kind"], icon?: ReactNode) =>
+    result.chips
+      .filter((chip) => chip.kind === kind)
+      .map((chip) => (
+        <span className="tsk-compose-chip" data-invalid={chip.invalid || undefined} key={chip.id}>
+          {icon}
+          <span>{chip.label}</span>
+          {removeButton(chip)}
+        </span>
+      ));
+  const dueChip = chipOf("due");
+  const priorityChip = chipOf("priority");
+  const newProject = result.project?.kind === "create" ? result.project.name : undefined;
+  const projectChip = chipOf("project");
   const field = (
     <>
       <form
         className="tsk-composer"
         aria-label="Add task"
         onKeyDown={(event) => {
-          if (!event.defaultPrevented && event.key === "Escape") {
+          if (event.defaultPrevented) return;
+          if (event.key === "Escape") {
             event.preventDefault();
             event.stopPropagation();
             requestClose();
+          } else if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
+            event.preventDefault();
+            void submit();
           }
         }}
         onSubmit={(event) => {
@@ -360,28 +420,34 @@ export function Composer({
           void submit();
         }}
       >
-        <label className="tsk-composer-label" htmlFor={id}>
-          {titleLabel}
-        </label>
-        <Input
+        <TitleField
           id={id}
-          ref={input}
+          label={titleLabel}
           placeholder={TASK_PLACEHOLDER}
-          value={text}
-          aria-invalid={parseError || undefined}
-          aria-describedby={parseError ? `${id}-error` : undefined}
-          onChange={(event) => editText(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.nativeEvent.isComposing) {
-              if (event.key === "Enter") event.preventDefault();
-              return;
-            }
-            if (event.key === "Escape") {
-              event.preventDefault();
-              event.stopPropagation();
-              requestClose();
-            }
-          }}
+          ref={input}
+          text={text}
+          chips={parsed.chips}
+          context={ctx}
+          invalid={parseError}
+          describedBy={parseError ? `${id}-error` : undefined}
+          onChange={editText}
+          onPick={(suggestion) =>
+            editControls((previous) =>
+              suggestion.projectUrl
+                ? { ...previous, projectUrl: suggestion.projectUrl }
+                : {
+                    ...previous,
+                    labels: [
+                      ...new Set([
+                        ...result.labels.map((label) => label.name),
+                        suggestion.labelName as string,
+                      ]),
+                    ],
+                  },
+            )
+          }
+          onSubmit={() => void submit()}
+          onEscape={requestClose}
           onPaste={(event) => {
             const pasted = event.clipboardData.getData("text/plain");
             if (!/[\r\n]/.test(pasted)) return;
@@ -406,85 +472,88 @@ export function Composer({
             else void addPaste(pending);
           }}
         />
-        <fieldset className="tsk-composer-chips" aria-label="Task properties">
-          {result.chips.map((chip) => (
-            <span
-              className="tsk-compose-chip"
-              data-invalid={chip.invalid || undefined}
-              key={chip.id}
-            >
-              {chip.kind === "due" ? (
-                <DueControl
-                  label={chip.label}
-                  value={result.due}
-                  context={ctx}
-                  onChange={(value) => editControls((previous) => ({ ...previous, due: value }))}
-                />
-              ) : (
-                <span>{chip.label}</span>
-              )}
-              <button
-                type="button"
-                aria-label={`Remove ${chip.label}`}
-                onClick={() => remove(chip)}
-              >
-                <X size={14} aria-hidden="true" />
-              </button>
-            </span>
-          ))}
-        </fieldset>
-        <span className="tsk-sr-only" role="status" aria-live="polite" aria-atomic="true">
-          {result.chips
-            .map((chip) => `${chip.label}${chip.invalid ? " — requires a due date" : ""}`)
-            .join(", ")}
-        </span>
-        <div className="tsk-composer-controls">
-          {dictation.available && (
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              disabled={busy || Boolean(batch)}
-              onClick={dictation.toggle}
-            >
-              {dictation.listening ? "Finish dictation" : "Dictate task"}
-            </Button>
-          )}
-          <DueControl
-            label="Due"
-            value={result.due}
-            context={ctx}
-            onChange={(value) => editControls((previous) => ({ ...previous, due: value }))}
+        <div className="tsk-composer-description">
+          <span aria-hidden="true">
+            {description || "Description"}
+            {"\u200b"}
+          </span>
+          <textarea
+            aria-label="Description"
+            placeholder="Description"
+            rows={1}
+            value={description}
+            onChange={(event) => {
+              revision.current++;
+              setDescription(event.target.value);
+            }}
           />
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button type="button" variant="outline" size="sm">
-                Priority P{result.priority}
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent>
-              <DropdownMenuRadioGroup
-                value={String(result.priority)}
-                onValueChange={(value) =>
-                  editControls((previous) => ({
-                    ...previous,
-                    priority: Number(value) as 1 | 2 | 3 | 4,
-                  }))
-                }
-              >
-                {[1, 2, 3, 4].map((level) => (
-                  <DropdownMenuRadioItem key={level} value={String(level)}>
-                    P{level}
-                  </DropdownMenuRadioItem>
-                ))}
-              </DropdownMenuRadioGroup>
-            </DropdownMenuContent>
-          </DropdownMenu>
+        </div>
+        <fieldset className="tsk-composer-chips" aria-label="Task properties">
+          {listed("section")}
+          <span
+            className="tsk-compose-chip"
+            data-set={dueChip ? "" : undefined}
+            data-invalid={dueChip?.invalid || undefined}
+          >
+            <DueControl
+              label={dueChip?.label ?? "Due"}
+              value={result.due}
+              context={ctx}
+              onChange={(value) => editControls((previous) => ({ ...previous, due: value }))}
+            />
+            {dueChip && removeButton(dueChip)}
+          </span>
+          {listed("repeat", <Repeat2 size={16} aria-hidden="true" />)}
+          <span className="tsk-compose-chip" data-set={result.priority < 4 ? "" : undefined}>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <button type="button" className="tsk-chip-button">
+                  <Flag
+                    size={16}
+                    className="tsk-flag"
+                    data-priority={result.priority}
+                    aria-hidden="true"
+                  />
+                  <span className={result.priority < 4 ? "tsk-sr-only" : undefined}>Priority</span>
+                  <span className={result.priority < 4 ? undefined : "tsk-sr-only"}>
+                    {" "}
+                    P{result.priority}
+                  </span>
+                </button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="start">
+                <DropdownMenuRadioGroup
+                  value={String(result.priority)}
+                  onValueChange={(value) =>
+                    editControls((previous) => ({
+                      ...previous,
+                      priority: Number(value) as 1 | 2 | 3 | 4,
+                    }))
+                  }
+                >
+                  {[1, 2, 3, 4].map((level) => (
+                    <DropdownMenuRadioItem key={level} value={String(level)}>
+                      <Flag
+                        size={16}
+                        className="tsk-flag"
+                        data-priority={level}
+                        aria-hidden="true"
+                      />
+                      P{level}
+                    </DropdownMenuRadioItem>
+                  ))}
+                </DropdownMenuRadioGroup>
+              </DropdownMenuContent>
+            </DropdownMenu>
+            {priorityChip && removeButton(priorityChip)}
+          </span>
+          {listed("label")}
           <Popover>
             <PopoverTrigger asChild>
-              <Button type="button" variant="outline" size="sm">
-                Labels{result.labels.length ? ` (${result.labels.length})` : ""}
-              </Button>
+              <button type="button" className="tsk-chip-button tsk-compose-chip">
+                <Tag size={16} aria-hidden="true" />
+                Labels
+              </button>
             </PopoverTrigger>
             <PopoverContent className="tsk-composer-popover" align="start" aria-label="Labels">
               <TagInput
@@ -529,41 +598,20 @@ export function Composer({
               </Button>
             </PopoverContent>
           </Popover>
-          <Select
-            value={projectValue}
-            onValueChange={(url) => {
-              // Radix's native form bridge can emit an empty change while its
-              // options update after parsing. It is not a project selection.
-              if (!url) return;
-              editControls((previous) => {
-                const next = { ...previous };
-                if (url === "__create__") delete next.projectUrl;
-                else next.projectUrl = url;
-                return next;
-              });
-            }}
-          >
-            <SelectTrigger aria-label="Project" size="sm">
-              <SelectValue placeholder="Project" />
-            </SelectTrigger>
-            <SelectContent>
-              {ctx.projects.map((item) => (
-                <SelectItem key={item.url} value={item.url}>
-                  {item.title}
-                </SelectItem>
-              ))}
-              {result.project?.kind === "create" && (
-                <SelectItem value="__create__">Create project '{result.project.name}'</SelectItem>
-              )}
-            </SelectContent>
-          </Select>
+          {listed("reminder", <Bell size={16} aria-hidden="true" />)}
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button type="button" variant="outline" size="sm" disabled={!result.due}>
-                Reminder{result.reminders.length ? ` (${result.reminders.length})` : ""}
-              </Button>
+              <button
+                type="button"
+                className="tsk-chip-button tsk-compose-chip"
+                disabled={!result.due}
+                title={result.due ? undefined : "Set a due date to add a reminder"}
+              >
+                <Bell size={16} aria-hidden="true" />
+                Reminder
+              </button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent>
+            <DropdownMenuContent align="start">
               <DropdownMenuRadioGroup
                 value={result.reminders[0]?.offset ?? "none"}
                 onValueChange={(offset) =>
@@ -585,7 +633,31 @@ export function Composer({
               </DropdownMenuRadioGroup>
             </DropdownMenuContent>
           </DropdownMenu>
-        </div>
+          {dictation.available && (
+            <button
+              type="button"
+              className="tsk-chip-button tsk-compose-chip"
+              title={dictation.listening ? "Finish dictation" : "Dictate task"}
+              data-set={dictation.listening ? "" : undefined}
+              disabled={busy || Boolean(batch)}
+              onClick={dictation.toggle}
+            >
+              {dictation.listening ? (
+                <Square size={16} aria-hidden="true" />
+              ) : (
+                <Mic size={16} aria-hidden="true" />
+              )}
+              <span className="tsk-sr-only">
+                {dictation.listening ? "Finish dictation" : "Dictate task"}
+              </span>
+            </button>
+          )}
+        </fieldset>
+        <span className="tsk-sr-only" role="status" aria-live="polite" aria-atomic="true">
+          {result.chips
+            .map((chip) => `${chip.label}${chip.invalid ? " — requires a due date" : ""}`)
+            .join(", ")}
+        </span>
         {parseError && (
           <p id={`${id}-error`} role="alert" className="tsk-composer-note">
             {parseFailure}
@@ -610,7 +682,43 @@ export function Composer({
           </div>
         )}
         <div className="tsk-composer-actions">
-          <span role="status">{busy ? "Saving…" : ""}</span>
+          <span className="tsk-composer-project">
+            <Select
+              value={projectValue}
+              onValueChange={(url) => {
+                // Radix's native form bridge can emit an empty change while its
+                // options update after parsing. It is not a project selection.
+                if (!url) return;
+                editControls((previous) => {
+                  const next = { ...previous };
+                  if (url === "__create__") delete next.projectUrl;
+                  else next.projectUrl = url;
+                  return next;
+                });
+              }}
+            >
+              <SelectTrigger aria-label="Project" size="sm">
+                <SelectValue placeholder="Project" />
+              </SelectTrigger>
+              <SelectContent>
+                {ctx.projects.map((item) => (
+                  <SelectItem key={item.url} value={item.url}>
+                    {item.title}
+                  </SelectItem>
+                ))}
+                {newProject && (
+                  <SelectItem value="__create__">
+                    <FolderPlus size={16} aria-hidden="true" />
+                    Create project '{newProject}'
+                  </SelectItem>
+                )}
+              </SelectContent>
+            </Select>
+            {projectChip && removeButton(projectChip)}
+          </span>
+          <span role="status" className="tsk-composer-status">
+            {busy ? "Saving…" : added ? `Added '${added}'` : ""}
+          </span>
           <Button type="button" variant="ghost" onClick={requestClose}>
             Cancel
           </Button>
@@ -635,7 +743,14 @@ export function Composer({
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction onClick={onClose}>Discard</AlertDialogAction>
+            <AlertDialogAction
+              onClick={() => {
+                writeDraft(storageKey, {});
+                onClose();
+              }}
+            >
+              Discard
+            </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
@@ -682,10 +797,11 @@ export function Composer({
           aria-describedby={undefined}
           onEscapeKeyDown={(event) => {
             event.preventDefault();
-            requestCloseRef.current();
+            // Escape first closes the title's suggestions, which the field handles itself.
+            if (!document.querySelector("[data-suggesting]")) requestCloseRef.current();
           }}
         >
-          <SheetTitle>Add task</SheetTitle>
+          <SheetTitle className="sr-only">Add task</SheetTitle>
           {field}
         </SheetContent>
       </Sheet>
@@ -704,10 +820,11 @@ export function Composer({
           aria-describedby={undefined}
           onEscapeKeyDown={(event) => {
             event.preventDefault();
-            requestCloseRef.current();
+            // Escape first closes the title's suggestions, which the field handles itself.
+            if (!document.querySelector("[data-suggesting]")) requestCloseRef.current();
           }}
         >
-          <DialogTitle>Add task</DialogTitle>
+          <DialogTitle className="sr-only">Add task</DialogTitle>
           {field}
         </DialogContent>
       </Dialog>

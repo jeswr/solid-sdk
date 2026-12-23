@@ -1,9 +1,11 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import { Button, ErrorState, LoadingSkeleton, Toaster } from "@jeswr/suite-ui";
 import { OnlineGate } from "@jeswr/suite-ui/sync";
+import { Plus } from "lucide-react";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
   type ReactNode,
@@ -21,9 +23,13 @@ import { useRouteParams, useRoutePathname } from "@/lib/route-params";
 import { PodSessionProvider, usePodSessionState } from "@/lib/session/pod-session";
 import { AppFrame, AppSessionGuard } from "@/shell/app-frame";
 import { useCreateIntent } from "../../../shell/create-intent";
+import { characterShortcutsEnabled } from "../../../shell/lib/shortcut-settings";
 import { useNeedsConnection } from "../../../shell/sync/requires-online";
 import { parseQuickAdd } from "../lib/compose/quick-add";
+import { isIssuesProject } from "../lib/issues/model";
+import { IssuesTaskStore } from "../lib/issues/store";
 import { classifyError } from "../lib/model/errors";
+import { unionLabels } from "../lib/model/tracker";
 import { replaceQuery } from "../lib/route/replace-query";
 import { isEditing, openAddTask } from "../state/add-focus";
 import { useLiveUpdates } from "../state/live-updates";
@@ -36,6 +42,7 @@ import { TaskDetail } from "./detail/task-detail";
 import { TasksDnd } from "./dnd/tasks-dnd";
 import "./detail/detail.css";
 import { ShareProject } from "./share-project";
+import { TasksShortcutHelp } from "./shortcut-help";
 import { TasksSidebar } from "./sidebar";
 import { SortMenu } from "./sort-menu";
 import { ViewSearchField } from "./view-search";
@@ -44,7 +51,7 @@ import { ViewToggle } from "./view-toggle";
 function TasksChrome({ children }: { children: ReactNode }) {
   const tasks = useTasks();
   const connection = useNeedsConnection();
-  const { preferences, dispatch } = useTasksPreferences();
+  const { dispatch } = useTasksPreferences();
   const [sharing, setSharing] = useState(false);
   const pathname = useRoutePathname();
   const projectList = pathname === "/tasks/inbox" || /^\/tasks\/p\/[^/]+$/.test(pathname);
@@ -252,7 +259,8 @@ function TasksChrome({ children }: { children: ReactNode }) {
         event.ctrlKey ||
         event.metaKey ||
         event.altKey ||
-        (event.key !== "q" && event.key !== "c")
+        (event.key !== "q" && event.key !== "c") ||
+        !characterShortcutsEnabled()
       )
         return;
       event.preventDefault();
@@ -262,6 +270,13 @@ function TasksChrome({ children }: { children: ReactNode }) {
     return () => removeEventListener("keydown", keydown);
   }, []);
   const inbox = tasks.projects.find((project) => project.url === tasks.inboxUrl);
+  // A task added from a label's view carries that label, or it would not appear there.
+  const labelKey = useRouteParams<{ label: string }>("/tasks/l/[label]")?.label;
+  const viewLabel = labelKey
+    ? (unionLabels(tasks.projects.map((project) => project.tracker)).get(
+        labelKey.toLowerCase(),
+      )?.[0]?.name ?? labelKey)
+    : undefined;
   return (
     <TasksDnd>
       <AppFrame
@@ -298,9 +313,20 @@ function TasksChrome({ children }: { children: ReactNode }) {
         {quickAdd && inbox && (
           <Composer
             modal
-            project={inbox}
+            // On a project's page a new task belongs to that project, if it can take one; elsewhere,
+            // to the Inbox.
+            project={
+              activeProject &&
+              (tasks.cache.isOwnProject(activeProject.url) ||
+                !(tasks.cache.store instanceof IssuesTaskStore) ||
+                (isIssuesProject(activeProject)
+                  ? tasks.cache.store.canCreate(activeProject)
+                  : tasks.cache.store.canEdit(activeProject)))
+                ? activeProject
+                : inbox
+            }
             due={
-              pathname === "/tasks/today"
+              pathname === "/tasks/today" || pathname === "/tasks/upcoming"
                 ? parseQuickAdd("today", {
                     now: new Date(),
                     tz: Intl.DateTimeFormat().resolvedOptions().timeZone,
@@ -309,11 +335,23 @@ function TasksChrome({ children }: { children: ReactNode }) {
                   }).due
                 : undefined
             }
+            labels={viewLabel ? [viewLabel] : undefined}
             onClose={() => {
               setQuickAdd(false);
               requestAnimationFrame(() => restoreFocus.current?.focus());
             }}
           />
+        )}
+        <TasksShortcutHelp />
+        {inbox && !quickAdd && tasks.status === "ready" && (
+          <button
+            type="button"
+            className="tsk-fab"
+            aria-label="Add task"
+            onClick={() => dispatchEvent(new Event("tasks:quick-add"))}
+          >
+            <Plus size={26} aria-hidden="true" />
+          </button>
         )}
         <div data-tsk-task-ref={taskRef ?? undefined}>
           {tasks.status === "error" ? (

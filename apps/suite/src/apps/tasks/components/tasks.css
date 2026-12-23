@@ -51,19 +51,25 @@
   margin-inline-end: 4px;
 }
 .tsk-label-filter {
-  margin-block: 12px;
+  margin-block: 8px;
 }
+/* One line that scrolls sideways; the fade shows there is more. */
 .tsk-label-filter ul {
   display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
+  gap: 6px;
   margin: 0;
-  padding: 0;
+  padding: 3px 24px 3px 0;
+  overflow-x: auto;
+  scrollbar-width: none;
   list-style: none;
+  mask-image: linear-gradient(to right, #000 calc(100% - 24px), transparent);
+}
+.tsk-label-filter li {
+  flex: none;
 }
 .tsk-label-filter a {
-  min-height: 44px;
-  padding-inline: 12px;
+  min-height: 30px;
+  padding-inline: 10px;
   border: 1px solid var(--border);
   border-radius: var(--radius-full);
   text-decoration: none;
@@ -80,6 +86,9 @@
   outline-offset: 2px;
 }
 @media (pointer: coarse) {
+  .tsk-label-filter a {
+    min-height: 44px;
+  }
   .tsk-colour-popover {
     width: 260px;
   }
@@ -103,7 +112,7 @@
   padding: 24px 16px 80px;
 }
 .tsk-view-header {
-  margin-bottom: 24px;
+  margin-bottom: 16px;
 }
 .tsk-view-header h1 {
   margin: 0;
@@ -226,9 +235,14 @@
 .tsk-project-node[data-project-depth="3"] {
   margin-inline-start: 20px;
 }
+/* After the name, so every project's dot and name line up with the views above. */
 .tsk-project-disclosure {
   display: inline-flex;
-  flex: 0 0 32px;
+  flex: none;
+  order: 1;
+}
+.tsk-project-actions {
+  order: 2;
 }
 .tsk-project-parent {
   display: grid;
@@ -261,17 +275,18 @@
 .tsk-project-row > a > span:first-child {
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .tsk-project-dot {
   display: inline-block;
-  width: 18px;
-  height: 18px;
+  width: 10px;
+  height: 10px;
   border-radius: var(--radius-full);
   background: var(--foreground-muted);
   flex-shrink: 0;
 }
 .tsk-project-row > .tsk-project-dot {
-  margin-inline-start: 10px;
+  margin-inline: 12px 2px;
 }
 .tsk-project-chip > .tsk-project-dot {
   width: 8px;
@@ -286,10 +301,10 @@
 .tsk-add-section {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 16px;
   width: 100%;
   min-height: var(--row-h, 44px);
-  padding: 8px;
+  padding: 8px 2px;
   background: none;
   border: 0;
   border-radius: var(--radius-md);
@@ -306,7 +321,10 @@
 }
 .tsk-add-row {
   margin: 4px 0;
-  padding-inline-start: 28px;
+}
+.tsk-sidebar-footer .tsk-ghost {
+  gap: 10px;
+  padding-inline: 8px;
 }
 .tsk-add-section {
   border: 1px dashed var(--border-strong);
@@ -317,7 +335,7 @@
   margin-top: 20px;
 }
 .tsk-section {
-  margin-top: 24px;
+  margin-top: 16px;
 }
 .tsk-section-header {
   display: flex;
@@ -341,13 +359,16 @@
   align-items: start;
   gap: 12px;
   min-height: var(--row-h, 44px);
-  padding: 0 4px;
+  padding: 0;
   border-bottom: 1px solid var(--border);
-  border-radius: var(--radius-sm);
 }
+/* The tint reaches past the row on both sides, so its circle can line up with the headings. */
 .tsk-row:hover,
 .tsk-row:focus-within {
   background: var(--surface-2);
+  box-shadow:
+    -8px 0 0 var(--surface-2),
+    8px 0 0 var(--surface-2);
 }
 .tsk-check-target {
   display: grid;
@@ -357,6 +378,7 @@
   height: 24px;
   padding: 2px;
   flex-shrink: 0;
+  margin-inline: -2px;
   margin-top: calc((var(--row-h, 44px) - 24px - 1px) / 2);
   cursor: pointer;
 }
@@ -539,75 +561,223 @@
 }
 .tsk-composer {
   display: grid;
-  gap: 12px;
+  gap: 8px;
   min-width: 0;
-  padding: 16px;
+  padding: 12px;
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-lg);
-  background: var(--background);
+  background: var(--surface);
+}
+.tsk-composer:focus-within {
+  border-color: var(--primary);
 }
 .tsk-composer-label {
   color: var(--foreground);
   font-size: var(--text-sm);
   font-weight: 600;
 }
-.tsk-composer input {
+.tsk-title-field {
+  position: relative;
   min-width: 0;
+}
+/* The hidden copy sizes the box; the textarea is laid over it with the same text metrics. */
+.tsk-title-box,
+.tsk-composer-description {
+  display: grid;
+  min-width: 0;
+}
+.tsk-title-box > *,
+.tsk-composer-description > * {
+  grid-area: 1 / 1;
+  box-sizing: border-box;
   width: 100%;
+  min-width: 0;
+  margin: 0;
+  padding: 4px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  font-family: inherit;
+  letter-spacing: normal;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.tsk-title-box > * {
+  font-size: var(--text-lg);
+  font-weight: 600;
+  line-height: 1.5;
+}
+.tsk-composer-description > * {
+  font-size: var(--text-sm);
+  line-height: 1.5;
+}
+.tsk-title-highlight,
+.tsk-composer-description > span {
+  color: transparent;
+  pointer-events: none;
+}
+.tsk-title-highlight mark {
+  border-radius: 3px;
+  background: var(--primary-soft);
+  box-shadow: 0 0 0 2px var(--primary-soft);
+  color: transparent;
+}
+.tsk-title-highlight mark[data-kind="label"],
+.tsk-title-highlight mark[data-kind="project"] {
+  background: var(--surface-3);
+  box-shadow: 0 0 0 2px var(--surface-3);
+}
+.tsk-title-box textarea,
+.tsk-composer-description textarea {
+  resize: none;
+  overflow: hidden;
+  background: transparent;
+  color: var(--foreground);
+}
+.tsk-title-box textarea::placeholder {
+  color: var(--foreground-muted);
+  font-weight: 400;
+}
+.tsk-composer-description textarea::placeholder {
+  color: var(--foreground-muted);
+}
+/* The caret and the form's border show where typing goes; a ring inside it would double up. */
+.tsk-composer .tsk-title-box textarea:focus-visible,
+.tsk-composer .tsk-composer-description textarea:focus-visible {
+  outline: none;
+}
+.tsk-suggestions {
+  position: absolute;
+  z-index: 20;
+  inset: 100% auto auto 0;
+  display: grid;
+  width: min(320px, 100%);
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  box-shadow: var(--shadow-2);
+}
+.tsk-suggestions > [role="option"] {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 36px;
+  padding: 4px 8px;
+  border-radius: var(--radius-sm);
+  color: var(--foreground);
+  font-size: var(--text-sm);
+  cursor: pointer;
+}
+.tsk-suggestions > [aria-selected="true"] {
+  background: var(--primary-soft);
 }
 .tsk-composer-chips,
-.tsk-composer-controls,
 .tsk-composer-actions,
 .tsk-compose-chip {
   display: flex;
   align-items: center;
+  gap: 6px;
+}
+.tsk-composer-chips {
   flex-wrap: wrap;
-  gap: 8px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
 }
 .tsk-compose-chip {
+  flex-shrink: 0;
   max-width: 100%;
-  gap: 2px;
-  padding-inline-start: 6px;
+  min-height: 30px;
+  padding-inline: 8px;
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
-  background: var(--surface-2);
-  color: var(--foreground);
+  background: transparent;
+  color: var(--foreground-muted);
+  font: inherit;
   font-size: var(--text-xs);
   overflow-wrap: anywhere;
+}
+.tsk-compose-chip:has(> .tsk-chip-remove) {
+  color: var(--foreground);
+  padding-inline-end: 0;
+}
+.tsk-compose-chip[data-set],
+.tsk-compose-chip:has(> .tsk-chip-remove) {
+  background: var(--surface-2);
+  color: var(--foreground);
 }
 .tsk-compose-chip[data-invalid] {
   color: var(--warning);
 }
-.tsk-compose-chip > button {
+.tsk-chip-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+.tsk-chip-button:not(.tsk-compose-chip) {
+  align-self: stretch;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+}
+.tsk-chip-button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.tsk-compose-chip:hover:not(:disabled) {
+  background: var(--surface-2);
+}
+.tsk-chip-remove {
   display: grid;
   place-items: center;
-  min-width: 24px;
+  align-self: stretch;
+  min-width: 26px;
   min-height: 24px;
-  padding: 2px;
+  padding: 0;
   border: 0;
   border-radius: var(--radius-sm);
   background: transparent;
-  color: inherit;
+  color: var(--foreground-muted);
   cursor: pointer;
 }
-.tsk-compose-chip > button:hover {
+.tsk-chip-remove:hover {
   background: var(--surface-3);
-}
-.tsk-compose-chip > div > button {
-  border: 0;
-  background: transparent;
+  color: var(--foreground);
 }
 .tsk-composer-actions {
-  justify-content: flex-end;
-  margin-top: 4px;
+  gap: 8px;
+  min-width: 0;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
 }
-.tsk-composer-actions > [role="status"] {
+.tsk-composer-project {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+.tsk-composer-project > [data-slot="select-trigger"] {
+  min-width: 0;
+  max-width: 220px;
+}
+.tsk-composer-status {
   flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-align: end;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
-.tsk-composer-actions > [role="status"],
+.tsk-composer-status,
 .tsk-composer-note {
   color: var(--foreground-muted);
   font-size: var(--text-xs);
+}
+.tsk-composer-note {
+  margin: 0;
 }
 .tsk-composer-popover {
   display: grid;
@@ -616,7 +786,36 @@
 }
 .tsk-date-presets {
   display: grid;
+}
+.tsk-date-presets > button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 36px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--foreground);
+  font: inherit;
+  font-size: var(--text-sm);
   text-align: start;
+  cursor: pointer;
+}
+.tsk-date-presets > button:hover {
+  background: var(--surface-2);
+}
+.tsk-date-presets svg {
+  color: var(--foreground-muted);
+}
+.tsk-preset-day {
+  margin-inline-start: auto;
+  color: var(--foreground-muted);
+  font-size: var(--text-xs);
+}
+.tsk-typed-date {
+  display: grid;
+  gap: 6px;
 }
 .tsk-composer-dialog {
   width: min(640px, calc(100vw - 32px));
@@ -628,7 +827,8 @@
   padding: 20px 16px calc(20px + env(safe-area-inset-bottom, 0px));
   border-radius: var(--radius-lg) var(--radius-lg) 0 0;
 }
-.tsk-composer-sheet .tsk-composer {
+.tsk-composer-sheet .tsk-composer,
+.tsk-composer-dialog .tsk-composer {
   padding: 0;
   border: 0;
   border-radius: 0;
@@ -649,20 +849,15 @@
   clip-path: inset(50%);
 }
 @media (pointer: coarse) {
-  .tsk-compose-chip > button {
-    min-width: 44px;
+  .tsk-compose-chip,
+  .tsk-chip-remove,
+  .tsk-suggestions > [role="option"],
+  .tsk-date-presets > button {
     min-height: 44px;
   }
-}
-
-.tsk-composer-chips {
-  min-width: 0;
-  margin: 0;
-  padding: 0;
-  border: 0;
-}
-.tsk-composer-controls > [data-slot="select-trigger"] {
-  max-width: 100%;
+  .tsk-chip-remove {
+    min-width: 44px;
+  }
 }
 
 .tsk-row[aria-selected="true"] {
@@ -770,4 +965,72 @@ button.tsk-due:hover {
   align-items: center;
   gap: 4px;
   width: min(240px, 50vw);
+}
+
+/* AUTHORED-BY Claude Opus 5.6: the phone's add button, above the tab bar. */
+.tsk-fab {
+  display: none;
+}
+@media (max-width: 767px) {
+  .tsk-fab {
+    position: fixed;
+    z-index: 12;
+    inset: auto 16px calc(var(--tsk-tabbar-h, 56px) + env(safe-area-inset-bottom, 0px) + 16px) auto;
+    display: grid;
+    place-items: center;
+    width: 56px;
+    height: 56px;
+    border: 0;
+    border-radius: var(--radius-full);
+    background: var(--primary);
+    box-shadow: var(--shadow-2);
+    color: var(--primary-foreground);
+    cursor: pointer;
+  }
+  .tsk-fab:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 3px;
+  }
+  /* The selection toolbar takes the same place. */
+  :root:has(.tsk-bulk) .tsk-fab {
+    display: none;
+  }
+  /* One line of chips that scrolls, so the title and Add stay above the keyboard. */
+  .tsk-composer-sheet .tsk-composer-chips {
+    flex-wrap: nowrap;
+    margin-inline: -16px;
+    padding-inline: 16px;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .tsk-composer-sheet .tsk-suggestions {
+    position: static;
+    width: 100%;
+    box-shadow: none;
+  }
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .tsk-content {
+    --row-h: 36px;
+  }
+  .tsk-content .tsk-meta {
+    margin-top: 1px;
+  }
+}
+/* Room beside the list for the drag handle and the sub-task arrow. */
+@media (hover: hover) and (pointer: fine) and (min-width: 768px) {
+  .tsk-content {
+    padding-inline: 56px;
+  }
+  .tsk-row .tsk-drag-cell {
+    inset-inline-start: -50px;
+  }
+  .tsk-row .tsk-tree-toggle {
+    position: absolute;
+    inset-inline-start: -28px;
+    top: calc((var(--row-h) - 24px - 1px) / 2);
+    height: 24px;
+    min-height: 24px;
+  }
 }
