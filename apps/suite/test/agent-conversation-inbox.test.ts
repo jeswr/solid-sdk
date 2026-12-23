@@ -5,16 +5,15 @@ import { recordToTurtle } from "@jeswr/agent-model";
 import { exampleRecords } from "@jeswr/agent-model/testing";
 import { parseAs2Message } from "@jeswr/solid-chat-interop";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { messageParts, pageFor, plainText } from "../src/apps/agent/lib/chips";
 import { ConflictError, createAgentClient } from "../src/apps/agent/lib/client";
 import {
   appendOwnerTurn,
   conversationTitle,
   isConversationUnread,
   knownThread,
-  messageParts,
   newConversation,
   nextTurnNumber,
-  plainText,
   readConversationList,
   readThread,
   replyPollDelay,
@@ -244,6 +243,20 @@ describe("reading conversations", () => {
     expect(messageParts(chip)).toHaveLength(1);
     expect(messageParts("[a](https://x.example)")).toEqual(["[a](https://x.example)"]);
     expect(plainText(`${chip}!`)).toBe("Plans!");
+  });
+  it("links only to the suite's own pages for things in the owner's pod", () => {
+    const page = (iri: string, kind = "note") =>
+      pageFor({ iri, kind, label: "x" } as Parameters<typeof pageFor>[0], DEMO_ROOT);
+    expect(page(`${DEMO_ROOT}trips/lisbon.ttl#it`, "link")).toBe("/trips");
+    expect(page(`${DEMO_ROOT}notes/one.ttl#it`)).toMatch(/^\/notes\//);
+    expect(page("https://elsewhere.example/a")).toBeUndefined();
+    // A published page opens at its own address, which is not a page of the suite.
+    expect(
+      pageFor(
+        { iri: "https://pod.example/public/sites/one", kind: "link", label: "x" },
+        "https://pod.example/",
+      ),
+    ).toBeUndefined();
   });
   it("asks for an answer ever less often, then stops", () => {
     expect([0, 29, 30, 59, 60, 119, 120].map(replyPollDelay)).toEqual([

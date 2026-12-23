@@ -18,7 +18,6 @@ import {
   type Transmission,
 } from "@jeswr/agent-model";
 import { exampleRecords } from "@jeswr/agent-model/testing";
-import type { PodItem } from "@jeswr/pod-ask";
 import { storyDates } from "../../../lib/demo-pod/story/facts";
 import type { PodSession } from "../../../lib/session/pod-session";
 import { accountBinding, readAccountSettings } from "./accounts";
@@ -35,6 +34,7 @@ import {
   rememberedFact,
   replyTo,
 } from "./demo-replies";
+import type { PodItem } from "./demo-sources";
 import { archivedMessages } from "./inbox";
 import { loadVerifiedMandate, proposalIntent } from "./mandates";
 import { AGENT, resourceSlug } from "./paths";

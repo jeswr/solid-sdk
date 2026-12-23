@@ -11,6 +11,10 @@ import {
   SheetContent,
   SheetDescription,
   SheetTitle,
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
   toast,
 } from "@jeswr/suite-ui";
 import { ArrowLeft, MoreHorizontal } from "lucide-react";
@@ -350,11 +354,24 @@ function Chat({ id }: { id?: string | undefined }) {
       <ConversationList query={conversations} current={id} markers={markers} now={now} />
       <div className="agent-chat-main">
         <header className="agent-chat-header">
-          <Button asChild size="icon" variant="ghost" className="agent-chat-back">
-            <Link href="/agent/chat" aria-label="All conversations">
-              <ArrowLeft size={20} aria-hidden="true" />
-            </Link>
-          </Button>
+          <TooltipProvider>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  asChild
+                  size="icon"
+                  variant="ghost"
+                  className="agent-chat-back"
+                  aria-label="All conversations"
+                >
+                  <Link href="/agent/chat">
+                    <ArrowLeft size={20} aria-hidden="true" />
+                  </Link>
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>All conversations</TooltipContent>
+            </Tooltip>
+          </TooltipProvider>
           <div>
             <h2>{title}</h2>
             <p>{subtitle}</p>

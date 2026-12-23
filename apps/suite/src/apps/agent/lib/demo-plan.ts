@@ -1,7 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 /** Days laid out from the owner's calendar and tasks, for the demo agent's plans. */
-import type { PodItem, PodItemKind } from "@jeswr/pod-ask";
-import { type ChipKind, chipText } from "@jeswr/suite-sdk/chips/core";
+import { type ChipKind, chipText } from "./chips";
+import type { PodItem } from "./demo-sources";
 
 const pad = (value: number) => String(value).padStart(2, "0");
 /** The local calendar day of an instant, as an ISO day. */
@@ -17,7 +17,7 @@ export const plainDay = (now: Date, days = 0) =>
     month: "long",
   });
 
-const CHIPS: Partial<Record<PodItemKind, ChipKind>> = {
+const CHIPS: Partial<Record<PodItem["kind"], ChipKind>> = {
   event: "event",
   task: "task",
   note: "note",

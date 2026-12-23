@@ -1,6 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
-import { Button } from "@jeswr/suite-ui";
+import { IconButton } from "@jeswr/suite-ui";
 import { ArrowUp, X } from "lucide-react";
 import { type RefObject, useEffect, useId, useState } from "react";
 import { TURN_TEXT_LIMIT } from "../lib/conversation";
@@ -97,15 +97,9 @@ export function Composer({
       {about && (
         <p className="agent-composer-about">
           <span>Changing: {about}</span>
-          <Button
-            type="button"
-            size="icon-sm"
-            variant="ghost"
-            aria-label="Stop changing this request"
-            onClick={clearAbout}
-          >
+          <IconButton size="icon-sm" label="Stop changing this request" onClick={clearAbout}>
             <X size={14} aria-hidden="true" />
-          </Button>
+          </IconButton>
         </p>
       )}
       <div className="agent-composer-row">
@@ -158,9 +152,9 @@ export function Composer({
             }
           }}
         />
-        <Button type="submit" size="icon" aria-label="Send message" disabled={!text.trim()}>
+        <IconButton type="submit" variant="default" label="Send message" disabled={!text.trim()}>
           <ArrowUp size={18} aria-hidden="true" />
-        </Button>
+        </IconButton>
       </div>
       {counted && (
         <small id={`${id}-count`} role="status">

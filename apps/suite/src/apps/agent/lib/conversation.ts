@@ -3,7 +3,7 @@
 // AUTHORED-BY Claude Opus 5.6
 import { type ConversationTurn, toRdf } from "@jeswr/agent-model";
 import { serialize } from "@jeswr/rdf-serialize";
-import { textChips } from "@jeswr/suite-sdk/chips/core";
+import { plainText } from "./chips";
 import { type AgentClient, ConflictError, type Loaded, type Row } from "./client";
 import { type Collection, collection, mapBounded, selectMembers } from "./collections";
 import { guardSlug } from "./paths";
@@ -204,24 +204,6 @@ export function conversationTitle(text: string | undefined): string {
         .trimEnd()}…`
     : words;
 }
-
-export type TextPart = string | ReturnType<typeof textChips>[number]["ref"];
-/** A message as plain text and the pod items it names. Nothing else in it is ever interpreted. */
-export function messageParts(text: string): TextPart[] {
-  const parts: TextPart[] = [];
-  let from = 0;
-  for (const chip of textChips(text)) {
-    if (chip.from > from) parts.push(text.slice(from, chip.from));
-    parts.push(chip.ref);
-    from = chip.to;
-  }
-  if (from < text.length) parts.push(text.slice(from));
-  return parts;
-}
-export const plainText = (text: string) =>
-  messageParts(text)
-    .map((part) => (typeof part === "string" ? part : part.label))
-    .join("");
 
 /**
  * How long to wait before asking again whether an answer has arrived, for pods that don't

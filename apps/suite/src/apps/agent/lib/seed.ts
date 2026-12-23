@@ -7,10 +7,10 @@ import { digestOf, type PodRecord, recordToTurtle } from "@jeswr/agent-model";
 import { exampleRecords } from "@jeswr/agent-model/testing";
 import { serialize } from "@jeswr/rdf-serialize";
 import { type KeyPair, publishVerificationMethod } from "@jeswr/solid-vc";
-import { chipText } from "@jeswr/suite-sdk/chips/core";
 import { Store } from "n3";
 import { LINKS, longDay, storyDates } from "../../../lib/demo-pod/story/facts";
 import { type AuditEntry, auditHeadToTurtle, auditToTurtle, sealAudit } from "./audit";
+import { chipText } from "./chips";
 import { demoAccountHash, demoMandateFiles } from "./demo-mandate";
 import {
   addressLine,

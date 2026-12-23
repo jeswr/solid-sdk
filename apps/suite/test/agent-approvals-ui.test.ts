@@ -211,8 +211,8 @@ async function selectSeveral(host: HTMLElement) {
   await click(button(host, "Select several"));
 }
 function checkbox(host: HTMLElement, summary: string) {
-  const input = [...host.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].find(
-    (el) => el.closest("label")?.textContent?.includes(summary),
+  const input = [...host.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].find((el) =>
+    el.closest("label")?.textContent?.includes(summary),
   );
   if (!input) throw new Error(`Missing selection for ${summary}`);
   return input;
@@ -228,7 +228,10 @@ async function secondSend(f: Awaited<ReturnType<typeof fixture>>) {
   const proposal = {
     ...f.proposal,
     id: `${f.client.paths.proposals}second.ttl`,
-    renderedPreview: f.proposal.renderedPreview.replace(/^Subject: .*$/m, "Subject: Second request"),
+    renderedPreview: f.proposal.renderedPreview.replace(
+      /^Subject: .*$/m,
+      "Subject: Second request",
+    ),
     intent: {
       ...f.proposal.intent,
       parameters: { ...f.proposal.intent.parameters, summary: "Second request" },

@@ -3,7 +3,7 @@ import type { ActionProposal } from "@jeswr/agent-model";
 import { exampleRecords } from "@jeswr/agent-model/testing";
 import type { PodAnswer, PodItem } from "@jeswr/pod-ask";
 import { describe, expect, it, vi } from "vitest";
-import { plainText } from "../src/apps/agent/lib/conversation";
+import { plainText } from "../src/apps/agent/lib/chips";
 import {
   COURIER,
   type DemoPerson,

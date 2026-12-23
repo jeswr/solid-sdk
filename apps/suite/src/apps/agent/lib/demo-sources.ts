@@ -14,6 +14,8 @@ interface Reading {
 }
 const readings = new WeakMap<PodSession, Reading>();
 
+export type { PodAnswer, PodItem } from "@jeswr/pod-ask";
+
 /** The owner's pod, read once and kept until something in it changes. */
 function items(session: PodSession): Promise<readonly PodItem[]> {
   const held = readings.get(session);

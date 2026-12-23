@@ -5,7 +5,6 @@
  * comes from the pod, its inbox or the owner's words, and it says so when it can't help.
  */
 import type { ActionProposal } from "@jeswr/agent-model";
-import type { PodAnswer, PodItem } from "@jeswr/pod-ask";
 import {
   type DemoPerson,
   emailPreview,
@@ -15,6 +14,7 @@ import {
   personNamed,
 } from "./demo-people";
 import { dayAgenda, itemChip, whenOf } from "./demo-plan";
+import type { PodAnswer, PodItem } from "./demo-sources";
 
 /** A message in the agent's inbox, with what the rules make of it. */
 export interface InboxEntry {

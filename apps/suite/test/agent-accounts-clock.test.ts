@@ -88,7 +88,8 @@ it.each([
   vi.stubGlobal("matchMedia", window.matchMedia);
   vi.stubGlobal("HTMLFormElement", window.HTMLFormElement);
   const view = await mount(h(AccountsScreen));
-  const send = () => view.host.querySelector<HTMLButtonElement>('[aria-label="Send messages for My email"]');
+  const send = () =>
+    view.host.querySelector<HTMLButtonElement>('[aria-label="Send messages for My email"]');
   expect(send()?.disabled).toBe(false);
   await act(() => vi.advanceTimersByTime(5000));
   expect(send()?.disabled).toBe(false);
