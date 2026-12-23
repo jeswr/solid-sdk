@@ -214,6 +214,9 @@ importers:
       '@jeswr/agent-executor':
         specifier: workspace:*
         version: link:../../packages/agent-executor
+      '@jeswr/agent-mandate':
+        specifier: workspace:*
+        version: link:../../packages/agent-mandate
       '@jeswr/agent-memory':
         specifier: workspace:*
         version: link:../../packages/agent-memory
@@ -247,9 +250,18 @@ importers:
       '@jeswr/rdf-serialize':
         specifier: workspace:*
         version: link:../../packages/rdf-serialize
+      '@jeswr/solid-mcp':
+        specifier: workspace:*
+        version: link:../../packages/solid-mcp
+      '@jeswr/solid-vc':
+        specifier: workspace:*
+        version: link:../../packages/solid-vc
       '@jeswr/storage-client':
         specifier: workspace:*
         version: link:../../packages/storage-client
+      '@jeswr/suite-vocab':
+        specifier: workspace:*
+        version: link:../../packages/suite-vocab
       '@rdfjs/wrapper':
         specifier: ^0.34.0
         version: 0.34.0
@@ -260,12 +272,6 @@ importers:
         specifier: ^4.6.6
         version: 4.6.6
     devDependencies:
-      '@jeswr/agent-mandate':
-        specifier: workspace:*
-        version: link:../../packages/agent-mandate
-      '@jeswr/solid-vc':
-        specifier: workspace:*
-        version: link:../../packages/solid-vc
       '@solid/community-server':
         specifier: 7.2.0
         version: 7.2.0(jiti@2.7.0)

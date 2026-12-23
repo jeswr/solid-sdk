@@ -4,6 +4,7 @@
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-80b)
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-80f)
 // AUTHORED-BY Claude Opus 5.5 (L2 S1)
+// AUTHORED-BY Claude Opus 5.6
 import { AuditHeadChangedError, type AuditRecord, verifyLedger } from "@jeswr/agent-audit";
 import { linkedGateHead } from "@jeswr/agent-audit/verify";
 import {
@@ -46,6 +47,7 @@ import {
 import { modelCallRecord, type TaskContext } from "./instrumentation.js";
 import { scrubLog } from "./logging.js";
 import { checkedProposalResult } from "./proposal-results.js";
+import { AwpError } from "./settings.js";
 import type {
   AuthenticatedComposition,
   Daemon,
@@ -131,11 +133,17 @@ export async function composeDaemon(options: {
       connectors,
       ownerWebId: options.ownerWebId,
       workspace,
-      notifications: createNotifications({ fetch: auth.fetch, storage }),
+      notifications: createNotifications({
+        fetch: auth.fetch,
+        storage,
+        // Only for a server on this computer: the same exception the credentials were given.
+        ...(options.credentials.allowInsecureLoopback && { allowInsecureLoopback: true }),
+      }),
     });
     return { auth, daemon, connectors, close: () => auth.logout() };
-  } catch {
+  } catch (error) {
     await auth.logout();
+    if (error instanceof AwpError) throw error;
     throw new Error("Daemon composition failed");
   }
 }
@@ -845,7 +853,11 @@ export function createDaemon(o: DaemonOptions): Daemon {
           disposers.push(
             subscription.on("change", (change) => {
               if (o.workspace.within(change.object, "approvals/")) invalidate("approval");
-              if (o.workspace.within(change.object, "control/")) invalidate("control");
+              if (o.workspace.within(change.object, "control/")) {
+                invalidate("control");
+                // A Resume may let waiting turns be answered; the daemon's own heartbeat cannot.
+                if (change.object !== o.workspace.url("control/heartbeat.ttl")) wake();
+              }
               if (o.workspace.within(change.object, "conversations/")) {
                 conversations?.invalidate(change.object);
                 wake();
@@ -903,22 +915,22 @@ export function createDaemon(o: DaemonOptions): Daemon {
           if (o.connectors) await connectorPass(o.connectors);
           break;
         }
-        await pause(
-          Math.max(
-            1,
-            Math.min(
-              now() + POLL_MS,
-              ...accounts.filter((a) => a.enabled).map((a) => due.get(a.id) ?? now()),
-            ) - now(),
-          ),
-          signal,
-          timers,
-          (finish) => {
+        const until = Math.min(
+          now() + POLL_MS,
+          ...accounts.filter((a) => a.enabled).map((a) => due.get(a.id) ?? now()),
+        );
+        for (;;) {
+          const left = Math.max(1, until - now());
+          const poll = conversations?.nextPoll() ?? left;
+          await pause(Math.min(left, poll), signal, timers, (finish) => {
             wakeUp = woken ? undefined : finish;
             if (woken) finish();
-          },
-        );
-        wakeUp = undefined;
+          });
+          wakeUp = undefined;
+          if (poll >= left || woken || fault || signal.aborted) break;
+          // Between passes, only the conversations in use are looked at.
+          if (await conversations?.changed()) break;
+        }
       } while (!signal.aborted);
     } finally {
       stopped = true;

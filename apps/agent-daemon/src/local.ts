@@ -1,10 +1,12 @@
 // biome-ignore-all lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.6
 import { CredentialStore } from "@jeswr/agent-credentials";
 import { canonicalJson } from "@jeswr/agent-model";
 import { randomUUID } from "crypto";
 import { constants, lstatSync, type Stats } from "fs";
 import { lstat, open, rename, unlink } from "fs/promises";
+import { uptime } from "os";
 import { join } from "path";
 import { checkedProposalResult, proposalResultKey } from "./proposal-results.js";
 import type { Checkpoints, ProcessLease, ProposalResults } from "./types.js";
@@ -110,9 +112,53 @@ export function createProcessLease(directory: string): ProcessLease {
   return {
     async acquire() {
       new CredentialStore({ dir: directory });
-      return acquireLocalLease(directory, "daemon.lock");
+      return acquireLocalLease(directory, LEASE);
     },
   };
+}
+const LEASE = "daemon.lock";
+/** Allowance for a clock corrected between a crash and the restart that followed it. */
+const BOOT_MARGIN_MS = 60_000;
+/**
+ * Whether the lease belongs to a live process. `unknown` when the file cannot say, which callers
+ * must treat as live. Nothing here takes a lease over.
+ */
+export async function leaseState(directory: string): Promise<"none" | "live" | "dead" | "unknown"> {
+  const path = join(directory, LEASE);
+  let written: Stats;
+  let text: string | undefined;
+  try {
+    written = await lstat(path);
+    text = await readPrivate(path);
+  } catch (error) {
+    return missing(error) ? "none" : "unknown";
+  }
+  if (text === undefined) return "none";
+  // Process numbers start again after a restart, so an older lease has no process.
+  if (written.mtimeMs < Date.now() - uptime() * 1000 - BOOT_MARGIN_MS) return "dead";
+  if (!/^[1-9]\d{0,9}$/.test(text)) return "unknown";
+  try {
+    process.kill(Number(text), 0);
+    return "live";
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ESRCH" ? "dead" : "live";
+  }
+}
+/** Remove a crashed process's lease, only on the operator's explicit decision. */
+export async function clearDeadLease(
+  directory: string,
+  confirm: () => Promise<boolean>,
+): Promise<boolean> {
+  const path = join(directory, LEASE);
+  const before = await lstat(path);
+  if ((await leaseState(directory)) !== "dead") throw new Error("Process lease is not dead");
+  if (!(await confirm())) return false;
+  const now = await lstat(path);
+  if (now.ino !== before.ino || now.mtimeMs !== before.mtimeMs)
+    throw new Error("Process lease replaced");
+  await unlink(path);
+  await syncDirectory(directory);
+  return true;
 }
 export function createLocalState(directory: string) {
   new CredentialStore({ dir: directory });
@@ -281,7 +327,7 @@ export function createLocalState(directory: string) {
     async status() {
       let leasePresent = false;
       try {
-        await lstat(join(directory, "daemon.lock"));
+        await lstat(join(directory, LEASE));
         leasePresent = true;
       } catch (error) {
         if (!missing(error)) throw error;
