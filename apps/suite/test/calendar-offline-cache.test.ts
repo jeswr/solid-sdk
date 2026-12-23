@@ -98,13 +98,17 @@ it("serves a saved document only for a network failure while the device is offli
   expect(cache.usedCopy).toBe(false);
 });
 
-it("passes refusals through and drops a document the pod no longer has", async () => {
+it("passes refusals through and drops a document that is refused or gone", async () => {
   const storage = new MemoryStorage();
   const { state, cache, read } = reader(storage);
   await read(EVENT);
   state.status = 401;
   const refused = await cache.track((account) => account.fetch(EVENT));
   expect(refused.status).toBe(401);
+  // Someone who is refused the document may not read it offline either.
+  expect(saved(storage)).toEqual([]);
+  state.status = 200;
+  await read(EVENT);
   expect(saved(storage)).toEqual([EVENT]);
   state.status = 404;
   await cache.track((account) => account.fetch(EVENT));
