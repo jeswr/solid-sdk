@@ -40,7 +40,8 @@ Generated guards reject unsafe subject/type IRIs and drop invalid optional value
 keeps invalid dates throwing `RangeError`. Callers enforce HTTP(S)/pod-scope policy and collect
 a complete successful listing before replacing a cached graph; the builder does no I/O.
 
-Generation uses `codegen/`'s ontology/SHACL plus `codegen.config.json`. All fields are sets,
+Generation uses a Concord release pinned in `codegen/concord.json` plus `codegen.config.json`. Change
+the model in Concord and pull the release; never edit `codegen/concord/` or `codegen/shapes.ttl`. All fields are sets,
 and text sanitization is disabled to preserve literal contents. `rdf:type` is a reserved
 structural predicate: its explicit property shape fails admission, so use the generated
 wrapper's built-in `.types` set. README documents the exact rejection for the generator follow-up.

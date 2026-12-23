@@ -1,0 +1,21 @@
+{
+  "fields": {
+    "http://www.w3.org/ns/ldp#Resource": {
+      "http://purl.org/dc/terms/title": "title",
+      "http://purl.org/dc/terms/modified": "modified",
+      "http://www.w3.org/ns/posix/stat#size": "size",
+      "http://purl.org/dc/terms/format": "format"
+    },
+    "http://www.w3.org/ns/ldp#Container": {
+      "http://www.w3.org/ns/ldp#contains": "contains"
+    }
+  },
+  "release": {
+    "ontology": "https://jeswr.org/ns/profiles/container-listing",
+    "version": "0.1.0",
+    "sha256": {
+      "ontology.ttl": "dc585a6d732b4ea8784830f8f1742b8696d444bcef5f75d917cd0ee7b7b5a210",
+      "ontology.shacl.ttl": "3f9e0ff785ca4c82223ca9fa64bb5b1e368ef24205e88abc0dd05290257d67e7"
+    }
+  }
+}
