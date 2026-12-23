@@ -5,6 +5,8 @@
  * repository. Nothing is overwritten: every write is create-only, and undo deletes only the
  * version this save made.
  */
+
+import { checkOwnerOnlyAuto } from '@jeswr/pod-access';
 import { parseBookmark } from '@jeswr/solid-bookmark';
 import { createBookmarkRepository } from '@jeswr/solid-bookmark/pod';
 import { openRecipeStore, parseRecipe, type RecipeData } from '@jeswr/solid-recipe';
@@ -21,7 +23,7 @@ import {
   calendarHref,
   PALETTE,
 } from '../../../../suite/src/apps/calendar/state/view';
-import type { SaveItem, SaveKind } from '../../shared/save';
+import type { CalendarAudience, SaveItem, SaveKind } from '../../shared/save';
 import { SUITE_URL } from '../../shared/suite';
 import { savableAddress } from './address';
 import { boundedRecipe, isDay, line, paragraphs } from './details';
@@ -32,6 +34,8 @@ export const FIRST_CALENDAR = 'My calendar';
 const MAX_ENTRIES = 2_000;
 const MAX_ENTRY_BYTES = 1_048_576;
 const PARALLEL_READS = 6;
+const AUDIENCE_TIMEOUT_MS = 8_000;
+const MAX_FOLDERS = 10;
 
 export interface SavedResource {
   readonly kind: SaveKind;
@@ -92,9 +96,73 @@ const account = (pod: SavePod): CalendarAccount => ({
   publicFetch: pod.fetch,
 });
 
-/** The person's calendars, in the order the Suite lists them. */
-export async function listCalendars(pod: SavePod): Promise<CalendarInfo[]> {
-  return (await discoverCalendars(account(pod))).calendars;
+/**
+ * The person's calendars, in the order the Suite lists them, and whether some exist that could
+ * not be read. Having none and not knowing are different answers: only the first may create one.
+ */
+export async function listCalendars(
+  pod: SavePod,
+): Promise<{ calendars: CalendarInfo[]; incomplete: boolean }> {
+  const { calendars, warnings } = await discoverCalendars(account(pod));
+  return { calendars, incomplete: warnings.length > 0 };
+}
+
+const AUDIENCES: readonly CalendarAudience[] = ['private', 'unknown', 'shared', 'public'];
+const widest = (audiences: readonly CalendarAudience[]): CalendarAudience =>
+  audiences.reduce((a, b) => (AUDIENCES.indexOf(b) > AUDIENCES.indexOf(a) ? b : a), 'private');
+
+/** Who can use one existing resource, from its access rules. Not knowing is never `private`. */
+async function audienceOf(
+  storage: StorageClient,
+  url: string,
+  ownerWebId: string,
+  signal: AbortSignal,
+): Promise<CalendarAudience> {
+  const access = await checkOwnerOnlyAuto({ storage, url, ownerWebId, signal });
+  if (access.private) return 'private';
+  return widest(
+    access.reasons.map(({ reason, subject, modes }) => {
+      if (reason !== 'non-owner') return 'unknown';
+      const everyone = subject === 'public' || subject === 'authenticated';
+      return everyone && modes.includes('read') ? 'public' : 'shared';
+    }),
+  );
+}
+
+/**
+ * Who can see what goes in a calendar: the calendar itself and the folder its events are stored
+ * in, or the nearest existing folder above when that one has not been made yet. Read from the
+ * pod each time, so it also covers a calendar whose privacy an earlier worker could not confirm.
+ */
+export async function calendarAudience(
+  pod: SavePod,
+  calendar: CalendarInfo,
+): Promise<CalendarAudience> {
+  const signal = AbortSignal.any([pod.signal, AbortSignal.timeout(AUDIENCE_TIMEOUT_MS)]);
+  try {
+    const storage = await client({ ...pod, signal });
+    if (storage.protocol !== 'solid') return 'unknown';
+    let folder = calendar.container;
+    for (let level = 0; level < MAX_FOLDERS && folder !== storage.root; level++) {
+      const missing = await storage.head(folder, { revalidate: true, signal }).then(
+        () => false,
+        (error) => {
+          if (error instanceof StorageError && error.code === 'not-found') return true;
+          throw error;
+        },
+      );
+      if (!missing) break;
+      folder = new URL('../', folder).href;
+    }
+    return widest(
+      await Promise.all(
+        [calendar.url, folder].map((url) => audienceOf(storage, url, pod.webId, signal)),
+      ),
+    );
+  } catch {
+    pod.signal.throwIfAborted();
+    return 'unknown';
+  }
 }
 
 /** The value two saves of the same page share. An event page can list more than one date. */
@@ -132,15 +200,16 @@ async function describe(
 }
 
 /**
- * Whether this page is already saved. Returns undefined both when it is not and when the pod
- * gave no answer in time: a missed match only means a second copy, never a lost save.
+ * Whether this page is already saved: null when it is not, undefined when that could not be
+ * established. What was read is remembered even when the time runs out, so asking again goes on
+ * from there and a large library gets its answer in the end.
  */
 export async function findSaved(
   pod: SavePod,
   request: { kind: SaveKind; url: string; start?: string },
   seenStore: SeenStore,
   calendars: readonly CalendarInfo[] = [],
-): Promise<ExistingSave | undefined> {
+): Promise<ExistingSave | null | undefined> {
   const storage = await client(pod);
   // An LWS server chooses its folders' addresses, so there is no folder to list by name.
   if (storage.protocol !== 'solid') return undefined;
@@ -154,6 +223,16 @@ export async function findSaved(
       ? calendars.map((calendar) => calendar.container)
       : [new URL(kind === 'recipe' ? 'recipes/' : 'bookmarks/', storage.root).href];
   const events = calendarIO(pod.fetch, pod.storageUrl);
+  const found = (seen: Record<string, Seen>): ExistingSave | undefined => {
+    const match = Object.values(seen).find(([, page]) => page === wanted);
+    return (
+      match && {
+        openUrl: openUrl(kind, request.start),
+        ...(match[2] ? { savedAt: match[2] } : {}),
+      }
+    );
+  };
+  let complete = true;
   for (const folder of folders) {
     const known = await seenStore.get(folder);
     const now: Record<string, Seen> = {};
@@ -165,7 +244,11 @@ export async function findSaved(
         revalidate: true,
         signal: pod.signal,
       })) {
-        if (entry.kind === 'container' || ++count > MAX_ENTRIES) continue;
+        if (entry.kind === 'container') continue;
+        if (++count > MAX_ENTRIES) {
+          complete = false;
+          continue;
+        }
         const version = entry.modified ? `${+entry.modified}:${entry.size ?? ''}` : '';
         const previous = known[entry.url];
         if (version && previous?.[0] === version) now[entry.url] = previous;
@@ -175,8 +258,10 @@ export async function findSaved(
       if (error instanceof StorageError && error.code === 'not-found') continue;
       throw error;
     }
+    const match = found(now);
+    if (match) return match;
     const queue = unread.values();
-    await Promise.all(
+    const reads = Promise.all(
       Array.from({ length: PARALLEL_READS }, async () => {
         for (const { url, version } of queue) {
           pod.signal.throwIfAborted();
@@ -184,21 +269,23 @@ export async function findSaved(
             const [page, savedAt] = await describe(storage, kind, url, events, pod.signal);
             now[url] = [version, page, savedAt];
           } catch (error) {
-            // A file that isn't a bookmark, recipe or event can't be this page.
             if (error instanceof StorageError && error.code === 'rate-limited') throw error;
+            // Often a file that isn't a bookmark, recipe or event, but it might be this page.
+            complete = false;
           }
         }
       }),
     );
-    await seenStore.set(folder, now);
-    const match = Object.values(now).find(([, page]) => page === wanted);
-    if (match)
-      return {
-        openUrl: openUrl(kind, request.start),
-        ...(match[2] ? { savedAt: match[2] } : {}),
-      };
+    try {
+      await reads;
+    } finally {
+      // The listing is complete here, so entries it no longer names are dropped.
+      await seenStore.set(folder, { ...now });
+    }
+    const read = found(now);
+    if (read) return read;
   }
-  return undefined;
+  return complete ? null : undefined;
 }
 
 function openUrl(kind: SaveKind, start?: string): string {
@@ -347,7 +434,7 @@ async function createFirstCalendar(pod: SavePod): Promise<void> {
       created = true;
     } catch (error) {
       // It exists already.
-      if (!(error instanceof StorageError && error.code === 'precondition-failed')) throw error;
+      if (!(error instanceof StorageError && error.status === 412)) throw error;
     }
   }
   try {
@@ -363,19 +450,32 @@ async function createFirstCalendar(pod: SavePod): Promise<void> {
   }
 }
 
+const AUDIENCE_CHANGED =
+  'More people may be able to see this calendar than before. Check it, then save again.';
+
 async function saveEvent(
   pod: SavePod,
   item: Extract<SaveItem, { kind: 'event' }>,
 ): Promise<SavedResource> {
   const data = calendarEvent(item);
-  let calendars = await listCalendars(pod);
-  if (!item.calendarUrl && calendars.length === 0) {
+  const { calendars, incomplete } = await listCalendars(pod);
+  let calendar: CalendarInfo | undefined;
+  if (item.calendarUrl) {
+    calendar = calendars.find(({ url }) => url === item.calendarUrl);
+    if (!calendar && incomplete) throw new SaveError('calendars');
+    if (calendar) {
+      const audience = await calendarAudience(pod, calendar);
+      // More people than the person was told about, or than they could be told about.
+      if (widest([item.audience ?? 'private', audience]) !== (item.audience ?? 'private'))
+        throw new SaveError('invalid', AUDIENCE_CHANGED);
+    }
+  } else if (calendars.length === 0) {
+    if (incomplete) throw new SaveError('calendars');
+    // Made private, and checked, by the Suite's own code.
     await createFirstCalendar(pod);
-    calendars = await listCalendars(pod);
+    calendar = (await listCalendars(pod)).calendars.at(0);
   }
-  const calendar = item.calendarUrl
-    ? calendars.find(({ url }) => url === item.calendarUrl)
-    : calendars.at(0);
+  // Never pick one of several for the person.
   if (!calendar) throw new SaveError('invalid', 'Choose a calendar.');
   const io = calendarIO(pod.fetch, pod.storageUrl);
   const url = new URL(`${crypto.randomUUID()}.ttl`, calendar.container).href;

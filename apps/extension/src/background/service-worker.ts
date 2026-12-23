@@ -258,7 +258,8 @@ async function reconcileOriginGrants(): Promise<void> {
   });
   await purgeGrantSlices(expired, live);
   for (const g of gone) {
-    cancelProfileOperations(g.profileId);
+    // An expired grant ends that site's requests only: a save on the same account goes on.
+    cancelProfileOperations(g.profileId, active.has(g.profileId) ? g.origin : undefined);
     const profile = profiles.find((p) => p.id === g.profileId);
     // Signed-out/removing profiles retain metadata until their mandatory lifecycle purge succeeds.
     if (profile?.sessionState === 'active') await purgeOriginSlice(g, profile.webId);
@@ -1169,6 +1170,8 @@ function handleLogin(
   makeDefault = true,
 ): Promise<ActionResult> {
   const typed = message.type === 'SOLID_SIGN_IN';
+  // A page may ask to sign in, but only the person decides which account is theirs to use.
+  const byPage = !isExtensionContext(sender);
   const run = loginTail.then(async () => {
     try {
       if (typed) signInError = undefined;
@@ -1196,12 +1199,13 @@ function handleLogin(
       const { session, keyPair, name, photoUrl } = await initiateLogin(request);
       const existing = profiles.find((p) => p.webId === session.webId);
       const commit = async () => {
-        const profile = await store.login(session, keyPair, {
-          webId: session.webId,
-          name,
-          photoUrl,
-        });
-        if (makeDefault) await store.setDefault(profile.id);
+        const profile = await store.login(
+          session,
+          keyPair,
+          { webId: session.webId, name, photoUrl },
+          byPage,
+        );
+        if (makeDefault && !byPage) await store.setDefault(profile.id);
         await rememberAccount({ webId: session.webId, name, photoUrl });
         void refreshProfile(profile.id, session.webId);
       };
@@ -2304,6 +2308,7 @@ chrome.runtime.onMessage.addListener(
         return true;
       case 'SOLID_SAVE_DRAFT':
       case 'SOLID_SAVE_CHECK':
+      case 'SOLID_SAVE_CALENDARS':
       case 'SOLID_SAVE_COMMIT':
       case 'SOLID_SAVE_UNDO':
         respond(saves.handle(message, sender));

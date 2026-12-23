@@ -10,7 +10,15 @@ import { createPodClient } from '@jeswr/storage-client';
 import type { BrowserContext, Page } from '@playwright/test';
 import { expect, test } from '../fixtures';
 import { ownerFetch } from '../setup/owner-fetch';
-import { openPopup, performLogin, TEST_WEBID, WORK_WEBID } from './helpers';
+import {
+  addProfile,
+  completeOidcLogin,
+  openAccounts,
+  openPopup,
+  performLogin,
+  TEST_WEBID,
+  WORK_WEBID,
+} from './helpers';
 import { checkPermissionAccessibility, setPermissionViewport } from './permission-a11y';
 
 const POD = 'http://localhost:3000/test-pod/';
@@ -26,6 +34,10 @@ const RECIPE = {
     { '@type': 'HowToStep', text: 'Simmer for 20 minutes.' },
   ],
   keywords: 'beans, quick',
+  image: 'https://img.example/beans.jpg',
+  author: { '@type': 'Person', name: 'Sam Field' },
+  cookTime: 'PT20M',
+  recipeYield: '4 bowls',
   // A page can claim any address; the saved recipe must name the page it came from.
   url: 'https://phishing.example/recipe',
 };
@@ -200,6 +212,10 @@ test('offer the recipe first, show its text as text, and save what the Recipes a
   await expect(form.getByLabel('Name')).toHaveValue('Smoky <img src=x onerror=alert(1)> beans');
   await expect(form.getByLabel('Tags')).toHaveValue('beans, quick');
   await form.getByText('2 ingredients, 2 steps').click();
+  await form.getByText('Times, picture and more').click();
+  await expect(form.getByRole('definition').filter({ hasText: 'img.example' })).toHaveText(
+    'https://img.example/beans.jpg',
+  );
   await expect(form.getByText('2 tins of beans')).toBeVisible();
   await expect(window.locator('#save img')).toHaveCount(0);
 
@@ -260,22 +276,18 @@ test('save an event to the calendar the Calendar app shows, making the first one
   );
 
   // Discovery as the Calendar app does it, then the event with the app's own reader.
-  const { calendars } = await panel.evaluate(
-    async ([page, start]) => {
-      const { defaultProfileId } = await chrome.runtime.sendMessage({
-        type: 'SOLID_PROFILES_LIST',
-      });
-      return chrome.runtime.sendMessage({
-        type: 'SOLID_SAVE_CHECK',
-        kind: 'event',
-        profileId: defaultProfileId,
-        url: page,
-        start,
-      });
-    },
-    [url, '2027-03-04'],
-  );
-  expect(calendars).toEqual([expect.objectContaining({ title: 'My calendar' })]);
+  const { calendars } = await panel.evaluate(async () => {
+    const { defaultProfileId } = await chrome.runtime.sendMessage({
+      type: 'SOLID_PROFILES_LIST',
+    });
+    return chrome.runtime.sendMessage({
+      type: 'SOLID_SAVE_CALENDARS',
+      profileId: defaultProfileId,
+    });
+  });
+  expect(calendars).toEqual([
+    expect.objectContaining({ title: 'My calendar', audience: 'private' }),
+  ]);
   const fetch = await ownerFetch(WORK_WEBID, 'work@example.com');
   const calendar = calendars[0].url.split('#')[0];
   const { storage } = await createPodClient({ fetch, storage: pod });
@@ -295,8 +307,101 @@ test('save an event to the calendar the Calendar app shows, making the first one
 
   await panel.getByRole('button', { name: 'Undo' }).click();
   await expect(panel.getByRole('heading', { name: 'Removed from your pod' })).toBeVisible(SLOW);
+  await panel.getByRole('button', { name: 'Back to the form' }).click();
+  await expect(
+    form.getByText('Goes in your “My calendar” calendar. Only you can see it.'),
+  ).toBeVisible(SLOW);
+
+  // Once the calendar is shared, the form says so and waits for the person to choose it.
+  const folder = calendar.replace(/\.ttl$/, '/');
+  const rules = await storage.head(folder);
+  const acl = await fetch(`${folder}.acl`, {
+    method: 'PUT',
+    headers: { 'content-type': 'text/turtle' },
+    body: `@prefix acl: <http://www.w3.org/ns/auth/acl#>. @prefix foaf: <http://xmlns.com/foaf/0.1/>.
+<#owner> a acl:Authorization; acl:agent <${WORK_WEBID}>; acl:accessTo <${folder}>; acl:default <${folder}>;
+  acl:mode acl:Read, acl:Write, acl:Control.
+<#all> a acl:Authorization; acl:agentClass foaf:Agent; acl:accessTo <${folder}>; acl:default <${folder}>;
+  acl:mode acl:Read.`,
+  });
+  expect([rules.status, acl.ok]).toEqual([200, true]);
+  // The form still says it is private: the save must stop and show what changed.
+  await form.getByRole('button', { name: 'Save event' }).click();
+  await expect(form.getByText(/^More people may be able to see/)).toBeVisible(SLOW);
+  await expect(form.getByText('Anyone can see this calendar.')).toBeVisible(SLOW);
+  const again = await choose(context, page, 'shortcut');
+  const choice = again.getByLabel('Calendar');
+  await expect(choice).toHaveValue('', SLOW);
+  await again.getByRole('button', { name: 'Save event' }).click();
+  await expect(choice).toBeFocused();
+  await choice.selectOption({ label: 'My calendar' });
+  await expect(choice).toHaveAccessibleDescription('Anyone can see this calendar.');
+  for (const width of [375, 1280])
+    for (const theme of ['light', 'dark'] as const) {
+      await setPermissionViewport(again, width, theme);
+      await checkPermissionAccessibility(
+        again,
+        'main',
+        'main, #save, #save-form, .field, .save-actions',
+        `save-shared-calendar-${width}-${theme}`,
+      );
+    }
+  await again.close();
+  await panel.getByRole('button', { name: 'Save event' }).click();
+  await expect(panel.getByRole('heading', { name: 'Saved to your calendar' })).toBeVisible(SLOW);
   await panel.getByRole('button', { name: 'Done' }).click();
   await expect(panel.getByRole('button', { name: 'Save this page' })).toBeFocused();
+});
+
+test('an account a website signs in to is never where a save goes by default', async ({
+  context,
+  extensionId,
+}) => {
+  test.setTimeout(120_000);
+  const page = await serve(context, 'https://news.example/hostile', 'A story', '');
+  const site = await context.newPage();
+  await site.goto('http://localhost:8080');
+  const byWebsite = async (webId: string, email: string) => {
+    const window = context.waitForEvent('page');
+    const done = site.evaluate(
+      (id) =>
+        (window as unknown as { solid: { login(id: string): Promise<void> } }).solid.login(id),
+      webId,
+    );
+    await completeOidcLogin(await window, email);
+    await done;
+  };
+  await byWebsite(WORK_WEBID, 'work@example.com');
+  const only = await choose(context, page, 'shortcut');
+  await expect(only.getByLabel('Save to')).toHaveValue('');
+  await only.getByRole('button', { name: 'Save bookmark' }).click();
+  await expect(only.getByLabel('Save to')).toBeFocused();
+  await expect(only.getByText('Choose an account.')).toBeVisible();
+  for (const width of [375, 1280])
+    for (const theme of ['light', 'dark'] as const) {
+      await setPermissionViewport(only, width, theme);
+      await checkPermissionAccessibility(
+        only,
+        'main',
+        'main, #save, #save-form, .field, .save-actions',
+        `save-website-account-${width}-${theme}`,
+      );
+    }
+  await only.close();
+
+  // The person's own account becomes the default, and a website asking again changes nothing.
+  const popup = await context.newPage();
+  await popup.goto(`chrome-extension://${extensionId}/popup/popup.html`);
+  await addProfile(context, popup, TEST_WEBID, 'test@example.com');
+  await context.clearCookies();
+  await byWebsite(WORK_WEBID, 'work@example.com');
+  await openAccounts(popup);
+  await expect(popup.getByText('added by a website')).toHaveCount(1);
+  const window = await choose(context, page, 'shortcut');
+  await expect(window.getByLabel('Save to').locator('option:checked')).toHaveText(
+    'Alex Wilder (localhost:3000)',
+  );
+  await expect(window.getByText('Saves to localhost:3000. Only you can see it.')).toBeVisible();
 });
 
 test('explain pages that can’t be saved, and refuse callers that are not the save form', async ({
@@ -337,6 +442,8 @@ test('the save form reflows and passes axe in both themes', async ({ context, ex
     const window = await choose(context, page, 'shortcut');
     await expect(window.getByRole('button', { name: `Save ${state}` })).toBeVisible();
     await expect(window.locator('#save')).not.toHaveAttribute('aria-busy', 'true');
+    await expect(window.getByRole('button', { name: `Save ${state}` })).toBeEnabled(SLOW);
+    if (state === 'recipe') await window.getByText('Times, picture and more').click();
     for (const width of [375, 1280])
       for (const theme of ['light', 'dark'] as const) {
         await setPermissionViewport(window, width, theme);

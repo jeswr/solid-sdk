@@ -188,11 +188,13 @@ export function mountProfileSwitcher(parent: HTMLElement): {
             : profile.sessionState === 'removing'
               ? 'Removal pending'
               : 'Sign-in needed';
+        if (profile.addedByPage) session.textContent += ' · added by a website';
         text.append(name, id, session);
         identity.append(avatar, text);
         const actions = doc.createElement('div');
         actions.className = 'profile-actions';
-        const selected = state.defaultProfileId === profile.id;
+        // An account only a website has added isn't the default until the person says so.
+        const selected = state.defaultProfileId === profile.id && !profile.addedByPage;
         const select = button(
           selected ? 'Default' : 'Set default',
           `default:${profile.id}`,

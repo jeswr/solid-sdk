@@ -2,6 +2,7 @@
 import { BookmarkPrivacyError } from '@jeswr/solid-bookmark/pod';
 import { RecipePrivacyError } from '@jeswr/solid-recipe';
 import { StorageError } from '@jeswr/storage-client';
+import { UNCONFIRMED } from '../../shared/save';
 
 const MESSAGES = {
   'signed-out': 'That account is signed out. Sign in again, then save.',
@@ -13,7 +14,10 @@ const MESSAGES = {
   full: 'Your pod is full. Free some space, then try again.',
   changed: 'This has changed since it was saved, so it was left in your pod.',
   invalid: 'Check what you entered, then try again.',
-  failed: 'Something went wrong and we can’t confirm the save. Check your pod before trying again.',
+  stopped: 'The save was interrupted before anything was stored. Try again.',
+  calendars: 'Some of your calendars couldn’t be loaded, so nothing was saved. Try again.',
+  failed: 'Something went wrong. Try again.',
+  unconfirmed: UNCONFIRMED,
 } as const;
 export type SaveErrorCode = keyof typeof MESSAGES;
 
@@ -38,33 +42,42 @@ const STATUS: Record<number, SaveErrorCode> = {
 
 /** Plain words for the person. Server text, addresses and stack details never reach the form. */
 export function saveErrorMessage(error: unknown): string {
-  if (error instanceof SaveError) return error.message;
+  if (error instanceof SaveError || calendarUnconfirmed(error)) return error.message;
+  return MESSAGES[saveErrorCode(error)];
+}
+
+function calendarUnconfirmed(error: unknown): error is Error {
+  return error instanceof Error && error.name === 'CalendarUnconfirmedError';
+}
+
+export function saveErrorCode(error: unknown): SaveErrorCode {
+  if (error instanceof SaveError) return error.code;
   if (
     error instanceof BookmarkPrivacyError ||
     error instanceof RecipePrivacyError ||
     (error instanceof Error && /^Calendar(?:Privacy|Unconfirmed)Error$/.test(error.name))
   )
-    return error.name === 'CalendarUnconfirmedError' ? error.message : MESSAGES.private;
+    return 'private';
   if (error instanceof StorageError) {
     switch (error.code) {
       case 'unauthenticated':
-        return MESSAGES['signed-out'];
+        return 'signed-out';
       case 'forbidden':
-        return MESSAGES.forbidden;
+        return 'forbidden';
       case 'rate-limited':
-        return MESSAGES.busy;
+        return 'busy';
       case 'network':
-        return MESSAGES.unreachable;
+        return 'unreachable';
       case 'precondition-failed':
-        return MESSAGES.changed;
+        return 'changed';
       case 'insufficient-storage':
-        return MESSAGES.full;
+        return 'full';
       case 'payload-too-large':
-        return MESSAGES.invalid;
+        return 'invalid';
     }
-    return MESSAGES.failed;
+    return 'failed';
   }
   const status = (error as { status?: unknown } | null)?.status;
-  if (typeof status === 'number' && STATUS[status]) return MESSAGES[STATUS[status]];
-  return MESSAGES.failed;
+  if (typeof status === 'number' && STATUS[status]) return STATUS[status];
+  return 'failed';
 }

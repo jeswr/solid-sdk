@@ -4,7 +4,7 @@
  * hostile input: it is never rendered as HTML, never fetched, and its structure is walked with
  * fixed limits.
  */
-import { fromSchemaOrgJsonLd } from '@jeswr/solid-recipe';
+import { formatDuration, fromSchemaOrgJsonLd } from '@jeswr/solid-recipe';
 import type { PageDraft, PageEvent, PageRecipe } from '../../shared/save';
 import type { PageReading } from './extract';
 
@@ -202,6 +202,22 @@ export function boundedRecipe(value: unknown): PageRecipe {
   };
 }
 
+/** What a recipe save stores beyond the fields the form edits, for the person to see first. */
+function recipeFacts(recipe: PageRecipe): [string, string][] {
+  const facts: [string, string | undefined][] = [
+    ['By', recipe.author],
+    ['Makes', recipe.recipeYield],
+    ['Preparation', formatDuration(recipe.prepTime)],
+    ['Cooking', formatDuration(recipe.cookTime)],
+    ['Total time', formatDuration(recipe.totalTime)],
+    ['Course', recipe.category],
+    ['Cuisine', recipe.cuisine],
+    ['Calories', recipe.calories],
+    ['Picture address', recipe.image],
+  ];
+  return facts.filter((fact): fact is [string, string] => Boolean(fact[1]));
+}
+
 function webAddress(value: unknown): string {
   if (typeof value !== 'string' || value.length > 2_048) return '';
   try {
@@ -234,7 +250,7 @@ export function pageDraft(
     title: line(title, 300),
     description: paragraphs(reading?.description, 1_000),
     note: quotation(options.selection ?? reading?.selection),
-    ...(recipe ? { recipe } : {}),
+    ...(recipe ? { recipe, recipeFacts: recipeFacts(recipe) } : {}),
     ...(event ? { event } : {}),
     ...(reading ? {} : { limited: true }),
   };

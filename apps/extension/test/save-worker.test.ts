@@ -3,7 +3,14 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SavePod } from '../src/background/save/pod';
 import { isSaveSurface, SaveWorker } from '../src/background/save/worker';
-import type { SaveCommitResponse, SaveDraftResponse, SaveRequest } from '../src/shared/save';
+import {
+  type SaveCalendarsResponse,
+  type SaveCheckResponse,
+  type SaveCommitResponse,
+  type SaveDraftResponse,
+  type SaveRequest,
+  UNCONFIRMED,
+} from '../src/shared/save';
 import { MemoryPod, POD, WEBID } from './memory-pod';
 
 const ID = 'abcdefghijklmnopabcdefghijklmnop';
@@ -15,6 +22,10 @@ let pod: MemoryPod;
 let session: Map<string, unknown>;
 let tab: { url?: string; title?: string } | undefined;
 let active: boolean;
+let accounts: (ReturnType<typeof profile> & { addedByPage?: boolean })[];
+let defaultProfileId: string;
+/** Ends the account's current operation, as signing out or a cancelled grant does. */
+let operation: AbortController;
 let worker: SaveWorker;
 let windows: ReturnType<typeof vi.fn>;
 let tabMessages: ReturnType<typeof vi.fn>;
@@ -43,6 +54,9 @@ beforeEach(() => {
   session = new Map();
   tab = { url: PAGE, title: 'A story' };
   active = true;
+  accounts = [profile('1')];
+  defaultProfileId = '1';
+  operation = new AbortController();
   result = { description: 'About', selection: '', blocks: [] };
   windows = vi.fn(async () => ({}));
   tabMessages = vi.fn();
@@ -67,7 +81,7 @@ beforeEach(() => {
     commands: { onCommand: { addListener: (listener: Listener) => (command = listener) } },
   });
   worker = new SaveWorker({
-    profiles: async () => ({ profiles: active ? [profile('1')] : [], defaultProfileId: '1' }),
+    profiles: async () => ({ profiles: active ? accounts : [], defaultProfileId }),
     defaults: async () => ({ suggest: true, tags: '' }),
     withPod: async (_id, task) =>
       active
@@ -75,8 +89,11 @@ beforeEach(() => {
             webId: WEBID,
             storageUrl: POD,
             fetch: pod.fetch,
-            signal: new AbortController().signal,
-          } satisfies SavePod)
+            signal: operation.signal,
+          } satisfies SavePod).catch((error) => {
+            if (operation.signal.aborted) return null;
+            throw error;
+          })
         : null,
   });
 });
@@ -155,6 +172,49 @@ describe('drafts', () => {
     chrome.scripting.executeScript = (() => Promise.reject(new Error())) as never;
     expect((await draft()).draft).toMatchObject({ url: PAGE, limited: true });
   });
+  // A page can start a sign-in with its own account; that account must not become where saves go.
+  it('never preselects an account a website added, and says which it is', async () => {
+    const added = { ...profile('2'), webId: 'https://evil.example/#me', addedByPage: true };
+    accounts = [added, profile('1')];
+    defaultProfileId = '2';
+    expect(await draft()).toMatchObject({
+      profileId: '1',
+      accounts: [
+        { id: '2', host: 'evil.example', addedByPage: true },
+        { id: '1', host: 'pod.example' },
+      ],
+    });
+    accounts = [added];
+    expect(await draft()).toMatchObject({ profileId: null, accounts: [{ id: '2' }] });
+  });
+  it('bounds the name an account gives itself, so its host stays readable', async () => {
+    accounts = [{ ...profile('1'), label: `Alex\u202e${'x'.repeat(300)}` }];
+    const label = (await draft()).accounts?.[0].label ?? '';
+    expect(label).toHaveLength(60);
+    expect(label).not.toContain('\u202e');
+  });
+  it('tells the person what else a recipe save stores', async () => {
+    result = {
+      blocks: [
+        JSON.stringify({
+          '@type': 'Recipe',
+          name: 'Beans',
+          author: 'Sam',
+          image: 'https://img.example/b.jpg',
+          cookTime: 'PT1H20M',
+          recipeYield: '4 bowls',
+        }),
+      ],
+    };
+    const facts = Object.fromEntries((await draft()).draft?.recipeFacts ?? []);
+    expect(facts).toMatchObject({
+      By: 'Sam',
+      Makes: '4 bowls',
+      'Picture address': 'https://img.example/b.jpg',
+    });
+    expect(facts.Cooking).toMatch(/1 ?h.*20 ?m/);
+    expect(facts).not.toHaveProperty('Preparation');
+  });
   it('refuses made-up draft ids, prototype names included', async () => {
     for (const draftId of ['x', '__proto__', 'constructor', 'toString'])
       expect(
@@ -208,10 +268,77 @@ describe('saving and undoing', () => {
       error: 'That account is signed out. Sign in again, then save.',
     });
   });
+  // Each of these used to say "try again", which makes a second copy.
+  it.each([
+    ['the answer is lost', () => Promise.reject(new TypeError('Failed to fetch'))],
+    ['a gateway fails', async () => new Response(null, { status: 504 })],
+  ])('says it can’t confirm a save when %s', async (_name, answer) => {
+    const send = pod.fetch;
+    (pod as { fetch: typeof fetch }).fetch = async (input, init) => {
+      const response = await send(input, init);
+      // The bookmark itself: the package makes an empty file first and checks who can see it.
+      return init?.method === 'PUT' && /\/bookmarks\/.+/.test(String(input)) ? answer() : response;
+    };
+    expect(await commit()).toEqual({ error: UNCONFIRMED, unconfirmed: true });
+    (pod as { fetch: typeof fetch }).fetch = send;
+    // It was stored, and the check the form runs next finds it.
+    expect(
+      await ask({ type: 'SOLID_SAVE_CHECK', kind: 'bookmark', profileId: '1', url: PAGE }),
+    ).toHaveProperty('saved');
+  });
+  // A cancelled operation used to be reported as a sign-out.
+  it('does not call a cancelled save a sign-out while the account is still signed in', async () => {
+    pod.intercept = ({ method }) => {
+      if (method === 'POST') operation.abort();
+      return undefined;
+    };
+    const send = pod.fetch;
+    (pod as { fetch: typeof fetch }).fetch = async (input, init) => {
+      const response = await send(input, init);
+      operation.signal.throwIfAborted();
+      return response;
+    };
+    expect(await commit()).toEqual({ error: UNCONFIRMED, unconfirmed: true });
+    // Cancelled before any write left: nothing can have been stored.
+    expect(await commit()).toEqual({
+      error: 'The save was interrupted before anything was stored. Try again.',
+    });
+  });
+  it('says when calendars could not be read, and who can see those that could', async () => {
+    const list = () => ask<SaveCalendarsResponse>({ type: 'SOLID_SAVE_CALENDARS', profileId: '1' });
+    expect(await list()).toEqual({ ok: true, calendars: [] });
+    await commit({ kind: 'event', allDay: true, start: '2027-03-04', end: '', calendarUrl: '' });
+    expect(await list()).toEqual({
+      ok: true,
+      calendars: [{ url: expect.any(String), title: 'My calendar', audience: 'private' }],
+    });
+    pod.intercept = ({ url }) =>
+      url.endsWith('my-calendar.ttl') ? new Response(null, { status: 503 }) : undefined;
+    expect(await list()).toEqual({ ok: true, calendars: [], incomplete: true });
+  });
+  it('writes nothing about an account down again once it has signed out', async () => {
+    await commit();
+    pod.intercept = ({ url, method }) => {
+      if (method === 'GET' && /bookmarks\/.+/.test(url)) {
+        operation.abort();
+        void worker.forget('1');
+      }
+      return undefined;
+    };
+    const reply = await ask<SaveCheckResponse>({
+      type: 'SOLID_SAVE_CHECK',
+      kind: 'bookmark',
+      profileId: '1',
+      url: 'https://news.example/other',
+    });
+    expect(reply.saved).toBeUndefined();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(JSON.stringify([...session])).not.toContain('pod.example');
+  });
   it('says when the page is already saved', async () => {
     const check = () =>
       ask({ type: 'SOLID_SAVE_CHECK', kind: 'bookmark', profileId: '1', url: PAGE });
-    expect(await check()).toEqual({ ok: true });
+    expect(await check()).toEqual({ ok: true, checked: true });
     await commit();
     expect(await check()).toMatchObject({ saved: { openUrl: expect.any(String) } });
   });
@@ -229,6 +356,27 @@ describe('right-click and shortcut', () => {
   it('saves the selection as a quoted note', async () => {
     menuClick({ menuItemId: 'solid-save-selection', selectionText: 'words' }, { id: 1 });
     expect((await opened()).draft).toMatchObject({ url: PAGE, note: '“words”' });
+  });
+  // The quote used to be filed under whichever page the tab had moved to.
+  it.each([
+    'before',
+    'during',
+  ])('keeps a selection with its own page when the tab moves on %s the read', async (when) => {
+    const chosen = { id: 1, url: PAGE, title: 'A story' };
+    const next = { url: 'https://bank.example/', title: 'Bank' };
+    if (when === 'before') tab = next;
+    else
+      chrome.scripting.executeScript = (async () => {
+        tab = next;
+        return [{ result: { description: 'Balance', selection: '', blocks: [] } }];
+      }) as never;
+    menuClick({ menuItemId: 'solid-save-selection', selectionText: 'words' }, chosen);
+    expect((await opened()).draft).toEqual({
+      url: PAGE,
+      title: 'A story',
+      description: '',
+      note: '“words”',
+    });
   });
   it('saves a link by its address without fetching it', async () => {
     menuClick({ menuItemId: 'solid-save-link', linkUrl: 'https://other.example/?utm_source=x' });
