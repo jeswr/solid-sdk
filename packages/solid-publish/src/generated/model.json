@@ -13,9 +13,7 @@
   "entities": [
     {
       "name": "Page",
-      "typeIris": [
-        "https://schema.org/WebPage"
-      ],
+      "typeIris": ["https://schema.org/WebPage"],
       "subject": {
         "convention": "hash-it"
       },
@@ -50,10 +48,7 @@
           "datatype": "http://www.w3.org/2001/XMLSchema#string",
           "minCount": 1,
           "maxCount": 1,
-          "in": [
-            "draft",
-            "published"
-          ],
+          "in": ["draft", "published"],
           "guards": {
             "requiredFailClosed": true
           }
@@ -84,10 +79,7 @@
           "datatype": "http://www.w3.org/2001/XMLSchema#string",
           "minCount": 1,
           "maxCount": 1,
-          "in": [
-            "page",
-            "post"
-          ],
+          "in": ["page", "post"],
           "guards": {
             "requiredFailClosed": true
           }
@@ -153,9 +145,7 @@
     },
     {
       "name": "Site",
-      "typeIris": [
-        "https://schema.org/WebSite"
-      ],
+      "typeIris": ["https://schema.org/WebSite"],
       "subject": {
         "convention": "hash-it"
       },
@@ -189,11 +179,7 @@
           "datatype": "http://www.w3.org/2001/XMLSchema#string",
           "minCount": 1,
           "maxCount": 1,
-          "in": [
-            "paper",
-            "journal",
-            "garden"
-          ],
+          "in": ["paper", "journal", "garden"],
           "guards": {
             "requiredFailClosed": true
           }

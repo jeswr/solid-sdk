@@ -2,8 +2,6 @@
 // AUTHORED-BY Codex GPT-6
 import type { DatasetCore } from "@jeswr/fetch-rdf";
 import type { Store } from "n3";
-import type { PodSession } from "@/lib/session/pod-session";
-import type { FormsStore } from "./data/store";
 
 // Contract copied from the sst-ild.4.4 brief. The generic graph parameters let the
 // JSON-only demo double implement this contract without pretending to produce RDF.
@@ -68,10 +66,3 @@ export interface FormRuntime<Graph = Store, Input = DatasetCore> {
   serialize(store: Graph): Promise<string>;
   formToShapes(form: FormModel): Graph;
 }
-
-// Single-file installation seam for the imported @jeswr/shacl-forms namespace
-// and the host's shared container discovery. Never install the demo double here.
-export const formRuntime: {
-  current: FormRuntime | null;
-  openStore: ((session: PodSession, runtime: FormRuntime) => Promise<FormsStore>) | null;
-} = { current: null, openStore: null };

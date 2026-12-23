@@ -717,7 +717,10 @@ export async function openPublishRepository(
   if (options?.protocol === "solid") {
     const storage = createSolidBackend({ fetch, root });
     try {
-      await readGrants(root, { fetch, root, model: "wac", kind: "folder" });
+      // Only shows that the pod's WAC rules can be read. Read the root as a resource, not a folder:
+      // a pod root usually grants the public its own listing but not its contents (the Community
+      // Solid Server default), which a folder role cannot describe.
+      await readGrants(root, { fetch, root, model: "wac" });
     } catch (cause) {
       if (isRoleError(cause) && cause.code === "unsupported")
         throw new UnsupportedPublishAccessError();

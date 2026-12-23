@@ -548,8 +548,18 @@ describe.each([
     expect(runtime.parse).toHaveBeenCalledWith(
       form,
       response.subject,
-      expect.objectContaining({ size: 1 }),
+      // The answer and the link to the form it answers.
+      expect.objectContaining({ size: 2 }),
     );
+  });
+  it("lists the answers saved to each form, and only those", async () => {
+    const { storage, store, responses } = await setup();
+    const first = await store.submit(form, values);
+    const other = { ...form, shape: "https://author.example/forms/other.ttl#form" };
+    const second = await store.submit(other, values);
+    await storage.create(responses.url, "This is not RDF", { contentType: "text/turtle" });
+    expect(await store.listResponses(form)).toEqual([first]);
+    expect(await store.listResponses(other)).toEqual([second]);
   });
   it("skips empty, invalid and unreadable documents without hiding good forms", async () => {
     const { storage, store, runtime, forms } = await setup();

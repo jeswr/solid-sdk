@@ -51,6 +51,7 @@
     "@jeswr/pod-type-index": "workspace:*",
     "@jeswr/rdf-engine": "workspace:*",
     "@jeswr/rdf-serialize": "workspace:*",
+    "@jeswr/shacl-forms": "workspace:*",
     "@jeswr/solid-chat-interop": "workspace:*",
     "@jeswr/solid-bookmark": "workspace:*",
     "@jeswr/solid-dav-bridge": "workspace:*",

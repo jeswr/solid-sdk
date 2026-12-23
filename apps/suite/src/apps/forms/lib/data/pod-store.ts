@@ -4,16 +4,33 @@ import { fetchRdf } from "@jeswr/fetch-rdf";
 import { createGuardedFetch } from "@jeswr/guarded-fetch";
 import { checkOwnerOnly, createOwnerOnlyDestinationVerifier } from "@jeswr/pod-access";
 import { isAuxiliaryResource, type StorageClient, StorageError } from "@jeswr/storage-client";
+import { NamedNodeAs, NamedNodeFrom, OptionalAs, OptionalFrom, TermWrapper } from "@rdfjs/wrapper";
+import { DataFactory } from "n3";
 import { isomorphic } from "rdf-isomorphic";
 import { formUrl } from "../form-url";
 import type { FormModel, FormRuntime } from "../runtime";
-import { type FormsStore, ResponsePrivacyError, ResponseSaveUncertainError } from "./store";
+import {
+  type FormResponse,
+  type FormsStore,
+  ResponsePrivacyError,
+  ResponseSaveUncertainError,
+} from "./store";
 
 interface Allocation {
   url: string;
   shape: string;
   name?: string;
   etag?: string | null;
+}
+const CONFORMS_TO = "http://purl.org/dc/terms/conformsTo";
+/** Links saved answers to the form they answer, so they can be listed again. */
+class Answered extends TermWrapper {
+  get form(): string | undefined {
+    return OptionalFrom.subjectPredicate(this, CONFORMS_TO, NamedNodeAs.string);
+  }
+  set form(value: string | undefined) {
+    OptionalAs.object(this, CONFORMS_TO, value, NamedNodeFrom.string);
+  }
 }
 function isCreateConflict(error: unknown) {
   return error instanceof StorageError && error.code === "conflict" && error.status === 412;
@@ -180,8 +197,22 @@ export function createPodFormsStore(options: {
       if (!editVersion) allocation.etag = read.etag;
       return compile(allocation.shape, read);
     },
-    // Received links require a reviewed inbox integration.
-    listResponses: async () => [],
+    // Answers saved in this pod. Answers in other people's pods need the inbox integration.
+    async listResponses(form) {
+      const found: FormResponse[] = [];
+      for await (const entry of storage.listAll(responsesContainer)) {
+        if (entry.kind !== "resource") continue;
+        try {
+          const { dataset } = await storage.readRdf(entry.url);
+          const subject = `${entry.url}#response`;
+          if (new Answered(subject, dataset, DataFactory).form !== form.shape) continue;
+          found.push({ subject, form: form.shape, values: runtime.parse(form, subject, dataset) });
+        } catch {
+          // One unreadable document must not hide the other answers.
+        }
+      }
+      return found;
+    },
     async submit(form, values) {
       if (!runtime.validate(form, values).valid)
         throw new Error("Review the answers before saving");
@@ -191,6 +222,8 @@ export function createPodFormsStore(options: {
         allocation.name ? verifySolidDestination(allocation.url) : ownerOnly(allocation.url),
       );
       const graph = runtime.build(form, allocation.shape, values);
+      // Nothing to save stays empty, so the readback below refuses it.
+      if (graph.size) new Answered(allocation.shape, graph, DataFactory).form = form.shape;
       const body = await runtime.serialize(graph);
       // An earlier committed write without its own validator needs confirmation.
       if (allocation.etag !== null) {

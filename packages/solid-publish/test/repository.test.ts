@@ -21,6 +21,16 @@ describe("pod source, Type Index and public artifacts", () => {
     const known = await openPublishRepository(pod.fetch, root, owner, { protocol: "solid" });
     expect((await known.listSites()).items).toEqual([]);
   });
+  it("opens a pod whose root the public may list but not read inside", async () => {
+    // The Community Solid Server gives every new pod these rules; Publish could not open at all.
+    const pod = await podFixture();
+    const acl = `${root}.acl`;
+    const current = await pod.storage.read(acl);
+    const body = `${await current.text()} <#public> a <http://www.w3.org/ns/auth/acl#Authorization>; <http://www.w3.org/ns/auth/acl#agentClass> <http://xmlns.com/foaf/0.1/Agent>; <http://www.w3.org/ns/auth/acl#accessTo> <${root}>; <http://www.w3.org/ns/auth/acl#mode> <http://www.w3.org/ns/auth/acl#Read>.`;
+    await pod.storage.write(acl, body, { ifMatch: current.etag, contentType: "text/turtle" });
+    const repo = await openPublishRepository(pod.fetch, root, owner, { protocol: "solid" });
+    expect((await repo.listSites()).items).toEqual([]);
+  });
   it("keeps RDF owner-only, registers WebSite privately and publishes only rendered resources", async () => {
     const { storage, repo, site, page, calls } = await prepared();
     expect((await repo.listSites()).items.map((s) => s.url)).toEqual([site.url]);

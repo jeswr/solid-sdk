@@ -2605,6 +2605,9 @@ importers:
       '@jeswr/rdf-serialize':
         specifier: workspace:*
         version: link:../../packages/rdf-serialize
+      '@jeswr/shacl-forms':
+        specifier: workspace:*
+        version: link:../../packages/shacl-forms
       '@jeswr/solid-bookmark':
         specifier: workspace:*
         version: link:../../packages/solid-bookmark
