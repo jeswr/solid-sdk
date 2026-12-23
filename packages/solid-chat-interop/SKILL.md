@@ -11,7 +11,7 @@ The canonical Message (`as:Note`) and stored Conversation (`as:Collection`) mode
 generated from a Concord release pinned in `codegen/concord.json` and from
 `codegen/codegen.config.json`. Change the model in Concord and pull the release. Read the
 federation-codegen and model-runtime package skills before changing the config. Never edit
-`src/generated/`, `codegen/concord/` or `codegen/shapes.ttl`; regenerate through
+`src/generated/`, `codegen/concord/`, `codegen/ontology.ttl` or `codegen/shapes.ttl`; regenerate through
 `pnpm run codegen --update-lock` after reviewing input changes. `test/codegen.test.ts`
 regenerates all six artifacts byte for byte. Biome excludes `!!src/generated`.
 
