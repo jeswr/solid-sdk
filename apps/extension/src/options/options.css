@@ -1,4 +1,5 @@
 /* AUTHORED-BY Claude Fable 5.2 */
+/* AUTHORED-BY Claude Opus 5.6 */
 @import url('../shared/permission-surface.css');
 .options-page .modes { display: grid; gap: var(--space-3); min-width: 0; margin: 0; padding: 0; border: 0; }
 .options-page .modes legend {
@@ -20,3 +21,40 @@
 .options-page .options-actions { display: flex; justify-content: flex-end; margin-top: var(--space-6); }
 .options-page .options-actions button { padding: var(--space-2) var(--space-4); }
 .options-page #status { min-height: var(--lh-sm); text-align: end; }
+
+.options-page h2 {
+  margin: var(--space-8) 0 var(--space-3);
+  font-size: var(--text-lg);
+  line-height: var(--lh-lg);
+  font-weight: var(--weight-lg);
+}
+.options-page h1 + form h2 { margin-top: 0; }
+.options-page .data-card + .data-card { margin-top: var(--space-3); }
+.options-page .data-card > .hint { margin: var(--space-2) 0 0; }
+.options-page input[type="text"] {
+  appearance: auto;
+  display: block;
+  width: 100%;
+  height: auto;
+  min-height: var(--control-h, 36px);
+  margin-top: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--input);
+  border-radius: var(--radius-md);
+  background: var(--background);
+  color: var(--foreground);
+  font: inherit;
+}
+.options-page .shortcut-card { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-3); }
+.options-page .shortcut-card p { margin: 0; }
+.options-page kbd {
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+}
+.options-page #advanced summary { min-height: var(--space-6); cursor: pointer; font-weight: var(--weight-lg); }
+.options-page #advanced[open] summary { margin-bottom: var(--space-4); }
+.options-page #save-status { min-height: var(--lh-sm); text-align: end; }

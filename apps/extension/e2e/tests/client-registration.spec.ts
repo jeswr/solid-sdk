@@ -1,5 +1,5 @@
 import { expect, test } from '../fixtures';
-import { completeOidcLogin, grantOrigin, signInAccountId, TEST_WEBID } from './helpers';
+import { completeOidcLogin, grantOrigin, signInAddress, TEST_WEBID } from './helpers';
 
 const TEST_SITE = 'http://localhost:8080';
 const APP_SITE = 'http://localhost:8081';
@@ -10,7 +10,7 @@ test('default popup login (dynamic registration) authenticates a private fetch',
 }) => {
   const popupPage = await context.newPage();
   await popupPage.goto(`chrome-extension://${extensionId}/popup/popup.html`);
-  await signInAccountId(popupPage).fill(TEST_WEBID);
+  await signInAddress(popupPage).fill(TEST_WEBID);
 
   const loginPagePromise = context.waitForEvent('page');
   await popupPage.getByRole('button', { name: 'Sign in', exact: true }).click();

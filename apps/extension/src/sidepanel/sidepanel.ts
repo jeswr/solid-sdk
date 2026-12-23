@@ -1,21 +1,14 @@
 // AUTHORED-BY Claude Opus 4.8
+// AUTHORED-BY Claude Opus 5.6
 /**
- * The MV3 side panel — a PERSISTENT account surface (vs the ephemeral toolbar popup).
- * Chrome keeps the side panel open as the user navigates and switches tabs, so the
- * signed-in account / signed-out login stays a glance away without re-opening a popup.
- *
- * It renders the IDENTICAL surface as the popup — `<jeswr-login-panel>` signed out,
- * `<jeswr-account-menu>` + pod shortcuts signed in — by REUSING the popup's account
- * surface ({@link mountAccountSurface}) driven by the SAME `MessageBridgeLoginController`
- * (the token-free, service-worker-backed bridge). No auth runs here: the service worker
- * is the sole token holder; this panel only reflects state and proxies actions over the
- * existing `chrome.runtime` message protocol — exactly like the popup. The popup is
- * unchanged and keeps working; both share the one controller seam.
+ * The side panel: the popup's account surface, kept open while the person browses, plus the
+ * list of sites with access. It reads the current page only when asked to save it.
  */
 
-// Side-effect import: registers <jeswr-login-panel>, <jeswr-account-menu>, <jeswr-theme-toggle>, etc.
+// Side-effect import: registers <jeswr-account-menu>, <jeswr-theme-toggle>, etc.
 import '@jeswr/solid-elements';
 import { mountAccountSurface, resolveAccountSurfaceElements } from '../popup/account-surface';
+import { mountSaveForm } from '../save/save-form';
 import { GrantsController } from './grants-controller';
 import { mountGrantsView } from './grants-view';
 
@@ -24,7 +17,31 @@ import { mountGrantsView } from './grants-view';
 // we keep the cleanup handle and detach the listeners on teardown. Without this, the long-lived
 // `chrome.runtime.onMessage` listener (and its refresh() calls) would leak / accumulate across
 // any remount. (mountAccountSurface also guards against double-mounting the same document.)
-const { cleanup } = mountAccountSurface(resolveAccountSurfaceElements());
+const launch = document.getElementById('save-page') as HTMLButtonElement;
+const saveRoot = document.getElementById('save') as HTMLElement;
+const closeSave = (): void => {
+  const focused = saveRoot.contains(document.activeElement);
+  saveRoot.hidden = true;
+  launch.hidden = false;
+  if (focused) launch.focus();
+};
+const save = mountSaveForm(saveRoot, {
+  onSignedOut: closeSave,
+  finish: { label: 'Done', run: closeSave },
+});
+launch.addEventListener('click', async () => {
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  if (tab?.id === undefined) return;
+  launch.hidden = true;
+  saveRoot.hidden = false;
+  await save.load({ tabId: tab.id });
+  (saveRoot.querySelector('#save-heading') as HTMLElement | null)?.focus();
+});
+const { cleanup } = mountAccountSurface(resolveAccountSurfaceElements(), {
+  onAccount: (webId) => {
+    if (!webId) closeSave();
+  },
+});
 const grants = new GrantsController({
   send: (message) => chrome.runtime.sendMessage(message),
   subscribe: (listener) => {
@@ -40,6 +57,7 @@ globalThis.addEventListener?.(
   () => {
     cleanupGrants();
     grants.dispose();
+    save.dispose();
     cleanup();
   },
   { once: true },

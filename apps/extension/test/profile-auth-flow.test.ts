@@ -59,7 +59,7 @@ beforeEach(() => {
       return Response.json({
         access_token: 'fixture-access',
         refresh_token: 'fixture-refresh',
-        id_token: new jose.UnsecuredJWT({ webid: WEBID }).encode(),
+        id_token: new jose.UnsecuredJWT({ webid: WEBID, iss: ISSUER }).encode(),
         expires_in: 3600,
       });
     }
@@ -139,5 +139,85 @@ describe('profile-owned auth credentials', () => {
     });
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(storage.get('solid:session')).toEqual({ accessToken: 'fixture-legacy-unchanged' });
+  });
+});
+
+describe('signing in with only a provider', () => {
+  const VICTIM = 'https://victim.example/card#me';
+  let claimed: string;
+  let idTokenIssuer: string | undefined;
+  let discovery: Record<string, unknown>;
+  let profiles: Record<string, string>;
+  beforeEach(() => {
+    claimed = WEBID;
+    idTokenIssuer = ISSUER;
+    discovery = {
+      issuer: ISSUER,
+      authorization_endpoint: `${ISSUER}authorize`,
+      token_endpoint: TOKEN,
+    };
+    const lists = (webId: string, issuer: string) =>
+      `<${webId}> <http://www.w3.org/ns/solid/terms#oidcIssuer> <${issuer}>; <http://xmlns.com/foaf/0.1/name> "Name" .`;
+    profiles = { [WEBID]: lists(WEBID, ISSUER), [VICTIM]: lists(VICTIM, 'https://real.example/') };
+    fetchMock.mockImplementation(async (input) => {
+      const url = input.toString();
+      if (profiles[url]) return new Response(profiles[url]);
+      if (url === `${ISSUER}.well-known/openid-configuration`) return Response.json(discovery);
+      if (url === TOKEN)
+        return Response.json({
+          access_token: 'fixture-access',
+          id_token: new jose.UnsecuredJWT({
+            webid: claimed,
+            ...(idTokenIssuer ? { iss: idTokenIssuer } : {}),
+          }).encode(),
+        });
+      return new Response('missing', { status: 404 });
+    });
+  });
+  const signIn = () => initiateLogin({ address: 'issuer.example', clientId: CLIENT });
+
+  it('takes the account from the provider and checks it against the account’s own profile', async () => {
+    const result = await signIn();
+    expect(result.session).toMatchObject({ webId: WEBID, issuer: ISSUER });
+    expect(result.name).toBe('Name');
+    expect(fetchMock.mock.calls.map(([url]) => url.toString())).toContain(WEBID);
+  });
+
+  it('refuses a provider that names someone else’s account', async () => {
+    claimed = VICTIM;
+    await expect(signIn()).rejects.toThrow('This provider isn’t listed on that account');
+  });
+
+  it('refuses another account than the one asked for, unless that account lists the provider', async () => {
+    claimed = VICTIM;
+    await expect(initiateLogin({ webId: WEBID, clientId: CLIENT })).rejects.toThrow('isn’t listed');
+    await expect(initiateLogin({ address: WEBID, clientId: CLIENT })).rejects.toThrow(
+      'isn’t listed',
+    );
+  });
+
+  it.each([
+    undefined,
+    'https://other.example/',
+    `${ISSUER}tenant`,
+  ])('refuses an ID token issued by %s', async (issuer) => {
+    idTokenIssuer = issuer;
+    await expect(signIn()).rejects.toThrow('Issuer mismatch');
+  });
+
+  it.each([
+    [{ issuer: 'https://other.example/' }],
+    [{ issuer: undefined }],
+    [{ token_endpoint: 'http://issuer.example/token' }],
+    [{ authorization_endpoint: 'javascript:alert(1)' }],
+    [{ authorization_endpoint: 'http://localhost:8080/' }],
+    [{ token_endpoint: 'https://127.0.0.1/token' }],
+    [{ registration_endpoint: 'http://issuer.example/register' }],
+    [{ token_endpoint: undefined }],
+  ])('refuses a provider whose settings say %j before any window opens', async (change) => {
+    const launch = vi.spyOn(chrome.identity, 'launchWebAuthFlow');
+    discovery = { ...discovery, ...change };
+    await expect(signIn()).rejects.toThrow('couldn’t find a provider');
+    expect(launch).not.toHaveBeenCalled();
   });
 });

@@ -34,6 +34,8 @@ const measuredThresholds = {
 export default defineConfig({
   test: {
     environment: 'node',
+    // Worker tests load the whole worker again for each case, storage packages included.
+    testTimeout: 15_000,
     include: ['test/**/*.test.ts'],
     setupFiles: ['test/setup-layout.ts'],
     exclude: ['node_modules/**', 'dist/**', 'e2e/**'],

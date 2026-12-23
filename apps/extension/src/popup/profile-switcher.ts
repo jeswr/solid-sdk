@@ -1,27 +1,32 @@
 // AUTHORED-BY GPT-6.1-Sol (Codex)
+// AUTHORED-BY Claude Opus 5.6
 import type { Profile } from '../shared/messages';
 import { ProfileController, type ProfileViewState } from './profile-controller';
+import { providerButtons } from './sign-in-form';
 
-/** One native, labelled form shared by the popup and persistent side panel. */
+/**
+ * One native, labelled form shared by the popup and persistent side panel. Folded, because
+ * managing accounts is occasional work; absent until there is an account to manage.
+ */
 export function mountProfileSwitcher(parent: HTMLElement): {
   controller: ProfileController;
   cleanup: () => void;
 } {
   const doc = parent.ownerDocument;
-  const root = doc.createElement('section');
+  const root = doc.createElement('details');
   root.id = 'profiles';
-  root.setAttribute('aria-labelledby', 'profiles-heading');
+  root.hidden = true;
   root.innerHTML = `
-    <div class="profiles-heading"><h2 id="profiles-heading">Accounts</h2>
-      <span id="profiles-count"></span></div>
-    <p class="profile-hint">Choose the default account for Solid.</p>
+    <summary class="profiles-heading"><h2 id="profiles-heading">Accounts</h2>
+      <span id="profiles-count"></span></summary>
+    <p class="profile-hint">New saves go to the default account unless you choose another.</p>
     <ul id="profile-list" aria-label="Saved accounts"></ul>
-    <p id="profiles-empty" hidden>No accounts yet. Sign in to add your first account.</p>
     <button type="button" id="profile-add">Add account</button>
     <p id="profile-limit" class="profile-hint" hidden>All 8 account slots are in use.</p>
     <form id="profile-editor" hidden aria-labelledby="profile-editor-heading">
       <h3 id="profile-editor-heading"></h3>
       <p id="profile-editor-help" class="profile-hint"></p>
+      <div id="profile-providers" hidden></div>
       <label id="profile-input-label" for="profile-input"></label>
       <input id="profile-input" required aria-describedby="profile-editor-help profile-error" />
       <div class="profile-actions">
@@ -94,14 +99,17 @@ export function mountProfileSwitcher(parent: HTMLElement): {
       action === 'remove'
         ? 'Removing this account revokes its app access and deletes its saved data from this extension. Your pod is kept.'
         : action === 'add'
-          ? 'Enter your account ID to sign in. Your current default stays selected.'
+          ? 'Choose a provider, or type one below. Your default account stays the same.'
           : 'Choose a name to help you recognise this account.';
     const removal = action === 'remove';
     input.hidden = removal;
     input.required = !removal;
     get('profile-input-label').hidden = removal;
-    get('profile-input-label').textContent = action === 'add' ? 'Account ID' : 'Account name';
-    input.type = action === 'add' ? 'url' : 'text';
+    get('profile-input-label').textContent =
+      action === 'add' ? 'Another provider, or your account address' : 'Account name';
+    get('profile-providers').hidden = action !== 'add';
+    input.inputMode = action === 'add' ? 'url' : 'text';
+    input.spellcheck = action !== 'add';
     input.maxLength = action === 'rename' ? 200 : 2048;
     input.value = action === 'rename' ? (profile?.label ?? '') : '';
     input.setCustomValidity('');
@@ -241,8 +249,11 @@ export function mountProfileSwitcher(parent: HTMLElement): {
       }
       if (focusKey) pendingFocus = focusKey;
     }
-    get('profiles-count').textContent = `${state.profiles.length} / 8`;
-    get('profiles-empty').hidden = !state.ready || state.profiles.length !== 0;
+    get('profiles-count').textContent = `${state.profiles.length}`;
+    // Nothing to manage yet: the sign-in form is the one way to add the first account.
+    root.hidden = state.profiles.length === 0 && !state.error;
+    // An error or an unfinished removal needs the person; don't leave it folded away.
+    if (state.error || state.profiles.some((p) => p.sessionState === 'removing')) root.open = true;
     add.disabled = !state.ready || state.busy || state.profiles.length >= 8;
     get('profile-limit').hidden = state.profiles.length < 8;
     for (const control of list.querySelectorAll('button')) {
@@ -272,6 +283,15 @@ export function mountProfileSwitcher(parent: HTMLElement): {
     if (!state.busy) busyFocus = null;
   }
   const controller = new ProfileController(render);
+  const added = (operation: Promise<boolean>) =>
+    void operation.then((ok) => {
+      if (ok && !disposed) closeEditor();
+    });
+  get('profile-providers').append(
+    providerButtons(doc, (issuer) => {
+      if (!controller.state.busy) added(controller.add(issuer));
+    }),
+  );
   add.addEventListener('click', () => openEditor('add'));
   get('profile-cancel').addEventListener('click', closeEditor);
   get('profile-retry').addEventListener('click', () => {
@@ -299,9 +319,7 @@ export function mountProfileSwitcher(parent: HTMLElement): {
         : action === 'rename'
           ? controller.rename(profile!.id, input.value)
           : controller.remove(profile!.id);
-    void operation.then((ok) => {
-      if (ok && !disposed) closeEditor();
-    });
+    added(operation);
   });
   // Arrow keys move between profiles at the same action; native Tab/Enter/Space also work.
   list.addEventListener('keydown', (event) => {

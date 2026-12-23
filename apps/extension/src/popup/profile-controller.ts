@@ -58,8 +58,9 @@ export class ProfileController {
     }
   }
 
-  add(webId: string): Promise<boolean> {
-    return this.mutate({ type: 'SOLID_PROFILE_ADD', webId: webId.trim() }, 'Account added.');
+  /** `address` is a provider or an account address; the worker works out which. */
+  add(address: string): Promise<boolean> {
+    return this.mutate({ type: 'SOLID_PROFILE_ADD', address: address.trim() }, 'Account added.');
   }
 
   rename(profileId: string, label: string): Promise<boolean> {

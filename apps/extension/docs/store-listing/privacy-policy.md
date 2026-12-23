@@ -32,6 +32,11 @@ The extension stores the following locally in your browser:
   extension's CacheStorage, with resource metadata and security challenge values in
   IndexedDB. The cache separates accounts and access scopes. Access is checked before a
   cached response is served, and reads are checked with the pod for updates.
+- **Saving pages.** The extension keeps your save settings. Until the browser closes, it also keeps
+  the last few pages you opened the save form for from the right-click menu or keyboard
+  shortcut, what it needs to undo recent saves, and the addresses of pages already in your
+  pod so it can tell you when a page is saved. Signing out of or removing an account clears
+  that account's undo details and saved addresses.
 - **Form-fill choices.** If you choose **Remember for this site** when filling a form, the
   extension records the site, the account, the kinds of detail you allowed (contact details
   and/or address), and when you chose them. This is kept separately from site access and
@@ -59,6 +64,12 @@ On pages you visit, the extension looks at form fields locally, in your browser,
 ones it could fill. It reads field labels, autocomplete hints, accessible names, field names,
 IDs and placeholders. It does not read what you have typed, and it sends nothing anywhere
 while doing this.
+
+When you open the save form for a page (opening the toolbar popup while signed in does this), the extension reads that page's address, title,
+description, selected text, and any recipe or event details it publishes. It shows them to you to
+edit. Choosing **Save** sends them directly to your own pod and nowhere else. The page is not
+told, and the extension does not read pages for saving at any other time. Campaign tracking
+codes are removed from the saved address.
 
 When you ask it to fill a form, the extension reads your name, email address, phone number,
 organisation and postal address from your account profile and linked address book. If the

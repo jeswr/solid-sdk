@@ -10,8 +10,8 @@ consent, independently checked by the worker, controls which pages can use that 
 | `storage` | Settings, recent-account display metadata, client IDs, transient PKCE parameters, and separate `solid:origin-grants` / `solid:formfill-grants` tables. Local storage is restricted to trusted extension contexts; page scripts and content scripts do not read grants directly. The origin table contains `{origin, profileId, scope: {pods, classes?}, createdAt, expiresAt?}`; class grants nest under their parent. Tokens and non-extractable DPoP keys remain in worker-owned profile IndexedDB. Legacy implicit grants do not authorize access. |
 | `identity` | Solid-OIDC authorization-code + PKCE through `chrome.identity.launchWebAuthFlow`. |
 | `sidePanel` | The persistent account surface and its “Sites with access” grants manager. |
-| `contextMenus` | The toolbar's “Open Solid side panel” menu entry and the “Fill from pod” entry on editable controls. Form-fill clicks are routed only to the clicked tab and frame. |
-| `scripting` | Register the MAIN-world fetch-patch entry only for explicitly granted origins, with one exact `scheme://host:port/*` match per origin (including explicit default ports), no wildcard hosts or schemes, top frame only. Reconcile on worker wake, install/update, grant changes, and expiry. Remove the legacy `solid-main-world-inject` all-origins registration. |
+| `contextMenus` | The toolbar's “Open Solid side panel” menu entry, “Save page / link / selection to your pod” on web pages, and the “Fill from pod” entry on editable controls. Form-fill clicks are routed only to the clicked tab and frame. |
+| `scripting` | Register the MAIN-world fetch-patch entry only for explicitly granted origins, with one exact `scheme://host:port/*` match per origin (including explicit default ports), no wildcard hosts or schemes, top frame only. Also read a page once, in the isolated world and top frame, when the person opens the save form for it. Reconcile on worker wake, install/update, grant changes, and expiry. Remove the legacy `solid-main-world-inject` all-origins registration. |
 | `alarms` | Wake the worker at the earliest origin-grant expiry to unregister scripts and clear page capabilities. Alarms are a cleanup mechanism: every request independently checks expiry, even if the alarm is late. |
 
 No `tabs` permission is requested. Existing host access permits tab-URL visibility for
@@ -20,6 +20,10 @@ receive null. The worker revalidates each tab's URL origin immediately before se
 the top frame. Tab messages include the intended `origin`; the ISOLATED bridge drops a
 message unless it equals its own `location.origin`, closing navigation races during delivery.
 Switching the default profile does not change origin bindings.
+
+Saving pages added no permission. `commands` (the Alt+Shift+S shortcut) is a manifest key, not a
+permission; the page's address and title come from existing host access, and Chrome withholds them
+for its own pages.
 
 ## `host_permissions: ["<all_urls>"]`
 

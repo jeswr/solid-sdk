@@ -66,12 +66,22 @@ replaced controls, focus changes, nested frames and forms in scroll containers.
 Playwright opens the context menu with a trusted right-click and delivers the worker's
 trigger directly because the native menu is outside the page.
 
-`surfaces-a11y.spec.ts` checks the rendered **Account ID** textbox and sign-in button in
+`surfaces-a11y.spec.ts` checks the sign-in form's address field and button in
 the popup and side panel at the same three widths in both themes. It also covers the
 popup with two accounts and a populated consent window. Fallback initials under
 a loaded account photo cannot be measured for contrast, so the spec first proves the photo
 covers them, leaves them out of that scan, and then measures them with the photos blocked.
 It also opens the settings page from the popup's Settings button by keyboard.
+
+`save.spec.ts` saves a bookmark, a recipe and an event from pages served at real https
+addresses, reads each back with the matching package or the Suite calendar's parser using a
+separate sign-in (`setup/owner-fetch.ts`), undoes one, and checks that the page saw nothing.
+Native menus and the global shortcut are outside the page, so the spec delivers their
+events to the worker. Each seeded pod's `.meta` marks it as a storage
+(`setup/templates/pod/base/.meta`), as hosted providers do.
+
+`sign-in.spec.ts` signs in with only a provider, then runs a provider on this computer that
+signs people in as someone else's account and checks that nothing is stored.
 
 `screenshots.spec.ts` is skipped unless `CAPTURE_STORE_SCREENSHOTS=1` is set. With it, the
 spec rewrites the five 1280 by 800 captures in `docs/store-listing/screenshots/` from the
