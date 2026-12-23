@@ -1,7 +1,7 @@
 {
   "name": "@jeswr/solid-creative-assets",
   "version": "0.1.0",
-  "description": "Generated typed model for AI-generated creative assets (images, video, 3D, projects) saved to a Solid pod: schema.org descriptions with PROV-O generation provenance, compiled from a SHACL profile by @jeswr/federation-codegen.",
+  "description": "Generated typed model for AI-generated creative assets (images, video, audio, 3D, projects) saved to a Solid pod: schema.org descriptions with PROV-O generation provenance, compiled from a SHACL profile by @jeswr/federation-codegen.",
   "type": "module",
   "license": "MIT",
   "author": "Jesse Wright",

@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Sonnet 5.5
+// AUTHORED-BY Claude Opus 5.6
 import { createSolidBackend } from "@jeswr/storage-client/solid";
 import { describe, expect, test, vi } from "vitest";
 import {
@@ -23,6 +24,7 @@ import {
   MEDIA,
   m4a,
   memoryPod,
+  mov,
   mp3Frames,
   mp4,
   oggOpus,
@@ -100,6 +102,7 @@ describe("creation", () => {
     expect([...DEFAULT_ALLOWED_TYPES].sort()).toEqual(
       [
         "audio/flac",
+        "audio/mp4",
         "audio/mpeg",
         "audio/ogg",
         "audio/wav",
@@ -268,6 +271,7 @@ describe("sniffed types: every default format, and the server's type is never us
     ["webm", webm, "video/webm"],
     ["mp3 (ID3)", id3, "audio/mpeg"],
     ["mp3 (frames)", () => mp3Frames(2), "audio/mpeg"],
+    ["m4a", m4a, "audio/mp4"],
     ["wav", wav, "audio/wav"],
     ["ogg vorbis", oggVorbis, "audio/ogg"],
     ["ogg opus", oggOpus, "audio/ogg"],
@@ -313,7 +317,7 @@ describe("sniffed types: every default format, and the server's type is never us
   test("a type the sniffer finds but the allowlist omits is refused; allow can add it", async () => {
     const samples: [string, Uint8Array, string][] = [
       ["heic", heic(), "image/heic"],
-      ["m4a", m4a(), "audio/mp4"],
+      ["quicktime", mov(), "video/quicktime"],
     ];
     for (const [name, bytes, type] of samples) {
       const denied = await setup();

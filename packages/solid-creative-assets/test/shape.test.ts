@@ -1,11 +1,12 @@
 // AUTHORED-BY Claude Sonnet 5.5
+// AUTHORED-BY Claude Opus 5.6
 import { readFileSync } from "node:fs";
 import { parseRdf } from "@jeswr/fetch-rdf";
 import { createRdfEngine } from "@jeswr/rdf-engine/node";
 import { afterAll, describe, expect, it } from "vitest";
 import { buildAssetDocument } from "../src/assets.js";
 import { buildCollection, buildProjectDocument, documentToTurtle } from "../src/documents.js";
-import { DOC, fullImage, mesh, splat, video } from "./fixtures.js";
+import { audio, DOC, fullImage, mesh, splat, video } from "./fixtures.js";
 
 const engine = createRdfEngine();
 afterAll(() => engine.dispose());
@@ -28,7 +29,7 @@ async function builtConforms(store: Parameters<typeof documentToTurtle>[0], prof
 }
 
 describe("every written shape validates against the SHACL profile", () => {
-  for (const [name, description] of Object.entries({ fullImage, video, mesh, splat })) {
+  for (const [name, description] of Object.entries({ fullImage, video, audio, mesh, splat })) {
     it(`${name}: the written document conforms to the profile and to the generated shapes`, async () => {
       const store = buildAssetDocument(DOC, description);
       expect(await builtConforms(store)).toBe(true);
@@ -88,6 +89,12 @@ describe("the profile rejects what the model would not write", () => {
     const video = `<${DOC}#it> a schema:VideoObject ; schema:contentUrl <https://pod.example/v.mp4> ;`;
     expect(await conforms(`${video} schema:duration "PT5S"^^xsd:duration .`)).toBe(true);
     expect(await conforms(`${video} schema:duration "PT5S" .`)).toBe(false);
+  });
+  it("applies the same rules to audio", async () => {
+    const audio = `<${DOC}#it> a schema:AudioObject ; schema:contentUrl <https://pod.example/a.mp3> ;`;
+    expect(await conforms(`${audio} schema:duration "PT92.4S"^^xsd:duration .`)).toBe(true);
+    expect(await conforms(`${audio} schema:duration "92.4" .`)).toBe(false);
+    expect(await conforms(`<${DOC}#it> a schema:AudioObject .`)).toBe(false);
   });
   it("rejects two names, a non-string keyword and an IRI creator written as a literal", async () => {
     expect(await conforms(`${good} schema:name "a", "b" .`)).toBe(false);

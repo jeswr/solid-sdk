@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Sonnet 5.5
+// AUTHORED-BY Claude Opus 5.6
 /**
  * Facade over the generated model: one call builds or parses a whole asset description
  * document (the asset at `<doc#it>`, plus its optional run, prompt, model, settings and
@@ -10,6 +11,7 @@ import type { DatasetCore } from "@rdfjs/types";
 import { DataFactory, Store } from "n3";
 import model, {
   type AiModelData,
+  type AudioData,
   type CollectionData,
   type CreativeWorkData,
   entities,
@@ -25,6 +27,8 @@ type Managed = "thumbnail" | "wasGeneratedBy";
 /** The asset's own fields; the thumbnail and run links are managed by the facade. */
 export type ImageAssetData = Omit<ImageData, Managed>;
 export type VideoAssetData = Omit<VideoData, Managed>;
+/** Audio has no dimensions; its thumbnail, when present, is cover art. */
+export type AudioAssetData = Omit<AudioData, Managed>;
 export type Model3DAssetData = Omit<Model3DData, Managed>;
 /** A thumbnail node: its own file with dimensions. */
 export type ThumbnailData = Pick<ImageData, "contentUrl" | "width" | "height" | "encodingFormat">;
@@ -54,6 +58,7 @@ export type AssetDescription = Described &
   (
     | { kind: "image"; asset: ImageAssetData }
     | { kind: "video"; asset: VideoAssetData }
+    | { kind: "audio"; asset: AudioAssetData }
     | { kind: "model3d"; asset: Model3DAssetData }
   );
 export type ProjectDocumentData = Omit<CreativeWorkData, "text">;
@@ -203,8 +208,17 @@ const THUMBNAIL_KEYS = ["contentUrl", "width", "height", "encodingFormat"];
 const ASSET_KEYS = {
   image: fieldsOf("Image").filter((k) => k !== "thumbnail" && k !== "wasGeneratedBy"),
   video: fieldsOf("Video").filter((k) => k !== "thumbnail" && k !== "wasGeneratedBy"),
+  audio: fieldsOf("Audio").filter((k) => k !== "thumbnail" && k !== "wasGeneratedBy"),
   model3d: fieldsOf("Model3D").filter((k) => k !== "thumbnail" && k !== "wasGeneratedBy"),
 };
+
+/** The generated entity of each asset kind. */
+export const ENTITIES = {
+  image: entities.Image,
+  video: entities.Video,
+  audio: entities.Audio,
+  model3d: entities.Model3D,
+} as const satisfies Record<AssetDescription["kind"], unknown>;
 
 function buildGeneration(doc: string, g: GenerationData, into: Store): void {
   const settings = g.settings ?? [];
@@ -249,7 +263,7 @@ export function buildAssetDocument(url: string, description: AssetDescription): 
   const doc = documentUrl(url);
   const iri = nodeIri(doc, FRAGMENTS.asset);
   const kind = description.kind;
-  if (kind !== "image" && kind !== "video" && kind !== "model3d") {
+  if (!Object.hasOwn(ENTITIES, kind)) {
     throw new TypeError(`unknown asset kind: ${String(kind)}`);
   }
   const asset = only<Record<string, unknown>>(description.asset, ASSET_KEYS[kind]);
@@ -260,7 +274,7 @@ export function buildAssetDocument(url: string, description: AssetDescription): 
     ...(description.thumbnail ? { thumbnail: nodeIri(doc, FRAGMENTS.thumbnail) } : {}),
     ...(description.generation ? { wasGeneratedBy: nodeIri(doc, FRAGMENTS.run) } : {}),
   };
-  const entity = { image: entities.Image, video: entities.Video, model3d: entities.Model3D }[kind];
+  const entity = ENTITIES[kind];
   const store = new Store();
   store.addQuads([...build(entity as Buildable<object>, iri, data, kind)]);
   if (description.thumbnail) {
@@ -331,12 +345,6 @@ function parseGeneration(
   return generation;
 }
 
-const KINDS = [
-  ["image", entities.Image],
-  ["video", entities.Video],
-  ["model3d", entities.Model3D],
-] as const;
-
 /**
  * Parse an asset description document; `undefined` unless `<doc#it>` is a valid asset, and
  * also `undefined` when the document is too large to read completely (more than
@@ -350,7 +358,7 @@ export function parseAssetDocument(
   const scope = createParseScope(dataset);
   const options = { scope };
   const iri = nodeIri(doc, FRAGMENTS.asset);
-  for (const [kind, entity] of KINDS) {
+  for (const [kind, entity] of Object.entries(ENTITIES)) {
     const data = entity.parse(iri, dataset, options);
     if (data === undefined) continue;
     const { thumbnail, wasGeneratedBy, ...asset } = data;

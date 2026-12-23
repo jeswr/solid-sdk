@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Sonnet 5.5
+// AUTHORED-BY Claude Opus 5.6
 import { describe, expect, it } from "vitest";
 import model from "../src/generated/model.js";
 import {
@@ -23,6 +24,7 @@ describe("vocabulary constants match the generated manifest", () => {
   const byName = {
     image: "Image",
     video: "Video",
+    audio: "Audio",
     model3d: "Model3D",
     creativeWork: "CreativeWork",
     collection: "Collection",
