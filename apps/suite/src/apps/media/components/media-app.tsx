@@ -4,40 +4,48 @@
 "use client";
 import {
   createMediaRepository,
+  type MediaEntry,
   MediaPrivacyError,
   type MediaRecord,
   type MediaRepository,
 } from "@jeswr/solid-media-log";
-import { StorageError } from "@jeswr/storage-client";
-import { Button, EmptyState, ErrorState, Input, LoadingSkeleton, toast } from "@jeswr/suite-ui";
+import { createMemoryCache } from "@jeswr/storage-capabilities/cache";
+import { createPodClient } from "@jeswr/storage-client";
+import { Button, EmptyState, ErrorState, LoadingSkeleton, toast } from "@jeswr/suite-ui";
+import { BarChart3, FileUp, Library, Plus } from "lucide-react";
+import Link from "next/link";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
-  BarChart3,
-  BookOpen,
-  Clapperboard,
-  Gamepad2,
-  Library,
-  Plus,
-  Tv,
-  Upload,
-} from "lucide-react";
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { lendFirstLoad } from "@/lib/lend-first-load";
+import { privateContainerCheck } from "@/lib/private-container";
 import { type PodSession, PodSessionProvider } from "@/lib/session/pod-session";
 import { AppFrame, AppHeading, AppSessionGuard, PodSessionGate } from "@/shell/app-frame";
 import { useConnectionState } from "@/shell/sync/connection-state";
+import { useOptionalUndo } from "@/shell/undo/provider";
 import { ensureMediaSample } from "../demo/sample";
-import {
-  filterMedia,
-  KIND_LABELS,
-  localMediaDate,
-  type MediaFilters,
-  STATUS_LABELS,
-} from "../lib/view";
+import { itemFor } from "../lib/links";
+import { type MediaFiles, mediaFiles } from "../lib/pod-files";
+import { readFilters, SHELF_KINDS, SHELF_LABELS, shelfHref, shelfKind } from "../lib/view";
+import { MediaContext, type MediaContextValue } from "../state/media-context";
 import { MediaStore } from "../state/media-store";
-import { MediaCard } from "./media-card";
-import { MediaEditor } from "./media-editor";
+import { AddDialog, DetailsDialog, FinishDialog } from "./dialogs";
+import { KIND_ICONS } from "./fields";
+import { Front } from "./front";
+import { ItemView } from "./item-view";
 import { MediaImportDialog } from "./media-import";
-import { MediaStats } from "./media-stats";
+import { YearView } from "./year-view";
+
+// Reads the Photos library, which nobody needs until they choose a cover.
+const CoverDialog = lazy(async () => ({ default: (await import("./cover-dialog")).CoverDialog }));
 
 const repositories = new WeakMap<typeof fetch, Map<string, Promise<MediaRepository>>>();
 function repositoryFor(session: PodSession) {
@@ -65,6 +73,7 @@ function repositoryFor(session: PodSession) {
       }, 0);
       return {
         save: opened.save,
+        remove: opened.remove,
         load: (options) => (waiting && !options ? take() : opened.load(options)),
       };
     })
@@ -75,14 +84,79 @@ function repositoryFor(session: PodSession) {
   account.set(key, pending);
   return pending;
 }
-const INITIAL_FILTERS: MediaFilters = { kind: "all", status: "all", query: "", rated: false };
-const shelves = [
-  { kind: "all", label: "All media", icon: Library },
-  { kind: "film", label: "Films", icon: Clapperboard },
-  { kind: "tv", label: "TV", icon: Tv },
-  { kind: "book", label: "Books", icon: BookOpen },
-  { kind: "game", label: "Games", icon: Gamepad2 },
-] as const;
+async function openFiles(session: PodSession): Promise<MediaFiles> {
+  const { storage } = await createPodClient({
+    fetch: session.fetch,
+    storage: session.storageUrl,
+    capabilities: createMemoryCache(),
+  });
+  return mediaFiles(storage, privateContainerCheck(session, "Media"));
+}
+const phoneQuery = "(max-width: 767px)";
+function usePhone() {
+  return useSyncExternalStore(
+    (listener) => {
+      const media = window.matchMedia?.(phoneQuery);
+      media?.addEventListener("change", listener);
+      return () => media?.removeEventListener("change", listener);
+    },
+    () => window.matchMedia?.(phoneQuery).matches ?? false,
+    () => false,
+  );
+}
+function Sidebar({ records, shelf }: { records: readonly MediaRecord[]; shelf: string | null }) {
+  const pathname = usePathname();
+  const params = useSearchParams();
+  const importing = params.get("do") === "import";
+  const kinds = [
+    { kind: "all" as const, label: "All", Icon: Library },
+    ...SHELF_KINDS.map((kind) => ({ kind, label: SHELF_LABELS[kind], Icon: KIND_ICONS[kind] })),
+  ];
+  return (
+    <nav aria-label="Media" className="media-sidebar">
+      <ul>
+        {kinds.map(({ kind, label, Icon }) => (
+          <li key={kind}>
+            <Link href={shelfHref({ kind })} aria-current={shelf === kind ? "page" : undefined}>
+              <Icon size={18} aria-hidden="true" />
+              {label}
+              <span className="media-count">
+                {
+                  records.filter(({ data }) => kind === "all" || shelfKind(data.kind) === kind)
+                    .length
+                }
+              </span>
+            </Link>
+          </li>
+        ))}
+      </ul>
+      <ul>
+        <li>
+          <Link href="/media/year" aria-current={pathname === "/media/year" ? "page" : undefined}>
+            <BarChart3 size={18} aria-hidden="true" />
+            Your year
+          </Link>
+        </li>
+        <li>
+          <Link href="/media?do=import" aria-current={importing ? "page" : undefined}>
+            <FileUp size={18} aria-hidden="true" />
+            Import and export
+          </Link>
+        </li>
+      </ul>
+    </nav>
+  );
+}
+function plainError(error: unknown, fallback: string): string {
+  return error instanceof TypeError || error instanceof MediaPrivacyError
+    ? error.message
+    : fallback;
+}
+type OpenDialog =
+  | { name: "add"; title?: string }
+  | { name: "finish" | "details" | "cover"; id: string }
+  | null;
+
 function Tracker({ session }: { session: PodSession }) {
   const [attempt, setAttempt] = useState(0);
   // A fresh store and repository retry are scoped to the active session object.
@@ -91,10 +165,19 @@ function Tracker({ session }: { session: PodSession }) {
   const state = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
   const connection = useConnectionState();
   const offline = connection !== "online" && session.mode !== "demo";
-  const [filters, setFilters] = useState<MediaFilters>(INITIAL_FILTERS);
-  const [stats, setStats] = useState(false);
-  const [editor, setEditor] = useState<MediaRecord | "new" | null>(null);
-  const [importing, setImporting] = useState(false);
+  const pathname = usePathname() ?? "/media";
+  const params = useSearchParams();
+  const router = useRouter();
+  const undo = useOptionalUndo();
+  const phone = usePhone();
+  const [dialog, setDialog] = useState<OpenDialog>(null);
+  const [allowed, setAllowed] = useState<ReadonlySet<string>>(new Set());
+  const page = pathname.endsWith("/item") ? "item" : pathname.endsWith("/year") ? "year" : "shelf";
+  const filters = readFilters(params);
+  const importing = page === "shelf" && params.get("do") === "import";
+  const shelfAddress = useRef("/media");
+  if (page === "shelf" && !importing) shelfAddress.current = shelfHref(filters);
+
   useEffect(() => {
     const unsubscribe = session.subscribe(() => {
       void store.load();
@@ -111,314 +194,289 @@ function Tracker({ session }: { session: PodSession }) {
     loadedStore.current = store;
     if (opening || (!offline && state.saving === 0)) void store.load();
   }, [offline, state.saving, store]);
-  const visible = filterMedia(state.records, filters);
   const retry = () => {
     if (state.records.length) void store.load();
     else setAttempt((value) => value + 1);
   };
-  const save = (record: MediaRecord) => {
+
+  // Opened only when a cover, a goal or an upload needs it, and once for the session.
+  const opened = useRef<{ session: PodSession; files: Promise<MediaFiles> }>(undefined);
+  const files = useCallback(() => {
+    if (opened.current?.session !== session) {
+      const opening = openFiles(session);
+      opened.current = { session, files: opening };
+      opening.catch(() => {
+        if (opened.current?.files === opening) opened.current = undefined;
+      });
+    }
+    return opened.current.files;
+  }, [session]);
+
+  const change = useCallback<MediaContextValue["change"]>(
+    (record, patch) => store.change(record.id, patch),
+    [store],
+  );
+  const update: MediaContextValue["update"] = (record, patch) => {
+    void change(record, patch).catch((error: unknown) =>
+      toast.error(plainError(error, `Couldn't save ${record.data.title}. Try again.`)),
+    );
+  };
+  const shown = page === "item" ? itemFor(state.records, params.get("ref")) : undefined;
+  const chosen =
+    dialog && "id" in dialog ? state.records.find(({ id }) => id === dialog.id) : undefined;
+  const remove = async (record: MediaRecord) => {
+    router.replace(shelfAddress.current);
     try {
-      void store
-        .save({ ...record.data, status: "finished", finished: localMediaDate() }, record)
-        .catch((error) =>
-          toast.error(
-            error instanceof MediaPrivacyError
-              ? error.message
-              : "Couldn't save this change. Please reconnect and try again.",
-          ),
-        );
+      const deleted = await store.remove(record);
+      const restore = () => store.restore(deleted);
+      const label = `Deleted ${record.data.title}`;
+      if (undo) undo.push({ label, undo: restore });
+      else
+        toast(label, {
+          action: {
+            label: "Undo",
+            onClick: () => void restore().catch(() => toast.error("Couldn't undo this change.")),
+          },
+        });
     } catch (error) {
-      toast.error(
-        error instanceof TypeError
-          ? error.message
-          : "Couldn't prepare this item. Please edit it and try again.",
-      );
+      toast.error(plainError(error, `Couldn't delete ${record.data.title}. Try again.`));
     }
   };
+  const runImport = (entries: MediaEntry[], already: number) => {
+    router.replace("/media");
+    void store
+      .importEntries(entries, already)
+      .then((job) => {
+        if (job.error === "incomplete-library") {
+          toast.error(
+            "Couldn't check your whole library for duplicates, so nothing was imported. Refresh and try again.",
+          );
+          return;
+        }
+        const message = [
+          job.cancelled && "Import cancelled.",
+          job.error === "owner-only" &&
+            "Some items weren't saved because your pod couldn't confirm that only you can see them.",
+          `Added ${job.imported} ${job.imported === 1 ? "item" : "items"}.`,
+          job.skipped > 0 && `${job.skipped} already on your shelf.`,
+          job.failed > 0 && `${job.failed} couldn't be saved.`,
+        ]
+          .filter(Boolean)
+          .join(" ");
+        if (job.failed) toast.error(message);
+        else toast.success(message);
+      })
+      .catch(() => toast.error("Couldn't start this import. Try again."));
+  };
+  const add = () => setDialog({ name: "add", ...(filters.query ? { title: filters.query } : {}) });
+  const canAdd = !state.loading && !offline;
+  const context: MediaContextValue = {
+    records: state.records,
+    offline,
+    files,
+    storageUrl: session.storageUrl,
+    allowed,
+    allowCover: (url) => setAllowed((current) => new Set(current).add(url)),
+    change,
+    update,
+    finish: (record) => setDialog({ name: "finish", id: record.id }),
+    shelfAddress: shelfAddress.current,
+  };
+  const job = state.importJob;
   return (
-    <AppFrame
-      app="media"
-      sidebar={
-        <div className="media-sidebar">
-          <nav aria-label="Media shelves">
-            {shelves.map(({ kind, label, icon: Icon }) => (
-              <Button
-                key={kind}
-                variant="ghost"
-                aria-pressed={!stats && filters.kind === kind}
-                onClick={() => {
-                  setStats(false);
-                  setFilters((current) => ({ ...current, kind }));
-                }}
-              >
-                <Icon size={18} aria-hidden="true" />
-                <span>{label}</span>
-                <span className="media-count">
-                  {
-                    state.records.filter(
-                      ({ data }) =>
-                        kind === "all" ||
-                        data.kind === kind ||
-                        (kind === "tv" && data.kind === "episode"),
-                    ).length
-                  }
-                </span>
+    <MediaContext value={context}>
+      <AppFrame
+        app="media"
+        sidebar={
+          <Sidebar
+            records={state.records}
+            shelf={page === "shelf" && !importing && !filters.query ? filters.kind : null}
+          />
+        }
+        search={{
+          placeholder: "Search Media",
+          action: "/media",
+          scopeLabel: "in Media",
+          query: page === "shelf" ? filters.query : "",
+          onSubmit: (query) =>
+            router.push(
+              query === "" && page === "shelf"
+                ? shelfHref({ ...filters, query })
+                : shelfHref({ query }),
+            ),
+        }}
+        // Phones have a button within thumb's reach instead.
+        actions={
+          phone ? undefined : (
+            <Button size="sm" onClick={add} disabled={!canAdd}>
+              <Plus size={16} aria-hidden="true" />
+              Add item
+            </Button>
+          )
+        }
+      >
+        <div className="media-page" data-page={page}>
+          {offline && (
+            <p className="media-notice" role="status">
+              You're offline. You can look around; changes need a connection.
+            </p>
+          )}
+          {job?.running && (
+            <div className="media-notice" role="status">
+              <p>
+                {job.checking
+                  ? "Checking your library for duplicates…"
+                  : `Added ${job.imported} of ${job.total}`}
+              </p>
+              <progress
+                aria-label="Import"
+                max={job.total}
+                {...(job.checking ? {} : { value: job.processed })}
+              />
+              <Button size="sm" variant="ghost" onClick={() => store.cancelImport()}>
+                Cancel import
               </Button>
-            ))}
-          </nav>
-          <Button variant="ghost" aria-pressed={stats} onClick={() => setStats(true)}>
-            <BarChart3 size={18} aria-hidden="true" />
-            Your year
-          </Button>
-          <p className="media-sidebar-foot media-muted">
-            {session.mode === "demo" && (
-              <>
-                <br />
-                Fictional sample library
-              </>
-            )}
-          </p>
-        </div>
-      }
-      actions={
-        <Button size="sm" onClick={() => setEditor("new")} disabled={state.loading || offline}>
-          <Plus size={16} aria-hidden="true" />
-          Add item
-        </Button>
-      }
-    >
-      <div className="media-page">
-        <header className="media-heading">
-          <div>
-            <AppHeading>{stats ? "Your year in media" : "Your media"}</AppHeading>
-            <p className="media-muted">
-              {stats
-                ? "Stories, worlds and discoveries worth remembering."
-                : "Keep the next thing close. Remember the things you loved."}
+            </div>
+          )}
+          {state.incomplete && (
+            <p className="media-notice" role="status">
+              Some of your library couldn't be read yet. Refresh to try again.
             </p>
-          </div>
-          <div className="media-heading-actions">
-            <Button variant="ghost" onClick={() => setStats(!stats)}>
-              {stats ? "Back to shelves" : "Your year"}
-            </Button>
-            <Button
-              variant="outline"
-              onClick={() => setImporting(true)}
-              disabled={state.loading || offline || state.importJob?.running}
-            >
-              <Upload size={16} aria-hidden="true" />
-              Import CSV
-            </Button>
-          </div>
-        </header>
-        {offline && (
-          <p className="media-notice" role="status">
-            You're offline. You can browse items already loaded. Reconnect to save or import; open
-            drafts stay here.
-          </p>
-        )}
-        {state.skipped.length > 0 && (
-          <p className="media-muted" role="status">
-            {state.skipped.length} {state.skipped.length === 1 ? "item couldn't" : "items couldn't"}{" "}
-            be read. Other items are available.
-          </p>
-        )}
-        {state.importJob?.running && (
-          <div className="media-notice" role="status">
-            <p>
-              {state.importJob.checking
-                ? "Checking your complete library for duplicates…"
-                : `Imported ${state.importJob.imported} of ${state.importJob.total} · ${state.importJob.processed} checked`}
-            </p>
-            <Button variant="ghost" onClick={() => store.cancelImport()}>
-              Cancel import
-            </Button>
-          </div>
-        )}
-        {state.incomplete && (
-          <p className="media-notice" role="status">
-            This is a partial library. Some items could not be checked yet. Refresh to try again.
-          </p>
-        )}
-        {state.connectorDiscoveryUnavailable && (
-          <p className="media-notice" role="status">
-            Connector discovery is unavailable. Media can still check items in its own container.
-          </p>
-        )}
-        {state.loading ? (
-          <LoadingSkeleton preset="grid" label="Loading your media" />
-        ) : (
-          <>
-            {state.error && (
-              <ErrorState error="unreachable" actions={{ retry }}>
-                <p>
-                  {state.records.length
-                    ? "We couldn't refresh your media. Items already loaded remain available."
-                    : "We couldn't load your media. Check your connection and try again."}
-                </p>
-              </ErrorState>
-            )}
-            {stats ? (
-              !state.error || state.records.length > 0 ? (
-                <MediaStats records={state.records} />
-              ) : null
-            ) : (
-              <>
-                <section className="media-tools" aria-label="Search and filter media">
-                  <Input
-                    aria-label="Search media"
-                    placeholder="Search titles, creators or reviews"
-                    value={filters.query}
-                    onChange={(event) => setFilters({ ...filters, query: event.target.value })}
+          )}
+          {state.loading ? (
+            <>
+              {page === "shelf" && <AppHeading className="sr-only">Media</AppHeading>}
+              <LoadingSkeleton preset="grid" label="Loading your shelf" />
+            </>
+          ) : (
+            <>
+              {state.error && (
+                <ErrorState error="unreachable" actions={{ retry }}>
+                  <p>
+                    {state.records.length
+                      ? "Couldn't refresh your shelf. This is how it looked last time."
+                      : "Couldn't load your shelf. Check your connection and try again."}
+                  </p>
+                </ErrorState>
+              )}
+              {page === "item" &&
+                (shown ? (
+                  <ItemView
+                    key={shown.id}
+                    record={shown}
+                    onEdit={() => setDialog({ name: "details", id: shown.id })}
+                    onCover={() => setDialog({ name: "cover", id: shown.id })}
+                    onRemove={() => void remove(shown)}
+                    onAgain={(entry) => {
+                      void store
+                        .save(entry)
+                        .then(() => toast.success(`${entry.title} is in progress again`))
+                        .catch((error: unknown) =>
+                          toast.error(plainError(error, "Couldn't add this. Try again.")),
+                        );
+                      router.push("/media");
+                    }}
                   />
-                  <Button
-                    variant={filters.rated ? "secondary" : "outline"}
-                    aria-pressed={filters.rated}
-                    onClick={() => setFilters({ ...filters, rated: !filters.rated })}
-                  >
-                    Rated only
-                  </Button>
-                </section>
-                <fieldset className="media-kind-tabs" aria-label="Media kind">
-                  {shelves.map(({ kind, label }) => (
-                    <Button
-                      size="sm"
-                      key={kind}
-                      variant={filters.kind === kind ? "secondary" : "ghost"}
-                      aria-pressed={filters.kind === kind}
-                      onClick={() => setFilters({ ...filters, kind })}
-                    >
-                      {label}
-                    </Button>
-                  ))}
-                </fieldset>
-                <fieldset className="media-status-tabs" aria-label="Shelf">
-                  <Button
-                    size="sm"
-                    variant={filters.status === "all" ? "secondary" : "ghost"}
-                    aria-pressed={filters.status === "all"}
-                    onClick={() => setFilters({ ...filters, status: "all" })}
-                  >
-                    All shelves
-                  </Button>
-                  {(Object.keys(STATUS_LABELS) as (keyof typeof STATUS_LABELS)[]).map((status) => (
-                    <Button
-                      size="sm"
-                      key={status}
-                      variant={filters.status === status ? "secondary" : "ghost"}
-                      aria-pressed={filters.status === status}
-                      onClick={() => setFilters({ ...filters, status })}
-                    >
-                      {STATUS_LABELS[status]}
-                    </Button>
-                  ))}
-                </fieldset>
-                <p className="media-muted media-result-count" role="status">
-                  {visible.length} {visible.length === 1 ? "item" : "items"}
-                  {filters.kind === "all" ? " in your library" : ` · ${KIND_LABELS[filters.kind]}`}
-                </p>
-                <h2>Your shelves</h2>
-                {visible.length ? (
-                  <ul className="media-grid" aria-label="Media items">
-                    {visible.map((record) => (
-                      <li key={record.id}>
-                        <MediaCard
-                          record={record}
-                          offline={offline}
-                          onEdit={() => setEditor(record)}
-                          onFinish={() => save(record)}
-                        />
-                      </li>
-                    ))}
-                  </ul>
                 ) : (
                   !state.error && (
                     <EmptyState
-                      variant={
-                        state.records.length
-                          ? "filtered-empty"
-                          : offline
-                            ? "not-available-offline"
-                            : "first-use"
-                      }
-                      title={
-                        state.records.length
-                          ? "Nothing on this shelf yet"
-                          : "Your next favourite starts here"
-                      }
-                      body={
-                        state.records.length
-                          ? "Try another shelf or clear your filters."
-                          : "Add a film, series, book or game, or bring your library over from a CSV export."
-                      }
+                      headingLevel={2}
+                      title="This isn't on your shelf"
+                      body="It may have been deleted."
                       primaryAction={
-                        <Button
-                          onClick={() =>
-                            state.records.length ? setFilters(INITIAL_FILTERS) : setEditor("new")
-                          }
-                          disabled={offline}
-                        >
-                          {state.records.length ? "Clear filters" : "Add your first item"}
+                        <Button asChild>
+                          <Link href={shelfAddress.current}>Go to your shelf</Link>
                         </Button>
                       }
                     />
                   )
-                )}
-              </>
-            )}
-          </>
+                ))}
+              {page === "year" && (state.records.length > 0 || !state.error) && (
+                <YearView asked={params.get("year")} />
+              )}
+              {page === "shelf" &&
+                (state.records.length > 0 ? (
+                  <>
+                    <AppHeading className={filters.kind === "all" ? "sr-only" : undefined}>
+                      {filters.kind === "all" ? "Media" : SHELF_LABELS[filters.kind]}
+                    </AppHeading>
+                    <Front filters={filters} onAdd={add} />
+                  </>
+                ) : (
+                  !state.error && (
+                    <>
+                      <AppHeading className="sr-only">Media</AppHeading>
+                      <EmptyState
+                        variant={offline ? "not-available-offline" : "first-use"}
+                        icon={<Library aria-hidden="true" />}
+                        headingLevel={2}
+                        title={offline ? undefined : "What are you in the middle of?"}
+                        body={
+                          offline
+                            ? "Reconnect to load your shelf."
+                            : "Add a film, series, book or game, or bring your list from Letterboxd, Goodreads or StoryGraph."
+                        }
+                        primaryAction={
+                          <Button onClick={add} disabled={offline}>
+                            Add your first item
+                          </Button>
+                        }
+                        secondaryAction={
+                          <Button variant="outline" asChild>
+                            <Link href="/media?do=import">Import a list</Link>
+                          </Button>
+                        }
+                      />
+                    </>
+                  )
+                ))}
+            </>
+          )}
+          {state.skipped.length > 0 && (
+            <p className="media-small" role="status">
+              {state.skipped.length} {state.skipped.length === 1 ? "file" : "files"} in your media
+              folder couldn't be read as an item.
+            </p>
+          )}
+          <p className="media-save-status" role="status">
+            {state.saving ? "Saving…" : ""}
+          </p>
+        </div>
+        {phone && page !== "item" && (
+          <button type="button" className="media-add" onClick={add} disabled={!canAdd}>
+            <Plus size={24} aria-hidden="true" />
+            <span className="sr-only">Add item</span>
+          </button>
         )}
-        <p className="media-save-status" role="status" aria-live="polite">
-          {state.saving ? `Saving ${state.saving === 1 ? "change" : "changes"} to your pod…` : ""}
-        </p>
-      </div>
-      {editor && (
-        <MediaEditor
-          key={editor === "new" ? "new" : editor.id}
-          record={editor === "new" ? undefined : editor}
-          offline={offline}
-          onClose={() => setEditor(null)}
-          onSave={async (entry, attempt) => {
-            try {
-              await store.save(entry, editor === "new" ? undefined : editor, attempt);
-              setEditor(null);
-            } catch (error) {
-              if (error instanceof StorageError && error.code === "precondition-failed")
-                await store.load();
-              throw error;
-            }
-          }}
+      </AppFrame>
+      {dialog?.name === "add" && (
+        <AddDialog
+          initialKind={filters.kind === "all" ? "film" : filters.kind}
+          initialTitle={dialog.title ?? ""}
+          onClose={() => setDialog(null)}
+          onSave={(entry, token) => store.save(entry, undefined, token)}
         />
       )}
-      {importing && (
+      {dialog?.name === "finish" && chosen && (
+        <FinishDialog record={chosen} onClose={() => setDialog(null)} />
+      )}
+      {dialog?.name === "details" && chosen && (
+        <DetailsDialog record={chosen} onClose={() => setDialog(null)} />
+      )}
+      {dialog?.name === "cover" && chosen && (
+        <Suspense>
+          <CoverDialog record={chosen} session={session} onClose={() => setDialog(null)} />
+        </Suspense>
+      )}
+      {importing && !state.loading && (
         <MediaImportDialog
           records={state.records}
-          offline={offline}
-          onClose={() => setImporting(false)}
-          onImport={(entries, skipped) => {
-            setImporting(false);
-            void store
-              .importEntries(entries, skipped)
-              .then((job) => {
-                if (job.error === "incomplete-library") {
-                  toast.error(
-                    "Couldn't check your whole library for duplicates, so nothing was imported. Refresh and try again.",
-                  );
-                  return;
-                }
-                const privacy =
-                  job.error === "owner-only"
-                    ? "Owner-only access could not be verified for some destinations. "
-                    : "";
-                const message = `${job.cancelled ? "Import cancelled. " : ""}${privacy}Imported ${job.imported} · skipped ${job.skipped} · failed ${job.failed}`;
-                if (job.failed) toast.error(message);
-                else toast.success(message);
-              })
-              .catch(() => toast.error("Couldn't start this import. Please try again."));
-          }}
+          offline={offline || !!job?.running}
+          onClose={() => router.replace(shelfAddress.current)}
+          onImport={runImport}
         />
       )}
-    </AppFrame>
+    </MediaContext>
   );
 }
 export function MediaApp() {
@@ -428,14 +486,14 @@ export function MediaApp() {
         <PodSessionGate
           loading={
             <div className="media-page">
-              <AppHeading>Opening Media</AppHeading>
+              <AppHeading className="sr-only">Media</AppHeading>
               <LoadingSkeleton preset="grid" />
             </div>
           }
           signedOut={
             <div className="media-page">
               <AppHeading>Media</AppHeading>
-              <p role="status">Sign in to open your media library.</p>
+              <p role="status">Sign in to open your shelf.</p>
             </div>
           }
           error={() => (

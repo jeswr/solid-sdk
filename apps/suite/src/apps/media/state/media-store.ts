@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 import {
   type MediaEntry,
   MediaPrivacyError,
@@ -17,6 +18,7 @@ interface PendingEdit {
   id: string;
   patch: Partial<MediaEntry>;
   initial?: MediaEntry | undefined;
+  removed?: boolean;
 }
 export interface MediaImportJob {
   running: boolean;
@@ -72,7 +74,8 @@ export class MediaStore {
     const records = new Map(this.baseline);
     for (const edit of this.pending) {
       const record = records.get(edit.id);
-      if (record) records.set(edit.id, { ...record, data: { ...record.data, ...edit.patch } });
+      if (edit.removed) records.delete(edit.id);
+      else if (record) records.set(edit.id, { ...record, data: { ...record.data, ...edit.patch } });
       else if (edit.initial)
         records.set(edit.id, { id: edit.id, url: null, etag: null, data: edit.initial });
     }
@@ -146,10 +149,7 @@ export class MediaStore {
       patch,
       initial: existing ? undefined : data,
     };
-    this.pending.push(edit);
-    ++this.readGeneration;
-    this.publish();
-    const task = this.queue.then(async () => {
+    return this.enqueue(edit, async () => {
       const current = this.baseline.get(id);
       if (!current && !edit.initial) throw new Error("The original item could not be saved");
       const next = validateEntry({
@@ -164,7 +164,60 @@ export class MediaStore {
       if (!this.active) return;
       this.baseline.set(id, { ...saved, id });
     });
-    const settled = task.finally(() => {
+  }
+  /**
+   * Save changed fields of one item. When another device saved it first, the latest version is
+   * read and the change applied to that, unless both changed the same field: then the error is
+   * passed on and the latest version is shown.
+   */
+  async change(id: string, patch: Partial<MediaEntry>): Promise<void> {
+    const before = this.snapshot.records.find((record) => record.id === id);
+    if (!before) throw new Error("This item is no longer in the library");
+    try {
+      await this.save({ ...before.data, ...patch }, before);
+    } catch (error) {
+      if (!(error instanceof StorageError) || error.code !== "precondition-failed") throw error;
+      await this.load();
+      const latest = this.snapshot.records.find((record) => record.id === id);
+      const fields = Object.keys(patch) as (keyof MediaEntry)[];
+      if (!latest || fields.some((field) => latest.data[field] !== before.data[field])) throw error;
+      await this.save({ ...latest.data, ...patch }, latest);
+    }
+  }
+  /** Delete an item from the media folder. Resolves to what undo needs to put it back. */
+  async remove(record: MediaRecord): Promise<MediaRecord> {
+    let deleted = record;
+    await this.enqueue(
+      { id: record.id, generation: ++this.generation, patch: {}, removed: true },
+      async () => {
+        // Changes queued before the deletion have given the item a newer version.
+        deleted = this.baseline.get(record.id) ?? record;
+        await (await this.repository).remove(deleted);
+        this.baseline.delete(record.id);
+      },
+    );
+    return deleted;
+  }
+  /** Undo a deletion: the same content, at the same address where the pod allows it. */
+  restore(record: MediaRecord): Promise<void> {
+    const { id, url, data } = record;
+    return this.enqueue(
+      { id, generation: ++this.generation, patch: {}, initial: data },
+      async () => {
+        const saved = await (await this.repository).save(
+          data,
+          undefined,
+          url ? { restoreUrl: url } : {},
+        );
+        this.baseline.set(id, { ...saved, id });
+      },
+    );
+  }
+  private enqueue(edit: PendingEdit, write: () => Promise<void>): Promise<void> {
+    this.pending.push(edit);
+    ++this.readGeneration;
+    this.publish();
+    const settled = this.queue.then(write).finally(() => {
       this.pending = this.pending.filter((item) => item.generation !== edit.generation);
       this.publish();
     });

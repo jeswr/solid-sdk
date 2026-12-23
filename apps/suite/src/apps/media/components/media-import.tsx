@@ -1,15 +1,18 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import {
   decodeMediaCsv,
+  joinMediaImports,
   MAX_IMPORT_CHARS,
+  type MediaCsvFormat,
   type MediaEntry,
   type MediaImport,
   type MediaRecord,
   mediaImportIndex,
   mediaImportKey,
-  parseGoodreadsCsv,
-  parseLetterboxdCsv,
+  parseMediaCsv,
+  serializeMediaCsv,
 } from "@jeswr/solid-media-log";
 import {
   Button,
@@ -20,13 +23,46 @@ import {
   DialogTitle,
   Input,
   Label,
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
 } from "@jeswr/suite-ui";
+import { Download } from "lucide-react";
 import { useId, useMemo, useRef, useState } from "react";
+import { saveBlob } from "@/lib/native/save-file";
+import { KIND_LABELS, localMediaDate, shortDate, statusLabel } from "../lib/view";
+import { Stars } from "./stars";
+
+const FORMATS: Record<MediaCsvFormat, string> = {
+  letterboxd: "Letterboxd",
+  goodreads: "Goodreads",
+  storygraph: "StoryGraph",
+  suite: "Media",
+};
+const SHOWN = 8;
+interface Reading extends MediaImport {
+  formats: MediaCsvFormat[];
+  legacyEncoding: boolean;
+}
+async function readFiles(files: readonly File[]): Promise<Reading> {
+  if (files.some((file) => file.size > MAX_IMPORT_CHARS))
+    throw new TypeError("Choose a CSV smaller than 4 MiB");
+  const read = await Promise.all(
+    files.map(async (file) => {
+      const { text, legacyEncoding } = decodeMediaCsv(new Uint8Array(await file.arrayBuffer()));
+      const parsed = parseMediaCsv(text, file.name);
+      return {
+        ...parsed,
+        legacyEncoding,
+        issues: parsed.issues.map((issue) =>
+          files.length > 1 ? { ...issue, message: `${issue.message} (${file.name})` } : issue,
+        ),
+      };
+    }),
+  );
+  return {
+    ...joinMediaImports(read),
+    formats: [...new Set(read.map(({ format }) => format))],
+    legacyEncoding: read.some((file) => file.legacyEncoding),
+  };
+}
 export function MediaImportDialog({
   records,
   offline,
@@ -39,98 +75,54 @@ export function MediaImportDialog({
   onImport: (entries: MediaEntry[], skipped: number) => void;
 }) {
   const id = useId();
-  const [format, setFormat] = useState("letterboxd");
-  const [result, setResult] = useState<MediaImport | null>(null);
+  const [result, setResult] = useState<Reading | null>(null);
   const [error, setError] = useState("");
-  const [legacyEncoding, setLegacyEncoding] = useState(false);
   const [reading, setReading] = useState(false);
   const sequence = useRef(0);
   const known = useMemo(() => mediaImportIndex(records.map((record) => record.data)), [records]);
   const entries = result?.entries.filter((entry) => !known.has(entry)) ?? [];
+  const already = (result?.entries.length ?? 0) - entries.length;
   return (
     <Dialog
       open
       onOpenChange={(open) => {
-        if (!open) {
-          sequence.current++;
-          onClose();
-        }
+        if (open) return;
+        sequence.current++;
+        onClose();
       }}
     >
       <DialogContent className="media-dialog">
         <DialogHeader>
-          <DialogTitle>Bring your library over</DialogTitle>
+          <DialogTitle>Import and export</DialogTitle>
           <DialogDescription>
-            Choose a Letterboxd CSV or Goodreads library export. Review the preview before adding
-            items. Files stay in this browser.
+            Bring your films and books from Letterboxd, Goodreads or StoryGraph. Export your data
+            there, unzip it if it is a ZIP file, and choose the CSV files here.
           </DialogDescription>
         </DialogHeader>
         <div className="media-field">
-          <Label htmlFor={`${id}-format`}>Export format</Label>
-          <Select
-            value={format}
-            onValueChange={(value) => {
-              sequence.current++;
-              setReading(false);
-              setFormat(value);
-              setResult(null);
-              setError("");
-              setLegacyEncoding(false);
-            }}
-          >
-            <SelectTrigger id={`${id}-format`}>
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="letterboxd">
-                Letterboxd · diary, watched, ratings or reviews
-              </SelectItem>
-              <SelectItem value="watchlist">Letterboxd · watchlist</SelectItem>
-              <SelectItem value="goodreads">Goodreads · library</SelectItem>
-            </SelectContent>
-          </Select>
-        </div>
-        <div className="media-field">
-          <Label htmlFor={`${id}-file`}>CSV file (up to 4 MiB, 5,000 rows)</Label>
+          <Label htmlFor={`${id}-file`}>CSV files</Label>
           <Input
-            key={format}
             type="file"
             id={`${id}-file`}
+            multiple
             accept=".csv,text/csv"
             onChange={(event) => {
-              const file = event.target.files?.[0];
+              const files = [...(event.target.files ?? [])];
               const token = ++sequence.current;
               setResult(null);
               setError("");
-              setLegacyEncoding(false);
-              if (!file) {
-                setReading(false);
-                return;
-              }
-              if (file.size > MAX_IMPORT_CHARS) {
-                setReading(false);
-                setError("Choose a CSV smaller than 4 MiB");
-                return;
-              }
-              setReading(true);
-              void file
-                .arrayBuffer()
-                .then((buffer) => {
-                  if (token !== sequence.current) return;
-                  const { text, legacyEncoding } = decodeMediaCsv(new Uint8Array(buffer));
-                  setLegacyEncoding(legacyEncoding);
-                  setResult(
-                    format === "goodreads"
-                      ? parseGoodreadsCsv(text)
-                      : parseLetterboxdCsv(text, format === "watchlist" ? "want" : "finished"),
-                  );
+              setReading(files.length > 0);
+              if (!files.length) return;
+              void readFiles(files)
+                .then((read) => {
+                  if (token === sequence.current) setResult(read);
                 })
-                .catch((error: unknown) => {
+                .catch((cause: unknown) => {
                   if (token === sequence.current)
                     setError(
-                      error instanceof TypeError
-                        ? error.message
-                        : "Couldn't read that CSV. Try exporting it again.",
+                      cause instanceof TypeError
+                        ? cause.message
+                        : "Couldn't read that file. Try exporting it again.",
                     );
                 })
                 .finally(() => {
@@ -140,12 +132,6 @@ export function MediaImportDialog({
           />
         </div>
         {reading && <p role="status">Reading your export…</p>}
-        {legacyEncoding && (
-          <p role="status">
-            This export uses an older text encoding. We decoded it as Windows-1252; check the
-            preview before importing.
-          </p>
-        )}
         {error && (
           <p role="alert" className="media-form-error">
             {error}
@@ -154,24 +140,40 @@ export function MediaImportDialog({
         {result && (
           <div className="media-import-preview">
             <p role="status">
-              {entries.length} ready to import · {result.issues.length} skipped ·{" "}
-              {result.entries.length - entries.length} already in your library
+              <strong>
+                {entries.length} to add from{" "}
+                {result.formats.map((format) => FORMATS[format]).join(" and ")}
+              </strong>
+              {already > 0 && ` · ${already} already on your shelf`}
+              {result.issues.length > 0 && ` · ${result.issues.length} skipped`}
             </p>
+            {result.legacyEncoding && (
+              <p>This file uses an older text encoding. Check that accented letters look right.</p>
+            )}
             <ul>
-              {entries.slice(0, 5).map((entry) => (
+              {entries.slice(0, SHOWN).map((entry) => (
                 <li key={`${mediaImportKey(entry)}:${entry.finished ?? ""}`}>
-                  {entry.title}
-                  {entry.year ? ` (${entry.year})` : ""}
+                  <span>
+                    {entry.title}
+                    {entry.year ? ` (${entry.year})` : ""}
+                  </span>
+                  <span className="media-small">
+                    {KIND_LABELS[entry.kind]} ·{" "}
+                    {entry.finished
+                      ? `Finished ${shortDate(entry.finished)}`
+                      : statusLabel(entry.status, entry.kind)}
+                  </span>
+                  {entry.rating !== undefined && <Stars rating={entry.rating} />}
                 </li>
               ))}
             </ul>
-            {entries.length > 5 && <p>And {entries.length - 5} more.</p>}
+            {entries.length > SHOWN && <p>And {entries.length - SHOWN} more.</p>}
             {result.issues.length > 0 && (
               <details>
-                <summary>Review skipped rows</summary>
+                <summary>Why some rows were skipped</summary>
                 <ul>
                   {result.issues.slice(0, 30).map((issue) => (
-                    <li key={issue.row}>
+                    <li key={`${issue.row}:${issue.message}`}>
                       Row {issue.row}: {issue.message}
                     </li>
                   ))}
@@ -181,26 +183,42 @@ export function MediaImportDialog({
             )}
           </div>
         )}
-        <p className="media-muted">
-          Netflix, Goodreads and Steam items already imported through Home appear in your shelves
-          automatically. Netflix episode titles are grouped by series; watching episodes does not
-          mark a whole series finished.
-        </p>
-        {offline && <p role="status">Reconnect to import. Your preview stays open.</p>}
+        {offline && (
+          <p role="status">You're offline. Reconnect to import; the preview stays open.</p>
+        )}
         <div className="media-dialog-actions">
-          <Button variant="ghost" onClick={onClose}>
-            Cancel
-          </Button>
           <Button
             disabled={reading || !entries.length || offline}
+            onClick={() => onImport(entries, (result?.entries.length ?? 0) - entries.length)}
+          >
+            Import {entries.length || ""} {entries.length === 1 ? "item" : "items"}
+          </Button>
+          <Button variant="ghost" onClick={onClose}>
+            Close
+          </Button>
+        </div>
+        <div className="media-export">
+          <p>
+            <strong>Export</strong>
+            <span className="media-small">
+              Everything on your shelf in one CSV file, which this page can also read back.
+            </span>
+          </p>
+          <Button
+            variant="outline"
+            disabled={!records.length}
             onClick={() =>
-              onImport(
-                entries,
-                (result?.issues.length ?? 0) + (result?.entries.length ?? 0) - entries.length,
+              void saveBlob(
+                new Blob([serializeMediaCsv(records.map(({ data }) => data))], {
+                  type: "text/csv;charset=utf-8",
+                }),
+                `media-${localMediaDate()}.csv`,
+                "text/csv",
               )
             }
           >
-            Import {entries.length || ""} {entries.length === 1 ? "item" : "items"}
+            <Download size={16} aria-hidden="true" />
+            Export {records.length} {records.length === 1 ? "item" : "items"}
           </Button>
         </div>
       </DialogContent>

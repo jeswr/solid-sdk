@@ -1,0 +1,222 @@
+// AUTHORED-BY Claude Opus 5.6
+"use client";
+import { type MediaRecord, mediaUrl } from "@jeswr/solid-media-log";
+import {
+  Button,
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+  LoadingSkeleton,
+} from "@jeswr/suite-ui";
+import { Images, Upload } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { listLibrary } from "@/apps/photos/lib/data/library";
+import { photoDataStorage } from "@/apps/photos/lib/data/storage";
+import type { PodSession } from "@/lib/session/pod-session";
+import { useMediaApp } from "../state/media-context";
+import { podImage, useLocalImage, useNear } from "./cover";
+import { coverPicture } from "./cover-image";
+import { Field, formReader, saveError } from "./fields";
+
+interface Choice {
+  id: string;
+  name: string;
+  picture: string;
+  thumbnail: string;
+}
+/** The newest pictures in Photos, read only. */
+async function newestPhotos(session: PodSession): Promise<Choice[]> {
+  // This client never writes, and refuses if it is ever asked to.
+  const photos = photoDataStorage(session.fetch, session.storageUrl, {
+    verifyDestination: async () => false,
+  });
+  const { items } = await listLibrary(photos);
+  return items
+    .filter((photo) => photo.kind !== "video" && photo.contentUrl.startsWith(session.storageUrl))
+    .slice(0, 60)
+    .map((photo) => ({
+      id: photo.ref,
+      name: photo.name || "Untitled photo",
+      picture: photo.contentUrl,
+      thumbnail: photo.thumbnailUrl ?? photo.contentUrl,
+    }));
+}
+function PhotoChoice({
+  choice,
+  disabled,
+  onChoose,
+}: {
+  choice: Choice;
+  disabled: boolean;
+  onChoose: () => void;
+}) {
+  const { files } = useMediaApp();
+  const [ref, near] = useNear<HTMLButtonElement>();
+  const { src } = useLocalImage(near ? choice.thumbnail : undefined, podImage(files));
+  return (
+    <button ref={ref} type="button" disabled={disabled} aria-label={choice.name} onClick={onChoose}>
+      {/* biome-ignore lint/performance/noImgElement: local object URL */}
+      {src && <img src={src} alt="" />}
+    </button>
+  );
+}
+/** Choose a picture for an item: a file, one from Photos, or an address. */
+export function CoverDialog({
+  record,
+  session,
+  onClose,
+}: {
+  record: MediaRecord;
+  session: PodSession;
+  onClose: () => void;
+}) {
+  const { files, change, offline, storageUrl, allowCover } = useMediaApp();
+  const input = useRef<HTMLInputElement>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [canStore, setCanStore] = useState(true);
+  const [photos, setPhotos] = useState<Choice[] | "loading" | "failed">();
+  const previous = record.data.cover;
+  useEffect(() => {
+    void files().then(
+      (opened) => setCanStore(opened.canStore),
+      () => setCanStore(false),
+    );
+  }, [files]);
+  const save = async (cover: () => Promise<string | undefined>) => {
+    setBusy(true);
+    setError("");
+    try {
+      const next = await cover();
+      await change(record, { cover: next });
+      // The old picture was only ever this item's. Failing to delete it loses nothing.
+      if (previous && previous !== next)
+        void files()
+          .then((opened) => opened.removeCover(previous))
+          .catch(() => {});
+      onClose();
+    } catch (cause) {
+      setError(saveError(cause));
+      setBusy(false);
+    }
+  };
+  const store = (read: () => Promise<Blob>) =>
+    save(async () => (await files()).saveCover(await coverPicture(await read())));
+  return (
+    <Dialog open onOpenChange={(open) => !open && !busy && onClose()}>
+      <DialogContent className="media-dialog">
+        <DialogHeader>
+          <DialogTitle>Cover</DialogTitle>
+          <DialogDescription>
+            {canStore
+              ? "A small copy is kept in your pod, where only you can see it."
+              : "This storage can't keep a copy of a picture. You can still use a picture's address."}
+          </DialogDescription>
+        </DialogHeader>
+        {canStore && (
+          <div className="media-actions">
+            <input
+              ref={input}
+              type="file"
+              className="sr-only"
+              tabIndex={-1}
+              aria-label="Picture file"
+              accept="image/jpeg,image/png,image/webp,image/gif,image/avif"
+              onChange={(event) => {
+                const file = event.target.files?.[0];
+                event.target.value = "";
+                if (file) void store(async () => file);
+              }}
+            />
+            <Button disabled={busy || offline} onClick={() => input.current?.click()}>
+              <Upload size={16} aria-hidden="true" />
+              Upload a picture
+            </Button>
+            {!photos && (
+              <Button
+                variant="outline"
+                disabled={busy || offline}
+                onClick={() => {
+                  setPhotos("loading");
+                  newestPhotos(session).then(setPhotos, () => setPhotos("failed"));
+                }}
+              >
+                <Images size={16} aria-hidden="true" />
+                Choose from Photos
+              </Button>
+            )}
+          </div>
+        )}
+        {photos === "loading" && <LoadingSkeleton preset="grid" label="Loading your photos" />}
+        {photos === "failed" && (
+          <p role="alert">Couldn't open your photos. Close this and try again.</p>
+        )}
+        {Array.isArray(photos) &&
+          (photos.length ? (
+            <fieldset className="media-photo-choices">
+              <legend className="sr-only">Newest photos</legend>
+              {photos.map((choice) => (
+                <PhotoChoice
+                  key={choice.id}
+                  choice={choice}
+                  disabled={busy}
+                  onChoose={() => void store(async () => (await files()).readImage(choice.picture))}
+                />
+              ))}
+            </fieldset>
+          ) : (
+            <p>There are no pictures in Photos yet.</p>
+          ))}
+        <details className="media-more-fields">
+          <summary>Use an address</summary>
+          <form
+            className="media-form"
+            onSubmit={(event) => {
+              event.preventDefault();
+              const address = formReader(event.currentTarget).text("address");
+              if (!address || !mediaUrl(address)) {
+                setError("Enter a full address that starts with https://");
+                return;
+              }
+              // Pasting an address here is asking for its picture.
+              if (!address.startsWith(storageUrl)) allowCover(address);
+              void save(async () => address);
+            }}
+          >
+            <Field
+              label="Picture address"
+              name="address"
+              type="url"
+              required
+              placeholder="https://"
+              defaultValue={previous && !previous.includes("/media/covers/") ? previous : undefined}
+              hint="A picture in your Drive, or on another site. That site will see that you looked at it."
+            />
+            <div className="media-dialog-actions">
+              <Button type="submit" variant="outline" disabled={busy || offline}>
+                Use this address
+              </Button>
+            </div>
+          </form>
+        </details>
+        {error && (
+          <p role="alert" className="media-form-error">
+            {error}
+          </p>
+        )}
+        {busy && <p role="status">Saving the cover…</p>}
+        {previous && (
+          <Button
+            variant="ghost"
+            disabled={busy || offline}
+            onClick={() => void save(async () => undefined)}
+          >
+            Remove this cover
+          </Button>
+        )}
+      </DialogContent>
+    </Dialog>
+  );
+}
