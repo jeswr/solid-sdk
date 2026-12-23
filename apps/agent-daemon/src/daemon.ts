@@ -13,6 +13,7 @@ import {
   type InboundRawMessage,
 } from "@jeswr/agent-channels";
 import {
+  AccountRecordError,
   approvalPreview,
   type OutboxEntry,
   ProposalRefusedError,
@@ -36,7 +37,7 @@ import { createNotifications, type Subscription, type Timers } from "@jeswr/pod-
 import { createPodClient } from "@jeswr/storage-client";
 import { z } from "zod";
 import { createConnectorsJob } from "./connectors.js";
-import { createConversationWatcher } from "./conversations.js";
+import { createConversationWatcher, DRAFT_OFF_REASON } from "./conversations.js";
 import {
   type Gate,
   type GateVerdict,
@@ -516,10 +517,36 @@ export function createDaemon(o: DaemonOptions): Daemon {
     try {
       const access = await o.executor.accountAccess({ id: account.id }, account.binding.id);
       return access[action] === true;
-    } catch {
-      o.log?.(scrubLog("Account settings unavailable; the account is not used"));
+    } catch (error) {
+      // Only a mapping problem is named: the operator has to correct it in the host.
+      const reason = error instanceof AccountRecordError ? ` (${error.message})` : "";
+      o.log?.(scrubLog(`Account settings unavailable; the account is not used${reason}`));
       return false;
     }
+  }
+  /**
+   * Refuse a conversation's proposals for a channel on which the owner turned Draft off for one of
+   * the host's accounts. The projector picks the account later, after the gate has signed, so with
+   * several accounts on a channel each of them must allow it.
+   */
+  async function withoutBlockedDrafts(result: ProposalResult): Promise<ProposalResult> {
+    // A result that was already released keeps what it released.
+    if (auditedEarlier(result)) return result;
+    const blocked = new Set<string>();
+    for (const binding of new Set(result.proposals.map(({ intent }) => intent.binding)))
+      for (const account of accounts)
+        if (account.binding.id === binding && !(await allows(account, "draft")))
+          blocked.add(binding);
+    if (blocked.size === 0) return result;
+    const refused = result.proposals.filter(({ intent }) => blocked.has(intent.binding));
+    return checkedProposalResult({
+      ...result,
+      proposals: result.proposals.filter(({ intent }) => !blocked.has(intent.binding)),
+      refused: [
+        ...(result.refused ?? []),
+        ...refused.map(({ id }) => ({ id, reason: DRAFT_OFF_REASON })),
+      ],
+    });
   }
   async function accountPass(account: DaemonAccount, gate: SessionGate) {
     if (!(await allows(account, "read"))) return;
@@ -788,7 +815,9 @@ export function createDaemon(o: DaemonOptions): Daemon {
       }
       if (now() >= heartbeat) {
         // Naming the account settings it has read lets the owner's app say they were received.
-        const applied = await o.executor.appliedControls().catch(() => []);
+        const applied = await o.executor
+          .appliedControls(accounts.map(({ id, binding }) => ({ id, binding: binding.id })))
+          .catch(() => []);
         await o.workspace.heartbeat(new Date(now()), await o.executor.status(), applied);
         heartbeat = now() + HEARTBEAT_MS;
         const gate = recordingGate;
@@ -844,7 +873,8 @@ export function createDaemon(o: DaemonOptions): Daemon {
           results: o.proposalResults,
           ...(o.conversationMemory && { memory: o.conversationMemory }),
           running: async () => (await o.executor.status()) !== "stopped",
-          publish: (key, result, task) => publish(key, result, task, gate),
+          publish: async (key, result, task) =>
+            publish(key, await withoutBlockedDrafts(result), task, gate),
           recordCalls: (records, task) => calls(records, task),
           append,
           now,

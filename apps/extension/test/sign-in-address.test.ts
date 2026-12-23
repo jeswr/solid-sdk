@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { ProviderNotIdentifiedError } from '../src/background/core/authorization-response';
 import {
   isBareSite,
   readPublicDocument,
@@ -114,4 +115,13 @@ it('never shows a provider’s own error text', () => {
   expect(text).not.toContain('555');
   expect(signInMessage(new Error('The user did not approve access.'))).toContain('closed');
   expect(signInMessage(new Error('At most 8 profiles.'))).toContain('8 accounts');
+  expect(signInMessage(new ProviderNotIdentifiedError('https://old.example/'))).toMatch(
+    /^old\.example didn't confirm/,
+  );
+  const slow = 'old.example took too long to answer. Try again later.';
+  expect(signInMessage(new Error(slow))).toBe(slow);
+  expect(signInMessage(new Error(`Authorization failed: call 555 ${slow}`))).not.toContain('555');
+  expect(
+    signInMessage(new Error('The provider signed in a different account from https://a.example/')),
+  ).toContain('different account');
 });

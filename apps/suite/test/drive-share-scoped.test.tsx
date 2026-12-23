@@ -25,6 +25,7 @@ import {
 } from "../src/apps/drive/lib/sharing/adapter";
 import { SharingError } from "../src/apps/drive/lib/sharing/rdf";
 import type { SharingState } from "../src/apps/drive/lib/sharing/types";
+import * as insideAccess from "../src/shell/share/inside-access";
 import { ALICE, BOB, CAROL } from "./sharing-fixtures";
 
 vi.mock("../src/apps/drive/lib/sharing/adapter", async (original) => ({
@@ -728,4 +729,29 @@ it("refreshes Drive's cache but ignores a replaced adapter's late save display, 
   expect(screen.queryByText("Sharing saved")).toBeNull();
   expect(screen.queryByRole("region", { name: "Items inside" })).toBeNull();
   expect(loadScoped).not.toHaveBeenCalled();
+});
+
+it.each([
+  [true, /was also removed from 1 item inside/],
+  [false, /Items inside couldn't be checked/],
+])("follows on items inside when a save can't be read back (saved: %s)", async (committed, said) => {
+  const clear = vi
+    .spyOn(insideAccess, "clearInside")
+    .mockResolvedValue({ changed: [`${FOLDER}a.txt`], remaining: [], unchecked: [] });
+  show();
+  await editor();
+  apply.mockRejectedValueOnce(new SharingRefreshError(new Error("offline"), committed));
+  fireEvent.click(screen.getByRole("button", { name: `Remove access for ${BOB} on items inside` }));
+  await screen.findByText(said);
+  if (!committed) {
+    expect(clear).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Check again" }));
+    await screen.findByText(/was also removed from 1 item inside/);
+  }
+  expect(clear).toHaveBeenCalledWith(
+    [FOLDER],
+    { type: "webid", id: BOB },
+    session,
+    expect.anything(),
+  );
 });

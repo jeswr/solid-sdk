@@ -9,7 +9,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ShareDialog, type ShareKind, wacShareCapabilities } from "../../../shell/share";
 import { clearInside } from "../../../shell/share/inside-access";
-import { InsideNotices, useInsideAccess } from "../../../shell/share/use-inside-access";
+import {
+  InsideNotices,
+  type InsideWalk,
+  useInsideAccess,
+} from "../../../shell/share/use-inside-access";
 import type { DriveItem } from "../lib/client/client";
 import {
   type applySharing,
@@ -177,14 +181,17 @@ export function DriveShareDialog(props: DriveShareDialogProps) {
                 setRevision((value) => value + 1);
               }}
               onSavingChange={setScopedSaving}
-              onNarrowed={(narrowed) => {
-                for (const { agent, reduced } of narrowed)
-                  void inside.start({
+              onNarrowed={(narrowed, unclear) => {
+                for (const { agent, reduced } of narrowed) {
+                  const walk: InsideWalk = {
                     key: agent.type === "public" ? "public" : agent.id,
                     name: agent.type === "public" ? "anyone with the link" : agent.id,
                     reduced,
                     run: (options) => clearInside([item.url], agent, session, options),
-                  });
+                  };
+                  if (unclear) inside.unclear(walk);
+                  else void inside.start(walk);
+                }
               }}
             />
           )}

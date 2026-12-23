@@ -8,6 +8,7 @@ import {
   removeCopiedGrants,
 } from "@jeswr/pod-access/roles";
 
+export type { AgentRef };
 export interface InsideSession {
   fetch: typeof globalThis.fetch;
   webId: string;
@@ -81,6 +82,7 @@ export function mergeInside(before: InsideAccess | undefined, now: InsideAccess)
   };
 }
 
+const sentence = (name: string) => name.charAt(0).toUpperCase() + name.slice(1);
 const items = (count: number) => `${count} ${count === 1 ? "item" : "items"}`;
 function itemName(url: string): string {
   const name = new URL(url).pathname.split("/").filter(Boolean).at(-1) ?? url;
@@ -116,7 +118,7 @@ export function insideNotice(
     const names = left.slice(0, 3).map(itemName).join(", ");
     const more = left.length > 3 ? ` and ${left.length - 3} more` : "";
     parts.push(
-      `${name.charAt(0).toUpperCase()}${name.slice(1)} still has access to ${items(left.length)} inside: ${names}${more}. Open ${left.length === 1 ? "its" : "each item's"} sharing to change it.`,
+      `${sentence(name)} still has access to ${items(left.length)} inside: ${names}${more}. Open ${left.length === 1 ? "its" : "each item's"} sharing to change it.`,
     );
   }
   if (unchecked.length)
@@ -130,6 +132,6 @@ export function insideNotice(
 
 export const checkingInside = (name: string) => `Checking items inside for ${name}'s access…`;
 export const insideNotRestored = (name: string) =>
-  `${name} has access to this folder again. Items inside with their own sharing may still be closed to them: share those again if you need to.`;
+  `${sentence(name)} has access again. Items inside with their own sharing may still be closed to them: share those again if you need to.`;
 export const insideFailed = (name: string) =>
   `Items inside couldn't be checked, so ${name} may still have access to some of them. Check Permissions.`;

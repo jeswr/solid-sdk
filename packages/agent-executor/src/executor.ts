@@ -18,8 +18,8 @@ import {
 import { AGENT, evaluateIntent, type Mandate, type Policy } from "@jeswr/agent-mandate";
 import type { Account, ControlStatement } from "@jeswr/agent-model";
 import {
-  type AccountScope,
   accountAccess,
+  accountBinding,
   canonicalJson,
   derivedUrn,
   digestBytes,
@@ -42,6 +42,11 @@ import type {
   TransmitResult,
   Wire,
 } from "./types.js";
+
+/** The host account has no owner record to take settings from, so the agent may not use it. */
+export class AccountRecordError extends Error {
+  override readonly name = "AccountRecordError";
+}
 
 export const GATE_DECISION_HEADING = "What the gate decided:";
 
@@ -219,6 +224,9 @@ export function createExecutor(options: ExecutorOptions) {
   if (!Number.isFinite(timeout) || timeout <= 0) throw new Error("Invalid provider timeout");
   const state = stateByStore.get(o.transmissions) ?? { pending: new Set<string>(), revision: 0 };
   stateByStore.set(o.transmissions, state);
+  // Checked here too, for hosts that aren't type-checked.
+  if (typeof o.accountRecord !== "function")
+    throw new AccountRecordError("createExecutor needs an accountRecord lookup");
   const { pending } = state;
   const background = new Set<Promise<unknown>>();
   let backgroundError: unknown;
@@ -246,18 +254,37 @@ export function createExecutor(options: ExecutorOptions) {
   const ownerSettings = (verified: readonly ControlStatement[]) =>
     verified.filter((c) => c.kind === "SetBindingState" && c.attributedTo === o.ownerWebId);
 
-  /** The owner's record for the account. Fails when it can't be read or isn't an account. */
-  async function accountScope(account: AccountRef, binding: string): Promise<AccountScope> {
-    const record = await o.accountRecord?.({ id: account.id });
-    if (record !== undefined && record.type !== "account") throw new Error("Invalid account");
-    return { id: account.id, binding, record };
+  /** The owner's record IRI for each host account whose record was last found. */
+  const mapped = new Map<string, string>();
+  /** The owner's record for the account. Fails when there is none that fits. */
+  async function ownerRecord(account: AccountRef, binding: string): Promise<Account> {
+    const key = JSON.stringify([binding, account.id]);
+    const name = `${binding} account "${account.id}"`;
+    try {
+      const record = await o.accountRecord({ id: account.id }, binding);
+      if (!record) throw new AccountRecordError(`No account record for ${name}`);
+      if (record.type !== "account")
+        throw new AccountRecordError(`Invalid account record for ${name}`);
+      const kind = accountBinding(record);
+      if (kind !== binding)
+        throw new AccountRecordError(`The record for ${name} is for a ${kind} account`);
+      mapped.set(key, record.id);
+      return record;
+    } catch (error) {
+      mapped.delete(key);
+      throw error;
+    }
   }
 
-  const sendScope = (entry: OutboxEntry) =>
-    accountScope(entry.account, entry.proposal.intent.binding).catch(() => undefined);
+  const sendRecord = (entry: OutboxEntry) =>
+    ownerRecord(entry.account, entry.proposal.intent.binding).catch(() => undefined);
 
-  function sendAllowed(scope: AccountScope | undefined, settings: readonly ControlStatement[]) {
-    return scope !== undefined && accountAccess(scope, settings, o.clock.now().getTime()).send;
+  /** Why the account may not send now, if it may not. */
+  function sendRefusal(record: Account | undefined, settings: readonly ControlStatement[]) {
+    if (!record) return "account-record-unavailable";
+    return accountAccess(record, settings, o.clock.now().getTime()).send
+      ? undefined
+      : "account-send-off";
   }
 
   async function controls(): Promise<{
@@ -466,8 +493,8 @@ export function createExecutor(options: ExecutorOptions) {
       control.statements.some((c) => c.kind === "RevokeMandate" && c.target === mandate.id)
     )
       return disposition(id, { status: "refused", reason: "mandate-invalid" });
-    if (!sendAllowed(await sendScope(entry), control.settings))
-      return disposition(id, { status: "refused", reason: "account-send-off" });
+    const accountRefusal = sendRefusal(await sendRecord(entry), control.settings);
+    if (accountRefusal) return disposition(id, { status: "refused", reason: accountRefusal });
     const intent = entry.proposal.intent;
     const decision = await evaluateIntent(
       mandate,
@@ -555,14 +582,14 @@ export function createExecutor(options: ExecutorOptions) {
     if (previous?.status === "sent") return duplicate(previous);
     const mandateId = mandate.id;
     async function authorityFailure(): Promise<Disposition | undefined> {
-      const scope = await sendScope(entry);
+      const record = await sendRecord(entry);
       // Controls are read last: nothing may wait between this read and the checks on it.
       const latest = await controls();
       if (latest.halted) return { status: "refused", reason: "halted" };
       if (latest.statements.some((c) => c.kind === "RevokeMandate" && c.target === mandateId))
         return { status: "refused", reason: "mandate-invalid" };
-      if (!sendAllowed(scope, latest.settings))
-        return { status: "refused", reason: "account-send-off" };
+      const refusal = sendRefusal(record, latest.settings);
+      if (refusal) return { status: "refused", reason: refusal };
       if (revision !== state.revision) return { status: "refused", reason: "authority-changed" };
       // Expiry may expose an older Halt; a future Halt or revocation may activate after the await.
       deadlines.controls = latest.nextTransition;
@@ -844,18 +871,28 @@ export function createExecutor(options: ExecutorOptions) {
     },
     /**
      * What the owner lets the agent do with an account now. The daemon asks before it lists,
-     * triages or proposes. Rejects when the owner's settings can't be read: treat that as no.
+     * triages or proposes. Rejects when the account has no fitting owner record
+     * (AccountRecordError) or the owner's settings can't be read: treat that as no.
      */
     async accountAccess(account: AccountRef, binding: string): Promise<Account["restrictions"]> {
-      const scope = await accountScope(account, binding);
+      const record = await ownerRecord(account, binding);
       const settings = ownerSettings(await o.controls.listVerified(o.ownerWebId));
-      return accountAccess(scope, settings, o.clock.now().getTime());
+      return accountAccess(record, settings, o.clock.now().getTime());
     },
-    /** The newest account control read for each account, for the heartbeat's confirmation. */
-    async appliedControls(): Promise<string[]> {
-      return latestBindingControls(ownerSettings(await o.controls.listVerified(o.ownerWebId))).map(
-        ({ id }) => id,
-      );
+    /**
+     * The newest control read for each account that this executor applies controls to, for the
+     * heartbeat's confirmation. `accounts` are the host's own; accounts used since the executor
+     * started count too. A control for an account that isn't mapped is not named.
+     */
+    async appliedControls(
+      accounts: readonly { readonly id: string; readonly binding: string }[] = [],
+    ): Promise<string[]> {
+      for (const { id, binding } of accounts)
+        await ownerRecord({ id }, binding).catch(() => undefined);
+      const targets = new Set(mapped.values());
+      return latestBindingControls(ownerSettings(await o.controls.listVerified(o.ownerWebId)))
+        .filter(({ target }) => target !== undefined && targets.has(target))
+        .map(({ id }) => id);
     },
     /** Daemon notifications/polling MUST call this for every control or mandate change. */
     onControlOrMandateChange: onAuthorityChange,

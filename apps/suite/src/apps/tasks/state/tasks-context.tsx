@@ -198,6 +198,7 @@ function useTasksValue(session: PodSession) {
             webId: session.webId,
             trackerUrl: project.url,
             folderUrl: projectFolder(project.url),
+            storageUrl: session.storageUrl,
             projectsContainer: cache.isOwnProject(project.url) ? cache.store.projects : undefined,
             ensurePrivate: (url, owner) => ensurePrivateTasksAccess(session, url, owner),
             syncMembers: async (webId, granted) => {

@@ -12,6 +12,8 @@ export type ActivityType = NotificationDraft["type"];
 export interface SendNotificationArgs {
   recipientWebId: string;
   actorWebId: string;
+  /** The sender's storages: an inbox inside one is refused, whoever's profile names it. */
+  ownStorageRoots: readonly string[];
   type?: ActivityType;
   object?: string;
   target?: string;
@@ -36,6 +38,7 @@ export async function sendNotification(
   const result = await createNotify({
     webId: args.actorWebId,
     fetch: fetchImpl ?? globalThis.fetch,
+    ownStorageRoots: args.ownStorageRoots,
   })(args.recipientWebId, {
     ...draft,
     actor: args.actorWebId,

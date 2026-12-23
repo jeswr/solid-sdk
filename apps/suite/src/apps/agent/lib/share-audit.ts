@@ -10,7 +10,6 @@
  * view access, and the owner's own access is never changed here.
  */
 
-import type { AgentRef } from "@jeswr/pod-access/roles";
 import {
   type ShareCapabilities,
   ShareError,
@@ -21,6 +20,7 @@ import {
   wacShareCapabilities,
 } from "../../../shell/share";
 import {
+  type AgentRef,
   clearInside,
   type InsideAccess,
   type InsideOptions,

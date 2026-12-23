@@ -28,11 +28,13 @@ import { useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   type AccountPatch,
   AccountSettingsQueue,
+  type AccountView,
   accountBinding,
   accountDescriptor,
   accountDescriptorConflict,
   accountLoginCommand,
   ClockAheadError,
+  type PersistOptions,
   persistAccountPatch,
   providerName,
   readAccountSettings,
@@ -64,6 +66,15 @@ const RECEIVED = {
     "Your agent's computer hasn't confirmed your latest change yet. Until it does, the agent may still use this account as before.",
   demo: "This demo has no agent computer, so nothing confirms your changes.",
 };
+/** How long before a permission runs out its Renew button appears. */
+const RENEW_WINDOW_MS = 60 * 86_400_000;
+const day = (at: number) => new Date(at).toLocaleDateString(undefined, { dateStyle: "long" });
+/** Which of the owner's permissions run out, for a sentence that starts with them. */
+function lapsing({ bindingState, restrictions }: AccountPatch) {
+  if (bindingState) return "This account turns off";
+  const names = Object.keys(restrictions ?? {}).map((n) => n.charAt(0).toUpperCase() + n.slice(1));
+  return `${new Intl.ListFormat("en").format(names)} ${names.length === 1 ? "turns" : "turn"} off`;
+}
 const OFF_TIP = "Reconnect this account to change what the agent can do";
 const LOGOS: Record<string, string> = {
   google: "google",
@@ -143,20 +154,24 @@ function AccountCard({
   detail,
   sendAllowed,
   received,
+  now,
 }: {
-  account: Account;
+  account: AccountView;
   descriptor?: ChannelCapability | undefined;
   descriptorConflict?: boolean;
   detail: boolean;
   sendAllowed: boolean;
   /** What the agent's computer has confirmed about the newest change, or undefined if unknown. */
   received?: "received" | "waiting" | "demo" | undefined;
+  now: number;
 }) {
   const { client, session } = useAgentWorkspace();
   const device = useApprovalDevice();
   const [, render] = useState(0);
   const [connect, setConnect] = useState(false);
   const [disconnect, setDisconnect] = useState(false);
+  /** A change that waits for the owner's word on an earlier one dated in the future. */
+  const [blocked, setBlocked] = useState<{ patch: AccountPatch; until: number }>();
   const [mobile, setMobile] = useState(false);
   const [save, setSave] = useState("");
   const connectButton = useRef<HTMLButtonElement>(null);
@@ -169,7 +184,8 @@ function AccountCard({
     () =>
       new AccountSettingsQueue(
         { bindingState: account.bindingState, restrictions: account.restrictions },
-        (patch) => persistAccountPatch(client, session, account.id, patch),
+        (patch, options) =>
+          persistAccountPatch(client, session, account.id, patch, undefined, options),
         () => render((n) => n + 1),
       ),
     [account.id, binding, client, session],
@@ -190,10 +206,10 @@ function AccountCard({
     const timer = setTimeout(() => setSave(""), 1500);
     return () => clearTimeout(timer);
   }, [save]);
-  const change = (patch: AccountPatch) =>
+  const change = (patch: AccountPatch, options?: PersistOptions & { renew?: boolean }) =>
     void device.requireKey(() => {
       setSave("Saving…");
-      void queue.change(patch).then(
+      void queue.change(patch, options).then(
         () => setSave("Saved"),
         (error) => {
           const message =
@@ -201,7 +217,8 @@ function AccountCard({
               ? error.message
               : "Couldn't save this change. Your previous settings have been restored.";
           setSave(message);
-          toast.error(message);
+          if (error instanceof ClockAheadError) setBlocked({ patch, until: error.until });
+          else toast.error(message);
         },
       );
     });
@@ -280,6 +297,20 @@ function AccountCard({
         {queue.busy ? "Saving…" : save}
       </div>
       {received && !queue.busy && <p>{RECEIVED[received]}</p>}
+      {account.lapse && !off && !queue.busy && (
+        <p>
+          {lapsing(account.lapse.patch)} on {day(account.lapse.at)} unless you renew it.
+        </p>
+      )}
+      {account.lapse && !off && account.lapse.at - now <= RENEW_WINDOW_MS && (
+        <Button
+          variant="outline"
+          disabled={queue.busy}
+          onClick={() => account.lapse && change(account.lapse.patch, { renew: true })}
+        >
+          Renew for a year
+        </Button>
+      )}
       <Button ref={connectButton} variant="outline" onClick={() => setConnect(true)}>
         Connect…
       </Button>
@@ -384,6 +415,28 @@ function AccountCard({
           </div>
         </AlertDialogContent>
       </AlertDialog>
+      <AlertDialog open={!!blocked} onOpenChange={(open) => !open && setBlocked(undefined)}>
+        <AlertDialogContent className="agent-app">
+          <AlertDialogTitle>Replace the later change?</AlertDialogTitle>
+          <AlertDialogDescription>
+            {label} was last changed on a device whose clock is ahead: that change is dated{" "}
+            {blocked && new Date(blocked.until).toLocaleString()}. Nothing can be turned on here
+            before then. If that date is wrong, you can replace the change. Everything else that is
+            off for this account stays off.
+          </AlertDialogDescription>
+          <div className="agent-row">
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <Button
+              onClick={() => {
+                setBlocked(undefined);
+                if (blocked) change(blocked.patch, { replaceAhead: true });
+              }}
+            >
+              Replace it
+            </Button>
+          </div>
+        </AlertDialogContent>
+      </AlertDialog>
     </article>
   );
 }
@@ -472,6 +525,7 @@ export function AccountsScreen({ id }: { id?: string }) {
                       descriptorConflict={accountDescriptorConflict(row, recorded)}
                       detail={!!id}
                       received={receivedFor(row)}
+                      now={now}
                       sendAllowed={
                         evaluated?.policy === policy &&
                         evaluated?.accounts === accountRows &&

@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { readExportImage } from "../src/apps/docs/editor/export-document";
+import { imageConsent } from "../src/apps/docs/editor/document-fetch";
+import { downloadDocument, readExportImage } from "../src/apps/docs/editor/export-document";
 import type { PodSession } from "../src/lib/session/pod-session";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -31,6 +32,52 @@ function imageEnvironment() {
   vi.stubGlobal("document", { createElement: () => canvas });
   return { close, drawImage, bitmap };
 }
+it("leaves images on other sites out of a Word file unless they were loaded in the document", async () => {
+  imageEnvironment();
+  const click = vi.fn();
+  const canvas = document.createElement("canvas");
+  vi.stubGlobal("document", {
+    createElement: (tag: string) => (tag === "a" ? { click, remove() {} } : canvas),
+    body: { append() {} },
+  });
+  vi.stubGlobal(
+    "URL",
+    Object.assign(class extends URL {}, {
+      createObjectURL: () => "blob:x",
+      revokeObjectURL: () => {},
+    }),
+  );
+  const answer = async () =>
+    new Response(new Uint8Array([1]), { headers: { "content-type": "image/png" } });
+  const own = vi.fn<typeof fetch>(answer);
+  const other = vi.fn<typeof fetch>(answer);
+  vi.stubGlobal("fetch", other);
+  const session = sessionFor(own);
+  const json = {
+    type: "doc",
+    content: ["https://pod.test/a.png", "https://one.test/b.png", "https://two.test/c.png"].map(
+      (src) => ({ type: "image", attrs: { src, alt: "" } }),
+    ),
+  };
+  const resource = "https://pod.test/docs/d/index.ttl";
+  expect(await downloadDocument(json, "Plan", "docx", session, resource)).toBe(
+    "Downloaded Plan.docx without 2 images from other sites. To include them, load them in the document, then download it again.",
+  );
+  expect(own).toHaveBeenCalledOnce();
+  expect(other).not.toHaveBeenCalled();
+
+  const images = imageConsent(session, () => resource);
+  images.allow("https://one.test/b.png");
+  expect(await downloadDocument(json, "Plan", "docx", session, resource, images)).toMatch(
+    /without 1 image from another site/,
+  );
+  expect(other.mock.calls.map(([url]) => String(url))).toEqual(["https://one.test/b.png"]);
+  images.allowAll();
+  expect(await downloadDocument(json, "Plan", "docx", session, resource, images)).toBe(
+    "Downloaded Plan.docx",
+  );
+});
+
 describe("DOCX authenticated image loading", () => {
   it("round39 normalizes mixed-case image schemes before authenticated export", async () => {
     imageEnvironment();

@@ -146,7 +146,7 @@ describe("permission copy and navigation", () => {
     ];
     const state = { rows, removed: {}, failures: [], truncated: false };
     const left = accessLeft(person, state);
-    expect(left).toEqual({ groups: ["Family"], unread: ["Team"], incomplete: false });
+    expect(left).toEqual({ groups: ["Family"], unread: ["Team"], everyone: [], incomplete: false });
     const copy = revokeCopy(person, root, left).description;
     expect(copy).toContain("This removes the access to Files that was given to Bob.");
     expect(copy).toContain("Bob still has access through Family.");
@@ -165,6 +165,32 @@ describe("permission copy and navigation", () => {
       );
     }
     expect(leftText("Bob", accessLeft(person, { ...state, rows: [person] }))).toBe("");
+  });
+  it("counts public and signed-in access to the same places as access left", () => {
+    const person = row({ name: "Bob" });
+    const all = (kind: "public" | "authenticated", url: string) =>
+      row({
+        kind,
+        key: kind,
+        id: kind,
+        lines: [{ ...line, key: kind, resources: [{ ...resource, url }] }],
+      });
+    const state = { removed: {}, failures: [], truncated: false };
+    const same = { ...state, rows: [person, all("public", resource.url)] };
+    expect(accessLeft(person, same).everyone).toEqual(["Anyone with the link"]);
+    expect(accessLeft(person, same, line).everyone).toEqual(["Anyone with the link"]);
+    const copy = revokeCopy(person, root, accessLeft(person, same)).description;
+    expect(copy).not.toContain("no longer");
+    expect(copy).toContain(
+      "Some of this is also shared with anyone with the link, so Bob still has access to it.",
+    );
+    const inside = { ...state, rows: [person, all("authenticated", `${resource.url}plan.txt`)] };
+    expect(accessLeft(person, inside).everyone).toEqual(["Anyone signed in"]);
+    // Elsewhere, already taken off, or the row being removed itself: nothing is left.
+    const elsewhere = { ...state, rows: [person, all("public", `${root}photos/`)] };
+    expect(leftText("Bob", accessLeft(person, elsewhere))).toBe("");
+    expect(accessLeft(person, { ...same, removed: { public: {} } }).everyone).toEqual([]);
+    expect(accessLeft(all("public", resource.url), same).everyone).toEqual([]);
   });
   it("builds reversible detail references, including both pseudo agents and bad refs", () => {
     expect(agentId(agentHref(bob).split("/").at(-1) as string)).toBe(bob.id);

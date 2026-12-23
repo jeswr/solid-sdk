@@ -98,13 +98,16 @@ lookup and before handing over send credentials, closing asynchronous revocation
   (`createLocalState(...).assertNotHalted` in the daemon). It runs inside the final
   `io.assertAuthority()` dispatch fence, after transport waits, so a new HALT blocks
   delivery immediately without waiting for the daemon's next control poll.
-- `accountRecord(account)` maps a host account to the owner's account record. Its IRI is the target
-  of the owner's account controls, and its settings are their starting point. Beside the mandate
-  check and again after credentials are fetched, the executor refuses with `account-send-off` when
-  the account is disconnected, Send is off, or the record can't be read. Without a record it can't
-  tell which account a control names, so a limit on any account of the same binding applies.
-  `accountAccess(account, binding)` gives a daemon the same answer for read, triage and draft, and
-  rejects when the settings can't be read. `appliedControls()` names the newest one read for each account.
+- `accountRecord(account, binding)` is required and maps a host account to the owner's account
+  record. Its IRI is the target of the owner's account controls, and its settings are their starting
+  point. Beside the mandate check and again after credentials are fetched, the executor refuses with
+  `account-send-off` when the account is disconnected or Send is off, and with
+  `account-record-unavailable` when there is no record, it can't be read, or it is for another kind
+  of account (`accountBinding(record)` must be the channel's binding).
+  `accountAccess(account, binding)` gives a daemon the same answer for read, triage and draft. It
+  rejects when the settings can't be read, with an `AccountRecordError` that says what is wrong when
+  the mapping is. `appliedControls(accounts)` names the newest control read for each mapped account;
+  a control for an account the host hasn't mapped is not named.
 - `ProposalStore` writes executor-owned outbox dispositions and idempotently upserts local
   `TransmissionSettlement` conversation events through `emitTransmission()`, keyed by
   proposal + status. Apply these events with `agent-model.transition`; they record delivery

@@ -41,7 +41,8 @@ consumers must never apply another account's scopes or last ingest time to the c
 `accountDescriptorCandidates`, `accountDescriptor` and `accountDescriptorConflict` apply
 that rule: account-specific descriptors for the account's binding win, binding-wide ones are
 the fallback, and several candidates are a conflict rather than a silent choice.
-`accountBinding` maps an inventory channel and provider to the binding identifier.
+`accountBinding` maps an inventory channel and provider to the binding identifier, including
+provider names that differ from it (`telegram_bot` is `telegram`, `atproto` is `bluesky`).
 These fields extend the hand-written RDF mappings; generating the agent records is tracked
 by bead sst-n9iw.
 
@@ -98,8 +99,7 @@ Pass a third argument, the time in epoch milliseconds, to decide what holds then
 - A field that permits counts only between its creation and `expires`, and only for the
   account's own binding. When it lapses, an earlier limit applies again.
 
-`accountAccess({ id, binding, record }, statements, at)` turns that into what the agent may do:
-a disabled account allows nothing. Without a `record`, a limit on any account of the same binding
-applies. `bindingLimits(statement)` returns the part of a statement that outlives its expiry, and
+`accountAccess(account, statements, at)` turns that into what the agent may do:
+a disabled account allows nothing. `bindingLimits(statement)` returns the part of a statement that outlives its expiry, and
 `latestBindingControls(statements)` the newest statement for each account. Statements that only
 limit are issued with `STANDING_EXPIRY`; older ones that carry a short expiry work the same way.

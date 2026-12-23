@@ -86,56 +86,25 @@ export function foldBindingControls(
   return result;
 }
 
-/** Where an account's owner settings live, as the agent's host knows it. */
-export interface AccountScope {
-  /** The host's own account identifier. */
-  readonly id: string;
-  /** The transport binding in use, such as `gmail`. */
-  readonly binding: string;
-  /** The owner's account record. Its IRI is the target of the account's controls. */
-  readonly record?: Account | undefined;
-}
-
 /**
- * What the owner lets the agent do with one account now, from VERIFIED owner statements
- * (including lapsed ones). A disconnected account allows nothing. Without a record, the host
- * can't say which account a statement is about, so a limit on any account of the same binding
- * applies.
+ * What the owner lets the agent do with one account now, from the owner's account record and
+ * VERIFIED owner statements (including lapsed ones). A disconnected account allows nothing.
  */
 export function accountAccess(
-  { id, binding, record }: AccountScope,
+  record: Account,
   statements: readonly ControlStatement[],
   at: number,
 ): Account["restrictions"] {
-  const accounts: Account[] = record
-    ? // "none" in the record is a setup observation; only the owner's own "none" turns it off.
-      [record.bindingState === "none" ? { ...record, bindingState: "setup-required" } : record]
-    : [
-        ...new Set(
-          statements
-            .filter(
-              (statement) =>
-                statement.kind === "SetBindingState" &&
-                (statement.binding === binding || statement.target === id),
-            )
-            .map((statement) => statement.target as string),
-        ),
-      ].map((target) => ({
-        type: "account",
-        id: target,
-        channel: "account",
-        provider: binding,
-        bindingState: "connected",
-        restrictions: { read: true, triage: true, draft: true, send: true },
-      }));
-  const settings = accounts.map((account) => foldBindingControls(account, statements, at));
-  const allowed = (action: (typeof ACTIONS)[number]) =>
-    settings.every((account) => !isOff(account.bindingState) && account.restrictions[action]);
+  // "none" in the record is a setup observation; only the owner's own "none" turns it off.
+  const start: Account =
+    record.bindingState === "none" ? { ...record, bindingState: "setup-required" } : record;
+  const { bindingState, restrictions } = foldBindingControls(start, statements, at);
+  const on = !isOff(bindingState);
   return {
-    read: allowed("read"),
-    triage: allowed("triage"),
-    draft: allowed("draft"),
-    send: allowed("send"),
+    read: on && restrictions.read,
+    triage: on && restrictions.triage,
+    draft: on && restrictions.draft,
+    send: on && restrictions.send,
   };
 }
 

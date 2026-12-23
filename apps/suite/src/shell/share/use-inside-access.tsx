@@ -24,6 +24,8 @@ interface Entry extends InsideWalk {
   text: string;
   busy: boolean;
   result?: InsideAccess;
+  /** Nothing is known yet about the items inside: offer to look. */
+  again?: boolean;
 }
 
 /**
@@ -47,6 +49,15 @@ export function useInsideAccess() {
       ...(entry ? [entry] : []),
     ]);
   }, []);
+  /** Show a finished entry, or, once the dialog has closed, say it in a toast. */
+  const report = useCallback(
+    (key: string, entry: Entry | undefined, attention: boolean) => {
+      if (mounted.current) set(key, entry);
+      else if (entry && attention)
+        toast.warning(entry.text, { duration: Number.POSITIVE_INFINITY });
+    },
+    [set],
+  );
   const start = useCallback(
     async (walk: InsideWalk, before?: InsideAccess) => {
       running.current.get(walk.key)?.abort();
@@ -68,47 +79,53 @@ export function useInsideAccess() {
       // Stopped because the same access was given again: nothing to report.
       if (running.current.get(walk.key) !== controller) return;
       running.current.delete(walk.key);
-      if (!mounted.current) {
-        if (notice?.attention) toast.warning(notice.text, { duration: Number.POSITIVE_INFINITY });
-        return;
-      }
-      set(
+      report(
         walk.key,
-        notice && { ...walk, text: notice.text, busy: false, ...(result ? { result } : {}) },
+        notice && {
+          ...walk,
+          text: notice.text,
+          busy: false,
+          ...(result ? { result } : { again: true }),
+        },
+        !!notice?.attention,
       );
     },
-    [set],
+    [set, report],
+  );
+  /** It isn't known whether the folder's change was saved: say so, and offer to look inside. */
+  const unclear = useCallback(
+    (walk: InsideWalk) =>
+      report(walk.key, { ...walk, text: insideFailed(walk.name), busy: false, again: true }, true),
+    [report],
   );
   const shown = useRef(entries);
   shown.current = entries;
   /**
-   * Access is being given again: stop looking for what it left. Returns whether items inside
-   * may already have lost it.
+   * Call once the folder's access is saved again: stop looking for what it left, and say when
+   * items inside may already have lost it (they are left alone).
    */
-  const stop = useCallback(
-    (key: string): boolean => {
+  const regained = useCallback(
+    (key: string, name: string) => {
       const walking = running.current.get(key);
       walking?.abort();
       running.current.delete(key);
       const changed = shown.current.find((entry) => entry.key === key)?.result?.changed.length;
-      set(key);
-      return !!walking || !!changed;
+      set(
+        key,
+        walking || changed
+          ? {
+              key,
+              name,
+              text: insideNotRestored(name),
+              busy: false,
+              run: async () => ({ changed: [], remaining: [], unchecked: [] }),
+            }
+          : undefined,
+      );
     },
     [set],
   );
-  /** Access to the folder was given back, but the items inside that lost it were left alone. */
-  const restored = useCallback(
-    (key: string, name: string) =>
-      set(key, {
-        key,
-        name,
-        text: insideNotRestored(name),
-        busy: false,
-        run: async () => ({ changed: [], remaining: [], unchecked: [] }),
-      }),
-    [set],
-  );
-  return { entries, start, stop, restored };
+  return { entries, start, unclear, regained };
 }
 
 export function InsideNotices({
@@ -116,7 +133,7 @@ export function InsideNotices({
   onContinue,
 }: {
   entries: readonly Entry[];
-  onContinue: (walk: InsideWalk, before: InsideAccess) => void;
+  onContinue: (walk: InsideWalk, before?: InsideAccess) => void;
 }) {
   return (
     <div role="status">
@@ -126,6 +143,11 @@ export function InsideNotices({
           {!entry.busy && entry.result?.next && (
             <Button variant="link" onClick={() => onContinue(entry, entry.result as InsideAccess)}>
               Check more items
+            </Button>
+          )}
+          {!entry.busy && entry.again && (
+            <Button variant="link" onClick={() => onContinue(entry)}>
+              Check again
             </Button>
           )}
         </div>

@@ -103,9 +103,13 @@ A disconnected account or one with Read off is not listed; if that happens durin
 stops and keeps its cursor. With Triage or Draft off, messages are still imported and no model call
 is made for that step; they are not picked up again when it is turned back on. Settings that can't
 be read allow nothing. The executor checks Send itself, for every proposal including those from
-owner conversations. Pass the executor an `accountRecord` lookup that maps each daemon account ID to
-its record, for example with `workspace.account(url)`. The heartbeat's `agent:appliedControl` names
-the newest account control the agent has read for each account, so the owner's app can say it arrived.
+owner conversations. A proposal from an owner conversation is refused (`account-draft-off`) before it
+is signed when Draft is off for any configured account on its channel, and the reply says so; a
+channel with no configured account has no Draft switch to ask. The executor's required
+`accountRecord` lookup maps each account ID to its record, for example with `workspace.account(url)`.
+An account without a fitting record is not used, and the log says why. The heartbeat's
+`agent:appliedControl` names the newest account control the agent has read for each mapped account,
+so the owner's app can say it arrived.
 
 The host must construct the executor with fresh, cryptographically verified owner
 controls, approvals and mandates: parsing RDF is insufficient. Its local HALT check

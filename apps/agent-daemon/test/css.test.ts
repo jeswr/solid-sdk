@@ -212,6 +212,7 @@ it("composes an in-memory CSS pod and direct binding: inbound, proposal, signed 
       ownerWebId: owner,
       agentWebId: actor,
       proposals: stores.proposals,
+      accountRecord: stores.accountRecord,
       clock: stores.clock,
       transmissions: stores.transmissions,
       tokens,

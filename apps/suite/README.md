@@ -46,8 +46,10 @@ Identity cannot authorize retirement after reload; restore must establish its gr
 
 Mail, Contacts, Notes, Docs, Sheets, Slides, Whiteboard and Chat save through
 `appFolderFetch(session, app)` (`src/lib/app-folder.ts`). It creates a missing app folder for the
-owner alone before anything goes into it, and checks an existing one once per session without
-changing it. `AppFrame` makes that check once the app is idle, so it adds nothing to loading.
+owner alone before anything goes into it, and checks an existing one without changing it.
+`AppFrame` makes that check once the app is idle, so it adds nothing to loading. The answer
+stands for five minutes, or until any part of the Suite changes who can read the folder or deletes
+it (`src/lib/access-changes.ts`); then the next save checks again.
 
 - Mail and Contacts save nothing while others can read their folder. The notice offers **Make
   private**.
@@ -55,6 +57,8 @@ changing it. `AppFrame` makes that check once the app is idle, so it adds nothin
   private** or **Keep sharing**, which this browser remembers. Saving carries on.
 - A pod that doesn't say who can read an existing folder never stops a save; the person is told.
   Mail and Contacts save nothing in a folder they have just made until the pod confirms it.
+- A check that fails (the pod is unavailable, say) is made again before the next save. Until it
+  succeeds, Mail and Contacts save nothing; the others tell the person and carry on.
 
 `src/lib/private-settings.ts` does the same for `settings/` in every account's transport: a new
 one is made for the owner alone, and `privateTypeIndex.ttl` and `prefs.ttl` are not written

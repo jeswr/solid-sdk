@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { IssuesTaskStore } from "../../src/apps/tasks/lib/issues/store";
 import { ProjectFolderError } from "../../src/apps/tasks/lib/model/errors";
 import { NS, node, serialize } from "../../src/apps/tasks/lib/model/rdf";
-import type { StoredProject, TaskStore } from "../../src/apps/tasks/lib/model/store";
+import type { StoredProject, StoredTask, TaskStore } from "../../src/apps/tasks/lib/model/store";
 import { TasksSharingAdapter } from "../../src/apps/tasks/lib/share/adapter";
 import { TasksCache } from "../../src/apps/tasks/state/tasks-cache";
 import { now, Pod, storage, webId } from "./pod";
@@ -109,6 +109,51 @@ describe("a project whose tracker names another task folder", () => {
     expect(pod.files.has(other.url)).toBe(false);
   });
 
+  it("still brings in changes made to other projects", async () => {
+    const { pod, cache, store, project, other, failure, current } = await setup();
+    const listed = async () => {
+      const task = await store.createTask(other, { title: "New", state: "open" });
+      await cache.invalidate(task.url);
+      expect(failure).not.toHaveBeenCalled();
+      expect(cache.getSnapshot().tasks[other.url]?.items.map(({ url }) => url)).toContain(task.url);
+    };
+    await cache.loadTasks(current(other.url));
+    // The other project's folder named, and then no folder at all.
+    await repoint(pod, project.url, other.tracker.stateStore as string);
+    await cache.refreshProjects();
+    await listed();
+    await change(pod, project.url, (dataset) =>
+      node(`${project.url}#this`, dataset).setIri(`${NS.WF}stateStore`, undefined),
+    );
+    await cache.refreshProjects();
+    await listed();
+  });
+
+  it("has no say over the project whose folder it names", async () => {
+    const { pod, cache, store, project, other, failure, current } = await setup();
+    const task = await store.createTask(other, { title: "Done", state: "open" });
+    await cache.loadTasks(current(other.url));
+    await repoint(pod, project.url, other.tracker.stateStore as string);
+    await cache.refreshProjects();
+    // A change to the other project lists it after this one.
+    await cache.addSection(current(other.url), "Later");
+    await cache.loadTasks(current(other.url));
+    expect(cache.getSnapshot().projects.at(-1)?.url).toBe(other.url);
+    const item = cache.getSnapshot().tasks[other.url]?.items.find(({ url }) => url === task.url);
+    expect(await cache.deleteTask(item as StoredTask)).toBe(true);
+    expect(failure).not.toHaveBeenCalled();
+    expect(pod.files.has(task.url)).toBe(false);
+  });
+
+  it("is named when completed tasks can't be cleared because of it", async () => {
+    const { pod, cache, project } = await setup();
+    expect(cache.projectsToRepair()).toEqual([]);
+    await repoint(pod, project.url, elsewhere);
+    await cache.refreshProjects();
+    expect(await cache.refreshCompletedDeletion()).toBeUndefined();
+    expect(cache.projectsToRepair()).toEqual(["Home"]);
+  });
+
   it.each([
     "#Priority category",
     "no task folder at all",
@@ -180,6 +225,7 @@ describe("a project whose tracker names another task folder", () => {
       webId,
       trackerUrl: project.url,
       folderUrl: project.tracker.stateStore as string,
+      storageUrl: storage,
       projectsContainer: store.projects,
       ensurePrivate: async () => true,
       syncMembers: synced,

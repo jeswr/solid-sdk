@@ -867,6 +867,31 @@ describe('sign-in started by a page', () => {
     expect(profileDb.state.records[0].session).toEqual(a.session);
   });
 
+  it('lets the owner sign in while a page sign-in is still waiting for its provider', async () => {
+    const { initiateLogin } = await withAccount();
+    const own = await profileCredentials('own');
+    answerLoginWindow(true);
+    let finish = () => {};
+    const signIn = initiateLogin.getMockImplementation()!;
+    initiateLogin.mockImplementationOnce(async () => {
+      await new Promise<void>((resolve) => {
+        finish = resolve;
+      });
+      return signIn();
+    });
+    const waiting = login();
+    await vi.waitFor(() => expect(initiateLogin).toHaveBeenCalledOnce());
+    initiateLogin.mockResolvedValueOnce({ ...own, name: 'own', photoUrl: null });
+    expect(await profileMessage('SOLID_LOGIN', { webId: own.session.webId })).toMatchObject({
+      ok: true,
+    });
+    const selected = profileDb.state.defaultProfileId;
+    finish();
+    expect(await waiting).toMatchObject({ ok: true });
+    expect(profileDb.state.records).toHaveLength(4);
+    expect(profileDb.state.defaultProfileId).toBe(selected);
+  });
+
   it('makes the first account the default', async () => {
     const first = await profileCredentials('new');
     vi.doMock('../src/background/auth-flow', () => ({

@@ -1243,10 +1243,51 @@ function handleLoginDecision(
   return { ok: true };
 }
 
-// The legacy PKCE params slot admits one interactive auth flow at a time.
-let loginTail: Promise<unknown> = Promise.resolve();
+/** Why the last sign-in from the extension's form failed; shown when the form opens again. */
 let signInError: string | undefined;
-function handleLogin(
+
+/**
+ * Only storing a finished sign-in is queued. The provider window and the hosts involved can take
+ * as long as they like without holding up another sign-in.
+ */
+let loginCommits: Promise<unknown> = Promise.resolve();
+function commitLogin(
+  { session, keyPair, name, photoUrl }: Awaited<ReturnType<typeof initiateLogin>>,
+  { makeDefault, byPage }: { readonly makeDefault: boolean; readonly byPage: boolean },
+): Promise<void> {
+  const { webId } = session;
+  const run = loginCommits.then(async () => {
+    const store = await getProfiles();
+    const existing = (await store.list()).profiles.find((p) => p.webId === webId);
+    const commit = async () => {
+      // The store applies the limit on accounts again, now that the provider has named this one.
+      const profile = await store.login(session, keyPair, { webId, name, photoUrl }, byPage);
+      if (makeDefault && !byPage) await store.setDefault(profile.id);
+      await rememberAccount({ webId, name, photoUrl });
+      void refreshProfile(profile.id, webId);
+    };
+    if (existing) await withProfileLifecycle(existing.id, commit);
+    else await commit();
+  });
+  loginCommits = run.catch(() => {});
+  return run;
+}
+
+/** What to sign in to, from the extension's own form or from a request that names an account. */
+async function loginRequest(
+  message: LoginRequest | SignInRequest,
+  sender: MessageSender | undefined,
+): Promise<InitiateLoginOptions> {
+  if (message.type === 'SOLID_SIGN_IN') return { address: message.address };
+  const requestingOrigin = resolveRequestingOrigin(sender, message.origin);
+  const clientIds = await loadClientIds();
+  const candidate =
+    message.clientId || (requestingOrigin ? clientIds[requestingOrigin] : undefined);
+  const clientId = candidate && isValidClientIdUrl(candidate) ? candidate : undefined;
+  return { webId: message.webId, clientId };
+}
+
+async function handleLogin(
   message: LoginRequest | SignInRequest,
   sender: MessageSender | undefined,
   makeDefault = true,
@@ -1254,57 +1295,28 @@ function handleLogin(
   const typed = message.type === 'SOLID_SIGN_IN';
   // A page may ask to sign in, but only the person decides which account is theirs to use.
   const byPage = !isExtensionContext(sender);
-  const run = loginTail.then(async () => {
-    try {
-      if (typed) signInError = undefined;
-      const store = await getProfiles();
-      const { profiles } = await store.list();
-      const wanted = typed ? signInUrl(message.address).href : message.webId;
-      // Signing back in stays possible when full. The store applies the limit again once the
-      // provider has named the account.
-      if (
-        profiles.length >= 8 &&
-        !profiles.some((p) => p.webId === wanted || (typed && sameIssuer(p.issuer, wanted)))
-      ) {
-        throw new Error('At most 8 profiles.');
-      }
-      let request: InitiateLoginOptions;
-      if (typed) request = { address: message.address };
-      else {
-        const requestingOrigin = resolveRequestingOrigin(sender, message.origin);
-        const clientIds = await loadClientIds();
-        const candidate =
-          message.clientId || (requestingOrigin ? clientIds[requestingOrigin] : undefined);
-        const clientId = candidate && isValidClientIdUrl(candidate) ? candidate : undefined;
-        request = { webId: message.webId, clientId };
-      }
-      const { session, keyPair, name, photoUrl } = await initiateLogin(request);
-      const existing = profiles.find((p) => p.webId === session.webId);
-      const commit = async () => {
-        const profile = await store.login(
-          session,
-          keyPair,
-          { webId: session.webId, name, photoUrl },
-          byPage,
-        );
-        if (makeDefault && !byPage) await store.setDefault(profile.id);
-        await rememberAccount({ webId: session.webId, name, photoUrl });
-        void refreshProfile(profile.id, session.webId);
-      };
-      if (existing) await withProfileLifecycle(existing.id, commit);
-      else await commit();
-      await updateDefaultIconAndBroadcast();
-      return { ok: true, webId: session.webId };
-    } catch (err) {
-      if (typed) {
-        signInError = signInMessage(err);
-        return { error: signInError };
-      }
-      return { error: err instanceof Error ? err.message : 'Login failed' };
+  if (typed) signInError = undefined;
+  try {
+    const { profiles } = await (await getProfiles()).list();
+    const wanted = typed ? signInUrl(message.address).href : message.webId;
+    // Signing back in stays possible when full.
+    if (
+      profiles.length >= 8 &&
+      !profiles.some((p) => p.webId === wanted || (typed && sameIssuer(p.issuer, wanted)))
+    ) {
+      throw new Error('At most 8 profiles.');
     }
-  });
-  loginTail = run.catch(() => {});
-  return run;
+    const signedIn = await initiateLogin(await loginRequest(message, sender));
+    await commitLogin(signedIn, { makeDefault, byPage });
+    await updateDefaultIconAndBroadcast();
+    return { ok: true, webId: signedIn.session.webId };
+  } catch (err) {
+    if (typed) {
+      signInError = signInMessage(err);
+      return { error: signInError };
+    }
+    return { error: err instanceof Error ? err.message : 'Login failed' };
+  }
 }
 
 async function updateDefaultIconAndBroadcast(): Promise<void> {

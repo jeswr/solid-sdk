@@ -148,7 +148,9 @@ test("uses the real provider fetch and current actor, stays stable on rerender a
     "Create",
   );
   expect(roomInvitation("https://pod.example/room/").type).toBe("Offer");
-  expect(typeof createNotify({ fetch, webId: "https://alice.example/#me" })).toBe("function");
+  expect(
+    typeof createNotify({ fetch, webId: "https://alice.example/#me", ownStorageRoots: [] }),
+  ).toBe("function");
 });
 
 test("resets the cache on account switch and same-account logout/login", async () => {

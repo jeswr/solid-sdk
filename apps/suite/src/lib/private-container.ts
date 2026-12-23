@@ -6,6 +6,7 @@ import { createMemoryCache } from "@jeswr/storage-capabilities/cache";
 import { createPodClient, type StorageClient } from "@jeswr/storage-client";
 import { Container } from "@solid/object";
 import { DataFactory } from "n3";
+import { OWNER_ONLY_TRUST_MS } from "./access-changes";
 import { createAccountIdSet } from "./account-id-set";
 import { PrivateContainerError } from "./private-container-error";
 import type { PodSession } from "./session/pod-session";
@@ -100,12 +101,13 @@ export function privateContainerCheck(owner: ContainerOwner, app: string) {
 }
 
 type Check = ReturnType<typeof privateContainerCheck>;
+
 /**
- * How long a folder proven owner-only is trusted before a write checks it again, so a folder
- * shared later in the session stops receiving writes within this time (one check per folder
- * per window, not one per write).
+ * A folder shared later in the session stops receiving writes within this time (one check per
+ * folder per window, not one per write).
  */
-export const OWNER_ONLY_TRUST_MS = 5 * 60_000;
+export { OWNER_ONLY_TRUST_MS };
+
 interface Proof {
   proof: Promise<void>;
   /** When the check started (Date.now()). */

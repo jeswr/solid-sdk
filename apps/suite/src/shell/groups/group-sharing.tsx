@@ -17,7 +17,7 @@ export function GroupSharing({
   disabled,
   onSaved,
   onRemoved,
-  onSharing,
+  onShared,
   hold,
   removeOnly = false,
   targets = [url],
@@ -26,10 +26,13 @@ export function GroupSharing({
   url: string;
   disabled?: boolean;
   onSaved?(): void;
-  /** AUTHORED-BY Claude Opus 5.6: a group's access to every target was removed. */
-  onRemoved?(group: { id: string; name: string }): void;
-  /** AUTHORED-BY Claude Opus 5.6: a group is about to be given access. */
-  onSharing?(id: string): void;
+  /**
+   * AUTHORED-BY Claude Opus 5.6: a group's access to every target was removed. `unclear`: saving
+   * took too long, so it may have been.
+   */
+  onRemoved?(group: { id: string; name: string }, unclear?: boolean): void;
+  /** AUTHORED-BY Claude Opus 5.6: a group was given access. */
+  onShared?(group: { id: string; name: string }): void;
   /**
    * AUTHORED-BY Claude Opus 5.5: take the dialog's hold for one group write; call the returned
    * release once the write settles or times out, never earlier (also not on unmount: sst-5446).
@@ -107,9 +110,18 @@ export function GroupSharing({
     setMessage("");
     const release = hold?.();
     const cancel = remove ? undefined : closing.current.signal;
+    const removing = remove
+      ? { id: remove, name: groups.find((g) => g.id === remove)?.name ?? remove }
+      : undefined;
+    let removed = false;
     try {
       await bounded(
-        (signal) => write(signal, remove),
+        (signal) =>
+          write(signal, removing?.id, () => {
+            // The grant is gone now, whatever becomes of the steps after it.
+            removed = true;
+            if (removing) onRemoved?.(removing);
+          }),
         SAVE_WRITE_TIMEOUT_MS,
         "Group sharing write",
         cancel,
@@ -117,10 +129,9 @@ export function GroupSharing({
       setSelected([]);
       setQuery("");
       onSaved?.();
-      if (remove)
-        onRemoved?.({ id: remove, name: groups.find((g) => g.id === remove)?.name ?? remove });
     } catch (error) {
       const unknown = error instanceof ShareTimeoutError;
+      if (unknown && removing && !removed) onRemoved?.(removing, true);
       setMessage(
         unknown
           ? "Saving group access is taking too long. Review Permissions before retrying."
@@ -135,7 +146,7 @@ export function GroupSharing({
       setRevision((value) => value + 1);
     }
   }
-  async function write(signal: AbortSignal, remove?: string) {
+  async function write(signal: AbortSignal, remove?: string, onGone?: () => void) {
     // The session fetch, stopped once the dialog gives up on this write.
     const fetch: typeof globalThis.fetch = (input, init) => {
       signal.throwIfAborted();
@@ -159,6 +170,7 @@ export function GroupSharing({
         );
         if (result.failed.length) throw result.failed[0]?.error;
       }
+      onGone?.();
       // What the group could open only because it was in one of these (a shared album's photos).
       let left = 0;
       for (const target of new Set([url, ...targets]))
@@ -167,8 +179,11 @@ export function GroupSharing({
     } else
       for (const group of selected) {
         signal.throwIfAborted();
-        onSharing?.(group.webId);
         const results = await directory.share(group.webId, targets, role, { signal });
+        onShared?.({
+          id: group.webId,
+          name: groups.find((entry) => entry.id === group.webId)?.name ?? group.webId,
+        });
         if (results.some((result) => !result.delivered)) {
           const message = "Access saved. Some members could not receive a notification.";
           setMessage(message);

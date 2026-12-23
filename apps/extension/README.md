@@ -235,7 +235,14 @@ Account addresses and provider endpoints must use `https:` (or loopback `http:`)
 stored only when the ID token is signed with the provider's published keys, is current, and names
 this client and this sign-in's nonce. When the sign-in started from an account, the token must name
 exactly that account and the provider comes from its profile. When it started from a provider, the
-profile of the account in the token is fetched and must list that provider. Re-login updates
+profile of the account in the token is fetched and must list that provider.
+
+The provider's answer must also name that provider in `iss` (RFC 9207) before its code is sent to
+the token endpoint. An answer with another `iss` is always refused, and one without `iss` is refused
+unless the issuer is on the built-in list in `src/background/core/authorization-response.ts`. That
+list is empty: Community Solid Server, and Node Solid Server with `@solid/oidc-op` 0.12.1 or later,
+send `iss`; no provider has been confirmed to need an entry. Each sign-in request gets 15 seconds
+to finish, and sign-ins don't wait for each other. Re-login updates
 only the same WebID. Removing the default selects the oldest survivor the person added, if any; an empty store has no
 default. Per-origin bindings and the consent profile picker are implemented. `requestAccess`
 requires a click, opens extension-owned consent, and shows the selected profile's pinned class targets.

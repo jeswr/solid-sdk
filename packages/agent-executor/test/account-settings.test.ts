@@ -1,7 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 import type { Account, ControlStatement } from "@jeswr/agent-model";
 import { expect, it, vi } from "vitest";
-import { createExecutor } from "../src/index.js";
+import { AccountRecordError, createExecutor } from "../src/index.js";
 import { control, harness, NOW } from "./helpers.js";
 
 const TARGET = "https://pod.example/agent/accounts/work.ttl";
@@ -23,6 +23,11 @@ const setting = (offset: number, overrides: Partial<ControlStatement>) =>
   });
 const day = 86_400_000;
 const lapsed = { expires: new Date(Date.parse(NOW) - 1).toISOString() };
+const mapped = () => {
+  const h = harness();
+  Object.assign(h.options, { accountRecord: async () => record });
+  return h;
+};
 const sends = (h: ReturnType<typeof harness>) => vi.mocked(h.binding.send.transmit).mock.calls;
 
 it.each([
@@ -30,7 +35,7 @@ it.each([
   ["Send turned off", { restrictions: { send: false } }],
 ])("sends nothing from an account after %s, also once the statement has expired", async (_, fields) => {
   for (const times of [{}, lapsed]) {
-    const h = harness();
+    const h = mapped();
     const entry = await h.enqueue();
     h.statements.push(setting(-day, { ...fields, ...times }));
     expect(await h.executor.transmit(entry.proposal.id)).toEqual({
@@ -53,11 +58,8 @@ it("maps the host account to the owner's record, its starting settings and its o
   const executor = createExecutor({ ...h.options, accountRecord });
   h.statements.push(setting(0, { target: `${TARGET}-other`, bindingState: "disabled" }));
   expect(await executor.accountAccess({ id: "work" }, "gmail")).toEqual(record.restrictions);
-  expect(accountRecord).toHaveBeenCalledWith({ id: "work" });
+  expect(accountRecord).toHaveBeenCalledWith({ id: "work" }, "gmail");
   current = { ...record, restrictions: { ...record.restrictions, send: false } };
-  expect(await executor.transmit(entry.proposal.id)).toMatchObject({ reason: "account-send-off" });
-  // Without a record the host can't tell the two accounts apart, so the limit applies.
-  current = undefined;
   expect(await executor.transmit(entry.proposal.id)).toMatchObject({ reason: "account-send-off" });
   current = record;
   expect(await executor.transmit(entry.proposal.id)).toMatchObject({ status: "sent" });
@@ -70,10 +72,11 @@ it("sends nothing while the account record or the controls can't be read", async
     throw new Error("fixture");
   });
   const executor = createExecutor({ ...h.options, accountRecord });
-  expect(await executor.transmit(entry.proposal.id)).toMatchObject({ reason: "account-send-off" });
+  expect(await executor.transmit(entry.proposal.id)).toEqual({
+    status: "refused",
+    reason: "account-record-unavailable",
+  });
   await expect(executor.accountAccess({ id: "work" }, "gmail")).rejects.toThrow();
-  accountRecord.mockResolvedValue({ type: "approval" } as never);
-  await expect(executor.accountAccess({ id: "work" }, "gmail")).rejects.toThrow("Invalid account");
   accountRecord.mockResolvedValue(record);
   h.options.controls.listVerified = async () => {
     throw new Error("fixture");
@@ -84,8 +87,50 @@ it("sends nothing while the account record or the controls can't be read", async
   expect(sends(h)).toHaveLength(0);
 });
 
-it("checks the account again after credentials are fetched, just before dispatch", async () => {
+it.each([
+  ["there is no record", undefined, 'No account record for gmail account "work"'],
+  ["the record is not an account", { type: "approval" }, "Invalid account record"],
+  [
+    "the record is for another kind of account",
+    { ...record, channel: "telegram", provider: "telegram_bot" },
+    'The record for gmail account "work" is for a telegram account',
+  ],
+  ["the kind is unknown", { ...record, provider: "other_mail" }, "is for a other_mail account"],
+])("does not use an account when %s, and says so", async (_name, found, message) => {
   const h = harness();
+  const entry = await h.enqueue();
+  h.statements.push(setting(0, { restrictions: { send: true } }));
+  const executor = createExecutor({ ...h.options, accountRecord: async () => found as Account });
+  await expect(executor.accountAccess({ id: "work" }, "gmail")).rejects.toThrow(message);
+  await expect(executor.accountAccess({ id: "work" }, "gmail")).rejects.toThrow(AccountRecordError);
+  expect(await executor.transmit(entry.proposal.id)).toEqual({
+    status: "refused",
+    reason: "account-record-unavailable",
+  });
+  expect(sends(h)).toHaveLength(0);
+  expect(await executor.appliedControls([{ id: "work", binding: "gmail" }])).toEqual([]);
+});
+
+it("needs an account lookup", () => {
+  const { accountRecord: _none, ...options } = harness().options;
+  expect(() => createExecutor(options as never)).toThrow("needs an accountRecord lookup");
+});
+
+it("applies a setting to an account the registry stores under a provider name", async () => {
+  const h = harness();
+  const telegram = { ...record, channel: "telegram", provider: "telegram_bot" };
+  Object.assign(h.options, { accountRecord: async () => telegram });
+  h.statements.push(setting(0, { binding: "telegram", bindingState: "disabled" }));
+  expect(await h.executor.accountAccess({ id: "t" }, "telegram")).toEqual({
+    read: false,
+    triage: false,
+    draft: false,
+    send: false,
+  });
+});
+
+it("checks the account again after credentials are fetched, just before dispatch", async () => {
+  const h = mapped();
   const entry = await h.enqueue();
   vi.mocked(h.options.tokens.send).mockImplementation(async () => {
     h.statements.push(setting(0, { bindingState: "disabled" }));
@@ -94,14 +139,20 @@ it("checks the account again after credentials are fetched, just before dispatch
   expect(await h.executor.transmit(entry.proposal.id)).toMatchObject({ status: "not-sent" });
 });
 
-it("reports the newest owner setting read for each account", async () => {
-  const h = harness();
+it("reports the newest owner setting read for each account it applies settings to", async () => {
+  const h = mapped();
   h.statements.push(
     setting(0, { bindingState: "disabled", ...lapsed }),
     setting(1, { bindingState: "connected" }),
     setting(2, { bindingState: "connected", attributedTo: "https://other.example/#me" }),
-    control("Halt", 3),
+    setting(3, { target: `${TARGET}-other`, bindingState: "disabled" }),
+    control("Halt", 4),
   );
+  // Nothing has been applied to an account the host hasn't named or used.
+  expect(await h.executor.appliedControls()).toEqual([]);
+  expect(await h.executor.appliedControls([{ id: "work", binding: "gmail" }])).toEqual([
+    "urn:setting:1",
+  ]);
   expect(await h.executor.appliedControls()).toEqual(["urn:setting:1"]);
 });
 

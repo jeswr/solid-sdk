@@ -4,6 +4,7 @@
  * address. Also holds the check that makes signing in by provider safe: an account is only
  * accepted when the account's own profile names the provider that signed it in.
  */
+import { ProviderNotIdentifiedError } from './core/authorization-response';
 import { sameIssuer } from './core/id-token';
 import { isLoopbackHost, isValidClientIdUrl } from './core/origin-policy';
 import { parseWebIdProfile, type WebIdProfile } from './core/webid';
@@ -115,12 +116,14 @@ export async function verifyClaimedAccount(webId: unknown, issuer: string): Prom
 
 /** Plain words for a failed sign-in. Provider text never reaches the person as ours. */
 export function signInMessage(error: unknown): string {
-  if (error instanceof SignInError) return error.message;
+  if (error instanceof SignInError || error instanceof ProviderNotIdentifiedError)
+    return error.message;
   const text = error instanceof Error ? error.message : '';
   if (/cancelled|did not approve|user interaction/i.test(text))
     return 'Sign-in was closed before it finished.';
   if (text === 'At most 8 profiles.')
     return 'You can keep up to 8 accounts here. Remove one, then add this one.';
+  if (/^\S+ took too long to answer\. Try again later\.$/.test(text)) return text;
   if (text.startsWith('The provider signed in a different account'))
     return 'Your provider signed you in to a different account from the one you entered. Nothing was saved.';
   return 'We couldn’t sign you in. Check your connection and the address, then try again.';

@@ -43,6 +43,8 @@ export interface AccessLeft {
   groups: readonly string[];
   /** Groups with access whose members couldn't be read, by name. */
   unread: readonly string[];
+  /** Public and signed-in access to the same places, by name: it covers this row too. */
+  everyone: readonly string[];
   /** Parts of the pod weren't checked. */
   incomplete: boolean;
 }
@@ -50,7 +52,10 @@ export interface AccessLeft {
 function overlaps(a: string, b: string): boolean {
   return a === b || (a.endsWith("/") && b.startsWith(a)) || (b.endsWith("/") && a.startsWith(b));
 }
-/** `line`: only that line is removed, so only groups with access to the same places count. */
+/**
+ * `line`: only that line is removed, so only groups with access to the same places count. Public
+ * and signed-in access counts where it covers something the removal does.
+ */
 export function accessLeft(
   row: AgentRow,
   state: {
@@ -61,23 +66,28 @@ export function accessLeft(
   },
   line?: PermissionLine,
 ): AccessLeft {
+  const reaches = (other: AgentRow, lines?: readonly PermissionLine[]) =>
+    other.lines.some(
+      (held) =>
+        !state.removed[held.key] &&
+        (!lines ||
+          held.resources.some((r) =>
+            lines.some(({ resources }) => resources.some((s) => overlaps(r.url, s.url))),
+          )),
+    );
   const groups =
     row.kind === "person"
-      ? state.rows.filter(
-          (other) =>
-            other.kind === "group" &&
-            other.lines.some(
-              (held) =>
-                !state.removed[held.key] &&
-                (!line ||
-                  held.resources.some((r) => line.resources.some((s) => overlaps(r.url, s.url)))),
-            ),
-        )
+      ? state.rows.filter((other) => other.kind === "group" && reaches(other, line && [line]))
       : [];
+  const pseudo = (kind: AgentRow["kind"]) => kind === "public" || kind === "authenticated";
+  const everyone = pseudo(row.kind)
+    ? []
+    : state.rows.filter((other) => pseudo(other.kind) && reaches(other, line ? [line] : row.lines));
   const names = (rows: AgentRow[]) => [...new Set(rows.map(agentName))];
   return {
     groups: names(groups.filter((group) => group.members?.includes(row.id))),
     unread: names(groups.filter((group) => !group.members)),
+    everyone: names(everyone),
     incomplete: state.truncated || state.failures.length > 0,
   };
 }
@@ -88,6 +98,9 @@ export function leftText(name: string, left: AccessLeft | undefined): string {
   return [
     left.groups.length
       ? `${name} still has access through ${listed(left.groups)}. To end that, remove the group's access or take them out of the group.`
+      : "",
+    left.everyone.length
+      ? `Some of this is also shared with ${listed(left.everyone.map((who) => who.replace(/^A/, "a")))}, so ${name} still has access to it. To end that, remove that access too.`
       : "",
     left.unread.length
       ? `${name} may also be in ${listed(left.unread)}: the members couldn't be read.`

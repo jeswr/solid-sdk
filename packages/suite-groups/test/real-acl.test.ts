@@ -581,6 +581,15 @@ describe("access that followed a collection is taken back with it", () => {
     const records = async () => JSON.parse(await (await storage.read(settings)).text()).extended;
     return { ...env, family, team, album, second, photo, other, follow, roles, records };
   }
+  it("works on several resources at once, and one at a time for groups that share one", async () => {
+    const { directory, family, team, album, second, photo, other, follow, roles } = await albums();
+    for (const group of [family, team]) await directory.share(group.id, album, "viewer");
+    await follow(album, second, photo, other);
+    const { removed, failed } = await directory.retract(album);
+    expect(failed).toEqual([]);
+    expect(removed).toHaveLength(6);
+    for (const url of [second, photo, other]) expect(await roles(url)).toEqual({});
+  });
   it("removes it from the chosen resources, and from all when the collection goes", async () => {
     const { directory, storage, family, team, album, photo, other, follow, roles, records } =
       await albums();

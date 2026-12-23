@@ -51,7 +51,7 @@ import {
 import { useDisplayPreferences } from "../settings/display";
 import { RequiresOnline, useNeedsConnection } from "../sync/requires-online";
 import { bounded, SAVE_WRITE_TIMEOUT_MS, ShareTimeoutError } from "./bounded";
-import { clearInside } from "./inside-access";
+import { clearInside, type InsideOptions } from "./inside-access";
 import { RequestAccess } from "./request-access";
 import styles from "./share.module.css";
 import {
@@ -100,6 +100,25 @@ export interface ShareDialogProps {
 export interface ShareSaveEvent {
   url: string;
   change: "people" | "general" | "group" | "additional";
+}
+/** AUTHORED-BY Claude Opus 5.6: a change that takes access away, and what it leaves. */
+interface Narrowing {
+  agent: { type: "webid"; id: string } | { type: "public" };
+  name: string;
+  /** The access left once it is saved; undefined for none. */
+  role?: ShareRole;
+}
+const LINK_NAME = "anyone with the link";
+/** Whether `state` gives the agent no more than the change leaves them. */
+function isNarrowed(state: SharingState, { agent, role }: Narrowing): boolean {
+  const held =
+    agent.type === "webid"
+      ? state.people.find((person) => person.webId === agent.id)?.role
+      : state.general.mode === "restricted"
+        ? undefined
+        : (state.general.role ?? "viewer");
+  if (!held) return true;
+  return held !== "owner" && !!role && shareRoleRank[held] <= shareRoleRank[role];
 }
 /** The dialog's toasts render in its own region, inside the modal's focus trap. */
 const SHARE_TOASTER = "share-dialog";
@@ -371,8 +390,10 @@ function SharingContent({
     success?: (loaded: SharingState) => void,
     /** For writes that change several grants: whether any of them landed before a failure. */
     partial?: () => boolean,
-    /** A write that only removes access: closing the dialog does not cancel it. */
-    narrowing = false,
+    /** A write that only takes access away: closing the dialog does not cancel it. */
+    narrowing?: Narrowing,
+    /** Runs once the write is saved, whether or not the reload that follows works. */
+    landed?: () => void,
   ) {
     if (
       guard.busy() ||
@@ -392,6 +413,14 @@ function SharingContent({
     setAnnouncement("");
     let wrote = false;
     let unknown = false;
+    let refused = false;
+    // The write's own outcome wasn't confirmed: the access that is there now decides whether the
+    // items inside follow. Without it, say that they may not have.
+    const settleInside = (loaded?: SharingState) => {
+      if (!narrowing || wrote) return;
+      if (loaded && isNarrowed(loaded, narrowing)) narrowInside(narrowing);
+      else if (unknown || (!loaded && !refused)) narrowInside(narrowing, true);
+    };
     try {
       await bounded(
         write,
@@ -400,6 +429,8 @@ function SharingContent({
         narrowing ? undefined : closing.current.signal,
       );
       wrote = true;
+      if (narrowing) narrowInside(narrowing);
+      landed?.();
       const loaded = await reloadWithin(adapter, url);
       if (!active()) return;
       setState(loaded);
@@ -410,7 +441,14 @@ function SharingContent({
     } catch (cause) {
       // A write the dialog stopped waiting for may still land: callers refresh as for a save.
       unknown = !wrote && cause instanceof ShareTimeoutError;
-      if (!active()) return;
+      refused =
+        cause instanceof ShareError && cause.code !== "network" && cause.code !== "members-sync";
+      if (!active()) {
+        // The dialog moved on, but access it was asked to take away is still followed up.
+        if (narrowing && !wrote && !refused)
+          void reloadWithin(adapter, url).then(settleInside, () => settleInside());
+        return;
+      }
       setError(
         cause instanceof ShareError
           ? cause.message
@@ -426,8 +464,10 @@ function SharingContent({
         try {
           const loaded = await reloadWithin(adapter, url);
           if (active()) setState(loaded);
+          settleInside(loaded);
         } catch {
           /* Keep last confirmed access visible. */
+          settleInside();
         }
       }
     } finally {
@@ -444,20 +484,22 @@ function SharingContent({
       }
     }
   }
-  /** The folder's access for a person or the public went down: the copies inside follow. */
-  function narrowInside(
-    agent: { type: "webid"; id: string } | { type: "public" },
-    name: string,
-    reduced: boolean,
-  ) {
-    if (!url.endsWith("/") || !adapter.clearInside) return;
-    void inside.start({
+  /**
+   * The folder's access for a person or the public went down: the copies inside follow.
+   * `unclear`: it may have, so say that instead and let the person start the check.
+   */
+  function narrowInside({ agent, name, role }: Narrowing, unclear = false) {
+    const folder = adapter.contents ?? url;
+    if (!folder.endsWith("/") || !adapter.clearInside) return;
+    const walk = {
       key: agent.type === "public" ? "public" : agent.id,
       name,
-      reduced,
-      run: (options) =>
-        (adapter.clearInside as NonNullable<typeof adapter.clearInside>)(url, agent, options),
-    });
+      reduced: !!role,
+      run: (options: InsideOptions) =>
+        (adapter.clearInside as NonNullable<typeof adapter.clearInside>)(folder, agent, options),
+    };
+    if (unclear) inside.unclear(walk);
+    else void inside.start(walk);
   }
   function remove(person: SharePerson) {
     if (person.role === "owner" || person.inherited) return;
@@ -466,7 +508,6 @@ function SharingContent({
       person.webId,
       (signal) => adapter.setPerson(url, person.webId, null, { signal }),
       (loaded) => {
-        narrowInside({ type: "webid", id: person.webId }, person.name ?? person.webId, false);
         toasts.current.push(
           toast(`Removed access for ${person.name ?? person.webId}`, {
             duration: 8000,
@@ -479,7 +520,6 @@ function SharingContent({
                   if (current.current?.people.some((entry) => entry.webId === person.webId)) return;
                   if (!sharingGrantPolicy(current.current).allowsPerson(undefined, previousRole))
                     return;
-                  const lost = inside.stop(person.webId);
                   void act(
                     person.webId,
                     (signal) =>
@@ -487,9 +527,10 @@ function SharingContent({
                         ...(person.expires ? { expires: person.expires } : {}),
                         signal,
                       }),
-                    () => {
-                      if (lost) inside.restored(person.webId, person.name ?? person.webId);
-                    },
+                    undefined,
+                    undefined,
+                    undefined,
+                    () => inside.regained(person.webId, person.name ?? person.webId),
                   );
                 },
               },
@@ -498,7 +539,10 @@ function SharingContent({
         );
       },
       undefined,
-      true,
+      {
+        agent: { type: "webid", id: person.webId },
+        name: person.name ?? person.webId,
+      },
     );
   }
   // "Add" pressed while an account is still being looked up: it goes ahead once every account is
@@ -532,13 +576,13 @@ function SharingContent({
           // Adding a contact never changes an existing person's role implicitly.
           if (current.current?.people.some((entry) => entry.webId === person.webId))
             throw new Error("Already shared");
-          inside.stop(person.webId);
           await adapter.setPerson(url, person.webId, newRole, {
             ...(expires ? { expires } : {}),
             ...(caps.grantPurpose && purpose.trim() ? { purpose: purpose.trim() } : {}),
             signal,
           });
           added.push(person.webId);
+          inside.regained(person.webId, person.displayName ?? person.webId);
           if (active())
             setSelected((before) => before.filter((entry) => entry.webId !== person.webId));
         }
@@ -847,7 +891,11 @@ function SharingContent({
                           if (
                             roles.includes(next) &&
                             sharingGrantPolicy(current.current).allowsPerson(latest?.role, next)
-                          )
+                          ) {
+                            const name = person.name ?? person.webId;
+                            const lower =
+                              person.role !== "owner" &&
+                              shareRoleRank[next] < shareRoleRank[person.role];
                             void act(
                               person.webId,
                               (signal) =>
@@ -855,17 +903,14 @@ function SharingContent({
                                   ...(person.expires ? { expires: person.expires } : {}),
                                   signal,
                                 }),
-                              () => {
-                                if (shareRoleRank[next] < shareRoleRank[person.role])
-                                  narrowInside(
-                                    { type: "webid", id: person.webId },
-                                    person.name ?? person.webId,
-                                    true,
-                                  );
-                              },
                               undefined,
-                              shareRoleRank[next] < shareRoleRank[person.role],
+                              undefined,
+                              lower
+                                ? { agent: { type: "webid", id: person.webId }, name, role: next }
+                                : undefined,
+                              lower ? undefined : () => inside.regained(person.webId, name),
                             );
+                          }
                         }}
                         {...(person.inherited ? {} : { onRemove: () => remove(person) })}
                       />
@@ -883,16 +928,18 @@ function SharingContent({
               removeOnly={groupsRemoveOnly}
               disabled={disabled}
               hold={guard.acquire}
-              onSharing={inside.stop}
-              onRemoved={(group) => {
+              onShared={(group) => inside.regained(group.id, group.name)}
+              onRemoved={(group, unclear) => {
                 const folders = groupTargets ?? [url];
                 if (!folders.some((target) => target.endsWith("/"))) return;
-                void inside.start({
+                const walk = {
                   key: group.id,
                   name: group.name,
-                  run: (options) =>
+                  run: (options: InsideOptions) =>
                     clearInside(folders, { type: "group", id: group.id }, groupSession, options),
-                });
+                };
+                if (unclear) inside.unclear(walk);
+                else void inside.start(walk);
               }}
               onSaved={() => {
                 saved.current?.({ url, change: "group" });
@@ -916,7 +963,7 @@ function SharingContent({
                     mode: option.value,
                   })
                 ) {
-                  if (option.value !== "restricted") inside.stop("public");
+                  const restrict = option.value === "restricted";
                   void act(
                     "general",
                     (signal) =>
@@ -928,12 +975,10 @@ function SharingContent({
                         },
                         { signal },
                       ),
-                    () => {
-                      if (option.value === "restricted")
-                        narrowInside({ type: "public" }, "anyone with the link", false);
-                    },
                     undefined,
-                    option.value === "restricted",
+                    undefined,
+                    restrict ? { agent: { type: "public" }, name: LINK_NAME } : undefined,
+                    restrict ? undefined : () => inside.regained("public", LINK_NAME),
                   );
                 }
               }}
@@ -984,19 +1029,22 @@ function SharingContent({
                       ...state.general,
                       role: next,
                     })
-                  )
+                  ) {
+                    // No role reads as Viewer, the lowest: nothing is below it (rank undefined).
+                    const lower =
+                      shareRoleRank[next] < shareRoleRank[state.general.role as ShareRole];
                     void act(
                       "general",
                       (signal) =>
                         adapter.setGeneral(url, { ...state.general, role: next }, { signal }),
-                      () => {
-                        if (shareRoleRank[next] < shareRoleRank[state.general.role as ShareRole])
-                          narrowInside({ type: "public" }, "anyone with the link", true);
-                      },
                       undefined,
-                      // No role reads as Viewer, the lowest: nothing is below it (rank undefined).
-                      shareRoleRank[next] < shareRoleRank[state.general.role as ShareRole],
+                      undefined,
+                      lower
+                        ? { agent: { type: "public" }, name: LINK_NAME, role: next }
+                        : undefined,
+                      lower ? undefined : () => inside.regained("public", LINK_NAME),
                     );
+                  }
                 }}
               />
             )}

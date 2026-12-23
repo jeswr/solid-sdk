@@ -2,12 +2,23 @@
 // AUTHORED-BY Claude Opus 5.5
 
 import { refuseRedirects } from "@jeswr/guarded-fetch";
-import { createNotify, type Notify, shareNotification } from "@jeswr/pod-access/notify";
+import {
+  type CreateNotifyOptions,
+  createNotify,
+  type Notify,
+  shareNotification,
+} from "@jeswr/pod-access/notify";
+import type { AgentRef } from "@jeswr/pod-access/roles";
 import { safeHttpIri } from "@jeswr/rdf-serialize";
 import { peopleWac, preserveGroupWac, wacGroupIds } from "@jeswr/suite-groups";
 import { NamedNodeAs, NamedNodeFrom, SetFrom } from "@rdfjs/wrapper";
 import { Authorization } from "@solid/object";
 import { DataFactory, Store } from "n3";
+import {
+  clearInside,
+  type InsideAccess,
+  type InsideOptions,
+} from "../../../../shell/share/inside-access";
 import {
   ShareError,
   type ShareRole,
@@ -59,6 +70,8 @@ interface Options {
   trackerUrl: string;
   folderUrl: string;
   projectsContainer?: string | undefined;
+  /** The user's own storage, which holds the project when it is theirs. */
+  storageUrl: string;
   ensurePrivate: (url: string, owner: string) => Promise<boolean>;
   syncMembers: (webId: string, granted: boolean) => Promise<void>;
   /**
@@ -69,7 +82,7 @@ interface Options {
   announce?: {
     publicFetch: typeof fetch;
     senderName: string;
-    notifier?: (options: { webId: string; fetch: typeof fetch }) => Notify;
+    notifier?: (options: CreateNotifyOptions) => Notify;
   };
 }
 /** The longest personal message a share notice carries. */
@@ -87,6 +100,8 @@ export class TasksSharingAdapter implements SharingAdapter {
   readonly caps: typeof tasksShareCapabilities;
   readonly supportsCommenter = false;
   readonly supportsGeneralCommenter = false;
+  /** Tasks are in the project's folder, not in the shared tracker itself. */
+  readonly contents: string;
   private readonly fetch: typeof fetch;
   private readonly io: RdfIO;
   private readonly tracker: WacSharingAdapter;
@@ -100,6 +115,7 @@ export class TasksSharingAdapter implements SharingAdapter {
   private folderChanged = false;
   constructor(private readonly options: Options) {
     this.caps = { ...tasksShareCapabilities, notifyAgents: options.announce !== undefined };
+    this.contents = options.folderUrl;
     this.fetch = refuseRedirects(options.fetch);
     this.io = new RdfIO(this.fetch);
     this.tracker = new WacSharingAdapter({
@@ -489,6 +505,13 @@ export class TasksSharingAdapter implements SharingAdapter {
       }
     });
   }
+  /** Take copies of the access just removed off tasks that have their own access document. */
+  async clearInside(folder: string, agent: AgentRef, opts?: InsideOptions): Promise<InsideAccess> {
+    const { storageUrl, folderUrl, trackerUrl, webId } = this.options;
+    this.validate(trackerUrl);
+    if (folder !== folderUrl) throw new ShareError("unsupported");
+    return clearInside([folderUrl], agent, { fetch: this.fetch, webId, storageUrl }, opts);
+  }
   /** Give these people the same access to the task folder as they have to the project. */
   matchAccess(url: string, webIds: readonly string[]): Promise<void> {
     return this.enqueue(async () => {
@@ -518,6 +541,7 @@ export class TasksSharingAdapter implements SharingAdapter {
     const notify = (announce.notifier ?? createNotify)({
       webId: this.options.webId,
       fetch: announce.publicFetch,
+      ownStorageRoots: [this.options.storageUrl],
     });
     let failed = granted.length < wanted.size;
     for (const person of granted) {
