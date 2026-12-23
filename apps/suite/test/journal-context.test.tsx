@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
+// AUTHORED-BY Claude Opus 5.6
 // @vitest-environment jsdom
 import { type JournalEntry, JournalPrivacyError, type JournalStore } from "@jeswr/solid-journal";
 import { toast } from "@jeswr/suite-ui";
@@ -13,7 +14,7 @@ import type { PodSession } from "../src/lib/session/pod-session";
 
 vi.mock("../src/apps/journal/demo/sample", () => ({ ensureSample: vi.fn(async () => {}) }));
 vi.mock("../src/apps/journal/lib/data/store", () => ({ openJournalData: vi.fn() }));
-vi.mock("@jeswr/suite-ui", () => ({ toast: { error: vi.fn() } }));
+vi.mock("@jeswr/suite-ui", () => ({ toast: { error: vi.fn(), warning: vi.fn() } }));
 const session = {
   mode: "demo",
   webId: "https://pod.example/profile#me",
@@ -36,6 +37,7 @@ beforeEach(() => {
   store = {
     container: "https://pod.example/journal/",
     initialize: vi.fn(async () => {}),
+    register: vi.fn(async () => {}),
     makePrivate: vi.fn(async () => {}),
     list: vi.fn(async () => []),
     read: vi.fn(),
@@ -70,7 +72,10 @@ async function render(probe = <Probe />) {
 it("initialises, seeds and loads, rechecks on journal and storage-root changes, and cleans up", async () => {
   await render();
   expect(host.textContent).toBe("0 entries");
-  expect(ensureSample).toHaveBeenCalledWith(session, store);
+  expect(ensureSample).toHaveBeenCalledWith(
+    session,
+    expect.objectContaining({ container: store.container }),
+  );
   const notify = vi.mocked(session.subscribe).mock.calls[0]?.[0];
   await act(async () => notify?.("https://pod.example/other/file"));
   expect(store.list).toHaveBeenCalledOnce();
@@ -250,4 +255,85 @@ it("offers a reload when setup refuses privacy before it has a store to repair",
   await render();
   expect(host.textContent).toBe("Retry opening");
   expect(store.makePrivate).not.toHaveBeenCalled();
+});
+
+it("shows entries before registration settles, then its warning", async () => {
+  let settle!: () => void;
+  let warning: string | undefined;
+  Object.defineProperty(store, "registrationWarning", { get: () => warning });
+  vi.mocked(store.register).mockReturnValueOnce(
+    new Promise((resolve) => {
+      settle = resolve;
+    }),
+  );
+  function Warning() {
+    const { entries, loading, store: shown } = useJournal();
+    return (
+      <p>{loading ? "Loading" : `${entries.length} ${shown.registrationWarning ?? "quiet"}`}</p>
+    );
+  }
+  await render(<Warning />);
+  expect(store.initialize).toHaveBeenCalledExactlyOnceWith({ opening: true });
+  expect(host.textContent).toBe("0 quiet");
+  warning = "Review permissions";
+  await act(async () => settle());
+  expect(host.textContent).toBe("0 Review permissions");
+});
+
+it("keeps the journal open when registration fails, and stays quiet after unmounting", async () => {
+  vi.mocked(store.register).mockRejectedValueOnce(new Error("conflict"));
+  await render();
+  expect(host.textContent).toBe("0 entries");
+  expect(toast.warning).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("Type Index"));
+  await act(async () => root.unmount());
+  root = createRoot(host);
+  let reject!: (error: Error) => void;
+  vi.mocked(store.register).mockReturnValueOnce(
+    new Promise((_, no) => {
+      reject = no;
+    }),
+  );
+  await render();
+  await act(async () => root.unmount());
+  await act(async () => reject(new Error("offline")));
+  expect(toast.warning).toHaveBeenCalledOnce();
+  root = createRoot(host);
+});
+
+it("doesn't register a journal whose folder check failed", async () => {
+  vi.mocked(store.initialize).mockRejectedValueOnce(
+    new JournalPrivacyError("shared", undefined, true),
+  );
+  await render();
+  expect(store.register).not.toHaveBeenCalled();
+});
+
+it("shows the listing the demo's sample check read, and reads again when that failed", async () => {
+  vi.mocked(ensureSample).mockImplementationOnce(async (_, given) => {
+    await given.list();
+  });
+  await render();
+  expect(host.textContent).toBe("0 entries");
+  expect(store.list).toHaveBeenCalledOnce();
+  await act(async () => root.unmount());
+  root = createRoot(host);
+  // A shared entry refuses a listing nobody can report it to; the journal reports it itself.
+  vi.mocked(store.list).mockClear();
+  vi.mocked(store.list).mockRejectedValueOnce(new JournalPrivacyError("shared entry"));
+  await render();
+  expect(host.textContent).toBe("0 entries");
+  expect(vi.mocked(store.list).mock.calls).toEqual([[], [{ onPrivacySkip: expect.any(Function) }]]);
+});
+
+it("lists a real account's journal once, reporting skipped entries", async () => {
+  const solid = { ...session, mode: "solid" } as PodSession;
+  await act(async () =>
+    root.render(
+      <JournalProvider session={solid} fallback={() => <p>Opening</p>}>
+        <Probe />
+      </JournalProvider>,
+    ),
+  );
+  expect(host.textContent).toBe("0 entries");
+  expect(store.list).toHaveBeenCalledExactlyOnceWith({ onPrivacySkip: expect.any(Function) });
 });

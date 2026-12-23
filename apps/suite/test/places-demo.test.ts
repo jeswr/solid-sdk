@@ -28,7 +28,7 @@ it("opens the real in-browser pod and persists a fictional week through the prod
       },
     ],
   });
-  const repo = await openPlaces({
+  const session = {
     mode: "demo",
     webId,
     storageUrl: root,
@@ -36,7 +36,8 @@ it("opens the real in-browser pod and persists a fictional week through the prod
     subscribe: pod.subscribe,
     displayName: "Fictional traveller",
     reset: async () => {},
-  });
+  } as const;
+  const repo = await openPlaces(session, vi.fn());
   await repo.initialize();
   const controller = placesController(repo, true, vi.fn());
   await controller.open();

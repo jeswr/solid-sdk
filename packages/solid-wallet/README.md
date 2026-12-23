@@ -69,6 +69,11 @@ before anything is registered. A shared or unverifiable index, a failed index wr
 WebID outside the storage never blocks the wallet: `registration` is
 `{ state: "pending" | "registered" | "unavailable" }` or `{ state: "failed", reason }`
 (`shared`, `unsupported` or the storage error code), and `retryRegistration()` tries again.
+`initialise({ opening: true })` reads the documents alongside the folder checks, for the next
+`list()` to return only if those checks passed, and leaves registration to
+`retryRegistration()`; the suite opens this way so documents never wait for registration.
+Listing reads up to twelve documents at once and shares policy reads between its checks through
+one `createOwnerOnlySweep()`; checks before a write never share.
 WAC is supported. ACP requires the optional `acpDialect` from independently trusted
 deployment configuration. Suite supplies none and fails closed on ACP deployments. Access checks and writes are separate requests, so server-side access
 changes between them remain possible. The demo pod does not enforce permissions;

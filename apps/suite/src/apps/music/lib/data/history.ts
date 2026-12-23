@@ -49,15 +49,18 @@ export async function loadHistory(
           )
         ).flat()
       : await readMonths(fetch, musicRoot(storage), dates);
+  const liveHistory = new URL("integrations/spotify/music/recently-played.ttl", storage).href;
+  const live = loadMusic(createPodScopedFetch(storage, { fetch }), liveHistory);
+  // Its failure is handled below, after the user's own history.
+  live.catch(() => {});
   // Imported file history is best effort: it never rejects the user's own history.
   const [history, imported] = await Promise.all([
     readOwn(),
     loadSpotifyHistory(fetch, storage, dates, report),
   ]);
   const selected = new Set(dates.map(monthKey));
-  const liveHistory = new URL("integrations/spotify/music/recently-played.ttl", storage).href;
   try {
-    const doc = await loadMusic(createPodScopedFetch(storage, { fetch }), liveHistory);
+    const doc = await live;
     imported.push(
       ...readHistory(doc.dataset).filter((play) => selected.has(monthKey(play.startTime))),
     );

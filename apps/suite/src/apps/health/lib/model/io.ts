@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 
 import { extractMediaType, fetchRdf, parseRdf, RdfFetchError } from "@jeswr/fetch-rdf";
 import {
@@ -10,7 +11,11 @@ import {
   readBoundedText,
   refuseRedirects,
 } from "@jeswr/guarded-fetch";
-import { checkOwnerOnly, createOwnerOnlyDestinationChecks } from "@jeswr/pod-access";
+import {
+  checkOwnerOnly,
+  createOwnerOnlyDestinationChecks,
+  createOwnerOnlySweep,
+} from "@jeswr/pod-access";
 import { ensurePrivateContainerAccess } from "@jeswr/pod-access/roles";
 import { safeHttpIri } from "@jeswr/rdf-serialize";
 import { StorageError } from "@jeswr/storage-client";
@@ -18,6 +23,7 @@ import { canonicalize, NS } from "@jeswr/suite-vocab";
 import type { DatasetCore } from "@rdfjs/types";
 import { Container } from "@solid/object";
 import { DataFactory, Store } from "n3";
+import { mapConcurrent } from "@/lib/parallel";
 import { gpxToWorkout } from "./gpx.js";
 import {
   addMeasurement,
@@ -104,6 +110,7 @@ export type HealthFolderState =
   | { state: "repairable" }
   | { state: "not-repairable"; reason: "own-policy" | "contents" | "unknown" };
 /** The suite's RDF parse cap: a Health document or GPX route is never buffered beyond it. */
+const READ_CONCURRENCY = 12;
 export const MAX_HEALTH_BODY_BYTES = 16 * 1024 * 1024;
 /** Explicit pod scope + injected authenticated fetch; never uses a global transport. */
 export function createHealthStore(fetch: typeof globalThis.fetch, storage: string, owner: string) {
@@ -246,7 +253,34 @@ export function createHealthStore(fetch: typeof globalThis.fetch, storage: strin
       throw error;
     }
   }
+  /**
+   * Whether every Health folder is already there and owner-only: the same verdict
+   * `createContainer` ends with for a folder it finds. Writes still verify their own destination.
+   */
+  async function foldersReady(): Promise<boolean> {
+    // A folder this store made but could not seal has to go through setup again.
+    if (unprovisioned.size) return false;
+    try {
+      const storage = await openStorage();
+      const sweep = createOwnerOnlySweep();
+      const checks = await Promise.all(
+        [base, ...HEALTH_FOLDERS.slice(0, 6).map((path) => resolve(path))].map((url) =>
+          checkOwnerOnly({
+            storage,
+            url,
+            ownerWebId: owner,
+            acpDialect: "css",
+            sweep,
+          }),
+        ),
+      );
+      return checks.every((check) => check.private);
+    } catch {
+      return false;
+    }
+  }
   async function initialize() {
+    if (await foldersReady()) return;
     await createContainer(base);
     for (const path of HEALTH_FOLDERS.slice(0, 6)) await createContainer(path);
   }
@@ -334,17 +368,21 @@ export function createHealthStore(fetch: typeof globalThis.fetch, storage: strin
     return iri;
   }
   async function metric(kind: MetricKind, range: Range) {
-    const entries: Measurement[] = [];
-    for (const key of monthKeys(range)) {
-      try {
-        entries.push(
-          ...measurements((await read(`observations/${key}.ttl`)).document, kind, range),
-        );
-      } catch (error) {
-        if (!(error instanceof RdfFetchError && error.status === 404)) throw error;
-      }
-    }
-    return entries.sort((a, b) => a.at.getTime() - b.at.getTime() || a.iri.localeCompare(b.iri));
+    const months = await mapConcurrent(
+      monthKeys(range),
+      async (key) => {
+        try {
+          return measurements((await read(`observations/${key}.ttl`)).document, kind, range);
+        } catch (error) {
+          if (!(error instanceof RdfFetchError && error.status === 404)) throw error;
+          return [];
+        }
+      },
+      READ_CONCURRENCY,
+    );
+    return months
+      .flat()
+      .sort((a, b) => a.at.getTime() - b.at.getTime() || a.iri.localeCompare(b.iri));
   }
   async function saveRecord(key: string, input: Omit<RecordInput, "iri">, condition: Precondition) {
     const path = `${input.kind}/${id(key)}.ttl`;
@@ -356,11 +394,19 @@ export function createHealthStore(fetch: typeof globalThis.fetch, storage: strin
     await write(path, document, condition);
     return iri;
   }
+  /** Each stored document of a kind, in listing order, with the records it describes. */
+  async function loadRecordDocuments(kind: RecordKind) {
+    return mapConcurrent(
+      await listing(`${kind}/`),
+      async (url) => {
+        const { document, etag } = await read(url);
+        return { url, document, etag, records: records(document, kind) };
+      },
+      READ_CONCURRENCY,
+    );
+  }
   async function loadRecords(kind: RecordKind) {
-    const result = [];
-    for (const url of await listing(`${kind}/`))
-      result.push(...records((await read(url)).document, kind));
-    return result;
+    return (await loadRecordDocuments(kind)).flatMap((entry) => entry.records);
   }
   async function importGpx(key: string, xml: string, onRouteSaved?: () => void) {
     const path = `workouts/${id(key)}/`;
@@ -395,15 +441,21 @@ export function createHealthStore(fetch: typeof globalThis.fetch, storage: strin
       paths.set(path, url.endsWith("/"));
     }
     for (const path of connectorPaths) paths.set(resolve(path), true);
-    for (const [path, optional] of paths) {
-      try {
-        for (const workout of workouts((await read(path)).document)) {
-          if (!result.has(workout.iri)) result.set(workout.iri, workout);
+    const loaded = await mapConcurrent(
+      [...paths],
+      async ([path, optional]) => {
+        try {
+          return workouts((await read(path)).document);
+        } catch (error) {
+          // Connector files and indexes of interrupted imports may not exist yet.
+          if (!(optional && error instanceof RdfFetchError && error.status === 404)) throw error;
+          return [];
         }
-      } catch (error) {
-        // Connector files and indexes of interrupted imports may not exist yet.
-        if (!(optional && error instanceof RdfFetchError && error.status === 404)) throw error;
-      }
+      },
+      READ_CONCURRENCY,
+    );
+    for (const workout of loaded.flat()) {
+      if (!result.has(workout.iri)) result.set(workout.iri, workout);
     }
     return [...result.values()];
   }
@@ -434,6 +486,7 @@ export function createHealthStore(fetch: typeof globalThis.fetch, storage: strin
     metric,
     saveRecord,
     loadRecords,
+    loadRecordDocuments,
     importGpx,
     loadWorkouts,
     migrate,

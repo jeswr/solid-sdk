@@ -1,3 +1,4 @@
+// AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.5
 import { type DeckRepository, newDeck } from "@jeswr/solid-slides";
@@ -40,6 +41,7 @@ function repository(registration: { state: string; reason?: string } = { state: 
   return {
     container: "https://pod.example/slides/",
     registration,
+    registered: Promise.resolve(),
     initialise: vi.fn(async () => {}),
     list: vi.fn(async () => ({ decks: [], broken: [] })),
     save: vi.fn(
@@ -220,4 +222,25 @@ it("stays quiet when registration succeeded or is unavailable for an external We
     await view.unmount();
   }
   expect(fixtures.warning).not.toHaveBeenCalled();
+});
+it("shows presentations before registration finishes, and warns late only while open", async () => {
+  for (const leave of [false, true]) {
+    fixtures.warning.mockReset();
+    const repo = repository({ state: "pending" });
+    let settle!: () => void;
+    Object.assign(repo, {
+      registered: new Promise<void>((resolve) => {
+        settle = resolve;
+      }),
+    });
+    fixtures.connect.mockResolvedValue(repo);
+    const view = await mount(node());
+    expect(view.host.textContent).not.toContain("Opening");
+    expect(repo.initialise).toHaveBeenCalledWith({ deferRegistration: true });
+    if (leave) await view.unmount();
+    Object.assign(repo, { registration: { state: "failed", reason: "forbidden" } });
+    await act(async () => settle());
+    expect(fixtures.warning).toHaveBeenCalledTimes(leave ? 0 : 1);
+    if (!leave) await view.unmount();
+  }
 });

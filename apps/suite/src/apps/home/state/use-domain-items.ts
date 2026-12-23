@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import { RdfFetchError } from "@jeswr/fetch-rdf";
 import type { TypedViewData } from "@jeswr/suite-ui";
@@ -41,6 +42,8 @@ interface Snapshot {
   limited: ReadonlyMap<string, RecordLimit>;
   refreshing: boolean;
   used: number | undefined;
+  /** The storage walk is still counting; `used` is the previous total, if any. */
+  measuring: boolean;
   updated: number;
   /** When the cards were last read from the pod (ms), for the offline "as of" line. */
   loadedAt?: number;
@@ -55,6 +58,7 @@ const initial: Snapshot = {
   limited: new Map(),
   refreshing: false,
   used: undefined,
+  measuring: false,
   updated: 0,
 };
 /** Drops `mode` from each member of a session union, keeping the members distinct. */
@@ -281,7 +285,6 @@ function createDomainStore(session: HomeSession) {
           ]),
         );
         const items = sortItems(capped.items);
-        const used = await usage;
         const views = new Map(
           await Promise.all(
             items.map(
@@ -309,10 +312,14 @@ function createDomainStore(session: HomeSession) {
           truncated: indexes.truncated || result.truncated,
           limited: capped.limited,
           refreshing: false,
-          used,
+          used: snapshot.used,
+          measuring: true,
           updated: background ? snapshot.updated + 1 : snapshot.updated,
           loadedAt: Date.now(),
         });
+        // Counting every folder takes longer than finding the cards, so it reports afterwards.
+        const used = await usage;
+        publish({ ...snapshot, used, measuring: false });
       } catch (error) {
         const url = error instanceof RdfFetchError ? (error.url ?? profileUrl) : profileUrl;
         const items = confirmedUnavailable(error)

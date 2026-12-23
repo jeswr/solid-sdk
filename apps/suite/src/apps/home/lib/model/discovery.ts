@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 // Container orchestration ported from PM pod-data.ts; no app or SDK runtime imports.
 import { RdfFetchError } from "@jeswr/fetch-rdf";
 import { TEMPLATE_CLASS } from "@jeswr/suite-templates";
@@ -345,6 +346,15 @@ export async function discoverDomainItems(
     } else queue.push({ url: documentUrl, container: false, files: false, parent: storage });
   }
 
+  const read = budget.readAhead(fetch);
+  /** What the loop below will read next, as far as the queue is known. */
+  function* upcoming(from: number) {
+    for (const visit of queue.slice(from)) {
+      const url = resourceUrl(visit.url);
+      if (seen.has(url) || !inStorage(visit.url, storage)) continue;
+      if (visit.container || visit.files || !documents.has(url)) yield url;
+    }
+  }
   for (let index = 0; index < queue.length; index++) {
     if (budget.truncated) break;
     const visit = queue[index] as Visit;
@@ -365,7 +375,7 @@ export async function discoverDomainItems(
         addDataset(cached.dataset, url, visit.parent, cached.etag);
         continue;
       }
-      const resource = await budget.read(fetch, url);
+      const resource = await read(url, () => upcoming(index + 1));
       if (!resource) break;
       const { dataset, etag } = resource;
       etags.set(url, etag);

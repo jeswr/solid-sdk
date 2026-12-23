@@ -85,6 +85,47 @@ describe("Type Index and vCard model adapters", () => {
     expect(pod.requests.some((request) => request.url.includes("/sub/"))).toBe(false);
   });
 
+  test("reads long registration lists a group at a time, each document once and in order", async () => {
+    const { model, pod } = await setup();
+    const documents = Array.from({ length: 13 }, (_, index) => `${ROOT}contacts/flat-${index}.ttl`);
+    documents.forEach((url, index) => {
+      pod.seed(url, `${prefixes} <${url}#it> a vcard:Individual; vcard:fn "Person ${index}" .`);
+    });
+    const registered = [documents[0], ...documents]
+      .map(
+        (url, index) =>
+          `<#r${index}> a solid:TypeRegistration; solid:forClass vcard:Individual; solid:instance <${url}> .`,
+      )
+      .join("\n");
+    pod.seed(INDEX, `${prefixes}\n${registered}`);
+    const before = pod.requests.length;
+    const result = await discoverContacts(model, INDEX);
+    expect(result.flat.map(({ data }) => data.name)).toEqual(
+      documents.map((_, index) => `Person ${index}`),
+    );
+    expect(pod.requests.slice(before).map((request) => request.url)).toEqual([INDEX, ...documents]);
+  });
+
+  test("reads past a repeated registration and announces only the first book", async () => {
+    const { model, pod } = await setup();
+    const books = ["first", "second"].map((name) => `${ROOT}contacts/${name}.ttl`);
+    for (const url of books)
+      pod.seed(url, `${prefixes} <${url}#this> a vcard:AddressBook; vcard:fn "Book" .`);
+    const registered = [books[0], books[0], books[1]]
+      .map(
+        (url, index) =>
+          `<#r${index}> a solid:TypeRegistration; solid:forClass vcard:AddressBook; solid:instance <${url}> .`,
+      )
+      .join("\n");
+    pod.seed(INDEX, `${prefixes}\n${registered}`);
+    const announced: string[] = [];
+    const result = await discoverContacts(model, INDEX, 2, undefined, ({ url }) =>
+      announced.push(url),
+    );
+    expect(result.books).toEqual(books.map((url) => `${url}#this`));
+    expect(announced).toEqual([books[0]]);
+  });
+
   test("caps discovery reads and reports incomplete results", async () => {
     const { model, pod } = await setup();
     pod.seed(

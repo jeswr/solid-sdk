@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 import {
   openRecipeStore,
   type RecipeData,
@@ -177,4 +178,30 @@ it("ignores a seed completion or opening error after the session is gone", async
   await act(async () => {
     fail(new Error("late"));
   });
+});
+
+it("shows recipes before registration settles, then warns only while still open", async () => {
+  vi.mocked(toast.error).mockClear();
+  for (const leaves of [false, true]) {
+    const { session, store } = fixture();
+    let settle!: () => void;
+    store.registration = new Promise((resolve) => {
+      settle = resolve;
+    });
+    vi.mocked(openRecipeStore).mockResolvedValueOnce(store);
+    let current: ReturnType<typeof useRecipes> | undefined;
+    function Consumer() {
+      current = useRecipes();
+      return null;
+    }
+    const view = await mount(h(RecipesProvider, { session, children: h(Consumer) }));
+    await act(async () => {
+      await vi.waitFor(() => expect(current?.status).toBe("ready"));
+    });
+    expect(toast.error).toHaveBeenCalledTimes(leaves ? 1 : 0);
+    if (leaves) await view.unmount();
+    store.registrationError = new Error("index");
+    await act(async () => settle());
+    expect(toast.error).toHaveBeenCalledTimes(1);
+  }
 });

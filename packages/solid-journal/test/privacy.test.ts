@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Sonnet 5.5
+// AUTHORED-BY Claude Opus 5.6
 // Journal privacy runs through the shared fail-closed verifier (`checkOwnerOnly`) for WAC and
 // ACP pods alike. Nothing here mocks the verifier: it reads real ACL/ACR documents served by a
 // faithful fake Solid server. Only the role writer (covered by pod-access and by
@@ -470,9 +471,9 @@ describe("store wiring", () => {
     expect(setGrants).toHaveBeenCalledOnce();
   });
 
-  it("loads entries with six concurrent reads, skipping entries whose own ACL was widened", async () => {
+  it("loads entries with twelve concurrent reads, skipping entries whose own ACL was widened", async () => {
     const server = await pod(ownerWac);
-    const count = 13;
+    const count = 25;
     const sharedUrl = `${container}shared.ttl`;
     for (let i = 0; i < count; i++) {
       const name = i === 0 ? "shared.ttl" : `${i}.ttl`;
@@ -495,7 +496,7 @@ describe("store wiring", () => {
     const gate = new Promise<void>((resolve) => {
       release = resolve;
     });
-    const read = vi.spyOn(server.storage, "readRdf").mockImplementation(async (url, options) => {
+    vi.spyOn(server.storage, "readRdf").mockImplementation(async (url, options) => {
       active++;
       peak = Math.max(peak, active);
       if (url.endsWith(".ttl")) await gate;
@@ -508,12 +509,115 @@ describe("store wiring", () => {
     const store = createJournalStore(server.storage, {} as TypeIndex, owner, vi.fn());
     const skipped = vi.fn();
     const listing = store.list({ onPrivacySkip: skipped });
-    await vi.waitFor(() => expect(peak).toBe(6));
+    await vi.waitFor(() => expect(peak).toBe(12));
     release();
-    expect(await listing).toHaveLength(count - 1);
-    expect(peak).toBe(6);
+    // The shared entry may be read alongside its check, but it is never handed out.
+    const listed = await listing;
+    expect(listed).toHaveLength(count - 1);
+    expect(listed.map(({ url }) => url)).not.toContain(sharedUrl);
+    expect(peak).toBe(12);
     expect(skipped).toHaveBeenCalledExactlyOnceWith(sharedUrl);
-    expect(read.mock.calls.some(([url]) => url === sharedUrl)).toBe(false);
     await expect(store.list()).rejects.toThrow("shared"); // No reporting consumer: refuse the list.
+  });
+
+  /** A pod with one private entry, and a store over it. */
+  async function opening(documents: Record<string, string> = ownerWac) {
+    const server = await pod(documents);
+    const url = `${container}one.ttl`;
+    await server.memory.create(container, await entryEntity.serialize(url, data), {
+      name: "one.ttl",
+      contentType: "text/turtle",
+    });
+    const register = vi.fn(async () => {});
+    const store = createJournalStore(
+      server.storage,
+      { register } as unknown as TypeIndex,
+      owner,
+      vi.fn(),
+    );
+    return { server, store, register, url, listing: vi.spyOn(server.storage, "listAll") };
+  }
+
+  it("opens with one listing and one folder check, leaving registration to the caller", async () => {
+    const { server, store, register, url, listing } = await opening();
+    const head = vi.spyOn(server.storage, "head");
+    await store.initialize({ opening: true });
+    expect(await store.list()).toMatchObject([{ url, text: data.text }]);
+    expect(listing).toHaveBeenCalledOnce();
+    // The lookup and the one check.
+    expect(head.mock.calls.filter(([target]) => target === container)).toHaveLength(2);
+    expect(register).not.toHaveBeenCalled();
+    await store.register();
+    expect(register).toHaveBeenCalledOnce();
+    // The opening listing is spent: the next one checks the folder and reads again.
+    await server.replace(container, wac(container, owner) + wacPublic(container));
+    await expect(store.list()).rejects.toMatchObject({ canMakePrivate: true });
+  });
+
+  it("never hands out what an opening read when the folder check fails", async () => {
+    const { server, store, listing } = await opening({
+      [root]: wac(root, owner),
+      [container]: wac(container, owner) + wacPublic(container),
+    });
+    await expect(store.initialize({ opening: true })).rejects.toMatchObject({
+      canMakePrivate: true,
+    });
+    expect(listing).toHaveBeenCalledOnce();
+    await expect(store.list()).rejects.toMatchObject({ canMakePrivate: true });
+    await server.replace(container, wac(container, owner));
+    expect(await store.list()).toHaveLength(1);
+  });
+
+  it("reports entries an opening skipped, and refuses the listing without a consumer", async () => {
+    const { server, store, url } = await opening();
+    await server.put(url, wac(url, owner, ownerModes) + wacPublic(url, { members: false }));
+    const skipped = vi.fn();
+    await store.initialize({ opening: true });
+    expect(await store.list({ onPrivacySkip: skipped })).toEqual([]);
+    expect(skipped).toHaveBeenCalledExactlyOnceWith(url);
+    await store.initialize({ opening: true });
+    await expect(store.list()).rejects.toThrow("verify private journal entry access");
+  });
+
+  it("drops an opening's entries once this store saves or removes one", async () => {
+    const { store, url } = await opening();
+    await store.initialize({ opening: true });
+    await store.save(data);
+    const [first] = (await store.list()).filter((entry) => entry.url === url);
+    expect(await store.list()).toHaveLength(2);
+    await store.initialize({ opening: true });
+    await store.remove(first as NonNullable<typeof first>);
+    expect(await store.list()).toHaveLength(1);
+  });
+
+  it("creates and seals the folder on a first opening, then lists it afresh", async () => {
+    const server = await pod({ [root]: wac(root, owner) });
+    await server.memory.delete(container, {
+      ifMatch: (await server.memory.head(container)).etag ?? "*",
+    });
+    sealing(server);
+    const store = createJournalStore(server.storage, index(), owner, vi.fn());
+    await store.initialize({ opening: true });
+    expect(setGrants).toHaveBeenCalledOnce();
+    expect(await store.list()).toEqual([]);
+  });
+
+  it("stops reading further entries once the folder check fails", async () => {
+    const { server, store } = await opening({
+      [root]: wac(root, owner),
+      [container]: wac(container, owner) + wacPublic(container),
+    });
+    for (let i = 0; i < 30; i++)
+      await server.memory.create(container, "", { name: `${i}.ttl`, contentType: "text/turtle" });
+    const originalRead = server.storage.readRdf;
+    const read = vi.spyOn(server.storage, "readRdf").mockImplementation(async (url, options) => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      return originalRead(url, options);
+    });
+    await expect(store.list({ onPrivacySkip: vi.fn() })).rejects.toMatchObject({
+      canMakePrivate: true,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(read.mock.calls.length).toBeLessThanOrEqual(12);
   });
 });

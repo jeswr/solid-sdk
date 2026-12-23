@@ -1,8 +1,15 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 import { assertWithinPodScope } from "@jeswr/guarded-fetch";
-import { checkOwnerOnly, type OwnerOnlyOptions, type OwnerOnlyResult } from "@jeswr/pod-access";
+import {
+  checkOwnerOnly,
+  createOwnerOnlySweep,
+  type OwnerOnlyOptions,
+  type OwnerOnlyResult,
+  type OwnerOnlySweep,
+} from "@jeswr/pod-access";
 import { setGrants } from "@jeswr/pod-access/roles";
 import { createTypeIndex, type TypeIndex } from "@jeswr/pod-type-index";
 import { type StorageClient, StorageError, type WriteResult } from "@jeswr/storage-client";
@@ -100,6 +107,30 @@ export async function limitedText(
   }
   return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
 }
+const LIST_CONCURRENCY = 12;
+/** `work` over every item in order, a dozen at a time; the first failure or an abort ends it. */
+async function mapBounded<T, U>(
+  items: readonly T[],
+  signal: AbortSignal,
+  work: (item: T) => Promise<U>,
+): Promise<U[]> {
+  const results = new Array<U>(items.length);
+  const queue = items.entries();
+  let failed = false;
+  const worker = async () => {
+    for (const [position, item] of queue) {
+      if (failed || signal.aborted) return;
+      try {
+        results[position] = await work(item);
+      } catch (error) {
+        failed = true;
+        throw error;
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: LIST_CONCURRENCY }, worker));
+  return results;
+}
 export function createWalletRepository(options: {
   storage: StorageClient;
   fetch: typeof fetch;
@@ -154,16 +185,19 @@ export function createWalletRepository(options: {
   let registration: WalletRegistration = index ? { state: "pending" } : { state: "unavailable" };
   /** Set once the wallet folders are provisioned and verified owner-only. */
   let provisioned = false;
-  function ownerOnly(url: string) {
+  /** What `initialise({ opening: true })` read; one listing takes it, any write drops it. */
+  let opened: { items: Promise<WalletRecord[]>; invalid: string[] } | undefined;
+  function ownerOnly(url: string, sweep?: OwnerOnlySweep) {
     return checkOwnerOnly({
       storage,
       url,
       ownerWebId: webId,
       ...(options.acpDialect ? { acpDialect: options.acpDialect } : {}),
+      sweep,
     });
   }
-  async function privateAccess(url: string) {
-    const result = await ownerOnly(url);
+  async function privateAccess(url: string, sweep?: OwnerOnlySweep) {
+    const result = await ownerOnly(url, sweep);
     if (!result.private)
       throw unsupported(result) ? new WalletUnsupportedError() : new WalletPrivacyError();
   }
@@ -208,9 +242,15 @@ export function createWalletRepository(options: {
       return expected;
     }
   }
-  async function assertPrivate() {
-    for (const location of Object.values(paths)) await privateAccess(location);
+  /** Check the three folders together. Pass a `sweep` only for a listing, never before a write. */
+  async function verifyFolders(sweep?: OwnerOnlySweep) {
+    const checks = await Promise.allSettled(
+      Object.values(paths).map((location) => privateAccess(location, sweep)),
+    );
+    // Report the outermost refusal, whichever check answered first.
+    for (const check of checks) if (check.status === "rejected") throw check.reason;
   }
+  const assertPrivate = () => verifyFolders();
   function itemUrl(value: string): string {
     const safe = assertWithinPodScope(base, value, { allowRoot: false });
     const url = new URL(safe);
@@ -224,12 +264,32 @@ export function createWalletRepository(options: {
     if (!data) throw new TypeError("This wallet item has invalid metadata");
     return { ...data, url, etag: result.etag };
   }
-  async function initialise() {
+  /**
+   * Provision and verify the wallet folders, then register them. With `opening`, the documents
+   * are read alongside the folder checks, the next `list()` returns them without checking the
+   * folders a second time, and registering is left to `retryRegistration()`.
+   */
+  async function initialise({ opening = false }: { opening?: boolean } = {}) {
+    opened = undefined;
     if (storage.protocol !== "solid")
       throw new WalletUnsupportedError(
         "Wallet currently needs Solid storage with readable WAC or ACP permissions",
       );
     await assertSupported();
+    // Folders that already exist and pass their checks need nothing else. Anything short of that
+    // goes through provisioning below, one folder at a time, which decides what to report.
+    const invalid: string[] = [];
+    const first = opening ? observe((url) => invalid.push(url)) : undefined;
+    try {
+      await (first?.checked ?? verifyFolders(createOwnerOnlySweep()));
+      if (first) opened = { items: first.items, invalid };
+    } catch {
+      await provision();
+    }
+    provisioned = true;
+    if (!opening) await register();
+  }
+  async function provision() {
     const actual = await container(storage.root, "wallet");
     if (actual !== base) throw new Error("The pod assigned an unsupported wallet location");
     await privateAccess(base);
@@ -239,8 +299,6 @@ export function createWalletRepository(options: {
         throw new Error("The pod assigned an unsupported wallet folder");
       await privateAccess(actualChild);
     }
-    provisioned = true;
-    await register();
   }
   /**
    * Best effort and never throws. Nothing is registered into `settings/` or an index that is not
@@ -259,19 +317,22 @@ export function createWalletRepository(options: {
     }
     return registration;
   }
-  async function list(onInvalidRecord?: (url: string) => void): Promise<WalletRecord[]> {
-    await assertPrivate();
-    const items: WalletRecord[] = [];
-    let scanned = 0;
+  async function readItems(
+    signal: AbortSignal,
+    onInvalidRecord?: (url: string) => void,
+  ): Promise<WalletRecord[]> {
+    const urls: string[] = [];
     for await (const entry of storage.listAll(base, { maxBytes: 2_097_152 })) {
       if (entry.kind === "container" || !entry.url.endsWith(".ttl")) continue;
-      if (++scanned > 500)
+      if (urls.length === 500)
         throw new Error(
           "This wallet has more than 500 documents; the list could not be loaded completely",
         );
-      const url = itemUrl(entry.url);
+      urls.push(itemUrl(entry.url));
+    }
+    const items = await mapBounded(urls, signal, async (url) => {
       try {
-        items.push(await read(url));
+        return await read(url);
       } catch (error) {
         if (
           !(error instanceof TypeError) &&
@@ -279,8 +340,31 @@ export function createWalletRepository(options: {
         )
           throw error;
         onInvalidRecord?.(url);
+        return undefined;
       }
+    });
+    return items.filter((item) => item !== undefined);
+  }
+  /** Check the folders and read the documents together. `items` is only for after `checked`. */
+  function observe(onInvalidRecord?: (url: string) => void) {
+    const stop = new AbortController();
+    const checked = verifyFolders(createOwnerOnlySweep());
+    const items = readItems(stop.signal, onInvalidRecord);
+    // The documents of a refused or missing folder are abandoned.
+    items.catch(() => {});
+    checked.catch(() => stop.abort());
+    return { checked, items };
+  }
+  async function list(onInvalidRecord?: (url: string) => void): Promise<WalletRecord[]> {
+    const first = opened;
+    opened = undefined;
+    if (first) {
+      const items = await first.items;
+      for (const url of first.invalid) onInvalidRecord?.(url);
+      return items;
     }
+    const { checked, items } = observe(onInvalidRecord);
+    await checked;
     return items;
   }
   // A missing mutation validator requires a fresh HEAD, bound to matching metadata.
@@ -323,6 +407,7 @@ export function createWalletRepository(options: {
     const validationUrl = new URL("validation.ttl", base).href;
     if (!walletItem.parse(validationUrl, walletItem.build(validationUrl, data)))
       throw new TypeError("This document needs a name, valid kind and timestamps");
+    opened = undefined;
     await assertPrivate();
     const id = existing?.url;
     if (id) {
@@ -363,6 +448,7 @@ export function createWalletRepository(options: {
     }
   }
   async function remove(item: WalletRecord) {
+    opened = undefined;
     await assertPrivate();
     await privateAccess(itemUrl(item.url));
     await storage.delete(item.url, { ifMatch: await version(item) });

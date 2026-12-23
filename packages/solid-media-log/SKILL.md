@@ -19,8 +19,9 @@ Do not modify the generator/runtime to work around admission gaps. The profile h
 README list vocabulary choices, narrowings and unsupported constructs.
 
 `mediaRepository(storage, index)` owns shared pod I/O. It caches best-effort registration
-and LWS hints once per session, uses returned URLs and observed ETags, reads at most six
-resources concurrently, and reports partial results with skipped URLs and fixed reasons.
+and LWS hints once per session, uses returned URLs and observed ETags, reads at most twelve
+resources concurrently (the container first, then up to four registered sources side by side),
+starts Solid registration without waiting for it, and reports partial results with skipped URLs and fixed reasons.
 Only an unreadable primary container fails a normal load. For duplicate checking use
 `load({complete: true, signal})`; do not import from an incomplete scan. Successful writes
 whose read-back fails are unconfirmed, never rolled back. Delete failed empty reservations

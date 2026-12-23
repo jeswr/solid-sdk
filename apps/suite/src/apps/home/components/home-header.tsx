@@ -20,6 +20,8 @@ export interface HomeHeaderProps {
   displayName: string;
   items: readonly DomainItem[];
   used: number | undefined;
+  /** The storage total is still being counted. */
+  measuring?: boolean;
   status: "loading" | "ready" | "error" | "offline";
   now: number;
   quota?: number;
@@ -35,6 +37,7 @@ export function HomeHeader({
   displayName,
   items,
   used,
+  measuring = false,
   status,
   now,
   quota,
@@ -75,7 +78,7 @@ export function HomeHeader({
               ) : (
                 <>
                   {used === undefined ? (
-                    <p>Storage usage unavailable</p>
+                    <p>{measuring ? "Checking storage usage…" : "Storage usage unavailable"}</p>
                   ) : (
                     <PodMeter used={used} {...(quota === undefined ? {} : { quota })} />
                   )}

@@ -1,3 +1,4 @@
+// AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Codex GPT-6
 
@@ -10,7 +11,13 @@ import { createSolidBackend } from "@jeswr/storage-client/solid";
 import { DataFactory, Store } from "n3";
 import { describe, expect, it, vi } from "vitest";
 import { entities, nodes } from "../src/generated/model.js";
-import { buildMediaLog, LOG_ENTRY, type MediaEntry, parseMediaLog } from "../src/model.js";
+import {
+  buildMediaLog,
+  LOG_ENTRY,
+  type MediaEntry,
+  parseMediaLog,
+  serializeMediaLog,
+} from "../src/model.js";
 import { createMediaRepository, mediaRepository } from "../src/repository.js";
 
 const verifiedFixture = async () => true;
@@ -373,7 +380,7 @@ it("returns partial results promptly on timeout even when a resource ignores abo
     timeout.mockRestore();
   }
 });
-it("reads with at most six concurrent requests and includes records beyond 1,000", async () => {
+it("reads with at most twelve concurrent requests and includes records beyond 1,000", async () => {
   const storage = createMemoryStorage({ root, protocol: "lws" });
   const repo = mediaRepository(storage, typeIndex(), verifiedFixture);
   await repo.load();
@@ -413,7 +420,7 @@ it("reads with at most six concurrent requests and includes records beyond 1,000
   const listing = await repo.load({ complete: true });
   expect(listing.records).toHaveLength(1002);
   expect(listing.incomplete).toBe(false);
-  expect(maximum).toBe(6);
+  expect(maximum).toBe(12);
 }, 15000);
 it("retains a committed new or edited item as unconfirmed if read-back fails", async () => {
   const storage = createMemoryStorage({ root, protocol: "solid" });
@@ -1031,4 +1038,61 @@ it("requires a strong ETag for in-place edits", async () => {
     /Reload/,
   );
   expect(write).not.toHaveBeenCalled();
+});
+
+it("shows a Solid library before its registration finishes, and survives its failure", async () => {
+  const storage = createMemoryStorage({ root, protocol: "solid" });
+  await mediaRepository(storage, typeIndex(), verifiedFixture).save(entry);
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  const index = typeIndex();
+  let fail!: (error: Error) => void;
+  vi.mocked(index.register).mockReturnValueOnce(
+    new Promise((_resolve, reject) => {
+      fail = reject;
+    }),
+  );
+  const repo = mediaRepository(storage, index, verifiedFixture);
+  expect((await repo.load()).records).toHaveLength(1);
+  expect(index.register).toHaveBeenCalledOnce();
+  expect(warn).not.toHaveBeenCalled();
+  fail(new Error("denied"));
+  await vi.waitFor(() => expect(warn).toHaveBeenCalledOnce());
+  expect((await repo.load()).records).toHaveLength(1);
+  warn.mockRestore();
+});
+
+it("lists the media container first, then up to four other sources side by side", async () => {
+  const storage = createMemoryStorage({ root, protocol: "solid" });
+  await mediaRepository(storage, undefined, verifiedFixture).save(entry);
+  const sources: string[] = [];
+  for (let source = 0; source < 6; source++) {
+    const { url } = await storage.create(root, null, { kind: "container", name: `log-${source}` });
+    const data: MediaEntry = { ...entry, title: `Film ${source}` };
+    await storage.create(url, await serializeMediaLog(`${url}film.ttl`, data), {
+      name: "film.ttl",
+      contentType: "text/turtle",
+    });
+    sources.push(url);
+  }
+  const order: string[] = [];
+  let active = 0;
+  let most = 0;
+  const listAll = storage.listAll.bind(storage);
+  vi.spyOn(storage, "listAll").mockImplementation(async function* (url, options) {
+    order.push(url);
+    most = Math.max(most, ++active);
+    await new Promise((resolve) => setTimeout(resolve, 2));
+    active--;
+    yield* listAll(url, options);
+  });
+  const repo = mediaRepository(
+    storage,
+    typeIndex(new Map([[LOG_ENTRY, sources]])),
+    verifiedFixture,
+  );
+  const { records, incomplete } = await repo.load();
+  expect(incomplete).toBe(false);
+  expect(records).toHaveLength(6);
+  expect(order).toHaveLength(6);
+  expect(most).toBe(4);
 });

@@ -1,9 +1,10 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 
 import type { TypeIndex } from "@jeswr/pod-type-index";
-import { type Entry, StorageError } from "@jeswr/storage-client";
+import { type Entry, type StorageClient, StorageError } from "@jeswr/storage-client";
 import { createMemoryStorage } from "@jeswr/storage-client/memory";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -15,7 +16,10 @@ import {
 
 const owner = "https://pod.example/profile#me";
 const permissions = vi.hoisted(() => ({ read: vi.fn(), write: vi.fn() }));
-vi.mock("@jeswr/pod-access", () => ({ checkOwnerOnly: permissions.read }));
+vi.mock("@jeswr/pod-access", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@jeswr/pod-access")>()),
+  checkOwnerOnly: permissions.read,
+}));
 vi.mock("@jeswr/pod-access/roles", () => ({
   setGrants: permissions.write,
 }));
@@ -44,7 +48,15 @@ function fixture(protocol: "solid" | "lws" = "solid") {
 }
 beforeEach(() => {
   typeIndexFactory.override = undefined;
-  permissions.read.mockReset().mockResolvedValue({ private: true });
+  // As the real check does, refuse a resource that isn't there; anything that is counts as private.
+  permissions.read
+    .mockReset()
+    .mockImplementation(async ({ storage, url }: { storage: StorageClient; url: string }) =>
+      storage.head(url).then(
+        () => ({ private: true }),
+        () => refusedFor("unknown"),
+      ),
+    );
   permissions.write.mockReset().mockResolvedValue({ applied: [], failed: [] });
 });
 it("provisions empty folders through pod-access and registers only the private index", async () => {
@@ -126,10 +138,13 @@ it("skips the root support check on WAC, where the wallet folder's own ACL gover
 });
 it("propagates folder and access transport errors", async () => {
   const { storage, repository } = fixture();
-  vi.spyOn(storage, "head").mockRejectedValueOnce(
-    new StorageError("forbidden", { message: "no", method: "HEAD", url: repository.base }),
-  );
+  const head = vi
+    .spyOn(storage, "head")
+    .mockRejectedValue(
+      new StorageError("forbidden", { message: "no", method: "HEAD", url: repository.base }),
+    );
   await expect(repository.initialise()).rejects.toThrow("no");
+  head.mockRestore();
   permissions.read.mockRejectedValueOnce(new Error("unavailable"));
   await expect(repository.assertPrivate()).rejects.toThrow("unavailable");
 });
@@ -304,10 +319,11 @@ it("reports registration state and rethrows unexpected Type Index constructor er
 it("opens and stays usable when settings/ is shared, registering nothing", async () => {
   const { repository, typeIndex, storage } = fixture();
   await storage.create(storage.root, null, { name: "settings", kind: "container" });
-  permissions.read.mockImplementation(async ({ url }: { url: string }) =>
-    url === "https://pod.example/settings/"
+  const existing = permissions.read.getMockImplementation() as typeof permissions.read;
+  permissions.read.mockImplementation(async (options: { url: string }) =>
+    options.url === "https://pod.example/settings/"
       ? { private: false, reasons: [{ subject: "public", modes: ["read"], reason: "non-owner" }] }
-      : { private: true },
+      : existing(options),
   );
   await repository.initialise();
   expect(repository.registration).toEqual({ state: "failed", reason: "shared" });
@@ -568,6 +584,7 @@ it("refuses a validator that changes between HEAD and reading metadata", async (
   const saved = await repository.save(data);
   const head = storage.head.bind(storage);
   const { walletItem } = await import("../src/index.js");
+  permissions.read.mockResolvedValue({ private: true });
   vi.spyOn(storage, "head").mockImplementationOnce(async (url) => {
     const result = await head(url);
     await storage.write(url, await walletItem.serialize(url, { ...data, name: "Concurrent" }), {
@@ -627,4 +644,111 @@ it("does not adopt a backend follow-up ETag belonging to a concurrent writer", a
   await expect(repository.save(data, saved)).rejects.toMatchObject({ code: "precondition-failed" });
   await expect(repository.remove(saved)).rejects.toMatchObject({ code: "precondition-failed" });
   expect((await repository.read(saved.url)).name).toBe("Someone else's edit");
+});
+
+/** An existing wallet of `count` documents, observed through a second repository. */
+async function reopening(count: number) {
+  const { storage, typeIndex, repository } = fixture();
+  await repository.initialise();
+  for (let i = 0; i < count; i++)
+    await repository.save({ ...data, name: `Document ${i}` }, undefined, `item-${i}.ttl`);
+  vi.mocked(typeIndex.register).mockClear();
+  permissions.read.mockClear();
+  permissions.write.mockClear();
+  const reopened = createWalletRepository({ storage, fetch: vi.fn(), webId: owner, typeIndex });
+  return { storage, typeIndex, repository: reopened };
+}
+it("opens with one check per folder and one listing, and leaves registration to the caller", async () => {
+  const { storage, typeIndex, repository } = await reopening(2);
+  const listing = vi.spyOn(storage, "listAll");
+  await repository.initialise({ opening: true });
+  expect(await repository.list()).toHaveLength(2);
+  const folders = [repository.base, repository.files, repository.credentials];
+  const checks = permissions.read.mock.calls.map(([call]) => call);
+  expect(folders.map((url) => checks.filter((call) => call.url === url).length)).toEqual([1, 1, 1]);
+  expect(checks.filter((call) => folders.includes(call.url)).every((call) => call.sweep)).toBe(
+    true,
+  );
+  expect(listing).toHaveBeenCalledOnce();
+  expect(permissions.write).not.toHaveBeenCalled();
+  expect(typeIndex.register).not.toHaveBeenCalled();
+  expect(await repository.retryRegistration()).toEqual({ state: "registered" });
+  // The opening's documents are spent: a folder shared since then is noticed.
+  permissions.read.mockResolvedValue(refusedFor("non-owner"));
+  await expect(repository.list()).rejects.toBeInstanceOf(WalletPrivacyError);
+});
+it("never hands out what an opening read from a wallet that turned out to be shared", async () => {
+  const { storage, repository } = await reopening(1);
+  const read = vi.spyOn(storage, "readRdf");
+  permissions.read.mockImplementation(async ({ url }: { url: string }) => {
+    if (url !== storage.root) await vi.waitFor(() => expect(read).toHaveBeenCalled());
+    return url === repository.files ? refusedFor("non-owner") : { private: true };
+  });
+  await expect(repository.initialise({ opening: true })).rejects.toBeInstanceOf(WalletPrivacyError);
+  await expect(repository.list()).rejects.toBeInstanceOf(WalletPrivacyError);
+});
+it("checks folders without a shared sweep before every write", async () => {
+  const { repository } = await reopening(0);
+  await repository.initialise({ opening: true });
+  permissions.read.mockClear();
+  const saved = await repository.save(data);
+  await repository.upload(new Blob(["x"], { type: "image/png" }));
+  await repository.remove(saved);
+  expect(permissions.read).toHaveBeenCalled();
+  for (const [call] of permissions.read.mock.calls) expect(call.sweep).toBeUndefined();
+});
+it("drops an opening's documents after a write, and replays the ones it could not read", async () => {
+  const { storage, repository } = await reopening(1);
+  await repository.initialise({ opening: true });
+  const saved = await repository.save(data);
+  expect(await repository.list()).toHaveLength(2);
+  await repository.initialise({ opening: true });
+  await repository.remove(saved);
+  expect(await repository.list()).toHaveLength(1);
+  const broken = await storage.create(repository.base, "", {
+    name: "broken.ttl",
+    contentType: "text/turtle",
+  });
+  await repository.initialise({ opening: true });
+  const skipped = vi.fn();
+  expect(await repository.list(skipped)).toHaveLength(1);
+  expect(skipped).toHaveBeenCalledExactlyOnceWith(broken.url);
+  await repository.initialise({ opening: true });
+  expect(await repository.list()).toHaveLength(1);
+});
+it("reads a dozen documents at once, keeps their order and stops when the folders are refused", async () => {
+  const { storage, repository } = await reopening(30);
+  await repository.initialise();
+  const listed: string[] = [];
+  for await (const { url } of storage.listAll(repository.base))
+    if (url.endsWith(".ttl")) listed.push(url);
+  const readRdf = storage.readRdf.bind(storage);
+  let active = 0;
+  let peak = 0;
+  const read = vi.spyOn(storage, "readRdf").mockImplementation(async (url, options) => {
+    peak = Math.max(peak, ++active);
+    // Later documents answer first.
+    await new Promise((resolve) => setTimeout(resolve, 20 - (read.mock.calls.length % 12)));
+    active--;
+    return readRdf(url, options);
+  });
+  expect((await repository.list()).map(({ url }) => url)).toEqual(listed);
+  expect(peak).toBe(12);
+  read.mockClear();
+  permissions.read.mockResolvedValue(refusedFor("non-owner"));
+  await expect(repository.list()).rejects.toBeInstanceOf(WalletPrivacyError);
+  await new Promise((resolve) => setTimeout(resolve, 60));
+  expect(read.mock.calls.length).toBeLessThanOrEqual(12);
+});
+it("accepts a folder another tab created first, without resealing it", async () => {
+  const { storage, repository } = fixture();
+  const create = storage.create.bind(storage);
+  vi.spyOn(storage, "create").mockImplementationOnce(async (...args) => {
+    await create(...args);
+    throw new StorageError("conflict", { method: "PUT", url: repository.base });
+  });
+  await repository.initialise({ opening: true });
+  // Only the files and credentials folders were made, and sealed, here.
+  expect(permissions.write).toHaveBeenCalledTimes(2);
+  expect(await repository.list()).toEqual([]);
 });

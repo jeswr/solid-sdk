@@ -1,7 +1,13 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 import { defineModel } from "@jeswr/model-runtime";
-import { checkOwnerOnly, createOwnerOnlyDestinationVerifier } from "@jeswr/pod-access";
+import {
+  checkOwnerOnly,
+  createOwnerOnlyDestinationVerifier,
+  createOwnerOnlySweep,
+  type OwnerOnlySweep,
+} from "@jeswr/pod-access";
 import { createTypeIndex } from "@jeswr/pod-type-index";
 import {
   createPodClient,
@@ -51,6 +57,8 @@ export interface RecipeListing {
 export interface RecipeStore {
   container: string;
   registrationError?: unknown;
+  /** Settles, never rejects, once `registrationError` is final. */
+  registration?: Promise<void>;
   list(): Promise<RecipeListing>;
   create(data: RecipeData, name?: string): Promise<RecipeRecord>;
   update(record: RecipeRecord, data: RecipeData): Promise<RecipeRecord>;
@@ -79,6 +87,7 @@ function boundedDocument(body: string): string {
 }
 const MAX_LIST_BYTES = 4_000_000;
 const READ_TIMEOUT_MS = 10_000;
+const READ_CONCURRENCY = 8;
 const CHECK_URL = "https://recipe.invalid/check";
 
 function missing(error: unknown): boolean {
@@ -100,9 +109,14 @@ function receipt(result: WriteResult): string | null {
 function stale(url: string) {
   return new StorageError("precondition-failed", { method: "PUT", url });
 }
-async function requirePrivate(storage: StorageClient, url: string, ownerWebId?: string) {
+async function requirePrivate(
+  storage: StorageClient,
+  url: string,
+  ownerWebId?: string,
+  sweep?: OwnerOnlySweep,
+) {
   if (!ownerWebId) throw new RecipePrivacyError();
-  const access = await checkOwnerOnly({ storage, url, ownerWebId }).catch(() => null);
+  const access = await checkOwnerOnly({ storage, url, ownerWebId, sweep }).catch(() => null);
   if (!access?.private) throw new RecipePrivacyError();
 }
 
@@ -227,6 +241,35 @@ export function recipeStore(
       etag: result.etag,
     };
   }
+  /** One listed document. Rejects only for a failure that must end the whole listing. */
+  async function readListed(
+    url: string,
+  ): Promise<{ recipe?: RecipeRecord; plan?: PlanRecord; skip?: SkippedRecipeEntry }> {
+    const signal = AbortSignal.timeout(READ_TIMEOUT_MS);
+    let current: Awaited<ReturnType<typeof read>>;
+    try {
+      current = await read(url, signal);
+    } catch (error) {
+      if (missing(error)) return {};
+      if (
+        error instanceof StorageError &&
+        ((signal.aborted && error.code === "network") ||
+          ["not-rdf", "invalid-response", "unsupported", "payload-too-large"].includes(error.code))
+      )
+        return { skip: { url, reason: "unreadable" } };
+      throw error;
+    }
+    const { body, contentType, etag } = current;
+    try {
+      const recipe = await parseRecipe(url, body, contentType);
+      if (recipe) return { recipe: { url, etag, data: recipe } };
+      const plan = await parseMealPlan(url, body, contentType);
+      if (plan) return { plan: { url, etag, data: plan } };
+    } catch {
+      // Reported below, like a document that holds neither.
+    }
+    return { skip: { url, reason: "invalid-data" } };
+  }
   async function savedVersion(url: string, written: WriteResult, body: string) {
     const etag = receipt(written);
     if (strong(etag)) return etag;
@@ -251,44 +294,32 @@ export function recipeStore(
       const plans: PlanRecord[] = [];
       const skipped: SkippedRecipeEntry[] = [];
       let count = 0;
-      for (const location of new Set([container, planContainer])) {
-        try {
-          for await (const entry of storage.listAll(location, { maxBytes: MAX_LIST_BYTES })) {
-            if (entry.kind === "container") continue;
-            if (++count > 2000) throw new Error("This recipe box is too large to load in one view");
-            if (!safeDocument(storage, entry.url)) continue;
-            const signal = AbortSignal.timeout(READ_TIMEOUT_MS);
-            let current: Awaited<ReturnType<typeof read>>;
-            try {
-              current = await read(entry.url, signal);
-            } catch (error) {
-              if (missing(error)) continue;
-              if (
-                error instanceof StorageError &&
-                ((signal.aborted && error.code === "network") ||
-                  ["not-rdf", "invalid-response", "unsupported", "payload-too-large"].includes(
-                    error.code,
-                  ))
-              ) {
-                skipped.push({ url: entry.url, reason: "unreadable" });
-                continue;
-              }
-              throw error;
+      const listed = await Promise.all(
+        [...new Set([container, planContainer])].map(async (location) => {
+          const urls: string[] = [];
+          try {
+            for await (const entry of storage.listAll(location, { maxBytes: MAX_LIST_BYTES })) {
+              if (entry.kind === "container") continue;
+              if (++count > 2000)
+                throw new Error("This recipe box is too large to load in one view");
+              if (safeDocument(storage, entry.url)) urls.push(entry.url);
             }
-            try {
-              const recipe = await parseRecipe(entry.url, current.body, current.contentType);
-              if (recipe) recipes.push({ url: entry.url, etag: current.etag, data: recipe });
-              else {
-                const plan = await parseMealPlan(entry.url, current.body, current.contentType);
-                if (plan) plans.push({ url: entry.url, etag: current.etag, data: plan });
-                else skipped.push({ url: entry.url, reason: "invalid-data" });
-              }
-            } catch {
-              skipped.push({ url: entry.url, reason: "invalid-data" });
-            }
+          } catch (error) {
+            if (!missing(error)) throw error;
           }
-        } catch (error) {
-          if (!missing(error)) throw error;
+          return urls;
+        }),
+      );
+      const urls = listed.flat();
+      // Bounded groups keep listing order, and stop at the first failure that ends the listing.
+      for (let start = 0; start < urls.length; start += READ_CONCURRENCY) {
+        const group = await Promise.all(
+          urls.slice(start, start + READ_CONCURRENCY).map(readListed),
+        );
+        for (const { recipe, plan, skip } of group) {
+          if (recipe) recipes.push(recipe);
+          if (plan) plans.push(plan);
+          if (skip) skipped.push(skip);
         }
       }
       if (version === recipeVersion)
@@ -440,6 +471,8 @@ export async function openRecipeStore(options: {
   webId: string;
   /** Explicit caller configuration for a known Solid transport without discovery headers. */
   protocol?: "solid";
+  /** Return before the Type Index is updated: it only helps other apps find the recipes. */
+  deferRegistration?: boolean;
 }): Promise<RecipeStore> {
   const fetch: typeof globalThis.fetch = (input, init) =>
     options.fetch(input, {
@@ -517,8 +550,10 @@ export async function openRecipeStore(options: {
     )
       throw new Error("Recipes collection could not be verified");
   }
-  const container = await ensureContainer(locations[0]);
-  const planContainer = await ensureContainer(locations[1]);
+  const [container, planContainer] = await Promise.all([
+    ensureContainer(locations[0]),
+    ensureContainer(locations[1]),
+  ]);
   if (container === planContainer) throw new Error("Recipes requires two distinct collections");
   const store = recipeStore(storage, container, planContainer, options.webId);
   if (storage.protocol !== "solid") return store;
@@ -545,26 +580,48 @@ export async function openRecipeStore(options: {
       return storage.create(parent, body, opts);
     },
   };
-  try {
-    const index = createTypeIndex({
-      storage: indexStorage,
-      features: storage.features,
-      profile: options.webId,
-      fetch,
-    });
-    for (const [location, url] of [
-      [locations[0], container],
-      [locations[1], planContainer],
-    ] as const) {
-      try {
-        await requirePrivate(storage, url, options.webId);
-        await index.register(location.type, { container: url });
-      } catch (error) {
-        store.registrationError = error;
+  const register = async () => {
+    try {
+      const index = createTypeIndex({
+        storage: indexStorage,
+        features: storage.features,
+        profile: options.webId,
+        fetch,
+      });
+      const registrations = [
+        { type: locations[0].type, url: container },
+        { type: locations[1].type, url: planContainer },
+      ];
+      // One read of the index answers for both. If it can't be read, register() reports why.
+      const known = await Promise.resolve()
+        .then(() =>
+          index.findAll(
+            registrations.map(({ type }) => type),
+            { sources: ["private"] },
+          ),
+        )
+        .catch(() => undefined);
+      if (registrations.every(({ type, url }) => known?.get(type)?.includes(url))) {
+        // Nothing to write, so both folders can be checked in one observation.
+        const sweep = createOwnerOnlySweep();
+        await Promise.all(
+          registrations.map(({ url }) => requirePrivate(storage, url, options.webId, sweep)),
+        );
+        return;
       }
+      for (const { type, url } of registrations) {
+        try {
+          await requirePrivate(storage, url, options.webId);
+          await index.register(type, { container: url });
+        } catch (error) {
+          store.registrationError = error;
+        }
+      }
+    } catch (error) {
+      store.registrationError = error;
     }
-  } catch (error) {
-    store.registrationError = error;
-  }
+  };
+  store.registration = register();
+  if (!options.deferRegistration) await store.registration;
   return store;
 }

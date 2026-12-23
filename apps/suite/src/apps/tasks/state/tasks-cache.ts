@@ -1,12 +1,14 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY Claude Opus 5.6
 
 import { isomorphic } from "rdf-isomorphic";
 import { missingLabels } from "../lib/compose/planning";
 import { projectMoveData } from "../lib/detail/task-data";
 import { isIssuesProject } from "../lib/issues/model";
 import { ModelError, ProjectMembersSyncError } from "../lib/model/errors";
+import { readEach } from "../lib/model/io";
 import type { TaskMove } from "../lib/model/move";
 import { DataFactory, isSharedTrackerUrl, NS, requireProjectFolder } from "../lib/model/rdf";
 import type { ProjectCreation, StoredProject, StoredTask, TaskStore } from "../lib/model/store";
@@ -165,6 +167,8 @@ export class TasksCache {
   private completionCopies = new WeakMap<CompletionPlan, StoredTask>();
   private undoRepairs = new Map<string, UndoRepair>();
   private sharedProjects = new Map<string, string>();
+  /** Shared projects the current snapshot holds from a successful read. */
+  private sharedRead = new Set<string>();
   /** Where the next shared-project poll starts, so every project is reached in turn. */
   private pollCursor = 0;
   private ownProjects = new Set<string>();
@@ -187,6 +191,8 @@ export class TasksCache {
     this.sharedProjects = next;
     await this.start();
     if (this.baseline.status === "error") return;
+    // Opening reads the list it was given meanwhile; every render hands over an equal one.
+    if ([...next.keys()].every((url) => this.sharedRead.has(url))) return;
     await this.refreshProjects().catch((error: unknown) => {
       this.onFailure(error, () => {
         void this.setSharedProjects(projects);
@@ -200,6 +206,7 @@ export class TasksCache {
     this.removedSharedProjects.add(url);
     this.sharedGenerations.set(url, (this.sharedGenerations.get(url) ?? 0) + 1);
     this.sharedProjects.delete(url);
+    this.sharedRead.delete(url);
     this.projectFailures.delete(url);
     ++this.projectRead;
     this.taskReadGenerations.set(url, (this.taskReadGenerations.get(url) ?? 0) + 1);
@@ -326,8 +333,16 @@ export class TasksCache {
   }
   private async bootstrap() {
     try {
-      await this.store.bootstrapInbox();
-      await this.refreshProjects();
+      // Read beside the Inbox checks, but publish nothing until they pass. A listing that does
+      // not hold the Inbox they returned (first use, a repair, a failed read) is read again.
+      const ahead = this.listProjects().catch(() => undefined);
+      const inbox = await this.store.bootstrapInbox();
+      const listed = await ahead;
+      const current = listed?.projects.some(
+        (project) =>
+          project.url === inbox.url && project.etag !== null && project.etag === inbox.etag,
+      );
+      await this.refreshProjects(false, undefined, current ? listed : undefined);
       this.resumeArchives();
     } catch (error) {
       this.baseline = { ...this.baseline, status: "error", error };
@@ -353,35 +368,43 @@ export class TasksCache {
     this.emit();
     void this.start();
   };
-  async refreshProjects(strict = false, collection?: string): Promise<void> {
+  private async listProjects(strict = false, collection?: string) {
+    const failures = new Map<string, unknown>();
+    const projects = await this.store.listProjects((url, error) => failures.set(url, error), {
+      strict,
+      ...(collection ? { collection } : {}),
+    });
+    return { projects, failures };
+  }
+  async refreshProjects(
+    strict = false,
+    collection?: string,
+    listed?: Awaited<ReturnType<TasksCache["listProjects"]>>,
+  ): Promise<void> {
     const epoch = this.epoch;
     const generation = ++this.projectRead;
     const inScope = (url: string) => !collection || new URL("./", url).href === collection;
-    const failures = new Map<string, unknown>();
-    const projects = await this.store
-      .listProjects((url, error) => failures.set(url, error), {
-        strict,
-        ...(collection ? { collection } : {}),
-      })
-      .catch((error: unknown) => {
+    const { projects, failures } =
+      listed ??
+      (await this.listProjects(strict, collection).catch((error: unknown) => {
         this.completedDeletionBlocked = true;
         throw error;
-      });
+      }));
     // A tracker opened from a link or an address is someone else's: it is listed, never owned.
     const opened = (this.store as { isOpenedTracker?: (url: string) => boolean }).isOpenedTracker;
     const ownProjects = new Set(
       projects.map((project) => project.url).filter((url) => !opened?.call(this.store, url)),
     );
-    for (const url of this.sharedProjects.keys()) {
-      if (ownProjects.has(url) || !inScope(url)) continue;
-      try {
-        const project = await this.store.readProject(url);
-        this.validateSharedProject(project);
-        projects.push(project);
-      } catch (error) {
-        failures.set(url, error);
-      }
-    }
+    const listedShared = [...this.sharedProjects.keys()].filter(inScope);
+    const shared = listedShared.filter((url) => !ownProjects.has(url));
+    const reads = await readEach(shared, async (url) => {
+      const project = await this.store.readProject(url);
+      this.validateSharedProject(project);
+      return project;
+    });
+    for (const [index, read] of reads.entries())
+      if (read.status === "fulfilled") projects.push(read.value);
+      else failures.set(shared[index] as string, read.reason);
     if (failures.size) this.completedDeletionBlocked = true;
     if (epoch !== this.epoch || generation !== this.projectRead) {
       if (strict) throw new ModelError(412, this.store.projects);
@@ -392,6 +415,9 @@ export class TasksCache {
       projects.push(...this.baseline.projects.filter((project) => !inScope(project.url)));
       for (const [url, error] of this.projectFailures) if (!inScope(url)) failures.set(url, error);
     } else this.ownProjects = ownProjects;
+    for (const url of listedShared)
+      if (failures.has(url)) this.sharedRead.delete(url);
+      else this.sharedRead.add(url);
     const tasks = { ...this.baseline.tasks };
     for (const project of projects) {
       if (!inScope(project.url)) continue;

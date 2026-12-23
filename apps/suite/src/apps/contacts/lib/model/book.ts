@@ -61,6 +61,11 @@ export class ContactsModel {
     return this.transport.read(doc, (dataset) => requireData(parseAddressBook(doc, dataset)));
   }
 
+  /** The address book in a document that has just been read. */
+  addressBook(document: Snapshot<unknown>): Snapshot<AddressBookData> {
+    return { ...document, data: requireData(parseAddressBook(document.url, document.dataset)) };
+  }
+
   loadContact(id: string): Promise<Snapshot<ContactData>> {
     const doc = this.transport.url(id);
     return this.transport.read(doc, (dataset) => {

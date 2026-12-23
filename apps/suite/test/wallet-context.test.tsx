@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 // @vitest-environment jsdom
 import { WalletUnsupportedError } from "@jeswr/solid-wallet";
 import { StorageError } from "@jeswr/storage-client";
@@ -73,7 +74,7 @@ it("boots, exposes its account state, subscribes and releases the subscription",
   subscription.mockReturnValueOnce(stopped);
   const repository = {
     initialise: vi.fn(async () => {}),
-    registration: { state: "registered" },
+    retryRegistration: vi.fn(async () => ({ state: "registered" })),
     list: vi.fn(async () => []),
   };
   seams.open.mockResolvedValue({ repository });
@@ -94,7 +95,7 @@ it("boots, exposes its account state, subscribes and releases the subscription",
 it("shows a privacy error and retries initialisation", async () => {
   const repository = {
     initialise: vi.fn().mockRejectedValueOnce(new Error("shared")).mockResolvedValue(undefined),
-    registration: { state: "registered" },
+    retryRegistration: vi.fn(async () => ({ state: "registered" })),
     list: vi.fn(async () => []),
   };
   seams.open.mockResolvedValue({ repository });
@@ -128,7 +129,10 @@ it("ignores a delayed boot after unmount and useWallet requires a provider", asy
   await act(async () => root.unmount());
   root = createRoot(container);
   seams.open.mockResolvedValue({
-    repository: { initialise: vi.fn(async () => {}), registration: { state: "registered" } },
+    repository: {
+      initialise: vi.fn(async () => {}),
+      retryRegistration: vi.fn(async () => ({ state: "registered" })),
+    },
   });
   await act(async () => finish(undefined));
   expect(subscription).not.toHaveBeenCalled();
@@ -147,7 +151,7 @@ it("drops boot results at every async session boundary", async () => {
     });
     const repository = {
       initialise: vi.fn(async () => {}),
-      registration: { state: "registered" },
+      retryRegistration: vi.fn(async () => ({ state: "registered" })),
       list: vi.fn(async () => []),
     };
     if (stage === "open") seams.open.mockReturnValue(pending);
@@ -189,7 +193,7 @@ it("ignores late boot failures, refreshes notifications when idle and reports fa
   seams.seed.mockResolvedValue(undefined);
   const repository = {
     initialise: vi.fn(async () => {}),
-    registration: { state: "registered" },
+    retryRegistration: vi.fn(async () => ({ state: "registered" })),
     list: vi.fn(async () => []),
     save: vi.fn().mockRejectedValueOnce(new Error("write failed")),
   };
@@ -276,7 +280,7 @@ it("keeps delete failures account-neutral after session staleness or an account 
     const pendingDelete = Promise.withResolvers<never>();
     const repository = {
       initialise: vi.fn(async () => {}),
-      registration: { state: "registered" },
+      retryRegistration: vi.fn(async () => ({ state: "registered" })),
       list: vi.fn(async () => [item]),
       remove: vi
         .fn()
@@ -317,7 +321,7 @@ it("keeps delete failures account-neutral after session staleness or an account 
     seams.open.mockResolvedValue({
       repository: {
         initialise: vi.fn(async () => {}),
-        registration: { state: "registered" },
+        retryRegistration: vi.fn(async () => ({ state: "registered" })),
         list: vi.fn(async () => []),
       },
     });
@@ -344,7 +348,7 @@ it("opens, and warns once, when the Type Index registration failed", async () =>
   seams.warning.mockClear();
   const repository = {
     initialise: vi.fn(async () => {}),
-    registration: { state: "failed", reason: "shared" },
+    retryRegistration: vi.fn(async () => ({ state: "failed", reason: "shared" })),
     list: vi.fn(async () => []),
   };
   seams.open.mockResolvedValue({ repository });
@@ -358,4 +362,32 @@ it("opens, and warns once, when the Type Index registration failed", async () =>
   expect(container.textContent).toBe("ready:0");
   expect(seams.warning).toHaveBeenCalledOnce();
   expect(String(seams.warning.mock.calls[0]?.[0])).toMatch(/Wallet documents.*Type Index/);
+});
+it("shows documents before registration settles and ignores one that settles after unmount", async () => {
+  seams.warning.mockClear();
+  let settle: (value: { state: string }) => void = () => {};
+  const repository = {
+    initialise: vi.fn(async () => {}),
+    retryRegistration: vi.fn(
+      () =>
+        new Promise((resolve) => {
+          settle = resolve;
+        }),
+    ),
+    list: vi.fn(async () => []),
+  };
+  seams.open.mockResolvedValue({ repository });
+  await act(async () => {
+    root.render(
+      <WalletProvider session={session}>
+        <Content />
+      </WalletProvider>,
+    );
+  });
+  expect(repository.initialise).toHaveBeenCalledExactlyOnceWith({ opening: true });
+  expect(container.textContent).toBe("ready:0");
+  await act(async () => root.unmount());
+  await act(async () => settle({ state: "failed" }));
+  expect(seams.warning).not.toHaveBeenCalled();
+  root = createRoot(container);
 });

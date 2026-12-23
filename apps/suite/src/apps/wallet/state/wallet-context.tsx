@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import { WalletUnsupportedError } from "@jeswr/solid-wallet";
 import { ErrorState, LoadingSkeleton, toast } from "@jeswr/suite-ui";
@@ -41,9 +42,12 @@ export function WalletProvider({
       if (!live) return;
       const { repository } = await openWallet(session);
       if (!live) return;
-      await repository.initialise();
+      await repository.initialise({ opening: true });
       if (!live) return;
-      if (repository.registration.state === "failed") warnRegistrationFailed("Wallet documents");
+      // Registering only helps other apps find the wallet, so it never holds up the documents.
+      void repository.retryRegistration().then(({ state }) => {
+        if (live && state === "failed") warnRegistrationFailed("Wallet documents");
+      });
       controller = createWalletState(repository, (error, failure) =>
         toast.error(
           failure && (failure.sessionEnded || staleSession(error))

@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import {
   Button,
@@ -205,7 +206,9 @@ function AccountPlaces({ session }: { session: PodSession }) {
     let store: PlacesController | undefined;
     setError(false);
     setController(null);
-    void openPlaces(session).then(
+    void openPlaces(session, (message) => {
+      if (active) toast.warning(message);
+    }).then(
       (repo) => {
         if (!active) return;
         store = placesController(

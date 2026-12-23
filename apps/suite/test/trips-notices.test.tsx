@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 // @vitest-environment jsdom
 // sst-tyyj: the Suite shows Trips' shared folders and a failed Type Index registration.
 // sst-lxmv: trip covers from other hosts load on click.
@@ -69,6 +70,28 @@ it("shows a failed registration and retries it, then reports a failed retry", as
   expect(retryRegistration).toHaveBeenCalledTimes(3);
   expect(host.textContent).not.toContain("Still not registered.");
   expect(host.querySelector("button")).toBeNull();
+});
+
+it("shows a registration that fails after Trips has opened, unless the notice is gone", async () => {
+  let settle: (outcome: TripsRegistration) => void = () => {};
+  const store = () => ({
+    registration: { status: "pending" } as const,
+    registered: new Promise<TripsRegistration>((resolve) => {
+      settle = resolve;
+    }),
+    sharedFolders: [],
+    retryRegistration: vi.fn(),
+  });
+  await show(store());
+  expect(host.textContent).toBe("");
+  await act(async () => settle(failed));
+  expect(host.textContent).toContain("Not registered yet.");
+  await act(() => root?.unmount());
+  await show(store());
+  await act(() => root?.unmount());
+  root = undefined;
+  await act(async () => settle(failed));
+  expect(host.textContent).toBe("");
 });
 
 it("loads a trip cover from another host only after a click (sst-lxmv)", async () => {

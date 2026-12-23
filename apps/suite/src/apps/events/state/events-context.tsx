@@ -1,3 +1,4 @@
+// AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 "use client";
 import {
@@ -62,9 +63,14 @@ export function EventsProvider({
   useEffect(() => {
     let live = true;
     setBootError(false);
+    // The sample check reads the same invitations. Read beside it, so that the session joins the
+    // requests, and use the result unless the check found nothing and made the samples.
+    const first = session.mode === "demo" ? controller.repository.list() : undefined;
+    // `refresh` reads again if this failed; a failed sample check shows its own error.
+    first?.catch(() => {});
     void ensureEventsSample(session).then(
       () => {
-        if (live) void controller.refresh();
+        if (live) void controller.refresh(first);
       },
       () => {
         if (live) setBootError(true);

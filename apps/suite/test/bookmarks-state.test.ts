@@ -1,3 +1,4 @@
+// AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Codex GPT-6
 
@@ -59,6 +60,19 @@ describe("optimistic bookmark library", () => {
     Object.defineProperty(repo, "registration", { value: "registered" });
     await store.load();
     expect(store.getSnapshot()).toMatchObject({ skipped: [], registration: "registered" });
+  });
+  it("shows bookmarks first and publishes the registration outcome when it settles", async () => {
+    const { repo, store, first } = setup();
+    const registering = deferred<void>();
+    Object.defineProperty(repo, "registration", { value: "pending", configurable: true });
+    Object.assign(repo, { registrationSettled: registering.promise });
+    await store.load();
+    expect(store.getSnapshot()).toMatchObject({ status: "ready", registration: "pending" });
+    expect(store.getSnapshot().items[0]?.id).toBe(first.url);
+    Object.defineProperty(repo, "registration", { value: "failed" });
+    registering.resolve();
+    await vi.waitFor(() => expect(store.getSnapshot().registration).toBe("failed"));
+    expect(store.getSnapshot().items).toHaveLength(1);
   });
   it("tags an untagged record and drops edits to a create that failed", async () => {
     const { store, repo, first, failure } = setup();

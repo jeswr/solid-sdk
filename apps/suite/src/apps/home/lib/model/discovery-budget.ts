@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 import { readResource } from "./rdf";
 
 export interface DiscoveryLimits {
@@ -7,6 +8,9 @@ export interface DiscoveryLimits {
   timeoutMs?: number;
   signal?: AbortSignal;
 }
+
+/** How many reads a scan has in flight at once. */
+const READ_AHEAD = 12;
 
 /** Pass the same budget to readTypeIndexes and discoverDomainItems to bound both phases. */
 export class DiscoveryBudget {
@@ -52,6 +56,33 @@ export class DiscoveryBudget {
       if (!this.truncated) throw error;
     }
     return undefined;
+  }
+
+  /**
+   * Reads for a loop that works through a list in order. Asking for one also sends the next few
+   * (`upcoming`) while the budget covers them, so the loop waits once per group; it still takes
+   * each answer, or failure, in its own turn.
+   */
+  readAhead(fetch: typeof globalThis.fetch) {
+    const started = new Map<string, ReturnType<DiscoveryBudget["read"]>>();
+    const start = (url: string) => {
+      const reading = this.read(fetch, url);
+      reading.catch(() => {});
+      started.set(url, reading);
+      return reading;
+    };
+    return (url: string, upcoming: () => Iterable<string>) => {
+      const known = started.get(url);
+      if (known) return known;
+      const reading = start(url);
+      let room = Math.min(READ_AHEAD - 1, this.maxRequests - this.requests);
+      for (const next of room > 0 ? upcoming() : []) {
+        if (started.has(next)) continue;
+        start(next);
+        if (--room === 0) break;
+      }
+      return reading;
+    };
   }
 }
 

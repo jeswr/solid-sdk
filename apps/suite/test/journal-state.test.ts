@@ -25,6 +25,7 @@ function fixture() {
   const store: JournalStore = {
     container: "https://pod.example/journal/",
     initialize: vi.fn(async () => {}),
+    register: vi.fn(async () => {}),
     makePrivate: vi.fn(async () => {}),
     list: vi.fn(async () => [...server.values()]),
     read: vi.fn(async (url) => {
