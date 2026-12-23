@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { TaskComments } from "../../src/apps/tasks/components/detail/comments";
 import { TaskCommentStore } from "../../src/apps/tasks/lib/model/comments";
 import { memberName } from "../../src/apps/tasks/lib/views/member-name";
+import { SessionContext } from "../../src/lib/session/shell-pod-session";
 import { act, click, deferred, h, mount } from "../drive-ui-dom";
 import { webId } from "./pod";
 import { frameCache } from "./tasks-frame-fixtures";
@@ -431,5 +432,25 @@ describe("task comment UI", () => {
     await act(() => gate.resolve(undefined));
     await settle();
     expect(await fixture.comments.list()).toHaveLength(2);
+  });
+
+  it("names the author of a comment from their profile", async () => {
+    const fixture = await setup();
+    const bob = "https://bob.test/profile#me";
+    await new TaskCommentStore(fixture.inbox, fixture.task, bob, fixture.pod.fetch).create("Hello");
+    const profile = `<${bob}> <http://xmlns.com/foaf/0.1/name> "Bob Meadow" .`;
+    const publicFetch = vi.fn(
+      async () => new Response(profile, { headers: { "content-type": "text/turtle" } }),
+    );
+    const session = { webId, storageUrl: "https://alice.test/", fetch: publicFetch, publicFetch };
+    const { host } = await mount(
+      h(
+        SessionContext,
+        { value: { status: "ready", session } as never },
+        h(TaskComments, { stored: fixture.task, project: fixture.inbox }),
+      ),
+    );
+    await vi.waitFor(() => expect(host.textContent).toContain("Bob Meadow"));
+    expect(host.querySelector(`[title="${bob}"]`)?.textContent).toBe("Bob Meadow");
   });
 });

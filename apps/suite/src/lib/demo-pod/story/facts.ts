@@ -158,13 +158,6 @@ export const LINKS = {
   lisbonRoom: ref("chat/rooms/lisbon-weekend/", "link", "Lisbon weekend chat", "chat"),
   gardenRoom: ref("chat/rooms/little-lantern/", "link", "Little Lantern chat", "chat"),
 } as const satisfies Record<string, ChipRef>;
-/** Label colours. */
-export const COLOURS = {
-  blue: "#1D4ED8",
-  green: "#15803D",
-  orange: "#C2410C",
-  purple: "#7E22CE",
-} as const;
 /** Paths of the base seed's placeholders that the story replaces. */
 export const REPLACED =
   /^(?:docs\/launch|notes\/weekend\.ttl$|calendar\/personal\/.|calendar\/work\/(?:planning|design)\.ttl$)/;

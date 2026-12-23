@@ -153,30 +153,45 @@ async function seed(session: PodSession, now: Date) {
     }
   }
   await saveMissing(session, rows);
-  for (const offset of [-1, 0]) {
-    const month = new Date(seedDate);
-    month.setUTCDate(1);
-    month.setUTCMonth(month.getUTCMonth() + offset);
+  // An envelope left empty while money was spent stays overspent in every later month, so each
+  // month of the ledger has a budget. The first, which the ledger joins part-way, gets its spending.
+  const months = new Set(rows.map((row) => row.postingTime.slice(0, 7)));
+  for (const month of months) {
+    const whole = rows.some((row) => row.postingTime === `${month}-01`);
+    const assigned = whole ? BUDGET : spentIn(rows, month, categories);
     await saveBudgetAssignments(
       session,
-      month.toISOString().slice(0, 7),
-      [
-        ["Rent", "1100"],
-        ["Utilities", "90"],
-        ["Phone", "18"],
-        ["Groceries", "280"],
-        ["Eating out", "150"],
-        ["Transport", "85"],
-        ["Travel", "480"],
-        ["Fun", "60"],
-      ].map(([label, amount]) => ({
-        categoryId: category(label as string) as string,
-        amount: parseMoney("GBP", amount as string),
+      month,
+      assigned.map(([label, amount]) => ({
+        categoryId: category(label) as string,
+        amount: parseMoney("GBP", amount),
       })),
       [],
     );
   }
   await alreadyDone(() => store.put(".sample-complete", "", "text/plain", { create: true }));
+}
+
+const BUDGET: readonly (readonly [category: string, amount: string])[] = [
+  ["Rent", "1100"],
+  ["Utilities", "90"],
+  ["Phone", "18"],
+  ["Groceries", "280"],
+  ["Eating out", "150"],
+  ["Transport", "85"],
+  ["Travel", "480"],
+  ["Fun", "60"],
+];
+
+/** What a month's outgoings came to in each budgeted category, in whole pounds rounded up. */
+function spentIn(rows: Transaction[], month: string, categories: Category[]) {
+  return BUDGET.map(([label]) => {
+    const id = categories.find((entry) => entry.label === label)?.id;
+    const spent = rows
+      .filter((row) => row.category === id && row.postingTime.startsWith(month))
+      .reduce((sum, row) => sum - Number(row.amount), 0);
+    return [label, String(Math.ceil(spent))] as const;
+  });
 }
 
 /** What the story's trips and plans cost, by day. Later days are not in the ledger yet. */

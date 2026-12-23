@@ -30,7 +30,6 @@ const POUNDS = { pattern: '"£"#,##0.00' };
 function cell(value: Cell, bold: boolean, money: boolean, header: boolean): JsonValue {
   const style = {
     ...(bold ? { bl: 1 } : {}),
-    ...(header ? { bg: { rgb: "#e8eef7" }, cl: { rgb: "#1f2937" } } : {}),
     ...(money && !header ? { n: POUNDS } : {}),
   };
   const content =

@@ -1,16 +1,27 @@
 // AUTHORED-BY Claude Opus 5.6
+
 import { type ChipRef, chipText } from "@jeswr/suite-sdk/chips/core";
+import { PROJECT_COLOURS, type ProjectColour } from "@jeswr/suite-ui/tokens";
 import { TaskCommentStore } from "@/apps/tasks/lib/model/comments";
 import { type StoredProject, TaskStore } from "@/apps/tasks/lib/model/store";
 import type { TaskDetails } from "@/apps/tasks/lib/model/task";
 import { ensurePrivateIndexAccess, ensurePrivateTasksAccess } from "@/apps/tasks/state/access";
 import { daysAgo, type StoryContext } from "./context";
-import { addDays, COLOURS, LINKS, PEOPLE, type Person } from "./facts";
+import { addDays, LINKS, PEOPLE, type Person } from "./facts";
 
 /** Plain text and links, as a task's description stores them. */
 const words = (...parts: (string | ChipRef)[]) =>
   parts.map((part) => (typeof part === "string" ? part : chipText(part))).join("");
 
+/** Colours of projects and labels, from the palette that Tasks offers. */
+const colour = (name: ProjectColour["name"]) =>
+  PROJECT_COLOURS.find((entry) => entry.name === name)?.hex;
+const COLOURS = {
+  blue: colour("Blue"),
+  green: colour("Green"),
+  orange: colour("Orange"),
+  purple: colour("Purple"),
+};
 interface StoryTask {
   id: string;
   title: string;
@@ -29,11 +40,11 @@ interface StoryTask {
 }
 interface StoryProject {
   title: string;
-  colour: string;
+  colour: string | undefined;
   created: number;
   people: Person[];
   sections: string[];
-  labels: [name: string, colour: string][];
+  labels: [name: string, colour: string | undefined][];
   tasks: StoryTask[];
 }
 
