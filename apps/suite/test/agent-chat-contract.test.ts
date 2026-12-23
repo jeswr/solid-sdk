@@ -143,9 +143,7 @@ it("the conversation view renders the daemon turn's ProposalCard", async () => {
     );
   await until(() => Boolean(reply()?.querySelector(".agent-inline-proposal")));
   const card = reply()?.querySelector(".agent-inline-proposal");
-  expect(card?.querySelector("h3")?.textContent).toBe(
-    "Send an email to Dana Finch",
-  );
+  expect(card?.querySelector("h3")?.textContent).toBe("Send an email to Dana Finch");
   expect(card?.querySelector('[role="status"]')?.textContent).toBe("Awaiting your approval");
   expect(card?.querySelector(".agent-proposal-link")?.getAttribute("href")).toBe(
     "/agent/approvals/chat-agenda",

@@ -273,7 +273,7 @@ export async function forgetMemory(client: AgentClient, kept: StoredMemory): Pro
   const { pending, target } = kept.terms;
   const drop = async (url: string, contentType: string) => {
     const file = await ifPresent(() => client.stored(url, contentType));
-    if (file) await client.remove(url, file.etag ?? "");
+    if (file) await client.remove(url, file.etag);
   };
   const current = await ifPresent(() => client.stored(target, TRIG));
   if (current && current.etag !== kept.etag) throw new ConflictError();
@@ -283,7 +283,7 @@ export async function forgetMemory(client: AgentClient, kept: StoredMemory): Pro
   for (const row of approvals)
     if ("record" in row && row.record.approves === pending && row.record.decision === "approve")
       await drop(row.url, TRIG);
-  if (current) await client.remove(target, kept.etag ?? "");
+  if (current) await client.remove(target, current.etag);
   await drop(approvalEvidenceUrl(target), JSON_TYPE);
 }
 

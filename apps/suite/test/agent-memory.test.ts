@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+import type { Mandate } from "@jeswr/agent-mandate";
 import { issueApproval } from "@jeswr/agent-mandate/approval";
 import {
   approvalEvidenceUrl,
@@ -54,7 +55,8 @@ async function fixture() {
     workspace: `${DEMO_ROOT}agent/`,
   });
   const verifier = createAgentVerifier(session);
-  const sign: SignMemory = async (claims) => issueApproval(claims, await demoApprovalKey(), new Date());
+  const sign: SignMemory = async (claims) =>
+    issueApproval(claims, await demoApprovalKey(), new Date());
   const waiting = async () => loadedRecords(await readMemoryRequests(client, DEMO_WEBID));
   const kept = async () => loadedRecords(await readMemories(client, DEMO_WEBID, verifier));
   const states = async () => {
@@ -185,15 +187,15 @@ describe("what waits for an answer", () => {
     expect(state([{}])).toBe("approved");
     expect(state([{}, { decision: "deny" }])).toBe("denied");
     expect(state([{}], false)).toBe("pending");
-    for (const change of [
+    const others: Partial<readers.DisplayApproval>[] = [
       { approves: `${request.id}x` },
       { termsDigest: "sha-256:other" },
-      { verification: "invalid" as const },
+      { verification: { invalid: "changed" } },
       { verification: "unchecked" as const },
       { createdAt: new Date(NOW + 500).toISOString() },
       { expires: new Date(NOW).toISOString() },
-    ])
-      expect(state([change])).toBe("pending");
+    ];
+    for (const change of others) expect(state([change])).toBe("pending");
   });
 });
 
@@ -385,6 +387,7 @@ describe("forgetting", () => {
   it("needs a version to delete", async () => {
     const f = await fixture();
     const memory = await only(f.kept());
+    await f.client.create(memory.terms.pending, memory.terms.trig, TRIG);
     const stored = f.client.stored;
     vi.spyOn(f.client, "stored").mockImplementation(async (...args) => ({
       ...(await stored(...args)),
@@ -434,7 +437,7 @@ describe("permission to use memories", () => {
     const mandate = await mandates.loadVerifiedMandate(f.client, f.session);
     const [, , next, , source] = activate.mock.calls[0] ?? [];
     expect(source).toEqual(mandate);
-    expect(memoryScope(next as mandates.Mandate)).toEqual([PREFERENCE, HEALTH]);
+    expect(memoryScope(next as Mandate)).toEqual([PREFERENCE, HEALTH]);
     expect(next?.autonomous.permissions).toEqual(mandate?.autonomous.permissions);
     expect(next?.withApproval.permissions).toEqual(mandate?.withApproval.permissions);
     expect(next?.prohibitions).toEqual(mandate?.prohibitions);
@@ -477,6 +480,15 @@ describe("the client", () => {
       () => new Response(new Uint8Array([120])),
       () => new Response(null, { status: 404 }),
       () => new Response(new Uint8Array(1024 * 1024 + 1), { headers: trig }),
+      () =>
+        new Response(
+          new ReadableStream({
+            cancel() {
+              throw new Error("already closed");
+            },
+          }),
+          { headers: { "content-type": "text/plain" } },
+        ),
     ])
       await expect(client(response).stored(url, TRIG)).rejects.toThrow();
   });

@@ -8,6 +8,8 @@ description: Use when implementing or consuming scoped PKG recall, approval-gate
 
 Read README.md and agent DESIGN §7 before changing behavior. Reuse @jeswr/pkg-memory
 for the existing Python-compatible builder; do not fork its UUIDv5 or graph logic.
+./contract is the browser-safe part shared with the owner's app: signed terms, addresses, reading
+and writing one memory, and the approval validity. Never copy its digest or checks elsewhere.
 The root exports createAgentMemory, DEFAULT_MEMORY_SCOPE and types. ./testing
 exports the explicit createMemoryApprovalQueue fake.
 

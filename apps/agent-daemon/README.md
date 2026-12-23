@@ -802,6 +802,20 @@ finished on the pod after its approval expired, and whose local `approved` recor
 not written, asks the owner again; the daemon does not read memory to detect it. Memory outcomes never fence outbound effects: failed and
 quarantined records are logged as a count, without record content.
 
+The owner decides in the suite's Agent app: Approvals and Chat list `memory/pending/`, and
+the Memory page lists `memory/`. The app takes the addresses, the signed terms and the
+reading of a memory from `@jeswr/agent-memory/contract`, as this daemon does, and offers
+Approve only when it shows everything the stored file says. `test/setup-css.test.ts` runs the
+app's own code (`test/suite-app.ts`) against a real Community Solid Server and this daemon:
+approving, giving permission to use a memory, recalling it and forgetting it.
+
+Forget deletes, in this order: a leftover pending copy, the approvals in the pod that name it,
+the memory (only in the version the owner saw) and its approval evidence. Settlement keeps a
+fact only from the pending copy, under an approval it finds in the pod, so neither a later pass
+nor a restart brings a forgotten memory back. One window remains: a retry of an interrupted
+promotion that has already read the pending copy when the owner presses Forget can still write
+it. It then shows on the Memory page again and can be forgotten there.
+
 #### The owner's `/remember` command
 
 `createRememberCommand({ memory, ownerWebId })` returns `handle(turn)`, the DESIGN §7
@@ -814,9 +828,10 @@ text. `handle`:
   `/remember` followed by whitespace or the end of the text (no leading space;
   `/rememberance` is not the command);
 - rejects, writing nothing, when no visible character follows the command (whitespace,
-  zero-width and other format characters do not count); when the fact holds a control
-  character other than tab, carriage return or line feed, or a bidirectional override or
-  isolate (U+202A–U+202E, U+2066–U+2069); or when the trimmed fact is longer than
+  zero-width and other format characters do not count); when the fact holds characters a
+  reader can't see but a model can: controls other than tab, carriage return and line feed,
+  bidirectional overrides and isolates, zero-width and tag characters, lone surrogates and
+  extra variation selectors (joiners and direction marks are allowed); or when the trimmed fact is longer than
   `MAX_REMEMBER_FACT_LENGTH` (300) code points, the limit `@jeswr/pkg-memory` puts on the
   origin quote, which is the whole fact;
 - otherwise calls `memory.proposeRemember` with a `preference` fact
@@ -857,9 +872,9 @@ answers `/remember` turns itself rather than through `handle`, because it keeps 
 per-turn replay record. It uses the same helpers from `src/remember-command.ts`: `checkRememberFact` for the
 checks above (a refused fact gets a reply saying why, and nothing is staged) and
 `rememberClaim` for the claim (`propertyID: "note"`), adding the owner turn's result key
-as `idempotencyKey`. No production host constructs `createAgentMemory` yet, so the
-one-time `importCommunicationRules` call (idempotent, restart- and concurrency-safe in
-`@jeswr/agent-memory`) waits for the host that does.
+as `idempotencyKey`. `awp run` builds this memory in `src/builtin-host.ts`. It does not
+make the one-time `importCommunicationRules` call (idempotent, restart- and concurrency-safe in
+`@jeswr/agent-memory`), because it has no rules file to import.
 
 ## Owner conversations (A-018)
 

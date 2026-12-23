@@ -115,9 +115,7 @@ it("renders the agent-prepared plain email preview, styles only the footer and c
   expect(view.host.querySelector("script")).toBeNull();
   expect(view.host.querySelector(".agent-preview-footer")?.textContent).toBe(footer);
   expect(view.host.textContent).toContain("Permission that applies");
-  expect(view.host.textContent).not.toContain(
-    "Ask before sending to another person or saving a preference",
-  );
+  expect(view.host.textContent).not.toContain("Ask before sending to another person");
   await act(() => click(button(view.host, "Copy the fingerprint")));
   expect(copy).toHaveBeenCalledWith(f.proposal.intent.termsDigest);
   expect(view.host.textContent).toContain("Copied");

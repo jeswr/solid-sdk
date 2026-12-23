@@ -223,7 +223,7 @@ it.each([
   fail = false;
   await act(() => query?.reload());
   await until(() => query?.status === "ready");
-  expect(query?.data).toHaveLength(3);
+  expect(query?.data).toHaveLength(2);
   await view.unmount();
 });
 

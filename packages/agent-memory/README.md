@@ -43,6 +43,36 @@ const memories = await memory.recall({
 });
 ```
 
+## The contract both sides share
+
+`@jeswr/agent-memory/contract` is browser-safe. The daemon and the suite's Agent app both use
+it, so what the owner signs is what recall checks:
+
+- `memoryTermsDigest({ ownerWebId, agentId, pending, target, trig })` is the digest an approval
+  signs, over the exact stored text, both addresses, the owner and the agent. `memoryTarget`,
+  `memoryPending` and `approvalEvidenceUrl` give the addresses; `decodeMemory` reads bytes
+  without loss.
+- `readOwnerMemory(terms, container)` returns the fact, where it was said, its categories and
+  its time, or `undefined` when the file says anything more. It writes those fields out again
+  and compares the canonical RDF. An app must not offer to approve a memory it can't read this
+  way. Comments and layout are not compared, and recall never returns them.
+- `prepareOwnerMemory(...)` writes the owner's own words the way `proposeRemember` does, for an
+  app that signs them on the spot. The same recall checks apply to it.
+- `checkRememberFact` and `rememberClaim` are the rules for words the owner typed.
+
+### How long an approval lasts
+
+Recall verifies the owner's approval every time, so a memory is used only while that approval
+is valid. The app signs approvals of memories for 100 years (`memoryApprovalExpiry`). No check
+is loosened for this: `verifyApproval` has never had a maximum, and signature, owner key, exact
+bytes, destination and expiry are checked on each recall as before. A long validity gives the
+agent no more authority either. An approval of a message lets something happen, so it should
+lapse. An approval of a memory covers one text at one address for one owner and one agent, and
+can't be used for anything else. The owner ends it by deleting the memory (Forget) or by
+removing the signing key from their profile, which stops every memory signed with that key
+until the owner approves it again. Whether a memory may be used at all is still up to the
+current permissions, which do expire.
+
 The host must provision owner-private `memory/` and `memory/pending/` containers
 before use. This package never creates or changes ACLs, loads credentials, calls
 providers, or provisions pods. The initial adapter requires Solid's named,

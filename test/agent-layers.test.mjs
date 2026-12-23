@@ -320,7 +320,7 @@ describe("agent layer boundaries (DESIGN §2.2)", () => {
     ],
     [
       "apps/suite/src/apps/agent/lib/index.ts",
-      'import "@jeswr/pod-ask"; import "@jeswr/suite-sdk/chips/core";',
+      'import "@jeswr/pod-ask"; import "@jeswr/suite-sdk/chips/core"; import "@jeswr/agent-memory/contract";',
     ],
   ])("allows the specified boundary in %s", (path, source) => {
     expect(scan(path, source)).toEqual([]);
@@ -345,6 +345,12 @@ describe("agent layer boundaries (DESIGN §2.2)", () => {
       'import "@jeswr/suite-sdk/chips/core";',
       "outside DESIGN",
     ],
+    [
+      "apps/suite/src/apps/agent/components/index.tsx",
+      'import "@jeswr/agent-memory/contract";',
+      "outside DESIGN",
+    ],
+    ["apps/suite/src/apps/agent/lib/index.ts", 'import "@jeswr/agent-memory";', "outside DESIGN"],
     ["packages/agent-executor/src/index.ts", 'import "openai";', "gateway-only"],
     [
       "packages/agent-credentials/src/index.ts",

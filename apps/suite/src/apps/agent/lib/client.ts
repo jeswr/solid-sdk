@@ -137,8 +137,8 @@ export function createAgentClient(options: {
       return write(url, body, contentType, { "if-match": etag });
     },
     /** Delete exactly the version that was read. One that is already gone counts as deleted. */
-    async remove(url: string, etag: string) {
-      if (!etag.trim()) throw new Error("A validator is required to delete a record");
+    async remove(url: string, etag: string | null) {
+      if (!etag?.trim()) throw new Error("A validator is required to delete a record");
       const response = await scoped(check(url), {
         method: "DELETE",
         headers: { "if-match": etag },

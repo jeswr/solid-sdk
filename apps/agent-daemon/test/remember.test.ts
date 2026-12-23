@@ -486,6 +486,31 @@ it.each(
   expect(await later.settle()).toEqual([]);
 });
 
+it.each(
+  steps,
+)("never brings back a memory the owner forgot after a promotion interrupted at %s", async (step) => {
+  const { f, proposal, approval } = await interrupted(step);
+  // What Forget in the owner's app deletes: any request left over, the approval, the memory and
+  // its evidence.
+  for (const url of [proposal.id, proposal.target, `${proposal.target}.approval.json`])
+    try {
+      const { etag } = await f.h.storage.head(url);
+      await f.h.storage.delete(url, { ifMatch: etag as string });
+    } catch {
+      // Already gone at this step.
+    }
+  f.documents.delete(approval);
+  for (const approvals of [f.approvals, f.open()]) {
+    expect(await approvals.settle()).toEqual([{ proposal: proposal.id, status: "pending" }]);
+    expect(await f.stored()).toEqual([]);
+  }
+  // Even an approval that comes back, say from a backup, finds no words to keep.
+  await f.sign(proposal);
+  expect(await f.open().settle()).toMatchObject([{ status: "failed" }]);
+  expect(await f.stored()).toEqual([]);
+  expect(await f.h.memory.recall(QUERY)).toEqual([]);
+});
+
 it("never promotes after a verified denial, even when recording it failed and it disappears", async () => {
   const f = await fixture();
   const proposal = await f.h.memory.proposeRemember(claim);

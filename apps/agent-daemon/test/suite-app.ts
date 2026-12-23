@@ -7,6 +7,7 @@
  */
 import type { Mandate } from "@jeswr/agent-mandate";
 import type { Approval } from "@jeswr/agent-mandate/approval";
+import type { forClientCredentials } from "@jeswr/pod-auth/node";
 import type { KeyPair } from "@jeswr/solid-vc";
 import { vi } from "vitest";
 
@@ -43,7 +44,7 @@ interface MandateModule {
 
 /** The app as the owner has it open, signed in with `fetch` and with `key` on the device. */
 export async function openSuite(options: {
-  readonly fetch: typeof globalThis.fetch;
+  readonly fetch: Awaited<ReturnType<typeof forClientCredentials>>["fetch"];
   readonly webId: string;
   readonly storageUrl: string;
   readonly key: KeyPair;

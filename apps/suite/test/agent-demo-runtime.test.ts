@@ -287,6 +287,12 @@ it("keeps nothing while stopped, when a write fails, or without an identity", as
   await f.stop("Resume");
   await f.runtime.pass();
   expect(await f.asked("tea")).toBeUndefined();
+  const unsaved = vi.spyOn(f.client, "create").mockRejectedValueOnce(new Error("offline"));
+  await appendOwnerTurn({ ...f.client, create }, f.id, DEMO_WEBID, "/remember I like jam", f.now);
+  await expect(f.runtime.pass()).rejects.toThrow("offline");
+  unsaved.mockRestore();
+  await f.runtime.pass();
+  expect(await f.asked("jam")).toBeDefined();
   await f.pod.fetch(f.client.paths.agentIntroduction, { method: "DELETE" });
   await appendOwnerTurn(f.client, f.id, DEMO_WEBID, "/remember I like cake", f.now);
   await expect(f.runtime.pass()).rejects.toThrow("no identity");

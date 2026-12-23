@@ -225,9 +225,12 @@ export function createDemoRuntime({
       readMemories(client, session.webId, verifier),
     ]);
     return loadedRecords(memories)
-      .filter((memory) => memory.approved && memoryUse(mandate, [memory]) === "allowed")
       .toReversed()
-      .flatMap(({ memory }) => (memory ? [memory.fact] : []));
+      .flatMap((kept) =>
+        kept.approved && kept.memory && memoryUse(mandate, [kept]) === "allowed"
+          ? [kept.memory.fact]
+          : [],
+      );
   }
   const exists = async (container: string, url: string) =>
     (await client.list(container)).some((member) => member.url === url);
