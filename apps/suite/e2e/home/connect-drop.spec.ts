@@ -7,6 +7,7 @@ import {
   NETFLIX_CSV,
   PLAIN_SAMPLES,
   POCKET_CSV,
+  zipOf,
 } from "../../../../packages/pod-connectors/test/export-samples";
 import { seedDemoSession } from "../demo-session";
 
@@ -42,7 +43,8 @@ const answer = (page: Page) => page.locator(".hm-connect-recognised h2");
 
 test("a dropped Netflix file is recognised, added and shown in Media", async ({ page }) => {
   await drop(page, Buffer.from(NETFLIX_CSV));
-  await expect(answer(page)).toHaveText("This looks like your Netflix viewing history");
+  // Only the columns speak for it, so this is a question.
+  await expect(answer(page)).toHaveText("Is this your Netflix viewing history?");
   await expect(answer(page)).toBeFocused();
   await accessible(page);
   await page.getByRole("button", { name: "Add to my pod" }).click();
@@ -105,6 +107,74 @@ test("a dropped bank statement goes into a Money account, once", async ({ page }
   await expect(
     page.getByRole("heading", { name: "You already have everything in this file" }),
   ).toBeVisible();
+});
+
+test("statements from a bank we don't know are checked with the person, then added to one account", async ({
+  page,
+}) => {
+  const month = (...rows: string[]) => `Date;Description;Amount;Currency\n${rows.join("\n")}\n`;
+  await drop(
+    page,
+    Buffer.from(
+      zipOf({
+        "january.csv": month("13/01/2026;Coffee;-2,50;GBP", "13/01/2026;Coffee;-2,50;GBP"),
+        "february.csv": month("03/02/2026;Rent;-1.050,00;GBP"),
+      }),
+    ),
+  );
+  await expect(answer(page)).toHaveText("This looks like a bank statement");
+  await expect(page.getByText("february.csv and january.csv")).toBeVisible();
+  await page.getByRole("button", { name: "Add to my pod" }).click();
+  await expect(page.getByRole("heading", { name: "Your bank statements" })).toBeFocused();
+  const dates = page.getByRole("group", { name: "Which is right for the dates in february.csv?" });
+  await expect(dates).toBeVisible();
+  await page.getByRole("button", { name: "Add transactions" }).click();
+  await expect(dates.getByRole("alert")).toHaveText("Choose which dates are right.");
+  await accessible(page);
+  await dates.getByLabel("03/02/2026 is 3 February 2026").check();
+  await expect(page.getByRole("row", { name: "3 February 2026 Rent −£1,050.00" })).toBeVisible();
+  await expect(page.getByRole("row", { name: "13 January 2026 Coffee −£2.50" })).toHaveCount(2);
+  await expect(page.getByLabel("Account in Money").nth(1).locator("option:checked")).toHaveText(
+    "Same as february.csv",
+  );
+  await accessible(page);
+  await page.getByRole("button", { name: "Add 3 transactions" }).click();
+  await expect(page.getByRole("heading", { name: "Added 3 items to Money" })).toBeFocused();
+});
+
+test("a second Letterboxd file asks before anything goes, and sample data keeps away", async ({
+  page,
+}) => {
+  const films = (...names: string[]) => ({
+    name: "letterboxd.zip",
+    mimeType: "application/zip",
+    buffer: Buffer.from(
+      zipOf({
+        "watchlist.csv": `Date,Name,Year,Letterboxd URI\n${names
+          .map((name) => `2026-01-02,${name},2020,https://boxd.it/${name.toLowerCase()}`)
+          .join("\n")}\n`,
+      }),
+    ),
+  });
+  const picker = page.getByLabel(/Drop your Letterboxd file here/);
+  await page.goto("/connect/letterboxd");
+  await picker.setInputFiles(films("Harbour", "Lanterns"));
+  await expect(page.getByRole("heading", { name: /^Added 2 items/ })).toBeVisible();
+  await page.getByRole("button", { name: "Add another file" }).click();
+  await expect(page.getByText("See an example with sample data")).toHaveCount(0);
+  await picker.setInputFiles(films("Orchard"));
+  await expect(
+    page.getByRole("heading", { name: "Keep what you already have from Letterboxd?" }),
+  ).toBeFocused();
+  await expect(
+    page.getByText(/2 items from Letterboxd that aren't in.*“Harbour” and “Lanterns”/),
+  ).toBeVisible();
+  await accessible(page);
+  await page.getByRole("button", { name: "Keep them" }).click();
+  await expect(page.getByRole("heading", { name: /^Added 1 item/ })).toBeFocused();
+  await page.goto("/home/media");
+  for (const film of ["Harbour", "Lanterns", "Orchard"])
+    await expect(page.getByText(film).first()).toBeVisible();
 });
 
 test("dropped Pocket links become bookmarks", async ({ page }) => {

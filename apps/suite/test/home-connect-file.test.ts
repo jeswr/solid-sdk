@@ -671,6 +671,36 @@ describe("a ZIP with several files", () => {
 });
 
 describe("a statement from a bank we don't know", () => {
+  it("joins the account of an earlier file once that one can be read", async () => {
+    const month = (...rows: string[]) => `Date,Description,Amount,Currency\n${rows.join("\n")}\n`;
+    const { host } = await mount(h(ConnectFlow, { service: "bank-statements" }));
+    await choose(
+      host,
+      file(
+        "s.zip",
+        zipOf({
+          "a.csv": month("03/02/2026,Rent,-1,GBP"),
+          "b.csv": month("13/01/2026,Tea,-1,GBP"),
+          "c.csv": month("14/01/2026,Pay,1,GBP"),
+        }),
+      ),
+    );
+    const accounts = () =>
+      [...host.querySelectorAll<HTMLSelectElement>('select[id$="-account"]')].map(
+        (select) => select.selectedOptions[0]?.textContent,
+      );
+    const settles = (expected: string[]) =>
+      vi.waitFor(async () => {
+        await act(() => {});
+        expect(accounts()).toEqual(expected);
+      });
+    await settles(["New account", "Same as b.csv"]);
+    // What the person chose stays theirs.
+    await set(host.querySelectorAll<HTMLSelectElement>('select[id$="-account"]')[1] ?? null, "new");
+    await click(host.querySelector('input[type="radio"]') as Element);
+    await settles(["New account", "Same as a.csv", "New account"]);
+  });
+
   const ready = (host: HTMLElement) =>
     vi.waitFor(async () => {
       await act(() => {});

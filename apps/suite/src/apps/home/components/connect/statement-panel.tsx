@@ -38,6 +38,8 @@ interface PartChoice {
   readonly name: string;
   readonly balance: string;
   readonly currency: string;
+  /** The person set something here, so a new suggestion never changes it. */
+  readonly touched?: boolean;
 }
 
 const day = new Intl.DateTimeFormat("en-GB", {
@@ -198,7 +200,10 @@ export function StatementPanel({
         state: "failed",
         message: connectorErrorCopy(undefined, "bank statement"),
       });
-    setChoices((current) => ({ ...firstChoices(placed, ready.accounts), ...current }));
+    setChoices((current) => ({
+      ...firstChoices(placed, ready.accounts),
+      ...Object.fromEntries(Object.entries(current).filter(([, { touched }]) => touched)),
+    }));
     setLoaded({ ...ready, files, placed });
   }
 
@@ -360,7 +365,7 @@ export function StatementPanel({
           onChange={(change) =>
             setChoices((current) => ({
               ...current,
-              [one.id]: { ...(current[one.id] as PartChoice), ...change },
+              [one.id]: { ...(current[one.id] as PartChoice), ...change, touched: true },
             }))
           }
         />

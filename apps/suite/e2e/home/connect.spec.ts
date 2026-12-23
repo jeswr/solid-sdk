@@ -152,7 +152,7 @@ test("Netflix accepts its CSV fixture, reports one malformed row and can retry a
   await accessible(page);
   await page.getByRole("button", { name: "Add another file" }).click();
   await page.getByLabel(/Drop your Netflix file here/).setInputFiles({
-    name: "empty.csv",
+    name: "NetflixViewingHistory (1).csv",
     mimeType: "text/csv",
     buffer: Buffer.from('Title,Date\n"unfinished'),
   });

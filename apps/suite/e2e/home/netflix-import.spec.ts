@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 
+import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { expect, test } from "@playwright/test";
 import { seedDemoSession } from "../demo-session";
@@ -10,7 +11,14 @@ test.beforeEach(({ page }) => seedDemoSession(page));
 test("Netflix imports both CSV rows into Home Media without duplicates after re-import", async ({
   page,
 }) => {
-  const fixture = fileURLToPath(new URL("./fixtures/netflix-viewing-history.csv", import.meta.url));
+  // Under the name Netflix gives it. Under any other name a title and a date are only a guess.
+  const fixture = {
+    name: "NetflixViewingHistory.csv",
+    mimeType: "text/csv",
+    buffer: await readFile(
+      fileURLToPath(new URL("./fixtures/netflix-viewing-history.csv", import.meta.url)),
+    ),
+  };
   const titles = ["The Garden", "A Quiet Weekend"];
   const hrefs: string[] = [];
   for (let run = 0; run < 2; run++) {
