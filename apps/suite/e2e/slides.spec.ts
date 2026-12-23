@@ -91,7 +91,9 @@ test("presenter view syncs notes and navigation between windows", async ({ page,
     presenter.getByRole("heading", { name: "Presenter view", exact: true }),
   ).toBeVisible();
   await expect(
-    presenter.getByText("Welcome everyone. Dana introduces the volunteers, then I start.", { exact: true }),
+    presenter.getByText("Welcome everyone. Dana introduces the volunteers, then I start.", {
+      exact: true,
+    }),
   ).toBeVisible();
   await presenter.getByRole("button", { name: "Next", exact: true }).click();
   await expect(page.getByRole("dialog", { name: "Presentation", exact: true })).toContainText(

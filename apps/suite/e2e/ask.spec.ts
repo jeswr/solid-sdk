@@ -31,7 +31,7 @@ test("asks the demo pod, follows citations and handles scoped empty retrieval ac
   await page.getByText("Which data was used", { exact: true }).click();
   await expect(page.getByText("Nothing left your browser.", { exact: false })).toBeVisible();
   await expect(
-    page.getByRole("link", { name: /Open raw resource: Passport renewal/ }),
+    page.getByRole("link", { name: /Open raw resource\s*: Passport renewal/ }),
   ).toHaveAttribute("href", /ask-sample-passport\.ttl#it$/);
   await expect(
     page
