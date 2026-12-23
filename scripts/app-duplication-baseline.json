@@ -40,8 +40,8 @@
       "locations": [
         {
           "file": "apps/pod-photos/src/pod/type-index.ts",
-          "startLine": 35,
-          "endLine": 53,
+          "startLine": 36,
+          "endLine": 54,
           "tokens": 123
         },
         {
@@ -584,8 +584,8 @@
         },
         {
           "file": "apps/pod-photos/src/pod/type-index.ts",
-          "startLine": 39,
-          "endLine": 57,
+          "startLine": 40,
+          "endLine": 58,
           "tokens": 125
         },
         {
@@ -931,8 +931,8 @@
         },
         {
           "file": "apps/pod-photos/src/photos/store.ts",
-          "startLine": 74,
-          "endLine": 109,
+          "startLine": 76,
+          "endLine": 111,
           "tokens": 142
         }
       ]
@@ -1218,8 +1218,8 @@
         },
         {
           "file": "apps/pod-photos/src/pod/type-index.ts",
-          "startLine": 35,
-          "endLine": 55,
+          "startLine": 36,
+          "endLine": 56,
           "tokens": 123
         },
         {
@@ -1385,8 +1385,8 @@
       "locations": [
         {
           "file": "apps/pod-photos/src/pod/type-index.ts",
-          "startLine": 94,
-          "endLine": 119,
+          "startLine": 95,
+          "endLine": 120,
           "tokens": 133
         },
         {
@@ -1553,8 +1553,8 @@
         },
         {
           "file": "apps/pod-photos/src/pod/type-index.ts",
-          "startLine": 35,
-          "endLine": 55,
+          "startLine": 36,
+          "endLine": 56,
           "tokens": 121
         },
         {
@@ -1959,8 +1959,8 @@
         },
         {
           "file": "apps/pod-photos/src/pod/type-index.ts",
-          "startLine": 39,
-          "endLine": 61,
+          "startLine": 40,
+          "endLine": 62,
           "tokens": 133
         },
         {
@@ -2985,8 +2985,8 @@
         },
         {
           "file": "apps/pod-photos/src/pod/type-index.ts",
-          "startLine": 38,
-          "endLine": 56,
+          "startLine": 39,
+          "endLine": 57,
           "tokens": 132
         },
         {
@@ -3411,23 +3411,6 @@
           "startLine": 32,
           "endLine": 49,
           "tokens": 125
-        }
-      ]
-    },
-    "d5cbeb1051c6558e7ac958142fc877dab42126a98c6029320e8a2e97e3646c84": {
-      "tokens": 160,
-      "locations": [
-        {
-          "file": "apps/pod-chat/src/type-index.ts",
-          "startLine": 165,
-          "endLine": 208,
-          "tokens": 160
-        },
-        {
-          "file": "apps/pod-photos/src/pod/type-index.ts",
-          "startLine": 171,
-          "endLine": 210,
-          "tokens": 160
         }
       ]
     },

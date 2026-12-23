@@ -1,9 +1,10 @@
 ---
 name: solid-mcp
-description: Use when implementing Solid MCP tools, portable pod data access, or stdio server integration.
+description: Use when implementing Solid MCP tools (including the everyday calendar, task, contact, note and link tools), portable pod data access, or stdio server integration.
 ---
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
 <!-- AUTHORED-BY Codex GPT-6 -->
+<!-- AUTHORED-BY Claude Opus 5.6 -->
 
 # Solid MCP
 
@@ -24,6 +25,29 @@ can overwrite existing data, including replacing an ACL with an owner-only one. 
 test/annotations.test.ts when adding a tool. Keep the
 solid_* aliases for v0.2, with the same schema, result and write enforcement as their
 pod_list/pod_read/pod_write/search names. No new tools belong to MCP-01.
+## Everyday tools (src/everyday)
+
+createEverydayTools registers first, so the model meets them first. Keep the set small and
+distinct; prefer an option on an existing tool to a new one. Rules for a tool there:
+- Read through `withAppReader`: it applies PodOutput, the shared-context exclusion, one deadline
+  and one resource budget. Never read from the PodPort directly, and never accept an id without
+  `itemUrl` followed by a check that the document is the expected kind.
+- Parse and build with the app's model package (solid-scheduling/events, solid-task-model,
+  solid-docs, solid-bookmark). If an app's logic has no package, leave the feature out rather
+  than copy it. Prove a new write by reading it back with the app's own library in
+  `apps/mcp-server/test/everyday.e2e.test.ts`.
+- Create only through `createDocument` (audience proof before and after, If-None-Match, removal if
+  the place became shared) and change only through `updateDocument` (If-Match, one re-read).
+  `ownerAudience` counts only the inherited rules that reach the new item, so a public front page
+  does not block saving; `verifyPrivateAcl`, used for shared context, stays stricter.
+- Return `jsonResult` with bounded lists, `truncated` and a `hint`. Pass pod text through
+  `line`/`block`/`htmlToText`, which remove control, bidi and tag characters. Hints and errors are
+  our own words: never put pod text in them except through `quoted`. `EverydayToolError` messages
+  reach the model; every other error becomes a fixed diagnostic.
+- Update the tables in test/annotations.test.ts and test/server.test.ts, both packaging manifests,
+  `etc/`, README, `serverInstructions`, the consent page (`apps/mcp-server/src/consent.ts`) and the
+  suite's Settings > Assistants page.
+
 Shared-context tools (decisions/0004) live in context-tools.ts and register beside the pod
 tools. context_read takes no arguments. Discover SharedContext only through the configured
 owner WebID's PRIVATE Type Index (including preferences-file links), using pod-type-index

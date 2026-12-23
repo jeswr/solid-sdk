@@ -1,0 +1,540 @@
+// AUTHORED-BY Claude Opus 5.6
+/** Task lists and tasks, on the shared task model and the Tasks app's own folders. */
+import {
+  buildTask,
+  buildTracker,
+  parseTask,
+  parseTracker,
+  Task,
+  type TaskData,
+  taskSubject,
+  trackerSubject,
+} from "@jeswr/solid-task-model";
+import { NS } from "@jeswr/suite-vocab";
+import { DataFactory, type Store } from "n3";
+import { z } from "zod";
+import { MemoryNode } from "../memory-context.js";
+import type { PodPort } from "../pod-port.js";
+import { defineTool, type PodTool, READ_HINTS } from "../tool.js";
+import { EverydayToolError } from "./error.js";
+import { type AppDocument, type AppReader, itemId, itemUrl, withAppReader } from "./reader.js";
+import {
+  ADD_HINTS,
+  hintField,
+  hintOf,
+  jsonResult,
+  limitField,
+  quoted,
+  truncatedField,
+} from "./result.js";
+import { block, fold, line, words } from "./text.js";
+import {
+  type Clock,
+  clock,
+  dayInput,
+  dayOf,
+  dayText,
+  instant,
+  isoLocal,
+  requireKnownZone,
+  resolveDay,
+  startOfDay,
+  timeInput,
+  timeZoneInput,
+  whenText,
+  ZONE_ASSUMED,
+} from "./time.js";
+import { ALLOW_SHARED, createDocument, updateDocument } from "./writer.js";
+
+const FOLDER = "tasks/projects/";
+const INBOX = "tasks/projects/inbox.ttl";
+const TRACKER_CLASS = `${NS.WF}Tracker`;
+/** Current and older spellings of the Tasks app's scheduling terms. */
+const SCHEDULING = [NS.SCHEDULING, "https://w3id.org/jeswr/sectors/scheduling#"];
+const OLD_TITLE = "http://purl.org/dc/elements/1.1/title";
+
+export interface TaskList {
+  url: string;
+  name: string;
+  tasks: string;
+  archived: boolean;
+}
+
+/** Every list the Tasks app shows: registered ones and those in its usual folder. */
+export async function readLists(pod: PodPort, reader: AppReader): Promise<TaskList[]> {
+  const [registered, usual] = await Promise.all([
+    reader.registrations(TRACKER_CLASS, true),
+    reader.files(new URL(FOLDER, pod.root).href),
+  ]);
+  const urls = new Set(usual.filter((url) => url.endsWith(".ttl")));
+  for (const entry of registered) {
+    if (entry.instance) urls.add(entry.instance);
+    if (entry.container)
+      for (const url of await reader.files(entry.container))
+        if (url.endsWith(".ttl")) urls.add(url);
+  }
+  const lists = await reader.each(urls, ({ url, dataset }) => {
+    const tracker = parseTracker(url, dataset);
+    if (!tracker) return undefined;
+    const tasks = tracker.stateStore && reader.allowed(tracker.stateStore);
+    if (!tasks?.endsWith("/")) return undefined;
+    const node = new MemoryNode(trackerSubject(url), dataset, DataFactory);
+    // Half-made and half-deleted lists, which the Tasks app is still cleaning up.
+    const state = [
+      ...node.terms(`${NS.SCHEDULING}initializationState`),
+      ...node.terms(`${NS.SCHEDULING}deletionState`),
+    ].map((term) => term.value);
+    if (state.includes("cleanup") || state.includes("pending")) return undefined;
+    return {
+      url,
+      name: line(tracker.title),
+      tasks,
+      archived: node.terms(`${NS.PROV}invalidatedAtTime`).size > 0,
+    };
+  });
+  return lists.sort((a, b) =>
+    itemId(pod, a.url) === INBOX
+      ? -1
+      : itemId(pod, b.url) === INBOX
+        ? 1
+        : a.name.localeCompare(b.name, "en"),
+  );
+}
+
+/** The date-only marker beside `wf:dateDue`, which makes a task due on a day, not at a time. */
+function dueDay(dataset: Store, url: string): string | undefined {
+  const node = new MemoryNode(taskSubject(url), dataset, DataFactory);
+  for (const base of SCHEDULING)
+    for (const term of node.terms(`${base}dueTime`))
+      if (term.termType === "Literal" && term.datatype.value === `${NS.XSD}date`) return term.value;
+  return undefined;
+}
+
+function setDue(
+  dataset: Store,
+  url: string,
+  due: { day: string; at: Date; timed: boolean } | undefined,
+): void {
+  const task = new Task(taskSubject(url), dataset, DataFactory);
+  const node = new MemoryNode(taskSubject(url), dataset, DataFactory);
+  for (const base of SCHEDULING) node.terms(`${base}dueTime`).clear();
+  task.dueDate = due?.at;
+  if (due && !due.timed)
+    node
+      .terms(`${NS.SCHEDULING}dueTime`)
+      .add(DataFactory.literal(due.day, DataFactory.namedNode(`${NS.XSD}date`)));
+}
+
+function schedulingLinks(dataset: Store, url: string, name: string): boolean {
+  const node = new MemoryNode(taskSubject(url), dataset, DataFactory);
+  return SCHEDULING.some((base) => node.terms(base + name).size > 0);
+}
+
+export const taskShape = z.object({
+  id: z.string(),
+  title: z.string(),
+  list: z.string().optional(),
+  done: z.boolean(),
+  due: z
+    .string()
+    .optional()
+    .describe("YYYY-MM-DD, or local time with offset when due at a set time."),
+  dueText: z.string().optional().describe("The due date in words."),
+  overdue: z.boolean().optional(),
+  priority: z.enum(["high", "medium", "low"]).optional(),
+  notes: z.string().optional(),
+  repeats: z.boolean().optional(),
+  subtaskOf: z.string().optional().describe("The id of the task this is a step of."),
+  completed: z.string().optional(),
+});
+export type TaskItem = z.output<typeof taskShape>;
+
+function describe(
+  pod: PodPort,
+  document: Pick<AppDocument, "url" | "dataset">,
+  data: TaskData,
+  list: string,
+  at: Clock,
+): TaskItem {
+  const { url, dataset } = document;
+  const day = data.dueDate && dueDay(dataset, url);
+  const date = data.dueDate && Number.isFinite(+data.dueDate) ? data.dueDate : undefined;
+  const done = data.state === "closed";
+  const parent = data.parent?.split("#")[0];
+  return {
+    id: itemId(pod, url),
+    title: line(data.title),
+    list: list || undefined,
+    done,
+    due: day ?? (date && isoLocal(date, at.timeZone)),
+    dueText: day ? dayText(day) : date && whenText(date, undefined, at.timeZone),
+    overdue:
+      !done && (day ? day < dayOf(at.now, at.timeZone) : date ? date < at.now : false)
+        ? true
+        : undefined,
+    priority: data.priority,
+    notes: block(data.description, 500),
+    repeats: schedulingLinks(dataset, url, "recurrence") || undefined,
+    subtaskOf: parent?.startsWith(pod.root) ? itemId(pod, parent) : undefined,
+    completed:
+      done && data.endedAt && Number.isFinite(+data.endedAt)
+        ? isoLocal(data.endedAt, at.timeZone)
+        : undefined,
+  };
+}
+
+/** The civil day a task is due on, for filtering and ordering. */
+export const dueOn = (task: TaskItem) => task.due?.slice(0, 10);
+
+const RANK = { high: 0, medium: 1, low: 2 };
+export function byUrgency(a: TaskItem, b: TaskItem): number {
+  const [x, y] = [a.due ?? "~", b.due ?? "~"];
+  return (
+    (x < y ? -1 : x > y ? 1 : 0) ||
+    (a.priority ? RANK[a.priority] : 3) - (b.priority ? RANK[b.priority] : 3) ||
+    a.title.localeCompare(b.title, "en")
+  );
+}
+
+export async function readTasks(
+  pod: PodPort,
+  reader: AppReader,
+  lists: readonly TaskList[],
+  at: Clock,
+): Promise<TaskItem[]> {
+  const files = await Promise.all(lists.map((list) => reader.files(list.tasks)));
+  const owner = new Map(
+    lists.flatMap((list, index) => (files[index] ?? []).map((url) => [url, list.name] as const)),
+  );
+  return reader.each(owner.keys(), (document) => {
+    const data = parseTask(document.url, document.dataset);
+    return data && describe(pod, document, data, owner.get(document.url) ?? "", at);
+  });
+}
+
+function findList(lists: readonly TaskList[], name: string): TaskList {
+  const wanted = fold(name);
+  const open = lists.filter((list) => !list.archived);
+  const strip = (value: string) => value.replace(/^(?:my|the) | list$/g, "");
+  const found =
+    open.find((list) => fold(list.name) === wanted) ??
+    open.find((list) => strip(fold(list.name)) === strip(wanted));
+  if (found) return found;
+  throw new EverydayToolError(
+    `There is no task list called ${quoted(name)}. ${
+      open.length
+        ? `The lists are: ${open.map((list) => quoted(list.name)).join(", ")}. Ask the person which one to use, or leave list out for the Inbox.`
+        : "This pod has no task lists yet. Leave list out to use the Inbox."
+    } New lists are made in the Tasks app.`,
+  );
+}
+
+const dueFields = {
+  due: dayInput.optional().describe('Due day: YYYY-MM-DD, "today" or "tomorrow".'),
+  dueTime: timeInput
+    .optional()
+    .describe("24-hour HH:MM, only if it is due at a set time that day."),
+  timeZone: timeZoneInput,
+};
+const priorityField = z.enum(["high", "medium", "low"]);
+
+function resolveDue(day: string, time: string | undefined, at: Clock) {
+  if (time || !/^\d/.test(day))
+    requireKnownZone(at, time ? "a time needs one to be right" : `it decides which day ${day} is`);
+  const date = resolveDay(day, at);
+  return {
+    day: date,
+    // An all-day task is stored as local midnight, as the Tasks app stores it.
+    at: time ? instant(date, time, at.timeZone) : startOfDay(date, at.timeZone),
+    timed: time !== undefined,
+  };
+}
+
+export function taskTools(
+  pod: PodPort,
+  readOnly: boolean,
+  defaultZone: string | undefined,
+): PodTool[] {
+  return [
+    defineTool(
+      {
+        name: "tasks_list",
+        aliases: [],
+        title: "See tasks",
+        readOnly: true,
+        annotations: READ_HINTS,
+        description:
+          "List the person's tasks and to-do lists, most urgent first. Open tasks unless status says otherwise. For what is due by Friday, including anything overdue, pass dueBy. For a shopping list or another named list, pass list. Also use it to find a task's id before tasks_update.",
+        inputSchema: z.object({
+          list: z.string().max(200).optional().describe('Only this list, by name: "Shopping".'),
+          status: z.enum(["open", "done", "all"]).default("open"),
+          dueBy: dayInput
+            .optional()
+            .describe("Only tasks due on or before this day, including overdue ones."),
+          dueFrom: dayInput
+            .optional()
+            .describe("With dueBy, leaves out tasks due before this day."),
+          query: z
+            .string()
+            .max(200)
+            .optional()
+            .describe("Only tasks whose title or notes contain these words."),
+          timeZone: timeZoneInput,
+          limit: limitField(50, 200),
+        }),
+        outputSchema: z.object({
+          today: z.string(),
+          timeZone: z.string(),
+          tasks: z.array(taskShape),
+          lists: z.array(z.string()),
+          truncated: truncatedField,
+          hint: hintField,
+        }),
+        async handler(input) {
+          const at = clock(input.timeZone, defaultZone);
+          const dueBy = input.dueBy && resolveDay(input.dueBy, at);
+          const dueFrom = input.dueFrom && resolveDay(input.dueFrom, at);
+          const query = words(input.query ?? "");
+          return withAppReader(pod, async (reader) => {
+            const lists = (await readLists(pod, reader)).filter((list) => !list.archived);
+            reader.requireSomeAccess();
+            const all = await readTasks(
+              pod,
+              reader,
+              input.list ? [findList(lists, input.list)] : lists,
+              at,
+            );
+            const tasks = all
+              .filter((task) => {
+                const due = dueOn(task);
+                const text = fold(`${task.title} ${task.notes ?? ""}`);
+                return (
+                  (input.status === "all" || task.done === (input.status === "done")) &&
+                  (!dueBy || (due !== undefined && due <= dueBy)) &&
+                  (!dueFrom || (due !== undefined && due >= dueFrom)) &&
+                  query.every((word) => text.includes(word))
+                );
+              })
+              .sort(
+                input.status === "done"
+                  ? (a, b) => (b.completed ?? "").localeCompare(a.completed ?? "")
+                  : byUrgency,
+              );
+            const shown = tasks.slice(0, input.limit);
+            const more = tasks.length - shown.length;
+            return jsonResult({
+              today: dayOf(at.now, at.timeZone),
+              timeZone: at.timeZone,
+              tasks: shown,
+              lists: lists.map((list) => list.name),
+              truncated: more > 0 || reader.incomplete,
+              hint: hintOf(
+                more > 0 &&
+                  `${more} more tasks are not shown. Narrow by list, dueBy or query, or raise limit (up to 200).`,
+                ...reader.hints(),
+                !at.known && ZONE_ASSUMED,
+              ),
+            });
+          });
+        },
+      },
+      readOnly,
+    ),
+    defineTool(
+      {
+        name: "tasks_add",
+        aliases: [],
+        title: "Add a task",
+        readOnly: false,
+        annotations: ADD_HINTS,
+        description:
+          'Add one task, or one item on a named list, where the person\'s Tasks app shows it. "Add milk to my shopping list" is {"title":"Milk","list":"Shopping"}; "remind me to call Sam tomorrow" is {"title":"Call Sam","due":"tomorrow","timeZone":"Europe/London"}. Without list it goes to the Inbox. Call it once for each item. It sets no alert. For an appointment at a set time, use calendar_add.',
+        inputSchema: z.object({
+          title: z.string().trim().min(1).max(500),
+          list: z
+            .string()
+            .max(200)
+            .optional()
+            .describe("Name of an existing list. Left out: the Inbox."),
+          ...dueFields,
+          notes: z.string().max(10_000).optional(),
+          priority: priorityField.optional(),
+          allowShared: z.boolean().optional().describe(ALLOW_SHARED),
+        }),
+        outputSchema: z.object({ added: taskShape, hint: hintField }),
+        async handler(input) {
+          const at = clock(input.timeZone, defaultZone);
+          if (input.dueTime && !input.due)
+            throw new EverydayToolError("dueTime needs due, the day it is due.");
+          const due = input.due ? resolveDue(input.due, input.dueTime, at) : undefined;
+          const lists = await withAppReader(pod, async (reader) => {
+            const found = await readLists(pod, reader);
+            reader.requireSomeAccess();
+            if (reader.incomplete)
+              throw new EverydayToolError(
+                "The pod took too long to list its task lists, so nothing was saved. Try again.",
+              );
+            return found;
+          });
+          const inbox = fold(input.list ?? "inbox") === "inbox";
+          let list = inbox
+            ? lists.find((entry) => itemId(pod, entry.url) === INBOX)
+            : findList(lists, input.list as string);
+          const now = new Date();
+          const created = !list;
+          if (!list) {
+            // The Tasks app finds this list at the same address and takes it over as its Inbox.
+            const url = new URL(INBOX, pod.root).href;
+            const tasks = `${url.slice(0, -4)}/`;
+            await createDocument(
+              pod,
+              url,
+              buildTracker(url, {
+                title: "Inbox",
+                stateStore: tasks,
+                groupMembers: pod.webId ? [pod.webId] : [],
+              }),
+              { place: "the new Inbox", listTool: "tasks_list", allowShared: input.allowShared },
+            );
+            list = { url, name: "Inbox", tasks, archived: false };
+          }
+          const url = new URL(`${crypto.randomUUID()}.ttl`, list.tasks).href;
+          const data: TaskData = {
+            title: input.title,
+            state: "open",
+            created: now,
+            modified: now,
+            project: trackerSubject(list.url),
+            ...(pod.webId ? { creator: pod.webId } : {}),
+            ...(input.notes?.trim() ? { description: input.notes.trim() } : {}),
+            ...(input.priority ? { priority: input.priority } : {}),
+            ...(due ? { dueDate: due.at } : {}),
+          };
+          const dataset = buildTask(url, data);
+          if (due) setDue(dataset, url, due);
+          await createDocument(pod, url, dataset, {
+            place: `the list ${quoted(list.name)}`,
+            listTool: "tasks_list",
+            allowShared: input.allowShared,
+          });
+          return jsonResult({
+            added: describe(pod, { url, dataset }, data, list.name, at),
+            hint: hintOf(created && "This pod had no Inbox yet, so one was created."),
+          });
+        },
+      },
+      readOnly,
+    ),
+    defineTool(
+      {
+        name: "tasks_update",
+        aliases: [],
+        title: "Change or complete a task",
+        readOnly: false,
+        annotations: {
+          readOnlyHint: false,
+          destructiveHint: true,
+          idempotentHint: true,
+          openWorldHint: true,
+        },
+        description:
+          'Tick off, reopen, rename, reschedule or annotate one task. Get its id from tasks_list first, and pass only what should change: {"id":"tasks/projects/inbox/….ttl","done":true}. notes replaces the task\'s notes. A repeating task can\'t be completed here. It can\'t delete a task or move it to another list.',
+        inputSchema: z.object({
+          id: z.string().max(2000).describe("The task's id, from tasks_list."),
+          done: z.boolean().optional().describe("true completes the task, false reopens it."),
+          title: z.string().trim().min(1).max(500).optional(),
+          due: z
+            .union([dayInput, z.literal("none")])
+            .optional()
+            .describe('New due day: YYYY-MM-DD, "today", "tomorrow", or "none" to remove it.'),
+          dueTime: dueFields.dueTime,
+          timeZone: timeZoneInput,
+          notes: z.string().max(10_000).optional(),
+          priority: z.union([priorityField, z.literal("none")]).optional(),
+        }),
+        outputSchema: z.object({ updated: taskShape }),
+        async handler(input) {
+          const at = clock(input.timeZone, defaultZone);
+          const { done, title, due, dueTime, notes, priority } = input;
+          if ([done, title, due, notes, priority].every((value) => value === undefined))
+            throw new EverydayToolError(
+              dueTime
+                ? "dueTime needs due, the day it is due."
+                : "Say what to change: done, title, due, notes or priority.",
+            );
+          if (dueTime && (!due || due === "none"))
+            throw new EverydayToolError("dueTime needs due, the day it is due.");
+          const when = due && due !== "none" ? resolveDue(due, dueTime, at) : undefined;
+          const url = itemUrl(pod, input.id, "tasks_list");
+          const { document, data } = await updateDocument(
+            pod,
+            url,
+            {
+              listTool: "tasks_list",
+              missing: "There is no such task any more. Use tasks_list to find its current id.",
+            },
+            (document) => {
+              const { dataset } = document;
+              const task = new Task(taskSubject(document.url), dataset, DataFactory);
+              const before = parseTask(document.url, dataset);
+              if (!before)
+                throw new EverydayToolError("That id is not a task. Use an id from tasks_list.");
+              const repeats = schedulingLinks(dataset, document.url, "recurrence");
+              if (done && before.state === "open") {
+                if (repeats)
+                  throw new EverydayToolError(
+                    "This task repeats, and completing it has to schedule the next one, which only the Tasks app can do. Ask the person to tick it off there.",
+                  );
+                task.state = "closed";
+              } else if (done === false && before.state === "closed") task.state = "open";
+              if (title !== undefined) {
+                task.title = title;
+                // Older clients read this spelling, and must not keep showing the previous title.
+                const old = new MemoryNode(taskSubject(document.url), dataset, DataFactory).terms(
+                  OLD_TITLE,
+                );
+                if (old.size) {
+                  old.clear();
+                  old.add(DataFactory.literal(title));
+                }
+              }
+              if (due === "none") {
+                if (repeats || schedulingLinks(dataset, document.url, "hasReminder"))
+                  throw new EverydayToolError(
+                    "This task repeats or has a reminder, which need its due date. Change the date instead, or ask the person to edit it in the Tasks app.",
+                  );
+                setDue(dataset, document.url, undefined);
+              } else if (when) setDue(dataset, document.url, when);
+              if (notes !== undefined) task.description = notes.trim() || undefined;
+              if (priority !== undefined)
+                task.priority = priority === "none" ? undefined : priority;
+              task.modified = new Date();
+              const data = parseTask(document.url, dataset);
+              if (!data)
+                throw new EverydayToolError(
+                  "This task holds something that can't be changed here. Ask the person to edit it in the Tasks app.",
+                );
+              return { document, data };
+            },
+          );
+          const list = await listName(pod, data.project);
+          return jsonResult({ updated: describe(pod, document, data, list, at) });
+        },
+      },
+      readOnly,
+    ),
+  ];
+}
+
+/** The name of the list a changed task is on; the change is saved whether or not this works. */
+async function listName(pod: PodPort, project: string | undefined): Promise<string> {
+  if (!project) return "";
+  try {
+    return await withAppReader(pod, async (reader) => {
+      const document = await reader.document(project.split("#")[0] as string);
+      return line(document && parseTracker(document.url, document.dataset)?.title);
+    });
+  } catch {
+    return "";
+  }
+}

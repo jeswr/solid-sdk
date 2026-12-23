@@ -82,9 +82,9 @@ it("shows connection identity, policy, unreadable notice and history, with match
   expect(view.host.textContent).toContain("Name given by the app");
   expect(view.host.textContent).toContain(record.client);
   expect(view.host.textContent).toContain("Read only");
-  expect(view.host.textContent).toContain("Owner policy");
-  expect(view.host.textContent).toContain("2 connection records couldn't be read.");
-  expect(view.host.textContent).toContain("Showing the first 100 connection records.");
+  expect(view.host.textContent).toContain("Follows your pod's rules");
+  expect(view.host.textContent).toContain("2 connections couldn't be read.");
+  expect(view.host.textContent).toContain("Showing the first 100 connections.");
   expect(view.host.textContent).toContain("Previously connected");
   expect(view.host.textContent).toContain("Disconnected on 2026-11-02");
   expect(view.host.textContent).toContain("Expired");
@@ -173,8 +173,8 @@ it("labels mandates, connections without purposes and unknown purposes", async (
   });
   const view = await mount(h(ConnectedAssistants, { session: session() }));
   const items = [...view.host.querySelectorAll("li")].map((item) => item.textContent);
-  expect(items[0]).toContain("Mandate · Other purpose");
-  expect(items[1]).toContain("Owner policy");
+  expect(items[0]).toContain("Only what you agreed · Other purpose");
+  expect(items[1]).toContain("Follows your pod's rules");
   expect(items[1]).not.toContain(" · ");
 });
 it("closes the dialog with Escape when idle but keeps it open while disconnecting", async () => {

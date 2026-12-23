@@ -423,7 +423,11 @@ describe("OAuth composition", () => {
     const consent = await f.consent();
     expect(consent.html).not.toContain("<script>");
     expect(consent.html).toContain("&lt;script&gt;");
-    expect(consent.html).toContain("read only");
+    expect(consent.html).toContain("Read your calendar, tasks, contacts, notes and saved links");
+    expect(consent.html).toContain(
+      "Add, change or remove your events, tasks, notes, links or files",
+    );
+    expect(consent.html).not.toContain("Add calendar events");
     expect(consent.html).not.toContain("pod-code");
     const second = await createApp(f.options);
     const response = await second(

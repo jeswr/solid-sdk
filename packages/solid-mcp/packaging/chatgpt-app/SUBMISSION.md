@@ -20,7 +20,8 @@ OpenAI requirements and account eligibility before proceeding.
   reviewer instructions through the eventual approved submission channel, never
   store credentials in this descriptor or repository.
 - Decide whether writes are needed. Start read-only; document each enabled
-  write (`pod_write`/`solid_write`, `memory_remember`, `memory_forget`, `chat_save`).
+  write (`calendar_add`, `tasks_add`, `tasks_update`, `notes_add`, `bookmarks_add`,
+  `pod_write`/`solid_write`, `memory_remember`, `memory_forget`, `chat_save`).
 
 ## Developer mode connector setup (later, manual)
 

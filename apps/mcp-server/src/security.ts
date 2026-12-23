@@ -1,11 +1,30 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
-import { timingSafeEqual } from "node:crypto";
+import { createHash, timingSafeEqual } from "node:crypto";
+
+/** The one style sheet the pages use; the policy names its hash, so no other style can run. */
+const STYLE = `:root{color-scheme:light dark;font:1rem/1.55 system-ui,sans-serif}
+body{margin:0;padding:2rem 1.25rem;overflow-wrap:anywhere}
+main{max-width:34rem;margin:auto}
+h1{font-size:1.6rem;line-height:1.25;margin:0 0 1rem}
+h2{font-size:1.05rem;margin:1.5rem 0 .5rem}
+ul{margin:0;padding-inline-start:1.25rem}
+li+li{margin-top:.35rem}
+form{margin:1.5rem 0}
+label{display:block;font-weight:600;margin-bottom:.35rem}
+input:not([type=hidden]){box-sizing:border-box;width:100%;min-height:2.75rem;padding:.5rem .75rem;font:inherit;border:1px solid GrayText;border-radius:.5rem}
+#webid-help{margin:.5rem 0 1rem;font-size:.9rem}
+button,main>p>a:only-child{display:inline-block;min-height:2.75rem;box-sizing:border-box;padding:.55rem 1.25rem;margin:0 .75rem .5rem 0;font:inherit;font-weight:600;text-decoration:none;border:1px solid light-dark(#1d4ed8,#93b4ff);border-radius:.5rem;background:Canvas;color:light-dark(#1d4ed8,#93b4ff);cursor:pointer}
+button:first-of-type,main>p>a:only-child{background:light-dark(#1d4ed8,#93b4ff);color:light-dark(#fff,#0b1533)}
+:focus-visible{outline:3px solid light-dark(#1d4ed8,#93b4ff);outline-offset:2px}
+details{font-size:.9rem}
+summary{cursor:pointer;padding:.5rem 0}`;
+const STYLE_HASH = createHash("sha256").update(STYLE).digest("base64");
 
 export function secureResponse(response: Response): Response {
   response.headers.set("Cache-Control", "no-store");
   response.headers.set(
     "Content-Security-Policy",
-    "default-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+    `default-src 'none'; style-src 'sha256-${STYLE_HASH}'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'`,
   );
   response.headers.set("X-Content-Type-Options", "nosniff");
   response.headers.set("X-Frame-Options", "DENY");
@@ -32,7 +51,7 @@ export function escapeHtml(value: string): string {
 
 export function page(title: string, content: string): Response {
   return new Response(
-    `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${escapeHtml(title)}</title></head><body><main><h1>${escapeHtml(title)}</h1>${content}</main></body></html>`,
+    `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><meta name="robots" content="noindex"><title>${escapeHtml(title)}</title><style>${STYLE}</style></head><body><main><h1>${escapeHtml(title)}</h1>${content}</main></body></html>`,
     { headers: { "content-type": "text/html; charset=utf-8" } },
   );
 }

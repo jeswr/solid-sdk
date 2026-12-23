@@ -4,15 +4,6 @@
 // AUTHORED-BY Claude Fable 5.2
 import { parseRdf } from "@jeswr/fetch-rdf";
 import { serialize } from "@jeswr/rdf-serialize";
-import {
-  buildCalendarDocument,
-  buildCalendarEventFields,
-  CalendarDocumentView,
-  CalendarEventView,
-  isCalendarDocument,
-  isCalendarEvent,
-  parseCalendarDocument,
-} from "@jeswr/solid-scheduling";
 import { canonicalize, LEGACY_NAMESPACES, NS } from "@jeswr/suite-vocab";
 import type { BlankNode, DatasetCore, Quad_Object, Term } from "@rdfjs/types";
 import {
@@ -29,6 +20,15 @@ import {
 } from "@rdfjs/wrapper";
 import { DataFactory, type Store } from "n3";
 import {
+  buildCalendarDocument,
+  buildCalendarEventFields,
+  CalendarDocumentView,
+  CalendarEventView,
+  isCalendarDocument,
+  isCalendarEvent,
+  parseCalendarDocument,
+} from "../suite-calendar.js";
+import {
   type Calendar,
   type CalendarDate,
   type CalendarEvent,
@@ -36,7 +36,7 @@ import {
   type Reminder,
   WEEKDAYS,
   type Weekday,
-} from "./types";
+} from "./types.js";
 import {
   httpIri,
   validateCalendar,
@@ -44,7 +44,7 @@ import {
   validateReminder,
   validateRule,
   validateTimeZone,
-} from "./validation";
+} from "./validation.js";
 
 export { NS } from "@jeswr/suite-vocab";
 export const CALENDAR_CLASS = `${NS.SCHEDULING}Calendar`;

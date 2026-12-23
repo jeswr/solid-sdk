@@ -78,61 +78,107 @@ export async function verifyContextAcl(
 }
 
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6 (shared ACL lookup, audience of a new item)
+/** `url`'s own ACL, or the nearest ancestor's it inherits; a word when that cannot be known. */
+async function effectiveAcl(
+  pod: PodPort,
+  url: string,
+): Promise<{ dataset: Store; target: string } | "public" | "unverifiable"> {
+  if (!pod.head) return "unverifiable";
+  let target = url;
+  for (;;) {
+    const metadata = await pod.head(target);
+    if (metadata.aclError || metadata.acr?.length || !metadata.acl) return "unverifiable";
+    // WAC-Allow describes the resource itself. On an ancestor it reports that folder's own
+    // access, not what `url` inherits from its default rules, so only `url`'s counts (r4 L7).
+    if (target === url && metadata.wacAllow !== undefined) {
+      const permissions = parseWacAllow(metadata.wacAllow);
+      if (!permissions) return "unverifiable";
+      if (permissions.public.length) return "public";
+    }
+    let acl: string;
+    try {
+      acl = await discoverWacAcl({ root: pod.root, head: async () => metadata }, target);
+    } catch {
+      return "unverifiable";
+    }
+    try {
+      return { dataset: (await aclDataset(pod, acl)).dataset, target };
+    } catch (error) {
+      if (status(error) !== 404 || target === pod.root) return "unverifiable";
+      target = requirePodScopedUrl(
+        { podRoot: pod.root },
+        new URL(target.endsWith("/") ? "../" : ".", target).href,
+      );
+    }
+  }
+}
+
 /**
  * True only when `url`'s effective WAC ACL (its own, or the nearest ancestor's it inherits)
  * names the owner alone in every rule, for every mode (sst-3aca). Any public permission in
  * `url`'s own `WAC-Allow`, ACP, a missing or unreadable ACL, or a rule for anyone else is false.
  */
 export async function verifyPrivateAcl(pod: PodPort, url: string, owner: string): Promise<boolean> {
-  if (!pod.head || !owner) return false;
-  let target = url;
-  for (;;) {
-    const metadata = await pod.head(target);
-    if (metadata.aclError || metadata.acr?.length || !metadata.acl) return false;
-    // WAC-Allow describes the resource itself. On an ancestor it reports that folder's own
-    // access, not what `url` inherits from its default rules, so only `url`'s counts (r4 L7).
-    if (target === url && metadata.wacAllow !== undefined) {
-      const permissions = parseWacAllow(metadata.wacAllow);
-      if (!permissions || permissions.public.length) return false;
-    }
-    let acl: string;
-    try {
-      acl = await discoverWacAcl({ root: pod.root, head: async () => metadata }, target);
-    } catch {
-      return false;
-    }
-    let dataset: Store;
-    try {
-      dataset = (await aclDataset(pod, acl)).dataset;
-    } catch (error) {
-      if (status(error) !== 404 || target === pod.root) return false;
-      target = requirePodScopedUrl(
-        { podRoot: pod.root },
-        new URL(target.endsWith("/") ? "../" : ".", target).href,
-      );
-      continue;
-    }
-    try {
-      validatePrivateAcl(dataset, target, owner, target !== url);
-      return true;
-    } catch {
-      return false;
-    }
+  if (!owner) return false;
+  const found = await effectiveAcl(pod, url);
+  if (typeof found === "string") return false;
+  try {
+    validatePrivateAcl(found.dataset, found.target, owner, found.target !== url);
+    return true;
+  } catch {
+    return false;
   }
+}
+
+/**
+ * Who can reach a new item at `url`, judged as the Suite's own check judges it: an inherited
+ * ACL counts only through its `acl:default` rules, so a public rule on the pod's front page
+ * alone does not make everything below it shared.
+ * - `private`: every rule that applies names the owner alone.
+ * - `shared`: a rule that applies names someone else, a group, an origin or the public.
+ * - `unverifiable`: ACP, a missing, unreadable or malformed ACL, or no owner or HEAD support.
+ */
+export async function ownerAudience(
+  pod: PodPort,
+  url: string,
+  owner: string,
+): Promise<"private" | "shared" | "unverifiable"> {
+  if (!owner) return "unverifiable";
+  const found = await effectiveAcl(pod, url);
+  if (found === "public") return "shared";
+  if (found === "unverifiable") return found;
+  const inherited = found.target !== url;
+  const applies = inherited ? ["default", "defaultForNew"] : ["accessTo"];
+  for (const subject of found.dataset.getSubjects(null, null, null)) {
+    const rule = new MemoryNode(subject, found.dataset, df);
+    if (applies.some((name) => rule.terms(ACL + name).size) && namesOthers(rule, owner))
+      return "shared";
+  }
+  try {
+    // Also requires at least one rule that applies, and a document about this item alone.
+    validateOwnerOnlyWacAcl(found.dataset, found.target, owner, inherited);
+    return "private";
+  } catch {
+    return "unverifiable";
+  }
+}
+
+const ACL = "http://www.w3.org/ns/auth/acl#";
+
+function namesOthers(rule: MemoryNode, owner: string): boolean {
+  return (
+    ["agentClass", "agentGroup", "origin"].some((name) => rule.terms(ACL + name).size > 0) ||
+    [...rule.terms(`${ACL}agent`)].some((term) => term.value !== owner)
+  );
 }
 
 /** Setup needs exclusive reads as well as exclusive mutation authority. */
 function validatePrivateAcl(dataset: Store, target: string, owner: string, inherit: boolean): void {
   validateOwnerOnlyWacAcl(dataset, target, owner, inherit);
-  const acl = "http://www.w3.org/ns/auth/acl#";
-  for (const subject of dataset.getSubjects(null, null, null)) {
-    const rule = new MemoryNode(subject, dataset, df);
-    if (
-      ["agentClass", "agentGroup", "origin"].some((name) => rule.terms(acl + name).size) ||
-      [...rule.terms(`${acl}agent`)].some((term) => term.value !== owner)
-    )
+  for (const subject of dataset.getSubjects(null, null, null))
+    if (namesOthers(new MemoryNode(subject, dataset, df), owner))
       throw new Error("Shared ACL audience");
-  }
 }
 
 /** Same typed owner-only ACL writer as NanopubStore, with conditional replacement only. */

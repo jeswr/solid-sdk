@@ -1,5 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+
+import { durationMilliseconds } from "@jeswr/solid-scheduling/events";
 import { type SuiteToken, tokens } from "@jeswr/suite-ui/tokens";
 import { type MonthCell, monthGrid } from "../lib/layout";
 import type {
@@ -9,7 +11,6 @@ import type {
   Reminder,
   StoredItem,
 } from "../lib/model";
-import { durationMilliseconds } from "../lib/model/validation";
 
 export const VIEWS = ["month", "week", "day", "agenda"] as const;
 export type CalendarView = (typeof VIEWS)[number];

@@ -179,6 +179,7 @@ export function registerPodTools(server: McpServer, tools: readonly PodTool[]): 
           description:
             tool.description + (name === tool.name ? "" : ` Deprecated alias; use ${tool.name}.`),
           inputSchema: tool.inputSchema,
+          ...(tool.outputSchema ? { outputSchema: tool.outputSchema } : {}),
           annotations: tool.annotations,
         },
         tool.handler,

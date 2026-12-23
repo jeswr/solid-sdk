@@ -19,7 +19,7 @@ test("assistant setup and personal-data reads", async ({ page }, info) => {
   if (BASELINED.has(info.project.name))
     await expect(page).toHaveScreenshot("settings-assistants.png", { fullPage: true });
   await page.getByRole("tab", { name: "ChatGPT", exact: true }).click();
-  await expect(page.getByRole("tabpanel")).toContainText("Developer mode needs a paid plan");
+  await expect(page.getByRole("tabpanel")).toContainText("Add custom MCP server");
   if (BASELINED.has(info.project.name))
     await expect(page).toHaveScreenshot("settings-assistants-chatgpt.png", { fullPage: true });
   const report = await new AxeBuilder({ page }).analyze();
