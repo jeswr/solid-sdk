@@ -44,6 +44,7 @@ export function PlanDialog({ record, onClose }: { record: RecipeRecord; onClose:
                 <li key={day}>
                   <Button
                     variant="ghost"
+                    disabled={!!subject && subject === subjectOf(record)}
                     onClick={() => {
                       actions.arrange(week, { [name]: recipeSubject(record.url) }, () =>
                         toast.success(`${record.data.name} is planned for ${longDay(day)}`),
@@ -52,7 +53,13 @@ export function PlanDialog({ record, onClose }: { record: RecipeRecord; onClose:
                     }}
                   >
                     <span>{day === today ? "Today" : shortDay(day)}</span>
-                    <small>{subject ? `Replaces ${current ?? "a deleted recipe"}` : "Free"}</small>
+                    <small>
+                      {!subject
+                        ? "Free"
+                        : subject === subjectOf(record)
+                          ? "Already planned"
+                          : `Replaces ${current ?? "a deleted recipe"}`}
+                    </small>
                   </Button>
                 </li>,
               ];

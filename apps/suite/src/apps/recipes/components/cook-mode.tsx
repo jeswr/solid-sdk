@@ -195,13 +195,6 @@ export function CookMode({
                 <p ref={heading} tabIndex={-1} className="recipes-cook-text">
                   {convertTemperatures(step.text, units)}
                 </p>
-                {needed.length > 0 && (
-                  <ul className="recipes-cook-needed" aria-label="For this step">
-                    {needed.map((index) => (
-                      <li key={index}>{lines[index]}</li>
-                    ))}
-                  </ul>
-                )}
                 {waits.length > 0 && (
                   <div className="recipes-cook-waits">
                     {waits.map((wait) => {
@@ -231,6 +224,13 @@ export function CookMode({
                       );
                     })}
                   </div>
+                )}
+                {needed.length > 0 && (
+                  <ul className="recipes-cook-needed" aria-label="For this step">
+                    {needed.map((index) => (
+                      <li key={index}>{lines[index]}</li>
+                    ))}
+                  </ul>
                 )}
               </>
             ) : (

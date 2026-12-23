@@ -111,7 +111,9 @@ export function RecipeForm({
           <SheetDescription>
             {unsaved
               ? "Check it over, then save it to your recipes."
-              : "Only the name is needed. You can add the rest later."}
+              : initial
+                ? "Your changes are saved when you choose Save recipe."
+                : "Only the name is needed. You can add the rest later."}
           </SheetDescription>
         </SheetHeader>
         <form

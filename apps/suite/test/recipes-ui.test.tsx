@@ -187,6 +187,27 @@ it("keeps servings, ticked ingredients and the step after a favourite write and 
   expect(document.body.textContent).toContain("Step 1 of 2");
 });
 
+// The card of a recipe that was still being saved used to crash the page: its temporary address
+// can't go in a link.
+it("shows a new recipe in the box while it is being saved, then opens it", async () => {
+  const store = setup();
+  let finish: (value: RecipeRecord) => void = () => {};
+  store.create.mockReturnValue(
+    new Promise((resolve) => {
+      finish = resolve;
+    }),
+  );
+  await currentState.refresh();
+  const view = await mount(h(RecipesApp));
+  await act(async () => currentState.save({ ...data, name: "Toast" }));
+  expect(button(view.host, "Toast").getAttribute("href")).toBe("/recipes");
+  await act(async () =>
+    finish({ ...record, url: `${record.url}2`, data: { ...data, name: "Toast" } }),
+  );
+  await click(button(view.host, "Toast"));
+  expect(view.host.querySelector("h1")?.textContent).toBe("Toast");
+});
+
 it("starts and stops several timers from the words of a step", async () => {
   const steps = ["Simmer for 20 minutes, then rest for 5 minutes."];
   setup([{ ...record, data: { ...data, instructions: steps } }]);

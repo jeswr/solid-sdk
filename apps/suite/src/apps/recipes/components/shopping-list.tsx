@@ -160,7 +160,9 @@ export function ShoppingList({
       ) : (
         <div className="recipes-shopping">
           <section aria-labelledby="shopping-meals" className="recipes-shopping-meals">
-            <h2 id="shopping-meals">{only ? "For" : "Meals"}</h2>
+            <h2 id="shopping-meals" tabIndex={-1}>
+              {only ? "For" : "Meals"}
+            </h2>
             <ul>
               {meals.map(({ key, day, recipe, factor, included }) => (
                 <li key={key} data-off={!included || undefined}>
@@ -212,6 +214,19 @@ export function ShoppingList({
             ) : (
               <p className="recipes-muted recipes-no-print" role="status">
                 {left.length ? `${count(left.length)} to get` : "You have everything"}
+                {!only && (
+                  <Button
+                    variant="link"
+                    className="recipes-choose-meals"
+                    onClick={() => {
+                      const heading = document.getElementById("shopping-meals");
+                      heading?.scrollIntoView({ block: "start" });
+                      heading?.focus({ preventScroll: true });
+                    }}
+                  >
+                    Choose meals
+                  </Button>
+                )}
                 {left.length < items.length && (
                   <Button
                     variant="link"

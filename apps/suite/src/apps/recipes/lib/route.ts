@@ -69,7 +69,8 @@ export function routeHref(route: RecipesRoute): string {
     if (value) params.set(key, value);
   };
   set("view", route.view !== "box" && route.view);
-  set("recipe", route.recipe && encodeRef(route.recipe));
+  // A recipe that is still being saved has only a temporary address, which nobody can open.
+  set("recipe", !!route.recipe?.startsWith("http") && encodeRef(route.recipe));
   set("cook", route.cook && "1");
   set("x", route.factor !== 1 && String(Number(route.factor.toFixed(4))));
   set("week", route.week);
