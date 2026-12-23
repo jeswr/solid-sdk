@@ -1366,3 +1366,27 @@ describe("whiteboard edge cases", () => {
     expect(objectUrl).not.toHaveBeenCalled();
   });
 });
+
+// AUTHORED-BY Claude Opus 5.6
+it.each([
+  "solid",
+  "lws",
+] as const)("never saves to or deletes the canvas of another board on %s", async (protocol) => {
+  const { repository, storage } = await fixture(protocol);
+  const first = await repository.create("First", scene());
+  const second = await repository.create("Second", emptyScene());
+  const { etag } = await storage.head(first.descriptor);
+  await storage.write(
+    first.descriptor,
+    await descriptor(first.descriptor, { ...first.metadata, sceneDocument: second.blob }),
+    { contentType: "text/turtle", ifMatch: etag as string },
+  );
+  const opened = await repository.read(first.descriptor);
+  await expect(repository.save(opened, scene())).rejects.toThrow("isn't its own");
+  await repository.remove(opened);
+  await expect(repository.read(first.descriptor)).rejects.toThrow();
+  const kept = await repository.read(second.descriptor);
+  expect(kept.scene.elements).toEqual([]);
+  // The other board is unaffected.
+  await repository.save(kept, scene());
+});
