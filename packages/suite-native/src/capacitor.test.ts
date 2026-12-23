@@ -2,7 +2,10 @@
 // AUTHORED-BY Claude Opus 5.5
 import { expect, test, vi } from "vitest";
 
-vi.mock("@capacitor/core", () => ({ registerPlugin: (name: string) => ({ pluginName: name }) }));
+vi.mock("@capacitor/core", () => ({
+  registerPlugin: (name: string) => ({ pluginName: name }),
+  SystemBars: { pluginName: "SystemBars" },
+}));
 
 test("registers the native plugins by their native names", async () => {
   const bindings = await import("./capacitor.js");
@@ -13,6 +16,8 @@ test("registers the native plugins by their native names", async () => {
   expect(bindings.filesPlugin).toEqual({ pluginName: "SuiteFiles" });
   expect(bindings.pushPlugin).toEqual({ pluginName: "SuitePush" });
   expect(bindings.sharePlugin).toEqual({ pluginName: "Share" });
+  expect(bindings.appPlugin).toEqual({ pluginName: "App" });
+  expect(bindings.systemBarsPlugin).toEqual({ pluginName: "SystemBars" });
 });
 
 test("warns that plugin proxies must never be resolved from a promise (sst-swjn)", async () => {

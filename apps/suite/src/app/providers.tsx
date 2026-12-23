@@ -15,6 +15,7 @@ import { SuiteI18nProvider } from "@/shell/i18n";
 import { LegacyProvider } from "@/shell/legacy/provider";
 import type { SuiteEnv } from "@/shell/lib/env";
 import { NotificationsProvider } from "@/shell/notifications/provider";
+import { PhoneChrome } from "@/shell/phone/phone-chrome";
 import { NativePushProvider } from "@/shell/push/provider";
 import { ShellSearchProvider } from "@/shell/search/search-context";
 import { AccountsProvider } from "@/shell/session/accounts-provider";
@@ -55,7 +56,12 @@ export function Providers({
             <Suspense>
               <NativeShareLaunch />
             </Suspense>
-            {process.env.NEXT_PUBLIC_SUITE_TARGET === "native" ? <NativePreviewCleanup /> : null}
+            {process.env.NEXT_PUBLIC_SUITE_TARGET === "native" ? (
+              <>
+                <NativePreviewCleanup />
+                <PhoneChrome />
+              </>
+            ) : null}
             <OutboxSessionProvider>
               <PreferencesProvider>
                 <SuiteI18nProvider>
