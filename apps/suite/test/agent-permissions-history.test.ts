@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 import { defaultMandate } from "@jeswr/agent-mandate/issue";
 import { afterEach, expect, it, vi } from "vitest";
 import * as device from "../src/apps/agent/components/approval-key-setup-sheet";
@@ -47,7 +48,7 @@ it("keeps current permissions and the Stop control usable when history cannot lo
     (button) => button.textContent === "Stop using these permissions",
   );
   expect(stop?.disabled).toBe(false);
-  expect(view.host.textContent).toContain("Give your agent permissions");
+  expect(view.host.textContent).toContain("What it may do now");
   expect(view.host.textContent).not.toContain("Couldn't read your permissions");
   await view.unmount();
 });

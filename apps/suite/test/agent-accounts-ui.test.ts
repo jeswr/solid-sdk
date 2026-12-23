@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.6
 import type { Account, ChannelCapability } from "@jeswr/agent-model";
 import { exampleRecords } from "@jeswr/agent-model/testing";
 import { afterEach, expect, it, vi } from "vitest";
@@ -68,7 +69,7 @@ async function screen(accounts = [account], descriptors = [descriptor], id?: str
   return mount(h(AccountsScreen, id ? { id } : {}));
 }
 
-it("groups cards by channel, renders local provider logos, state labels and safe conflict guidance", async () => {
+it("puts working accounts first, then broken ones, then those it could connect", async () => {
   const accounts = (["none", "setup-required", "connected", "error", "disabled"] as const).map(
     (bindingState, i) => ({
       ...account,
@@ -79,9 +80,20 @@ it("groups cards by channel, renders local provider logos, state labels and safe
   );
   const view = await screen(accounts);
   expect([...view.host.querySelectorAll("h2")].map((heading) => heading.textContent)).toEqual([
-    "Email",
-    "Matrix",
+    "Connected",
+    "Accounts you could connect",
   ]);
+  const inOrder = [...view.host.querySelectorAll("[data-agent-account]")].map(
+    (row) => row.textContent ?? "",
+  );
+  for (const [index, state] of [
+    "Connected, not checked yet",
+    "Your agent can't get in",
+    "Not connected",
+    "Not finished connecting",
+    "Disconnected",
+  ].entries())
+    expect(inOrder[index]).toContain(state);
   expect(view.host.querySelectorAll("[data-agent-account]")).toHaveLength(5);
   expect([...view.host.querySelectorAll("img")].map((img) => img.getAttribute("src"))).toEqual([
     ...Array(4).fill("/agent/providers/google.svg"),
@@ -89,19 +101,15 @@ it("groups cards by channel, renders local provider logos, state labels and safe
   ]);
   for (const label of [
     "Personal mail",
-    "Example",
-    "Not set up",
-    "Setup required",
-    "Connected",
-    "Error",
-    "Disabled",
-    "Two different handles recorded — pick one",
+    "Two different addresses are saved for this account.",
     "Only you can make this choice.",
+    "Connect the account again to fix this.",
   ])
     expect(view.host.textContent).toContain(label);
-  expect(view.host.querySelectorAll('[role="switch"][aria-checked="false"]')).toHaveLength(20);
-  expect(view.host.querySelectorAll('[role="switch"][disabled]')).toHaveLength(5);
-  expect(view.host.textContent).toContain("Last ingest: Not recorded");
+  // Switches only where they do something: the one account that works.
+  expect(view.host.querySelectorAll('[role="switch"][aria-checked="false"]')).toHaveLength(4);
+  expect(view.host.querySelectorAll('[role="switch"][disabled]')).toHaveLength(1);
+  expect(view.host.textContent).not.toContain(account.channelHandleHash);
   expect(account.inventory?.identityConflicts).toHaveLength(1);
   await view.unmount();
 });
@@ -127,18 +135,17 @@ it("renders only this account's granted scopes and plain-language capabilities",
   const scopeDetails = view.host.querySelector(".agent-scopes")?.closest("details");
   expect(scopeDetails?.open).toBe(false);
   expect(scopeDetails?.querySelector("summary")?.textContent).toBe("Technical details");
-  expect(view.host.querySelector("table")?.textContent).toContain("Can carry structured dataYes");
-  expect(view.host.querySelector("table")?.textContent).toContain("End-to-end encryptedNo");
-  expect(view.host.textContent).not.toContain("Last ingest: Not recorded");
+  expect(view.host.textContent).toContain("Can carry event and other detailsYes");
+  expect(view.host.textContent).toContain("Private from the service itselfNo");
   await view.unmount();
 });
 
 it("distinguishes no granted scopes from scopes the daemon has not recorded", async () => {
   const empty = await screen([account], [{ ...descriptor, grantedScopes: [] }], "mail");
-  expect(empty.host.textContent).toContain("No scopes granted.");
+  expect(empty.host.textContent).toContain("Access granted by the serviceNone");
   await empty.unmount();
   const missing = await screen([account], [], "mail");
-  expect(missing.host.textContent).toContain("No scopes recorded by the agent.");
-  expect(missing.host.textContent).toContain("No capabilities recorded for this account.");
+  expect(missing.host.textContent).toContain("Access granted by the serviceYour agent hasn't said");
+  expect(missing.host.textContent).toContain("Your agent fills this in");
   await missing.unmount();
 });

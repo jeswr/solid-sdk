@@ -212,12 +212,17 @@ describe("message parts", () => {
   it("attaches triage to its source message and keeps HTML alternatives inert", async () => {
     const pod = createDemoPod({ root: DEMO_ROOT, seed: await buildDemoSeed(Date.now()) });
     const message = loadedRecords(await readInbox(clientFor(pod.fetch), "gmail")).find(
-      (m) => m.subject === "Calendar invitation",
+      (m) => m.subject === "Helpers' meeting before the open day",
     );
     expect(message?.triage?.primary).toBe("meeting");
     expect(message?.identityStatus).toBe("unverified");
     expect(await structuredCards(message?.structuredPart ?? [])).toMatchObject([
-      { kind: "calendar", title: "Project catch-up", location: "Meeting room", model: false },
+      {
+        kind: "calendar",
+        title: "Helpers' meeting",
+        location: "Little Lantern garden",
+        model: false,
+      },
     ]);
     expect(message?.structuredPart).toHaveLength(2);
   });
