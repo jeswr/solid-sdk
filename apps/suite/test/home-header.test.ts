@@ -2,18 +2,17 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { HomeHeader, type HomeHeaderProps } from "../src/apps/home/components/home-header";
+import { HomeHeader, HomePod, type HomePodProps } from "../src/apps/home/components/home-header";
 
-const base: HomeHeaderProps = {
-  displayName: "Alice Wilder",
+const base: HomePodProps = {
   items: [],
   used: 1024,
   status: "ready",
   now: Date.parse("2026-11-01T09:00:00Z"),
   onRetry: () => {},
 };
-const render = (props: Partial<HomeHeaderProps> = {}) =>
-  renderToStaticMarkup(createElement(HomeHeader, { ...base, ...props }));
+const render = (props: Partial<HomePodProps> = {}) =>
+  renderToStaticMarkup(createElement(HomePod, { ...base, ...props }));
 
 describe("Home header access seam", () => {
   it("settles unavailable access and storage usage without a misleading total or perpetual loading", () => {
@@ -49,6 +48,10 @@ describe("Home header access seam", () => {
       hour: "numeric",
       minute: "2-digit",
     });
+    const render = (props: { offline?: boolean; asOf?: number }) =>
+      renderToStaticMarkup(
+        createElement(HomeHeader, { displayName: "Alice Wilder", now: base.now, ...props }),
+      );
     expect(render({ offline: true, asOf })).toContain(
       `You&#x27;re offline. This is your pod as of ${time}.`,
     );

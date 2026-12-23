@@ -53,9 +53,9 @@ afterEach(() => vi.restoreAllMocks());
 it("Home shows the latest five with real links and the shared page filters and removes", async () => {
   const card = await mount(h(SharedCard));
   expect(card.host.querySelectorAll("li")).toHaveLength(5);
-  expect(card.host.querySelector("li p")?.textContent).toMatch(/^https:\/\/bob.example/);
-  expect(card.host.textContent).toContain("Sender (unverified): bob.example");
-  expect(card.host.textContent).toContain("Editor (unverified)");
+  expect(card.host.querySelector("li p")?.textContent).toMatch(/^bob\.example · /);
+  expect(card.host.textContent).toContain("from bob.example");
+  expect(card.host.textContent).toContain("They haven't been checked.");
   expect(card.host.querySelector('a[href="/shared"]')?.textContent).toBe("View all shared items");
   await card.unmount();
   const view = await mount(h(SharedPage));
@@ -234,9 +234,9 @@ it("Home flags a claimed sender on a different pod and previews the resource", a
     },
   ];
   const view = await mount(h(SharedCard));
-  expect(view.host.querySelector("li p")?.textContent).toMatch(/^https:\/\/bob.example/);
-  expect(view.host.textContent).toContain("Sender (unverified): evil.example");
-  expect(view.host.textContent).toContain("from another pod");
+  expect(view.host.querySelector("li p")?.textContent).toMatch(/^bob\.example · /);
+  expect(view.host.textContent).toContain("from evil.example");
+  expect(view.host.textContent).toContain("on another pod");
   expect(view.host.querySelector('li a[href^="/drive/p/"]')).not.toBeNull();
   await view.unmount();
 });

@@ -22,6 +22,7 @@ import { usePathname, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { StartSomethingNew } from "@/components/templates/start-something-new";
 import { SharedCard } from "@/lib/shared/shared-card";
+import { AppHeading } from "@/shell/app-frame";
 import { domainItemKey, nameFromUrl } from "../lib/model/discovery";
 import "@/lib/shared/shared.css";
 import { encodeRef } from "../../../lib/refs";
@@ -29,6 +30,7 @@ import { DOMAINS, UNCATEGORISED, visibleDomains } from "../lib/model/domains";
 import { useHomeCaps } from "../state/caps";
 import { useConnectors } from "../state/connectors";
 import {
+  asOfTime,
   connectedSources,
   connectorsForDomain,
   parseTypes,
@@ -43,7 +45,8 @@ import { DomainIcon } from "./domain-icon";
 import { DomainNavigation } from "./domain-navigation";
 import { useHomeSession } from "./home-app";
 import { HomeCard, HomeConnectionsContext } from "./home-card";
-import { HomeHeader } from "./home-header";
+import { HomeHeader, HomePod } from "./home-header";
+import { HomeToday } from "./home-today";
 import { AddManuallySheet } from "./item/add-manually-sheet";
 import { itemShortcut } from "./item/shortcuts";
 import { useItemActions } from "./item/use-item-actions";
@@ -91,6 +94,8 @@ export function HomePage({ domain }: { domain: string }) {
     fetch: session.fetch,
   });
   const domainLabel = labels.domain(entry);
+  // The landing page is about today; every other domain is just its own records.
+  const landing = domain === "personal";
   const sections = sectionsFor(entry, found.items, selected, limit).map((section) => ({
     ...section,
     label: labels.type(section),
@@ -148,20 +153,28 @@ export function HomePage({ domain }: { domain: string }) {
       <span className="suite-sr-only" role="status" aria-live="polite" aria-atomic="true">
         {data.updated ? `Updated${"\u200b".repeat(data.updated % 2)}` : ""}
       </span>
-      <HomeHeader
-        displayName={session.displayName}
-        items={data.items}
-        used={data.used}
-        access={access}
-        status={data.status}
-        now={now}
-        offline={!online}
-        asOf={data.loadedAt}
-        onRetry={retry}
-      />
-      <HomeAgentPermissions />
-      <StartSomethingNew session={session} />
-      {domain === "personal" ? <SharedCard /> : null}
+      {landing ? (
+        <>
+          <HomeHeader
+            displayName={session.displayName}
+            now={now}
+            offline={!online}
+            asOf={data.loadedAt}
+          />
+          <HomeToday items={data.items} status={data.status} now={now} onRetry={retry} />
+          <SharedCard />
+          <StartSomethingNew session={session} />
+          <HomePod
+            items={data.items}
+            used={data.used}
+            access={access}
+            status={data.status}
+            now={now}
+            onRetry={retry}
+          />
+          <HomeAgentPermissions />
+        </>
+      ) : null}
       <DomainNavigation
         domains={visibleDomains(data.items)}
         active={entry.id}
@@ -169,16 +182,21 @@ export function HomePage({ domain }: { domain: string }) {
       />
       <section className="hm-domain-content" aria-labelledby="hm-domain-heading">
         <div className="hm-domain-heading">
-          <h2 id="hm-domain-heading">
+          <AppHeading id="hm-domain-heading" level={landing ? 2 : 1}>
             <DomainIcon name={entry.icon} size={24} />
-            {labels.domain(entry)}
-          </h2>
+            {domainLabel}
+          </AppHeading>
           {canAdd ? (
             <Button ref={addButton} variant="outline" onClick={openAdd} disabled={!online}>
               Add manually
             </Button>
           ) : null}
         </div>
+        {!landing && !online && data.loadedAt !== undefined ? (
+          <p className="hm-muted">
+            You're offline. This is your pod as of {asOfTime(data.loadedAt)}.
+          </p>
+        ) : null}
         {!online && data.items.length ? (
           <p className="hm-notice" role="status">
             Showing saved copies

@@ -38,47 +38,58 @@ export function SharedList({
     links[Math.min(removed.index, links.length - 1)]?.focus();
   }, [items, removed]);
   return (
-    <ul ref={list} className="shared-list" aria-label="Shared items">
-      {items.map((item, index) => (
-        <li key={item.url} className="shared-row">
-          <AppIcon app={item.app} size={32} decorative />
-          <div className="shared-details">
-            <Link href={sharedItemHref(item, storageUrl)} className="shared-name">
-              {rowName(item)}
-            </Link>
-            <p className="hm-muted">
-              {new URL(item.url).origin} · {appLabel(item.app)}
-              {item.sharedBy ? ` · Sender (unverified): ${sharedSender(item.sharedBy)}` : ""}
-              {item.fromAnotherPod ? " · from another pod" : ""}
-              {item.sharedAt && Number.isFinite(Date.parse(item.sharedAt)) ? (
-                <>
-                  {" "}
-                  ·{" "}
-                  <time dateTime={item.sharedAt}>
-                    {new Date(item.sharedAt).toLocaleDateString()}
-                  </time>
-                </>
-              ) : (
-                " · Date unknown"
-              )}
-            </p>
-          </div>
-          {item.role ? <Badge variant="secondary">{item.role} (unverified)</Badge> : null}
-          {remove ? (
-            <Button
-              variant="ghost"
-              size="sm"
-              aria-label={`Remove ${rowName(item)} from Shared with me`}
-              onClick={() => {
-                setRemoved({ index, url: item.url });
-                remove(item.url);
-              }}
-            >
-              Remove
-            </Button>
-          ) : null}
-        </li>
-      ))}
-    </ul>
+    <>
+      <ul ref={list} className="shared-list" aria-label="Shared items">
+        {items.map((item, index) => (
+          <li key={item.url} className="shared-row">
+            <AppIcon app={item.app} size={32} decorative />
+            <div className="shared-details">
+              <Link href={sharedItemHref(item, storageUrl)} className="shared-name">
+                {rowName(item)}
+              </Link>
+              <p className="hm-muted">
+                {new URL(item.url).host} · {appLabel(item.app)}
+                {item.sharedBy ? ` · from ${sharedSender(item.sharedBy)}` : ""}
+                {item.fromAnotherPod ? " · on another pod" : ""}
+                {item.sharedAt && Number.isFinite(Date.parse(item.sharedAt)) ? (
+                  <>
+                    {" "}
+                    ·{" "}
+                    <time dateTime={item.sharedAt}>
+                      {new Date(item.sharedAt).toLocaleDateString(undefined, {
+                        day: "numeric",
+                        month: "short",
+                        year: "numeric",
+                      })}
+                    </time>
+                  </>
+                ) : (
+                  " · Date unknown"
+                )}
+              </p>
+            </div>
+            {item.role ? <Badge variant="secondary">{item.role}</Badge> : null}
+            {remove ? (
+              <Button
+                variant="ghost"
+                size="sm"
+                aria-label={`Remove ${rowName(item)} from Shared with me`}
+                onClick={() => {
+                  setRemoved({ index, url: item.url });
+                  remove(item.url);
+                }}
+              >
+                Remove
+              </Button>
+            ) : null}
+          </li>
+        ))}
+      </ul>
+      {items.some((item) => item.sharedBy || item.role) ? (
+        <p className="hm-muted">
+          Senders and roles are what the sharer says. They haven't been checked.
+        </p>
+      ) : null}
+    </>
   );
 }
