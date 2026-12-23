@@ -143,7 +143,7 @@ async function submitCorrection() {
 it("renders the full sample on every knowledge tab, filters facts and shows evidence", async () => {
   const fetch = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("No requests allowed"));
   const view = await mount(h(KnowledgeView));
-  await until(() => expect(view.host.textContent).toContain("Fictional sample"));
+  await until(() => expect(view.host.textContent).toContain("Changes last for this visit."));
   for (const label of ["Overview", "Timeline", "Results", "Facts", "Notes"]) {
     await tab(label);
     expect(element('[role="tab"]', label).getAttribute("aria-selected")).toBe("true");
@@ -184,7 +184,7 @@ it("corrects all supported kinds and forgets a fact while retaining immutable hi
   fixture.small = true;
   const fetch = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("No requests allowed"));
   const view = await mount(h(KnowledgeView));
-  await until(() => expect(view.host.textContent).toContain("Fictional sample"));
+  await until(() => expect(view.host.textContent).toContain("Changes last for this visit."));
   await tab("Facts");
   await fill("hlt-knowledge-search", "Vitamin D deficiency");
   const initial = view.host.querySelector("[data-fact-id]");

@@ -17,13 +17,12 @@ import {
   LoadingSkeleton,
 } from "@jeswr/suite-ui";
 import { ChevronRight, Plus, ScanBarcode, Search, Star, TriangleAlert } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AppHeading } from "@/shell/app-frame";
 import { useConnectionState } from "@/shell/sync/connection-state";
 import {
   CARD_TYPES,
   type CardGroup,
-  type CardType,
   cardType,
   GROUP_LABELS,
   groupCounts,
@@ -43,7 +42,7 @@ import { cardRef, useOpenCard } from "./use-open-card";
 import { WalletUnsupported } from "./wallet-unsupported";
 
 /** Until a credential is checked, its dates are only what it says about itself. */
-const claimed = (item: WalletRecord) => !!item.credential || item.kind === "verifiable-credential";
+const claimed = (item: WalletRecord) => !!item.credential;
 const expiryLine = (item: WalletRecord, now: Date) => {
   const text = expiryText(item, now);
   return text && claimed(item)
@@ -58,8 +57,6 @@ export function WalletHome() {
   const selection = useOpenCard();
   const [query, setQuery] = useState("");
   const [group, setGroup] = useState<CardGroup | "all">("all");
-  const [form, setForm] = useState<{ item?: WalletRecord; type?: CardType }>();
-  const [showing, setShowing] = useState<string>();
   const [checks, setChecks] = useState<Record<string, CredentialCheck["state"]>>({});
   const [undo, setUndo] = useState<{ run: () => void; token: number }>();
   const now = new Date();
@@ -71,7 +68,12 @@ export function WalletHome() {
     .filter((item) => expiryAlert(item, now))
     .sort((a, b) => Number(a.expires) - Number(b.expires));
   const detail = items.find((item) => cardRef(item) === selection.ref);
-  const shown = items.find((item) => item.url === showing);
+  const { view } = selection;
+  // The form keeps the card as it was when opened: a change from elsewhere must meet a conflict on
+  // saving, not be overwritten, and a card deleted elsewhere must not take what was typed with it.
+  const editing = useRef<WalletRecord>(undefined);
+  editing.current = view === "edit" ? (editing.current ?? detail) : undefined;
+  const adding = view === "new" ? CARD_TYPES.find((type) => type.id === selection.type) : undefined;
   const online = connection === "online" || session.mode === "demo";
   const focusCard = (item: WalletRecord) => () =>
     [...document.querySelectorAll<HTMLElement>("[data-card]")]
@@ -125,7 +127,7 @@ export function WalletHome() {
             />
           </div>
         )}
-        <Button onClick={() => setForm({})} disabled={!online}>
+        <Button onClick={() => selection.open({ view: "new" })} disabled={!online}>
           <Plus aria-hidden="true" /> Add
         </Button>
       </header>
@@ -152,7 +154,11 @@ export function WalletHome() {
           <ul>
             {alerts.map((item) => (
               <li key={item.url}>
-                <button type="button" data-slot="wallet" onClick={() => selection.open(item)}>
+                <button
+                  type="button"
+                  data-slot="wallet"
+                  onClick={() => selection.open({ view: "card", card: item })}
+                >
                   <span>
                     <b>{item.name}</b>{" "}
                     {expiryLine(item, now)?.replace(/^\p{Lu}/u, (letter) => letter.toLowerCase())}
@@ -214,7 +220,7 @@ export function WalletHome() {
                   data-slot="wallet"
                   style={cardColour(type)}
                   disabled={!online}
-                  onClick={() => setForm({ type })}
+                  onClick={() => selection.open({ view: "new", type: type.id })}
                 >
                   <span className="wallet-picker-icon">
                     <CardIcon type={type} size={22} />
@@ -283,7 +289,7 @@ export function WalletHome() {
                       data-slot="wallet"
                       data-card={cardRef(item)}
                       disabled={item.url.startsWith("pending:")}
-                      onClick={() => selection.open(item)}
+                      onClick={() => selection.open({ view: "card", card: item })}
                     >
                       {item.name}
                     </button>
@@ -313,7 +319,7 @@ export function WalletHome() {
                         className="wallet-scan"
                         data-slot="wallet"
                         aria-label={`Show the barcode for ${item.name}`}
-                        onClick={() => setShowing(item.url)}
+                        onClick={() => selection.open({ view: "show", card: item })}
                       >
                         <ScanBarcode size={18} aria-hidden="true" /> Show
                       </button>
@@ -324,11 +330,6 @@ export function WalletHome() {
             );
           })}
         </div>
-      )}
-      {session.mode === "demo" && items.length > 0 && (
-        <p className="wallet-muted wallet-sample">
-          Sample cards for Alice Wilder, who is made up. None of them is real.
-        </p>
       )}
       <div role="status" aria-live="polite" className="wallet-sr">
         {snapshot.busy.length ? "Saving changes to your pod…" : ""}
@@ -349,19 +350,19 @@ export function WalletHome() {
           </Button>
         </div>
       )}
-      {form ? (
+      {view === "new" || editing.current ? (
         <ItemForm
-          key={form.item?.url ?? form.type?.id ?? "new"}
-          item={form.item}
-          type={form.type}
-          close={() => setForm(undefined)}
+          key={editing.current?.url ?? adding?.id ?? "new"}
+          item={editing.current}
+          type={adding}
+          close={selection.close}
         />
-      ) : shown ? (
+      ) : view === "show" && detail ? (
         <ShowMode
-          key={shown.url}
-          item={shown}
-          close={() => setShowing(undefined)}
-          focusCard={focusCard(shown)}
+          key={detail.url}
+          item={detail}
+          close={selection.close}
+          focusCard={focusCard(detail)}
         />
       ) : (
         detail && (
@@ -369,8 +370,8 @@ export function WalletHome() {
             key={detail.url}
             item={detail}
             close={selection.close}
-            edit={() => setForm({ item: detail })}
-            show={() => setShowing(detail.url)}
+            edit={() => selection.open({ view: "edit", card: detail })}
+            show={() => selection.open({ view: "show", card: detail })}
             onChecked={(result) =>
               setChecks((known) => ({ ...known, [detail.credential as string]: result }))
             }

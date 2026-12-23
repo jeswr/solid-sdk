@@ -15,6 +15,7 @@ import {
   robustSummary,
   rollingAverage,
   type Series,
+  separateDays,
   shiftDay,
   spearman,
   weekdayAggregation,
@@ -238,12 +239,12 @@ describe("robust statistics and correlations", () => {
     expect(spearman([], []).n).toBe(0);
   });
 });
-/** A rise with a slow wave on it, so that a pair still agrees once the rise is taken away. */
+/** A wave that still agrees with itself a day or two later. */
 const wave = (label: string, days = 60, sign = 1): Series => ({
   ...series(label, days),
   points: series(label, days).points.map((p, i) => ({
     ...p,
-    value: sign * (i + 10 * Math.sin(i / 3)),
+    value: sign * Math.sin(i * 1.1),
   })),
 });
 describe("findings", () => {
@@ -298,6 +299,45 @@ describe("findings", () => {
     );
     expect(insights(pair, { timeZone: "UTC" })).toEqual([]);
     expect(insights([series("A"), series("B")], { timeZone: "UTC" })).toEqual([]);
+  });
+  it("counts days that carry over into the next as fewer separate ones", () => {
+    const days = Array.from({ length: 60 }, (_, i) => shiftDay("2026-01-01", i));
+    const slow = days.map((_, i) => Math.sin(i / 8));
+    const quick = days.map((_, i) => (i % 2 ? 1 : -1));
+    expect(separateDays(days, slow, slow)).toBeLessThan(6);
+    expect(separateDays(days, slow, quick)).toBe(60);
+    expect(
+      separateDays(
+        days,
+        quick,
+        days.map(() => 0),
+      ),
+    ).toBe(60);
+    const alternate = days.map((_, i) => shiftDay("2026-01-01", i * 2));
+    expect(separateDays(alternate, slow, slow)).toBe(60);
+  });
+  it("rarely links unrelated measures, even ones that change slowly", () => {
+    let state = 1;
+    const noise = () => {
+      state = (state * 48271) % 2147483647;
+      return state / 2147483647 - 0.5;
+    };
+    const walk = (label: string, carried: number): Series => {
+      let value = 0;
+      return {
+        ...series(label, 120),
+        points: series(label, 120).points.map((p) => {
+          value = carried * value + noise();
+          return { ...p, value };
+        }),
+      };
+    };
+    for (const carried of [0, 0.7, 0.9]) {
+      let told = 0;
+      for (let run = 0; run < 100; run++)
+        told += insights([walk("A", carried), walk("B", carried)], { timeZone: "UTC" }).length;
+      expect(told).toBeLessThanOrEqual(8);
+    }
   });
   it("bounds how often chance alone gives a coefficient this strong", () => {
     expect(chanceBound(0.99, 3, 1)).toBe(1);

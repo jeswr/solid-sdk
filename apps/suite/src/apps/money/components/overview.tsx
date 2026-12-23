@@ -29,7 +29,7 @@ import {
 } from "../lib/data/figures";
 import { overview } from "../lib/data/overview";
 import { recurringPayments } from "../lib/data/recurring";
-import { reportCurrencies, reportRows } from "../lib/data/reports";
+import { presetPeriods, reportCurrencies, reportRows, skippedIn } from "../lib/data/reports";
 import { formatMoney, type Money, money as moneyOf } from "../lib/reports";
 import { useIncompleteFigures, useMoney } from "../state/money-context";
 import { useAddTransaction } from "./add-transaction";
@@ -38,7 +38,7 @@ import { CategoryIcon, categoryLook } from "./category-look";
 import { PaceChart, WorthChart } from "./charts";
 import { dayHeading, dayText, monthName, monthTitle, untilText } from "./format";
 import { AccountDialog, Amount, amountText, MoneySelect } from "./money-forms";
-import { IncompleteNotice, WithheldBalance } from "./money-states";
+import { IncompleteNotice, SkippedNotice, WithheldBalance } from "./money-states";
 import { TransactionList } from "./transaction-list";
 
 const ACCOUNT_ICONS = { savings: PiggyBank, "credit card": CreditCard, cash: Banknote };
@@ -164,11 +164,14 @@ function Spending({ currency }: { currency: string }) {
   const { transactions, categories, today } = useMoney();
   const month = today.slice(0, 7);
   const names = [monthName(month), monthName(shiftMonth(month, -1))] as const;
-  const pace = useMemo(() => {
+  const { pace, skipped } = useMemo(() => {
+    const left: string[] = [];
+    const rows = reportRows(transactions, categories, currency, false, left);
+    const count = skippedIn(left, transactions, presetPeriods("month", today).current);
     try {
-      return spendingPace(reportRows(transactions, categories, currency), currency, today);
+      return { pace: spendingPace(rows, currency, today), skipped: count };
     } catch {
-      return undefined;
+      return { pace: undefined, skipped: count };
     }
   }, [transactions, categories, currency, today]);
   const change = pace?.change.minor ?? 0;
@@ -186,6 +189,7 @@ function Spending({ currency }: { currency: string }) {
                 ? `The same as this point in ${names[1]}`
                 : `${text(size(pace.change))} ${change > 0 ? "more" : "less"} than this point in ${names[1]}`}
           </p>
+          <SkippedNotice count={skipped} currency={currency} period="this month" />
           <PaceChart pace={pace} currency={currency} today={today} names={names} />
         </>
       ) : (
@@ -348,7 +352,10 @@ export function OverviewScreen() {
       ),
     ) ?? [];
   const safe =
-    currency && calculate(() => safeToSpend(money.accounts, recurring, currency, money.today));
+    currency &&
+    calculate(() =>
+      safeToSpend(money.accounts, recurring, money.transactions, currency, money.today),
+    );
   return (
     <>
       <header className="mon-heading">

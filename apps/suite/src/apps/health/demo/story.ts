@@ -207,11 +207,11 @@ export function sampleMeasurements(base: string, now: Date): Measurement[] {
     add(
       ago,
       "heartRate",
-      Math.round(63.5 - (1 - ago / SAMPLE_DAYS) * 3 + (7 - sleep) * 1.4 + random.noise() * 1.2),
+      Math.round(65.5 - (1 - ago / SAMPLE_DAYS) * 5 + (7 - sleep) * 1.4 + random.noise() * 1.2),
       new Date(woke.getTime() + 15 * MINUTE),
     );
     const weighed = random.next() < 0.72 || ago === SAMPLE_DAYS;
-    const weight = 74.4 - (1 - ago / SAMPLE_DAYS) * 1.5 + random.noise() * 0.28;
+    const weight = 75.4 - (1 - ago / SAMPLE_DAYS) * 2.5 + random.noise() * 0.28;
     if (weighed)
       add(
         ago,

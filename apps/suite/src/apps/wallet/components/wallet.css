@@ -284,9 +284,6 @@
 .wallet-scan:hover {
   background: color-mix(in oklab, black 8%, white);
 }
-.wallet-sample {
-  margin-top: var(--space-6);
-}
 
 /* Sheets */
 .wallet-dialog[data-slot="dialog-content"] {

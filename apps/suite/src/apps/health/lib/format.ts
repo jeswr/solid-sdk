@@ -69,6 +69,19 @@ export function durationText(seconds: number): string {
   if (!hours) return `${rest} min`;
   return rest ? `${hours} h ${rest} min` : `${hours} h`;
 }
+/**
+ * A whole number as people type it, with or without the separators their own writing uses:
+ * "10,000", "10.000", "10 000" and "1,00,000" are all grouped digits. NaN for anything else.
+ */
+export function wholeNumber(text: string): number {
+  const typed = text.trim();
+  const grouped = /^\d{1,3}(?:[,.'’\s]\d{2,3})*[,.'’\s]\d{3}$/.test(typed);
+  const digits = grouped ? typed.replace(/\D/g, "") : typed;
+  return /^\d+$/.test(digits) ? Number(digits) : Number.NaN;
+}
+/** Whether hours reach a goal in hours. Both were divided from seconds, so compare those. */
+export const reachesHours = (hours: number, goal: number) =>
+  Math.round(hours * HOUR) >= Math.round(goal * HOUR);
 /** A reading in its stored unit, without the unit's name. Sleep always names its units. */
 export function valueText(kind: MetricKind, value: number): string {
   if (kind === "sleep") return durationText(value);

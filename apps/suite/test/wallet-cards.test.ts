@@ -16,7 +16,7 @@ import {
 } from "@/apps/wallet/lib/card-types";
 import { addYears, daysUntil, expiryAlert, expiryText, renewalDay } from "@/apps/wallet/lib/dates";
 import { addReminder, type ReminderSink, reminderTitle } from "@/apps/wallet/lib/reminder";
-import { verdict } from "@/apps/wallet/lib/verdict";
+import { trustLimit, verdict } from "@/apps/wallet/lib/verdict";
 
 const type = (id: string) => CARD_TYPES.find((entry) => entry.id === id) as CardType;
 const card = (data: Partial<WalletItemData>): WalletItemData => ({
@@ -165,6 +165,12 @@ it("only calls a completed, passing check good", () => {
     const { title, body, brief } = verdict(state);
     expect(`${title} ${body} ${brief}`).not.toMatch(/signed by|verified|unchanged|checked the/i);
   }
+});
+
+it("names who signed, whatever form their address takes", () => {
+  expect(trustLimit("https://college.example/issuer")).toContain("signed by college.example.");
+  expect(trustLimit("did:web:college.example:staff")).toContain("signed by college.example.");
+  expect(trustLimit("did:key:z6Mk")).toContain("an issuer without a web address");
 });
 
 type Sink = ReminderSink<{ tracker: { stateStore?: string } }>;

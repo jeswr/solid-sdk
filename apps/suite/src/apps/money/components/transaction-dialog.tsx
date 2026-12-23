@@ -14,8 +14,9 @@ import {
   addTransaction,
   categorised,
   createTransfer,
+  type DeletedTransaction,
   deleteTransaction,
-  transactionKey,
+  restoreTransaction,
   updateTransaction,
 } from "../lib/data/ledger";
 import { parseMoney } from "../lib/reports";
@@ -109,6 +110,7 @@ export function TransactionDialog({
     watch,
     setValue,
     setFocus,
+    setError,
     reset,
     formState: { errors, isSubmitting },
   } = useForm<Entry>({ resolver: zodResolver(schema) });
@@ -164,28 +166,44 @@ export function TransactionDialog({
     );
   const remove = async (row: Transaction) => {
     const others = (rows: Transaction[]) => rows.filter((other) => other.id !== row.id);
+    const result: { deleted?: DeletedTransaction | undefined } = {};
     const gone = await money.mutate(
-      () => deleteTransaction(money.session, row),
+      async () => {
+        result.deleted = await deleteTransaction(money.session, row);
+      },
       (snapshot) => ({ ...snapshot, transactions: others(snapshot.transactions) }),
     );
     if (!gone) return;
-    const { id: _, ...value } = row;
+    const { deleted } = result;
     toast.success(`Deleted “${titleOf(row)}”`, {
       duration: 8000,
-      action: {
-        label: "Undo",
-        // The key brings back the same record, so a link to it works again.
-        onClick: () =>
-          void latest.current.mutate(
-            () => addTransaction(latest.current.session, transactionKey(row.id), value),
-            (snapshot) => ({ ...snapshot, transactions: [...others(snapshot.transactions), row] }),
-          ),
-      },
+      // Nothing to bring back when it was already gone.
+      ...(deleted
+        ? {
+            action: {
+              label: "Undo",
+              // The same record comes back, so a link to it works again.
+              onClick: () =>
+                void latest.current.mutate(
+                  () => restoreTransaction(latest.current.session, deleted),
+                  (snapshot) => ({
+                    ...snapshot,
+                    transactions: [...others(snapshot.transactions), row],
+                  }),
+                ),
+            },
+          }
+        : {}),
     });
   };
   const submit = async (input: Entry) => {
-    const own = money.accounts.find((row) => row.id === input.account);
-    if (!own) return;
+    const chosen = money.accounts.find((row) => row.id === input.account);
+    // An edit stays in its own account and currency, also when that account can't be read.
+    const own = transaction ? { id: transaction.account, currency: transaction.currency } : chosen;
+    if (!own)
+      return setError("account", {
+        message: "Money can't read that account right now. Choose another one, or try again later.",
+      });
     const request = generation.current;
     operation.current ??= crypto.randomUUID();
     const key = operation.current;
@@ -193,9 +211,9 @@ export function TransactionDialog({
     let saved: boolean;
     if (input.kind === "transfer") {
       const to = others.find((row) => row.id === input.to);
-      if (!to) return;
+      if (!chosen || !to) return setError("to", { message: "Choose where it went" });
       saved = await money.mutate(() =>
-        createTransfer(money.session, key, own, to, input.date, input.amount),
+        createTransfer(money.session, key, chosen, to, input.date, input.amount),
       );
     } else {
       const value = {
@@ -283,7 +301,7 @@ export function TransactionDialog({
           ))}
         </fieldset>
         <label htmlFor={`${id}-amount`} className="mon-entry-amount">
-          Amount ({from?.currency ?? "GBP"})
+          Amount ({transaction?.currency ?? from?.currency ?? "GBP"})
           <Input
             id={`${id}-amount`}
             aria-describedby={errorId}

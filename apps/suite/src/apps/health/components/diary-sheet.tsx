@@ -102,6 +102,10 @@ export function DiarySheet({
   // The privacy refusal is already announced by the save toast with the same words (D3).
   const [failureAnnounced, setFailureAnnounced] = useState(false);
   const title = `${entry ? "Edit" : "Log"} ${kind}`;
+  // Logging the meal again takes it as it was saved, so not while this form says something else.
+  const typed = JSON.stringify([at, foods, ingredients, tags, note, exposed, suspected]);
+  const [asOpened] = useState(typed);
+  const changed = typed !== asOpened;
   const errorProps = (field: string) => ({
     "aria-invalid": !!errors[field],
     "aria-describedby": `hlt-diary-${field}-error`,
@@ -131,10 +135,22 @@ export function DiarySheet({
           {entry ? "Change or delete this diary entry." : "Add an entry to your diary."}
         </SheetDescription>
         {onRepeat && (
-          <Button variant="outline" className="hlt-start" onClick={onRepeat} disabled={saving}>
-            <RotateCw size={16} aria-hidden="true" />
-            Log this meal again now
-          </Button>
+          <div>
+            <Button
+              variant="outline"
+              onClick={onRepeat}
+              disabled={saving || changed}
+              aria-describedby={changed ? "hlt-diary-repeat-hint" : undefined}
+            >
+              <RotateCw size={16} aria-hidden="true" />
+              Log this meal again now
+            </Button>
+            {changed && (
+              <p id="hlt-diary-repeat-hint" className="hlt-muted hlt-small">
+                Save your changes first to log the meal again.
+              </p>
+            )}
+          </div>
         )}
         <form
           className="hlt-form"

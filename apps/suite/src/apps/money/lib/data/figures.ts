@@ -20,7 +20,7 @@ import type { AccountSummary } from "./accounts";
 import { incomeCategoryIds } from "./budget";
 import { resolveCategory } from "./categories";
 import type { RecurringPayment } from "./recurring";
-import { presetPeriods, storedMoney } from "./reports";
+import { presetPeriods, reportRows, storedMoney } from "./reports";
 
 const DAY = 86_400_000;
 const utc = (date: string) => new Date(`${date}T00:00:00Z`);
@@ -157,7 +157,8 @@ export function budgetTotals(budget: CurrencyBudget): BudgetTotals {
 
 /**
  * What each category usually costs a month: the mean of up to three whole months before
- * `month`, rounded up to a whole unit. The start of a first budget.
+ * `month`, rounded up to a whole unit. The start of a first budget. The month the records start
+ * in only counts as whole when they start in its first week.
  */
 export function usualSpending(
   rows: readonly ReportTransaction[],
@@ -166,11 +167,10 @@ export function usualSpending(
   month: string,
 ): { categoryId: string; amount: Money }[] {
   const income = incomeCategoryIds(categories);
-  const first = rows.reduce(
-    (min, row) => (row.date.slice(0, 7) < min ? row.date.slice(0, 7) : min),
-    month,
-  );
-  const months = [1, 2, 3].map((back) => shiftMonth(month, -back)).filter((key) => key >= first);
+  const since = rows.reduce((min, row) => (row.date < min ? row.date : min), `${month}-01`);
+  const months = [1, 2, 3]
+    .map((back) => shiftMonth(month, -back))
+    .filter((key) => since <= `${key}-07`);
   if (!months.length) return [];
   const unit = 10 ** (formatMoney(money(currency, 0)).split(".")[1]?.length ?? 0);
   const period = {
@@ -244,10 +244,57 @@ export interface SafeToSpend {
   readonly daily: Money;
 }
 
-/** What is left in everyday accounts once cards and the bills before payday are paid. */
+/** A payment to a card shows on the card within this many days, over a long weekend too. */
+const ARRIVES_WITHIN = 5;
+
+/**
+ * The regular payments that pay off a card kept here: of the latest three, at least two also
+ * arrived on a card, for the same amount within a few days. Statements don't link the two sides.
+ */
+function cardRepayments(
+  payments: readonly RecurringPayment[],
+  transactions: readonly Transaction[],
+  cards: ReadonlySet<string>,
+  currency: string,
+): Set<string> {
+  const latest = (payment: RecurringPayment) => payment.ids.slice(0, 3);
+  const sent = new Set(payments.flatMap(latest));
+  const amounts = (rows: Transaction[]) => reportRows(rows, [], currency);
+  const credits = amounts(
+    transactions.filter((row) => cards.has(row.account) && !row.amount.startsWith("-")),
+  );
+  const paid = new Map(
+    amounts(transactions.filter((row) => sent.has(row.id) && !cards.has(row.account))).map(
+      (row) => [row.id, row],
+    ),
+  );
+  return new Set(
+    payments
+      .filter((payment) => {
+        const rows = latest(payment).flatMap((id) => paid.get(id) ?? []);
+        const arrived = credits.filter((credit) =>
+          rows.some(
+            (row) =>
+              row.amount.minor === -credit.amount.minor &&
+              Math.abs(daysBetween(row.date, credit.date)) <= ARRIVES_WITHIN,
+          ),
+        );
+        return arrived.length >= 2;
+      })
+      .map((payment) => payment.key),
+  );
+}
+
+/**
+ * What is left in everyday accounts once cards and the bills before payday are paid. All that is
+ * owed on cards is taken off, so a regular payment to one of them is not a bill as well. One that
+ * can't be matched to a card here stays a bill, as the card may be one Money doesn't know. A bill
+ * due on a card counts too: it isn't in what the card owes yet.
+ */
 export function safeToSpend(
   accounts: readonly AccountSummary[],
   payments: readonly RecurringPayment[],
+  transactions: readonly Transaction[],
   currency: string,
   today: string,
 ): SafeToSpend | undefined {
@@ -259,20 +306,26 @@ export function safeToSpend(
     (sum, account) => addMoney(sum, storedMoney(currency, account.currentBalance)),
     zero,
   );
-  const cards = own
-    .filter((account) => account.type === "credit card")
+  const cardAccounts = own.filter((account) => account.type === "credit card");
+  const cards = cardAccounts
     .map((account) => storedMoney(currency, account.currentBalance))
     .filter((value) => value.minor < 0)
     .reduce(subtractMoney, zero);
   const ids = new Set(own.filter((a) => a.type !== "savings").map((account) => account.id));
+  const cardIds = new Set(cardAccounts.map((account) => account.id));
+  const known = payments.filter(
+    (payment) => payment.currency === currency && ids.has(payment.accountId),
+  );
+  const repayments = cardRepayments(known, transactions, cardIds, currency);
   const scheduled = upcomingPayments(
-    payments.filter((payment) => payment.currency === currency && ids.has(payment.accountId)),
+    known.filter((payment) => !repayments.has(payment.key)),
     today,
     shiftDays(today, 45),
   );
-  // The largest regular income is the pay; its next date after today ends the period.
+  // The largest regular income is the pay; its next date after today ends the period. Money
+  // arriving on a card pays it off.
   const pay = scheduled
-    .filter((item) => item.amount.minor > 0 && item.date > today)
+    .filter((item) => item.amount.minor > 0 && item.date > today && !cardIds.has(item.accountId))
     .sort((a, b) => b.amount.minor - a.amount.minor || a.date.localeCompare(b.date))[0];
   const until = pay?.date ?? `${shiftMonth(today.slice(0, 7), 1)}-01`;
   const bills = scheduled
@@ -406,11 +459,11 @@ export function worthHistory(
 
 /* ------------------------------------------------------------------------- transactions */
 
-/** The first line of a description; the rest is the person's note. */
+/** The first line of a description that says something; the rest is the person's note. */
 export const titleOf = (row: Pick<Transaction, "description">) =>
-  (row.description.split("\n")[0] as string).trim() || row.description.trim();
+  (row.description.trim().split("\n")[0] as string).trim();
 export const noteOf = (row: Pick<Transaction, "description">) =>
-  row.description.split("\n").slice(1).join("\n").trim();
+  row.description.trim().split("\n").slice(1).join("\n").trim();
 export const isTransfer = (row: Transaction) => Boolean(row.debitAccount || row.creditAccount);
 
 /** Rows by civil day, newest day first, keeping the order within a day. */

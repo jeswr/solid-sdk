@@ -21,7 +21,7 @@ import {
   type Range,
 } from "../model";
 import { type HealthStore, readShard } from "./metrics";
-import { type ClinicalRecord, scheduleFor } from "./records";
+import { type ClinicalRecord, canDelete, deleteRecord, scheduleFor } from "./records";
 
 export type { DoseOutcome, DoseRecord } from "../model";
 /** How far back the medication pages look. */
@@ -120,6 +120,25 @@ export async function logDoses(
 export async function removeDose(store: HealthStore, dose: DoseRecord): Promise<void> {
   await change(store, dose.iri.split("#")[0] as string, (document) => dropDose(document, dose.iri));
 }
+/**
+ * Deletes a record and, for a medication, every dose logged for it. The doses go first, so a
+ * failure part of the way leaves the medication in the list to try again; nothing is touched when
+ * the record changed since it was opened.
+ */
+export async function deleteForGood(store: HealthStore, record: ClinicalRecord): Promise<void> {
+  if (record.kind === "medications" && canDelete(store, record)) {
+    const stored = await readShard(store, record.iri.split("#")[0] as string);
+    if (stored && stored.etag !== record.etag) throw new HealthIoError(412, "delete");
+    const months = (await store.listing("doses/")).filter((url) => /\/\d{4}-\d\d\.ttl$/.test(url));
+    for (const path of months)
+      await change(store, path, (document) => {
+        const own = doses(document).filter((dose) => dose.statement === record.iri);
+        for (const dose of own) dropDose(document, dose.iri);
+        return own.length > 0;
+      });
+  }
+  await deleteRecord(store, record);
+}
 /** The product a medication record names, so a logged dose names the same one. */
 export async function medicationOf(store: HealthStore, record: ClinicalRecord) {
   const { document } = await store.read(record.iri.split("#")[0] as string);
@@ -143,13 +162,15 @@ function dueTimes(record: ClinicalRecord, start: Date, end: Date): Date[] {
       record.timeZone,
     ).map((dose) => new Date(dose.scheduledAt));
   } catch {
-    // A record another app wrote with a zone or date the scheduler can't use has no due times.
+    // Only a record another app wrote with a zone or date nobody can follow gets here. Its screens
+    // say so (`followsSchedule`); the other medications are unaffected.
     return [];
   }
 }
 /**
  * The doses due in [start, end) and what became of each. A dose logged before its time of day was
- * changed still counts for that day.
+ * changed still counts for that day. The days before the schedule itself changed followed one that
+ * is no longer known, so only a dose logged then is listed: nothing there is "missed".
  */
 export function scheduledDoses(
   record: ClinicalRecord,
@@ -159,14 +180,17 @@ export function scheduledDoses(
   now: Date,
 ): ScheduledDose[] {
   const own = logged.filter((dose) => dose.statement === record.iri);
-  const due = dueTimes(record, start, end);
   const exact = new Map(own.map((dose) => [dose.scheduledAt?.getTime(), dose]));
+  const today = shift(now, 0);
+  const since = record.scheduleChanged;
+  const due = dueTimes(record, start, end).filter(
+    (at) => !since || at >= since || at >= today || exact.has(at.getTime()),
+  );
   const times = new Set(due.map((at) => at.getTime()));
   const moved = record.date
     ? own.filter((dose) => dose.scheduledAt && !times.has(dose.scheduledAt.getTime()))
     : [];
   const dayIn = (at: Date) => instantToWallClock(second(at), record.timeZone).wallTime.slice(0, 10);
-  const today = shift(now, 0);
   return due.map((scheduledAt) => {
     const index = moved.findIndex((dose) => dayIn(dose.scheduledAt as Date) === dayIn(scheduledAt));
     const dose =
@@ -181,6 +205,31 @@ export function scheduledDoses(
           : "due";
     return { record, scheduledAt, dose, state };
   });
+}
+/**
+ * What a medication's page lists: every dose that was due, and every other scheduled dose that was
+ * logged, whatever the schedule says now, so that each can be seen and undone. Oldest first.
+ */
+export function doseHistory(
+  record: ClinicalRecord,
+  logged: readonly DoseRecord[],
+  start: Date,
+  end: Date,
+  now: Date,
+): ScheduledDose[] {
+  const due = scheduledDoses(record, logged, start, end, now);
+  const shown = new Set(due.map(({ dose }) => dose?.iri));
+  const others = logged.flatMap((dose): ScheduledDose[] => {
+    const { scheduledAt, outcome: state } = dose;
+    return dose.statement === record.iri &&
+      scheduledAt &&
+      scheduledAt >= start &&
+      scheduledAt < end &&
+      !shown.has(dose.iri)
+      ? [{ record, scheduledAt, dose, state }]
+      : [];
+  });
+  return [...due, ...others].sort((a, b) => a.scheduledAt.getTime() - b.scheduledAt.getTime());
 }
 /** Every scheduled dose of the reader's day, in the order they fall due. */
 export function dosesToday(
@@ -201,10 +250,13 @@ export interface Adherence {
   skipped: number;
   /** Doses that were due; one still open today isn't counted against anybody. */
   expected: number;
+  /** The day counting began, when a changed schedule made that later than the days asked for. */
+  since?: Date | undefined;
 }
 /**
  * How many of the last `days` days' doses were taken. Counting starts on the first day a dose was
- * logged, so days before somebody began keeping track are never shown as missed.
+ * logged, so days before somebody began keeping track are never shown as missed, and begins again
+ * when the schedule changes, because the earlier days can't be judged by the new one.
  */
 export function adherence(
   record: ClinicalRecord,
@@ -216,21 +268,22 @@ export function adherence(
     .filter((dose) => dose.statement === record.iri)
     .map((dose) => (dose.scheduledAt ?? dose.at).getTime());
   if (!first.length) return null;
-  const tracked = shift(new Date(Math.min(...first)), 0);
+  const began = shift(new Date(Math.min(...first)), 0);
+  const changed = record.scheduleChanged ? shift(record.scheduleChanged, 0) : began;
+  const tracked = changed > began ? changed : began;
   const closed = (start: Date, end: Date) =>
     scheduledDoses(record, logged, tracked > start ? tracked : start, end, now);
   const today = closed(shift(now, 0), shift(now, 1));
   // While today still has a dose to come, the last `days` finished days are counted instead.
   const open = today.some(({ state }) => state === "due" || state === "later");
-  const counted = [
-    ...closed(shift(now, open ? -days : 1 - days), shift(now, 0)),
-    ...(open ? [] : today),
-  ];
+  const from = shift(now, open ? -days : 1 - days);
+  const counted = [...closed(from, shift(now, 0)), ...(open ? [] : today)];
   if (!counted.length) return null;
   return {
     taken: counted.filter(({ state }) => state === "taken").length,
     skipped: counted.filter(({ state }) => state === "skipped").length,
     expected: counted.length,
+    ...(changed > began && changed > from ? { since: changed } : {}),
   };
 }
 /** Doses taken as needed, newest first. */

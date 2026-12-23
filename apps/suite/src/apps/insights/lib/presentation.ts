@@ -13,8 +13,34 @@ import {
 } from "@jeswr/suite-insights";
 import { metric } from "./metrics";
 
-export function availableSeries(sources: readonly { series: Series[] }[]) {
-  return sources.flatMap((s) => s.series).filter((s) => s.points.length > 0);
+/**
+ * One value for each whole day, so today's half-finished count is never compared with a full day.
+ * What is counted (spending, plays) had none on a day without a record, once there is a first one.
+ */
+export function wholeDays(series: Series, now: Date, timeZone: string): Series {
+  const today = calendarDay(now, timeZone);
+  const recorded = dailySeries(series.points, timeZone, series.aggregation).filter(
+    (p) => p.day < today,
+  );
+  const points = recorded.map((p) => ({ at: p.day, value: p.value as number }));
+  const first = recorded[0]?.day;
+  if (!first || !metric(series).total) return { ...series, points };
+  const values = new Map(points.map((p) => [p.at, p.value]));
+  const filled: typeof points = [];
+  for (let day = first; day < today; day = shiftDay(day, 1))
+    filled.push({ at: day, value: values.get(day) ?? 0 });
+  return { ...series, points: filled };
+}
+/** Every series with a whole day on record, ready to compare. */
+export function availableSeries(
+  sources: readonly { series: Series[] }[],
+  now: Date,
+  timeZone: string,
+): Series[] {
+  return sources
+    .flatMap((s) => s.series)
+    .map((s) => wholeDays(s, now, timeZone))
+    .filter((s) => s.points.length > 0);
 }
 const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
@@ -32,7 +58,6 @@ export function lastSevenDays(series: Series, now: Date, timeZone: string) {
   const recent = between(series, timeZone, start, today);
   const before = between(series, timeZone, shiftDay(today, -14), start);
   const { total } = metric(series);
-  // A total counts what was recorded; an average leaves unrecorded days out.
   const sum = (values: number[]) =>
     values.length ? (mean(values) as number) * (total ? values.length : 1) : null;
   const value = sum(recent);
@@ -51,16 +76,35 @@ export function changeText(series: Series, delta: number): string {
   return `${delta > 0 ? "Up" : "Down"} ${size} on the week before`;
 }
 
-/** How far apart two groups' means are, in standard errors. Needs a spread to compare with. */
-function separation(a: readonly number[], b: readonly number[]): number {
+/** How much one day carries over into the next, from 0 (not at all) to 1. */
+function carryOver(values: readonly number[]): number {
+  const centre = mean(values) as number;
+  const spread = values.reduce((sum, v) => sum + (v - centre) ** 2, 0);
+  const next = values
+    .slice(1)
+    .reduce((sum, v, i) => sum + (v - centre) * ((values[i] as number) - centre), 0);
+  return spread > 0 ? Math.min(0.99, Math.max(0, next / spread)) : 0;
+}
+/**
+ * Whether two groups' averages differ by more than chance would plausibly give among `among`
+ * looks like this one (Welch's t, brought to a normal score, with a Bonferroni correction). Days
+ * that carry over into the next say less than separate ones, so they count for fewer.
+ */
+function clearlyApart(a: readonly number[], b: readonly number[], among: number): boolean {
   const [x, y] = [mean(a) as number, mean(b) as number];
   const variance = (values: readonly number[], centre: number) =>
-    values.reduce((sum, v) => sum + (v - centre) ** 2, 0) / Math.max(1, values.length - 1);
-  const error = Math.sqrt(variance(a, x) / a.length + variance(b, y) / b.length);
-  return error > 0 ? Math.abs(x - y) / error : 0;
+    values.reduce((sum, v) => sum + (v - centre) ** 2, 0) / (values.length - 1);
+  const count = (values: readonly number[]) => {
+    const carried = carryOver(values);
+    return (values.length * (1 - carried)) / (1 + carried);
+  };
+  const [m, n] = [count(a), count(b)];
+  const freedom = Math.min(m, n) - 1;
+  const error = variance(a, x) / m + variance(b, y) / n;
+  if (freedom < 1 || error === 0) return false;
+  const squared = freedom * Math.log(1 + (x - y) ** 2 / error / freedom);
+  return among * Math.exp(-squared / 2) <= 0.05;
 }
-/** Three standard errors: about one chance result in 370, or in 18 over a week's 21 pairs of days. */
-const CLEAR = 3;
 export interface Notice {
   id: string;
   seriesId: string;
@@ -68,15 +112,21 @@ export interface Notice {
   text: string;
 }
 const WINDOW = 30;
-/** Plain sentences about one series: a lasting change, and a weekday that stands out. */
-export function notices(series: Series, now: Date, timeZone: string): Notice[] {
+/** Fewer weeks than this say little about any one weekday. */
+const WEEKS = 8;
+const WEEKDAY_PAIRS = 21;
+/**
+ * Plain sentences about one series: a lasting change, and a weekday that stands out. `among` is
+ * how many series are being looked at, since something always stands out if one looks at enough.
+ */
+export function notices(series: Series, now: Date, timeZone: string, among = 1): Notice[] {
   const words = metric(series);
   const today = calendarDay(now, timeZone);
   const found: Notice[] = [];
   const start = shiftDay(today, -WINDOW);
   const recent = between(series, timeZone, start, today);
   const before = between(series, timeZone, shiftDay(today, -2 * WINDOW), start);
-  if (recent.length >= 14 && before.length >= 14 && separation(recent, before) >= CLEAR) {
+  if (recent.length >= 14 && before.length >= 14 && clearlyApart(recent, before, among)) {
     const [now30, then30] = [mean(recent) as number, mean(before) as number];
     found.push({
       id: `${series.id}:change`,
@@ -88,7 +138,7 @@ export function notices(series: Series, now: Date, timeZone: string): Notice[] {
   const daily = dailySeries(series.points, timeZone, series.aggregation).filter(
     (p) => p.day < today,
   );
-  const weekdays = weekdayAggregation(daily).filter((b) => b.n >= 4);
+  const weekdays = weekdayAggregation(daily).filter((b) => b.n >= WEEKS);
   if (weekdays.length === 7) {
     const order = [...weekdays].sort((a, b) => (b.value as number) - (a.value as number));
     const top = order[0] as (typeof order)[number];
@@ -97,7 +147,7 @@ export function notices(series: Series, now: Date, timeZone: string): Notice[] {
       daily
         .filter((p) => String(new Date(`${p.day}T00:00:00Z`).getUTCDay()) === id)
         .map((p) => p.value as number);
-    if (separation(on(top.id), on(bottom.id)) >= CLEAR)
+    if (clearlyApart(on(top.id), on(bottom.id), among * WEEKDAY_PAIRS))
       found.push({
         id: `${series.id}:weekday`,
         seriesId: series.id,

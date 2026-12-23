@@ -2,9 +2,11 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import {
+  calendarDay,
   dailySeries,
   insights,
   laggedCorrelation,
+  mean,
   robustSummary,
   rollingAverage,
   type Series,
@@ -80,7 +82,7 @@ function NoSeries() {
 }
 export function Overview() {
   const { sources, timeZone, now } = useInsights();
-  const series = useMemo(() => availableSeries(sources), [sources]);
+  const series = useMemo(() => availableSeries(sources, now, timeZone), [sources, now, timeZone]);
   const findings = useMemo(
     () =>
       insights(series, { timeZone, limit: 6 }).flatMap((finding) => {
@@ -101,7 +103,7 @@ export function Overview() {
     [series, now, timeZone],
   );
   const noticed = useMemo(
-    () => series.flatMap((s) => notices(s, now, timeZone)),
+    () => series.flatMap((s) => notices(s, now, timeZone, series.length)),
     [series, now, timeZone],
   );
   return (
@@ -246,9 +248,9 @@ const LAGS = Array.from({ length: 15 }, (_, i) => {
   };
 });
 export function Explore() {
-  const { sources, timeZone } = useInsights();
+  const { sources, timeZone, now } = useInsights();
   const asked = useSearchParams();
-  const series = useMemo(() => availableSeries(sources), [sources]);
+  const series = useMemo(() => availableSeries(sources, now, timeZone), [sources, now, timeZone]);
   const [xId, setX] = useState(asked?.get("x") ?? "health.steps");
   const [yId, setY] = useState(asked?.get("y") ?? "health.sleep");
   const [lag, setLag] = useState(() => {
@@ -344,18 +346,29 @@ export function Explore() {
 /** Fewer days than this make a line and seven bars say more than is known. */
 const ENOUGH_TO_DRAW = 10;
 const PERIODS = [30, 90, 150] as const;
+/** The middle day, or for what is counted the average, since most days may have none. */
+function typical(series: Series, values: readonly number[]) {
+  const { total } = metric(series);
+  return {
+    usual: total ? mean(values) : robustSummary(values).median,
+    recorded: total ? values.filter((value) => value > 0).length : values.length,
+  };
+}
 export function Trends() {
   const { sources, timeZone, now } = useInsights();
   const [period, setPeriod] = useState<number>(90);
-  const series = useMemo(() => availableSeries(sources), [sources]);
+  const series = useMemo(() => availableSeries(sources, now, timeZone), [sources, now, timeZone]);
   const trends = useMemo(() => {
-    const start = shiftDay(now.toISOString().slice(0, 10), -period);
+    const start = shiftDay(calendarDay(now, timeZone), -period);
     return series.map((s: Series) => {
       const all = dailySeries(s.points, timeZone, s.aggregation);
       const daily = all.filter((p) => p.day >= start);
       return {
         s,
-        summary: robustSummary(daily.map((p) => p.value as number)),
+        ...typical(
+          s,
+          daily.map((p) => p.value as number),
+        ),
         // Averaged over all the days first, so the period's first week isn't thin.
         rolling: rollingAverage(all, 7, 2).filter((p) => p.day >= start && p.value !== null),
         weekdays: weekdayAggregation(daily).filter((b) => b.value !== null),
@@ -386,8 +399,8 @@ export function Trends() {
       {!series.length ? (
         <NoSeries />
       ) : (
-        trends.map(({ s, summary, rolling, weekdays }) => {
-          const { format, axis, daily } = metric(s);
+        trends.map(({ s, usual, recorded, rolling, weekdays }) => {
+          const { format, axis, daily, total } = metric(s);
           const Icon = iconOf(s.id);
           return (
             <section
@@ -402,12 +415,12 @@ export function Trends() {
                   {s.label}
                 </h2>
                 <p className="ins-muted">
-                  {summary.median === null
+                  {usual === null
                     ? "Nothing recorded in this period."
-                    : `Usually ${format(summary.median)}${daily}, from ${summary.n} ${summary.n === 1 ? "day" : "days"}${summary.n < ENOUGH_TO_DRAW ? ". Too few to draw yet" : ""}`}
+                    : `${total ? "On average" : "Usually"} ${format(usual)}${daily}, from ${recorded} ${recorded === 1 ? "day" : "days"}${recorded < ENOUGH_TO_DRAW ? ". Too few to draw yet" : ""}`}
                 </p>
               </div>
-              {summary.n >= ENOUGH_TO_DRAW && (
+              {recorded >= ENOUGH_TO_DRAW && (
                 <div className="ins-trend-charts">
                   {rolling.length > 1 && (
                     <LineChart
@@ -459,8 +472,9 @@ export function Sources() {
     <>
       <AppHeading>Sources</AppHeading>
       <p className="ins-muted">
-        Insights reads the last five months from these apps. A day with nothing recorded is left
-        out, never counted as zero. From Journal it reads only the mood you picked.
+        Insights reads the last five months from these apps. A day without steps, sleep or another
+        reading is left out, not counted as zero. For spending, plays, tasks and events it counts as
+        none. From Journal it reads only the mood you picked.
       </p>
       <ul className="ins-sources">
         {sources.map((source) => (

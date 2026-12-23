@@ -49,6 +49,7 @@ function schedule(record: ClinicalRecord) {
   const at = zone ? `${record.time} (${zone})` : record.time;
   if (record.frequency === "daily") return `Daily at ${at}`;
   if (record.frequency === "weekly") return `Weekly at ${at}`;
+  if (record.frequency === "other") return `Repeats as recorded elsewhere (${record.repeat})`;
   return "As needed";
 }
 const sourceOf = (entry: Measurement) => entry.source.trim() || "Entered in Health";

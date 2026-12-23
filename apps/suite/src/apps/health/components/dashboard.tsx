@@ -7,7 +7,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { buildDashboard, type DashboardCard, dashboardRange } from "../lib/data/dashboard";
 import type { DiaryDraft } from "../lib/data/diary";
-import type { Goals } from "../lib/data/goals";
+import type { Goals, StoredGoals } from "../lib/data/goals";
 import { highlights } from "../lib/data/highlights";
 import { loadMeasurements } from "../lib/data/metrics";
 import { diaryDay } from "../lib/diary-time";
@@ -50,29 +50,42 @@ function Progress({ value, goal, label }: { value: number; goal: number; label: 
   );
 }
 function StepsToday({ card, goal }: { card: DashboardCard; goal: number | undefined }) {
-  const steps = card.today ?? 0;
+  const add = useMeasurement();
+  const steps = card.today;
   return (
     <div className="hlt-today-tile">
       <h3>
         <Link href="/health/m/steps">Steps today</Link>
       </h3>
-      <p className="hlt-big-number">{valueText("steps", steps)}</p>
-      {goal && <Progress value={steps} goal={goal} label="Steps goal" />}
-      <p className="hlt-muted hlt-small">
-        {goal
-          ? steps >= goal
-            ? `Goal of ${valueText("steps", goal)} reached`
-            : `${valueText("steps", goal - steps)} to go to ${valueText("steps", goal)}`
-          : card.average !== null
-            ? `${valueText("steps", card.average)} a day this past week`
-            : "No goal set"}
-      </p>
+      {steps === null ? (
+        <>
+          <p>Nothing recorded yet</p>
+          <Button size="sm" variant="outline" onClick={() => add("steps")}>
+            Add steps
+          </Button>
+        </>
+      ) : (
+        <>
+          <p className="hlt-big-number">{valueText("steps", steps)}</p>
+          {goal && <Progress value={steps} goal={goal} label="Steps goal" />}
+          <p className="hlt-muted hlt-small">
+            {goal
+              ? steps >= goal
+                ? `Goal of ${valueText("steps", goal)} reached`
+                : `${valueText("steps", goal - steps)} to go to ${valueText("steps", goal)}`
+              : card.average !== null
+                ? `${valueText("steps", card.average)} a day this past week`
+                : "No goal set"}
+          </p>
+        </>
+      )}
     </div>
   );
 }
 function SleepToday({ card, goal }: { card: DashboardCard; goal: number | undefined }) {
   const add = useMeasurement();
-  const seconds = card.today === null ? null : card.today * HOUR;
+  // Hours were divided from whole seconds, and don't multiply back to exactly the same number.
+  const seconds = card.today === null ? null : Math.round(card.today * HOUR);
   return (
     <div className="hlt-today-tile">
       <h3>
@@ -225,8 +238,8 @@ function TrendCard({ card, goals, now }: { card: DashboardCard; goals: Goals; no
 }
 export function Dashboard() {
   const { store, invalidate, pending, clock, acknowledge } = useHealth();
-  const { goals, ready: goalsReady, save: saveGoals } = useGoals();
-  const [editingGoals, setEditingGoals] = useState(false);
+  const { goals, stored, load: loadGoals, save: saveGoals } = useGoals();
+  const [editingGoals, setEditingGoals] = useState<StoredGoals | null>(null);
   const day = diaryDay(clock);
   // biome-ignore lint/correctness/useExhaustiveDependencies: a new day needs a new window
   const loader = useCallback(
@@ -275,8 +288,8 @@ export function Dashboard() {
             <button
               type="button"
               className="hlt-text-button"
-              disabled={!goalsReady}
-              onClick={() => setEditingGoals(true)}
+              disabled={!stored}
+              onClick={() => setEditingGoals(stored)}
             >
               <Target size={16} aria-hidden="true" />
               {goals.steps || goals.sleep ? "Goals" : "Set goals"}
@@ -326,7 +339,12 @@ export function Dashboard() {
       </section>
       <DiaryCard />
       {editingGoals && (
-        <GoalsSheet goals={goals} save={saveGoals} onClose={() => setEditingGoals(false)} />
+        <GoalsSheet
+          stored={editingGoals}
+          load={loadGoals}
+          save={saveGoals}
+          onClose={() => setEditingGoals(null)}
+        />
       )}
     </div>
   );

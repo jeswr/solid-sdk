@@ -60,10 +60,11 @@ it(
       },
       { timeout: SLOW, interval: 100 },
     );
-    // K13: the sample lives only in this browser and is named as fictional.
+    // K13: the page claims no more for the sample than that changes to it don't last.
     const header = view.host.querySelector(".hlt-page-header")?.textContent ?? "";
-    expect(header).toContain("Fictional sample");
-    expect(header).toMatch(/only in this browser/i);
+    expect(header).toContain("Assistant knowledge");
+    expect(header).toContain("Changes last for this visit.");
+    expect(header).not.toMatch(/fictional|sample/i);
     expect(header).not.toContain("Private to you");
   },
   SLOW + 10_000,

@@ -8,6 +8,7 @@ import {
   type DailyPoint,
   dailySeries,
   type Series,
+  shiftDay,
 } from "./series.js";
 import { type Correlation, mean, pearson, robustSummary, spearman } from "./statistics.js";
 export type Confidence = "low" | "moderate" | "high";
@@ -52,13 +53,36 @@ function withoutDrift(pairs: readonly AlignedPoint[], side: "x" | "y"): number[]
 }
 /**
  * Upper bound on how often chance alone gives a coefficient this far from zero somewhere among
- * `comparisons` unrelated pairs (Fisher's transformation with a Bonferroni correction). Days are
- * taken as independent, which daily habits only roughly are.
+ * `comparisons` unrelated pairs (Fisher's transformation with a Bonferroni correction). `n` is the
+ * number of separate observations: for days that carry over into the next, use `separateDays`.
  */
 export function chanceBound(coefficient: number, n: number, comparisons: number): number {
   if (n <= 3) return 1;
   const z = Math.atanh(Math.min(1, Math.abs(coefficient))) * Math.sqrt(n - 3);
   return Math.min(1, comparisons * Math.exp((-z * z) / 2));
+}
+/** How closely each day follows the one before, from 0 up to 1; gaps in the calendar are skipped. */
+function carryOver(days: readonly string[], residuals: readonly number[]): number {
+  let next = 0;
+  let spread = 0;
+  for (const [i, value] of residuals.entries()) {
+    spread += value * value;
+    if (i && days[i] === shiftDay(days[i - 1] as string, 1))
+      next += value * (residuals[i - 1] as number);
+  }
+  return spread > 0 ? Math.max(0, next / spread) : 0;
+}
+/**
+ * How many unrelated days would say as much about a link as these do (Bartlett). Two measures that
+ * both change slowly, such as weight and resting heart rate, often move together by chance.
+ */
+export function separateDays(
+  days: readonly string[],
+  x: readonly number[],
+  y: readonly number[],
+): number {
+  const shared = carryOver(days, x) * carryOver(days, y);
+  return (days.length * (1 - shared)) / (1 + shared);
 }
 /**
  * Exploratory ranking: strongest lag per unordered pair, with at least 14 paired days. A pair is
@@ -92,17 +116,6 @@ export function insights(
           Math.sign(rank) !== Math.sign(r.coefficient)
         )
           continue;
-        const steady = pearson(withoutDrift(result.pairs, "x"), withoutDrift(result.pairs, "y"));
-        if (
-          steady.coefficient === null ||
-          Math.sign(steady.coefficient) !== Math.sign(r.coefficient) ||
-          chanceBound(
-            Math.min(Math.abs(steady.coefficient), Math.abs(r.coefficient)),
-            r.n,
-            comparisons,
-          ) > 0.05
-        )
-          continue;
         const threshold = robustSummary(result.pairs.map((p) => p.x as number)).median as number;
         const high = result.pairs
           .filter((p) => (p.x as number) > threshold)
@@ -111,6 +124,22 @@ export function insights(
           .filter((p) => (p.x as number) <= threshold)
           .map((p) => p.y as number);
         if (high.length < 7 || low.length < 7) continue;
+        const [restX, restY] = [withoutDrift(result.pairs, "x"), withoutDrift(result.pairs, "y")];
+        const steady = pearson(restX, restY);
+        if (
+          steady.coefficient === null ||
+          Math.sign(steady.coefficient) !== Math.sign(r.coefficient) ||
+          chanceBound(
+            Math.min(Math.abs(steady.coefficient), Math.abs(r.coefficient)),
+            separateDays(
+              result.pairs.map((p) => p.day),
+              restX,
+              restY,
+            ),
+            comparisons,
+          ) > 0.05
+        )
+          continue;
         const diff = (mean(high) as number) - (mean(low) as number);
         const format = (v: number) =>
           new Intl.NumberFormat("en-GB", { maximumFractionDigits: 1 }).format(v);

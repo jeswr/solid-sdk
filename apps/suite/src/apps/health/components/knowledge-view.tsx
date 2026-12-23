@@ -131,7 +131,7 @@ function KnowledgePage() {
     <div className="hlt-page hlt-knowledge">
       <header className="hlt-page-header">
         <div>
-          <h1>What your assistant knows</h1>
+          <h1>Assistant knowledge</h1>
           <p className="hlt-muted">
             {data?.source === "demo"
               ? "Health facts an assistant drew from conversations, where each came from and how sure it is. You have the final say."
@@ -142,7 +142,7 @@ function KnowledgePage() {
           {data && !loading && (
             <p className="hlt-muted hlt-small" role="status" aria-label="Knowledge data source">
               {data.source === "demo"
-                ? "Fictional sample, only in this browser. Changes last for this visit."
+                ? "Changes last for this visit."
                 : "Local file, only open in this browser. It can't be changed here."}
               {data.source === "file" && (
                 <span className="hlt-knowledge-owner">About: {data.owner}</span>

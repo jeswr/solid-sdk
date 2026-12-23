@@ -22,7 +22,7 @@ import { CategoryIcon, categoryLook } from "./category-look";
 import { MonthBars } from "./charts";
 import { dateText } from "./format";
 import { Amount, amountText } from "./money-forms";
-import { focusMoneyHeading, IncompleteNotice } from "./money-states";
+import { focusMoneyHeading, IncompleteNotice, SkippedNotice } from "./money-states";
 import { WorthPanel } from "./overview";
 
 /** Whole percent, but never "0%" for a share that isn't zero. */
@@ -144,13 +144,7 @@ function ReportBody({
         {dateText(current.start)} to {dateText(current.end)}, compared with {versus}. Transfers
         between your accounts are left out, and refunds count as money in.
       </p>
-      {report.skipped > 0 && (
-        <p className="mon-hint" role="status">
-          {report.skipped} {report.skipped === 1 ? "transaction" : "transactions"} in this period{" "}
-          {report.skipped === 1 ? "has an amount that" : "have amounts that"} can't be counted
-          exactly in {currency}, so {report.skipped === 1 ? "it isn't" : "they aren't"} included.
-        </p>
-      )}
+      <SkippedNotice count={report.skipped} currency={currency} period="in this period" />
       <div className="mon-worth-grid mon-report-totals">
         <Total title="Money in" value={report.income} currency={currency} />
         <Total title="Spending" value={report.expense} currency={currency} />

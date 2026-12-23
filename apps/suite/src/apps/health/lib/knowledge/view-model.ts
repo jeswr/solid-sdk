@@ -57,6 +57,14 @@ export function uncertaintyNote(fact: Flagged): string {
     .join(" ");
 }
 
+/** What "Needs your review" says beside the badge, or nothing where that would repeat the badge. */
+export function reviewNote(fact: HealthFact): string {
+  const note =
+    uncertaintyNote(fact) ||
+    (fact.validity === "Contradicted" ? "Conflicts with another fact" : (fact.hedge ?? ""));
+  return note.trim().toLowerCase() === beliefLabel(fact.belief).toLowerCase() ? "" : note;
+}
+
 /** Chart coordinates use the first instant of partial dates; Facts retain their precision. */
 export function timelineCoordinate(value?: string): number | undefined {
   if (!value) return undefined;

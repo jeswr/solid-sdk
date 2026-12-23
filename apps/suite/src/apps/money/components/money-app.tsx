@@ -22,6 +22,7 @@ import { encodeRef } from "@/lib/refs";
 import { useRoutePathname } from "@/lib/route-params";
 import { PodSessionProvider, usePodSessionState } from "@/lib/session/pod-session";
 import { AppFrame, AppSessionGuard } from "@/shell/app-frame";
+import { isShortcutLayerTarget } from "@/shell/lib/shortcuts";
 import { useShortcut } from "@/shell/shortcuts/provider";
 import { MoneyProvider, useIncompleteFigures, useMoney } from "../state/money-context";
 import { AddTransactionProvider, useAddTransaction } from "./add-transaction";
@@ -103,7 +104,8 @@ function AddAnywhere() {
     label: "Add transaction",
     group: "Money",
     run: () => add(),
-    when: () => status === "ready",
+    // Over an open sheet it would start that sheet again, or open a second one.
+    when: () => status === "ready" && !isShortcutLayerTarget(document.activeElement),
   });
   if (status !== "ready") return null;
   return (

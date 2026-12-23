@@ -54,3 +54,10 @@ const VERDICTS: Record<CredentialCheck["state"], Verdict> = {
   },
 };
 export const verdict = (state: CredentialCheck["state"]): Verdict => VERDICTS[state];
+
+/** Anyone can sign a credential, so a good signature says who, and never that they can be trusted. */
+export function trustLimit(issuer: string): string {
+  const host =
+    /^did:web:([^:#]+)/.exec(issuer)?.[1] ?? (URL.canParse(issuer) && new URL(issuer).host);
+  return `It was signed by ${host || "an issuer without a web address"}. Wallet can't tell you whether to trust them.`;
+}

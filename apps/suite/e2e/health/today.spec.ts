@@ -53,7 +53,7 @@ test("daily goals are kept and progress is measured against them", async ({ page
   await sheet.getByLabel("Steps a day", { exact: true }).fill("4");
   await sheet.getByRole("button", { name: "Save goals", exact: true }).click();
   await expect(sheet.getByText("Enter a whole number from 500 to 100,000.")).toBeVisible();
-  await sheet.getByLabel("Steps a day", { exact: true }).fill("30000");
+  await sheet.getByLabel("Steps a day", { exact: true }).fill("30,000");
   await accessible(page);
   await sheet.getByRole("button", { name: "Save goals", exact: true }).click();
   await expect(sheet).toBeHidden();
@@ -100,4 +100,9 @@ test("the export page opens at any moment, not only on a whole second", async ({
   await page.clock.setFixedTime(new Date("2026-11-01T12:00:00.123Z"));
   await ready(page, "/health/export", "Export");
   await expect(page.getByLabel("To", { exact: true })).toHaveValue("2026-11-01");
+  // The lock sits beside its text, not on a line of its own.
+  const note = page.locator(".hlt-bottom-note");
+  const [text, icon] = [await note.boundingBox(), await note.locator("svg").boundingBox()];
+  expect((icon?.y ?? 0) - (text?.y ?? 0)).toBeLessThan(8);
+  await expect(note).toHaveCSS("display", "flex");
 });

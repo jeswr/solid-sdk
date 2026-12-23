@@ -292,6 +292,12 @@ test("adding from anywhere, filing with one tap, searching and refusing to edit 
   // The keyboard shortcut opens the same sheet, and Escape closes it.
   await page.keyboard.press("n");
   await expect(dialog).toBeVisible();
+  // Pressed again with a button in focus, it used to start the open sheet over.
+  await amount.fill("7");
+  await dialog.getByRole("button", { name: "Add transaction", exact: true }).focus();
+  await page.keyboard.press("n");
+  await expect(page.getByRole("dialog")).toHaveCount(1);
+  await expect(amount).toHaveValue("7");
   await page.keyboard.press("Escape");
   await expect(dialog).toBeHidden();
   const guess = page.getByRole("button", { name: /^File SQ .* under Coffee$/ });

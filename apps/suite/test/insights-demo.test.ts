@@ -46,12 +46,12 @@ describe("Insights demo pod", { timeout: 90_000 }, () => {
     await ensureSample(session, now);
     const sources = await loadSources({ session, now, timeZone: "UTC" });
     expect(sources.find((s) => s.id === "health")?.days).toBeGreaterThanOrEqual(119);
-    const series = availableSeries(sources);
+    const series = availableSeries(sources, now, "UTC");
     const told = insights(series, { timeZone: "UTC" }).flatMap(
       (finding) => describeFinding(finding, series)?.title ?? [],
     );
     expect(told).toContain("You sleep longer the day after you walk more");
-    expect(series.flatMap((s) => notices(s, now, "UTC")).length).toBeGreaterThan(2);
+    expect(series.flatMap((s) => notices(s, now, "UTC", series.length)).length).toBeGreaterThan(2);
   });
   it("never seeds real or extension sessions", async () => {
     const { session } = setup();

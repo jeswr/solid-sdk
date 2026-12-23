@@ -14,7 +14,10 @@ const mock = vi.hoisted(() => ({
   range: vi.fn(),
   moods: vi.fn(),
 }));
-vi.mock("@/apps/health/lib/data/metrics", () => ({ loadMeasurements: mock.health }));
+vi.mock("@/apps/health/lib/data/metrics", async (original) => ({
+  ...(await original<typeof import("../src/apps/health/lib/data/metrics")>()),
+  loadMeasurements: mock.health,
+}));
 vi.mock("@/apps/health/lib/data/store", () => ({
   createHealthDataStore: () => ({ base: "https://insights.test/health/" }),
 }));

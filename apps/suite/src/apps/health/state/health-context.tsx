@@ -15,6 +15,7 @@ import {
 } from "react";
 import type { PodSession } from "@/lib/session/pod-session";
 import { ensureSample } from "../demo/sample";
+import { deleteForGood } from "../lib/data/doses";
 import { PartialImportError, writeSamples } from "../lib/data/import";
 import {
   addMeasurement,
@@ -27,10 +28,10 @@ import {
 import {
   type ClinicalKind,
   type ClinicalRecord,
-  deleteRecord,
   loadRecords,
   type RecordDraft,
   saveRecord,
+  scheduleChange,
 } from "../lib/data/records";
 import { createHealthDataStore } from "../lib/data/store";
 import { PartialGpxImportError } from "../lib/data/workouts";
@@ -258,8 +259,10 @@ export function HealthProvider({
         ? { etag: existing.etag as string }
         : { create: true };
       const generation = ++recordGeneration.current;
+      const at = operation?.at ?? new Date();
       const optimistic = {
         ...draft,
+        scheduleChanged: existing && scheduleChange(existing, draft, at),
         id,
         iri,
         kind,
@@ -270,16 +273,7 @@ export function HealthProvider({
       setRecordEdits((current) => [...current.filter((record) => record.iri !== iri), optimistic]);
       try {
         await mutate(async () => {
-          await saveRecord(
-            store,
-            session.webId,
-            kind,
-            id,
-            draft,
-            condition,
-            operation?.at ?? new Date(),
-            existing?.iri,
-          );
+          await saveRecord(store, session.webId, kind, id, draft, condition, at, existing?.iri);
           completedRecordGeneration.current = generation;
         }, "Record saved");
       } catch (error) {
@@ -290,7 +284,8 @@ export function HealthProvider({
     [store, session, mutate],
   );
   const removeRecord = useCallback(
-    (record: ClinicalRecord) => mutate(() => deleteRecord(store, record), `${record.name} deleted`),
+    (record: ClinicalRecord) =>
+      mutate(() => deleteForGood(store, record), `${record.name} deleted`),
     [store, mutate],
   );
   return (

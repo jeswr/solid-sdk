@@ -104,7 +104,8 @@ async function seed(session: PodSession, current: Date) {
   await logDoses(store, session.webId, sampleDoses(store.base, now));
   const goals = createGoalStore(store);
   await alreadyDone(async () => {
-    if (!(await exists("goals.ttl"))) await goals.save({ steps: 8000, sleep: 7.5 * 3600 });
+    if (!(await exists("goals.ttl")))
+      await goals.save({ steps: 8000, sleep: 7.5 * 3600 }, { create: true });
   });
   for (const run of sampleRuns(now)) await alreadyDone(() => importGpx(store, run.id, runGpx(run)));
   const diary = createDiaryStore(session.fetch, session.storageUrl, session.webId);

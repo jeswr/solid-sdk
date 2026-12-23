@@ -1,6 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 import { beforeEach, expect, it, vi } from "vitest";
-import { doseRange, loadDoses } from "../src/apps/health/lib/data/doses";
+import type { DiaryEntry } from "../src/apps/health/lib/data/diary";
+import { doseRange, loadDoses, logDoses } from "../src/apps/health/lib/data/doses";
 import { createGoalStore } from "../src/apps/health/lib/data/goals";
 import { loadRecords, type RecordDraft, saveRecord } from "../src/apps/health/lib/data/records";
 import { createHealthDataStore } from "../src/apps/health/lib/data/store";
@@ -20,6 +21,9 @@ vi.mock("next/navigation", () => ({
 const { HealthProvider } = await import("../src/apps/health/state/health-context");
 const { MedicationToday } = await import("../src/apps/health/components/medication-today");
 const { RecordsView } = await import("../src/apps/health/components/records-view");
+const { MetricView } = await import("../src/apps/health/components/metric-view");
+const { DiarySheet } = await import("../src/apps/health/components/diary-sheet");
+const { WeekBars } = await import("../src/apps/health/components/summary-charts");
 const { Dashboard } = await import("../src/apps/health/components/dashboard");
 
 const ROOT = "https://medication-ui.test/";
@@ -263,4 +267,184 @@ it("sets daily goals from the summary and refuses impossible ones", async () => 
   expect(await createGoalStore(store).read()).toEqual({ steps: 8000, sleep: 27000 });
   const progress = view.host.querySelector('[role="progressbar"][aria-label="Steps goal"]');
   expect(progress?.getAttribute("aria-valuenow")).toBe("25");
+});
+
+it("keeps a goal somebody changed elsewhere, with what was typed here, until it is replaced knowingly", async () => {
+  const { store, session } = await setup();
+  const elsewhere = createGoalStore(store);
+  await elsewhere.save({ steps: 8000 }, { create: true });
+  const view = await mount(h(HealthProvider, { session, children: h(Dashboard) }));
+  await eventually(() => expect(button("Goals", view.host).disabled).toBe(false));
+  // Nothing walked yet isn't the same as nothing recorded.
+  await eventually(() => button("Add steps", view.host));
+  expect(view.host.querySelector('[aria-label="Steps goal"]')).toBeNull();
+  await click(button("Goals", view.host));
+  await elsewhere.save({ steps: 12000, sleep: 28800 }, (await elsewhere.load()).version);
+  await fill("#hlt-goal-steps", "8,500");
+  await submit();
+  const dialog = () => document.querySelector('[role="dialog"]') as HTMLElement;
+  await eventually(() =>
+    expect(dialog().textContent).toContain(
+      "changed somewhere else to 12,000 steps a day and 8 h of sleep a night",
+    ),
+  );
+  expect(document.querySelector<HTMLInputElement>("#hlt-goal-steps")?.value).toBe("8,500");
+  expect(await elsewhere.read()).toEqual({ steps: 12000, sleep: 28800 });
+  await click(button("Use the newer goals", dialog()));
+  expect(document.querySelector<HTMLInputElement>("#hlt-goal-steps")?.value).toBe("12000");
+  expect(document.querySelector<HTMLInputElement>("#hlt-goal-hours")?.value).toBe("8");
+  await fill("#hlt-goal-steps", "10,000");
+  await submit();
+  await eventually(() => expect(document.querySelector('[role="dialog"]')).toBeNull());
+  expect(await elsewhere.read()).toEqual({ steps: 10000, sleep: 28800 });
+});
+
+it("says which medication can't be timed, and keeps the others on both pages", async () => {
+  const { pod, session, add } = await setup();
+  await add("medications", "pill");
+  await add("medications", "lost", { name: "Example drops" });
+  await add("medications", "odd", { name: "Example patch" });
+  const rewrite = async (id: string, from: string | RegExp, to: string) => {
+    const url = `${ROOT}health/medications/${id}.ttl`;
+    const body = await (await pod.fetch(url)).text();
+    expect(body).toMatch(from);
+    await pod.fetch(url, {
+      method: "PUT",
+      headers: { "content-type": "text/turtle" },
+      body: body.replace(from, to),
+    });
+  };
+  await rewrite("lost", `"${localZone()}"`, '"Not/AZone"');
+  await rewrite("odd", '"P1D"', '"P2D"');
+  const today = await mount(h(HealthProvider, { session, children: h(MedicationToday) }));
+  await eventually(() => button("Taken Example pill", today.host));
+  expect(today.host.textContent).toMatch(/Example drops.*Couldn't work out today's time/);
+  expect(today.host.textContent).toMatch(/Example patch.*Schedule not supported here/);
+  expect(today.host.textContent).not.toContain("Nothing to take today");
+  const page = await mount(
+    h(HealthProvider, { session, children: h(RecordsView, { kind: "medications" }) }),
+  );
+  await eventually(() => button("Example pill", page.host));
+  expect(page.host.textContent).toContain("Couldn't work out today's time");
+  await click(button("Example patch", page.host));
+  const dialog = () => document.querySelector('[role="dialog"]') as HTMLElement;
+  expect(dialog().textContent).toContain("Schedule not supported here");
+  expect(dialog().textContent).not.toContain("As needed");
+  await eventually(() => click(button("Edit medication", dialog())));
+  const schedule = document.querySelector<HTMLSelectElement>("#hlt-frequency");
+  expect(schedule?.value).toBe("other");
+  expect(document.querySelector("#hlt-time")).toBeNull();
+});
+
+it("says that deleting a medication takes its logged doses, and does so", async () => {
+  const { store, session, add } = await setup();
+  await add("medications", "pill");
+  await logDoses(store, OWNER, [
+    {
+      id: "one",
+      statement: `${ROOT}health/medications/pill.ttl#it`,
+      outcome: "taken",
+      scheduledAt: shift(new Date(), 0),
+      at: new Date(),
+    },
+  ]);
+  const view = await mount(
+    h(HealthProvider, { session, children: h(RecordsView, { kind: "medications" }) }),
+  );
+  await eventually(() => button("Example pill", view.host));
+  await click(button("Example pill", view.host));
+  await click(button("Edit medication"));
+  await click(button("Delete"));
+  expect(await loadDoses(store, doseRange(new Date()))).toHaveLength(1);
+  await click(button("Delete Example pill and its logged doses for good"));
+  await eventually(async () => expect(await loadRecords(store, "medications")).toEqual([]));
+  expect(await loadDoses(store, doseRange(new Date()))).toEqual([]);
+});
+
+it("gives the highest and lowest reading itself, not a day's average", async () => {
+  const { store, session } = await setup();
+  const day = shift(new Date(), -1);
+  for (const [id, value, hour] of [
+    ["morning", 60, 8],
+    ["evening", 90, 20],
+  ] as const)
+    await store.addObservation(id, {
+      kind: "heartRate",
+      value,
+      at: new Date(day.getTime() + hour * 3_600_000),
+      source: "Watch",
+    });
+  for (const [id, value, hour] of [
+    ["walk", 3000, 8],
+    ["errand", 2000, 18],
+  ] as const)
+    await store.addObservation(id, {
+      kind: "steps",
+      value,
+      at: new Date(day.getTime() + hour * 3_600_000),
+      source: "Watch",
+    });
+  const stats = (host: ParentNode) =>
+    [...host.querySelectorAll(".hlt-stats .hlt-stat")].map((stat) =>
+      [...stat.children].map((child) => child.textContent).join(": "),
+    );
+  const heart = await mount(
+    h(HealthProvider, { session, children: h(MetricView, { metric: "heartRate" }) }),
+  );
+  await eventually(() =>
+    expect(stats(heart.host)).toEqual(["Average: 75 bpm", "Lowest: 60 bpm", "Highest: 90 bpm"]),
+  );
+  // A total only means something for a whole day, and says so.
+  const steps = await mount(
+    h(HealthProvider, { session, children: h(MetricView, { metric: "steps" }) }),
+  );
+  await eventually(() =>
+    expect(stats(steps.host)).toEqual([
+      "Daily average: 5,000 steps",
+      "Lowest day: 5,000 steps",
+      "Highest day: 5,000 steps",
+    ]),
+  );
+});
+
+it("marks a night that met its goal exactly", async () => {
+  const seconds = 8 * 3600 + 10 * 60;
+  const view = await mount(
+    h(WeekBars, {
+      days: [{ day: "2026-11-10", value: seconds / 3600 - Number.EPSILON * 8 }],
+      kind: "sleep",
+      now: new Date("2026-11-10T12:00:00Z"),
+      goal: seconds / 3600,
+    }),
+  );
+  expect(view.host.querySelector('.hlt-bar[data-reached="true"]')).not.toBeNull();
+});
+
+it("won't log a meal again from a form with unsaved changes", async () => {
+  const { session } = await setup();
+  const entry = {
+    kind: "meal",
+    url: `${ROOT}health/diary/a.ttl`,
+    etag: '"1"',
+    at: new Date("2026-11-10T08:00:00Z"),
+    foods: ["Oats"],
+    ingredients: "",
+    tags: ["breakfast"],
+    note: "",
+  } as unknown as DiaryEntry;
+  const onRepeat = vi.fn();
+  await mount(
+    h(HealthProvider, {
+      session,
+      children: h(DiarySheet, { kind: "meal", entry, onClose: () => {}, onRepeat }),
+    }),
+  );
+  await eventually(() => button("Log this meal again now"));
+  expect(button("Log this meal again now").disabled).toBe(false);
+  await fill("#hlt-diary-tags", "breakfast, at work");
+  expect(button("Log this meal again now").disabled).toBe(true);
+  expect(document.body.textContent).toContain("Save your changes first");
+  await fill("#hlt-diary-tags", "breakfast");
+  await click(button("Log this meal again now"));
+  expect(onRepeat).toHaveBeenCalledOnce();
 });

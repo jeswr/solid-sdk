@@ -12,7 +12,7 @@ import {
   TermWrapper,
 } from "@rdfjs/wrapper";
 import { DataFactory } from "n3";
-import { emptyHealthDocument, METRICS } from "../model";
+import { emptyHealthDocument, METRICS, type Precondition } from "../model";
 import type { HealthStore } from "./metrics";
 
 export const GOAL_KINDS = ["steps", "sleep"] as const;
@@ -26,6 +26,12 @@ export const GOAL_LIMITS = {
 export const validGoal = (kind: GoalKind, value: number) =>
   Number.isInteger(value) && value >= GOAL_LIMITS[kind].min && value <= GOAL_LIMITS[kind].max;
 
+/** Goals with the stored version they were read from, which a save must still find there. */
+export interface StoredGoals {
+  goals: Goals;
+  /** Null when the server gave no version, so the goals can't safely be replaced. */
+  version: Precondition | null;
+}
 /** A schema:PropertyValue: the least a day's reading of one LOINC-coded measure should be. */
 class GoalFields extends TermWrapper {
   get types() {
@@ -61,23 +67,27 @@ export function createGoalStore(store: HealthStore) {
       throw error;
     }
   }
-  async function read(): Promise<Goals> {
+  async function load(): Promise<StoredGoals> {
     const loaded = await document();
     const goals: Goals = {};
     for (const kind of GOAL_KINDS) {
       const value = new GoalFields(`${url}#${kind}`, loaded.document, DataFactory).minimum;
       if (value !== undefined && validGoal(kind, value)) goals[kind] = value;
     }
-    return goals;
+    return {
+      goals,
+      version: loaded.missing ? { create: true } : loaded.etag ? { etag: loaded.etag } : null,
+    };
   }
-  async function save(goals: Goals): Promise<Goals> {
+  const read = async (): Promise<Goals> => (await load()).goals;
+  /** Refused (412) when the goals are no longer the version that was shown, whoever changed them. */
+  async function save(goals: Goals, version: StoredGoals["version"]): Promise<Goals> {
     for (const kind of GOAL_KINDS) {
       const value = goals[kind];
       if (value !== undefined && !validGoal(kind, value)) throw new TypeError("Invalid goal");
     }
+    if (!version) throw new TypeError("Refresh your goals before saving");
     const loaded = await document();
-    if (!loaded.missing && loaded.etag === null)
-      throw new TypeError("Refresh your goals before saving");
     for (const kind of GOAL_KINDS) {
       const fields = new GoalFields(`${url}#${kind}`, loaded.document, DataFactory);
       const value = goals[kind];
@@ -89,12 +99,8 @@ export function createGoalStore(store: HealthStore) {
       fields.minimum = value;
     }
     await store.initialize();
-    await store.write(
-      url,
-      loaded.document,
-      loaded.missing ? { create: true } : { etag: loaded.etag as string },
-    );
+    await store.write(url, loaded.document, version);
     return goals;
   }
-  return { url, read, save };
+  return { url, load, read, save };
 }

@@ -2,41 +2,43 @@
 "use client";
 import type { WalletRecord } from "@jeswr/solid-wallet";
 import { usePathname, useSearchParams } from "next/navigation";
-import { useCallback, useRef } from "react";
+import { useCallback } from "react";
 
-const PARAM = "card";
+type Card = Pick<WalletRecord, "url">;
+/** What lies over the list: a card, its full-screen barcode, or the form that edits or adds one. */
+export type WalletLayer =
+  | { view: "card" | "show" | "edit"; card: Card }
+  | { view: "new"; type?: string };
+/** Marks a history entry that this page added, so that closing goes back rather than forward. */
+const OURS = "walletLayer";
 /** The name a card goes by in an address: its file name, unique within the wallet folder. */
-export const cardRef = (item: Pick<WalletRecord, "url">): string =>
-  item.url.split("/").at(-1) as string;
+export const cardRef = (item: Card): string => item.url.split("/").at(-1) as string;
 
-/** The open card lives in the address, so the phone's back button closes it and links work. */
+/**
+ * What is open lives in the address. Each layer adds one history entry, so the phone's back button
+ * closes the top one, and a link to a card opens it.
+ */
 export function useOpenCard() {
   const pathname = usePathname();
-  const ref = useSearchParams().get(PARAM);
-  const pushed = useRef(false);
+  const query = useSearchParams();
   const open = useCallback(
-    (item: Pick<WalletRecord, "url">) => {
-      const query = new URLSearchParams(window.location.search);
-      const replacing = query.has(PARAM);
-      query.set(PARAM, cardRef(item));
-      const href = `${pathname}?${query}`;
-      if (replacing) window.history.replaceState(null, "", href);
-      else {
-        pushed.current = true;
-        window.history.pushState(null, "", href);
-      }
+    (layer: WalletLayer) => {
+      const next = new URLSearchParams();
+      if ("card" in layer) next.set("card", cardRef(layer.card));
+      if (layer.view !== "card") next.set("view", layer.view);
+      if (layer.view === "new" && layer.type) next.set("type", layer.type);
+      window.history.pushState(
+        { ...window.history.state, [OURS]: true },
+        "",
+        `${pathname}?${next}`,
+      );
     },
     [pathname],
   );
   const close = useCallback(() => {
-    if (pushed.current) {
-      pushed.current = false;
-      window.history.back();
-      return;
-    }
-    const query = new URLSearchParams(window.location.search);
-    query.delete(PARAM);
-    window.history.replaceState(null, "", `${pathname}${query.size ? `?${query}` : ""}`);
+    if (window.history.state?.[OURS]) window.history.back();
+    // Arrived by a link: there is nothing of ours to go back to.
+    else window.history.replaceState(null, "", pathname);
   }, [pathname]);
-  return { ref, open, close };
+  return { ref: query.get("card"), view: query.get("view"), type: query.get("type"), open, close };
 }

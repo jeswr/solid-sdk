@@ -7,6 +7,8 @@ import {
   asNeededDoses,
   type DoseLogInput,
   type DoseRecord,
+  deleteForGood,
+  doseHistory,
   doseIri,
   doseRange,
   dosesToday,
@@ -22,13 +24,16 @@ import {
   type ClinicalRecord,
   canDelete,
   deleteRecord,
+  followsSchedule,
   loadRecords,
   nextDose,
   type RecordDraft,
   saveRecord,
+  scheduleChange,
   scheduleFor,
 } from "../src/apps/health/lib/data/records";
 import { createHealthDataStore } from "../src/apps/health/lib/data/store";
+import { shift } from "../src/apps/health/lib/diary-time";
 import { doses, dropDose, emptyHealthDocument, putDose } from "../src/apps/health/lib/model";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 
@@ -397,6 +402,239 @@ describe("records that end or are deleted", () => {
     ).store;
     await deleteRecord(missing, latest);
     expect(await loadRecords(store, "conditions")).toEqual([]);
+  });
+});
+
+describe("doses around a clock change", () => {
+  const night = record({ time: "01:30", timeZone: "Europe/London", date: "2026-01-01" });
+  // Local days in London, where these tests run.
+  const days = (from: string, length: number) =>
+    Array.from({ length }, (_, index) => shift(new Date(`${from}T12:00:00Z`), index));
+  const taken = (scheduledAt: Date): DoseRecord => ({
+    iri: `${ROOT}health/doses/x.ttl#${scheduledAt.getTime()}`,
+    statement: STATEMENT,
+    outcome: "taken",
+    scheduledAt,
+    at: scheduledAt,
+  });
+  it.each([
+    ["back", "2026-10-15", "2026-10-25", "2026-10-25T00:30:00.000Z"],
+    ["forward", "2026-03-19", "2026-03-29", "2026-03-29T01:00:00.000Z"],
+  ])("are due once every day when the clocks go %s", (_name, from, changed, expected) => {
+    const due = days(from, 20).map((day) => {
+      const noon = new Date(day.getTime() + 12 * 3_600_000);
+      const today = dosesToday([night], [], noon);
+      expect(today).toHaveLength(1);
+      expect(nextDose(night, noon)).toBeInstanceOf(Date);
+      return today[0]?.scheduledAt as Date;
+    });
+    const onTheDay = due.find(
+      (at) => shift(at, 0).getTime() === shift(new Date(changed), 0).getTime(),
+    );
+    expect(onTheDay?.toISOString()).toBe(expected);
+    const now = new Date((due.at(-1) as Date).getTime() + 3_600_000);
+    expect(adherence(night, due.map(taken), now, 20)).toEqual({
+      taken: 20,
+      skipped: 0,
+      expected: 20,
+    });
+  });
+  it("can be saved in the months before the change, with reminders on the day itself", async () => {
+    const { store } = setup();
+    const now = new Date("2026-09-01T12:00:00Z");
+    await saveRecord(store, OWNER, "medications", "pill", night, { create: true }, now);
+    const [saved] = (await loadRecords(store, "medications")) as [ClinicalRecord];
+    expect(saved.reminders).toHaveLength(90);
+    expect(saved.reminders.map((at) => at.toISOString())).toContain("2026-10-25T00:30:00.000Z");
+  });
+  it("start on a day whose midnight is skipped", () => {
+    const cairo = record({ date: "2026-04-24", timeZone: "Africa/Cairo" });
+    expect(nextDose(cairo, new Date("2026-04-01T12:00:00Z"))?.toISOString()).toBe(
+      "2026-04-24T05:00:00.000Z",
+    );
+  });
+  it("leave a medication nobody can time to say so, without touching the others", () => {
+    const lost = record({ name: "Lost", timeZone: "Not/AZone" });
+    expect(followsSchedule(lost)).toBe(false);
+    expect(followsSchedule(record({ date: "1998-01-01" }))).toBe(false);
+    expect(nextDose(lost, NOW)).toBeNull();
+    expect(adherence(lost, [dose("2026-11-09")], NOW)).toBeNull();
+    expect(dosesToday([lost, record()], [], NOW)).toHaveLength(1);
+    for (const fine of [
+      record(),
+      record({ date: "" }),
+      record({ frequency: "none", timeZone: "Not/AZone" }),
+      record({ frequency: "other", repeat: "P2D" }),
+    ])
+      expect(followsSchedule(fine)).toBe(true);
+  });
+});
+
+describe("changing how often a medication is taken", () => {
+  const change = (before: Partial<ClinicalRecord>, after: Partial<ClinicalRecord>) =>
+    scheduleChange(record(before), record(after), NOW);
+  it("notes when the days it falls on change, and only then", () => {
+    expect(change({}, { frequency: "weekly" })).toBe(NOW);
+    expect(change({ frequency: "weekly" }, { frequency: "weekly", date: "2026-10-02" })).toBe(NOW);
+    expect(change({}, { time: "20:00", date: "2026-10-02", name: "Renamed" })).toBeUndefined();
+    const before = new Date("2026-10-20T09:00:00Z");
+    expect(change({ scheduleChanged: before }, { time: "20:00" })).toBe(before);
+  });
+  it("keeps a weekly medication's record when it becomes daily", async () => {
+    const { store } = setup();
+    const save = (input: RecordDraft, condition: Parameters<typeof saveRecord>[5], now: Date) =>
+      saveRecord(store, OWNER, "medications", "pill", input, condition, now);
+    const weekly = { ...draft, date: "2026-10-12", frequency: "weekly" as const };
+    await save(weekly, { create: true }, new Date("2026-10-12T07:00:00Z"));
+    const logged = ["2026-10-12", "2026-10-19", "2026-10-26", "2026-11-02"].map((day) => dose(day));
+    const [before] = (await loadRecords(store, "medications")) as [ClinicalRecord];
+    expect(before.scheduleChanged).toBeUndefined();
+    const morning = new Date("2026-11-07T12:00:00Z");
+    expect(adherence(before, logged, morning, 30)).toEqual({ taken: 4, skipped: 0, expected: 4 });
+    await save({ ...before, frequency: "daily" }, { etag: before.etag as string }, morning);
+    const [after] = (await loadRecords(store, "medications")) as [ClinicalRecord];
+    expect(after.scheduleChanged).toEqual(morning);
+    // An edit that leaves the schedule alone keeps the date.
+    await save({ ...after, note: "With food" }, { etag: after.etag as string }, NOW);
+    const [edited] = (await loadRecords(store, "medications")) as [ClinicalRecord];
+    expect(edited.scheduleChanged).toEqual(morning);
+    // Every logged dose, no invented gaps between them, then each day since the change. The dose
+    // due that morning, before the change, isn't held against anybody.
+    const history = doseHistory(edited, logged, shift(NOW, -29), shift(NOW, 1), NOW);
+    expect(
+      history.map(({ scheduledAt, state }) => `${scheduledAt.toISOString().slice(5, 10)} ${state}`),
+    ).toEqual([
+      "10-12 taken",
+      "10-19 taken",
+      "10-26 taken",
+      "11-02 taken",
+      "11-08 missed",
+      "11-09 missed",
+      "11-10 due",
+    ]);
+    expect(adherence(edited, [...logged, dose("2026-11-08")], NOW, 30)).toEqual({
+      taken: 1,
+      skipped: 0,
+      expected: 2,
+      since: shift(morning, 0),
+    });
+    // Once the change is further back than the days asked for, there's nothing to add.
+    expect(adherence(edited, [...logged, dose("2026-11-08")], NOW, 2)).toEqual({
+      taken: 1,
+      skipped: 0,
+      expected: 2,
+    });
+  });
+  it("still lists every dose logged when a daily medication becomes weekly or as needed", () => {
+    const logged = [
+      dose("2026-11-06"),
+      dose("2026-11-07", "skipped"),
+      dose("2026-11-08"),
+      { ...dose("2026-11-08"), iri: "other", statement: `${STATEMENT}-other` },
+      { ...dose("2026-11-08"), iri: "extra", scheduledAt: null },
+    ];
+    const states = (frequency: ClinicalRecord["frequency"]) =>
+      doseHistory(
+        record({ frequency, date: "2026-11-01", scheduleChanged: shift(NOW, -1) }),
+        logged,
+        shift(NOW, -13),
+        shift(NOW, 1),
+        NOW,
+      ).map(({ state }) => state);
+    expect(states("weekly")).toEqual(["taken", "skipped", "taken"]);
+    expect(states("none")).toEqual(["taken", "skipped", "taken"]);
+  });
+  it("keeps a repeat it can't follow, and the reminders another app saved with it", async () => {
+    const { pod, store } = setup();
+    await saveRecord(store, OWNER, "medications", "pill", draft, { create: true }, NOW);
+    const url = `${ROOT}health/medications/pill.ttl`;
+    const body = await (await pod.fetch(url)).text();
+    await pod.fetch(url, {
+      method: "PUT",
+      headers: { "content-type": "text/turtle" },
+      body: body.replace('"P1D"', '"P2D"'),
+    });
+    const load = async () => (await loadRecords(store, "medications"))[0] as ClinicalRecord;
+    const opened = await load();
+    expect(opened).toMatchObject({ frequency: "other", repeat: "P2D" });
+    expect(dosesToday([opened], [], NOW)).toEqual([]);
+    const save = (partial: Partial<RecordDraft>, record: ClinicalRecord) =>
+      saveRecord(
+        store,
+        OWNER,
+        "medications",
+        "pill",
+        { ...record, ...partial },
+        { etag: record.etag as string },
+        NOW,
+      );
+    await save({ note: "With food" }, opened);
+    const kept = await load();
+    expect(kept).toMatchObject({ frequency: "other", repeat: "P2D", note: "With food" });
+    expect(kept.reminders).toEqual(opened.reminders);
+    expect(kept.scheduleChanged).toBeUndefined();
+    const { records } = toFhirRecords([], [kept], []);
+    expect(records.medications[0]?.dosageText).toBe(
+      "1 tablet, Repeats as recorded elsewhere (P2D)",
+    );
+    await save({ frequency: "daily" }, kept);
+    expect(await load()).toMatchObject({ frequency: "daily", scheduleChanged: NOW });
+  });
+});
+
+describe("deleting a medication for good", () => {
+  const other = `${ROOT}health/medications/other.ttl#it`;
+  async function logged(transform?: Transform) {
+    const { pod, store } = setup(transform);
+    await saveRecord(store, OWNER, "medications", "pill", draft, { create: true }, NOW);
+    await logDoses(store, OWNER, [
+      input(),
+      input({ id: "october", scheduledAt: new Date("2026-10-08T08:00:00Z") }),
+      input({ id: "september", scheduledAt: new Date("2026-09-08T08:00:00Z") }),
+      input({ id: "others", statement: other }),
+    ]);
+    const [opened] = (await loadRecords(store, "medications")) as [ClinicalRecord];
+    const all = () =>
+      loadDoses(store, { start: new Date("2026-01-01Z"), end: new Date("2027-01-01Z") });
+    return { pod, store, opened, all };
+  }
+  it("takes every dose logged for it, and nobody else's", async () => {
+    const { store, opened, all } = await logged();
+    await deleteForGood(store, opened);
+    expect(await loadRecords(store, "medications")).toEqual([]);
+    expect((await all()).map(({ statement }) => statement)).toEqual([other]);
+    // A second device deleting it too finds nothing left to do.
+    await deleteForGood(store, opened);
+  });
+  it("touches nothing when the medication changed since it was opened", async () => {
+    const { store, opened, all } = await logged();
+    const etag = opened.etag as string;
+    await saveRecord(store, OWNER, "medications", "pill", { ...draft, dose: "2" }, { etag }, NOW);
+    await expect(deleteForGood(store, opened)).rejects.toMatchObject({ status: 412 });
+    expect(await all()).toHaveLength(4);
+    expect(await loadRecords(store, "medications")).toHaveLength(1);
+  });
+  it("leaves the medication in the list when its doses couldn't all be removed", async () => {
+    let broken = false;
+    const { store, opened } = await logged(async (url, init, next) =>
+      broken && init?.method === "PUT" && String(url).endsWith("/doses/2026-10.ttl")
+        ? new Response(null, { status: 500 })
+        : next(url, init),
+    );
+    broken = true;
+    await expect(deleteForGood(store, opened)).rejects.toMatchObject({ status: 500 });
+    expect(await loadRecords(store, "medications")).toHaveLength(1);
+    broken = false;
+    await deleteForGood(store, opened);
+    expect(await loadRecords(store, "medications")).toEqual([]);
+  });
+  it("deletes any other record as before", async () => {
+    const { store, all } = await logged();
+    await saveRecord(store, OWNER, "conditions", "asthma", draft, { create: true }, NOW);
+    const [asthma] = (await loadRecords(store, "conditions")) as [ClinicalRecord];
+    await deleteForGood(store, asthma);
+    expect(await loadRecords(store, "conditions")).toEqual([]);
+    expect(await all()).toHaveLength(4);
   });
 });
 

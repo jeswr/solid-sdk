@@ -182,9 +182,10 @@ function CardForm({
   const [error, setError] = useState("");
   const alert = useRef<HTMLParagraphElement>(null);
   const picture = useBlobUrl(file?.type.startsWith("image/") ? file : undefined);
-  // A field this type doesn't ask for still shows when the card already has something in it.
-  const hasFrom = !signed && (type.from || !!item?.validFrom);
-  const hasHolder = !signed && (type.holder || !!item?.holderName);
+  // A field this type doesn't ask for still shows while there is something in it, so nothing is
+  // saved out of sight.
+  const hasFrom = !signed && (type.from || !!item?.validFrom || !!from);
+  const hasHolder = !signed && (type.holder || !!item?.holderName || !!holder);
   const start = from || localDay(new Date());
   function fail(text: string) {
     setError(text);
@@ -200,8 +201,9 @@ function CardForm({
   }
   async function submit() {
     if (!online) throw new Error("You're offline. Reconnect, then save.");
-    const validFrom = inputDate(from);
-    const until = inputDate(expires);
+    // A signed card's dates are what its issuer said, times included.
+    const validFrom = signed ? item.validFrom : inputDate(from);
+    const until = signed ? item.expires : inputDate(expires);
     if (validFrom && until && validFrom > until)
       throw new Error("The expiry date is before the start date.");
     const now = new Date();

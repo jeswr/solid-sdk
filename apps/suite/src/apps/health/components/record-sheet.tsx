@@ -39,7 +39,7 @@ export const recordSchema = (kind: ClinicalKind) =>
         .string()
         .refine((date) => !date || isRecordDate(date), "Choose a valid date")
         .optional(),
-      frequency: z.enum(["daily", "weekly", "none"]),
+      frequency: z.enum(["daily", "weekly", "none", "other"]),
       time: z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/, "Enter a valid time"),
       timeZone: z.string().min(1),
     })
@@ -130,8 +130,17 @@ export function RecordSheet({
               <option value="daily">Every day</option>
               <option value="weekly">Every week</option>
               <option value="none">As needed</option>
+              {record?.frequency === "other" && (
+                <option value="other">Keep the current schedule</option>
+              )}
             </select>
-            {frequency !== "none" && (
+            {frequency === "other" && (
+              <p className="hlt-muted hlt-small">
+                Another app set a schedule Health can't show or remind you about. It stays as it is
+                unless you choose another.
+              </p>
+            )}
+            {(frequency === "daily" || frequency === "weekly") && (
               <>
                 <label htmlFor="hlt-time">
                   Reminder time{elsewhere ? ` (${zoneName(timeZone)})` : ""}
@@ -206,12 +215,18 @@ export function RecordSheet({
                   setDeleting(false);
                   setConfirming(false);
                   setError(
-                    "Couldn't delete this record. It may have changed elsewhere. Close this form and check the refreshed record.",
+                    `Couldn't delete this record. It may have changed elsewhere. ${
+                      kind === "medications" ? "Some of its logged doses may already be gone. " : ""
+                    }Close this form and check the refreshed record.`,
                   );
                 }
               }}
             >
-              {deleting ? "Deleting…" : confirming ? `Delete ${record.name} for good` : "Delete"}
+              {deleting
+                ? "Deleting…"
+                : confirming
+                  ? `Delete ${record.name}${kind === "medications" ? " and its logged doses" : ""} for good`
+                  : "Delete"}
             </Button>
           )}
           <Button type="button" variant="outline" onClick={onClose}>

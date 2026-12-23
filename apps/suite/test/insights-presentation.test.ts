@@ -10,6 +10,7 @@ import {
   lastSevenDays,
   notices,
   pairVerdict,
+  wholeDays,
 } from "../src/apps/insights/lib/presentation";
 
 const now = new Date("2026-11-11T12:00:00Z");
@@ -37,6 +38,11 @@ describe("the last seven days", () => {
     const gaps = { ...steps, points: steps.points.slice(0, 10) };
     expect(lastSevenDays(gaps, now, "UTC")).toMatchObject({ value: 6000, days: 3 });
   });
+  it("sees no change in a residue of adding up pence", () => {
+    expect(changeText(daily("money.spending.GBP", [], "GBP"), 1.8e-15)).toBe(
+      "Same as the week before",
+    );
+  });
   it("adds up what is counted, such as spending", () => {
     const spending = daily(
       "money.spending.GBP",
@@ -61,6 +67,34 @@ describe("the last seven days", () => {
     expect(changeText(steps, -958)).toBe("Down 960 steps on the week before");
     expect(changeText(steps, 3)).toBe("Same as the week before");
     expect(changeText(daily("journal.mood", []), 0.42)).toBe("Up 0.4 points on the week before");
+  });
+});
+
+describe("whole days", () => {
+  it("leaves out today, and gaps in what is measured", () => {
+    const steps = daily("health.steps", [8000, 9000]);
+    const points = [{ at: "2026-01-01", value: 5 }, ...steps.points, { at: today, value: 10 }];
+    expect(wholeDays({ ...steps, points }, now, "UTC").points).toEqual(points.slice(0, 3));
+  });
+  it("counts a day without a purchase as none, from the first one on", () => {
+    const spending = daily("money.spending.GBP", [0, 0, 0, 0], "GBP");
+    const points = [
+      { at: shiftDay(today, -4), value: 12 },
+      { at: shiftDay(today, -2), value: 3 },
+      { at: shiftDay(today, -2), value: 4 },
+    ];
+    expect(wholeDays({ ...spending, points }, now, "UTC").points.map((p) => p.value)).toEqual([
+      12, 0, 7, 0,
+    ]);
+    expect(wholeDays({ ...spending, points: [] }, now, "UTC").points).toEqual([]);
+  });
+  it("says a month with more but smaller purchases cost more", () => {
+    const spending = daily(
+      "money.spending.GBP",
+      repeat(60, (i) => (i < 30 ? (i % 2 ? 40 : 0) : 30 + (i % 4))),
+      "GBP",
+    );
+    expect(notices(spending, now, "UTC")[0]?.text).toMatch(/^You spend more than a month ago/);
   });
 });
 
@@ -100,6 +134,26 @@ describe("what stands out", () => {
         text: "You walk most on Saturdays: 9,040 steps on average, against 4,050 steps on Mondays.",
       },
     ]);
+  });
+  it("rarely finds anything in noise, however many series there are", () => {
+    let state = 7;
+    const noise = () => {
+      state = (state * 48271) % 2147483647;
+      return state / 2147483647;
+    };
+    let told = 0;
+    for (let run = 0; run < 50; run++)
+      for (let n = 0; n < 6; n++)
+        told += notices(
+          daily(
+            "health.steps",
+            repeat(90, () => 7000 + 3000 * (noise() + noise() + noise())),
+          ),
+          now,
+          "UTC",
+          6,
+        ).length;
+    expect(told).toBeLessThanOrEqual(5);
   });
   it("stays quiet about noise, a flat line and too few days", () => {
     expect(
@@ -208,6 +262,8 @@ describe("measures in words", () => {
   });
   it("only offers series with records", () => {
     const full = daily("a", [1]);
-    expect(availableSeries([{ series: [full, daily("b", [])] }, { series: [] }])).toEqual([full]);
+    expect(
+      availableSeries([{ series: [full, daily("b", [])] }, { series: [] }], now, "UTC"),
+    ).toEqual([full]);
   });
 });

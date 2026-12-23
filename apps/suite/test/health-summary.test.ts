@@ -9,7 +9,8 @@ import {
 } from "../src/apps/health/lib/data/diary-insights";
 import { createGoalStore, type Goals, validGoal } from "../src/apps/health/lib/data/goals";
 import { highlights } from "../src/apps/health/lib/data/highlights";
-import { summarizeMetric } from "../src/apps/health/lib/data/metrics";
+import { writeSamples } from "../src/apps/health/lib/data/import";
+import { loadMetric, sleepDays, summarizeMetric } from "../src/apps/health/lib/data/metrics";
 import { createHealthDataStore } from "../src/apps/health/lib/data/store";
 import {
   paceOf,
@@ -28,10 +29,12 @@ import {
   dayLabel,
   durationText,
   isTotal,
+  reachesHours,
   readingText,
   shortDay,
   spanLabel,
   valueText,
+  wholeNumber,
 } from "../src/apps/health/lib/format";
 import type { Measurement, MetricKind, WorkoutSummary } from "../src/apps/health/lib/model";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
@@ -134,6 +137,95 @@ describe("the summary's comparisons", () => {
   });
 });
 
+describe("the night a stretch of sleep belongs to", () => {
+  /** One sleep sample as the Apple Health import stores it: its start and how long it lasted. */
+  const slept = (from: string, hours: number): Measurement => ({
+    iri: `${ROOT}health/observations/x.ttl#apple-${count++}`,
+    kind: "sleep",
+    value: hours * 3600,
+    at: new Date(from),
+    source: "Watch",
+  });
+  const nights = (...entries: Measurement[]) =>
+    summarizeMetric(entries, "sleep", "day").buckets.map(({ key, value }) => [key, value]);
+  const lastNight = (...entries: Measurement[]) =>
+    buildDashboard(entries, NOW).find(({ id }) => id === "sleep")?.today;
+
+  it("is the morning somebody woke, whether the night is one sample or several", () => {
+    expect(lastNight(slept("2026-11-09T22:45:00Z", 8))).toBe(8);
+    const stages = [
+      slept("2026-11-09T21:30:00Z", 0.5),
+      slept("2026-11-09T22:15:00Z", 1),
+      slept("2026-11-10T00:15:00Z", 6),
+    ];
+    expect(lastNight(...stages)).toBe(7.5);
+    // The order they were stored in doesn't matter.
+    expect(lastNight(...[...stages].reverse())).toBe(7.5);
+    // Two devices that both noticed the start: the shorter goes with the longer.
+    const start = "2026-11-09T22:00:00Z";
+    expect(nights(slept(start, 0.5), slept(start, 8))).toEqual([["2026-11-10", 8.5]]);
+    expect(nights(...stages, slept("2026-11-08T23:30:00Z", 7))).toEqual([
+      ["2026-11-09", 7],
+      ["2026-11-10", 7.5],
+    ]);
+  });
+  it("keeps naps, a day's sleep and an evening that led nowhere on their own day", () => {
+    expect(
+      nights(
+        slept("2026-11-08T14:00:00Z", 1),
+        slept("2026-11-08T23:00:00Z", 7),
+        // After a night shift, to the evening.
+        slept("2026-11-09T10:30:00Z", 8),
+        slept("2026-11-10T01:00:00Z", 5),
+      ),
+    ).toEqual([
+      ["2026-11-08", 1],
+      ["2026-11-09", 15],
+      ["2026-11-10", 5],
+    ]);
+    expect(nights(slept("2026-11-09T19:00:00Z", 1))).toEqual([["2026-11-09", 1]]);
+  });
+  it("puts sleep typed in by hand on the day it was noted, at any hour", () => {
+    expect(lastNight(reading("sleep", 7 * 3600, 0, 7))).toBe(7);
+    expect(lastNight(reading("sleep", 7 * 3600, 0, 11), reading("sleep", 3600, 1, 23))).toBe(7);
+  });
+  it("uses the reader's own days, across a clock change too", () => {
+    const entry = slept("2026-11-10T03:00:00Z", 8);
+    expect(sleepDays([entry], "America/New_York").get(entry)).toBe("2026-11-10");
+    expect(sleepDays([entry], "Asia/Tokyo").get(entry)).toBe("2026-11-10");
+    expect(
+      sleepDays([slept("2026-11-09T10:00:00Z", 6)], "Asia/Tokyo")
+        .values()
+        .next().value,
+    ).toBe("2026-11-10");
+    // The night the clocks went back in London.
+    expect(nights(slept("2026-10-24T21:30:00Z", 1), slept("2026-10-24T23:30:00Z", 7))).toEqual([
+      ["2026-10-25", 8],
+    ]);
+  });
+  it("reads the whole first night of a range, and nothing of the one before", async () => {
+    const pod = createDemoPod({ root: ROOT });
+    const store = createHealthDataStore(pod.fetch, ROOT, OWNER);
+    await writeSamples(
+      store,
+      [
+        slept("2026-10-30T23:00:00Z", 7),
+        slept("2026-10-31T22:00:00Z", 1),
+        slept("2026-11-01T00:00:00Z", 6),
+      ],
+      OWNER,
+      () => {},
+    );
+    const range = {
+      start: new Date("2026-11-01T00:00:00Z"),
+      end: new Date("2026-11-02T00:00:00Z"),
+    };
+    const { buckets, entries } = await loadMetric(store, "sleep", range);
+    expect(buckets).toMatchObject([{ key: "2026-11-01", value: 7, count: 2 }]);
+    expect(entries).toHaveLength(2);
+  });
+});
+
 describe("highlights", () => {
   it("has nothing to say without readings", () => {
     expect(texts([])).toEqual([]);
@@ -191,17 +283,45 @@ describe("goals", () => {
   it("saves, reads, changes and clears daily goals", async () => {
     const { goals } = setup();
     expect(await goals.read()).toEqual({});
-    await goals.save({ steps: 8000, sleep: 28800 });
+    await goals.save({ steps: 8000, sleep: 28800 }, { create: true });
     expect(await goals.read()).toEqual({ steps: 8000, sleep: 28800 });
-    await goals.save({ steps: 9000 });
+    await goals.save({ steps: 9000 }, (await goals.load()).version);
     expect(await goals.read()).toEqual({ steps: 9000 });
     expect(validGoal("steps", 499)).toBe(false);
-    await expect(goals.save({ steps: 8000.5 })).rejects.toThrow("Invalid goal");
+    await expect(goals.save({ steps: 8000.5 }, { create: true })).rejects.toThrow("Invalid goal");
     expect(await goals.read()).toEqual({ steps: 9000 });
+  });
+  it("refuses to replace goals that changed since they were shown", async () => {
+    const { goals } = setup();
+    const first = await goals.load();
+    expect(first).toEqual({ goals: {}, version: { create: true } });
+    await goals.save({ steps: 8000 }, first.version);
+    const shown = await goals.load();
+    // Another device sets both goals while this one's form is open.
+    await goals.save({ steps: 12000, sleep: 28800 }, shown.version);
+    for (const version of [first.version, shown.version])
+      await expect(goals.save({ steps: 8000, sleep: 27000 }, version)).rejects.toMatchObject({
+        status: 412,
+      });
+    expect(await goals.read()).toEqual({ steps: 12000, sleep: 28800 });
+  });
+  it("counts a goal met to the minute as met, and reads grouped digits", () => {
+    for (let minutes = 60; minutes <= 960; minutes++)
+      expect(reachesHours((minutes * 60) / 3600, minutes / 60)).toBe(true);
+    // Added up from stretches, as a night is.
+    expect(reachesHours(0.1 + 0.2, 0.3)).toBe(true);
+    expect(reachesHours(8, 8.1)).toBe(false);
+    expect(
+      ["10,000", " 10.000 ", "10 000", "10\u202f000", "10’000", "1,00,000", "8000"].map(
+        wholeNumber,
+      ),
+    ).toEqual([10000, 10000, 10000, 10000, 10000, 100000, 8000]);
+    for (const text of ["12.5", "", "ten", "1,0", "-500", "10,000 steps", "1e4"])
+      expect(wholeNumber(text)).toBeNaN();
   });
   it("ignores an impossible stored goal and never overwrites an unversioned document", async () => {
     const { pod, goals } = setup();
-    await goals.save({ steps: 8000 });
+    await goals.save({ steps: 8000 }, { create: true });
     const url = goals.url;
     const body = await (await pod.fetch(url)).text();
     await pod.fetch(url, {
@@ -224,7 +344,9 @@ describe("goals", () => {
     const unversioned = reader(
       (original) => new Response(original.body, { headers: { "content-type": "text/turtle" } }),
     );
-    await expect(unversioned.save({ steps: 9000 })).rejects.toThrow("Refresh your goals");
+    const { version } = await unversioned.load();
+    expect(version).toBeNull();
+    await expect(unversioned.save({ steps: 9000 }, version)).rejects.toThrow("Refresh your goals");
     await expect(reader(() => new Response(null, { status: 500 })).read()).rejects.toMatchObject({
       status: 500,
     });

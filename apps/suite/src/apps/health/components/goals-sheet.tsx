@@ -2,24 +2,42 @@
 "use client";
 import { Button, Input } from "@jeswr/suite-ui";
 import { useState } from "react";
-import { GOAL_LIMITS, type Goals, validGoal } from "../lib/data/goals";
+import { GOAL_LIMITS, type Goals, type StoredGoals, validGoal } from "../lib/data/goals";
+import { durationText, valueText, wholeNumber } from "../lib/format";
 import { HealthSheet, useFinish } from "./health-sheet";
 
 const HOUR = 3600;
+const fieldsOf = ({ steps, sleep }: Goals) => ({
+  steps: steps ? String(steps) : "",
+  hours: sleep ? String(Math.floor(sleep / HOUR)) : "",
+  minutes: sleep ? String(Math.round((sleep % HOUR) / 60)) : "",
+});
+const goalsText = ({ steps, sleep }: Goals) =>
+  [
+    steps ? `${valueText("steps", steps)} steps a day` : "no steps goal",
+    sleep ? `${durationText(sleep)} of sleep a night` : "no sleep goal",
+  ].join(" and ");
+const conflicted = (error: unknown) =>
+  typeof error === "object" && error !== null && "status" in error && error.status === 412;
 export function GoalsSheet({
-  goals,
+  stored,
+  load,
   save,
   onClose,
 }: {
-  goals: Goals;
-  save(goals: Goals): Promise<void>;
+  /** The goals this form opened with, and the version they were. */
+  stored: StoredGoals;
+  load(): Promise<StoredGoals>;
+  save(goals: Goals, version: StoredGoals["version"]): Promise<void>;
   onClose(): void;
 }) {
-  const [steps, setSteps] = useState(goals.steps ? String(goals.steps) : "");
-  const [hours, setHours] = useState(goals.sleep ? String(Math.floor(goals.sleep / HOUR)) : "");
-  const [minutes, setMinutes] = useState(
-    goals.sleep ? String(Math.round((goals.sleep % HOUR) / 60)) : "",
-  );
+  const [opened] = useState(() => fieldsOf(stored.goals));
+  const [version, setVersion] = useState(stored.version);
+  const [steps, setSteps] = useState(opened.steps);
+  const [hours, setHours] = useState(opened.hours);
+  const [minutes, setMinutes] = useState(opened.minutes);
+  /** Goals saved somewhere else while this form was open. */
+  const [newer, setNewer] = useState<Goals | null>(null);
   const [errors, setErrors] = useState<{ steps?: string; sleep?: string }>({});
   const finish = useFinish(onClose);
   const [failure, setFailure] = useState("");
@@ -28,7 +46,7 @@ export function GoalsSheet({
     const next: Goals = {};
     const problems: typeof errors = {};
     if (steps.trim()) {
-      const value = Number(steps);
+      const value = wholeNumber(steps);
       if (validGoal("steps", value)) next.steps = value;
       else
         problems.steps = `Enter a whole number from ${GOAL_LIMITS.steps.min.toLocaleString()} to ${GOAL_LIMITS.steps.max.toLocaleString()}.`;
@@ -44,12 +62,31 @@ export function GoalsSheet({
     if (Object.keys(problems).length) return;
     setSaving(true);
     try {
-      await save(next);
+      await save(next, version);
       finish();
-    } catch {
-      setFailure("Couldn't save your goals. They may have changed elsewhere. Try again.");
-      setSaving(false);
+      return;
+    } catch (error) {
+      if (!conflicted(error))
+        setFailure("Couldn't save your goals. Check your connection and try again.");
+      else
+        try {
+          const latest = await load();
+          // From here on, saving replaces the goals now on screen, not ones nobody saw.
+          setVersion(latest.version);
+          setNewer(latest.goals);
+        } catch {
+          setFailure("Your goals changed somewhere else and couldn't be loaded. Try again.");
+        }
     }
+    setSaving(false);
+  }
+  function takeNewer(goals: Goals) {
+    const fields = fieldsOf(goals);
+    setSteps(fields.steps);
+    setHours(fields.hours);
+    setMinutes(fields.minutes);
+    setErrors({});
+    setNewer(null);
   }
   return (
     <HealthSheet
@@ -108,6 +145,17 @@ export function GoalsSheet({
           {errors.sleep}
         </p>
         {failure && <p role="alert">{failure}</p>}
+        {newer && (
+          <div role="alert" className="hlt-info-note">
+            <p>
+              Your goals were changed somewhere else to {goalsText(newer)}. What you typed is still
+              here: save again to replace them.
+            </p>
+            <button type="button" className="hlt-text-button" onClick={() => takeNewer(newer)}>
+              Use the newer goals
+            </button>
+          </div>
+        )}
         <div className="hlt-form-actions">
           <Button type="button" variant="outline" onClick={onClose}>
             Cancel

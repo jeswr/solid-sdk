@@ -2,7 +2,7 @@
 // AUTHORED-BY Claude Opus 5.6
 import { RdfFetchError } from "@jeswr/fetch-rdf";
 import { mapConcurrent } from "@/lib/parallel";
-import { localZone, shift } from "../diary-time";
+import { diaryDay, localZone, shift } from "../diary-time";
 import {
   type createHealthStore,
   METRICS,
@@ -13,6 +13,7 @@ import {
   type Range,
 } from "../model";
 import { aggregateObservations } from "../stats";
+import { createBucketer } from "../stats/buckets";
 import { convertUnit } from "../units";
 
 export type HealthStore = ReturnType<typeof createHealthStore>;
@@ -51,6 +52,40 @@ export function metricRange(range: "7d" | "30d" | "1y", now: Date): Range {
   const days = range === "7d" ? 7 : range === "30d" ? 30 : 365;
   return { start: shift(now, 1 - days), end: shift(now, 1) };
 }
+/** Apple Health records when each stretch of sleep began; every other reading, when it was noted. */
+const IMPORTED = /#apple-[^#]*$/;
+const HOUR = 3_600_000;
+const EVENING = 18;
+const SAME_NIGHT = 4 * HOUR;
+/**
+ * The day each sleep reading counts towards: the one it ended on, the morning somebody woke. An
+ * imported night comes in stretches, so one that ends in the evening goes with the stretch that
+ * follows it within four hours; an afternoon nap, or a day's sleep after a night shift, does not.
+ */
+export function sleepDays(
+  entries: readonly Measurement[],
+  timeZone = localZone(),
+): Map<Measurement, string> {
+  const dayOf = createBucketer({ period: "day", timeZone });
+  const hourOf = new Intl.DateTimeFormat("en-GB", { timeZone, hour: "2-digit", hourCycle: "h23" });
+  const days = new Map<Measurement, string>();
+  let next: { start: number; day: string } | undefined;
+  const latestFirst = entries
+    .filter(({ iri }) => IMPORTED.test(iri))
+    .sort((a, b) => b.at.getTime() - a.at.getTime() || b.value - a.value);
+  for (const entry of latestFirst) {
+    const start = entry.at.getTime();
+    // An imported stretch lasts from its start for as long as was slept.
+    const end = Math.round(start + entry.value * 1000);
+    const continues =
+      next && next.start - end <= SAME_NIGHT && Number(hourOf.format(end)) >= EVENING;
+    const day = next && continues ? next.day : dayOf(end);
+    days.set(entry, day);
+    next = { start, day };
+  }
+  for (const entry of entries) if (!days.has(entry)) days.set(entry, dayOf(entry.at.getTime()));
+  return days;
+}
 /**
  * Days and weeks are the reader's own: a late walk belongs to the day it was taken. A week of a
  * daily total is the average of its days, so a week that is still going reads like the others.
@@ -65,13 +100,15 @@ export function summarizeMetric(
     (a, b) => a.at.getTime() - b.at.getTime() || a.iri.localeCompare(b.iri),
   );
   const sum = METRICS[kind].sum;
+  // Sleep counts towards a day worked out above, held as that day's noon in UTC.
+  const nights = kind === "sleep" ? sleepDays(sorted, timeZone) : null;
   const samples = sorted.map((entry) => ({
-    timestamp: entry.at.getTime(),
+    timestamp: nights ? Date.parse(`${nights.get(entry)}T12:00:00Z`) : entry.at.getTime(),
     value: displayValue(kind, entry.value),
   }));
   const days = aggregateObservations(
     samples,
-    { period: sum ? "day" : period, timeZone },
+    { period: sum ? "day" : period, timeZone: nights ? "UTC" : timeZone },
     sum ? "sum" : "mean",
   );
   const buckets =
@@ -100,7 +137,16 @@ export async function loadMetric(
   range: Range,
   period: "day" | "week" = "day",
 ) {
-  return summarizeMetric(await store.metric(kind, range), kind, period);
+  if (kind !== "sleep") return summarizeMetric(await store.metric(kind, range), kind, period);
+  // The first night began the evening before the range does.
+  const entries = await store.metric(kind, { ...range, start: shift(range.start, -1) });
+  const first = diaryDay(range.start);
+  const days = sleepDays(entries);
+  return summarizeMetric(
+    entries.filter((entry) => (days.get(entry) as string) >= first),
+    kind,
+    period,
+  );
 }
 export async function readShard(store: HealthStore, path: string) {
   try {

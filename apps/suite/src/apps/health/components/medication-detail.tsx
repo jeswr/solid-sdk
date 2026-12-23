@@ -6,10 +6,10 @@ import {
   adherence,
   asNeededDoses,
   type DoseOutcome,
+  doseHistory,
   isCurrent,
-  scheduledDoses,
 } from "../lib/data/doses";
-import type { ClinicalRecord } from "../lib/data/records";
+import { type ClinicalRecord, followsSchedule } from "../lib/data/records";
 import { diaryDay, localZone, shift } from "../lib/diary-time";
 import { clockLabel, dateText, momentLabel, shortDay, timeLabel } from "../lib/format";
 import type { useDoses } from "../state/doses";
@@ -26,7 +26,10 @@ const STATE_TEXT = {
   later: "Later",
   missed: "Not logged",
 };
+export const UNKNOWN_TIME =
+  "Couldn't work out today's time. Edit it to check the start date and reminder time.";
 export function scheduleText(record: ClinicalRecord): string {
+  if (record.frequency === "other") return "Schedule not supported here";
   if (record.frequency === "none") return "As needed";
   const start = new Date(`${record.date}T12:00:00`);
   const days =
@@ -38,10 +41,15 @@ export function scheduleText(record: ClinicalRecord): string {
   const zone = record.timeZone === localZone() ? "" : ` ${zoneName(record.timeZone)} time`;
   return `${days} at ${clockLabel(record.time)}${zone}`;
 }
-export function adherenceText(value: ReturnType<typeof adherence>, days = 7): string | null {
+export function adherenceText(
+  value: ReturnType<typeof adherence>,
+  now: Date,
+  days = 7,
+): string | null {
   if (!value) return null;
-  const { taken, skipped, expected } = value;
-  return `${taken} of ${expected} ${expected === 1 ? "dose" : "doses"} taken in the last ${days} days${skipped ? `, ${skipped} skipped` : ""}`;
+  const { taken, skipped, expected, since } = value;
+  const period = since ? `since ${shortDay(since, now)}` : `in the last ${days} days`;
+  return `${taken} of ${expected} ${expected === 1 ? "dose" : "doses"} taken ${period}${skipped ? `, ${skipped} skipped` : ""}`;
 }
 export function MedicationDetail({
   record,
@@ -57,7 +65,7 @@ export function MedicationDetail({
   const { clock } = useHealth();
   const press = usePress();
   const logged = doses.doses ?? [];
-  const history = scheduledDoses(
+  const history = doseHistory(
     record,
     logged,
     shift(clock, 1 - HISTORY_DAYS),
@@ -77,9 +85,11 @@ export function MedicationDetail({
     const day = diaryDay(scheduledAt);
     return day === today || (first !== undefined && day >= first);
   });
-  const week = adherenceText(adherence(record, logged, clock));
-  const month = adherenceText(adherence(record, logged, clock, 30), 30);
-  const asNeeded = record.frequency === "none";
+  const week = adherenceText(adherence(record, logged, clock), clock);
+  const month = adherenceText(adherence(record, logged, clock, 30), clock, 30);
+  const untimed = !followsSchedule(record);
+  // With no due time to answer, a dose can still be noted when it is taken.
+  const unscheduled = untimed || record.frequency === "none" || record.frequency === "other";
   return (
     <HealthSheet
       title={record.name}
@@ -106,7 +116,8 @@ export function MedicationDetail({
           </div>
         )}
       </dl>
-      {asNeeded && isCurrent(record, clock) && (
+      {untimed && <p className="hlt-info-note">{UNKNOWN_TIME}</p>}
+      {unscheduled && isCurrent(record, clock) && (
         <Button
           className="hlt-start"
           onClick={(event) => press(event, () => doses.log(record, null, "taken"))}
@@ -124,7 +135,7 @@ export function MedicationDetail({
         ) : (
           <>
             {week && <p>{week}</p>}
-            {month && <p className="hlt-muted hlt-small">{month}</p>}
+            {month && month !== week && <p className="hlt-muted hlt-small">{month}</p>}
             {!shown.length && !extra.length && (
               <p className="hlt-muted">Doses you log will be listed here.</p>
             )}

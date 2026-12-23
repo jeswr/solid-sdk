@@ -6,9 +6,12 @@ export interface Metric {
   more: string;
   less: string;
   most: string;
-  /** Said after a daily average. A day with nothing recorded is not in it, and this says so. */
+  /** Said after a daily average. */
   daily: string;
-  /** Whether a week is best told as a total rather than a daily average. */
+  /**
+   * Whether this is counted, so that a day without a record had none and a week is best told as a
+   * total. For the rest, a day without a record is unknown.
+   */
   total: boolean;
   format(value: number): string;
   /** A difference, where that needs other words than the value itself. */
@@ -31,13 +34,16 @@ export function duration(minutes: number): string {
 }
 /** Steps are a rough count, so their averages are told to the nearest ten. */
 const steps = (value: number) => `${number(Math.round(value / 10) * 10)} steps`;
-const money = (currency: string) => (value: number) =>
-  value.toLocaleString(undefined, {
+const money = (currency: string) => (amount: number) => {
+  // Sums of pence leave a residue that would otherwise be told as "£0.00".
+  const value = Math.round(amount * 100) / 100;
+  return value.toLocaleString(undefined, {
     style: "currency",
     currency,
     maximumFractionDigits: value < 100 ? 2 : 0,
     minimumFractionDigits: value < 100 && value % 1 ? 2 : 0,
   });
+};
 
 const METRICS: Record<string, Metric> = {
   "health.steps": {
@@ -90,7 +96,7 @@ const METRICS: Record<string, Metric> = {
     more: "you play more music",
     less: "you play less music",
     most: "you play most music",
-    daily: " on days you listen",
+    daily: " a day",
     total: true,
     format: counted("play", "plays"),
     axis: (value) => number(value, 1),
@@ -99,7 +105,7 @@ const METRICS: Record<string, Metric> = {
     more: "you finish more tasks",
     less: "you finish fewer tasks",
     most: "you finish most tasks",
-    daily: " on days you finish any",
+    daily: " a day",
     total: true,
     format: counted("task", "tasks"),
     axis: (value) => number(value, 1),
@@ -108,7 +114,7 @@ const METRICS: Record<string, Metric> = {
     more: "your calendar is fuller",
     less: "your calendar is emptier",
     most: "your calendar is fullest",
-    daily: " on days with any",
+    daily: " a day",
     total: true,
     format: counted("event", "events"),
     axis: (value) => number(value, 1),
@@ -122,7 +128,7 @@ export function metric(series: Pick<Series, "id" | "label" | "unit">): Metric {
       more: "you spend more",
       less: "you spend less",
       most: "you spend most",
-      daily: " on days you spend",
+      daily: " a day",
       total: true,
       format: money(series.unit),
       axis: (value) =>

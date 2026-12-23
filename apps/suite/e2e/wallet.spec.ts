@@ -116,7 +116,9 @@ test("holds a membership up as a barcode, and the back button closes an open car
   });
   expect(fits).toBe(true);
   await axe(page);
-  await show.getByRole("button", { name: "Done" }).click();
+  await page.goBack();
+  await expect(show).toBeHidden();
+  await expect(page).toHaveURL(/\/wallet\/?$/);
   const passport = page.getByRole("button", { name: "Alice's passport", exact: true });
   await passport.click();
   const detail = page.getByRole("dialog", { name: "Alice's passport", exact: true });
@@ -124,6 +126,12 @@ test("holds a membership up as a barcode, and the back button closes an open car
   await expect(detail).not.toContainText("DEMO-P000042");
   await detail.getByRole("button", { name: "Show number" }).click();
   await expect(detail).toContainText("DEMO-P000042");
+  await detail.getByRole("button", { name: "Edit" }).click();
+  const form = page.getByRole("dialog", { name: "Edit Alice's passport", exact: true });
+  await expect(form).toBeVisible();
+  await page.goBack();
+  await expect(form).toBeHidden();
+  await expect(detail).toBeVisible();
   await page.goBack();
   await expect(detail).toBeHidden();
   await expect(passport).toBeFocused();

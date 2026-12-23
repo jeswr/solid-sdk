@@ -41,7 +41,7 @@ import {
   categorised,
   createTransfer,
 } from "../src/apps/money/lib/data/ledger";
-import { MoneyDocument, putBalance } from "../src/apps/money/lib/model";
+import { MoneyDocument, parseMoney, putBalance, putTransaction } from "../src/apps/money/lib/model";
 import { MoneyProvider, useMoney } from "../src/apps/money/state/money-context";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import { openExtensionSession, STORAGE_CLASS } from "../src/lib/session/extension-pod-session";
@@ -1067,6 +1067,20 @@ it("deletes a transaction at once and brings the same one back with Undo", async
   const f = await setup();
   const { toast } = await import("@jeswr/suite-ui");
   const told = vi.spyOn(toast, "success");
+  // Another app's own statement about it. Undo used to bring back only what Money knows.
+  const store = storeOf(f.session);
+  const order = async () =>
+    [...(await store.read(must(f.rowId.split("#")[0]))).document.dataset].filter(
+      (quad) => quad.object.value === "ORD-7",
+    ).length;
+  const month = await store.read(must(f.rowId.split("#")[0]));
+  const extra = await parseMoney(
+    `<${f.rowId}> <https://schema.org/orderNumber> "ORD-7" .`,
+    month.url,
+  );
+  for (const quad of extra.dataset) month.document.dataset.add(quad);
+  await store.write(month.url, month.document, month.condition);
+  await act(() => money.refresh());
   const before = (await allTransactions(f.session)).find((row) => row.id === f.rowId);
   await screen(f, h(TransactionsScreen));
   await click(f.app.host.querySelector(".mon-row-open") as HTMLElement);
@@ -1081,6 +1095,7 @@ it("deletes a transaction at once and brings the same one back with Undo", async
     expect((await allTransactions(f.session)).find((row) => row.id === f.rowId)).toEqual(before),
   );
   await vi.waitFor(() => expect(money.transactions).toHaveLength(1));
+  expect(await order()).toBe(1);
   told.mockRestore();
 });
 
@@ -1570,4 +1585,106 @@ it("starts a first budget from usual spending", async () => {
     { categoryId: must(f.cats[1]).id, amount: { currency: "GBP", minor: 4200 } },
   ]);
   expect(f.app.host.querySelector(".mon-envelope")?.textContent).toContain("£42.00 left");
+});
+
+it("saves an edit in its own account when that account can't be read, and says why it can't add to one", async () => {
+  const f = await setup();
+  await f.app.unmount();
+  f.intercept(async (input, init) =>
+    String(input).endsWith("accounts/current.ttl") && !init?.method
+      ? new Response(null, { status: 500 })
+      : f.pod.fetch(input, init),
+  );
+  const app = await mount(h(MoneyProvider, { session: f.session, children: h(Probe) }));
+  await vi.waitFor(async () => {
+    await act(async () => {});
+    expect(money.transactions).toHaveLength(1);
+  });
+  expect(money.accounts).toEqual([]);
+  navigation.query = "";
+  await screen({ ...f, app }, h(TransactionsScreen));
+  await click(must(app.host.querySelector<HTMLElement>(".mon-row-open")));
+  await fill("Amount (GBP)", "21.50");
+  // This used to do nothing at all.
+  await click(button("Save changes"));
+  await vi.waitFor(async () =>
+    expect(await allTransactions(f.session)).toMatchObject([
+      { id: f.rowId, account: f.id, currency: "GBP", amount: "-21.50" },
+    ]),
+  );
+  await saved();
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+  const gone = {
+    id: f.id,
+    label: "Daily spending",
+    type: "current",
+    currency: "GBP",
+    currentBalance: "0",
+    asOf: "2026-01-01",
+    balance: { id: `${f.id}-b`, account: f.id, amount: "0", currency: "GBP", asOf: "2026-01-01" },
+  };
+  const close = vi.fn();
+  await screen(
+    { ...f, app },
+    h(TransactionDialog, { account: gone, open: true, onOpenChange: close }),
+  );
+  await fill("Paid to", "Kiosk");
+  await fill("Amount (GBP)", "2");
+  await click(button("Add transaction"));
+  await waitForText(
+    must(document.querySelector<HTMLElement>('[role="dialog"]')),
+    "Money can't read that account right now.",
+  );
+  expect(close).not.toHaveBeenCalled();
+  expect(await allTransactions(f.session)).toHaveLength(1);
+});
+
+it("never says over-assigned to someone with only spending and no plan", async () => {
+  const f = await setup();
+  const last = new Date(`${money.today.slice(0, 7)}-01T00:00:00Z`);
+  last.setUTCMonth(last.getUTCMonth() - 1);
+  await addTransaction(f.session, "card-spending", {
+    account: f.id,
+    postingTime: last.toISOString().slice(0, 10),
+    description: "Market",
+    amount: "-600",
+    currency: "GBP",
+    category: must(f.cats[1]).id,
+  });
+  await act(() => money.refresh());
+  navigation.query = "";
+  await screen(f, h(OverviewScreen));
+  expect(f.app.host.querySelector('[aria-label="Budget this month"]')?.textContent).toContain(
+    "Set an amount for each category",
+  );
+  expect(f.app.host.textContent).not.toContain("Over-assigned");
+  await screen(f, h(BudgetScreen));
+  expect(f.app.host.querySelector(".mon-budget-ready .mon-big")?.textContent).toBe("£0.00");
+  expect(f.app.host.textContent).not.toContain("Over-assigned");
+});
+
+it("says on the overview how many transactions spending leaves out", async () => {
+  const f = await setup();
+  const month = await storeOf(f.session).read(must(f.rowId.split("#")[0]));
+  // Another app may store more decimal places than the currency has.
+  for (const key of ["finer", "finest"])
+    putTransaction(month.document, {
+      id: `${month.url}#${key}`,
+      account: f.id,
+      postingTime: money.today,
+      description: "Fuel",
+      amount: "-4.999",
+      currency: "GBP",
+    });
+  await screen(f, h(OverviewScreen));
+  const spent = () => must(f.app.host.querySelector('[aria-label^="Spent in "]')).textContent;
+  expect(spent()).not.toContain("counted exactly");
+  await storeOf(f.session).write(month.url, month.document, month.condition);
+  await act(() => money.refresh());
+  expect(f.app.host.querySelector('[aria-label^="Spent in "] .mon-big')?.textContent).toBe(
+    "£20.00",
+  );
+  expect(spent()).toContain(
+    "2 transactions this month have amounts that can't be counted exactly in GBP, so they aren't included.",
+  );
 });

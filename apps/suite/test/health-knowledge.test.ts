@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.6
 
 import type { HealthGraphView } from "@jeswr/pkg-health";
 import { projectHealthFacts } from "@jeswr/pkg-health";
@@ -11,6 +12,7 @@ import {
   formatKnowledgeDate,
   knowledgeStats,
   needsReview,
+  reviewNote,
   sourceCounts,
   timelineCoordinate,
 } from "../src/apps/health/lib/knowledge/view-model";
@@ -47,6 +49,17 @@ describe("health knowledge presentation", () => {
     };
     expect(needsReview({ ...view, facts: [...view.facts, hedged] })[0]?.id).toBe("hedged");
     expect(view.facts).toHaveLength(77);
+  });
+  it("explains a fact in review without repeating its badge", () => {
+    const fact = view.facts.find(({ belief, hedge }) => belief === "might" && hedge === "might");
+    if (!fact) throw new Error("Missing hedged fixture");
+    const plain = { ...fact, validity: "Current" as const };
+    expect(reviewNote(plain)).toBe("");
+    expect(reviewNote({ ...plain, hedge: "I think" })).toBe("I think");
+    const { hedge: _, ...unhedged } = plain;
+    expect(reviewNote(unhedged)).toBe("");
+    expect(reviewNote({ ...plain, validity: "Contradicted" })).toBe("Conflicts with another fact");
+    expect(reviewNote({ ...plain, provenanceUnavailable: true })).toContain("source details");
   });
   it("groups each fact once and takes three distinct labels per body system", () => {
     const groups = bodySystemGroups(view);

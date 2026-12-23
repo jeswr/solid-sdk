@@ -353,6 +353,7 @@ export function createHealthStore(fetch: typeof globalThis.fetch, storage: strin
         ).private,
     );
   }
+  /** The addresses in one of Health's folders; none when the folder isn't there. */
   async function listing(path: string): Promise<string[]> {
     try {
       const result = await readRaw(path);
@@ -498,6 +499,7 @@ export function createHealthStore(fetch: typeof globalThis.fetch, storage: strin
     write,
     confirm,
     remove,
+    listing,
     ensureFolder,
     initialize,
     inspectFolder,

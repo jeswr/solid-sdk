@@ -164,6 +164,49 @@ describe("budget", () => {
       101,
     );
   });
+  it("leaves out a first month whose records start partway through", () => {
+    const late = tx("2026-11-28", "-30", "Shop", { category: MARKET });
+    expect(usualSpending(rowsOf([late]), categories, "GBP", "2026-12")).toEqual([]);
+    const next = tx("2026-12-05", "-90", "Shop", { category: MARKET });
+    expect(usualSpending(rowsOf([late, next]), categories, "GBP", "2027-01")).toEqual([
+      { categoryId: MARKET, amount: { currency: "GBP", minor: 9000 } },
+    ]);
+  });
+  const plan = (month: string, minor: number) => ({
+    month,
+    assignments: [{ categoryId: MARKET, amount: budgetMoney("GBP", minor) }],
+  });
+  const ready = (files: Parameters<typeof budgetView>[0], rows: Transaction[], month = "2026-12") =>
+    budgetView(files, rows, categories, month, ["GBP"], "2026-12").current.currencies.map((row) => [
+      row.currency,
+      row.availableToBudget,
+    ]);
+  it("never says someone who has planned nothing has planned too much", () => {
+    // A card statement: only ever money out, before this month and in it.
+    const card = ["2026-09-04", "2026-10-04", "2026-11-04", "2026-12-04"].map((day) =>
+      tx(day, "-600", "Shop", { category: MARKET }),
+    );
+    expect(ready([], card)).toEqual([["GBP", 0]]);
+    // Pay taken back this month, and amounts cleared to nothing, are no plan either.
+    const back = tx("2026-12-05", "-50", "Correction", { category: PAY });
+    expect(ready([plan("2026-10", 0)], [...card, back])).toEqual([["GBP", 0]]);
+    // One currency's plan says nothing about another's.
+    const yen = tx("2026-12-05", "-50", "Correction", { category: PAY, currency: "JPY" });
+    expect(ready([plan("2026-12", 100)], [yen])).toEqual([
+      ["GBP", -100],
+      ["JPY", 0],
+    ]);
+  });
+  it("still warns someone whose plan is more than has come in, by the plan alone", () => {
+    const rows = [
+      tx("2026-11-04", "-1800", "Shop", { category: MARKET }),
+      tx("2026-12-01", "500", "Pay"),
+    ];
+    expect(ready([plan("2026-12", 60000)], rows)).toEqual([["GBP", -10000]]);
+    expect(ready([plan("2026-12", 40000)], rows)).toEqual([["GBP", 10000]]);
+    // Once a budget has begun, a later month with nothing planned still carries the shortfall.
+    expect(ready([plan("2026-11", 60000)], [], "2026-12")).toEqual([["GBP", -60000]]);
+  });
   it("does not start a first budget overspent by what came before it", () => {
     const rows = [
       tx("2026-10-01", "1000", "Pay"),
@@ -225,20 +268,65 @@ describe("what is due and safe to spend", () => {
       account("paid-card", "credit card", "15"),
       account("euro", "current", "70", "2026-01-01", "EUR"),
     ];
-    const safe = safeToSpend(accounts, known(), "GBP", "2026-12-23");
+    const safe = safeToSpend(accounts, known(), [], "GBP", "2026-12-23");
     expect(safe).toMatchObject({ until: "2027-01-01", payday: true, days: 9 });
     expect(
       [safe?.balance, safe?.cards, safe?.bills, safe?.safe, safe?.daily].map((v) => v?.minor),
     ).toEqual([52050, 10000, 4200, 37850, 4200]);
     // Without regular income the month's end closes the period, and a shortfall is not a daily sum.
-    const short = safeToSpend([account(ACCOUNT, "current", "-5")], [], "GBP", "2026-12-23");
+    const short = safeToSpend([account(ACCOUNT, "current", "-5")], [], [], "GBP", "2026-12-23");
     expect(short).toMatchObject({ until: "2027-01-01", payday: false, daily: { minor: 0 } });
     expect(short?.safe.minor).toBe(-500);
-    expect(safeToSpend(accounts, [], "USD", "2026-12-23")).toBeUndefined();
+    expect(safeToSpend(accounts, [], [], "USD", "2026-12-23")).toBeUndefined();
     expect(
-      safeToSpend([account("y", "cash", "95", "2026-01-01", "JPY")], [], "JPY", "2026-12-23")?.daily
-        .minor,
+      safeToSpend([account("y", "cash", "95", "2026-01-01", "JPY")], [], [], "JPY", "2026-12-23")
+        ?.daily.minor,
     ).toBe(10);
+  });
+});
+
+describe("safe to spend with a card", () => {
+  const Card = "https://pod.example/a#card";
+  const Months = ["2026-09", "2026-10", "2026-11"];
+  const accounts = [account(ACCOUNT, "current", "1000"), account(Card, "credit card", "-200")];
+  const paid = Months.map((month) => tx(`${month}-28`, "-150", "CARD PAYMENT"));
+  const arrived = (days: readonly string[], amount = "150") =>
+    days.map((day) => tx(day, amount, "PAYMENT RECEIVED", { account: Card }));
+  const figures = (rows: Transaction[], held = accounts) => {
+    const today = "2026-12-23";
+    const safe = safeToSpend(held, recurringPayments(rows, today), rows, "GBP", today);
+    return [safe?.cards.minor, safe?.bills.minor, safe?.safe.minor, safe?.payday];
+  };
+  it("takes off what is owed once, not the regular repayment as well", () => {
+    // Statements don't link the two sides; a weekend moves one of them.
+    const received = arrived(["2026-09-29", "2026-10-28", "2026-11-30"]);
+    // Money arriving on a card is not pay.
+    expect(figures([...paid, ...received])).toEqual([20000, 0, 80000, false]);
+    // The card's latest statement may not be in yet.
+    expect(figures([...paid, ...received.slice(0, 2)])).toEqual([20000, 0, 80000, false]);
+  });
+  it("keeps a payment it can't match to a card here as a bill", () => {
+    const bill = [20000, 15000, 65000, false];
+    expect(figures(paid)).toEqual(bill);
+    // One refund of the same amount is chance; other amounts and other dates are no match.
+    expect(figures([...paid, ...arrived(["2026-11-30"])])).toEqual(bill);
+    expect(figures([...paid, ...arrived(["2026-09-28", "2026-10-28"], "149")])).toEqual(bill);
+    expect(figures([...paid, ...arrived(["2026-09-10", "2026-10-10"])])).toEqual(bill);
+    // An amount that can't be added exactly matches nothing and breaks nothing.
+    expect(figures([...paid, ...arrived(["2026-09-28", "2026-10-28"], "150.001")])).toEqual(bill);
+  });
+  it("counts a bill due on the card, which the card doesn't owe yet", () => {
+    const stream = Months.map((month) => tx(`${month}-27`, "-10", "Stream", { account: Card }));
+    expect(figures(stream)).toEqual([20000, 1000, 79000, false]);
+  });
+  it("keeps a bill, and what is safe, when its latest payment has a note", () => {
+    const noted = paid.map((row, index) =>
+      index === 2 ? { ...row, description: `${row.description}\nask about this` } : row,
+    );
+    expect(figures(noted)).toEqual(figures(paid));
+    expect(recurringPayments(noted, "2026-12-23")).toMatchObject([
+      { payee: "CARD PAYMENT", count: 3, ids: [2, 1, 0].map((index) => noted[index]?.id) },
+    ]);
   });
 });
 
@@ -342,7 +430,10 @@ describe("people paid", () => {
   it("splits a name from its note, spots transfers and groups by day", () => {
     const [, noted] = rows;
     expect(noted && [titleOf(noted), noteOf(noted)]).toEqual([coffee, "with Bo"]);
-    expect(titleOf({ description: "\nLater" })).toBe("Later");
+    // A blank first line is no name, and must not repeat the name as a note.
+    const late = { description: "\n Later \n\nBy card" };
+    expect([titleOf(late), noteOf(late)]).toEqual(["Later", "By card"]);
+    expect(noteOf({ description: "\nLater" })).toBe("");
     expect(rows.map(isTransfer)).toEqual([false, false, false, false, false, true]);
     expect(byDay(rows).map((day) => [day.date, day.rows.length])).toEqual([
       ["2026-12-05", 1],

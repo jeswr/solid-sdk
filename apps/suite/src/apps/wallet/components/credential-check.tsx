@@ -13,13 +13,15 @@ import { useEffect, useRef, useState } from "react";
 import { claimLabel, statusLabel } from "../lib/claims";
 import { walletVerification } from "../lib/data/client";
 import { longDate } from "../lib/dates";
-import { verdict } from "../lib/verdict";
+import { trustLimit, verdict } from "../lib/verdict";
 import { useWallet } from "../state/wallet-context";
 
 const ICONS = { good: ShieldCheck, bad: ShieldX, unknown: ShieldQuestionMark };
 /** A date claim reads as a date; anything else stays exactly as it was signed. */
 function claimValue(value: string): string {
-  const date = /^\d{4}-\d{2}-\d{2}(T[\d:.]+(Z|[+-]\d{2}:\d{2}))?$/.test(value) && new Date(value);
+  // The day as the issuer wrote it, whatever offset came with it.
+  const day = /^(\d{4}-\d{2}-\d{2})(T[\d:.]+(Z|[+-]\d{2}:\d{2}))?$/.exec(value)?.[1];
+  const date = day && new Date(`${day}T00:00:00Z`);
   return date && Number.isFinite(date.getTime()) ? longDate(date) : value;
 }
 /** Checks a stored credential each time its card is opened, and says plainly what came back. */
@@ -73,7 +75,10 @@ export function CredentialSection({
             <Icon size={26} strokeWidth={1.75} aria-hidden="true" />
             <div>
               <h3>{result.title}</h3>
-              <p>{result.body}</p>
+              <p>
+                {result.body}
+                {result.tone === "good" && summary && ` ${trustLimit(summary.issuer)}`}
+              </p>
             </div>
             {result.tone === "unknown" && (
               <Button variant="outline" onClick={() => setAttempt((value) => value + 1)}>

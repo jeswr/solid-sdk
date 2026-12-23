@@ -278,6 +278,18 @@
   color: var(--foreground-muted);
   font-size: var(--text-sm);
 }
+/* A small icon beside its paragraph, level with the first line. */
+.hlt-bottom-note {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  color: var(--foreground-muted);
+  font-size: var(--text-sm);
+}
+.hlt-bottom-note svg {
+  flex: none;
+  margin-top: 0.15em;
+}
 .hlt-text-button {
   color: var(--primary);
   background: none;
@@ -660,16 +672,19 @@
 }
 .hlt-knowledge-tablist {
   display: flex;
-  flex-wrap: wrap;
   width: 100%;
   height: auto;
   justify-content: flex-start;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
   gap: var(--space-1);
   margin-bottom: var(--space-5);
 }
 .hlt-knowledge-tablist [role="tab"] {
   flex: 1 0 auto;
   min-height: var(--control-h);
+  white-space: nowrap;
   color: var(--foreground-muted);
 }
 .hlt-knowledge-tablist [role="tab"][data-state="active"] {
@@ -1587,4 +1602,7 @@ section > .hlt-records {
   .hlt-knowledge-tablist [role="tab"] {
     padding-inline: var(--space-2);
   }
+}
+.hlt-info-note .hlt-text-button {
+  margin-top: var(--space-2);
 }

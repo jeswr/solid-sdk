@@ -227,6 +227,21 @@ it("opens a card at its own address, with a private number hidden until asked fo
   await press("Show number");
   expect(dialog()).toContain(passport.identifier);
 });
+it("gives the barcode screen and the form their own place for the Back button to leave", async () => {
+  const gym: WalletRecord = { ...passport, name: "Gym", kind: "membership", identifier: "GYM108" };
+  vi.mocked(state.repository.list).mockResolvedValueOnce([gym]);
+  await state.refresh();
+  await act(async () => root.render(<WalletHome />));
+  await press("Show the barcode for Gym");
+  expect(window.location.search).toBe("?card=two.ttl&view=show");
+  expect(window.history.state).toMatchObject({ walletLayer: true });
+  await act(async () => root.render(null));
+  window.history.replaceState(null, "", "?view=new&type=loyalty");
+  await act(async () => root.render(<WalletHome />));
+  expect(document.querySelector('[role="dialog"]')?.textContent).toContain("Add loyalty card");
+  await press("Cancel");
+  expect(window.location.search).toBe("");
+});
 it("holds a membership up as a barcode, and says when a number can't be one", async () => {
   const gym: WalletRecord = { ...passport, name: "Gym", kind: "membership", identifier: "GYM 108" };
   vi.mocked(state.repository.list).mockResolvedValueOnce([

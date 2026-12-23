@@ -1,7 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import type { DayValue, PressureReading } from "../lib/data/dashboard";
-import { chartValueText, dayLabel, shortDay } from "../lib/format";
+import { chartValueText, dayLabel, reachesHours, shortDay } from "../lib/format";
 import type { MetricKind } from "../lib/model";
 
 const noon = (day: string) => new Date(`${day}T12:00:00`);
@@ -47,7 +47,11 @@ export function WeekBars({
               <span
                 className="hlt-bar"
                 data-partial={(partial && index === days.length - 1) || undefined}
-                data-reached={(goal !== undefined && value >= goal) || undefined}
+                data-reached={
+                  (goal !== undefined &&
+                    (kind === "sleep" ? reachesHours(value, goal) : value >= goal)) ||
+                  undefined
+                }
                 style={{ height: `${Math.max(2, (value / top) * 100)}%` }}
               />
             )}

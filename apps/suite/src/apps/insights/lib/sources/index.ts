@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 import { calendarDay, type Series, shiftDay } from "@jeswr/suite-insights";
+import { sleepDays } from "@/apps/health/lib/data/metrics";
 import { boundedRead } from "@/lib/session/bounded-read";
 import type { PodSession } from "@/lib/session/pod-session";
 import { readCalendarEvents } from "../../sources/adapters/calendar";
@@ -41,8 +42,13 @@ function bounds(now: Date, paddingDays = 0) {
 export const healthSource: SourceAdapter = {
   id: "health",
   label: "Health",
-  async read({ session, now, signal }) {
+  async read({ session, now, timeZone, signal }) {
     const rows = await readHealthMeasurements(session, bounds(now), signal);
+    // A night belongs to the morning it ends, as it does in Health.
+    const nights = sleepDays(
+      rows.filter((p) => p.kind === "sleep"),
+      timeZone,
+    );
     return (
       [
         ["steps", "Steps", "steps", "sum", 1],
@@ -57,7 +63,7 @@ export const healthSource: SourceAdapter = {
       aggregation,
       points: rows
         .filter((p) => p.kind === kind)
-        .map((p) => ({ at: p.at, value: p.value * factor })),
+        .map((p) => ({ at: nights.get(p) ?? p.at, value: p.value * factor })),
     }));
   },
 };

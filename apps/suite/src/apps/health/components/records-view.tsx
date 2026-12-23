@@ -5,12 +5,17 @@ import { Button, EmptyState, ErrorState, LoadingSkeleton } from "@jeswr/suite-ui
 import { ChevronRight, Plus } from "lucide-react";
 import { useState } from "react";
 import { adherence, isCurrent } from "../lib/data/doses";
-import { type ClinicalKind, type ClinicalRecord, nextDose } from "../lib/data/records";
+import {
+  type ClinicalKind,
+  type ClinicalRecord,
+  followsSchedule,
+  nextDose,
+} from "../lib/data/records";
 import { dateText, momentLabel } from "../lib/format";
 import { useDoses } from "../state/doses";
 import { useHealth, useRecords } from "../state/health-context";
 import { HealthSheet } from "./health-sheet";
-import { adherenceText, MedicationDetail, scheduleText } from "./medication-detail";
+import { adherenceText, MedicationDetail, scheduleText, UNKNOWN_TIME } from "./medication-detail";
 import { RecordSheet, SINGULAR } from "./record-sheet";
 
 const TITLES = {
@@ -119,11 +124,20 @@ function Records({
       };
     const current = isCurrent(record, clock);
     const next = current ? nextDose(record, clock) : null;
-    const week = current ? adherenceText(adherence(record, doses?.doses ?? [], clock)) : null;
+    const week = current
+      ? adherenceText(adherence(record, doses?.doses ?? [], clock), clock)
+      : null;
     return {
       detail: [record.dose, scheduleText(record)].filter(Boolean).join(" · "),
       lines: current
-        ? [next ? `Next: ${momentLabel(next, clock)}` : "", week ?? ""].filter(Boolean)
+        ? [
+            next
+              ? `Next: ${momentLabel(next, clock)}`
+              : followsSchedule(record)
+                ? ""
+                : UNKNOWN_TIME,
+            week ?? "",
+          ].filter(Boolean)
         : [`Ended ${dateText(record.endDate as string)}`],
     };
   };

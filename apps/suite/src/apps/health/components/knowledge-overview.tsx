@@ -11,8 +11,8 @@ import {
   formatKnowledgeDate,
   knowledgeStats,
   needsReview,
+  reviewNote,
   sourceCounts,
-  uncertaintyNote,
 } from "../lib/knowledge/view-model";
 import { ShowMore, usePaged } from "./knowledge-paging";
 export function KnowledgeOverview({
@@ -65,12 +65,7 @@ export function KnowledgeOverview({
                   {f.label}
                 </a>
                 <span className="hlt-knowledge-badge">{beliefLabel(f.belief)}</span>
-                <span className="hlt-muted">
-                  {uncertaintyNote(f) ||
-                    (f.validity === "Contradicted"
-                      ? "Conflicts with another fact"
-                      : f.hedge || "Uncertain")}
-                </span>
+                {reviewNote(f) && <span className="hlt-muted">{reviewNote(f)}</span>}
               </li>
             ))}
           </ul>

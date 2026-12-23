@@ -27,6 +27,9 @@ const RANGES = [
   ["1y", "Year"],
 ] as const;
 const PAGE = 20;
+// Reduced rather than spread: a year of heart rate readings is too many arguments for one call.
+const least = (a: number, b: number) => Math.min(a, b);
+const most = (a: number, b: number) => Math.max(a, b);
 export function MetricView({ metric }: { metric: string }) {
   const card = CATALOGUE.find((item) => item.id === metric);
   if (!card)
@@ -116,8 +119,15 @@ function MetricContent({ card }: { card: (typeof CATALOGUE)[number] }) {
       .filter((bucket) => !partial || bucket.key !== diaryDay(now))
       .map((bucket) => bucket.value),
   );
-  const both = (pick: (values: number[]) => number | null) => {
-    const texts = settled.map((values) => {
+  // A day of a total is a sum; for anything else the extremes are single readings, as listed below.
+  const extremes = isTotal(kind)
+    ? settled
+    : [primaryData, ...(pressure ? [secondaryData] : [])].map(
+        (data) => data?.entries.map(({ value }) => value) ?? [],
+      );
+  const extreme = isTotal(kind) ? (weekly ? " week" : " day") : "";
+  const both = (groups: readonly number[][], pick: (values: number[]) => number | null) => {
+    const texts = groups.map((values) => {
       const value = values.length ? pick(values) : null;
       return value === null ? "—" : pressure ? String(Math.round(value)) : format(value);
     });
@@ -198,14 +208,14 @@ function MetricContent({ card }: { card: (typeof CATALOGUE)[number] }) {
           <dl className="hlt-stats">
             {(
               [
-                [isTotal(kind) ? "Daily average" : "Average", average],
-                [weekly ? "Lowest week" : "Lowest", (values: number[]) => Math.min(...values)],
-                [weekly ? "Highest week" : "Highest", (values: number[]) => Math.max(...values)],
+                [isTotal(kind) ? "Daily average" : "Average", settled, average],
+                [`Lowest${extreme}`, extremes, (values: number[]) => values.reduce(least)],
+                [`Highest${extreme}`, extremes, (values: number[]) => values.reduce(most)],
               ] as const
-            ).map(([name, pick]) => (
+            ).map(([name, groups, pick]) => (
               <div className="hlt-stat" key={name}>
                 <dt>{name}</dt>
-                <dd>{both(pick)}</dd>
+                <dd>{both(groups, pick)}</dd>
               </div>
             ))}
           </dl>
