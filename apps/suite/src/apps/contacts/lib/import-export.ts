@@ -121,7 +121,7 @@ export function previewVcards(text: string, existing: readonly ContactData[]): I
     if (firstUrl) data.webId = firstUrl.value;
     if ((card.urls?.length ?? 0) > 1)
       warnings.push(
-        "Only the first URL can be saved as a WebID. Keep the original file for additional URLs.",
+        "Only the first web address can be saved, as their Solid account. Keep the original file for the others.",
       );
     if (card.bday !== undefined) {
       const birthday = vcardBirthday(card.bday);

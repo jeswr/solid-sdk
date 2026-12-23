@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import {
   AlertDialog,
@@ -27,7 +28,15 @@ import {
   useGroups,
 } from "../state/contacts-context";
 import { MergeFailure } from "../state/controller";
-import { contactLabels, displayPhone, encodeContactRef, projectContact } from "../state/data";
+import {
+  contactLabels,
+  displayAddress,
+  displayBirthday,
+  displayPhone,
+  encodeContactRef,
+  homeCountry,
+  projectContact,
+} from "../state/data";
 import {
   type DuplicateGroup,
   type DuplicateReason,
@@ -49,7 +58,7 @@ const FIELD_LABELS: Record<MergeField, string> = {
   name: "Name",
   organization: "Organisation",
   note: "Note",
-  webId: "WebID",
+  webId: "Solid account",
 };
 
 export function joinNames(names: readonly string[]): string {
@@ -63,7 +72,7 @@ function reasonText(reasons: readonly DuplicateReason[]): string {
       ? `email ${reason.value}`
       : reason.kind === "phone"
         ? `phone ${displayPhone(reason.value)}`
-        : `WebID ${reason.value}`,
+        : `Solid account ${reason.value}`,
   );
   return `Same ${joinNames(text)}`;
 }
@@ -119,7 +128,24 @@ function MergeReview({
       people.flatMap((person) => contactLabels(contactId(person), groups).map((g) => g.data.name)),
     ),
   ];
-  const fixed = MERGE_FIELDS.filter((field) => choices[field].length === 1);
+  // Everything the contact will hold, including the choices above. Absent details are left out.
+  const result: { term: string; values: readonly string[] }[] = [
+    { term: "Name", values: [merged.name] },
+    { term: FIELD_LABELS.organization, values: merged.organization ? [merged.organization] : [] },
+    { term: "Emails", values: (merged.emails ?? []).map(bare) },
+    { term: "Phones", values: (merged.phones ?? []).map(displayPhone) },
+    {
+      term: "Addresses",
+      values: (merged.addresses ?? []).map((address) =>
+        displayAddress(address, homeCountry(navigator.language)).replaceAll("\n", ", "),
+      ),
+    },
+    { term: "Birthday", values: merged.birthday ? [displayBirthday(merged.birthday)] : [] },
+    { term: FIELD_LABELS.webId, values: merged.webId ? [merged.webId] : [] },
+    { term: "Photo", values: merged.photo ? [merged.photo] : [] },
+    { term: "Note", values: merged.note ? [merged.note] : [] },
+    { term: "Labels", values: labels },
+  ].filter(({ values }) => values.length > 0);
   // Like migration's lossless check: list what deleting the other documents would discard.
   let losses: { id: string; name: string; items: string[] }[] | undefined;
   try {
@@ -205,46 +231,27 @@ function MergeReview({
         </p>
       </div>
       {MERGE_FIELDS.filter((field) => choices[field].length > 1).map(choose)}
-      <dl className="con-dup-summary">
-        {fixed.map((field) => (
-          <div key={field}>
-            <dt>{FIELD_LABELS[field]}</dt>
-            <dd>{selection[field]}</dd>
-          </div>
-        ))}
-        <div>
-          <dt>Emails</dt>
-          <dd>
-            {merged.emails?.length ? (
-              <ul>
-                {merged.emails.map((email) => (
-                  <li key={email}>{bare(email)}</li>
-                ))}
-              </ul>
-            ) : (
-              "None"
-            )}
-          </dd>
-        </div>
-        <div>
-          <dt>Phones</dt>
-          <dd>
-            {merged.phones?.length ? (
-              <ul>
-                {merged.phones.map((phone) => (
-                  <li key={phone}>{displayPhone(phone)}</li>
-                ))}
-              </ul>
-            ) : (
-              "None"
-            )}
-          </dd>
-        </div>
-        <div>
-          <dt>Labels</dt>
-          <dd>{labels.length ? labels.join(", ") : "None"}</dd>
-        </div>
-      </dl>
+      <section className="con-dup-result" aria-labelledby={`${uid}-result`}>
+        <h4 id={`${uid}-result`}>The merged contact</h4>
+        <dl className="con-dup-summary">
+          {result.map(({ term, values }) => (
+            <div key={term}>
+              <dt>{term}</dt>
+              <dd>
+                {values.length === 1 ? (
+                  values[0]
+                ) : (
+                  <ul>
+                    {values.map((value) => (
+                      <li key={value}>{value}</li>
+                    ))}
+                  </ul>
+                )}
+              </dd>
+            </div>
+          ))}
+        </dl>
+      </section>
       {losses === undefined ? (
         <div className="con-dup-warning" role="alert">
           <p className="con-dup-warning-title">These contacts can't be merged here</p>
@@ -286,7 +293,7 @@ function MergeReview({
             Merge {people.length} contacts into {name}?
           </AlertDialogTitle>
           <AlertDialogDescription>
-            {`Keeps ${primary.data.name}${name === primary.data.name ? "" : ` (renamed to ${name})`} and deletes ${otherNames}, after adding their emails, phones and labels.${losses?.length ? " The details listed in the review are removed." : ""} This can't be undone.`}
+            {`Keeps ${primary.data.name}${name === primary.data.name ? "" : ` (renamed to ${name})`} and deletes ${otherNames}, after adding their details to it.${losses?.length ? " The details listed in the review are removed." : ""} You can undo this straight after.`}
           </AlertDialogDescription>
           <AlertDialogFooter>
             <AlertDialogCancel>Keep reviewing</AlertDialogCancel>
@@ -406,8 +413,8 @@ export function ContactDuplicates() {
         )}
       </div>
       <p className="con-dup-intro">
-        These contacts share an email address, phone number or WebID. Merge each group into one
-        contact, or keep them separate.
+        These contacts share an email address, phone number or Solid account. Merge each group into
+        one contact, or keep them separate.
       </p>
       <p className="sr-only" role="status" aria-live="polite">
         {announcement}
@@ -426,7 +433,7 @@ export function ContactDuplicates() {
             </h2>
             <p>
               {state.book
-                ? "Every contact has its own email addresses, phone numbers and WebID."
+                ? "Every contact has its own email addresses, phone numbers and account."
                 : "Create your address book to start adding contacts."}
             </p>
             <Button variant="outline" asChild>
@@ -467,7 +474,20 @@ export function ContactDuplicates() {
                       // The success toast is the single announcement once the write settles.
                       void mutations
                         .merge(contactId(primary), others.map(contactId), selection)
-                        .then(() => toast(`Merged ${people.length} contacts into ${name}`))
+                        .then((token) => {
+                          toast(`Merged ${people.length} contacts into ${name}`, {
+                            // Longer than other undos: checking a merge means opening the contact.
+                            duration: 20_000,
+                            ...(token
+                              ? {
+                                  action: {
+                                    label: "Undo",
+                                    onClick: () => void mutations.undoMerge(token).catch(() => {}),
+                                  },
+                                }
+                              : {}),
+                          });
+                        })
                         .catch((error: unknown) => {
                           setAnnouncement(
                             mergeFailureMessage(

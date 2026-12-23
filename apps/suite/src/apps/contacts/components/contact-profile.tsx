@@ -1,9 +1,10 @@
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import { isWithinPodScope } from "@jeswr/guarded-fetch";
 import { Button, TypedView, type TypedViewData } from "@jeswr/suite-ui";
 import { OptionalFrom, TermAs, type TermWrapper } from "@rdfjs/wrapper";
-import { ExternalLink, UserSearch } from "lucide-react";
+import { ExternalLink } from "lucide-react";
 import { useEffect, useState } from "react";
 import { cleanName, type Profile, readProfile, shortWebId } from "@/lib/profile/display-name";
 import { usePodSessionState } from "@/lib/session/pod-session";
@@ -115,9 +116,18 @@ export function ContactProfile({
   const found = lookup.status === "found" ? lookup.profile : undefined;
   return (
     <div className="con-profile">
-      <a href={webId} target="_blank" rel="noopener noreferrer" onClick={onOpen}>
+      <a
+        href={webId}
+        target="_blank"
+        rel="noopener noreferrer"
+        onClick={onOpen}
+        aria-label={`Open ${contactName}'s public profile (opens in a new tab)`}
+      >
         <ExternalLink size={18} aria-hidden="true" />
-        <span>Open Solid profile{found?.title ? `: ${found.title}` : ""}</span>
+        <span>
+          <span className="con-point-text">{found?.title ?? "Public profile"}</span>
+          <span className="con-point-meta">{shortWebId(webId)}</span>
+        </span>
       </a>
       {found && (
         <section className="con-profile-card" aria-label={`Public profile of ${contactName}`}>
@@ -127,19 +137,19 @@ export function ContactProfile({
       {pod && !local && !found && (
         <div className="con-profile-lookup">
           <Button
-            variant="ghost"
+            variant="outline"
+            size="sm"
             disabled={lookup.status === "loading"}
             onClick={() => setRequest({ webId, count: requested + 1 })}
-            aria-label={`Look up ${contactName}'s public profile`}
+            aria-label={`Show ${contactName}'s profile details`}
           >
-            <UserSearch size={16} aria-hidden="true" />
-            {lookup.status === "loading" ? "Looking up…" : "Look up public profile"}
+            {lookup.status === "loading" ? "Loading…" : "Show profile details"}
           </Button>
           <span role="status">
             {lookup.status === "missing"
               ? `No public details found at ${shortWebId(webId)}.`
               : lookup.status === "idle"
-                ? `This reads the profile from ${shortWebId(webId)}.`
+                ? `Asks ${shortWebId(webId)} for their role, email and phone.`
                 : ""}
           </span>
         </div>

@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import { zodResolver } from "@hookform/resolvers/zod";
 import {
@@ -20,12 +21,11 @@ import {
   SheetContent,
   SheetDescription,
   SheetTitle,
-  TagInput,
   Textarea,
 } from "@jeswr/suite-ui";
 import { Plus, X } from "lucide-react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { type FieldErrors, type FieldPath, useFieldArray, useForm } from "react-hook-form";
 import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
@@ -35,15 +35,24 @@ import {
   contactFormDefaults,
   contactFormSchemaFor,
   emptyAddress,
+  phoneRegion,
+  phoneToStore,
 } from "../lib/form-schema";
 import { duplicateContacts } from "../lib/import-export";
 import type { ContactData, Snapshot } from "../lib/model";
 import { useContact, useContactMutations } from "../state/contacts-context";
-import { type ContactPatch, contactLabels, encodeContactRef } from "../state/data";
+import {
+  type ContactPatch,
+  contactLabels,
+  displayPhone,
+  encodeContactRef,
+  homeCountry,
+} from "../state/data";
 import { ContactLoadError } from "./contact-load-error";
 
 export function ContactEditor({ contactRef }: { contactRef?: string }) {
   const state = useContact(contactRef ?? "");
+  const params = useSearchParams();
   if (state.status === "loading")
     return <LoadingSkeleton preset="detail" label="Loading contact form" />;
   if (state.status === "error")
@@ -70,20 +79,34 @@ export function ContactEditor({ contactRef }: { contactRef?: string }) {
         primaryAction={<Link href="/contacts">Back to contacts</Link>}
       />
     );
+  // Other apps open the form filled in: /contacts/new?name=&email=&webid=
+  const given = (name: string) => params.get(name)?.trim().slice(0, 500) ?? "";
+  const email = given("email");
+  const webId = given("webid");
+  const prefill: ContactData | undefined = contactRef
+    ? undefined
+    : {
+        name: given("name"),
+        ...(email ? { emails: [email] } : {}),
+        ...(webId ? { webId } : {}),
+      };
   return (
     <ContactDraft
-      key={state.contact?.url ?? "new"}
+      key={state.contact?.url ?? JSON.stringify(prefill)}
       bookUrl={state.book.url}
       person={state.contact}
+      prefill={prefill}
     />
   );
 }
 function ContactDraft({
   bookUrl,
   person,
+  prefill,
 }: {
   bookUrl: string;
   person: Snapshot<ContactData> | undefined;
+  prefill: ContactData | undefined;
 }) {
   const state = useContact("");
   const mutations = useContactMutations();
@@ -92,9 +115,17 @@ function ContactDraft({
   const initialLabels = useRef(
     id ? contactLabels(id, state.data.groups).map((group) => `${group.url}#this`) : [],
   ).current;
-  const defaults = useRef(contactFormDefaults(person?.data, initialLabels)).current;
+  const defaults = useRef(
+    contactFormDefaults(person?.data ?? prefill, initialLabels, !person),
+  ).current;
+  const phoneOptions = useRef({
+    region: phoneRegion(homeCountry(navigator.language)),
+    stored: person ? defaults.phones.map(({ value }) => value) : [],
+  }).current;
   // Unchanged addresses skip the limits, so contacts other apps wrote stay editable.
-  const schema = useRef(contactFormSchemaFor(defaults.addresses, defaults.photo)).current;
+  const schema = useRef(
+    contactFormSchemaFor(defaults.addresses, defaults.photo, phoneOptions),
+  ).current;
   const form = useForm<ContactFormValues>({
     resolver: zodResolver(schema),
     defaultValues: defaults,
@@ -162,6 +193,10 @@ function ContactDraft({
   const validation = schema.safeParse(values);
   const errorCount =
     form.formState.submitCount && !validation.success ? validation.error.issues.length : 0;
+  const account = values.webId.trim();
+  const accountTaken = account
+    ? state.data.people.find((other) => other.url !== person?.url && other.data.webId === account)
+    : undefined;
   const cancel = () => {
     if (dirty) setDiscard(true);
     else router.push(destination);
@@ -186,7 +221,7 @@ function ContactDraft({
       | `addresses.${number}.${"locality" | "region" | "postalCode" | "country"}`,
     label: string,
     type = "text",
-    autoComplete?: string,
+    help?: string,
   ) => {
     const error = form.getFieldState(name, form.formState).error;
     const fieldId = `con-${name}`;
@@ -196,12 +231,18 @@ function ContactDraft({
         <Input
           id={fieldId}
           type={type}
-          autoComplete={autoComplete}
+          // These are someone else's details: the browser would offer the user's own.
+          autoComplete="off"
           {...form.register(name)}
           aria-required={name === "name"}
           aria-invalid={!!error}
-          aria-describedby={error ? `${fieldId}-error` : undefined}
+          aria-describedby={error ? `${fieldId}-error` : help ? `${fieldId}-help` : undefined}
         />
+        {help && !error && (
+          <p id={`${fieldId}-help`} className="con-field-help">
+            {help}
+          </p>
+        )}
         {error && (
           <p id={`${fieldId}-error`} role="alert" className="con-field-error">
             {error.message}
@@ -220,7 +261,7 @@ function ContactDraft({
           onSubmit={form.handleSubmit((values) => {
             if (submitting.current) return;
             submitting.current = true;
-            const data = contactFormData(values, schema);
+            const data = contactFormData(values, schema, phoneOptions);
             const url = person?.url ?? new URL(`people/${crypto.randomUUID()}.ttl`, bookUrl).href;
             const contactId = `${url}#this`;
             // Publish immediately, then leave persistence and rollback with the shared controller.
@@ -323,22 +364,28 @@ function ContactDraft({
           </fieldset>
           <fieldset>
             <legend>Phones</legend>
-            <p className="con-field-help">
-              Use an international number with + and country code. Extensions cannot be saved.
-            </p>
-            {phones.fields.map((field, index) => (
-              <div className="con-point-row" key={field.id}>
-                {input(`phones.${index}.value`, `Phone ${index + 1}`, "tel")}
-                <IconButton
-                  label={`Remove phone ${index + 1}`}
-                  type="button"
-                  variant="ghost"
-                  onClick={(event) => removePoint(phones.remove, index, event.currentTarget)}
-                >
-                  <X aria-hidden="true" size={16} />
-                </IconButton>
-              </div>
-            ))}
+            {phones.fields.map((field, index) => {
+              const typed = values.phones[index]?.value.trim() ?? "";
+              const stored = phoneToStore(typed, phoneOptions);
+              // A number typed without its country code says how it will be saved.
+              const help =
+                stored?.startsWith("+") && !/^(?:tel:)?\+/i.test(typed)
+                  ? `Will be saved as ${displayPhone(stored)}`
+                  : undefined;
+              return (
+                <div className="con-point-row" key={field.id}>
+                  {input(`phones.${index}.value`, `Phone ${index + 1}`, "tel", help)}
+                  <IconButton
+                    label={`Remove phone ${index + 1}`}
+                    type="button"
+                    variant="ghost"
+                    onClick={(event) => removePoint(phones.remove, index, event.currentTarget)}
+                  >
+                    <X aria-hidden="true" size={16} />
+                  </IconButton>
+                </div>
+              );
+            })}
             <Button
               type="button"
               variant="ghost"
@@ -390,7 +437,7 @@ function ContactDraft({
                       <Textarea
                         id={`con-${street}`}
                         rows={2}
-                        autoComplete="street-address"
+                        autoComplete="off"
                         {...form.register(street)}
                         aria-invalid={!!streetError}
                         aria-describedby={streetError ? `con-${street}-error` : undefined}
@@ -402,15 +449,10 @@ function ContactDraft({
                       )}
                     </div>
                     <div className="con-address-grid">
-                      {input(`addresses.${index}.locality`, "City", "text", "address-level2")}
-                      {input(
-                        `addresses.${index}.region`,
-                        "State or region",
-                        "text",
-                        "address-level1",
-                      )}
-                      {input(`addresses.${index}.postalCode`, "Postal code", "text", "postal-code")}
-                      {input(`addresses.${index}.country`, "Country", "text", "country-name")}
+                      {input(`addresses.${index}.locality`, "City")}
+                      {input(`addresses.${index}.region`, "State or region")}
+                      {input(`addresses.${index}.postalCode`, "Postal code")}
+                      {input(`addresses.${index}.country`, "Country")}
                     </div>
                   </fieldset>
                 );
@@ -425,22 +467,53 @@ function ContactDraft({
               Add address
             </Button>
           </fieldset>
-          {input("webId", "WebID", "url")}
-          {input("birthday", "Birthday", "date", "bday")}
-          {input("photo", "Photo address", "url", "photo")}
+          {input("birthday", "Birthday", "date")}
+          {input(
+            "webId",
+            "Solid account",
+            "url",
+            "Their account address, starting with https://. Used to message them and share with them.",
+          )}
+          {accountTaken && (
+            <p className="con-duplicate">
+              <Link href={`/contacts/c/${encodeContactRef(bookUrl, accountTaken.url)}`}>
+                {accountTaken.data.name} already has this account
+              </Link>
+            </p>
+          )}
+          {input("photo", "Photo address", "url", "A link to a picture, starting with https://.")}
           <div className="con-field">
             <label htmlFor="con-note">Note</label>
             <Textarea id="con-note" {...form.register("note")} />
           </div>
-          <TagInput
-            label="Labels"
-            options={state.data.groups.map((group) => ({
-              id: `${group.url}#this`,
-              label: group.data.name,
-            }))}
-            value={values.labels}
-            onChange={(labels) => form.setValue("labels", labels, { shouldDirty: true })}
-          />
+          {state.data.groups.length > 0 && (
+            <fieldset>
+              <legend>Labels</legend>
+              <div className="con-label-options">
+                {state.data.groups.map((group) => {
+                  const label = `${group.url}#this`;
+                  return (
+                    <label key={label} className="con-label-option">
+                      <input
+                        type="checkbox"
+                        checked={values.labels.includes(label)}
+                        onChange={(event) =>
+                          form.setValue(
+                            "labels",
+                            event.target.checked
+                              ? [...values.labels, label]
+                              : values.labels.filter((item) => item !== label),
+                            { shouldDirty: true },
+                          )
+                        }
+                      />
+                      {group.data.name}
+                    </label>
+                  );
+                })}
+              </div>
+            </fieldset>
+          )}
           <div className="con-form-actions">
             <Button type="submit">Save contact</Button>
             <Button variant="outline" type="button" onClick={cancel}>

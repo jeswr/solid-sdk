@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 import type { DatasetCore, Quad, Term } from "@rdfjs/types";
 import { DataFactory, Store } from "n3";
 import { clusterContacts, type DedupeContact, planMerges } from "../lib/dedupe";
@@ -243,6 +244,11 @@ export function mergeContactData(
       others.find((data) => data[field] !== undefined)?.[field];
     if (value === undefined) delete merged[field];
     else merged[field] = value;
+  }
+  // The primary's own birthday and photo stay; a copy fills in one it doesn't have.
+  for (const field of ["birthday", "photo"] as const) {
+    const value = primary[field] ?? others.find((data) => data[field] !== undefined)?.[field];
+    if (value !== undefined) merged[field] = value;
   }
   if (emails.length) merged.emails = emails;
   if (phones.length) merged.phones = phones;

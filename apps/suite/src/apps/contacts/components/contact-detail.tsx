@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import { safeHttpIri } from "@jeswr/rdf-serialize";
 import {
@@ -11,51 +12,143 @@ import {
   AlertDialogFooter,
   AlertDialogTitle,
   Button,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
   EmptyState,
+  IconButton,
   LoadingSkeleton,
   renderAsync,
-  TagInput,
+  toast,
 } from "@jeswr/suite-ui";
-import { ArrowLeft, Mail, MapPin, Pencil, Phone, Star, Trash2 } from "lucide-react";
+import {
+  ArrowLeft,
+  Cake,
+  Copy,
+  Download,
+  Ellipsis,
+  Mail,
+  MapPin,
+  MessageCircle,
+  Pencil,
+  Phone,
+  Star,
+  Trash2,
+} from "lucide-react";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
+import { usePodSessionState } from "@/lib/session/pod-session";
 import { useContact, useContactMutations, useStarred } from "../state/contacts-context";
 import {
-  contactLabels,
+  composeHref,
   displayAddress,
   displayBirthday,
   displayPhone,
   homeCountry,
+  messageHref,
   projectContact,
 } from "../state/data";
 import { useUsage } from "../state/use-usage";
-import { ContactExport } from "./contact-export";
+import { downloadContacts } from "./contact-export";
+import { ContactLabels } from "./contact-labels";
 import { ContactLoadError } from "./contact-load-error";
 import { ContactProfile } from "./contact-profile";
+import { ContactRecent } from "./contact-recent";
 import { ContactAvatar } from "./contacts-list";
+
+function CopyButton({ value, label }: { value: string; label: string }) {
+  return (
+    <IconButton
+      label={`Copy ${label}`}
+      size="icon-sm"
+      variant="ghost"
+      className="con-copy"
+      onClick={() => {
+        void Promise.resolve()
+          .then(() => navigator.clipboard.writeText(value))
+          .then(
+            () => toast(`Copied ${value}`),
+            () => toast.error("This browser didn't allow copying."),
+          );
+      }}
+    >
+      <Copy size={16} aria-hidden="true" />
+    </IconButton>
+  );
+}
 
 export function ContactDetail({ contactRef, onClose }: { contactRef: string; onClose(): void }) {
   const state = useContact(contactRef);
   const mutations = useContactMutations();
   const { stars, toggle } = useStarred();
   const { record } = useUsage();
+  const session = usePodSessionState();
   const [confirm, setConfirm] = useState(false);
   // A contact's photo can be on any host, so fetching it on open would tell that host who
   // looked and when (a tracking beacon). It loads only after the person asks (review L8).
   const [shownPhoto, setShownPhoto] = useState<string>();
   const back = useRef<HTMLButtonElement>(null);
+  const more = useRef<HTMLButtonElement>(null);
   // biome-ignore lint/correctness/useExhaustiveDependencies: Selecting a different contact moves focus to its Back control.
   useEffect(() => {
     back.current?.focus();
   }, [contactRef]);
   const person = state.contact;
   const webId = safeHttpIri(person?.data.webId);
+  const own = session.status === "ready" && session.session.webId === webId;
+  const starred = person !== undefined && stars.has(`${person.url}#this`);
   return (
     <section className="con-detail" aria-label="Contact details">
-      <Button variant="ghost" onClick={onClose} ref={back}>
-        <ArrowLeft size={18} className="suite-rtl-mirror" aria-hidden="true" />
-        Back to contacts
-      </Button>
+      <div className="con-detail-bar">
+        <Button variant="ghost" size="sm" onClick={onClose} ref={back}>
+          <ArrowLeft size={18} className="suite-rtl-mirror" aria-hidden="true" />
+          Back<span className="sr-only"> to contacts</span>
+        </Button>
+        {person && (
+          <div className="con-detail-actions">
+            <button
+              type="button"
+              className="con-icon"
+              aria-label={`Star ${person.data.name}`}
+              aria-pressed={starred}
+              onClick={() => toggle(`${person.url}#this`)}
+            >
+              <Star size={20} fill={starred ? "currentColor" : "none"} aria-hidden="true" />
+            </button>
+            <Button variant="outline" size="sm" asChild>
+              <Link href={`/contacts/c/${contactRef}/edit`}>
+                <Pencil size={16} aria-hidden="true" />
+                Edit
+              </Link>
+            </Button>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <button
+                  type="button"
+                  ref={more}
+                  className="con-icon"
+                  aria-label={`More for ${person.data.name}`}
+                >
+                  <Ellipsis size={20} aria-hidden="true" />
+                </button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuItem onSelect={() => downloadContacts([person.data])}>
+                  <Download aria-hidden="true" />
+                  Export (.vcf)
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem variant="destructive" onSelect={() => setConfirm(true)}>
+                  <Trash2 aria-hidden="true" />
+                  Delete
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
+        )}
+      </div>
       {renderAsync({
         loading: state.status === "loading" && <LoadingSkeleton preset="detail" />,
         error: state.status === "error" && (
@@ -71,7 +164,9 @@ export function ContactDetail({ contactRef, onClose }: { contactRef: string; onC
           if (!person) return null;
           const contact = projectContact(person);
           const id = contact.id;
-          const labels = contactLabels(id, state.data.groups).map((g) => `${g.url}#this`);
+          const emails = (person.data.emails ?? []).map((email) => email.replace(/^mailto:/i, ""));
+          const phones = person.data.phones ?? [];
+          const used = () => record(id);
           return (
             <>
               <header className="con-detail-header">
@@ -91,61 +186,85 @@ export function ContactDetail({ contactRef, onClose }: { contactRef: string; onC
                   </Button>
                 )}
                 {person.data.organization && <p>{person.data.organization}</p>}
+              </header>
+              {(emails[0] || phones[0] || (webId && !own)) && (
+                <div className="con-quick">
+                  {emails[0] && (
+                    <Button asChild>
+                      <Link
+                        href={composeHref(emails[0])}
+                        onClick={used}
+                        aria-label={`Email ${person.data.name}`}
+                      >
+                        <Mail size={16} aria-hidden="true" />
+                        Email
+                      </Link>
+                    </Button>
+                  )}
+                  {webId && !own && (
+                    <Button variant="outline" asChild>
+                      <Link
+                        href={messageHref(webId)}
+                        onClick={used}
+                        aria-label={`Message ${person.data.name}`}
+                      >
+                        <MessageCircle size={16} aria-hidden="true" />
+                        Message
+                      </Link>
+                    </Button>
+                  )}
+                  {phones[0] && (
+                    <Button variant="outline" asChild>
+                      <a
+                        href={`tel:${phones[0].replace(/^tel:/, "")}`}
+                        onClick={used}
+                        aria-label={`Call ${person.data.name}`}
+                      >
+                        <Phone size={16} aria-hidden="true" />
+                        Call
+                      </a>
+                    </Button>
+                  )}
+                </div>
+              )}
+              <div className="con-contact-points">
+                {emails.map((email) => (
+                  <div className="con-point" key={email}>
+                    <Link
+                      href={composeHref(email)}
+                      aria-label={`Email ${person.data.name}: ${email}`}
+                      onClick={used}
+                    >
+                      <Mail size={18} aria-hidden="true" />
+                      <span>{email}</span>
+                    </Link>
+                    <CopyButton value={email} label={email} />
+                  </div>
+                ))}
+                {phones.map((phone) => (
+                  <div className="con-point" key={phone}>
+                    <a
+                      href={`tel:${phone.replace(/^tel:/, "")}`}
+                      aria-label={`Call ${person.data.name}: ${displayPhone(phone)}`}
+                      onClick={used}
+                    >
+                      <Phone size={18} aria-hidden="true" />
+                      <span>{displayPhone(phone)}</span>
+                    </a>
+                    <CopyButton value={displayPhone(phone)} label={displayPhone(phone)} />
+                  </div>
+                ))}
                 {person.data.birthday && (
-                  <p className="con-detail-birthday">
-                    Birthday: {displayBirthday(person.data.birthday)}
+                  <p className="con-point-static">
+                    <Cake size={18} aria-hidden="true" />
+                    <span>
+                      <span className="con-point-text">
+                        {displayBirthday(person.data.birthday)}
+                      </span>
+                      <span className="con-point-meta">Birthday</span>
+                    </span>
                   </p>
                 )}
-              </header>
-              <div className="con-detail-actions">
-                <button
-                  type="button"
-                  className="con-icon"
-                  aria-label={`Star ${person.data.name}`}
-                  aria-pressed={stars.has(id)}
-                  onClick={() => toggle(id)}
-                >
-                  <Star
-                    size={20}
-                    fill={stars.has(id) ? "currentColor" : "none"}
-                    aria-hidden="true"
-                  />
-                </button>
-                <Button variant="outline" asChild>
-                  <Link href={`/contacts/c/${contactRef}/edit`}>
-                    <Pencil size={16} aria-hidden="true" />
-                    Edit
-                  </Link>
-                </Button>
-                <Button variant="ghost" onClick={() => setConfirm(true)}>
-                  <Trash2 size={16} aria-hidden="true" />
-                  Delete
-                </Button>
-              </div>
-              <ContactExport contacts={[person.data]} />
-              <div className="con-contact-points">
-                {(person.data.emails ?? []).map((email) => (
-                  <a
-                    key={email}
-                    href={`mailto:${email.replace(/^mailto:/, "")}`}
-                    aria-label={`Email ${person.data.name}: ${email.replace(/^mailto:/, "")}`}
-                    onClick={() => record(id)}
-                  >
-                    <Mail size={18} aria-hidden="true" />
-                    <span>{email.replace(/^mailto:/, "")}</span>
-                  </a>
-                ))}
-                {(person.data.phones ?? []).map((phone) => (
-                  <a
-                    key={phone}
-                    href={`tel:${phone.replace(/^tel:/, "")}`}
-                    aria-label={`Call ${person.data.name}: ${displayPhone(phone)}`}
-                    onClick={() => record(id)}
-                  >
-                    <Phone size={18} aria-hidden="true" />
-                    <span>{displayPhone(phone)}</span>
-                  </a>
-                ))}
                 {(person.data.addresses ?? []).map((address, index) => {
                   // AUTHORED-BY Claude Opus 5.5
                   const kind =
@@ -163,18 +282,14 @@ export function ContactDetail({ contactRef, onClose }: { contactRef: string; onC
                     >
                       <MapPin size={18} aria-hidden="true" />
                       <span>
-                        <span className="con-address-kind">{kind}</span>
                         <span className="con-address-text">{text}</span>
+                        <span className="con-point-meta">{kind}</span>
                       </span>
                     </a>
                   );
                 })}
                 {webId && (
-                  <ContactProfile
-                    webId={webId}
-                    contactName={person.data.name}
-                    onOpen={() => record(id)}
-                  />
+                  <ContactProfile webId={webId} contactName={person.data.name} onOpen={used} />
                 )}
               </div>
               {person.data.note && (
@@ -183,21 +298,20 @@ export function ContactDetail({ contactRef, onClose }: { contactRef: string; onC
                   <p>{person.data.note}</p>
                 </div>
               )}
-              <TagInput
-                label="Labels"
-                options={state.data.groups.map((g) => ({
-                  id: `${g.url}#this`,
-                  label: g.data.name,
-                }))}
-                value={labels}
-                onChange={(next) => {
-                  for (const label of new Set([...labels, ...next]))
-                    if (labels.includes(label) !== next.includes(label))
-                      void mutations.setLabel(id, label, next.includes(label)).catch(() => {});
-                }}
+              <ContactLabels id={id} name={person.data.name} groups={state.data.groups} />
+              <ContactRecent
+                name={person.data.name}
+                emails={emails}
+                webId={own ? undefined : webId}
               />
               <AlertDialog open={confirm} onOpenChange={setConfirm}>
-                <AlertDialogContent>
+                <AlertDialogContent
+                  onCloseAutoFocus={(event) => {
+                    // It was opened from the menu, whose items are gone.
+                    event.preventDefault();
+                    more.current?.focus();
+                  }}
+                >
                   <AlertDialogTitle>Delete {person.data.name}?</AlertDialogTitle>
                   <AlertDialogDescription>
                     It moves to Trash, where you can restore it for 30 days.
