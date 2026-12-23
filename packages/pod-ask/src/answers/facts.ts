@@ -17,8 +17,8 @@ import {
   result,
   titleOf,
 } from "../phrases.js";
-import { stems } from "../words.js";
-import { type Answerer, about, type Context, during, having, occurrence } from "./common.js";
+import { stem, stemmed, stems } from "../words.js";
+import { type Answerer, about, type Context, during, having, occurrence, typed } from "./common.js";
 
 interface Attribute {
   labels: readonly string[];
@@ -47,11 +47,11 @@ const ATTRIBUTES: readonly (readonly [RegExp, Attribute])[] = [
     },
   ],
   [
-    /\bemail address(?:es)?\b|'s? email\b|\bemail (?:for|of)\b|\bhow (?:do|can|could) i (?:contact|reach|email)\b|\bcontact details\b|\bget in touch with\b/u,
+    /\bemail address(?:es)?\b|'s? email\b|\bemail (?:for|of)\b/u,
     {
       labels: ["email"],
       noun: "email address",
-      words: ["email", "address", "addres", "contact", "reach", "detail", "touch"],
+      words: ["email", "address", "addres", "contact"],
       person: true,
     },
   ],
@@ -96,14 +96,32 @@ const ATTRIBUTES: readonly (readonly [RegExp, Attribute])[] = [
   ],
 ];
 
-function written({ kind, value }: PodFact, corpus: Corpus): string {
+/** What to give someone for a birthday is not when it is. */
+const PRESENT = /\b(?:presents?|gifts?|buy|bought|getting|get|give)\b/u;
+
+function written({ kind, label, value }: PodFact, corpus: Corpus): string {
   const date = kind === "date" ? corpus.calendar.read(value) : undefined;
-  return date ? longDay(date.day, corpus.calendar.today) : clean(value, 200);
+  if (!date) return clean(value, 200);
+  const day = longDay(date.day, corpus.calendar.today);
+  // Nobody asks which weekday someone was born on.
+  return date.day.slice(0, 4) < "2000" || label.toLowerCase() === "birthday"
+    ? day.replace(/^\p{L}+ /u, "")
+    : day;
 }
 
+/** Labels that describe an item but are too common as words to be what a question asks for. */
+const UNASKED = new Set(
+  "type from to status part of label labels tag tags section priority sender holder category account by booked for with valid photos budget left".split(
+    " ",
+  ),
+);
+UNASKED.add("part of");
 /** A label that this pod uses and the question names: "balance", "servings", "seat". */
 function namedLabel({ corpus, reading }: Context): Attribute | undefined {
-  if (!/\bwhat(?: is| are)?\b|\bhow (?:much|many)\b|\bwhich\b/u.test(reading.full))
+  if (
+    !/\bwhat(?: is| are)?\b|\bhow (?:much|many)\b|\bwhich\b/u.test(reading.full) ||
+    /\b(?:say|said|tell|told|write|wrote|mention|mentioned|ask|asked)\b/u.test(reading.full)
+  )
     return undefined;
   const labels = new Set(
     corpus.entries.flatMap(({ item }) => item.facts?.map(({ label }) => label) ?? []),
@@ -112,7 +130,7 @@ function namedLabel({ corpus, reading }: Context): Attribute | undefined {
     const parts = stems(label);
     if (
       parts.length &&
-      !["type", "from", "to", "status", "part of"].includes(label.toLowerCase()) &&
+      !UNASKED.has(label.toLowerCase()) &&
       parts.every((part) => reading.terms.includes(part))
     )
       return { labels: [label.toLowerCase()], noun: label.toLowerCase(), words: parts };
@@ -136,21 +154,17 @@ export const attribute: Answerer = (context) => {
   // "Emails from Dana" asks for messages, "Dana's email" for an address.
   if (known?.labels[0] === "email" && /\bemails\b|\bemail (?:from|about|to|with)\b/u.test(full))
     return undefined;
+  if (known?.labels[0] === "birthday" && PRESENT.test(full)) return undefined;
   const wanted = known ?? namedLabel(context);
   if (!wanted) return undefined;
   const { labels, noun, words } = wanted;
-  const terms = reading.terms.filter((term) => !words.includes(term));
+  const own = new Set(words.map(stem));
+  const terms = reading.terms.filter((term) => !own.has(term) && !words.includes(term));
   const holds = (entry: Entry) => fact(entry.item, ...labels) !== undefined;
   const understood = `${capital(noun)}${
     mentions[0] && wanted.person
       ? ` of ${mentions[0].people.map(({ name }) => clean(name, 60)).join(" or ")}`
-      : about({
-          ...reading,
-          topic: reading.topic
-            .split(" ")
-            .filter((word) => !words.includes(stems(word)[0] ?? ""))
-            .join(" "),
-        })
+      : about(reading, [...terms, ...mentions.flatMap(({ stems }) => stems)])
   }${during(period)}`;
 
   if (wanted.person) {
@@ -163,7 +177,7 @@ export const attribute: Answerer = (context) => {
     if (!people.length) {
       if (labels[0] === "birthday" && (period || !terms.length))
         return dateList(context, wanted, understood);
-      return undefined;
+      return labels[0] === "address" && !mention ? addressOf(terms, corpus, understood) : undefined;
     }
     const found = people.filter(holds);
     if (!found.length) return undefined;
@@ -223,7 +237,7 @@ export const attribute: Answerer = (context) => {
             `Your ${noun}${type ? ` for the ${type}` : ""}${fact(first.item, "to") ? ` to ${clean(fact(first.item, "to")?.value ?? "", 80)}` : ""} is ${reference}.`,
             ...shown.slice(1).map(({ entry: { item } }) => {
               const to = fact(item, "to")?.value;
-              return `${to ? `To ${clean(to, 80)}` : quote(titleOf(item))} it is ${clean(fact(item, ...labels)?.value ?? "", 80)}.`;
+              return `For ${to ? `the ${bookingType(item) || "journey"} to ${clean(to, 80)}` : quote(titleOf(item))} it is ${clean(fact(item, ...labels)?.value ?? "", 80)}.`;
             }),
           ];
       return result(
@@ -273,10 +287,30 @@ function statement(
   return `The ${noun} of ${title} is ${value}.`;
 }
 
+/** The place saved with something, when no person is meant: "the address of The Blue Door". */
+function addressOf(terms: readonly string[], corpus: Corpus, understood: string) {
+  if (!terms.length) return undefined;
+  const placed = corpus.entries
+    .filter(({ item, title }) => {
+      const own = new Set(stems(item.location ?? ""));
+      return own.size > 0 && terms.every((term) => own.has(term) || title.has(term));
+    })
+    .sort((a, b) => Number(b.item.kind === "place") - Number(a.item.kind === "place"));
+  const [first] = placed;
+  if (!first) return undefined;
+  return result(
+    "fact",
+    `The place saved with ${quote(titleOf(first.item), 80)} is ${clean(first.item.location ?? "", 160)}.`,
+    [first],
+    understood,
+  );
+}
+
 /** "What expires this year?" and "Whose birthday is next month?" */
 function dateList({ corpus, reading }: Context, { labels, noun }: Attribute, understood: string) {
   const { today } = corpus.calendar;
   const birthday = labels[0] === "birthday";
+  const soon = /\bsoon\b/u.test(reading.full);
   const found = corpus.entries
     .flatMap((entry) => {
       const day = corpus.calendar.read(fact(entry.item, ...labels)?.value)?.day;
@@ -292,14 +326,14 @@ function dateList({ corpus, reading }: Context, { labels, noun }: Attribute, und
       reading.period
         ? (!reading.period.from || day >= reading.period.from) &&
           (!reading.period.to || day <= reading.period.to)
-        : day >= today,
+        : day >= today && (!soon || daysBetween(today, day) <= 90),
     )
     .sort((a, b) => a.day.localeCompare(b.day));
   if (!found.length)
     return corpus.entries.some(({ item }) => fact(item, ...labels))
       ? result(
           "not-found",
-          `No ${noun} saved in your pod falls ${reading.period?.label ?? "after today"}.`,
+          `No ${noun} saved in your pod falls ${reading.period?.label ?? (soon ? "in the next three months" : "after today")}.`,
           [],
           understood,
         )
@@ -318,6 +352,7 @@ export const missingAttribute: Answerer = ({ corpus, reading }) => {
     ([pattern, { person }]) => person && pattern.test(reading.full),
   )?.[1];
   const [mention] = reading.mentions;
+  if (wanted?.labels[0] === "birthday" && PRESENT.test(reading.full)) return undefined;
   if (!wanted || !mention || /\bemails\b|\bemail (?:from|about|to|with)\b/u.test(reading.full))
     return undefined;
   const saved = contacts(mention, corpus);
@@ -332,22 +367,61 @@ export const missingAttribute: Answerer = ({ corpus, reading }) => {
   );
 };
 
+/** "How do I get hold of Theodore?" wants every way there is. */
+export const reachable: Answerer = ({ corpus, reading }) => {
+  const [mention] = reading.mentions;
+  if (
+    !mention ||
+    !/\bhow (?:do|can|could|should) i (?:contact|reach|call|phone|get hold of|get in touch with)\b|\bcontact details\b|\bget (?:hold of|in touch with)\b/u.test(
+      reading.full,
+    )
+  )
+    return undefined;
+  const found = contacts(mention, corpus);
+  const [first] = found;
+  if (!first) return undefined;
+  return result(
+    found.length > 1 ? "list" : "fact",
+    found
+      .slice(0, 4)
+      .map((entry) => {
+        const ways = waysToReach(entry);
+        const name = clean(entry.item.title, 100);
+        return ways
+          ? `${name}: ${ways}.`
+          : `${name} is in your contacts, with no way to reach them.`;
+      })
+      .join(" "),
+    found,
+    `Contact details of ${clean(found.length > 1 ? mention.said : first.item.title, 80)}`,
+  );
+};
+function waysToReach({ item }: Entry): string {
+  const all = (label: string) =>
+    (item.facts ?? [])
+      .filter((entry) => entry.label.toLowerCase() === label)
+      .map(({ value }) => clean(value, 100));
+  const emails = all("email");
+  const phones = all("phone");
+  return [
+    emails.length ? `email ${join(emails)}` : "",
+    phones.length ? `phone ${join(phones)}` : "",
+  ]
+    .filter(Boolean)
+    .join(", ");
+}
+
 /** What a contact says about someone, in one or two sentences. */
 export function introduce(entry: Entry, corpus: Corpus): string {
   const { item } = entry;
   const name = clean(item.title, 100);
   const organisation = fact(item, "organisation")?.value;
-  const email = fact(item, "email")?.value;
-  const phone = fact(item, "phone")?.value;
+  const ways = waysToReach(entry);
   const birthday = fact(item, "birthday");
   const parts = [
     `${name} is in your contacts${organisation ? `, with ${clean(organisation, 100)}` : ""}.`,
     ...(item.text ? [`Your note says ${quote(item.text, 200)}`] : []),
-    ...(email || phone
-      ? [
-          `${capital([email ? `email ${clean(email, 100)}` : "", phone ? `phone ${clean(phone, 40)}` : ""].filter(Boolean).join(", "))}.`,
-        ]
-      : []),
+    ...(ways ? [`${capital(ways)}.`] : []),
     ...(birthday ? [`Birthday: ${written(birthday, corpus)}.`] : []),
   ];
   return parts.map((part) => (/[.”]$/u.test(part) ? part : `${part}.`)).join(" ");
@@ -392,23 +466,31 @@ export const who: Answerer = (context) => {
         "fact",
         introduce(match.entry, corpus),
         [match.entry],
-        `Who someone is${about(reading)}`,
+        `Who ${quote(typed(reading, terms), 80)} is`,
       );
   }
+  if (/\bwho works? (?:at|for|with|in)\b/u.test(full)) {
+    const employer = terms.filter((term) => term !== "work");
+    const found = corpus.entries.filter(({ item }) => {
+      const at = new Set(stems(fact(item, "organisation")?.value ?? ""));
+      return (
+        item.kind === "contact" && employer.length > 0 && employer.every((term) => at.has(term))
+      );
+    });
+    if (found.length)
+      return result(
+        "list",
+        `${listed(
+          found.map(({ item }) => clean(item.title, 80)),
+          8,
+        )}.`,
+        found,
+        `Contacts at ${quote(typed(reading, employer), 80)}`,
+      );
+    return undefined;
+  }
   // Who a task is for.
-  const verbs = new Set([
-    "do",
-    "bring",
-    "tak",
-    "take",
-    "look",
-    "after",
-    "care",
-    "responsibl",
-    "charg",
-    "assign",
-    "handl",
-  ]);
+  const verbs = stemmed("do bring tak take look after care responsibl charg assign handl");
   const work = terms.filter((term) => !verbs.has(term));
   const travel =
     /\b(?:coming|going|goes|come|go|travell?ing|with me|with us|invited|attending|attend|there|in)\b/u.test(
@@ -429,10 +511,10 @@ export const who: Answerer = (context) => {
           )
         : `You. The task ${quote(titleOf(entry.item))} is on your own list.`,
       [entry],
-      `Who a task is for${about(reading)}`,
+      `Who a task${about(reading, work)} is for`,
     );
   }
-  const drop = new Set(["travel", "invit", "attend", "there", "join"]);
+  const drop = stemmed("travel invit attend there join");
   const subject = terms.filter((term) => !drop.has(term));
   if (!subject.length || !travel) return undefined;
   const hits = having(corpus, subject, ["event", "trip", "booking"])
@@ -453,7 +535,7 @@ export const who: Answerer = (context) => {
     "fact",
     `${listed(names, 8)}. ${happening(first.entry, first.span, corpus)}`,
     same.map(({ entry }) => entry),
-    `Who is part of something${about(reading)}`,
+    `The people in ${quote(typed(reading, subject), 80)}`,
   );
 };
 

@@ -1,75 +1,78 @@
 // AUTHORED-BY Claude Opus 5.6
 /** Ranked excerpts, for questions that none of the structured answers understand. */
-import { type Corpus, type Entry, passages } from "../corpus.js";
-import { clean, quote, result, titleOf } from "../phrases.js";
-import { stems } from "../words.js";
-import { type Answerer, about, during, inPeriod } from "./common.js";
-import { said1 } from "./messages.js";
+import { quote, result, titleOf } from "../phrases.js";
+import { stemmed } from "../words.js";
+import { type Answerer, during, inPeriod, typed } from "./common.js";
+import { excerptOf, LIMIT, linesOf, prose } from "./passage.js";
 
 /** Below this share of the question's words, weighed by how rare they are, nothing is shown. */
 const ENOUGH = 0.6;
-const LIMIT = 300;
-const GREETING = /^(?:hi|hello|hey|dear)\b.{0,40}$/iu;
 
-/** The lines of an entry that answer best: the closest match, with the next lines when it is short. */
-export function bestPassage(entry: Entry, terms: readonly string[], corpus: Corpus): string {
-  const lines = passages(entry.item.text ?? "").filter((line) => !GREETING.test(line));
-  if (!lines.length) return "";
-  let best = 0;
-  let top = 0;
-  lines.forEach((line, index) => {
-    const found = new Set(stems(line));
-    // A line that repeats the title says less than one that adds to it.
-    const score = terms.reduce(
-      (sum, term) =>
-        sum + (found.has(term) ? corpus.weight(term) * (entry.title.has(term) ? 0.4 : 1) : 0),
-      0,
-    );
-    if (score > top) {
-      top = score;
-      best = index;
-    }
-  });
-  let text = lines[best] as string;
-  for (let index = best + 1; index < lines.length; index++) {
-    const line = lines[index] as string;
-    if ((top > 0 && text.length > 90 && !text.endsWith(":")) || text.length + line.length > LIMIT)
-      break;
-    text += /[.!?:;,]$/u.test(text) ? ` ${line}` : `. ${line}`;
-  }
-  return text;
-}
-
-export function excerptOf(entry: Entry, terms: readonly string[], corpus: Corpus): string {
-  const { item } = entry;
-  const line = bestPassage(entry, terms, corpus);
-  if ((item.kind === "email" || item.kind === "chat") && item.from)
-    return said1(entry, terms, corpus);
-  const title = titleOf(item);
-  if (!line) return `${quote(title)} is the closest match.`;
-  if (item.kind === "contact") return `${clean(title, 100)}: ${quote(line, LIMIT + 60)}`;
-  return `${quote(title)} says: ${quote(line, LIMIT + 60)}`;
-}
+/** "What is in the packing list?", "What does the launch plan say?": how a text begins. */
+export const contents: Answerer = ({ corpus, reading }) => {
+  const { full, subject, mentions } = reading;
+  const reads =
+    /\bwhat (?:is|was|did i put) (?:in|on)\b|\bwhat (?:does|did) .+ say$|\b(?:read|open|show)(?: me)?\b|\bcontents? of\b|\bsummar\w+\b|\bwhat (?:should|do|must) (?:i|we) (?:need to )?pack\b|\bwhat are my\b/u;
+  if (!reads.test(full.replace(/[?.! ]+$/u, "")) || reading.period || !subject.length)
+    return undefined;
+  if (mentions.length && /\bsay\b/u.test(full)) return undefined;
+  const drop = stemmed("read open content summary summarise summarize");
+  const terms = subject.filter((term) => !drop.has(term));
+  const names = new Set(mentions.flatMap(({ stems }) => stems));
+  const [first, ...others] = corpus.entries
+    .filter(
+      ({ item, title, side, body }) =>
+        ["note", "document", "sheet", "slides", "recipe", "journal"].includes(item.kind) &&
+        item.text &&
+        terms.length > 0 &&
+        terms.some((term) => title.has(term)) &&
+        terms.every(
+          (term) => title.has(term) || (names.has(term) && (side.has(term) || body.has(term))),
+        ),
+    )
+    .sort((a, b) => a.title.size - b.title.size);
+  if (!first) return undefined;
+  const lines = linesOf(first);
+  const text = first.item.kind === "sheet" ? lines.join("; ") : prose(lines);
+  return result(
+    "excerpt",
+    `${quote(titleOf(first.item))} ${text.length > LIMIT ? "starts" : "says"}: ${quote(text, LIMIT)}`,
+    [first, ...others.slice(0, 3)],
+    `What is in ${quote(typed(reading, terms), 80)}`,
+  );
+};
 
 export const excerpt: Answerer = ({ corpus, reading }) => {
-  const { period, kind } = reading;
+  const { period, kind, mentions } = reading;
   // The verbs dropped as filler can still find the right line ("bring", "agree").
   const terms = reading.subject;
+  // Recipes may be kept as notes: only look for a kind of thing that this pod has.
+  const wanted = corpus.entries.some(({ item }) => kind?.kinds.includes(item.kind))
+    ? kind?.kinds
+    : undefined;
   if (!terms.length) return undefined;
+  const counted = /\bhow (?:much|many)\b/u.test(reading.full);
   const ranked = corpus.entries
     .filter(
       (entry) =>
         (!period ||
           inPeriod(entry.date, period) ||
           entry.spans.some(({ start }) => inPeriod(start, period))) &&
-        (!kind || kind.kinds.includes(entry.item.kind)),
+        (!wanted || wanted.includes(entry.item.kind)),
     )
     .map((entry) => ({
       entry,
       coverage: corpus.relevance(entry, terms).coverage,
-      score: corpus.bm25(entry, terms),
+      // An amount is more likely to be in a table than in a sentence.
+      score: corpus.bm25(entry, terms) * (counted && entry.item.kind === "sheet" ? 1.6 : 1),
     }))
-    .filter(({ coverage }) => coverage >= ENOUGH)
+    // A question about Maya is not answered by a text that never names her.
+    .filter(
+      ({ entry, coverage }) =>
+        coverage >= ENOUGH &&
+        (entry.item.kind !== "contact" || !!entry.item.text) &&
+        mentions.every(({ stems }) => corpus.relevance(entry, stems).all),
+    )
     .sort((a, b) => b.score * b.coverage ** 2 - a.score * a.coverage ** 2);
   const spoken = ranked.filter(({ entry }) => entry.item.text);
   const [first] =
@@ -84,6 +87,6 @@ export const excerpt: Answerer = ({ corpus, reading }) => {
     "excerpt",
     excerptOf(first.entry, terms, corpus),
     sources.slice(0, 6),
-    `Text${about(reading)}${during(period)}`,
+    `The closest text about ${quote(typed(reading, terms), 120)}${during(period)}`,
   );
 };

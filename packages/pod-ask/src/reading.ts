@@ -3,7 +3,7 @@
 import type { Corpus, Mention } from "./corpus.js";
 import type { PodItemKind } from "./items.js";
 import { type Period, readPeriod } from "./period.js";
-import { isStop, normalise, stem, words } from "./words.js";
+import { fold, isStop, normalise, stem, words } from "./words.js";
 
 export interface KindWord {
   readonly kinds: readonly PodItemKind[];
@@ -61,13 +61,13 @@ export interface Reading {
   /** The subject with the names in it. */
   readonly subject: readonly string[];
   /** The subject as it was typed, for telling the person how the question was read. */
-  readonly topic: string;
+  readonly said: readonly { readonly word: string; readonly term: string }[];
   /** Spelling that was put right to match a word in the pod. */
   readonly corrected: readonly (readonly [from: string, to: string])[];
 }
 
 const PAST =
-  /\b(?:did|was|were|had|went|ago|yesterday|spent|bought|paid|said|wrote|finished|completed|flew|stayed|visited|last time)\b|\b(?:when|where) (?:have|has) (?:i|we)\b/u;
+  /\b(?:did|was|were|had|went|ago|yesterday|spent|bought|paid|said|wrote|finished|completed|flew|happened|stayed|visited|last time)\b|\b(?:when|where) (?:have|has) (?:i|we)\b/u;
 
 export function read(question: string, corpus: Corpus): Reading {
   const full = normalise(question);
@@ -82,28 +82,45 @@ export function read(question: string, corpus: Corpus): Reading {
   const names = new Set(mentions.flatMap(({ stems }) => stems));
   const corrected: [string, string][] = [];
   const terms: string[] = [];
-  const topic: string[] = [];
-  for (const word of words(rest)) {
+  const said: { word: string; term: string }[] = [];
+  // As it was typed, so that "Ghent" does not become "ghent".
+  const spelled = (word: string) =>
+    [...question.matchAll(/[\p{L}\p{M}\p{N}'’-]+/gu)]
+      .map(([typed]) => typed.replace(/['’]s?$/u, ""))
+      .find((typed) => words(fold(typed)).join("") === word) ?? word;
+  const kindName = found?.word.term;
+  if (found && kindName) said.push({ word: found.text, term: kindName });
+  // "How many days" says what to count in, not what about.
+  const subject = rest.replace(/\bhow many (?:days|weeks|months|nights|hours|sleeps)\b/gu, " ");
+  // "Where did I plant the sunflowers?": a note may use another verb, so an unknown one is left out.
+  const verb = /\b(?:did|do|have|can|should) (?:i|we) ([a-z]+)\b/u.exec(subject)?.[1];
+  for (const word of words(subject)) {
     if (isStop(word)) continue;
     let term = stem(word);
+    if (word === verb && !corpus.knows(term) && words(subject).filter((w) => !isStop(w)).length > 1)
+      continue;
     // A possessive or plural name: "Carols" for "Carol's".
     if (names.has(term)) {
-      topic.push(word);
+      said.push({ word: spelled(word), term });
       continue;
     }
     if (kindStems.has(term)) continue;
     const capital = new RegExp(`\\S\\s+${word}\\b`, "iu").exec(question)?.[0];
     const name = capital !== undefined && /\s\p{Lu}\S*$/u.test(capital);
-    if (!corpus.knows(term) && (word.length > 6 || (word.length > 4 && !name))) {
+    if (!corpus.knows(term) && word.length > 4) {
       const near = nearest(term, corpus);
-      if (near) {
+      // Someone else with a similar name is not a slip of the keyboard.
+      if (
+        near &&
+        !(name && corpus.people.some(({ tokens }) => tokens.some((t) => stem(t) === near)))
+      ) {
         corrected.push([word, near]);
         term = near;
       }
     }
     if (!terms.includes(term)) {
       terms.push(term);
-      topic.push(word);
+      said.push({ word: spelled(word), term });
     }
   }
   if (found?.word.term && !terms.includes(found.word.term)) terms.unshift(found.word.term);
@@ -116,7 +133,7 @@ export function read(question: string, corpus: Corpus): Reading {
     ...(found ? { kind: found.word } : {}),
     terms,
     subject: [...new Set([...terms, ...names])],
-    topic: topic.join(" "),
+    said,
     corrected,
   };
 }

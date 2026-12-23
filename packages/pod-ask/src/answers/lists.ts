@@ -17,8 +17,18 @@ import {
   result,
   titleOf,
 } from "../phrases.js";
-import { stem, words } from "../words.js";
-import { type Answerer, about, during, having, inPeriod, occurrence, overlaps } from "./common.js";
+import { stem, stemmed, words } from "../words.js";
+import {
+  type Answerer,
+  about,
+  during,
+  having,
+  inPeriod,
+  occurrence,
+  overlaps,
+  typed,
+} from "./common.js";
+import { excerptOf } from "./passage.js";
 
 const TASK_TALK =
   /\btasks?\b|\btodos?\b|\boverdue\b|\bchores?\b|\bneeds? doing\b|\b(?:need|have|want|got|supposed|left|still) to (?:do|finish)\b|\bwhat should i do\b|\b(?:is|are|what is) (?:left|due|outstanding)\b|\bdue\b|\bdeadlines?\b|\b(?:finish|finished|completed?|get done|got done)\b/u;
@@ -26,32 +36,10 @@ const TASK_TALK =
 export const tasks: Answerer = ({ corpus, reading }) => {
   const { full, period, mentions } = reading;
   if (!TASK_TALK.test(full) || (reading.kind && reading.kind.one !== "task")) return undefined;
-  if (/\bwhen\b|\bwhere\b/u.test(full)) return undefined;
-  const drop = new Set([
-    "task",
-    "todo",
-    "overdue",
-    "due",
-    "chore",
-    "complet",
-    "finish",
-    "outstand",
-    "open",
-    "priority",
-    "high",
-    "urgent",
-    "important",
-    "low",
-    "assign",
-    "unfinish",
-    "incomplet",
-    "deadlin",
-    "late",
-    "list",
-    "suppos",
-    "job",
-    "date",
-  ]);
+  if (/\bwhen\b|\bwhere\b|\bwhat time\b|\bhow long\b/u.test(full)) return undefined;
+  const drop = stemmed(
+    "task todo overdue due chore complet finish outstand open priority high urgent important low assign unfinish incomplet deadlin late list suppos job date",
+  );
   const terms = reading.terms.filter((term) => !drop.has(term));
   const { now, today } = corpus.calendar;
   const overdue = /\boverdue\b|\blate\b|\bpast due\b|\bmissed\b/u.test(full);
@@ -92,10 +80,10 @@ export const tasks: Answerer = ({ corpus, reading }) => {
         : (a.due?.at ?? Number.POSITIVE_INFINITY) - (b.due?.at ?? Number.POSITIVE_INFINITY) ||
           a.item.title.localeCompare(b.item.title),
     );
-  const topic = subject.length ? about({ ...reading, mentions: forThem ? [] : mentions }) : "";
+  const topic = subject.length ? about(reading, subject) : "";
   const whose = forThem ? ` for ${clean(mention?.people[0]?.name ?? "", 80)}` : "";
   const state = overdue ? "overdue" : done ? "finished" : "open";
-  const understood = `${capital(state)} ${urgent ? "high-priority " : ""}tasks${whose}${topic}${overdue ? `, due before ${late.length ? "now" : ""}`.replace("now", "today") : ""}${!overdue && period ? `, ${done ? "" : "due "}${period.label}` : ""}`;
+  const understood = `${capital(state)} ${urgent ? "high-priority " : ""}tasks${whose}${topic}${overdue ? ", due before now" : ""}${!overdue && period ? `, ${done ? "" : "due "}${period.label}` : ""}`;
   if (!found.length) {
     if (subject.length && !having(corpus, subject, ["task"]).length) return undefined;
     return result(
@@ -166,7 +154,7 @@ export const done: Answerer = ({ corpus, reading }) => {
   const text = item.done
     ? `Yes, ${name} is done${date ? `. ${person ? "It was finished" : "You finished it"} ${onDay(date.day, today)}` : ""}.`
     : `Not yet. ${name} is still open${first.entry.due ? ` and is ${dueOf(first.entry, corpus)}` : ""}${person ? `. It is for ${person}` : ""}.`;
-  return result("fact", text, [first.entry], `Whether a task is done${about(reading)}`);
+  return result("fact", text, [first.entry], `Whether a task${about(reading)} is done`);
 };
 
 const dateFor = (entry: Entry, corpus: Corpus, past: boolean) =>
@@ -188,20 +176,7 @@ export const list: Answerer = ({ corpus, reading }) => {
     reading.full.split(" ").length > 4
   )
     return undefined;
-  const filler = new Set([
-    "count",
-    "total",
-    "sav",
-    "own",
-    "contain",
-    "called",
-    "call",
-    "nam",
-    "number",
-    "open",
-    "upcom",
-    "book",
-  ]);
+  const filler = stemmed("count total sav own contain called call nam number open upcom book");
   const terms = reading.subject.filter((term) => !filler.has(term) || !!(kind.term === term));
   const time = kind.kinds.some((name) => ["event", "booking", "trip"].includes(name));
   const upcoming = time && !past && !period && !many;
@@ -238,11 +213,13 @@ export const list: Answerer = ({ corpus, reading }) => {
           ),
       )
     : found;
-  const subject = terms.length ? about({ ...reading }) : "";
+  const topical = terms.filter((term) => term !== kind.term);
+  const subject = topical.length ? about(reading, topical) : "";
   const understood = `${capital(upcoming ? `upcoming ${kind.many}` : kind.many)}${subject}${during(period)}`;
   if (!unique.length) {
     const any = corpus.entries.some(({ item }) => kind.kinds.includes(item.kind));
-    if (terms.length && any && !terms.every((term) => corpus.knows(term))) return undefined;
+    // Recipes may be kept as notes, and a word that is nowhere has its own answer.
+    if (terms.length && (!any || !terms.every((term) => corpus.knows(term)))) return undefined;
     if (upcoming && terms.length) return undefined;
     return result(
       "not-found",
@@ -261,7 +238,7 @@ export const list: Answerer = ({ corpus, reading }) => {
     return kind.one === "contact" ? clean(entry.item.title, 80) : quote(titleOf(entry.item), 80);
   });
   const total = amountOf(unique.length, kind.one, kind.many);
-  const lead = `${yes ? "Yes. " : ""}${yes || many || !subject ? "You have " : ""}${yes || many || !subject ? total : capital(total)}${upcoming ? " coming up" : ""}${subject ? (yes || many ? subject : ` ${unique.length === 1 ? "mentions" : "mention"} ${about(reading).replace(/^ about /u, "")}`) : ""}${during(period).replace(/^, /u, " ")}`;
+  const lead = `${yes ? "Yes. " : ""}${yes || many || !subject ? "You have " : ""}${yes || many || !subject ? total : capital(total)}${upcoming ? " coming up" : ""}${subject ? (yes || many ? subject : ` ${unique.length === 1 ? "mentions" : "mention"} ${about(reading, topical).replace(/^ about /u, "")}`) : ""}${during(period).replace(/^, /u, " ")}`;
   return result(
     many ? "total" : "list",
     unique.length > 30 && many ? `${lead}.` : `${lead}: ${listed(parts, 5)}.`,
@@ -290,6 +267,8 @@ const NOUNS: Partial<Record<PodItemKind, readonly [string, string?]>> = {
   media: ["photo or album", "photos and albums"],
 };
 
+const READABLE = new Set<PodItemKind>(["note", "document", "sheet", "slides", "recipe", "journal"]);
+
 /** "Tell me about Lisbon", or only "Lisbon". */
 export const topic: Answerer = ({ corpus, reading }) => {
   const { full, period } = reading;
@@ -317,7 +296,7 @@ export const topic: Answerer = ({ corpus, reading }) => {
     .sort((a, b) => b.score - a.score || corpus.bm25(b.entry, terms) - corpus.bm25(a.entry, terms));
   if (!hits.length) return undefined;
   const entries = hits.map(({ entry }) => entry);
-  const subject = quote(reading.topic || reading.mentions.map(({ said }) => said).join(" "), 80);
+  const subject = quote(typed(reading, terms), 80);
   const understood = `Everything about ${subject}${during(period)}`;
   const inTitle = entries.filter(({ title }) => terms.every((term) => title.has(term)));
   const [only] = inTitle;
@@ -337,6 +316,15 @@ export const topic: Answerer = ({ corpus, reading }) => {
         entries.slice(0, 8),
         understood,
       );
+  }
+  if (only?.item.text && inTitle.length === 1 && READABLE.has(only.item.kind)) {
+    const others = entries.length - 1;
+    return result(
+      "excerpt",
+      `${excerptOf(only, terms, corpus)}${others ? ` ${capital(amountOf(others, "other thing"))} ${others === 1 ? "mentions" : "mention"} ${subject}.` : ""}`,
+      [only, ...entries.filter((entry) => entry !== only)],
+      understood,
+    );
   }
   const counts = new Map<PodItemKind, number>();
   for (const { item } of entries) counts.set(item.kind, (counts.get(item.kind) ?? 0) + 1);

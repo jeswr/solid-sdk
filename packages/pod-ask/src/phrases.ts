@@ -53,21 +53,19 @@ export function whenOf(span: Span, corpus: Corpus): string {
   if (lastDay !== start.day) return `from ${daySpan(start.day, lastDay, today)}`;
   const day = onDay(start.day, today);
   if (!start.time) return day;
-  const comma = day.startsWith("on ") ? "," : ",";
   return end?.time && end.at > start.at
-    ? `${day}${comma} from ${start.time} to ${end.time}`
+    ? `${day}, from ${start.time} to ${end.time}`
     : `${day} at ${start.time}`;
 }
 /** "14:00 to 15:00 “Design review”", for a list whose day is already said. */
 export function briefly(entry: Entry, span: Span, singleDay: boolean, today: string): string {
-  const { start, end, lastDay } = span;
+  const { start, lastDay } = span;
   const title = quote(titleOf(entry.item), 80);
-  if (!start.time)
-    return lastDay !== start.day ? `${title} (${daySpan(start.day, lastDay, today)})` : title;
-  const time = end?.time && lastDay === start.day ? `${start.time} to ${end.time}` : start.time;
+  if (lastDay !== start.day) return `${title} (${daySpan(start.day, lastDay, today)})`;
+  if (!start.time) return title;
   return singleDay
     ? `${title} at ${start.time}`
-    : `${title} (${longDay(start.day, today)}, ${time})`;
+    : `${title} (${longDay(start.day, today)}, ${start.time})`;
 }
 
 export function titleOf(item: PodItem): string {

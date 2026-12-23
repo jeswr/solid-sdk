@@ -3,7 +3,7 @@ import type { Moment } from "../calendar.js";
 import type { Corpus, Entry, Span } from "../corpus.js";
 import type { PodAnswer, PodItemKind } from "../items.js";
 import type { Period } from "../period.js";
-import { isOver } from "../phrases.js";
+import { clean, isOver, quote } from "../phrases.js";
 import type { Reading } from "../reading.js";
 
 export interface Context {
@@ -12,12 +12,18 @@ export interface Context {
 }
 export type Answerer = (context: Context) => PodAnswer | undefined;
 
-export const about = ({ topic, mentions }: Reading): string => {
-  const names = mentions
-    .filter(({ said }) => !topic.toLowerCase().includes(said.toLowerCase()))
-    .map(({ said }) => said);
-  const subject = [topic, ...names].filter(Boolean).join(" ");
-  return subject ? ` about “${subject}”` : "";
+/** The words of the question behind these terms, as they were typed. */
+export const typed = ({ said }: Reading, terms: readonly string[]): string =>
+  clean(
+    said
+      .filter(({ term }) => terms.includes(term))
+      .map(({ word }) => word)
+      .join(" "),
+    120,
+  );
+export const about = (reading: Reading, terms: readonly string[] = reading.subject): string => {
+  const subject = typed(reading, terms);
+  return subject ? ` about ${quote(subject)}` : "";
 };
 export const during = (period: Period | undefined): string => (period ? `, ${period.label}` : "");
 

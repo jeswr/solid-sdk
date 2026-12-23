@@ -102,7 +102,7 @@ export class Corpus {
           (other.start ?? "") < (item.start ?? ""),
       )
     )
-      for (const word of ["return", "home", "back"]) side.add(word);
+      for (const word of ["return", "home", "back"]) side.add(stem(word));
     const body = new Map<string, number>();
     const text = (item.text ?? "").slice(0, MAX_TEXT);
     let length = title.size + side.size;
