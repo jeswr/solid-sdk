@@ -94,9 +94,7 @@ export function relevantMemories(memories: readonly string[], subject: string): 
 const keptInMind = (facts: readonly string[]) =>
   facts.length === 0
     ? ""
-    : `\n\nYou also told me: ${facts
-        .map((fact) => `“${fact.replace(/\.$/, "")}”`)
-        .join(" and ")}.`;
+    : `\n\nYou also told me: ${facts.map((fact) => `“${fact.replace(/\.$/, "")}”`).join(" and ")}.`;
 /** How the owner signs, if they have asked for something other than their first name. */
 function signature(memories: readonly string[]): string {
   for (const fact of memories.toReversed()) {
@@ -112,7 +110,9 @@ function remember(fact: string): DemoReply {
   const text = fact.trim();
   if (!text) return { text: "Tell me what to remember, for example: /remember I prefer trains." };
   if (text.length > MEMORY_LIMIT)
-    return { text: `That is too long to remember. Keep it to ${MEMORY_LIMIT} characters or fewer.` };
+    return {
+      text: `That is too long to remember. Keep it to ${MEMORY_LIMIT} characters or fewer.`,
+    };
   const stated = sentence(text);
   return {
     text: "I will remember that once you approve it.",
@@ -188,12 +188,16 @@ function wordsFor(verb: Verb, detail: string): string {
     return /^(?:if|whether|when|where|what|which|who|how|why)\b/i.test(detail)
       ? `Could you tell me ${toReader(detail).replace(/[.?!]+$/, "")}?`
       : `Could you ${toReader(detail.replace(/^(?:to|for)\s+/i, (m) => (/^for/i.test(m) ? "send me " : ""))).replace(/[.?!]+$/, "")}?`;
-  if (verb === "thank") return sentence(`Thank you ${/^for\b/i.test(detail) ? detail : `for ${detail}`}`);
+  if (verb === "thank")
+    return sentence(`Thank you ${/^for\b/i.test(detail) ? detail : `for ${detail}`}`);
   return sentence(detail);
 }
 /** What follows the person's name: "Dana that I am late" gives "I am late". */
 function detailAfter(rest: string, person: DemoPerson): string {
-  const name = new RegExp(`\\b(?:${person.called.join("|")})\\b(?:'s [a-z' ]*?(?:message|email|question))?`, "i");
+  const name = new RegExp(
+    `\\b(?:${person.called.join("|")})\\b(?:'s [a-z' ]*?(?:message|email|question))?`,
+    "i",
+  );
   const at = name.exec(rest) as RegExpExecArray;
   return rest
     .slice(at.index + at[0].length)
@@ -284,10 +288,13 @@ function change(instruction: string, proposal: ActionProposal | undefined): Demo
   let { subject, greeting, signature: signed } = email;
   let body = email.body;
   let did = "I have added that.";
-  const replaced = /^(?:replace (?:it|the (?:text|message)) with|(?:just|instead|only) say|say instead|rewrite(?: it)?(?: as)?)\b[\s:,]*(.+)$/is.exec(
+  const replaced =
+    /^(?:replace (?:it|the (?:text|message)) with|(?:just|instead|only) say|say instead|rewrite(?: it)?(?: as)?)\b[\s:,]*(.+)$/is.exec(
+      wish,
+    )?.[1];
+  const newSubject = /^(?:the )?subject(?: line)?(?: to| should be| is)?[\s:]+(.+)$/is.exec(
     wish,
   )?.[1];
-  const newSubject = /^(?:the )?subject(?: line)?(?: to| should be| is)?[\s:]+(.+)$/is.exec(wish)?.[1];
   if (newSubject) {
     subject = newSubject.trim().replace(/\s+/g, " ");
     did = "I have changed the subject.";
@@ -342,7 +349,10 @@ async function plan(text: string, k: DemoKnowledge): Promise<DemoReply> {
     days === 7
       ? "Your calendar and task list are clear for the next seven days."
       : `Nothing is planned for ${day ? "tomorrow" : "today"}.`;
-  const facts = relevantMemories(k.memories, "meeting morning afternoon evening lunch weekend work");
+  const facts = relevantMemories(
+    k.memories,
+    "meeting morning afternoon evening lunch weekend work",
+  );
   return {
     text: `${agenda ? `${lead}\n\n${agenda}` : empty}${agenda ? keptInMind(facts) : ""}`,
   };
@@ -351,7 +361,9 @@ async function attention(k: DemoKnowledge): Promise<DemoReply> {
   const [items, inbox] = await Promise.all([k.items(), k.inbox()]);
   const today = whenOf(k.now);
   const due = items
-    .filter((item) => item.kind === "task" && !item.done && item.due && item.due.slice(0, 10) <= today)
+    .filter(
+      (item) => item.kind === "task" && !item.done && item.due && item.due.slice(0, 10) <= today,
+    )
     .sort((a, b) => (a.due as string).localeCompare(b.due as string));
   const answers = inbox.filter((entry) => entry.reply);
   const lines = [
@@ -430,7 +442,9 @@ export async function replyTo(message: string, k: DemoKnowledge): Promise<DemoRe
     return {
       text: "Who is it for? I can write to people I know, for example: Tell Bob the labels look right.",
     };
-  const wish = /^(?:please |can you |could you )*remember\b(?: that| to)?[\s:,]+(.+)$/is.exec(text)?.[1];
+  const wish = /^(?:please |can you |could you )*remember\b(?: that| to)?[\s:,]+(.+)$/is.exec(
+    text,
+  )?.[1];
   if (wish) return remember(wish);
   if (/^(?:thanks|thank you|cheers|great|perfect|lovely|ok|okay)\b[^?]{0,30}$/i.test(text))
     return { text: "You're welcome." };
@@ -440,7 +454,9 @@ export async function replyTo(message: string, k: DemoKnowledge): Promise<DemoRe
     /\b(?:are you (?:real|an? (?:ai|bot|human|person|robot))|who are you)\b/i.test(text)
   )
     return { text: DEMO_HELP };
-  if (/\b(?:what|anything)\b.*\b(?:you (?:remember|know about me)|have you remembered)\b/i.test(text))
+  if (
+    /\b(?:what|anything)\b.*\b(?:you (?:remember|know about me)|have you remembered)\b/i.test(text)
+  )
     return {
       text: k.memories.length
         ? `You have asked me to remember:\n\n${bullets(k.memories)}`
@@ -458,7 +474,11 @@ export async function replyTo(message: string, k: DemoKnowledge): Promise<DemoRe
     /\b(?:any|new|read|check|my)\b.*\b(?:messages|emails|mail)\b/i.test(text)
   )
     return summary(k);
-  if (/^(?:please |can you |could you )*(?:pay|buy|book|order|delete|remove|call|phone|cancel|transfer|move)\b/i.test(text))
+  if (
+    /^(?:please |can you |could you )*(?:pay|buy|book|order|delete|remove|call|phone|cancel|transfer|move)\b/i.test(
+      text,
+    )
+  )
     return { text: CANNOT };
   return fromPod(text, k);
 }

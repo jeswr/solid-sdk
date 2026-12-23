@@ -44,9 +44,7 @@ const loadRuntime: LoadRuntime | undefined =
 /** Browser tests of single screens play the agent themselves, in fixture builds only. */
 function playedByTest(): boolean {
   try {
-    return (
-      process.env.NEXT_PUBLIC_DEV_FIXTURES === "1" && localStorage.getItem(PLAIN_KEY) !== null
-    );
+    return process.env.NEXT_PUBLIC_DEV_FIXTURES === "1" && localStorage.getItem(PLAIN_KEY) !== null;
   } catch {
     return false;
   }

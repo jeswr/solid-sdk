@@ -19,8 +19,8 @@ import {
 } from "@jeswr/agent-model";
 import { exampleRecords } from "@jeswr/agent-model/testing";
 import type { PodItem } from "@jeswr/pod-ask";
-import type { PodSession } from "../../../lib/session/pod-session";
 import { storyDates } from "../../../lib/demo-pod/story/facts";
+import type { PodSession } from "../../../lib/session/pod-session";
 import { accountBinding, readAccountSettings } from "./accounts";
 import { readArchive } from "./archive";
 import type { AuditRecord } from "./audit";
@@ -28,13 +28,7 @@ import { type AgentClient, ConflictError } from "./client";
 import { nextTurnNumber } from "./conversation";
 import { appendLedger, ledgerFor, syncLedgerHead } from "./demo-ledger";
 import { demoAccountHash } from "./demo-mandate";
-import {
-  COURIER,
-  type DemoPerson,
-  demoMessages,
-  firstName,
-  personByHash,
-} from "./demo-people";
+import { COURIER, type DemoPerson, demoMessages, firstName, personByHash } from "./demo-people";
 import {
   type DemoDraft,
   type DemoKnowledge,
@@ -173,8 +167,7 @@ export function createDemoRuntime({
         const began = (minutes: number) => Date.parse(message.receivedAt) + minutes * 60_000;
         const known = demoMessages(storyDates(now().getTime())).find((m) => m.slug === slug);
         const note =
-          known &&
-          demoMessages(storyDates(began(known.minutesAgo))).find((m) => m.slug === slug);
+          known && demoMessages(storyDates(began(known.minutesAgo))).find((m) => m.slug === slug);
         return [
           {
             slug,
@@ -295,12 +288,15 @@ export function createDemoRuntime({
     if (reply.draft) {
       const proposal = propose(turn, reply.draft);
       const { decision } = await verdict(proposal);
-      if (decision === "prohibited" || decision === "refuse-all")
-        text = refusal(reply.draft.to);
+      if (decision === "prohibited" || decision === "refuse-all") text = refusal(reply.draft.to);
       else {
         try {
           await client.create(proposal.id, await recordToTurtle(proposal));
-          await appendLedger(client, auditRecord(proposal, { type: "proposal", id: proposal.id }), now);
+          await appendLedger(
+            client,
+            auditRecord(proposal, { type: "proposal", id: proposal.id }),
+            now,
+          );
         } catch (error) {
           // The same request from an earlier, interrupted attempt.
           if (!(error instanceof ConflictError)) throw error;
@@ -374,11 +370,7 @@ export function createDemoRuntime({
         }),
         now,
       );
-    await announce(
-      proposal,
-      sent.startedAt,
-      outcomeText(proposal, sent.status === "sent", reason),
-    );
+    await announce(proposal, sent.startedAt, outcomeText(proposal, sent.status === "sent", reason));
   }
   async function declined(proposal: ActionProposal, approval: DisplayApproval): Promise<void> {
     if (!(await ledgerFor(client, proposal.id)).some((entry) => entry.approval === approval.id))

@@ -93,5 +93,4 @@ function lastDay(item: PodItem): string {
   return new Date(Date.parse(`${item.end}T12:00:00Z`) - 86_400_000).toISOString().slice(0, 10);
 }
 /** All-day events first, then by the clock. */
-const order = (item: PodItem) =>
-  isDay(item.start as string) ? "" : clock(item.start as string);
+const order = (item: PodItem) => (isDay(item.start as string) ? "" : clock(item.start as string));
