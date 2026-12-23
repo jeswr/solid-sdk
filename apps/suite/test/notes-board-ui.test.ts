@@ -1,0 +1,287 @@
+// AUTHORED-BY Claude Opus 5.6
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { NotesPreferences } from "../src/apps/notes/lib/model/prefs";
+import type { StoredNote } from "../src/apps/notes/lib/model/store";
+import { LONG_PRESS_MS } from "../src/apps/notes/state/use-long-press";
+import { act, click, h, key, mount } from "./drive-ui-dom";
+
+const mocks = vi.hoisted(() => ({
+  context: {} as Record<string, unknown>,
+  toast: { error: vi.fn(), success: vi.fn(), dismiss: vi.fn() },
+}));
+vi.mock("next/navigation", () => ({
+  usePathname: () => "/notes",
+  useRouter: () => ({ push: vi.fn() }),
+}));
+vi.mock("../src/apps/notes/state/notes-context", () => ({ useNotesContext: () => mocks.context }));
+vi.mock("@jeswr/suite-ui", async (original) => ({
+  ...(await original<typeof import("@jeswr/suite-ui")>()),
+  toast: mocks.toast,
+}));
+vi.mock("../src/apps/notes/components/capture-bar", () => ({
+  CaptureBar: () => h("input", { "aria-label": "Take a note" }),
+}));
+const { NotesGrid } = await import("../src/apps/notes/components/notes-grid");
+const { ShortcutsProvider } = await import("../src/shell/shortcuts/provider");
+
+const note = (title: string, extra: Partial<StoredNote> = {}): StoredNote => ({
+  url: `https://pod.example/notes/${title}.ttl`,
+  title,
+  body: "",
+  labels: [],
+  format: "text/html",
+  location: "active",
+  revisions: [],
+  etag: '"v1"',
+  ...extra,
+});
+let prefs: NotesPreferences;
+let notes: StoredNote[];
+let ui: Awaited<ReturnType<typeof mount>>;
+const tree = (view = "active") =>
+  h(ShortcutsProvider, { children: h(NotesGrid, { view } as never) });
+const redraw = () => {
+  mocks.context = { ...mocks.context, prefs, notes };
+  return ui.render(tree());
+};
+const titles = () =>
+  [...document.querySelectorAll(".notes-card h3")].map((element) => element.textContent);
+const card = (title: string) =>
+  [...document.querySelectorAll<HTMLElement>(".notes-card")].find(
+    (element) => element.querySelector("h3")?.textContent === title,
+  ) as HTMLElement;
+const button = (name: string, root: ParentNode = document) =>
+  [...root.querySelectorAll<HTMLButtonElement>('button, [role="menuitem"]')].find(
+    (item) => item.getAttribute("aria-label") === name || item.textContent?.trim() === name,
+  ) as HTMLButtonElement;
+const pointer = (
+  target: EventTarget,
+  type: string,
+  clientX: number,
+  clientY: number,
+  pointerType = "mouse",
+) => {
+  const event = new MouseEvent(type, { bubbles: true, cancelable: true, clientX, clientY });
+  Object.defineProperty(event, "pointerType", { value: pointerType });
+  Object.defineProperty(event, "isPrimary", { value: true });
+  return act(() => target.dispatchEvent(event));
+};
+const store = () =>
+  mocks.context as unknown as {
+    move: ReturnType<typeof vi.fn>;
+    mutations: { save: ReturnType<typeof vi.fn> };
+    openNote: ReturnType<typeof vi.fn>;
+  };
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  localStorage.clear();
+  prefs = {
+    pinned: [note("Pinned").url],
+    colours: {},
+    view: "grid",
+    order: [],
+    showTicked: false,
+  };
+  notes = [note("Pinned"), note("Alpha"), note("Beta"), note("Gamma")];
+  const resource = { data: notes, loading: false, error: undefined };
+  mocks.context = {
+    notes,
+    prefs,
+    labels: [],
+    session: {
+      storageUrl: "https://pod.example/",
+      fetch: vi.fn(),
+      webId: "https://pod.example/#me",
+    },
+    active: resource,
+    archived: { ...resource, data: [] },
+    trashed: { ...resource, data: [] },
+    refresh: vi.fn(async () => {}),
+    commit: vi.fn(),
+    store: {},
+    updatePrefs: vi.fn((change: (value: NotesPreferences) => NotesPreferences) => {
+      prefs = change(prefs);
+    }),
+    move: vi.fn(async (item: StoredNote, action: string) => ({
+      ...item,
+      url: item.url.replace("/notes/", `/notes/${action}/`),
+      reminder: undefined,
+    })),
+    mutations: { save: vi.fn(async (item: StoredNote, changes) => ({ ...item, ...changes })) },
+    pin: vi.fn(),
+    colour: vi.fn(),
+    openNote: vi.fn(),
+    openShare: vi.fn(),
+    create: vi.fn(),
+    attempt: (work: () => Promise<unknown>) => void work(),
+    offlineChanges: { queue: vi.fn() },
+  };
+});
+
+/** The Undo of the last message, pressed. */
+const undo = () =>
+  act(async () => {
+    const [, options] = mocks.toast.success.mock.lastCall as [
+      string,
+      { action: { label: string; onClick: () => void } },
+    ];
+    expect(options.action.label).toBe("Undo");
+    options.action.onClick();
+  });
+
+describe("reordering cards", () => {
+  /** Three cards side by side under the pinned one. */
+  function layOut() {
+    for (const [index, title] of ["Alpha", "Beta", "Gamma"].entries())
+      card(title).getBoundingClientRect = () => new DOMRect(index * 100, 100, 90, 100);
+  }
+  it("puts a dragged card where it is dropped, and doesn't open it", async () => {
+    ui = await mount(tree());
+    layOut();
+    const body = card("Alpha").querySelector(".notes-card-body") as HTMLElement;
+    await pointer(body, "pointerdown", 10, 110);
+    await pointer(window, "pointermove", 12, 110);
+    expect(card("Alpha").dataset.dragging).toBeUndefined();
+    await pointer(window, "pointermove", 250, 190);
+    expect(card("Alpha").dataset.dragging).toBe("true");
+    expect(card("Gamma").dataset.drop).toBe("after");
+    await pointer(window, "pointerup", 250, 190);
+    await click(body);
+    expect(store().openNote).not.toHaveBeenCalled();
+    expect(card("Gamma").dataset.drop).toBeUndefined();
+    await redraw();
+    expect(titles()).toEqual(["Pinned", "Beta", "Gamma", "Alpha"]);
+  });
+  it("leaves cards alone on Escape, on touch, from a control and between cards", async () => {
+    ui = await mount(tree());
+    layOut();
+    const body = card("Alpha").querySelector(".notes-card-body") as HTMLElement;
+    await pointer(body, "pointerdown", 10, 110);
+    await pointer(window, "pointermove", 250, 190);
+    await key(document.body, "Escape");
+    await pointer(window, "pointerup", 250, 190);
+    await pointer(body, "pointerdown", 10, 110);
+    await pointer(window, "pointermove", 250, 190);
+    await pointer(window, "pointermove", 900, 600);
+    expect(card("Gamma").dataset.drop).toBeUndefined();
+    await pointer(window, "pointerup", 900, 600);
+    await pointer(body, "pointerdown", 10, 110, "touch");
+    await pointer(window, "pointermove", 250, 190);
+    await pointer(window, "pointerup", 250, 190);
+    await pointer(button("Pin note", card("Alpha")), "pointerdown", 10, 110);
+    await pointer(window, "pointermove", 250, 190);
+    await pointer(window, "pointerup", 250, 190);
+    expect(prefs.order).toEqual([]);
+  });
+  it("moves the focused card with Shift+J and Shift+K, within its section", async () => {
+    ui = await mount(tree());
+    const focus = (title: string) =>
+      act(() => card(title).querySelector<HTMLElement>(".notes-card-body")?.focus());
+    await focus("Alpha");
+    await key(document.activeElement as Element, "J", true);
+    await redraw();
+    expect(titles()).toEqual(["Pinned", "Beta", "Alpha", "Gamma"]);
+    await act(() => new Promise((resolve) => setTimeout(resolve, 5)));
+    expect(document.activeElement?.textContent).toBe("Alpha");
+    await key(document.activeElement as Element, "K", true);
+    await redraw();
+    await key(document.activeElement as Element, "K", true);
+    await redraw();
+    expect(titles()).toEqual(["Pinned", "Alpha", "Beta", "Gamma"]);
+  });
+  it("offers the same moves in the card's menu, and a way back to newest first", async () => {
+    ui = await mount(tree());
+    await click(button("More note actions", card("Alpha")));
+    expect(button("Move earlier").disabled).toBe(true);
+    await click(button("Move later"));
+    await redraw();
+    expect(titles()).toEqual(["Pinned", "Beta", "Alpha", "Gamma"]);
+    await key(button("More list options"), "ArrowDown");
+    await click(button("Sort newest first"));
+    await redraw();
+    expect(titles()).toEqual(["Pinned", "Alpha", "Beta", "Gamma"]);
+  });
+  it("switches between grid and list", async () => {
+    ui = await mount(tree());
+    await click(button("List view"));
+    expect(prefs.view).toBe("list");
+    await redraw();
+    expect(button("Grid view").getAttribute("aria-pressed")).toBe("true");
+  });
+});
+
+describe("selecting notes by touch", () => {
+  const hold = (ms: number) => act(() => new Promise((resolve) => setTimeout(resolve, ms)));
+  it("selects on press and hold without opening the note, then on a tap", async () => {
+    ui = await mount(tree());
+    const alpha = card("Alpha");
+    const body = alpha.querySelector(".notes-card-body") as HTMLElement;
+    await pointer(body, "pointerdown", 10, 10, "touch");
+    await hold(LONG_PRESS_MS + 40);
+    const menu = new MouseEvent("contextmenu", { bubbles: true, cancelable: true });
+    await act(() => body.dispatchEvent(menu));
+    expect(menu.defaultPrevented).toBe(true);
+    await pointer(body, "pointerup", 10, 10, "touch");
+    await click(body);
+    expect(document.body.textContent).toContain("1 selected");
+    await click(card("Beta").querySelector(".notes-card-body") as Element);
+    expect(document.body.textContent).toContain("2 selected");
+    expect(store().openNote).not.toHaveBeenCalled();
+  });
+  it("takes a scroll or a short tap for what it is", async () => {
+    ui = await mount(tree());
+    const body = card("Alpha").querySelector(".notes-card-body") as HTMLElement;
+    await pointer(body, "pointerdown", 10, 10, "touch");
+    await pointer(body, "pointermove", 10, 40, "touch");
+    await hold(LONG_PRESS_MS + 40);
+    await pointer(body, "pointerdown", 10, 10, "touch");
+    await pointer(body, "pointerup", 10, 10, "touch");
+    await click(body);
+    expect(document.body.textContent).toContain("0 selected");
+    expect(store().openNote).toHaveBeenCalledOnce();
+  });
+  it("has a Select notes mode that needs no gesture", async () => {
+    ui = await mount(tree());
+    await key(button("More list options"), "ArrowDown");
+    await click(button("Select notes"));
+    const workspace = document.querySelector<HTMLElement>(".notes-workspace");
+    expect(workspace?.dataset.selecting).toBe("true");
+    expect(document.querySelector("h1")?.textContent).toBe("Select notes");
+    await click(button("Cancel"));
+    expect(workspace?.dataset.selecting).toBeUndefined();
+  });
+});
+
+describe("undoing moves", () => {
+  it("brings back an archived note", async () => {
+    ui = await mount(tree());
+    await click(button("Archive note", card("Alpha")));
+    expect(mocks.toast.success).toHaveBeenCalledWith("Note archived", expect.anything());
+    await undo();
+    expect(store().move).toHaveBeenLastCalledWith(
+      expect.objectContaining({ url: "https://pod.example/notes/archive/Alpha.ttl" }),
+      "unarchive",
+    );
+  });
+  it("brings back several notes at once, with the reminder Trash cleared", async () => {
+    notes = [note("Alpha", { reminder: "2030-01-01T08:00:00.000Z" }), note("Beta")];
+    mocks.context = { ...mocks.context, notes };
+    ui = await mount(tree());
+    for (const title of ["Alpha", "Beta"])
+      await click(card(title).querySelector('input[type="checkbox"]') as Element);
+    await click(button("Move to trash") ?? button("Trash"));
+    expect(mocks.toast.success).toHaveBeenCalledWith("2 notes moved to Trash", expect.anything());
+    await undo();
+    expect(store().move.mock.calls.map(([item, action]) => `${action} ${item.title}`)).toEqual([
+      "trash Alpha",
+      "trash Beta",
+      "restore Alpha",
+      "restore Beta",
+    ]);
+    expect(store().mutations.save).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ title: "Alpha" }),
+      { reminder: "2030-01-01T08:00:00.000Z" },
+    );
+  });
+});

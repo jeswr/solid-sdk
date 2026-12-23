@@ -117,7 +117,7 @@ export function NotesBoard({
         if (Math.hypot(dx, dy) < DRAG_START) return;
         active = true;
         card.dataset.dragging = "true";
-        getSelection()?.removeAllRanges();
+        window.getSelection()?.removeAllRanges();
       }
       if (event.clientY < EDGE) scroller.scrollTop -= 16;
       else if (event.clientY > innerHeight - EDGE) scroller.scrollTop += 16;
