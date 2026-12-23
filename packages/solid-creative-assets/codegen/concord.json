@@ -1,0 +1,210 @@
+{
+  "olderTypes": {
+    "https://schema.org/ImageObject": ["http://schema.org/ImageObject"],
+    "https://schema.org/VideoObject": ["http://schema.org/VideoObject"],
+    "https://schema.org/AudioObject": ["http://schema.org/AudioObject"],
+    "https://schema.org/3DModel": ["http://schema.org/3DModel"],
+    "https://schema.org/CreativeWork": ["http://schema.org/CreativeWork"],
+    "https://schema.org/Collection": ["http://schema.org/Collection"],
+    "https://schema.org/SoftwareApplication": ["http://schema.org/SoftwareApplication"],
+    "https://schema.org/PropertyValue": ["http://schema.org/PropertyValue"]
+  },
+  "fields": {
+    "https://schema.org/ImageObject": {
+      "https://schema.org/name": "name",
+      "https://schema.org/description": "description",
+      "https://schema.org/contentUrl": {
+        "name": "contentUrl",
+        "links": "http"
+      },
+      "https://schema.org/encodingFormat": "encodingFormat",
+      "https://schema.org/width": "width",
+      "https://schema.org/height": "height",
+      "https://schema.org/contentSize": "contentSize",
+      "https://schema.org/dateCreated": "dateCreated",
+      "https://schema.org/keywords": "keywords",
+      "https://schema.org/thumbnail": {
+        "name": "thumbnail",
+        "links": "http"
+      },
+      "https://schema.org/creator": {
+        "name": "creator",
+        "links": "http"
+      },
+      "http://www.w3.org/ns/prov#wasGeneratedBy": {
+        "name": "wasGeneratedBy",
+        "links": "http"
+      },
+      "http://www.w3.org/ns/prov#wasDerivedFrom": {
+        "name": "wasDerivedFrom",
+        "links": "http"
+      },
+      "https://schema.org/isBasedOn": {
+        "name": "isBasedOn",
+        "links": "http"
+      }
+    },
+    "https://schema.org/VideoObject": {
+      "https://schema.org/name": "name",
+      "https://schema.org/description": "description",
+      "https://schema.org/contentUrl": {
+        "name": "contentUrl",
+        "links": "http"
+      },
+      "https://schema.org/encodingFormat": "encodingFormat",
+      "https://schema.org/width": "width",
+      "https://schema.org/height": "height",
+      "https://schema.org/contentSize": "contentSize",
+      "https://schema.org/dateCreated": "dateCreated",
+      "https://schema.org/keywords": "keywords",
+      "https://schema.org/thumbnail": {
+        "name": "thumbnail",
+        "links": "http"
+      },
+      "https://schema.org/creator": {
+        "name": "creator",
+        "links": "http"
+      },
+      "http://www.w3.org/ns/prov#wasGeneratedBy": {
+        "name": "wasGeneratedBy",
+        "links": "http"
+      },
+      "http://www.w3.org/ns/prov#wasDerivedFrom": {
+        "name": "wasDerivedFrom",
+        "links": "http"
+      },
+      "https://schema.org/isBasedOn": {
+        "name": "isBasedOn",
+        "links": "http"
+      },
+      "https://schema.org/duration": "duration"
+    },
+    "https://schema.org/AudioObject": {
+      "https://schema.org/name": "name",
+      "https://schema.org/description": "description",
+      "https://schema.org/contentUrl": {
+        "name": "contentUrl",
+        "links": "http"
+      },
+      "https://schema.org/encodingFormat": "encodingFormat",
+      "https://schema.org/contentSize": "contentSize",
+      "https://schema.org/dateCreated": "dateCreated",
+      "https://schema.org/keywords": "keywords",
+      "https://schema.org/thumbnail": {
+        "name": "thumbnail",
+        "links": "http"
+      },
+      "https://schema.org/creator": {
+        "name": "creator",
+        "links": "http"
+      },
+      "http://www.w3.org/ns/prov#wasGeneratedBy": {
+        "name": "wasGeneratedBy",
+        "links": "http"
+      },
+      "http://www.w3.org/ns/prov#wasDerivedFrom": {
+        "name": "wasDerivedFrom",
+        "links": "http"
+      },
+      "https://schema.org/isBasedOn": {
+        "name": "isBasedOn",
+        "links": "http"
+      },
+      "https://schema.org/duration": "duration"
+    },
+    "https://schema.org/3DModel": {
+      "https://schema.org/name": "name",
+      "https://schema.org/description": "description",
+      "https://schema.org/contentUrl": {
+        "name": "contentUrl",
+        "links": "http"
+      },
+      "https://schema.org/encodingFormat": "encodingFormat",
+      "https://schema.org/contentSize": "contentSize",
+      "https://schema.org/dateCreated": "dateCreated",
+      "https://schema.org/keywords": "keywords",
+      "https://schema.org/thumbnail": {
+        "name": "thumbnail",
+        "links": "http"
+      },
+      "https://schema.org/creator": {
+        "name": "creator",
+        "links": "http"
+      },
+      "http://www.w3.org/ns/prov#wasGeneratedBy": {
+        "name": "wasGeneratedBy",
+        "links": "http"
+      },
+      "http://www.w3.org/ns/prov#wasDerivedFrom": {
+        "name": "wasDerivedFrom",
+        "links": "http"
+      },
+      "https://schema.org/isBasedOn": {
+        "name": "isBasedOn",
+        "links": "http"
+      }
+    },
+    "https://schema.org/CreativeWork": {
+      "https://schema.org/name": "name",
+      "https://schema.org/text": "text",
+      "https://schema.org/contentUrl": {
+        "name": "contentUrl",
+        "links": "http"
+      },
+      "https://schema.org/encodingFormat": "encodingFormat",
+      "https://schema.org/schemaVersion": "schemaVersion",
+      "https://schema.org/additionalType": "additionalType",
+      "https://schema.org/hasPart": {
+        "name": "hasPart",
+        "links": "http"
+      },
+      "https://schema.org/dateCreated": "dateCreated",
+      "https://schema.org/dateModified": "dateModified",
+      "https://schema.org/creator": {
+        "name": "creator",
+        "links": "http"
+      }
+    },
+    "https://schema.org/Collection": {
+      "https://schema.org/name": "name",
+      "https://schema.org/hasPart": {
+        "name": "hasPart",
+        "links": "http"
+      },
+      "https://schema.org/dateCreated": "dateCreated"
+    },
+    "https://schema.org/SoftwareApplication": {
+      "https://schema.org/name": "name",
+      "https://schema.org/identifier": "identifier",
+      "https://schema.org/softwareVersion": "softwareVersion",
+      "https://schema.org/provider": {
+        "name": "provider",
+        "links": "http"
+      }
+    },
+    "https://schema.org/PropertyValue": {
+      "https://schema.org/propertyID": "propertyID",
+      "https://schema.org/value": "settingValue"
+    },
+    "http://www.w3.org/ns/prov#Activity": {
+      "http://www.w3.org/ns/prov#startedAtTime": "startedAtTime",
+      "http://www.w3.org/ns/prov#endedAtTime": "endedAtTime",
+      "http://www.w3.org/ns/prov#used": {
+        "name": "used",
+        "links": "http"
+      },
+      "http://www.w3.org/ns/prov#wasAssociatedWith": {
+        "name": "wasAssociatedWith",
+        "links": "http"
+      }
+    }
+  },
+  "release": {
+    "ontology": "https://jeswr.org/ns/creative-assets",
+    "version": "0.1.0",
+    "sha256": {
+      "ontology.ttl": "5410c74871d3c56013a8228ef456d6bc81d2ee9aa8588cb5652989088183c944",
+      "ontology.shacl.ttl": "49ab2f49b3dd46fcb3967de06cab51f8b3321a3047a8d87a1f1a7052cb0f6670"
+    }
+  }
+}

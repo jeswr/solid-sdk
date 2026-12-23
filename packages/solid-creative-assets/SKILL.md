@@ -1,17 +1,18 @@
 ---
 name: solid-creative-assets
-description: Use when reading or writing AI-generated creative assets (images, video, audio, 3D models, project documents, collections) and their PROV-O generation provenance on a Solid pod through @jeswr/solid-creative-assets, changing its SHACL profile or codegen config, regenerating src/generated, or extending the facade.
+description: Use when reading or writing AI-generated creative assets (images, video, audio, 3D models, project documents, collections) and their PROV-O generation provenance on a Solid pod through @jeswr/solid-creative-assets, changing its Concord model or codegen config, regenerating src/generated, or extending the facade.
 ---
 <!-- AUTHORED-BY Claude Sonnet 5.5 -->
 <!-- AUTHORED-BY Claude Opus 5.6 -->
 
 # Solid creative assets
 
-The SHACL profile ([creative-assets.shacl.ttl](./creative-assets.shacl.ttl)), the ontology
-input ([codegen/creative-assets.ontology.ttl](./codegen/creative-assets.ontology.ttl)) and
-[codegen.config.json](./codegen.config.json) are the source of truth. `src/generated/` is
-compiled from them by `@jeswr/federation-codegen`; never edit it. After an intentional input
-change run `pnpm --filter @jeswr/solid-creative-assets run codegen --update-lock` and review the
+The model is a Concord release pinned in [codegen/concord.json](./codegen/concord.json)
+(`tools/concord-models/README.md` at the root). That file, the copied release in `codegen/concord/`
+and [codegen.config.json](./codegen.config.json) are the source of truth. `codegen/shapes.ttl`
+(exported as `./creative-assets.shacl.ttl`) is made from them, and `src/generated/` is compiled by
+`@jeswr/federation-codegen`; never edit either, or the copied release. After an intentional change
+run `pnpm --filter @jeswr/solid-creative-assets run codegen --update-lock` and review the
 diff. The drift test and root `check:codegen` fail on a stale generated directory.
 
 Use the facade, never triples:
@@ -39,6 +40,7 @@ Rules that bite:
 - Seeds and every setting value are strings. Dates are `xsd:dateTime` (SHACL `xsd:date` would
   fail validation). Width and height are integers.
 - Writes throw `TypeError` for any supplied value the writer drops, not only required ones; reads return `undefined` for such documents and skip optional malformed fields.
-- Adding a field means editing the SHACL profile (and ontology label/definition), then
+- Adding a field means changing the ontology in Concord, pulling the new release
+  (`pnpm run concord pull <release>`), naming the field in `codegen/concord.json`, then
   regenerating. The README "Generator gaps" lists what the generator cannot express; do not
   hand-write accessors around them, file or extend the generator.

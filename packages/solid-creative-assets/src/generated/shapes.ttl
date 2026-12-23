@@ -5,369 +5,369 @@
 @prefix shapes: <https://jeswr.org/ns/creative-assets/shapes#>.
 @prefix xsd: <http://www.w3.org/2001/XMLSchema#>.
 
-shapes:04bce0a9120240a5acce268763cf8155a1bc9ae4c890c45458b69da3de739e1f-VideoObject-dateCreated sh:datatype xsd:dateTime;
+shapes:0043271babbea5064130fd744ca094eb804f38412267947c143b46ec68b74bf6-VideoObject-dateCreated sh:datatype xsd:dateTime;
     sh:maxCount 1;
     sh:name "dateCreated";
     sh:path schema:dateCreated.
-shapes:0506d58abacfbcca26c25be48e4d66f1671e8c2ac3358c7d3a12787e90a8ee8a-CreativeWork-dateModified sh:datatype xsd:dateTime;
+shapes:09765fba2409bd4feff10c5a05d3f2bea56945a3a0f78f080d88c4106cb9021e-CreativeWork-hasPart sh:name "hasPart";
+    sh:nodeKind sh:IRI;
+    sh:path schema:hasPart;
+    sh:pattern "^https?://".
+shapes:0a1b5674d1ca281f54d79ad2b42cbef4f7798793f53356afdbea32375df88efb-VideoObject-width sh:datatype xsd:integer;
     sh:maxCount 1;
-    sh:name "dateModified";
-    sh:path schema:dateModified.
-shapes:067cdfb371d23456e6eb9d4fbd24be549eb57b7ee3f24074d131291dad8dc565-ImageObject-keywords sh:datatype xsd:string;
+    sh:minInclusive 1;
+    sh:name "width";
+    sh:path schema:width.
+shapes:0a2029867ca599b8f66c6f0ff885f0611647d621483537d6cea74b07b555190e-VideoObject-keywords sh:datatype xsd:string;
     sh:name "keywords";
     sh:path schema:keywords.
-shapes:0a15c94584916291e57147cc4df24b50230db8ccb0499082ab1b2ebecb75ad20-AudioObject-description sh:datatype xsd:string;
+shapes:0ae93b396fa21551d2e295a48db4c73c3e0b87dc594676f7155cf0c9c9966033-AudioObject-description sh:datatype xsd:string;
     sh:maxCount 1;
     sh:name "description";
     sh:path schema:description.
-shapes:0cf428f65852fd8f50b67a159ef4bda6ea6a8dc18a40439e87c40b850dbf786f-3DModel-name sh:datatype xsd:string;
-    sh:maxCount 1;
-    sh:name "name";
-    sh:path schema:name.
-shapes:0ead732d8b26fe754d6e20819982c015196d143f82bbab3c270a4f7eaea5dafe-AudioObject-contentUrl sh:maxCount 1;
+shapes:0cac07184bbd772f8cf85e46c90ac80be8fac6282fed6fa1ccf8a233a5519de2-3DModel-thumbnail sh:maxCount 1;
+    sh:name "thumbnail";
+    sh:nodeKind sh:IRI;
+    sh:path schema:thumbnail;
+    sh:pattern "^https?://".
+shapes:125018cf4463bcfd9176d04c4357830c40b5173e8360330d9d474f21ad72091d-AudioObject-contentUrl sh:maxCount 1;
     sh:minCount 1;
     sh:name "contentUrl";
     sh:nodeKind sh:IRI;
     sh:path schema:contentUrl;
     sh:pattern "^https?://".
-shapes:11e8e82edcc3eeaff5bea317fe8baf1d752d076b9fd405cbe079bc32ea0b7941-VideoObject-encodingFormat sh:datatype xsd:string;
-    sh:maxCount 1;
-    sh:name "encodingFormat";
-    sh:path schema:encodingFormat.
-shapes:1307f8be16a6ed997ea5689e2535ccfa486f81e9d52e17a6b3a3f7842ec60855-Activity-wasAssociatedWith sh:name "wasAssociatedWith";
-    sh:nodeKind sh:IRI;
-    sh:path prov:wasAssociatedWith;
-    sh:pattern "^https?://".
-shapes:143d16756b90c4679f7aa6b387ccbeea02e26e039da66c24d48d48c2728c07d9-AudioObject-encodingFormat sh:datatype xsd:string;
-    sh:maxCount 1;
-    sh:name "encodingFormat";
-    sh:path schema:encodingFormat.
-shapes:159ff441e2af17f679e28caa038d59ae7c46139e74c812e2206dc0ba564fbd6b-AudioObjectShape a sh:NodeShape;
-    sh:property shapes:0a15c94584916291e57147cc4df24b50230db8ccb0499082ab1b2ebecb75ad20-AudioObject-description, shapes:0ead732d8b26fe754d6e20819982c015196d143f82bbab3c270a4f7eaea5dafe-AudioObject-contentUrl, shapes:143d16756b90c4679f7aa6b387ccbeea02e26e039da66c24d48d48c2728c07d9-AudioObject-encodingFormat, shapes:4b6ab317c2a8b346c5b4f6df6ff7509eb1154ebda73f7487ac905258db20e994-AudioObject-creator, shapes:587f78cd9168c878da31a1481a919752d2ef3006a6c72ed0ba91136fef1f81f2-AudioObject-duration, shapes:72c2da088c00b2b848c0de76fa414172efa5e6d80ba5394ec97c129da9d9ff3c-AudioObject-keywords, shapes:7a8a246c8ea39193b2195534c3b4d40738961352ee963270eea05948d789f097-AudioObject-isBasedOn, shapes:92b7b69c82ac98c64e689f7920341374c766425dd7f41fdf5a62da86559f8ed4-AudioObject-dateCreated, shapes:aff833b5fc188ef530dc352df328e20853039c1b32319a74b0ab85047689181b-AudioObject-wasDerivedFrom, shapes:b97d64a618f9f26bb5897cbd3b4818a024f03e2cf66cbb5f6ed7b70b9661d5da-AudioObject-contentSize, shapes:ce17f5603820fb4d8b3fba500e49850de245ae31950f435276a1974587adf55f-AudioObject-wasGeneratedBy, shapes:ed9a237359c1edcc0de781b952371dd3bb1f296306234ce87722ed5a6d51eae6-AudioObject-name, shapes:f4b954cfb6c0179c8b2e1143325db13ea29a8805b9bbd54e48a1734c2174c378-AudioObject-thumbnail;
-    sh:targetClass <http://schema.org/AudioObject>, schema:AudioObject.
-shapes:1722392a59902ac2b8e3138f7ef58174afc5d2f493fad3422167c23cc8bce9fc-VideoObject-creator sh:maxCount 1;
-    sh:name "creator";
-    sh:nodeKind sh:IRI;
-    sh:path schema:creator;
-    sh:pattern "^https?://".
-shapes:1dd3485ec50f8151b1dc75699e72784a5004e68a2c1e1dbcbde9fc37d3f58ceb-VideoObject-description sh:datatype xsd:string;
+shapes:1279791715503c1717e76c30b83a3d3b27c66d32da3cfb3ae2ccfbc162beed23-3DModel-description sh:datatype xsd:string;
     sh:maxCount 1;
     sh:name "description";
     sh:path schema:description.
-shapes:23871458f043e2332ef5712ef316cc171151f000246480f21e9c64ce26b150c4-Activity-endedAtTime sh:datatype xsd:dateTime;
+shapes:1b831d042be0b0960a9da91c904b4b17b1377daa2d0155772ad83d2515566bee-3DModel-name sh:datatype xsd:string;
+    sh:maxCount 1;
+    sh:name "name";
+    sh:path schema:name.
+shapes:23d3319f4dda3beb1e004f191b027d3534d78d10763f7fb8bed32a1d287519f5-Activity-endedAtTime sh:datatype xsd:dateTime;
     sh:maxCount 1;
     sh:name "endedAtTime";
     sh:path prov:endedAtTime.
-shapes:23d2160a4d4aa64fbde4e304813c7f6bf41247508de80102250e5f858cc578f6-3DModel-contentSize sh:datatype xsd:string;
+shapes:2625c057d110b49982d9e9bfd5b3d1dce367e7d729dbf03193100bbe1b9a273f-ImageObject-keywords sh:datatype xsd:string;
+    sh:name "keywords";
+    sh:path schema:keywords.
+shapes:2745e36eb64003908b8aea4d97f791048c372c068405cb9ef632cd96184fa0e6-AudioObject-encodingFormat sh:datatype xsd:string;
     sh:maxCount 1;
-    sh:name "contentSize";
-    sh:path schema:contentSize.
-shapes:25bfc1def47a2b9ac52a839e8ce4baa81485af0daffc1cc660da04a7f07094d5-SoftwareApplicationShape a sh:NodeShape;
-    sh:property shapes:2b8bc974fedd316c7490a51910b21979db6e4ce6534d4225157691e40a575f79-SoftwareApplication-name, shapes:805de03429ec7379f366fdead0fd9a020590024589cb79f5593a244f430283ad-SoftwareApplication-softwareVersion, shapes:c1e3389286d586b40df9b853ba898fdedebe4d4671cef74b8cc31cc3b9d5a77c-SoftwareApplication-identifier, shapes:d571ae007e20c24d4397b4e938847081e1287e25f7d6d7efb459c01d40b18b76-SoftwareApplication-provider;
-    sh:targetClass <http://schema.org/SoftwareApplication>, schema:SoftwareApplication.
-shapes:27a8b2c3c08fdab21f0473834de8655e3d0675128fc11d6926908c7c4e0f77fd-ImageObject-name sh:datatype xsd:string;
-    sh:maxCount 1;
-    sh:name "name";
-    sh:path schema:name.
-shapes:290bb80d440bd553ff7b0d9c63768724f294b2f448a8d9f19908301e038773ad-ImageObjectShape a sh:NodeShape;
-    sh:property shapes:067cdfb371d23456e6eb9d4fbd24be549eb57b7ee3f24074d131291dad8dc565-ImageObject-keywords, shapes:27a8b2c3c08fdab21f0473834de8655e3d0675128fc11d6926908c7c4e0f77fd-ImageObject-name, shapes:322e169a671fb63934c3d67fe5c384efda7f0604c3ea59e5e59bb2bc51055f11-ImageObject-description, shapes:33e7013dde61ea6925d34e1ea55150f5ffc9859f52091611cc4f0b04897fb7f8-ImageObject-contentUrl, shapes:5732f16d9bfee7666c9d09d94fd3ced885d04b2cb5acf6bbf0d7a9ab713819ee-ImageObject-isBasedOn, shapes:80251d5f45a9930be7afe6d92bd9834aa7488c5973247d91ded6744740566702-ImageObject-wasDerivedFrom, shapes:8befcd3c605fdb918aeb9ec643ee86206318b14ee2d5d151070db956ae17c0d8-ImageObject-creator, shapes:8f4437c53537d00ca37f0357a4a81bb19e835f4b9a66eaa0e1a701f3dc3098c0-ImageObject-encodingFormat, shapes:99e1b7f4a64d6a65453fd34ee5ca9bb4debd88ce2ee0b29268eb345b7bc32b39-ImageObject-wasGeneratedBy, shapes:b618daa726e0a610a5c4fd19545be0bcef94f57ab66ec96388e8558ccaa3e6cc-ImageObject-dateCreated, shapes:c602d11f4b69cc01e30910162d08a202f68a04ff8438b33b56919812d671d8f6-ImageObject-width, shapes:d948a84afd9d477e38fafc0e718a79752cd8a47efac52f69e44b53cf266d6310-ImageObject-height, shapes:e6d6aa5deda46ce4ff04c989581a56b67d3c48ee477f9b1edc8ec7cecc059568-ImageObject-contentSize, shapes:f30f6403518e226c3c6c9911763575603f9c473effc832e4be6808260f5df017-ImageObject-thumbnail;
-    sh:targetClass <http://schema.org/ImageObject>, schema:ImageObject.
-shapes:2b8bc974fedd316c7490a51910b21979db6e4ce6534d4225157691e40a575f79-SoftwareApplication-name sh:datatype xsd:string;
-    sh:maxCount 1;
-    sh:name "name";
-    sh:path schema:name.
-shapes:322e169a671fb63934c3d67fe5c384efda7f0604c3ea59e5e59bb2bc51055f11-ImageObject-description sh:datatype xsd:string;
-    sh:maxCount 1;
-    sh:name "description";
-    sh:path schema:description.
-shapes:33e7013dde61ea6925d34e1ea55150f5ffc9859f52091611cc4f0b04897fb7f8-ImageObject-contentUrl sh:maxCount 1;
-    sh:minCount 1;
+    sh:name "encodingFormat";
+    sh:path schema:encodingFormat.
+shapes:2869a6600edf383420a1420a7532b8a2c96b0436588529daaaf9447ef6198e99-CreativeWork-contentUrl sh:maxCount 1;
     sh:name "contentUrl";
     sh:nodeKind sh:IRI;
     sh:path schema:contentUrl;
     sh:pattern "^https?://".
-shapes:37aa1522e44512dd5b5e92a87ed4ac989d3d4299dc7a94a44aaff35bf18c101d-Collection-name sh:datatype xsd:string;
-    sh:maxCount 1;
-    sh:name "name";
-    sh:path schema:name.
-shapes:385efefb22fd18cbf7715311cc94818a252dcaca968a7591d431f2dca0b5fe65-VideoObject-isBasedOn sh:name "isBasedOn";
-    sh:nodeKind sh:IRI;
-    sh:path schema:isBasedOn;
-    sh:pattern "^https?://".
-shapes:41420911eff5bd5db09e96131a914196868c7bc8407b8151ea60e627e1475eb9-CreativeWork-schemaVersion sh:datatype xsd:string;
-    sh:maxCount 1;
-    sh:name "schemaVersion";
-    sh:path schema:schemaVersion.
-shapes:4b6ab317c2a8b346c5b4f6df6ff7509eb1154ebda73f7487ac905258db20e994-AudioObject-creator sh:maxCount 1;
+shapes:2b45eaf81882ed10e77cd065663d0f5e65aa3c6e968fb7c8c970cd31926e06fc-VideoObject-creator sh:maxCount 1;
     sh:name "creator";
     sh:nodeKind sh:IRI;
     sh:path schema:creator;
     sh:pattern "^https?://".
-shapes:505c9029ab1490a67a39d8279e76ef1280aba3115c5dbb00e1911a3072d70126-3DModel-wasGeneratedBy sh:maxCount 1;
-    sh:name "wasGeneratedBy";
+shapes:2d5ea15d83b40b6d82a4d0e2bc67343a8f5014a50e0b001435ba681473de1de9-SoftwareApplication-provider sh:maxCount 1;
+    sh:name "provider";
     sh:nodeKind sh:IRI;
-    sh:path prov:wasGeneratedBy;
+    sh:path schema:provider;
     sh:pattern "^https?://".
-shapes:52fb3f30aa308115408737c5b5b32183f8433a76cf592a25b45b89e7b6999742-VideoObject-wasDerivedFrom sh:name "wasDerivedFrom";
-    sh:nodeKind sh:IRI;
-    sh:path prov:wasDerivedFrom;
-    sh:pattern "^https?://".
-shapes:5732f16d9bfee7666c9d09d94fd3ced885d04b2cb5acf6bbf0d7a9ab713819ee-ImageObject-isBasedOn sh:name "isBasedOn";
-    sh:nodeKind sh:IRI;
-    sh:path schema:isBasedOn;
-    sh:pattern "^https?://".
-shapes:587f78cd9168c878da31a1481a919752d2ef3006a6c72ed0ba91136fef1f81f2-AudioObject-duration sh:datatype xsd:duration;
-    sh:maxCount 1;
-    sh:name "duration";
-    sh:path schema:duration.
-shapes:6604a92c09400dcc1b768293f1892f241ac92862ff5c75ced8a734f93f745dbc-VideoObject-name sh:datatype xsd:string;
-    sh:maxCount 1;
-    sh:name "name";
-    sh:path schema:name.
-shapes:6672a74c5f668ef4d92f7b0a17da6d66dfefc9c869fb9701bdee59dffa582850-PropertyValue-value sh:datatype xsd:string;
+shapes:371b5d99cc68f8ddb60f24b82a0a1463ec94d384491991b620304cbcf74f11eb-PropertyValue-value sh:datatype xsd:string;
     sh:maxCount 1;
     sh:minCount 1;
     sh:minLength 1;
     sh:name "settingValue";
     sh:path schema:value;
     sh:pattern "\\S".
-shapes:6b278a1175d2fa0d99e96d4ec51f8876be29e66cd3a16733f8f558c979e46fa7-3DModel-description sh:datatype xsd:string;
-    sh:maxCount 1;
-    sh:name "description";
-    sh:path schema:description.
-shapes:6f0f1a9163b246476288e0e8242552da448bac42c3cd6f274a04d3aadba4f231-3DModel-dateCreated sh:datatype xsd:dateTime;
-    sh:maxCount 1;
-    sh:name "dateCreated";
-    sh:path schema:dateCreated.
-shapes:727198cb03e92e4e6e8d744d1b075d4118589776059f03f98a37cb8a023829b0-3DModel-creator sh:maxCount 1;
-    sh:name "creator";
-    sh:nodeKind sh:IRI;
-    sh:path schema:creator;
-    sh:pattern "^https?://".
-shapes:727ff6cac3955c0e5ac4270dc9bed1a5621181f164bf5f2779b0d70250466911-CreativeWorkShape a sh:NodeShape;
-    sh:property shapes:0506d58abacfbcca26c25be48e4d66f1671e8c2ac3358c7d3a12787e90a8ee8a-CreativeWork-dateModified, shapes:41420911eff5bd5db09e96131a914196868c7bc8407b8151ea60e627e1475eb9-CreativeWork-schemaVersion, shapes:748498df7f42715c80396db995c272c768401a5d8c2c61bb2b60f4a1b66f56dc-CreativeWork-hasPart, shapes:79c43b5e2fc7fc1c1576f6d57ea8c75e5018461781d909357e2cefdf42c9a30a-CreativeWork-additionalType, shapes:7b899209d6862011333d312c9a32b64adfc06410b55d6699816b0ffe57da69e9-CreativeWork-contentUrl, shapes:a463fc3eabb5a9779870faf422e521bbb9f1d636929d02c587aacc68d89fa582-CreativeWork-name, shapes:bb322e042d5ec1083eb364c50c0fac8effed4976db681ac5c770a03c0c87c5f7-CreativeWork-dateCreated, shapes:e6594b16839181111e2cc3bd0faa33a19755c06251c6da81fec08f0c904048a6-CreativeWork-text, shapes:edd562159ccd68de3ea4f64953c9dddaea0cab9c4612411cf8c6f87cb31291c2-CreativeWork-creator, shapes:f7545f94225b041b24dd4133be9b1bea8429d24146a739e02dd8dad32a00d793-CreativeWork-encodingFormat;
-    sh:targetClass <http://schema.org/CreativeWork>, schema:CreativeWork.
-shapes:72c2da088c00b2b848c0de76fa414172efa5e6d80ba5394ec97c129da9d9ff3c-AudioObject-keywords sh:datatype xsd:string;
-    sh:name "keywords";
-    sh:path schema:keywords.
-shapes:748498df7f42715c80396db995c272c768401a5d8c2c61bb2b60f4a1b66f56dc-CreativeWork-hasPart sh:name "hasPart";
-    sh:nodeKind sh:IRI;
-    sh:path schema:hasPart;
-    sh:pattern "^https?://".
-shapes:798f17100581d2aa04335e999bcd8fbbfa0c2e173cfbef72d0817bafee97af8a-3DModel-isBasedOn sh:name "isBasedOn";
+shapes:3DModelShape a sh:NodeShape;
+    sh:property shapes:0cac07184bbd772f8cf85e46c90ac80be8fac6282fed6fa1ccf8a233a5519de2-3DModel-thumbnail, shapes:1279791715503c1717e76c30b83a3d3b27c66d32da3cfb3ae2ccfbc162beed23-3DModel-description, shapes:1b831d042be0b0960a9da91c904b4b17b1377daa2d0155772ad83d2515566bee-3DModel-name, shapes:48301ab05fea303026ac004ee1bfc49a4332f4ddb9b6d872be70f794a7e3b4a0-3DModel-wasGeneratedBy, shapes:5e54dea6427d21fbe9132275d37ebf349693f23d4e0285294fcb3d6647ee5242-3DModel-isBasedOn, shapes:899b3a8acd9e43ba60b306e3687b286c565408244b5903d0b1d15897b9c21d36-3DModel-creator, shapes:8da505ba40b665fdeee838d98ac9ffbb559f552599dce60fed34b6f34adac5fc-3DModel-keywords, shapes:c0301aef1bb9bd5642a02c344612156d85b995dc93dfa1adef7dec4f0e0b08e0-3DModel-dateCreated, shapes:c887f7f2b6b6a44b6866f18a3aa54414d4c99867f7f22b2aa669666d1b14404a-3DModel-encodingFormat, shapes:cfcb155b8e708516608f0556f57c76634e5e72a13ce9f9fd0abea997ae6453e4-3DModel-wasDerivedFrom, shapes:eb164dba33952b4940b3b5eae56786bf3a1fd837e481277ab2a44d4f3ef09a11-3DModel-contentUrl, shapes:f783785dfe70f53733396a5d1b3060181e6b2833c33f54e28986efec8c9a269c-3DModel-contentSize;
+    sh:targetClass <http://schema.org/3DModel>, schema:3DModel.
+shapes:3e49a3e9babd5dfcc195b97ae44b26315a3a7d2cd802175f19e4e44c30977e4e-ImageObject-isBasedOn sh:name "isBasedOn";
     sh:nodeKind sh:IRI;
     sh:path schema:isBasedOn;
     sh:pattern "^https?://".
-shapes:79c43b5e2fc7fc1c1576f6d57ea8c75e5018461781d909357e2cefdf42c9a30a-CreativeWork-additionalType sh:datatype xsd:string;
-    sh:maxCount 1;
-    sh:name "additionalType";
-    sh:path schema:additionalType.
-shapes:7a8a246c8ea39193b2195534c3b4d40738961352ee963270eea05948d789f097-AudioObject-isBasedOn sh:name "isBasedOn";
-    sh:nodeKind sh:IRI;
-    sh:path schema:isBasedOn;
-    sh:pattern "^https?://".
-shapes:7b899209d6862011333d312c9a32b64adfc06410b55d6699816b0ffe57da69e9-CreativeWork-contentUrl sh:maxCount 1;
-    sh:name "contentUrl";
-    sh:nodeKind sh:IRI;
-    sh:path schema:contentUrl;
-    sh:pattern "^https?://".
-shapes:7c5653111ebee1a5e152d61d34bf67c8794877a1f3ab913041dc9a2193c26d03-3DModel-encodingFormat sh:datatype xsd:string;
+shapes:457ddf5229b0099fea6307a297760a43c7e33fc2e5ccadb0c8411286ef35368c-CreativeWork-encodingFormat sh:datatype xsd:string;
     sh:maxCount 1;
     sh:name "encodingFormat";
     sh:path schema:encodingFormat.
-shapes:80251d5f45a9930be7afe6d92bd9834aa7488c5973247d91ded6744740566702-ImageObject-wasDerivedFrom sh:name "wasDerivedFrom";
+shapes:48301ab05fea303026ac004ee1bfc49a4332f4ddb9b6d872be70f794a7e3b4a0-3DModel-wasGeneratedBy sh:maxCount 1;
+    sh:name "wasGeneratedBy";
     sh:nodeKind sh:IRI;
-    sh:path prov:wasDerivedFrom;
+    sh:path prov:wasGeneratedBy;
     sh:pattern "^https?://".
-shapes:8051f5c6ee3e7123d0267ffef26d1a98a9b8fe916a4543fdc97aab85b299752f-VideoObject-contentUrl sh:maxCount 1;
+shapes:4b4a705222fe49cad85434daf902ac8a42986a80ddc09a37b432bebf9aea7613-ImageObject-contentUrl sh:maxCount 1;
     sh:minCount 1;
     sh:name "contentUrl";
     sh:nodeKind sh:IRI;
     sh:path schema:contentUrl;
     sh:pattern "^https?://".
-shapes:805de03429ec7379f366fdead0fd9a020590024589cb79f5593a244f430283ad-SoftwareApplication-softwareVersion sh:datatype xsd:string;
-    sh:maxCount 1;
-    sh:name "softwareVersion";
-    sh:path schema:softwareVersion.
-shapes:83383046381df0c2847b53238ce2bbcc9b6f8d0b0942dfd4750a2f026d5ff280-3DModelShape a sh:NodeShape;
-    sh:property shapes:0cf428f65852fd8f50b67a159ef4bda6ea6a8dc18a40439e87c40b850dbf786f-3DModel-name, shapes:23d2160a4d4aa64fbde4e304813c7f6bf41247508de80102250e5f858cc578f6-3DModel-contentSize, shapes:505c9029ab1490a67a39d8279e76ef1280aba3115c5dbb00e1911a3072d70126-3DModel-wasGeneratedBy, shapes:6b278a1175d2fa0d99e96d4ec51f8876be29e66cd3a16733f8f558c979e46fa7-3DModel-description, shapes:6f0f1a9163b246476288e0e8242552da448bac42c3cd6f274a04d3aadba4f231-3DModel-dateCreated, shapes:727198cb03e92e4e6e8d744d1b075d4118589776059f03f98a37cb8a023829b0-3DModel-creator, shapes:798f17100581d2aa04335e999bcd8fbbfa0c2e173cfbef72d0817bafee97af8a-3DModel-isBasedOn, shapes:7c5653111ebee1a5e152d61d34bf67c8794877a1f3ab913041dc9a2193c26d03-3DModel-encodingFormat, shapes:be7da61e0647fb024cc742b2923bf108d01196252cada5bb9e82d6a1b222beb1-3DModel-thumbnail, shapes:c19ea4eeebaea2c6ac8d63597f1420292d3544e60e65655cef47fa6eefea175f-3DModel-wasDerivedFrom, shapes:c4f9054ca2642a1bbbf9ef0f918445dcaa41c9ee86c58a13a542170fd8f264d0-3DModel-keywords, shapes:ec2c72856ecf6d03e0ecf8aae2c34e675652eddc6f796046921e15dcc873bfa7-3DModel-contentUrl;
-    sh:targetClass <http://schema.org/3DModel>, schema:3DModel.
-shapes:8574bb1181323712f78ce8e3a2fa695b7e6b0bba0876cd866f0ff8c054b327b8-VideoObject-width sh:datatype xsd:integer;
-    sh:maxCount 1;
-    sh:minInclusive 1;
-    sh:name "width";
-    sh:path schema:width.
-shapes:87af430b0faab1bdddcdfb17e75b3ded945e813fb66e7c023e28d3a41430557f-Activity-used sh:name "used";
-    sh:nodeKind sh:IRI;
-    sh:path prov:used;
-    sh:pattern "^https?://".
-shapes:8befcd3c605fdb918aeb9ec643ee86206318b14ee2d5d151070db956ae17c0d8-ImageObject-creator sh:maxCount 1;
-    sh:name "creator";
-    sh:nodeKind sh:IRI;
-    sh:path schema:creator;
-    sh:pattern "^https?://".
-shapes:8f4437c53537d00ca37f0357a4a81bb19e835f4b9a66eaa0e1a701f3dc3098c0-ImageObject-encodingFormat sh:datatype xsd:string;
-    sh:maxCount 1;
-    sh:name "encodingFormat";
-    sh:path schema:encodingFormat.
-shapes:92b7b69c82ac98c64e689f7920341374c766425dd7f41fdf5a62da86559f8ed4-AudioObject-dateCreated sh:datatype xsd:dateTime;
-    sh:maxCount 1;
-    sh:name "dateCreated";
-    sh:path schema:dateCreated.
-shapes:97458d634248b2f0a327392193ff037327be6989b92e05b145f6bde047dda986-VideoObject-contentSize sh:datatype xsd:string;
-    sh:maxCount 1;
-    sh:name "contentSize";
-    sh:path schema:contentSize.
-shapes:99e1b7f4a64d6a65453fd34ee5ca9bb4debd88ce2ee0b29268eb345b7bc32b39-ImageObject-wasGeneratedBy sh:maxCount 1;
+shapes:52cca954940c5427ade13a799717510ce22da0a61b67b2898dad9751db318a47-ImageObject-wasGeneratedBy sh:maxCount 1;
     sh:name "wasGeneratedBy";
     sh:nodeKind sh:IRI;
     sh:path prov:wasGeneratedBy;
     sh:pattern "^https?://".
-shapes:9a8261acc6f6ee8772bc80c362c3e53e9d7655f2ad9c38642e5d01edb7e3ef6a-PropertyValueShape a sh:NodeShape;
-    sh:property shapes:6672a74c5f668ef4d92f7b0a17da6d66dfefc9c869fb9701bdee59dffa582850-PropertyValue-value, shapes:ac75d7722fe4b53448343e94f336fc2df7815401ea0133a91516466160b114a2-PropertyValue-propertyID;
-    sh:targetClass <http://schema.org/PropertyValue>, schema:PropertyValue.
-shapes:a463fc3eabb5a9779870faf422e521bbb9f1d636929d02c587aacc68d89fa582-CreativeWork-name sh:datatype xsd:string;
+shapes:554ccfa97159fa7ae3bda7cb4c0662fa7c98502ee90708dbded963ec6b24d6d1-ImageObject-dateCreated sh:datatype xsd:dateTime;
     sh:maxCount 1;
-    sh:name "name";
-    sh:path schema:name.
-shapes:a7383bde173805618d5a78793daf0d3131c20deabb1b1f7d28db0cc119a83883-VideoObjectShape a sh:NodeShape;
-    sh:property shapes:04bce0a9120240a5acce268763cf8155a1bc9ae4c890c45458b69da3de739e1f-VideoObject-dateCreated, shapes:11e8e82edcc3eeaff5bea317fe8baf1d752d076b9fd405cbe079bc32ea0b7941-VideoObject-encodingFormat, shapes:1722392a59902ac2b8e3138f7ef58174afc5d2f493fad3422167c23cc8bce9fc-VideoObject-creator, shapes:1dd3485ec50f8151b1dc75699e72784a5004e68a2c1e1dbcbde9fc37d3f58ceb-VideoObject-description, shapes:385efefb22fd18cbf7715311cc94818a252dcaca968a7591d431f2dca0b5fe65-VideoObject-isBasedOn, shapes:52fb3f30aa308115408737c5b5b32183f8433a76cf592a25b45b89e7b6999742-VideoObject-wasDerivedFrom, shapes:6604a92c09400dcc1b768293f1892f241ac92862ff5c75ced8a734f93f745dbc-VideoObject-name, shapes:8051f5c6ee3e7123d0267ffef26d1a98a9b8fe916a4543fdc97aab85b299752f-VideoObject-contentUrl, shapes:8574bb1181323712f78ce8e3a2fa695b7e6b0bba0876cd866f0ff8c054b327b8-VideoObject-width, shapes:97458d634248b2f0a327392193ff037327be6989b92e05b145f6bde047dda986-VideoObject-contentSize, shapes:a9d4a3c46f01ec2d73332b1d4519ca8d61257daf0fff6fa17b76757c79ba7dd1-VideoObject-thumbnail, shapes:d914a8cb9cc8686b877e099aed684154d10967eea119142c3332a7f2eb4de39b-VideoObject-duration, shapes:e93a42015ae3a1a2f29c8eb1fae869063ed9798d74208d1a21f95b9e04c78176-VideoObject-wasGeneratedBy, shapes:ea611d54d54e5ee4ce76657343e7376ae03b07564e7b3decd886ebddb30f9c01-VideoObject-height, shapes:fba610cc5beff628c19f4d8d6c9546413f717b1939a9821f5d1dc1864a232e91-VideoObject-keywords;
-    sh:targetClass <http://schema.org/VideoObject>, schema:VideoObject.
-shapes:a9d4a3c46f01ec2d73332b1d4519ca8d61257daf0fff6fa17b76757c79ba7dd1-VideoObject-thumbnail sh:maxCount 1;
+    sh:name "dateCreated";
+    sh:path schema:dateCreated.
+shapes:55a61fd141770c9031cca424d9771024c778a89815b4e316e0b1cd089e7c9783-AudioObject-wasDerivedFrom sh:name "wasDerivedFrom";
+    sh:nodeKind sh:IRI;
+    sh:path prov:wasDerivedFrom;
+    sh:pattern "^https?://".
+shapes:5c33013aa4d5d8413351ccab84c8bcda3a5a46ce0e3080cca02c1fb1ea67df8b-VideoObject-wasDerivedFrom sh:name "wasDerivedFrom";
+    sh:nodeKind sh:IRI;
+    sh:path prov:wasDerivedFrom;
+    sh:pattern "^https?://".
+shapes:5cc04b0575dac7dd4aaa348abf0d68ba333139bc1652edd2fe86128a36cdc2be-Collection-hasPart sh:name "hasPart";
+    sh:nodeKind sh:IRI;
+    sh:path schema:hasPart;
+    sh:pattern "^https?://".
+shapes:5e54dea6427d21fbe9132275d37ebf349693f23d4e0285294fcb3d6647ee5242-3DModel-isBasedOn sh:name "isBasedOn";
+    sh:nodeKind sh:IRI;
+    sh:path schema:isBasedOn;
+    sh:pattern "^https?://".
+shapes:5f2741aa28f6de7546d977a7723bcbc389348fd601e250cb310bb9f2e740c1d4-VideoObject-thumbnail sh:maxCount 1;
     sh:name "thumbnail";
     sh:nodeKind sh:IRI;
     sh:path schema:thumbnail;
     sh:pattern "^https?://".
-shapes:ac75d7722fe4b53448343e94f336fc2df7815401ea0133a91516466160b114a2-PropertyValue-propertyID sh:datatype xsd:string;
+shapes:602685b7b8ee86ba89e3c054c37e2e00eee21210459ade7a4c792351f9bd7f0e-PropertyValue-propertyID sh:datatype xsd:string;
     sh:maxCount 1;
     sh:minCount 1;
     sh:minLength 1;
     sh:name "propertyID";
     sh:path schema:propertyID;
     sh:pattern "\\S".
-shapes:aff833b5fc188ef530dc352df328e20853039c1b32319a74b0ab85047689181b-AudioObject-wasDerivedFrom sh:name "wasDerivedFrom";
-    sh:nodeKind sh:IRI;
-    sh:path prov:wasDerivedFrom;
-    sh:pattern "^https?://".
-shapes:b618daa726e0a610a5c4fd19545be0bcef94f57ab66ec96388e8558ccaa3e6cc-ImageObject-dateCreated sh:datatype xsd:dateTime;
+shapes:61e920013b1dd5cef8ee1d006c8a19bf2b44ddc02349d940f6620a7afab15d10-CreativeWork-dateCreated sh:datatype xsd:dateTime;
     sh:maxCount 1;
     sh:name "dateCreated";
     sh:path schema:dateCreated.
-shapes:b97d64a618f9f26bb5897cbd3b4818a024f03e2cf66cbb5f6ed7b70b9661d5da-AudioObject-contentSize sh:datatype xsd:string;
+shapes:63c17c824a6283bbff02ca3d4dec351065d8ad93f6a92bd4341b26b0e678c6da-SoftwareApplication-name sh:datatype xsd:string;
+    sh:maxCount 1;
+    sh:name "name";
+    sh:path schema:name.
+shapes:69f4c652ccc31276bf10f893e0fa879eaff5a095b714a2bc3e4a2518eedc177d-AudioObject-contentSize sh:datatype xsd:string;
     sh:maxCount 1;
     sh:name "contentSize";
     sh:path schema:contentSize.
-shapes:bb322e042d5ec1083eb364c50c0fac8effed4976db681ac5c770a03c0c87c5f7-CreativeWork-dateCreated sh:datatype xsd:dateTime;
-    sh:maxCount 1;
-    sh:name "dateCreated";
-    sh:path schema:dateCreated.
-shapes:be7da61e0647fb024cc742b2923bf108d01196252cada5bb9e82d6a1b222beb1-3DModel-thumbnail sh:maxCount 1;
-    sh:name "thumbnail";
-    sh:nodeKind sh:IRI;
-    sh:path schema:thumbnail;
-    sh:pattern "^https?://".
-shapes:c19ea4eeebaea2c6ac8d63597f1420292d3544e60e65655cef47fa6eefea175f-3DModel-wasDerivedFrom sh:name "wasDerivedFrom";
-    sh:nodeKind sh:IRI;
-    sh:path prov:wasDerivedFrom;
-    sh:pattern "^https?://".
-shapes:c1e3389286d586b40df9b853ba898fdedebe4d4671cef74b8cc31cc3b9d5a77c-SoftwareApplication-identifier sh:datatype xsd:string;
-    sh:maxCount 1;
-    sh:name "identifier";
-    sh:path schema:identifier.
-shapes:c279c0c3b5c8390c6b87476388a2c522b206f7f8ad9afb403f1980a1b4ae693b-CollectionShape a sh:NodeShape;
-    sh:property shapes:37aa1522e44512dd5b5e92a87ed4ac989d3d4299dc7a94a44aaff35bf18c101d-Collection-name, shapes:c5a4640e8cf912c5f2aed488650d8ac4926e78d07a4dfb00460a410d1b56bc46-Collection-hasPart, shapes:f3aed2a1c9e394b6ac25b6b59e01a3105222741858ccd7bcbffa3b17e4a00878-Collection-dateCreated;
-    sh:targetClass <http://schema.org/Collection>, schema:Collection.
-shapes:c4f216ad6bd92b3c6970df366811c4d9cdad1a64e54dd30ae4bdb9445e127e15-ActivityShape a sh:NodeShape;
-    sh:property shapes:1307f8be16a6ed997ea5689e2535ccfa486f81e9d52e17a6b3a3f7842ec60855-Activity-wasAssociatedWith, shapes:23871458f043e2332ef5712ef316cc171151f000246480f21e9c64ce26b150c4-Activity-endedAtTime, shapes:87af430b0faab1bdddcdfb17e75b3ded945e813fb66e7c023e28d3a41430557f-Activity-used, shapes:cd75695e1face9f192eea09bc650b69f430fb0b3b6f96111c36bf8ad8ac4ae1e-Activity-startedAtTime;
-    sh:targetClass prov:Activity.
-shapes:c4f9054ca2642a1bbbf9ef0f918445dcaa41c9ee86c58a13a542170fd8f264d0-3DModel-keywords sh:datatype xsd:string;
-    sh:name "keywords";
-    sh:path schema:keywords.
-shapes:c5a4640e8cf912c5f2aed488650d8ac4926e78d07a4dfb00460a410d1b56bc46-Collection-hasPart sh:name "hasPart";
-    sh:nodeKind sh:IRI;
-    sh:path schema:hasPart;
-    sh:pattern "^https?://".
-shapes:c602d11f4b69cc01e30910162d08a202f68a04ff8438b33b56919812d671d8f6-ImageObject-width sh:datatype xsd:integer;
-    sh:maxCount 1;
-    sh:minInclusive 1;
-    sh:name "width";
-    sh:path schema:width.
-shapes:cd75695e1face9f192eea09bc650b69f430fb0b3b6f96111c36bf8ad8ac4ae1e-Activity-startedAtTime sh:datatype xsd:dateTime;
-    sh:maxCount 1;
-    sh:name "startedAtTime";
-    sh:path prov:startedAtTime.
-shapes:ce17f5603820fb4d8b3fba500e49850de245ae31950f435276a1974587adf55f-AudioObject-wasGeneratedBy sh:maxCount 1;
-    sh:name "wasGeneratedBy";
-    sh:nodeKind sh:IRI;
-    sh:path prov:wasGeneratedBy;
-    sh:pattern "^https?://".
-shapes:d571ae007e20c24d4397b4e938847081e1287e25f7d6d7efb459c01d40b18b76-SoftwareApplication-provider sh:maxCount 1;
-    sh:name "provider";
-    sh:nodeKind sh:IRI;
-    sh:path schema:provider;
-    sh:pattern "^https?://".
-shapes:d914a8cb9cc8686b877e099aed684154d10967eea119142c3332a7f2eb4de39b-VideoObject-duration sh:datatype xsd:duration;
-    sh:maxCount 1;
-    sh:name "duration";
-    sh:path schema:duration.
-shapes:d948a84afd9d477e38fafc0e718a79752cd8a47efac52f69e44b53cf266d6310-ImageObject-height sh:datatype xsd:integer;
-    sh:maxCount 1;
-    sh:minInclusive 1;
-    sh:name "height";
-    sh:path schema:height.
-shapes:e6594b16839181111e2cc3bd0faa33a19755c06251c6da81fec08f0c904048a6-CreativeWork-text sh:datatype xsd:string;
+shapes:74039537f74372d211a118eb8029f61323e64761c3fad3d3628a06d40ad04029-CreativeWork-text sh:datatype xsd:string;
     sh:maxCount 1;
     sh:minLength 1;
     sh:name "text";
     sh:path schema:text;
     sh:pattern "\\S".
-shapes:e6d6aa5deda46ce4ff04c989581a56b67d3c48ee477f9b1edc8ec7cecc059568-ImageObject-contentSize sh:datatype xsd:string;
+shapes:763b9014dc9cec1081d2e33a8e90e156ae84e655de60e1a0d9d90aa2bc1256a8-ImageObject-name sh:datatype xsd:string;
+    sh:maxCount 1;
+    sh:name "name";
+    sh:path schema:name.
+shapes:835e71af60e82e3df0a13f73755f63306b1828a7bbb2ee548840487e4aabf9e6-ImageObject-encodingFormat sh:datatype xsd:string;
+    sh:maxCount 1;
+    sh:name "encodingFormat";
+    sh:path schema:encodingFormat.
+shapes:836da8085f787bc1f71b34c5265b1c665c0ed8889045a25bd3950b1edd77ff60-Collection-name sh:datatype xsd:string;
+    sh:maxCount 1;
+    sh:name "name";
+    sh:path schema:name.
+shapes:889d58e8d731d8388c29cd1b618ba8d58a3861560ce1bcd4c28f3d1ee902a2b2-ImageObject-contentSize sh:datatype xsd:string;
     sh:maxCount 1;
     sh:name "contentSize";
     sh:path schema:contentSize.
-shapes:e93a42015ae3a1a2f29c8eb1fae869063ed9798d74208d1a21f95b9e04c78176-VideoObject-wasGeneratedBy sh:maxCount 1;
-    sh:name "wasGeneratedBy";
+shapes:891fba166c5c05af13fd6d7f6e5a62288254a5491546fc1438260e24dfe3bc91-ImageObject-width sh:datatype xsd:integer;
+    sh:maxCount 1;
+    sh:minInclusive 1;
+    sh:name "width";
+    sh:path schema:width.
+shapes:899b3a8acd9e43ba60b306e3687b286c565408244b5903d0b1d15897b9c21d36-3DModel-creator sh:maxCount 1;
+    sh:name "creator";
     sh:nodeKind sh:IRI;
-    sh:path prov:wasGeneratedBy;
+    sh:path schema:creator;
     sh:pattern "^https?://".
-shapes:ea611d54d54e5ee4ce76657343e7376ae03b07564e7b3decd886ebddb30f9c01-VideoObject-height sh:datatype xsd:integer;
+shapes:8b4ce5faf22b7f215667eb8070bc55253dccf6e03f54f08c7abbeb4b027d5a3c-ImageObject-height sh:datatype xsd:integer;
     sh:maxCount 1;
     sh:minInclusive 1;
     sh:name "height";
     sh:path schema:height.
-shapes:ec2c72856ecf6d03e0ecf8aae2c34e675652eddc6f796046921e15dcc873bfa7-3DModel-contentUrl sh:maxCount 1;
+shapes:8b68a6e748e2c6ad45d4b59827e812aafc0539322f7e7d7ee95ea12dd5e667c2-VideoObject-description sh:datatype xsd:string;
+    sh:maxCount 1;
+    sh:name "description";
+    sh:path schema:description.
+shapes:8b838a4cc76a0c0b7e6d3523d169eab0651e84d114a193bd5c9ef8c7e12c48b2-CreativeWork-creator sh:maxCount 1;
+    sh:name "creator";
+    sh:nodeKind sh:IRI;
+    sh:path schema:creator;
+    sh:pattern "^https?://".
+shapes:8da505ba40b665fdeee838d98ac9ffbb559f552599dce60fed34b6f34adac5fc-3DModel-keywords sh:datatype xsd:string;
+    sh:name "keywords";
+    sh:path schema:keywords.
+shapes:91bd550d4176827b002ed0d35a8fb02340fb041cbd6b8f33eac080b447f4710f-AudioObject-wasGeneratedBy sh:maxCount 1;
+    sh:name "wasGeneratedBy";
+    sh:nodeKind sh:IRI;
+    sh:path prov:wasGeneratedBy;
+    sh:pattern "^https?://".
+shapes:921efd846cf523e80a09398ea67c0e445c5b4c1e0528dc82a721df69edc77b41-AudioObject-name sh:datatype xsd:string;
+    sh:maxCount 1;
+    sh:name "name";
+    sh:path schema:name.
+shapes:93c9e6357f28b5f3be2786ba0f26d79b1238b859fbdbf67c54bde65a29a877d0-Activity-used sh:name "used";
+    sh:nodeKind sh:IRI;
+    sh:path prov:used;
+    sh:pattern "^https?://".
+shapes:9403b79853f0582167cd1debfe0a80bbbcf92fc23d5b70e0a335f478593d9990-Activity-startedAtTime sh:datatype xsd:dateTime;
+    sh:maxCount 1;
+    sh:name "startedAtTime";
+    sh:path prov:startedAtTime.
+shapes:978e095a4aa77900aa2e2aa63d4a6d1cccdf99cc205955d9e9ab45f90c069d02-VideoObject-height sh:datatype xsd:integer;
+    sh:maxCount 1;
+    sh:minInclusive 1;
+    sh:name "height";
+    sh:path schema:height.
+shapes:99be4fc89c4fef0f947729acacba7b44abca832eaf6531e1b7a9f8d030993308-CreativeWork-schemaVersion sh:datatype xsd:string;
+    sh:maxCount 1;
+    sh:name "schemaVersion";
+    sh:path schema:schemaVersion.
+shapes:9b91f5b5f9c64a13ba00ac3e744cf7af1775342a97f9d87b345d6e19cf79d9ad-AudioObject-duration sh:datatype xsd:duration;
+    sh:maxCount 1;
+    sh:name "duration";
+    sh:path schema:duration.
+shapes:ActivityShape a sh:NodeShape;
+    sh:property shapes:23d3319f4dda3beb1e004f191b027d3534d78d10763f7fb8bed32a1d287519f5-Activity-endedAtTime, shapes:93c9e6357f28b5f3be2786ba0f26d79b1238b859fbdbf67c54bde65a29a877d0-Activity-used, shapes:9403b79853f0582167cd1debfe0a80bbbcf92fc23d5b70e0a335f478593d9990-Activity-startedAtTime, shapes:eb8676e1d52b6963ca296b8e0ec750070a12c7de0cf875fda08bba6228bbf64f-Activity-wasAssociatedWith;
+    sh:targetClass prov:Activity.
+shapes:AudioObjectShape a sh:NodeShape;
+    sh:property shapes:0ae93b396fa21551d2e295a48db4c73c3e0b87dc594676f7155cf0c9c9966033-AudioObject-description, shapes:125018cf4463bcfd9176d04c4357830c40b5173e8360330d9d474f21ad72091d-AudioObject-contentUrl, shapes:2745e36eb64003908b8aea4d97f791048c372c068405cb9ef632cd96184fa0e6-AudioObject-encodingFormat, shapes:55a61fd141770c9031cca424d9771024c778a89815b4e316e0b1cd089e7c9783-AudioObject-wasDerivedFrom, shapes:69f4c652ccc31276bf10f893e0fa879eaff5a095b714a2bc3e4a2518eedc177d-AudioObject-contentSize, shapes:91bd550d4176827b002ed0d35a8fb02340fb041cbd6b8f33eac080b447f4710f-AudioObject-wasGeneratedBy, shapes:921efd846cf523e80a09398ea67c0e445c5b4c1e0528dc82a721df69edc77b41-AudioObject-name, shapes:9b91f5b5f9c64a13ba00ac3e744cf7af1775342a97f9d87b345d6e19cf79d9ad-AudioObject-duration, shapes:b2e7fca5c2305c385d9f93d6acaeaee647dfcdc0c246014ac66389d64869efb9-AudioObject-isBasedOn, shapes:c8c2aa5db66a06d0dd696e76e3b18e1cfecc52cae7ae5572170587ec06628d62-AudioObject-keywords, shapes:cba2a75687ae9863995ae0272974563e63049b12da3a044556e7091b917d10a5-AudioObject-creator, shapes:d5baa61430babffd2d386e9fbcb888de7394a0c6a62587a9569dac91c6270e2e-AudioObject-thumbnail, shapes:e68cc8a1965b399324c5d728eab19c465beb01c8ea7272668c83043da79e05bc-AudioObject-dateCreated;
+    sh:targetClass <http://schema.org/AudioObject>, schema:AudioObject.
+shapes:CollectionShape a sh:NodeShape;
+    sh:property shapes:5cc04b0575dac7dd4aaa348abf0d68ba333139bc1652edd2fe86128a36cdc2be-Collection-hasPart, shapes:836da8085f787bc1f71b34c5265b1c665c0ed8889045a25bd3950b1edd77ff60-Collection-name, shapes:e7553f01f67897841ba959f972eebcbbfbc7354f161bfc9feb0c2e32ddecea2a-Collection-dateCreated;
+    sh:targetClass <http://schema.org/Collection>, schema:Collection.
+shapes:CreativeWorkShape a sh:NodeShape;
+    sh:property shapes:09765fba2409bd4feff10c5a05d3f2bea56945a3a0f78f080d88c4106cb9021e-CreativeWork-hasPart, shapes:2869a6600edf383420a1420a7532b8a2c96b0436588529daaaf9447ef6198e99-CreativeWork-contentUrl, shapes:457ddf5229b0099fea6307a297760a43c7e33fc2e5ccadb0c8411286ef35368c-CreativeWork-encodingFormat, shapes:61e920013b1dd5cef8ee1d006c8a19bf2b44ddc02349d940f6620a7afab15d10-CreativeWork-dateCreated, shapes:74039537f74372d211a118eb8029f61323e64761c3fad3d3628a06d40ad04029-CreativeWork-text, shapes:8b838a4cc76a0c0b7e6d3523d169eab0651e84d114a193bd5c9ef8c7e12c48b2-CreativeWork-creator, shapes:99be4fc89c4fef0f947729acacba7b44abca832eaf6531e1b7a9f8d030993308-CreativeWork-schemaVersion, shapes:a600a38f1ca3f1f3577930b222c27793a8efe85457244b02fafb9522d7a23d3c-CreativeWork-additionalType, shapes:d35483138336c15e01f5301fc6aae78c27b1b6b54d231d16fac2313e418ae945-CreativeWork-dateModified, shapes:e7304b21c23bd9a54f34798667347c408459fe2ab60e0f1ec6135bef70a6d1e2-CreativeWork-name;
+    sh:targetClass <http://schema.org/CreativeWork>, schema:CreativeWork.
+shapes:ImageObjectShape a sh:NodeShape;
+    sh:property shapes:2625c057d110b49982d9e9bfd5b3d1dce367e7d729dbf03193100bbe1b9a273f-ImageObject-keywords, shapes:3e49a3e9babd5dfcc195b97ae44b26315a3a7d2cd802175f19e4e44c30977e4e-ImageObject-isBasedOn, shapes:4b4a705222fe49cad85434daf902ac8a42986a80ddc09a37b432bebf9aea7613-ImageObject-contentUrl, shapes:52cca954940c5427ade13a799717510ce22da0a61b67b2898dad9751db318a47-ImageObject-wasGeneratedBy, shapes:554ccfa97159fa7ae3bda7cb4c0662fa7c98502ee90708dbded963ec6b24d6d1-ImageObject-dateCreated, shapes:763b9014dc9cec1081d2e33a8e90e156ae84e655de60e1a0d9d90aa2bc1256a8-ImageObject-name, shapes:835e71af60e82e3df0a13f73755f63306b1828a7bbb2ee548840487e4aabf9e6-ImageObject-encodingFormat, shapes:889d58e8d731d8388c29cd1b618ba8d58a3861560ce1bcd4c28f3d1ee902a2b2-ImageObject-contentSize, shapes:891fba166c5c05af13fd6d7f6e5a62288254a5491546fc1438260e24dfe3bc91-ImageObject-width, shapes:8b4ce5faf22b7f215667eb8070bc55253dccf6e03f54f08c7abbeb4b027d5a3c-ImageObject-height, shapes:a8a3678e014cdab1885e41b6d6aad090708b2d8b8ac7fd6fd21a1e7b542787cd-ImageObject-thumbnail, shapes:e10065966e3d5a1ab941006f202bf5c37bba97bdd9f6b8bd2980bd167a6e1fea-ImageObject-description, shapes:e9e38bad52d1a434845c7876002c097c73b0e10abca802d0dd17cd87b6f1c239-ImageObject-creator, shapes:f977e18fc3fa97548684905d5a63053fd074a744b415072efc1a5a5fcfac2019-ImageObject-wasDerivedFrom;
+    sh:targetClass <http://schema.org/ImageObject>, schema:ImageObject.
+shapes:PropertyValueShape a sh:NodeShape;
+    sh:property shapes:371b5d99cc68f8ddb60f24b82a0a1463ec94d384491991b620304cbcf74f11eb-PropertyValue-value, shapes:602685b7b8ee86ba89e3c054c37e2e00eee21210459ade7a4c792351f9bd7f0e-PropertyValue-propertyID;
+    sh:targetClass <http://schema.org/PropertyValue>, schema:PropertyValue.
+shapes:SoftwareApplicationShape a sh:NodeShape;
+    sh:property shapes:2d5ea15d83b40b6d82a4d0e2bc67343a8f5014a50e0b001435ba681473de1de9-SoftwareApplication-provider, shapes:63c17c824a6283bbff02ca3d4dec351065d8ad93f6a92bd4341b26b0e678c6da-SoftwareApplication-name, shapes:a02ee3ef7ffd1a983b15093091a230fab1ea818fcb5783ac796e0030961f9515-SoftwareApplication-softwareVersion, shapes:ee78a443ac8f130dad97ed7d293ab1d4d75e6edd4d7e0db5e16f17cafebb0e6e-SoftwareApplication-identifier;
+    sh:targetClass <http://schema.org/SoftwareApplication>, schema:SoftwareApplication.
+shapes:VideoObjectShape a sh:NodeShape;
+    sh:property shapes:0043271babbea5064130fd744ca094eb804f38412267947c143b46ec68b74bf6-VideoObject-dateCreated, shapes:0a1b5674d1ca281f54d79ad2b42cbef4f7798793f53356afdbea32375df88efb-VideoObject-width, shapes:0a2029867ca599b8f66c6f0ff885f0611647d621483537d6cea74b07b555190e-VideoObject-keywords, shapes:2b45eaf81882ed10e77cd065663d0f5e65aa3c6e968fb7c8c970cd31926e06fc-VideoObject-creator, shapes:5c33013aa4d5d8413351ccab84c8bcda3a5a46ce0e3080cca02c1fb1ea67df8b-VideoObject-wasDerivedFrom, shapes:5f2741aa28f6de7546d977a7723bcbc389348fd601e250cb310bb9f2e740c1d4-VideoObject-thumbnail, shapes:8b68a6e748e2c6ad45d4b59827e812aafc0539322f7e7d7ee95ea12dd5e667c2-VideoObject-description, shapes:978e095a4aa77900aa2e2aa63d4a6d1cccdf99cc205955d9e9ab45f90c069d02-VideoObject-height, shapes:b284f9b6e2f09414445eea35d2ce72fed0ff44a970036cd8940bb021eb87d492-VideoObject-duration, shapes:b86f459a6a2e7c91d8189f5ad752d2e5c2ea29ef931fe3421d7c2233f31ff263-VideoObject-isBasedOn, shapes:c246a0b116985cf24dc0a4b3fdead57fa9aeab6d966eece5e2ffa466f09752e7-VideoObject-wasGeneratedBy, shapes:c62b3443d7f24082362a6b4672cbf30d3599caa169ad92fdfbfb4659a3343fc1-VideoObject-name, shapes:e6f8d0bbeb49603cbca498271bab58ce0009683219cbc12f7ce1fe74d811236f-VideoObject-contentSize, shapes:f1d35c7ba7eca8876985ea2c097a2579b11686ae65c84c41d1c600f3912ec949-VideoObject-encodingFormat, shapes:fb4c925b3913e1cdf339572b39827ec9b27b35752a7613d1e0bf7b835b643853-VideoObject-contentUrl;
+    sh:targetClass <http://schema.org/VideoObject>, schema:VideoObject.
+shapes:a02ee3ef7ffd1a983b15093091a230fab1ea818fcb5783ac796e0030961f9515-SoftwareApplication-softwareVersion sh:datatype xsd:string;
+    sh:maxCount 1;
+    sh:name "softwareVersion";
+    sh:path schema:softwareVersion.
+shapes:a600a38f1ca3f1f3577930b222c27793a8efe85457244b02fafb9522d7a23d3c-CreativeWork-additionalType sh:datatype xsd:string;
+    sh:maxCount 1;
+    sh:name "additionalType";
+    sh:path schema:additionalType.
+shapes:a8a3678e014cdab1885e41b6d6aad090708b2d8b8ac7fd6fd21a1e7b542787cd-ImageObject-thumbnail sh:maxCount 1;
+    sh:name "thumbnail";
+    sh:nodeKind sh:IRI;
+    sh:path schema:thumbnail;
+    sh:pattern "^https?://".
+shapes:b284f9b6e2f09414445eea35d2ce72fed0ff44a970036cd8940bb021eb87d492-VideoObject-duration sh:datatype xsd:duration;
+    sh:maxCount 1;
+    sh:name "duration";
+    sh:path schema:duration.
+shapes:b2e7fca5c2305c385d9f93d6acaeaee647dfcdc0c246014ac66389d64869efb9-AudioObject-isBasedOn sh:name "isBasedOn";
+    sh:nodeKind sh:IRI;
+    sh:path schema:isBasedOn;
+    sh:pattern "^https?://".
+shapes:b86f459a6a2e7c91d8189f5ad752d2e5c2ea29ef931fe3421d7c2233f31ff263-VideoObject-isBasedOn sh:name "isBasedOn";
+    sh:nodeKind sh:IRI;
+    sh:path schema:isBasedOn;
+    sh:pattern "^https?://".
+shapes:c0301aef1bb9bd5642a02c344612156d85b995dc93dfa1adef7dec4f0e0b08e0-3DModel-dateCreated sh:datatype xsd:dateTime;
+    sh:maxCount 1;
+    sh:name "dateCreated";
+    sh:path schema:dateCreated.
+shapes:c246a0b116985cf24dc0a4b3fdead57fa9aeab6d966eece5e2ffa466f09752e7-VideoObject-wasGeneratedBy sh:maxCount 1;
+    sh:name "wasGeneratedBy";
+    sh:nodeKind sh:IRI;
+    sh:path prov:wasGeneratedBy;
+    sh:pattern "^https?://".
+shapes:c62b3443d7f24082362a6b4672cbf30d3599caa169ad92fdfbfb4659a3343fc1-VideoObject-name sh:datatype xsd:string;
+    sh:maxCount 1;
+    sh:name "name";
+    sh:path schema:name.
+shapes:c887f7f2b6b6a44b6866f18a3aa54414d4c99867f7f22b2aa669666d1b14404a-3DModel-encodingFormat sh:datatype xsd:string;
+    sh:maxCount 1;
+    sh:name "encodingFormat";
+    sh:path schema:encodingFormat.
+shapes:c8c2aa5db66a06d0dd696e76e3b18e1cfecc52cae7ae5572170587ec06628d62-AudioObject-keywords sh:datatype xsd:string;
+    sh:name "keywords";
+    sh:path schema:keywords.
+shapes:cba2a75687ae9863995ae0272974563e63049b12da3a044556e7091b917d10a5-AudioObject-creator sh:maxCount 1;
+    sh:name "creator";
+    sh:nodeKind sh:IRI;
+    sh:path schema:creator;
+    sh:pattern "^https?://".
+shapes:cfcb155b8e708516608f0556f57c76634e5e72a13ce9f9fd0abea997ae6453e4-3DModel-wasDerivedFrom sh:name "wasDerivedFrom";
+    sh:nodeKind sh:IRI;
+    sh:path prov:wasDerivedFrom;
+    sh:pattern "^https?://".
+shapes:d35483138336c15e01f5301fc6aae78c27b1b6b54d231d16fac2313e418ae945-CreativeWork-dateModified sh:datatype xsd:dateTime;
+    sh:maxCount 1;
+    sh:name "dateModified";
+    sh:path schema:dateModified.
+shapes:d5baa61430babffd2d386e9fbcb888de7394a0c6a62587a9569dac91c6270e2e-AudioObject-thumbnail sh:maxCount 1;
+    sh:name "thumbnail";
+    sh:nodeKind sh:IRI;
+    sh:path schema:thumbnail;
+    sh:pattern "^https?://".
+shapes:e10065966e3d5a1ab941006f202bf5c37bba97bdd9f6b8bd2980bd167a6e1fea-ImageObject-description sh:datatype xsd:string;
+    sh:maxCount 1;
+    sh:name "description";
+    sh:path schema:description.
+shapes:e68cc8a1965b399324c5d728eab19c465beb01c8ea7272668c83043da79e05bc-AudioObject-dateCreated sh:datatype xsd:dateTime;
+    sh:maxCount 1;
+    sh:name "dateCreated";
+    sh:path schema:dateCreated.
+shapes:e6f8d0bbeb49603cbca498271bab58ce0009683219cbc12f7ce1fe74d811236f-VideoObject-contentSize sh:datatype xsd:string;
+    sh:maxCount 1;
+    sh:name "contentSize";
+    sh:path schema:contentSize.
+shapes:e7304b21c23bd9a54f34798667347c408459fe2ab60e0f1ec6135bef70a6d1e2-CreativeWork-name sh:datatype xsd:string;
+    sh:maxCount 1;
+    sh:name "name";
+    sh:path schema:name.
+shapes:e7553f01f67897841ba959f972eebcbbfbc7354f161bfc9feb0c2e32ddecea2a-Collection-dateCreated sh:datatype xsd:dateTime;
+    sh:maxCount 1;
+    sh:name "dateCreated";
+    sh:path schema:dateCreated.
+shapes:e9e38bad52d1a434845c7876002c097c73b0e10abca802d0dd17cd87b6f1c239-ImageObject-creator sh:maxCount 1;
+    sh:name "creator";
+    sh:nodeKind sh:IRI;
+    sh:path schema:creator;
+    sh:pattern "^https?://".
+shapes:eb164dba33952b4940b3b5eae56786bf3a1fd837e481277ab2a44d4f3ef09a11-3DModel-contentUrl sh:maxCount 1;
     sh:minCount 1;
     sh:name "contentUrl";
     sh:nodeKind sh:IRI;
     sh:path schema:contentUrl;
     sh:pattern "^https?://".
-shapes:ed9a237359c1edcc0de781b952371dd3bb1f296306234ce87722ed5a6d51eae6-AudioObject-name sh:datatype xsd:string;
+shapes:eb8676e1d52b6963ca296b8e0ec750070a12c7de0cf875fda08bba6228bbf64f-Activity-wasAssociatedWith sh:name "wasAssociatedWith";
+    sh:nodeKind sh:IRI;
+    sh:path prov:wasAssociatedWith;
+    sh:pattern "^https?://".
+shapes:ee78a443ac8f130dad97ed7d293ab1d4d75e6edd4d7e0db5e16f17cafebb0e6e-SoftwareApplication-identifier sh:datatype xsd:string;
     sh:maxCount 1;
-    sh:name "name";
-    sh:path schema:name.
-shapes:edd562159ccd68de3ea4f64953c9dddaea0cab9c4612411cf8c6f87cb31291c2-CreativeWork-creator sh:maxCount 1;
-    sh:name "creator";
-    sh:nodeKind sh:IRI;
-    sh:path schema:creator;
-    sh:pattern "^https?://".
-shapes:f30f6403518e226c3c6c9911763575603f9c473effc832e4be6808260f5df017-ImageObject-thumbnail sh:maxCount 1;
-    sh:name "thumbnail";
-    sh:nodeKind sh:IRI;
-    sh:path schema:thumbnail;
-    sh:pattern "^https?://".
-shapes:f3aed2a1c9e394b6ac25b6b59e01a3105222741858ccd7bcbffa3b17e4a00878-Collection-dateCreated sh:datatype xsd:dateTime;
-    sh:maxCount 1;
-    sh:name "dateCreated";
-    sh:path schema:dateCreated.
-shapes:f4b954cfb6c0179c8b2e1143325db13ea29a8805b9bbd54e48a1734c2174c378-AudioObject-thumbnail sh:maxCount 1;
-    sh:name "thumbnail";
-    sh:nodeKind sh:IRI;
-    sh:path schema:thumbnail;
-    sh:pattern "^https?://".
-shapes:f7545f94225b041b24dd4133be9b1bea8429d24146a739e02dd8dad32a00d793-CreativeWork-encodingFormat sh:datatype xsd:string;
+    sh:name "identifier";
+    sh:path schema:identifier.
+shapes:f1d35c7ba7eca8876985ea2c097a2579b11686ae65c84c41d1c600f3912ec949-VideoObject-encodingFormat sh:datatype xsd:string;
     sh:maxCount 1;
     sh:name "encodingFormat";
     sh:path schema:encodingFormat.
-shapes:fba610cc5beff628c19f4d8d6c9546413f717b1939a9821f5d1dc1864a232e91-VideoObject-keywords sh:datatype xsd:string;
-    sh:name "keywords";
-    sh:path schema:keywords.
+shapes:f783785dfe70f53733396a5d1b3060181e6b2833c33f54e28986efec8c9a269c-3DModel-contentSize sh:datatype xsd:string;
+    sh:maxCount 1;
+    sh:name "contentSize";
+    sh:path schema:contentSize.
+shapes:f977e18fc3fa97548684905d5a63053fd074a744b415072efc1a5a5fcfac2019-ImageObject-wasDerivedFrom sh:name "wasDerivedFrom";
+    sh:nodeKind sh:IRI;
+    sh:path prov:wasDerivedFrom;
+    sh:pattern "^https?://".
+shapes:fb4c925b3913e1cdf339572b39827ec9b27b35752a7613d1e0bf7b835b643853-VideoObject-contentUrl sh:maxCount 1;
+    sh:minCount 1;
+    sh:name "contentUrl";
+    sh:nodeKind sh:IRI;
+    sh:path schema:contentUrl;
+    sh:pattern "^https?://".
