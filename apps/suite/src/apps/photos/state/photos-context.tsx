@@ -50,9 +50,8 @@ import {
 } from "../lib/data/takeout-import";
 import { limitedFetch } from "../lib/data/time-limit";
 import {
-  emptyTrash,
   listTrash,
-  purgePhoto,
+  purgePhotos,
   restorePhoto,
   resumeTrash,
   type TrashedPhoto,
@@ -226,9 +225,9 @@ function usePhotosState(session: PodSession) {
       clearMediaCaches();
     };
   }, [session, io, refresh]);
-  /** Shows a change at once and saves it in its turn, which it takes only once `after` settles. */
+  /** Shows a change at once and saves it in its turn. */
   const run = useCallback(
-    (patch: Patch, work: () => Promise<Patch>, after?: Promise<unknown>): Promise<boolean> => {
+    (patch: Patch, work: () => Promise<Patch>): Promise<boolean> => {
       const id = ++sequence.current;
       ++generation.current;
       pending.current.push({ id, patch });
@@ -258,11 +257,8 @@ function usePhotosState(session: PodSession) {
           }
         }
       };
-      const enqueue = () => {
-        queue.current = queue.current.then(save);
-        return queue.current;
-      };
-      return (after ? after.then(enqueue) : enqueue()).then(() => succeeded);
+      queue.current = queue.current.then(save);
+      return queue.current.then(() => succeeded);
     },
     [redraw, refresh],
   );
@@ -393,7 +389,11 @@ function usePhotosState(session: PodSession) {
             .filter((item) => urls.includes(item.url))
             .map(({ record }) => `${record.originalUrl}#it`),
       );
-      const restoring = async () => {
+      return run(patch, async () => {
+        // A photo should come back only once its files are private again, so that none is shared
+        // unsaid. If that takes too long it comes back open to the same people as before. The wait
+        // is part of the save, so that emptying the trash can't overtake it.
+        await access.settled(returning, CLOSING_WAIT_MS);
         const restored: string[] = [];
         try {
           for (const url of urls) {
@@ -406,10 +406,7 @@ function usePhotosState(session: PodSession) {
         }
         announce(`${urls.length} photo${urls.length === 1 ? "" : "s"} restored`);
         return patch;
-      };
-      // A photo should come back only once its files are private again, so that none is shared
-      // unsaid. If that takes too long it comes back open to the same people as before.
-      return run(patch, restoring, access.settled(returning, CLOSING_WAIT_MS));
+      });
     },
     [io, run, access],
   );
@@ -494,26 +491,19 @@ function usePhotosState(session: PodSession) {
     [io, run, access, session.webId, restore],
   );
   const purge = useCallback(
-    (urls?: string[]) => {
+    (urls: string[]) => {
       const patch: Patch = (s) => ({
         ...s,
-        trash: s.trash.filter(
-          (item) => item.status === "needs-recovery" || (urls && !urls.includes(item.url)),
-        ),
+        trash: s.trash.filter((item) => !urls.includes(item.url)),
       });
       return run(patch, async () => {
-        const gone = baseline.current.trash
-          .filter((item) => !urls || urls.includes(item.url))
-          .map(({ record }) => `${record.originalUrl}#it`);
-        if (!urls) {
-          const result = await emptyTrash(io);
-          if (result.failures.length) throw result.failures[0]?.error;
-        } else
-          for (const url of urls) {
-            const result = await purgePhoto(io, url);
-            if (!result.ok) throw result.error;
-          }
-        access.dropSealed(gone);
+        const { purged, failures } = await purgePhotos(io, urls);
+        access.dropSealed(
+          baseline.current.trash
+            .filter((item) => purged.includes(item.url))
+            .map(({ record }) => `${record.originalUrl}#it`),
+        );
+        if (failures.length) throw failures[0]?.error;
         announce("Photos permanently deleted");
         return patch;
       });

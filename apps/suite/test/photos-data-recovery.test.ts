@@ -8,9 +8,9 @@ import { createAlbum, createAlbumWriter } from "../src/apps/photos/lib/data/albu
 import { createPhotoWriter, listLibrary } from "../src/apps/photos/lib/data/library";
 import { photoDataStorage } from "../src/apps/photos/lib/data/storage";
 import {
-  emptyTrash,
   listTrash,
   purgePhoto,
+  purgePhotos,
   restorePhoto,
   resumeTrash,
   trashPhoto,
@@ -430,7 +430,10 @@ describe("Photos recovery regressions", () => {
     for (let attempt = 0; attempt < 2; attempt++) {
       expect(await restorePhoto(s.io, copy)).toMatchObject({ ok: false });
       expect(await purgePhoto(s.io, copy)).toMatchObject({ ok: false });
-      expect(await emptyTrash(s.io)).toEqual({ purged: [], failures: [] });
+      expect(await purgePhotos(s.io, [copy])).toMatchObject({
+        purged: [],
+        failures: [{ url: copy }],
+      });
       expect((await s.io.read(copy)).etag).toBe(etag);
     }
     s.fail.clear();
@@ -505,7 +508,9 @@ describe("Photos recovery regressions", () => {
     expect((await s.upload("other"))[0]?.ok).toBe(true);
     const other = `${s.io.root}items/other.ttl`;
     expect((await trashPhoto(s.io, other, "other-move", ACTOR, NOW)).ok).toBe(true);
-    expect(await emptyTrash(s.io)).toEqual({
+    expect(
+      await purgePhotos(s.io, [`${s.io.root}.trash/other-move.ttl`, `${s.io.root}.trash/gone.ttl`]),
+    ).toEqual({
       purged: [`${s.io.root}.trash/other-move.ttl`],
       failures: [],
     });

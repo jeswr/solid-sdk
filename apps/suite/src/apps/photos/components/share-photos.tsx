@@ -4,10 +4,11 @@ import type { SharingPerson } from "@jeswr/suite-ui";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { encodeRef } from "@/lib/refs";
 import type { PodSession } from "@/lib/session/pod-session";
+import { GroupRemovalContext } from "@/shell/groups/group-sharing";
 import { ShareDialog, wacShareCapabilities } from "@/shell/share";
 import { ShareError } from "@/shell/share/types";
 import { VerifiedWacSharingAdapter } from "@/shell/share/verified-wac-adapter";
-import { has, type Principal, sharedWith, union } from "../lib/data/access";
+import { has, type Principal, sharedWith } from "../lib/data/access";
 import { sharingAlbums, UnreadableAlbumError } from "../lib/data/access-jobs";
 import type { StoredAlbum } from "../lib/data/albums";
 import type { LibraryPhoto } from "../lib/data/library";
@@ -193,112 +194,81 @@ function Dialog({ target, onClose }: { target: ShareTarget; onClose: () => void 
     ? new Set(album.members).size - album.members.filter((ref) => !ref.startsWith(io.root)).length
     : 1;
   const elsewhere = album ? album.members.length - count : 0;
-  /**
-   * The groups with access before a change, kept as an unfinished change of their photos: the
-   * dialog removes a group by itself, and says so only afterwards. Until they are known, groups
-   * can't be changed here.
-   */
-  const [groups, setGroups] = useState<"reading" | "known" | "unknown">("reading");
-  const closing = useRef<ReturnType<typeof access.prepare>>(undefined);
-  const before = useRef<Principal[]>([]);
-  const live = useRef(true);
-  const watchGroups = useCallback(async () => {
-    try {
-      const held = (await sharedWith(session, url)).filter(({ type }) => type === "group");
-      if (!live.current) return;
-      // One that was just removed stays in the list: its photos are only checked once more.
-      before.current = union(before.current, held);
-      closing.current?.cancel();
-      closing.current = before.current.length
-        ? access.prepare(
-            { op: "close", target: url, refs: refs.current, who: before.current },
-            true,
-          )
-        : undefined;
-      setGroups("known");
-    } catch {
-      if (live.current) setGroups("unknown");
-    }
-  }, [session, url, access]);
-  useEffect(() => {
-    live.current = true;
-    void watchGroups();
-    return () => {
-      live.current = false;
-      // The dialog closed, or the page went away. A removal may have gone through although its
-      // answer was lost, so the photos are checked; groups that still have the album keep them.
-      void closing.current?.run();
-      closing.current = undefined;
-    };
-  }, [watchGroups]);
+  // The dialog removes a group by itself. The group may see the photos until that has settled, and
+  // a removal may have gone through although its answer was lost, so the photos are checked then;
+  // groups that still have the album keep them.
+  const removing = useCallback(
+    (id: string) => {
+      const closing = access.prepare({
+        op: "close",
+        target: url,
+        refs: refs.current,
+        who: [{ type: "group", id }],
+      });
+      return () => void closing.run();
+    },
+    [access, url],
+  );
   return (
-    <ShareDialog
-      open
-      onOpenChange={(open) => {
-        if (!open) onClose();
-      }}
-      url={url}
-      name={target.kind === "album" ? target.album.name : target.photo.name}
-      kind={album ? "folder" : "file"}
-      adapter={adapter}
-      caps={wacShareCapabilities}
-      roles={["viewer"]}
-      selfWebId={session.webId}
-      suiteHref={
-        new URL(
-          album ? `/photos/a/${encodeRef(url)}` : `/photos/p/${encodeRef(`${url}#it`)}`,
-          window.location.href,
-        ).href
-      }
-      {...(contacts ? { contacts } : {})}
-      groupSession={groups === "known" ? session : undefined}
-      onSaved={({ change }) => {
-        if (change !== "group") return;
-        if (closing.current) void closing.current.run();
-        else if (before.current.length)
-          void access.add({ op: "close", target: url, refs: refs.current, who: before.current });
-        closing.current = undefined;
-        void access.add({ op: "open", target: url, refs: refs.current, groups: true });
-        void watchGroups();
-      }}
-      notice={
-        <ul className="pho-share-notice">
-          {album ? (
-            <>
-              <li>
-                People can view and download{" "}
-                {count === 1 ? "the photo" : `the ${count} photos and videos`} in this album, at
-                full size and with any location they hold. Photos that you add later are shared too.
-              </li>
-              {elsewhere > 0 && (
+    <GroupRemovalContext value={removing}>
+      <ShareDialog
+        open
+        onOpenChange={(open) => {
+          if (!open) onClose();
+        }}
+        url={url}
+        name={target.kind === "album" ? target.album.name : target.photo.name}
+        kind={album ? "folder" : "file"}
+        adapter={adapter}
+        caps={wacShareCapabilities}
+        roles={["viewer"]}
+        selfWebId={session.webId}
+        suiteHref={
+          new URL(
+            album ? `/photos/a/${encodeRef(url)}` : `/photos/p/${encodeRef(`${url}#it`)}`,
+            window.location.href,
+          ).href
+        }
+        {...(contacts ? { contacts } : {})}
+        groupSession={session}
+        onSaved={({ change }) => {
+          if (change !== "group") return;
+          void access.add({ op: "open", target: url, refs: refs.current, groups: true });
+        }}
+        notice={
+          <ul className="pho-share-notice">
+            {album ? (
+              <>
                 <li>
-                  {elsewhere === 1 ? "1 imported photo is" : `${elsewhere} imported photos are`} not
-                  kept in your library, and can't be shared from here.
+                  People can view and download{" "}
+                  {count === 1 ? "the photo" : `the ${count} photos and videos`} in this album, at
+                  full size and with any location they hold. Photos that you add later are shared
+                  too.
                 </li>
-              )}
+                {elsewhere > 0 && (
+                  <li>
+                    {elsewhere === 1 ? "1 imported photo is" : `${elsewhere} imported photos are`}{" "}
+                    not kept in your library, and can't be shared from here.
+                  </li>
+                )}
+                <li>
+                  Take a photo out of the album, or delete it, to close it to them. They may have
+                  kept a copy.
+                </li>
+              </>
+            ) : (
               <li>
-                Take a photo out of the album, or delete it, to close it to them. They may have kept
-                a copy.
+                People can view and download this{" "}
+                {target.kind === "photo" && target.photo.kind === "video" ? "video" : "photo"} at
+                full size, with any location it holds.
               </li>
-            </>
-          ) : (
+            )}
             <li>
-              People can view and download this{" "}
-              {target.kind === "photo" && target.photo.kind === "video" ? "video" : "photo"} at full
-              size, with any location it holds.
+              Send people the link: they aren't told. It opens in Solid Suite. Groups get a message.
             </li>
-          )}
-          {groups === "unknown" && (
-            <li>
-              Photos couldn't check which groups can open this, so groups can't be changed now.
-              Close this window and open it again to retry.
-            </li>
-          )}
-          <li>
-            Send people the link: they aren't told. It opens in Solid Suite. Groups get a message.
-          </li>
-        </ul>
-      }
-    />
+          </ul>
+        }
+      />
+    </GroupRemovalContext>
   );
 }

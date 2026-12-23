@@ -41,7 +41,13 @@ export function TrashScreen() {
           <Button
             variant="outline"
             disabled={state.trash.length === unfinished}
-            onClick={() => setConfirmation("empty")}
+            onClick={() => {
+              // Only what is listed now: not a photo that is just being restored.
+              setPurgeUrls(
+                state.trash.filter((x) => x.status !== "needs-recovery").map((x) => x.url),
+              );
+              setConfirmation("empty");
+            }}
           >
             Empty trash
           </Button>
@@ -177,7 +183,7 @@ export function TrashScreen() {
         }
         action={confirmation === "empty" ? "Empty trash" : "Delete forever"}
         onConfirm={async () => {
-          const ok = await state.purge(confirmation === "empty" ? undefined : purgeUrls);
+          const ok = await state.purge(purgeUrls);
           thenClear(ok);
           return ok;
         }}

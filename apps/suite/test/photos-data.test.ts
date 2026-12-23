@@ -18,9 +18,9 @@ import { searchPhotos } from "../src/apps/photos/lib/data/search";
 import { children, collect, requireEtag, statusOf } from "../src/apps/photos/lib/data/shared";
 import { photoDataStorage } from "../src/apps/photos/lib/data/storage";
 import {
-  emptyTrash,
   listTrash,
   purgePhoto,
+  purgePhotos,
   restorePhoto,
   trashPhoto,
 } from "../src/apps/photos/lib/data/trash";
@@ -355,7 +355,7 @@ describe("Photos trash adapter", () => {
       { create: true },
     );
     await io.write(`${io.root}.trash/malformed.ttl`, new Store(), { create: true });
-    const emptied = await emptyTrash(io);
+    const emptied = await purgePhotos(io, await io.list(`${io.root}.trash/`));
     expect(emptied.purged).toHaveLength(1);
     expect(emptied.failures).toHaveLength(2);
     expect((await io.loadPhotos(url)).photos).toEqual([]);

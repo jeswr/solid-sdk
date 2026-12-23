@@ -221,7 +221,11 @@ it("keeps recovery copies when emptying trash and can still retry from the live 
   const recoveryUrl = s.state.trash.find((item) => item.status === "needs-recovery")?.url;
   expect(recoveryUrl).toBeDefined();
   await act(async () => {
-    expect(await s.state.purge()).toBe(true);
+    expect(
+      await s.state.purge(
+        s.state.trash.filter((item) => item.url !== recoveryUrl).map((item) => item.url),
+      ),
+    ).toBe(true);
   });
   expect(s.state.trash.map((item) => item.url)).toEqual([recoveryUrl]);
   s.intercept(undefined);

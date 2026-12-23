@@ -37,6 +37,8 @@ interface Opened {
 const PREFIX = "suite.photos.access.v1:";
 /** Without tab locks nobody can tell that a tab is gone. No write is under way for this long. */
 const ABANDONED_MS = 24 * 60 * 60 * 1000;
+/** Longer than the server can take to finish a request whose tab has closed. */
+const LANDING_MS = 60_000;
 const plural = (count: number, one: string, many: string) =>
   count === 1 ? `1 ${one}` : `${count} ${many}`;
 
@@ -63,6 +65,8 @@ export class AccessRunner {
   >();
   /** Prepared changes that wait for a write here, or for the tab that makes it to be done. */
   private readonly awaited = new Set<string>();
+  /** Changes of a tab that is gone, once a write that it had sent must have reached the server. */
+  private readonly landed = new Set<string>();
   private readonly notices = new Map<string, AccessJob>();
   private queue: Promise<unknown> = Promise.resolve();
   private busy = 0;
@@ -76,6 +80,7 @@ export class AccessRunner {
     this.opened = opened;
     this.open += 1;
     const takeUp = () => {
+      if (!this.open) return;
       for (const job of this.read().jobs) {
         if (this.queued.has(job.id) || this.awaited.has(job.id)) continue;
         if (job.prepared === undefined) void this.start(job, true);
@@ -83,21 +88,35 @@ export class AccessRunner {
       }
     };
     takeUp();
-    window.addEventListener("online", takeUp);
+    // What is running may have stalled while there was no connection, so it gets another try too.
+    const online = () => {
+      const running = this.idle();
+      takeUp();
+      void running.then(takeUp, takeUp);
+    };
+    window.addEventListener("online", online);
     return () => {
       this.open -= 1;
-      window.removeEventListener("online", takeUp);
+      window.removeEventListener("online", online);
     };
   }
-  /** Takes up a change that another tab prepared, once that tab is done with it or gone. */
+  /**
+   * Takes up a change that another tab prepared, once that tab is done with it or gone. A tab that
+   * closed may have sent its write just before, so the change runs once more when that has landed.
+   */
   private async inherit(job: SavedJob) {
     this.awaited.add(job.id);
     // Lasts until the owner lets go; without locks, a run before the write keeps the change.
     await locks()
       ?.request(this.ownerLock(job), () => {})
       .catch(() => {});
-    this.awaited.delete(job.id);
     await this.start(job, true);
+    if (this.read().jobs.some(({ id, prepared }) => id === job.id && prepared !== undefined)) {
+      await new Promise((resolve) => setTimeout(resolve, LANDING_MS));
+      this.landed.add(job.id);
+      void this.start(job, true);
+    }
+    this.awaited.delete(job.id);
   }
   private ownerLock = ({ id }: AccessJob) => `${this.key}:${id}`;
   subscribe = (listener: () => void) => {
@@ -111,12 +130,11 @@ export class AccessRunner {
   /**
    * Keeps a change before the write that it follows, so that closing the tab between the two
    * loses nothing. `run` it once that write has settled, whether or not it went through: the job
-   * reads what applies then. Nothing happened after all: `cancel`. `offered`: the write is only
-   * offered to the person so far, so leaving needs no warning yet.
+   * reads what applies then. Nothing happened after all: `cancel`.
    */
-  prepare(change: NewJob, offered = false) {
+  prepare(change: NewJob) {
     const job = { ...change, id: crypto.randomUUID() } as AccessJob;
-    const release = offered ? () => {} : this.hold();
+    const release = this.hold();
     let used = false;
     let letGo = () => {};
     // The browser ends this lock with the tab, however it closes, and asks for it before the
@@ -243,8 +261,7 @@ export class AccessRunner {
         reason = error;
       }
       if (result && !result.failed) {
-        this.forget(job, stored?.prepared);
-        this.explain(job, result);
+        if (this.forget(job, stored?.prepared)) this.explain(job, result);
         return result;
       }
       // Photos was opened again meanwhile: its new session can finish what the old one couldn't.
@@ -279,7 +296,10 @@ export class AccessRunner {
       ...(this.open ? { action: { label: "Try again", onClick: () => void this.start(job) } } : {}),
     });
   }
-  private explain(job: AccessJob, { kept, private: closed = 0, forgotten = 0 }: JobResult) {
+  private explain(
+    job: AccessJob,
+    { kept, private: closed = 0, forgotten = 0, partly = 0 }: JobResult,
+  ) {
     const names = kept.albums.map((name) => `“${name}”`);
     if (names.length)
       toast(
@@ -295,6 +315,15 @@ export class AccessRunner {
         } with an album again, take ${closed === 1 ? "it" : "them"} out of the album and add ${
           closed === 1 ? "it" : "them"
         } back.`,
+        { duration: 15_000 },
+      );
+    if (partly)
+      toast(
+        `${plural(partly, "restored photo is", "restored photos are")} still open to some of the people ${
+          partly === 1 ? "it was" : "they were"
+        } shared with. To close ${partly === 1 ? "it" : "them"}, stop sharing ${
+          partly === 1 ? "it" : "them"
+        } or take ${partly === 1 ? "it" : "them"} out of the shared album.`,
         { duration: 15_000 },
       );
     if (forgotten)
@@ -337,13 +366,19 @@ export class AccessRunner {
   }
   /**
    * A change is done. One that was only prepared when the run began (`prepared`) stays kept if its
-   * write settled meanwhile, or if its tab may still be there to make it.
+   * write settled meanwhile, or if the write may still be made or land. Returns whether the run
+   * could settle it.
    */
-  private forget({ id }: AccessJob, prepared: number | undefined) {
-    if (prepared !== undefined && !locks() && Date.now() - prepared < ABANDONED_MS) return;
+  private forget({ id }: AccessJob, prepared: number | undefined): boolean {
+    if (
+      prepared !== undefined &&
+      !(locks() ? this.landed.has(id) : Date.now() - prepared >= ABANDONED_MS)
+    )
+      return false;
     this.save((saved) => {
       saved.jobs = saved.jobs.filter((job) => job.id !== id || job.prepared !== prepared);
     });
+    return true;
   }
   private read(): Saved {
     try {

@@ -63,6 +63,8 @@ export interface JobResult {
   readonly private?: number;
   /** Photos that came back private because signing out dropped who they were shared with. */
   readonly forgotten?: number;
+  /** Photos that came back open to only some of the people who could open them. */
+  readonly partly?: number;
 }
 /** An album whose photos or people can't be read, so nothing that depends on it is decided. */
 export class UnreadableAlbumError extends Error {
@@ -381,13 +383,11 @@ async function seal(refs: readonly string[], context: JobContext): Promise<JobRe
   return { ...DONE, failed };
 }
 async function unseal(refs: readonly string[], context: JobContext): Promise<JobResult> {
-  const { session, io } = context;
   const wanted = new Set(refs);
   const albums = await sharingAlbums(context, (members) => members.some((ref) => wanted.has(ref)));
-  let failed = 0;
-  let closed = 0;
+  const result = { failed: 0, private: 0, forgotten: 0, partly: 0 };
   let done = 0;
-  const forgotten: string[] = [];
+  const emptied: string[] = [];
   for (const ref of refs) {
     const through = albums.filter((album) => album.members.has(ref));
     const before = context.sealed.get(ref);
@@ -395,21 +395,62 @@ async function unseal(refs: readonly string[], context: JobContext): Promise<Job
       .filter((entry) => entry.direct || through.some((album) => has(album.who, entry.who)))
       .map((entry) => entry.who);
     const missing = union(...through.map((album) => album.who)).filter((one) => !has(who, one));
-    if (missing.length) {
-      // A photo that came back before its files were closed is still open as it was.
-      const now = await sharedWith(session, documentOf(ref));
-      if (missing.some((one) => !has(now, one))) closed += 1;
+    try {
+      if (before || missing.length) {
+        const access = await openAgain(context, ref, who, before !== undefined, through);
+        // Nothing is said of a photo that is gone again. Its record is for the next time.
+        if (access) {
+          const lost = missing.some((one) => !access.every((open) => has(open, one)));
+          const forgotten = before?.length === 0;
+          if (access.some((open) => open.length)) result.partly += lost || forgotten ? 1 : 0;
+          else {
+            result.private += lost ? 1 : 0;
+            result.forgotten += forgotten ? 1 : 0;
+          }
+          if (forgotten) emptied.push(ref);
+          else context.sealed.set(ref, undefined);
+        }
+      }
+    } catch {
+      result.failed += 1;
     }
-    if (who.length) {
-      const { items: files, failures } = await liveFiles(io, [ref]);
-      const missed = failures.length + (await grant(context, files, who));
-      failed += missed;
-      if (!missed) context.sealed.set(ref, undefined);
-    } else if (before?.length) context.sealed.set(ref, undefined);
-    else if (before) forgotten.push(ref);
     context.progress(++done, refs.length);
   }
   // A run that is repeated has to say it again.
-  if (!failed) for (const ref of forgotten) context.sealed.set(ref, undefined);
-  return { ...DONE, failed, private: closed, forgotten: forgotten.length };
+  if (!result.failed) for (const ref of emptied) context.sealed.set(ref, undefined);
+  return { ...DONE, ...result };
+}
+/**
+ * Opens a restored photo's files to `who`. Returns who can open each of its files now, as the
+ * server says; nothing for a photo that is not in the library. An error when a file couldn't be
+ * opened, closed or read.
+ */
+async function openAgain(
+  context: JobContext,
+  ref: string,
+  who: readonly Principal[],
+  sealed: boolean,
+  through: readonly SharingAlbum[],
+): Promise<Principal[][] | undefined> {
+  const { session, io } = context;
+  const { items: files, failures } = await liveFiles(io, [ref]);
+  if (failures.length || (await grant(context, files, who)))
+    throw new Error("A restored photo could not be opened again");
+  if (!files.length) return undefined;
+  const access = await Promise.all(files.map((file) => sharedWith(session, file)));
+  if (!sealed) return access;
+  // Its files were being closed to everyone. That may have stopped halfway, so it is finished here
+  // for those who can open neither the photo's document, which its sharing shows, nor an album.
+  const known = union(access[0] as Principal[], ...through.map((album) => album.who));
+  return Promise.all(
+    files.map(async (file, index) => {
+      const open = access[index] as Principal[];
+      await endAccess(
+        session,
+        file,
+        open.filter((one) => !has(known, one)),
+      );
+      return open.filter((one) => has(known, one));
+    }),
+  );
 }
