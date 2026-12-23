@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import {
   Button,
@@ -17,7 +18,8 @@ import { useState } from "react";
 import type { Room } from "../lib/client";
 import { ChatModelError, MAX_PEOPLE_PER_ADD } from "../lib/model";
 import { useAccessUnchecked, useChat, useChatActions } from "../state/chat-context";
-import { useProfile } from "./chat-app";
+import { useContactPeople } from "../state/contacts";
+import { useKnownProfile } from "./new-room";
 import { keepPickerFocus } from "./picker-focus";
 
 const UNVERIFIED =
@@ -30,6 +32,8 @@ const UNVERIFIED =
  */
 export function AddPeopleDialog({ room, onClose }: { room: Room; onClose: () => void }) {
   const { client } = useChat();
+  const known = useContactPeople();
+  const contacts = known.filter((person) => !room.members.includes(person.webId));
   const actions = useChatActions();
   const [people, setPeople] = useState<SharingPerson[]>([]);
   const [query, setQuery] = useState("");
@@ -69,7 +73,7 @@ export function AddPeopleDialog({ room, onClose }: { room: Room; onClose: () => 
               return;
             }
             if (query.trim()) {
-              setError("Add the account ID using the people picker first.");
+              setError("Choose “Add person” for the account you typed, or clear it.");
               return;
             }
             setRunning("add");
@@ -127,12 +131,12 @@ export function AddPeopleDialog({ room, onClose }: { room: Room; onClose: () => 
             onPointerDownCapture={keepPickerFocus}
           >
             <PeoplePicker
-              contacts={{ people: [], state: { kind: "ready" } }}
+              contacts={{ people: contacts, state: { kind: "ready" } }}
               value={people}
               onChange={setPeople}
               query={query}
               onQueryChange={setQuery}
-              useProfile={useProfile}
+              useProfile={useKnownProfile}
             />
           </fieldset>
           {people.length > 0 && !fresh.length && (

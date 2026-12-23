@@ -1,4 +1,6 @@
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
+import { parseAutolink } from "./links";
 import { parseMessageText } from "./markdown";
 import type { InlineNode } from "./types";
 
@@ -44,4 +46,55 @@ export function attachmentLinks(text: string, room: string): string[] {
     else if (block.type === "list") for (const item of block.items) links(item, found);
   }
   return [...new Set(found.filter((href) => isAttachmentLink(href, room)))];
+}
+
+/** Raster image files shown inside a message. SVG is left out: it can carry script. */
+export function isImageAttachment(href: string): boolean {
+  return /\.(?:avif|gif|jpe?g|png|webp)$/i.test(new URL(href).pathname);
+}
+
+/** The attachment a line consists of, or undefined when it holds anything else. */
+function attachmentLine(line: string, room: string): string | undefined {
+  const href = parseAutolink(line.trim())?.href;
+  return href !== undefined && isAttachmentLink(href, room) ? href : undefined;
+}
+
+/**
+ * A draft is one text: the sender's words, then one attached file's address per line. The
+ * composer shows the two parts apart, so nobody reads or edits an address.
+ */
+export function splitAttachments(draft: string, room: string): { text: string; files: string[] } {
+  const lines = draft.split("\n");
+  const files: string[] = [];
+  while (lines.length) {
+    const file = attachmentLine(lines.at(-1) as string, room);
+    if (file === undefined) break;
+    files.unshift(file);
+    lines.pop();
+  }
+  return { text: lines.join("\n"), files };
+}
+/** The inverse of `splitAttachments`: words exactly as typed, then the files. */
+export function joinAttachments(text: string, files: readonly string[]): string {
+  return text ? [text, ...files].join("\n") : files.join("\n");
+}
+/**
+ * A message's words and the files on lines of their own, for display. Lines inside a code block
+ * stay where they are.
+ */
+export function messageAttachments(
+  source: string,
+  room: string,
+): { text: string; files: string[] } {
+  if (/^ {0,3}(?:```|~~~)/m.test(source)) return splitAttachments(source, room);
+  const files: string[] = [];
+  const text = source
+    .split("\n")
+    .filter((line) => {
+      const file = attachmentLine(line, room);
+      if (file !== undefined) files.push(file);
+      return file === undefined;
+    })
+    .join("\n");
+  return { text, files };
 }

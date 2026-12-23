@@ -30,6 +30,7 @@ export function ThreadPane({
   disabledReason,
   send,
   attach,
+  detach,
   onDelete,
   onTask,
   retry,
@@ -53,6 +54,7 @@ export function ThreadPane({
   disabledReason: string | undefined;
   send: (text: string, inReplyTo: string) => void;
   attach?: ((file: File) => Promise<string>) | undefined;
+  detach?: ((address: string) => Promise<void>) | undefined;
   onDelete: (message: Message) => void;
   onTask: (message: Message) => void;
   retry: (id: string) => void;
@@ -152,6 +154,7 @@ export function ThreadPane({
             label="Reply"
             send={(text) => send(text, root)}
             attach={attach}
+            detach={detach}
             editing={editing}
             onEdit={setEditing}
             lastOwn={lastOwn}

@@ -1,0 +1,161 @@
+// AUTHORED-BY Claude Opus 5.6
+"use client";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  FileTypeIcon,
+} from "@jeswr/suite-ui";
+import Link from "next/link";
+import { useEffect, useRef, useState } from "react";
+import { boundedBlob } from "@/apps/drive/lib/preview/image-resolver";
+import { encodeRef } from "@/lib/refs";
+import { attachmentLabel, isImageAttachment } from "../lib/text";
+import { useChat } from "../state/chat-context";
+
+/** The largest image shown inside a message; a bigger one is a file to open. */
+export const MAX_INLINE_IMAGE_BYTES = 15 * 1024 * 1024;
+/** Raster types a browser only ever draws. SVG and anything else stays a file. */
+const IMAGE_TYPES = new Set(["image/avif", "image/gif", "image/jpeg", "image/png", "image/webp"]);
+
+/** A file shared in the room, by name; it opens in Drive's preview. */
+export function FileRow({ url, gone = false }: { url: string; gone?: boolean }) {
+  const name = attachmentLabel(url);
+  const content = (
+    <>
+      <FileTypeIcon name={name} size={20} decorative />
+      <span className="chat-file-name">{name}</span>
+    </>
+  );
+  // A deleted file has nothing to open.
+  return gone ? (
+    <span className="chat-file" data-gone="">
+      {content}
+      <span className="chat-hint">No longer available</span>
+    </span>
+  ) : (
+    <Link href={`/drive/p/${encodeRef(url)}`} className="chat-file">
+      {content}
+    </Link>
+  );
+}
+
+type Loaded = { src: string } | "loading" | "file" | "gone";
+/**
+ * Reads an image with the session (only ever inside this pod) once it nears the screen. The
+ * server's type decides, not the file's name: a page or an SVG behind a `.png` is never drawn.
+ */
+function useInlineImage(url: string) {
+  const { client } = useChat();
+  const holder = useRef<HTMLButtonElement>(null);
+  const [near, setNear] = useState(false);
+  const [state, setState] = useState<Loaded>("loading");
+  useEffect(() => {
+    const node = holder.current;
+    if (near || !node) return;
+    if (typeof IntersectionObserver === "undefined") {
+      setNear(true);
+      return;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => entries.some((entry) => entry.isIntersecting) && setNear(true),
+      { rootMargin: "400px" },
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [near]);
+  useEffect(() => {
+    if (!near) return;
+    const controller = new AbortController();
+    let src: string | undefined;
+    const read = async (): Promise<Loaded> => {
+      const response = await client.fetch(url, {
+        signal: controller.signal,
+        headers: { accept: [...IMAGE_TYPES].join(", ") },
+      });
+      if (response.status === 404 || response.status === 410) return "gone";
+      const type = (response.headers.get("content-type") ?? "").split(";")[0]?.trim().toLowerCase();
+      if (!response.ok || type === undefined || !IMAGE_TYPES.has(type)) {
+        void response.body?.cancel().catch(() => undefined);
+        return "file";
+      }
+      const blob = await boundedBlob(response, MAX_INLINE_IMAGE_BYTES, controller.signal);
+      if (!blob || controller.signal.aborted) return "file";
+      src = URL.createObjectURL(new Blob([blob], { type }));
+      return { src };
+    };
+    void read()
+      .catch((): Loaded => "file")
+      .then((loaded) => {
+        if (controller.signal.aborted) {
+          if (src) URL.revokeObjectURL(src);
+        } else setState(loaded);
+      });
+    return () => {
+      controller.abort();
+      if (src) URL.revokeObjectURL(src);
+    };
+  }, [client, near, url]);
+  return { holder, state, failed: () => setState("file") };
+}
+
+/** An image as a thumbnail that opens larger. Its height is fixed, so loading moves nothing. */
+function ImageAttachment({ url }: { url: string }) {
+  const { holder, state, failed } = useInlineImage(url);
+  const [open, setOpen] = useState(false);
+  const name = attachmentLabel(url);
+  if (state === "file" || state === "gone") return <FileRow url={url} gone={state === "gone"} />;
+  const src = state === "loading" ? undefined : state.src;
+  return (
+    <>
+      <button
+        ref={holder}
+        type="button"
+        className="chat-image"
+        aria-label={src ? `Open image ${name}` : `Loading image ${name}`}
+        aria-disabled={!src || undefined}
+        onClick={() => src && setOpen(true)}
+      >
+        {/* biome-ignore lint/performance/noImgElement: the pod's bytes are a local object URL */}
+        {src && <img src={src} alt="" onError={failed} />}
+      </button>
+      {src && (
+        <Dialog open={open} onOpenChange={setOpen}>
+          <DialogContent className="chat-image-dialog">
+            <DialogHeader>
+              <DialogTitle>{name}</DialogTitle>
+              <DialogDescription className="sr-only">Image shared in this chat</DialogDescription>
+            </DialogHeader>
+            {/* biome-ignore lint/performance/noImgElement: the pod's bytes are a local object URL */}
+            <img src={src} alt={name} />
+            <DialogFooter>
+              <a href={src} download={name}>
+                Download
+              </a>
+              <Link href={`/drive/p/${encodeRef(url)}`}>Open in Drive</Link>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+      )}
+    </>
+  );
+}
+
+/** The files a message carries, below its words. */
+export function MessageFiles({ files }: { files: readonly string[] }) {
+  if (!files.length) return null;
+  return (
+    <div className="chat-files">
+      {[...new Set(files)].map((url) =>
+        isImageAttachment(url) ? (
+          <ImageAttachment key={url} url={url} />
+        ) : (
+          <FileRow key={url} url={url} />
+        ),
+      )}
+    </div>
+  );
+}

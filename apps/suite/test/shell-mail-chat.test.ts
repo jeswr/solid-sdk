@@ -316,7 +316,7 @@ it("prefers Chat's page field and excludes dialogs, menus, listboxes and editabl
   }
 });
 
-it("uses Chat's drawer search ahead of the page field, and navigates to search on narrow screens", async () => {
+it("uses Chat's drawer search ahead of the page field, and the list's own field on narrow screens", async () => {
   setup();
   vi.mocked(window.matchMedia).mockImplementation((media) => ({
     matches: media === "(max-width: 1023px)",
@@ -332,7 +332,8 @@ it("uses Chat's drawer search ahead of the page field, and navigates to search o
   const main = view.host.querySelector("main") as HTMLElement;
   await act(() => main.focus());
   await key(main, "/");
-  expect(mocks.router.push).toHaveBeenCalledExactlyOnceWith("/chat/search");
+  // The conversation list is the page here, with its own field.
+  expect(document.activeElement).toBe(main.querySelector("[data-chat-search]"));
   await view.render(shell(h(ChatApp, { children: h(ChatSearchPage, { query: "" }) })));
   await click(view.host.querySelector('[aria-label="Toggle sidebar"]') as Element);
   const drawer = document.querySelector('[role="dialog"]') as HTMLElement;

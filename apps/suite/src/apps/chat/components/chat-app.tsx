@@ -2,45 +2,37 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import {
   Button,
-  CountBadge,
   EmptyState,
   ErrorState,
   IconButton,
   LoadingSkeleton,
-  renderAsync,
   toast,
 } from "@jeswr/suite-ui";
-import { MessageSquare, Plus, X } from "lucide-react";
+import { MessageSquare, X } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { type ReactNode, useCallback, useEffect, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { encodeRef } from "@/lib/refs";
-import { useRoutePathname } from "@/lib/route-params";
 import { AppFrame, AppHeading, useAppShell } from "@/shell/app-frame";
 import { AppSession } from "@/shell/app-session";
-import {
-  classifyChatError,
-  formerAttachment,
-  type JoinedRoom,
-  ownAttachment,
-  type Room,
-} from "../lib/client";
-import { attachmentLabel, personLabel } from "../lib/text";
+import { classifyChatError, formerAttachment, ownAttachment, type Room } from "../lib/client";
+import { personLabel } from "../lib/text";
 import {
   ChatProvider,
   useAsync,
   useChat,
   useReadPreferences,
   useRooms,
-  useSolidOsChats,
-  useUnread,
 } from "../state/chat-context";
-import { Invitations } from "./invitations";
+import { FileRow } from "./attachments";
+import { ChatAvatar } from "./avatar";
+import { ConversationsNav, ConversationsPage } from "./conversation-list";
 import { canRemoveMember, DeleteFile, RemoveMember } from "./members";
-import { ChatSearchField } from "./search-field";
+import { PersonMenu } from "./person-menu";
 import { ChatShortcuts } from "./shortcuts";
 
 export function ChatFailure({ error, retry }: { error: unknown; retry: () => void }) {
@@ -72,9 +64,11 @@ export function useProfile(webId: string) {
   }, [client, session, webId]);
   return { displayName: name, loading: !name && !!webId };
 }
-export function PersonName({ webId }: { webId: string }) {
+/** A person by name; `first` keeps the first word, for a line with little room. */
+export function PersonName({ webId, first = false }: { webId: string; first?: boolean }) {
   const { displayName } = useProfile(webId);
-  return <>{displayName || (webId ? personLabel(webId) : "Unknown author")}</>;
+  const name = displayName || (webId ? personLabel(webId) : "Unknown author");
+  return <>{first && displayName ? name.split(/\s+/)[0] : name}</>;
 }
 /**
  * One member in the details pane: their profile name, or a plain label while it loads or when
@@ -87,8 +81,16 @@ function MemberRow({ room, webId, actor }: { room: Room; webId: string; actor: s
   const host = URL.canParse(webId) ? new URL(webId).host : "";
   return (
     <li>
-      <strong>{name}</strong>
-      {host && !name.includes(host) && <span className="chat-member-host">{host}</span>}
+      <div className="chat-member-row">
+        <ChatAvatar id={webId} name={name} />
+        <div className="chat-member-name">
+          <PersonMenu webId={webId} name={name} direct={room.isDirect}>
+            <strong>{name}</strong>
+          </PersonMenu>
+          {webId === actor && <span className="chat-member-host">You</span>}
+          {host && !name.includes(host) && <span className="chat-member-host">{host}</span>}
+        </div>
+      </div>
       {canRemoveMember(room, actor, webId) && (
         <RemoveMember room={room} webId={webId} name={name} />
       )}
@@ -103,27 +105,6 @@ export function RoomName({ room }: { room: Room }) {
     room.name || "Untitled room"
   );
 }
-function SidebarRow({ room, count }: { room: Room; count: number }) {
-  const path = `/chat/r/${encodeRef(room.url)}`;
-  const pathname = useRoutePathname();
-  return (
-    <li>
-      <Link
-        href={path}
-        aria-current={pathname === path || pathname.startsWith(`${path}/`) ? "page" : undefined}
-        className="chat-room-link"
-      >
-        <span className="chat-avatar" aria-hidden="true">
-          {room.isDirect ? "@" : room.name.slice(0, 1).toUpperCase() || "#"}
-        </span>
-        <span className="chat-room-label">
-          <RoomName room={room} />
-        </span>
-        {count > 0 && <CountBadge count={count} />}
-      </Link>
-    </li>
-  );
-}
 export function ChatEmpty() {
   const inShell = useAppShell();
   return (
@@ -132,99 +113,15 @@ export function ChatEmpty() {
       <h2 className="sr-only">Conversations</h2>
       <EmptyState
         title="No conversations yet"
-        body="Make a little space for a conversation. Your messages live in your pod."
+        body="Message one person or start a room for a group. Your messages live in your pod."
         icon={<MessageSquare aria-hidden="true" />}
         primaryAction={
           <Button asChild>
-            <Link href="/chat/new">Start a room</Link>
+            <Link href="/chat/new">Start a conversation</Link>
           </Button>
         }
       />
     </div>
-  );
-}
-/**
- * Chats made in SolidOS elsewhere in the pod, found through its type index, that are not in the
- * joined list. They open read-only. Nothing shows while loading or when discovery fails: it is
- * optional, and the joined rooms carry their own states.
- */
-function SolidOsChats({ joined }: { joined: readonly JoinedRoom[] | undefined }) {
-  const found = useSolidOsChats();
-  const known = new Set((joined ?? []).map((room) => room.url));
-  const rooms = (found.data ?? []).filter((room) => !known.has(room.url));
-  if (!rooms.length) return null;
-  return (
-    <section>
-      <h2>Made in SolidOS</h2>
-      <ul>
-        {rooms.map((room) => (
-          <SidebarRow key={room.url} room={room} count={0} />
-        ))}
-      </ul>
-      <p className="chat-hint">Read them here; reply in SolidOS.</p>
-    </section>
-  );
-}
-function Sidebar() {
-  const rooms = useRooms();
-  const unread = useUnread();
-  return (
-    <nav className="chat-sidebar" aria-label="Conversations">
-      <ChatSearchField />
-      <Button asChild className="chat-new-room">
-        <Link href="/chat/new">
-          <Plus aria-hidden="true" size={18} />
-          New room
-        </Link>
-      </Button>
-      <Invitations />
-      {renderAsync({
-        loading: !rooms.data && rooms.status === "loading" && (
-          <LoadingSkeleton preset="list" count={3} />
-        ),
-        error: rooms.status === "error" && <ChatFailure error={rooms.error} retry={rooms.retry} />,
-        children: (
-          <>
-            {[false, true].map((direct) => (
-              <section key={String(direct)}>
-                <h2>{direct ? "Direct messages" : "Rooms"}</h2>
-                <ul>
-                  {rooms.data?.map((room) =>
-                    "error" in room
-                      ? !direct && (
-                          <li key={room.url} className="chat-broken-room">
-                            <Link href={`/chat/r/${encodeRef(room.url)}`}>Unavailable room</Link>
-                          </li>
-                        )
-                      : room.isDirect === direct && (
-                          <SidebarRow
-                            key={room.url}
-                            room={room}
-                            count={unread.data?.[room.url] ?? 0}
-                          />
-                        ),
-                  )}
-                </ul>
-                {rooms.data?.length === 0 && (
-                  <p className="chat-hint">
-                    {direct ? "Start a direct message with someone." : "Create a room to begin."}
-                  </p>
-                )}
-              </section>
-            ))}
-          </>
-        ),
-      })}
-      <SolidOsChats joined={rooms.data} />
-      {unread.status === "error" && rooms.data && rooms.data.length > 0 && (
-        <p className="chat-hint">
-          Unread counts unavailable.{" "}
-          <Button variant="ghost" size="sm" onClick={unread.retry}>
-            Retry unread counts
-          </Button>
-        </p>
-      )}
-    </nav>
   );
 }
 function Details({ url }: { url: string }) {
@@ -261,7 +158,7 @@ function Details({ url }: { url: string }) {
         <ul>
           {files.data.map((file) => (
             <li key={file}>
-              <Link href={`/drive/p/${encodeRef(file)}`}>{attachmentLabel(file)}</Link>
+              <FileRow url={file} />
               {room.data && ownAttachment(room.data, session.webId, file) ? (
                 <DeleteFile room={room.data} file={file} />
               ) : (
@@ -297,7 +194,7 @@ function Chrome({ children }: { children: ReactNode }) {
     <AppFrame
       app="chat"
       context={!inShell && <span className="chat-app-title">Chat</span>}
-      sidebar={<Sidebar />}
+      sidebar={<ConversationsNav />}
       details={currentRoom && details ? <Details url={currentRoom} /> : undefined}
       detailsTitle="Conversation details"
       {...(currentRoom ? { detailsOpen: details } : {})}
@@ -321,7 +218,26 @@ export function ChatApp({ children }: { children: ReactNode }) {
   );
 }
 
+const narrowQuery = "(max-width: 1023px)";
+const subscribeNarrow = (listener: () => void) => {
+  const media = window.matchMedia(narrowQuery);
+  media.addEventListener("change", listener);
+  return () => media.removeEventListener("change", listener);
+};
+/** Below the shell's docked sidebar: the conversation list is a page of its own. */
+export function useNarrow(): boolean {
+  return useSyncExternalStore(
+    subscribeNarrow,
+    () => window.matchMedia(narrowQuery).matches,
+    () => false,
+  );
+}
+
+/** `/chat`: the list where the sidebar is hidden, the latest conversation beside it otherwise. */
 export function ChatLanding() {
+  return useNarrow() ? <ConversationsPage /> : <OpenLatestRoom />;
+}
+function OpenLatestRoom() {
   const rooms = useRooms();
   const preferences = useReadPreferences();
   const router = useRouter();
