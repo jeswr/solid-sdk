@@ -3,6 +3,12 @@ import { createRequire } from "node:module";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { h } from "./drive-ui-dom";
 
+// The tray links are the shell's, which navigate through the app router.
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push: vi.fn() }),
+  usePathname: () => "/home",
+}));
+
 const requireUi = createRequire(
   new URL("../../../packages/suite-ui/package.json", import.meta.url),
 );

@@ -35,6 +35,15 @@ const pendingOutbox = JSON.stringify({
 });
 
 async function accessible(page: Page) {
+  // Text that is still fading in has less contrast than it ends with.
+  await page.evaluate(() =>
+    Promise.allSettled(
+      document
+        .getAnimations()
+        .filter(({ effect }) => effect?.getComputedTiming().endTime !== Number.POSITIVE_INFINITY)
+        .map(({ finished }) => finished),
+    ),
+  );
   const result = await new AxeBuilder({ page }).analyze();
   expect(
     result.violations.filter(

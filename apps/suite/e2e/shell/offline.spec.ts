@@ -9,6 +9,15 @@ const REASON = "You're offline. This needs a connection.";
 const OUTBOX_KEY = "suite.outbox.v1.demo";
 
 async function accessible(page: Page) {
+  // Text that is still fading in has less contrast than it ends with.
+  await page.evaluate(() =>
+    Promise.allSettled(
+      document
+        .getAnimations()
+        .filter(({ effect }) => effect?.getComputedTiming().endTime !== Number.POSITIVE_INFINITY)
+        .map(({ finished }) => finished),
+    ),
+  );
   const results = await new AxeBuilder({ page }).analyze();
   expect(
     results.violations.filter((v) => v.impact === "serious" || v.impact === "critical"),

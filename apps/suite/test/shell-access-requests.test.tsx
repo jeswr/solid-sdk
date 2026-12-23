@@ -6,6 +6,8 @@ import { listRequests, request } from "@jeswr/pod-access/requests-solid";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { h } from "./drive-ui-dom";
 
+// The notification links are the shell's, which navigate through the app router.
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
 vi.mock("@jeswr/pod-access/requests-solid", async (original) => ({
   ...(await original<typeof import("@jeswr/pod-access/requests-solid")>()),
   listRequests: vi.fn(),

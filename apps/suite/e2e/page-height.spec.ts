@@ -44,13 +44,13 @@ test("an open document never scrolls past the end of the window", async ({ page 
 });
 
 test("a switch is a 40x24 track with a larger area to press", async ({ page }) => {
-  await page.goto("/permissions");
+  await page.goto("/home");
   const toggle = page.getByRole("switch", { name: "Personalise" }).first();
   await toggle.scrollIntoViewIfNeeded();
   const box = await toggle.boundingBox();
   if (!box) throw new Error("The switch isn't on screen");
   expect([Math.round(box.width), Math.round(box.height)]).toEqual([40, 24]);
-  const before = await toggle.getAttribute("aria-checked");
   await page.mouse.click(box.x + box.width / 2, box.y - 6);
-  await expect(toggle).not.toHaveAttribute("aria-checked", before ?? "");
+  // Turning it on asks first, so the press reached the switch.
+  await expect(page.getByRole("alertdialog")).toBeVisible();
 });
