@@ -213,12 +213,15 @@ describe("reopening the Inbox of a signed-in pod", () => {
     const real = await realPod();
     await real.put(`${storageUrl}profile`);
     const asked: string[] = [];
+    const hooks: { before?: (request: string) => Promise<void> } = {};
     // A new visit: nothing is remembered from the last one.
     const visit = () => {
       asked.length = 0;
       const session = make(
         (async (input, init) => {
-          asked.push(`${init?.method ?? "GET"} ${String(input)}`);
+          const request = `${init?.method ?? "GET"} ${String(input)}`;
+          asked.push(request);
+          await hooks.before?.(request);
           return real.pod.fetch(input, init);
         }) satisfies typeof globalThis.fetch,
         "solid",
@@ -232,7 +235,7 @@ describe("reopening the Inbox of a signed-in pod", () => {
       });
     };
     await visit().bootstrapInbox();
-    return { ...real, asked, visit };
+    return { ...real, asked, visit, hooks };
   }
   // Its five privacy checks each walked the same folders and rules: 82 requests, now 31.
   it("shares most reads of folders and access documents between its privacy checks", async () => {
@@ -253,6 +256,31 @@ describe("reopening the Inbox of a signed-in pod", () => {
     const { rules, visit } = await ready();
     await rules(storageUrl + path, path.endsWith("/") ? "default" : "accessTo");
     await expect(visit().bootstrapInbox()).rejects.toMatchObject({ status: 403 });
+  });
+  it.each([
+    "tasks/",
+    "tasks/projects/",
+  ])("refuses when others can read %s alone, not what is inside it", async (path) => {
+    const { rules, visit } = await ready();
+    await rules(storageUrl + path, "accessTo");
+    await expect(visit().bootstrapInbox()).rejects.toMatchObject({
+      status: 403,
+      url: storageUrl + path,
+    });
+  });
+  it("sees a folder opened to others after the shared reads, where tasks are written", async () => {
+    const { rules, visit, hooks } = await ready();
+    const store = visit();
+    let inherited = 0;
+    // The task folder's own walk asks for the Tasks folder's rules after the shared walk has.
+    hooks.before = async (request) => {
+      if (request === `HEAD ${storageUrl}tasks/.acl` && ++inherited === 2)
+        await rules(`${storageUrl}tasks/`, "default");
+    };
+    await expect(store.bootstrapInbox()).rejects.toMatchObject({
+      status: 403,
+      url: `${storageUrl}tasks/projects/inbox/`,
+    });
   });
   it("does not carry a passed check over to the next visit", async () => {
     const { rules, visit } = await ready();

@@ -80,7 +80,7 @@ export interface OwnerOnlyOptions extends Pick<AccessClientOptions, "storage" | 
  * as checking every item of a listing, read each shared ancestor and access document once instead
  * of once per item. A verdict can then rest on a policy as old as the sweep's first read, so make
  * a new sweep for each listing, use it only with the same storage, and never keep one for a later
- * check or a write. Failed reads are not kept: the next check asks again. Checks already waiting
+ * check. A check that guards a write never shares another check's sweep. Failed reads are not kept: the next check asks again. Checks already waiting
  * for the same read share its failure, including another check's abort, as a refusal.
  */
 export function createOwnerOnlySweep(): OwnerOnlySweep {

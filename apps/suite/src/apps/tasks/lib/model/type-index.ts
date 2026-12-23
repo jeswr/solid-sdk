@@ -17,7 +17,7 @@ import { DataFactory, documentUrl, Node, NS, node, Store } from "./rdf";
 export type PrivateIndexAccess = (
   url: string,
   owner: string,
-  /** Reads shared by the checks of one observation; never given for a check before a write. */
+  /** Reads shared by one observation's checks; one that guards a write never shares with another. */
   sweep?: OwnerOnlySweep,
 ) => Promise<boolean>;
 

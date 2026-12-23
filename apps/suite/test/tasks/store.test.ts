@@ -219,7 +219,11 @@ describe("project discovery and first use", () => {
       ensurePrivateIndexAccess: verify,
     }).bootstrapInbox();
     expect(pod.mutations().length).toBeGreaterThan(before);
-    // Shared reads belong to the first look alone: none once a check has gone without them.
+    // Shared reads belong to the first look alone: none once a check has gone without them,
+    // and nothing is written while checks still share.
+    const first = calls.findIndex((call) => call.length === 3);
+    expect(calls.slice(first).every((call) => call.length === 3)).toBe(true);
+    for (const call of calls.slice(0, first)) expect(call.at(-1)).toBe(before);
     const alone = (target: string) => calls.some((call) => call[0] === target && call.length === 3);
     for (const target of [
       `${storage}tasks/`,

@@ -45,7 +45,8 @@ async function exists(storage: StorageClient, url: string): Promise<boolean> {
  * policy it will inherit, and by any access document already waiting for it. Every uncertainty
  * (another WebID, a URL outside the pod, a failed or unreadable policy) is a refusal.
  *
- * Checks of one observation can share a `sweep`. Never pass one for a check that guards a write.
+ * Checks of one observation can share a `sweep`. A check that guards a write
+ * never shares one with, or takes one from, another check.
  */
 async function verifyOwnerOnly(
   session: AccessSession,
