@@ -1,7 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 /** Documents: what someone made in Docs, Sheets, Slides and Notes, in one list. */
-import { Alert, AlertDescription, AppIcon, type AppSlug, Button } from "@jeswr/suite-ui";
+import { Alert, AlertDescription, type AppSlug, Button } from "@jeswr/suite-ui";
 import { FileText, Lock } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
@@ -10,6 +10,7 @@ import { type AppDocument, appHref, appName, listDocuments } from "../lib/docume
 import { loadTitles, withTitles } from "../state/documents";
 import { useDrive } from "../state/drive-context";
 import { FileBrowser } from "./file-browser";
+import { SmallAppIcon } from "./item-icon";
 
 /** Someone waits this long for titles before the list shows without the rest of them. */
 const TITLE_WAIT = 2500;
@@ -84,7 +85,7 @@ export function KeptBanner({ keeper }: { keeper: AppSlug | "suite" }) {
       {keeper === "suite" ? (
         <Lock aria-hidden="true" size={16} />
       ) : (
-        <AppIcon app={keeper} size={24} decorative />
+        <SmallAppIcon app={keeper} size={24} />
       )}
       <AlertDescription>
         {keeper === "suite" ? (

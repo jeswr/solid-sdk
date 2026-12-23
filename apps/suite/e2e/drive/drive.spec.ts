@@ -403,6 +403,9 @@ test("Recent includes notes and the top search box finds Report.pdf", async ({ p
   await expect(page.getByRole("heading", { level: 1, name: "Recent", exact: true })).toBeVisible();
   await expect(page).toHaveURL("/drive/recent");
   await expect(row(page, "notes.md")).toBeVisible();
+  // A phone keeps the search box behind a button.
+  if ((page.viewportSize()?.width ?? 1280) < 768)
+    await page.getByRole("button", { name: "Search in Drive", exact: true }).click();
   const search = page.getByRole("searchbox", { name: "Search in Drive", exact: true });
   await search.fill("report");
   await search.press("Enter");
@@ -581,10 +584,12 @@ test("DRV-14 keyboard selection downloads the two original file names in a ZIP",
   await openFolder(page, "Work");
   await row(page, "Report.pdf").press("Control+a");
   const downloading = page.waitForEvent("download");
-  await page
-    .getByRole("toolbar", { name: "Selection actions" })
-    .getByRole("button", { name: "Download", exact: true })
-    .press("Enter");
+  const bar = page.getByRole("toolbar", { name: "Selection actions" });
+  if ((page.viewportSize()?.width ?? 1280) < 768) {
+    // A phone's bar has room for three actions; the rest are in its menu.
+    await bar.getByRole("button", { name: "More actions", exact: true }).press("Enter");
+    await page.getByRole("menuitem", { name: /^Download/ }).press("Enter");
+  } else await bar.getByRole("button", { name: "Download", exact: true }).press("Enter");
   const archive = unzipSync(await readFile(await (await downloading).path()));
   expect(Object.keys(archive).sort()).toEqual(["Budget 2026.csv", "Report.pdf"]);
   expect(new TextDecoder().decode(archive["Budget 2026.csv"])).toContain("Travel,1200,980");

@@ -283,14 +283,12 @@ export async function renameItem(
   return identity.url;
 }
 
-/** The move failed only because the folder already has something with that name. */
-export function isNameTaken(error: unknown, url: string, targetFolder: string): boolean {
-  return (
-    error instanceof DriveError &&
-    error.kind === "conflict" &&
-    error.status !== 412 &&
-    !(url.endsWith("/") && targetFolder.startsWith(url))
-  );
+/**
+ * Whether moving `url` to `destination` failed only because something already has that name.
+ * Servers answer 409 or 412; what tells it from a changed source is the address it is about.
+ */
+export function isNameTaken(error: unknown, destination: string): boolean {
+  return error instanceof DriveError && error.kind === "conflict" && error.url === destination;
 }
 
 export async function moveItems(

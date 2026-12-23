@@ -31,6 +31,10 @@
   display: grid;
   gap: 2px;
 }
+.drv-app-icon {
+  display: inline-flex;
+  flex: none;
+}
 .drv-nav-item {
   display: flex;
   align-items: center;
@@ -92,7 +96,8 @@
   display: flex;
   flex-direction: column;
   min-height: 100%;
-  padding: var(--space-4) var(--space-6) var(--space-8);
+  /* The last rows can scroll clear of a message at the bottom of the page. */
+  padding: var(--space-4) var(--space-6) 96px;
   gap: var(--space-3);
 }
 .drv-heading {

@@ -6,7 +6,6 @@
 /** Drive sidebar (04-drive §2.1): New menu, navigation, usage and demo reset. */
 
 import {
-  AppIcon,
   Button,
   DropdownMenu,
   DropdownMenuContent,
@@ -45,6 +44,7 @@ import { DRIVE_ITEMS_TYPE, takeDragItems } from "../state/drag-items";
 import { useDrive } from "../state/drive-context";
 import { changeSaved, resolveShortcut, useSavedItems } from "../state/saved-items";
 import { useDriveActions, useDriveUi } from "../state/ui";
+import { SmallAppIcon } from "./item-icon";
 
 const NAV = [
   { href: "/drive/my", label: "My Drive", icon: HardDrive, match: ["/drive/my", "/drive/f/"] },
@@ -119,7 +119,7 @@ export function NewMenu({
         {NEW_DOCUMENTS.map(({ app, label, href }) => (
           <DropdownMenuItem key={app} asChild>
             <Link href={href}>
-              <AppIcon app={app} size={20} decorative /> {label}
+              <SmallAppIcon app={app} size={20} /> {label}
             </Link>
           </DropdownMenuItem>
         ))}

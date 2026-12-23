@@ -60,20 +60,18 @@ it("a copy keeps its name in another folder, or takes the next free one", async 
 it("a taken name fails the move until the person keeps both", async () => {
   const taken = `${ROOT}Trips/a.txt`;
   const move = vi.fn(async (_from: string, to: string) => {
-    if (to === taken) throw new DriveError("conflict", 409, to);
+    if (to === taken) throw new DriveError("conflict", 412, to);
     return { url: to, etag: '"1"' };
   });
   const pod = client({ [`${ROOT}Trips/`]: [file("Trips/a.txt")] }, { move } as never);
   const first = await moveItems(pod, [`${ROOT}a.txt`], `${ROOT}Trips/`);
   expect(first.done).toEqual([]);
-  expect(isNameTaken(first.failed[0]?.error, `${ROOT}a.txt`, `${ROOT}Trips/`)).toBe(true);
+  expect(isNameTaken(first.failed[0]?.error, taken)).toBe(true);
   const second = await moveItems(pod, [`${ROOT}a.txt`], `${ROOT}Trips/`, { keepBoth: true });
   expect(second.done[0]?.to).toBe(`${ROOT}Trips/a%20(1).txt`);
-  // A changed item, or a folder into itself, is not a name clash.
-  expect(isNameTaken(new DriveError("conflict", 412, taken), taken, ROOT)).toBe(false);
-  expect(
-    isNameTaken(new DriveError("conflict", 409, ROOT), `${ROOT}Trips/`, `${ROOT}Trips/x/`),
-  ).toBe(false);
+  // A source changed since it was listed, or a folder into itself, is not a name clash.
+  expect(isNameTaken(new DriveError("conflict", 412, `${ROOT}a.txt`), taken)).toBe(false);
+  expect(isNameTaken(new DriveError("conflict", 409, `${ROOT}Trips/`), taken)).toBe(false);
 });
 
 it("a rename hands back what Undo needs", async () => {

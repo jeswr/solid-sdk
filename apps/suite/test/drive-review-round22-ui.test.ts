@@ -53,6 +53,8 @@ import * as operations from "../src/apps/drive/lib/operations/operations";
 import { useDrive } from "../src/apps/drive/state/drive-context";
 import { useDriveUi } from "../src/apps/drive/state/ui";
 
+const EMPTY = { files: 0, folders: 0, partial: false, recent: [] };
+
 const STORAGE = "https://pod.example/";
 const ROOT = `${STORAGE}drive/`;
 const FILE = `${ROOT}report.txt`;
@@ -303,7 +305,7 @@ it("debounces subtree usage changes and ignores superseded measurements", async 
   const measure = vi
     .spyOn(operations, "surveyTree")
     .mockReturnValueOnce(stale.promise)
-    .mockResolvedValue({ bytes: 42, recent: [] });
+    .mockResolvedValue({ ...EMPTY, bytes: 42 });
   await act(async () => {
     drive.invalidate(`${ROOT}nested/one.txt`);
     drive.invalidate(`${ROOT}.trash/slot/two.txt`);
@@ -318,7 +320,7 @@ it("debounces subtree usage changes and ignores superseded measurements", async 
   await act(async () => vi.advanceTimersByTimeAsync(200));
   expect(measure).toHaveBeenCalledTimes(2);
   expect(view.host.querySelector(".drv-usage")?.textContent).toContain("42 B in My Drive");
-  await act(async () => stale.resolve({ bytes: 2_000_000, recent: [] }));
+  await act(async () => stale.resolve({ ...EMPTY, bytes: 2_000_000 }));
   expect(view.host.querySelector(".drv-usage")?.textContent).toContain("42 B in My Drive");
   await act(async () => drive.invalidate(`${ROOT}nested/four.txt`));
   await view.unmount();

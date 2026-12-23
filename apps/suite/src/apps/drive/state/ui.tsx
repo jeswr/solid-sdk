@@ -38,6 +38,7 @@ import {
   isMissingItem,
   type MoveResult,
   nameOf,
+  parentOf,
 } from "../lib/client/client";
 import { unconfirmedIdentityMessage } from "../lib/client/commit";
 import { DriveDeletePendingError } from "../lib/client/deletion";
@@ -824,7 +825,9 @@ export function useDriveActions() {
       if (result.failed.length > 0) {
         if (result.done.length > 0)
           toast.error(`Moved ${result.done.length} of ${items.length} items`);
-        const taken = result.failed.filter(({ url, error }) => isNameTaken(error, url, target));
+        const taken = result.failed.filter(({ url, error }) =>
+          isNameTaken(error, childUrl(target, nameOf(url), url.endsWith("/"))),
+        );
         for (const failure of result.failed)
           if (!taken.includes(failure))
             reportFailure(failure.error, "Couldn't move", client, invalidate);
@@ -905,7 +908,10 @@ export function useDriveActions() {
         }
         return url;
       } catch (error) {
-        reportFailure(error, "Couldn't rename", client, invalidate);
+        const parent = parentOf(item.url);
+        if (parent && isNameTaken(error, childUrl(parent, name.trim(), item.kind === "folder")))
+          toast.error(`There is already an item named ${name.trim()} here`);
+        else reportFailure(error, "Couldn't rename", client, invalidate);
         return undefined;
       }
     },

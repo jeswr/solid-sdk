@@ -126,14 +126,20 @@ test("a rename can be undone, and a taken name is kept beside the other", async 
   await page.getByRole("button", { name: "Undo" }).click();
   await expect(row(page, "notes.md")).toBeVisible();
   await expect(row(page, "ideas.md")).toHaveCount(0);
+  await row(page, "notes.md").click();
+  await page.keyboard.press("F2");
+  await page.getByRole("textbox", { name: "Name" }).fill("Cat on the bed.jpg");
+  await page.getByRole("button", { name: "Rename", exact: true }).click();
+  await page.getByRole("button", { name: "Change", exact: true }).click();
+  await expect(page.getByText("already an item named Cat on the bed.jpg")).toBeVisible();
 
   // The same name again in another folder.
-  await row(page, "notes.md").click();
-  await page.keyboard.press("ControlOrMeta+c");
+  await row(page, "notes.md").press("ControlOrMeta+c");
   await row(page, "Home").dblclick();
   await expect(page.getByRole("heading", { name: "Home", exact: true })).toBeVisible();
   await listing(page).focus();
   await page.keyboard.press("ControlOrMeta+v");
+  await expect(page.getByText("Created notes.md")).toBeVisible();
   await expect(row(page, "notes.md")).toBeVisible();
   await row(page, "notes.md").dragTo(myDrive(page));
   await expect(page.getByText("My Drive already has notes.md")).toBeVisible();
@@ -177,7 +183,8 @@ test("documents from other apps are listed by title, and the whole pod can be br
 
 test("a finger selects from the menu, then by tapping", async ({ browser, page: _page }, info) => {
   const context = await browser.newContext({
-    ...info.project.use,
+    baseURL: info.project.use.baseURL as string,
+    colorScheme: info.project.use.colorScheme ?? "light",
     hasTouch: true,
     isMobile: true,
     viewport: { width: 390, height: 844 },

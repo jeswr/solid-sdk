@@ -26,6 +26,11 @@ test("the sidebar says how much My Drive uses once measured (scenario 14, quota=
   page,
 }) => {
   await page.goto("/drive");
+  if ((page.viewportSize()?.width ?? 1280) < 768)
+    await page
+      .getByRole("button", { name: /menu|sidebar/i })
+      .first()
+      .click();
   const meter = page.locator(".drv-usage");
   // "Calculating…" first; the walk never blocks the listing.
   await expect(meter.locator("p")).toHaveText(/^[\d.,]+ \w+ in My Drive$/, { timeout: 30_000 });
