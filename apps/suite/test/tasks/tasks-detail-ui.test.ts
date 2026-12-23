@@ -81,6 +81,7 @@ vi.mock("../../src/apps/tasks/state/tasks-context", () => ({
 
 import { TaskDetail } from "../../src/apps/tasks/components/detail/task-detail";
 import { TasksApp } from "../../src/apps/tasks/components/tasks-app";
+import type { StoredProject } from "../../src/apps/tasks/lib/model/store";
 
 function Detail({ url }: { url: string }) {
   const snapshot = useSyncExternalStore(cache.subscribe, cache.getSnapshot);
@@ -293,7 +294,7 @@ describe("detail edits", () => {
   ])("retries the complete label creation and assignment after a rejected %s PUT", async (resource) => {
     const { pod, parent, store, inbox, failures } = await setup();
     await mount(h(Detail, { url: parent.url }));
-    const field = input("New label name");
+    const field = input("Labels");
     await type(field, "Bills");
     let failed = false;
     pod.intercept = (request) => {
@@ -306,9 +307,7 @@ describe("detail edits", () => {
         return new Response(null, { status: 503 });
       }
     };
-    await act(() =>
-      field.form?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })),
-    );
+    await key(field, "Enter");
     await act(() => vi.waitFor(() => expect(failures).toHaveBeenCalledOnce()));
     expect(field.value).toBe("Bills");
     expect(cache.getSnapshot().views.find((view) => view.url === parent.url)?.labelIds).toEqual([]);
@@ -356,18 +355,93 @@ describe("detail edits", () => {
   it("keeps a newer label-name draft when an earlier assignment succeeds", async () => {
     const { pod, parent } = await setup();
     await mount(h(Detail, { url: parent.url }));
-    const field = input("New label name");
+    const field = input("Labels");
     const gate = deferred<Response | undefined>();
     pod.intercept = (request) =>
       request.method === "PUT" && request.url === parent.url ? gate.promise : undefined;
     await type(field, "Bills");
-    await act(() =>
-      field.form?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })),
-    );
+    await key(field, "Enter");
     await type(field, "Next label");
     await act(() => gate.resolve(undefined));
     await act(() => vi.waitFor(() => expect(cache.getSnapshot().saving).toEqual([])));
     expect(field.value).toBe("Next label");
+  });
+  it("finds labels while typing, picks with the keyboard or pointer, and removes with Backspace", async () => {
+    const { parent, store, target, inbox } = await setup();
+    for (const name of ["Garden", "Big garden", "Bills"])
+      await store.updateProject(
+        (await store.readProject(target.url)) as StoredProject,
+        (tracker) => {
+          tracker.defineCategory("Label", name);
+        },
+      );
+    await cache.refreshProjects();
+    await mount(h(Detail, { url: parent.url }));
+    const field = input("Labels");
+    const options = () =>
+      [...document.querySelectorAll('[role="option"]')].map((option) => option.textContent);
+    const active = () =>
+      document.getElementById(field.getAttribute("aria-activedescendant") ?? "")?.textContent;
+    const labels = async () => {
+      await act(() => vi.waitFor(() => expect(cache.getSnapshot().saving).toEqual([])));
+      const types = (await store.readTask(parent.url)).task.types;
+      return (await store.readProject(inbox.url)).tracker.labels
+        .filter((label) => types.has(label.id))
+        .map((label) => label.name)
+        .sort();
+    };
+    // Focus alone shows nothing; a click lists every label and marks none.
+    await act(() => field.focus());
+    expect(options()).toEqual([]);
+    expect(field.placeholder).toBe("Add a label");
+    await click(field);
+    expect(options()).toEqual(["Big garden", "Bills", "Garden"]);
+    expect(active()).toBeUndefined();
+    await key(field, "ArrowUp");
+    expect(active()).toBe("Garden");
+    await key(field, "ArrowDown");
+    expect(active()).toBe("Big garden");
+    await key(field, "Escape");
+    expect(options()).toEqual([]);
+    // Enter in an empty, closed field adds nothing.
+    await key(field, "Enter");
+    expect(await labels()).toEqual([]);
+    // Names that start with the text come first, and Enter takes the first.
+    await type(field, "gar");
+    expect(options()).toEqual(["Garden", "Big garden", "Create ‘gar’"]);
+    expect(active()).toBe("Garden");
+    await key(field, "Enter");
+    expect(field.value).toBe("");
+    expect(await labels()).toEqual(["Garden"]);
+    expect(field.placeholder).toBe("Add another");
+    // A chosen label is no longer offered, nor made twice.
+    await type(field, "Garden");
+    expect(options()).toEqual(["Big garden"]);
+    await type(field, "bil");
+    const bills = [...document.querySelectorAll('[role="option"]')][0] as HTMLElement;
+    const down = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
+    await act(() => bills.dispatchEvent(down));
+    expect(down.defaultPrevented).toBe(true);
+    await click(bills);
+    expect(await labels()).toEqual(["Bills", "Garden"]);
+    const remove = document.querySelector('button[aria-label="Remove Garden"]');
+    if (!remove) throw new Error("Missing Remove Garden");
+    await click(remove);
+    expect(await labels()).toEqual(["Bills"]);
+    await key(field, "Backspace");
+    expect(await labels()).toEqual([]);
+    await key(field, "Backspace");
+    // Text being composed is left to the input method.
+    await type(field, "gar");
+    await act(() =>
+      field.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", bubbles: true, isComposing: true }),
+      ),
+    );
+    expect(field.value).toBe("gar");
+    await act(() => field.blur());
+    expect(options()).toEqual([]);
+    expect(await labels()).toEqual([]);
   });
   it("keeps the detail open when a Sheet captures the sub-task composer's Escape", async () => {
     await setup();

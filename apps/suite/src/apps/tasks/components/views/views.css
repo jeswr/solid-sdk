@@ -11,13 +11,10 @@
 .tsk-heading-line {
   flex-wrap: wrap;
 }
-.tsk-heading-line h1 {
-  overflow-wrap: anywhere;
-}
 .tsk-heading-line > .tsk-count {
   margin-inline-start: 0;
 }
-.tsk-label-actions {
+.tsk-label-actions ~ .tsk-view-tools {
   margin-inline-start: auto;
 }
 .tsk-date-subtitle {
@@ -197,6 +194,20 @@
 }
 
 /* AUTHORED-BY Claude Opus 5.6 */
+.tsk-completed-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: start;
+  gap: 8px;
+  margin-block: 12px;
+}
+.tsk-completed-filters > .tsk-date-range {
+  min-width: 0;
+  margin-block: 0;
+}
+.tsk-completed-filters select {
+  max-width: 100%;
+}
 .tsk-week-controls > .tsk-date-range {
   margin-block: 0;
 }

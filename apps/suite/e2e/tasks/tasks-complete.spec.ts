@@ -247,8 +247,13 @@ test("monthly ordinal editing, row skip and detail skip preserve history and sup
   await skipped.getByRole("button", { name: "Undo", exact: true }).click();
   await expect.poll(async () => (await readTask(page, url)).allDay).toBe("2026-11-20");
   // Undo returns focus to the row, and clicking a focused row's title renames it inline;
-  // the row's Edit link opens the details.
-  await row.getByRole("link", { name: "Edit 'Monthly review'", exact: true }).click();
+  // the row's Edit link opens the details. A phone keeps Edit in the row's menu.
+  if ((page.viewportSize()?.width ?? 1280) >= 768) {
+    await row.getByRole("link", { name: "Edit 'Monthly review'", exact: true }).click();
+  } else {
+    await row.getByRole("button", { name: "Actions for 'Monthly review'", exact: true }).click();
+    await page.getByRole("menuitem", { name: "Edit", exact: true }).click();
+  }
   const detail = page.locator(".tsk-detail");
   await detail.getByRole("button", { name: "Repeat", exact: true }).click();
   await page.getByRole("combobox", { name: "Which week", exact: true }).selectOption("-1");
@@ -395,7 +400,7 @@ test("Delete completed tasks confirms, undoes the batch, and keeps open sub-task
     ).url;
   });
   await page.goto("/tasks/completed");
-  await page.getByRole("button", { name: "Home", exact: true }).click();
+  await page.getByLabel("Filter by project", { exact: true }).selectOption({ label: "Home" });
   const remove = page.getByRole("button", { name: "Delete completed tasks", exact: true });
   await remove.click();
   const confirm = page.getByRole("alertdialog", { name: "Delete 3 completed tasks?", exact: true });
@@ -550,7 +555,14 @@ test.describe("touch targets and selection", () => {
     expect(await row.evaluate((element) => getComputedStyle(element, "::before").content)).toBe(
       "none",
     );
-    expect(await row.evaluate((element) => getComputedStyle(element).boxShadow)).toBe("none");
+    // The tint reaches 8px past the row on both sides, in the row's own colour and nothing else.
+    const tint = await row.evaluate((element) => {
+      const { backgroundColor, boxShadow } = getComputedStyle(element);
+      return { backgroundColor, boxShadow };
+    });
+    expect(tint.boxShadow).toBe(
+      `${tint.backgroundColor} -8px 0px 0px 0px, ${tint.backgroundColor} 8px 0px 0px 0px`,
+    );
     await row.screenshot({ path: testInfo.outputPath("selected-row.png") });
   });
 });

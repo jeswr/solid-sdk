@@ -190,6 +190,14 @@
 .tsk-detail-pair > button {
   width: 100%;
   min-width: 0;
+  padding-inline: 10px 8px;
+  gap: 4px;
+}
+.tsk-detail-pair > button > span {
+  display: block;
+  overflow: hidden;
+  text-align: start;
+  text-overflow: ellipsis;
 }
 /* The label beside it is part of the target, so the switch keeps its shape on touch screens. */
 .tsk-detail [data-slot="switch"] {
@@ -208,6 +216,18 @@
   align-items: center;
   min-height: 36px;
   font-size: var(--text-sm);
+}
+/* The switch, its label, a time and Repeat share one line of the 230px column. */
+.tsk-detail-inline:has(> .tsk-detail-time) {
+  gap: 6px;
+}
+.tsk-detail-inline:has(> .tsk-detail-time) > button:last-of-type {
+  padding-inline: 6px;
+}
+.tsk-detail-time {
+  color: var(--foreground-muted);
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
 }
 .tsk-detail-stack {
   display: flex;
@@ -228,14 +248,6 @@
   flex-wrap: wrap;
   justify-content: flex-start;
 }
-.tsk-detail-label-create {
-  flex-wrap: nowrap;
-  gap: 4px;
-}
-.tsk-detail-label-create > button {
-  flex: none;
-  padding-inline: 4px;
-}
 .tsk-detail-inline > input {
   flex: 1;
   min-width: 0;
@@ -252,16 +264,6 @@
 .tsk-detail-date input {
   min-width: 0;
   width: 100%;
-}
-.tsk-detail .tsk-detail-label-create > input {
-  min-height: 32px;
-  padding: 4px 8px;
-  border-color: transparent;
-  background: transparent;
-  font-size: var(--text-sm);
-}
-.tsk-detail .tsk-detail-label-create > input:is(:hover, :focus) {
-  border-color: var(--input);
 }
 .tsk-detail-date .suite-date-field > label,
 .tsk-detail-date .suite-date-note {
@@ -338,8 +340,7 @@
 }
 @media (pointer: coarse) {
   .tsk-detail-property > span,
-  .tsk-detail-inline > label,
-  .tsk-detail .tsk-detail-label-create > input {
+  .tsk-detail-inline > label {
     min-height: 44px;
   }
 }

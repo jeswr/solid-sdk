@@ -516,10 +516,16 @@ describe("Completed", () => {
     expect(
       [...host.querySelectorAll("h2")].filter((heading) => heading.textContent === "Today"),
     ).toHaveLength(1);
-    await click(button("Home", host));
+    const projects = [...host.querySelectorAll("select")][1] as HTMLSelectElement;
+    const choose = (value: string) =>
+      act(() => {
+        projects.value = value;
+        projects.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+    await choose(home.url);
     expect(titles(host)).toEqual(["Home complete"]);
     expect(host.textContent).not.toContain("Show more");
-    await click(button("All projects", host));
+    await choose("");
     expect(titles(host)).toHaveLength(50);
   });
 

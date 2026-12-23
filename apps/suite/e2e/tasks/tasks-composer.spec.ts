@@ -114,13 +114,13 @@ test("scenario 1: parses quick add, creates Home and its label before saving, th
   expect(label?.id).toBe(`${home}#label-bills`);
   expect(task?.types.has(label?.id ?? "missing")).toBe(true);
   expect(await readTasks(page)).toHaveLength(0);
-  // An empty list shows no number.
-  await expect(page.locator(".suite-sidebar-slot").locator('a[href="/tasks/inbox"]')).toHaveText(
-    "Inbox",
-  );
-  await expect(
-    page.locator(".suite-sidebar-slot").locator(`a[href="/tasks/p/${encodeRef(home)}"]`),
-  ).toContainText("1");
+  // The desktop sidebar stays beside the composer; on a phone it is a closed drawer.
+  if ((page.viewportSize()?.width ?? 1280) >= 1024) {
+    const side = page.locator(".suite-sidebar-slot");
+    // An empty list shows no number.
+    await expect(side.locator('a[href="/tasks/inbox"]')).toHaveText("Inbox");
+    await expect(side.locator(`a[href="/tasks/p/${encodeRef(home)}"]`)).toContainText("1");
+  }
   await input.fill("Buy milk today p1");
   await input.press("Enter");
   await expect(input).toHaveValue("");
@@ -243,13 +243,16 @@ test("sidebar and shell create keep the current view; a small paste saves withou
     page.getByRole("heading", { name: "Nothing completed yet", exact: true }),
   ).toBeVisible();
   if ((page.viewportSize()?.width ?? 1280) < 1024)
-    await page.getByRole("button", { name: "Open navigation", exact: true }).click();
+    await page.getByRole("button", { name: "Toggle sidebar", exact: true }).click();
   const nav = page.getByRole("navigation", { name: "Tasks", exact: true });
   await nav.getByRole("button", { name: "Add task", exact: true }).click();
   const input = page.getByPlaceholder(placeholder);
   await expect(input).toBeFocused();
   await expect(page).toHaveURL("/tasks/completed");
   await input.press("Escape");
+  // On a phone the composer opened over the drawer, which is still there.
+  if ((page.viewportSize()?.width ?? 1280) < 1024)
+    await page.getByRole("button", { name: "Close tasks navigation", exact: true }).click();
   await page.keyboard.press("c");
   await expect(input).toBeFocused();
   await input.fill("Manual labels");

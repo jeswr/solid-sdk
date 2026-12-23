@@ -125,11 +125,10 @@ export function TaskAttachments({ stored }: { stored: StoredTask }) {
           </div>
         </form>
       ) : (
-        <Button
+        <button
           ref={trigger}
           type="button"
-          variant="ghost"
-          size="sm"
+          className="tsk-ghost"
           disabled={!stored.etag}
           onClick={() => {
             setAdding(true);
@@ -138,7 +137,7 @@ export function TaskAttachments({ stored }: { stored: StoredTask }) {
         >
           <Plus size={16} aria-hidden="true" />
           Add attachment
-        </Button>
+        </button>
       )}
     </section>
   );

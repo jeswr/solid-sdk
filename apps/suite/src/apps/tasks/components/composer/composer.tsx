@@ -37,7 +37,7 @@ import {
   toast,
 } from "@jeswr/suite-ui";
 import { Bell, Flag, FolderPlus, Mic, Repeat2, Square, Tag, X } from "lucide-react";
-import { type ReactNode, useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
+import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import {
   applyControls,
   type ComposeOverrides,
@@ -64,17 +64,12 @@ import type { StoredProject, StoredTask } from "../../lib/model/store";
 import { offerNotificationPermission } from "../../state/reminders";
 import { draftKey, readDraft, useKeepDraft, writeDraft } from "../../state/session-draft";
 import { useTasks } from "../../state/tasks-context";
+import { usePhone } from "../../state/use-phone";
 import { DueControl } from "./due-control";
 import { TitleField } from "./title-field";
 import { useDictation } from "./use-dictation";
 
 export const TASK_PLACEHOLDER = "Add a task… e.g. Pay rent Friday 5pm p2";
-const mediaQuery = "(max-width: 767px)";
-function subscribeMobile(callback: () => void) {
-  const media = matchMedia(mediaQuery);
-  media.addEventListener("change", callback);
-  return () => media.removeEventListener("change", callback);
-}
 type TaskSave = () => Promise<{ task: StoredTask; project: StoredProject } | undefined>;
 interface PasteBatch {
   entries: PasteEntry[];
@@ -106,11 +101,7 @@ export function Composer({
   labels?: string[] | undefined;
 }) {
   const { cache, projects, webId } = useTasks();
-  const mobile = useSyncExternalStore(
-    subscribeMobile,
-    () => matchMedia(mediaQuery).matches,
-    () => false,
-  );
+  const mobile = usePhone();
   const [now, setNow] = useState(() => new Date());
   const [defaults] = useState<ComposeContext["defaults"]>(() => ({
     projectUrl: project.url,

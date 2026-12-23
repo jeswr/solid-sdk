@@ -14,6 +14,7 @@ import { BulkToolbar } from "../bulk-toolbar";
 import { LabelFilterBar } from "../label-filter-bar";
 import { TaskList } from "../task-list";
 import { NoTaskMatches } from "../view-search";
+import { ViewToolsSlot } from "../view-tools";
 import { ProjectError } from "./project-error";
 /** Shared state handling; smart-view bodies stay in their own replaceable files. */
 export function CrossProjectView({
@@ -69,6 +70,7 @@ export function CrossProjectView({
             </span>
           )}
           {actions}
+          <ViewToolsSlot />
         </div>
         {subtitle && <p className="tsk-date-subtitle">{subtitle}</p>}
       </header>

@@ -106,8 +106,9 @@ test("sub-task progress, properties, exact RDF and focus return", async ({ page 
   const due = detail.getByRole("textbox", { name: "Due date", exact: true });
   await due.fill("3 November 2027 5pm");
   await due.press("Tab");
-  await detail.getByRole("textbox", { name: "New label name", exact: true }).fill("garden");
-  await detail.getByRole("button", { name: "Create label", exact: true }).click();
+  const labels = detail.getByRole("combobox", { name: "Labels", exact: true });
+  await labels.fill("garden");
+  await labels.press("Enter");
   await expect(detail.getByRole("button", { name: "Remove garden", exact: true })).toBeVisible();
   await detail.getByRole("button", { name: "Add reminder", exact: true }).click();
   await page.getByRole("button", { name: "1 hour before", exact: true }).click();

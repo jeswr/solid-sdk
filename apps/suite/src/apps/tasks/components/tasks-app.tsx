@@ -4,7 +4,6 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import { Button, ErrorState, LoadingSkeleton, Toaster } from "@jeswr/suite-ui";
-import { OnlineGate } from "@jeswr/suite-ui/sync";
 import { Plus } from "lucide-react";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
@@ -17,14 +16,12 @@ import {
   useRef,
   useState,
 } from "react";
-import { TemplateLauncher } from "@/components/templates/template-picker";
 import { decodeRef, encodeRef } from "@/lib/refs";
 import { useRouteParams, useRoutePathname } from "@/lib/route-params";
 import { PodSessionProvider, usePodSessionState } from "@/lib/session/pod-session";
 import { AppFrame, AppSessionGuard } from "@/shell/app-frame";
 import { useCreateIntent } from "../../../shell/create-intent";
 import { characterShortcutsEnabled } from "../../../shell/lib/shortcut-settings";
-import { useNeedsConnection } from "../../../shell/sync/requires-online";
 import { parseQuickAdd } from "../lib/compose/quick-add";
 import { isIssuesProject } from "../lib/issues/model";
 import { IssuesTaskStore } from "../lib/issues/store";
@@ -41,23 +38,14 @@ import { Composer } from "./composer/composer";
 import { TaskDetail } from "./detail/task-detail";
 import { TasksDnd } from "./dnd/tasks-dnd";
 import "./detail/detail.css";
-import { ShareProject } from "./share-project";
 import { TasksShortcutHelp } from "./shortcut-help";
 import { TasksSidebar } from "./sidebar";
-import { SortMenu } from "./sort-menu";
-import { ViewSearchField } from "./view-search";
-import { ViewToggle } from "./view-toggle";
+import { ViewTools, ViewToolsContext } from "./view-tools";
 
 function TasksChrome({ children }: { children: ReactNode }) {
   const tasks = useTasks();
-  const connection = useNeedsConnection();
   const { dispatch } = useTasksPreferences();
-  const [sharing, setSharing] = useState(false);
   const pathname = useRoutePathname();
-  const projectList = pathname === "/tasks/inbox" || /^\/tasks\/p\/[^/]+$/.test(pathname);
-  const supportsSort =
-    projectList ||
-    /^\/tasks\/(today|upcoming|completed|l\/[^/]+|filters(?:\/[^/]+)?)$/.test(pathname);
   const params = useSearchParams();
   const listRef = useRouteParams<{ ref: string }>("/tasks/p/[ref]")?.ref;
   const boardRef = useRouteParams<{ ref: string }>("/tasks/p/[ref]/board")?.ref;
@@ -283,33 +271,10 @@ function TasksChrome({ children }: { children: ReactNode }) {
         app="tasks"
         flush
         sidebar={<TasksSidebar />}
-        actions={
-          <>
-            <TemplateLauncher app="tasks" />
-            {activeProject && tasks.sharingAvailable && (
-              <OnlineGate online={!connection.disabled} reason="Sharing needs a connection">
-                <Button variant="outline" onClick={() => setSharing(true)}>
-                  Share
-                </Button>
-              </OnlineGate>
-            )}
-            {(supportsSort || boardRef) && <ViewSearchField />}
-            {supportsSort && <SortMenu viewId={pathname} crossProject={!projectList} />}
-            {projectUrl && (
-              <ViewToggle
-                projectUrl={projectUrl}
-                mode={pathname.endsWith("/board") ? "board" : "list"}
-              />
-            )}
-          </>
-        }
         details={details}
         detailsReturnFocus={detailsReturnFocus}
         onDetailsClose={closeDetails}
       >
-        {sharing && activeProject && (
-          <ShareProject project={activeProject} onClose={() => setSharing(false)} />
-        )}
         {quickAdd && inbox && (
           <Composer
             modal
@@ -360,7 +325,9 @@ function TasksChrome({ children }: { children: ReactNode }) {
               <ErrorState error={classifyError(tasks.error)} actions={{ retry: tasks.retry }} />
             </div>
           ) : (
-            children
+            <ViewToolsContext value={<ViewTools project={activeProject} projectUrl={projectUrl} />}>
+              {children}
+            </ViewToolsContext>
           )}
         </div>
       </AppFrame>

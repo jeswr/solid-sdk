@@ -345,6 +345,15 @@
   border-bottom: 1px solid var(--border);
   margin-bottom: 4px;
 }
+/* The arrow lines up with the circles, and the name with the titles. */
+.tsk-section-header > button[aria-expanded]:first-of-type {
+  margin-inline: -8px -4px;
+}
+@media (pointer: coarse) {
+  .tsk-section-header > button[aria-expanded]:first-of-type {
+    margin-inline: -12px -8px;
+  }
+}
 .tsk-section-header .suite-field {
   flex: 1;
   min-width: 0;
@@ -364,11 +373,13 @@
 }
 /* The tint reaches past the row on both sides, so its circle can line up with the headings. */
 .tsk-row:hover,
-.tsk-row:focus-within {
-  background: var(--surface-2);
+.tsk-row:focus-within,
+.tsk-row[aria-selected="true"] {
+  --tsk-row-tint: var(--surface-2);
+  background: var(--tsk-row-tint);
   box-shadow:
-    -8px 0 0 var(--surface-2),
-    8px 0 0 var(--surface-2);
+    -8px 0 0 var(--tsk-row-tint),
+    8px 0 0 var(--tsk-row-tint);
 }
 .tsk-check-target {
   display: grid;
@@ -861,7 +872,7 @@
 }
 
 .tsk-row[aria-selected="true"] {
-  background: var(--primary-soft);
+  --tsk-row-tint: var(--primary-soft);
 }
 .tsk-inline-title {
   width: 100%;
@@ -955,9 +966,18 @@ button.tsk-due:hover {
 }
 
 .tsk-assignee-avatar {
-  width: 20px;
-  height: 20px;
-  font-size: var(--text-xs);
+  width: 22px;
+  height: 22px;
+}
+.tsk-card .tsk-assignee-avatar {
+  margin-inline-start: auto;
+}
+.tsk-assignee-avatar > [data-slot="avatar-fallback"] {
+  background: var(--surface-3);
+  color: var(--foreground);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
 }
 /* AUTHORED-BY Claude Opus 5.5: in-view filter */
 .tsk-view-search {
@@ -965,6 +985,66 @@ button.tsk-due:hover {
   align-items: center;
   gap: 4px;
   width: min(240px, 50vw);
+}
+/* The field has its own clear button. */
+.tsk-view-search input::-webkit-search-cancel-button {
+  display: none;
+}
+
+/* AUTHORED-BY Claude Opus 5.6: a view's controls, beside its heading. */
+.tsk-heading-line > h1 {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.tsk-heading-line > .tsk-label-actions {
+  order: 1;
+}
+/* The title wraps beside the controls instead of pushing them down. */
+.tsk-heading-line:has(> .tsk-view-tools):not(:has(> .tsk-label-actions, .tsk-view-search)) {
+  flex-wrap: nowrap;
+}
+.tsk-view-tools {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  min-height: 40px;
+  margin-inline-start: auto;
+}
+.tsk-view-tools > .tsk-view-toggle {
+  margin-inline: 4px;
+}
+@media (max-width: 767px) {
+  .tsk-view-tools {
+    gap: 0;
+    margin-inline-end: -10px;
+  }
+  .tsk-view-tools > button {
+    min-width: 44px;
+    min-height: 44px;
+    padding-inline: 0;
+  }
+  .tsk-tool-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  /* A label's own actions go under its name. */
+  .tsk-heading-line > .tsk-label-actions {
+    flex-basis: 100%;
+    margin-inline: -10px 0;
+  }
+  /* An open filter takes a line of its own, under the heading. */
+  .tsk-view-tools:has(.tsk-view-search) {
+    flex-basis: 100%;
+    margin-inline-end: 0;
+  }
+  .tsk-view-tools > .tsk-view-search {
+    flex: 1;
+    width: auto;
+  }
 }
 
 /* AUTHORED-BY Claude Opus 5.6: the phone's add button, above the tab bar. */

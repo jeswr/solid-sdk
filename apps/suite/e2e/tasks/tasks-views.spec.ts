@@ -371,11 +371,12 @@ test("scenario 7: one union label with count 2; groups and confirmed rename in b
       .getByRole("link", { name: "Home bill", exact: true }),
   ).toBeVisible();
   if ((page.viewportSize()?.width ?? 1280) < 1024)
-    await page.getByRole("button", { name: "Open navigation", exact: true }).click();
+    await page.getByRole("button", { name: "Toggle sidebar", exact: true }).click();
   const nav = page.getByRole("navigation", { name: "Tasks", exact: true });
   await expect(nav.locator('a[href="/tasks/l/bills"]')).toHaveCount(1);
   await expect(nav.locator('a[href="/tasks/l/bills"] .tsk-count')).toHaveText("2");
-  if ((page.viewportSize()?.width ?? 1280) < 1024) await page.keyboard.press("Escape");
+  if ((page.viewportSize()?.width ?? 1280) < 1024)
+    await page.getByRole("button", { name: "Close tasks navigation", exact: true }).click();
   await accessible(page);
   await page
     .locator(".tsk-label-actions")

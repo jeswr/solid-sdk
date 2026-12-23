@@ -36,8 +36,10 @@ vi.mock("@jeswr/suite-ui", async (original) => ({
 }));
 
 import { TasksApp } from "../../src/apps/tasks/components/tasks-app";
+import { ViewToolsSlot } from "../../src/apps/tasks/components/view-tools";
 
 beforeEach(async () => {
+  vi.stubGlobal("matchMedia", window.matchMedia);
   search = "";
   replace.mockClear();
   localStorage.clear();
@@ -51,9 +53,10 @@ it.each([
   "/tasks/l/bills",
 ])("shows view options on %s", async (path) => {
   pathname = path;
-  const { host } = await mount(h(TasksApp, null, "View content"));
-  expect(host.querySelector(".tsk-sort")).not.toBeNull();
-  expect(host.querySelector("main")?.textContent).toBe("View content");
+  const { host } = await mount(h(TasksApp, null, h(ViewToolsSlot)));
+  expect(host.querySelector("main .tsk-sort")).not.toBeNull();
+  // The top bar stays the shell's own, so phones do not give it a second row.
+  expect(host.querySelector("header")?.textContent).toBe("");
 });
 
 it.each([
@@ -62,7 +65,7 @@ it.each([
 ])("keeps the saved sort control on %s", async (path) => {
   pathname = path;
   localStorage.setItem("suite.tasks.prefs", JSON.stringify({ sort: { [path]: "priority" } }));
-  const { host } = await mount(h(TasksApp, null, "View content"));
+  const { host } = await mount(h(TasksApp, null, h(ViewToolsSlot)));
   expect(host.querySelector(".tsk-sort")?.textContent).toBe("Sort: Priority");
 });
 
