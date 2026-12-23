@@ -1,0 +1,250 @@
+// AUTHORED-BY Claude Opus 5.6
+import { beforeEach, expect, it, vi } from "vitest";
+import { ChatClient, type Message, type Room } from "../src/apps/chat/lib/client";
+import type { ChatSession } from "../src/apps/chat/state/chat-context";
+import { createDemoPod } from "../src/lib/demo-pod/pod";
+import { encodeRef } from "../src/lib/refs";
+import { act, click, h, key, mount } from "./drive-ui-dom";
+
+const mocks = vi.hoisted(() => ({
+  session: undefined as unknown,
+  replace: vi.fn(),
+  push: vi.fn(),
+  params: new URLSearchParams(),
+}));
+vi.mock("next/navigation", () => ({
+  usePathname: () => "/chat",
+  useRouter: () => mocks,
+  useSearchParams: () => mocks.params,
+  useParams: () => ({}),
+}));
+vi.mock("@/lib/session/pod-session", () => ({
+  PodSessionProvider: ({ children }: { children: React.ReactNode }) => children,
+  usePodSessionState: () => ({ status: "ready", session: mocks.session }),
+}));
+const { ChatApp } = await import("../src/apps/chat/components/chat-app");
+const { RoomRoute } = await import("../src/apps/chat/components/room");
+const { reportRecipient } = await import("../src/apps/chat/components/safety");
+
+const ROOT = "https://alice.example/";
+const ME = `${ROOT}profile#me`;
+const BOB = `${ROOT}people/bob#me`;
+const CAROL = `${ROOT}people/carol#me`;
+let pod: ReturnType<typeof createDemoPod>;
+let me: ChatClient;
+let bob: ChatClient;
+beforeEach(async () => {
+  vi.restoreAllMocks();
+  localStorage.clear();
+  pod = createDemoPod({ root: ROOT });
+  me = new ChatClient(pod.fetch, ROOT, ME, pod.fetch, "Alice", false);
+  bob = new ChatClient(pod.fetch, ROOT, BOB, pod.fetch, "Bob", false);
+  mocks.session = {
+    mode: "solid",
+    fetch: pod.fetch,
+    publicFetch: pod.fetch,
+    storageUrl: ROOT,
+    webId: ME,
+    displayName: "Alice",
+    subscribe: pod.subscribe,
+  } as unknown as ChatSession;
+  await pod.fetch(`${ROOT}people/bob`, {
+    method: "PUT",
+    headers: { "content-type": "text/turtle" },
+    body: `<${BOB}> <http://xmlns.com/foaf/0.1/name> "Bob Fennick".`,
+  });
+});
+const open = (url: string) =>
+  mount(h(ChatApp, { children: h(RoomRoute, { reference: encodeRef(url) }) }));
+const button = (host: ParentNode, name: string | RegExp) => {
+  const found = [...host.querySelectorAll<HTMLElement>("button, [role=menuitem]")].find((node) => {
+    const text = (node.getAttribute("aria-label") ?? node.textContent ?? "").trim();
+    return typeof name === "string" ? text === name : name.test(text);
+  });
+  if (!found) throw new Error(`No button ${name} in ${host.textContent}`);
+  return found;
+};
+const article = (host: ParentNode, id: string) =>
+  [...host.querySelectorAll<HTMLElement>("article")].find(
+    (node) => node.dataset.messageId === id,
+  ) as HTMLElement;
+async function menu(host: ParentNode, id: string, item: string | RegExp) {
+  await key(button(article(host, id), "Message actions"), "Enter");
+  const chosen = await vi.waitFor(() =>
+    button(document.querySelector('[role="menu"]') as Element, item),
+  );
+  await key(chosen, "Enter");
+}
+const dialog = () =>
+  document.querySelector<HTMLElement>('[role="dialog"], [role="alertdialog"]') as HTMLElement;
+
+it("hides a blocked person's messages, shows one on request, and unblocks from the list", async () => {
+  const room = await me.createRoom({ name: "Club", members: [BOB] });
+  await me.send(room.url, "Welcome");
+  const rude = await bob.send(room.url, "Something rude");
+  const { host } = await open(room.url);
+  await vi.waitFor(() => expect(article(host, rude.id)?.textContent).toContain("Bob Fennick"));
+  await vi.waitFor(() =>
+    expect(host.querySelector(".chat-sidebar")?.textContent).toContain("rude"),
+  );
+  await menu(host, rude.id, "Block Bob Fennick");
+  await vi.waitFor(() => expect(dialog().textContent).toContain("Block Bob Fennick?"));
+  // What it does, and what it does not.
+  expect(dialog().textContent).toContain("They aren't told");
+  expect(dialog().textContent).toContain("can still read what you write");
+  await click(button(dialog(), "Block"));
+  await vi.waitFor(() =>
+    expect(article(host, rude.id).textContent).toBe("Message from someone you blockedShow"),
+  );
+  expect(article(host, rude.id).getAttribute("aria-label")).toContain("someone you blocked");
+  await vi.waitFor(() =>
+    expect(host.querySelector(".chat-sidebar")?.textContent).not.toContain("rude"),
+  );
+  // Kept in the pod, so another device has it too.
+  await vi.waitFor(async () =>
+    expect((await me.blockedPeople()).map(({ webId }) => webId)).toEqual([BOB]),
+  );
+  await click(button(article(host, rude.id), "Show"));
+  expect(article(host, rude.id).textContent).toContain("Something rude");
+  expect(document.activeElement).toBe(article(host, rude.id));
+  await click(button(article(host, rude.id), "Hide"));
+  expect(article(host, rude.id).textContent).not.toContain("rude");
+  expect(document.activeElement).toBe(article(host, rude.id));
+
+  await click(button(host, "Blocked people (1)"));
+  expect(dialog().textContent).toContain("Bob Fennick");
+  await click(button(dialog(), "Unblock Bob Fennick"));
+  await vi.waitFor(() => expect(dialog().textContent).toContain("You haven't blocked anyone"));
+  expect(await me.blockedPeople()).toEqual([]);
+  await vi.waitFor(() => expect(host.textContent).toContain("Something rude"));
+});
+
+it("leaves a direct conversation with a blocked person out of the list, and says so inside it", async () => {
+  const direct = await me.createDirect(BOB);
+  await bob.send(direct.url, "Answer me");
+  await me.saveBlocked(BOB, true);
+  const { host } = await open(direct.url);
+  await vi.waitFor(() => expect(host.textContent).toContain("Unblock them to write here"));
+  expect(host.querySelector("nav .chat-room-link")).toBeNull();
+  expect(host.querySelector("textarea")).toBeNull();
+  await click(button(host.querySelector(".chat-join") as Element, /^Unblock/));
+  await vi.waitFor(() => expect(host.querySelector("textarea")).not.toBeNull());
+  await vi.waitFor(() => expect(host.querySelector("nav .chat-room-link")).not.toBeNull());
+});
+
+it("hides a blocked person's invitations, offers to block from one, and says the name is unproven", async () => {
+  const room = "https://bob.example/chat/rooms/club/";
+  const actor = "https://bob.example/profile/card#me";
+  vi.spyOn(ChatClient.prototype, "invitations").mockResolvedValue({
+    invitations: [{ room, actor, verified: false }],
+    truncated: false,
+  } as never);
+  const own = await me.createRoom({ name: "Mine", members: [] });
+  const { host } = await open(own.url);
+  await vi.waitFor(() => expect(host.textContent).toContain("Room invitation"));
+  await click(button(host, "Block bob.example"));
+  expect(dialog().textContent).toContain("can't check who sent an invitation");
+  await click(button(dialog(), "Block"));
+  await vi.waitFor(() => expect(host.textContent).not.toContain("Room invitation"));
+});
+
+it("puts the list back when a block could not be saved", async () => {
+  const room = await me.createRoom({ name: "Club", members: [BOB] });
+  const sent = await bob.send(room.url, "Hello there");
+  const { host } = await open(room.url);
+  await vi.waitFor(() => expect(article(host, sent.id)?.textContent).toContain("Bob Fennick"));
+  vi.spyOn(ChatClient.prototype, "saveBlocked").mockRejectedValue(new TypeError("offline"));
+  await key(button(article(host, sent.id), "Bob Fennick"), "Enter");
+  await key(
+    await vi.waitFor(() => button(document.querySelector('[role="menu"]') as Element, "Block")),
+    "Enter",
+  );
+  await vi.waitFor(() => button(dialog(), "Block"));
+  await click(button(dialog(), "Block"));
+  await vi.waitFor(() => expect(article(host, sent.id).textContent).toContain("Hello there"));
+  expect(host.textContent).not.toContain("Blocked people");
+});
+
+it("offers, in your own room, to remove the person, block them and copy the report", async () => {
+  const room = await me.createRoom({ name: "Club", members: [BOB] });
+  const rude = await bob.send(room.url, "Something rude");
+  const send = vi.spyOn(ChatClient.prototype, "report");
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+  vi.stubGlobal("location", new URL("https://suite.example/"));
+  const { host } = await open(room.url);
+  await vi.waitFor(() => expect(article(host, rude.id)?.textContent).toContain("Bob Fennick"));
+  await menu(host, rude.id, "Report message");
+  await vi.waitFor(() =>
+    expect(dialog().textContent).toContain("You run this conversation, so there is nobody else"),
+  );
+  expect(dialog().textContent).toContain("Something rude");
+  await click(button(dialog(), "Copy report"));
+  const copied = writeText.mock.calls[0]?.[0] as string;
+  for (const words of ["Something rude", rude.id, "https://suite.example/chat/r/", "?message="])
+    expect(copied).toContain(words);
+  await click(button(dialog(), "Remove from room"));
+  await vi.waitFor(() =>
+    expect(dialog().textContent).toContain("Bob Fennick can no longer read or write here"),
+  );
+  expect((await me.room(room.url)).members).toEqual([ME]);
+  await click(dialog().querySelector('input[type="checkbox"]') as HTMLElement);
+  await click(button(dialog(), "Block and close"));
+  await vi.waitFor(() => expect(dialog()).toBeNull());
+  await vi.waitFor(() => expect(host.textContent).toContain("Message from someone you blocked"));
+  expect(send).not.toHaveBeenCalled();
+});
+
+it("sends a report to whoever runs the conversation, with a reason, and says if it failed", async () => {
+  // Carol runs the room and Bob wrote the message; Alice reads it.
+  const carol = new ChatClient(pod.fetch, ROOT, CAROL, pod.fetch, "Carol", false);
+  const room = await carol.createRoom({ name: "Rota", members: [BOB, ME] });
+  const rude = await bob.send(room.url, "Something rude");
+  const send = vi.spyOn(ChatClient.prototype, "report").mockResolvedValueOnce(false);
+  const { host } = await open(room.url);
+  await vi.waitFor(() => expect(article(host, rude.id)?.textContent).toContain("Bob Fennick"));
+  await menu(host, rude.id, "Report message");
+  await vi.waitFor(() => expect(dialog().textContent).toContain("who runs this conversation"));
+  expect(dialog().textContent).toContain("The makers of this app don't see it");
+  const submit = () => click(button(dialog(), "Send report"));
+  await submit();
+  expect(dialog().querySelector('[role="alert"]')?.textContent).toBe("Choose a reason.");
+  expect(send).not.toHaveBeenCalled();
+  await click(dialog().querySelectorAll('input[type="radio"]')[0] as HTMLElement);
+  await submit();
+  await vi.waitFor(() =>
+    expect(dialog().querySelector('[role="alert"]')?.textContent).toContain("Couldn't deliver"),
+  );
+  send.mockResolvedValueOnce(true);
+  await submit();
+  await vi.waitFor(() => expect(dialog().textContent).toContain("Report sent"));
+  expect(send.mock.calls[1]).toMatchObject([
+    CAROL,
+    {
+      roomName: "Rota",
+      reason: "abuse",
+      note: "",
+      message: { id: rude.id, author: BOB, content: "Something rude" },
+    },
+  ]);
+  await act(async () => button(dialog(), "Done").click());
+  await vi.waitFor(() => expect(dialog()).toBeNull());
+});
+
+it("knows whom a report can go to", () => {
+  const room = { url: `${ROOT}chat/rooms/a/`, creator: CAROL } as Room;
+  const message = { id: "x", author: BOB } as Message;
+  expect(reportRecipient(room, message, ME, true)).toEqual({ to: CAROL });
+  expect(reportRecipient(room, message, ME, false)).toEqual({ why: "demo" });
+  expect(reportRecipient(room, { ...message, author: CAROL }, ME, true)).toEqual({
+    why: "creator",
+  });
+  expect(reportRecipient(room, message, CAROL, true)).toEqual({ why: "own" });
+  // A room elsewhere that names the reader as its creator is not theirs to run.
+  expect(reportRecipient({ ...room, remote: true }, message, CAROL, true)).toEqual({
+    why: "unknown",
+  });
+  expect(reportRecipient({ ...room, creator: undefined }, message, ME, true)).toEqual({
+    why: "unknown",
+  });
+});

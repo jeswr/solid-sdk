@@ -263,14 +263,7 @@ function remoteResult(room: Room, reader: string): Room {
 /** The newest messages of a page from another pod that belong to the room, each bounded. */
 function remoteMessages(room: string, messages: readonly ChatMessage[]): ChatMessage[] {
   return messages
-    .filter((message) => {
-      try {
-        messageResource(room, message.id);
-        return true;
-      } catch {
-        return false;
-      }
-    })
+    .filter((message) => isWithinPodScope(roomContainer(room), message.id))
     .slice(-MAX_REMOTE_MESSAGES)
     .map(({ published, ...message }) => {
       const at = withinDay(message.id, published);

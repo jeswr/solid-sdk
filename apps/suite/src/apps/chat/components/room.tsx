@@ -218,9 +218,9 @@ export function RoomView({
 }) {
   const router = useRouter();
   const room = useRoom(url);
-  useRoomUpdates(url);
   const joined = useRooms();
   const messages = useMessages(url, room.data?.created);
+  useRoomUpdates(url, messages.data?.messages);
   const send = useSend(url);
   const actions = useChatActions();
   const { session, client, blocked, details, setDetails, setCurrentRoom } = useChat();

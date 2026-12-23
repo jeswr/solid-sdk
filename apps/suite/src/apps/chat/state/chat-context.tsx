@@ -444,27 +444,38 @@ const signature = (messages: readonly Message[]): string =>
  * another person writes, so its newest day is read every few seconds, and the whole view only
  * when that changed. A pod that does not answer is asked less often.
  */
-export function useRoomUpdates(url: string) {
+export function useRoomUpdates(url: string, shown: readonly Message[] | undefined) {
   const { client, session, invalidate } = useChat();
+  const onScreen = useRef(shown);
+  useLayoutEffect(() => {
+    onScreen.current = shown;
+  }, [shown]);
   const watched = session.mode !== "demo";
   useEffect(() => {
     if (!watched) return;
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
     let wait = ROOM_POLL_MS;
-    let seen: string | undefined;
+    // What the last refresh was for: a view that still differs after it is not asked again.
+    let asked: string | undefined;
     const look = async () => {
       if (document.visibilityState === "visible" && navigator.onLine !== false) {
         try {
+          const before = new Date();
           const { messages } = await client.messages(url, {
+            before,
             days: 1,
             signal: controller.signal,
             background: true,
           });
           const next = signature(messages);
           if (controller.signal.aborted) return;
-          if (seen !== undefined && seen !== next) invalidate();
-          seen = next;
+          const day = `/${before.toISOString().slice(0, 10).replaceAll("-", "/")}`;
+          const now = onScreen.current?.filter(({ id }) => id.includes(day));
+          if (now && signature(now) !== next && asked !== next) {
+            asked = next;
+            invalidate();
+          }
           wait = ROOM_POLL_MS;
         } catch {
           wait = Math.min(wait * 2, MAX_ROOM_POLL_MS);

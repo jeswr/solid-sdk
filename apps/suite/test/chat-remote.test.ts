@@ -205,13 +205,13 @@ it("keeps an oversized message short and a message dated ahead within its day", 
 it("leaves out messages that name a place outside the room, and counts them", async () => {
   grants.open(ROOM, { revoke });
   const [day] = new Date().toISOString().split("T");
-  const path = `${ROOM}${day?.replaceAll("-", "/")}/chat.ttl`;
+  const path = `${ROOM}${day?.replaceAll("-", "/")}.ttl`;
   // An older kind of room, where one document holds everybody's messages.
   hosts["https://alice.example"] = async (input) => {
     const url = String(input);
     const note = (id: string, text: string) =>
       `<${id}> a <https://www.w3.org/ns/activitystreams#Note>;
-         <http://rdfs.org/sioc/ns#content> "${text}"; <http://xmlns.com/foaf/0.1/maker> <${ALICE_ID}>;
+         <https://www.w3.org/ns/activitystreams#content> "${text}"; <http://xmlns.com/foaf/0.1/maker> <${ALICE_ID}>;
          <http://purl.org/dc/terms/created> "${day}T00:00:01Z"^^<http://www.w3.org/2001/XMLSchema#dateTime>.`;
     const body = url.endsWith("/index.ttl")
       ? `<#it> a <http://www.w3.org/ns/pim/meeting#LongChat>.`
