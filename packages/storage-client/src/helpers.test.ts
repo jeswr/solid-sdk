@@ -1,7 +1,7 @@
 // AUTHORED-BY Claude Opus 5.5
-import { describe, expect, test, vi } from "vitest";
+import { describe, expect, it, test, vi } from "vitest";
 import { StorageError } from "./errors.js";
-import { applyJsonPatch, retryOnConflict } from "./helpers.js";
+import { applyJsonPatch, discoveryScopedFetch, retryOnConflict } from "./helpers.js";
 
 const conflict = () =>
   new StorageError("precondition-failed", { url: "https://p/a", method: "PUT", status: 412 });
@@ -61,5 +61,40 @@ describe("retryOnConflict", () => {
 
   test("re-exports the JSON Patch applier", () => {
     expect(applyJsonPatch({}, [{ op: "add", path: "/a", value: 1 }])).toEqual({ a: 1 });
+  });
+});
+
+describe("discoveryScopedFetch", () => {
+  const root = "https://host.example/alice/";
+  const setup = () => {
+    const transport = vi.fn<typeof fetch>(async () => new Response("ok"));
+    return { transport, ...discoveryScopedFetch(root, transport) };
+  };
+
+  it("reads the server's description outside the pod's folder, without following redirects", async () => {
+    const { fetch, transport } = setup();
+    await fetch("https://host.example/.well-known/solid", { redirect: "follow" });
+    expect(transport).toHaveBeenCalledExactlyOnceWith("https://host.example/.well-known/solid", {
+      redirect: "manual",
+    });
+  });
+
+  it.each([
+    ["another origin", "https://evil.example/.well-known/solid", undefined],
+    ["a write", "https://host.example/bob/", { method: "PUT" }],
+    ["a probe", "https://host.example/bob/", { method: "HEAD" }],
+    ["a scheme-relative address", "//host.example/.well-known/solid", undefined],
+  ])("refuses %s outside the folder", async (_name, url, init) => {
+    const { fetch, transport } = setup();
+    await expect(fetch(url, init)).rejects.toThrow();
+    expect(transport).not.toHaveBeenCalled();
+  });
+
+  it("keeps every request inside the folder once discovery is over", async () => {
+    const { fetch, transport, confine } = setup();
+    confine();
+    await expect(fetch("https://host.example/.well-known/solid")).rejects.toThrow(/escapes/);
+    expect(transport).not.toHaveBeenCalled();
+    expect((await fetch(`${root}events/`)).ok).toBe(true);
   });
 });

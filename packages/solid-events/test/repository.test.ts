@@ -6,7 +6,7 @@ import { RdfFetchError } from "@jeswr/fetch-rdf";
 import { SsrfError } from "@jeswr/guarded-fetch";
 import { readContainerMembers } from "@jeswr/ldp-container";
 import { writeWac } from "@jeswr/pod-access";
-import { StorageError } from "@jeswr/storage-client";
+import { createPodClient, StorageError } from "@jeswr/storage-client";
 import { createSolidBackend } from "@jeswr/storage-client/solid";
 import { beforeEach, expect, it, vi } from "vitest";
 import { publishAccess, sealNewResource } from "../src/access.js";
@@ -677,6 +677,27 @@ it("requires the explicit demo header, retries adapter discovery and builds only
   expect(vi.mocked(createSolidBackend).mock.calls[1]?.[0]?.features?.accessControl).toMatchObject({
     evidence: "explicit-demo-fixture",
   });
+});
+// A pod kept under a path is described at the server's origin. Saving failed there unless another
+// part of the app had already read that description, because the pod-scoped fetch refused it.
+it("discovers a pod whose storage is described outside its own folder", async () => {
+  harness();
+  const description = `${ROOT}.well-known/solid`;
+  const transport = vi.fn<typeof globalThis.fetch>(async () => new Response("{}"));
+  let discovery: typeof globalThis.fetch | undefined;
+  vi.mocked(createPodClient).mockImplementation(async ({ fetch }) => {
+    discovery = fetch;
+    await fetch(description);
+    throw new Error("described");
+  });
+  const repository = createEventsRepository({
+    fetch: transport,
+    storageRoot: `${ROOT}alice/`,
+    owner: OWNER,
+  });
+  await expect(repository.create(eventData())).rejects.toThrow("described");
+  expect(transport.mock.calls.map(([url]) => url)).toEqual([description]);
+  await expect(discovery?.(description)).rejects.toThrow(/escapes/);
 });
 it("preserves container HEAD failures and requires a publishing version", async () => {
   const { repository, storage } = harness();

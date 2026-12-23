@@ -261,10 +261,12 @@ describe("Pod writer mutation guards", () => {
 
 describe("session private-destination checks", () => {
   const target = `${TEST_POD_ROOT}integrations/spotify/music.ttl`;
-  function checks(override: (url: string, init?: RequestInit) => Response | undefined) {
-    const pod = createMemoryPod();
+  function checks(
+    override: (url: string, init?: RequestInit) => Response | undefined,
+    transport: (url: string, init?: RequestInit) => Promise<Response> = createMemoryPod().fetch,
+  ) {
     const fetch = vi.fn<typeof globalThis.fetch>(
-      async (input, init) => override(String(input), init) ?? pod.fetch(input, init),
+      async (input, init) => override(String(input), init) ?? transport(String(input), init),
     );
     const { verifyPrivateDestination } = createSessionPrivateDestinationChecks({
       fetch,
@@ -279,6 +281,36 @@ describe("session private-destination checks", () => {
       (ok) => ok,
       () => false,
     );
+
+  // The check used to refuse every import into a pod kept under a path, because the description
+  // such a server publishes at its origin is outside the pod's folder.
+  it("accepts a pod whose storage is described at the server's origin", async () => {
+    const description = new URL("/.well-known/solid", TEST_POD_ROOT).href;
+    const outside: string[] = [];
+    const memory = createMemoryPod();
+    const { verify } = checks(
+      (url, init) => {
+        if (!url.startsWith(TEST_POD_ROOT)) outside.push(`${init?.method ?? "GET"} ${url}`);
+        if (url === description)
+          return new Response(JSON.stringify({ "@id": description }), {
+            headers: { "content-type": "application/ld+json" },
+          });
+        return undefined;
+      },
+      async (url, init) => {
+        const response = await memory.fetch(url, init);
+        if (url !== TEST_POD_ROOT) return response;
+        const headers = new Headers(response.headers);
+        headers.append(
+          "link",
+          `<${description}>; rel="http://www.w3.org/ns/solid/terms#storageDescription"`,
+        );
+        return new Response(init?.method === "HEAD" ? null : response.body, { headers });
+      },
+    );
+    expect(await verify(target)).toBe(true);
+    expect(outside).toEqual([`GET ${description}`]);
+  });
 
   it("does not treat an unreachable storage root as a legacy WAC pod", async () => {
     const { verify, mutations } = checks((url) => {

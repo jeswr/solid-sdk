@@ -1,6 +1,7 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6.1-Sol
 /** Helpers for exact creation, ETag conflicts (ADR-003 §3) and JSON Patch (RFC 6902). */
+import { createPodScopedFetch, isWithinPodScope } from "@jeswr/guarded-fetch";
 import { StorageError } from "./errors.js";
 import { scoped } from "./http.js";
 import { isTrashEndpoint } from "./services.js";
@@ -32,6 +33,37 @@ export function isExactChildUrl(parent: string, url: string): boolean {
   } catch {
     return false;
   }
+}
+
+/**
+ * The fetch for `createPodClient` when everything else must stay inside the pod's folder.
+ *
+ * A server that keeps each pod under a path (`https://host/alice/`) describes its storage at the
+ * origin (`https://host/.well-known/solid`), which a pod-scoped fetch refuses. Until `confine` is
+ * called, a GET that leaves the folder but not the origin goes through without following
+ * redirects. Call `confine` as soon as discovery settles: every later request, whatever its
+ * method, must be inside the folder.
+ */
+export function discoveryScopedFetch(
+  root: string,
+  transport: typeof globalThis.fetch,
+): { fetch: typeof globalThis.fetch; confine: () => void } {
+  const scopedFetch = createPodScopedFetch(root, { fetch: transport });
+  const { origin } = new URL(root);
+  let discovering = true;
+  return {
+    fetch: (input, init) =>
+      discovering &&
+      typeof input === "string" &&
+      (init?.method ?? "GET") === "GET" &&
+      isWithinPodScope(`${origin}/`, input) &&
+      !isWithinPodScope(root, input)
+        ? transport(input, { ...init, redirect: "manual" })
+        : scopedFetch(input, init),
+    confine: () => {
+      discovering = false;
+    },
+  };
 }
 
 /**
