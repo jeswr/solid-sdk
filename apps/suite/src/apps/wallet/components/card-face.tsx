@@ -42,8 +42,7 @@ export function CardIcon({ type, size = 20 }: { type: CardType; size?: number })
 /** Colour of a card's face or picker tile. Every shade keeps white text at AA contrast. */
 export function cardColour(type: CardType): CSSProperties {
   return {
-    "--card-hue": type.hue ?? 240,
-    "--card-chroma": type.hue === undefined ? 0.02 : 0.1,
+    "--card-colour": type.colour ? `var(--app-${type.colour})` : "var(--foreground-muted)",
   } as CSSProperties;
 }
 /** The coloured face of a card, shared by the list and the open card. */

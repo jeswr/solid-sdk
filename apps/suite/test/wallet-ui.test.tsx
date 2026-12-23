@@ -241,7 +241,7 @@ it("holds a membership up as a barcode, and says when a number can't be one", as
     "Barcode for GYM108",
   );
   // White whatever the theme, or a reader can't see the bars.
-  expect(dialog().querySelector("svg rect")?.getAttribute("fill")).toBe("#fff");
+  expect(dialog().querySelector("svg rect")?.getAttribute("fill")).toBe("white");
   expect(dialog().textContent).toContain("GYM 108");
   await press("Done");
   await press("Show the barcode for Café");

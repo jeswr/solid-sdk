@@ -48,12 +48,12 @@ export function Barcode({ code }: { code: Extract<Encoded, { ok: true }> }) {
         shapeRendering="crispEdges"
         {...size}
       >
-        <rect width="100%" height="100%" fill="#fff" />
+        <rect width="100%" height="100%" fill="white" />
         {code.bars.map(({ x, width }) =>
           fit.turned ? (
-            <rect key={x} x={0} y={x} width={100} height={width} fill="#000" />
+            <rect key={x} x={0} y={x} width={100} height={width} fill="black" />
           ) : (
-            <rect key={x} x={x} y={0} width={width} height={100} fill="#000" />
+            <rect key={x} x={x} y={0} width={width} height={100} fill="black" />
           ),
         )}
       </svg>

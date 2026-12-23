@@ -106,7 +106,8 @@ test("holds a membership up as a barcode, and the back button closes an open car
   await expect(show.getByRole("img", { name: "Barcode for DEMO-GYM-108" })).toBeVisible();
   await expect(show).toContainText("DEMO-GYM-108");
   // Black on white in dark mode too, or a reader can't see it.
-  await expect(show).toHaveCSS("background-color", "rgb(255, 255, 255)");
+  const paper = await show.evaluate((element) => getComputedStyle(element).backgroundColor);
+  expect(paper.match(/\d+/g)?.map(Number)).toEqual([255, 255, 255]);
   const fits = await show.evaluate((element) => {
     const code = element.querySelector("svg")?.getBoundingClientRect();
     return (

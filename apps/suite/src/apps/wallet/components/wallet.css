@@ -146,6 +146,16 @@
   position: relative;
   min-width: 0;
 }
+/* An app colour, darkened until white text reads on it. Dark mode's are lighter to begin with. */
+.wallet-face,
+.wallet-picker-icon {
+  --card-top: 96%;
+  --card-foot: 72%;
+}
+:is(.dark .wallet-face, .dark .wallet-picker-icon) {
+  --card-top: 64%;
+  --card-foot: 47%;
+}
 .wallet-face {
   position: relative;
   isolation: isolate;
@@ -154,16 +164,16 @@
   flex-direction: column;
   padding: var(--space-4) var(--space-5);
   border-radius: 14px;
-  color: #fff;
+  color: white;
   background: linear-gradient(
     140deg,
-    oklch(0.49 var(--card-chroma) var(--card-hue)),
-    oklch(0.36 var(--card-chroma) var(--card-hue))
+    color-mix(in oklab, var(--card-colour) var(--card-top), black),
+    color-mix(in oklab, var(--card-colour) var(--card-foot), black)
   );
   box-shadow:
-    inset 0 0 0 1px rgb(255 255 255 / 0.14),
-    0 1px 2px rgb(0 0 0 / 0.18),
-    0 6px 16px -6px rgb(0 0 0 / 0.3);
+    inset 0 0 0 1px color-mix(in srgb, white 14%, transparent),
+    0 1px 2px color-mix(in srgb, black 18%, transparent),
+    0 6px 16px -6px color-mix(in srgb, black 30%, transparent);
 }
 .wallet-face[data-size="list"] {
   height: 100%;
@@ -199,13 +209,13 @@
 .wallet-face-top button {
   position: relative;
   z-index: 2;
-  color: #fff;
+  color: white;
   margin: -0.4rem -0.75rem -0.4rem 0;
   min-width: 2.75rem;
   min-height: 2.75rem;
 }
 .wallet-face-top button:hover {
-  background: rgb(255 255 255 / 0.16);
+  background: color-mix(in srgb, white 16%, transparent);
 }
 .wallet-card h2 {
   margin: var(--space-4) 0 0;
@@ -248,13 +258,13 @@
   padding: 0.15rem 0.6rem;
   margin-left: -0.1rem;
   border-radius: var(--radius-full);
-  background: #fff3d1;
-  color: #3d2a00;
+  background: color-mix(in oklab, var(--warning) 22%, white);
+  color: color-mix(in oklab, var(--warning) 32%, black);
   font-weight: 650;
 }
 .wallet-face [data-alert="expired"] {
-  background: #ffe3df;
-  color: #7a1108;
+  background: color-mix(in oklab, var(--destructive) 14%, white);
+  color: color-mix(in oklab, var(--destructive) 55%, black);
 }
 .wallet-scan {
   position: relative;
@@ -266,13 +276,13 @@
   padding: 0 var(--space-3);
   margin: 0 -0.5rem -0.25rem 0;
   border-radius: var(--radius-full);
-  background: #fff;
-  color: #1b1b1f;
+  background: white;
+  color: color-mix(in oklab, black 88%, white);
   font-weight: 600;
   cursor: pointer;
 }
 .wallet-scan:hover {
-  background: #ececf0;
+  background: color-mix(in oklab, black 8%, white);
 }
 .wallet-sample {
   margin-top: var(--space-6);
@@ -480,8 +490,8 @@
   width: 2.5rem;
   height: 2.5rem;
   border-radius: var(--radius-lg);
-  color: #fff;
-  background: oklch(0.46 var(--card-chroma) var(--card-hue));
+  color: white;
+  background: color-mix(in oklab, var(--card-colour) var(--card-top), black);
 }
 .wallet-empty {
   max-width: 48rem;
@@ -612,8 +622,8 @@ body > .wallet-show[data-slot="dialog-content"] {
   padding: max(1rem, env(safe-area-inset-top)) 0 max(1rem, env(safe-area-inset-bottom));
   border: 0;
   border-radius: 0;
-  background: #fff;
-  color: #000;
+  background: white;
+  color: black;
   overflow-y: auto;
 }
 .wallet-show header {
@@ -629,13 +639,13 @@ body > .wallet-show[data-slot="dialog-content"] {
 }
 .wallet-show [data-slot="dialog-description"] {
   font-size: 1rem;
-  color: #333;
+  color: color-mix(in oklab, black 78%, white);
 }
 .wallet-show header [data-slot="button"] {
   min-height: 2.75rem;
-  background: #fff;
-  color: #000;
-  border-color: #000;
+  background: white;
+  color: black;
+  border-color: black;
 }
 .wallet-show-body {
   flex: 1;
@@ -672,7 +682,7 @@ body > .wallet-show[data-slot="dialog-content"] {
 }
 .wallet-show dt {
   font-size: 0.9rem;
-  color: #444;
+  color: color-mix(in oklab, black 72%, white);
 }
 .wallet-show dd {
   margin: 0;
@@ -680,7 +690,7 @@ body > .wallet-show[data-slot="dialog-content"] {
   font-weight: 600;
 }
 .wallet-show [data-alert="true"] dd {
-  color: #a01000;
+  color: color-mix(in oklab, var(--destructive) 70%, black);
 }
 .wallet-show-body > img {
   max-width: min(100% - 2rem, 40rem);
@@ -690,7 +700,7 @@ body > .wallet-show[data-slot="dialog-content"] {
 .wallet-show-note {
   max-width: 34rem;
   padding: 0 var(--space-4);
-  color: #444;
+  color: color-mix(in oklab, black 72%, white);
   font-size: 0.9rem;
 }
 
@@ -709,7 +719,7 @@ body > .wallet-show[data-slot="dialog-content"] {
   background: var(--surface);
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-lg);
-  box-shadow: 0 6px 20px rgb(0 0 0 / 0.2);
+  box-shadow: 0 6px 20px color-mix(in srgb, black 20%, transparent);
 }
 .wallet-page :focus-visible,
 .wallet-dialog :focus-visible,
@@ -718,14 +728,14 @@ body > .wallet-show[data-slot="dialog-content"] {
   outline-offset: 2px;
 }
 .wallet-face :focus-visible {
-  outline-color: #fff;
+  outline-color: white;
   outline-offset: -4px;
 }
 .wallet-card-open:focus-visible {
   outline: none;
 }
 .wallet-card-open:focus-visible::after {
-  outline: 3px solid #fff;
+  outline: 3px solid white;
   outline-offset: -6px;
 }
 
