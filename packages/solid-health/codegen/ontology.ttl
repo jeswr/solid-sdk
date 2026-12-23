@@ -1,0 +1,135 @@
+# Made by @jeswr/concord-models from https://jeswr.org/ns/profiles/health 1.0.0, without its rule classes. Do not edit.
+@prefix owl: <http://www.w3.org/2002/07/owl#>.
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#>.
+
+<https://jeswr.org/ns/profiles/health> a owl:Ontology;
+    owl:versionIRI <https://jeswr.org/ns/profiles/health/1.0.0>;
+    owl:versionInfo "1.0.0";
+    owl:priorVersion <https://jeswr.org/ns/profiles/health/0.1.0>;
+    owl:incompatibleWith <https://jeswr.org/ns/profiles/health/0.1.0>;
+    <http://purl.org/dc/terms/title> "Health readings"@en;
+    <http://purl.org/dc/terms/description> "Health readings a person brings into their Solid pod from a device or an app, such as heart rate, steps and sleep: what was measured, the value and its unit, when, and who it is about. The terms come from the Solid Health vocabulary and its core, OWL-Time, the QUDT units vocabulary, schema.org, Dublin Core and RDF Schema. This says which of them a file that follows this profile has, and in what form. The package that uses it also asks for a time zone and checks that the person is described in the same file."@en;
+    <http://purl.org/dc/terms/created> "2026-12-23"^^<http://www.w3.org/2001/XMLSchema#date>;
+    <http://purl.org/dc/terms/bibliographicCitation> "Health readings. Version 1.0.0. https://jeswr.org/ns/profiles/health";
+    <http://purl.org/dc/terms/issued> "2026-12-23"^^<http://www.w3.org/2001/XMLSchema#date>;
+    <http://purl.org/dc/terms/license> <https://creativecommons.org/licenses/by/4.0/>;
+    <http://purl.org/dc/terms/modified> "2026-12-23"^^<http://www.w3.org/2001/XMLSchema#date>;
+    <http://purl.org/dc/terms/type> <http://www.w3.org/ns/dx/prof/Profile>;
+    <http://purl.org/vocab/vann/preferredNamespacePrefix> "health";
+    <http://purl.org/vocab/vann/preferredNamespaceUri> "https://jeswr.org/ns/profiles/health#"^^<http://www.w3.org/2001/XMLSchema#anyURI>.
+<http://purl.org/dc/terms/title> a owl:AnnotationProperty.
+<http://purl.org/dc/terms/description> a owl:AnnotationProperty.
+<http://purl.org/dc/terms/created> a owl:AnnotationProperty.
+<http://purl.org/dc/terms/bibliographicCitation> a owl:AnnotationProperty.
+<http://purl.org/dc/terms/issued> a owl:AnnotationProperty.
+<http://purl.org/dc/terms/license> a owl:AnnotationProperty.
+<http://purl.org/dc/terms/modified> a owl:AnnotationProperty.
+<http://purl.org/dc/terms/type> a owl:AnnotationProperty.
+<http://purl.org/vocab/vann/preferredNamespacePrefix> a owl:AnnotationProperty.
+<http://purl.org/vocab/vann/preferredNamespaceUri> a owl:AnnotationProperty.
+<http://www.w3.org/2004/02/skos/core#Concept> a owl:Class.
+<http://www.w3.org/2004/02/skos/core#ConceptScheme> a owl:Class.
+<http://www.w3.org/2006/time#Instant> a owl:Class;
+    rdfs:label "Moment"@en;
+    rdfs:subClassOf <http://www.w3.org/2006/time#TemporalEntity>.
+<http://www.w3.org/2006/time#TemporalEntity> a owl:Class;
+    rdfs:label "Moment or period"@en.
+<https://jeswr.org/ns/core#Person> a owl:Class;
+    rdfs:label "Person"@en.
+<https://jeswr.org/ns/sectors/health#CodeableConcept> a owl:Class;
+    rdfs:label "Coded concept"@en.
+<https://jeswr.org/ns/core#inScheme> a owl:ObjectProperty;
+    rdfs:label "coding system"@en.
+<http://www.w3.org/2004/02/skos/core#inScheme> a owl:ObjectProperty.
+<https://jeswr.org/ns/profiles/health#InSchemeList> a <http://www.w3.org/2004/02/skos/core#ConceptScheme>, owl:NamedIndividual;
+    <http://purl.org/dc/terms/created> "2026-12-23"^^<http://www.w3.org/2001/XMLSchema#date>;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/health>;
+    <http://purl.org/dc/terms/provenance> "health-readings#1";
+    <http://www.w3.org/2004/02/skos/core#definition> "The published lists of codes that say what was measured."@en;
+    <http://www.w3.org/2004/02/skos/core#prefLabel> "coding systems"@en.
+<https://jeswr.org/ns/core#value> a owl:DatatypeProperty;
+    rdfs:label "code value"@en.
+<https://jeswr.org/ns/profiles/health#UnitCodeRange> a rdfs:Datatype;
+    <http://purl.org/dc/terms/created> "2026-12-23"^^<http://www.w3.org/2001/XMLSchema#date>;
+    rdfs:label "non-blank code"@en;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/health>;
+    <http://purl.org/dc/terms/provenance> "health-readings#1";
+    <http://www.w3.org/2004/02/skos/core#definition> "A code with at least one visible character."@en;
+    owl:equivalentClass [
+  a rdfs:Datatype;
+  owl:onDatatype <http://www.w3.org/2001/XMLSchema#string>;
+  owl:withRestrictions ([ <http://www.w3.org/2001/XMLSchema#minLength> "1"^^<http://www.w3.org/2001/XMLSchema#nonNegativeInteger> ] [ <http://www.w3.org/2001/XMLSchema#pattern> "[\\s\\S]*\\S[\\s\\S]*" ])
+].
+<http://www.w3.org/ns/shacl#targetClass> a owl:AnnotationProperty.
+<https://jeswr.org/ns/sectors/health#HeartRateObservation> a owl:Class;
+    rdfs:label "Heart rate observation"@en;
+    rdfs:subClassOf <https://jeswr.org/ns/sectors/health#VitalSign>.
+<https://jeswr.org/ns/sectors/health#hasUnit> a owl:ObjectProperty;
+    rdfs:label "unit"@en.
+<http://qudt.org/vocab/unit/BEAT-PER-MIN> a <http://www.w3.org/2004/02/skos/core#Concept>, owl:NamedIndividual;
+    <http://www.w3.org/2004/02/skos/core#inScheme> <https://jeswr.org/ns/profiles/health#HasUnitList>;
+    <http://www.w3.org/2004/02/skos/core#topConceptOf> <https://jeswr.org/ns/profiles/health#HasUnitList>;
+    <http://www.w3.org/2004/02/skos/core#definition> "How many times the heart beats in a minute."@en;
+    <http://www.w3.org/2004/02/skos/core#prefLabel> "beats per minute"@en.
+<http://www.w3.org/2006/time#inXSDDateTimeStamp> a owl:DatatypeProperty;
+    rdfs:label "in XSD date-time stamp"@en.
+<https://jeswr.org/ns/sectors/health#Observation> a owl:Class;
+    rdfs:label "Observation"@en.
+<https://jeswr.org/ns/profiles/health#HasUnitList> a <http://www.w3.org/2004/02/skos/core#ConceptScheme>, owl:NamedIndividual;
+    <http://purl.org/dc/terms/created> "2026-12-23"^^<http://www.w3.org/2001/XMLSchema#date>;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/health>;
+    <http://purl.org/dc/terms/provenance> "health-readings#1";
+    <http://www.w3.org/2004/02/skos/core#definition> "The QUDT units a reading may be given in. A reading in another unit has only a UCUM code."@en;
+    <http://www.w3.org/2004/02/skos/core#prefLabel> "units of health readings"@en.
+<https://jeswr.org/ns/sectors/health#value> a owl:DatatypeProperty;
+    rdfs:label "measured value"@en.
+<http://purl.org/dc/terms/source> a owl:DatatypeProperty;
+    rdfs:label "source"@en.
+<https://schema.org/description> a owl:DatatypeProperty;
+    rdfs:label "description"@en.
+<https://schema.org/name> a owl:DatatypeProperty;
+    rdfs:label "name"@en.
+<https://jeswr.org/ns/sectors/health#effectiveTime> a owl:ObjectProperty;
+    rdfs:label "effective time"@en.
+<https://jeswr.org/ns/sectors/health#patient> a owl:ObjectProperty;
+    rdfs:label "patient"@en.
+<https://jeswr.org/ns/sectors/health#unitCode> a owl:DatatypeProperty;
+    rdfs:label "UCUM unit code"@en.
+<https://jeswr.org/ns/sectors/health#hasCode> a owl:ObjectProperty;
+    rdfs:label "code"@en.
+<https://jeswr.org/ns/sectors/health#SleepObservation> a owl:Class;
+    rdfs:label "Sleep observation"@en;
+    rdfs:subClassOf <https://jeswr.org/ns/sectors/health#Observation>.
+<http://qudt.org/vocab/unit/SEC> a <http://www.w3.org/2004/02/skos/core#Concept>, owl:NamedIndividual;
+    <http://www.w3.org/2004/02/skos/core#inScheme> <https://jeswr.org/ns/profiles/health#HasUnitList>;
+    <http://www.w3.org/2004/02/skos/core#topConceptOf> <https://jeswr.org/ns/profiles/health#HasUnitList>;
+    <http://www.w3.org/2004/02/skos/core#definition> "Time in seconds."@en;
+    <http://www.w3.org/2004/02/skos/core#prefLabel> "seconds"@en.
+<https://jeswr.org/ns/sectors/health#StepCountObservation> a owl:Class;
+    rdfs:label "Step count observation"@en;
+    rdfs:subClassOf <https://jeswr.org/ns/sectors/health#Observation>.
+<http://qudt.org/vocab/unit/NUM> a <http://www.w3.org/2004/02/skos/core#Concept>, owl:NamedIndividual;
+    <http://www.w3.org/2004/02/skos/core#inScheme> <https://jeswr.org/ns/profiles/health#HasUnitList>;
+    <http://www.w3.org/2004/02/skos/core#topConceptOf> <https://jeswr.org/ns/profiles/health#HasUnitList>;
+    <http://www.w3.org/2004/02/skos/core#definition> "A plain count, such as of steps."@en;
+    <http://www.w3.org/2004/02/skos/core#prefLabel> "number of things"@en.
+<https://jeswr.org/ns/sectors/health#VitalSign> a owl:Class;
+    rdfs:label "Vital sign"@en;
+    rdfs:subClassOf <https://jeswr.org/ns/sectors/health#Observation>.
+<http://www.w3.org/2004/02/skos/core#broader> a owl:ObjectProperty.
+<http://www.w3.org/2004/02/skos/core#topConceptOf> a owl:ObjectProperty.
+<http://www.w3.org/2004/02/skos/core#notation> a owl:DatatypeProperty.
+<http://purl.org/dc/terms/creator> a owl:AnnotationProperty.
+<http://purl.org/dc/terms/provenance> a owl:AnnotationProperty.
+<http://www.w3.org/2004/02/skos/core#definition> a owl:AnnotationProperty.
+<http://www.w3.org/2004/02/skos/core#prefLabel> a owl:AnnotationProperty.
+<http://loinc.org> a <http://www.w3.org/2004/02/skos/core#Concept>, owl:NamedIndividual;
+    <http://www.w3.org/2004/02/skos/core#inScheme> <https://jeswr.org/ns/profiles/health#InSchemeList>;
+    <http://www.w3.org/2004/02/skos/core#topConceptOf> <https://jeswr.org/ns/profiles/health#InSchemeList>;
+    <http://www.w3.org/2004/02/skos/core#definition> "Logical Observation Identifiers Names and Codes, a public list of codes for laboratory tests and health measurements."@en;
+    <http://www.w3.org/2004/02/skos/core#prefLabel> "LOINC"@en.
+<http://qudt.org/vocab/unit/M> a <http://www.w3.org/2004/02/skos/core#Concept>, owl:NamedIndividual;
+    <http://www.w3.org/2004/02/skos/core#inScheme> <https://jeswr.org/ns/profiles/health#HasUnitList>;
+    <http://www.w3.org/2004/02/skos/core#topConceptOf> <https://jeswr.org/ns/profiles/health#HasUnitList>;
+    <http://www.w3.org/2004/02/skos/core#definition> "Length in metres."@en;
+    <http://www.w3.org/2004/02/skos/core#prefLabel> "metres"@en.

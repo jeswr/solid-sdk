@@ -1,6 +1,6 @@
 // AUTHORED-BY Claude Opus 5.5
 import { expect, it } from "vitest";
-import { collectionPhotos } from "../src/apps/photos/components/collections";
+import { collectionPhotos } from "../src/apps/photos/lib/data/collections";
 import { encodeRef } from "../src/lib/refs";
 
 type Args = Parameters<typeof collectionPhotos>;

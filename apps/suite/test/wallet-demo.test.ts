@@ -1,16 +1,20 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 
 import { checkCredential } from "@jeswr/solid-wallet";
 import { expect, it } from "vitest";
 import { ensureWalletSample } from "@/apps/wallet/demo/sample";
+import { cardType } from "@/apps/wallet/lib/card-types";
+import { code128 } from "@/apps/wallet/lib/code128";
 import { openWallet, walletVerification } from "@/apps/wallet/lib/data/client";
 import { createDemoPod } from "@/lib/demo-pod/pod";
 import { buildDemoSeed, DEMO_NAME, DEMO_ROOT, DEMO_WEBID } from "@/lib/demo-pod/seed";
+import { BOOKINGS, storyDates } from "@/lib/demo-pod/story/facts";
 import type { PodSession } from "@/lib/session/pod-session";
 
-it("seeds four fictional items, privately registers DigitalDocument, verifies the real demo signature and preserves exact credential bytes", async () => {
+it("seeds nine fictional items, privately registers DigitalDocument, verifies the real demo signature and preserves exact credential bytes", async () => {
   const now = new Date("2026-11-11T12:00:00Z");
   const pod = createDemoPod({
     root: DEMO_ROOT,
@@ -31,7 +35,7 @@ it("seeds four fictional items, privately registers DigitalDocument, verifies th
   await ensureWalletSample(session, now);
   const { repository } = await openWallet(session);
   const records = await repository.list();
-  expect(records).toHaveLength(4);
+  expect(records).toHaveLength(9);
   expect(records.every((item) => item.holderName === "Alice Wilder")).toBe(true);
   const credential = records.find((item) => item.credential);
   const source = await repository.credential(credential?.credential as string);
@@ -63,7 +67,7 @@ it("seeds four fictional items, privately registers DigitalDocument, verifies th
     code: "precondition-failed",
   });
   await repository.remove(edited);
-  expect(await repository.list()).toHaveLength(4);
+  expect(await repository.list()).toHaveLength(9);
 });
 
 it("retries an interrupted seed without duplicating completed wallet items", async () => {
@@ -98,8 +102,8 @@ it("retries an interrupted seed without duplicating completed wallet items", asy
   await ensureWalletSample(session, now);
   const { repository } = await openWallet(session);
   const records = await repository.list();
-  expect(records).toHaveLength(4);
-  expect(new Set(records.map((item) => item.name)).size).toBe(4);
+  expect(records).toHaveLength(9);
+  expect(new Set(records.map((item) => item.name)).size).toBe(9);
   const vc = records.find((item) => item.credential);
   expect(
     await checkCredential(
@@ -167,7 +171,7 @@ it("does not store another credential when a seed fails after storing one", asyn
     "demo-seeded.txt",
   ]);
   const { repository } = await openWallet(session);
-  expect(await repository.list()).toHaveLength(4);
+  expect(await repository.list()).toHaveLength(9);
 });
 
 it("replaces an empty seed record left by an interrupted create instead of blocking startup", async () => {
@@ -199,7 +203,7 @@ it("replaces an empty seed record left by an interrupted create instead of block
   let skipped = 0;
   const records = await repository.list(() => ++skipped);
   expect(skipped).toBe(0);
-  expect(records).toHaveLength(4);
+  expect(records).toHaveLength(9);
   expect((await repository.read(empty)).identifier).toBe("DEMO-INS-731");
 });
 
@@ -224,6 +228,25 @@ it("replaces an invalid existing seed record with a conditional write", async ()
   await ensureWalletSample(session, now);
   expect(puts).toEqual([etag]);
   const records = await repository.list();
-  expect(records).toHaveLength(4);
+  expect(records).toHaveLength(9);
   expect((await repository.read(invalid)).identifier).toBe("DEMO-P000042");
+});
+
+it("agrees with the story's flight, and gives every scannable card a barcode", async () => {
+  const { now, session } = await demoSession();
+  await ensureWalletSample(session, now);
+  const { repository } = await openWallet(session);
+  const records = await repository.list();
+  const flight = storyDates(now.getTime()).lisbon.start;
+  const byType = new Map(records.map((item) => [cardType(item).id, item]));
+  expect(byType.get("ticket")).toMatchObject({
+    identifier: BOOKINGS.flight,
+    expires: new Date(`${flight}T00:00:00Z`),
+  });
+  expect(byType.get("insurance")?.expires).toEqual(new Date(`${flight}T00:00:00Z`));
+  // Each sample is a different type of card.
+  expect(byType.size).toBe(records.length);
+  const scannable = records.filter((item) => cardType(item).scannable);
+  expect(scannable).toHaveLength(3);
+  for (const item of scannable) expect(code128(item.identifier).ok).toBe(true);
 });

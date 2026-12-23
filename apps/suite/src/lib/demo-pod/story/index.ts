@@ -16,6 +16,7 @@ import { seedChat } from "./chat";
 import { seedContacts } from "./contacts";
 import type { StoryContext } from "./context";
 import { seedDocs } from "./docs";
+import { DRIVE_REPLACED, driveFiles } from "./drive";
 import { ALICE, REPLACED, storyDates } from "./facts";
 import { seedMail } from "./mail";
 import { seedNotes } from "./notes";
@@ -23,20 +24,14 @@ import { seedSamples } from "./samples";
 import { seedSheets } from "./sheets";
 import { seedTasks } from "./tasks";
 
-const DRIVE_NOTES = [
-  "# Notes",
-  "",
-  "- Ask Bram about the sync service",
-  "- Send Carol the big version of the waffle photo",
-  "- Draft the launch plan in Docs",
-  "",
-].join("\n");
-
 export async function buildDemoStory(now: number): Promise<DemoPodSnapshot> {
   let time = now;
-  const seed = (await buildDemoSeed(now))
-    .filter(({ path }) => !REPLACED.test(path))
-    .map((file) => (file.path === "drive/notes.md" ? { ...file, body: DRIVE_NOTES } : file));
+  const seed = [
+    ...(await buildDemoSeed(now)).filter(
+      ({ path }) => !REPLACED.test(path) && !DRIVE_REPLACED.test(path),
+    ),
+    ...(await driveFiles(now)),
+  ];
   const pod = createDemoPod({ root: DEMO_ROOT, seed, now: () => time });
   const session: DemoPodSession = {
     mode: "demo",

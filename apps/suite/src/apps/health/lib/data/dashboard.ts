@@ -1,48 +1,107 @@
 // AUTHORED-BY Codex GPT-6
-import type { MetricKind } from "../model";
-import { CATALOGUE, type HealthStore, loadMeasurements, summarizeMetric } from "./metrics";
+// AUTHORED-BY Claude Opus 5.6
+import { diaryDay, shift } from "../diary-time";
+import type { Measurement, MetricKind } from "../model";
+import { CATALOGUE, type MetricId, summarizeMetric } from "./metrics";
 
-export async function loadDashboard(store: HealthStore, now: Date) {
-  const start = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 1));
-  const entries = await loadMeasurements(store, { start, end: new Date(now.getTime() + 1) });
-  const today = new Date(now);
-  today.setUTCHours(0, 0, 0, 0);
-  const week = new Date(today);
-  week.setUTCDate(week.getUTCDate() - 6);
-  const previous = new Date(week);
-  previous.setUTCDate(previous.getUTCDate() - 7);
+/** How far back the summary looks: two months of weekly readings and a month-on-month weight. */
+export const DASHBOARD_DAYS = 60;
+export interface DayValue {
+  /** Local calendar day, YYYY-MM-DD. */
+  day: string;
+  /** In display units (hours for sleep), or null when nothing was recorded. */
+  value: number | null;
+}
+export interface PressureReading {
+  at: Date;
+  systolic: number;
+  diastolic: number | null;
+}
+export function dashboardRange(now: Date) {
+  return { start: shift(now, 1 - DASHBOARD_DAYS), end: new Date(now.getTime() + 1) };
+}
+export const average = (values: readonly number[]) =>
+  values.length ? values.reduce((total, value) => total + value, 0) / values.length : null;
+
+/** Daily values for `count` local days, the last of them `ending` days after today. */
+export function dailyValues(
+  entries: readonly Measurement[],
+  kind: MetricKind,
+  now: Date,
+  count: number,
+  ending = 0,
+): DayValue[] {
+  const byDay = new Map(
+    summarizeMetric(entries, kind, "day").buckets.map((bucket) => [bucket.key, bucket.value]),
+  );
+  return Array.from({ length: count }, (_, index) => {
+    const day = diaryDay(shift(now, ending - count + 1 + index));
+    return { day, value: byDay.get(day) ?? null };
+  });
+}
+/** Daily metrics need a few days on both sides before two weeks can be compared. */
+const FEWEST_DAYS: Record<MetricId, number> = {
+  steps: 3,
+  heartRate: 3,
+  sleep: 3,
+  weight: 1,
+  "blood-pressure": 1,
+};
+/**
+ * What the summary shows for each metric. Weeks are compared like with like: today's steps
+ * are still being counted, so steps compare the last seven finished days with the seven before.
+ */
+export function buildDashboard(entries: readonly Measurement[], now: Date) {
   return CATALOGUE.map((metric) => {
     const kind: MetricKind = metric.kinds[0];
     const observations = entries.filter((entry) =>
       (metric.kinds as readonly MetricKind[]).includes(entry.kind),
     );
     const all = observations.filter((entry) => entry.kind === kind);
-    const current = summarizeMetric(
-      all.filter((entry) => entry.at >= week),
-      kind,
-      "day",
-    );
-    const before = summarizeMetric(
-      all.filter((entry) => entry.at >= previous && entry.at < week),
-      kind,
-      "day",
-    );
     const latest = summarizeMetric(all, kind, "day").latest;
-    const secondary = entries
-      .filter((entry) => entry.kind === "diastolic" && entry.at.getTime() === latest?.at.getTime())
-      .at(-1);
-    const change =
-      before.average && current.average !== null
-        ? ((current.average - before.average) / before.average) * 100
-        : null;
+    const partial = kind === "steps" ? -1 : 0;
+    const known = (days: DayValue[]) =>
+      days.flatMap(({ value }) => (value === null ? [] : [value]));
+    const recent = known(dailyValues(all, kind, now, 7, partial));
+    const before = known(dailyValues(all, kind, now, 7, partial - 7));
+    const comparable =
+      recent.length >= FEWEST_DAYS[metric.id] && before.length >= FEWEST_DAYS[metric.id];
+    const recentAverage = average(recent);
+    const previousAverage = average(before);
+    const pressure: PressureReading[] =
+      metric.id === "blood-pressure"
+        ? all
+            .map((entry) => ({
+              at: entry.at,
+              systolic: entry.value,
+              diastolic:
+                observations.findLast(
+                  (other) =>
+                    other.kind === "diastolic" && other.at.getTime() === entry.at.getTime(),
+                )?.value ?? null,
+            }))
+            .sort((a, b) => a.at.getTime() - b.at.getTime())
+        : [];
+    const week = dailyValues(all, kind, now, 7);
     return {
       ...metric,
       observations,
       entries: all,
       latest,
-      secondary,
-      buckets: current.buckets,
-      change,
+      /** Today's total or average; null until something is recorded today. */
+      today: (week.at(-1) as DayValue).value,
+      week,
+      month: dailyValues(all, kind, now, 30),
+      pressure,
+      recent,
+      average: recentAverage,
+      previousAverage: comparable ? previousAverage : null,
+      /** Percent, or null when there is too little to compare. */
+      change:
+        comparable && recentAverage !== null && previousAverage
+          ? ((recentAverage - previousAverage) / previousAverage) * 100
+          : null,
     };
   });
 }
+export type DashboardCard = ReturnType<typeof buildDashboard>[number];

@@ -14,10 +14,10 @@
   },
   "release": {
     "ontology": "https://jeswr.org/ns/profiles/type-index",
-    "version": "0.1.0",
+    "version": "1.0.0",
     "sha256": {
-      "ontology.ttl": "df1c65cd9e698d77dba180de2ed45d6fc0b29ab441db3dbc615fe1923e11ed3b",
-      "ontology.shacl.ttl": "ea749f95fd6f4fc667037582a2ca8f54f56e3d5cafdcd560a29b4ce4809dce9e"
+      "ontology.ttl": "b6ba83d7e2cd35f9e27e28d6bd15ef26b400ed6fbe2915a0d615349aa1f02804",
+      "ontology.shacl.ttl": "6d9f419857781f2426b504d93235f6799ea8371dfe3ff72e530fabfbc176d384"
     }
   }
 }

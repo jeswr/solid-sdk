@@ -73,6 +73,16 @@ it("trashes to a tombstone, restores, then purges binaries and retains the fence
   expect(pod.files.has(photo.contentUrl)).toBe(false);
   expect(pod.files.has(photo.thumbnailUrl)).toBe(false);
 });
+it.each(["mp4", "mov", "webm"])("purges a deleted %s video's own file", async (extension) => {
+  const pod = mockPod();
+  const io = photoStorage(pod.fetch, storage, { verifyDestination: ownerOnly });
+  const contentUrl = `${storage}photos/originals/a.${extension}`;
+  await io.savePhoto(originalUrl, { ...photo, kind: "video", contentUrl }, { create: true });
+  await trashPhoto(io, originalUrl, "a", actor, now);
+  pod.files.set(contentUrl, { body: new Blob(), type: "video/mp4", etag: '"binary"' });
+  await purgePhoto(io, url);
+  expect(pod.files.has(contentUrl)).toBe(false);
+});
 it.each([
   ["a b.ttl", "a%20b.ttl"],
   ["a<b>.ttl", "a%3Cb%3E.ttl"],

@@ -146,6 +146,25 @@ describe("shared chart contract", () => {
     fireEvent.click(screen.getByRole("button", { name: /^Show table for .+$/ }));
     expect(screen.getByRole("table")).toBeTruthy();
   });
+  it("tells scatter values in the caller's words on the axes, the marks and in the table", () => {
+    render(
+      <ScatterChart
+        title="Walks"
+        points={[
+          { id: "a", x: 1000, y: 420 },
+          { id: "b", x: 3000, y: 480 },
+        ]}
+        xLabel="Steps"
+        yLabel="Sleep"
+        formatX={(v) => `${v / 1000}k`}
+        formatY={(v) => `${v / 60} h`}
+      />,
+    );
+    expect(screen.getByRole("button", { name: /Steps: 1k, Sleep: 7 h/ })).toBeTruthy();
+    expect(screen.getByText("2k")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /^Show table/ }));
+    expect(screen.getByRole("cell", { name: "8 h" })).toBeTruthy();
+  });
   it("can hide the visible title without hiding the accessible name", () => {
     render(
       <LineChart

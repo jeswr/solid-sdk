@@ -3,6 +3,7 @@
 @prefix owl: <http://www.w3.org/2002/07/owl#> .
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
 @prefix schema: <https://schema.org/> .
+@prefix sh: <http://www.w3.org/ns/shacl#> .
 @prefix skos: <http://www.w3.org/2004/02/skos/core#> .
 @prefix vann: <http://purl.org/vocab/vann/> .
 @prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
@@ -12,15 +13,18 @@
 #################################################################
 
 <https://jeswr.org/ns/profiles/calendar> a owl:Ontology ;
-    owl:versionIRI <https://jeswr.org/ns/profiles/calendar/0.1.0> ;
-    owl:versionInfo "0.1.0" ;
+    owl:versionIRI <https://jeswr.org/ns/profiles/calendar/1.0.0> ;
+    owl:versionInfo "1.0.0" ;
+    owl:priorVersion <https://jeswr.org/ns/profiles/calendar/0.1.0> ;
+    owl:incompatibleWith <https://jeswr.org/ns/profiles/calendar/0.1.0> ;
     dcterms:title "Calendar and tasks"@en ;
-    dcterms:description "Calendars, events and to-do items kept in a person’s Solid pod. The terms come from the Solid Scheduling vocabulary and its core, schema.org and Dublin Core, except the time zone of an event, which the Suite Calendar app adds. This says which of them a file that follows this profile has, and in what form. Its rules are meant only for files that follow this profile, so do not use it to reason over other data."@en ;
+    dcterms:description "Calendars, events and to-do items kept in a person’s Solid pod. The terms come from the Solid Scheduling vocabulary and its core, schema.org and Dublin Core, except the time zone of an event, which the Suite Calendar app adds. This says which of them a file that follows this profile has, and in what form."@en ;
     dcterms:created "2026-12-23"^^xsd:date ;
-    dcterms:bibliographicCitation "Calendar and tasks. Version 0.1.0. https://jeswr.org/ns/profiles/calendar" ;
+    dcterms:bibliographicCitation "Calendar and tasks. Version 1.0.0. https://jeswr.org/ns/profiles/calendar" ;
     dcterms:issued "2026-12-23"^^xsd:date ;
     dcterms:license <https://creativecommons.org/licenses/by/4.0/> ;
     dcterms:modified "2026-12-23"^^xsd:date ;
+    dcterms:type <http://www.w3.org/ns/dx/prof/Profile> ;
     vann:preferredNamespacePrefix "calendar" ;
     vann:preferredNamespaceUri "https://jeswr.org/ns/profiles/calendar#"^^xsd:anyURI .
 
@@ -28,85 +32,108 @@
 ### Classes
 #################################################################
 
-<https://jeswr.org/ns/sectors/scheduling#Calendar> a owl:Class ;
-    rdfs:label "Calendar"@en ;
-    rdfs:subClassOf [ a owl:Restriction ;
-            owl:onProperty dcterms:title ;
-            owl:allValuesFrom xsd:string ] ,
-        [ a owl:Restriction ;
-            owl:onProperty schema:color ;
-            owl:allValuesFrom xsd:string ] ,
-        [ a owl:Restriction ;
-            owl:onProperty dcterms:title ;
-            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
-        [ a owl:Restriction ;
-            owl:onProperty schema:color ;
-            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] .
-
-<https://jeswr.org/ns/sectors/scheduling#CalendarEvent> a owl:Class ;
-    rdfs:label "Calendar event"@en ;
-    rdfs:subClassOf [ a owl:Restriction ;
-            owl:onProperty <https://jeswr.org/ns/sectors/scheduling#timeZone> ;
-            owl:allValuesFrom xsd:string ] ,
-        [ a owl:Restriction ;
-            owl:onProperty schema:description ;
-            owl:allValuesFrom xsd:string ] ,
-        [ a owl:Restriction ;
-            owl:onProperty schema:identifier ;
-            owl:allValuesFrom xsd:string ] ,
-        [ a owl:Restriction ;
-            owl:onProperty schema:location ;
-            owl:allValuesFrom xsd:string ] ,
-        [ a owl:Restriction ;
-            owl:onProperty schema:name ;
-            owl:allValuesFrom xsd:string ] ,
-        [ a owl:Restriction ;
-            owl:onProperty <https://jeswr.org/ns/sectors/scheduling#timeZone> ;
-            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
-        [ a owl:Restriction ;
-            owl:onProperty schema:description ;
-            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
-        [ a owl:Restriction ;
-            owl:onProperty schema:identifier ;
-            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
-        [ a owl:Restriction ;
-            owl:onProperty schema:location ;
-            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
-        [ a owl:Restriction ;
-            owl:onProperty schema:name ;
-            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] .
-
-<https://w3id.org/jeswr/core#Activity> a owl:Class ;
-    rdfs:label "Activity (older address)"@en .
-
-<https://w3id.org/jeswr/core#InformationResource> a owl:Class ;
-    rdfs:label "Information resource (older address)"@en .
-
-<https://w3id.org/jeswr/sectors/scheduling#Calendar> a owl:Class ;
-    rdfs:label "Calendar (older address)"@en ;
-    rdfs:subClassOf <https://w3id.org/jeswr/core#InformationResource> ,
+calendar:Calendar-may a owl:Class ;
+    rdfs:label "Calendar with optional details"@en ;
+    rdfs:comment "Any Calendar described with the details this ontology suggests. Data without them is still valid."@en ;
+    rdfs:subClassOf <https://w3id.org/jeswr/sectors/scheduling#Calendar> ,
         [ a owl:Restriction ;
             owl:onProperty <https://w3id.org/jeswr/sectors/scheduling#description> ;
-            owl:allValuesFrom xsd:string ] ,
-        [ a owl:Restriction ;
-            owl:onProperty <https://w3id.org/jeswr/sectors/scheduling#summary> ;
             owl:allValuesFrom xsd:string ] ,
         [ a owl:Restriction ;
             owl:onProperty <https://w3id.org/jeswr/sectors/scheduling#organizer> ;
             owl:allValuesFrom owl:Thing ] ,
         [ a owl:Restriction ;
-            owl:onProperty <https://w3id.org/jeswr/sectors/scheduling#summary> ;
-            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
-        [ a owl:Restriction ;
             owl:onProperty <https://w3id.org/jeswr/sectors/scheduling#description> ;
             owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
         [ a owl:Restriction ;
             owl:onProperty <https://w3id.org/jeswr/sectors/scheduling#organizer> ;
-            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] .
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/calendar> ;
+    sh:severity sh:Info ;
+    sh:targetClass <https://w3id.org/jeswr/sectors/scheduling#Calendar> .
 
-<https://w3id.org/jeswr/sectors/scheduling#RecurrenceRule> a owl:Class ;
-    rdfs:label "Recurrence rule (older address)"@en ;
-    rdfs:subClassOf <https://w3id.org/jeswr/core#InformationResource> ,
+calendar:Calendar-may-2 a owl:Class ;
+    rdfs:label "Calendar with optional details"@en ;
+    rdfs:comment "Any Calendar described with the details this ontology suggests. Data without them is still valid."@en ;
+    rdfs:subClassOf <https://jeswr.org/ns/sectors/scheduling#Calendar> ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:color ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:color ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/calendar> ;
+    sh:severity sh:Info ;
+    sh:targetClass <https://jeswr.org/ns/sectors/scheduling#Calendar> .
+
+calendar:Calendar-rules a owl:Class ;
+    rdfs:label "Calendar in this profile"@en ;
+    rdfs:comment "Any Calendar as described in data that follows this profile. These rules are about that data only, not about the class everywhere."@en ;
+    rdfs:subClassOf <https://jeswr.org/ns/sectors/scheduling#Calendar> ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:title ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:title ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/calendar> ;
+    sh:targetClass <https://jeswr.org/ns/sectors/scheduling#Calendar> .
+
+calendar:Calendar-rules-2 a owl:Class ;
+    rdfs:label "Calendar in this profile"@en ;
+    rdfs:comment "Any Calendar as described in data that follows this profile. These rules are about that data only, not about the class everywhere."@en ;
+    rdfs:subClassOf <https://w3id.org/jeswr/sectors/scheduling#Calendar> ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://w3id.org/jeswr/sectors/scheduling#summary> ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://w3id.org/jeswr/sectors/scheduling#summary> ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/calendar> ;
+    sh:targetClass <https://w3id.org/jeswr/sectors/scheduling#Calendar> .
+
+calendar:CalendarEvent-may a owl:Class ;
+    rdfs:label "CalendarEvent with optional details"@en ;
+    rdfs:comment "Any CalendarEvent described with the details this ontology suggests. Data without them is still valid."@en ;
+    rdfs:subClassOf <https://jeswr.org/ns/sectors/scheduling#CalendarEvent> ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/ns/sectors/scheduling#timeZone> ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:description ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:identifier ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:location ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:name ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/ns/sectors/scheduling#timeZone> ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:description ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:identifier ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:location ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:name ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/calendar> ;
+    sh:severity sh:Info ;
+    sh:targetClass <https://jeswr.org/ns/sectors/scheduling#CalendarEvent> .
+
+calendar:RecurrenceRule-may a owl:Class ;
+    rdfs:label "RecurrenceRule with optional details"@en ;
+    rdfs:comment "Any RecurrenceRule described with the details this ontology suggests. Data without them is still valid."@en ;
+    rdfs:subClassOf <https://w3id.org/jeswr/sectors/scheduling#RecurrenceRule> ,
         [ a owl:Restriction ;
             owl:onProperty <https://w3id.org/jeswr/sectors/scheduling#until> ;
             owl:allValuesFrom xsd:dateTime ] ,
@@ -117,12 +144,6 @@
             owl:onProperty <https://w3id.org/jeswr/sectors/scheduling#interval> ;
             owl:allValuesFrom xsd:positiveInteger ] ,
         [ a owl:Restriction ;
-            owl:onProperty <https://w3id.org/jeswr/sectors/scheduling#frequency> ;
-            owl:allValuesFrom calendar:FrequencyValue ] ,
-        [ a owl:Restriction ;
-            owl:onProperty <https://w3id.org/jeswr/sectors/scheduling#frequency> ;
-            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
-        [ a owl:Restriction ;
             owl:onProperty <https://w3id.org/jeswr/sectors/scheduling#count> ;
             owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
         [ a owl:Restriction ;
@@ -130,11 +151,28 @@
             owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
         [ a owl:Restriction ;
             owl:onProperty <https://w3id.org/jeswr/sectors/scheduling#until> ;
-            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] .
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/calendar> ;
+    sh:severity sh:Info ;
+    sh:targetClass <https://w3id.org/jeswr/sectors/scheduling#RecurrenceRule> .
 
-<https://w3id.org/jeswr/sectors/scheduling#Task> a owl:Class ;
-    rdfs:label "Task (older address)"@en ;
-    rdfs:subClassOf <https://w3id.org/jeswr/core#Activity> ,
+calendar:RecurrenceRule-rules a owl:Class ;
+    rdfs:label "RecurrenceRule in this profile"@en ;
+    rdfs:comment "Any RecurrenceRule as described in data that follows this profile. These rules are about that data only, not about the class everywhere."@en ;
+    rdfs:subClassOf <https://w3id.org/jeswr/sectors/scheduling#RecurrenceRule> ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://w3id.org/jeswr/sectors/scheduling#frequency> ;
+            owl:allValuesFrom calendar:FrequencyValue ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://w3id.org/jeswr/sectors/scheduling#frequency> ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/calendar> ;
+    sh:targetClass <https://w3id.org/jeswr/sectors/scheduling#RecurrenceRule> .
+
+calendar:Task-may a owl:Class ;
+    rdfs:label "Task with optional details"@en ;
+    rdfs:comment "Any Task described with the details this ontology suggests. Data without them is still valid."@en ;
+    rdfs:subClassOf <https://w3id.org/jeswr/sectors/scheduling#Task> ,
         [ a owl:Restriction ;
             owl:onProperty <https://w3id.org/jeswr/sectors/scheduling#completed> ;
             owl:allValuesFrom xsd:boolean ] ,
@@ -151,9 +189,6 @@
             owl:onProperty <https://w3id.org/jeswr/sectors/scheduling#description> ;
             owl:allValuesFrom xsd:string ] ,
         [ a owl:Restriction ;
-            owl:onProperty <https://w3id.org/jeswr/sectors/scheduling#summary> ;
-            owl:allValuesFrom xsd:string ] ,
-        [ a owl:Restriction ;
             owl:onProperty <https://w3id.org/jeswr/sectors/scheduling#inCalendar> ;
             owl:allValuesFrom owl:Thing ] ,
         [ a owl:Restriction ;
@@ -162,9 +197,6 @@
         [ a owl:Restriction ;
             owl:onProperty <https://w3id.org/jeswr/sectors/scheduling#recurrence> ;
             owl:allValuesFrom <https://w3id.org/jeswr/sectors/scheduling#RecurrenceRule> ] ,
-        [ a owl:Restriction ;
-            owl:onProperty <https://w3id.org/jeswr/sectors/scheduling#summary> ;
-            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
         [ a owl:Restriction ;
             owl:onProperty <https://w3id.org/jeswr/sectors/scheduling#completed> ;
             owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
@@ -188,7 +220,47 @@
             owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
         [ a owl:Restriction ;
             owl:onProperty <https://w3id.org/jeswr/sectors/scheduling#startTime> ;
-            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] .
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/calendar> ;
+    sh:severity sh:Info ;
+    sh:targetClass <https://w3id.org/jeswr/sectors/scheduling#Task> .
+
+calendar:Task-rules a owl:Class ;
+    rdfs:label "Task in this profile"@en ;
+    rdfs:comment "Any Task as described in data that follows this profile. These rules are about that data only, not about the class everywhere."@en ;
+    rdfs:subClassOf <https://w3id.org/jeswr/sectors/scheduling#Task> ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://w3id.org/jeswr/sectors/scheduling#summary> ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://w3id.org/jeswr/sectors/scheduling#summary> ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/calendar> ;
+    sh:targetClass <https://w3id.org/jeswr/sectors/scheduling#Task> .
+
+<https://jeswr.org/ns/sectors/scheduling#Calendar> a owl:Class ;
+    rdfs:label "Calendar"@en .
+
+<https://jeswr.org/ns/sectors/scheduling#CalendarEvent> a owl:Class ;
+    rdfs:label "Calendar event"@en .
+
+<https://w3id.org/jeswr/core#Activity> a owl:Class ;
+    rdfs:label "Activity (older address)"@en .
+
+<https://w3id.org/jeswr/core#InformationResource> a owl:Class ;
+    rdfs:label "Information resource (older address)"@en .
+
+<https://w3id.org/jeswr/sectors/scheduling#Calendar> a owl:Class ;
+    rdfs:label "Calendar (older address)"@en ;
+    rdfs:subClassOf <https://w3id.org/jeswr/core#InformationResource> .
+
+<https://w3id.org/jeswr/sectors/scheduling#RecurrenceRule> a owl:Class ;
+    rdfs:label "Recurrence rule (older address)"@en ;
+    rdfs:subClassOf <https://w3id.org/jeswr/core#InformationResource> .
+
+<https://w3id.org/jeswr/sectors/scheduling#Task> a owl:Class ;
+    rdfs:label "Task (older address)"@en ;
+    rdfs:subClassOf <https://w3id.org/jeswr/core#Activity> .
 
 #################################################################
 ### Object properties
@@ -278,11 +350,17 @@ dcterms:modified a owl:AnnotationProperty .
 
 dcterms:provenance a owl:AnnotationProperty .
 
+dcterms:type a owl:AnnotationProperty .
+
 vann:preferredNamespacePrefix a owl:AnnotationProperty .
 
 vann:preferredNamespaceUri a owl:AnnotationProperty .
 
 skos:definition a owl:AnnotationProperty .
+
+sh:severity a owl:AnnotationProperty .
+
+sh:targetClass a owl:AnnotationProperty .
 
 #################################################################
 ### Datatypes

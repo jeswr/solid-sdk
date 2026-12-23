@@ -49,6 +49,40 @@ async function document(
   };
 }
 
+/** Who can use one of Alice's folders or files, besides Alice herself. */
+export interface SeedShare {
+  /** A WebID, or everyone who has the link. */
+  readonly with: string;
+  readonly edit?: boolean;
+}
+
+/** The access document of a folder or file, which applies to a folder and everything in it. */
+export function shareDocument(
+  path: string,
+  root: string,
+  owner: string,
+  shares: readonly SeedShare[],
+  modified: number,
+): Promise<DemoSeedFile> {
+  const resource = new URL(path, root).href;
+  return document(`${path}.acl`, root, modified, (node) => {
+    const rule = (id: string, modes: readonly string[]) => {
+      const grant = node(`${resource}.acl#${id}`)
+        .iri(`${NS.RDF}type`, `${ACL}Authorization`)
+        .iri(`${ACL}accessTo`, resource);
+      if (path.endsWith("/")) grant.iri(`${ACL}default`, resource);
+      for (const mode of modes) grant.iri(`${ACL}mode`, ACL + mode);
+      return grant;
+    };
+    rule("owner", ["Read", "Write", "Control"]).iri(`${ACL}agent`, owner);
+    for (const [index, share] of shares.entries()) {
+      const grant = rule(`share-${index + 1}`, share.edit ? ["Read", "Write"] : ["Read"]);
+      if (share.with === "link") grant.iri(`${ACL}agentClass`, "http://xmlns.com/foaf/0.1/Agent");
+      else grant.iri(`${ACL}agent`, share.with);
+    }
+  });
+}
+
 /** Each own policy retains Alice's direct access and, for folders, her default control. */
 export async function seedPermissions(
   root: string,

@@ -7,6 +7,7 @@ import "./drive-ui-dom";
 import type { HealthFact } from "@jeswr/pkg-health";
 import { beforeEach, expect, it, vi } from "vitest";
 import { KnowledgeDetail } from "../src/apps/health/components/knowledge-detail";
+import { formatDay } from "../src/lib/dates";
 import { act, click, h, mount } from "./drive-ui-dom";
 import { condition } from "./knowledge-fact-fixtures";
 
@@ -170,7 +171,7 @@ it("K5: the sheet does not print epoch milliseconds or internal fields", async (
   const text = dialog().textContent ?? "";
   expect(text).not.toContain("1740960000000");
   expect(text).not.toMatch(/Start Time|Effective Time Ms|Affected By Skipped|Corroboration/);
-  expect(text).toContain("3 Mar 2025");
+  expect(text).toContain(formatDay("2025-03-03"));
 });
 
 it("K2: the sheet states that a later update could not be read", async () => {

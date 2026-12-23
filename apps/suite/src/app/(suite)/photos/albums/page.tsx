@@ -1,5 +1,10 @@
-// AUTHORED-BY Codex GPT-6
-import { AlbumsScreen } from "@/apps/photos/components/collections";
+// AUTHORED-BY Claude Opus 5.6
+import { Suspense } from "react";
+import { AlbumsScreen } from "@/apps/photos/components/albums-screen";
 export default function Page() {
-  return <AlbumsScreen />;
+  return (
+    <Suspense>
+      <AlbumsScreen />
+    </Suspense>
+  );
 }

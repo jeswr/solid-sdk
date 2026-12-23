@@ -33,7 +33,7 @@
   ],
   "scripts": {
     "concord": "node node_modules/@jeswr/concord-models/src/cli.ts",
-    "codegen": "node node_modules/@jeswr/federation-codegen/dist/cli.js gen --ontology codegen/concord/ontology.ttl --shapes codegen/shapes.ttl --config codegen/codegen.config.json --out src/generated",
+    "codegen": "node node_modules/@jeswr/federation-codegen/dist/cli.js gen --ontology codegen/ontology.ttl --shapes codegen/shapes.ttl --config codegen/codegen.config.json --out src/generated",
     "build": "tsc -p tsconfig.build.json && node scripts/copy-generated.mjs",
     "lint": "biome check src scripts test codegen/codegen.config.json package.json tsconfig*.json vitest.config.ts",
     "typecheck": "tsc --noEmit",

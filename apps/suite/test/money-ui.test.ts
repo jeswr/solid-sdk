@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 
 import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
@@ -16,18 +17,17 @@ vi.mock("next/navigation", () => ({
   useSearchParams: () => new URLSearchParams(navigation.query),
 }));
 
+import {
+  AddTransactionProvider,
+  useAddTransaction,
+} from "../src/apps/money/components/add-transaction";
 import { BudgetScreen } from "../src/apps/money/components/budget";
 import { CategoriesScreen } from "../src/apps/money/components/categories";
 import { ImportScreen } from "../src/apps/money/components/import";
-import { LedgerScreen } from "../src/apps/money/components/ledger";
-import {
-  AccountDialog,
-  Amount,
-  TransactionDialog,
-  TransferDialog,
-} from "../src/apps/money/components/money-forms";
-import { AccountsScreen } from "../src/apps/money/components/overview";
-import { SearchScreen } from "../src/apps/money/components/search";
+import { LedgerScreen, TransactionsScreen } from "../src/apps/money/components/ledger";
+import { AccountDialog, Amount } from "../src/apps/money/components/money-forms";
+import { OverviewScreen } from "../src/apps/money/components/overview";
+import { TransactionDialog } from "../src/apps/money/components/transaction-dialog";
 import { parseMoney as budgetAmount } from "../src/apps/money/lib/budget";
 import { createAccount } from "../src/apps/money/lib/data/accounts";
 import { loadBudgetHistory, saveBudgetAssignments } from "../src/apps/money/lib/data/budget";
@@ -39,8 +39,9 @@ import {
   allTransactions,
   bulkCategorise,
   categorised,
+  createTransfer,
 } from "../src/apps/money/lib/data/ledger";
-import { MoneyDocument, putBalance } from "../src/apps/money/lib/model";
+import { MoneyDocument, parseMoney, putBalance, putTransaction } from "../src/apps/money/lib/model";
 import { MoneyProvider, useMoney } from "../src/apps/money/state/money-context";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import { openExtensionSession, STORAGE_CLASS } from "../src/lib/session/extension-pod-session";
@@ -148,21 +149,23 @@ async function setup(
 }
 async function screen(f: Awaited<ReturnType<typeof setup>>, node: ReturnType<typeof h>) {
   await f.app.render(
-    h(MoneyProvider, { session: f.session, children: h(Fragment, null, h(Probe), node) }),
+    h(MoneyProvider, {
+      session: f.session,
+      children: h(Fragment, null, h(Probe), h(AddTransactionProvider, { children: node })),
+    }),
   );
 }
 it("renders overview, ledger, cards, category tree and search with named controls", async () => {
   const f = await setup();
-  await screen(f, h(AccountsScreen, { overviewPage: true }));
+  await screen(f, h(OverviewScreen));
   expect(f.app.host.querySelector("h1")?.textContent).toBe("Overview");
   expect(f.app.host.textContent).toContain("£980.00");
   expect(f.app.host.textContent).toContain("Market");
   await screen(f, h(LedgerScreen, { accountId: f.id }));
   expect(f.app.host.querySelector("h1")?.textContent).toBe("Daily spending");
-  expect(f.app.host.querySelector(".mon-ledger-card")?.textContent).toContain("Market");
-  expect(f.app.host.querySelectorAll('[aria-label="Category for Market"]').length).toBeGreaterThan(
-    0,
-  );
+  expect(f.app.host.querySelector(".mon-tx")?.textContent).toContain("Market");
+  expect(f.app.host.querySelector('[aria-label="Today"] h3')?.textContent).toBe("Today");
+  expect(categoryOf("Market")).toBe("Category for Market: none");
   await screen(f, h(CategoriesScreen));
   const food = f.app.host.querySelector<HTMLElement>('[role="treeitem"][aria-label^="Food,"]');
   expect(food).not.toBeNull();
@@ -183,9 +186,12 @@ it("renders overview, ledger, cards, category tree and search with named control
     expect(input.value).toBe("Food");
     await key(input, "Escape");
   }
-  await screen(f, h(SearchScreen));
-  expect(f.app.host.querySelector("h1")?.textContent).toContain("Market");
-  expect(f.app.host.querySelector('a[href^="/money/a/"]')?.textContent).toBe("Market");
+  await screen(f, h(TransactionsScreen));
+  expect(f.app.host.querySelector("h1")?.textContent).toBe("Transactions");
+  expect(
+    f.app.host.querySelector<HTMLInputElement>('[aria-label="Search transactions"]')?.value,
+  ).toBe("Market");
+  expect(f.app.host.querySelector(".mon-row-open")?.textContent).toContain("Market");
 });
 it("keeps newer optimistic edits after an older failure, rolls back failures and refreshes notifications", async () => {
   const f = await setup();
@@ -245,7 +251,7 @@ it("keeps newer optimistic edits after an older failure, rolls back failures and
 });
 it("renders first-use actions and validates a transaction dialog without writing empty records", async () => {
   const empty = await setup(true);
-  await screen(empty, h(AccountsScreen, { overviewPage: true }));
+  await screen(empty, h(OverviewScreen));
   expect(empty.app.host.textContent).toContain("Add an account");
   expect(empty.app.host.textContent).toContain("No accounts yet");
   await empty.app.unmount();
@@ -262,7 +268,7 @@ it("renders first-use actions and validates a transaction dialog without writing
       ?.querySelector("form")
       ?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
   });
-  expect(dialog?.textContent).toContain("Enter a payee or description");
+  expect(dialog?.textContent).toContain("Enter who you paid");
   expect(money.transactions).toHaveLength(1);
   // Run the installed axe engine on the actual form and tree semantics. jsdom
   // has no layout, so browser colour contrast remains in the Playwright matrix.
@@ -294,10 +300,6 @@ it("imports the 100-row fixture through mapping and preview, updating balances a
     await act(async () => {});
     expect(f.app.host.textContent).toContain("CSV ready");
   });
-  const button = (label: string) =>
-    Array.from(f.app.host.querySelectorAll("button")).find(
-      (node) => node.textContent === label,
-    ) as HTMLButtonElement;
   await click(button("Continue"));
   expect(f.app.host.querySelector("h2")?.textContent).toBe("Map columns");
   await click(button("Preview transactions"));
@@ -314,32 +316,21 @@ it("imports the 100-row fixture through mapping and preview, updating balances a
   expect(money.transactions.filter((row) => row.derivedFrom)).toHaveLength(100);
   expect(money.accounts[0]?.currentBalance).toBe("-2520");
   await screen(f, h(LedgerScreen, { accountId: f.id }));
-  const dateFilter = Array.from(f.app.host.querySelectorAll("button")).find(
-    (button) => button.textContent === "Last 90 days",
-  );
-  await click(dateFilter as Element);
-  const choose = async (label: string, value: string) => {
-    const trigger = f.app.host.querySelector(`[role="combobox"][aria-label="${label}"]`);
-    await key(trigger as Element, "Enter");
-    const option = Array.from(document.querySelectorAll('[role="option"]')).find(
-      (node) => node.textContent === value,
-    );
-    expect(option).toBeDefined();
-    await click(option as Element);
-    await vi.waitFor(async () => {
-      await act(async () => {});
-      expect(money.saving).toBe(false);
-    });
-  };
-  for (const name of ["Merchant 100", "Merchant 099", "Merchant 098"])
-    await choose(`Category for ${name}`, "Groceries");
+  await select("Period", "Last 90 days");
+  for (const name of ["Merchant 100", "Merchant 099", "Merchant 098"]) {
+    await click(must(document.querySelector(`[aria-label="Category for ${name}: none"]`)));
+    await click(button("Groceries", must(document.querySelector('[role="dialog"]'))));
+    await saved();
+  }
   expect(money.transactions.filter((row) => row.category === must(f.cats[1]).id)).toHaveLength(3);
+  await click(button("Select", f.app.host));
   for (const name of ["Merchant 100", "Merchant 099", "Merchant 098"])
     await click(f.app.host.querySelector(`input[aria-label="Select ${name}"]`) as Element);
   expect(
     f.app.host.querySelector('[role="toolbar"][aria-label="Selection actions"]')?.textContent,
   ).toContain("3 selected");
-  await choose("Categorise selected as", "Fun");
+  await select("Categorise selected as", "Fun");
+  await saved();
   expect(money.transactions.filter((row) => row.category === must(f.cats[2]).id)).toHaveLength(3);
 }, 120_000);
 
@@ -535,18 +526,30 @@ it("renames the account heading and saves a category name entirely from the keyb
   expect(money.categories.find((c) => c.id === must(f.cats[0]).id)?.label).toBe("Meals");
 });
 
+/** The name of a row's category control, which says the category it has. */
+const categoryOf = (title: string) =>
+  document.querySelector(`[aria-label^="Category for ${title}: "]`)?.getAttribute("aria-label");
+async function saved() {
+  await vi.waitFor(async () => {
+    await act(async () => {});
+    expect(money.saving).toBe(false);
+  });
+}
 function button(label: string, root: ParentNode = document) {
   return must(
     Array.from(root.querySelectorAll("button")).find((node) => node.textContent === label),
   );
 }
-async function fill(label: string, value: string) {
+function field(label: string) {
   const labelNode = must(
     Array.from(document.querySelectorAll("label")).find(
       (node) => node.textContent?.trim() === label,
     ),
   );
-  const input = must(document.getElementById(labelNode.htmlFor)) as HTMLInputElement;
+  return must(document.getElementById(labelNode.htmlFor)) as HTMLInputElement;
+}
+async function fill(label: string, value: string) {
+  const input = field(label);
   await act(async () => {
     must(must(Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")).set).call(
       input,
@@ -614,11 +617,11 @@ it.each([
       ? h(AccountDialog, { open: true, onOpenChange: close })
       : kind === "transaction"
         ? h(TransactionDialog, { account, open: true, onOpenChange: close })
-        : h(TransferDialog, { account, open: true, onOpenChange: close }),
+        : h(TransactionDialog, { account, kind: "transfer", open: true, onOpenChange: close }),
   );
   if (kind === "account") await fill("Account name", "Retry account");
   else {
-    if (kind === "transaction") await fill("Payee / description", "Retry purchase");
+    if (kind === "transaction") await fill("Paid to", "Retry purchase");
     else await select("To account", "Savings");
     await fill("Amount (GBP)", "10");
   }
@@ -680,7 +683,7 @@ it("preserves the posting instant on description edits and uses the selected dat
       transaction: row,
     }),
   );
-  await fill("Payee / description", "Edited purchase");
+  await fill("Paid to", "Edited purchase");
   await submit();
   expect(close).toHaveBeenCalledWith(false);
   expect(money.transactions.find((r) => r.id === row.id)?.postingTime).toBe(row.postingTime);
@@ -813,11 +816,11 @@ it.each([
       ? h(AccountDialog, { open, onOpenChange: close, onCreated: created })
       : kind === "transaction"
         ? h(TransactionDialog, { account, open, onOpenChange: close })
-        : h(TransferDialog, { account, open, onOpenChange: close });
+        : h(TransactionDialog, { account, kind: "transfer", open, onOpenChange: close });
   await screen(f, dialog(true));
   if (kind === "account") await fill("Account name", "First account");
   else {
-    if (kind === "transaction") await fill("Payee / description", "First purchase");
+    if (kind === "transaction") await fill("Paid to", "First purchase");
     else await select("To account", "Savings");
     await fill("Amount (GBP)", "10");
   }
@@ -843,7 +846,7 @@ it.each([
   await screen(f, dialog(true));
   if (kind === "account") await fill("Account name", "Second account draft");
   else {
-    if (kind === "transaction") await fill("Payee / description", "Second purchase draft");
+    if (kind === "transaction") await fill("Paid to", "Second purchase draft");
     else await select("To account", "Savings");
     await fill("Amount (GBP)", "27");
   }
@@ -857,14 +860,8 @@ it.each([
   expect(close).not.toHaveBeenCalled();
   expect(created).not.toHaveBeenCalled();
   expect(document.querySelector('[role="dialog"]')).not.toBeNull();
-  const draft = must(
-    document.querySelector<HTMLInputElement>(
-      kind === "account"
-        ? "#mon-money-forms-field-0"
-        : kind === "transaction"
-          ? "#mon-money-forms-field-5"
-          : "#mon-money-forms-field-8",
-    ),
+  const draft = field(
+    kind === "account" ? "Account name" : kind === "transaction" ? "Paid to" : "Amount (GBP)",
   );
   expect(draft.value).toBe(
     kind === "account"
@@ -943,8 +940,7 @@ it.each([
 });
 
 it("routes initialization Retry through the resumable sample writer", async () => {
-  // The sample spans the 90 days before "now" and adds extra rows on the 1st and 12th, so its
-  // size depends on the date; pin it (main went red on 10 Nov with 64 rows).
+  // The sample's size depends on the date, so pin it.
   vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-11-01T12:00:00Z") });
   onTestFinished(() => {
     vi.useRealTimers();
@@ -974,7 +970,7 @@ it("routes initialization Retry through the resumable sample writer", async () =
   expect(pod.has(storeOf(session).resolve(".sample-complete"))).toBe(false);
   await act(() => money.refresh());
   expect(money.status).toBe("ready");
-  expect(money.accounts).toHaveLength(2);
+  expect(money.accounts).toHaveLength(3);
   expect(money.transactions.length).toBeGreaterThan(65);
   expect(pod.has(storeOf(session).resolve(".sample-complete"))).toBe(true);
 });
@@ -987,14 +983,13 @@ it("shows orphaned categories as Uncategorised in ledger cards, filters and sear
   );
   await act(() => money.refresh());
   await screen(f, h(LedgerScreen, { accountId: f.id }));
-  const controls = Array.from(f.app.host.querySelectorAll('[aria-label="Category for Market"]'));
-  expect(controls.length).toBeGreaterThan(0);
-  expect(controls.every((control) => control.textContent === "Uncategorised")).toBe(true);
-  await select("Filter category", "Uncategorised");
-  expect(f.app.host.querySelector(".mon-ledger-card")?.textContent).toContain("Market");
-  await screen(f, h(SearchScreen));
-  expect(f.app.host.querySelector(".mon-recent")?.textContent).toContain("Uncategorised");
+  expect(categoryOf("Market")).toBe("Category for Market: none");
+  await select("Category", "Uncategorised");
+  expect(f.app.host.querySelector(".mon-tx")?.textContent).toContain("Market");
+  await screen(f, h(TransactionsScreen));
+  expect(f.app.host.querySelector(".mon-tx")?.textContent).toContain("Add category");
   await screen(f, h(LedgerScreen, { accountId: f.id }));
+  await click(button("Select", f.app.host));
   await click(must(f.app.host.querySelector('input[aria-label="Select Market"]')));
   await select("Categorise selected as", "Fun");
   await vi.waitFor(async () => {
@@ -1019,10 +1014,9 @@ it.each([
   });
   await act(() => money.refresh());
   await screen(f, h(LedgerScreen, { accountId: f.id }));
+  await click(button("Select", f.app.host));
   for (const label of ["Market", "Second purchase"])
     await click(must(f.app.host.querySelector(`input[aria-label="Select ${label}"]`)));
-  const button = (text: string) =>
-    must(Array.from(document.querySelectorAll("button")).find((node) => node.textContent === text));
   await click(button("Delete selected"));
   expect(document.querySelector('[role="dialog"]')?.textContent).toContain(
     "Delete 2 transactions?",
@@ -1053,7 +1047,7 @@ it.each([
     await act(async () => {});
     expect(money.saving).toBe(false);
   });
-  expect(f.app.host.querySelector('[aria-label="Selection actions"]')).toBeNull();
+  expect(f.app.host.textContent).not.toContain("Delete selected");
   const unresolved = phase === "partially deleted" ? 1 : 2;
   expect(document.querySelector('[role="dialog"]')?.textContent).toContain(
     `Delete ${unresolved} transactions?`,
@@ -1067,6 +1061,42 @@ it.each([
   expect(await allTransactions(f.session)).toEqual([]);
   expect(money.transactions.some((row) => row.id === f.rowId || row.id === second.id)).toBe(false);
   expect(writes).toBe(phase === "lost response" ? 2 : 3);
+});
+
+it("deletes a transaction at once and brings the same one back with Undo", async () => {
+  const f = await setup();
+  const { toast } = await import("@jeswr/suite-ui");
+  const told = vi.spyOn(toast, "success");
+  // Another app's own statement about it. Undo used to bring back only what Money knows.
+  const store = storeOf(f.session);
+  const order = async () =>
+    [...(await store.read(must(f.rowId.split("#")[0]))).document.dataset].filter(
+      (quad) => quad.object.value === "ORD-7",
+    ).length;
+  const month = await store.read(must(f.rowId.split("#")[0]));
+  const extra = await parseMoney(
+    `<${f.rowId}> <https://schema.org/orderNumber> "ORD-7" .`,
+    month.url,
+  );
+  for (const quad of extra.dataset) month.document.dataset.add(quad);
+  await store.write(month.url, month.document, month.condition);
+  await act(() => money.refresh());
+  const before = (await allTransactions(f.session)).find((row) => row.id === f.rowId);
+  await screen(f, h(TransactionsScreen));
+  await click(f.app.host.querySelector(".mon-row-open") as HTMLElement);
+  await click(button("Delete"));
+  await vi.waitFor(async () => expect(await allTransactions(f.session)).toHaveLength(0));
+  await vi.waitFor(() => expect(told).toHaveBeenCalled());
+  expect(told.mock.calls[0]?.[0]).toBe("Deleted “Market”");
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+  const { action } = must(told.mock.calls[0]?.[1]) as unknown as { action: { onClick(): void } };
+  await act(async () => action.onClick());
+  await vi.waitFor(async () =>
+    expect((await allTransactions(f.session)).find((row) => row.id === f.rowId)).toEqual(before),
+  );
+  await vi.waitFor(() => expect(money.transactions).toHaveLength(1));
+  expect(await order()).toBe(1);
+  told.mockRestore();
 });
 
 it("refreshes Money through the actual extension session's storage-root notification on focus", async () => {
@@ -1182,7 +1212,7 @@ it("budgets by keyboard, cancels drafts, validates money, persists and announces
   await act(() => money.refresh());
   await screen(f, h(BudgetScreen));
   expect(f.app.host.querySelectorAll("h1")).toHaveLength(1);
-  expect(f.app.host.textContent).toContain("Assign money to categories to start budgeting");
+  expect(f.app.host.textContent).toContain("Set your first amounts");
   const groceries = await budgetDraft(f.app.host, "Groceries", "10");
   await key(groceries, "Enter");
   await vi.waitFor(async () => {
@@ -1192,12 +1222,12 @@ it("budgets by keyboard, cancels drafts, validates money, persists and announces
   });
   expect(f.app.host.querySelector(".mon-budget-ready")?.textContent).toContain("£90.00");
   const row = must(
-    Array.from(f.app.host.querySelectorAll("tbody tr")).find((row) =>
+    Array.from(f.app.host.querySelectorAll(".mon-envelope")).find((row) =>
       row.textContent?.includes("Groceries"),
     ),
   );
-  expect(row.textContent).toContain("-£10.00");
-  expect(row.textContent).toContain("Overspent");
+  expect(row.textContent).toContain("£20.00 of");
+  expect(row.textContent).toContain("£10.00 over");
   expect((await loadBudgetHistory(f.session))[0]?.month).toBe(month);
   await key(await budgetDraft(f.app.host, "Groceries", "500"), "Escape");
   expect(groceries.value).toBe("10.00");
@@ -1212,7 +1242,7 @@ it("budgets by keyboard, cancels drafts, validates money, persists and announces
   expect(
     (await axe.run(f.app.host, { rules: { "color-contrast": { enabled: false } } })).violations,
   ).toEqual([]);
-  await screen(f, h(AccountsScreen, { overviewPage: true }));
+  await screen(f, h(OverviewScreen));
   expect(f.app.host.querySelector('[aria-label="Budget this month"]')?.textContent).toContain(
     "Over-assigned",
   );
@@ -1265,7 +1295,7 @@ it("copies the previous month's assignments into an empty month", async () => {
   );
   await act(() => money.refresh());
   await screen(f, h(BudgetScreen));
-  await click(button("Assign last month's amounts", f.app.host));
+  await click(button("Use last month's amounts", f.app.host));
   await vi.waitFor(async () => {
     await act(async () => {});
     expect(
@@ -1273,7 +1303,8 @@ it("copies the previous month's assignments into an empty month", async () => {
         ?.value,
     ).toBe("80.00");
   });
-  expect(button("Assign last month's amounts", f.app.host).disabled).toBe(true);
+  // Once the month has amounts, there is nothing to fill in.
+  expect(f.app.host.textContent).not.toContain("Use last month's amounts");
 });
 it("copies last month's amounts after assignments have been cleared to zero", async () => {
   const f = await setup();
@@ -1285,8 +1316,8 @@ it("copies last month's amounts after assignments have been cleared to zero", as
   await saveBudgetAssignments(f.session, month, [{ ...row, amount: budgetAmount("GBP", "0") }], []);
   await act(() => money.refresh());
   await screen(f, h(BudgetScreen));
-  expect(button("Assign last month's amounts", f.app.host).disabled).toBe(false);
-  await click(button("Assign last month's amounts", f.app.host));
+  expect(button("Use last month's amounts", f.app.host).disabled).toBe(false);
+  await click(button("Use last month's amounts", f.app.host));
   await vi.waitFor(async () => {
     await act(async () => {});
     expect(money.budgets.find((file) => file.month === month)?.assignments[0]?.amount.minor).toBe(
@@ -1368,9 +1399,9 @@ it("reflects future reservations and over-assignment in both the budget and Over
   await screen(f, h(BudgetScreen));
   expect(f.app.host.querySelector(".mon-budget-ready")?.textContent).toContain("-£100.00");
   expect(f.app.host.textContent).toContain("Over-assigned");
-  await screen(f, h(AccountsScreen, { overviewPage: true }));
+  await screen(f, h(OverviewScreen));
   const summary = f.app.host.querySelector('[aria-label="Budget this month"]');
-  expect(summary?.textContent).toContain("-£100.00");
+  expect(summary?.textContent).toContain("£100.00 more than has come in");
   expect(summary?.textContent).toContain("Over-assigned");
 });
 it.each([
@@ -1401,5 +1432,259 @@ it("isolates budget load errors from the ledger and retries the budget", async (
   expect(f.app.host.textContent).toContain("Couldn't calculate your budget");
   f.intercept(f.pod.fetch);
   await act(() => money.refresh());
-  expect(f.app.host.textContent).toContain("Assign money to categories to start budgeting");
+  expect(f.app.host.textContent).toContain("Set your first amounts");
+});
+
+// AUTHORED-BY Claude Opus 5.6
+it("adds a payment from anywhere: the name brings its category, and the account is the last used", async () => {
+  const f = await setup();
+  await createAccount(f.session, "card", {
+    name: "Card",
+    type: "credit card",
+    currency: "GBP",
+    openingBalance: "0",
+    date: "2026-01-01",
+  });
+  await bulkCategorise(f.session, [f.rowId], must(f.cats[1]).id);
+  await act(() => money.refresh());
+  await screen(f, h(OpenAdd));
+  await click(button("Open"));
+  const name = field("Paid to");
+  // The amount is where typing starts, and the account is the one used last.
+  expect(document.activeElement).toBe(field("Amount (GBP)"));
+  expect(document.querySelector('[role="combobox"][aria-label="Account"]')?.textContent).toBe(
+    "Daily spending",
+  );
+  await fill("Amount (GBP)", "0");
+  await submit();
+  expect(document.querySelector('[role="dialog"]')?.textContent).toContain("amount above zero");
+  await fill("Amount (GBP)", "4.20");
+  await fill("Paid to", "mar");
+  await act(async () => name.focus());
+  expect(name.getAttribute("aria-expanded")).toBe("true");
+  await key(name, "ArrowDown");
+  await key(name, "Enter");
+  expect(name.value).toBe("Market");
+  expect(name.getAttribute("aria-expanded")).toBe("false");
+  expect(document.querySelector('[role="combobox"][aria-label="Category"]')?.textContent).toBe(
+    "Groceries",
+  );
+  await select("Account", "Card");
+  await fill("Note (optional)", "Two lemons");
+  await click(button("Save and add another"));
+  await saved();
+  await vi.waitFor(async () => {
+    await act(async () => {});
+    expect(field("Amount (GBP)").value).toBe("");
+  });
+  const row = must(money.transactions.find((item) => item.amount === "-4.20"));
+  expect(row).toMatchObject({
+    description: "Market\nTwo lemons",
+    category: must(f.cats[1]).id,
+    postingTime: money.today,
+  });
+  expect(money.accounts.find((item) => item.id === row.account)?.label).toBe("Card");
+  // The sheet stays open for the next one; money received is entered without a sign.
+  await click(must(document.querySelector('input[type="radio"][value="in"]')));
+  await fill("Amount (GBP)", "12.50");
+  await fill("Received from", "Bo");
+  await click(button("Add transaction"));
+  await saved();
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+  expect(money.transactions.find((item) => item.description === "Bo")?.amount).toBe("12.50");
+});
+function OpenAdd() {
+  const add = useAddTransaction();
+  return h("button", { type: "button", onClick: () => add() }, "Open");
+}
+
+it("asks for a first account before a first transaction", async () => {
+  const f = await setup(true);
+  await screen(f, h(OpenAdd));
+  await click(button("Open"));
+  expect(field("Account name")).toBeDefined();
+});
+
+it("files a payment with one tap when its payee is known, and changes one from its category", async () => {
+  const f = await setup();
+  await bulkCategorise(f.session, [f.rowId], must(f.cats[1]).id);
+  const row = await addTransaction(f.session, "again", {
+    account: f.id,
+    postingTime: money.today,
+    description: "Market",
+    amount: "-3",
+    currency: "GBP",
+  });
+  await act(() => money.refresh());
+  navigation.query = "category=uncategorised";
+  await screen(f, h(TransactionsScreen));
+  expect(f.app.host.querySelectorAll(".mon-tx")).toHaveLength(1);
+  await click(must(document.querySelector('[aria-label="File Market under Groceries"]')));
+  await saved();
+  expect(money.transactions.find((item) => item.id === row.id)?.category).toBe(must(f.cats[1]).id);
+  expect(f.app.host.textContent).toContain("No transactions match this view");
+  await click(button("Clear filters", f.app.host));
+  expect(f.app.host.querySelector('[role="status"]')?.textContent).toBe(
+    "2 transactions · £23.00 out",
+  );
+  await click(must(document.querySelector('[aria-label="Category for Market: Groceries"]')));
+  await click(button("Remove category"));
+  await saved();
+  expect(money.transactions.filter((item) => item.category)).toHaveLength(1);
+});
+
+it("shows a transfer once across accounts, on both sides within them, and never as spending", async () => {
+  const f = await setup();
+  const savings = await createAccount(f.session, "savings", {
+    name: "Savings",
+    type: "savings",
+    currency: "GBP",
+    openingBalance: "0",
+    date: "2026-01-01",
+  });
+  await act(() => money.refresh());
+  const find = (id: string) => must(money.accounts.find((account) => account.id === id));
+  await createTransfer(f.session, "move", find(f.id), find(savings.id), money.today, "50");
+  await act(() => money.refresh());
+  navigation.query = "";
+  await screen(f, h(TransactionsScreen));
+  const moves = () =>
+    Array.from(f.app.host.querySelectorAll(".mon-tx"))
+      .map((node) => node.textContent)
+      .filter((text) => text?.includes("Transfer"));
+  expect(moves()).toEqual(["Daily spending to SavingsTransfer£50.00"]);
+  expect(f.app.host.querySelector('[role="status"]')?.textContent).toBe(
+    "2 transactions · £20.00 out",
+  );
+  await screen(f, h(LedgerScreen, { accountId: savings.id }));
+  expect(moves()).toEqual(["From Daily spendingTransfer+£50.00Balance £50.00"]);
+  await screen(f, h(OverviewScreen));
+  expect(f.app.host.querySelector('[aria-label^="Spent in "] .mon-big')?.textContent).toBe(
+    "£20.00",
+  );
+});
+
+it("starts a first budget from usual spending", async () => {
+  const f = await setup();
+  const last = new Date(`${money.today.slice(0, 7)}-01T00:00:00Z`);
+  last.setUTCMonth(last.getUTCMonth() - 1);
+  await addTransaction(f.session, "before", {
+    account: f.id,
+    postingTime: last.toISOString().slice(0, 10),
+    description: "Market",
+    amount: "-41.10",
+    currency: "GBP",
+    category: must(f.cats[1]).id,
+  });
+  await act(() => money.refresh());
+  navigation.query = "";
+  await screen(f, h(BudgetScreen));
+  await click(button("Start from your usual spending", f.app.host));
+  await saved();
+  expect(money.budgets.at(-1)?.assignments).toEqual([
+    { categoryId: must(f.cats[1]).id, amount: { currency: "GBP", minor: 4200 } },
+  ]);
+  expect(f.app.host.querySelector(".mon-envelope")?.textContent).toContain("£42.00 left");
+});
+
+it("saves an edit in its own account when that account can't be read, and says why it can't add to one", async () => {
+  const f = await setup();
+  await f.app.unmount();
+  f.intercept(async (input, init) =>
+    String(input).endsWith("accounts/current.ttl") && !init?.method
+      ? new Response(null, { status: 500 })
+      : f.pod.fetch(input, init),
+  );
+  const app = await mount(h(MoneyProvider, { session: f.session, children: h(Probe) }));
+  await vi.waitFor(async () => {
+    await act(async () => {});
+    expect(money.transactions).toHaveLength(1);
+  });
+  expect(money.accounts).toEqual([]);
+  navigation.query = "";
+  await screen({ ...f, app }, h(TransactionsScreen));
+  await click(must(app.host.querySelector<HTMLElement>(".mon-row-open")));
+  await fill("Amount (GBP)", "21.50");
+  // This used to do nothing at all.
+  await click(button("Save changes"));
+  await vi.waitFor(async () =>
+    expect(await allTransactions(f.session)).toMatchObject([
+      { id: f.rowId, account: f.id, currency: "GBP", amount: "-21.50" },
+    ]),
+  );
+  await saved();
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+  const gone = {
+    id: f.id,
+    label: "Daily spending",
+    type: "current",
+    currency: "GBP",
+    currentBalance: "0",
+    asOf: "2026-01-01",
+    balance: { id: `${f.id}-b`, account: f.id, amount: "0", currency: "GBP", asOf: "2026-01-01" },
+  };
+  const close = vi.fn();
+  await screen(
+    { ...f, app },
+    h(TransactionDialog, { account: gone, open: true, onOpenChange: close }),
+  );
+  await fill("Paid to", "Kiosk");
+  await fill("Amount (GBP)", "2");
+  await click(button("Add transaction"));
+  await waitForText(
+    must(document.querySelector<HTMLElement>('[role="dialog"]')),
+    "Money can't read that account right now.",
+  );
+  expect(close).not.toHaveBeenCalled();
+  expect(await allTransactions(f.session)).toHaveLength(1);
+});
+
+it("never says over-assigned to someone with only spending and no plan", async () => {
+  const f = await setup();
+  const last = new Date(`${money.today.slice(0, 7)}-01T00:00:00Z`);
+  last.setUTCMonth(last.getUTCMonth() - 1);
+  await addTransaction(f.session, "card-spending", {
+    account: f.id,
+    postingTime: last.toISOString().slice(0, 10),
+    description: "Market",
+    amount: "-600",
+    currency: "GBP",
+    category: must(f.cats[1]).id,
+  });
+  await act(() => money.refresh());
+  navigation.query = "";
+  await screen(f, h(OverviewScreen));
+  expect(f.app.host.querySelector('[aria-label="Budget this month"]')?.textContent).toContain(
+    "Set an amount for each category",
+  );
+  expect(f.app.host.textContent).not.toContain("Over-assigned");
+  await screen(f, h(BudgetScreen));
+  expect(f.app.host.querySelector(".mon-budget-ready .mon-big")?.textContent).toBe("£0.00");
+  expect(f.app.host.textContent).not.toContain("Over-assigned");
+});
+
+it("says on the overview how many transactions spending leaves out", async () => {
+  const f = await setup();
+  const month = await storeOf(f.session).read(must(f.rowId.split("#")[0]));
+  // Another app may store more decimal places than the currency has.
+  for (const key of ["finer", "finest"])
+    putTransaction(month.document, {
+      id: `${month.url}#${key}`,
+      account: f.id,
+      postingTime: money.today,
+      description: "Fuel",
+      amount: "-4.999",
+      currency: "GBP",
+    });
+  await screen(f, h(OverviewScreen));
+  const spent = () => must(f.app.host.querySelector('[aria-label^="Spent in "]')).textContent;
+  expect(spent()).not.toContain("counted exactly");
+  await storeOf(f.session).write(month.url, month.document, month.condition);
+  await act(() => money.refresh());
+  expect(f.app.host.querySelector('[aria-label^="Spent in "] .mon-big')?.textContent).toBe(
+    "£20.00",
+  );
+  expect(spent()).toContain(
+    "2 transactions this month have amounts that can't be counted exactly in GBP, so they aren't included.",
+  );
 });

@@ -24,8 +24,8 @@ function tasksStore(session: PodSession) {
     storage: session.storageUrl,
     webId: session.webId,
     fetch: session.fetch,
-    ensurePrivateTasksAccess: (url, owner) => ensurePrivateTasksAccess(session, url, owner),
-    ensurePrivateIndexAccess: (url, owner) => ensurePrivateIndexAccess(session, url, owner),
+    ensurePrivateTasksAccess: (...target) => ensurePrivateTasksAccess(session, ...target),
+    ensurePrivateIndexAccess: (...target) => ensurePrivateIndexAccess(session, ...target),
   });
 }
 

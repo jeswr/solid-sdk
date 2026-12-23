@@ -11,7 +11,7 @@
 
 <https://jeswr.org/ns/profiles/type-index/shapes> a owl:Ontology ;
     rdfs:label "SHACL shapes derived from Type indexes"@en ;
-    dcterms:source <https://jeswr.org/ns/profiles/type-index/0.1.0> .
+    dcterms:source <https://jeswr.org/ns/profiles/type-index/1.0.0> .
 
 #################################################################
 ### Shapes

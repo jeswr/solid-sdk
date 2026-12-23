@@ -14,6 +14,7 @@ In the package:
 | `codegen/concord.json` | The release (ontology, version, SHA-256 of each file) and the field names. Edit `fields` only. |
 | `codegen/concord/` | Copies of the release's files. Never edited: a changed copy fails the check. |
 | `codegen/shapes.ttl` | Made from the two above. |
+| `codegen/ontology.ttl` | Only if the release has rule classes: its ontology without them. |
 
 ```sh
 pnpm run concord pull https://<concord>/def/journal/1.0.0   # or a path, without the ending
@@ -31,9 +32,9 @@ Concord gives it. A field can say more, as `{ "name": "images", … }`:
   type is not checked, so it may be missing or something else; `"nested": "typed"` checks it. Beside
   it, `"kind": "http://www.w3.org/2006/time#Instant"` names the narrower class the thing always is, and
   it is checked against that class's shape.
-- `"severity": "info"` (or `"warning"`): the rules on the property are advice, so a file that breaks
-  them is still read, without the values that break them. Concord has no way to say this: its rules hold for everyone, and how strict to
-  be with files other apps wrote is the app's choice.
+- `"severity": "info"` (or `"warning"`): this app treats the rules on the property as advice, so a file
+  that breaks them is still read, without the values that break them. Use it only where the release
+  makes them musts. If they are advice for everyone, say so in Concord (below).
 - `"also": ["http://schema.org/name"]`: older addresses of the property, read but never written.
 - `"alsoValues": ["https://schema.org/Movie"]`: older addresses of codes in the property's list. They
   are read; the app has to write the current ones.
@@ -43,6 +44,24 @@ one. An empty entry, such as `"http://www.w3.org/ns/solid/terms#TypeIndex": {}`,
 without rules for it. The release's ontology has to declare the class.
 
 `olderTypes`, beside `fields`, does the same for classes: `{ "https://schema.org/Place": ["http://schema.org/Place"] }`.
+
+## Profiles and advice
+
+A release can mark a rule as advice (*should* or *may*). Its shapes then have `sh:severity
+sh:Warning` or `sh:Info`, which goes to the generator as it is and needs no `severity` in
+`concord.json`. Having both is an error.
+
+Concord keeps advice, and a profile's rules about borrowed classes, on
+[rule classes](https://github.com/standards-concord/standards-concord/blob/main/docs/profiles.md)
+such as `Place-rules`. The generator would take these for kinds of record without a shape, so the tool
+writes `codegen/ontology.ttl` without them. The package's `codegen` script then has to name that file:
+`--ontology codegen/ontology.ttl` in place of `codegen/concord/ontology.ttl`.
+`packages/solid-photos` is an example.
+
+A must and advice about the same property of one class come as two shapes. The tool takes them only
+if each says what values the property has, and `fields` names the property.
+
+## What changes
 
 What changes between Concord's shapes and the generator's:
 

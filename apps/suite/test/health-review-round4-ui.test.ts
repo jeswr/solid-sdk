@@ -1,8 +1,8 @@
 // AUTHORED-BY Codex GPT-6
 import { readFile } from "node:fs/promises";
 import { expect, it, vi } from "vitest";
-import { loadDashboard } from "../src/apps/health/lib/data/dashboard";
-import { loadMetric } from "../src/apps/health/lib/data/metrics";
+import { buildDashboard, dashboardRange } from "../src/apps/health/lib/data/dashboard";
+import { loadMeasurements, loadMetric } from "../src/apps/health/lib/data/metrics";
 import { createHealthDataStore } from "../src/apps/health/lib/data/store";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import type { PodSession } from "../src/lib/session/pod-session";
@@ -133,8 +133,10 @@ it.each([
     expect(metric.entries).toHaveLength(1);
     expect(metric.latest?.at.toISOString()).toBe(expected);
     expect(
-      (await loadDashboard(store, new Date(instant))).find((card) => card.id === "weight")?.latest
-        ?.value,
+      buildDashboard(
+        await loadMeasurements(store, dashboardRange(new Date(instant))),
+        new Date(instant),
+      ).find((card) => card.id === "weight")?.latest?.value,
     ).toBe(86.7);
     await view.unmount();
   } finally {

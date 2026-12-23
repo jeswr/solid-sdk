@@ -1,10 +1,10 @@
-// AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 import { Suspense } from "react";
-import { CollectionScreen } from "@/apps/photos/components/collections";
+import { SearchScreen } from "@/apps/photos/components/search-screen";
 export default function Page() {
   return (
     <Suspense>
-      <CollectionScreen kind="search" />
+      <SearchScreen />
     </Suspense>
   );
 }

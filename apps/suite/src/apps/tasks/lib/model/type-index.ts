@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 // Ported from Pod Manager's type-index(-write) typed registration/bootstrap pattern.
+import type { OwnerOnlySweep } from "@jeswr/pod-access";
 import { canonicalize, termsEqual } from "@jeswr/suite-vocab";
 import { DatasetWrapper } from "@rdfjs/wrapper";
 import { ModelError } from "./errors";
@@ -13,7 +14,12 @@ import { DataFactory, documentUrl, Node, NS, node, Store } from "./rdf";
  * policy must fail closed. The callback uses the caller's scoped access client.
  * Bootstrap also verifies Preferences before persisting/linking its private pointer.
  */
-export type PrivateIndexAccess = (url: string, owner: string) => Promise<boolean>;
+export type PrivateIndexAccess = (
+  url: string,
+  owner: string,
+  /** Reads shared by one observation's checks; one that guards a write never shares with another. */
+  sweep?: OwnerOnlySweep,
+) => Promise<boolean>;
 
 export interface Registration {
   forClass: string;
@@ -133,7 +139,10 @@ export class TypeIndex {
    * using reads alone. An index that exists but is not private is refused, as `register` does;
    * false means there is something to write, which is `register`'s job.
    */
-  async registered(registrations: readonly Registration[]): Promise<boolean> {
+  async registered(
+    registrations: readonly Registration[],
+    sweep?: OwnerOnlySweep,
+  ): Promise<boolean> {
     if (!this.ensurePrivateAccess)
       throw new TypeError("A private Type Index ACL/ACP access verifier is required.");
     const profile = await this.io.read(documentUrl(this.webId));
@@ -148,7 +157,7 @@ export class TypeIndex {
       legacy;
     if (!url) return false;
     const resource = await this.io.read(url);
-    if ((await this.ensurePrivateAccess(resource.url, this.webId)) !== true)
+    if ((await this.ensurePrivateAccess(resource.url, this.webId, sweep)) !== true)
       throw new ModelError(403, resource.url);
     const index = new Index(resource.dataset, DataFactory);
     return registrations.every((desired) => index.registers(desired));

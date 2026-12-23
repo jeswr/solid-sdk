@@ -94,6 +94,14 @@
   cursor: pointer;
   outline: none;
 }
+/* Points closer together than their own markers read as a line; each shows when reached. */
+.sc-dense .sc-mark {
+  opacity: 0;
+}
+.sc-dense:hover .sc-mark,
+.sc-dense:focus .sc-mark {
+  opacity: 1;
+}
 .sc-point:focus .sc-mark {
   stroke: var(--foreground);
   stroke-width: 3px;

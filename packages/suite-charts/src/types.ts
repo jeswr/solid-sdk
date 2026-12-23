@@ -39,6 +39,8 @@ export interface ScatterChartProps extends ChartBase {
   xUnit?: string;
   yUnit?: string;
   trend?: boolean;
+  formatX?: (v: number) => string;
+  formatY?: (v: number) => string;
 }
 export interface TimelineChartProps extends ChartBase {
   formatX?: (t: number) => string;

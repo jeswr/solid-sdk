@@ -14,6 +14,8 @@ export interface AudioMetadata {
   readonly track: number | null;
   readonly disc: number | null;
   readonly year: number | null;
+  /** The first genre, when the file names one. */
+  readonly genre?: string;
   /** Seconds, including fractional seconds, when the container supplies a duration. */
   readonly duration: number | null;
   /** MIME type of the first embedded picture; image bytes are not returned. */
@@ -40,7 +42,15 @@ export async function extractAudioMetadata(buffer: ArrayBuffer): Promise<AudioMe
       maxMemoryAllocation,
     },
   );
+  // An ID3v1 tag has no way to leave the genre out, and most writers' zero stands for "Blues".
+  const unset =
+    native.ID3v1?.some((tag) => tag.id === "genre" && tag.value === "Blues") &&
+    !Object.entries(native).some(
+      ([source, tags]) => source !== "ID3v1" && tags.some((tag) => tag.value === "Blues"),
+    );
+  const genre = common.genre?.find((name) => name.trim() && !(unset && name === "Blues"))?.trim();
   return {
+    ...(genre ? { genre } : {}),
     title: common.title ?? null,
     artist: common.artists?.[0] ?? common.artist ?? null,
     album: common.album ?? null,

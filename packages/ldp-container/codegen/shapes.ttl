@@ -1,4 +1,4 @@
-# Made by @jeswr/concord-models from https://jeswr.org/ns/profiles/container-listing 0.1.0 and concord.json. Do not edit.
+# Made by @jeswr/concord-models from https://jeswr.org/ns/profiles/container-listing 1.0.0 and concord.json. Do not edit.
 @prefix sh: <http://www.w3.org/ns/shacl#>.
 @prefix xsd: <http://www.w3.org/2001/XMLSchema#>.
 @prefix schema: <http://schema.org/>.

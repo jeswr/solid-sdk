@@ -1,4 +1,4 @@
-# Made by @jeswr/concord-models from https://jeswr.org/ns/profiles/music 0.1.0 and concord.json. Do not edit.
+# Made by @jeswr/concord-models from https://jeswr.org/ns/profiles/music 1.0.0 and concord.json. Do not edit.
 @prefix sh: <http://www.w3.org/ns/shacl#>.
 @prefix xsd: <http://www.w3.org/2001/XMLSchema#>.
 @prefix schema: <http://schema.org/>.
@@ -18,9 +18,9 @@
   sh:name "title";
   sh:maxCount 1;
   sh:path <http://purl.org/dc/terms/title>;
+  sh:severity sh:Warning;
   sh:datatype xsd:string;
-  sh:minCount 1;
-  sh:severity sh:Warning
+  sh:minCount 1
 ], [
   sh:name "performedByArtist";
   sh:maxCount 1;
@@ -43,8 +43,8 @@
   sh:name "name";
   sh:maxCount 1;
   sh:path <https://schema.org/name>;
-  sh:datatype xsd:string;
-  sh:severity sh:Info
+  sh:severity sh:Info;
+  sh:datatype xsd:string
 ], [
   sh:name "track";
   sh:nodeKind sh:IRI;
@@ -63,8 +63,8 @@
   sh:name "foafName";
   sh:maxCount 1;
   sh:path <http://xmlns.com/foaf/0.1/name>;
-  sh:datatype xsd:string;
-  sh:severity sh:Info
+  sh:severity sh:Info;
+  sh:datatype xsd:string
 ], [
   sh:name "performedByArtist";
   sh:maxCount 1;
@@ -87,8 +87,8 @@
   sh:name "name";
   sh:maxCount 1;
   sh:path <https://schema.org/name>;
-  sh:datatype xsd:string;
-  sh:severity sh:Info
+  sh:severity sh:Info;
+  sh:datatype xsd:string
 ], [
   sh:name "url";
   sh:maxCount 1;
@@ -109,15 +109,15 @@
   sh:maxCount 1;
   sh:nodeKind sh:IRI;
   sh:path <https://jeswr.org/ns/core#hadParticipant>;
-  sh:minCount 1;
-  sh:severity sh:Warning
+  sh:severity sh:Warning;
+  sh:minCount 1
 ], [
   sh:name "msPlayed";
   sh:maxCount 1;
   sh:path <https://jeswr.org/ns/sectors/media#msPlayed>;
+  sh:severity sh:Info;
   sh:datatype xsd:integer;
-  sh:minInclusive 0;
-  sh:severity sh:Info
+  sh:minInclusive 0
 ], [
   sh:name "playedWork";
   sh:maxCount 1;
@@ -134,8 +134,8 @@
   sh:name "endTime";
   sh:maxCount 1;
   sh:path <https://schema.org/endTime>;
-  sh:datatype xsd:dateTime;
-  sh:severity sh:Info
+  sh:severity sh:Info;
+  sh:datatype xsd:dateTime
 ], [
   sh:name "listenedTo";
   sh:maxCount 1;
@@ -146,8 +146,8 @@
   sh:name "startTime";
   sh:maxCount 1;
   sh:path <https://schema.org/startTime>;
-  sh:datatype xsd:dateTime;
-  sh:severity sh:Info
+  sh:severity sh:Info;
+  sh:datatype xsd:dateTime
 ].
 <https://jeswr.org/ns/profiles/music/shapes#PlaylistShape> a sh:NodeShape;
     sh:targetClass <https://jeswr.org/ns/sectors/media#Playlist>;
@@ -155,9 +155,9 @@
   sh:name "title";
   sh:maxCount 1;
   sh:path <http://purl.org/dc/terms/title>;
+  sh:severity sh:Warning;
   sh:datatype xsd:string;
-  sh:minCount 1;
-  sh:severity sh:Warning
+  sh:minCount 1
 ], [
   sh:name "performedByArtist";
   sh:maxCount 1;
@@ -180,8 +180,8 @@
   sh:name "name";
   sh:maxCount 1;
   sh:path <https://schema.org/name>;
-  sh:datatype xsd:string;
-  sh:severity sh:Info
+  sh:severity sh:Info;
+  sh:datatype xsd:string
 ], [
   sh:name "url";
   sh:maxCount 1;
@@ -203,9 +203,9 @@
   sh:name "durationSeconds";
   sh:maxCount 1;
   sh:path <https://jeswr.org/ns/sectors/media#durationSeconds>;
+  sh:severity sh:Info;
   sh:datatype xsd:decimal;
-  sh:minInclusive 0;
-  sh:severity sh:Info
+  sh:minInclusive 0
 ], [
   sh:name "inAlbum";
   sh:maxCount 1;
@@ -216,14 +216,14 @@
   sh:name "isrc";
   sh:maxCount 1;
   sh:path <https://jeswr.org/ns/sectors/media#isrc>;
-  sh:datatype xsd:string;
-  sh:severity sh:Info
+  sh:severity sh:Info;
+  sh:datatype xsd:string
 ], [
   sh:name "loved";
   sh:maxCount 1;
   sh:path <https://jeswr.org/ns/sectors/media#loved>;
-  sh:datatype xsd:boolean;
-  sh:severity sh:Info
+  sh:severity sh:Info;
+  sh:datatype xsd:boolean
 ], [
   sh:name "performedByArtist";
   sh:maxCount 1;
@@ -246,8 +246,8 @@
   sh:name "duration";
   sh:maxCount 1;
   sh:path <https://schema.org/duration>;
-  sh:datatype xsd:string;
-  sh:severity sh:Info
+  sh:severity sh:Info;
+  sh:datatype xsd:string
 ], [
   sh:name "image";
   sh:maxCount 1;
@@ -270,8 +270,8 @@
   sh:name "name";
   sh:maxCount 1;
   sh:path <https://schema.org/name>;
-  sh:datatype xsd:string;
-  sh:severity sh:Info
+  sh:severity sh:Info;
+  sh:datatype xsd:string
 ], [
   sh:name "url";
   sh:maxCount 1;
@@ -285,9 +285,9 @@
   sh:name "title";
   sh:maxCount 1;
   sh:path <http://purl.org/dc/terms/title>;
+  sh:severity sh:Warning;
   sh:datatype xsd:string;
-  sh:minCount 1;
-  sh:severity sh:Warning
+  sh:minCount 1
 ].
 <https://jeswr.org/ns/profiles/music/shapes#ArtistShape2> a sh:NodeShape;
     sh:targetClass <https://w3id.org/jeswr/sectors/media#Artist>;
@@ -295,8 +295,8 @@
   sh:name "name";
   sh:maxCount 1;
   sh:path <http://xmlns.com/foaf/0.1/name>;
-  sh:datatype xsd:string;
-  sh:severity sh:Info
+  sh:severity sh:Info;
+  sh:datatype xsd:string
 ].
 <https://jeswr.org/ns/profiles/music/shapes#PlaybackEventShape2> a sh:NodeShape;
     sh:targetClass <https://w3id.org/jeswr/sectors/media#PlaybackEvent>;
@@ -310,38 +310,38 @@
 ], [
   sh:name "hadParticipant";
   sh:path <https://w3id.org/jeswr/core#hadParticipant>;
+  sh:severity sh:Warning;
   sh:minCount 1;
   sh:class <https://w3id.org/jeswr/core#Agent>;
-  sh:nodeKind sh:IRI;
-  sh:severity sh:Warning
+  sh:nodeKind sh:IRI
 ], [
   sh:name "completionFraction";
   sh:maxCount 1;
   sh:path <https://w3id.org/jeswr/sectors/media#completionFraction>;
+  sh:severity sh:Info;
   sh:datatype xsd:decimal;
   sh:minInclusive 0;
-  sh:maxInclusive 1;
-  sh:severity sh:Info
+  sh:maxInclusive 1
 ], [
   sh:name "loved";
   sh:maxCount 1;
   sh:path <https://w3id.org/jeswr/sectors/media#loved>;
-  sh:datatype xsd:boolean;
-  sh:severity sh:Info
+  sh:severity sh:Info;
+  sh:datatype xsd:boolean
 ], [
   sh:name "msPlayed";
   sh:maxCount 1;
   sh:path <https://w3id.org/jeswr/sectors/media#msPlayed>;
+  sh:severity sh:Info;
   sh:datatype xsd:integer;
-  sh:minInclusive 0;
-  sh:severity sh:Info
+  sh:minInclusive 0
 ], [
   sh:name "onAccount";
   sh:maxCount 1;
   sh:path <https://w3id.org/jeswr/sectors/media#onAccount>;
+  sh:severity sh:Warning;
   sh:class <https://w3id.org/jeswr/sectors/media#MediaAccount>;
-  sh:nodeKind sh:IRI;
-  sh:severity sh:Warning
+  sh:nodeKind sh:IRI
 ], [
   sh:name "playedWork";
   sh:maxCount 1;
@@ -364,27 +364,27 @@
   sh:name "durationSeconds";
   sh:maxCount 1;
   sh:path <https://w3id.org/jeswr/sectors/media#durationSeconds>;
+  sh:severity sh:Info;
   sh:datatype xsd:decimal;
-  sh:minInclusive 0;
-  sh:severity sh:Info
+  sh:minInclusive 0
 ], [
   sh:name "inAlbum";
   sh:maxCount 1;
   sh:path <https://w3id.org/jeswr/sectors/media#inAlbum>;
+  sh:severity sh:Info;
   sh:class <https://w3id.org/jeswr/sectors/media#Album>;
-  sh:nodeKind sh:IRI;
-  sh:severity sh:Info
+  sh:nodeKind sh:IRI
 ], [
   sh:name "isrc";
   sh:maxCount 1;
   sh:path <https://w3id.org/jeswr/sectors/media#isrc>;
-  sh:datatype xsd:string;
-  sh:severity sh:Warning
+  sh:severity sh:Warning;
+  sh:datatype xsd:string
 ], [
   sh:name "performedByArtist";
   sh:maxCount 1;
   sh:path <https://w3id.org/jeswr/sectors/media#performedByArtist>;
+  sh:severity sh:Info;
   sh:class <https://w3id.org/jeswr/sectors/media#Artist>;
-  sh:nodeKind sh:IRI;
-  sh:severity sh:Info
+  sh:nodeKind sh:IRI
 ].

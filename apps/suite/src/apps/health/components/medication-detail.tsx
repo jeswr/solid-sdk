@@ -1,0 +1,209 @@
+// AUTHORED-BY Claude Opus 5.6
+"use client";
+import { Button } from "@jeswr/suite-ui";
+import type { MouseEvent } from "react";
+import {
+  adherence,
+  asNeededDoses,
+  type DoseOutcome,
+  doseHistory,
+  isCurrent,
+} from "../lib/data/doses";
+import { type ClinicalRecord, followsSchedule } from "../lib/data/records";
+import { diaryDay, localZone, shift } from "../lib/diary-time";
+import { clockLabel, dateText, momentLabel, shortDay, timeLabel } from "../lib/format";
+import type { useDoses } from "../state/doses";
+import { useHealth } from "../state/health-context";
+import { usePress } from "./dose-row";
+import { HealthSheet } from "./health-sheet";
+import { zoneName } from "./record-sheet";
+
+const HISTORY_DAYS = 14;
+const STATE_TEXT = {
+  taken: "Taken",
+  skipped: "Skipped",
+  due: "Due",
+  later: "Later",
+  missed: "Not logged",
+};
+export const UNKNOWN_TIME =
+  "Couldn't work out today's time. Edit it to check the start date and reminder time.";
+export function scheduleText(record: ClinicalRecord): string {
+  if (record.frequency === "other") return "Schedule not supported here";
+  if (record.frequency === "none") return "As needed";
+  const start = new Date(`${record.date}T12:00:00`);
+  const days =
+    record.frequency === "weekly" && Number.isFinite(start.getTime())
+      ? `Every ${start.toLocaleDateString(undefined, { weekday: "long" })}`
+      : record.frequency === "weekly"
+        ? "Every week"
+        : "Every day";
+  const zone = record.timeZone === localZone() ? "" : ` ${zoneName(record.timeZone)} time`;
+  return `${days} at ${clockLabel(record.time)}${zone}`;
+}
+export function adherenceText(
+  value: ReturnType<typeof adherence>,
+  now: Date,
+  days = 7,
+): string | null {
+  if (!value) return null;
+  const { taken, skipped, expected, since } = value;
+  const period = since ? `since ${shortDay(since, now)}` : `in the last ${days} days`;
+  return `${taken} of ${expected} ${expected === 1 ? "dose" : "doses"} taken ${period}${skipped ? `, ${skipped} skipped` : ""}`;
+}
+export function MedicationDetail({
+  record,
+  doses,
+  onEdit,
+  onClose,
+}: {
+  record: ClinicalRecord;
+  doses: ReturnType<typeof useDoses>;
+  onEdit(): void;
+  onClose(): void;
+}) {
+  const { clock } = useHealth();
+  const press = usePress();
+  const logged = doses.doses ?? [];
+  const history = doseHistory(
+    record,
+    logged,
+    shift(clock, 1 - HISTORY_DAYS),
+    shift(clock, 1),
+    clock,
+  )
+    .filter(({ state }) => state !== "later")
+    .reverse();
+  const extra = asNeededDoses(record, logged);
+  // Days before anything was logged aren't gaps, so the list starts at the first logged dose.
+  const first = logged
+    .filter(({ statement }) => statement === record.iri)
+    .map(({ scheduledAt, at }) => diaryDay(scheduledAt ?? at))
+    .sort()[0];
+  const today = diaryDay(clock);
+  const shown = history.filter(({ scheduledAt }) => {
+    const day = diaryDay(scheduledAt);
+    return day === today || (first !== undefined && day >= first);
+  });
+  const week = adherenceText(adherence(record, logged, clock), clock);
+  const month = adherenceText(adherence(record, logged, clock, 30), clock, 30);
+  const untimed = !followsSchedule(record);
+  // With no due time to answer, a dose can still be noted when it is taken.
+  const unscheduled = untimed || record.frequency === "none" || record.frequency === "other";
+  return (
+    <HealthSheet
+      title={record.name}
+      description={[record.dose, scheduleText(record)].filter(Boolean).join(" · ")}
+      onClose={onClose}
+    >
+      <dl className="hlt-facts">
+        {record.date && (
+          <div>
+            <dt>Started</dt>
+            <dd>{dateText(record.date)}</dd>
+          </div>
+        )}
+        {record.endDate && (
+          <div>
+            <dt>{isCurrent(record, clock) ? "Ends" : "Ended"}</dt>
+            <dd>{dateText(record.endDate)}</dd>
+          </div>
+        )}
+        {record.note && (
+          <div>
+            <dt>Notes</dt>
+            <dd>{record.note}</dd>
+          </div>
+        )}
+      </dl>
+      {untimed && <p className="hlt-info-note">{UNKNOWN_TIME}</p>}
+      {unscheduled && isCurrent(record, clock) && (
+        <Button
+          className="hlt-start"
+          onClick={(event) => press(event, () => doses.log(record, null, "taken"))}
+          disabled={doses.doses === null}
+        >
+          Log a dose now
+        </Button>
+      )}
+      <section aria-labelledby="hlt-dose-history">
+        <h3 id="hlt-dose-history">Doses</h3>
+        {doses.status === "error" ? (
+          <p role="alert">Couldn't load the doses you logged.</p>
+        ) : doses.doses === null ? (
+          <p className="hlt-muted">Loading doses…</p>
+        ) : (
+          <>
+            {week && <p>{week}</p>}
+            {month && month !== week && <p className="hlt-muted hlt-small">{month}</p>}
+            {!shown.length && !extra.length && (
+              <p className="hlt-muted">Doses you log will be listed here.</p>
+            )}
+            <ul className="hlt-history">
+              {shown.map(({ scheduledAt, dose, state }) => {
+                const day = shortDay(scheduledAt, clock);
+                const mark = (outcome: DoseOutcome) => (event: MouseEvent) =>
+                  press(event, () =>
+                    doses.log(
+                      record,
+                      scheduledAt,
+                      outcome,
+                      // A dose noted on a later day was taken about when it was due, not now.
+                      diaryDay(scheduledAt) === today ? new Date() : scheduledAt,
+                    ),
+                  );
+                return (
+                  <li key={scheduledAt.getTime()} data-state={state}>
+                    <span>{day}</span>
+                    <span className={state === "missed" ? "hlt-muted" : ""}>
+                      {STATE_TEXT[state]}
+                      {state === "taken" && dose ? ` at ${timeLabel(dose.at)}` : ""}
+                    </span>
+                    {dose ? (
+                      <button
+                        type="button"
+                        className="hlt-text-button"
+                        aria-label={`Undo ${day}`}
+                        onClick={(event) => press(event, () => doses.undo(dose))}
+                      >
+                        Undo
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        className="hlt-text-button"
+                        aria-label={`Mark as taken, ${day}`}
+                        onClick={mark("taken")}
+                      >
+                        Mark as taken
+                      </button>
+                    )}
+                  </li>
+                );
+              })}
+              {extra.map((dose) => (
+                <li key={dose.iri} data-state="taken">
+                  <span>{momentLabel(dose.at, clock)}</span>
+                  <span>Taken</span>
+                  <button
+                    type="button"
+                    className="hlt-text-button"
+                    aria-label={`Undo ${momentLabel(dose.at, clock)}`}
+                    onClick={(event) => press(event, () => doses.undo(dose))}
+                  >
+                    Undo
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
+      </section>
+      <div className="hlt-form-actions">
+        <Button variant="outline" disabled={!record.etag} onClick={onEdit}>
+          Edit medication
+        </Button>
+      </div>
+    </HealthSheet>
+  );
+}

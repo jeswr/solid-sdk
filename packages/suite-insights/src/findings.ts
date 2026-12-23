@@ -1,4 +1,6 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
+// AUTHORED-BY Claude Opus 5.6
+import { leastSquares } from "@jeswr/suite-charts/scale";
 import {
   type AlignedPoint,
   alignDaily,
@@ -6,6 +8,7 @@ import {
   type DailyPoint,
   dailySeries,
   type Series,
+  shiftDay,
 } from "./series.js";
 import { type Correlation, mean, pearson, robustSummary, spearman } from "./statistics.js";
 export type Confidence = "low" | "moderate" | "high";
@@ -42,7 +45,61 @@ export interface Finding {
   description: string;
   pairs: AlignedPoint[];
 }
-/** Exploratory ranking: strongest lag per unordered pair, with at least 14 paired days. */
+/** What is left of each side once its straight-line drift over time is taken away. */
+function withoutDrift(pairs: readonly AlignedPoint[], side: "x" | "y"): number[] {
+  const points = pairs.map((p) => ({ x: Date.parse(p.day) / 86_400_000, y: p[side] as number }));
+  const line = leastSquares(points) as { slope: number; intercept: number };
+  return points.map((p) => p.y - line.slope * p.x - line.intercept);
+}
+/**
+ * Upper bound on how often chance alone gives a coefficient this far from zero somewhere among
+ * `comparisons` unrelated pairs (Fisher's transformation with a Bonferroni correction). `n` is the
+ * number of separate observations: for days that carry over into the next, use `separateDays`.
+ */
+export function chanceBound(coefficient: number, n: number, comparisons: number): number {
+  if (n <= 3) return 1;
+  const z = Math.atanh(Math.min(1, Math.abs(coefficient))) * Math.sqrt(n - 3);
+  return Math.min(1, comparisons * Math.exp((-z * z) / 2));
+}
+/**
+ * How closely each day follows the one before, from 0 up to 1. Readings some days apart are compared
+ * with their neighbours, and the likeness is spread over the days between: weight taken every other
+ * day changes no faster than weight taken daily.
+ */
+function carryOver(at: readonly number[], residuals: readonly number[]): number {
+  let shared = 0;
+  let spread = 0;
+  for (const [i, value] of residuals.entries()) {
+    const before = residuals[i - 1];
+    if (before === undefined) continue;
+    shared += value * before;
+    spread += (value * value + before * before) / 2;
+  }
+  if (shared <= 0) return 0;
+  const gap = ((at.at(-1) as number) - (at[0] as number)) / (at.length - 1);
+  return (shared / spread) ** (1 / gap);
+}
+/**
+ * How many unrelated days would say as much about a link as these do (Bartlett). Two measures that
+ * both change slowly, such as weight and resting heart rate, often move together by chance.
+ */
+export function separateDays(
+  days: readonly string[],
+  x: readonly number[],
+  y: readonly number[],
+): number {
+  const at = days.map((day) => Date.parse(day) / 86_400_000);
+  const both = carryOver(at, x) * carryOver(at, y);
+  let shared = 0;
+  for (const [i, a] of at.entries())
+    for (let j = 0; j < i; j++) shared += both ** (a - (at[j] as number));
+  return days.length ** 2 / (days.length + 2 * shared);
+}
+/**
+ * Exploratory ranking: strongest lag per unordered pair, with at least 14 paired days. A pair is
+ * reported only if it holds without the two series' drift over time, and is stronger than chance
+ * would plausibly produce among all the pairs and lags compared.
+ */
 export function insights(
   series: readonly Series[],
   options: { timeZone: string; lags?: readonly number[]; limit?: number },
@@ -50,6 +107,7 @@ export function insights(
   const findings: Finding[] = [];
   const daily = series.map((s) => dailySeries(s.points, options.timeZone, s.aggregation));
   const lags = new Set(options.lags ?? [-1, 0, 1]);
+  const comparisons = ((series.length * (series.length - 1)) / 2) * lags.size;
   for (let i = 0; i < series.length; i++) {
     for (let j = i + 1; j < series.length; j++) {
       const x = series[i] as Series;
@@ -77,6 +135,22 @@ export function insights(
           .filter((p) => (p.x as number) <= threshold)
           .map((p) => p.y as number);
         if (high.length < 7 || low.length < 7) continue;
+        const [restX, restY] = [withoutDrift(result.pairs, "x"), withoutDrift(result.pairs, "y")];
+        const steady = pearson(restX, restY);
+        if (
+          steady.coefficient === null ||
+          Math.sign(steady.coefficient) !== Math.sign(r.coefficient) ||
+          chanceBound(
+            Math.min(Math.abs(steady.coefficient), Math.abs(r.coefficient)),
+            separateDays(
+              result.pairs.map((p) => p.day),
+              restX,
+              restY,
+            ),
+            comparisons,
+          ) > 0.05
+        )
+          continue;
         const diff = (mean(high) as number) - (mean(low) as number);
         const format = (v: number) =>
           new Intl.NumberFormat("en-GB", { maximumFractionDigits: 1 }).format(v);

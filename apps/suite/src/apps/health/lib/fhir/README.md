@@ -38,20 +38,24 @@ Medications have `{id, name, dosageText, start, end?}`; names map to
 status. Conditions have `{id, name, onset}` and emit `code.text` and
 `onsetDateTime`; no diagnosis codes or clinical status are inferred.
 
+The optional `administrations` list has `{id, name, effective, taken}`: one logged dose each.
+A taken dose is a `MedicationAdministration` with status `completed` at the time it was taken; a
+skipped one is `not-done` at the time it was due.
+
 An explicit `patientReference`, e.g. `https://example.org/fhir/Patient/person-1`,
 is preserved as `subject.reference` on every resource. It must be a canonical
 HTTP(S) URL ending in `/Patient/<FHIR logical ID>`, without credentials, query
 or fragment. This replaces the former `patientId` option: bare IDs and relative
 references cannot resolve against UUID entry URLs under
 [R4's bundle reference rules](https://hl7.org/fhir/R4/bundle.html#references)
-and are rejected. Without a reference, Observation omits subject; MedicationStatement and
-Condition retain their required subject using the display-only Reference
+and are rejected. Without a reference, Observation omits subject; MedicationStatement,
+MedicationAdministration and Condition retain their required subject using the display-only Reference
 `{display: "Patient not supplied"}`. No Patient resource is generated.
 
 IDs use FHIR's 1–64 ASCII letter/digit/hyphen/dot syntax and must be unique
 within a resource kind; the same ID across kinds is valid. Full URLs use unique
 UUIDs from the injected generator (hex case canonicalized to lowercase).
-Resources sort by lexical FHIR kind (Condition, MedicationStatement,
+Resources sort by lexical FHIR kind (Condition, MedicationAdministration, MedicationStatement,
 Observation), chronological onset/start/effective instant, then code-unit ID.
 Callbacks run only after all input records validate, and UUID assignment follows
 sorted order. Deterministic callbacks therefore give identical JSON for any

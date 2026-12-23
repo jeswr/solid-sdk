@@ -1,48 +1,163 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
+// AUTHORED-BY Claude Opus 5.6
 import type { MediaEntry, MediaRepository } from "@jeswr/solid-media-log";
+import { addDays, dayFrom, storyDates } from "@/lib/demo-pod/story/facts";
 
-/** Fictional works and creators, written through the same repository as manual items. */
-export function sampleMedia(year: number): MediaEntry[] {
-  return [
+/** How the demo's own items are marked, so that they are added once and never shown as a source. */
+export const SAMPLE_SOURCE = "Demo";
+
+/**
+ * Alice's shelves: fictional works and makers, dated from the day the demo is opened, that agree
+ * with the rest of her story. The book club at Alex's argued about The Clockwork Orchard a week
+ * ago and reads Letters from the Moon next; she has a guide to Lisbon on the go; and Bob is
+ * halfway through Night Ferry with her.
+ */
+export function sampleMedia(now = new Date()): MediaEntry[] {
+  const today = dayFrom(now.getTime());
+  const ago = (days: number) => addDays(today, -days);
+  const { ghent } = storyDates(now.getTime());
+  const entries: MediaEntry[] = [
+    // In the middle of
+    {
+      title: "Letters from the Moon",
+      kind: "book",
+      creator: "Imogen Ashby",
+      year: 2023,
+      status: "in-progress",
+      started: ago(5),
+      progress: 96,
+      review: "For the next book club at Alex's.",
+    },
+    {
+      title: "Lisbon on Foot",
+      kind: "book",
+      creator: "Duarte Salgueiro",
+      year: 2025,
+      status: "in-progress",
+      started: ago(12),
+      progress: 48,
+      review: "Maya wants the tile museum. Bob wants custard tarts. Mark both.",
+    },
+    {
+      title: "Signal Station",
+      kind: "tv",
+      creator: "North Window Studio",
+      year: 2026,
+      status: "in-progress",
+      started: ago(9),
+      progress: 4,
+    },
+    {
+      title: "Night Ferry",
+      kind: "game",
+      creator: "Copper Kite",
+      year: 2025,
+      status: "in-progress",
+      started: ago(16),
+      rating: 4.5,
+      review:
+        "Playing the two-player story with Bob on Thursdays. He will not stop ringing the bell.",
+    },
+    // Next
+    { title: "After the Rain", kind: "film", creator: "Mira Ash", year: 2026, status: "want" },
+    {
+      title: "The Short Way to the Sea",
+      kind: "book",
+      creator: "Aster Reed",
+      year: 2024,
+      status: "want",
+      review: "Something short for the plane.",
+    },
+    { title: "Rua das Flores", kind: "film", creator: "Inês Tavares", year: 2022, status: "want" },
+    {
+      title: "The Greenhouse Year",
+      kind: "tv",
+      creator: "Potting Shed Films",
+      year: 2025,
+      status: "want",
+      review: "Dana says to start with the second episode.",
+    },
+    {
+      title: "Mosslight Valley",
+      kind: "game",
+      creator: "Pebble Lantern",
+      year: 2026,
+      status: "want",
+    },
+    // Finished lately
+    {
+      title: "The Clockwork Orchard",
+      kind: "book",
+      creator: "Ada Fenwick",
+      year: 2021,
+      status: "finished",
+      started: ago(31),
+      finished: ago(8),
+      rating: 4.5,
+      review:
+        "Read for the book club. We argued about the ending for an hour and nobody changed their mind.",
+    },
     {
       title: "The Last Lighthouse",
       kind: "film",
       creator: "Rowan Vale",
       year: 2025,
       status: "finished",
-      finished: `${year}-01-18`,
-      rating: 4.5,
-      review: "A quiet, beautiful story about finding your way home.",
-      source: "Demo",
+      finished: ago(3),
+      rating: 5,
+      review: "Quiet and beautiful. I would have watched another hour of just the boats.",
     },
+    {
+      title: "Canal Street",
+      kind: "film",
+      creator: "Lotte Maes",
+      year: 2019,
+      status: "finished",
+      finished: addDays(ghent.end, 3),
+      rating: 4,
+      review: "Watched with Carol the week we came home from Ghent. She pointed at every bridge.",
+    },
+    {
+      title: "Birds of the Harbour Wall",
+      kind: "book",
+      creator: "Tobias Wren",
+      year: 2018,
+      status: "finished",
+      started: ago(52),
+      finished: ago(38),
+      rating: 3.5,
+      review: "A field guide. For work, honestly.",
+    },
+    {
+      title: "Small Hours",
+      kind: "tv",
+      creator: "Fern & Daughter",
+      year: 2024,
+      status: "finished",
+      started: ago(74),
+      finished: ago(46),
+      rating: 4,
+    },
+    // Earlier
     {
       title: "Paper Moons",
       kind: "film",
       creator: "Ellis Fen",
-      year: 2024,
+      year: 2012,
       status: "finished",
-      finished: `${year}-03-09`,
-      rating: 4,
-      source: "Demo",
+      finished: ago(63),
+      rating: 4.5,
       repeatCount: 1,
+      review: "Better the second time.",
     },
     {
-      title: "After the Rain",
-      kind: "film",
-      creator: "Mira Ash",
-      year: 2026,
-      status: "want",
-      source: "Demo",
-    },
-    {
-      title: "The Orchard Letters",
-      kind: "book",
-      creator: "Aster Reed",
+      title: "Tessellate",
+      kind: "game",
+      creator: "Fold & Sons",
       year: 2023,
-      status: "in-progress",
-      progress: 147,
-      progressUnit: "page",
-      source: "Demo",
+      status: "finished",
+      finished: ago(88),
+      rating: 4,
     },
     {
       title: "A Map of Small Things",
@@ -50,62 +165,108 @@ export function sampleMedia(year: number): MediaEntry[] {
       creator: "Finley Moss",
       year: 2024,
       status: "finished",
-      finished: `${year}-02-24`,
+      started: ago(120),
+      finished: ago(101),
       rating: 5,
-      review: "The kind of book you want to lend to everyone.",
-      source: "Demo",
+      review: "The kind of book you want to lend to everyone. Lent to Maya.",
     },
     {
-      title: "Signal from Elsewhere",
-      kind: "tv",
-      creator: "North Window Studio",
-      year: 2025,
-      status: "in-progress",
-      progress: 4,
-      progressUnit: "episode",
-      source: "Demo",
+      title: "Bright Side of the Hill",
+      kind: "film",
+      creator: "Jo Merrow",
+      year: 2023,
+      status: "finished",
+      finished: ago(126),
+      rating: 3,
+    },
+    {
+      title: "The Salt Road",
+      kind: "book",
+      creator: "Nadia Quist",
+      year: 2020,
+      status: "finished",
+      finished: ago(149),
+      rating: 4,
     },
     {
       title: "Harbour Days",
       kind: "tv",
-      year: 2025,
+      creator: "Slipway Television",
+      year: 2021,
       status: "finished",
-      finished: `${year}-04-06`,
+      finished: ago(171),
       rating: 3.5,
-      source: "Demo",
     },
     {
-      title: "Mosslight Valley",
-      kind: "game",
-      creator: "Pebble Lantern",
-      year: 2025,
-      status: "in-progress",
-      rating: 4.5,
-      source: "Demo",
-    },
-    {
-      title: "The Clockwork Coast",
-      kind: "game",
-      creator: "Copper Kite",
+      title: "Room for One More",
+      kind: "film",
+      creator: "Pia Lund",
       year: 2024,
       status: "finished",
-      finished: `${year}-05-19`,
-      rating: 4,
-      source: "Demo",
+      finished: ago(204),
+      rating: 2.5,
+      review: "One more was too many.",
     },
     {
-      title: "Beyond the Blue Door",
+      title: "How to Grow a Town",
       kind: "book",
-      creator: "Sage Wren",
+      creator: "Marcus Eddy",
+      year: 2022,
+      status: "finished",
+      finished: ago(236),
+      rating: 4.5,
+      review: "Gave a copy to Dana for the garden.",
+    },
+    {
+      title: "The Tin Comet",
+      kind: "game",
+      creator: "Loose Rivet",
+      year: 2022,
+      status: "finished",
+      finished: ago(270),
+      rating: 3.5,
+    },
+    {
+      title: "Winter Kitchen",
+      kind: "book",
+      creator: "Greta Holm",
+      year: 2017,
+      status: "finished",
+      finished: ago(318),
+      rating: 4,
+    },
+    {
+      title: "Ten Miles North",
+      kind: "film",
+      creator: "Callum Brae",
+      year: 2016,
+      status: "finished",
+      finished: ago(377),
+      rating: 4,
+    },
+    // Not for her
+    {
+      title: "Beyond the Blue Gate",
+      kind: "book",
+      creator: "Sage Harker",
       year: 2022,
       status: "abandoned",
+      started: ago(210),
       progress: 68,
-      progressUnit: "page",
-      source: "Demo",
+      review: "Life is short and this is not.",
     },
   ];
+  return entries.map((entry) => ({
+    ...entry,
+    ...(entry.progress === undefined
+      ? {}
+      : { progressUnit: entry.kind === "book" ? "page" : "episode" }),
+    source: SAMPLE_SOURCE,
+  }));
 }
 const seeds = new WeakMap<MediaRepository, Promise<void>>();
+/** Repositories whose samples were begun here, so a retry finishes them. */
+const begun = new WeakSet<MediaRepository>();
 export function ensureMediaSample(
   repository: MediaRepository,
   mode: string,
@@ -117,10 +278,20 @@ export function ensureMediaSample(
   const task = (async () => {
     const existing = await repository.load();
     const known = new Set(
-      existing.records.map((record) => (record.data.source === "Demo" ? record.data.title : "")),
+      existing.records
+        .filter(({ data }) => data.source === SAMPLE_SOURCE)
+        .map(({ data }) => data.title),
     );
-    for (const entry of sampleMedia(now.getUTCFullYear()))
-      if (!known.has(entry.title)) await repository.save(entry);
+    // Samples from an earlier visit stay as they were left: a deleted one is not brought back.
+    if (known.size && !begun.has(repository)) return;
+    begun.add(repository);
+    const written = await Promise.allSettled(
+      sampleMedia(now)
+        .filter((entry) => !known.has(entry.title))
+        .map((entry) => repository.save(entry)),
+    );
+    const failed = written.find((result) => result.status === "rejected");
+    if (failed) throw failed.reason;
   })().catch((error: unknown) => {
     seeds.delete(repository);
     throw error;

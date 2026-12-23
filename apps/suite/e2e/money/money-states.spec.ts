@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.6
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
 import { seedDemoSession } from "../demo-session";
@@ -49,7 +50,7 @@ async function seed(page: Page) {
     page.getByRole("heading", { name: "Overview", level: 1, exact: true }),
   ).toBeVisible();
   await expect(
-    page.getByRole("main").getByRole("link", { name: "Current account", exact: true }),
+    page.getByRole("main").getByRole("link", { name: "Current account", exact: true }).first(),
   ).toBeVisible();
 }
 
@@ -123,13 +124,13 @@ async function repair(page: Page, saved: { url: string; body: string }) {
 const routes = [
   ["/money", "No accounts yet", "button", "Add an account"],
   ["/money/accounts", "No accounts yet", "button", "Add an account"],
-  ["/money/budget", "Assign money to categories to start budgeting", "link", "Add categories"],
+  ["/money/budget", "Set your first amounts", "link", "Add categories"],
   ["/money/categories", "No categories yet", "button", "Add category"],
   ["/money/import", "No account to import into yet", "button", "Create an account"],
   ["/money/recurring", "No recurring payments yet", "link", "Import a statement"],
   ["/money/reports", "Nothing to report yet", "link", "Import a statement"],
   ["/money/rules", "Add a category first", "link", "Go to categories"],
-  ["/money/search", "No transactions to search yet", "link", "Import a statement"],
+  ["/money/transactions", "No transactions yet", "link", "Import a statement"],
 ] as const;
 
 for (const removeContainers of [false, true]) {
@@ -189,7 +190,7 @@ test("a required categories document fails clearly and Retry re-reads the repair
   await accessible(page);
 });
 
-test("one unreadable month keeps other transactions visible, supports dismissal and retries", async ({
+test("one unreadable month keeps other transactions visible, warns until it is read and retries", async ({
   page,
 }) => {
   await seed(page);
@@ -200,13 +201,14 @@ test("one unreadable month keeps other transactions visible, supports dismissal 
   await expect(
     page
       .getByRole("main")
-      .getByRole("link", { name: "Northbank Studio · Salary", exact: true })
+      .getByRole("button", { name: /^Northbank Studio · Salary/ })
       .first(),
   ).toBeVisible();
   await accessible(page);
-  await notice.getByRole("button", { name: "Dismiss read problems", exact: true }).click();
-  await expect(notice).toHaveCount(0);
-  await accessible(page);
+  // Totals depend on the missing month, so the warning can't be put away.
+  await expect(
+    notice.getByRole("button", { name: "Dismiss read problems", exact: true }),
+  ).toHaveCount(0);
   await page.reload();
   await expect(notice).toContainText("1 item couldn't be read");
   await repair(page, saved);
@@ -216,7 +218,7 @@ test("one unreadable month keeps other transactions visible, supports dismissal 
     .catch(() => {});
   await expect(notice).toHaveCount(0);
   await expect(
-    page.getByRole("heading", { level: 1, name: "Results for “Northbank”", exact: true }),
+    page.getByRole("heading", { level: 1, name: "Transactions", exact: true }),
   ).toBeVisible();
   await accessible(page);
 });
@@ -227,6 +229,6 @@ test("search with no matches is distinct from first use", async ({ page }) => {
   await expect(
     page.getByRole("heading", { name: "No results for 'NoSuchPayee'", exact: true }),
   ).toBeVisible();
-  await expect(page.getByRole("link", { name: "Clear search", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Clear filters", exact: true })).toBeVisible();
   await accessible(page);
 });

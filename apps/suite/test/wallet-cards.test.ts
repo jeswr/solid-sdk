@@ -1,0 +1,215 @@
+// AUTHORED-BY Claude Opus 5.6
+import { ITEM_KINDS, type WalletItemData } from "@jeswr/solid-wallet";
+import { expect, it, vi } from "vitest";
+import {
+  CARD_TYPES,
+  type CardType,
+  cardType,
+  defaultName,
+  groupCounts,
+  issuerText,
+  numberTail,
+  orderCards,
+  ownTags,
+  searchCards,
+  storedTags,
+} from "@/apps/wallet/lib/card-types";
+import { addYears, daysUntil, expiryAlert, expiryText, renewalDay } from "@/apps/wallet/lib/dates";
+import { addReminder, type ReminderSink, reminderTitle } from "@/apps/wallet/lib/reminder";
+import { trustLimit, verdict } from "@/apps/wallet/lib/verdict";
+
+const type = (id: string) => CARD_TYPES.find((entry) => entry.id === id) as CardType;
+const card = (data: Partial<WalletItemData>): WalletItemData => ({
+  name: "Card",
+  kind: "other",
+  created: new Date(0),
+  modified: new Date(0),
+  ...data,
+});
+const day = (value: string) => new Date(`${value}T00:00:00Z`);
+
+it("gives every stored kind a card of its own and reads marker tags in any case", () => {
+  for (const kind of ITEM_KINDS) expect(cardType(card({ kind })).kind).toBe(kind);
+  expect(cardType(card({ kind: "membership" })).id).toBe("membership");
+  expect(cardType(card({ kind: "membership", tags: ["  Library Card "] })).id).toBe("library");
+  // A marker only counts on the kind it belongs to.
+  expect(cardType(card({ kind: "passport", tags: ["library card"] })).id).toBe("passport");
+  expect(cardType(card({ kind: "certificate", credential: "https://x/c" })).id).toBe("credential");
+  expect(cardType(card({ kind: "unknown" as WalletItemData["kind"] })).id).toBe("other");
+});
+it("keeps a person's own tags apart from the marker when a card changes type", () => {
+  const stored = storedTags(type("library"), ["Books", " ", " merewick "]);
+  expect(stored).toEqual(["Books", "merewick", "library card"]);
+  expect(ownTags(type("library"), stored)).toEqual(["Books", "merewick"]);
+  expect(ownTags(type("library"))).toEqual([]);
+  expect(storedTags(type("library"), stored)).toEqual(stored);
+  expect(storedTags(type("passport"), ["home"])).toEqual(["home"]);
+});
+it("names an unnamed card from who issued it, without repeating a word", () => {
+  expect(defaultName(type("membership"), " Willow Leisure Club ")).toBe(
+    "Willow Leisure Club membership",
+  );
+  expect(defaultName(type("library"), "Merewick library")).toBe("Merewick library card");
+  expect(defaultName(type("insurance"), "Fern Insurance")).toBe("Fern Insurance");
+  expect(defaultName(type("passport"), "")).toBe("Passport");
+  expect(defaultName(type("other"), "Bike shed")).toBe("Bike shed");
+  expect(defaultName(type("other"), "")).toBe("Card");
+});
+it("puts favourites first, then keeps like with like", () => {
+  const items = [
+    card({ name: "Zoo", kind: "membership" }),
+    card({ name: "Aquarium", kind: "membership" }),
+    card({ name: "Books", kind: "membership", tags: ["library card"], favourite: true }),
+    card({ name: "Passport", kind: "passport" }),
+  ];
+  expect(orderCards(items).map(({ name }) => name)).toEqual([
+    "Books",
+    "Passport",
+    "Aquarium",
+    "Zoo",
+  ]);
+  expect(groupCounts(items)).toEqual([
+    { group: "id", count: 1 },
+    { group: "memberships", count: 3 },
+  ]);
+});
+it("finds cards by any word in their details or by what they are", () => {
+  const items = [
+    card({ name: "Willow", kind: "membership", identifier: "GYM-108", issuerName: "Leisure Club" }),
+    card({ name: "Alice", kind: "passport", notes: "renew online" }),
+  ];
+  const names = (query: string, group: Parameters<typeof searchCards>[2] = "all") =>
+    searchCards(items, query, group).map(({ name }) => name);
+  expect(names("")).toEqual(["Willow", "Alice"]);
+  expect(names("club gym")).toEqual(["Willow"]);
+  expect(names("PASSPORT")).toEqual(["Alice"]);
+  expect(names("gym", "id")).toEqual([]);
+  expect(names("", "id")).toEqual(["Alice"]);
+});
+it("shows only the end of a number, and nothing of one too short to hide", () => {
+  expect(numberTail("DEMO-INS-731")).toBe("731");
+  expect(numberTail("DEMO-P000042")).toBe("0042");
+  expect(numberTail("2901 5550 0173 64")).toBe("7364");
+  expect(numberTail("12-345")).toBeUndefined();
+  expect(numberTail(undefined)).toBeUndefined();
+});
+it("shows an issuer known only by its address as a site", () => {
+  expect(issuerText("https://academy.example/profile#issuer")).toBe("academy.example");
+  expect(issuerText("did:key:z6Mk")).toBe("did:key:z6Mk");
+  expect(issuerText("Example Air")).toBe("Example Air");
+  expect(issuerText(undefined)).toBeUndefined();
+});
+
+it("counts days on the person's own calendar, not in UTC", () => {
+  vi.stubEnv("TZ", "America/New_York");
+  try {
+    // 21:00 on 10 May in New York is already 11 May in UTC.
+    expect(daysUntil(day("2026-05-10"), new Date("2026-05-11T01:00:00Z"))).toBe(0);
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+it("says when a card runs out in plain words", () => {
+  const now = new Date("2026-12-23T12:00:00Z");
+  const text = (expires: string, kind: WalletItemData["kind"] = "insurance") =>
+    expiryText(card({ kind, expires: day(expires) }), now, "en-GB");
+  expect(text("2027-01-08")).toBe("Expires in 16 days");
+  expect(text("2026-12-24")).toBe("Expires tomorrow");
+  expect(text("2026-12-23")).toBe("Expires today");
+  expect(text("2026-12-22")).toBe("Expired yesterday");
+  expect(text("2026-12-01")).toBe("Expired 22 days ago");
+  expect(text("2026-03-01")).toBe("Expired 1 March 2026");
+  expect(text("2028-09-18")).toBe("Expires 18 September 2028");
+  expect(text("2027-01-08", "ticket")).toBe("Fri 8 Jan, in 16 days");
+  expect(text("2026-12-24", "ticket")).toBe("Tomorrow");
+  expect(text("2026-12-23", "ticket")).toBe("Today");
+  expect(text("2026-12-22", "ticket")).toBe("Was 22 December 2026");
+  expect(text("2027-09-01", "ticket")).toBe("1 September 2027");
+  expect(expiryText(card({}), now)).toBeUndefined();
+});
+it("warns as early as each kind needs, and never about a ticket", () => {
+  const now = new Date("2026-12-23T12:00:00Z");
+  const alert = (kind: WalletItemData["kind"], expires?: string) =>
+    expiryAlert(card({ kind, ...(expires ? { expires: day(expires) } : {}) }), now);
+  // A passport with five months left can already be refused at a border.
+  expect(alert("passport", "2027-05-23")).toBe("soon");
+  expect(alert("insurance", "2027-05-23")).toBeUndefined();
+  expect(alert("insurance", "2027-01-22")).toBe("soon");
+  expect(alert("insurance", "2026-12-23")).toBe("soon");
+  expect(alert("insurance", "2026-12-22")).toBe("expired");
+  expect(alert("ticket", "2026-12-24")).toBeUndefined();
+  expect(alert("passport")).toBeUndefined();
+});
+it("suggests a renewal day ahead of the warning, or tomorrow when that has passed", () => {
+  const now = new Date("2026-12-23T12:00:00Z");
+  expect(renewalDay(type("insurance"), day("2027-06-30"), now)).toBe("2027-05-31");
+  expect(renewalDay(type("insurance"), day("2027-01-08"), now)).toBe("2026-12-24");
+  expect(addYears("2024-02-29", 1)).toBe("2025-02-28");
+  expect(addYears("2026-12-23", 10)).toBe("2036-12-23");
+});
+
+it("only calls a completed, passing check good", () => {
+  const states = [
+    "verified",
+    "invalid",
+    "expired",
+    "revoked",
+    "suspended",
+    "not-yet-valid",
+    "unknown",
+  ] as const;
+  expect(states.filter((state) => verdict(state).tone === "good")).toEqual(["verified"]);
+  expect(verdict("unknown")).toMatchObject({ tone: "unknown" });
+  // Nothing but a pass may suggest that a signature was good.
+  for (const state of states.slice(1)) {
+    const { title, body, brief } = verdict(state);
+    expect(`${title} ${body} ${brief}`).not.toMatch(/signed by|verified|unchanged|checked the/i);
+  }
+});
+
+it("names who signed, whatever form their address takes", () => {
+  expect(trustLimit("https://college.example/issuer")).toContain("signed by college.example.");
+  expect(trustLimit("did:web:college.example:staff")).toContain("signed by college.example.");
+  expect(trustLimit("did:key:z6Mk")).toContain("an issuer without a web address");
+});
+
+type Sink = ReminderSink<{ tracker: { stateStore?: string } }>;
+function sink(tasks: Awaited<ReturnType<Sink["listTasks"]>>, stateStore = "https://pod/tasks/") {
+  return {
+    bootstrapInbox: vi.fn(async () => ({ tracker: { stateStore } })),
+    listTasks: vi.fn(async () => tasks),
+    createTask: vi.fn(async (..._args: Parameters<Sink["createTask"]>) => undefined),
+  };
+}
+it("adds one all-day task after the others, carrying nothing but the card's name", async () => {
+  const store = sink([
+    { task: { rank: 4, title: "Water the plants", state: "open" } },
+    { task: { title: "renew travel insurance", state: "closed" } },
+  ]);
+  const title = reminderTitle({ name: " Travel insurance " });
+  expect(await addReminder(store, title, "2027-01-04", "https://me/#i")).toBe("added");
+  expect(store.createTask.mock.calls[0]?.[1]).toEqual({
+    title: "Renew Travel insurance",
+    state: "open",
+    creator: "https://me/#i",
+    rank: 5,
+    dueDate: new Date(2027, 0, 4),
+    allDay: "2027-01-04",
+  });
+});
+it("leaves an open task with the same title alone", async () => {
+  const store = sink([
+    { task: { title: "Untitled", state: "open" } },
+    { task: { title: " renew travel insurance", state: "open" } },
+    { task: { state: "open" } },
+  ]);
+  expect(await addReminder(store, "Renew Travel insurance", "2027-01-04", "https://me/#i")).toBe(
+    "existing",
+  );
+  expect(store.createTask).not.toHaveBeenCalled();
+});
+it("fails rather than guessing where an Inbox without a task folder keeps its tasks", async () => {
+  await expect(
+    addReminder(sink([], ""), "Renew it", "2027-01-04", "https://me/#i"),
+  ).rejects.toThrow("stateStore");
+});

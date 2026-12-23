@@ -156,20 +156,15 @@ it("labels and preserves the actual timezone when editing an Auckland medication
   const view = await mount(
     h(HealthProvider, { session, children: h(RecordsView, { kind: "medications" }) }),
   );
-  let edit: HTMLButtonElement | undefined;
-  await eventually(() => {
-    edit = [...view.host.querySelectorAll("button")].find(
-      (item) => item.textContent === "Edit Auckland prescription",
-    );
-    expect(edit).toBeDefined();
-  });
-  await click(edit as HTMLButtonElement);
+  const button = (name: string, root: ParentNode) =>
+    [...root.querySelectorAll("button")].find((item) => item.textContent === name);
+  await eventually(() => expect(button("Auckland prescription", view.host)).toBeDefined());
+  await click(button("Auckland prescription", view.host) as HTMLButtonElement);
+  await click(button("Edit medication", document) as HTMLButtonElement);
   expect(document.querySelector('label[for="hlt-time"]')?.textContent).toBe(
-    "Reminder time (Pacific/Auckland)",
+    "Reminder time (Auckland)",
   );
-  expect(document.querySelector('[role="dialog"]')?.textContent).toContain(
-    "Times use Pacific/Auckland.",
-  );
+  expect(document.querySelector('[role="dialog"]')?.textContent).toContain("keeps Auckland time");
   await fill("#hlt-time", "09:00");
   await submit();
   await eventually(() => expect(document.querySelector('[role="dialog"]')).toBeNull());
