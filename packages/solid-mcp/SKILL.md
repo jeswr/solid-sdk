@@ -36,8 +36,12 @@ distinct; prefer an option on an existing tool to a new one. Rules for a tool th
   solid-docs, solid-bookmark). If an app's logic has no package, leave the feature out rather
   than copy it. Prove a new write by reading it back with the app's own library in
   `apps/mcp-server/test/everyday.e2e.test.ts`.
+- Say when an answer is incomplete: `note` failures with their place, and let the result set
+  `truncated` and a `hint` that names the real cause. A place that exists but can't be read must
+  never lead to advice that would replace it.
 - Create only through `createDocument` (audience proof before and after, If-None-Match, removal if
-  the place became shared) and change only through `updateDocument` (If-Match, one re-read).
+  the place became shared) and change only through `updateDocument` (If-Match, one re-read;
+  pass `newText` when it adds words, so the audience is checked).
   `ownerAudience` counts only the inherited rules that reach the new item, so a public front page
   does not block saving; `verifyPrivateAcl`, used for shared context, stays stricter.
 - Return `jsonResult` with bounded lists, `truncated` and a `hint`. Pass pod text through
@@ -104,7 +108,9 @@ writes and deletes with `Personal data requires a purpose-limited tool`; never
 echo rejected URLs. Refuse ancestor mutations too. Filter protected listing/search
 candidates, Type Index hints, container projections and MCP resource enumeration.
 Also reserve `agent/context/`, `agent/memory/` (including `health/`) and
-`agent/accounts/` for all generic access. Keep the protected agent prefixes in
+`agent/accounts/` for all generic access, and the Health app's `health/` with every place either
+Type Index registers for a health class (`HEALTH_DATA_DENIED`, naming health_query; an unreadable
+in-pod index fails closed). Keep the protected agent prefixes in
 `agent-layout.ts`, sharing the context container with `SHARED_CONTEXT_PATH`.
 Ancestor listings remain available but omit protected members and their metadata.
 Generic writes to an ACL, ACR or `.meta` resource of the root, of an ancestor of a

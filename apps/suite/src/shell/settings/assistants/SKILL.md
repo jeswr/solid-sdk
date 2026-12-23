@@ -10,7 +10,8 @@ assistant can be connected yet and shows no steps, fields or examples. The steps
 each company's own help pages; check the linked pages again before changing a step, and update the
 date there. Show only values the person pastes (server address, account ID, Codex commands), each
 with its own Copy button. "What it can and can't do" must match the tools in packages/solid-mcp
-and the consent page in apps/mcp-server/src/consent.ts: change all three together. Warn in the demo
+and the consent page in apps/mcp-server/src/consent.ts: change all three together. Only
+sensitive facts in assistant memory are audited, not files; keep that sentence exact. Warn in the demo
 (its pod exists only in the browser) and when hardToReach() says a cloud assistant may not connect.
 
 Use suite Tabs, Input, CopyButton and shared async states with theme tokens. Read monthly audit

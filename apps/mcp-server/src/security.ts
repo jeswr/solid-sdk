@@ -3,7 +3,7 @@ import { createHash, timingSafeEqual } from "node:crypto";
 
 /** The one style sheet the pages use; the policy names its hash, so no other style can run. */
 const STYLE = `:root{color-scheme:light dark;font:1rem/1.55 system-ui,sans-serif}
-body{margin:0;padding:2rem 1.25rem;overflow-wrap:anywhere}
+body{background:Canvas;color:CanvasText;margin:0;padding:2rem 1.25rem;overflow-wrap:anywhere}
 main{max-width:34rem;margin:auto}
 h1{font-size:1.6rem;line-height:1.25;margin:0 0 1rem}
 h2{font-size:1.05rem;margin:1.5rem 0 .5rem}
