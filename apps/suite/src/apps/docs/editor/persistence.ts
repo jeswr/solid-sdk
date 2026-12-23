@@ -14,6 +14,7 @@ import { generateHTML, getSchema, type JSONContent } from "@tiptap/react";
 import { prosemirrorJSONToYDoc, yDocToProsemirrorJSON } from "@tiptap/y-tiptap";
 import { IndexeddbPersistence, storeState } from "y-indexeddb";
 import { applyUpdate, Doc, encodeStateAsUpdate, mergeUpdates } from "yjs";
+import { registerOpenCopy } from "@/lib/session/open-copies";
 import type { PodSession } from "@/lib/session/pod-session";
 import { createSolidDriveClient } from "../../drive/lib/client/client";
 import { deriveTitle, type SaveState, wordCount } from "../lib/editor/logic";
@@ -757,9 +758,44 @@ export class DocumentPersistence {
     if (stored.data.instanceId || stored.url.startsWith(this.store.legacyContainer)) return stored;
     return this.store.claimIdentity(stored, undefined, { requireHistory: true, recover });
   }
+  /**
+   * Record in this device's copies what the document's log holds, so a document that was only
+   * read here, or whose edits all arrived, is known to have nothing unsaved. Records nothing
+   * while anything is still to be written. Never rejects.
+   */
+  private async confirmSynced() {
+    const provider = this.provider;
+    if (this.readOnly || !provider?.synced) return;
+    try {
+      const confirmed = encodeStateAsUpdate(this.doc);
+      await provider.flush();
+      const settled = () =>
+        provider === this.provider &&
+        !provider.destroyed &&
+        this.version === this.savedVersion &&
+        !this.pendingEdit &&
+        !this.providerError &&
+        !this.needsFullState;
+      if (!settled()) return;
+      for (const mirror of [this.local, ...this.previousMirrors])
+        if (mirror)
+          await updateMirrorMetadata(
+            mirror,
+            (current) => (current.pending ? undefined : {}),
+            settled,
+            confirmed,
+          );
+    } catch {
+      /* The copy stays counted as unsaved until a later save or open confirms it. */
+    }
+  }
+  /** Signing out closes this document before it looks at the copies on the device. */
+  private closed = () => {};
   async open(url?: string, recover = false): Promise<void> {
     this.assertActive();
     this.address = url;
+    this.closed();
+    this.closed = registerOpenCopy(this.session.webId, () => this.destroy());
     // Snapshot repair would write to the original. If access has dropped,
     // inspect the account's mirror and offer recovery to a separate document.
     const repairTarget = recover && url ? await this.store.read(url) : undefined;
@@ -987,6 +1023,7 @@ export class DocumentPersistence {
         ? "saving"
         : "saved";
     this.opened = true;
+    void this.confirmSynced();
   }
   private async showReadOnlySnapshot(remote: StoredDocument) {
     await this.local?.destroy();
@@ -1690,6 +1727,7 @@ export class DocumentPersistence {
       this.assertActive();
       if (this.provider && this.version !== this.savedVersion) this.needsFullState = true;
       await this.flush();
+      await this.confirmSynced();
     } catch (error: unknown) {
       if (this.stopped) return;
       this.state = error instanceof InvalidSnapshotError ? "failed" : "retrying";
@@ -1744,12 +1782,14 @@ export class DocumentPersistence {
         await this.tail;
         if (this.opened) await this.flush();
         await this.provider?.flush().catch(() => {});
+        await this.confirmSynced();
       } finally {
         this.provider?.destroy();
         await this.local?.destroy();
         await this.draftMirror?.destroy();
         for (const mirror of this.previousMirrors) await mirror.destroy();
         this.doc.destroy();
+        this.closed();
       }
     })();
     return this.destroyed;

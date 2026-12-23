@@ -16,6 +16,7 @@ import {
   retireLocalMirror,
 } from "@jeswr/y-solid/local";
 import * as Y from "yjs";
+import { registerOpenCopy } from "@/lib/session/open-copies";
 import type { Snapshot } from "../contract";
 import { checkpoint, SEED_ORIGIN, seedSheets, sheetStates } from "./model";
 
@@ -73,6 +74,7 @@ export class WorkbookCollaboration {
   readonly doc = new Y.Doc();
   readonly provider: SolidPersistence;
   private stopped = false;
+  private closing: Promise<void> | undefined;
   private failure: Error | undefined;
   private failureVersion = 0;
   private syncing: Promise<unknown> = Promise.resolve();
@@ -438,6 +440,8 @@ export class WorkbookCollaboration {
     if (typeof instanceId !== "string" || !instanceId)
       throw new Error("Missing workbook instance identity");
     const name = workbookMirrorName(this.webId, workbook, instanceId);
+    // Signing out closes this workbook before it looks at the copies on the device.
+    this.closed = registerOpenCopy(this.webId, () => this.destroy());
     try {
       await prepareLocalMirror(workbookMirrorName(this.webId, workbook), name);
       this.mirror = await openLocalMirror(name, this.doc);
@@ -488,6 +492,7 @@ export class WorkbookCollaboration {
         }
       } finally {
         this.doc.destroy();
+        this.closed();
         for (const listener of this.retireListeners) listener();
       }
       throw this.retired;
@@ -569,8 +574,19 @@ export class WorkbookCollaboration {
     sync();
   }
 
-  async destroy() {
-    if (this.stopped) return;
+  /** Called once the copy on this device is closed for good. */
+  private closed = () => {};
+
+  /** Every caller waits for the same teardown. */
+  destroy(): Promise<void> {
+    if (!this.closing) {
+      if (this.stopped) return Promise.resolve();
+      this.closing = this.close().finally(() => this.closed());
+    }
+    return this.closing;
+  }
+
+  private async close() {
     this.stopped = true;
     this.unwatch?.();
     clearTimeout(this.verifyTimer);

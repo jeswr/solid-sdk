@@ -12,6 +12,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { warnRegistrationFailed } from "@/lib/registration-notice";
+import { deviceWritesEnded } from "@/lib/session/device-storage";
 import type { PodSession } from "@/lib/session/pod-session";
 import { SlideSessionContext } from "../components/slide-canvas";
 import { seedSlides } from "../demo/sample";
@@ -76,7 +77,12 @@ export function SlidesProvider({
         repository,
         listing.decks,
         (message) => toast.error(message),
-        (value) => local.save(value),
+        // A save that fails after sign-out removed the drafts must not put one back. After a
+        // switch to another account the drafts stay, so this one is still kept.
+        (value) => {
+          if (deviceWritesEnded({ ...session, kind: session.mode })) return;
+          return local.save(value);
+        },
         listing.broken,
       );
       for (const value of saved) store.restore(value);
