@@ -270,7 +270,8 @@ it("reports a document once however often the run writes it", async () => {
 });
 
 it("tells the host the stored version, whichever name its writer gives it", async () => {
-  const { writer, doc } = setup();
+  const { writer, session: first, doc } = setup();
+  await first.finish();
   const accepted: unknown[] = [];
   const host = {
     ...writer,
@@ -281,7 +282,7 @@ it("tells the host the stored version, whichever name its writer gives it", asyn
     onWriteAccepted: (_url: string, _doc: NormalisedDoc, etag?: string | null) =>
       accepted.push(etag),
   };
-  const session = createImportSession(host, "deezer", "urn:synthetic:export");
+  const session = createImportSession(host, "accounting", "urn:synthetic:export", {});
   sessions.push(session);
   await session.write(doc("media/songs.ttl", ["a"]));
   expect(accepted).toEqual([expect.stringMatching(/^"/)]);
