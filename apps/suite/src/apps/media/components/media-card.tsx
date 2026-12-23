@@ -4,6 +4,7 @@
 import { createGuardedFetch } from "@jeswr/guarded-fetch";
 import type { MediaRecord } from "@jeswr/solid-media-log";
 import { Button } from "@jeswr/suite-ui";
+import { rasterBlobUrl } from "@jeswr/suite-ui/blob-url";
 import { BookOpen, Clapperboard, Gamepad2, Tv } from "lucide-react";
 import Image from "next/image";
 import { type ReactNode, useEffect, useState } from "react";
@@ -35,7 +36,7 @@ function Cover({ url, children }: { url: string; children: ReactNode }) {
         if (!response.ok || !response.body) return;
         const blob = await response.blob();
         if (controller.signal.aborted || blob.size === 0) return;
-        objectUrl = URL.createObjectURL(blob);
+        objectUrl = rasterBlobUrl(blob);
         setSource(objectUrl);
       } catch {
         // Keep the shelf's placeholder when the cover cannot be loaded safely.

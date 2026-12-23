@@ -1,8 +1,10 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+
 import { createPodScopedFetch } from "@jeswr/guarded-fetch";
+import { imageBlobUrl } from "@jeswr/suite-ui/blob-url";
 /** Caller owns revocation, including results that arrive after cancellation. */
-export async function podObjectUrl(
+export async function podImageUrl(
   fetch: typeof globalThis.fetch,
   storage: string,
   url: string,
@@ -10,7 +12,7 @@ export async function podObjectUrl(
 ): Promise<string> {
   const response = await createPodScopedFetch(storage, { fetch })(url, { signal });
   if (!response.ok) throw new Error("File unavailable");
-  return URL.createObjectURL(await response.blob());
+  return imageBlobUrl(await response.blob());
 }
 
 interface SharedObjectUrl {
@@ -34,7 +36,7 @@ export function acquireCoverUrl(fetch: typeof globalThis.fetch, storage: string,
     const created: SharedObjectUrl = {
       users: 0,
       controller,
-      promise: podObjectUrl(fetch, storage, url, controller.signal).then((objectUrl) => {
+      promise: podImageUrl(fetch, storage, url, controller.signal).then((objectUrl) => {
         if (!created.users) URL.revokeObjectURL(objectUrl);
         else created.url = objectUrl;
         return objectUrl;

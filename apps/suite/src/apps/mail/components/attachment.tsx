@@ -13,6 +13,7 @@ import {
   PreviewPane,
   toast,
 } from "@jeswr/suite-ui";
+import { downloadBlobUrl } from "@jeswr/suite-ui/blob-url";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { createSolidDriveClient, isMissingItem } from "@/apps/drive/lib/client/client";
@@ -53,7 +54,7 @@ export function MailAttachment({ attachment }: { attachment: AttachmentView }) {
   }, [attachment.url, client, open, attempt]);
   useEffect(() => {
     if (!blob) return;
-    const url = URL.createObjectURL(blob);
+    const url = downloadBlobUrl(blob);
     setDownload(url);
     return () => URL.revokeObjectURL(url);
   }, [blob]);

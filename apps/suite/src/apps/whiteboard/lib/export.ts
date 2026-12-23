@@ -1,5 +1,7 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
+
 import { type Scene, sceneBounds, sceneToSvg } from "@jeswr/excalidraw-scene";
+import { downloadBlobUrl, imageBlobUrl } from "@jeswr/suite-ui/blob-url";
 export function pngSize(scene: Scene): { width: number; height: number } {
   const b = sceneBounds(scene),
     width = b.width + 48,
@@ -12,7 +14,7 @@ export function pngSize(scene: Scene): { width: number; height: number } {
 }
 export async function scenePng(scene: Scene): Promise<Blob> {
   const svg = new Blob([sceneToSvg(scene, { background: true })], { type: "image/svg+xml" });
-  const url = URL.createObjectURL(svg);
+  const url = await imageBlobUrl(svg);
   try {
     const image = new Image();
     await new Promise<void>((resolve, reject) => {
@@ -44,7 +46,7 @@ export async function downloadBoard(blob: Blob, title: string, extension: string
     await saveNatively(blob, name, blob.type);
     return;
   }
-  const url = URL.createObjectURL(blob);
+  const url = downloadBlobUrl(blob);
   const link = document.createElement("a");
   link.href = url;
   link.download = name;

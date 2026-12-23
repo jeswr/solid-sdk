@@ -11,6 +11,7 @@
  * SECURITY (SEC-1): only resources inside the user's own pods are fetched; a
  * cross-pod `?url=` is rejected, never requested with the user's token.
  */
+import { downloadBlobUrl } from "@jeswr/suite-ui/blob-url";
 import { useSession } from "@/components/session-provider";
 import { Suspense, useState } from "react";
 import Link from "next/link";
@@ -206,7 +207,7 @@ function DownloadButton({ url, name }: { url: string; name: string }) {
     setBusy(true);
     try {
       const { blob } = await readBytes(url, podFetch);
-      const objectUrl = URL.createObjectURL(blob);
+      const objectUrl = downloadBlobUrl(blob);
       const a = document.createElement("a");
       a.href = objectUrl;
       a.download = name;

@@ -2,6 +2,7 @@
 // AUTHORED-BY Claude Opus 5.5
 "use client";
 import { createPodScopedFetch } from "@jeswr/guarded-fetch";
+import { imageBlobUrl, mediaBlobUrl } from "@jeswr/suite-ui/blob-url";
 import { ImageOff } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { usePhotos } from "../state/photos-context";
@@ -71,9 +72,13 @@ export function usePhotoUrl(url: string | undefined, media: "image" | "video" = 
           return;
         }
         if (!blob.type.startsWith(`${media}/`)) throw new Error("Unexpected media type");
-        if (!live) return;
-        objectUrl = URL.createObjectURL(blob);
-        setState({ key, url: objectUrl, size: blob.size });
+        const loaded = await (media === "image" ? imageBlobUrl(blob) : mediaBlobUrl(blob));
+        if (!live) {
+          URL.revokeObjectURL(loaded);
+          return;
+        }
+        objectUrl = loaded;
+        setState({ key, url: loaded, size: blob.size });
       })
       .catch(() => {
         if (live) setState({ key, error: true });

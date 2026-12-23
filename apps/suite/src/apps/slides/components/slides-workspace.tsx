@@ -39,6 +39,7 @@ import {
   Textarea,
   toast,
 } from "@jeswr/suite-ui";
+import { downloadBlobUrl } from "@jeswr/suite-ui/blob-url";
 import {
   ArrowLeft,
   Copy,
@@ -112,7 +113,7 @@ function Choice<T extends string>({
   );
 }
 function saveFile(blob: Blob, deck: Deck, extension: string) {
-  const url = URL.createObjectURL(blob);
+  const url = downloadBlobUrl(blob);
   const link = document.createElement("a");
   link.href = url;
   link.download = `${deck.name.replace(/[^a-zA-Z0-9 -]/g, "_") || "Presentation"}.${extension}`;
