@@ -69,7 +69,12 @@ function dayOf(event: CalendarEvent, now: Date): string | undefined {
  * This week's events, soonest first. It depends only on the day, not the minute, because
  * expanding long series is slow; `stillOn` then drops what has finished.
  */
-export function weekEvents(items: readonly DomainItem[], now: Date, zone: string): TodayEvent[] {
+export function weekEvents(
+  items: readonly DomainItem[],
+  now: Date,
+  zone: string,
+): { events: TodayEvent[]; unread: boolean } {
+  let unread = false;
   // A day's margin on both sides: all-day dates are civil days, not instants in this zone.
   const from = shiftDay(now, -1);
   const to = shiftDay(now, DAYS_AHEAD + 1);
@@ -80,6 +85,8 @@ export function weekEvents(items: readonly DomainItem[], now: Date, zone: string
         const event = readEvent(item.subject.value, item.dataset);
         return event && expandEvent(event, from, to, zone);
       });
+      // It may be on this week, so the week can't be called clear.
+      if (!found) unread = true;
       return (found ?? []).flatMap((event): TodayEvent[] => {
         const day = dayOf(event, now);
         if (!day) return [];
@@ -98,11 +105,32 @@ export function weekEvents(items: readonly DomainItem[], now: Date, zone: string
         ];
       });
     });
-  return events.sort(
+  events.sort(
     (a, b) =>
       a.day.localeCompare(b.day) ||
       (a.start?.getTime() ?? 0) - (b.start?.getTime() ?? 0) ||
       a.title.localeCompare(b.title),
+  );
+  return { events, unread };
+}
+
+/**
+ * Whether events or tasks may be missing. A document cut to its newest records counts only
+ * when it holds events or tasks, or nothing of it is shown: a long music import does not.
+ */
+export function mayMissToday(data: {
+  status: string;
+  items: readonly DomainItem[];
+  failures: readonly unknown[];
+  truncated: boolean;
+  limited: ReadonlyMap<string, unknown>;
+}): boolean {
+  if (data.status !== "ready" || data.failures.length > 0 || data.truncated) return true;
+  if (!data.limited.size) return false;
+  const shown = data.items.filter((item) => data.limited.has(item.url));
+  return (
+    shown.some((item) => item.dataType?.id === "agenda" || item.dataType?.id === "tasks") ||
+    new Set(shown.map((item) => item.url)).size < data.limited.size
   );
 }
 

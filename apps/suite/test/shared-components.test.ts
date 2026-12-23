@@ -236,7 +236,21 @@ it("Home flags a claimed sender on a different pod and previews the resource", a
   const view = await mount(h(SharedCard));
   expect(view.host.querySelector("li p")?.textContent).toMatch(/^bob\.example · /);
   expect(view.host.textContent).toContain("from evil.example");
-  expect(view.host.textContent).toContain("outside your pod");
+  expect(view.host.textContent).toContain("not on the sender's pod");
   expect(view.host.querySelector('li a[href^="/drive/p/"]')).not.toBeNull();
   await view.unmount();
+});
+
+it("shows the suite's own roles as badges and quotes anything else a sender wrote", async () => {
+  const base = state.items[0] as SharedItem;
+  state.items = ["editor", "manager (direct role on this folder)", "Verified"].map((role, i) => ({
+    ...base,
+    url: `https://bob.example/role-${i}`,
+    role,
+  }));
+  const view = await mount(h(SharedCard));
+  const rows = [...view.host.querySelectorAll("li")].map((row) => row.textContent);
+  expect(rows[0]).toMatch(/Editor$/);
+  expect(rows[1]).toMatch(/Manager$/);
+  expect(rows[2]).toMatch(/Says: “Verified”$/);
 });

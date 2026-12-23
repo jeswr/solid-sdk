@@ -409,7 +409,8 @@ export function readEvent(id: string, dataset: DatasetCore): CalendarEvent | und
     name: doc.name ?? "",
     start,
     end: doc.end,
-    timeZone: doc.timeZone,
+    // Imports put the zone on the repeat rule.
+    timeZone: doc.timeZone ?? rule?.text(`${s}scheduleTimezone`),
     location: doc.location,
     description: doc.description,
     inCalendar: doc.inCalendar,

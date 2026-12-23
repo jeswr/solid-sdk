@@ -7,7 +7,13 @@ import Link from "next/link";
 import { useEffect, useId, useRef, useState } from "react";
 import { appLabel, sharedItemHref, sharedSender } from "./items";
 
-const ROLES = new Set(["Viewer", "Commenter", "Editor", "Owner"]);
+/** The roles the suite sends, with the scope it may add: `editor (direct role on this folder)`. */
+const ROLE = /^(viewer|commenter|editor|manager|owner)(?: \(direct role on [^()]*\))?$/i;
+
+function knownRole(role: string): string | undefined {
+  const name = ROLE.exec(role)?.[1]?.toLowerCase();
+  return name && name[0]?.toUpperCase() + name.slice(1);
+}
 
 /** A whitespace-only name (a URL ending `%20`, say) would leave the link with no accessible name. */
 export function rowName(item: SharedItem): string {
@@ -64,7 +70,7 @@ export function SharedList({
               <p className="hm-muted">
                 {new URL(item.url).host} · {appLabel(item.app)}
                 {item.sharedBy ? ` · from ${sharedSender(item.sharedBy)}` : ""}
-                {item.fromAnotherPod ? " · outside your pod" : ""}
+                {item.fromAnotherPod ? " · not on the sender's pod" : ""}
                 {item.sharedAt && Number.isFinite(Date.parse(item.sharedAt)) ? (
                   <>
                     {" "}
@@ -84,8 +90,8 @@ export function SharedList({
             </div>
             {item.role ? (
               // Free text from the sender: only the roles we use look like a role.
-              ROLES.has(item.role) ? (
-                <Badge variant="secondary">{item.role}</Badge>
+              knownRole(item.role) ? (
+                <Badge variant="secondary">{knownRole(item.role)}</Badge>
               ) : (
                 <span className="hm-muted">Says: “{item.role}”</span>
               )

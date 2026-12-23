@@ -45,12 +45,11 @@ function Events({
   const today = localDayKey(now);
   // biome-ignore lint/correctness/useExhaustiveDependencies: the week changes with the day only
   const week = useMemo(() => weekEvents(items, now, localZone()), [items, today]);
-  const events = week.filter((event) => stillOn(event, now));
+  const events = week.events.filter((event) => stillOn(event, now));
   const shown = headline(events, MAX_EVENTS);
   const days = [...new Set(shown.map((event) => event.day))];
-  const moreToday =
-    events.filter((event) => event.day === today).length -
-    shown.filter((event) => event.day === today).length;
+  const hidden = events.filter((event) => !shown.includes(event));
+  const moreToday = hidden.filter((event) => event.day === today).length;
   return (
     <section className="hm-today-card" aria-labelledby="hm-today-events">
       <div className="hm-section-heading">
@@ -59,7 +58,7 @@ function Events({
         </h2>
         <Link href="/calendar">Open Calendar</Link>
       </div>
-      {partial ? (
+      {partial || week.unread ? (
         <p className="hm-muted">{NOT_ALL_READ}</p>
       ) : events[0]?.day === today ? null : (
         <p className="hm-muted">
@@ -86,7 +85,11 @@ function Events({
           </ul>
         </div>
       ))}
-      {moreToday > 0 ? <Link href="/calendar/day">{moreToday} more today</Link> : null}
+      {moreToday ? (
+        <Link href="/calendar/day">{moreToday} more today</Link>
+      ) : hidden.length ? (
+        <Link href="/calendar/agenda">{hidden.length} more in the next week</Link>
+      ) : null}
     </section>
   );
 }

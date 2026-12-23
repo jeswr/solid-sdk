@@ -38,6 +38,7 @@ import {
   sectionsFor,
   serializeTypes,
 } from "../state/presentation";
+import { mayMissToday } from "../state/today";
 import { useDomainItems } from "../state/use-domain-items";
 import { useDomainSearch } from "../state/use-domain-search";
 import { useHomeAccess } from "../state/use-home-access";
@@ -167,12 +168,7 @@ export function HomePage({ domain }: { domain: string }) {
           <HomeToday
             items={data.items}
             status={data.status}
-            partial={
-              data.status !== "ready" ||
-              data.failures.length > 0 ||
-              data.truncated ||
-              data.limited.size > 0
-            }
+            partial={mayMissToday(loaded)}
             now={now}
           />
           <SharedCard />

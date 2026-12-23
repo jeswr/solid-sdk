@@ -7,6 +7,7 @@ import { DOMAINS } from "../src/apps/home/lib/model/domains";
 import {
   dueTasks,
   headline,
+  mayMissToday,
   openIn,
   recentWork,
   stillOn,
@@ -27,6 +28,7 @@ function item(path: string, domainId: string, typeId: string, body: string, modi
     new Parser({ baseIRI: url }).parse(`
       @prefix schema: <https://schema.org/>. @prefix wf: <http://www.w3.org/2005/01/wf/flow#>.
       @prefix dct: <http://purl.org/dc/terms/>. @prefix xsd: <http://www.w3.org/2001/XMLSchema#>.
+      @prefix sched: <https://jeswr.org/ns/sectors/scheduling#>.
       ${body}`),
   );
   return {
@@ -66,7 +68,7 @@ beforeEach(() => vi.stubEnv("TZ", "America/New_York"));
 afterEach(() => vi.unstubAllEnvs());
 
 const upcomingEvents = (items: DomainItem[], when: Date, zone: string) =>
-  weekEvents(items, when, zone).filter((entry) => stillOn(entry, when));
+  weekEvents(items, when, zone).events.filter((entry) => stillOn(entry, when));
 
 describe("Home's today", () => {
   it("lists running and coming events by local day, and leaves out what is over", () => {
@@ -195,5 +197,49 @@ describe("Home's today", () => {
       "America/New_York",
     );
     expect(headline(events, 3).map(({ title }) => title)).toEqual(["a", "meeting", "call"]);
+  });
+
+  it("repeats an imported series in the zone its rule names", () => {
+    vi.stubEnv("TZ", "Europe/London");
+    const series = item(
+      "integrations/google/calendar.ttl",
+      "calendar",
+      "agenda",
+      `<#it> a schema:Event; schema:name "Class";
+         schema:startDate "2026-12-15T01:00:00Z"^^xsd:dateTime;
+         schema:endDate "2026-12-15T02:00:00Z"^^xsd:dateTime; sched:recurrence <#rule> .
+       <#rule> sched:frequency "WEEKLY"; schema:byDay schema:Monday;
+         schema:scheduleTimezone "America/New_York" .`,
+    );
+    const { events, unread } = weekEvents([series], now, "Europe/London");
+    expect(unread).toBe(false);
+    // Mondays at 20:00 in New York are Tuesdays at 01:00 in London.
+    expect(events.map(({ start }) => start?.toISOString())).toEqual(["2026-12-29T01:00:00.000Z"]);
+  });
+
+  it("reports an event it cannot read instead of calling the week clear", () => {
+    expect(weekEvents([event("moment", at(23, 18), at(23, 18))], now, "America/New_York")).toEqual({
+      events: [],
+      unread: true,
+    });
+  });
+
+  it("counts missing data only where events or tasks may be missing", () => {
+    const meeting = event("meeting", at(23, 16));
+    const song = item("music.ttl", "media", "music", "");
+    const read = {
+      status: "ready",
+      items: [meeting, song],
+      failures: [],
+      truncated: false,
+      limited: new Map<string, unknown>(),
+    };
+    expect(mayMissToday(read)).toBe(false);
+    expect(mayMissToday({ ...read, limited: new Map([[song.url, {}]]) })).toBe(false);
+    expect(mayMissToday({ ...read, limited: new Map([[meeting.url, {}]]) })).toBe(true);
+    expect(mayMissToday({ ...read, limited: new Map([["https://pod.example/x", {}]]) })).toBe(true);
+    expect(mayMissToday({ ...read, failures: [{}] })).toBe(true);
+    expect(mayMissToday({ ...read, truncated: true })).toBe(true);
+    expect(mayMissToday({ ...read, status: "loading" })).toBe(true);
   });
 });
