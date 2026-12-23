@@ -27,20 +27,51 @@ UCUM strings cover other quantities. Heart rate, steps and sleep default to thei
 units, whose required membership is checked by the generated subtype models. Generic
 observations permit a UCUM unit without a QUDT IRI.
 
-The generation input in `codegen/health.shapes.ttl` is a strict write subset of the
-federation health profile. Its header lists every narrowing and omission. Only the
-measurement branches are projected. Values are decimal, links are singleton IRIs,
-codes require nonblank values, and the patient is a document-local `#subject` typed
-`core:Person`. Importing an account establishes no link to the pod owner's WebID.
-Daily step/sleep summaries use an instant; stage/window details remain source notes.
+The model is a release of the Health readings ontology made in
+[Concord](https://github.com/standards-concord/standards-concord), copied into `codegen/concord/`
+and pinned in `codegen/concord.json` through
+[`@jeswr/concord-models`](../../tools/concord-models/README.md). It is an application profile: every
+class and property comes from the health sector and its core, OWL-Time, QUDT, schema.org, Dublin Core
+or RDF Schema, and the ontology says only which of them this package's files need, and in what form.
+To change the model, change it in Concord, pull the release, then run
+`pnpm run codegen --update-lock`. Never edit `codegen/concord/` or `codegen/shapes.ttl`.
+
+It is for writing readings imported from devices and apps, and is stricter than
+`solid-federation-vocab/sectors/health/health.shacl.ttl`, which it does not replace:
+
+- Only observations, their heart rate, step count and sleep kinds, codes, the person and the moment
+  are included, with vital signs named only as the parent of heart rates. The sector's other shapes
+  (records, clinical entries and acts, vital signs, conditions, medication and immunization) are left
+  out.
+- An observation still needs a code, a patient and a time, but exactly one of each, as a link to
+  something in the same file that is checked too. The patient is a document-local `#subject` typed
+  `core:Person`. Importing an account establishes no link to the pod owner's WebID.
+- `health:value` is exactly one `xsd:decimal`. The sector leaves the datatype open.
+- The time is a `time:Instant` (`kind` in `codegen/concord.json`), where the sector also allows an
+  interval. It is still typed `time:TemporalEntity` too. Daily step and sleep summaries use an
+  instant; stage and window details remain source notes.
+- `time:inXSDDateTimeStamp` holds an `xsd:dateTime`; see below.
+- A QUDT unit is optional and one of four: `unit:M`, `unit:SEC` and `unit:BEAT-PER-MIN`, which the
+  sector imports, and `unit:NUM`, which the Health and Garmin importers use. The list stands in for
+  the sector's `qudt:Unit` class, so files don't describe units. The UCUM code, advice in the sector,
+  is required.
+- A heart rate has to be in `unit:BEAT-PER-MIN`, which is advice in the sector. Steps have to be in
+  `unit:NUM` and sleep in `unit:SEC`, about which the sector has no rule.
+- A code needs exactly one `core:value`, as text with a visible character, where the sector asks for
+  at least one value of any kind. A label is added and optional. The scheme stays optional but can only
+  be LOINC (`http://loinc.org`), never a source's own field name; the sector asks for a described
+  `core:IdentifierScheme`, as advice.
+- `schema:name`, `schema:description` and `dct:source` are added and optional, to keep what the
+  source said.
+- The shapes of the three kinds of observation have only their unit rule; see
+  [Generator gaps](#generator-gaps).
 
 The timestamp path is `time:inXSDDateTimeStamp` with `sh:datatype xsd:dateTime`, matching
 the existing suite Health app and Garmin output. The generator cannot map
 `xsd:dateTimeStamp`; the facade additionally requires an explicit `Z` or `+/-hh:mm`
-timezone and validates the original lexical form before converting it. The vendored
-OWL-Time property's original `xsd:dateTimeStamp` range remains in the generation input;
-admission accepts this reviewed profile. This is an application write profile, not a
-claim of full OWL datatype-range conformance.
+timezone and validates the original lexical form before converting it. OWL-Time gives the
+property the range `xsd:dateTimeStamp`; the profile does not repeat or change that. This is an
+application write profile, not a claim of full OWL datatype-range conformance.
 
 `buildObservation(id, data)` writes a deterministic fragment plus `<id>-code`,
 `<id>-time` and the document's `#subject`, and parses the result through the generated
@@ -90,6 +121,9 @@ discover connector metric directories.
   time, value and UCUM-unit violations, and it accepts `buildObservation` output. The
   gap is filed as tracker inbox note `personal-connectors-codegen-node-composition`
   under the codegen epic sst-ild; drop the composition file once the generator admits it.
+  The exported shapes now have the names Concord gives them, such as
+  `https://jeswr.org/ns/profiles/health/shapes#ObservationShape`, in place of those under
+  `https://jeswr.org/ns/sectors/health/import-shapes#`.
 
 Run `pnpm run codegen` after reviewed input changes (`--update-lock` when needed).
 `test/codegen.test.ts` regenerates every artifact and compares bytes, including the
