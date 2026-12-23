@@ -84,11 +84,11 @@ test("merges two contacts with chosen fields, unioning labels and emails, and su
   await row(page, "Theodore Sage").press("Enter");
   const detail = page.getByRole("region", { name: "Contact details", exact: true });
   await expect(detail.getByRole("heading", { name: "Theodore Sage", exact: true })).toBeVisible();
-  await expect(detail.getByRole("link", { name: /^Email Theodore Sage/ })).toHaveText([
+  await expect(detail.getByRole("link", { name: /^Email Theodore Sage: / })).toHaveText([
     "theo.sage@example.org",
     "theodore.sage@example.org",
   ]);
-  await expect(detail.getByRole("link", { name: /^Call Theodore Sage/ })).toHaveCount(2);
+  await expect(detail.getByRole("link", { name: /^Call Theodore Sage: / })).toHaveCount(2);
   await expect(detail.getByText("Fictional Observatory", { exact: true })).toBeVisible();
   await expect(
     detail.getByRole("button", { name: "Remove label Book club", exact: true }),

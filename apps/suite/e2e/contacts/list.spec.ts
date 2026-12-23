@@ -126,14 +126,12 @@ test("Escape closes the label menu first, then the card, and returns to the row"
   await open(page);
   await row(page, "Amir Vale").press("Enter");
   const detail = page.getByRole("region", { name: "Contact details", exact: true });
-  const labels = detail.getByRole("button", {
-    name: "Add a label to Amir Vale",
-    exact: true,
-    includeHidden: true,
-  });
+  // By class: an open menu hides the card, and so its button, from assistive technology.
+  const labels = page.locator(".con-label-add");
+  await expect(labels).toHaveAccessibleName("Add a label to Amir Vale");
   await labels.press("Enter");
   await expect(labels).toHaveAttribute("aria-expanded", "true");
-  await expect(page.getByRole("menuitem", { name: "Family", exact: true })).toBeFocused();
+  await expect(page.getByRole("menuitemcheckbox", { name: "Family", exact: true })).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(labels).toHaveAttribute("aria-expanded", "false");
   await expect(detail).toBeVisible();
@@ -300,7 +298,9 @@ test("a public profile stays a link and label edits persist", async ({ page }) =
   ).toHaveAttribute("href", "https://bob.demo.pod/profile/card#me");
   expect(external).toEqual([]);
   await detail.getByRole("button", { name: "Add a label to Bob Meadow", exact: true }).click();
-  await page.getByRole("menuitem", { name: "Work", exact: true }).click();
+  // The menu stays open for further labels.
+  await page.getByRole("menuitemcheckbox", { name: "Work", exact: true }).click();
+  await page.keyboard.press("Escape");
   await expect(
     detail.getByRole("button", { name: "Remove label Work", exact: true }),
   ).toBeVisible();

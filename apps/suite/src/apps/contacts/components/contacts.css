@@ -599,6 +599,20 @@
     display: inline-flex;
   }
 }
+/* Beside the rail on a tablet, a phone column would push the star out of view. */
+@media (min-width: 640px) and (max-width: 899px) {
+  .con-table tr {
+    /* biome-ignore lint/complexity/noImportantStyles: Overrides DataTable inline widths for the responsive Contacts layout. */
+    grid-template-columns: 40px minmax(170px, 1fr) minmax(190px, 1fr) 110px 56px !important;
+  }
+  .con-table table {
+    /* biome-ignore lint/complexity/noImportantStyles: Overrides DataTable inline widths for the responsive Contacts layout. */
+    min-width: 0 !important;
+  }
+  .con-table tr > :nth-child(4) {
+    display: none;
+  }
+}
 @media (max-width: 639px) {
   .con-app {
     padding: 12px;
