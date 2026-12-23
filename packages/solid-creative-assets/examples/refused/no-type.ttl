@@ -1,0 +1,3 @@
+@prefix schema: <https://schema.org/> .
+
+<https://pod.example/creative/assets/sunset#it> schema:contentUrl <https://pod.example/f.png> ; schema:name "No type" .

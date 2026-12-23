@@ -63,13 +63,21 @@ import {
   Undo2,
   Ungroup,
 } from "lucide-react";
-import { memo, type PointerEvent, useEffect, useRef, useState } from "react";
+import {
+  memo,
+  type PointerEvent,
+  type RefObject,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { downloadBoard, scenePng } from "../lib/export";
 import { PALETTE, paletteColour } from "../lib/palette";
 import type { Board, BoardAccess } from "../lib/repository";
 import { canvasPoint, dragBox, INITIAL_VIEW, type Viewport, zoomAt } from "../lib/viewport";
 import { BoardAutosave, type SaveState } from "../state/autosave";
-import { commit, editText, history, pasteScene, redo, undo } from "../state/history";
+import { commit, editText, type History, history, pasteScene, redo, undo } from "../state/history";
 
 type Tool = "select" | "hand" | "eraser" | Exclude<ElementType, "image">;
 const TOOLS = [
@@ -107,6 +115,26 @@ interface Gesture {
   points: Point[];
   handle?: string;
 }
+interface TextEntry {
+  point: Point;
+  value: string;
+  id?: string;
+}
+/** An open editor's own state, handed over when its board changes id. */
+export interface CarriedEditor {
+  id: string;
+  state: History;
+  selection: string[];
+  tool: Tool;
+  view: Viewport;
+  textEntry: TextEntry | null;
+  stroke: string;
+  fill: string;
+  width: number;
+  opacity: number;
+  clipboard: RefObject<Scene | null>;
+  canvas: HTMLElement | null;
+}
 export function BoardEditor({
   board,
   repository,
@@ -116,6 +144,8 @@ export function BoardEditor({
   onCopy,
   hasDraft,
   onWriter,
+  replaces,
+  carry,
 }: {
   board: Board;
   repository: BoardAccess;
@@ -125,26 +155,57 @@ export function BoardEditor({
   onCopy: (scene: Scene) => void;
   hasDraft: boolean;
   onWriter?: (id: string, writer: BoardAutosave) => () => void;
+  /** The id this board had before the pod gave it an address. */
+  replaces?: string | undefined;
+  /** What the open editor holds, so its replacement can carry on from it. */
+  carry?: RefObject<CarriedEditor | null>;
 }) {
-  const [state, setState] = useState(() => history(board.scene)),
+  // The id stays the same when a board opened from this browser's copy reaches the pod.
+  const [carried] = useState(() => {
+    const previous = carry?.current;
+    return previous && (previous.id === replaces || previous.id === board.id) ? previous : null;
+  });
+  const [state, setState] = useState(() => carried?.state ?? history(board.scene)),
     [preview, setPreview] = useState<Scene | null>(null),
-    [selection, setSelection] = useState<string[]>([]),
-    [tool, setTool] = useState<Tool>("select"),
-    [view, setView] = useState(INITIAL_VIEW),
+    [selection, setSelection] = useState<string[]>(carried?.selection ?? []),
+    [tool, setTool] = useState<Tool>(carried?.tool ?? "select"),
+    [view, setView] = useState(carried?.view ?? INITIAL_VIEW),
     [saveStatus, setSaveStatus] = useState<SaveState>("saved"),
     [remote, setRemote] = useState<Board | null>(null),
     [conflict, setConflict] = useState<Scene | null>(null),
     [marquee, setMarquee] = useState<ReturnType<typeof dragBox> | null>(null),
-    [textEntry, setTextEntry] = useState<{ point: Point; value: string; id?: string } | null>(null);
-  const [stroke, setStroke] = useState("--foreground"),
-    [fill, setFill] = useState("none"),
-    [width, setWidth] = useState(2),
-    [opacity, setOpacity] = useState(100);
+    [textEntry, setTextEntry] = useState<TextEntry | null>(carried?.textEntry ?? null);
+  const [stroke, setStroke] = useState(carried?.stroke ?? "--foreground"),
+    [fill, setFill] = useState(carried?.fill ?? "none"),
+    [width, setWidth] = useState(carried?.width ?? 2),
+    [opacity, setOpacity] = useState(carried?.opacity ?? 100);
+  // The editor being replaced is still on the page while this one first renders.
+  const [refocus] = useState(() => !!carried?.canvas && carried.canvas === document.activeElement);
   const root = useRef<HTMLDivElement>(null),
     gesture = useRef<Gesture | null>(null),
-    clipboard = useRef<Scene | null>(null),
+    clipboard = useRef<Scene | null>(carried?.clipboard.current ?? null),
     pointers = useRef(new Map<number, Point>()),
     pinch = useRef<{ distance: number; point: Point; view: Viewport } | null>(null);
+  useLayoutEffect(() => {
+    if (!carry) return;
+    carry.current = {
+      id: board.id,
+      state,
+      selection,
+      tool,
+      view,
+      textEntry,
+      stroke,
+      fill,
+      width,
+      opacity,
+      clipboard,
+      canvas: root.current,
+    };
+  });
+  useEffect(() => {
+    if (refocus) root.current?.focus();
+  }, [refocus]);
   const callbacks = useRef({ onChange, retain, onCopy });
   callbacks.current = { onChange, retain, onCopy };
   const current = useRef(state);
@@ -185,7 +246,10 @@ export function BoardEditor({
   const initialBoard = useRef(board);
   // Whether the board opened with unsaved work. Saving itself changes `hasDraft`, so following
   // it would send the same drawing again after every save, without end.
-  const openedWithDraft = useRef(hasDraft);
+  // An edit made just as the board changed id is not a draft yet, only carried over.
+  const openedWithDraft = useRef(
+    hasDraft || (carried !== null && carried.state.present !== board.scene),
+  );
   const first = useRef(true);
   useEffect(() => {
     if (first.current) {
@@ -238,6 +302,7 @@ export function BoardEditor({
     try {
       const next = commit(current.current, makeScene());
       current.current = next;
+      if (carry?.current?.id === board.id) carry.current.state = next;
       setState(next);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Couldn't edit this board");
@@ -256,6 +321,7 @@ export function BoardEditor({
       edit(() => updateElements(state.present, selection, patch, { preview: true }));
   };
   const selected = scene.elements.filter((e) => selection.includes(e.id) && !e.isDeleted),
+    only = selected.length === 1 ? selected[0] : undefined,
     bounds = selected.length ? sceneBounds(scene, selection) : null;
   const duplicate = () =>
     edit(() => {
@@ -599,46 +665,45 @@ export function BoardEditor({
             }}
           />
         </label>
-        {selected[0] && selected.length === 1 && (
-          <label>
-            Size{" "}
-            <input
-              aria-label="Shape width"
-              type="number"
-              min="1"
-              max="10000"
-              value={Math.round(selected[0].width)}
-              onChange={(event) => {
-                const element = selected[0];
-                const value = Number(event.target.value);
-                if (element && value > 0 && value <= 10000)
-                  edit(() =>
-                    resizeElement(state.present, element.id, value, element.height, {
-                      preview: true,
-                    }),
-                  );
-              }}
-            />
-            <span aria-hidden="true">×</span>
-            <input
-              aria-label="Shape height"
-              type="number"
-              min="1"
-              max="10000"
-              value={Math.round(selected[0].height)}
-              onChange={(event) => {
-                const element = selected[0];
-                const value = Number(event.target.value);
-                if (element && value > 0 && value <= 10000)
-                  edit(() =>
-                    resizeElement(state.present, element.id, element.width, value, {
-                      preview: true,
-                    }),
-                  );
-              }}
-            />
-          </label>
-        )}
+        {/* Always here: a row that grows on selection would move the canvas mid double-click. */}
+        <label>
+          Size{" "}
+          <input
+            aria-label="Shape width"
+            type="number"
+            min="1"
+            max="10000"
+            disabled={!only}
+            value={only ? Math.round(only.width) : ""}
+            onChange={(event) => {
+              const value = Number(event.target.value);
+              if (only && value > 0 && value <= 10000)
+                edit(() =>
+                  resizeElement(state.present, only.id, value, only.height, {
+                    preview: true,
+                  }),
+                );
+            }}
+          />
+          <span aria-hidden="true">×</span>
+          <input
+            aria-label="Shape height"
+            type="number"
+            min="1"
+            max="10000"
+            disabled={!only}
+            value={only ? Math.round(only.height) : ""}
+            onChange={(event) => {
+              const value = Number(event.target.value);
+              if (only && value > 0 && value <= 10000)
+                edit(() =>
+                  resizeElement(state.present, only.id, only.width, value, {
+                    preview: true,
+                  }),
+                );
+            }}
+          />
+        </label>
         <div className="wb-selection-actions">
           <IconButton
             label="Duplicate selection"

@@ -1,0 +1,448 @@
+# Made by @jeswr/concord-models from https://jeswr.org/ns/creative-assets 0.1.0 and concord.json. Do not edit.
+@prefix sh: <http://www.w3.org/ns/shacl#>.
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#>.
+@prefix schema: <http://schema.org/>.
+
+<https://jeswr.org/ns/creative-assets/shapes#ActivityShape> a sh:NodeShape;
+    sh:targetClass <http://www.w3.org/ns/prov#Activity>;
+    sh:property [
+  sh:name "endedAtTime";
+  sh:maxCount 1;
+  sh:path <http://www.w3.org/ns/prov#endedAtTime>;
+  sh:datatype xsd:dateTime
+], [
+  sh:name "startedAtTime";
+  sh:maxCount 1;
+  sh:path <http://www.w3.org/ns/prov#startedAtTime>;
+  sh:datatype xsd:dateTime
+], [
+  sh:name "used";
+  sh:path <http://www.w3.org/ns/prov#used>;
+  sh:nodeKind sh:IRI;
+  sh:pattern "^https?://"
+], [
+  sh:name "wasAssociatedWith";
+  sh:path <http://www.w3.org/ns/prov#wasAssociatedWith>;
+  sh:nodeKind sh:IRI;
+  sh:pattern "^https?://"
+].
+<https://jeswr.org/ns/creative-assets/shapes#3DModelShape> a sh:NodeShape;
+    sh:targetClass <https://schema.org/3DModel>, schema:3DModel;
+    sh:property [
+  sh:name "wasDerivedFrom";
+  sh:path <http://www.w3.org/ns/prov#wasDerivedFrom>;
+  sh:nodeKind sh:IRI;
+  sh:pattern "^https?://"
+], [
+  sh:name "wasGeneratedBy";
+  sh:maxCount 1;
+  sh:path <http://www.w3.org/ns/prov#wasGeneratedBy>;
+  sh:nodeKind sh:IRI;
+  sh:pattern "^https?://"
+], [
+  sh:name "contentSize";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path <https://schema.org/contentSize>
+], [
+  sh:name "contentUrl";
+  sh:maxCount 1;
+  sh:path <https://schema.org/contentUrl>;
+  sh:minCount 1;
+  sh:nodeKind sh:IRI;
+  sh:pattern "^https?://"
+], [
+  sh:name "creator";
+  sh:maxCount 1;
+  sh:path <https://schema.org/creator>;
+  sh:nodeKind sh:IRI;
+  sh:pattern "^https?://"
+], [
+  sh:name "dateCreated";
+  sh:maxCount 1;
+  sh:path <https://schema.org/dateCreated>;
+  sh:datatype xsd:dateTime
+], [
+  sh:name "description";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path <https://schema.org/description>
+], [
+  sh:name "encodingFormat";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path <https://schema.org/encodingFormat>
+], [
+  sh:name "isBasedOn";
+  sh:path <https://schema.org/isBasedOn>;
+  sh:nodeKind sh:IRI;
+  sh:pattern "^https?://"
+], [
+  sh:name "keywords";
+  sh:datatype xsd:string;
+  sh:path <https://schema.org/keywords>
+], [
+  sh:name "name";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path <https://schema.org/name>
+], [
+  sh:name "thumbnail";
+  sh:maxCount 1;
+  sh:path <https://schema.org/thumbnail>;
+  sh:nodeKind sh:IRI;
+  sh:pattern "^https?://"
+].
+<https://jeswr.org/ns/creative-assets/shapes#AudioObjectShape> a sh:NodeShape;
+    sh:targetClass <https://schema.org/AudioObject>, schema:AudioObject;
+    sh:property [
+  sh:name "wasDerivedFrom";
+  sh:path <http://www.w3.org/ns/prov#wasDerivedFrom>;
+  sh:nodeKind sh:IRI;
+  sh:pattern "^https?://"
+], [
+  sh:name "wasGeneratedBy";
+  sh:maxCount 1;
+  sh:path <http://www.w3.org/ns/prov#wasGeneratedBy>;
+  sh:nodeKind sh:IRI;
+  sh:pattern "^https?://"
+], [
+  sh:name "contentSize";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path <https://schema.org/contentSize>
+], [
+  sh:name "contentUrl";
+  sh:maxCount 1;
+  sh:path <https://schema.org/contentUrl>;
+  sh:minCount 1;
+  sh:nodeKind sh:IRI;
+  sh:pattern "^https?://"
+], [
+  sh:name "creator";
+  sh:maxCount 1;
+  sh:path <https://schema.org/creator>;
+  sh:nodeKind sh:IRI;
+  sh:pattern "^https?://"
+], [
+  sh:name "dateCreated";
+  sh:maxCount 1;
+  sh:path <https://schema.org/dateCreated>;
+  sh:datatype xsd:dateTime
+], [
+  sh:name "description";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path <https://schema.org/description>
+], [
+  sh:name "duration";
+  sh:maxCount 1;
+  sh:path <https://schema.org/duration>;
+  sh:datatype xsd:duration
+], [
+  sh:name "encodingFormat";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path <https://schema.org/encodingFormat>
+], [
+  sh:name "isBasedOn";
+  sh:path <https://schema.org/isBasedOn>;
+  sh:nodeKind sh:IRI;
+  sh:pattern "^https?://"
+], [
+  sh:name "keywords";
+  sh:datatype xsd:string;
+  sh:path <https://schema.org/keywords>
+], [
+  sh:name "name";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path <https://schema.org/name>
+], [
+  sh:name "thumbnail";
+  sh:maxCount 1;
+  sh:path <https://schema.org/thumbnail>;
+  sh:nodeKind sh:IRI;
+  sh:pattern "^https?://"
+].
+<https://jeswr.org/ns/creative-assets/shapes#CollectionShape> a sh:NodeShape;
+    sh:targetClass <https://schema.org/Collection>, schema:Collection;
+    sh:property [
+  sh:name "dateCreated";
+  sh:maxCount 1;
+  sh:path <https://schema.org/dateCreated>;
+  sh:datatype xsd:dateTime
+], [
+  sh:name "hasPart";
+  sh:path <https://schema.org/hasPart>;
+  sh:nodeKind sh:IRI;
+  sh:pattern "^https?://"
+], [
+  sh:name "name";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path <https://schema.org/name>
+].
+<https://jeswr.org/ns/creative-assets/shapes#CreativeWorkShape> a sh:NodeShape;
+    sh:targetClass <https://schema.org/CreativeWork>, schema:CreativeWork;
+    sh:property [
+  sh:name "additionalType";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path <https://schema.org/additionalType>
+], [
+  sh:name "contentUrl";
+  sh:maxCount 1;
+  sh:path <https://schema.org/contentUrl>;
+  sh:nodeKind sh:IRI;
+  sh:pattern "^https?://"
+], [
+  sh:name "creator";
+  sh:maxCount 1;
+  sh:path <https://schema.org/creator>;
+  sh:nodeKind sh:IRI;
+  sh:pattern "^https?://"
+], [
+  sh:name "dateCreated";
+  sh:maxCount 1;
+  sh:path <https://schema.org/dateCreated>;
+  sh:datatype xsd:dateTime
+], [
+  sh:name "dateModified";
+  sh:maxCount 1;
+  sh:path <https://schema.org/dateModified>;
+  sh:datatype xsd:dateTime
+], [
+  sh:name "encodingFormat";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path <https://schema.org/encodingFormat>
+], [
+  sh:name "hasPart";
+  sh:path <https://schema.org/hasPart>;
+  sh:nodeKind sh:IRI;
+  sh:pattern "^https?://"
+], [
+  sh:name "name";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path <https://schema.org/name>
+], [
+  sh:name "schemaVersion";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path <https://schema.org/schemaVersion>
+], [
+  sh:name "text";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path <https://schema.org/text>;
+  sh:minLength 1;
+  sh:pattern "\\S"
+].
+<https://jeswr.org/ns/creative-assets/shapes#ImageObjectShape> a sh:NodeShape;
+    sh:targetClass <https://schema.org/ImageObject>, schema:ImageObject;
+    sh:property [
+  sh:name "wasDerivedFrom";
+  sh:path <http://www.w3.org/ns/prov#wasDerivedFrom>;
+  sh:nodeKind sh:IRI;
+  sh:pattern "^https?://"
+], [
+  sh:name "wasGeneratedBy";
+  sh:maxCount 1;
+  sh:path <http://www.w3.org/ns/prov#wasGeneratedBy>;
+  sh:nodeKind sh:IRI;
+  sh:pattern "^https?://"
+], [
+  sh:name "contentSize";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path <https://schema.org/contentSize>
+], [
+  sh:name "contentUrl";
+  sh:maxCount 1;
+  sh:path <https://schema.org/contentUrl>;
+  sh:minCount 1;
+  sh:nodeKind sh:IRI;
+  sh:pattern "^https?://"
+], [
+  sh:name "creator";
+  sh:maxCount 1;
+  sh:path <https://schema.org/creator>;
+  sh:nodeKind sh:IRI;
+  sh:pattern "^https?://"
+], [
+  sh:name "dateCreated";
+  sh:maxCount 1;
+  sh:path <https://schema.org/dateCreated>;
+  sh:datatype xsd:dateTime
+], [
+  sh:name "description";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path <https://schema.org/description>
+], [
+  sh:name "encodingFormat";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path <https://schema.org/encodingFormat>
+], [
+  sh:name "height";
+  sh:maxCount 1;
+  sh:path <https://schema.org/height>;
+  sh:datatype xsd:integer;
+  sh:minInclusive 1
+], [
+  sh:name "isBasedOn";
+  sh:path <https://schema.org/isBasedOn>;
+  sh:nodeKind sh:IRI;
+  sh:pattern "^https?://"
+], [
+  sh:name "keywords";
+  sh:datatype xsd:string;
+  sh:path <https://schema.org/keywords>
+], [
+  sh:name "name";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path <https://schema.org/name>
+], [
+  sh:name "thumbnail";
+  sh:maxCount 1;
+  sh:path <https://schema.org/thumbnail>;
+  sh:nodeKind sh:IRI;
+  sh:pattern "^https?://"
+], [
+  sh:name "width";
+  sh:maxCount 1;
+  sh:path <https://schema.org/width>;
+  sh:datatype xsd:integer;
+  sh:minInclusive 1
+].
+<https://jeswr.org/ns/creative-assets/shapes#PropertyValueShape> a sh:NodeShape;
+    sh:targetClass <https://schema.org/PropertyValue>, schema:PropertyValue;
+    sh:property [
+  sh:name "propertyID";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path <https://schema.org/propertyID>;
+  sh:minCount 1;
+  sh:minLength 1;
+  sh:pattern "\\S"
+], [
+  sh:name "settingValue";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path <https://schema.org/value>;
+  sh:minCount 1;
+  sh:minLength 1;
+  sh:pattern "\\S"
+].
+<https://jeswr.org/ns/creative-assets/shapes#SoftwareApplicationShape> a sh:NodeShape;
+    sh:targetClass <https://schema.org/SoftwareApplication>, schema:SoftwareApplication;
+    sh:property [
+  sh:name "identifier";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path <https://schema.org/identifier>
+], [
+  sh:name "name";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path <https://schema.org/name>
+], [
+  sh:name "provider";
+  sh:maxCount 1;
+  sh:path <https://schema.org/provider>;
+  sh:nodeKind sh:IRI;
+  sh:pattern "^https?://"
+], [
+  sh:name "softwareVersion";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path <https://schema.org/softwareVersion>
+].
+<https://jeswr.org/ns/creative-assets/shapes#VideoObjectShape> a sh:NodeShape;
+    sh:targetClass <https://schema.org/VideoObject>, schema:VideoObject;
+    sh:property [
+  sh:name "wasDerivedFrom";
+  sh:path <http://www.w3.org/ns/prov#wasDerivedFrom>;
+  sh:nodeKind sh:IRI;
+  sh:pattern "^https?://"
+], [
+  sh:name "wasGeneratedBy";
+  sh:maxCount 1;
+  sh:path <http://www.w3.org/ns/prov#wasGeneratedBy>;
+  sh:nodeKind sh:IRI;
+  sh:pattern "^https?://"
+], [
+  sh:name "contentSize";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path <https://schema.org/contentSize>
+], [
+  sh:name "contentUrl";
+  sh:maxCount 1;
+  sh:path <https://schema.org/contentUrl>;
+  sh:minCount 1;
+  sh:nodeKind sh:IRI;
+  sh:pattern "^https?://"
+], [
+  sh:name "creator";
+  sh:maxCount 1;
+  sh:path <https://schema.org/creator>;
+  sh:nodeKind sh:IRI;
+  sh:pattern "^https?://"
+], [
+  sh:name "dateCreated";
+  sh:maxCount 1;
+  sh:path <https://schema.org/dateCreated>;
+  sh:datatype xsd:dateTime
+], [
+  sh:name "description";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path <https://schema.org/description>
+], [
+  sh:name "duration";
+  sh:maxCount 1;
+  sh:path <https://schema.org/duration>;
+  sh:datatype xsd:duration
+], [
+  sh:name "encodingFormat";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path <https://schema.org/encodingFormat>
+], [
+  sh:name "height";
+  sh:maxCount 1;
+  sh:path <https://schema.org/height>;
+  sh:datatype xsd:integer;
+  sh:minInclusive 1
+], [
+  sh:name "isBasedOn";
+  sh:path <https://schema.org/isBasedOn>;
+  sh:nodeKind sh:IRI;
+  sh:pattern "^https?://"
+], [
+  sh:name "keywords";
+  sh:datatype xsd:string;
+  sh:path <https://schema.org/keywords>
+], [
+  sh:name "name";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path <https://schema.org/name>
+], [
+  sh:name "thumbnail";
+  sh:maxCount 1;
+  sh:path <https://schema.org/thumbnail>;
+  sh:nodeKind sh:IRI;
+  sh:pattern "^https?://"
+], [
+  sh:name "width";
+  sh:maxCount 1;
+  sh:path <https://schema.org/width>;
+  sh:datatype xsd:integer;
+  sh:minInclusive 1
+].
