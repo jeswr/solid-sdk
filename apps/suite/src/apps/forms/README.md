@@ -50,12 +50,9 @@ refused. The fill view identifies the foreign hosting origin before any answers
 are entered, using the store's `isForeign` decision against `storage.root`.
 The host must never supply an authentication wrapper as `publicFetch`.
 
-To connect the real package when it lands, install its namespace as
-`formRuntime.current` in `lib/runtime.ts` and set `formRuntime.openStore` to the host's
-factory for those account-scoped dependencies. That is the single integration
-file; the designer, fill view, response view and state controller remain unchanged. Until then real
-sessions show an unavailable state. The JSON fake is never a fallback for them.
-Container discovery/registration belongs to the host's shared storage layer.
+`lib/data/open-store.ts` opens the store for the signed-in account: the demo pod gets the demo
+store, and every other pod gets `@jeswr/shacl-forms` over private `forms/` and
+`forms/responses/` folders, created on first use. The JSON fake is never a fallback for them.
 
 In demo mode `demo/sample.ts` supplies two fictional forms and three fictional
 received responses. `lib/data/demo-store.ts` seeds and conditionally updates
@@ -70,8 +67,8 @@ The response flow is **respondent saves in their own pod under `forms/responses/
 then the author receives a notification containing its link**. This first cut
 implements the save through the store. `@jeswr/pod-notifications` currently offers
 subscriptions, not an LDN send helper, so sending, receiving and authenticating
-inbox links are deferred. Real author response lists therefore remain empty;
-sample received links demonstrate the table. Response read permission is also
+inbox links are deferred. A real pod's response list holds the
+answers saved in that same pod, found by the form each one links to with `dcterms:conformsTo`. Response read permission is also
 required before the author can read a linked answer. The UI never claims delivery
 or changes permissions when copying a link.
 
@@ -89,7 +86,7 @@ CSV and feedback ZIP downloads share `lib/native/save-file.ts`'s `saveBlob` help
 which uses the native save sheet or a browser download with object-URL cleanup.
 
 Deferred for the lead's tracker:
-- Connect the parallel SHACL runtime and shared container discovery/registration.
+- Register the forms folder for shared container discovery.
 - Integrate public form read permissions and respondent-controlled response sharing.
 - Send and verify LDN inbox links, then load received responses for authors.
 - Add shared durable offline drafts/outbox support; keep current drafts mounted offline.

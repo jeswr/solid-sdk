@@ -18,6 +18,7 @@ import { canonicalize, NS } from "@jeswr/suite-vocab";
 import type { DatasetCore } from "@rdfjs/types";
 import { Container } from "@solid/object";
 import { DataFactory, Store } from "n3";
+import { containerExists } from "@/lib/existing-container";
 import { gpxToWorkout } from "./gpx.js";
 import {
   addMeasurement,
@@ -224,7 +225,7 @@ export function createHealthStore(fetch: typeof globalThis.fetch, storage: strin
       },
       body: "",
     });
-    if (response.status !== 412) checked(response, "create container");
+    if (!containerExists(response)) checked(response, "create container");
     // Only a container this store created gets owner-only grants. An existing one is verified
     // and never rewritten, so a folder the owner shared on purpose keeps its collaborators.
     // A container created here whose setup was refused stays eligible for setup until it

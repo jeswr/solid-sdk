@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+
 import { extractMediaType, RdfFetchError, SUPPORTED_RDF_MEDIA_TYPES } from "@jeswr/fetch-rdf";
 import {
   assertWithinPodScope,
@@ -8,6 +9,7 @@ import {
   podScopedUrl,
 } from "@jeswr/guarded-fetch";
 import { Container } from "@solid/object";
+import { containerExists } from "@/lib/existing-container";
 import { type ContainerOwner, privateContainerCheck } from "@/lib/private-container";
 import { createNameComparator, type LibraryAlbum, type LibraryTrack } from "../library";
 import {
@@ -92,7 +94,7 @@ export async function provision(
       },
       body: "",
     });
-    if (!response.ok && response.status !== 412)
+    if (!response.ok && !containerExists(response))
       throw new MusicWriteError(response.status, response.headers.get("etag"));
     await requirePrivate(new URL(path, root).href, response.ok);
   }

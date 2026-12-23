@@ -101,6 +101,12 @@ const statusText: Record<SaveStatus, string> = {
 
 export { SheetNotFound } from "./sheets-states";
 
+/** Whether a key would change a cell, rather than move around or reach the browser. */
+function editsCell({ key, ctrlKey, metaKey }: KeyboardEvent): boolean {
+  if (ctrlKey || metaKey) return /^[vxzybiu]$/i.test(key);
+  return key.length === 1 || ["Enter", "Backspace", "Delete", "F2", "Process"].includes(key);
+}
+
 /** Access read-only locks the engine and collaboration; a history lock locks only the engine. */
 function applyLock(engine: SheetEngine, readOnly: boolean, locked: boolean) {
   if (locked && !readOnly) engine.setReadOnly(true, false);
@@ -118,6 +124,7 @@ function Grid({
   readOnly,
   collaborative,
   locked,
+  preparing,
   offlineCopy,
   onMounted,
   onStale,
@@ -135,6 +142,8 @@ function Grid({
   collaborative: boolean;
   /** A UI-only editing lock (version history). It never changes collaboration access. */
   locked: boolean;
+  /** Comments are still being placed on their cells, and the engine refuses edits until they are. */
+  preparing: boolean;
   /** This device's stored copy, shown without a connection: no collaboration log is opened. */
   offlineCopy: boolean;
   /** The workbook instance id this grid opened for, and whether it is bound to a cell log. */
@@ -189,6 +198,19 @@ function Grid({
     dark.current = resolvedTheme === "dark";
     engineRef.current?.setDark(dark.current);
   }, [resolvedTheme, engineRef]);
+  // The engine's own editor sits outside the grid's element and takes focus as it mounts, so keys
+  // are held back at the document. (Making the grid `inert` stops the engine typing for good.)
+  useEffect(() => {
+    if (!preparing) return;
+    const hold = (event: KeyboardEvent) => {
+      const target = event.target instanceof Element ? event.target : undefined;
+      if (!target?.closest('[data-u-comp="editor"], .sht-univer') || !editsCell(event)) return;
+      event.preventDefault();
+      event.stopPropagation();
+    };
+    document.addEventListener("keydown", hold, true);
+    return () => document.removeEventListener("keydown", hold, true);
+  }, [preparing]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: attempt explicitly retries the engine mount
   useEffect(() => {
     let live = true;
@@ -331,6 +353,12 @@ function Grid({
               <span />
             </div>
           )}
+        </div>
+      )}
+      {/* Without this, words typed now were thrown away, under an alert about protected ranges. */}
+      {ready && preparing && (
+        <div className="sht-grid-preparing" role="status">
+          Getting this spreadsheet ready to edit…
         </div>
       )}
       <div className="sht-univer" ref={host} data-testid="univer-container" />
@@ -799,6 +827,7 @@ export function SheetEditor({ container }: { container: string }) {
                 readOnly={state.readOnly}
                 collaborative={state.workbook.account !== true}
                 locked={viewingHistory || refreshing}
+                preparing={commentsLoading && !state.readOnly && !state.offlineCopy}
                 offlineCopy={state.offlineCopy !== undefined}
                 onMounted={onMounted}
                 onStale={onStale}

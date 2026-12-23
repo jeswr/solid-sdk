@@ -21,7 +21,7 @@ import type {
   MarkupProperty,
 } from "./markup-types.js";
 import { MARKUP_CLASSES, MARKUP_STATE_CLASS, MailMarkupResource } from "./markup-vocab.js";
-import { accountRoot, folderSlug } from "./paths.js";
+import { accountRoot, currentFolderIri, folderSlug } from "./paths.js";
 import { markupSender, receiverTime } from "./receiver.js";
 import { MAIL_CLASSES, MailMessage } from "./vocab.js";
 
@@ -538,7 +538,9 @@ export async function rescanMailMarkup(
     counts.messages++;
     if (
       message.bodyHtml === undefined ||
-      message.folderIris.has(`${ctx.resolve(folderSlug(account, "Trash"))}#it`)
+      [...message.folderIris].some(
+        (folder) => currentFolderIri(folder) === `${ctx.resolve(folderSlug(account, "Trash"))}#it`,
+      )
     )
       continue;
     const metadata = new MailMarkupResource(iri, dataset, DataFactory);

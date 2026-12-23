@@ -239,7 +239,10 @@ export function Composer({
         } else if (!target) {
           const targetUrl =
             draft.project?.kind === "existing" ? draft.project.url : defaults?.projectUrl;
-          target = snapshot.projects.find((item) => item.url === targetUrl);
+          target =
+            snapshot.projects.find((item) => item.url === targetUrl) ??
+            (targetUrl === project.url ? project : undefined);
+          target &&= await cache.savedProject(target);
         }
         if (!target) return undefined;
         target = await cache.ensureLabels(

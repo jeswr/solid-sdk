@@ -133,9 +133,14 @@ function destinationChecks(
     }
   }
 
-  async function privateAccess(storage: StorageClient, url: string, signal?: AbortSignal) {
+  async function privateAccess(
+    storage: StorageClient,
+    url: string,
+    signal?: AbortSignal,
+    membersOnly = false,
+  ) {
     signal?.throwIfAborted();
-    const check = { storage, url, ownerWebId, ...(signal && { signal }) };
+    const check = { storage, url, ownerWebId, membersOnly, ...(signal && { signal }) };
     if (acpDialect === "detect") return (await checkOwnerOnlyAuto(check)).private;
     return (await checkOwnerOnly({ ...check, ...(acpDialect && { acpDialect }) })).private;
   }
@@ -176,16 +181,23 @@ function destinationChecks(
     }
   }
 
+  /**
+   * Whether `url` exists, or was created, as an owner-only container. A pod root that only has to
+   * take a new container (`holdsMembers`) needs private member defaults, not a private listing:
+   * servers commonly publish the root itself (Community Solid Server does by default), and the
+   * container created in it is verified in full before anything is written there.
+   */
   async function ensureContainer(
     storage: StorageClient,
     url: string,
     created: string[],
     guard?: MutationGuard,
+    holdsMembers = false,
   ): Promise<boolean> {
     if (!(await exists(storage, url, "container"))) {
       if (url === root) return false;
       const parent = new URL("../", url).href;
-      if (!(await ensureContainer(storage, parent, created, guard))) return false;
+      if (!(await ensureContainer(storage, parent, created, guard, true))) return false;
       signal?.throwIfAborted();
       const refused = guard?.();
       if (refused) return refused;
@@ -205,7 +217,7 @@ function destinationChecks(
         if (!(error instanceof StorageError && error.status === 412)) throw error;
       }
     }
-    return privateAccess(storage, url, signal);
+    return privateAccess(storage, url, signal, holdsMembers && url === root);
   }
 
   async function verifyPrivateDestination(url: string, guard?: MutationGuard): Promise<boolean> {

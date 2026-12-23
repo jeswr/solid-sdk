@@ -21,6 +21,44 @@ describe("pod source, Type Index and public artifacts", () => {
     const known = await openPublishRepository(pod.fetch, root, owner, { protocol: "solid" });
     expect((await known.listSites()).items).toEqual([]);
   });
+  it("opens a pod whose root the public may list but not read inside", async () => {
+    // The Community Solid Server gives every new pod these rules; Publish could not open at all.
+    const pod = await podFixture();
+    const acl = `${root}.acl`;
+    const current = await pod.storage.read(acl);
+    const body = `${await current.text()} <#public> a <http://www.w3.org/ns/auth/acl#Authorization>; <http://www.w3.org/ns/auth/acl#agentClass> <http://xmlns.com/foaf/0.1/Agent>; <http://www.w3.org/ns/auth/acl#accessTo> <${root}>; <http://www.w3.org/ns/auth/acl#mode> <http://www.w3.org/ns/auth/acl#Read>.`;
+    await pod.storage.write(acl, body, {
+      ifMatch: current.etag as string,
+      contentType: "text/turtle",
+    });
+    const repo = await openPublishRepository(pod.fetch, root, owner, { protocol: "solid" });
+    expect((await repo.listSites()).items).toEqual([]);
+  });
+  it("saves on a server that sends no version with a write, unless another writer got in", async () => {
+    // Community Solid Server's PUT has no ETag, so no site could be created there at all.
+    const pod = await podFixture();
+    let interfere = false;
+    const repo = publishRepository(
+      pod.wrap({
+        write: async (url, body, options) => {
+          const saved = await pod.storage.write(url, body, options);
+          if (interfere)
+            await pod.storage.write(url, `${body} `, { ...options, ifMatch: saved.etag as string });
+          return { ...saved, etagSource: "follow-up" };
+        },
+      }),
+      pod.fetch,
+      owner,
+    );
+    const site = await repo.createSite("field", siteData);
+    expect((await repo.listSites()).items).toEqual([site]);
+    const page = await repo.createPage(site, "first", pageData);
+    const saved = await repo.savePage(site, page, { ...pageData, title: "Second thoughts" });
+    expect((await repo.listPages(site)).items).toEqual([saved]);
+    const renamed = await repo.saveSite(site, { ...siteData, name: "Renamed" });
+    interfere = true;
+    await expect(repo.saveSite(renamed, siteData)).rejects.toThrow(/confirm its own version/);
+  });
   it("keeps RDF owner-only, registers WebSite privately and publishes only rendered resources", async () => {
     const { storage, repo, site, page, calls } = await prepared();
     expect((await repo.listSites()).items.map((s) => s.url)).toEqual([site.url]);

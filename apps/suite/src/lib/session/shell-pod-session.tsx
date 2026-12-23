@@ -9,6 +9,7 @@ import {
   type ReactNode,
   useCallback,
   useContext,
+  useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -80,15 +81,20 @@ export function ShellPodSessionProvider({
   }, []);
   const mounted = useRef(true);
   const closedAt = useRef(0);
-  // Restore liveness before descendants start passive reads during Strict Mode's
-  // effect replay. Cleanup still fences requests after a real unmount.
+  // Restore liveness before descendants start passive reads during Strict Mode's effect replay.
   useLayoutEffect(() => {
     mounted.current = true;
-    return () => {
+  }, []);
+  // Fence requests after a real unmount. This must not be the layout effect's cleanup: React also
+  // runs that while a Suspense boundary above hides this tree, and an app loading its first screen
+  // at that moment would be told to sign in, with nothing to make it try again.
+  useEffect(
+    () => () => {
       mounted.current = false;
       closedAt.current = Date.now();
-    };
-  }, []);
+    },
+    [],
+  );
   const binding = useRef({ account, version: 0 });
   const nativeCache = useRef<ReturnType<typeof openNativePodCache> | undefined>(undefined);
   const nativeListeners = useRef(new Set<(url: string) => void>());

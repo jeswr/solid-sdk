@@ -52,7 +52,8 @@ async function moduleState() {
 
 const port = Number(process.env.SUITE_CSS_PORT);
 assert(Number.isInteger(port) && port > 0 && port <= 65535, "Invalid SUITE_CSS_PORT");
-const origin = `http://localhost:${port}/`;
+// The live harness (e2e/live) publishes this server at an HTTPS address behind a TLS terminator.
+const origin = process.env.SUITE_CSS_ORIGIN ?? `http://localhost:${port}/`;
 const app = await new AppRunner().create({
   config: "@css:config/default.json",
   loaderProperties: { logLevel: "error", moduleState: await moduleState() },

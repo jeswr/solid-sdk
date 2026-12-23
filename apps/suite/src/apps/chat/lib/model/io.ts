@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Fable 5.2
+
 import {
   extractMediaType,
   fetchRdf,
@@ -13,6 +14,7 @@ import type { MessageTask } from "@jeswr/solid-chat-interop";
 import type { DatasetCore } from "@rdfjs/types";
 import { AclResource, Authorization, Container } from "@solid/object";
 import { DataFactory, Store } from "n3";
+import { containerExists } from "@/lib/existing-container";
 import { type ConcurrentMapper, createConcurrentMapper } from "../../../../lib/parallel";
 import {
   buildRoomV2,
@@ -203,7 +205,7 @@ export async function ensureContainer(
       },
       body: "",
     });
-    if (response.status !== 412) {
+    if (!containerExists(response)) {
       checked(response);
       return;
     }
@@ -695,18 +697,27 @@ export async function createRoom(
   // the container was claimed: existing container, ACL or index are kept, never overwritten.
   const tolerated = (response: Response) =>
     resume && response.status === 412 ? response : checked(response);
+  const toleratedContainer = (response: Response) =>
+    resume && containerExists(response) ? response : checked(response);
   const claim = async (container: string) => {
-    const response = tolerated(
-      await scoped(fetch, base)(container, {
-        method: "PUT",
-        headers: {
-          "content-type": "text/turtle",
-          "if-none-match": "*",
-          link: `<${NS.LDP}BasicContainer>; rel="type"`,
-        },
-        body: "",
-      }),
-    );
+    const answer = await scoped(fetch, base)(container, {
+      method: "PUT",
+      headers: {
+        "content-type": "text/turtle",
+        "if-none-match": "*",
+        link: `<${NS.LDP}BasicContainer>; rel="type"`,
+      },
+      body: "",
+    });
+    // Community Solid Server answers 409, not 412, for a room that is already there. Say 412, so
+    // the caller tries its next name; a 409 that names another conflict still surfaces.
+    if (
+      !resume &&
+      answer.status === 409 &&
+      (await scoped(fetch, base)(container, { method: "HEAD" })).ok
+    )
+      throw new ChatIoError(412, answer.headers.get("etag"));
+    const response = toleratedContainer(answer);
     let aclRef = response.ok ? aclLink(response.headers.get("link")) : undefined;
     if (!aclRef) {
       const discovery = checked(await scoped(fetch, base)(container, { method: "HEAD" }));

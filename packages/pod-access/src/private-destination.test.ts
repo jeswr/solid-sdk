@@ -102,10 +102,15 @@ describe("owner-only destination verifier", () => {
   }
 
   async function seedPublicRead(fetch: typeof globalThis.fetch, url: string, members: boolean) {
-    const policy = ownerPolicy(ownerWebId, members);
+    const policy = ownerPolicy(ownerWebId, true);
     const [owner] = policy.grants;
     if (!owner) throw new Error("Expected an owner grant");
-    policy.grants.push({ ...owner, modes: new Set(["read"]), who: [[{ kind: "public" }]] });
+    policy.grants.push({
+      ...owner,
+      modes: new Set(["read"]),
+      who: [[{ kind: "public" }]],
+      appliesTo: members ? "both" : "resource",
+    });
     await fetch(`${url}.acl`, {
       method: "PUT",
       body: await writeWac(policy, url, `${url}.acl`),
@@ -123,6 +128,32 @@ describe("owner-only destination verifier", () => {
       `HEAD ${parent}.acl`,
       `GET ${parent}.acl`,
     ]);
+  });
+
+  it("creates a folder in a publicly readable pod root whose member defaults are private", async () => {
+    // The Community Solid Server default. Refusing it left Calendar unable to create anything.
+    const { pod, verify, requests } = fixture();
+    await seedPublicRead(pod.fetch, root, false);
+    expect(await verify(target)).toBe(true);
+    expect(requests().filter((request) => request.startsWith("PUT "))).toEqual([
+      `PUT ${parent}`,
+      `PUT ${container}`,
+    ]);
+    // A document directly in that root sits in a public listing, so it still refuses.
+    expect(await verify(`${root}note.ttl`)).toBe(false);
+  });
+
+  it("creates nothing in a pod root whose members would be public", async () => {
+    const { pod, verify, requests } = fixture();
+    await seedPublicRead(pod.fetch, root, true);
+    expect(await verify(target)).toBe(false);
+    expect(requests().some((request) => request.startsWith("PUT "))).toBe(false);
+  });
+
+  it("still refuses a folder below the root that is itself public", async () => {
+    const { pod, verify } = fixture();
+    await seedPublicRead(pod.fetch, parent, false);
+    expect(await verify(target)).toBe(false);
   });
 
   it("stops at an unreadable ACL without attempting to create anything", async () => {

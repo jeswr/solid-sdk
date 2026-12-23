@@ -231,6 +231,34 @@ it("safely handles another writer creating the media container during initialisa
     skipped: [],
   });
 });
+it("makes and seals its own folder in a pod whose front page is public", async () => {
+  // Community Solid Server's pods all have a public root, so nothing could be saved in them.
+  const storage = createMemoryStorage({ root, protocol: "solid" });
+  const verify = vi.fn(async (url: string) => url !== root);
+  const refused = mediaRepository(storage, typeIndex(), verify);
+  await expect(refused.save(entry)).rejects.toThrow(/owner-only destination/);
+  await expect(storage.head(`${root}media/`)).rejects.toMatchObject({ code: "not-found" });
+  const seal = vi.fn(async () => true);
+  const repo = mediaRepository(storage, typeIndex(), verify, seal);
+  const saved = await repo.save(entry);
+  expect(seal.mock.calls).toEqual([[`${root}media/`]]);
+  expect((await repo.load()).records).toMatchObject([{ url: saved.url, data: saved.data }]);
+  await mediaRepository(storage, typeIndex(), verify, seal).load();
+  expect(seal).toHaveBeenCalledOnce();
+});
+it("saves nothing in a folder it could not seal", async () => {
+  const storage = createMemoryStorage({ root, protocol: "solid" });
+  const repo = mediaRepository(
+    storage,
+    typeIndex(),
+    async () => false,
+    async () => {
+      throw new Error("offline");
+    },
+  );
+  await expect(repo.save(entry)).rejects.toThrow(/owner-only destination/);
+  expect((await repo.load()).records).toEqual([]);
+});
 it("propagates a non-conflict container creation failure", async () => {
   const storage = createMemoryStorage({ root, protocol: "solid" });
   vi.spyOn(storage, "create").mockRejectedValueOnce(

@@ -4,7 +4,12 @@ import type { LinkTarget, ReadResult, StorageClient } from "@jeswr/storage-clien
 import { StorageError } from "@jeswr/storage-client";
 import { createMemoryStorage } from "@jeswr/storage-client/memory";
 import { describe, expect, expectTypeOf, test, vi } from "vitest";
-import { checkOwnerOnly, type OwnerOnlyOptions, type OwnerOnlyResult } from "./index.js";
+import {
+  checkOwnerOnly,
+  checkOwnerOnlyAuto,
+  type OwnerOnlyOptions,
+  type OwnerOnlyResult,
+} from "./index.js";
 import { ACL, ACP } from "./rdf.js";
 
 const ROOT = "https://pod.example/alice/";
@@ -882,5 +887,32 @@ describe("checkOwnerOnly signal", () => {
       throw reason;
     });
     await expect(checkOwnerOnly({ ...options, signal: controller.signal })).rejects.toBe(reason);
+  });
+});
+
+describe("membersOnly: what a new member of a container would inherit", () => {
+  const publicRoot = wac(ROOT, "acl:agentClass foaf:Agent", "acl:Read");
+  const defaults = wac(ROOT, undefined, undefined, "acl:default");
+  const check = async (docs: Record<string, string>, url = ROOT) => {
+    const { options } = await fixture("wac", docs, "css", url);
+    return checkOwnerOnly({ ...options, membersOnly: true });
+  };
+  test("leaves out grants on the container itself", async () => {
+    const docs = { [ROOT]: `${wac(ROOT)}${publicRoot}${defaults}` };
+    expect(await check(docs)).toEqual({ private: true });
+    const { options } = await fixture("wac", docs, "css", ROOT);
+    expect((await checkOwnerOnly(options)).private).toBe(false);
+    expect((await checkOwnerOnlyAuto({ ...options, membersOnly: true })).private).toBe(true);
+  });
+  test("still refuses public member defaults", async () => {
+    const shared = wac(ROOT, "acl:agentClass foaf:Agent", "acl:Read", "acl:default");
+    expect(await check({ [ROOT]: `${wac(ROOT)}${defaults}${shared}` })).toMatchObject({
+      private: false,
+      reasons: [{ subject: "public", modes: ["read"] }],
+    });
+  });
+  test("refuses a container without member defaults, and anything not a container", async () => {
+    expect((await check({ [ROOT]: `${wac(ROOT)}${publicRoot}` })).private).toBe(false);
+    expect((await check({ [FILE]: wac(FILE) }, FILE)).private).toBe(false);
   });
 });

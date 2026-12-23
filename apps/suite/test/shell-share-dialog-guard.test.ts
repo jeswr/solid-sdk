@@ -201,7 +201,7 @@ it("marks the signed-in account's row as (you)", async () => {
   expect(screen.getByRole("listitem", { name: "Ash Reed" })).toBeTruthy();
 });
 
-it("shows the full Account ID only when the preference is on, the host otherwise", async () => {
+it("shows the full Account ID only when the preference is on, a short address otherwise", async () => {
   function Harness() {
     const [open, onOpenChange] = useState(true);
     return h(ShareDialog, { ...defaults(), open, onOpenChange });
@@ -210,7 +210,7 @@ it("shows the full Account ID only when the preference is on, the host otherwise
   await loaded();
   expect(screen.queryByText(`Account ID: ${ASH}`)).toBeNull();
   // Named rows keep a secondary line (02 §6) so same-named people stay distinguishable.
-  expect(screen.getAllByText("example.org").length).toBeGreaterThan(0);
+  expect(screen.getAllByText("example.org/ash").length).toBeGreaterThan(0);
   // A nameless row still shows its WebID, as its name.
   expect(screen.getByRole("listitem", { name: "https://example.org/nameless#me" })).toBeTruthy();
   expect(screen.queryByText("Account ID: https://example.org/nameless#me")).toBeNull();
