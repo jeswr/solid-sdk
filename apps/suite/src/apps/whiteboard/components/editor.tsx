@@ -292,7 +292,7 @@ export function BoardEditor({
             phone
               ? { top: 24, right: 16, bottom: 116, left: 16 }
               : // The style panel opens on the left; a wide canvas has room to leave clear of it.
-                { top: 84, right: 40, bottom: 72, left: canvas.clientWidth > 720 ? 256 : 40 },
+                { top: 84, right: 40, bottom: 72, left: canvas.clientWidth > 640 ? 256 : 40 },
           )
         : INITIAL_VIEW,
     );
