@@ -58,9 +58,10 @@ import {
 } from "react";
 import { encodeRef } from "@/lib/refs";
 import { AppHeading } from "@/shell/app-frame";
-import { type DriveItem, nameOf, parentOf } from "../lib/client/client";
+import { type DocumentApp, type DriveItem, nameOf, parentOf } from "../lib/client/client";
 import { isOwnStorage } from "../lib/client/ownership";
 import { isWorkbookLike } from "../lib/client/workbook";
+import { appHref, appName, documentNoun, mayChange } from "../lib/documents/documents";
 import {
   createSelection,
   type SelectionState,
@@ -95,10 +96,10 @@ import { useDriveListingFocus } from "../state/listing-focus";
 import { OwnerLabel } from "../state/ownership";
 import { useSharedLabel } from "../state/sharing-summary";
 import { errorMessage, focusDriveListing, useDriveActions, useDriveUi } from "../state/ui";
-import { ItemIcon } from "./item-icon";
 import { ContextEntries, DropdownEntries, type MenuItemEntry, useItemMenu } from "./item-menu";
 import { ProtectionBanner } from "./protection-banner";
 import { isTyping } from "./shortcut-targets";
+import { Thumbnail } from "./thumbnail";
 
 /** DRV-12: a share notification the user has not opened since it arrived. */
 function UnreadMark({ item }: { item: BrowserItem }) {
@@ -121,6 +122,7 @@ export type BrowserColumn =
   | "role"
   | "opened"
   | "host"
+  | "app"
   | "shared";
 
 /** A run of rows under one header, e.g. Recent's "Today". */
@@ -156,15 +158,25 @@ export interface FileBrowserProps {
    */
   readonly groupBy?: (items: readonly BrowserItem[]) => readonly BrowserSection[];
   readonly banner?: ReactNode;
+  /** Shown above the listing's toolbar while nothing is filtered or selected. */
+  readonly lead?: ReactNode;
+  /** Documents from several apps: chips choose the app instead of the file type. */
+  readonly showAppFilter?: boolean;
   readonly footer?: ReactNode;
 }
 
 const PLACEHOLDERS = Array.from({ length: 10 }, (_, n) => `placeholder-${n}`);
 
-function locationLabel(folder: string | undefined, driveRoot: string | undefined): string {
-  if (!folder) return "—";
+function locationLabel(item: BrowserItem, driveRoot: string | undefined): string {
+  if (item.app) return appName(item.app);
+  return item.folder ? folderLabel(item.folder, driveRoot) : "—";
+}
+
+function folderLabel(folder: string, driveRoot: string | undefined): string {
   return folder === driveRoot ? "My Drive" : nameOf(folder);
 }
+
+const DOCUMENT_APPS: readonly DocumentApp[] = ["docs", "sheets", "slides", "notes"];
 
 function useFilters() {
   const params = useSearchParams();
@@ -190,8 +202,11 @@ function useFilters() {
       ? orderedRange({ from: params.get("from") ?? undefined, to: params.get("to") ?? undefined })
       : {};
   const range = useMemo<ModifiedRange>(() => ({ from, to }), [from, to]);
+  const appParam = params.get("app");
+  const app = DOCUMENT_APPS.find((slug) => slug === appParam);
   const set = useCallback(
     (next: {
+      app?: DocumentApp | undefined;
       types?: readonly TypeFilter[];
       modified?: ModifiedFilter | undefined;
       range?: ModifiedRange;
@@ -209,12 +224,16 @@ function useFilters() {
         if (day) search.set(bound, day);
         else search.delete(bound);
       }
+      if ("app" in next) {
+        if (next.app) search.set("app", next.app);
+        else search.delete("app");
+      }
       const query = search.toString();
       router.replace(query ? `${pathname}?${query}` : pathname, { scroll: false });
     },
     [params, pathname, router, types, modified, range],
   );
-  return { types, modified, range, set };
+  return { app, types, modified, range, set };
 }
 
 function hasFiles(event: DragEvent): boolean {
@@ -271,10 +290,13 @@ export function FileBrowser(props: FileBrowserProps) {
   const view = prefs.view;
   const shared = columns.includes("opened");
 
+  const canAdd = (url: string) =>
+    url === driveRoot || mayChange(url, { storageUrl: session.storageUrl, driveRoot });
   const { groupBy } = props;
+  const appFilter = props.showAppFilter ? filters.app : undefined;
   const sections = useMemo<readonly BrowserSection[]>(() => {
     const rows = items
-      ? viewItems(items, {
+      ? viewItems(appFilter ? items.filter((item) => item.app === appFilter) : items, {
           types: filters.types,
           modified: filters.modified,
           modifiedRange: filters.range,
@@ -285,6 +307,7 @@ export function FileBrowser(props: FileBrowserProps) {
     return groupBy ? groupBy(rows) : [{ label: "", items: rows }];
   }, [
     items,
+    appFilter,
     filters.types,
     filters.modified,
     filters.range,
@@ -346,6 +369,7 @@ export function FileBrowser(props: FileBrowserProps) {
         : next;
     });
   }, [items, refreshing, setDetailsItems]);
+  const folderToFill = folder && canAdd(folder) ? folder : undefined;
   const { preview, setPreview } = ui;
   useEffect(() => {
     if (!items || refreshing || !preview) return;
@@ -361,18 +385,12 @@ export function FileBrowser(props: FileBrowserProps) {
       setPreview({ ...preview, items: next });
   }, [items, refreshing, preview, setPreview]);
   useEffect(() => {
-    setCurrentFolder(folder && isOwnStorage(folder, session.storageUrl) ? folder : undefined);
+    setCurrentFolder(folderToFill);
     return () => setCurrentFolder(undefined);
-  }, [folder, setCurrentFolder, session.storageUrl]);
+  }, [folderToFill, setCurrentFolder]);
   const lastUpload = useRef(uploadRequest?.id ?? 0);
   useEffect(() => {
-    if (
-      !uploadRequest ||
-      uploadRequest.id === lastUpload.current ||
-      !folder ||
-      !isOwnStorage(folder, session.storageUrl)
-    )
-      return;
+    if (!uploadRequest || uploadRequest.id === lastUpload.current || !folderToFill) return;
     lastUpload.current = uploadRequest.id;
     const input = uploadRequest.folder ? folderInput : fileInput;
     // A browser opens its file chooser only during a person's click or key press. A request that
@@ -383,7 +401,7 @@ export function FileBrowser(props: FileBrowserProps) {
         action: { label: "Choose", onClick: () => input.current?.click() },
       });
     else input.current?.click();
-  }, [uploadRequest, folder, session.storageUrl]);
+  }, [uploadRequest, folderToFill]);
 
   const dispatch = useCallback(
     (action: Parameters<typeof selectionReducer>[1]) => {
@@ -418,9 +436,16 @@ export function FileBrowser(props: FileBrowserProps) {
     else requestAnimationFrame(() => (find() ?? container.current)?.focus());
   }, [view]);
 
-  const writable = (targets: readonly DriveItem[]) =>
-    targets.every((item) => isOwnStorage(item.url, session.storageUrl));
-  const writableFolder = folder && isOwnStorage(folder, session.storageUrl) ? folder : undefined;
+  /** Drive changes its own folder and the person's, not what another app keeps in order. */
+  const changeable = (url: string) => mayChange(url, { storageUrl: session.storageUrl, driveRoot });
+  const writable = (targets: readonly DriveItem[]) => targets.every((item) => changeable(item.url));
+  /** Folders are compact tiles above the files; a workbook is a document, so it has a card. */
+  const isTile = (item: BrowserItem) =>
+    !fixedOrder && !groupBy && item.kind === "folder" && !isWorkbookLike(item);
+  const tiles = visible.filter(isTile).length;
+  /** Read with the client this listing was read with, which is scoped to another's folder. */
+  const scoped = (item: BrowserItem) => folder !== undefined && item.url.startsWith(folder);
+  const writableFolder = folderToFill;
 
   const targetsFor = useCallback(
     (item: BrowserItem) => (selection.selected.includes(item.url) ? selected : [item]),
@@ -470,8 +495,16 @@ export function FileBrowser(props: FileBrowserProps) {
     const rowStep = (direction: 1 | -1) => {
       if (view !== "grid") return step(direction);
       const grids = [...(container.current?.querySelectorAll<HTMLElement>(".drv-grid") ?? [])];
-      if (!groupBy) return step(direction * columnsOf(grids[0]));
       if (index < 0) return step(direction);
+      if (!groupBy) {
+        // Folder tiles come first and the files after them start a new row.
+        const columns = columnsOf(grids[0]);
+        const layout = [
+          { size: tiles, columns },
+          { size: visible.length - tiles, columns },
+        ];
+        return step(gridRowStep(layout, index, direction) - index);
+      }
       const layout = sections.map((section, n) => ({
         size: section.items.length,
         columns: columnsOf(grids[n]),
@@ -622,7 +655,7 @@ export function FileBrowser(props: FileBrowserProps) {
     );
 
   const folderDropProps = (item: BrowserItem) =>
-    item.kind === "folder" && !isWorkbookLike(item) && isOwnStorage(item.url, session.storageUrl)
+    item.kind === "folder" && !isWorkbookLike(item) && canAdd(item.url)
       ? {
           onDragOver: (event: DragEvent) => {
             const types = [...event.dataTransfer.types];
@@ -669,10 +702,11 @@ export function FileBrowser(props: FileBrowserProps) {
       }
     : {};
 
-  const filtered = filters.types.length > 0 || filters.modified !== undefined;
+  const filtered =
+    appFilter !== undefined || filters.types.length > 0 || filters.modified !== undefined;
   const sortLabel = { name: "Name", modified: "Modified", size: "Size" }[prefs.sort.key];
   const clearFilters = () => {
-    filters.set({ types: [], modified: undefined });
+    filters.set({ app: undefined, types: [], modified: undefined });
     focusDriveListing(undefined, undefined, container.current);
   };
 
@@ -711,37 +745,52 @@ export function FileBrowser(props: FileBrowserProps) {
         ) : null}
         {/* biome-ignore lint/a11y/useSemanticElements: a chip row, not a form fieldset */}
         <div className="drv-chips" role="group" aria-label="Filters">
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
+          {props.showAppFilter ? (
+            DOCUMENT_APPS.filter((app) => items?.some((item) => item.app === app)).map((app) => (
               <button
+                key={app}
                 type="button"
                 className="drv-chip"
-                data-active={filters.types.length > 0 || undefined}
+                aria-pressed={filters.app === app}
+                data-active={filters.app === app || undefined}
+                onClick={() => filters.set({ app: filters.app === app ? undefined : app })}
               >
-                {filters.types.length === 0
-                  ? "Type"
-                  : filters.types.map((type) => TYPE_FILTER_LABELS[type]).join(", ")}
+                {appName(app)}
               </button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="start">
-              {TYPE_FILTERS.map((type) => (
-                <DropdownMenuCheckboxItem
-                  key={type}
-                  checked={filters.types.includes(type)}
-                  onSelect={(event) => event.preventDefault()}
-                  onCheckedChange={(checked) =>
-                    filters.set({
-                      types: checked
-                        ? [...filters.types, type]
-                        : filters.types.filter((t) => t !== type),
-                    })
-                  }
+            ))
+          ) : (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <button
+                  type="button"
+                  className="drv-chip"
+                  data-active={filters.types.length > 0 || undefined}
                 >
-                  {TYPE_FILTER_LABELS[type]}
-                </DropdownMenuCheckboxItem>
-              ))}
-            </DropdownMenuContent>
-          </DropdownMenu>
+                  {filters.types.length === 0
+                    ? "Type"
+                    : filters.types.map((type) => TYPE_FILTER_LABELS[type]).join(", ")}
+                </button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="start">
+                {TYPE_FILTERS.map((type) => (
+                  <DropdownMenuCheckboxItem
+                    key={type}
+                    checked={filters.types.includes(type)}
+                    onSelect={(event) => event.preventDefault()}
+                    onCheckedChange={(checked) =>
+                      filters.set({
+                        types: checked
+                          ? [...filters.types, type]
+                          : filters.types.filter((t) => t !== type),
+                      })
+                    }
+                  >
+                    {TYPE_FILTER_LABELS[type]}
+                  </DropdownMenuCheckboxItem>
+                ))}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )}
           {props.showModifiedFilter !== false ? (
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
@@ -913,6 +962,7 @@ export function FileBrowser(props: FileBrowserProps) {
         {(menuButton) => (
           <li
             className="drv-card"
+            data-kind={isTile(item) ? "folder" : "file"}
             data-drive-row={item.url}
             data-selected={selection.selected.includes(item.url) || undefined}
             data-drop={dropTarget === item.url || undefined}
@@ -934,22 +984,29 @@ export function FileBrowser(props: FileBrowserProps) {
                 fromRow(event) && actions.open(item, visible, ui.setPreview)
               }
             >
-              <span className="drv-card-thumb">
-                <ItemIcon item={item} size={48} colour={actions.colours?.[item.url]} />
-              </span>
+              <Thumbnail
+                item={item}
+                place="card"
+                scoped={scoped(item)}
+                colour={actions.colours?.[item.url]}
+              />
               <span className="drv-card-name">
-                {item.name}
-                <UnreadMark item={item} />
                 {actions.starred.has(item.url) ? (
                   <Star aria-label="Starred" className="drv-star-mark" size={14} />
                 ) : null}
+                {item.name}
+                <UnreadMark item={item} />
               </span>
               <span className="drv-card-meta">
-                {item.workbook
-                  ? "Spreadsheet"
-                  : item.kind === "folder"
-                    ? "Folder"
-                    : `Modified ${formatModified(item.modified)}`}
+                {isTile(item)
+                  ? null
+                  : item.app
+                    ? `${documentNoun(item.app)} · ${formatModified(item.modified)}`
+                    : item.workbook
+                      ? "Spreadsheet"
+                      : item.kind === "folder"
+                        ? "Folder"
+                        : `Modified ${formatModified(item.modified)}`}
               </span>
             </button>
             {menuButton}
@@ -1002,16 +1059,23 @@ export function FileBrowser(props: FileBrowserProps) {
             >
               <td>
                 <div className="drv-cell-name">
-                  <ItemIcon item={item} size={24} colour={actions.colours?.[item.url]} />
+                  <Thumbnail
+                    item={item}
+                    place="row"
+                    scoped={scoped(item)}
+                    colour={actions.colours?.[item.url]}
+                  />
                   <span className="drv-name-text">
                     <span className="drv-name">
                       {item.name}
                       <UnreadMark item={item} />
                     </span>
                     <span className="drv-name-meta">
-                      {item.kind === "folder"
-                        ? formatModified(item.modified)
-                        : `${formatModified(item.modified)} · ${formatSize(item)}`}
+                      {item.app
+                        ? `${documentNoun(item.app)} · ${formatModified(item.modified)}`
+                        : item.kind === "folder"
+                          ? formatModified(item.modified)
+                          : `${formatModified(item.modified)} · ${formatSize(item)}`}
                     </span>
                   </span>
                   <button
@@ -1030,20 +1094,25 @@ export function FileBrowser(props: FileBrowserProps) {
                   </button>
                 </div>
               </td>
+              {columns.includes("app") ? (
+                <td className="drv-col-app">{item.app ? appName(item.app) : "Drive"}</td>
+              ) : null}
               {columns.includes("location") ? (
                 <td className="drv-col-location">
                   {item.folder ? (
                     <Link
                       href={
-                        item.folder === driveRoot
-                          ? "/drive/my"
-                          : `/drive/f/${encodeRef(item.folder)}`
+                        item.app
+                          ? appHref(item.app)
+                          : item.folder === driveRoot
+                            ? "/drive/my"
+                            : `/drive/f/${encodeRef(item.folder)}`
                       }
                       onClick={(event) => event.stopPropagation()}
                       // The active row's location is the next Tab stop.
                       tabIndex={isActive ? 0 : -1}
                     >
-                      {locationLabel(item.folder, driveRoot)}
+                      {locationLabel(item, driveRoot)}
                     </Link>
                   ) : (
                     "—"
@@ -1090,6 +1159,11 @@ export function FileBrowser(props: FileBrowserProps) {
         <thead>
           <tr>
             <th scope="col">Name</th>
+            {columns.includes("app") ? (
+              <th scope="col" className="drv-col-app">
+                App
+              </th>
+            ) : null}
             {columns.includes("location") ? (
               <th scope="col" className="drv-col-location">
                 Location
@@ -1150,6 +1224,7 @@ export function FileBrowser(props: FileBrowserProps) {
         ) : null}
       </div>
       {props.banner}
+      {filtered ? null : props.lead}
       {items
         ?.filter((item) => item.protectionRequired)
         .map((item) => (
@@ -1188,7 +1263,7 @@ export function FileBrowser(props: FileBrowserProps) {
         {body}
         {dropping && folder ? (
           <div className="drv-drop-overlay" aria-hidden="true">
-            Drop to upload to {locationLabel(folder, driveRoot)}
+            Drop to upload to {folderLabel(folder, driveRoot)}
           </div>
         ) : null}
       </div>

@@ -79,6 +79,9 @@ export interface PreservePolicy {
 }
 export type MovePolicy = PreservePolicy | { readonly kind: "confirm-move" };
 
+/** The suite apps whose documents Drive lists by title. */
+export type DocumentApp = "docs" | "notes" | "sheets" | "slides";
+
 /** One row in a Drive listing. */
 export interface DriveItem {
   readonly url: string;
@@ -91,6 +94,10 @@ export interface DriveItem {
    * folder, but rename and move stay off, as for a workbook, until a later read settles it.
    */
   readonly workbookUnknown?: true;
+  /** A document another suite app made: it opens there, and `name` is its title. */
+  readonly app?: DocumentApp;
+  /** That document's first words, when reading its title gave them. */
+  readonly excerpt?: string;
   readonly contentType?: string;
   readonly size?: number;
   readonly modified?: Date;

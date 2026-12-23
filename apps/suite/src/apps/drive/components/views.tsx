@@ -11,6 +11,7 @@ import { visibleSharedItems } from "@jeswr/suite-sdk/shared";
 import { Alert, AlertDescription, Button, FileTypeIcon, IconButton } from "@jeswr/suite-ui";
 import { OnlineGate } from "@jeswr/suite-ui/sync";
 import { Clock, FolderOpen, HardDrive, Search, Star, Trash2, Users } from "lucide-react";
+import Link from "next/link";
 import { notFound, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { decodeRef, InvalidRefError } from "@/lib/refs";
@@ -29,10 +30,12 @@ import {
   parentOf,
 } from "../lib/client/client";
 import { isOwnStorage } from "../lib/client/ownership";
+import { keeperOf, listDocuments } from "../lib/documents/documents";
 import { listTrash, recentFiles, searchByName, trashFolderOf } from "../lib/operations/operations";
 import type { TrashEntry } from "../lib/operations/trash-index";
 import { withInboxShares } from "../lib/sharing/inbox-rows";
 import { formatSize } from "../lib/view/view";
+import { loadTitles, useTitledItems, withTitles } from "../state/documents";
 import { ForeignPreviewScope, useDrive, useFolder } from "../state/drive-context";
 import { useDriveListingFocus } from "../state/listing-focus";
 import { pruneDeleted } from "../state/prefs";
@@ -42,9 +45,11 @@ import { useSharedInbox } from "../state/shared-inbox";
 import { type AllTrash, listAllTrash } from "../state/storage-services";
 import { useDriveActions, useDriveUi } from "../state/ui";
 import { Breadcrumbs } from "./breadcrumbs";
+import { KeptBanner } from "./documents-view";
 import { type BrowserItem, FileBrowser } from "./file-browser";
 import { trashMenu } from "./item-menu";
 import { PreviewPage } from "./preview";
+import { RecentTiles } from "./recent-tiles";
 
 function useRefParam(pattern: string): string | undefined {
   const params = usePageRouteParams<{ ref: string }>(pattern);
@@ -66,6 +71,13 @@ export function FolderView({ url }: { url?: string }) {
   const ownFolder = !folder || isOwnStorage(folder, session.storageUrl);
   const listing = useFolder(folder);
   const isRoot = folder === driveRoot;
+  // The top of the pod, which My Drive is one folder of.
+  const isPod = !isRoot && folder === session.storageUrl;
+  const keeper =
+    folder && ownFolder && !isRoot && !(driveRoot && folder.startsWith(driveRoot))
+      ? keeperOf(folder, session.storageUrl)
+      : undefined;
+  const items = useTitledItems(listing.status === "ready" ? listing.items : undefined);
   const recordOpen = useRecordSharedOpen();
   useEffect(() => {
     if (folder && listing.status === "ready")
@@ -80,16 +92,22 @@ export function FolderView({ url }: { url?: string }) {
   }
   return (
     <>
-      {folder && driveRoot && !isRoot ? <Breadcrumbs folder={folder} /> : null}
+      {folder && driveRoot && !isRoot && !isPod ? <Breadcrumbs folder={folder} /> : null}
       <FileBrowser
-        title={!folder || isRoot ? "My Drive" : nameOf(folder)}
-        items={listing.status === "ready" ? listing.items : undefined}
+        title={!folder || isRoot ? "My Drive" : isPod ? "All files" : nameOf(folder)}
+        items={items}
+        {...(isRoot ? { lead: <RecentTiles /> } : {})}
+        {...(keeper ? { banner: <KeptBanner keeper={keeper} /> } : {})}
         error={listing.status === "error" ? listing.error : undefined}
         onRetry={listing.reload}
         refreshing={listing.status === "ready" && listing.refreshing}
         {...(folder ? { folder } : {})}
         columns={
-          ownFolder ? ["owner", "modified", "size", "shared"] : ["owner", "modified", "size"]
+          isPod || keeper
+            ? ["modified", "size"]
+            : ownFolder
+              ? ["owner", "modified", "size", "shared"]
+              : ["owner", "modified", "size"]
         }
         empty={
           isRoot
@@ -113,7 +131,7 @@ export function FolderView({ url }: { url?: string }) {
               }
             : {
                 title: "This folder is empty",
-                body: "Drag files here or use New",
+                ...(keeper ? {} : { body: "Drag files here or use New" }),
                 icon: <FolderOpen size={32} />,
               }
         }
@@ -201,10 +219,37 @@ function useTreeFiles(query?: string) {
         return items;
       },
     };
-    const result =
+    // Documents from the other apps are part of what someone has been working on or looks for.
+    // They are read beside the walk of Drive, and never hold back or fail its own results.
+    const documents = async () => {
+      // An app that was never used has no folder, which is no reason to touch preferences.
+      const found = await listDocuments({
+        ...client,
+        list: (url, options) => client.list(url, { ...options, signal: controller.signal }),
+      });
+      await loadTitles(client, found, () => !controller.signal.aborted);
+      return withTitles(client, found);
+    };
+    const others = documents().catch(() => []);
+    const result = (
       query === undefined
         ? recentFiles(scoped, [driveRoot])
-        : searchByName(scoped, driveRoot, query);
+        : searchByName(scoped, driveRoot, query)
+    ).then(async (items) => {
+      const own = new Set(items.map((item) => item.url));
+      const needle = query?.trim().toLocaleLowerCase();
+      const more = (await others).filter(
+        (item) =>
+          !own.has(item.url) &&
+          (needle === undefined
+            ? item.modified !== undefined
+            : needle !== "" && item.name.toLocaleLowerCase().includes(needle)),
+      );
+      if (query !== undefined) return [...items, ...more];
+      return [...items, ...more]
+        .sort((a, b) => (b.modified?.getTime() ?? 0) - (a.modified?.getTime() ?? 0))
+        .slice(0, 50);
+    });
     result.then(
       (items) => {
         if (!controller.signal.aborted && request === generation.current)
@@ -317,10 +362,11 @@ export function StarredView() {
   }, [client, starred, version, updatePrefs]);
   // Keep controls mounted during same-account refreshes so removal can restore focus.
   const current = snapshot?.client === client ? snapshot : undefined;
+  const items = useTitledItems(current?.items);
   return (
     <FileBrowser
       title="Starred"
-      items={current?.items}
+      items={items}
       error={current?.starred === starred ? current.error : undefined}
       onRetry={load}
       columns={["location", "modified", "size"]}
@@ -461,6 +507,16 @@ export function SearchView() {
         body: query ? "Try another name" : "Type a name in the search box",
         icon: <Search size={32} />,
       }}
+      footer={
+        query ? (
+          <p className="drv-footnote">
+            These are matches by name.{" "}
+            <Link href={`/search?${new URLSearchParams({ q: query })}`}>
+              Search inside files and other apps
+            </Link>
+          </p>
+        ) : null
+      }
     />
   );
 }

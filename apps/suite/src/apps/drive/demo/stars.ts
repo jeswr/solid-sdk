@@ -1,5 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
-import { DEMO_PLAIN_KEY } from "@/lib/demo-pod/constants";
+import { DEMO_PLAIN_KEY, DEMO_ROOT } from "@/lib/demo-pod/constants";
 import type { PodSession } from "@/lib/session/pod-session";
 import { drivePreferencesKey } from "../state/prefs";
 
@@ -17,7 +17,7 @@ export const DEMO_STARS = [
  * a demo without these files.
  */
 export async function demoStars(session: PodSession): Promise<string[] | undefined> {
-  if (session.mode !== "demo") return undefined;
+  if (session.mode !== "demo" || session.storageUrl !== DEMO_ROOT) return undefined;
   try {
     if (
       localStorage.getItem(drivePreferencesKey(session.webId)) !== null ||

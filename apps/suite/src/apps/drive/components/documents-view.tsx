@@ -1,0 +1,101 @@
+// AUTHORED-BY Claude Opus 5.6
+"use client";
+/** Documents: what someone made in Docs, Sheets, Slides and Notes, in one list. */
+import { Alert, AlertDescription, AppIcon, type AppSlug, Button } from "@jeswr/suite-ui";
+import { FileText, Lock } from "lucide-react";
+import Link from "next/link";
+import { useCallback, useEffect, useState } from "react";
+import type { DriveClient } from "../lib/client/client";
+import { type AppDocument, appHref, appName, listDocuments } from "../lib/documents/documents";
+import { loadTitles, withTitles } from "../state/documents";
+import { useDrive } from "../state/drive-context";
+import { FileBrowser } from "./file-browser";
+
+/** Someone waits this long for titles before the list shows without the rest of them. */
+const TITLE_WAIT = 2500;
+
+export function DocumentsView() {
+  const { client, changes } = useDrive();
+  const [found, setFound] = useState<{ client: DriveClient; items: AppDocument[] }>();
+  const [error, setError] = useState<unknown>();
+  const [tick, setTick] = useState(0);
+  const reload = useCallback(() => setTick((value) => value + 1), []);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: tick asks for the list again
+  useEffect(() => {
+    let live = true;
+    setError(undefined);
+    listDocuments(client)
+      .then(async (items) => {
+        const show = () => {
+          if (live) setFound({ client, items: withTitles(client, items) });
+        };
+        const titles = loadTitles(client, items, () => live);
+        const slow = setTimeout(show, TITLE_WAIT);
+        await titles;
+        clearTimeout(slow);
+        show();
+      })
+      .catch((cause: unknown) => {
+        if (live) setError(cause);
+      });
+    return () => {
+      live = false;
+    };
+  }, [client, tick]);
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const stops = ["docs/", "sheets/", "slides/", "notes/"].map((folder) =>
+      changes.subscribeSubtree(new URL(folder, client.storageUrl).href, () => {
+        clearTimeout(timer);
+        timer = setTimeout(reload, 300);
+      }),
+    );
+    return () => {
+      clearTimeout(timer);
+      for (const stop of stops) stop();
+    };
+  }, [changes, client.storageUrl, reload]);
+  return (
+    <FileBrowser
+      title="Documents"
+      items={found?.client === client ? found.items : undefined}
+      error={error}
+      onRetry={reload}
+      columns={["app", "modified"]}
+      showAppFilter
+      empty={{
+        title: "No documents yet",
+        body: "What you write in Docs, Sheets, Slides and Notes shows up here",
+        icon: <FileText size={32} />,
+        actions: (
+          <Button asChild>
+            <Link href="/docs/new">New document</Link>
+          </Button>
+        ),
+      }}
+    />
+  );
+}
+
+/** Why a folder that another app looks after can only be read here, and where to change it. */
+export function KeptBanner({ keeper }: { keeper: AppSlug | "suite" }) {
+  return (
+    <Alert className="drv-banner drv-kept">
+      {keeper === "suite" ? (
+        <Lock aria-hidden="true" size={16} />
+      ) : (
+        <AppIcon app={keeper} size={24} decorative />
+      )}
+      <AlertDescription>
+        {keeper === "suite" ? (
+          "Your apps keep their settings here. You can look around, but not change anything."
+        ) : (
+          <>
+            {appName(keeper)} looks after these files. Open them here, or{" "}
+            <Link href={appHref(keeper)}>go to {appName(keeper)}</Link> to change them.
+          </>
+        )}
+      </AlertDescription>
+    </Alert>
+  );
+}

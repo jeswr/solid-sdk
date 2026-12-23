@@ -6,6 +6,7 @@
 /** Drive sidebar (04-drive §2.1): New menu, navigation, usage and demo reset. */
 
 import {
+  AppIcon,
   Button,
   DropdownMenu,
   DropdownMenuContent,
@@ -18,10 +19,11 @@ import {
 } from "@jeswr/suite-ui";
 import {
   Clock,
-  FilePlus2,
+  FileText,
   FolderPlus,
   FolderUp,
   HardDrive,
+  Layers,
   Plus,
   RotateCcw,
   Star,
@@ -32,9 +34,12 @@ import {
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useState } from "react";
+import { decodeRef, encodeRef } from "@/lib/refs";
 import { ExtensionSessionError } from "../../../lib/session/extension-pod-session";
 import { usePodSessionState } from "../../../lib/session/pod-session";
 import { nameOf } from "../lib/client/client";
+import { isOwnStorage } from "../lib/client/ownership";
+import { formatFileSize } from "../lib/files";
 import { hrefFor } from "../lib/files/urls";
 import { useDrive } from "../state/drive-context";
 import { changeSaved, resolveShortcut, useSavedItems } from "../state/saved-items";
@@ -42,11 +47,28 @@ import { useDriveUi } from "../state/ui";
 
 const NAV = [
   { href: "/drive/my", label: "My Drive", icon: HardDrive, match: ["/drive/my", "/drive/f/"] },
+  { href: "/drive/documents", label: "Documents", icon: FileText, match: ["/drive/documents"] },
   { href: "/drive/shared", label: "Shared with me", icon: Users, match: ["/drive/shared"] },
   { href: "/drive/recent", label: "Recent", icon: Clock, match: ["/drive/recent"] },
   { href: "/drive/starred", label: "Starred", icon: Star, match: ["/drive/starred"] },
   { href: "/drive/trash", label: "Trash", icon: Trash2, match: ["/drive/trash"] },
 ];
+
+/** The folder a Drive page shows, from its address. */
+function folderOf(pathname: string): string | undefined {
+  const ref = /^\/drive\/f\/([^/?]+)/.exec(pathname)?.[1];
+  try {
+    return ref ? decodeRef(ref) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+const NEW_DOCUMENTS = [
+  { app: "docs", label: "Document", href: "/docs/new" },
+  { app: "sheets", label: "Spreadsheet", href: "/sheets/new" },
+  { app: "slides", label: "Presentation", href: "/slides" },
+] as const;
 
 export function NewMenu({
   fab = false,
@@ -93,9 +115,13 @@ export function NewMenu({
           <FolderUp aria-hidden="true" size={16} /> Folder upload
         </DropdownMenuItem>
         <DropdownMenuSeparator />
-        <DropdownMenuItem disabled>
-          <FilePlus2 aria-hidden="true" size={16} /> New document
-        </DropdownMenuItem>
+        {NEW_DOCUMENTS.map(({ app, label, href }) => (
+          <DropdownMenuItem key={app} asChild>
+            <Link href={href}>
+              <AppIcon app={app} size={20} decorative /> {label}
+            </Link>
+          </DropdownMenuItem>
+        ))}
       </DropdownMenuContent>
     </DropdownMenu>
   );
@@ -115,7 +141,16 @@ export function DriveSidebar({
   onNewMenuOpenChange?: (open: boolean) => void;
 }) {
   const pathname = usePathname();
-  const { session } = useDrive();
+  const { session, driveRoot } = useDrive();
+  const place = folderOf(pathname);
+  // A folder outside My Drive, but in the same pod, belongs to All files.
+  const inAllFiles =
+    place !== undefined &&
+    driveRoot !== undefined &&
+    !place.startsWith(driveRoot) &&
+    isOwnStorage(place, session.storageUrl);
+  const current = (href: string, match: readonly string[]) =>
+    match.some((prefix) => pathname.startsWith(prefix)) && !(href === "/drive/my" && inAllFiles);
   const saved = useSavedItems(session);
   const { extension, connectExtension, extensionError } = usePodSessionState();
   const [connecting, setConnecting] = useState(false);
@@ -153,15 +188,25 @@ export function DriveSidebar({
               <Link
                 href={href}
                 className="drv-nav-item"
-                aria-current={
-                  match.some((prefix) => pathname.startsWith(prefix)) ? "page" : undefined
-                }
+                aria-current={current(href, match) ? "page" : undefined}
               >
                 <Icon aria-hidden="true" size={18} strokeWidth={1.75} />
                 {label}
               </Link>
             </li>
           ))}
+          {driveRoot && driveRoot !== session.storageUrl ? (
+            <li>
+              <Link
+                href={`/drive/f/${encodeRef(session.storageUrl)}`}
+                className="drv-nav-item"
+                aria-current={inAllFiles ? "page" : undefined}
+              >
+                <Layers aria-hidden="true" size={18} strokeWidth={1.75} />
+                All files
+              </Link>
+            </li>
+          ) : null}
         </ul>
       </nav>
       {saved.pins.length > 0 && (
@@ -223,9 +268,13 @@ export function DriveSidebar({
             // 04-drive §5.6: "Calculating…" until the walk resolves; the list never waits on it.
             <PodMeter state={{ status: "loading" }} />
           ) : (
-            // No storage reports a quota yet (caps.quota), so PodMeter says "X used (no limit
-            // reported)"; with a quota it would say "X of Y used".
-            <PodMeter used={Math.max(0, Math.round(usage))} />
+            // This counts My Drive alone, and no storage says how much room it has.
+            <>
+              <p>
+                <strong>{formatFileSize(Math.max(0, Math.round(usage)))}</strong> in My Drive
+              </p>
+              <Link href="/settings/storage">See all your storage</Link>
+            </>
           )}
         </div>
         {session.mode === "demo" ? (

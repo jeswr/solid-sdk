@@ -10,6 +10,7 @@
  */
 
 import type { DriveItem } from "../client/client";
+import { documentNoun } from "../documents/documents";
 import { formatFileSize } from "../files";
 import { resolveContentType } from "../files/resolve-content-type";
 import { createListComparator, filterEntries, type ListEntry, type TypeFilter } from "../list";
@@ -50,9 +51,11 @@ export function toListEntry(item: DriveItem): ListEntry & { item: DriveItem } {
     modified: item.modified ?? null,
     contentType: item.workbook
       ? "text/csv"
-      : item.kind === "folder"
-        ? null
-        : (resolveContentType(item.name, item.contentType) ?? null),
+      : item.app
+        ? "application/vnd.oasis.opendocument.text"
+        : item.kind === "folder"
+          ? null
+          : (resolveContentType(item.name, item.contentType) ?? null),
     item,
   };
 }
@@ -189,8 +192,9 @@ export function formatSize(item: Pick<DriveItem, "kind" | "size">, locale = "en"
 
 /** Friendly type label for the details pane. */
 export function friendlyType(
-  item: Pick<DriveItem, "kind" | "contentType" | "name" | "workbook">,
+  item: Pick<DriveItem, "kind" | "contentType" | "name" | "workbook" | "app">,
 ): string {
+  if (item.app) return documentNoun(item.app);
   if (item.workbook) return "Spreadsheet";
   if (item.kind === "folder") return "Folder";
   const type = resolveContentType(item.name, item.contentType) ?? "";

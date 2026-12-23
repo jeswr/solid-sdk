@@ -29,7 +29,7 @@ import { ProtectionBanner } from "./protection-banner";
 import { VersionHistory } from "./version-history";
 
 function Location({ url }: { url: string }) {
-  const { driveRoot } = useDrive();
+  const { driveRoot, session } = useDrive();
   const { mayLeavePreview } = useDriveUi();
   const guardNavigation: MouseEventHandler<HTMLAnchorElement> = (event) => {
     if (!mayLeavePreview()) event.preventDefault();
@@ -37,15 +37,21 @@ function Location({ url }: { url: string }) {
   const parent = parentOf(url);
   if (!parent || !driveRoot) return <>—</>;
   let trail: { label: string; url: string }[] = [];
+  let top = { label: "My Drive", href: "/drive/my" };
   try {
     trail = breadcrumbs(parent, driveRoot);
   } catch {
-    return <>{parent}</>;
+    try {
+      trail = breadcrumbs(parent, session.storageUrl);
+      top = { label: "All files", href: `/drive/f/${encodeRef(session.storageUrl)}` };
+    } catch {
+      return <>{parent}</>;
+    }
   }
   return (
     <span className="drv-details-location">
-      <Link href="/drive/my" onClick={guardNavigation}>
-        My Drive
+      <Link href={top.href} onClick={guardNavigation}>
+        {top.label}
       </Link>
       {trail.map((segment) => (
         <span key={segment.url}>

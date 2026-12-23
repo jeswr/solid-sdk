@@ -415,9 +415,93 @@ tr:focus .drv-star {
 .drv-card-thumb {
   display: grid;
   place-content: center;
-  aspect-ratio: 16 / 9;
+  aspect-ratio: 4 / 3;
   background: var(--surface-2);
   margin-bottom: var(--space-2);
+  overflow: hidden;
+}
+.drv-card-thumb[data-thumbnail] {
+  place-content: stretch;
+}
+.drv-card-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+/* A page of the file's own words, cut off by the card. */
+.drv-thumb-text,
+.drv-thumb-table {
+  margin: var(--space-3) var(--space-3) 0;
+  padding: var(--space-3);
+  overflow: hidden;
+  background: var(--surface);
+  border-radius: var(--radius-sm) var(--radius-sm) 0 0;
+  box-shadow: var(--shadow-1);
+  color: var(--foreground-muted);
+  font-size: 9px;
+  line-height: 1.5;
+}
+.drv-thumb-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.drv-thumb-text::first-line {
+  color: var(--foreground);
+  font-weight: 600;
+}
+.drv-thumb-table {
+  display: grid;
+  grid-template-columns: repeat(var(--drv-columns), minmax(0, 1fr));
+  align-content: start;
+  padding: 0;
+}
+.drv-thumb-table span {
+  padding: 2px var(--space-1);
+  border-bottom: 1px solid var(--border);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.drv-row-thumb {
+  display: grid;
+  flex: none;
+  place-content: center;
+  width: 28px;
+  height: 28px;
+}
+.drv-row-thumb img {
+  width: 28px;
+  height: 28px;
+  object-fit: cover;
+  border-radius: var(--radius-sm);
+}
+/* Folders are compact tiles above the files, which start on a new row. */
+.drv-card[data-kind="folder"] .drv-card-main {
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: var(--space-3);
+  min-height: 56px;
+  padding: var(--space-2) 44px var(--space-2) var(--space-3);
+}
+.drv-card[data-kind="folder"] .drv-card-thumb {
+  aspect-ratio: auto;
+  margin: 0;
+  background: none;
+  overflow: visible;
+}
+.drv-card[data-kind="folder"] .drv-card-name {
+  padding: 0;
+}
+.drv-card[data-kind="folder"] .drv-card-meta {
+  display: none;
+}
+.drv-card[data-kind="folder"] .drv-more {
+  bottom: auto;
+  top: 50%;
+  transform: translateY(-50%);
+}
+.drv-card[data-kind="folder"] + .drv-card[data-kind="file"] {
+  grid-column-start: 1;
 }
 .drv-card-name {
   display: -webkit-box;
@@ -439,10 +523,84 @@ tr:focus .drv-star {
   bottom: var(--space-5);
 }
 .drv-star-mark {
-  margin-left: var(--space-1);
+  display: inline;
+  margin-inline-end: var(--space-1);
   color: var(--warning);
   fill: currentColor;
   vertical-align: -2px;
+}
+
+/* Recently changed files above My Drive: one row that scrolls sideways when it must. */
+.drv-quick ul {
+  list-style: none;
+  margin: 0;
+  padding: 2px;
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(160px, 1fr);
+  gap: var(--space-3);
+  overflow-x: auto;
+  scrollbar-width: none;
+  scroll-snap-type: x proximity;
+}
+.drv-quick li {
+  scroll-snap-align: start;
+}
+.drv-quick-tile {
+  display: grid;
+  width: 100%;
+  padding: 0 0 var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  overflow: hidden;
+  cursor: pointer;
+}
+.drv-quick-tile:hover {
+  background: var(--surface-2);
+}
+.drv-quick-tile:focus-visible {
+  outline: 2px solid var(--ring);
+}
+.drv-quick-tile .drv-card-thumb {
+  aspect-ratio: auto;
+  height: 104px;
+}
+.drv-quick-name,
+.drv-quick-meta {
+  padding-inline: var(--space-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.drv-quick-name {
+  font-size: var(--text-sm);
+  font-weight: 500;
+}
+.drv-quick-meta {
+  font-size: var(--text-xs);
+  color: var(--foreground-muted);
+}
+.drv-quick-wait {
+  height: 164px;
+  background: var(--surface-2);
+  border-color: transparent;
+}
+.drv-col-app {
+  color: var(--foreground-muted);
+}
+.drv-kept .alert-description,
+.drv-kept a {
+  color: inherit;
+}
+.drv-usage p {
+  margin: 0;
+}
+.drv-usage a {
+  color: inherit;
 }
 
 /* states */
@@ -1000,6 +1158,7 @@ tr:focus .drv-star {
   .drv-col-size,
   .drv-col-location,
   .drv-col-shared,
+  .drv-col-app,
   .drv-col-owner {
     display: none;
   }

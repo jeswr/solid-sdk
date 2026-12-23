@@ -3,7 +3,7 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex
 "use client";
-import { FileTypeIcon } from "@jeswr/suite-ui";
+import { AppIcon, FileTypeIcon } from "@jeswr/suite-ui";
 import type { DriveItem } from "../lib/client/client";
 import { resolveContentType } from "../lib/files/resolve-content-type";
 import type { FolderColour } from "../lib/model/prefs";
@@ -14,11 +14,12 @@ export function ItemIcon({
   size,
   colour,
 }: {
-  item: Pick<DriveItem, "kind" | "name" | "contentType" | "workbook">;
+  item: Pick<DriveItem, "kind" | "name" | "contentType" | "workbook" | "app">;
   size: 16 | 20 | 24 | 32 | 40 | 48;
   /** The folder's colour token; ignored for files and workbooks. */
   colour?: FolderColour | undefined;
 }) {
+  if (item.app) return <AppIcon app={item.app} size={size} decorative />;
   const contentType = item.workbook
     ? "application/vnd.oasis.opendocument.spreadsheet"
     : item.kind === "folder"

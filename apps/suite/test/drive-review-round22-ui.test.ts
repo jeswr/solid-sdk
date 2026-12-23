@@ -110,7 +110,7 @@ async function rdfTitle(title: string) {
 async function settleUsage(host: Element) {
   await act(async () => {
     await vi.waitFor(() =>
-      expect(host.querySelector(".drv-usage")?.textContent).toMatch(/used \(no limit reported\)$/),
+      expect(host.querySelector(".drv-usage")?.textContent).toMatch(/ in My Drive/),
     );
   });
 }
@@ -193,7 +193,7 @@ it.each([
   vi.useFakeTimers({
     toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"],
   });
-  expect(view.host.querySelector(".drv-usage")?.textContent).toContain("2 MB used (");
+  expect(view.host.querySelector(".drv-usage")?.textContent).toContain("2 MB in My Drive");
   const item = await drive.client.stat(FILE);
   await act(async () => {
     await operations.trashItems(drive.client, ROOT, [item]);
@@ -213,7 +213,7 @@ it.each([
   await act(async () => vi.advanceTimersByTimeAsync(200));
   expect(view.host.textContent).toContain("Trash is empty");
   expect(await operations.measureUsage(drive.client, ROOT)).toBeLessThan(1024);
-  expect(view.host.querySelector(".drv-usage")?.textContent).not.toContain("2 MB used (");
+  expect(view.host.querySelector(".drv-usage")?.textContent).not.toContain("2 MB in My Drive");
 });
 
 it("revokes the previous preview blob and ignores reads superseded by resource changes", async () => {
@@ -299,11 +299,11 @@ it("debounces subtree usage changes and ignores superseded measurements", async 
   vi.useFakeTimers({
     toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"],
   });
-  const stale = deferred<number>();
+  const stale = deferred<operations.TreeSurvey>();
   const measure = vi
-    .spyOn(operations, "measureUsage")
+    .spyOn(operations, "surveyTree")
     .mockReturnValueOnce(stale.promise)
-    .mockResolvedValue(42);
+    .mockResolvedValue({ bytes: 42, recent: [] });
   await act(async () => {
     drive.invalidate(`${ROOT}nested/one.txt`);
     drive.invalidate(`${ROOT}.trash/slot/two.txt`);
@@ -317,9 +317,9 @@ it("debounces subtree usage changes and ignores superseded measurements", async 
   await act(async () => drive.invalidate(`${ROOT}.trash/slot/two.txt`));
   await act(async () => vi.advanceTimersByTimeAsync(200));
   expect(measure).toHaveBeenCalledTimes(2);
-  expect(view.host.querySelector(".drv-usage")?.textContent).toContain("42 B used (");
-  await act(async () => stale.resolve(2_000_000));
-  expect(view.host.querySelector(".drv-usage")?.textContent).toContain("42 B used (");
+  expect(view.host.querySelector(".drv-usage")?.textContent).toContain("42 B in My Drive");
+  await act(async () => stale.resolve({ bytes: 2_000_000, recent: [] }));
+  expect(view.host.querySelector(".drv-usage")?.textContent).toContain("42 B in My Drive");
   await act(async () => drive.invalidate(`${ROOT}nested/four.txt`));
   await view.unmount();
   await act(async () => vi.advanceTimersByTimeAsync(200));
@@ -337,7 +337,7 @@ it("keeps usage debounced while the upload queue publishes progress", async () =
     if (init?.method === "PUT") await pending.promise;
     return pod.fetch(input, init);
   });
-  const measure = vi.spyOn(operations, "measureUsage");
+  const measure = vi.spyOn(operations, "surveyTree");
   await act(async () => {
     drive.uploads.enqueue(ROOT, [new File(["new"], "new.txt", { type: "text/plain" })]);
   });
@@ -348,5 +348,5 @@ it("keeps usage debounced while the upload queue publishes progress", async () =
   expect(measure).not.toHaveBeenCalled();
   await act(async () => vi.advanceTimersByTimeAsync(200));
   expect(measure).toHaveBeenCalledOnce();
-  expect(view.host.querySelector(".drv-usage")?.textContent).toContain("6 B used (");
+  expect(view.host.querySelector(".drv-usage")?.textContent).toContain("6 B in My Drive");
 });

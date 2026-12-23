@@ -54,6 +54,7 @@ import { useOnline } from "@/shell/lib/use-online";
 import type { DriveItem } from "../lib/client/client";
 import { isOwnStorage } from "../lib/client/ownership";
 import { isWorkbookLike } from "../lib/client/workbook";
+import { appName, mayChange } from "../lib/documents/documents";
 import { FOLDER_COLOURS, type FolderColour } from "../lib/model/prefs";
 import { useDrive } from "../state/drive-context";
 import { useOpenWithDocs } from "../state/open-with-docs";
@@ -93,12 +94,18 @@ export function useItemMenu(
   siblings: readonly DriveItem[],
 ): MenuEntry[] {
   const ui = useDriveUi();
-  const { session } = useDrive();
+  const { session, driveRoot } = useDrive();
   const saved = useSavedItems(session);
   const openWithDocs = useOpenWithDocs(targets.length === 1 ? targets[0] : undefined);
   const openWithSheets = useOpenWithSheets(targets.length === 1 ? targets[0] : undefined);
   const hasWorkbook = targets.some(isWorkbookLike);
-  const writable = targets.every((item) => isOwnStorage(item.url, session.storageUrl));
+  const writable = targets.every((item) =>
+    mayChange(item.url, { storageUrl: session.storageUrl, driveRoot }),
+  );
+  // Another app's files are moved, renamed and deleted in that app.
+  const kept =
+    targets.some((item) => isOwnStorage(item.url, session.storageUrl) && !item.workbook) &&
+    !writable;
   const online = useOnline();
   const [first] = targets;
   if (!first) return [];
@@ -159,7 +166,11 @@ export function useItemMenu(
       label: "Share",
       icon: Share2,
       // 04-drive §6: Share is requiresOnline.
-      ...(online ? {} : { disabled: true, hint: OFFLINE_REASON }),
+      ...(online
+        ? first.app && !first.workbook
+          ? { disabled: true, hint: `Share it from ${appName(first.app)}` }
+          : {}
+        : { disabled: true, hint: OFFLINE_REASON }),
       onSelect: () => ui.openDialog({ kind: "share", item: first }),
     });
     entries.push({
@@ -186,7 +197,7 @@ export function useItemMenu(
       });
     }
     entries.push("separator");
-    if (!hasWorkbook)
+    if (!hasWorkbook && !kept)
       entries.push({
         id: "rename",
         disabled: !writable,
@@ -205,7 +216,7 @@ export function useItemMenu(
       hint: "As a ZIP file",
       onSelect: () => void actions.downloadZip(targets),
     });
-  if (!hasWorkbook)
+  if (!hasWorkbook && !kept)
     entries.push({
       id: "move",
       disabled: !writable,
@@ -214,7 +225,7 @@ export function useItemMenu(
       shortcut: "M",
       onSelect: () => ui.openDialog({ kind: "move", items: [...targets] }),
     });
-  if (single && first.kind === "file") {
+  if (single && first.kind === "file" && !kept) {
     entries.push({
       id: "copy",
       disabled: !writable,
@@ -315,15 +326,16 @@ export function useItemMenu(
       ui.setDetailsOpen(true);
     },
   });
-  entries.push({
-    id: "trash",
-    disabled: !writable,
-    label: "Move to trash",
-    icon: Trash2,
-    shortcut: "Del",
-    destructive: true,
-    onSelect: () => void actions.trash(targets),
-  });
+  if (!kept)
+    entries.push({
+      id: "trash",
+      disabled: !writable,
+      label: "Move to trash",
+      icon: Trash2,
+      shortcut: "Del",
+      destructive: true,
+      onSelect: () => void actions.trash(targets),
+    });
   return entries;
 }
 

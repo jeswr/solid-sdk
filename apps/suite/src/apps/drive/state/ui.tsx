@@ -44,9 +44,9 @@ import { DriveDeletePendingError } from "../lib/client/deletion";
 import { isOwnStorage } from "../lib/client/ownership";
 import { DriveOperationInProgressError } from "../lib/client/source-operations";
 import { isWorkbookLike } from "../lib/client/workbook";
+import { documentApp, documentHref } from "../lib/documents/documents";
 import { hrefFor, openHrefFor } from "../lib/files/urls";
 import type { FolderColour } from "../lib/model/prefs";
-import { docsHref, isDocsDocument } from "../lib/open-with/docs";
 import {
   type BatchResult,
   childUrl,
@@ -581,14 +581,15 @@ export function useDriveActions() {
         router.push(openHrefFor(item));
         return;
       }
-      // Docs documents open in the Docs editor, not the generic preview.
-      if (isDocsDocument(item, session.storageUrl)) {
+      // Documents from other suite apps open in their editor, not the generic preview.
+      const app = item.app ?? documentApp(item, session.storageUrl);
+      if (app) {
         if (!mayLeavePreview()) return;
-        router.push(docsHref(item.url));
+        router.push(documentHref(app, item.url));
         return;
       }
       if (setPreview && process.env.NEXT_PUBLIC_SUITE_TARGET !== "native") {
-        const files = (siblings ?? [item]).filter((entry) => entry.kind === "file");
+        const files = (siblings ?? [item]).filter((entry) => entry.kind === "file" && !entry.app);
         setPreview({
           activationId: crypto.randomUUID(),
           items: files,
@@ -627,7 +628,7 @@ export function useDriveActions() {
         const href = URL.createObjectURL(blob);
         const anchor = document.createElement("a");
         anchor.href = href;
-        anchor.download = item.name;
+        anchor.download = item.app ? nameOf(item.url) : item.name;
         anchor.click();
         setTimeout(() => URL.revokeObjectURL(href), 1000);
       } catch (error) {

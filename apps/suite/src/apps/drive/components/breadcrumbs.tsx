@@ -7,39 +7,50 @@ import { ChevronLeft } from "lucide-react";
 import Link from "next/link";
 import { type DragEvent, useState } from "react";
 import { encodeRef } from "@/lib/refs";
+import { mayChange } from "../lib/documents/documents";
 import { breadcrumbs } from "../lib/files/breadcrumbs";
 import { DRIVE_ITEMS_TYPE, takeDragItems } from "../state/drag-items";
 import { useDrive } from "../state/drive-context";
 import { useDriveActions } from "../state/ui";
 
 export function Breadcrumbs({ folder }: { folder: string }) {
-  const { driveRoot, client } = useDrive();
+  const { driveRoot, client, session } = useDrive();
   const actions = useDriveActions();
   const [over, setOver] = useState<string>();
   if (!driveRoot) return null;
-  let trail: { label: string; url: string }[];
+  let crumbs: { label: string; url: string }[];
   try {
-    trail = breadcrumbs(folder, driveRoot);
+    crumbs = [{ label: "My Drive", url: driveRoot }, ...breadcrumbs(folder, driveRoot)];
   } catch {
-    return null;
+    // Outside My Drive but in the same pod: the trail starts at everything in it.
+    try {
+      crumbs = [
+        { label: "All files", url: session.storageUrl },
+        ...breadcrumbs(folder, session.storageUrl),
+      ];
+    } catch {
+      return null;
+    }
   }
-  const crumbs = [{ label: "My Drive", url: driveRoot }, ...trail];
   const hrefOf = (url: string) => (url === driveRoot ? "/drive/my" : `/drive/f/${encodeRef(url)}`);
   const parent = crumbs[crumbs.length - 2];
-  const dropProps = (url: string) => ({
-    onDragOver: (event: DragEvent) => {
-      if (![...event.dataTransfer.types].includes(DRIVE_ITEMS_TYPE)) return;
-      event.preventDefault();
-      setOver(url);
-    },
-    onDragLeave: () => setOver(undefined),
-    onDrop: async (event: DragEvent) => {
-      event.preventDefault();
-      setOver(undefined);
-      const items = takeDragItems(client, event.dataTransfer.getData(DRIVE_ITEMS_TYPE));
-      if (items.length) await actions.move(items, url);
-    },
-  });
+  const dropProps = (url: string) => {
+    if (!mayChange(url, { storageUrl: session.storageUrl, driveRoot })) return {};
+    return {
+      onDragOver: (event: DragEvent) => {
+        if (![...event.dataTransfer.types].includes(DRIVE_ITEMS_TYPE)) return;
+        event.preventDefault();
+        setOver(url);
+      },
+      onDragLeave: () => setOver(undefined),
+      onDrop: async (event: DragEvent) => {
+        event.preventDefault();
+        setOver(undefined);
+        const items = takeDragItems(client, event.dataTransfer.getData(DRIVE_ITEMS_TYPE));
+        if (items.length) await actions.move(items, url);
+      },
+    };
+  };
   return (
     <nav className="drv-crumbs" aria-label="Breadcrumb">
       {parent ? (

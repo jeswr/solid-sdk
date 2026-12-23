@@ -1818,25 +1818,56 @@ export async function searchByName(
   return out.filter((item) => !missing.has(item.url)).slice(0, options.limit ?? 100);
 }
 
+export interface TreeSurvey {
+  /** Bytes used by files, hidden names included: trash counts. */
+  readonly bytes: number;
+  /** The files changed last, newest first. */
+  readonly recent: readonly (DriveItem & { folder: string })[];
+}
+
+/** One walk of a tree for everything its front page shows: space used and the latest files. */
+export async function surveyTree(
+  client: DriveClient,
+  root: string,
+  options: { maxContainers?: number; recent?: number } = {},
+): Promise<TreeSurvey> {
+  const maxContainers = options.maxContainers ?? 400;
+  let bytes = 0;
+  let recent: (DriveItem & { folder: string; modified: Date })[] = [];
+  const frontier = [{ url: root, hidden: false }];
+  let visited = 0;
+  const missing = new Set<string>();
+  while (frontier.length > 0 && visited < maxContainers) {
+    const batch = frontier.splice(0, Math.min(8, maxContainers - visited));
+    visited += batch.length;
+    const listings = await Promise.all(
+      batch.map(({ url, hidden }) =>
+        aggregateListing(client, url, missing).then((items) => ({ url, hidden, items })),
+      ),
+    );
+    for (const { url, hidden: inHidden, items } of listings) {
+      for (const item of items) {
+        const hidden = inHidden || isHidden(item);
+        if (item.kind === "folder") frontier.push({ url: item.url, hidden });
+        else {
+          bytes += item.size ?? 0;
+          if (!hidden && item.modified)
+            recent.push({ ...item, folder: url, modified: item.modified });
+        }
+      }
+    }
+    recent = recent
+      .sort((a, b) => b.modified.getTime() - a.modified.getTime())
+      .slice(0, options.recent ?? 8);
+  }
+  return { bytes, recent };
+}
+
 /** Bytes used by files under `root` (hidden names included: trash counts). */
 export async function measureUsage(
   client: DriveClient,
   root: string,
   options: { maxContainers?: number } = {},
 ): Promise<number> {
-  const maxContainers = options.maxContainers ?? 400;
-  let total = 0;
-  const frontier = [root];
-  let visited = 0;
-  const missing = new Set<string>();
-  while (frontier.length > 0 && visited < maxContainers) {
-    const batch = frontier.splice(0, Math.min(8, maxContainers - visited));
-    visited += batch.length;
-    const listings = await Promise.all(batch.map((url) => aggregateListing(client, url, missing)));
-    for (const item of listings.flat()) {
-      if (item.kind === "folder") frontier.push(item.url);
-      else total += item.size ?? 0;
-    }
-  }
-  return total;
+  return (await surveyTree(client, root, options)).bytes;
 }
