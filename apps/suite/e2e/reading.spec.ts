@@ -13,9 +13,12 @@ const KEPT_MS = 6000;
 async function files(page: Page) {
   const { resources } = await savedSnapshot(page);
   const own = /^https:\/\/alice\.demo\.pod\/(docs|sheets|slides|forms|publish)\//;
+  // The first person to open a spreadsheet writes the starting point that later co-editors share.
+  // It is kept beside the spreadsheet, whose own file and date stay as they were.
+  const shared = /\/collab\/[0-9a-f-]{36}\/seed$/;
   return Object.fromEntries(
     resources
-      .filter(([url]) => own.test(url))
+      .filter(([url]) => own.test(url) && !shared.test(url))
       .map(([url, { body }]) => [url, new TextDecoder().decode(body)]),
   );
 }
