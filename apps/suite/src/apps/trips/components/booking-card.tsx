@@ -145,6 +145,10 @@ function Actions({
   const [calendar, setCalendar] = useState(false);
   const name = bookingName(item);
   const entry = bookingEntry(item);
+  // Its own document goes with it, unless another trip or Mail still needs that.
+  const deletes =
+    store.owns(item) &&
+    !trips.some((other) => other.id !== trip.id && other.reservations.includes(item.id));
   const others = trips.filter((entry) => entry.id !== trip.id && !entry.archived);
   return (
     <>
@@ -189,10 +193,12 @@ function Actions({
             variant="destructive"
             onSelect={() => {
               const undo = state.removeBooking(item.id, trip.id);
-              toast.success(`Removed ${name}`, { action: { label: "Undo", onClick: undo } });
+              toast.success(deletes ? `Deleted '${name}'` : `Removed '${name}' from this trip`, {
+                action: { label: "Undo", onClick: undo },
+              });
             }}
           >
-            Remove from trip
+            {deletes ? "Delete" : "Remove from trip"}
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>

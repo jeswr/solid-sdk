@@ -19,8 +19,10 @@ import {
   Label,
   Textarea,
 } from "@jeswr/suite-ui";
-import { type ReactNode, useId, useState } from "react";
+import { type ReactNode, useEffect, useId, useState } from "react";
 import { zoneChoices, zoneLabel } from "@/apps/calendar/state/time-zone";
+import { formatDays } from "@/lib/dates";
+import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
 import {
   type BookingDraft,
   bookingOf,
@@ -34,7 +36,6 @@ import {
   twoClocks,
   zoneCity,
 } from "../lib/booking-form";
-import { dateRange } from "../lib/when";
 import { useTrips } from "../state/trips-context";
 import { bookingInput } from "../state/trips-state";
 
@@ -65,6 +66,14 @@ export function TripEditor({
   const [notes, setNotes] = useState(trip?.notes ?? "");
   const [cover, setCover] = useState(trip?.cover ?? "");
   const [error, setError] = useState("");
+  const dirty =
+    name !== (trip?.name ?? "") ||
+    destination !== (trip?.destination ?? "") ||
+    start !== (trip?.startDate ?? "") ||
+    end !== (trip?.endDate ?? "") ||
+    notes !== (trip?.notes ?? "") ||
+    cover !== (trip?.cover ?? "");
+  useEffect(() => warnBeforeLeaving(() => dirty), [dirty]);
   return (
     <Dialog open onOpenChange={(open) => !open && close()}>
       <DialogContent className="tr-dialog" aria-describedby={undefined}>
@@ -256,7 +265,10 @@ export function BookingForm({
   save: (booking: ReservationInput) => void;
   cancel?: { label: string; run: () => void } | undefined;
 }) {
-  const [draft, setDraft] = useState(initial);
+  const [first] = useState(initial);
+  const [draft, setDraft] = useState(first);
+  const dirty = draft !== first;
+  useEffect(() => warnBeforeLeaving(() => dirty), [dirty]);
   const [error, setError] = useState("");
   const list = useId();
   const layout = layouts[draft.kind];
@@ -363,7 +375,7 @@ export function BookingForm({
       {layout.end && moment("end", layout.end)}
       {outside && (
         <p className="tr-hint">
-          This is outside your trip, {dateRange(trip.startDate, trip.endDate)}.
+          This is outside your trip, {formatDays(trip.startDate, trip.endDate)}.
         </p>
       )}
       {text(["reservationNumber", "Confirmation number"])}

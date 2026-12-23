@@ -595,6 +595,28 @@ export function createTripsStore(ports: StorePorts) {
     await protect(url, false, false);
     await remove(url, trip.etag);
   }
+  /**
+   * The bookings that trips point at now, read afresh: ask before deleting a booking's document,
+   * because another tab or device may have put it on a trip since. `complete` is false when a trip
+   * could not be read, so a booking missing from `ids` may still be in use.
+   */
+  async function bookingsInUse(): Promise<{ ids: ReadonlySet<string>; complete: boolean }> {
+    const ids = new Set<string>();
+    const notice: ReadNotice = { skipped: 0, capped: false };
+    const signal = AbortSignal.timeout(budget.timeoutMs);
+    const urls = await documents(base, notice, signal, Infinity, budget.maxPages);
+    let complete = !notice.skipped;
+    await mapLimited(urls, LOAD_CONCURRENCY, async (url) => {
+      try {
+        const { dataset } = await read(url, signal, { "Cache-Control": "no-cache" });
+        for (const id of parseTrip(`${url}#it`, dataset)?.reservations ?? []) ids.add(id);
+      } catch (error) {
+        // One deleted since it was listed uses nothing.
+        if (!(error instanceof StorageError && error.code === "not-found")) complete = false;
+      }
+    });
+    return { ids, complete };
+  }
   /** Compensation for a booking this store has just added; people use `removeReservation`. */
   async function deleteReservation(reservation: Reservation) {
     const url = assertWithinPodScope(manual, documentOf(reservation.id), { allowRoot: false });
@@ -703,6 +725,7 @@ export function createTripsStore(ports: StorePorts) {
     removeReservation,
     deleteReservation,
     deleteTrip,
+    bookingsInUse,
     owns,
     scan,
     /** Type Index registration outcome; a failure is recoverable with {@link retryRegistration}. */

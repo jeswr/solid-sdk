@@ -139,6 +139,10 @@ be changed: `store.owns(booking)` says so, and a booking the mail connector wrot
 any request. Callers take such a booking off the trip by saving the trip without its link. An
 edited booking keeps the trust it states: an unverified import stays unverified.
 
+Before deleting a booking's document, ask `store.bookingsInUse()`. It reads every trip again and
+returns the booking `ids` they point at, because another tab or device may have put the booking on
+a second trip. When `complete` is false a trip could not be read, so keep the document.
+
 **Type Index registration is non-fatal.** A missing or non-private Type Index, a profile
 outside the storage or a registration error does not stop the store opening. `store.registration`
 is `registered`, `skipped` (shared folder), or `failed` with a user-facing `message` and the

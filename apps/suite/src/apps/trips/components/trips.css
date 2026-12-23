@@ -1,17 +1,16 @@
 /* AUTHORED-BY Codex (GPT-6.1 Sol) */
 /* AUTHORED-BY Claude Opus 5.6 */
 .tr-page {
-  max-width: 1040px;
-  margin: 0 auto;
-  padding: 32px clamp(16px, 4vw, 48px) 64px;
+  /* The shell gives the page its edges. */
+  max-width: 1120px;
+  margin-inline: auto;
   color: var(--foreground);
 }
 .tr-page h1 {
   margin: 0;
-  font-size: clamp(26px, 3vw, 34px);
+  font-size: var(--text-2xl);
   line-height: 1.2;
-  font-weight: 650;
-  letter-spacing: -0.02em;
+  font-weight: 600;
   overflow-wrap: anywhere;
 }
 .tr-muted,
@@ -71,22 +70,38 @@
 
 /* The views are in the sidebar where it is docked, and in the page where it is behind a menu. */
 .tr-sidebar {
-  padding: 24px 16px;
-}
-.tr-sidebar > p {
-  margin: 24px 12px 0;
-  font-size: 13px;
-  line-height: 1.5;
-  color: var(--foreground-muted);
+  display: grid;
+  gap: var(--space-3);
 }
 .tr-views {
   display: grid;
-  gap: 4px;
+  gap: var(--space-1);
 }
-.tr-views [data-slot="button"] {
-  justify-content: start;
+.tr-views a,
+.tr-tabs a {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--control-h);
+  padding: 0 var(--space-3);
+  border-radius: var(--radius-md);
+  color: var(--foreground);
+  font-weight: 500;
+}
+.tr-views a:hover,
+.tr-tabs a:hover {
+  background: var(--surface-2);
 }
 .tr-tabs {
+  display: none;
+}
+.tr-tabs a[aria-current] {
+  background: var(--primary-soft);
+  color: var(--primary-soft-foreground);
+}
+/* The words fill a phone's width by themselves. */
+.tr-tabs svg {
   display: none;
 }
 
@@ -563,13 +578,33 @@
   .tr-tabs {
     display: flex;
     gap: 4px;
-    margin: 0 0 16px -8px;
+    margin-bottom: 16px;
     overflow-x: auto;
   }
 }
 @media (max-width: 767px) {
+  /* The last row clears the floating button. */
   .tr-page {
-    padding: 16px 16px 48px;
+    padding-bottom: calc(56px + var(--space-6));
+  }
+  .tr-new {
+    display: none;
+  }
+  /* "Add bookings", "Add to calendar" and the menu share one line. */
+  .tr-trip-actions {
+    width: 100%;
+  }
+  .tr-trip-actions > [data-slot]:not(:last-child) {
+    flex: 1 1 auto;
+    gap: 4px;
+    padding-inline: 8px;
+  }
+  .tr-trip-actions > [aria-haspopup="dialog"] > svg {
+    display: none;
+  }
+  /* The whole card is the link's target, so its name needs no extra height. */
+  .tr-trip-body h2 a {
+    min-height: 0;
   }
   .tr-back,
   .tr-place,
@@ -600,12 +635,16 @@
     min-height: 44px;
   }
   .tr-booking {
-    grid-template-columns: 52px minmax(0, 1fr) auto;
-    gap: 0 8px;
+    grid-template-columns: 48px minmax(0, 1fr) auto;
+    gap: 0 12px;
     padding: 12px 4px 12px 14px;
   }
+  .tr-when time {
+    font-size: 16px;
+  }
+  /* Above the tab bar and the floating button. */
   .tr-save {
-    bottom: calc(72px + env(safe-area-inset-bottom));
+    bottom: calc(64px + env(safe-area-inset-bottom) + var(--space-4) + 56px + 12px);
   }
   .tr-dialog {
     padding: 20px 16px;

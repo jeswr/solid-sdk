@@ -3,8 +3,9 @@
 import { bookingName, type Trip, tripBookings, tripDays } from "@jeswr/solid-trips";
 import { MapPin } from "lucide-react";
 import Link from "next/link";
+import { formatDays } from "@/lib/dates";
 import { tripHref } from "../lib/route";
-import { clock, countdown, dateRange, localDay, shortDay, upcoming } from "../lib/when";
+import { clock, countdown, localDay, shortDay, upcoming } from "../lib/when";
 import { useTrips } from "../state/trips-context";
 import { TripCover } from "./trip-cover";
 
@@ -29,7 +30,7 @@ function TripCard({ trip, now }: { trip: Trip; now: Date }) {
         <h2>
           <Link href={tripHref(trip.id)}>{trip.name}</Link>
         </h2>
-        <p>{dateRange(trip.startDate, trip.endDate)}</p>
+        <p>{formatDays(trip.startDate, trip.endDate)}</p>
         <p>
           {count === 0 ? "No bookings yet" : count === 1 ? "1 booking" : `${count} bookings`}
           {travellers.length > 1 && ` for ${travellers.join(", ")}`}

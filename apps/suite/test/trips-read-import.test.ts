@@ -3,9 +3,11 @@ import { describe, expect, it, vi } from "vitest";
 import {
   ImportError,
   MAX_FILE_BYTES,
+  MAX_PASTED,
   newTripFor,
   readImport,
   readImportFile,
+  readPasted,
 } from "../src/apps/trips/lib/read-import";
 
 vi.mock("../src/apps/calendar/state/time-zone", async (load) => ({
@@ -128,6 +130,64 @@ describe("reading a confirmation", () => {
       kind: "LodgingReservation",
     });
     vi.doUnmock("@jeswr/pod-connectors/mail/parse");
+  });
+});
+
+describe("a confirmation made to freeze the page", () => {
+  const mega = (text: string) => text.repeat(Math.ceil(1_000_000 / text.length));
+  // Reading used to take 16 seconds for the calendar, minutes for the tags and 5 seconds for the
+  // word, on the page's own thread. All now take well under a second; the bound leaves room for a
+  // slow, busy machine.
+  it.each([
+    ["events that never end", calendar(mega("BEGIN:VEVENT\r\n"))],
+    ["events with nothing in them", calendar(mega("BEGIN:VEVENT\r\nEND:VEVENT\r\n"))],
+    ["tags that never close", mega("<a")],
+    ["tags that never close in a message", message("text/html", mega("<a "))],
+    ["one long word", `flight ${mega("A")}`],
+    ["one long word in a message", message("text/plain", `flight ${mega("A")}`)],
+    ["one long word on a page", `<p>flight ${mega("A")}</p>`],
+    ["one long word in an event", calendar(event("x", `DESCRIPTION:flight ${mega("A")}\r\n`))],
+    [
+      "many events with long descriptions",
+      calendar(
+        ...Array.from({ length: 100 }, (_, at) =>
+          event(`${at}`, `DESCRIPTION:hotel ${"A-".repeat(5000)}\r\n`),
+        ),
+      ),
+    ],
+  ])("reads %s in time", async (_, source) => {
+    const before = performance.now();
+    await readImport(source, today);
+    expect(performance.now() - before).toBeLessThan(4000);
+  });
+  it("still finds an event after one that never ended, and ignores a stray end", async () => {
+    const { bookings, skipped } = await readImport(
+      calendar("END:VEVENT\r\n", event("Dinner"), "BEGIN:VEVENT\r\n", event("Concert")),
+      today,
+    );
+    expect(bookings.map((item) => item.title)).toEqual(["Dinner"]);
+    expect(skipped).toBe(1);
+  });
+  it("reads a < or > in plain words as words", async () => {
+    for (const source of [`${words}\n2 <b`, `${words}\n5 > 3 <b`])
+      expect((await readImport(source, today)).guess).toMatchObject({
+        reservationNumber: "HTL998",
+      });
+  });
+});
+
+describe("reading what was pasted", () => {
+  it("prefers the markup that came with it, and otherwise reads the words", async () => {
+    expect((await readPasted("Thanks", html, today)).bookings[0]).toMatchObject(flight);
+    for (const rich of ["", "<p>Thanks</p>", `${html}${" ".repeat(MAX_PASTED)}`])
+      expect((await readPasted(words, rich, today)).guess).toMatchObject({
+        reservationNumber: "HTL998",
+      });
+  });
+  it("refuses more than a confirmation could be, and says what to do", async () => {
+    const reading = readPasted("x".repeat(MAX_PASTED + 1), "", today);
+    await expect(reading).rejects.toBeInstanceOf(ImportError);
+    await expect(reading).rejects.toThrow("Paste only the part with your booking");
   });
 });
 

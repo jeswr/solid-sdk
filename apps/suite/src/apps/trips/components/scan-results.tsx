@@ -4,8 +4,8 @@ import type { TripsStore } from "@jeswr/solid-trips";
 import { Button, ErrorState, IconButton, LoadingSkeleton, toast } from "@jeswr/suite-ui";
 import { X } from "lucide-react";
 import { useState } from "react";
+import { formatDays } from "@/lib/dates";
 import { tripFor } from "../lib/route";
-import { dateRange } from "../lib/when";
 import { useTrips } from "../state/trips-context";
 import { ReadNotice } from "./read-notice";
 
@@ -68,7 +68,7 @@ export function ScanResults({
             <div>
               <h3>{suggestion.name}</h3>
               <p className="tr-muted">
-                {dateRange(suggestion.startDate, suggestion.endDate)} · {count}{" "}
+                {formatDays(suggestion.startDate, suggestion.endDate)} · {count}{" "}
                 {count === 1 ? "booking" : "bookings"}
               </p>
             </div>

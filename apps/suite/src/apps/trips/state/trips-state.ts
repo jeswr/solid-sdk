@@ -55,7 +55,17 @@ export function createTripsState(
   let alive = true;
   const listeners = new Set<() => void>();
   const ids = new Map<string, string>();
-  const actual = (id: string) => ids.get(id) ?? id;
+  /** Where a trip or booking is now. One that was deleted and put back has moved more than once. */
+  const actual = (id: string) => {
+    let at = id;
+    for (let next = ids.get(at); next !== undefined; next = ids.get(at)) at = next;
+    return at;
+  };
+  const moved = (from: string, to: string) => {
+    // What lives at an address now has not moved on from it, even if a server reuses the address.
+    ids.delete(to);
+    if (from !== to) ids.set(from, to);
+  };
   const publish = (error?: string) => {
     if (!alive) return;
     view = {
@@ -148,7 +158,7 @@ export function createTripsState(
         try {
           for (const item of create) added.push(await store.addReservation(bookingInput(item)));
           const saved = await store.saveTrip(onto(trip, [...link, ...added]));
-          for (const [at, item] of create.entries()) ids.set(item.id, added[at]?.id as string);
+          for (const [at, item] of create.entries()) moved(item.id, added[at]?.id as string);
           return {
             ...snapshot,
             trips: snapshot.trips.map((entry) => (entry.id === saved.id ? saved : entry)),
@@ -192,6 +202,19 @@ export function createTripsState(
         !snapshot.trips.some((trip) => trip.id !== tripId && trip.reservations.includes(item.id)),
     );
   /**
+   * Which of `owned` may be deleted, once their trip no longer points at them. The view can be
+   * old: another tab or device may have put one on a second trip, so the trips are read again.
+   * `unsure` are those that nobody can tell about, which are kept.
+   */
+  async function unused(
+    owned: readonly Reservation[],
+  ): Promise<{ free: Reservation[]; unsure: Reservation[] }> {
+    if (!owned.length) return { free: [], unsure: [] };
+    const { ids: used, complete } = await store.bookingsInUse();
+    const free = owned.filter((item) => !used.has(item.id));
+    return complete ? { free, unsure: [] } : { free: [], unsure: free };
+  }
+  /**
    * Take a booking off a trip. One the person added is deleted with it; one from the mail
    * connector keeps its own document. Returns the way back.
    */
@@ -220,12 +243,18 @@ export function createTripsState(
       persist: async (snapshot) => {
         const before = snapshot.trips.find((entry) => entry.id === actual(tripId));
         if (!before) throw new Error("Trip no longer exists");
-        const doomed = ownedOnlyBy(
-          snapshot,
-          before.id,
-          same.map(({ id }) => actual(id)),
-        );
         const saved = await store.saveTrip(without(before));
+        const { free: doomed, unsure } = await unused(
+          ownedOnlyBy(
+            snapshot,
+            before.id,
+            same.map(({ id }) => actual(id)),
+          ),
+        );
+        if (unsure.length && alive)
+          onFailure(
+            "The booking is off this trip, but its details are still in your pod because we couldn't check whether another trip uses them. You can find them in Drive, in trips/reservations.",
+          );
         for (const [at, item] of doomed.entries()) {
           try {
             await store.removeReservation(item);
@@ -277,7 +306,7 @@ export function createTripsState(
         apply: (snapshot) => ({ ...snapshot, trips: [...snapshot.trips, trip] }),
         persist: async (snapshot) => {
           const saved = await store.saveTrip(trip);
-          ids.set(trip.id, saved.id);
+          moved(trip.id, saved.id);
           return { ...snapshot, trips: [...snapshot.trips, saved] };
         },
       });
@@ -309,8 +338,14 @@ export function createTripsState(
         },
       });
     },
-    /** Delete a trip and the bookings kept for it alone. Bookings from mail stay where they are. */
-    removeTrip(id: string) {
+    /**
+     * Delete a trip and the bookings kept for it alone. Bookings from mail stay where they are.
+     * Returns the way back, which gives the trip and those bookings new documents.
+     */
+    removeTrip(id: string): () => void {
+      const shown = view.trips.find((trip) => trip.id === actual(id));
+      const bookings = view.reservations.filter((item) => shown?.reservations.includes(item.id));
+      let removed: Reservation[] = [];
       enqueue({
         apply: (snapshot) => ({
           ...snapshot,
@@ -319,9 +354,11 @@ export function createTripsState(
         persist: async (snapshot) => {
           const trip = snapshot.trips.find((entry) => entry.id === actual(id));
           if (!trip) throw new Error("Trip no longer exists");
-          const doomed = ownedOnlyBy(snapshot, trip.id, trip.reservations);
           await store.deleteTrip(trip);
-          const kept = new Set<Reservation>();
+          const { free: doomed, unsure } = await unused(
+            ownedOnlyBy(snapshot, trip.id, trip.reservations),
+          );
+          const kept = new Set<Reservation>(unsure);
           for (const item of doomed) {
             try {
               await store.removeReservation(item);
@@ -333,15 +370,38 @@ export function createTripsState(
             onFailure(
               `The trip was deleted, but ${kept.size === 1 ? "one of its bookings" : `${kept.size} of its bookings`} couldn't be. You can find ${kept.size === 1 ? "it" : "them"} in Drive, in trips/reservations.`,
             );
+          removed = doomed.filter((item) => !kept.has(item));
           return {
             ...snapshot,
             trips: snapshot.trips.filter((entry) => entry !== trip),
-            reservations: snapshot.reservations.filter(
-              (item) => !doomed.includes(item) || kept.has(item),
-            ),
+            reservations: snapshot.reservations.filter((item) => !removed.includes(item)),
           };
         },
       });
+      return () => {
+        if (!shown) return;
+        const there = (snapshot: TripSnapshot) =>
+          snapshot.trips.some((trip) => trip.id === actual(id));
+        enqueue({
+          apply: (snapshot) =>
+            there(snapshot) ? snapshot : { ...snapshot, trips: [...snapshot.trips, shown] },
+          persist: async (snapshot) => {
+            // Nothing to put back if the deletion itself failed.
+            if (there(snapshot)) return snapshot;
+            const gone = new Set(removed.map((item) => item.id));
+            const { etag: _etag, ...trip } = shown;
+            const saved = await store.saveTrip({
+              ...trip,
+              reservations: trip.reservations
+                .map(actual)
+                .filter((link) => !gone.has(link) && !link.startsWith("pending:")),
+            });
+            moved(actual(id), saved.id);
+            return { ...snapshot, trips: [...snapshot.trips, saved] };
+          },
+        });
+        put(id, bookings, () => ({ create: removed, link: [] }));
+      };
     },
     move(reservationId: string, fromId: string, toId: string) {
       if (fromId === toId) return;
@@ -414,7 +474,7 @@ export function createTripsState(
         }),
         persist: async (snapshot) => {
           const saved = await store.saveTrip(draft);
-          ids.set(draft.id, saved.id);
+          moved(draft.id, saved.id);
           return {
             ...snapshot,
             trips: [...snapshot.trips, saved],

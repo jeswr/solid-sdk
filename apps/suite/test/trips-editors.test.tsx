@@ -6,8 +6,9 @@ import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { renderToString } from "react-dom/server";
 import { afterEach, expect, it, vi } from "vitest";
-import { BookingEditor } from "../src/apps/trips/components/editors";
+import { BookingEditor, TripEditor } from "../src/apps/trips/components/editors";
 import { ReadNotice } from "../src/apps/trips/components/read-notice";
+import { leavingNeedsWarning } from "../src/shell/lib/leave-warning";
 
 const addBooking = vi.fn();
 const editBooking = vi.fn();
@@ -103,6 +104,22 @@ it("works out each offset from the airports, and never asks for one", async () =
   // A manual booking never claims email-markup trust.
   expect(addBooking.mock.calls[0]?.[1]).not.toHaveProperty("trust");
   expect(close).toHaveBeenCalledOnce();
+});
+it("asks before the page is left with unsaved work, and not otherwise", async () => {
+  await mount();
+  expect(leavingNeedsWarning()).toBe(false);
+  await type("From", "Lisbon");
+  expect(leavingNeedsWarning()).toBe(true);
+  await act(() => root?.render(<TripEditor trip={trip} close={vi.fn()} />));
+  expect(leavingNeedsWarning()).toBe(false);
+  await type("Trip name", "Something else");
+  expect(leavingNeedsWarning()).toBe(true);
+  await type("Trip name", "Example");
+  expect(leavingNeedsWarning()).toBe(false);
+  await type("Destination", "Porto");
+  await act(() => root?.unmount());
+  root = undefined;
+  expect(leavingNeedsWarning()).toBe(false);
 });
 it("saves the day alone when the time isn't known yet", async () => {
   await mount();

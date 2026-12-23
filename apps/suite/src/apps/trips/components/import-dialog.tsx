@@ -19,10 +19,18 @@ import {
 } from "@jeswr/suite-ui";
 import { FileUp } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
+import { formatDays } from "@/lib/dates";
+import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
 import { draftOf, kindLabels } from "../lib/booking-form";
-import { ImportError, newTripFor, readImport, readImportFile } from "../lib/read-import";
+import {
+  ImportError,
+  type ImportResult,
+  newTripFor,
+  readImportFile,
+  readPasted,
+} from "../lib/read-import";
 import { tripFor } from "../lib/route";
-import { clock, dateRange, localDay, shortDay } from "../lib/when";
+import { clock, localDay, shortDay } from "../lib/when";
 import { useTrips } from "../state/trips-context";
 import { kindIcons } from "./booking-card";
 import { BookingForm } from "./editors";
@@ -41,7 +49,7 @@ interface Row {
   hidden?: boolean | undefined;
 }
 const plural = (count: number) => (count === 1 ? "1 booking" : `${count} bookings`);
-/** "Fri 8 Jan at 09:30, to Mon 11 Jan". */
+/** "Fri 8 Jan at 09:30 to Mon 11 Jan". */
 function when(item: ReservationInput): string {
   if (!item.start) return "No date";
   const time = clock(item.start);
@@ -51,7 +59,7 @@ function when(item: ReservationInput): string {
     last && last !== item.start.slice(0, 10) && `to ${shortDay(last)}`,
   ]
     .filter(Boolean)
-    .join(", ");
+    .join(" ");
 }
 
 /** Paste or drop a confirmation, check what was found in it, and add it to a trip. */
@@ -77,6 +85,8 @@ export function ImportDialog({
   /** The row being edited, or the one booking guessed from plain words. */
   const [editing, setEditing] = useState<{ at: number } | { guess: ReservationInput }>();
   const [target, setTarget] = useState(NEW);
+  const unsaved = !!(text.trim() || rows || editing);
+  useEffect(() => warnBeforeLeaving(() => unsaved), [unsaved]);
   const pasted = useRef("");
   const picker = useRef<HTMLInputElement>(null);
   const today = localDay(new Date());
@@ -90,7 +100,7 @@ export function ImportDialog({
   };
   const known = open.find((entry) => entry.id === target);
 
-  async function read(run: () => ReturnType<typeof readImport>) {
+  async function read(run: () => Promise<ImportResult>) {
     setBusy(true);
     setError("");
     try {
@@ -156,7 +166,7 @@ export function ImportDialog({
       >
         {open.map((entry) => (
           <option key={entry.id} value={entry.id}>
-            {entry.name} ({dateRange(entry.startDate, entry.endDate)})
+            {entry.name} ({formatDays(entry.startDate, entry.endDate)})
           </option>
         ))}
         <option value={NEW}>
@@ -297,11 +307,7 @@ export function ImportDialog({
               onSubmit={(event) => {
                 event.preventDefault();
                 if (!text.trim()) return setError("Paste your confirmation first.");
-                void read(async () => {
-                  // A copied email can carry its markup beside the words that were pasted.
-                  const rich = pasted.current ? await readImport(pasted.current, today) : undefined;
-                  return rich?.bookings.length ? rich : readImport(text, today);
-                });
+                void read(() => readPasted(text, pasted.current, today));
               }}
             >
               <div className="tr-field">

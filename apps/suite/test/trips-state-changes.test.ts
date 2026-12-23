@@ -73,6 +73,7 @@ function setup(overrides: Partial<Record<keyof TripsStore, unknown>> = {}) {
     removeReservation: vi.fn(async () => {}),
     deleteReservation: vi.fn(async () => {}),
     deleteTrip: vi.fn(async () => {}),
+    bookingsInUse: vi.fn(async () => ({ ids: new Set([other.id]), complete: true })),
     owns: (item: Reservation) => item.id.startsWith(`${pod}reservations/`),
     load: vi.fn(async () => ({ trips: [b], reservations: [other] })),
     ...overrides,
@@ -191,6 +192,31 @@ describe("removing a booking", () => {
     expect(linked(a.id)).not.toContain(other.id);
     expect(linked(b.id)).toEqual([other.id]);
   });
+  it("keeps a booking that another tab has put on a second trip since", async () => {
+    // The view on screen was trusted, so the booking disappeared from the other trip.
+    const { state, store, linked, failure } = setup({
+      bookingsInUse: vi.fn(async () => ({ ids: new Set([manual.id]), complete: true })),
+    });
+    const undo = state.removeBooking(manual.id, a.id);
+    await settle();
+    expect(linked(a.id)).not.toContain(manual.id);
+    expect(store.removeReservation).not.toHaveBeenCalled();
+    expect(failure).not.toHaveBeenCalled();
+    undo();
+    await settle();
+    expect(linked(a.id)).toContain(manual.id);
+    expect(store.addReservation).not.toHaveBeenCalled();
+  });
+  it("keeps the booking's document, and says so, when the trips can't be checked", async () => {
+    const { state, store, linked, failure } = setup({
+      bookingsInUse: vi.fn(async () => ({ ids: new Set(), complete: false })),
+    });
+    state.removeBooking(manual.id, a.id);
+    await settle();
+    expect(linked(a.id)).not.toContain(manual.id);
+    expect(store.removeReservation).not.toHaveBeenCalled();
+    expect(failure).toHaveBeenCalledWith(expect.stringContaining("still in your pod"));
+  });
   it("puts the booking back on the trip when its document could not be deleted", async () => {
     const { state, store, linked, failure } = setup({
       removeReservation: vi.fn(async () => {
@@ -270,6 +296,61 @@ describe("deleting a trip", () => {
     expect(state.getSnapshot().reservations).toEqual([mail, other]);
     expect(failure).not.toHaveBeenCalled();
   });
+  it("keeps a booking that another tab has put on a second trip since", async () => {
+    const { state, store, failure } = setup({
+      bookingsInUse: vi.fn(async () => ({ ids: new Set([manual.id]), complete: true })),
+    });
+    state.removeTrip(a.id);
+    await settle();
+    expect(vi.mocked(store.removeReservation).mock.calls).toEqual([[duplicate]]);
+    expect(failure).not.toHaveBeenCalled();
+    const unread = setup({
+      bookingsInUse: vi.fn(async () => ({ ids: new Set(), complete: false })),
+    });
+    unread.state.removeTrip(a.id);
+    await settle();
+    expect(unread.store.removeReservation).not.toHaveBeenCalled();
+    expect(unread.failure).toHaveBeenCalledWith(expect.stringContaining("2 of its bookings"));
+  });
+  it("puts the trip back with its bookings, at new addresses, as often as asked", async () => {
+    const { state, store, linked, booking } = setup({
+      saveTrip: vi
+        .fn()
+        .mockImplementation(async (trip: Trip) => ({ ...trip, etag: '"later"' }))
+        // The server gives each new document an address; the second time it reuses the first one.
+        .mockImplementationOnce(async (trip: Trip) => ({
+          ...trip,
+          id: `${pod}again.ttl#it`,
+          etag: '"x"',
+        })),
+    });
+    const undo = state.removeTrip(a.id);
+    undo();
+    // Shown at once, while both are still being saved.
+    expect(linked(a.id)).toEqual(a.reservations);
+    await settle();
+    expect(store.saveTrip).toHaveBeenCalledWith(
+      expect.objectContaining({ name: "Lisbon", reservations: [mail.id, other.id] }),
+    );
+    expect(vi.mocked(store.saveTrip).mock.calls[0]?.[0]).not.toHaveProperty("etag");
+    expect(state.resolveId(a.id)).toBe(`${pod}again.ttl#it`);
+    expect(linked(a.id)).toEqual([
+      mail.id,
+      other.id,
+      `${pod}reservations/new1.ttl#it`,
+      `${pod}reservations/new2.ttl#it`,
+    ]);
+    expect(booking(manual.id)?.title).toBe("Concert");
+    expect(state.getSnapshot().trips).toHaveLength(2);
+    // Deleted and put back once more, at the same address.
+    state.removeTrip(a.id)();
+    await settle();
+    expect(linked(a.id)).toContain(`${pod}reservations/new3.ttl#it`);
+    expect(booking(manual.id)?.title).toBe("Concert");
+    state.edit(a.id, { name: "Lisbon again" });
+    await settle();
+    expect(state.getSnapshot().trips.map((trip) => trip.name)).toEqual(["York", "Lisbon again"]);
+  });
   it("says which bookings stayed behind", async () => {
     const one = setup({
       removeReservation: vi.fn().mockRejectedValueOnce(offline).mockResolvedValue(undefined),
@@ -285,11 +366,16 @@ describe("deleting a trip", () => {
   });
   it("brings the trip back when it could not be deleted", async () => {
     const { state, store, failure } = setup({ deleteTrip: vi.fn().mockRejectedValue(offline) });
-    state.removeTrip(a.id);
+    const undo = state.removeTrip(a.id);
     await settle();
     expect(state.getSnapshot().trips).toEqual([a, b]);
     expect(store.removeReservation).not.toHaveBeenCalled();
-    state.removeTrip("missing");
+    // It is still there, so undo has nothing to put back.
+    undo();
+    await settle();
+    expect(state.getSnapshot().trips).toEqual([a, b]);
+    expect(store.saveTrip).not.toHaveBeenCalled();
+    state.removeTrip("missing")();
     await settle();
     expect(failure).toHaveBeenCalledTimes(2);
   });

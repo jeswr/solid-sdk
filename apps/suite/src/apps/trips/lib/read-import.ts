@@ -19,6 +19,8 @@ import {
 import { localZone } from "@/apps/calendar/state/time-zone";
 
 export const MAX_FILE_BYTES = 10 * 1024 * 1024;
+/** Characters of pasted text, or of the HTML that came with it. */
+export const MAX_PASTED = 1024 * 1024;
 const MAX_MARKUP = 1024 * 1024;
 export interface ImportResult {
   /** Bookings the confirmation states in a form made for software. */
@@ -41,12 +43,26 @@ async function fromMarkup(html: string): Promise<ReservationInput[]> {
     bookingsFromMarkup(extractEmailMarkup(source, { maxItems: MAX_IMPORTED })),
   );
 }
+/**
+ * Each event's own lines. One pass over the lines that open or close an event: a pattern spanning
+ * both would read the rest of the file again for every opening line that has no end.
+ */
+function* eventBlocks(text: string): Generator<string> {
+  let start: number | undefined;
+  for (const line of text.matchAll(/^(BEGIN|END):VEVENT$/gim)) {
+    if (line[1]?.toUpperCase() === "BEGIN") start ??= line.index;
+    else if (start !== undefined) {
+      yield text.slice(start, line.index + line[0].length);
+      start = undefined;
+    }
+  }
+}
 async function fromCalendar(text: string, today: string): Promise<ImportResult> {
   const { importICal } = await import("@/apps/calendar/lib/ics");
   const bookings: ReservationInput[] = [];
   let skipped = 0;
   // One at a time, so an event this reader does not support costs only itself.
-  for (const [block] of text.matchAll(/^BEGIN:VEVENT$[\s\S]*?^END:VEVENT$/gim)) {
+  for (const block of eventBlocks(text)) {
     if (bookings.length >= MAX_IMPORTED) {
       skipped++;
       continue;
@@ -102,6 +118,11 @@ const isMessage = (text: string) => {
     /^[\w-]+:/.test(head) && /^(?:mime-version|content-type|received|message-id):/im.test(head)
   );
 };
+/** A tag opens, and something closes it later. In two steps, so that many `<` cost no more. */
+const hasTag = (text: string) => {
+  const open = text.search(/<\/?[a-z]/i);
+  return open >= 0 && text.indexOf(">", open) > 0;
+};
 export async function readImport(text: string, today: string): Promise<ImportResult> {
   const source = text.trim();
   if (!source) return nothing;
@@ -112,8 +133,18 @@ export async function readImport(text: string, today: string): Promise<ImportRes
     const bookings = await fromMarkup(`<script type="application/ld+json">${source}</script>`);
     if (bookings.length) return { bookings, skipped: 0 };
   }
-  if (/<\/?[a-z][^>]*>/i.test(source)) return fromHtml(source, today);
+  if (hasTag(source)) return fromHtml(source, today);
   return fromWords(source, today);
+}
+/**
+ * What someone pasted. A copied email can carry its markup beside the words, in `html`; that is
+ * used when it states a booking.
+ */
+export async function readPasted(text: string, html: string, today: string): Promise<ImportResult> {
+  if (text.length > MAX_PASTED)
+    throw new ImportError("This is too long to read. Paste only the part with your booking.");
+  const rich = html && html.length <= MAX_PASTED ? await readImport(html, today) : undefined;
+  return rich?.bookings.length ? rich : readImport(text, today);
 }
 /** A file's text, once it is clear that it is text and of a size worth reading. */
 export async function readImportFile(file: Blob, today: string): Promise<ImportResult> {

@@ -15,7 +15,6 @@ import {
   changesClocks,
   clock,
   countdown,
-  dateRange,
   daysLater,
   duration,
   instant,
@@ -46,13 +45,18 @@ const booking = (more: Partial<Reservation>): Reservation => ({
 });
 
 describe("dates and times in words", () => {
-  it("writes days and ranges without repeating what the two ends share", () => {
-    expect(shortDay("2027-01-08")).toBe("Fri 8 Jan");
-    expect(longDay("2027-01-08T23:30:00-05:00")).toBe("Friday 8 January");
-    expect(dateRange("2027-01-08", "2027-01-08")).toBe("8 January 2027");
-    expect(dateRange("2027-01-08", "2027-01-11")).toBe("8 to 11 January 2027");
-    expect(dateRange("2027-01-30", "2027-02-02")).toBe("30 January to 2 February 2027");
-    expect(dateRange("2026-12-30", "2027-01-02")).toBe("30 December 2026 to 2 January 2027");
+  it("writes days the way the reader does", () => {
+    expect(shortDay("2027-01-08", "en-GB")).toMatch(/^Fri,? 8 Jan$/);
+    expect(shortDay("2027-01-08", "en-US")).toBe("Fri, Jan 8");
+    expect(longDay("2027-01-08T23:30:00-05:00", "en-GB")).toMatch(/^Friday,? 8 January$/);
+    // Without a locale, the reader's own. This was always British.
+    const own = new Intl.DateTimeFormat(undefined, {
+      weekday: "short",
+      day: "numeric",
+      month: "short",
+      timeZone: "UTC",
+    });
+    expect(shortDay("2027-01-08")).toBe(own.format(new Date("2027-01-08T12:00:00Z")));
     expect(localDay(new Date(2027, 0, 8, 23, 59))).toBe("2027-01-08");
   });
   it("counts down to a trip, through it and no further", () => {

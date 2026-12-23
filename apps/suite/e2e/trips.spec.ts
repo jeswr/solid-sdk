@@ -5,10 +5,12 @@ import { expect, type Page, test } from "@playwright/test";
 import { seedDemoSession } from "./demo-session";
 
 test.beforeEach(({ page }) => seedDemoSession(page));
+// Dates follow the reader's own format; the text checked below is the British one.
+test.use({ locale: "en-GB" });
 
 const lisbon = "A long weekend in Lisbon";
-async function open(page: Page, name = lisbon) {
-  await page.goto("/trips");
+async function open(page: Page, name = lisbon, list = "/trips") {
+  await page.goto(list);
   await page.getByRole("link", { name, exact: true }).click();
   await expect(page.getByRole("heading", { level: 1, name, exact: true })).toBeVisible();
 }
@@ -18,6 +20,9 @@ async function choose(page: Page, menu: string | RegExp, item: string) {
   await page.getByRole("button", { name: menu }).click();
   await page.getByRole("menuitem", { name: item, exact: true }).click();
 }
+/** The message about one change. Others, with an Undo of their own, may still be showing. */
+const message = (page: Page, text: string) =>
+  page.locator("[data-sonner-toast]").filter({ hasText: text });
 const booking = (page: Page, name: string) => page.getByRole("article", { name, exact: true });
 /** The first day of the trip on screen, from its own calendar link rather than a fixed date. */
 const checkIn = (page: Page) =>
@@ -72,10 +77,12 @@ test("a booking is edited, moved, removed and put back", async ({ page }) => {
   await expect(stay).toHaveCount(0);
   await saved(page);
 
-  await choose(page, "Actions for Casa Azul", "Remove from trip");
+  await choose(page, "Actions for Casa Azul", "Delete");
   await expect(renamed).toHaveCount(0);
+  const deleted = message(page, "Deleted 'Casa Azul'");
+  await expect(deleted).toBeVisible();
   await saved(page);
-  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await deleted.getByRole("button", { name: "Undo", exact: true }).click();
   await expect(renamed).toBeVisible();
   await saved(page);
 
@@ -84,27 +91,70 @@ test("a booking is edited, moved, removed and put back", async ({ page }) => {
   await page.getByRole("menuitem", { name: "Ghent by train", exact: true }).click();
   await expect(renamed).toHaveCount(0);
   await saved(page);
-  await open(page, "Ghent by train");
+  // That trip is over, so it is listed with the past ones.
+  await open(page, "Ghent by train", "/trips?view=past");
   await expect(renamed).toBeVisible();
 });
 
-test("a trip is archived and deleted only after a clear question", async ({ page }) => {
+test("a trip is archived, deleted at once, and put back with its bookings", async ({ page }) => {
   await open(page);
-  await choose(page, "More actions for this trip", "Delete trip");
-  const question = page.getByRole("alertdialog", { name: `Delete “${lisbon}”?` });
-  await expect(question).toContainText("bookings you added to it");
-  await question.getByRole("button", { name: "Keep trip", exact: true }).click();
-  await expect(page.getByRole("heading", { level: 1, name: lisbon, exact: true })).toBeVisible();
-
   await choose(page, "More actions for this trip", "Archive");
   await page.getByRole("link", { name: "Archive", exact: true }).first().click();
   await page.getByRole("link", { name: lisbon, exact: true }).click();
-  await choose(page, "More actions for this trip", "Delete trip");
-  await question.getByRole("button", { name: "Delete trip", exact: true }).click();
-  await expect(page).toHaveURL(/\/trips$/);
+  await choose(page, "More actions for this trip", "Delete");
+  // Back to the list it was on, where it can be put back.
+  await expect(page).toHaveURL(/\/trips\?view=archive$/);
+  const deleted = message(page, `Deleted '${lisbon}'`);
+  await expect(deleted).toBeVisible();
+  await expect(page.getByText("Nothing archived", { exact: true })).toBeVisible();
+  await saved(page);
+  await deleted.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(page.getByRole("link", { name: lisbon, exact: true })).toBeVisible();
+  await saved(page);
+
+  // It is in the pod again, bookings and all.
+  await open(page, lisbon, "/trips?view=archive");
+  await expect(booking(page, "Casa da Aurora (fictional)")).toBeVisible();
+  await expect(booking(page, "Flight to Lisbon")).toBeVisible();
+  await choose(page, "More actions for this trip", "Delete");
   await saved(page);
   await page.goto("/trips?view=archive");
   await expect(page.getByText("Nothing archived", { exact: true })).toBeVisible();
+});
+
+test("a new trip starts from the one button for this width, and unsaved work is kept", async ({
+  page,
+}) => {
+  await page.goto("/trips");
+  await expect(page.getByRole("heading", { level: 1, name: "Upcoming trips" })).toBeVisible();
+  const create = page.getByRole("button", { name: "New trip", exact: true });
+  await expect(create).toHaveCount(1);
+  await create.click();
+  await expect(create).toHaveCount(0);
+  await page.getByLabel("Destination", { exact: true }).fill("Porto");
+  // Leaving the page asks first.
+  const asked = page.waitForEvent("dialog");
+  await page.evaluate(() => void setTimeout(() => window.location.reload()));
+  const question = await asked;
+  expect(question.type()).toBe("beforeunload");
+  await question.dismiss();
+  await expect(page.getByLabel("Destination", { exact: true })).toHaveValue("Porto");
+  await page.getByLabel("First day", { exact: true }).fill("2035-05-01");
+  await page.getByLabel("Last day", { exact: true }).fill("2035-05-04");
+  await page.getByRole("button", { name: "Create trip", exact: true }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Trip to Porto" })).toBeVisible();
+  await saved(page);
+});
+
+test("a trip's actions share one row", async ({ page }) => {
+  await open(page);
+  // On phones "Add to calendar" used to fall onto a second row.
+  const tops = await Promise.all(
+    ["Add bookings", "Add to calendar", "More actions for this trip"].map(async (name) =>
+      Math.round((await page.getByRole("button", { name, exact: true }).boundingBox())?.y ?? -1),
+    ),
+  );
+  expect(new Set(tops).size).toBe(1);
 });
 
 const markup = JSON.stringify([
@@ -156,7 +206,7 @@ test("a pasted confirmation becomes a trip without its HTML ever being shown", a
   expect(outside).toEqual([]);
 
   // Every day is listed, and imports say they aren't verified until the person has checked them.
-  await expect(page.getByRole("region", { name: "Wednesday 7 March" })).toContainText(
+  await expect(page.getByRole("region", { name: /^Wednesday,? 7 March$/ })).toContainText(
     "Staying at Hudson Example Hotel",
   );
   const flight = booking(page, "Flight to New York");
@@ -195,6 +245,8 @@ test("plain words and calendar files are read into bookings to check", async ({ 
   await page.getByRole("button", { name: "Find bookings", exact: true }).click();
   const check = page.getByRole("dialog", { name: "Check your booking", exact: true });
   await expect(check.getByLabel("Confirmation number", { exact: true })).toHaveValue("TB9912");
+  // A reference such as TB9912 used to be taken for a flight number, and the table for a flight.
+  await expect(check.getByRole("radio", { name: "Restaurant", exact: true })).toBeChecked();
   await expect(check.getByLabel("Reservation at: time", { exact: true })).toHaveValue("19:30");
   await check.getByRole("button", { name: "Add booking", exact: true }).click();
   await expect(page.getByRole("button", { name: "Copy confirmation TB9912" })).toBeVisible();

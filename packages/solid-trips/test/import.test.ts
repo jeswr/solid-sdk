@@ -308,3 +308,73 @@ describe("a booking from a calendar event", () => {
     ).toMatchObject({ kind: "TrainReservation", from: "Lisbon" });
   });
 });
+
+describe("words from strangers", () => {
+  const long = (text: string) => text.repeat(Math.ceil(100_000 / text.length));
+  // Each of these took between 3 and 10 seconds, growing with the square of the length, when a
+  // name was tried from every letter in it. They now take a few milliseconds, so this bound has
+  // plenty of room on a slow machine.
+  it.each([
+    ["one long word on a flight", `flight ${long("A")}`],
+    ["hyphens on a flight", `flight ${long("LHR-")}`],
+    ["accents on a train", `train ${long("AÀ")}`],
+    ["hyphens at a hotel", `hotel ${long("A-")}`],
+    ["apostrophes at a hotel", `hotel ${long("A'")}`],
+    ["accents at a hotel", `hotel ${long("AÀ")}`],
+  ])("reads %s without going over it again and again", (_, text) => {
+    const before = performance.now();
+    read(text);
+    expect(performance.now() - before).toBeLessThan(1500);
+  });
+  it("still reads names with accents, dots, hyphens and several words", () => {
+    expect(
+      read("Train ticket from St. Pancras Int'l to Gent-Sint-Pieters on 8 January 2027"),
+    ).toMatchObject({ from: "St. Pancras Int'l", to: "Gent-Sint-Pieters" });
+    expect(read("Your train: Évora → Lisboa Oriente, 8 January 2027")).toMatchObject({
+      from: "Évora",
+      to: "Lisboa Oriente",
+    });
+    expect(read("Your stay at B&B-Style Rua Hotel. Check in 8 January 2027")?.title).toBe(
+      "B&B-Style Rua Hotel",
+    );
+    expect(read("Hotel Lisboa. Check in 8 January 2027")?.title).toBe("Hotel Lisboa");
+  });
+  it("reads the start of a calendar event's long description", () => {
+    const booking = bookingFromEvent(
+      {
+        name: "Dinner",
+        start: "2027-01-08",
+        description: `Booking reference: AB1234 ${"x ".repeat(10_000)} Hotel check-in, hotel, hotel`,
+      },
+      { today, zone: "Europe/London" },
+    );
+    expect(booking).toMatchObject({
+      kind: "FoodEstablishmentReservation",
+      reservationNumber: "AB1234",
+    });
+  });
+});
+
+describe("a booking reference that looks like a flight number", () => {
+  it("does not make a flight of a table", () => {
+    const table = read(
+      "Your table at Example Table is booked for Tuesday 6 March 2035 at 7.30pm.\nBooking reference: TB9912",
+    );
+    expect(table).toEqual({
+      kind: "FoodEstablishmentReservation",
+      reservationNumber: "TB9912",
+      start: "2035-03-06T19:30:00",
+    });
+  });
+  it("does not make a flight of anything else, and leaves a real flight number alone", () => {
+    expect(read("See you on 6 March 2035. Reference: TB9912")).toMatchObject({
+      kind: "EventReservation",
+      reservationNumber: "TB9912",
+    });
+    expect(read("EX204 on 6 March 2035. Reference: TB9912")).toMatchObject({
+      kind: "FlightReservation",
+      number: "EX204",
+      reservationNumber: "TB9912",
+    });
+  });
+});

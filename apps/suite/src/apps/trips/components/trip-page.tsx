@@ -8,14 +8,6 @@ import {
   tripDays,
 } from "@jeswr/solid-trips";
 import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
@@ -28,11 +20,12 @@ import { ArrowLeft, MoreHorizontal, Plus } from "lucide-react";
 import Link from "next/link";
 import { type ReactNode, useState } from "react";
 import { AddToCalendar } from "@/apps/calendar/components/add-to-calendar";
+import { formatDays } from "@/lib/dates";
 import { plainTextLinks } from "@/lib/plain-text-links";
 import { AppHeading } from "@/shell/app-frame";
 import { tripEntries } from "../lib/calendar-entries";
 import { readView, viewHref, viewLabels } from "../lib/route";
-import { clock, countdown, dateRange, localDay, longDay, shortDay, upcoming } from "../lib/when";
+import { clock, countdown, localDay, longDay, shortDay, upcoming } from "../lib/when";
 import { useTrips } from "../state/trips-context";
 import { BookingCard, NEXT_ID } from "./booking-card";
 import { BookingEditor } from "./editors";
@@ -49,12 +42,11 @@ export function TripPage({
   /** The "Add bookings" menu; its choices are the same on every page. */
   add: ReactNode;
   edit: () => void;
-  /** Go back to the list, after deleting. */
-  leave: () => void;
+  /** Go back to the list the trip was on, after deleting. */
+  leave: (list: string) => void;
 }) {
-  const { reservations, state, store, session } = useTrips();
+  const { reservations, state, session } = useTrips();
   const [booking, setBooking] = useState<{ item?: Reservation; day?: string }>();
-  const [deleting, setDeleting] = useState(false);
   const today = localDay(now);
   const { days, undated } = tripDays(trip, reservations);
   const bookings = tripBookings(trip, reservations);
@@ -63,7 +55,6 @@ export function TripPage({
   const next = away && !away.startsWith("In ") ? upcoming(days, now) : undefined;
   const nextAt =
     next && (next.moment.phase === "end" ? next.moment.item.end : next.moment.item.start);
-  const mine = bookings.filter((item) => store.owns(item)).length;
   const back = readView(trip.archived ? "archive" : trip.endDate < today ? "past" : null);
   const card = (moment: (typeof days)[number]["moments"][number]) => (
     <BookingCard
@@ -84,13 +75,13 @@ export function TripPage({
         <div>
           <AppHeading>{trip.name}</AppHeading>
           <p className="tr-muted">
-            {[dateRange(trip.startDate, trip.endDate), trip.destination]
+            {[formatDays(trip.startDate, trip.endDate), trip.destination]
               .filter(Boolean)
               .join(" · ")}
             {away && <span className="tr-away">{away}</span>}
           </p>
         </div>
-        <div className="tr-actions">
+        <div className="tr-actions tr-trip-actions">
           {add}
           <AddToCalendar session={session} entries={tripEntries(trip, bookings)} />
           <DropdownMenu>
@@ -120,8 +111,17 @@ export function TripPage({
                 {trip.archived ? "Restore from archive" : "Archive"}
               </DropdownMenuItem>
               <DropdownMenuSeparator />
-              <DropdownMenuItem variant="destructive" onSelect={() => setDeleting(true)}>
-                Delete trip
+              <DropdownMenuItem
+                variant="destructive"
+                onSelect={() => {
+                  const undo = state.removeTrip(trip.id);
+                  leave(viewHref(back));
+                  toast.success(`Deleted '${trip.name}'`, {
+                    action: { label: "Undo", onClick: undo },
+                  });
+                }}
+              >
+                Delete
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
@@ -182,32 +182,6 @@ export function TripPage({
           close={() => setBooking(undefined)}
         />
       )}
-      <AlertDialog open={deleting} onOpenChange={setDeleting}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Delete “{trip.name}”?</AlertDialogTitle>
-            <AlertDialogDescription>
-              {mine
-                ? `This deletes the trip and the ${mine === 1 ? "booking" : `${mine} bookings`} you added to it.`
-                : "This deletes the trip."}
-              {bookings.length > mine && " Bookings found in your mail stay in your pod."} You can't
-              undo this. To keep it out of the way instead, archive it.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Keep trip</AlertDialogCancel>
-            <AlertDialogAction
-              variant="destructive"
-              onClick={() => {
-                state.removeTrip(trip.id);
-                leave();
-              }}
-            >
-              Delete trip
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
     </div>
   );
 }

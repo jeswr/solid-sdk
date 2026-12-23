@@ -12,23 +12,16 @@ import {
 const DAY = 86_400_000;
 const noon = (date: string) => new Date(`${date.slice(0, 10)}T12:00:00Z`);
 const style = (options: Intl.DateTimeFormatOptions) => {
-  const format = new Intl.DateTimeFormat("en-GB", { ...options, timeZone: "UTC" });
-  return (date: string) => format.format(noon(date)).replace(",", "");
+  const own = new Intl.DateTimeFormat(undefined, { ...options, timeZone: "UTC" });
+  return (date: string, locale?: string) =>
+    (locale ? new Intl.DateTimeFormat(locale, { ...options, timeZone: "UTC" }) : own).format(
+      noon(date),
+    );
 };
-/** "Fri 8 Jan". */
+/** "Fri 8 Jan", in the reader's own date format. */
 export const shortDay = style({ weekday: "short", day: "numeric", month: "short" });
-/** "Friday 8 January". */
+/** "Friday 8 January", in the reader's own date format. */
 export const longDay = style({ weekday: "long", day: "numeric", month: "long" });
-const dayMonth = style({ day: "numeric", month: "long" });
-const fullDate = style({ day: "numeric", month: "long", year: "numeric" });
-/** "8 to 11 January 2027", leaving out whatever the two ends share. */
-export function dateRange(start: string, end: string): string {
-  if (start === end) return fullDate(start);
-  if (start.slice(0, 4) !== end.slice(0, 4)) return `${fullDate(start)} to ${fullDate(end)}`;
-  const from =
-    start.slice(0, 7) === end.slice(0, 7) ? String(Number(start.slice(8))) : dayMonth(start);
-  return `${from} to ${fullDate(end)}`;
-}
 /** The person's own calendar day. */
 export function localDay(now: Date): string {
   const pad = (value: number) => String(value).padStart(2, "0");

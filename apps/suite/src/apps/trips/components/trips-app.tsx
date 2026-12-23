@@ -13,10 +13,11 @@ import {
   LoadingSkeleton,
   Toaster,
 } from "@jeswr/suite-ui";
-import { ChevronDown, Plus } from "lucide-react";
+import { Archive, CalendarDays, ChevronDown, History, Plus } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
+import { CreateButton } from "@/components/create-button";
 import { PodSessionProvider, usePodSessionState } from "@/lib/session/pod-session";
 import { AppFrame, AppHeading, AppSessionGuard } from "@/shell/app-frame";
 import { useConnectionState } from "@/shell/sync/connection-state";
@@ -33,6 +34,7 @@ import { TripList } from "./trip-list";
 import { TripPage } from "./trip-page";
 import "./trips.css";
 
+const viewIcons = { upcoming: CalendarDays, past: History, archive: Archive };
 /** The time, kept fresh so that "next" and "in 3 days" stay true on a page left open. */
 function useNow(): Date {
   const [now, setNow] = useState(() => new Date());
@@ -56,7 +58,7 @@ const empty = {
   archive: { title: "Nothing archived", body: "Trips you archive are kept here, out of the way." },
 };
 function Workspace() {
-  const { trips, reservations, store, state, saving, error, session, notice } = useTrips();
+  const { trips, reservations, store, state, saving, error, notice } = useTrips();
   const router = useRouter();
   const params = useSearchParams();
   const now = useNow();
@@ -107,27 +109,35 @@ function Workspace() {
   );
   const tabs = (className: string) => (
     <nav aria-label="Trips views" className={className}>
-      {views.map((value) => (
-        <Button key={value} asChild variant={!param && view === value ? "secondary" : "ghost"}>
-          <Link href={viewHref(value)} aria-current={!param && view === value ? "page" : undefined}>
+      {views.map((value) => {
+        const Icon = viewIcons[value];
+        return (
+          <Link
+            key={value}
+            href={viewHref(value)}
+            aria-current={!param && view === value ? "page" : undefined}
+          >
+            <Icon size={18} aria-hidden="true" />
             {viewLabels[value]}
           </Link>
-        </Button>
-      ))}
+        );
+      })}
     </nav>
   );
+  const create = () => setEditing("new");
   return (
     <AppFrame
       app="trips"
       sidebar={
         <div className="tr-sidebar">
+          <CreateButton label="New trip" place="sidebar" onClick={create} />
           {tabs("tr-views")}
-          {session.mode === "demo" && <p>Sample trips, made up for the demo.</p>}
         </div>
       }
       actions={
         trip ? undefined : (
-          <Button onClick={() => setEditing("new")}>
+          // For the widths between: no docked sidebar, and no floating button either.
+          <Button className="tr-new suite-in-sidebar" onClick={create}>
             <Plus size={16} aria-hidden="true" />
             New trip
           </Button>
@@ -162,7 +172,7 @@ function Workspace() {
             now={now}
             add={addMenu}
             edit={() => setEditing("current")}
-            leave={() => router.replace("/trips")}
+            leave={(list) => router.replace(list)}
           />
         ) : param ? (
           <>
@@ -198,7 +208,7 @@ function Workspace() {
                 headingLevel={2}
                 {...empty[view]}
                 {...(view === "upcoming" && {
-                  primaryAction: <Button onClick={() => setEditing("new")}>Create a trip</Button>,
+                  primaryAction: <Button onClick={create}>Create a trip</Button>,
                   secondaryAction: (
                     <Button variant="outline" onClick={() => setImporting({})}>
                       Use a confirmation
@@ -213,6 +223,9 @@ function Workspace() {
           {saving ? "Saving to your pod…" : (error ?? "")}
         </p>
       </div>
+      {!param && !editing && !importing && (
+        <CreateButton label="New trip" place="phone" onClick={create} />
+      )}
       {editing && (
         <TripEditor
           trip={editing === "current" ? trip : undefined}

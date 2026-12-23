@@ -139,6 +139,43 @@ describe("changing a booking the person added", () => {
     await expect(store.updateReservation(added, input)).rejects.toThrow("version");
   });
 });
+describe("bookings in use", () => {
+  it("reads the trips again, so it sees what another tab put there", async () => {
+    const { store } = await fixture();
+    const [one, two] = [await store.addReservation(input), await store.addReservation(input)];
+    await store.saveTrip({ ...trip, reservations: [one.id] });
+    expect(await store.bookingsInUse()).toEqual({ ids: new Set([one.id]), complete: true });
+    await store.saveTrip({ ...trip, id: "pending:two", reservations: [two.id] });
+    expect((await store.bookingsInUse()).ids).toEqual(new Set([one.id, two.id]));
+  });
+  it("says when a trip or the list could not be read, but not for one just deleted", async () => {
+    const { store, storage, original } = await fixture();
+    const booking = await store.addReservation(input);
+    await store.saveTrip({ ...trip, reservations: [booking.id] });
+    const nothing = new Set();
+    storage.read = async () => {
+      throw refused(503);
+    };
+    expect(await store.bookingsInUse()).toEqual({ ids: nothing, complete: false });
+    storage.read = async (url) => {
+      throw new StorageError("not-found", { status: 404, method: "GET", url });
+    };
+    expect(await store.bookingsInUse()).toEqual({ ids: nothing, complete: true });
+    storage.read = original.read;
+    storage.list = async () => {
+      throw refused(503);
+    };
+    expect(await store.bookingsInUse()).toEqual({ ids: nothing, complete: false });
+  });
+  it("ignores a document in the folder that isn't a trip", async () => {
+    const { store, original } = await fixture();
+    await original.create(`${root}trips/`, "<#a> <#b> <#c> .", {
+      name: "stray",
+      contentType: "text/turtle",
+    });
+    expect(await store.bookingsInUse()).toEqual({ ids: new Set(), complete: true });
+  });
+});
 describe("deleting a trip", () => {
   it("deletes the trip's document at the version shown and leaves its bookings", async () => {
     const { store } = await fixture();

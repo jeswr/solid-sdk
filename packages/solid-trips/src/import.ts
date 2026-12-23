@@ -18,6 +18,22 @@ export interface MarkupNode {
 export const MAX_IMPORTED = 100;
 const MAX_FIELD = 500;
 const MAX_TEXT = 100_000;
+/** Of each calendar event's description, since one file can hold many. */
+const MAX_DESCRIPTION = 10_000;
+/**
+ * Up to a few capitalised words in a row. The text comes from strangers, so a word is only tried
+ * from its first letter and has a longest length: a long run of capitals would otherwise be read
+ * again from every letter in it, which takes minutes.
+ */
+const words = (marks: string, before: string, after: string, most: number) =>
+  `(?:${before}\\p{Lu}[\\p{L}${marks}-]{0,40}${after}){1,${most}}`;
+const PLACE = `\\p{Lu}[\\p{L}'’.-]{0,40}(?:${words("'’.", " ", "", 3)})?`;
+const ROUTE_WORDS = new RegExp(`\\b[Ff]rom:? (${PLACE})\\s+[Tt]o:? (${PLACE})`, "u");
+const ROUTE_ARROW = new RegExp(`(?<!\\p{L})(${PLACE}) ?(?:→|->) ?(${PLACE})`, "u");
+const HOTEL = new RegExp(
+  `(?<!\\p{L})(?:(?:Hotel|Hostel|Casa|Villa)${words("'’&", " ", "", 4)}|${words("'’&", "", " ", 4)}(?:Hotel|Hostel|Inn|Apartments|Resort|Lodge|Guest ?[Hh]ouse|B&B))`,
+  "u",
+);
 
 const clean = (value: string | undefined): string | undefined =>
   value?.replace(/\s+/g, " ").trim().slice(0, MAX_FIELD) || undefined;
@@ -178,8 +194,11 @@ function day(year: number, month: number, date: number): string | undefined {
 /** Dates in the order they appear. One without a year is its next occurrence after `today`. */
 function dates(source: string, today: string): Found[] {
   const found: Found[] = [];
+  const starts = new Set<number>();
   const add = (at: number, value: string | undefined) => {
-    if (value) found.push({ at, value });
+    if (!value) return;
+    found.push({ at, value });
+    starts.add(at);
   };
   const month = (name: string) => MONTHS.indexOf(name.slice(0, 3).toLowerCase()) + 1;
   const year = (value: string | undefined, monthOf: number, date: number) => {
@@ -202,7 +221,8 @@ function dates(source: string, today: string): Found[] {
     new RegExp(`\\b${MONTH}\\.? (\\d{1,2})(?:st|nd|rd|th)?\\b(?!:)(?:,? (20\\d{2})\\b)?`, "gi"),
   )) {
     // "8 January 2027" also contains "January 20"; the longer reading above has it already.
-    if (found.some((other) => m.index > other.at && m.index - other.at < 12)) continue;
+    if (Array.from({ length: 11 }, (_, back) => m.index - 1 - back).some((at) => starts.has(at)))
+      continue;
     const at = month(m[1] as string);
     add(m.index, day(year(m[3], at, Number(m[2])), at, Number(m[2])));
   }
@@ -244,7 +264,7 @@ const SIGNS: [ReservationKind, RegExp][] = [
   ],
   [
     "FoodEstablishmentReservation",
-    /\b(?:restaurant|table (?:for|reservation|booking)|dinner|lunch|brunch|bistro|party of)\b/gi,
+    /\b(?:restaurant|table (?:for|at|is|reservation|booking|booked)|dinner|lunch|brunch|bistro|party of)\b/gi,
   ],
   [
     "RentalCarReservation",
@@ -278,6 +298,18 @@ const NOT_AIRLINES = new Set(
   "AM PM NO ID ON AT TO IN BY OR OF IS IT AS WE MY GB US EU UK HR".split(" "),
 );
 
+/** The booking reference: a code after a word that announces one. */
+function reference(source: string): string | undefined {
+  for (const m of source.matchAll(
+    /\b(?:booking|confirmation|reservation|reference|record locator|pnr|ref)\b[ ]?(?:(?:reference|number|code|no\.?|ref\.?|id)\b\.?)?(?: is)?[ :#\n]{1,4}([A-Z\d][A-Z\d-]{3,19})\b/gi,
+  )) {
+    const code = m[1] as string;
+    // The pattern ignores case, so an ordinary word has to be told apart from a code.
+    if (code !== code.toUpperCase() || (!/\d/.test(code) && !/^[A-Z]{5,8}$/.test(code))) continue;
+    if (!/^\d{4}-\d{2}/.test(code)) return code;
+  }
+  return undefined;
+}
 export interface ReadTextOptions {
   /** The person's own calendar day, for dates written without a year. */
   today: string;
@@ -291,10 +323,12 @@ export function bookingFromText(
   { today }: ReadTextOptions,
 ): ReservationInput | undefined {
   const source = raw.slice(0, MAX_TEXT).replace(/[^\S\n]+/g, " ");
+  const reservationNumber = reference(source);
   const flight =
     /\bflight(?: ?(?:number|no\.?|#))?[: ]+([A-Z][A-Z\d]|\d[A-Z]) ?(\d{1,4})\b/i.exec(source) ??
     [...source.matchAll(/\b([A-Z]{2}|[A-Z]\d|\d[A-Z]) ?(\d{2,4})\b/g)].find(
-      (m) => !NOT_AIRLINES.has(m[1] as string),
+      // "Booking reference: TB9912" looks like a flight number too.
+      (m) => !NOT_AIRLINES.has(m[1] as string) && !reservationNumber?.startsWith(`${m[1]}${m[2]}`),
     );
   const scores = SIGNS.map(([kind, signs]) => ({ kind, score: source.match(signs)?.length ?? 0 }));
   const best = scores.reduce((top, next) => (next.score > top.score ? next : top));
@@ -304,17 +338,7 @@ export function bookingFromText(
       ? "FlightReservation"
       : "EventReservation";
   const booking: ReservationInput = { kind };
-
-  for (const m of source.matchAll(
-    /\b(?:booking|confirmation|reservation|reference|record locator|pnr|ref)\b[ ]?(?:(?:reference|number|code|no\.?|ref\.?|id)\b\.?)?(?: is)?[ :#\n]{1,4}([A-Z\d][A-Z\d-]{3,19})\b/gi,
-  )) {
-    const code = m[1] as string;
-    // The pattern ignores case, so an ordinary word has to be told apart from a code.
-    if (code !== code.toUpperCase() || (!/\d/.test(code) && !/^[A-Z]{5,8}$/.test(code))) continue;
-    if (/^\d{4}-\d{2}/.test(code)) continue;
-    booking.reservationNumber = code;
-    break;
-  }
+  if (reservationNumber) booking.reservationNumber = reservationNumber;
   if (kind === "FlightReservation") {
     if (flight) booking.number = `${flight[1]}${flight[2]}`.toUpperCase();
     // Codes in brackets are surest, then two joined by an arrow or a dash, then any known ones.
@@ -339,22 +363,14 @@ export function bookingFromText(
     ["TrainReservation", "BusReservation", "FlightReservation"].includes(kind) &&
     !booking.fromCode
   ) {
-    const word = "\\p{Lu}[\\p{L}'’.-]*(?: \\p{Lu}[\\p{L}'’.-]*){0,3}";
-    const route =
-      new RegExp(`\\b[Ff]rom:? (${word})\\s+[Tt]o:? (${word})`, "u").exec(source) ??
-      new RegExp(`(${word}) ?(?:→|->) ?(${word})`, "u").exec(source);
+    const route = ROUTE_WORDS.exec(source) ?? ROUTE_ARROW.exec(source);
     if (route) {
       booking.from = route[1];
       booking.to = route[2];
     }
   }
   if (kind === "LodgingReservation") {
-    const words = "(?:\\p{Lu}[\\p{L}'’&-]* ){1,4}";
-    const hotel = new RegExp(
-      `\\b(?:(?:Hotel|Hostel|Casa|Villa)(?: \\p{Lu}[\\p{L}'’&-]*){1,4}|${words}(?:Hotel|Hostel|Inn|Apartments|Resort|Lodge|Guest ?[Hh]ouse|B&B))`,
-      "u",
-    ).exec(source);
-    booking.title = clean(hotel?.[0]);
+    booking.title = clean(HOTEL.exec(source)?.[0]);
   }
   const allDates = dates(source, today);
   const allTimes = times(source);
@@ -409,7 +425,12 @@ export function bookingFromEvent(
   options: ReadTextOptions & { zone: string },
 ): ReservationInput {
   // Its own date stands last, so that there is always enough to say what sort of booking it is.
-  const words = [event.name, event.location, event.description, event.start.slice(0, 10)]
+  const words = [
+    clean(event.name),
+    clean(event.location),
+    event.description?.slice(0, MAX_DESCRIPTION),
+    event.start.slice(0, 10),
+  ]
     .filter(Boolean)
     .join("\n");
   const read = bookingFromText(words, options);
