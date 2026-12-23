@@ -1,0 +1,233 @@
+@prefix chat: <https://jeswr.org/ns/profiles/chat#> .
+@prefix dcterms: <http://purl.org/dc/terms/> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix prov: <http://www.w3.org/ns/prov#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix sdo: <http://schema.org/> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+@prefix vann: <http://purl.org/vocab/vann/> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+#################################################################
+### Ontology
+#################################################################
+
+<https://jeswr.org/ns/profiles/chat> a owl:Ontology ;
+    owl:versionIRI <https://jeswr.org/ns/profiles/chat/0.1.0> ;
+    owl:versionInfo "0.1.0" ;
+    dcterms:title "Chat messages and conversations"@en ;
+    dcterms:description "Chat messages and stored conversations kept in Solid pods, in a form that different chat apps can share. A message can also be a task given to someone. The terms come from ActivityStreams, Dublin Core, schema.org, PROV and the Workflow vocabulary. This says which of them a file that follows this profile has, and in what form. Its rules are meant only for files that follow this profile, so do not use it to reason over other data."@en ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:bibliographicCitation "Chat messages and conversations. Version 0.1.0. https://jeswr.org/ns/profiles/chat" ;
+    dcterms:issued "2026-12-23"^^xsd:date ;
+    dcterms:license <https://creativecommons.org/licenses/by/4.0/> ;
+    dcterms:modified "2026-12-23"^^xsd:date ;
+    vann:preferredNamespacePrefix "chat" ;
+    vann:preferredNamespaceUri "https://jeswr.org/ns/profiles/chat#"^^xsd:anyURI .
+
+#################################################################
+### Classes
+#################################################################
+
+<https://www.w3.org/ns/activitystreams#Collection> a owl:Class ;
+    rdfs:label "Collection"@en ;
+    rdfs:subClassOf [ a owl:Restriction ;
+            owl:onProperty dcterms:identifier ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://www.w3.org/ns/activitystreams#name> ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:identifier ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://www.w3.org/ns/activitystreams#name> ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] .
+
+<https://www.w3.org/ns/activitystreams#Note> a owl:Class ;
+    rdfs:label "Note"@en ;
+    rdfs:subClassOf [ a owl:Restriction ;
+            owl:onProperty sdo:dateDeleted ;
+            owl:allValuesFrom xsd:dateTime ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://www.w3.org/ns/activitystreams#published> ;
+            owl:allValuesFrom xsd:dateTime ] ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:identifier ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:title ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://www.w3.org/ns/activitystreams#content> ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://www.w3.org/ns/activitystreams#mediaType> ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:isReplacedBy ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <http://www.w3.org/2005/01/wf/flow#assignee> ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty prov:wasAttributedTo ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty prov:wasDerivedFrom ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty prov:wasGeneratedBy ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://www.w3.org/ns/activitystreams#attributedTo> ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://www.w3.org/ns/activitystreams#context> ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://www.w3.org/ns/activitystreams#inReplyTo> ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:type ;
+            owl:allValuesFrom chat:MessageRole ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://www.w3.org/ns/activitystreams#content> ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://www.w3.org/ns/activitystreams#published> ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:identifier ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:isReplacedBy ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:title ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:type ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:dateDeleted ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <http://www.w3.org/2005/01/wf/flow#assignee> ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty prov:wasAttributedTo ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty prov:wasDerivedFrom ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty prov:wasGeneratedBy ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://www.w3.org/ns/activitystreams#attributedTo> ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://www.w3.org/ns/activitystreams#context> ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://www.w3.org/ns/activitystreams#inReplyTo> ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://www.w3.org/ns/activitystreams#mediaType> ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] .
+
+#################################################################
+### Object properties
+#################################################################
+
+dcterms:isReplacedBy a owl:ObjectProperty ;
+    rdfs:label "is replaced by"@en .
+
+<http://www.w3.org/2005/01/wf/flow#assignee> a owl:ObjectProperty ;
+    rdfs:label "assignee"@en .
+
+prov:wasAttributedTo a owl:ObjectProperty ;
+    rdfs:label "was attributed to"@en .
+
+prov:wasDerivedFrom a owl:ObjectProperty ;
+    rdfs:label "was derived from"@en .
+
+prov:wasGeneratedBy a owl:ObjectProperty ;
+    rdfs:label "was generated by"@en .
+
+<https://www.w3.org/ns/activitystreams#attributedTo> a owl:ObjectProperty ;
+    rdfs:label "attributed to"@en .
+
+<https://www.w3.org/ns/activitystreams#context> a owl:ObjectProperty ;
+    rdfs:label "context"@en .
+
+<https://www.w3.org/ns/activitystreams#inReplyTo> a owl:ObjectProperty ;
+    rdfs:label "in reply to"@en .
+
+#################################################################
+### Datatype properties
+#################################################################
+
+dcterms:identifier a owl:DatatypeProperty ;
+    rdfs:label "identifier"@en .
+
+dcterms:title a owl:DatatypeProperty ;
+    rdfs:label "title"@en .
+
+dcterms:type a owl:DatatypeProperty ;
+    rdfs:label "type"@en .
+
+sdo:dateDeleted a owl:DatatypeProperty ;
+    rdfs:label "date deleted"@en .
+
+<https://www.w3.org/ns/activitystreams#content> a owl:DatatypeProperty ;
+    rdfs:label "content"@en .
+
+<https://www.w3.org/ns/activitystreams#mediaType> a owl:DatatypeProperty ;
+    rdfs:label "media type"@en .
+
+<https://www.w3.org/ns/activitystreams#name> a owl:DatatypeProperty ;
+    rdfs:label "name"@en .
+
+<https://www.w3.org/ns/activitystreams#published> a owl:DatatypeProperty ;
+    rdfs:label "published"@en .
+
+#################################################################
+### Annotation properties
+#################################################################
+
+dcterms:bibliographicCitation a owl:AnnotationProperty .
+
+dcterms:created a owl:AnnotationProperty .
+
+dcterms:creator a owl:AnnotationProperty .
+
+dcterms:description a owl:AnnotationProperty .
+
+dcterms:issued a owl:AnnotationProperty .
+
+dcterms:license a owl:AnnotationProperty .
+
+dcterms:modified a owl:AnnotationProperty .
+
+dcterms:provenance a owl:AnnotationProperty .
+
+vann:preferredNamespacePrefix a owl:AnnotationProperty .
+
+vann:preferredNamespaceUri a owl:AnnotationProperty .
+
+skos:definition a owl:AnnotationProperty .
+
+#################################################################
+### Datatypes
+#################################################################
+
+chat:MessageRole a rdfs:Datatype ;
+    rdfs:label "message role"@en ;
+    skos:definition "Who a message in a conversation with an assistant comes from: the system, the user, the assistant or a tool."@en ;
+    owl:equivalentClass [ a rdfs:Datatype ;
+            owl:oneOf ( "system" "user" "assistant" "tool" ) ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/chat> ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:provenance "chat-messages-and-conversations#1" .

@@ -5,10 +5,24 @@
 Generated personal media records for films, television, books and games. Separate from
 `solid-listening` (scrobbles) and any music-library model. The Suite `/media` app is its first consumer.
 
-`codegen/media.ontology.ttl` projects the canonical federation media sector's
-`https://jeswr.org/ns/sectors/media#CreativeWork`, rooted in the suite core. The profile
-starts with the sector's `CreativeWorkShape` singleton `dct:title` constraint, narrows it
-to a nonblank title and documents all omitted advisory/music/playback constraints in its header.
+The model is a release of the Media log ontology made in
+[Concord](https://github.com/standards-concord/standards-concord), copied into `codegen/concord/` and
+pinned in `codegen/concord.json` through
+[`@jeswr/concord-models`](../../tools/concord-models/README.md). It
+describes works with the canonical federation media sector's
+`https://jeswr.org/ns/sectors/media#CreativeWork`, rooted in the suite core.
+
+What it narrows or leaves out, compared with the sector's `CreativeWorkShape`:
+
+- The single `dct:title` has to be nonblank. `dct:issued` is a year, not a full date.
+- `performedByArtist`, `hasLicense` and `durationSeconds` are left out, as are all playback, music,
+  account and licence shapes. This is a tracker that shows credits, not an artist or licence graph.
+- A log entry is a `core:Record` about a work, not a consumption activity, so it uses `core:about`
+  rather than `media:consumedWork`. Progress is an absolute page or episode count, because the total
+  is not known.
+- Work kinds may also be read at their `https://schema.org/` addresses. Writes use `http://`.
+- The generator doesn't admit `sh:maxLength`: `src/model.ts` caps titles, credits and source labels at
+  500 characters and reviews at 20,000.
 
 The generated `MediaLog` composite spans one `log:LogEntry` (`#it`) and one
 `media:CreativeWork` (`#work`) joined by `core:about`, with optional singleton `schema:Review`
@@ -134,7 +148,8 @@ The flat projection reserves link names (`review`), so the generated body field 
 the facade preserves the public `review` property. IRI enums are supported: the shelf remains a
 literal enum because it describes a Record, not an Action. `core:about` stays the work link because
 `media:consumedWork` has ListeningActivity domain. Absolute pages/episodes cannot become
-`media:completionFraction` without a known total. Borrowed terms are not re-declared in the ontology.
+`media:completionFraction` without a known total. The ontology declares the
+borrowed terms it uses at their own addresses and limits them only on this model's classes.
 No generator/runtime files or hand-written RDF accessor classes were added.
 
 Run `pnpm run codegen --update-lock` after reviewing input changes, then the package tests.

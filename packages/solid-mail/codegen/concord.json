@@ -1,0 +1,46 @@
+{
+  "fields": {
+    "http://schema.org/EmailMessage": {
+      "http://schema.org/headline": "subjectLine",
+      "http://schema.org/text": "body",
+      "http://schema.org/articleBody": "bodyHtml",
+      "http://schema.org/sender": "sender",
+      "http://schema.org/toRecipient": "to",
+      "http://schema.org/ccRecipient": "cc",
+      "http://schema.org/bccRecipient": "bcc",
+      "http://schema.org/dateSent": "dateSent",
+      "http://schema.org/dateReceived": "dateReceived",
+      "http://schema.org/dateRead": "dateRead",
+      "http://schema.org/isPartOf": "partOfThread",
+      "http://schema.org/replyToUrl": "inReplyTo",
+      "http://schema.org/encoding": "encoding",
+      "http://schema.org/identifier": "identifier",
+      "http://rdfs.org/sioc/ns#has_container": "folderIris",
+      "http://schema.org/messageAttachment": "attachments"
+    },
+    "http://schema.org/Conversation": {
+      "http://purl.org/dc/terms/title": "title",
+      "http://purl.org/dc/terms/created": "created",
+      "http://purl.org/dc/terms/modified": "modified",
+      "http://schema.org/hasPart": "messageIris"
+    },
+    "http://schema.org/Collection": {
+      "http://purl.org/dc/terms/title": "title",
+      "http://purl.org/dc/terms/modified": "modified",
+      "http://schema.org/hasPart": "messageIris"
+    },
+    "http://schema.org/MediaObject": {
+      "http://schema.org/contentSize": "size",
+      "http://schema.org/name": "name",
+      "http://schema.org/encodingFormat": "contentType"
+    }
+  },
+  "release": {
+    "ontology": "https://jeswr.org/ns/profiles/mail",
+    "version": "0.1.0",
+    "sha256": {
+      "ontology.ttl": "ded144ce52cf7c9085981c769f3b4b1c6e2e69cc9acc970e32101a7ba45784a6",
+      "ontology.shacl.ttl": "2b937b964577c838a9987cf8ccb15d7cb58e009956553b9458d52be2bc756ae0"
+    }
+  }
+}

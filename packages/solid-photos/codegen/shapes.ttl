@@ -1,0 +1,466 @@
+# Made by @jeswr/concord-models from https://jeswr.org/ns/profiles/photos 0.1.0 and concord.json. Do not edit.
+@prefix sh: <http://www.w3.org/ns/shacl#>.
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#>.
+@prefix schema: <http://schema.org/>.
+
+<https://jeswr.org/ns/profiles/photos/shapes#PointShape> a sh:NodeShape;
+    sh:targetClass <http://www.w3.org/2003/01/geo/wgs84_pos#Point>;
+    sh:property [
+  sh:name "lat";
+  sh:datatype xsd:double;
+  sh:maxCount 1;
+  sh:path <http://www.w3.org/2003/01/geo/wgs84_pos#lat>;
+  sh:severity sh:Info
+], [
+  sh:name "long";
+  sh:datatype xsd:double;
+  sh:maxCount 1;
+  sh:path <http://www.w3.org/2003/01/geo/wgs84_pos#long>;
+  sh:severity sh:Info
+].
+<https://jeswr.org/ns/profiles/photos/shapes#EntityShape> a sh:NodeShape;
+    sh:targetClass <http://www.w3.org/ns/prov#Entity>;
+    sh:property [
+  sh:name "trashedAt";
+  sh:maxCount 1;
+  sh:path <http://www.w3.org/ns/prov#invalidatedAtTime>;
+  sh:datatype xsd:dateTime;
+  sh:severity sh:Info
+], [
+  sh:name "actor";
+  sh:maxCount 1;
+  sh:path <http://www.w3.org/ns/prov#wasAttributedTo>;
+  sh:nodeKind sh:IRI;
+  sh:severity sh:Info
+], [
+  sh:name "originalUrl";
+  sh:maxCount 1;
+  sh:path <http://www.w3.org/ns/prov#wasDerivedFrom>;
+  sh:nodeKind sh:IRI;
+  sh:severity sh:Info
+], [
+  sh:name "restoreActivity";
+  sh:maxCount 1;
+  sh:path <http://www.w3.org/ns/prov#wasGeneratedBy>;
+  sh:nodeKind sh:IRI;
+  sh:severity sh:Info
+], [
+  sh:name "state";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path <https://schema.org/creativeWorkStatus>;
+  sh:severity sh:Info
+].
+<https://jeswr.org/ns/profiles/photos/shapes#ImageGalleryShape> a sh:NodeShape;
+    sh:targetClass <https://schema.org/ImageGallery>;
+    sh:property [
+  sh:name "dateCreated";
+  sh:maxCount 1;
+  sh:path <https://schema.org/dateCreated>;
+  sh:datatype xsd:dateTime;
+  sh:severity sh:Info
+], [
+  sh:name "description";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path <https://schema.org/description>;
+  sh:severity sh:Info
+], [
+  sh:name "legacyMembers";
+  sh:path <https://schema.org/hasPart>;
+  sh:nodeKind sh:IRI;
+  sh:severity sh:Info
+], [
+  sh:name "coverUrl";
+  sh:maxCount 1;
+  sh:path <https://schema.org/image>;
+  sh:nodeKind sh:IRI;
+  sh:severity sh:Info
+], [
+  sh:name "name";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path <https://schema.org/name>;
+  sh:severity sh:Info
+].
+<https://jeswr.org/ns/profiles/photos/shapes#ImageObjectShape> a sh:NodeShape;
+    sh:targetClass <https://schema.org/ImageObject>;
+    sh:property [
+  sh:name "created";
+  sh:maxCount 1;
+  sh:path <http://purl.org/dc/terms/created>;
+  sh:datatype xsd:dateTime;
+  sh:severity sh:Info
+], [
+  sh:name "modified";
+  sh:maxCount 1;
+  sh:path <http://purl.org/dc/terms/modified>;
+  sh:datatype xsd:dateTime;
+  sh:severity sh:Info
+], [
+  sh:name "exifExposureTime";
+  sh:datatype xsd:double;
+  sh:maxCount 1;
+  sh:path <http://www.w3.org/2003/12/exif/ns#exposureTime>;
+  sh:severity sh:Info
+], [
+  sh:name "exifFNumber";
+  sh:datatype xsd:double;
+  sh:maxCount 1;
+  sh:path <http://www.w3.org/2003/12/exif/ns#fNumber>;
+  sh:severity sh:Info
+], [
+  sh:name "exifFocalLength";
+  sh:datatype xsd:double;
+  sh:maxCount 1;
+  sh:path <http://www.w3.org/2003/12/exif/ns#focalLength>;
+  sh:severity sh:Info
+], [
+  sh:name "exifIso";
+  sh:maxCount 1;
+  sh:path <http://www.w3.org/2003/12/exif/ns#isoSpeedRatings>;
+  sh:datatype xsd:integer;
+  sh:severity sh:Info
+], [
+  sh:name "exifLensModel";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path <http://www.w3.org/2003/12/exif/ns#lensModel>;
+  sh:severity sh:Info
+], [
+  sh:name "exifMake";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path <http://www.w3.org/2003/12/exif/ns#make>;
+  sh:severity sh:Info
+], [
+  sh:name "exifModel";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path <http://www.w3.org/2003/12/exif/ns#model>;
+  sh:severity sh:Info
+], [
+  sh:name "exifOrientation";
+  sh:maxCount 1;
+  sh:path <http://www.w3.org/2003/12/exif/ns#orientation>;
+  sh:datatype xsd:integer;
+  sh:severity sh:Info
+], [
+  sh:name "restoreActivity";
+  sh:maxCount 1;
+  sh:path <http://www.w3.org/ns/prov#wasGeneratedBy>;
+  sh:nodeKind sh:IRI;
+  sh:severity sh:Info
+], [
+  sh:name "contentUrl";
+  sh:maxCount 1;
+  sh:path <https://schema.org/contentUrl>;
+  sh:nodeKind sh:IRI;
+  sh:severity sh:Info
+], [
+  sh:name "dateCreated";
+  sh:maxCount 1;
+  sh:path <https://schema.org/dateCreated>;
+  sh:datatype xsd:dateTime;
+  sh:severity sh:Info
+], [
+  sh:name "description";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path <https://schema.org/description>;
+  sh:severity sh:Info
+], [
+  sh:name "duration";
+  sh:maxCount 1;
+  sh:path <https://schema.org/duration>;
+  sh:datatype xsd:duration;
+  sh:severity sh:Info
+], [
+  sh:name "height";
+  sh:maxCount 1;
+  sh:path <https://schema.org/height>;
+  sh:datatype xsd:integer;
+  sh:severity sh:Info
+], [
+  sh:name "keywords";
+  sh:datatype xsd:string;
+  sh:path <https://schema.org/keywords>;
+  sh:severity sh:Info
+], [
+  sh:name "name";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path <https://schema.org/name>;
+  sh:severity sh:Info
+], [
+  sh:name "thumbnailUrl";
+  sh:maxCount 1;
+  sh:path <https://schema.org/thumbnailUrl>;
+  sh:nodeKind sh:IRI;
+  sh:severity sh:Info
+], [
+  sh:name "width";
+  sh:maxCount 1;
+  sh:path <https://schema.org/width>;
+  sh:datatype xsd:integer;
+  sh:severity sh:Info
+].
+<https://jeswr.org/ns/profiles/photos/shapes#ListItemShape> a sh:NodeShape;
+    sh:targetClass <https://schema.org/ListItem>;
+    sh:property [
+  sh:name "item";
+  sh:maxCount 1;
+  sh:path <https://schema.org/item>;
+  sh:nodeKind sh:IRI;
+  sh:severity sh:Info
+], [
+  sh:name "position";
+  sh:maxCount 1;
+  sh:path <https://schema.org/position>;
+  sh:datatype xsd:integer;
+  sh:severity sh:Info
+].
+<https://jeswr.org/ns/profiles/photos/shapes#PhotographShape> a sh:NodeShape;
+    sh:targetClass <https://schema.org/Photograph>;
+    sh:property [
+  sh:name "created";
+  sh:maxCount 1;
+  sh:path <http://purl.org/dc/terms/created>;
+  sh:datatype xsd:dateTime;
+  sh:severity sh:Info
+], [
+  sh:name "modified";
+  sh:maxCount 1;
+  sh:path <http://purl.org/dc/terms/modified>;
+  sh:datatype xsd:dateTime;
+  sh:severity sh:Info
+], [
+  sh:name "exifExposureTime";
+  sh:datatype xsd:double;
+  sh:maxCount 1;
+  sh:path <http://www.w3.org/2003/12/exif/ns#exposureTime>;
+  sh:severity sh:Info
+], [
+  sh:name "exifFNumber";
+  sh:datatype xsd:double;
+  sh:maxCount 1;
+  sh:path <http://www.w3.org/2003/12/exif/ns#fNumber>;
+  sh:severity sh:Info
+], [
+  sh:name "exifFocalLength";
+  sh:datatype xsd:double;
+  sh:maxCount 1;
+  sh:path <http://www.w3.org/2003/12/exif/ns#focalLength>;
+  sh:severity sh:Info
+], [
+  sh:name "exifIso";
+  sh:maxCount 1;
+  sh:path <http://www.w3.org/2003/12/exif/ns#isoSpeedRatings>;
+  sh:datatype xsd:integer;
+  sh:severity sh:Info
+], [
+  sh:name "exifLensModel";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path <http://www.w3.org/2003/12/exif/ns#lensModel>;
+  sh:severity sh:Info
+], [
+  sh:name "exifMake";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path <http://www.w3.org/2003/12/exif/ns#make>;
+  sh:severity sh:Info
+], [
+  sh:name "exifModel";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path <http://www.w3.org/2003/12/exif/ns#model>;
+  sh:severity sh:Info
+], [
+  sh:name "exifOrientation";
+  sh:maxCount 1;
+  sh:path <http://www.w3.org/2003/12/exif/ns#orientation>;
+  sh:datatype xsd:integer;
+  sh:severity sh:Info
+], [
+  sh:name "restoreActivity";
+  sh:maxCount 1;
+  sh:path <http://www.w3.org/ns/prov#wasGeneratedBy>;
+  sh:nodeKind sh:IRI;
+  sh:severity sh:Info
+], [
+  sh:name "contentUrl";
+  sh:maxCount 1;
+  sh:path <https://schema.org/contentUrl>;
+  sh:nodeKind sh:IRI;
+  sh:severity sh:Info
+], [
+  sh:name "dateCreated";
+  sh:maxCount 1;
+  sh:path <https://schema.org/dateCreated>;
+  sh:datatype xsd:dateTime;
+  sh:severity sh:Info
+], [
+  sh:name "description";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path <https://schema.org/description>;
+  sh:severity sh:Info
+], [
+  sh:name "duration";
+  sh:maxCount 1;
+  sh:path <https://schema.org/duration>;
+  sh:datatype xsd:duration;
+  sh:severity sh:Info
+], [
+  sh:name "height";
+  sh:maxCount 1;
+  sh:path <https://schema.org/height>;
+  sh:datatype xsd:integer;
+  sh:severity sh:Info
+], [
+  sh:name "keywords";
+  sh:datatype xsd:string;
+  sh:path <https://schema.org/keywords>;
+  sh:severity sh:Info
+], [
+  sh:name "name";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path <https://schema.org/name>;
+  sh:severity sh:Info
+], [
+  sh:name "thumbnailUrl";
+  sh:maxCount 1;
+  sh:path <https://schema.org/thumbnailUrl>;
+  sh:nodeKind sh:IRI;
+  sh:severity sh:Info
+], [
+  sh:name "width";
+  sh:maxCount 1;
+  sh:path <https://schema.org/width>;
+  sh:datatype xsd:integer;
+  sh:severity sh:Info
+].
+<https://jeswr.org/ns/profiles/photos/shapes#VideoObjectShape> a sh:NodeShape;
+    sh:targetClass <https://schema.org/VideoObject>;
+    sh:property [
+  sh:name "created";
+  sh:maxCount 1;
+  sh:path <http://purl.org/dc/terms/created>;
+  sh:datatype xsd:dateTime;
+  sh:severity sh:Info
+], [
+  sh:name "modified";
+  sh:maxCount 1;
+  sh:path <http://purl.org/dc/terms/modified>;
+  sh:datatype xsd:dateTime;
+  sh:severity sh:Info
+], [
+  sh:name "exifExposureTime";
+  sh:datatype xsd:double;
+  sh:maxCount 1;
+  sh:path <http://www.w3.org/2003/12/exif/ns#exposureTime>;
+  sh:severity sh:Info
+], [
+  sh:name "exifFNumber";
+  sh:datatype xsd:double;
+  sh:maxCount 1;
+  sh:path <http://www.w3.org/2003/12/exif/ns#fNumber>;
+  sh:severity sh:Info
+], [
+  sh:name "exifFocalLength";
+  sh:datatype xsd:double;
+  sh:maxCount 1;
+  sh:path <http://www.w3.org/2003/12/exif/ns#focalLength>;
+  sh:severity sh:Info
+], [
+  sh:name "exifIso";
+  sh:maxCount 1;
+  sh:path <http://www.w3.org/2003/12/exif/ns#isoSpeedRatings>;
+  sh:datatype xsd:integer;
+  sh:severity sh:Info
+], [
+  sh:name "exifLensModel";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path <http://www.w3.org/2003/12/exif/ns#lensModel>;
+  sh:severity sh:Info
+], [
+  sh:name "exifMake";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path <http://www.w3.org/2003/12/exif/ns#make>;
+  sh:severity sh:Info
+], [
+  sh:name "exifModel";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path <http://www.w3.org/2003/12/exif/ns#model>;
+  sh:severity sh:Info
+], [
+  sh:name "exifOrientation";
+  sh:maxCount 1;
+  sh:path <http://www.w3.org/2003/12/exif/ns#orientation>;
+  sh:datatype xsd:integer;
+  sh:severity sh:Info
+], [
+  sh:name "restoreActivity";
+  sh:maxCount 1;
+  sh:path <http://www.w3.org/ns/prov#wasGeneratedBy>;
+  sh:nodeKind sh:IRI;
+  sh:severity sh:Info
+], [
+  sh:name "contentUrl";
+  sh:maxCount 1;
+  sh:path <https://schema.org/contentUrl>;
+  sh:nodeKind sh:IRI;
+  sh:severity sh:Info
+], [
+  sh:name "dateCreated";
+  sh:maxCount 1;
+  sh:path <https://schema.org/dateCreated>;
+  sh:datatype xsd:dateTime;
+  sh:severity sh:Info
+], [
+  sh:name "description";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path <https://schema.org/description>;
+  sh:severity sh:Info
+], [
+  sh:name "duration";
+  sh:maxCount 1;
+  sh:path <https://schema.org/duration>;
+  sh:datatype xsd:duration;
+  sh:severity sh:Info
+], [
+  sh:name "height";
+  sh:maxCount 1;
+  sh:path <https://schema.org/height>;
+  sh:datatype xsd:integer;
+  sh:severity sh:Info
+], [
+  sh:name "keywords";
+  sh:datatype xsd:string;
+  sh:path <https://schema.org/keywords>;
+  sh:severity sh:Info
+], [
+  sh:name "name";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path <https://schema.org/name>;
+  sh:severity sh:Info
+], [
+  sh:name "thumbnailUrl";
+  sh:maxCount 1;
+  sh:path <https://schema.org/thumbnailUrl>;
+  sh:nodeKind sh:IRI;
+  sh:severity sh:Info
+], [
+  sh:name "width";
+  sh:maxCount 1;
+  sh:path <https://schema.org/width>;
+  sh:datatype xsd:integer;
+  sh:severity sh:Info
+].

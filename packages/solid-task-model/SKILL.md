@@ -7,10 +7,11 @@ description: Use when reading or writing shared wf:Task data, regenerating the T
 
 # Shared Task model
 
-Task is generated from `codegen/task.ontology.ttl`, `codegen/task.shapes.ttl` and
+Task is generated from a Concord release pinned in `codegen/concord.json` and from
 `codegen/codegen.config.json` by `@jeswr/federation-codegen`, interpreted by
-`@jeswr/model-runtime`. Read both packages' local skills before changing the inputs or
-facade. `src/generated/` is generated output; never edit it or format it by hand.
+`@jeswr/model-runtime`. Change the model in Concord and pull the release. Read both packages'
+local skills before changing the config or facade. Never edit or format `src/generated/`,
+`codegen/concord/` or `codegen/shapes.ttl` by hand.
 Tracker and contacts remain hand-written; keep those models out of a Task-only change.
 
 The public `Task` class extends the generated wrapper. Its small facade in `src/task.ts`
@@ -19,7 +20,7 @@ keeps lifecycle state/timestamps and writes both `wf:description` and `dct:descr
 compatibility policies, including priority normalization and Store order. Keep all
 exports and standard vocabulary IRIs unchanged. `shapes/task.ttl` remains the published
 SHACL contract, separate from the generation profile; every narrowing/omission is listed
-in the profile header. No federation sector targets `wf:Task`; the scheduling sector
+in the README. No federation sector targets `wf:Task`; the scheduling sector
 uses a distinct model and must not remint this package's identifiers.
 
 Pod data is untrusted. `parseTask`/`parseTaskTtl` retain first-valid http(s) scalar reads,

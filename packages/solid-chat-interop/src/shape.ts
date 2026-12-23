@@ -3,7 +3,7 @@
 /**
  * Access to the published canonical chat-message SHACL shape (`shapes/message.shacl.ttl`).
  *
- * Generated scalar accessors use codegen/chat.shapes.ttl; the published shape
+ * Generated scalar accessors use codegen/shapes.ttl; the published shape
  * also retains the qualified task-state warning that closed admission cannot model.
  * The published shape lives in a single `.ttl` file at the package root (the human- and
  * tool-readable artifact `rdf-engine.validate` consumes directly, and the artifact
