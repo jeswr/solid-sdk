@@ -25,14 +25,18 @@ import {
   Import,
   MoreHorizontal,
   Pencil,
+  Plus,
   Search,
   StickyNote,
   Tag,
   Trash2,
 } from "lucide-react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useRef, useState } from "react";
 import { useRoutePathname } from "@/lib/route-params";
+import { CREATE_PARAM } from "@/shell/lib/registry";
+import { focusCapture } from "../state/focus-capture";
 import { useNotesContext } from "../state/notes-context";
 import { ConfirmDialog } from "./controls";
 import { ImageCleanup } from "./image-cleanup";
@@ -46,6 +50,7 @@ function LabelRow({ label }: { label: string }) {
   const [name, setName] = useState(label);
   const [busy, setBusy] = useState(false);
   const [merging, setMerging] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const edit = async (remove: boolean) => {
     setBusy(true);
     try {
@@ -95,7 +100,7 @@ function LabelRow({ label }: { label: string }) {
           label={`Delete label ${label}`}
           variant="ghost"
           disabled={busy}
-          onClick={() => void edit(true)}
+          onClick={() => setDeleting(true)}
         >
           <Trash2 size={16} aria-hidden="true" />
         </IconButton>
@@ -108,12 +113,21 @@ function LabelRow({ label }: { label: string }) {
           close={() => setMerging(false)}
         />
       )}
+      {deleting && (
+        <ConfirmDialog
+          title="Delete label"
+          description={`“${label}” is taken off every note that has it. The notes stay. This can't be undone.`}
+          confirm={() => edit(true)}
+          close={() => setDeleting(false)}
+        />
+      )}
     </>
   );
 }
 export function NotesSidebar() {
   const { labels, persistLabels } = useNotesContext();
   const pathname = useRoutePathname();
+  const router = useRouter();
   const [editing, setEditing] = useState(false);
   const [importing, setImporting] = useState(false);
   const more = useRef<HTMLButtonElement>(null);
@@ -146,6 +160,16 @@ export function NotesSidebar() {
   );
   return (
     <div className="notes-sidebar">
+      <Button
+        className="notes-sidebar-new"
+        onClick={() => {
+          if (document.querySelector(".notes-capture")) requestAnimationFrame(focusCapture);
+          else router.push(`/notes?${CREATE_PARAM}=note`);
+        }}
+      >
+        <Plus size={18} aria-hidden="true" />
+        New note
+      </Button>
       <nav aria-label="Notes folders">
         {place("/notes", "Notes", StickyNote)}
         {place("/notes/reminders", "Reminders", Bell)}

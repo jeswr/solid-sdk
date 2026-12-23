@@ -2,6 +2,8 @@
 "use client";
 import { toast } from "@jeswr/suite-ui";
 import type { StoredNote } from "../lib/model/store";
+import { noteText } from "../lib/model/text";
+import { captureTitle } from "../lib/ui/capture";
 import { useNotesContext } from "./notes-context";
 
 export type NoteMove = "archive" | "unarchive" | "trash" | "restore";
@@ -16,19 +18,25 @@ const inverse: Record<NoteMove, NoteMove> = {
   trash: "restore",
   restore: "trash",
 };
-const done: Record<NoteMove, (count: number) => string> = {
+const done: Record<NoteMove, (count: number, title: string) => string> = {
   archive: (count) => `${count === 1 ? "Note" : `${count} notes`} archived`,
   unarchive: (count) => `${count === 1 ? "Note" : `${count} notes`} moved out of Archive`,
-  trash: (count) => `${count === 1 ? "Note" : `${count} notes`} moved to Trash`,
+  trash: (count, title) => (count === 1 ? `Deleted '${title}'` : `Deleted ${count} notes`),
   restore: (count) => `${count === 1 ? "Note" : `${count} notes`} restored`,
 };
+
+/** What to call a note in a message: its title, or else the start of its text. */
+function noteName({ title, body }: StoredNote): string {
+  const text = title || (noteText(body).split("\n")[0] as string);
+  return captureTitle(text, 60) || "Untitled note";
+}
 
 /** Say what a move did, with an Undo that puts every note back where it was. */
 export function useMoveWithUndo() {
   const { move, attempt, mutations } = useNotesContext();
   const announce = (moved: readonly MovedNote[], action: NoteMove) => {
     if (!moved.length) return;
-    toast.success(done[action](moved.length), {
+    toast.success(done[action](moved.length, noteName((moved[0] as MovedNote).before)), {
       action: {
         label: "Undo",
         onClick: () => {

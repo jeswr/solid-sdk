@@ -1,16 +1,17 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 import { type ChecklistItem, parseQuickCapture } from "../capture";
+import { countsUp } from "./capture-text";
 import { levelRows } from "./task-tree";
 
 /** Fit the document's UTF-16 title limit without splitting a visible character. */
-export function captureTitle(line: string): string {
-  if (line.length <= 200) return line;
+export function captureTitle(line: string, limit = 200): string {
+  if (line.length <= limit) return line;
   let prefix = "";
   for (const { segment } of new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(
     line,
   )) {
-    if (prefix.length + segment.length > 199) break;
+    if (prefix.length + segment.length > limit - 1) break;
     prefix += segment;
   }
   const boundaries = [...prefix.matchAll(/\s+/gu)];
@@ -58,15 +59,17 @@ export interface CaptureImage {
 const ITEM = /^\s*(?:([-*•])|(\d{1,4})[.)]) (.*\S.*)$/;
 
 /**
- * Plain lines as paragraphs; runs of `- ` lines, or of numbered lines counting from 1, become the
- * lists they look like. "1984. A novel" on its own stays a line.
+ * Plain lines as paragraphs; runs of `- ` lines, or of numbered lines counting up from 1, become
+ * the lists they look like. "1984. A novel" on its own stays a line.
  */
 function linesHtml(lines: readonly string[]): string {
   let html = "";
   let open = "";
+  let count = 0;
   for (const line of lines) {
     const [, bullet, number, text = ""] = ITEM.exec(line) ?? [];
-    const list = bullet ? "ul" : number && (open === "ol" || number === "1") ? "ol" : "";
+    count = countsUp(Number(number ?? 0), count) ? Number(number) : 0;
+    const list = bullet ? "ul" : count ? "ol" : "";
     if (list !== open) html += `${open && `</${open}>`}${list && `<${list}>`}`;
     open = list;
     html += list ? `<li><p>${escapeHtml(text)}</p></li>` : `<p>${escapeHtml(line)}</p>`;
@@ -77,6 +80,24 @@ function linesHtml(lines: readonly string[]): string {
 const imagesHtml = (images: readonly CaptureImage[]) =>
   images.map(({ src, alt }) => `<img src="${escapeHtml(src)}" alt="${escapeHtml(alt)}">`).join("");
 
+/**
+ * What was typed as a title and lines of text. Without a title, a first line that can be one
+ * becomes the title and leaves the text, so nothing is said twice. A line that is too long, or
+ * that starts a list, stays in the text.
+ */
+function titleAndLines(title: string, lines: string[]): { title: string; lines: string[] } {
+  const given = title.trim();
+  if (given) {
+    const short = captureTitle(given);
+    return { title: short, lines: short === given ? lines : [given, ...lines] };
+  }
+  const first = lines[0]?.trim();
+  if (!first || captureTitle(first) !== first || !linesHtml([first]).startsWith("<p>"))
+    return { title: "", lines };
+  return { title: first, lines: lines.slice(1) };
+}
+
+/** Undefined when there is nothing to keep. Throws on checkbox markers it can't read. */
 export function captureToNote(
   title: string,
   text: string,
@@ -92,20 +113,34 @@ export function captureToNote(
       title: title.trim(),
       body: taskListHtml(items.filter((item) => item.text.trim())) + pictures,
     };
-  const parsed = parseQuickCapture(title.trim() ? `${title}\n${text}` : text);
-  // The list marker of a first line is not part of a name.
-  const derived = title.trim()
-    ? parsed.title
-    : captureTitle(parsed.title.replace(/^\s*(?:[-*•]|1[.)]) (?=.*\S)/, ""));
-  return {
-    title: derived,
-    body:
-      linesHtml(
-        (!title.trim() && parsed.title ? `${parsed.title}\n${parsed.body}` : parsed.body)
-          .split("\n")
-          .filter(Boolean),
-      ) +
-      taskListHtml(parsed.items) +
-      pictures,
-  };
+  // Ticked items of a list that became text can still be set in under others.
+  const flat = text.replace(/^[ \t]+(?=(?:- )?\[[ x]\] )/gm, "");
+  // Under a title of its own the first line is text like any other.
+  const parsed = flat.trim()
+    ? parseQuickCapture(title.trim() ? `\n${flat}` : flat)
+    : { title: "", body: "", items: [] };
+  const typed = `${parsed.title}\n${parsed.body}`.split("\n").filter((line) => line.trim());
+  const note = titleAndLines(title, typed);
+  return { title: note.title, body: linesHtml(note.lines) + taskListHtml(parsed.items) + pictures };
+}
+
+/** The same, for text that can no longer be corrected: what can't be read stays as typed. */
+export function recoveredNote(
+  title: string,
+  text: string,
+  items?: readonly ChecklistItem[],
+  images: readonly CaptureImage[] = [],
+) {
+  try {
+    return captureToNote(title, text, items, images);
+  } catch {
+    const note = titleAndLines(
+      title,
+      text.split(/\r?\n|\r/).filter((line) => line.trim()),
+    );
+    return {
+      title: note.title,
+      body: note.lines.map((line) => `<p>${escapeHtml(line)}</p>`).join("") + imagesHtml(images),
+    };
+  }
 }

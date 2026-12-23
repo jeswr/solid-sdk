@@ -5,6 +5,7 @@ import { useState } from "react";
 import { ShortcutHelpSheet } from "@/shell/shortcuts/help-sheet";
 import { useShortcut } from "@/shell/shortcuts/provider";
 import type { StoredNote } from "../lib/model/store";
+import { focusCapture } from "../state/focus-capture";
 import { useNotesContext } from "../state/notes-context";
 import type { useNotesSelection } from "../state/use-notes-selection";
 
@@ -118,7 +119,7 @@ export function NotesShortcuts({
     },
     {
       keys: "#",
-      label: "Move notes to trash",
+      label: "Delete notes",
       run: () => act(() => ({ type: "trash" })),
     },
     {
@@ -147,16 +148,8 @@ export function NotesShortcuts({
     {
       keys: "c",
       label: "New note",
-      run: () => {
-        const capture = document.querySelector(".notes-capture");
-        if (capture)
-          capture
-            .querySelector<HTMLElement>(
-              '[aria-label="Take a note"], [aria-label="Note title"], [aria-label="List item 1"], [aria-label="Note text"]',
-            )
-            ?.focus();
-        // Views without a capture bar (Archive, Trash, Search, Reminders) never write a note here.
-      },
+      // Views without a capture bar (Archive, Trash, Search, Reminders) never write a note here.
+      run: focusCapture,
     },
     {
       keys: "/",

@@ -86,7 +86,7 @@ export async function openNote(page: Page, title: string) {
 export async function trashNote(page: Page, title: string) {
   await card(page, title).hover();
   await card(page, title).getByRole("button", { name: "More note actions", exact: true }).click();
-  await page.getByRole("button", { name: "Move to trash", exact: true }).click();
+  await page.getByRole("button", { name: "Delete", exact: true }).click();
   await expect(card(page, title)).toHaveCount(0);
   await page.keyboard.press("Escape");
 }

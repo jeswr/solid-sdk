@@ -1,7 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 import { TaskItem } from "@tiptap/extension-list";
 import { Fragment, type Node } from "@tiptap/pm/model";
-import { Plugin, PluginKey, TextSelection } from "@tiptap/pm/state";
+import { type EditorState, Plugin, PluginKey, Selection, TextSelection } from "@tiptap/pm/state";
 import { Decoration, DecorationSet, type EditorView } from "@tiptap/pm/view";
 import { type Editor, Extension } from "@tiptap/react";
 import { blockEnd, moveRows, type RowStep, stepRows } from "../lib/ui/task-tree";
@@ -9,6 +9,8 @@ import { blockEnd, moveRows, type RowStep, stepRows } from "../lib/ui/task-tree"
 /** Width of one level of nesting, matching the list's padding in notes.css. */
 const INDENT = 28;
 const DRAG_START = 4;
+
+const tickedKey = new PluginKey<{ shown: boolean; decorations: DecorationSet }>("notesTicked");
 
 interface TaskRow {
   node: Node;
@@ -74,24 +76,39 @@ function checklistAt(doc: Node, pos: number) {
 
 const itemText = (node: Node) => (node.firstChild?.textContent ?? "").trim() || "Item";
 
-/** Replace a checklist by its rearranged rows, as one step of the editor's own undo history. */
+const rowElement = (view: EditorView, row: TaskRow) => view.nodeDOM(row.pos) as HTMLElement;
+
+/** Whether a row is folded out of view, by itself or with the item it is nested in. */
+const isHidden = (view: EditorView) => (row: TaskRow) =>
+  !tickedKey.getState(view.state)?.shown && !!rowElement(view, row).closest("li[data-folded]");
+
+/**
+ * Replace a checklist by its rearranged rows, as one step of the editor's own undo history. The
+ * caret stays in the item it was in, and folded items stay folded.
+ */
 function applyRows(
   view: EditorView,
-  found: { list: Node; listPos: number },
+  found: { list: Node; listPos: number; rows: readonly TaskRow[] },
   rows: readonly TaskRow[],
-  index: number,
-  caret?: number,
 ) {
   const list = buildTaskList(found.list, rows);
+  const { from } = view.state.selection;
+  const holder = found.rows.findLast((row) => row.pos < from && from < row.pos + row.node.nodeSize);
+  const folded = rows.map((row) => rowElement(view, row).dataset.folded);
   const tr = view.state.tr.replaceWith(found.listPos, found.listPos + found.list.nodeSize, list);
-  const moved = taskRows(list, found.listPos)[index] as TaskRow;
-  if (caret !== undefined)
-    tr.setSelection(
-      TextSelection.near(
-        tr.doc.resolve(moved.pos + Math.min(caret, Math.max(2, moved.node.nodeSize - 2))),
-      ),
-    );
-  view.dispatch(tr.scrollIntoView());
+  const placed = taskRows(list, found.listPos);
+  if (holder) {
+    const row = placed[rows.findIndex(({ pos }) => pos === holder.pos)] as TaskRow;
+    const caret = Math.min(from - holder.pos, Math.max(2, row.node.nodeSize - 2));
+    tr.setSelection(TextSelection.near(tr.doc.resolve(row.pos + caret)));
+  }
+  view.dispatch(tr);
+  // The editor reuses the elements of one item for another.
+  for (const [index, row] of placed.entries()) {
+    const { dataset } = rowElement(view, row);
+    if (folded[index] && allTicked(row.node)) dataset.folded = "true";
+    else delete dataset.folded;
+  }
 }
 
 /** Move or nest the checklist item that holds the caret. False when it can't go that way. */
@@ -100,14 +117,17 @@ export function stepTask(editor: Editor, step: RowStep): string | false {
   if (!editor.isEditable) return false;
   const found = checklistAt(state.doc, state.selection.from);
   if (!found) return false;
-  const next = stepRows(found.rows, found.index, step);
+  const hidden = isHidden(view);
+  const next = stepRows(found.rows, found.index, step, hidden);
   if (!next) return false;
   const row = found.rows[found.index] as TaskRow;
-  applyRows(view, found, next.rows, next.index, state.selection.from - row.pos);
+  const seen = next.rows.filter((item) => !hidden(item));
   const place =
     step === "indent" || step === "outdent"
       ? `level ${(next.rows[next.index] as TaskRow).depth + 1}`
-      : `${next.index + 1} of ${next.rows.length}`;
+      : `${seen.findIndex(({ pos }) => pos === row.pos) + 1} of ${seen.length}`;
+  applyRows(view, found, next.rows);
+  view.dispatch(view.state.tr.scrollIntoView());
   return `${itemText(row.node)}, ${place}`;
 }
 
@@ -126,6 +146,43 @@ function foldTicked(root: HTMLElement) {
     if (!item.querySelector('li[data-checked="false"]')) item.dataset.folded = "true";
 }
 
+/** Bring the folded items around `pos` back into view. False when there are none. */
+function unfold(view: EditorView, pos: number): boolean {
+  if (tickedKey.getState(view.state)?.shown) return false;
+  const { node } = view.domAtPos(pos);
+  let item = (node instanceof Element ? node : node.parentElement)?.closest("li[data-folded]");
+  const folded = !!item;
+  while (item) {
+    delete (item as HTMLElement).dataset.folded;
+    item = item.closest("li[data-folded]");
+  }
+  return folded;
+}
+
+/** Bring the item that holds the caret back into view, so nobody types where they can't see. */
+export const showCaret = (view: EditorView) => unfold(view, view.state.selection.from);
+
+/**
+ * Deleting across the edge of a text block joins it to its neighbour. When that one is folded
+ * away, the first press only shows it: joining would hide the text and mark it done.
+ */
+function meetFolded(view: EditorView, step: -1 | 1): boolean {
+  const { $from, empty } = view.state.selection;
+  const edge = step < 0 ? 0 : $from.parent.content.size;
+  if (!empty || !$from.parent.isTextblock || $from.parentOffset !== edge) return false;
+  const next = Selection.findFrom(
+    view.state.doc.resolve(step < 0 ? $from.before() : $from.after()),
+    step,
+    true,
+  );
+  return !!next && unfold(view, next.from);
+}
+
+const caretChanged = (now: EditorState, before: EditorState) =>
+  now.selection.empty &&
+  (!now.selection.eq(before.selection) ||
+    now.selection.$from.parent !== before.selection.$from.parent);
+
 function startDrag(editor: Editor, down: PointerEvent, item: HTMLElement, pos: number) {
   const { view } = editor;
   const doc = view.state.doc;
@@ -134,7 +191,7 @@ function startDrag(editor: Editor, down: PointerEvent, item: HTMLElement, pos: n
   const { rows, index } = found;
   const end = blockEnd(rows, index);
   const { depth } = rows[index] as TaskRow;
-  const elements = rows.map((row) => view.nodeDOM(row.pos) as HTMLElement);
+  const elements = rows.map((row) => rowElement(view, row));
   const host = view.dom.parentElement as HTMLElement;
   const line = document.createElement("div");
   line.className = "notes-task-drop";
@@ -183,9 +240,9 @@ function startDrag(editor: Editor, down: PointerEvent, item: HTMLElement, pos: n
     finish();
     // Someone else's text may have arrived while the item was held.
     if (!active || editor.isDestroyed || !editor.isEditable || view.state.doc !== doc) return;
-    const next = moveRows(rows, index, target.before, target.depth);
+    const next = moveRows(rows, index, target.before, target.depth, isHidden(view));
     if (next.every((row, at) => row.pos === rows[at]?.pos && row.depth === rows[at]?.depth)) return;
-    applyRows(view, found, next, 0);
+    applyRows(view, found, next);
   };
   const onEscape = (event: KeyboardEvent) => {
     if (event.key !== "Escape") return;
@@ -242,8 +299,6 @@ export const NotesTaskItem = TaskItem.extend({
   },
 });
 
-const tickedKey = new PluginKey<{ shown: boolean; decorations: DecorationSet }>("notesTicked");
-
 function tickedCounts(doc: Node, shown: boolean, toggle: (view: EditorView) => void) {
   const widgets: Decoration[] = [];
   doc.forEach((list, offset) => {
@@ -291,7 +346,13 @@ export const ChecklistTools = Extension.create<{
       // Inside a checklist these keys never do anything else, even at its ends.
       return this.editor.isActive("taskItem");
     };
+    const meet = (step: -1 | 1) => () => meetFolded(this.editor.view, step);
     return {
+      Backspace: meet(-1),
+      "Mod-Backspace": meet(-1),
+      "Shift-Backspace": meet(-1),
+      Delete: meet(1),
+      "Mod-Delete": meet(1),
       "Alt-Shift-ArrowUp": run("up"),
       "Alt-Shift-ArrowDown": run("down"),
       "Mod-]": run("indent"),
@@ -309,6 +370,12 @@ export const ChecklistTools = Extension.create<{
     return [
       new Plugin({
         key: tickedKey,
+        // Whatever else puts the caret or its text in a folded item shows that item.
+        view: () => ({
+          update: (view, before) => {
+            if (view.hasFocus() && caretChanged(view.state, before)) showCaret(view);
+          },
+        }),
         state: {
           init: (_, state) => {
             const shown = options.shown();

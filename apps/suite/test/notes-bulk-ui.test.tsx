@@ -495,10 +495,10 @@ it("reports notes whose offline change this device couldn't keep, and never dele
   });
   const ui = await mount(render());
   await click(checkbox("Alpha"));
-  await click(button("Move to trash", toolbar()));
+  await click(button("Delete", toolbar()));
   expect(mocks.toast.success).not.toHaveBeenCalled();
   expect(mocks.toast.error).toHaveBeenCalledWith(
-    "1 of 1 notes couldn't be moved to trash",
+    "1 of 1 notes couldn't be deleted",
     expect.anything(),
   );
   mocks.context.notes = [saved("Old", "trashed")];
@@ -554,7 +554,7 @@ it("handles shifted #, ignores editable targets and dialogs, and lists Notes key
     "Previous note",
     "Open note",
     "Archive or unarchive notes",
-    "Move notes to trash",
+    "Delete notes",
     "Pin or unpin notes",
     "Select note",
     "New note",

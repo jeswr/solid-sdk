@@ -105,7 +105,7 @@ describe("moving checklist items", () => {
     expect(read(moveRows(rows, 3, 0, 0))).toBe("Food -Fruit Clothes -Socks -Coat");
     expect(read(moveRows(rows, 0, 2, 0))).toBe(read(rows));
   });
-  it("never leaves an item more than one level below the one above", () => {
+  it("never leaves an item more than one level below its parent, and keeps siblings siblings", () => {
     expect(read(moveRows(rows, 1, 0, 2))).toBe("Socks Clothes -Coat Food -Fruit");
     expect(
       read(
@@ -114,7 +114,15 @@ describe("moving checklist items", () => {
           { id: "B", depth: 3 },
         ]),
       ),
-    ).toBe("A -B");
+    ).toBe("A B");
+    // Used to end as "B -C --D A": C became D's parent.
+    const nested = [
+      { id: "A", depth: 0 },
+      { id: "B", depth: 1 },
+      { id: "C", depth: 2 },
+      { id: "D", depth: 2 },
+    ];
+    expect(read(stepRows(nested, 1, "up")?.rows)).toBe("B -C -D A");
   });
   it("steps past whole items and stops at the ends", () => {
     expect(read(stepRows(rows, 3, "up")?.rows)).toBe("Food -Fruit Clothes -Socks -Coat");
@@ -150,15 +158,34 @@ describe("typed lists in the capture box", () => {
     expect(enter("-5 degrees|")).toBeUndefined();
   });
   it("turns lines into items and back without losing ticks", () => {
-    expect(textToItems("- Milk\n\n[x] Bread\n- [ ] Eggs\n2. Tea\nplain")).toEqual([
+    expect(textToItems("- Milk\n\n[x] Bread\n- [ ] Eggs\n1. Tea\n2. Milk\nplain")).toEqual([
       item("Milk"),
       item("Bread", true),
       item("Eggs"),
       item("Tea"),
+      item("Milk"),
       item("plain"),
     ]);
     expect(textToItems("  ")).toEqual([item("")]);
+    // A number that doesn't count up from 1 is part of the text.
+    const films = "2001. A Space Odyssey\n1. Jaws\n1984. The novel";
+    expect(textToItems(films).map(({ text }) => text)).toEqual([
+      "2001. A Space Odyssey",
+      "Jaws",
+      "1984. The novel",
+    ]);
     expect(itemsToText([item("Milk"), item(" "), item("Bread", true)])).toBe("Milk\n[x] Bread");
+  });
+  it("keeps nesting in both directions, whatever the lines are set in with", () => {
+    const nested = [item("Clothes"), item("Socks", true, 1), item("Wool", false, 2), item("Food")];
+    expect(itemsToText(nested)).toBe("Clothes\n  [x] Socks\n    Wool\nFood");
+    expect(textToItems(itemsToText(nested))).toEqual(nested);
+    expect(textToItems("- a\n\t- b\n\t- c")).toEqual([
+      item("a"),
+      item("b", false, 1),
+      item("c", false, 1),
+    ]);
+    expect(captureToNote("Trip", itemsToText(nested))?.body).toContain("Socks");
   });
 });
 
@@ -168,10 +195,21 @@ describe("captured notes", () => {
       title: "Paint",
       body: "<ul><li><p>white</p></li><li><p>&lt;grey&gt;</p></li></ul><p>then</p><ol><li><p>sand</p></li><li><p>paint</p></li></ol>",
     });
-    expect(captureToNote("", "- white\n- grey")?.title).toBe("white");
+    // A list has no first line to take away for a title.
+    expect(captureToNote("", "- white\n- grey")).toEqual({
+      title: "",
+      body: "<ul><li><p>white</p></li><li><p>grey</p></li></ul>",
+    });
+    expect(captureToNote("Films", "1. Jaws\n1984. The novel")?.body).toBe(
+      "<ol><li><p>Jaws</p></li></ol><p>1984. The novel</p>",
+    );
+    expect(captureToNote("[ ] Odd title", "text")).toEqual({
+      title: "[ ] Odd title",
+      body: "<p>text</p>",
+    });
     expect(captureToNote("", "1984. A novel")).toEqual({
       title: "1984. A novel",
-      body: "<p>1984. A novel</p>",
+      body: "",
     });
   });
   it("keeps images, also on their own or beside a list", () => {

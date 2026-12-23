@@ -258,6 +258,19 @@ describe("selecting notes by touch", () => {
     expect(document.body.textContent).toContain("0 selected");
     expect(store().openNote).toHaveBeenCalledOnce();
   });
+  // Menus and dialogs of a card bubble through it; a hold in one used to select the card.
+  it("leaves a hold inside the card's own menu alone", async () => {
+    ui = await mount(tree());
+    await click(button("Edit note labels", card("Alpha")));
+    const input = document.querySelector('[aria-label="New label"]') as HTMLElement;
+    expect(card("Alpha").contains(input)).toBe(false);
+    await pointer(input, "pointerdown", 10, 10, "touch");
+    await hold(LONG_PRESS_MS + 40);
+    const menu = new MouseEvent("contextmenu", { bubbles: true, cancelable: true });
+    await act(() => input.dispatchEvent(menu));
+    expect(menu.defaultPrevented).toBe(false);
+    expect(document.body.textContent).toContain("0 selected");
+  });
   it("has a Select notes mode that needs no gesture", async () => {
     ui = await mount(tree());
     await key(button("More list options"), "ArrowDown");
@@ -271,6 +284,26 @@ describe("selecting notes by touch", () => {
 });
 
 describe("undoing moves", () => {
+  it("names the note it deleted, by its text when it has no title", async () => {
+    const long = "word ".repeat(30).trim();
+    notes = [note("Alpha"), note("", { url: "https://pod.example/notes/x.ttl", body: long })];
+    notes.push(note("", { url: "https://pod.example/notes/y.ttl" }));
+    mocks.context = { ...mocks.context, notes };
+    ui = await mount(tree());
+    const names: string[] = [];
+    for (const article of document.querySelectorAll<HTMLElement>(".notes-card")) {
+      await click(button("More note actions", article));
+      await click(button("Delete"));
+      names.push(mocks.toast.success.mock.lastCall?.[0] as string);
+      await key(document.body, "Escape");
+    }
+    expect(names[0]).toBe("Deleted 'Alpha'");
+    expect(names[1]).toMatch(/^Deleted '(word )+word…'$/);
+    expect(names[1]?.length).toBeLessThan(75);
+    expect(names[2]).toBe("Deleted 'Untitled note'");
+    await undo();
+    expect(store().move).toHaveBeenLastCalledWith(expect.anything(), "restore");
+  });
   it("brings back an archived note", async () => {
     ui = await mount(tree());
     await click(button("Archive note", card("Alpha")));
@@ -287,8 +320,8 @@ describe("undoing moves", () => {
     ui = await mount(tree());
     for (const title of ["Alpha", "Beta"])
       await click(card(title).querySelector('input[type="checkbox"]') as Element);
-    await click(button("Move to trash") ?? button("Trash"));
-    expect(mocks.toast.success).toHaveBeenCalledWith("2 notes moved to Trash", expect.anything());
+    await click(button("Delete"));
+    expect(mocks.toast.success).toHaveBeenCalledWith("Deleted 2 notes", expect.anything());
     await undo();
     expect(store().move.mock.calls.map(([item, action]) => `${action} ${item.title}`)).toEqual([
       "trash Alpha",

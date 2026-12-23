@@ -15,6 +15,7 @@ import {
   serializeNoteSearch,
 } from "../lib/search-filters";
 import { keepOrder, moveCard } from "../lib/ui/card-order";
+import { focusCapture } from "../state/focus-capture";
 import { useNotesContext } from "../state/notes-context";
 import { useNotesSelection } from "../state/use-notes-selection";
 import { CaptureBar } from "./capture-bar";
@@ -307,14 +308,7 @@ export function NotesGrid({
         <NotesLoadError retry={() => void refresh()} />
       ) : browsing ? null : count === 0 ? (
         checkingShares ? null : (
-          <NotesEmptyState
-            view={view}
-            onCreate={() =>
-              workspace.current
-                ?.querySelector<HTMLInputElement>('[aria-label="Take a note"]')
-                ?.focus()
-            }
-          />
+          <NotesEmptyState view={view} onCreate={focusCapture} />
         )
       ) : (
         sections
@@ -365,16 +359,8 @@ export function NotesGrid({
           ))
       )}
       {(view === "active" || view === "label") && (
-        <Button
-          className="notes-fab"
-          onClick={() =>
-            workspace.current
-              ?.querySelector<HTMLInputElement>('[aria-label="Take a note"]')
-              ?.focus()
-          }
-        >
+        <Button className="notes-fab" size="icon" aria-label="New note" onClick={focusCapture}>
           <Plus size={24} aria-hidden="true" />
-          New note
         </Button>
       )}
       {emptying && (

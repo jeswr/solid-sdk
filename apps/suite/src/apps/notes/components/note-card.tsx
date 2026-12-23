@@ -279,7 +279,6 @@ export function NoteCard({
         fetchImpl={session.fetch}
         {...handlers}
       />
-      {!note.readOnly && !near && <div className="notes-card-actions" />}
       {!note.readOnly && near && (
         <div className="notes-card-actions">
           {note.location === "trashed" ? (
@@ -420,7 +419,7 @@ export function NoteCard({
                   disabled={busy || pending}
                   onClick={() => relocate("trash")}
                 >
-                  Move to trash
+                  Delete
                 </Button>
               </NoteDocsActions>
             </>

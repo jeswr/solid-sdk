@@ -49,6 +49,12 @@
 .notes-sidebar {
   padding: 24px 12px;
 }
+/* On phones the round button on the page makes a new note. */
+.notes-sidebar .notes-sidebar-new {
+  width: 100%;
+  justify-content: flex-start;
+  margin-bottom: 16px;
+}
 .notes-sidebar-heading {
   display: flex;
   align-items: center;
@@ -85,10 +91,6 @@
 .notes-sidebar-heading svg {
   width: 16px;
   height: 16px;
-}
-.notes-sidebar :where(nav) > a[aria-current] {
-  background: var(--accent);
-  font-weight: 600;
 }
 .notes-sidebar hr {
   margin: 12px 0;
@@ -326,7 +328,7 @@
 .notes-capture [role="alert"] {
   margin: 4px;
 }
-.notes-fab {
+.notes-fab[data-slot] {
   display: none;
 }
 .notes-section-heading {
@@ -493,7 +495,7 @@
   background: transparent;
   color: inherit;
   text-align: left;
-  padding: 14px 16px 10px;
+  padding: 14px 16px 12px;
   min-height: 0;
   cursor: pointer;
 }
@@ -549,17 +551,42 @@
   padding-left: 24px;
   opacity: 0.8;
 }
+/*
+ * The actions float over the card's lower edge and hang below it. A card is only as tall as what it
+ * says, and its last items and labels stay in reach.
+ */
 .notes-card-actions {
+  position: absolute;
+  inset-block-end: -26px;
+  inset-inline-end: 8px;
+  z-index: 1;
   display: flex;
-  flex-wrap: wrap;
-  gap: 0;
-  min-height: 40px;
-  padding: 0 8px 6px;
+  max-width: calc(100% - 16px);
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--note-bg);
+  box-shadow: var(--shadow-2);
+  opacity: 0;
+  pointer-events: none;
+}
+.notes-card:is(:hover, :focus-within, :has(.notes-card-actions [data-state="open"])) {
+  z-index: 2;
+}
+.notes-card:is(:hover, :focus-within) > .notes-card-actions,
+.notes-card-actions:has([data-state="open"]) {
+  opacity: 1;
+  pointer-events: auto;
+}
+.notes-card[data-dragging="true"] > .notes-card-actions {
+  display: none;
 }
 .notes-card-actions [data-slot="button"] {
+  flex: 0 1 32px;
   width: 32px;
-  min-width: 28px;
+  min-width: 24px;
   height: 32px;
+  padding: 0;
 }
 .notes-card button,
 .notes-dialog button:where([data-variant="ghost"], [data-variant="outline"], [data-variant="link"]),
@@ -928,18 +955,36 @@
   margin-right: 8px;
 }
 /* A touch screen has no hover to reveal these: the open note and a selection offer them all. */
-@media (hover: none) {
+@media (hover: none), (pointer: coarse) {
   .notes-card-actions {
     display: none;
   }
 }
-@media (hover: hover) and (pointer: fine) {
-  .notes-card-actions {
-    opacity: 0;
+/* Where the shell shows its phone layout. */
+@media (max-width: 767px) {
+  .notes-workspace {
+    padding-block-end: 88px;
   }
-  .notes-card:hover .notes-card-actions,
-  .notes-card:focus-within .notes-card-actions {
-    opacity: 1;
+  .notes-sidebar .notes-sidebar-new {
+    display: none;
+  }
+  .notes-fab[data-slot] {
+    position: fixed;
+    inset-inline-end: 16px;
+    inset-block-end: calc(56px + env(safe-area-inset-bottom) + 16px);
+    z-index: 5;
+    display: inline-grid;
+    place-items: center;
+    width: 56px;
+    height: 56px;
+    padding: 0;
+    border-radius: 50%;
+    box-shadow: var(--shadow-3, var(--shadow-2));
+  }
+  /* The box it opens is on screen, and a selection has its own actions. */
+  .notes-workspace:has(> .notes-capture[data-expanded]) > .notes-fab[data-slot],
+  .notes-workspace[data-selecting] > .notes-fab[data-slot] {
+    display: none;
   }
 }
 @media (max-width: 639px) {
@@ -967,12 +1012,6 @@
   }
   .notes-card-body {
     padding: 12px 12px 8px;
-  }
-  .notes-card-actions {
-    padding: 4px;
-  }
-  .notes-card-actions [data-slot="button"] {
-    width: 28px;
   }
   .notes-card h3 {
     font-size: 15px;
@@ -1003,22 +1042,6 @@
   .notes-toolbar,
   .notes-dialog-actions {
     justify-content: space-between;
-  }
-  .notes-fab {
-    position: fixed;
-    inset-inline-end: 16px;
-    inset-block-end: calc(56px + env(safe-area-inset-bottom) + 16px);
-    z-index: 5;
-    display: inline-flex;
-    height: 52px;
-    padding-inline: 16px 20px;
-    border-radius: 26px;
-    box-shadow: var(--shadow-3, var(--shadow-2));
-  }
-  /* The box it opens is on screen, and a selection has its own actions. */
-  .notes-workspace:has(> .notes-capture[data-expanded]) > .notes-fab,
-  .notes-workspace[data-selecting] > .notes-fab {
-    display: none;
   }
   .notes-label-row {
     flex-wrap: wrap;

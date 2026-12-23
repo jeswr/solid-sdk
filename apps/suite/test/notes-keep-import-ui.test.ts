@@ -10,7 +10,10 @@ const mocks = vi.hoisted(() => ({
   toast: { error: vi.fn(), success: vi.fn() },
 }));
 vi.mock("../src/apps/notes/state/notes-context", () => ({ useNotesContext: () => mocks.context }));
-vi.mock("next/navigation", () => ({ usePathname: () => "/notes" }));
+vi.mock("next/navigation", () => ({
+  usePathname: () => "/notes",
+  useRouter: () => ({ push: vi.fn() }),
+}));
 vi.mock("@jeswr/suite-ui", async (original) => ({
   ...(await original<typeof import("@jeswr/suite-ui")>()),
   toast: mocks.toast,

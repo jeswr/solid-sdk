@@ -29,6 +29,8 @@ export function useLongPress(onLongPress: () => void) {
       onPointerDown: (event: PointerEvent) => {
         cancel();
         pressed.current = false;
+        // Menus and dialogs of this element render elsewhere in the page but bubble through here.
+        if (!event.currentTarget.contains(event.target as Node)) return;
         if (event.pointerType === "mouse" || !event.isPrimary) return;
         start.current = { x: event.clientX, y: event.clientY };
         timer.current = setTimeout(() => {

@@ -120,10 +120,10 @@ export function CaptureList({
     const item = items[index] as ChecklistItem;
     const start = event.currentTarget.selectionStart ?? item.text.length;
     const end = event.currentTarget.selectionEnd ?? start;
-    const pasted = textToItems(text).map((next) => ({
-      ...next,
-      ...(item.indent ? { indent: item.indent } : {}),
-    }));
+    const pasted = textToItems(text).map(({ indent = 0, ...next }): ChecklistItem => {
+      const depth = indent + (item.indent ?? 0);
+      return { ...next, ...(depth ? { indent: depth } : {}) };
+    });
     const last = pasted.length - 1;
     const first = pasted[0] as ChecklistItem;
     pasted[0] = { ...first, text: item.text.slice(0, start) + first.text };

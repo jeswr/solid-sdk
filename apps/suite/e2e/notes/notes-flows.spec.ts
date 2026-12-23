@@ -110,7 +110,8 @@ test("Notes capture, checklist, labels, archive, trash, search and persistence a
   await card(page, "Trip plan")
     .getByRole("button", { name: "More note actions", exact: true })
     .click();
-  await page.getByRole("button", { name: "Move to trash", exact: true }).click();
+  await page.getByRole("button", { name: "Delete", exact: true }).click();
+  await expect(page.getByText("Deleted 'Trip plan'", { exact: true })).toBeVisible();
   await page.keyboard.press("Escape");
   await navigate(page, "Trash");
   await expect(card(page, "Trip plan")).toBeVisible();
@@ -139,6 +140,37 @@ test("Notes capture, checklist, labels, archive, trash, search and persistence a
     card(page, "Garden ideas").getByRole("link", { name: "Ideas & plans", exact: true }),
   ).toBeVisible();
   expect(errors).toEqual([]);
+});
+
+test("a note without a title says its first line once, and New note works from the archive", async ({
+  page,
+}) => {
+  await page.goto("/notes/archive");
+  const sidebar = page
+    .locator(".notes-sidebar")
+    .getByRole("button", { name: "New note", exact: true })
+    .filter({ visible: true });
+  if (await sidebar.count()) {
+    await sidebar.first().click();
+    await expect(page).toHaveURL(/\/notes$/);
+  } else {
+    await page.goto("/notes");
+    await page.getByRole("button", { name: "New note", exact: true }).click();
+  }
+  await page
+    .getByRole("textbox", { name: "Note text", exact: true })
+    .fill("Call the plumber\nBefore Monday");
+  await page.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(card(page, "Call the plumber")).toHaveAttribute("aria-busy", "false");
+  await expect(card(page, "Call the plumber").getByText("Call the plumber")).toHaveCount(1);
+  await card(page, "Call the plumber").getByRole("button", { name: "Call the plumber" }).click();
+  const dialog = page.getByRole("dialog", { name: "Edit note", exact: true });
+  await expect(dialog.getByRole("textbox", { name: "Note title", exact: true })).toHaveValue(
+    "Call the plumber",
+  );
+  await expect(dialog.getByRole("textbox", { name: "Note body", exact: true })).toHaveText(
+    "Before Monday",
+  );
 });
 
 test("cards pack without gaps, are reordered by menu and key, and moves can be undone", async ({
@@ -175,7 +207,17 @@ test("cards pack without gaps, are reordered by menu and key, and moves can be u
         true,
       );
     }
-  await card(page, "Long").hover();
+  // The actions float over the lower edge: a card is as tall as its text, hovered or not.
+  const long = card(page, "Long");
+  const spare = () =>
+    long.evaluate((element) => {
+      const text = element.querySelector(".notes-excerpt") as Element;
+      return element.getBoundingClientRect().bottom - text.getBoundingClientRect().bottom;
+    });
+  expect(await spare()).toBeLessThan(20);
+  await long.hover();
+  await expect(long.locator(".notes-card-actions")).toHaveCSS("opacity", "1");
+  expect(await spare()).toBeLessThan(20);
   await card(page, "Long").getByRole("button", { name: "Archive note", exact: true }).click();
   await expect(card(page, "Long")).toHaveCount(0);
   await page.getByRole("button", { name: "Undo", exact: true }).click();

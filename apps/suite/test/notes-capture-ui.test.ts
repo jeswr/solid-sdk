@@ -113,7 +113,7 @@ it("continues a typed list on Enter and ends it on an empty item", async () => {
   expect((await press(text(), "Enter")).defaultPrevented).toBe(false);
   await click(button("Close"));
   expect(create()).toHaveBeenCalledWith(
-    { title: "milk", body: "<ul><li><p>milk</p></li></ul>", labels: [] },
+    { title: "", body: "<ul><li><p>milk</p></li></ul>", labels: [] },
     false,
     "default",
   );
@@ -130,6 +130,23 @@ it("turns text into a checklist and back", async () => {
   expect(button("Checklist").getAttribute("aria-pressed")).toBe("true");
   await click(button("Checklist"));
   expect(field<HTMLTextAreaElement>("Note text").value).toBe("Milk\n[x] Bread");
+});
+
+it("gets back the same list, and the same text, after switching and switching back", async () => {
+  await openList("Clothes", "Socks");
+  await press(field("List item 2"), "]", { ctrlKey: true });
+  await click(button("Checklist"));
+  expect(field<HTMLTextAreaElement>("Note text").value).toBe("Clothes\n  Socks");
+  await click(button("Checklist"));
+  expect(items()).toEqual(["Clothes", "-Socks"]);
+  await click(button("Checklist"));
+  await fill("Note text", "1. Jaws\n2. Alien\n2001. A Space Odyssey");
+  await click(button("Checklist"));
+  expect(items()).toEqual(["Jaws", "Alien", "2001. A Space Odyssey"]);
+  await click(button("Checklist"));
+  expect(field<HTMLTextAreaElement>("Note text").value).toBe(
+    "1. Jaws\n2. Alien\n2001. A Space Odyssey",
+  );
 });
 
 it("splits, nests, moves and removes items from the keyboard, and saves the nesting", async () => {
@@ -305,12 +322,45 @@ it("waits for an image on its way, and keeps the typed text if the page goes fir
   expect(create()).toHaveBeenCalledExactlyOnceWith(
     {
       title: "With a picture",
-      body: '<p>With a picture</p><img src="https://pod.example/media/late.png" alt="">',
+      body: '<img src="https://pod.example/media/late.png" alt="">',
       labels: [],
     },
     false,
     "default",
   );
+});
+
+// The next box used to stay disabled, and a reload warned about a note that never was.
+it("frees the next box when the only image of an empty note fails after leaving", async () => {
+  const sent = deferred<string>();
+  (mocks.context.store as { uploadImage: unknown }).uploadImage = vi.fn(() => sent.promise);
+  const left = await mount(h(CaptureBar));
+  await act(() =>
+    document.querySelector(".notes-capture")?.dispatchEvent(transfer("paste", [png()])),
+  );
+  await left.unmount();
+  await mount(h(CaptureBar, { label: "Trip" }));
+  expect(field<HTMLInputElement>("Take a note").disabled).toBe(true);
+  await act(() => sent.reject(new Error("full")));
+  await frame();
+  expect(field<HTMLInputElement>("Take a note").disabled).toBe(false);
+  expect(create()).not.toHaveBeenCalled();
+  expect(Object.keys(localStorage).filter((key) => key.startsWith("notes-capture"))).toEqual([]);
+});
+
+it("forgets text that was cleared just before closing", async () => {
+  const ui = await mount(h(CaptureBar));
+  await act(() => field("Take a note").focus());
+  await fill("Note text", "Never mind");
+  await act(() => window.dispatchEvent(new Event("pagehide")));
+  const kept = () => Object.keys(localStorage).filter((key) => key.startsWith("notes-capture"));
+  expect(kept()).toHaveLength(1);
+  await fill("Note text", "");
+  await click(button("Close"));
+  expect(kept()).toEqual([]);
+  await ui.unmount();
+  await mount(h(CaptureBar));
+  expect(document.querySelector('[aria-label="Note text"]')).toBeNull();
 });
 
 it("brings back a checklist's levels and images after a failed save", async () => {

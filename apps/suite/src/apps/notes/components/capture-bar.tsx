@@ -11,7 +11,7 @@ import { validateImage } from "@/apps/docs/lib/editor/logic";
 import { useConnectionState } from "@/shell/sync/connection-state";
 import type { ChecklistItem } from "../lib/capture";
 import { NoteColour } from "../lib/model/prefs";
-import { type CaptureImage, captureTitle, captureToNote, escapeHtml } from "../lib/ui/capture";
+import { type CaptureImage, captureToNote, recoveredNote } from "../lib/ui/capture";
 import { continueList, itemsToText, textToItems } from "../lib/ui/capture-text";
 import { getPendingDrafts, heartbeatLive } from "../state/draft-registry";
 import { useNotesContext } from "../state/notes-context";
@@ -83,6 +83,8 @@ export function CaptureBar({ label }: { label?: string }) {
   const [dropping, setDropping] = useState(false);
   const imageInput = useRef<HTMLInputElement>(null);
   const textInput = useRef<HTMLTextAreaElement>(null);
+  /** The same content as text and as items, so that switching and switching back loses nothing. */
+  const switched = useRef<{ text: string; items: ChecklistItem[] } | undefined>(undefined);
   const [labels, setLabels] = useState<string[]>(label ? [label] : []);
   const [pinned, setPinned] = useState(false);
   const [colour, setColour] = useState<NoteColour>("default");
@@ -151,7 +153,8 @@ export function CaptureBar({ label }: { label?: string }) {
       persistCapture();
       return;
     }
-    if (uploads.current.size) {
+    const waited = uploads.current.size > 0;
+    if (waited) {
       // An image on its way belongs to this note: wait for it, holding the text here meanwhile.
       submitted.current = true;
       submitting.add(captureKey);
@@ -172,17 +175,8 @@ export function CaptureBar({ label }: { label?: string }) {
         toast.error("Couldn't capture this text. Check the checklist markers and try again.");
         return;
       }
-      // Navigation has removed the form. Preserve unsupported syntax literally
-      // in the HTML-backed note rather than asking for an inaccessible edit.
-      const raw = title ? `${title}\n${body}` : body;
-      input = {
-        title: captureTitle(raw.split(/\r?\n/)[0] as string),
-        body:
-          raw
-            .split(/\r?\n/)
-            .map((line) => `<p>${escapeHtml(line)}</p>`)
-            .join("") + (captureToNote("", "", [], pictures)?.body ?? ""),
-      };
+      // Navigation has removed the form, so nobody can be asked to correct the text.
+      input = recoveredNote(title, body, items, pictures);
     }
     if (input) {
       const saved = { ...input, labels };
@@ -247,15 +241,18 @@ export function CaptureBar({ label }: { label?: string }) {
       }
       submitting.delete(captureKey);
       settled = true;
-    } else if (confirmed) {
-      // "Save anyway" on an emptied capture: nothing to create, nothing to keep.
+    } else if (expanded) {
+      // An emptied capture: nothing to create, nothing to keep.
       clearTimeout(persistTimer.current);
       captureSnapshot.current = null;
       try {
-        localStorage.removeItem(captureKey);
+        if (confirmed || localStorage.getItem(captureKey) === recovery.current)
+          localStorage.removeItem(captureKey);
       } catch {
         // Nothing stored to remove.
       }
+      // A box opened during the wait for an image is still disabled until it hears from this one.
+      settled = waited;
     }
     // Announce settlement only after this form has reset, so a capture that
     // restore() recovers into the bar is not wiped by the reset below.
@@ -358,31 +355,15 @@ export function CaptureBar({ label }: { label?: string }) {
           // Never auto-create a capture that may already have been saved; it
           // waits to be offered in the bar with a warning.
           if (orphan.saved.submitting || orphan.saved.maybeSaved) continue;
+          const { title, body, items, images, labels, pinned, colour } = orphan.saved;
+          const input = recoveredNote(title, body, items, images);
+          if (!input) {
+            removeExact(orphan.key, orphan.text);
+            continue;
+          }
           recovering.add(orphan.key);
-          // Preserve checklist syntax literally; recovery must not reject unique text.
-          const raw = [
-            orphan.saved.title,
-            orphan.saved.body,
-            ...(orphan.saved.items ?? []).map(
-              (item) => `${item.checked ? "[x]" : "[ ]"} ${item.text}`,
-            ),
-          ]
-            .filter(Boolean)
-            .join("\n");
           void createNote
-            .current(
-              {
-                title: captureTitle(raw.split(/\r?\n/)[0] as string),
-                body:
-                  raw
-                    .split(/\r?\n/)
-                    .map((line) => `<p>${escapeHtml(line)}</p>`)
-                    .join("") + (captureToNote("", "", [], orphan.saved.images)?.body ?? ""),
-                labels: orphan.saved.labels,
-              },
-              orphan.saved.pinned,
-              orphan.saved.colour,
-            )
+            .current({ ...input, labels }, pinned, colour)
             .then(() => removeExact(orphan.key, orphan.text))
             .catch(() => {
               /* Keep failed recoveries for the next mount. */
@@ -685,9 +666,18 @@ export function CaptureBar({ label }: { label?: string }) {
               variant="ghost"
               aria-pressed={!!items}
               onClick={() => {
+                const last = switched.current;
+                const next = items
+                  ? last?.items === items
+                    ? last
+                    : { text: itemsToText(items), items }
+                  : last?.text === body
+                    ? last
+                    : { text: body, items: textToItems(body) };
+                switched.current = next;
                 flushSync(() => {
-                  setBody(items ? itemsToText(items) : "");
-                  setItems(items ? undefined : textToItems(body));
+                  setBody(items ? next.text : "");
+                  setItems(items ? undefined : next.items);
                 });
                 focusField();
               }}

@@ -92,6 +92,9 @@ async function fill(label: string, value: string) {
   });
 }
 const resource = { loading: false, data: [], error: undefined };
+/** An hour as this reader's language writes it. */
+const clock = (hour: number) =>
+  new Date(2026, 0, 1, hour).toLocaleTimeString(undefined, { timeStyle: "short" });
 beforeEach(() => {
   vi.clearAllMocks();
   vi.useFakeTimers({ toFake: ["Date"], now: NOW });
@@ -144,11 +147,11 @@ it("sets and removes a card reminder, renders its chip and omits the control in 
   const save = vi.mocked((mocks.context.mutations as { save: ReturnType<typeof vi.fn> }).save);
   const ui = await mount(h(NoteCard, { note: original }));
   await click(button("Remind me"));
-  await click(button("Later today20:00"));
+  await click(button(`Later today${clock(20)}`));
   expect(save).toHaveBeenCalledExactlyOnceWith(original, { reminder: "2026-11-11T20:00:00.000Z" });
   const saved = await save.mock.results[0]?.value;
   await ui.render(h(NoteCard, { note: saved }));
-  expect(document.querySelector(".notes-reminder-chip")?.textContent).toBe("Today, 20:00");
+  expect(document.querySelector(".notes-reminder-chip")?.textContent).toBe(`Today, ${clock(20)}`);
   await click(button("Remind me"));
   await click(button("Remove reminder"));
   expect(save).toHaveBeenLastCalledWith(saved, { reminder: null });
@@ -196,13 +199,13 @@ it("flushes text before a dialog reminder change and uses the new ETag for the n
   const ui = await mount(h(NoteDialog, { note: original }));
   await fill("Note title", "Before reminder");
   await click(button("Remind me"));
-  await click(button("Tomorrow morning08:00"));
+  await click(button(`Tomorrow morning${clock(8)}`));
   expect(save).toHaveBeenCalledTimes(2);
   expect(save.mock.calls[0]?.[1]).toMatchObject({ title: "Before reminder" });
   expect(save.mock.calls[1]?.[0].title).toBe("Before reminder");
   expect(save.mock.calls[1]?.[1]).toEqual({ reminder: "2026-11-12T08:00:00.000Z" });
   await ui.render(h(NoteDialog, { note: latest }));
-  expect(document.querySelector(".notes-reminder-chip")?.textContent).toBe("Tomorrow, 08:00");
+  expect(document.querySelector(".notes-reminder-chip")?.textContent).toBe(`Tomorrow, ${clock(8)}`);
   await fill("Note title", "After reminder");
   await click(button("Close"));
   expect(save).toHaveBeenCalledTimes(3);
@@ -243,7 +246,7 @@ it("waits for a card reminder PUT before opening with the acknowledged ETag", as
   mocks.context.mutations = { save: reminderSave };
   const ui = await mount(h(NoteCard, { note: original }));
   await click(button("Remind me"));
-  await click(button("Tomorrow morning08:00"));
+  await click(button(`Tomorrow morning${clock(8)}`));
   expect(button("Original").disabled).toBe(true);
   await click(button("Original"));
   expect(mocks.context.openNote).not.toHaveBeenCalled();

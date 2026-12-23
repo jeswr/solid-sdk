@@ -9,10 +9,12 @@ import { decodeRef } from "@/lib/refs";
 import { useRoutePathname } from "@/lib/route-params";
 import { PodSessionProvider, usePodSessionState } from "@/lib/session/pod-session";
 import { AppFrame, AppSessionGuard } from "@/shell/app-frame";
+import { useCreateIntent } from "@/shell/create-intent";
 import { ShortcutsProvider } from "@/shell/shortcuts/provider";
 import type { NoteFailure, StoredNote } from "../lib/model/store";
 import { noteSearchHref, parseNoteSearch } from "../lib/search-filters";
 import { noteLink } from "../lib/shared-note";
+import { focusCapture } from "../state/focus-capture";
 import { NotesBehind, NotesProvider, useNotesContext } from "../state/notes-context";
 import { useNoteReminders } from "../state/reminders";
 import { NoteDialog } from "./note-dialog";
@@ -127,6 +129,8 @@ function NotesChrome({ children }: { children: ReactNode }) {
       () => toast.error("Couldn't clear expired notes from Trash"),
     );
   }, [store, session.webId, refresh]);
+  // The sidebar's New note comes here from views that have no box to write in.
+  useCreateIntent({ note: focusCapture });
   return (
     <AppFrame
       app="notes"

@@ -3,7 +3,12 @@ import { TaskList } from "@tiptap/extension-list";
 import { Editor } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ChecklistTools, NotesTaskItem, stepTask } from "../src/apps/notes/editor/checklist";
+import {
+  ChecklistTools,
+  NotesTaskItem,
+  showCaret,
+  stepTask,
+} from "../src/apps/notes/editor/checklist";
 import { taskListHtml } from "../src/apps/notes/lib/ui/capture";
 import { checklistItems } from "../src/apps/notes/lib/ui/checklist";
 import { act } from "./drive-ui-dom";
@@ -106,6 +111,102 @@ describe("moving checklist items in a note", () => {
   });
 });
 
+describe("a caret beside folded items", () => {
+  const press = (key: string) => {
+    const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true });
+    editor?.view.dom.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+  const focus = () => {
+    const dom = editor?.view.dom as HTMLElement;
+    dom.tabIndex = 0;
+    dom.focus();
+    expect(editor?.view.hasFocus()).toBe(true);
+  };
+  // Backspace used to join the paragraph into the folded item: hidden, and marked done.
+  it("shows a folded item before Backspace can join text into it", () => {
+    open([row("eggs"), row("milk", 0, true)]);
+    editor?.commands.insertContentAt(editor.state.doc.content.size, "<p>Call the plumber</p>");
+    caret("Call the plumber", 0);
+    expect(li("milk").dataset.folded).toBe("true");
+    expect(press("Backspace")).toBe(true);
+    expect(li("milk").dataset.folded).toBeUndefined();
+    expect(read()).toEqual(["eggs", "[milk]"]);
+    expect(editor?.getText()).toContain("Call the plumber");
+  });
+  it("never leaves an item's text in a folded one after two Backspaces", () => {
+    open([row("milk", 0, true), row("eggs")]);
+    focus();
+    caret("eggs", 0);
+    press("Backspace");
+    press("Backspace");
+    press("Backspace");
+    expect(editor?.getText()).toContain("eggs");
+    expect(document.querySelector("li[data-folded]")).toBeNull();
+  });
+  it("does the same for Delete in front of a folded item, and not elsewhere", () => {
+    open([row("eggs"), row("milk", 0, true)]);
+    caret("eggs", 2);
+    expect(press("Delete")).toBe(false);
+    caret("eggs", 4);
+    expect(press("Delete")).toBe(true);
+    expect(li("milk").dataset.folded).toBeUndefined();
+    expect(read()).toEqual(["eggs", "[milk]"]);
+    caret("eggs", 0);
+    editor?.commands.setTextSelection({ from: 3, to: 5 });
+    press("Backspace");
+    expect(editor?.getText()).not.toContain("eggs");
+  });
+  it("shows the item the caret or its text lands in, but not for a tick elsewhere", () => {
+    open([row("milk", 0, true), row("flour", 1, true), row("eggs")]);
+    focus();
+    const box = li("eggs").querySelector("input") as HTMLInputElement;
+    box.checked = true;
+    box.dispatchEvent(new Event("change", { bubbles: true }));
+    expect(li("flour").dataset.folded).toBe("true");
+    caret("flour");
+    expect(li("flour").dataset.folded).toBeUndefined();
+    expect(li("milk")?.dataset.folded).toBeUndefined();
+    expect(showCaret(editor?.view as never)).toBe(false);
+  });
+  it("leaves shown items alone", () => {
+    open([row("milk", 0, true), row("eggs")], true);
+    editor?.commands.setTextSelection(3);
+    expect(showCaret(editor?.view as never)).toBe(false);
+  });
+});
+
+describe("moving past folded items", () => {
+  const list = [row("bread"), row("milk", 0, true), row("eggs"), row("jam")];
+  it("takes a step that can be seen, counts what can be seen, and keeps folds", () => {
+    open(list);
+    caret("bread");
+    expect(stepTask(editor as Editor, "down")).toBe("bread, 2 of 3");
+    expect(read()).toEqual(["[milk]", "eggs", "bread", "jam"]);
+    expect(li("milk").dataset.folded).toBe("true");
+    expect(document.querySelectorAll("li[data-folded]")).toHaveLength(1);
+    expect(stepTask(editor as Editor, "up")).toBe("bread, 1 of 3");
+    expect(stepTask(editor as Editor, "up")).toBe(false);
+  });
+  it("has nowhere to go when only folded items follow", () => {
+    open([row("eggs"), row("milk", 0, true)]);
+    caret("eggs");
+    expect(stepTask(editor as Editor, "down")).toBe(false);
+  });
+  it("nests an item in the one seen above it, not in a folded one", () => {
+    open(list);
+    caret("eggs");
+    expect(stepTask(editor as Editor, "indent")).toBe("eggs, level 2");
+    expect(read()).toEqual(["bread", "-eggs", "[milk]", "jam"]);
+    expect(li("milk").dataset.folded).toBe("true");
+  });
+  it("counts and stops at every item once they are shown", () => {
+    open(list, true);
+    caret("bread");
+    expect(stepTask(editor as Editor, "down")).toBe("bread, 2 of 4");
+  });
+});
+
 describe("dragging checklist items", () => {
   const send = (target: EventTarget, type: string, clientX: number, clientY: number, button = 0) =>
     act(() =>
@@ -132,6 +233,23 @@ describe("dragging checklist items", () => {
     await send(window, "pointerup", 30, 40);
     expect(read()).toEqual(["Clothes", "-Food", "-Socks", "-Coat"]);
     expect(document.querySelector(".notes-task-drop")).toBeNull();
+  });
+  // The caret used to jump behind the list, and the note scrolled after it.
+  it("keeps the caret in its item and the note where it is", async () => {
+    open(packing);
+    place("Clothes", "Socks", "Coat", "Food");
+    caret("Coat", 2);
+    const scrolled = vi.fn();
+    editor?.on("transaction", ({ transaction }) => {
+      if (transaction.scrolledIntoView) scrolled();
+    });
+    await send(handle("Food"), "pointerdown", 0, 100);
+    await send(window, "pointermove", 0, 10);
+    await send(window, "pointerup", 0, 10);
+    expect(read()).toEqual(["Food", "Clothes", "-Socks", "-Coat"]);
+    expect(caretText()).toBe("Coat");
+    expect(editor?.state.selection.$from.parentOffset).toBe(2);
+    expect(scrolled).not.toHaveBeenCalled();
   });
   it("puts it back on Escape, on a second button and when nothing moved", async () => {
     open(packing);

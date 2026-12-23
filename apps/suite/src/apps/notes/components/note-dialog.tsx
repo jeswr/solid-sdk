@@ -34,14 +34,16 @@ import { imageTransfer, type RichImageTransfer } from "@/apps/docs/editor/image-
 import { validateImage, validLink } from "@/apps/docs/lib/editor/logic";
 import { ChipEditorTools, suiteChipExtension } from "@/components/chips";
 import { SaveTemplateDialog } from "@/components/templates/save-template-dialog";
+import { formatDay } from "@/lib/dates";
 import { useConnectionState } from "@/shell/sync/connection-state";
-import { ChecklistTools, NotesTaskItem } from "../editor/checklist";
+import { ChecklistTools, NotesTaskItem, showCaret } from "../editor/checklist";
 import { notesExtensions } from "../editor/extensions";
 import { notesMediaContainer } from "../lib/images";
 import { NoteMoveBlockedError } from "../lib/model/errors";
 import type { NoteRevision } from "../lib/model/note";
 import type { StoredNote } from "../lib/model/store";
 import { queueErrorMessage } from "../lib/offline/change-queue";
+import { reminderInput } from "../lib/reminders/dates";
 import { checklistItems } from "../lib/ui/checklist";
 import { getPendingDrafts } from "../state/draft-registry";
 import { useNotesContext } from "../state/notes-context";
@@ -58,7 +60,8 @@ import { hasOpenItems, SendToTasksDialog } from "./send-to-tasks";
 import { ShareNote } from "./share-note";
 import { NoteVersionHistory, restoredTitle } from "./version-history";
 
-const ago = new Intl.RelativeTimeFormat("en");
+const ago = new Intl.RelativeTimeFormat();
+const WEEK = 7 * 24 * 60;
 
 export function NoteDialog({ note }: { note: StoredNote }) {
   const {
@@ -329,7 +332,9 @@ export function NoteDialog({ note }: { note: StoredNote }) {
         ? ago.format(-age, "minute")
         : age < 1440
           ? ago.format(-Math.floor(age / 60), "hour")
-          : ago.format(-Math.floor(age / 1440), "day");
+          : age < WEEK
+            ? ago.format(-Math.floor(age / 1440), "day")
+            : formatDay(reminderInput(modified as string).slice(0, 10));
   const pinned = prefs.pinned.includes(note.url);
   const archived = note.location === "archived";
   const statusText = viewOnly
@@ -426,6 +431,7 @@ export function NoteDialog({ note }: { note: StoredNote }) {
             if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
             event.preventDefault();
             editor?.commands.focus("start");
+            if (editor) showCaret(editor.view);
           }}
         />
         <input
@@ -653,7 +659,7 @@ export function NoteDialog({ note }: { note: StoredNote }) {
                 )}
               </IconButton>
               <IconButton
-                label="Move to trash"
+                label="Delete"
                 variant="ghost"
                 disabled={busy}
                 onClick={() => void relocate("trash")}

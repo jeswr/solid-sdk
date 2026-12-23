@@ -172,7 +172,7 @@ describe("local reminder dates (Europe/London)", () => {
   });
   it("offers only choices that still make sense, each with its time", () => {
     const list = (at: string) =>
-      reminderChoices(new Date(at)).map(({ label, time }) => `${label} ${time}`);
+      reminderChoices(new Date(at), "en-GB").map(({ label, time }) => `${label} ${time}`);
     expect(list("2026-11-11T12:00:00Z")).toEqual([
       "Later today 20:00",
       "Tomorrow morning 08:00",
@@ -185,15 +185,16 @@ describe("local reminder dates (Europe/London)", () => {
       "Next week Mon 08:00",
     ]);
   });
-  it("formats stable English calendar labels and local datetime inputs", () => {
-    expect(formatReminder(ISO, new Date())).toBe("Today, 20:00");
-    expect(formatReminder("2026-11-12T08:00:00Z", NOW)).toBe("Tomorrow, 08:00");
-    expect(formatReminder("2026-11-13T08:05:00Z", NOW)).toBe("Fri 13 Nov, 08:05");
-    expect(formatReminder("2027-01-01T00:01:00Z", NOW)).toBe("Fri 1 Jan, 00:01");
-    expect(formatReminder("2027-07-01T08:00:00Z", NOW)).toBe("Thu 1 Jul 2027, 09:00");
-    expect(formatReminder("2027-01-01T08:00:00Z", new Date("2026-12-31T20:00:00Z"))).toBe(
+  it("formats dates as the reader writes them and local datetime inputs", () => {
+    expect(formatReminder(ISO, new Date(), "en-GB")).toBe("Today, 20:00");
+    expect(formatReminder("2026-11-12T08:00:00Z", NOW, "en-GB")).toBe("Tomorrow, 08:00");
+    expect(formatReminder("2026-11-13T08:05:00Z", NOW, "en-GB")).toBe("Fri 13 Nov, 08:05");
+    expect(formatReminder("2027-01-01T00:01:00Z", NOW, "en-GB")).toBe("Fri 1 Jan, 00:01");
+    expect(formatReminder("2027-07-01T08:00:00Z", NOW, "en-GB")).toBe("Thu, 1 Jul 2027, 09:00");
+    expect(formatReminder("2027-01-01T08:00:00Z", new Date("2026-12-31T20:00:00Z"), "en-GB")).toBe(
       "Tomorrow, 08:00",
     );
+    expect(formatReminder("2026-11-13T08:05:00Z", NOW, "en-US")).toMatch(/^Fri, Nov 13, 8:05\sAM$/);
     expect(reminderInput("2026-07-02T07:05:00Z")).toBe("2026-07-02T08:05");
   });
 });
