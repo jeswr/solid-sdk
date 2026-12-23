@@ -56,6 +56,23 @@ it("loads, subscribes and saves optimistically without blocking unrelated record
   state.dispose();
   expect(changed).toHaveBeenCalled();
 });
+it("still finishes loading when something is saved before the first list arrives", async () => {
+  // Saving cancels the read in flight, which used to leave the page on its placeholder for good.
+  const { state, repository } = fixture();
+  const saved = { ...item, url: "https://pod.example/wallet/new.ttl" };
+  vi.mocked(repository.list).mockResolvedValue([item, saved]);
+  const first = state.refresh();
+  await state.save({ ...item, name: "New" });
+  await first;
+  await vi.waitFor(() => expect(state.getSnapshot().phase).toBe("ready"));
+  expect(state.getSnapshot().items).toEqual([item, saved]);
+  const failing = fixture();
+  vi.mocked(failing.repository.save).mockRejectedValueOnce(new Error("offline"));
+  const read = failing.state.refresh();
+  await expect(failing.state.save({ ...item, name: "Lost" })).rejects.toThrow("offline");
+  await read;
+  await vi.waitFor(() => expect(failing.state.getSnapshot().items).toEqual([item]));
+});
 it("rolls back only the failed record and uploads attachments before metadata", async () => {
   const { state, repository, failed } = fixture();
   await state.refresh();

@@ -23,6 +23,8 @@ import { AppFrame, AppSessionGuard } from "@/shell/app-frame";
 import { useCreateIntent } from "../../../shell/create-intent";
 import { useNeedsConnection } from "../../../shell/sync/requires-online";
 import { parseQuickAdd } from "../lib/compose/quick-add";
+import { isIssuesProject } from "../lib/issues/model";
+import { IssuesTaskStore } from "../lib/issues/store";
 import { classifyError } from "../lib/model/errors";
 import { replaceQuery } from "../lib/route/replace-query";
 import { isEditing, openAddTask } from "../state/add-focus";
@@ -298,7 +300,18 @@ function TasksChrome({ children }: { children: ReactNode }) {
         {quickAdd && inbox && (
           <Composer
             modal
-            project={inbox}
+            // On a project's page a new task belongs to that project, if it can take one; elsewhere,
+            // to the Inbox.
+            project={
+              activeProject &&
+              (tasks.cache.isOwnProject(activeProject.url) ||
+                !(tasks.cache.store instanceof IssuesTaskStore) ||
+                (isIssuesProject(activeProject)
+                  ? tasks.cache.store.canCreate(activeProject)
+                  : tasks.cache.store.canEdit(activeProject)))
+                ? activeProject
+                : inbox
+            }
             due={
               pathname === "/tasks/today"
                 ? parseQuickAdd("today", {

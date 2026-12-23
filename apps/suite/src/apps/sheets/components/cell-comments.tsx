@@ -17,6 +17,9 @@ import {
 } from "../lib/comments/store";
 import type { SheetEngine } from "../lib/contract";
 
+/** How long the grid waits for its comments before it opens for editing without them. */
+export const COMMENTS_WAIT_MS = 15_000;
+
 function CommentHint({ reason, children }: { reason: string; children: ReactNode }) {
   return (
     <TooltipProvider>
@@ -144,7 +147,12 @@ export function CellComments({
         if (isCurrent() && revision === lifetime.revision)
           setPermissions(local ? value : { append: false, write: false });
       });
-      await Promise.all([listing, access]);
+      // The grid waits for this, so a request that never answers must not hold it for ever.
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const late = new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(() => reject(new Error("Couldn't load comments.")), COMMENTS_WAIT_MS);
+      });
+      await Promise.race([Promise.all([listing, access]), late]).finally(() => clearTimeout(timer));
       if (isCurrent() && revision === lifetime.revision) {
         setLoaded(true);
         setError(undefined);
@@ -156,7 +164,9 @@ export function CellComments({
       if (isCurrent() && revision === lifetime.revision && !lifetime.initialLoadSettled) {
         lifetime.initialLoadSettled = true;
         engine?.setCommentsLoading?.(false);
-        onLoadingChange?.(false);
+        // Without an engine this was only a head start: it loads again to place the comments, and
+        // the grid refuses edits until then.
+        if (engine) onLoadingChange?.(false);
       }
     }
   };

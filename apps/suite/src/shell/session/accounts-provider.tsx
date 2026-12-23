@@ -23,6 +23,8 @@ import { purgeDrivePins } from "@/apps/drive/state/pins";
 import { clearNotesCachesFor, discardQueuedCapturesFor } from "@/apps/notes/lib/offline/keys";
 import { clearTasksCachesFor } from "@/apps/tasks/state/offline-cache-key";
 import { clearReminderTray, retireReminderSurfaces } from "@/apps/tasks/state/reminder-surfaces";
+import { ownerOf, revokeDrafts } from "@/feedback/draft";
+import { purgeAccountDrafts } from "@/lib/session/app-draft-cleanup";
 import { purgeNativePodCache } from "@/lib/session/native-pod-cache";
 import { clearAccountPreferences } from "../lib/account-storage";
 import {
@@ -33,7 +35,9 @@ import {
   accountsReducer,
   applyAccountDisplay,
   emptyAccounts,
+  markSignOut,
   parseAccounts,
+  pendingSignOuts,
   serializeAccounts,
 } from "../lib/accounts-store";
 import { suiteEnv } from "../lib/env";
@@ -163,6 +167,32 @@ function finishSignOut(
   for (const result of results) if (result.status === "rejected") failures.push(result.reason);
   if (failures.length === 1) throw failures[0];
   if (failures.length > 1) throw new AggregateError(failures, "Sign-out cleanup failed");
+}
+
+/**
+ * End an account's session, remembering until it has ended that it must (see `pendingSignOuts`).
+ * A failure stays remembered, so the next start tries again instead of signing the person in.
+ * A grant the person declined to unlock is the exception: `lockedSignOut` tells them that it
+ * stays on the device and to sign out again.
+ */
+async function endSession(
+  backend: SessionBackend | undefined,
+  account: SuiteAccount,
+): Promise<SignOutResult> {
+  const result = await backend?.signOut(account);
+  markSignOut(account, false);
+  return result;
+}
+
+/** Drafts and searches that a sign-out removes, and one the page closed on may have left. */
+function purgeSignedOut(account: SuiteAccount): void {
+  try {
+    clearRecentSearches(localStorage, account.id);
+    purgeAccountDrafts(localStorage, account);
+    revokeDrafts(localStorage, ownerOf(account.id));
+  } catch {
+    /* Browser storage may be blocked. */
+  }
 }
 
 /** The longest an account switch waits for its before-switch handlers. */
@@ -391,25 +421,53 @@ export function AccountsProvider({
         if (account.kind === "demo")
           remembered = accountsReducer(remembered, { type: "remove", id: account.id });
     }
-    void Promise.all(
-      backends.map(async (backend) => {
-        if (backend.kind === "demo" && !suiteEnv().NEXT_PUBLIC_SUITE_DEMO) return null;
-        try {
-          const accounts = backend.restoreAll
-            ? await backend.restoreAll()
-            : [await backend.restore()].filter((account) => account !== null);
-          return { backend, accounts };
-        } catch {
-          // A backend that could not answer keeps its remembered accounts (as expired).
-          return { backend, accounts: [] as SuiteAccount[], failed: true };
-        }
-      }),
-    ).then((restored) => {
+    // Finish sign-outs that the page closed on before anything restores their grants.
+    const leaving = pendingSignOuts();
+    const finished = leaving.length
+      ? Promise.allSettled(
+          leaving.map((account) =>
+            endSession(
+              backends.find((backend) => backend.kind === account.kind),
+              account,
+            ),
+          ),
+        ).then((results) => {
+          try {
+            finishSignOut(results);
+          } catch (error) {
+            console.warn("Couldn't finish signing out:", error);
+          }
+        })
+      : undefined;
+    const restoring = () =>
+      Promise.all(
+        backends.map(async (backend) => {
+          if (backend.kind === "demo" && !suiteEnv().NEXT_PUBLIC_SUITE_DEMO) return null;
+          try {
+            const accounts = backend.restoreAll
+              ? await backend.restoreAll()
+              : [await backend.restore()].filter((account) => account !== null);
+            return { backend, accounts };
+          } catch {
+            // A backend that could not answer keeps its remembered accounts (as expired).
+            return { backend, accounts: [] as SuiteAccount[], failed: true };
+          }
+        }),
+      );
+    void (finished ? finished.then(restoring) : restoring()).then((restored) => {
       if (cancelled || revision !== generation.current) return;
       let next = remembered;
+      for (const { id } of leaving) next = accountsReducer(next, { type: "remove", id });
+      // Read again: an account that ended, then signed in from another tab, is wanted here.
+      const failing = pendingSignOuts().filter(({ id }) => leaving.some((item) => item.id === id));
       for (const result of restored) {
         if (!result) continue;
         for (const account of result.accounts) {
+          // Its sign-out failed again: it stays signed out here, and the next start retries.
+          if (failing.some(({ id }) => id === account.id)) {
+            result.backend.discard?.(account);
+            continue;
+          }
           // Two backends must never claim one account; the first restore keeps it.
           if (sessions.current.has(account.id)) continue;
           sessions.current.set(account.id, result.backend);
@@ -417,7 +475,9 @@ export function AccountsProvider({
         }
       }
       // A remembered account of a `whenExpired: "remove"` backend has no session to renew.
-      const forgotten: SuiteAccount[] = [];
+      const left = leaving.filter(({ id }) => !sessions.current.has(id));
+      for (const account of left) purgeSignedOut(account);
+      const forgotten: SuiteAccount[] = [...left];
       for (const backend of backends) {
         if (backend.whenExpired !== "remove") continue;
         if (restored.some((result) => result?.backend === backend && "failed" in result)) continue;
@@ -557,6 +617,7 @@ export function AccountsProvider({
       throw new Error("The account changed while signing in. Please try again.");
     }
     ++generation.current;
+    markSignOut(account, false);
     sessions.current.set(account.id, backend);
     dispatch({ type: "remember", account });
     return account;
@@ -570,6 +631,8 @@ export function AccountsProvider({
     const liveBackend = sessions.current.get(id);
     const backend = liveBackend ?? backends.find((item) => item.kind === account.kind);
     retiring.current.add(id);
+    // Only a Solid sign-in is stored here; the extension keeps and ends its own connection.
+    if (account.kind === "solid") markSignOut(account, true);
     const failures: unknown[] = [];
     try {
       const cleanup = beforeSignOut(account, liveBackend);
@@ -609,7 +672,7 @@ export function AccountsProvider({
         clearReminderTray(id),
         shared ? undefined : purgeNativePodCache(account.webId),
         chatShared ? undefined : purgeDrivePins(account),
-        backend?.signOut(account),
+        endSession(backend, account),
       ]);
       finishSignOut(results, failures);
     } finally {
@@ -627,7 +690,10 @@ export function AccountsProvider({
         backend: liveBackend ?? backends.find((b) => b.kind === account.kind),
       };
     });
-    for (const { account } of previous) retiring.current.add(account.id);
+    for (const { account } of previous) {
+      retiring.current.add(account.id);
+      if (account.kind === "solid") markSignOut(account, true);
+    }
     const cleanups = previous
       .map(({ account, liveBackend }) => beforeSignOut(account, liveBackend))
       .filter((value) => value !== undefined);
@@ -660,7 +726,7 @@ export function AccountsProvider({
           clearReminderTray(account.id),
           purgeNativePodCache(account.webId),
           purgeDrivePins(account),
-          backend?.signOut(account),
+          endSession(backend, account),
         ]),
       ]);
       finishSignOut([...cleanupResults, ...results]);

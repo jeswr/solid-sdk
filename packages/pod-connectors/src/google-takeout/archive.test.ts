@@ -461,8 +461,8 @@ describe("Takeout archive products", () => {
     expect(mail.partOfThread).toContain("gmail-ff.ttl");
     expect([...mail.folderIris]).toEqual(
       expect.arrayContaining([
-        expect.stringContaining("system:inbox"),
-        expect.stringContaining("system:starred"),
+        expect.stringContaining("system%3Ainbox"),
+        expect.stringContaining("system%3Astarred"),
         expect.stringContaining("My~2C~20folder"),
       ]),
     );
@@ -1225,7 +1225,7 @@ describe("Takeout conservative reconciliation", () => {
     const docs = [...ctx.docs.values()];
     const doc = docs.find((doc) => doc.slug.includes("/messages/"));
     expect([...doc!.dataset].some((q) => q.predicate.value.endsWith("dateRead"))).toBe(true);
-    expect([...ctx.docs.keys()].some((slug) => slug.endsWith("system:archive.ttl"))).toBe(true);
+    expect([...ctx.docs.keys()].some((slug) => slug.endsWith("system%3Aarchive.ttl"))).toBe(true);
   });
   it("handles a zero row limit before accepting any message", async () => {
     const ctx = context(0);
@@ -1269,7 +1269,7 @@ describe("Takeout later mail snapshots", () => {
     expect(messages).toHaveLength(1);
     const mail = new MailMessage(`${messages[0]}#it`, pod.dataset(messages[0]), DataFactory);
     expect(mail.dateRead).toBeDefined();
-    expect([...mail.folderIris]).toEqual([expect.stringContaining("system:sent.ttl")]);
+    expect([...mail.folderIris]).toEqual([expect.stringContaining("system%3Asent.ttl")]);
   });
 });
 

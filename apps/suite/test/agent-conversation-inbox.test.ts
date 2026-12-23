@@ -90,6 +90,20 @@ describe("conversation turns", () => {
     await expect(newConversation(client, "../bad")).rejects.toThrow();
     await expect(newConversation(client, "thread")).rejects.toBeInstanceOf(ConflictError);
   });
+  it("starts a second conversation on a server that answers 409 for an existing folder", async () => {
+    // Community Solid Server's answer; the demo pod gives 412. This used to fail every
+    // conversation after the first.
+    const pod = createDemoPod({ root: DEMO_ROOT });
+    const client = clientFor(async (url, init) => {
+      const response = await pod.fetch(url, init);
+      return response.status === 412 && String(url).endsWith("/")
+        ? new Response(null, { status: 409 })
+        : response;
+    });
+    expect(await newConversation(client, "one")).toBe("one");
+    expect(await newConversation(client, "two")).toBe("two");
+    await expect(newConversation(client, "two")).rejects.toBeInstanceOf(ConflictError);
+  });
   it("re-lists after a 412, retaining the winning turn", async () => {
     const pod = createDemoPod({ root: DEMO_ROOT });
     let collide = true;

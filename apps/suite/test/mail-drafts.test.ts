@@ -151,7 +151,7 @@ describe("mail drafts", () => {
     let conflicts = 1;
     const racing = setup(
       (fetch) => async (url, init) =>
-        init?.method === "PUT" && String(url).includes("system:drafts") && conflicts-- > 0
+        init?.method === "PUT" && String(url).includes("system%3Adrafts") && conflicts-- > 0
           ? new Response(null, { status: 412 })
           : fetch(url, init),
     );

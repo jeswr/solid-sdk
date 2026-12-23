@@ -76,6 +76,7 @@ vi.mock("../src/apps/drive/state/drive-context", async () => {
   return {
     useDrive: () => ({ ...drive, client: useContext(Scoped) ?? drive.client, session }),
     useFolder: mocks.folders,
+    useForeignConsent: () => () => {},
     ForeignPreviewScope: ({ url, children }: { url: string; children: ReactNode }) => {
       mocks.scopes.push(url);
       const own = isOwnStorage(url, session.storageUrl);

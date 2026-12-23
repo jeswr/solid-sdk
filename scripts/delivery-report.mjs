@@ -81,7 +81,7 @@ const skipped = cases.filter(({ status }) => status === "skipped").length;
 const executed = cases.length - skipped;
 const failed = executed - cases.filter(({ status }) => status === "passed").length;
 if (!executed) errors.push("No tests executed");
-if (skipped && name.endsWith("-smoke")) errors.push("Smoke scenarios must all run");
+if (skipped && /-(smoke|live)$/.test(name)) errors.push("These scenarios must all run");
 const output = { name, executed, failed, skipped, errors, cases };
 mkdirSync("artifacts/delivery", { recursive: true });
 writeFileSync("artifacts/delivery/results.json", `${JSON.stringify(output, null, 2)}\n`);

@@ -1,7 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 import { z } from "zod";
 import type { SuiteAccount } from "../session/types";
-import { ACCOUNTS_KEY } from "./storage-keys";
+import { ACCOUNTS_KEY, PENDING_SIGN_OUTS_KEY } from "./storage-keys";
 
 export { ACCOUNTS_KEY };
 
@@ -100,4 +100,30 @@ export function parseAccounts(value: string | null): AccountsState {
 /** Round-tripping through the allowlist drops tokens and future private fields. */
 export function serializeAccounts(state: AccountsState): string {
   return JSON.stringify(parseAccounts(JSON.stringify(state)));
+}
+
+/**
+ * Accounts whose sign-out began and is not known to have ended. Signing out revokes and deletes
+ * the stored grant after the account has left the screen, so closing the page in between would
+ * otherwise leave a grant that signs the person back in on the next visit.
+ * Finishing it keeps them signed out; it cannot promise that the provider heard of it.
+ */
+export function pendingSignOuts(): SuiteAccount[] {
+  try {
+    return parseAccounts(localStorage.getItem(PENDING_SIGN_OUTS_KEY)).accounts;
+  } catch {
+    return [];
+  }
+}
+/** Record that a sign-out began (`pending`), or that it ended or the account signed in again. */
+export function markSignOut(account: SuiteAccount, pending: boolean): void {
+  const others = pendingSignOuts().filter((item) => item.id !== account.id);
+  const accounts = pending ? [...others, account] : others;
+  try {
+    if (accounts.length)
+      localStorage.setItem(PENDING_SIGN_OUTS_KEY, serializeAccounts({ accounts, activeId: null }));
+    else localStorage.removeItem(PENDING_SIGN_OUTS_KEY);
+  } catch {
+    /* Browser storage may be blocked; no grant outlives the page then either. */
+  }
 }
