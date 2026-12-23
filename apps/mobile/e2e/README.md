@@ -114,6 +114,11 @@ Checks require explicit evidence and exit nonzero on failure:
   batch and its matching event (if the document survives) may arrive; after acknowledging it,
   the inbox and listener history must be empty. This cannot pass because the file is missing
   or because an activity disappeared before processing.
+- `/early-read.html` is opened eight times. It reads the secure store from its first script until
+  750 ms after its first drawing, and no read may fail. Every other
+  time a page that never uses the bridge comes first. The app cancels the outgoing page's reads
+  when a page is replaced; cancelling the new page's own read showed people "Your session ended"
+  right after signing in (sst-5rq8).
 - `/navigation.html` tries `location.assign` to the foreign origin. After a bounded two-second
   observation window, the driver requires that same navigation document and suite origin to
   survive, including after foregrounding the app. An external browser may open as designed.

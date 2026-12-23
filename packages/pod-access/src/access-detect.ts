@@ -133,6 +133,29 @@ export async function withSignal<T>(
  */
 export const hasWacEvidence = (head: Head) => Boolean(head.allow);
 
+/** What the checks of one sweep have already read. Opaque: create it, pass it, drop it. */
+export interface OwnerOnlySweep {
+  /** @internal */
+  readonly heads: Map<string, Promise<Head>>;
+  /** @internal */
+  readonly documents: Map<string, Promise<Awaited<ReturnType<typeof loadAccessDocument>>>>;
+}
+
+/** Read `url` once per sweep; without one, or after a failure, read it again. */
+export function shared<T>(
+  known: Map<string, Promise<T>> | undefined,
+  url: string,
+  load: () => Promise<T>,
+): Promise<T> {
+  if (!known) return load();
+  const existing = known.get(url);
+  if (existing) return existing;
+  const loading = load();
+  known.set(url, loading);
+  loading.catch(() => known.delete(url));
+  return loading;
+}
+
 /** The one access document a resource advertises, or why none can be used. */
 export function locate(
   head: Head,
@@ -261,7 +284,12 @@ export async function detectAccessControl(options: {
   return withSignal(options.storage, options.signal, (storage) => detect(storage, options.url));
 }
 
-async function detect(storage: Storage, url: string): Promise<DetectedAccessControl> {
+/** {@link detectAccessControl} without a signal, sharing its reads with the rest of a sweep. */
+export async function detect(
+  storage: Storage,
+  url: string,
+  sweep?: OwnerOnlySweep,
+): Promise<DetectedAccessControl> {
   let evidence = false;
   const undecided = (reason: UndecidedReason): DetectedAccessControl => ({
     model: "undecided",
@@ -278,12 +306,17 @@ async function detect(storage: Storage, url: string): Promise<DetectedAccessCont
     }
     let current: string | undefined = url;
     for (let depth = 0; current !== undefined && depth < MAX_ANCESTORS; depth++) {
-      const head = await storage.head(current, { revalidate: true });
+      const target: string = current;
+      const head = await shared(sweep?.heads, target, () =>
+        storage.head(target, { revalidate: true }),
+      );
       if (head.url !== current || head.status !== 200) return undecided("unreadable");
       if (current === url) evidence = hasWacEvidence(head);
       const found = locate(head, storage, root);
       if ("problem" in found) return undecided(found.problem);
-      const document = await loadAccessDocument(storage, found.endpoint);
+      const document = await shared(sweep?.documents, found.endpoint, () =>
+        loadAccessDocument(storage, found.endpoint),
+      );
       if (!document) {
         if (found.acpLink) return undecided("no-access-document");
         current = parent(current, root);
