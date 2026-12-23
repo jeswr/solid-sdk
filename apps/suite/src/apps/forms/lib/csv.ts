@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 
+import { csvPlainText } from "@/lib/csv-formula";
 import type { FormResponse } from "./data/store";
 import type { FormModel, FormValue } from "./runtime";
 
@@ -13,10 +14,7 @@ export function answerText(value: FormValue | FormValue[] | undefined): string {
 }
 /** RFC 4180: always quote, double embedded quotes, and end records with CRLF. */
 export function responsesCsv(form: FormModel, responses: readonly FormResponse[]): string {
-  const cell = (value: string) => {
-    const safe = /^[\s]*[=+\-@|＝＋－＠]/.test(value) ? `'${value}` : value;
-    return `"${safe.replaceAll('"', '""')}"`;
-  };
+  const cell = (value: string) => `"${csvPlainText(value).replaceAll('"', '""')}"`;
   const rows = [
     ["Response URL", ...form.fields.map((field) => field.label ?? field.key)],
     ...responses.map((response) => [
