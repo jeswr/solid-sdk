@@ -1,33 +1,43 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 // @vitest-environment jsdom
 import { type WalletRecord, WalletUnsupportedError } from "@jeswr/solid-wallet";
 import { act, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { ItemDetail } from "@/apps/wallet/components/item-detail";
 import { ItemForm } from "@/apps/wallet/components/item-form";
 import { WalletHome } from "@/apps/wallet/components/wallet-home";
+import { CARD_TYPES } from "@/apps/wallet/lib/card-types";
 import { createWalletState, type WalletState } from "@/apps/wallet/state/wallet-state";
 
 let state: WalletState;
+// One object for the whole test, as the real provider gives: a new one starts a new check.
+const session = { mode: "demo" };
+vi.mock("next/navigation", () => {
+  const subscribe = (listener: () => void) => {
+    window.addEventListener("popstate", listener);
+    return () => window.removeEventListener("popstate", listener);
+  };
+  return {
+    usePathname: () => "/wallet",
+    useRouter: () => ({ push: vi.fn() }),
+    useSearchParams: () =>
+      new URLSearchParams(useSyncExternalStore(subscribe, () => window.location.search)),
+  };
+});
 vi.mock("@/apps/wallet/state/wallet-context", () => ({
   useWallet: () => ({
     state,
-    session: { mode: "demo" },
+    session,
     snapshot: useSyncExternalStore(state.subscribe, state.getSnapshot),
   }),
 }));
 vi.mock("@/shell/sync/connection-state", () => ({ useConnectionState: () => "online" }));
 vi.mock("@/shell/app-frame", () => ({
   AppHeading: ({ children }: { children: React.ReactNode }) => <h1>{children}</h1>,
-}));
-vi.mock("@/apps/wallet/components/item-detail", () => ({
-  ItemDetail: ({ remove }: { remove: () => void }) => (
-    <button type="button" onClick={remove}>
-      Delete document
-    </button>
-  ),
 }));
 const item: WalletRecord = {
   url: "https://pod.example/wallet/one.ttl",
@@ -39,14 +49,63 @@ const item: WalletRecord = {
   modified: new Date("2026-11-11"),
   expires: new Date("2099-01-01"),
 };
+const passport: WalletRecord = {
+  url: "https://pod.example/wallet/two.ttl",
+  etag: '"v1"',
+  name: "Alice's passport",
+  kind: "passport",
+  identifier: "DEMO-P000042",
+  created: new Date("2026-11-11"),
+  modified: new Date("2026-11-11"),
+  expires: new Date("2099-01-01"),
+};
+/** Next tells its hooks about a changed address; here that is a popstate. */
+const pushState = window.history.pushState.bind(window.history);
+const replaceState = window.history.replaceState.bind(window.history);
+window.history.pushState = (...args) => {
+  pushState(...args);
+  window.dispatchEvent(new PopStateEvent("popstate"));
+};
+window.history.replaceState = (...args) => {
+  replaceState(...args);
+  window.dispatchEvent(new PopStateEvent("popstate"));
+};
+const button = (name: string) => {
+  const found = [...document.querySelectorAll("button")].find(
+    (element) => (element.getAttribute("aria-label") ?? element.textContent?.trim()) === name,
+  );
+  if (!found) throw new Error(`No button called ${name}`);
+  return found;
+};
+const press = (name: string) => act(async () => button(name).click());
+const field = (label: string) => {
+  const found = [...document.querySelectorAll("label")].find(
+    (element) => element.textContent?.trim() === label,
+  );
+  return document.getElementById(found?.htmlFor ?? "") as HTMLInputElement;
+};
+const fill = (label: string, value: string) =>
+  act(async () => {
+    const input = field(label);
+    const prototype =
+      input instanceof HTMLTextAreaElement
+        ? HTMLTextAreaElement.prototype
+        : HTMLInputElement.prototype;
+    Object.getOwnPropertyDescriptor(prototype, "value")?.set?.call(input, value);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
 let container: HTMLDivElement;
 let root: ReturnType<typeof createRoot>;
 beforeEach(async () => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  replaceState(null, "", "/wallet");
   state = createWalletState(
     {
       list: vi.fn(async () => [item]),
       remove: vi.fn(async () => {}),
+      credential: vi.fn(async () => {
+        throw new Error("The credential could not be loaded.");
+      }),
     } as unknown as WalletState["repository"],
     vi.fn(),
   );
@@ -60,16 +119,22 @@ afterEach(async () => {
   state.dispose();
   container.remove();
 });
-it("shows neutral credential cards with an asserted expiry and no validity claim", async () => {
+it("claims nothing about a credential in the list until it has been checked", async () => {
   await act(async () => root.render(<WalletHome />));
-  const card = container.querySelector("article");
-  expect(card?.textContent).toContain("Expires 2099-01-01");
-  expect(card?.textContent).not.toContain("Valid");
-  expect(card?.querySelector(".lucide-shield-check")).toBeNull();
-  expect(card?.querySelector(".lucide-file-text")).not.toBeNull();
+  const card = () => container.querySelector("article")?.textContent?.replace(item.name, "");
+  expect(card()).toContain("Open to check");
+  expect(card()).not.toMatch(/valid|verified|signature|expires/i);
+  await press(item.name);
+  const dialog =
+    document.querySelector('[role="dialog"]')?.textContent?.replaceAll(item.name, "") ?? "";
+  // Its file could not be read, so the answer is that there is no answer.
+  expect(dialog).toContain("Couldn't check this credential");
+  expect(dialog).not.toMatch(/signed by its issuer|verified/i);
+  expect(card()).toContain("Couldn't be checked");
 });
 it("bounds credential name and pasted JSON inputs", async () => {
-  await act(async () => root.render(<ItemForm mode="credential" close={vi.fn()} />));
+  const type = CARD_TYPES.find(({ id }) => id === "credential");
+  await act(async () => root.render(<ItemForm type={type} close={vi.fn()} />));
   expect(document.querySelector<HTMLInputElement>('input[id$="-vc-name"]')?.maxLength).toBe(1000);
   expect(document.querySelector<HTMLTextAreaElement>('textarea[id$="-json"]')?.maxLength).toBe(
     262_144,
@@ -77,17 +142,10 @@ it("bounds credential name and pasted JSON inputs", async () => {
 });
 it("offers keyboard undo while preserving undo inside text fields", async () => {
   await act(async () => root.render(<WalletHome />));
-  const open = [...container.querySelectorAll("button")].find(
-    (button) => button.textContent === item.name,
-  );
-  await act(async () => open?.click());
-  await act(async () =>
-    [...container.querySelectorAll("button")]
-      .find((button) => button.textContent === "Delete document")
-      ?.click(),
-  );
+  await press(item.name);
+  await press("Delete");
   const undo = [...container.querySelectorAll("button")].find(
-    (button) => button.textContent === "Undo",
+    (element) => element.textContent === "Undo",
   );
   expect(undo?.getAttribute("aria-keyshortcuts")).toBe("Control+Z Meta+Z");
   const search = container.querySelector<HTMLInputElement>('input[type="search"]');
@@ -105,15 +163,8 @@ it("offers keyboard undo while preserving undo inside text fields", async () => 
 });
 it("F2: wallet's undo runs before the shell's bubble listener, once, and skips handled events", async () => {
   await act(async () => root.render(<WalletHome />));
-  const open = [...container.querySelectorAll("button")].find(
-    (button) => button.textContent === item.name,
-  );
-  await act(async () => open?.click());
-  await act(async () =>
-    [...container.querySelectorAll("button")]
-      .find((button) => button.textContent === "Delete document")
-      ?.click(),
-  );
+  await press(item.name);
+  await press("Delete");
   // A shell-style bubble listener must see the event already handled.
   const seen: boolean[] = [];
   const shell = (event: KeyboardEvent) => seen.push(event.defaultPrevented);
@@ -144,32 +195,149 @@ it("shows skipped record warnings without hiding valid cards", async () => {
   });
   await state.refresh();
   await act(async () => root.render(<WalletHome />));
-  expect(container.textContent).toContain("1 unreadable document skipped");
+  expect(container.textContent).toContain("1 card couldn't be read");
   expect(container.querySelector("article")?.textContent).toContain(item.name);
 });
-it("labels a credential's unverified expiry as a claim in Expiring soon", async () => {
+it("labels a credential's unverified expiry as its own claim in Expiring soon", async () => {
   const soon = new Date(Date.now() + 10 * 86_400_000);
-  const day = soon.toISOString().slice(0, 10);
   vi.mocked(state.repository.list).mockResolvedValueOnce([
     { ...item, expires: soon },
-    {
-      ...item,
-      url: "https://pod.example/wallet/two.ttl",
-      name: "Passport",
-      kind: "passport",
-      credential: undefined,
-      expires: soon,
-    },
+    { ...passport, expires: soon },
   ]);
   await state.refresh();
   await act(async () => root.render(<WalletHome />));
   const buttons = [
     ...(container.querySelector('[aria-label="Expiring soon"]')?.querySelectorAll("button") ?? []),
-  ].map((button) => button.textContent);
-  expect(buttons).toEqual(
-    expect.arrayContaining([`${item.name} · claims to expire ${day}`, `Passport · ${day}`]),
+  ].map((element) => element.textContent);
+  expect(buttons).toEqual([
+    `${item.name} says it expires in 10 days`,
+    "Alice's passport expires in 10 days",
+  ]);
+});
+it("opens a card at its own address, with a private number hidden until asked for", async () => {
+  vi.mocked(state.repository.list).mockResolvedValueOnce([passport]);
+  await state.refresh();
+  await act(async () => root.render(<WalletHome />));
+  expect(container.textContent).not.toContain(passport.identifier);
+  await press(passport.name);
+  expect(window.location.search).toBe("?card=two.ttl");
+  const dialog = () => document.querySelector('[role="dialog"]')?.textContent;
+  expect(dialog()).toContain("•••• 0042");
+  expect(dialog()).not.toContain(passport.identifier);
+  await press("Show number");
+  expect(dialog()).toContain(passport.identifier);
+});
+it("holds a membership up as a barcode, and says when a number can't be one", async () => {
+  const gym: WalletRecord = { ...passport, name: "Gym", kind: "membership", identifier: "GYM 108" };
+  vi.mocked(state.repository.list).mockResolvedValueOnce([
+    gym,
+    { ...gym, url: "https://pod.example/wallet/three.ttl", name: "Café", identifier: "CAFÉ-1" },
+  ]);
+  await state.refresh();
+  await act(async () => root.render(<WalletHome />));
+  await press("Show the barcode for Gym");
+  const dialog = () => document.querySelector('[role="dialog"]') as HTMLElement;
+  expect(dialog().querySelector("svg[role=img]")?.getAttribute("aria-label")).toBe(
+    "Barcode for GYM108",
   );
-  expect(buttons).toHaveLength(2);
+  // White whatever the theme, or a reader can't see the bars.
+  expect(dialog().querySelector("svg rect")?.getAttribute("fill")).toBe("#fff");
+  expect(dialog().textContent).toContain("GYM 108");
+  await press("Done");
+  await press("Show the barcode for Café");
+  expect(dialog().querySelector("svg[role=img]")).toBeNull();
+  expect(dialog().textContent).toContain("CAFÉ-1");
+  expect(dialog().textContent).toContain("can't hold the character “É”");
+});
+it("asks only what a kind needs, and keeps what was typed when the kind changes", async () => {
+  const save = vi.spyOn(state, "save").mockResolvedValue({ ...passport });
+  const close = vi.fn();
+  await act(async () => root.render(<ItemForm close={close} />));
+  const choose = (label: string) =>
+    act(async () =>
+      [...document.querySelectorAll<HTMLButtonElement>(".wallet-picker button")]
+        .find((element) => element.querySelector("b")?.textContent === label)
+        ?.click(),
+    );
+  await choose("Passport");
+  expect(field("Name on the card")).not.toBeNull();
+  await fill("Passport number", "1234 5678");
+  await press("Change");
+  await choose("Library card");
+  expect(field("Name on the card")).toBeNull();
+  expect(field("Borrower number").value).toBe("1234 5678");
+  await fill("Library", "Merewick library");
+  await press("Add to wallet");
+  expect(save.mock.calls[0]?.[0]).toMatchObject({
+    name: "Merewick library card",
+    kind: "membership",
+    tags: ["library card"],
+    identifier: "1234 5678",
+  });
+  expect(close).toHaveBeenCalledOnce();
+});
+it("keeps details a kind doesn't ask for when a card is edited", async () => {
+  const save = vi.spyOn(state, "save").mockResolvedValue({ ...passport });
+  const kept: WalletRecord = {
+    ...passport,
+    kind: "membership",
+    tags: ["Loyalty card", "town"],
+    holderName: "Alice Wilder",
+    validFrom: new Date("2020-01-02T00:00:00Z"),
+    favourite: true,
+    file: "https://pod.example/wallet/files/scan",
+  };
+  await act(async () => root.render(<ItemForm item={kept} close={vi.fn()} />));
+  await fill("Notes", "Ask at the desk");
+  await press("Save changes");
+  const { modified: _modified, url: _url, etag: _etag, ...rest } = kept;
+  expect(save.mock.calls[0]?.[0]).toMatchObject({
+    ...rest,
+    tags: ["town", "loyalty card"],
+    notes: "Ask at the desk",
+  });
+  expect(save.mock.calls[0]?.[1]).toBe(kept);
+});
+it("keeps the form and what was typed when saving fails", async () => {
+  const save = vi.spyOn(state, "save").mockRejectedValueOnce(new Error("offline"));
+  const close = vi.fn();
+  await act(async () => root.render(<ItemForm item={passport} close={close} />));
+  await fill("Notes", "Keep me");
+  await press("Save changes");
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain("Couldn't save");
+  expect(field("Notes").value).toBe("Keep me");
+  // Another device got there first: saving again must not overwrite it.
+  save.mockRejectedValueOnce(Object.assign(new Error("412"), { code: "precondition-failed" }));
+  await press("Save changes");
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain("changed somewhere else");
+  expect(close).not.toHaveBeenCalled();
+});
+it("offers no renewal reminder for a ticket", async () => {
+  const props = {
+    close: vi.fn(),
+    edit: vi.fn(),
+    remove: vi.fn(),
+    show: vi.fn(),
+    onChecked: vi.fn(),
+    focusCard: vi.fn(),
+  };
+  await act(async () => root.render(<ItemDetail item={passport} {...props} />));
+  expect(button("Remind me to renew")).toBeTruthy();
+  await act(async () =>
+    root.render(<ItemDetail item={{ ...passport, kind: "ticket" }} {...props} />),
+  );
+  expect(() => button("Remind me to renew")).toThrow();
+});
+it("shows what can be kept in an empty wallet and starts from the kind chosen", async () => {
+  vi.mocked(state.repository.list).mockResolvedValueOnce([]);
+  await state.refresh();
+  await act(async () => root.render(<WalletHome />));
+  const insurance = [...container.querySelectorAll<HTMLButtonElement>(".wallet-empty button")].find(
+    (element) => element.querySelector("b")?.textContent === "Insurance",
+  );
+  await act(async () => insurance?.click());
+  expect(document.querySelector('[role="dialog"] h2')?.textContent).toBe("Add insurance");
+  expect(field("Policy number")).not.toBeNull();
 });
 it("shows an unsupported pod distinctly when the list is refused", async () => {
   vi.mocked(state.repository.list).mockRejectedValueOnce(new WalletUnsupportedError());

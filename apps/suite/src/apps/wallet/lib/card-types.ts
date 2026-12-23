@@ -1,0 +1,370 @@
+// AUTHORED-BY Claude Opus 5.6
+import type { ItemKind, WalletItemData } from "@jeswr/solid-wallet";
+
+export type CardGroup =
+  | "id"
+  | "travel"
+  | "insurance"
+  | "health"
+  | "memberships"
+  | "proof"
+  | "other";
+export const GROUP_LABELS: Record<CardGroup, string> = {
+  id: "ID",
+  travel: "Travel",
+  insurance: "Insurance",
+  health: "Health",
+  memberships: "Memberships",
+  proof: "Certificates",
+  other: "Other",
+};
+
+/**
+ * What a person calls a card. Several share one stored kind (a library card is a membership), so
+ * those carry a marker tag: other apps still read the kind, and a card saved before this existed
+ * keeps its plain kind.
+ */
+export interface CardType {
+  id: string;
+  kind: ItemKind;
+  tag?: string;
+  group: CardGroup;
+  label: string;
+  /** One line for the picker. */
+  hint: string;
+  numberLabel: string;
+  issuerLabel: string;
+  issuerExample: string;
+  /** Hue of the card face; grey when absent. */
+  hue?: number;
+  /** Hidden on the open card until asked for. */
+  secret?: boolean;
+  /** Handed over a counter to be scanned. */
+  scannable?: boolean;
+  /** The date is when it is used, not when it runs out. */
+  dated?: boolean;
+  /** Fields only worth asking for on this type. */
+  holder?: boolean;
+  from?: boolean;
+  /** Years a new one usually lasts. */
+  years?: readonly number[];
+  /** Days before expiry when it starts to need attention. */
+  warnDays: number;
+}
+
+const OTHER: CardType = {
+  id: "other",
+  kind: "other",
+  group: "other",
+  label: "Something else",
+  hint: "A key fob, a permit, a warranty",
+  numberLabel: "Number",
+  issuerLabel: "From",
+  issuerExample: "Who gave it to you",
+  secret: true,
+  holder: true,
+  from: true,
+  years: [1],
+  warnDays: 30,
+};
+
+/** In the order cards and the picker show them. */
+export const CARD_TYPES: readonly CardType[] = [
+  {
+    id: "passport",
+    kind: "passport",
+    group: "id",
+    label: "Passport",
+    hint: "Number, country and expiry",
+    numberLabel: "Passport number",
+    issuerLabel: "Issuing country",
+    issuerExample: "Republic of Meadowland",
+    hue: 15,
+    secret: true,
+    holder: true,
+    from: true,
+    years: [5, 10],
+    warnDays: 180,
+  },
+  {
+    id: "driving-licence",
+    kind: "driving-licence",
+    group: "id",
+    label: "Driving licence",
+    hint: "Licence number and expiry",
+    numberLabel: "Licence number",
+    issuerLabel: "Issued by",
+    issuerExample: "Meadowland Roads Office",
+    hue: 340,
+    secret: true,
+    holder: true,
+    from: true,
+    years: [5, 10],
+    warnDays: 60,
+  },
+  {
+    id: "identity-card",
+    kind: "identity-card",
+    group: "id",
+    label: "Identity card",
+    hint: "National or staff ID",
+    numberLabel: "Card number",
+    issuerLabel: "Issued by",
+    issuerExample: "Town of Merewick",
+    hue: 235,
+    secret: true,
+    holder: true,
+    from: true,
+    years: [5, 10],
+    warnDays: 60,
+  },
+  {
+    id: "residence-permit",
+    kind: "residence-permit",
+    group: "id",
+    label: "Residence permit",
+    hint: "Permit number and dates",
+    numberLabel: "Permit number",
+    issuerLabel: "Issued by",
+    issuerExample: "Meadowland Home Office",
+    hue: 205,
+    secret: true,
+    holder: true,
+    from: true,
+    years: [1, 5],
+    warnDays: 90,
+  },
+  {
+    id: "ticket",
+    kind: "ticket",
+    group: "travel",
+    label: "Ticket or booking",
+    hint: "Reference and date",
+    numberLabel: "Booking reference",
+    issuerLabel: "With",
+    issuerExample: "Example Air",
+    hue: 255,
+    dated: true,
+    holder: true,
+    warnDays: 0,
+  },
+  {
+    id: "insurance",
+    kind: "insurance",
+    group: "insurance",
+    label: "Insurance",
+    hint: "Policy number and helpline",
+    numberLabel: "Policy number",
+    issuerLabel: "Insurer",
+    issuerExample: "Fern & Finch Assurance",
+    hue: 160,
+    holder: true,
+    from: true,
+    years: [1],
+    warnDays: 30,
+  },
+  {
+    id: "health",
+    kind: "other",
+    tag: "health card",
+    group: "health",
+    label: "Health card",
+    hint: "Your health service number",
+    numberLabel: "Health number",
+    issuerLabel: "Health service",
+    issuerExample: "Meadowland Health Service",
+    hue: 220,
+    secret: true,
+    holder: true,
+    years: [5],
+    warnDays: 60,
+  },
+  {
+    id: "vaccination",
+    kind: "vaccination",
+    group: "health",
+    label: "Vaccination record",
+    hint: "What, when and where",
+    numberLabel: "Batch or record number",
+    issuerLabel: "Given by",
+    issuerExample: "Merewick Surgery",
+    hue: 185,
+    secret: true,
+    holder: true,
+    from: true,
+    years: [1, 10],
+    warnDays: 30,
+  },
+  {
+    id: "membership",
+    kind: "membership",
+    group: "memberships",
+    label: "Membership",
+    hint: "Gym, club or museum",
+    numberLabel: "Member number",
+    issuerLabel: "Club or organisation",
+    issuerExample: "Willow Leisure Club",
+    hue: 285,
+    scannable: true,
+    years: [1],
+    warnDays: 14,
+  },
+  {
+    id: "loyalty",
+    kind: "membership",
+    tag: "loyalty card",
+    group: "memberships",
+    label: "Loyalty card",
+    hint: "Points at a shop or café",
+    numberLabel: "Card number",
+    issuerLabel: "Shop",
+    issuerExample: "Meadow Market",
+    hue: 45,
+    scannable: true,
+    warnDays: 14,
+  },
+  {
+    id: "library",
+    kind: "membership",
+    tag: "library card",
+    group: "memberships",
+    label: "Library card",
+    hint: "Borrower number",
+    numberLabel: "Borrower number",
+    issuerLabel: "Library",
+    issuerExample: "Merewick library",
+    hue: 130,
+    scannable: true,
+    years: [1, 5],
+    warnDays: 14,
+  },
+  {
+    id: "certificate",
+    kind: "certificate",
+    group: "proof",
+    label: "Certificate",
+    hint: "A course, birth or marriage",
+    numberLabel: "Certificate number",
+    issuerLabel: "Awarded by",
+    issuerExample: "Merewick College",
+    hue: 75,
+    holder: true,
+    from: true,
+    years: [1, 3],
+    warnDays: 60,
+  },
+  {
+    id: "credential",
+    kind: "verifiable-credential",
+    group: "proof",
+    label: "Digital credential",
+    hint: "A signed file Wallet can check",
+    numberLabel: "Number",
+    issuerLabel: "Issuer",
+    issuerExample: "",
+    hue: 110,
+    warnDays: 30,
+  },
+  OTHER,
+];
+
+const tagOf = (tag: string) => tag.trim().toLowerCase();
+/** The type of a stored card: its marker tag where it has one, otherwise its kind. */
+export function cardType(item: Pick<WalletItemData, "kind" | "tags" | "credential">): CardType {
+  const tags = new Set(item.tags?.map(tagOf));
+  const kind = item.credential ? "verifiable-credential" : item.kind;
+  const matches = CARD_TYPES.filter((type) => type.kind === kind);
+  return (
+    matches.find((type) => type.tag && tags.has(type.tag)) ??
+    matches.find((type) => !type.tag) ??
+    OTHER
+  );
+}
+/** The tags a person wrote, without the marker that says which type of card it is. */
+export function ownTags(type: CardType, tags: readonly string[] = []): string[] {
+  return tags.filter((tag) => tagOf(tag) !== type.tag);
+}
+/** The tags to store: the person's own, plus the marker of the chosen type. */
+export function storedTags(type: CardType, tags: readonly string[]): string[] {
+  const own = ownTags(type, tags.map((tag) => tag.trim()).filter(Boolean));
+  return type.tag ? [...own, type.tag] : own;
+}
+/** What to call a card its owner left unnamed: "Willow Leisure Club membership". */
+export function defaultName(type: CardType, issuer: string): string {
+  const from = issuer.trim();
+  if (type === OTHER) return from || "Card";
+  if (!from) return type.label;
+  // Say a shared word once: "Merewick library" and "library card" make "Merewick library card".
+  const words = type.label.toLowerCase().split(" ");
+  const lower = ` ${from.toLowerCase()}`;
+  if (lower.endsWith(` ${words.at(-1)}`)) return from;
+  const shared = words.findLastIndex((_, index) =>
+    lower.endsWith(` ${words.slice(0, index + 1).join(" ")}`),
+  );
+  return [from, ...words.slice(shared + 1)].join(" ");
+}
+
+/** Favourites first, then by type in the order above, then by name. */
+export function orderCards<T extends WalletItemData>(items: readonly T[]): T[] {
+  const place = (item: T) => CARD_TYPES.indexOf(cardType(item));
+  return [...items].sort(
+    (a, b) =>
+      Number(!!b.favourite) - Number(!!a.favourite) ||
+      place(a) - place(b) ||
+      a.name.localeCompare(b.name),
+  );
+}
+/** The groups in use, with how many cards each holds. */
+export function groupCounts(
+  items: readonly WalletItemData[],
+): { group: CardGroup; count: number }[] {
+  const counts = new Map<CardGroup, number>();
+  for (const item of items) {
+    const { group } = cardType(item);
+    counts.set(group, (counts.get(group) ?? 0) + 1);
+  }
+  return (Object.keys(GROUP_LABELS) as CardGroup[]).flatMap((group) => {
+    const count = counts.get(group);
+    return count ? [{ group, count }] : [];
+  });
+}
+/** Cards matching every word typed, in their details, their type or their group. */
+export function searchCards<T extends WalletItemData>(
+  items: readonly T[],
+  query: string,
+  group: CardGroup | "all",
+): T[] {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  return items.filter((item) => {
+    const type = cardType(item);
+    if (group !== "all" && type.group !== group) return false;
+    const text = [
+      item.name,
+      item.identifier,
+      item.issuerName,
+      item.holderName,
+      item.notes,
+      type.label,
+      GROUP_LABELS[type.group],
+      ...(item.tags ?? []),
+    ]
+      .join("\n")
+      .toLowerCase();
+    return words.every((word) => text.includes(word));
+  });
+}
+/** The visible end of a number, so a card can be told apart without giving the number away. */
+export function numberTail(identifier: string | undefined): string | undefined {
+  const plain = (identifier ?? "").replace(/[^\p{L}\p{N}]/gu, "");
+  if (plain.length < 6) return undefined;
+  const last = (identifier as string)
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter(Boolean)
+    .at(-1) as string;
+  return last.length >= 3 ? last.slice(-4) : plain.slice(-4);
+}
+/** An issuer named only by a web address reads as its site. */
+export function issuerText(issuer: string | undefined): string | undefined {
+  if (!issuer || !URL.canParse(issuer)) return issuer;
+  return new URL(issuer).hostname || issuer;
+}
