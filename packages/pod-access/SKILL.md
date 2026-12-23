@@ -55,7 +55,8 @@ without the run signal; confirmation and each container create have their own de
 an integer from 1 to 2^31-1, default 30 s; other values throw a `RangeError` at creation); confirmation only
 reports (`observeEtag`) a validator equal to the supplied write ETag. `checkOwnerOnly` takes an optional
 `signal` (so do `checkOwnerOnlyAuto`, `detectAccessControl`). Rejected `openStorage` promises are never cached.
-For already existing resources and containers, use `checkOwnerOnly` directly.
+For already existing resources and containers, use `checkOwnerOnly` directly; `forNewMember: true` judges only what
+a resource created in the container `url` would inherit (re-check the resource once it exists).
 
 Use [storage-capabilities](../storage-capabilities/SKILL.md) to inspect access-control models and request/grant
 service features. Availability describes server support, not caller permission.
