@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 import { parseRdf } from "@jeswr/fetch-rdf";
 import { createTypeIndex, type TypeHint, type TypeIndex } from "@jeswr/pod-type-index";
 import { serialize } from "@jeswr/rdf-serialize";
@@ -17,6 +18,11 @@ export interface StoredDeck {
   /** The version read or written. Weak or empty ("") versions are shown but never used to write. */
   etag: string;
   deck: Deck;
+  /**
+   * Only for a presentation in another person's storage, when that storage said what this account
+   * may do: false means it can be read but not saved.
+   */
+  canWrite?: boolean;
 }
 /** A presentation file in the collection that could not be opened. */
 export interface BrokenDeck {
@@ -109,7 +115,16 @@ function countBytes(body: ReadableStream<Uint8Array> | null) {
 /** Shared collection I/O. All network operations go through the injected scoped client. */
 export function createDeckRepository(
   storage: StorageClient,
-  options: { profile: string; index?: TypeIndex; now?: () => number },
+  options: {
+    profile: string;
+    index?: TypeIndex;
+    now?: () => number;
+    /**
+     * A client for one folder in another person's storage, whose transport decides whether any
+     * credentials are sent there. Without it only presentations in `storage` can be opened.
+     */
+    shared?: (folder: string) => StorageClient | Promise<StorageClient>;
+  },
 ) {
   // A WebID outside this storage cannot be registered through it: `createTypeIndex` throws a
   // `scope` error synchronously. The collection works without registration.
@@ -125,18 +140,35 @@ export function createDeckRepository(
   const now = options.now ?? Date.now;
   let container = new URL("slides/", storage.root).href;
   let hint: TypeHint | undefined;
+  const isOwn = (url: string) => new URL(url).href.startsWith(storage.root);
+  const sharedClients = new Map<string, Promise<StorageClient>>();
+  /** The own storage for its own files; otherwise a client that reaches only the file's folder. */
+  const clientFor = async (url: string): Promise<StorageClient> => {
+    if (isOwn(url)) return storage;
+    const { protocol, username, password, search, hash } = new URL(url);
+    if (!options.shared || !/^https?:$/.test(protocol) || username || password || search || hash)
+      throw new TypeError("This address can't be opened as a presentation");
+    const folder = new URL(".", url).href;
+    let client = sharedClients.get(folder);
+    if (!client) {
+      client = Promise.resolve(options.shared(folder));
+      sharedClients.set(folder, client);
+      client.catch(() => sharedClients.delete(folder));
+    }
+    return client;
+  };
   /** A weak version names the same representation as a strong one with the same opaque tag. */
   const strongVersion = async (url: string, etag: string | null): Promise<string> => {
     if (etag && isStrongEtag(etag)) return etag;
     if (etag) {
-      const current = await storage.head(url);
+      const current = await (await clientFor(url)).head(url);
       if (current.etag && isStrongEtag(current.etag) && current.etag === etag.slice(2))
         return current.etag;
     }
     throw new DeckVersionError();
   };
   const read = async (url: string, signal?: AbortSignal): Promise<StoredDeck> => {
-    const response = await storage.read(url, {
+    const response = await (await clientFor(url)).read(url, {
       accept: "text/turtle, application/ld+json;q=0.9",
       signal,
     });
@@ -161,7 +193,12 @@ export function createDeckRepository(
     if (dataset.size === 0 && counted.bytes === 0) throw new UnfinishedDeckError(response.etag);
     const deck = parseDeck(url, dataset);
     if (!deck) throw new InvalidDeckError(response.etag);
-    return { url, etag: response.etag ?? "", deck };
+    return {
+      url,
+      etag: response.etag ?? "",
+      deck,
+      ...(!isOwn(url) && response.allow ? { canWrite: response.allow.write } : {}),
+    };
   };
   const writeDeck = async (
     url: string,
@@ -174,13 +211,13 @@ export function createDeckRepository(
     const bytes = new TextEncoder().encode(body).byteLength;
     if (bytes > DECK_BYTE_LIMIT) throw new RangeError("Presentation exceeds the 4 MiB limit");
     try {
-      const saved = await storage.write(url, body, {
+      const saved = await (await clientFor(url)).write(url, body, {
         contentType: "text/turtle",
         ifMatch: await strongVersion(url, etag),
         keepalive: keepalive && bytes <= 65536,
       });
       if (saved.etagSource === "response" && saved.etag && isStrongEtag(saved.etag))
-        return { url, etag: saved.etag, deck };
+        return { url, etag: saved.etag, deck, ...(isOwn(url) ? {} : { canWrite: true }) };
     } catch (error) {
       if (!(error instanceof StorageError) || error.code !== "precondition-failed") throw error;
     }
@@ -226,6 +263,8 @@ export function createDeckRepository(
       return registration;
     },
     register,
+    /** Whether a presentation is in this account's storage rather than another person's. */
+    isOwn,
     async initialise() {
       try {
         await storage.head(container);
@@ -312,7 +351,7 @@ export function createDeckRepository(
       );
     },
     async remove(current: StoredDeck) {
-      await storage.delete(current.url, {
+      await (await clientFor(current.url)).delete(current.url, {
         ifMatch: await strongVersion(current.url, current.etag || null),
       });
     },
@@ -350,6 +389,12 @@ export async function openDeckRepository(options: {
   storageUrl: string;
   profile: string;
   assumeSolidWhenUndescribed?: boolean;
+  /**
+   * Transport for presentations in other people's storage. It must decide by itself where
+   * credentials may go. Plain HTTP reads and conditional writes of one file work the same on Solid
+   * and LWS storages, so no discovery is asked of someone else's server.
+   */
+  sharedFetch?: typeof globalThis.fetch;
   signal?: AbortSignal;
 }): Promise<DeckRepository> {
   let storage: StorageClient;
@@ -367,5 +412,16 @@ export async function openDeckRepository(options: {
     const { createSolidBackend } = await import("@jeswr/storage-client/solid");
     storage = createSolidBackend({ fetch: options.fetch, root: options.storageUrl });
   }
-  return createDeckRepository(storage, { profile: options.profile });
+  const { sharedFetch } = options;
+  return createDeckRepository(storage, {
+    profile: options.profile,
+    ...(sharedFetch
+      ? {
+          shared: async (root: string) => {
+            const { createSolidBackend } = await import("@jeswr/storage-client/solid");
+            return createSolidBackend({ fetch: sharedFetch, root });
+          },
+        }
+      : {}),
+  });
 }

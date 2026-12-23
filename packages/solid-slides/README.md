@@ -25,3 +25,5 @@ The repository rejects serialized decks over 4 MiB. Write receipts reflect the g
 Saved and exported decks normalise CRLF and CR to LF. A multi-line slide title is exported as one heading line and travels exactly in the slide metadata comment.
 
 The package deliberately does not supply PPTX interchange, collaboration, transitions, drawing rendering or comments. Suite UI graduation remains a separate change.
+
+`openDeckRepository({ …, sharedFetch })` also reads, saves and deletes presentations in other people's storage: `read(url)` on an address outside `storageUrl` uses a client scoped to that file's folder over `sharedFetch`, which alone decides whether credentials are sent. Such a deck carries `canWrite` when the server answered with WAC-Allow. Saving keeps the same If-Match conflict protection; `isOwn(url)` tells the two apart. `readSlideImage` throws `SlideImageError` with the HTTP status, so a caller can tell a private picture (401) from a missing one.
