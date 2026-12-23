@@ -5,6 +5,7 @@
 
 import { RdfFetchError } from "@jeswr/fetch-rdf";
 import { createPodScopedFetch } from "@jeswr/guarded-fetch";
+import { PrivateContainerError } from "@/lib/private-container-error";
 import { normaliseAddress } from "../address";
 import { sanitizeMessageHtml } from "../mime";
 import {
@@ -643,6 +644,8 @@ export class MailClient {
         result.messages++;
         result.attachments += item.attachments.length;
       } catch (error) {
+        // The whole folder is refused, so no other message can be saved either.
+        if (error instanceof PrivateContainerError && !result.messages) throw error;
         result.failed++;
         result.failures.push({ iri: item.message, error });
       }

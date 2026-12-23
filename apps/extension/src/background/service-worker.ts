@@ -39,12 +39,15 @@ import type {
   FetchRequest,
   FetchResponse,
   GetPendingConsentRequest,
+  GetPendingLoginRequest,
   GetStateRequest,
   GrantSummary,
   ListGrantsRequest,
+  LoginDecisionMessage,
   LoginRequest,
   OriginGrantRequest,
   PendingConsentView,
+  PendingLoginView,
   ProfileRequest,
   ProfilesResponse,
   RequestAccessRequest,
@@ -82,13 +85,19 @@ import {
   type PendingConsent,
   validateApprovedTargets,
 } from './core/consent';
+import { sameIssuer } from './core/id-token';
 import {
   canonicalOrigin,
   liveOriginGrant,
   type OriginGrant,
   OriginGrantStore,
 } from './core/origin-grant';
-import { computeAllowedOrigins, isTokenEndpoint, isValidClientIdUrl } from './core/origin-policy';
+import {
+  computeAllowedOrigins,
+  isSecureUrl,
+  isTokenEndpoint,
+  isValidClientIdUrl,
+} from './core/origin-policy';
 import {
   type EgressPort,
   purgeReplica,
@@ -125,7 +134,7 @@ import {
   saveSaveDefaults,
 } from './session-store';
 import { registerSidePanel } from './side-panel';
-import { sameIssuer, signInMessage, signInUrl } from './sign-in-address';
+import { signInMessage, signInUrl } from './sign-in-address';
 
 const ALLOW_INSECURE_LOOPBACK = true; // dev CSS over http://localhost; harmless for https issuers.
 const EXPIRY_BUFFER_MS = 30_000;
@@ -1161,6 +1170,79 @@ async function broadcastStateChange(ctx: SessionContext | null, version: number)
   await broadcastTrustedStateChange(version);
 }
 
+/** The only failure a page is told about; the reason would describe addresses it chose. */
+const PAGE_LOGIN_FAILED = 'Sign-in failed. Check the account address and try again.';
+const pageLoginThrottle = new Map<string, ThrottleState>();
+const pendingLogins = new Map<string, PendingLoginView>();
+const loginResolvers = new Map<string, (approved: boolean) => void>();
+
+/**
+ * A page may ask for a sign-in, but nothing is fetched or stored until the user has agreed in
+ * the extension's own window. It never changes which account is the default.
+ */
+async function handlePageLogin(
+  message: LoginRequest,
+  sender: MessageSender | undefined,
+): Promise<ActionResult> {
+  const origin = resolveRequestingOrigin(sender, message.origin);
+  if (origin === null) return { error: 'Could not verify the requesting origin.' };
+  if (!isSecureUrl(message.webId)) return { error: PAGE_LOGIN_FAILED };
+  const account = new URL(message.webId);
+  // `https://known.example@other.example/` reads like the wrong host in the window.
+  if (account.username || account.password) return { error: PAGE_LOGIN_FAILED };
+  const { allow, reason, nextState } = decideRequestAccess(
+    pageLoginThrottle.get(origin),
+    Date.now(),
+    message.userActivated === true,
+  );
+  pageLoginThrottle.set(origin, nextState);
+  if (!allow)
+    return {
+      error:
+        reason === 'user-gesture-required'
+          ? 'Sign-in must start from a click or key press.'
+          : 'Too many sign-in requests from this site. Wait a minute and try again.',
+    };
+  const loginId = crypto.randomUUID();
+  try {
+    const { profiles, defaultProfileId } = await (await getProfiles()).list();
+    let effect: PendingLoginView['effect'] = 'added';
+    if (profiles.some((profile) => profile.webId === message.webId)) effect = 'known';
+    else if (defaultProfileId === null) effect = 'first';
+    pendingLogins.set(loginId, { origin, webId: account.href, effect });
+    const path = `login/confirm.html?loginId=${loginId}`;
+    if (!(await openAndAwait(path, loginResolvers, loginId, false)))
+      return { error: 'Sign-in was cancelled.' };
+  } catch {
+    return { error: PAGE_LOGIN_FAILED };
+  } finally {
+    pendingLogins.delete(loginId);
+    loginResolvers.delete(loginId);
+  }
+  const result = await handleLogin(message, sender, false);
+  return result.error ? { error: PAGE_LOGIN_FAILED } : result;
+}
+
+/** The sign-in window's own messages; no other context may read or answer a request. */
+function handleGetPendingLogin(
+  message: GetPendingLoginRequest,
+  sender: MessageSender | undefined,
+): PendingLoginView | null {
+  return isExtensionContext(sender) ? (pendingLogins.get(message.loginId) ?? null) : null;
+}
+
+function handleLoginDecision(
+  message: LoginDecisionMessage,
+  sender: MessageSender | undefined,
+): ActionResult {
+  if (!isExtensionContext(sender)) return { error: 'Sign-in decisions need the extension window.' };
+  const resolve = loginResolvers.get(message.loginId);
+  if (!resolve) return { error: 'This sign-in request has expired.' };
+  loginResolvers.delete(message.loginId);
+  resolve(message.approved === true);
+  return { ok: true };
+}
+
 // The legacy PKCE params slot admits one interactive auth flow at a time.
 let loginTail: Promise<unknown> = Promise.resolve();
 let signInError: string | undefined;
@@ -1610,26 +1692,35 @@ function makeResolveRead(
 
 /** Open the consent window and resolve with the approved class IRIs (or [] on deny/timeout). */
 function openConsentAndAwait(consentId: string): Promise<ConsentChoice> {
-  return new Promise<ConsentChoice>((resolve) => {
+  const path = `consent/consent.html?consentId=${encodeURIComponent(consentId)}`;
+  return openAndAwait(path, consentResolvers, consentId, { approved: {} });
+}
+
+/** Open an extension window and resolve with its decision, or `refused` if none is made. */
+function openAndAwait<T>(
+  path: string,
+  resolvers: Map<string, (choice: T) => void>,
+  id: string,
+  refused: T,
+): Promise<T> {
+  return new Promise<T>((resolve) => {
     let settled = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const finish = (choice: ConsentChoice): void => {
+    const finish = (choice: T): void => {
       if (settled) return;
       settled = true;
       if (timer) clearTimeout(timer);
       resolve(choice);
     };
-    consentResolvers.set(consentId, finish);
-    timer = setTimeout(() => finish({ approved: {} }), CONSENT_TIMEOUT_MS);
-    const url = chrome.runtime.getURL(
-      `consent/consent.html?consentId=${encodeURIComponent(consentId)}`,
-    );
+    resolvers.set(id, finish);
+    timer = setTimeout(() => finish(refused), CONSENT_TIMEOUT_MS);
+    const url = chrome.runtime.getURL(path);
     try {
       chrome.windows.create({ url, type: 'popup', width: 460, height: 640 }, () => {
-        if (chrome.runtime.lastError) finish({ approved: {} });
+        if (chrome.runtime.lastError) finish(refused);
       });
     } catch {
-      finish({ approved: {} });
+      finish(refused);
     }
   });
 }
@@ -2296,7 +2387,11 @@ chrome.runtime.onMessage.addListener(
         respond(handleFetch(message, sender));
         return true;
       case 'SOLID_LOGIN':
-        respond(handleLogin(message, sender));
+        respond(
+          isExtensionContext(sender)
+            ? handleLogin(message, sender)
+            : handlePageLogin(message, sender),
+        );
         return true;
       case 'SOLID_SIGN_IN':
         // Signing in by provider starts here only from the extension's own form.
@@ -2313,6 +2408,12 @@ chrome.runtime.onMessage.addListener(
       case 'SOLID_SAVE_UNDO':
         respond(saves.handle(message, sender));
         return true;
+      case 'SOLID_GET_PENDING_LOGIN':
+        sendResponse(handleGetPendingLogin(message, sender));
+        return false;
+      case 'SOLID_LOGIN_DECISION':
+        sendResponse(handleLoginDecision(message, sender));
+        return false;
       case 'SOLID_LOGOUT':
         teardownSession(sender, message.stampedOrigin)
           .then(() => sendResponse({ ok: true }))

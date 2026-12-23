@@ -112,6 +112,8 @@ export const TERM_DEFINITIONS = {
     "Informative classification of an activity (e.g. schema:ScheduleAction). Not asserted as rdf:type.",
   agreedEvent: "The schema:Event (meeting slot) fixed by the agreement.",
   amount: "Declared spend, represented by a value and currency.",
+  appliedControl:
+    "Newest control statement for an account that the agent had read when it wrote a heartbeat.",
   approval: "The owner approval relied on.",
   approves: "Proposal addressed by an approval or denial.",
   "assessment/accepted":

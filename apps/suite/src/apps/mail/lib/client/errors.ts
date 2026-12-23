@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
+import { PrivateContainerError } from "@/lib/private-container-error";
 import { MailError, OwnerAddressLimitError } from "../model";
 import { SearchQueryError } from "../search";
 export class MailFileError extends Error {
@@ -13,7 +14,8 @@ export function mailErrorMessage(error: unknown): string {
   if (
     error instanceof SearchQueryError ||
     error instanceof MailFileError ||
-    error instanceof OwnerAddressLimitError
+    error instanceof OwnerAddressLimitError ||
+    error instanceof PrivateContainerError
   )
     return error.message;
   if (error instanceof RangeError && error.message === "Mail message exceeds import limit")

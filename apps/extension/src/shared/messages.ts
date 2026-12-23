@@ -63,6 +63,28 @@ export interface LoginRequest {
   readonly origin?: string;
   /** A page-supplied Client Identifier Document URL. */
   readonly clientId?: string;
+  /** Whether a page asked during a user action, read in the content script's own world. */
+  readonly userActivated?: boolean;
+}
+
+/** Sign-in window → worker: read the request it was opened for. */
+export interface GetPendingLoginRequest {
+  readonly type: 'SOLID_GET_PENDING_LOGIN';
+  readonly loginId: string;
+}
+
+/** What the sign-in window shows before a site's request goes any further. */
+export interface PendingLoginView {
+  readonly origin: string;
+  readonly webId: string;
+  /** What signing in changes in the extension. */
+  readonly effect: 'first' | 'added' | 'known';
+}
+
+export interface LoginDecisionMessage {
+  readonly type: 'SOLID_LOGIN_DECISION';
+  readonly loginId: string;
+  readonly approved: boolean;
 }
 
 /**
@@ -348,6 +370,8 @@ export type WorkerRequest =
   | LoginRequest
   | SignInRequest
   | SaveRequest
+  | GetPendingLoginRequest
+  | LoginDecisionMessage
   | LogoutRequest
   | GetStateRequest
   | SetClientIdRequest

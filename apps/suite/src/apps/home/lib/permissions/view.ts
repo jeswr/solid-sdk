@@ -1,5 +1,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY Claude Opus 5.6
+import { cleanName } from "../../../../lib/profile/display-name";
 import { decodeRef, encodeRef } from "../../../../lib/refs";
 import type { HomeCaps } from "./caps";
 import type { AgentRow, PermissionLine } from "./types";
@@ -9,12 +11,93 @@ export type PermissionsView = "overview" | "advanced";
 export function agentName(row: AgentRow): string {
   if (row.kind === "public") return "Anyone with the link";
   if (row.kind === "authenticated") return "Anyone signed in";
-  if (row.name?.trim()) return row.name;
+  const named = cleanName(row.name ?? "");
+  if (named) return named;
   try {
     return new URL(row.id).host || "Unknown account";
   } catch {
     return "Unknown account";
   }
+}
+
+/**
+ * The full account behind a name. People choose their own names and can share a host, so two rows
+ * can read the same without it.
+ */
+export function accountLine(row: AgentRow): string | undefined {
+  if (row.kind === "public" || row.kind === "authenticated") return undefined;
+  const label = { person: "Account ID", group: "Group ID", app: "Client ID" }[row.kind];
+  let id = row.id;
+  try {
+    // Percent-encoded, so nothing in it can hide or reorder.
+    id = new URL(row.id).href;
+  } catch {
+    // Shown as written.
+  }
+  return `${label}: ${id}`;
+}
+
+/** What removing a row's access leaves in place, or can't answer for. */
+export interface AccessLeft {
+  /** Groups with access that list this person, by name. */
+  groups: readonly string[];
+  /** Groups with access whose members couldn't be read, by name. */
+  unread: readonly string[];
+  /** Parts of the pod weren't checked. */
+  incomplete: boolean;
+}
+/** Whether a grant on one of these places reaches the other. */
+function overlaps(a: string, b: string): boolean {
+  return a === b || (a.endsWith("/") && b.startsWith(a)) || (b.endsWith("/") && a.startsWith(b));
+}
+/** `line`: only that line is removed, so only groups with access to the same places count. */
+export function accessLeft(
+  row: AgentRow,
+  state: {
+    rows: readonly AgentRow[];
+    removed: Readonly<Record<string, unknown>>;
+    failures: readonly unknown[];
+    truncated: boolean;
+  },
+  line?: PermissionLine,
+): AccessLeft {
+  const groups =
+    row.kind === "person"
+      ? state.rows.filter(
+          (other) =>
+            other.kind === "group" &&
+            other.lines.some(
+              (held) =>
+                !state.removed[held.key] &&
+                (!line ||
+                  held.resources.some((r) => line.resources.some((s) => overlaps(r.url, s.url)))),
+            ),
+        )
+      : [];
+  const names = (rows: AgentRow[]) => [...new Set(rows.map(agentName))];
+  return {
+    groups: names(groups.filter((group) => group.members?.includes(row.id))),
+    unread: names(groups.filter((group) => !group.members)),
+    incomplete: state.truncated || state.failures.length > 0,
+  };
+}
+const listed = (names: readonly string[]) => new Intl.ListFormat("en").format(names);
+/** What a removal doesn't cover, in plain words; "" when it covers everything found. */
+export function leftText(name: string, left: AccessLeft | undefined): string {
+  if (!left) return "";
+  return [
+    left.groups.length
+      ? `${name} still has access through ${listed(left.groups)}. To end that, remove the group's access or take them out of the group.`
+      : "",
+    left.unread.length
+      ? `${name} may also be in ${listed(left.unread)}: the members couldn't be read.`
+      : "",
+    left.incomplete
+      ? "Some of your pod couldn't be checked, so there may be access this doesn't remove."
+      : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
 }
 
 export function permissionDate(value?: string): string {
@@ -75,17 +158,32 @@ export function dataTypeLabels(row: AgentRow, storage: string): string[] {
   return [...new Set(row.lines.map((line) => dataTypeLabel(line, storage)))];
 }
 
-export function revokeCopy(row: AgentRow, storage: string): { title: string; description: string } {
+export function revokeCopy(
+  row: AgentRow,
+  storage: string,
+  left?: AccessLeft,
+): { title: string; description: string } {
+  const name = agentName(row);
+  const rest = leftText(name, left);
   if (row.kind === "public" || row.kind === "authenticated")
     return {
       title: "Make private?",
-      description:
-        "Remove all public and signed-in access. People and apps you've shared with individually will keep their access. You can share again later.",
+      description: [
+        `Remove ${left?.incomplete ? "the public and signed-in access found so far" : "all public and signed-in access"}. People and apps you've shared with individually will keep their access. You can share again later.`,
+        rest,
+      ]
+        .filter(Boolean)
+        .join(" "),
     };
-  const name = agentName(row);
+  const types = dataTypeLabels(row, storage).join(", ") || "your data";
   return {
     title: `Remove all access for ${name}?`,
-    description: `${name} will no longer be able to see or change ${dataTypeLabels(row, storage).join(", ") || "your data"}. You can share again later.`,
+    description: [
+      rest
+        ? `This removes the access to ${types} that was given to ${name}. ${rest} You can share again later.`
+        : `${name} will no longer be able to see or change ${types}. You can share again later.`,
+      accountLine(row),
+    ].join(" "),
   };
 }
 

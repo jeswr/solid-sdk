@@ -614,6 +614,32 @@ describe("PreviewPane", () => {
       "application/pdf",
     );
   });
+  it.each([
+    ["text/html", undefined],
+    ["text/html", "image/png"],
+    ["image/svg+xml", undefined],
+    ["text/html", "audio/mpeg"],
+  ])("publishes a %s file declared as %s under no active type", async (type, contentType) => {
+    render(
+      <PreviewPane
+        source={{ ...source(type, "<svg/>"), ...(contentType ? { contentType } : {}) }}
+      />,
+    );
+    const link = await screen.findByRole("link", { name: "Download Example" });
+    const types = vi.mocked(URL.createObjectURL).mock.calls.map(([blob]) => (blob as Blob).type);
+    const index = vi
+      .mocked(URL.createObjectURL)
+      .mock.results.findIndex((result) => result.value === link.getAttribute("href"));
+    expect(types[index]).toBe("application/octet-stream");
+    expect(types.filter((item) => /html|svg/.test(item))).toEqual([]);
+  });
+  it("shows SVG from an opaque data URL", async () => {
+    // jsdom's FileReader takes jsdom's own Blob only.
+    const blob = new Blob(["<svg/>"], { type: "image/svg+xml" });
+    render(<PreviewPane source={{ name: "Example", blob }} />);
+    const image = await screen.findByRole("img");
+    expect(image.getAttribute("src")).toMatch(/^data:image\/svg\+xml;base64,/);
+  });
   it("pans an image with pointer capture", async () => {
     render(<PreviewPane source={source("image/png")} />);
     const viewport = await screen.findByRole("region", { name: "Image preview: Example" });

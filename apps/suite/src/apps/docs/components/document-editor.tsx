@@ -33,7 +33,7 @@ import { RequestAccess } from "../../../shell/share/request-access";
 import { accessRequestProps } from "../../../shell/share/request-props";
 import { editorActions } from "../editor/actions";
 import { copyDocument } from "../editor/copy";
-import { documentScopedFetch } from "../editor/document-fetch";
+import { documentImageConsent, documentScopedFetch } from "../editor/document-fetch";
 import { downloadDocument } from "../editor/export-document";
 import { editorExtensions } from "../editor/extensions";
 import { focusDocument } from "../editor/focus";
@@ -273,6 +273,7 @@ function HydratedEditor({
       extensions: editorExtensions(
         runtime.doc,
         documentScopedFetch(runtime.session, () => runtime.stored?.url),
+        documentImageConsent(runtime),
       ).map((extension) => (extension.name === "chip" ? suiteChipExtension() : extension)),
       editable: !runtime.readOnly,
       autofocus: runtime.stored ? false : "start",

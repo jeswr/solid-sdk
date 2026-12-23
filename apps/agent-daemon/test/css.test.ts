@@ -539,6 +539,13 @@ it("answers an owner turn written as the suite writes it with an agent turn with
     const ledger = new MemoryLedger();
     const state = createMemoryState();
     const executor = {
+      accountAccess: vi.fn(async (_account: { id: string }, _binding: string) => ({
+        read: true,
+        triage: true,
+        draft: true,
+        send: true,
+      })),
+      appliedControls: vi.fn(async (): Promise<string[]> => []),
       status: async () => "running" as const,
       runOutboxOnce: vi.fn(async () => ({})),
       onControlOrMandateChange: async () => ({}),

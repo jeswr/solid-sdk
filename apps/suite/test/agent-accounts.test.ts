@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.6
 
 import type { Account } from "@jeswr/agent-model";
 import { exampleRecords } from "@jeswr/agent-model/testing";
@@ -101,6 +102,29 @@ describe("verified account controls", () => {
     const equalDate = { ...control, id: `${control.id}-z`, bindingState: "disabled" as const };
     expect(overlayAccountControls(account, [equalDate, control], owner, now).bindingState).toBe(
       "disabled",
+    );
+  });
+  it("still shows a disconnect after its statement expires, until a later reconnect", () => {
+    const day = 86_400_000;
+    const { restrictions: _, ...minimal } = control;
+    const disconnect = {
+      ...minimal,
+      bindingState: "disabled" as const,
+      createdAt: new Date(now - day).toISOString(),
+      expires: new Date(now).toISOString(),
+    };
+    const show = (controls: Parameters<typeof overlayAccountControls>[1], at: number) =>
+      overlayAccountControls(account, controls, owner, at).bindingState;
+    expect(show([disconnect], now - 1)).toBe("disabled");
+    expect(show([disconnect], now + 30 * day)).toBe("disabled");
+    expect(show([disconnect, { ...minimal, id: `${control.id}-2` }], now)).toBe("connected");
+  });
+  it("refuses to show settings from an incomplete list of controls", async () => {
+    vi.spyOn(readers, "readAccounts").mockResolvedValue(collection([]));
+    vi.spyOn(readers, "readControl").mockResolvedValue(collection([], { complete: false }));
+    const session = { webId: owner, fetch: vi.fn<typeof globalThis.fetch>() };
+    await expect(readAccountSettings({} as AgentClient, session, now)).rejects.toThrow(
+      /too many agent controls/,
     );
   });
   it("loads settings without dropping unreadable accounts or control rows", async () => {

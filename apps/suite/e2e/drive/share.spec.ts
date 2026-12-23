@@ -33,7 +33,7 @@ async function add(page: Page, dialog: Locator, webId: string, role = "Viewer") 
   await picker.press("Enter");
   await dialog.getByRole("combobox", { name: "New person's role" }).click();
   await page.getByRole("option", { name: role, exact: true }).click();
-  await dialog.getByRole("button", { name: "Add", exact: true }).click();
+  await dialog.getByRole("button", { name: "Add anyway", exact: true }).click();
 }
 const person = (dialog: Locator, webId: string) =>
   dialog.getByRole("listitem", { name: webId, exact: true });
@@ -102,7 +102,9 @@ test("shares a folder as Editor and persists the row after reopening", async ({ 
     return page.getByRole("dialog", { name: "Share Photos" });
   };
   let dialog = await open();
-  await expect(dialog.getByRole("note")).toContainText("have their own sharing won't change");
+  await expect(dialog.getByRole("note")).toContainText(
+    "have their own sharing aren't shared with people you add here",
+  );
   await add(page, dialog, BOB, "Editor");
   await expect(person(dialog, BOB).getByRole("combobox")).toContainText("Editor");
   await dialog.getByRole("button", { name: "Done" }).click();
@@ -115,7 +117,8 @@ test("shares a folder as Editor and persists the row after reopening", async ({ 
 test("removes access copied from the folder's default once the file has its own sharing", async ({
   page,
 }) => {
-  const Seeded = "https://bob.demo.pod/profile/card#me";
+  // https://bob.demo.pod/profile/card#me, named from its profile.
+  const Seeded = "Bob Meadow";
   const Carol = "https://carol.example.org/profile#me";
   await resetDemo(page);
   await page.goto("/drive");
@@ -124,7 +127,7 @@ test("removes access copied from the folder's default once the file has its own 
     .filter({ has: page.getByText("Work", { exact: true }) });
   await work.focus();
   await page.keyboard.press("Enter");
-  await expect(page.getByRole("heading", { level: 2, name: "Work", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "Work", exact: true })).toBeVisible();
   const row = page
     .locator("tr[data-url]")
     .filter({ has: page.getByText("Report.pdf", { exact: true }) });

@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 "use client";
 
+import { appFolderFetch } from "@/lib/app-folder";
 import { workbookHref } from "../../sheets/lib/routes";
 import { openWithSheets, openWithSheetsState, probeSheetsWritable } from "../lib/open-with/sheets";
 import { createOpenWithController, type OpenWithControl } from "./open-with";
@@ -15,7 +16,7 @@ export const { useOpenWith: useOpenWithSheets } = createOpenWithController({
   async convert(item, session) {
     const { createWorkbookService } = await import("../../sheets/lib/workbook");
     const service = createWorkbookService({
-      fetch: session.fetch,
+      fetch: appFolderFetch(session, "sheets"),
       podRoot: session.storageUrl,
       webId: session.webId,
     });

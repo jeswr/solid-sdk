@@ -8,6 +8,9 @@ the full plan, operation scope, account, pod, master ETag and replacement URL. C
 retain the replacement ETag, an attempted master write, rollback and completion. Ordinary
 occurrence/following deletions only change the master and remain single outbox writes.
 
+The outbox is one queue per WebID. A write for another of that WebID's storages stays queued,
+untouched, until Calendar opens on that storage.
+
 Calendar and Contacts use `DurableJournal` from `@jeswr/solid-offline/journal`: one localStorage key per operation,
 account and normalized collection/pod URL, Web Locks across tabs, and shared memory fallback
 across provider remounts. Records contain event data and ETags, never authentication material.

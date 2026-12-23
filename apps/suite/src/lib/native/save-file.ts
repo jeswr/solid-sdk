@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex (GPT-6.1 Sol)
+import { downloadBlobUrl } from "@jeswr/suite-ui/blob-url";
 /**
  * Native shells cannot save through a `blob:` download anchor: the iOS navigation guard cancels
  * it and Android's WebView has no download listener. Instead the file is staged in the app's
@@ -40,7 +41,7 @@ export async function saveNatively(
 export async function saveBlob(blob: Blob, name: string, contentType?: string): Promise<boolean> {
   if (process.env.NEXT_PUBLIC_SUITE_TARGET === "native")
     return saveNatively(blob, name, contentType);
-  const url = URL.createObjectURL(blob);
+  const url = downloadBlobUrl(blob);
   try {
     const anchor = document.createElement("a");
     anchor.href = url;

@@ -60,18 +60,6 @@ export class IssuesTaskStore extends TaskStore {
       throw new Error("Issues cannot be moved between projects.");
     return super.prepareTaskMove(item, source, target, id);
   }
-  /** The issue container must be a strict child of the tracker's own directory, away from Tasks data. */
-  private requireIssuesContainer(trackerUrl: string, container: string): void {
-    const directory = new URL("./", trackerUrl).href;
-    if (
-      !container.endsWith("/") ||
-      container === directory ||
-      !inside(container, directory) ||
-      inside(container, this.projects) ||
-      inside(this.projects, container)
-    )
-      throw new ModelError(400, container);
-  }
   /** True for a tracker the user opened by URL or WebID: never one of their own projects. */
   isOpenedTracker(url: string): boolean {
     return this.opened.has(documentUrl(url));
@@ -81,7 +69,7 @@ export class IssuesTaskStore extends TaskStore {
     if (!isIssuesProject(project)) return project;
     project.tracker = new IssuesTracker(project.tracker.id, project.dataset, DataFactory);
     const container = project.tracker.stateStore as string;
-    this.requireIssuesContainer(project.url, container);
+    this.taskFolder(project);
     this.trackers.set(container, project);
     this.trackerUrls.add(project.url);
     return project;
@@ -286,6 +274,7 @@ export class IssuesTaskStore extends TaskStore {
     if (!isIssuesProject(project)) return super.createTask(project, data, id, onReserved);
     if (!this.canCreate(project)) throw new ModelError(403, project.tracker.stateStore as string);
     if (!/^[a-zA-Z0-9-]+$/.test(id)) throw new TypeError("Invalid task identifier.");
+    this.taskFolder(project);
     // An existing tracker may not have any issue documents or container yet.
     await this.issuesIO.container(project.tracker.stateStore as string);
     if (!this.canCreate(project)) throw new ModelError(403, project.tracker.stateStore as string);

@@ -154,6 +154,13 @@ function harness() {
     plan: () => ({ channel: "websocket", reason: "fixture" }),
   };
   const executor = {
+    accountAccess: vi.fn(async (_account: { id: string }, _binding: string) => ({
+      read: true,
+      triage: true,
+      draft: true,
+      send: true,
+    })),
+    appliedControls: vi.fn(async (): Promise<string[]> => []),
     status: vi.fn(async () => "running" as const),
     runOutboxOnce: vi.fn(async () => ({})),
     onControlOrMandateChange: vi.fn(async () => ({})),
@@ -454,6 +461,63 @@ it.each([
   expect(failure?.taskId).toMatch(/^task-[a-f0-9]{64}$/);
   expect(h.state.cursors.size).toBe(0);
   expect(h.executor.runOutboxOnce).not.toHaveBeenCalled();
+});
+
+const ACCESS = { read: true, triage: true, draft: true, send: true };
+it("never lists an account the owner disconnected, and leaves its cursor alone", async () => {
+  const h = harness();
+  h.executor.accountAccess.mockResolvedValue({ ...ACCESS, read: false });
+  await createDaemon(h.options).once();
+  expect(h.executor.accountAccess).toHaveBeenCalledWith({ id: "fixture" }, "direct");
+  expect(h.ingest.list).not.toHaveBeenCalled();
+  expect(h.state.cursors.size).toBe(0);
+  expect(h.executor.runOutboxOnce).toHaveBeenCalledOnce();
+});
+it("does not use an account whose settings can't be read, and says so in the log", async () => {
+  const h = harness();
+  const log = vi.fn();
+  h.executor.accountAccess.mockRejectedValue(new Error("fixture"));
+  await createDaemon({ ...h.options, log }).once();
+  expect(h.ingest.list).not.toHaveBeenCalled();
+  expect(log).toHaveBeenCalledWith("Account settings unavailable; the account is not used");
+});
+it.each([
+  ["triage", 0],
+  ["draft", 1],
+] as const)("runs no model call past %s when the owner turned it off", async (action, triaged) => {
+  const h = harness();
+  const extract = vi.spyOn(h.options.gateway.reader, "extract");
+  h.executor.accountAccess.mockResolvedValue({ ...ACCESS, [action]: false });
+  await createDaemon(h.options).once();
+  expect(h.ingest.list).toHaveBeenCalledOnce();
+  expect(extract).toHaveBeenCalledTimes(triaged);
+  expect(h.options.gateway.proposer.propose).not.toHaveBeenCalled();
+  expect(h.state.cursors.get("fixture")).toBe("one");
+});
+it.each([
+  1, 2,
+])("stops a batch when the account is disconnected after check %s, keeping the cursor", async (reads) => {
+  const h = harness();
+  const extract = vi.spyOn(h.options.gateway.reader, "extract");
+  for (let n = 0; n < reads; n++) h.executor.accountAccess.mockResolvedValueOnce(ACCESS);
+  h.executor.accountAccess.mockResolvedValue({ ...ACCESS, read: false });
+  await createDaemon(h.options).once();
+  expect(h.ingest.list).toHaveBeenCalledOnce();
+  expect(extract).not.toHaveBeenCalled();
+  expect(h.state.cursors.size).toBe(0);
+});
+it("names the account settings it has read in its heartbeat", async () => {
+  const h = harness();
+  const heartbeat = vi.spyOn(h.workspace, "heartbeat");
+  h.executor.appliedControls.mockResolvedValueOnce([
+    "https://example.org/pod/agent/control/1.trig",
+  ]);
+  await createDaemon(h.options).once();
+  expect(heartbeat.mock.calls[0]?.[2]).toEqual(["https://example.org/pod/agent/control/1.trig"]);
+  heartbeat.mockClear();
+  h.executor.appliedControls.mockRejectedValueOnce(new Error("fixture"));
+  await createDaemon(h.options).once();
+  expect(heartbeat.mock.calls[0]?.[2]).toEqual([]);
 });
 
 it("imports ACL first, deterministically triages, proposes, audits, checkpoints, and executes without listening", async () => {

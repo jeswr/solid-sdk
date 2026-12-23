@@ -521,7 +521,12 @@ Notification delivery lives at `@jeswr/pod-access/notify`:
 ```ts
 import { assignmentAnnounce, createInboxManager, createNotify } from '@jeswr/pod-access/notify';
 
-const notify = createNotify({ fetch: auth.fetch, webId: auth.webId });
+const notify = createNotify({
+  fetch: auth.fetch,
+  webId: auth.webId,
+  // Refuses an inbox inside the sender's own storage, whatever the recipient's profile says.
+  ownStorageRoots: [storageRoot],
+});
 const result = await notify(assigneeWebId, {
   ...assignmentAnnounce(task, tracker, assignerName, title),
   actor: senderWebId,
@@ -1025,7 +1030,9 @@ could not be read are kept. Because copies are judged by current inheritance, th
 of a grant that was not revoked when a newer folder ACL inside the folder no longer gives it. A folder with no ACL of its own passes its parent's
 answer down. Only rules naming the agent are read, so
 another principal's conditional rule (`acl:origin`) never blocks the sweep, while a conditional
-rule naming the agent fails that place. Each
+rule naming the agent fails that place. The agent is a person, a group or the public; for a group
+or the public, a place where the caller does not hold Control in their own name is left as it is and listed
+in `failed`, and the cursor carries `agentType`. Each
 change is re-read and saved with If-Match; races, unreadable places and refused documents go to
 `failed` and the walk continues. `incomplete` is set when a limit is hit, a listing has a
 member that cannot be used or does not describe the folder, so the result never claims a full sweep it did not make.

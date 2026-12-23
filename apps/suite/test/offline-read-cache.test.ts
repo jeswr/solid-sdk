@@ -145,6 +145,50 @@ describe("OfflineReadCache", () => {
     expect(saved(storage)).toEqual([]);
   });
 
+  it.each([
+    401, 403,
+  ])("removes a document refused with %i at once, even if the load fails", async (status) => {
+    const storage = new MemoryStorage();
+    storage.setItem(
+      KEY,
+      JSON.stringify([
+        [DOC, { body: "old", etag: null, type: "text/turtle" }],
+        [OTHER, { body: "other", etag: null, type: "text/turtle" }],
+      ]),
+    );
+    const cache = new OfflineReadCache(storage, KEY, { offline: () => true });
+    const net = pod({ [DOC]: status, [OTHER]: "<a> <b> <c> ." });
+    const read = cache.wrap(net.fetch);
+    const load = cache.begin();
+    expect((await read(DOC)).status).toBe(status);
+    cache.end(load);
+    expect(saved(storage).map(([url]: [string]) => url)).toEqual([OTHER]);
+    net.state.down = true;
+    await expect(read(DOC)).rejects.toThrow("Failed to fetch");
+    expect((await read(OTHER)).status).toBe(200);
+  });
+
+  it("removes a refused document when no load is running, and from a load that saves", async () => {
+    const storage = new MemoryStorage();
+    const files: Record<string, string | number> = { [DOC]: "<a> <b> <c> ." };
+    const cache = new OfflineReadCache(storage, KEY);
+    const read = cache.wrap(pod(files).fetch);
+    const load = cache.begin();
+    await read(DOC);
+    files[DOC] = 403;
+    await read(DOC);
+    cache.persist(load, false);
+    expect(saved(storage)).toEqual([]);
+    files[DOC] = "<a> <b> <c> .";
+    const again = cache.begin();
+    await read(DOC);
+    cache.persist(again, false);
+    expect(saved(storage)).toHaveLength(1);
+    files[DOC] = 401;
+    await read(DOC);
+    expect(saved(storage)).toEqual([]);
+  });
+
   it("records only for loads already running, and lets an older load be superseded", async () => {
     const storage = new MemoryStorage();
     const cache = new OfflineReadCache(storage, KEY);

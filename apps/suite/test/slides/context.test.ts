@@ -3,6 +3,11 @@
 // AUTHORED-BY Claude Opus 5.5
 import { type DeckRepository, newDeck } from "@jeswr/solid-slides";
 import { afterEach, expect, it, vi } from "vitest";
+import {
+  allowDeviceWrites,
+  endDeviceWrites,
+  purgeDeviceKeys,
+} from "../../src/lib/session/device-storage";
 import type { PodSession } from "../../src/lib/session/pod-session";
 import { act, h, mount } from "../drive-ui-dom";
 
@@ -275,4 +280,49 @@ it("holds the draft lock after closing until the last save settles", async () =>
   });
   await vi.waitFor(() => expect(held.size).toBe(0));
   Reflect.deleteProperty(navigator, "locks");
+});
+
+it.each([
+  ["keeps the draft of a save that fails after a switch", false],
+  ["does not store the draft of a save that fails after sign-out", true],
+])("%s", async (_name, signedOut) => {
+  const repo = repository();
+  let fail = (_error: Error) => {};
+  vi.mocked(repo.save).mockImplementation(
+    () =>
+      new Promise((_resolve, reject) => {
+        fail = reject;
+      }),
+  );
+  fixtures.connect.mockResolvedValue(repo);
+  localStorage.setItem(
+    key,
+    JSON.stringify([
+      { url: "https://pod.example/slides/old.ttl", etag: '"1"', deck: newDeck("Stored") },
+    ]),
+  );
+  const view = await mount(node());
+  await act(async () => {
+    current.store.edit("https://pod.example/slides/old.ttl", newDeck("Unsaved plan"));
+  });
+  const drafts = () =>
+    Object.keys(localStorage)
+      .filter((name) => name.startsWith(key))
+      .map((name) => localStorage.getItem(name))
+      .join("");
+  expect(drafts()).toContain("Unsaved plan");
+  const account = { id: "a", ...session, kind: "demo" as const };
+  if (signedOut) {
+    endDeviceWrites(account);
+    purgeDeviceKeys(account);
+    expect(drafts()).toBe("");
+  }
+  await view.unmount();
+  await act(async () => {
+    fail(new Error("Sign in to continue"));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  });
+  allowDeviceWrites(account);
+  if (signedOut) expect(drafts()).toBe("");
+  else expect(drafts()).toContain("Unsaved plan");
 });

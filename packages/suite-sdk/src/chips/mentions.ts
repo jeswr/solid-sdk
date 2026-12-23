@@ -74,6 +74,8 @@ export function createMentionNotifier(options: {
 export interface MentionSession {
   fetch: typeof fetch;
   webId: string;
+  /** The account's own storage: a mentioned person's profile cannot name an inbox inside it. */
+  storageUrl: string;
 }
 const notifiers = new WeakMap<
   typeof fetch,
@@ -99,7 +101,11 @@ export async function notifySavedChips(
   if (!notify) {
     notify = createMentionNotifier({
       actor: session.webId,
-      notify: createNotify({ fetch: session.fetch, webId: session.webId }),
+      notify: createNotify({
+        fetch: session.fetch,
+        webId: session.webId,
+        ownStorageRoots: [session.storageUrl],
+      }),
       receipts: localStorage,
     });
     actors.set(session.webId, notify);

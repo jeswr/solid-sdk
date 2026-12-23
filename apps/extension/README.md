@@ -222,11 +222,20 @@ The worker API accepts the following messages **only from browser-attested exten
 | `SOLID_PROFILE_REMOVE` | `profileId` |
 | `SOLID_PROFILE_SET_DEFAULT` | `profileId` |
 
-A `SOLID_LOGIN` from the extension selects the logged-in profile as default. One from a web page
-never does while the person has an account of their own: it marks a new account `addedByPage`. The
-mark goes when the person signs in to that account from the extension or sets it as the default.
-Until then the save form never preselects it, and the person's next own account replaces it as the
-default. Re-login updates
+A `SOLID_LOGIN` or `SOLID_SIGN_IN` from the popup or side panel selects the logged-in profile as
+default. `window.solid.login()` from a page needs a user action, is limited to three requests per
+site per minute, and first opens an extension window (`src/login/`) naming the site and the full
+account address. Nothing is fetched until the user continues, and the page gets the same message
+for every later failure. It never changes an existing default the person chose: a new account is
+marked `addedByPage`, the save form never preselects it, and the person's next own account replaces
+it as the default. The mark goes when the person signs in to that account from the extension or
+sets it as the default.
+
+Account addresses and provider endpoints must use `https:` (or loopback `http:`). An account is
+stored only when the ID token is signed with the provider's published keys, is current, and names
+this client and this sign-in's nonce. When the sign-in started from an account, the token must name
+exactly that account and the provider comes from its profile. When it started from a provider, the
+profile of the account in the token is fetched and must list that provider. Re-login updates
 only the same WebID. Removing the default selects the oldest survivor the person added, if any; an empty store has no
 default. Per-origin bindings and the consent profile picker are implemented. `requestAccess`
 requires a click, opens extension-owned consent, and shows the selected profile's pinned class targets.
@@ -318,7 +327,8 @@ document.querySelector('#share-contacts').addEventListener('click', async () => 
 ```
 
 - **`requestAccess`** opens a consent window in extension chrome showing the verified app
-  origin, profile picker, classes, modes, purpose, expiry, and resolved targets. It requires transient user
+  origin, profile picker with account addresses, classes, modes, the site's stated purpose (one
+  line, at most 200 characters), expiry, and resolved targets. It requires transient user
   activation and is limited to three admitted requests per origin per minute (best-effort
   in-memory throttle, reset on worker restart). At least one valid HTTP(S) class IRI and
   recognized mode are required. `duration` is optional in the TypeScript shape but mandatory

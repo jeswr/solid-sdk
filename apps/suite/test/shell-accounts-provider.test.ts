@@ -6,7 +6,9 @@
 import { de } from "@jeswr/suite-i18n";
 import { I18nProvider } from "@jeswr/suite-i18n/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { Doc, encodeStateAsUpdate } from "yjs";
 import { pinScope } from "../src/apps/drive/state/saved-items";
+import { registerOpenCopy } from "../src/lib/session/open-copies";
 import {
   AccountsProvider,
   BEFORE_SWITCH_BOUND_MS,
@@ -186,7 +188,10 @@ it.each([
   const second = backend(two);
   const podFetch = vi.fn<typeof fetch>(async () => new Response(null, { status: 204 }));
   const bindFetch = vi.spyOn(first, "fetchFor");
-  bindFetch.mockReturnValueOnce(fetch).mockReturnValue(podFetch);
+  const ownFetch = vi.fn<typeof fetch>(async () => new Response(null));
+  bindFetch.mockReturnValueOnce(ownFetch).mockReturnValue(podFetch);
+  const otherFetch = vi.fn<typeof fetch>(async () => new Response(null));
+  vi.spyOn(second, "fetchFor").mockReturnValue(otherFetch);
   await mount(h(AccountsProvider, { backends: [first, second], children: h(Probe) }));
   const order: string[] = [];
   let finish = () => {};
@@ -203,7 +208,9 @@ it.each([
     order.push("revoke:one");
   });
   let pending = Promise.resolve();
-  expect(accounts.fetchFor?.(one)).toBe(fetch);
+  // Each account's own transport is used, inside the guard that keeps `settings/` private.
+  await accounts.fetchFor?.(one)(one.storageUrl);
+  expect(ownFetch).toHaveBeenCalledExactlyOnceWith(one.storageUrl, undefined);
   try {
     await act(() => {
       pending = accounts[action]();
@@ -233,7 +240,12 @@ it.each([
     expect(bindFetch).toHaveBeenLastCalledWith(one);
     if (action === "signOutAll")
       expect(() => accounts.fetchFor?.(two)).toThrow("Sign in to continue");
-    else expect(accounts.fetchFor?.(two)).toBe(fetch);
+    else {
+      await accounts.fetchFor?.(two)(two.storageUrl);
+      expect(otherFetch).toHaveBeenCalledExactlyOnceWith(two.storageUrl, undefined);
+      // The same transport each time, so that nothing keyed on it runs again.
+      expect(accounts.fetchFor?.(two)).toBe(accounts.fetchFor?.(two));
+    }
     await expect(accounts.signIn({ issuer: "https://id.example" })).rejects.toThrow("in progress");
     await act(async () => {
       finish();
@@ -1668,4 +1680,277 @@ it.each([
   } finally {
     warn.mockRestore();
   }
+});
+
+/** The stored list as another tab leaves it, and the event this tab then gets. */
+async function otherTabStores(value: { activeId: string | null; accounts: SuiteAccount[] }) {
+  localStorage.setItem("suite.accounts.v1", JSON.stringify(value));
+  await act(async () => {
+    window.dispatchEvent(Object.assign(new Event("storage"), { key: "suite.accounts.v1" }));
+  });
+}
+const storedIds = () =>
+  JSON.parse(localStorage.getItem("suite.accounts.v1") ?? "{}").accounts.map(
+    ({ id }: SuiteAccount) => id,
+  );
+const three: SuiteAccount = {
+  id: "three",
+  kind: "solid",
+  name: "Sam Hill",
+  webId: "https://example.net/three#me",
+  storageUrl: "https://example.net/three/",
+};
+
+describe("accounts shared between tabs", () => {
+  it("drops an account signed out in another tab, says so, and never stores it again", async () => {
+    const live = backend(one);
+    await mount(h(AccountsProvider, { backends: [live, backend(two)], children: h(Probe) }));
+    localStorage.setItem("suite.recentSearches.v1.one", "[]");
+    await otherTabStores({ activeId: "two", accounts: [two] });
+    expect(accounts.accounts.map(({ id }) => id)).toEqual(["two"]);
+    expect(accounts.active?.id).toBe("two");
+    expect(() => accounts.fetchFor?.(one)).toThrow("Sign in to continue");
+    expect(localStorage.getItem("suite.recentSearches.v1.one")).toBeNull();
+    expect(notices.toast).toHaveBeenCalledWith("Avery Reed was signed out in another tab.");
+    // The other tab ends the session; this one only lets go of it.
+    expect(live.signOut).not.toHaveBeenCalled();
+    await act(() => accounts.switchTo("two"));
+    expect(storedIds()).toEqual(["two"]);
+  });
+
+  it("does not write back an account whose removal it has not been told of yet", async () => {
+    await mount(
+      h(AccountsProvider, { backends: [backend(one), backend(two)], children: h(Probe) }),
+    );
+    localStorage.setItem("suite.accounts.v1", JSON.stringify({ activeId: null, accounts: [] }));
+    await act(() => accounts.switchTo("two"));
+    expect(accounts.accounts).toEqual([]);
+    expect(accounts.status).toBe("signed-out");
+    expect(storedIds()).toEqual([]);
+  });
+
+  it("keeps its own active account when another tab adds or picks one", async () => {
+    await mount(
+      h(AccountsProvider, { backends: [backend(one), backend(two)], children: h(Probe) }),
+    );
+    await otherTabStores({ activeId: "three", accounts: [one, two, three] });
+    expect(accounts.active?.id).toBe("one");
+    expect(accounts.accounts.map(({ id }) => id).sort()).toEqual(["one", "two"]);
+    // A later change here keeps the account that this tab does not list.
+    await act(() => accounts.switchTo("two"));
+    expect(storedIds().sort()).toEqual(["one", "three", "two"]);
+    await act(() => accounts.signOut("two"));
+    expect(storedIds().sort()).toEqual(["one", "three"]);
+  });
+
+  it("keeps both accounts when two tabs sign in at the same moment", async () => {
+    localStorage.clear();
+    const signingIn = { ...backend(one), restore: async () => null };
+    await mount(h(AccountsProvider, { backends: [signingIn], children: h(Probe) }));
+    await act(async () => {
+      await accounts.signIn({ webId: one.webId });
+    });
+    // The other tab read the list before this sign-in was stored, and wrote last.
+    await otherTabStores({ activeId: "three", accounts: [three] });
+    expect(accounts.active?.id).toBe("one");
+    expect(accounts.status).toBe("ready");
+    expect(storedIds().sort()).toEqual(["one", "three"]);
+  });
+});
+
+it("signs out of accounts other tabs added and of stored sign-ins no list names", async () => {
+  const live = backend(one);
+  live.storedAccounts = async () => [one, three];
+  const added = { ...three, id: "added", webId: "https://example.net/added#me" };
+  await mount(h(AccountsProvider, { backends: [live], children: h(Probe) }));
+  localStorage.setItem(
+    "suite.accounts.v1",
+    JSON.stringify({ activeId: "one", accounts: [one, two, added] }),
+  );
+  await act(() => accounts.signOutAll());
+  expect(
+    vi
+      .mocked(live.signOut)
+      .mock.calls.map(([account]) => account.id)
+      .sort(),
+  ).toEqual(["added", "one", "three"]);
+  expect(storedIds()).toEqual([]);
+  expect(accounts.status).toBe("signed-out");
+});
+
+it("signs out of everything it knows when the stored sign-ins cannot be listed", async () => {
+  const live = backend(one);
+  live.storedAccounts = async () => {
+    throw new Error("Storage is blocked");
+  };
+  await mount(h(AccountsProvider, { backends: [live], children: h(Probe) }));
+  await act(() => accounts.signOutAll());
+  expect(live.signOut).toHaveBeenCalled();
+  expect(accounts.accounts).toEqual([]);
+});
+
+describe("before the first restore finishes", () => {
+  async function restoring() {
+    localStorage.setItem("suite.accounts.v1", JSON.stringify({ activeId: "one", accounts: [one] }));
+    let finish = () => {};
+    const slow = backend(one);
+    slow.discard = vi.fn();
+    slow.restore = () =>
+      new Promise((resolve) => {
+        finish = () => resolve(one);
+      });
+    const second = { ...backend(two), restore: async () => null };
+    await mount(h(AccountsProvider, { backends: [slow, second], children: h(Probe) }));
+    expect(accounts.status).toBe("loading");
+    return { slow, second, finish: () => act(async () => finish()) };
+  }
+
+  it("lists the restored account beside one that signed in meanwhile", async () => {
+    const { slow, second, finish } = await restoring();
+    await act(async () => {
+      await accounts.signInWith("extension", { webId: two.webId });
+    });
+    await finish();
+    expect(accounts.active?.id).toBe("two");
+    expect(accounts.accounts.map(({ id }) => id).sort()).toEqual(["one", "two"]);
+    expect(storedIds().sort()).toEqual(["one", "two"]);
+    await act(() => accounts.signOutAll());
+    expect(slow.signOut).toHaveBeenCalledOnce();
+    expect(second.signOut).toHaveBeenCalledOnce();
+  });
+
+  it("does not bring back an account that sign-out-all ended meanwhile", async () => {
+    const { slow, finish } = await restoring();
+    await act(() => accounts.signOutAll());
+    await finish();
+    expect(slow.signOut).toHaveBeenCalled();
+    expect(slow.discard).toHaveBeenCalledWith(one);
+    expect(accounts.accounts).toEqual([]);
+    expect(storedIds()).toEqual([]);
+  });
+});
+
+describe("what sign-out leaves on the device", () => {
+  const root = `suite.docs.root:${JSON.stringify([one.webId, `${one.storageUrl}docs/a.ttl`])}`;
+  const book = `suite.sheets.workbook:${JSON.stringify([one.webId, `${one.storageUrl}sheets/b/`])}`;
+  const theirs = `suite.docs.root:${JSON.stringify([two.webId, `${two.storageUrl}docs/a.ttl`])}`;
+  /** A mirror as Docs and Sheets keep it; `unsaved` holds an edit nothing confirmed. */
+  async function mirror(name: string, unsaved: boolean) {
+    const doc = new Doc();
+    doc.getText("t").insert(0, "Budget");
+    const update = encodeStateAsUpdate(doc);
+    await new Promise<void>((resolve, reject) => {
+      const request = indexedDB.open(name);
+      request.onupgradeneeded = () => {
+        request.result.createObjectStore("updates", { autoIncrement: true });
+        request.result.createObjectStore("custom");
+      };
+      request.onerror = () => reject(request.error);
+      request.onsuccess = () => {
+        const transaction = request.result.transaction(["updates", "custom"], "readwrite");
+        transaction.objectStore("updates").add(update);
+        if (!unsaved)
+          transaction.objectStore("custom").put(Uint8Array.from(update).buffer, "confirmed");
+        transaction.oncomplete = () => {
+          request.result.close();
+          resolve();
+        };
+      };
+    });
+  }
+  const databases = async () => (await indexedDB.databases()).map(({ name }) => name).sort();
+  const render = () =>
+    mount(h(AccountsProvider, { backends: [backend(one), backend(two)], children: h(Probe) }));
+  const notice = () =>
+    notices.toast.mock.calls.find(([text]) =>
+      String(text).includes("still waiting on this device"),
+    );
+
+  it("deletes saved documents and keeps those with unsaved edits, saying so", async () => {
+    await mirror(root, false);
+    await mirror(book, true);
+    await mirror(theirs, false);
+    await render();
+    await act(() => accounts.signOut("one"));
+    expect(await databases()).toEqual([book, theirs].sort());
+    await vi.waitFor(() => expect(notice()).toBeDefined());
+    expect(notice()?.[0]).toBe(
+      "1 spreadsheet with edits that may not be saved is still waiting on this device. It will be there when you sign in again.",
+    );
+    await act(async () => notice()?.[1].action.onClick());
+    await vi.waitFor(async () => expect(await databases()).toEqual([theirs]));
+  });
+
+  it("says nothing when every document was saved", async () => {
+    await mirror(root, false);
+    await render();
+    await act(() => accounts.signOutAll());
+    expect(await databases()).toEqual([]);
+    expect(notices.toast).not.toHaveBeenCalled();
+  });
+
+  it("removes drafts that end with the session, and counts and can discard the rest", async () => {
+    const removed = [
+      `whiteboard.drafts.v1:${encodeURIComponent(one.webId)}:${encodeURIComponent("https://example.org/one/wb/")}`,
+      "suite.notification-digest.v1.one",
+      "suite.recentSearches.v1.one",
+      `suite.notes.labels.${one.webId}`,
+    ];
+    const kept = {
+      [`suite.notes.pending-drafts.${one.webId}:https://example.org/one/n.ttl:tab`]: JSON.stringify(
+        {
+          snapshot: { note: { url: "https://example.org/one/n.ttl" } },
+        },
+      ),
+      "notes-capture-draft:tab": JSON.stringify({ webId: one.webId, title: "Call", body: "" }),
+      [`suite:calendar:outbox:${one.webId}`]: JSON.stringify({ writes: [{}] }),
+    };
+    for (const key of removed) localStorage.setItem(key, "[]");
+    for (const [key, value] of Object.entries(kept)) localStorage.setItem(key, value);
+    await render();
+    await act(() => accounts.signOut("one"));
+    for (const key of removed) expect(localStorage.getItem(key), key).toBeNull();
+    for (const key of Object.keys(kept)) expect(localStorage.getItem(key), key).not.toBeNull();
+    await vi.waitFor(() => expect(notice()).toBeDefined());
+    expect(notice()?.[0]).toBe(
+      "2 unsaved notes and 1 change to your calendar are still waiting on this device. They will be there when you sign in again.",
+    );
+    await act(async () => notice()?.[1].action.onClick());
+    for (const key of Object.keys(kept)) expect(localStorage.getItem(key), key).toBeNull();
+  });
+
+  it("after a sign-out in another tab, reports edits in a document open only here", async () => {
+    await mirror(root, true);
+    await render();
+    await otherTabStores({ activeId: "two", accounts: [two] });
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(notice()).toBeUndefined();
+
+    await otherTabStores({ activeId: "two", accounts: [one, two] });
+    await render();
+    const close = vi.fn(async () => {});
+    const stop = registerOpenCopy(one.webId, close);
+    await otherTabStores({ activeId: "two", accounts: [two] });
+    await vi.waitFor(() => expect(notice()).toBeDefined());
+    stop();
+    expect(close).toHaveBeenCalled();
+    expect(notice()?.[0]).toContain("1 document with edits that may not be saved");
+  });
+
+  it("cleans up the same way after an account whose session ended elsewhere", async () => {
+    const drafts = `publish:editor:1:${JSON.stringify([two.webId, `extension:${two.storageUrl}`, "p"])}`;
+    localStorage.setItem(drafts, "{}");
+    localStorage.setItem("suite.recentSearches.v1.two", "[]");
+    await mirror(theirs, false);
+    const gone: SessionBackend = {
+      ...backend(two),
+      whenExpired: "remove",
+      restore: async () => null,
+    };
+    await mount(h(AccountsProvider, { backends: [backend(one), gone], children: h(Probe) }));
+    expect(accounts.accounts.map(({ id }) => id)).toEqual(["one"]);
+    expect(localStorage.getItem(drafts)).toBeNull();
+    expect(localStorage.getItem("suite.recentSearches.v1.two")).toBeNull();
+    await vi.waitFor(async () => expect(await databases()).toEqual([]));
+  });
 });

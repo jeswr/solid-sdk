@@ -1,6 +1,8 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
+import type { AgentRef } from "@jeswr/pod-access/roles";
 import type { SharingGeneralAccess, SharingGrantRestrictions } from "@jeswr/suite-ui";
+import type { InsideAccess, InsideOptions } from "./inside-access";
 
 export type ShareRole = "viewer" | "commenter" | "editor" | "manager";
 export type ShareKind = "file" | "folder" | "document" | "chatroom";
@@ -20,6 +22,11 @@ export interface SharingState extends SharingGrantRestrictions {
   readOnly?: "forbidden" | "offline";
   /** Access is available even while the application's derived member list needs repair. */
   warning?: "members-sync";
+  /**
+   * People whose access to a related resource is less than shown here, for example because it was
+   * taken away elsewhere. Loading never gives it back; `matchAccess` does, on a click.
+   */
+  behind?: { people: readonly string[]; resource: string };
   /** A lost write response is still being reconciled with the resource's folder access. */
   pendingAccess?: boolean;
 }
@@ -45,11 +52,18 @@ export interface SharingAdapter {
     general: SharingState["general"],
     opts?: ShareWriteOptions,
   ): Promise<void>;
+  /** Give the people reported as `behind` the access shown for them. */
+  matchAccess?(url: string, webIds: readonly string[]): Promise<void>;
   notify?(url: string, webIds: string[], message?: string): Promise<void>;
   requestAccess?(
     url: string,
     req: { role: ShareRole; message?: string; purpose?: string },
   ): Promise<void>;
+  /**
+   * AUTHORED-BY Claude Opus 5.6: for a folder whose access for `agent` was just removed or
+   * reduced, take the copies of it off items inside that have their own access document.
+   */
+  clearInside?(url: string, agent: AgentRef, opts?: InsideOptions): Promise<InsideAccess>;
   /** An adapter may narrow roles further, e.g. a document without a comments resource. */
   supportsCommenter?: boolean;
   supportsGeneralCommenter?: boolean;

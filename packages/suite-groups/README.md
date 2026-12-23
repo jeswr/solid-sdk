@@ -155,3 +155,13 @@ added photo's document, original and thumbnail), with the same target checks as 
 notification. `within` is the application folder (e.g. the Photos library); the source and every
 resource must be canonical URLs strictly inside it. Callers pass only the resources the OWNER
 added in this action, never members read back from a collection others can edit.
+The access it gives is recorded in the private settings (`extended`, at most `FOLLOWED_LIMIT`
+resources); access a group already had is the owner's own and is not recorded, and `share` on a
+recorded resource makes it the owner's own too.
+
+`retract(source, { group, resource, holds })` takes that access back: for resources that left the
+collection (`resource` picks them), for a deleted collection, or for one `group` taken off it. A
+resource recorded under another collection the group can still open keeps its access, unless
+`holds(collection, url)` says that collection no longer contains it. Access the owner gave, or raised
+above Viewer, is never touched. It returns `{ removed, kept, failed }`; `failed` access may be left,
+stays recorded, and is tried again by the next call. `holders(url)` lists the groups with access.

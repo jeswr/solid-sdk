@@ -6,6 +6,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 "use client";
 
+import { downloadBlobUrl } from "@jeswr/suite-ui/blob-url";
 /**
  * Drive's UI state shared across routes: the open dialog, the preview, the
  * details pane, and the item actions (04-drive §4) with their toasts and
@@ -624,7 +625,7 @@ export function useDriveActions() {
           return;
         }
         const blob = await client.read(item.url);
-        const href = URL.createObjectURL(blob);
+        const href = downloadBlobUrl(blob);
         const anchor = document.createElement("a");
         anchor.href = href;
         anchor.download = item.name;

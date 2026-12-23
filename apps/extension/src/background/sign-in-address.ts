@@ -4,6 +4,7 @@
  * address. Also holds the check that makes signing in by provider safe: an account is only
  * accepted when the account's own profile names the provider that signed it in.
  */
+import { sameIssuer } from './core/id-token';
 import { isLoopbackHost, isValidClientIdUrl } from './core/origin-policy';
 import { parseWebIdProfile, type WebIdProfile } from './core/webid';
 
@@ -83,9 +84,6 @@ export function isBareSite(url: URL): boolean {
   return url.pathname === '/' && !url.search && !url.hash;
 }
 
-const trimSlash = (value: string) => value.replace(/\/$/, '');
-export const sameIssuer = (left: string, right: string) => trimSlash(left) === trimSlash(right);
-
 /**
  * Accept an account named by a provider only if that account's own profile lists the provider.
  * Without this, any site could answer a sign-in with someone else's account address.
@@ -123,5 +121,7 @@ export function signInMessage(error: unknown): string {
     return 'Sign-in was closed before it finished.';
   if (text === 'At most 8 profiles.')
     return 'You can keep up to 8 accounts here. Remove one, then add this one.';
+  if (text.startsWith('The provider signed in a different account'))
+    return 'Your provider signed you in to a different account from the one you entered. Nothing was saved.';
   return 'We couldn’t sign you in. Check your connection and the address, then try again.';
 }

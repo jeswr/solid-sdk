@@ -22,6 +22,21 @@ Task moves copy comments and replies with remapped targets before deleting the
 source task, then conditionally remove the source comments. Project deletion
 empties the comments container before removing the project stateStore.
 
+# Task folders
+
+A project's tasks live in the folder named after its tracker (`home.ttl` → `home/`).
+Everyone who may edit a project can write its tracker, so `wf:stateStore` is only
+accepted when it names that folder, in the user's own projects too. Any other value
+raises `ProjectFolderError`: the project stays listed with nothing read or saved, and
+its page offers **Repair project** (one conditional write that restores the folder).
+Share, archive and delete still work and always use the project's own folder. Issues
+trackers outside `tasks/projects/` keep their own rule: a container strictly inside
+the tracker's directory.
+
+Opening Share may narrow the task folder's access to match the project, never widen
+it. People with less access to the tasks than to the project are named, and the owner
+gives the access back with **Give the access shown**.
+
 # Text search and saved filters
 
 The in-view filter (`f`) and the `text` field of saved filters share one matcher

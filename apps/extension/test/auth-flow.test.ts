@@ -49,6 +49,7 @@ beforeEach(() => {
         issuer,
         authorization_endpoint: `${issuer}authorize`,
         token_endpoint: `${issuer}token`,
+        jwks_uri: `${issuer}jwks`,
         ...(registrationEnabled ? { registration_endpoint: registrationEndpoint } : {}),
       });
     }

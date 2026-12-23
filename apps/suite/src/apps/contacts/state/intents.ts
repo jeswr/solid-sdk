@@ -133,12 +133,19 @@ export class IntentRunner {
               await ensureBook(this.model, this.webId, checkpoint);
           });
           // Re-read the pointers even if bootstrapping was confirmed before a reload.
-          const index = await ensurePrivateIndex(this.model, this.webId, checkpoint);
-          intent.destination = index;
-          journal.put(intent);
-          await step("registration", () =>
-            registerAddressBook(this.model, index, checkpoint, intent.bookUrl),
-          );
+          try {
+            const index = await ensurePrivateIndex(this.model, this.webId, checkpoint);
+            intent.destination = index;
+            journal.put(intent);
+            await step("registration", () =>
+              registerAddressBook(this.model, index, checkpoint, intent.bookUrl),
+            );
+          } catch (error) {
+            // An index that must not be written to leaves the address book working but unlisted.
+            let cause = error;
+            while (cause instanceof PartialWriteError) cause = cause.cause;
+            if (!(cause instanceof ContactsWriteError && cause.status === 403)) throw error;
+          }
         } else {
           const saved = intent.person as SavedDocument;
           const person = await openDocument(saved);

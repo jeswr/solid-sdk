@@ -7,20 +7,13 @@ import { createPodClient, type StorageClient } from "@jeswr/storage-client";
 import { Container } from "@solid/object";
 import { DataFactory } from "n3";
 import { createAccountIdSet } from "./account-id-set";
+import { PrivateContainerError } from "./private-container-error";
 import type { PodSession } from "./session/pod-session";
 
 /** The session fields an app container check needs. `mode` must come from the trusted session. */
 export type ContainerOwner = Pick<PodSession, "fetch" | "storageUrl" | "webId" | "mode">;
 
-/** Thrown when an app container could not be proven owner-only. The message names no URL or policy. */
-export class PrivateContainerError extends Error {
-  constructor(app: string) {
-    super(
-      `Your pod could not confirm that your ${app} folder is private, so nothing was saved. Check its sharing in your pod.`,
-    );
-    this.name = "PrivateContainerError";
-  }
-}
+export { PrivateContainerError };
 
 const SEAL_PENDING_KEY = "suite.private-container.seal-pending";
 /** Containers this tab created whose seal failed, by owner, for when storage is unavailable. */
@@ -31,7 +24,7 @@ const sealPendingInMemory = new Set<string>();
  * available, in local storage for that WebID) so a later run seals them again instead of only
  * verifying them, which would refuse for good. Cleared once the container is proven owner-only.
  */
-function sealPending(webId: string) {
+export function sealPending(webId: string) {
   // One record per account (keyed like Chat's per-account records): an account set keeps a
   // single owner per key, so a shared key would let one account's write erase another's.
   const stored = createAccountIdSet(`${SEAL_PENDING_KEY}:${JSON.stringify([webId])}`, webId, 64);
@@ -51,7 +44,7 @@ function sealPending(webId: string) {
 }
 
 /** True only when the container's listing reads and names no member. */
-async function isEmptyContainer(owner: ContainerOwner, url: string): Promise<boolean> {
+export async function isEmptyContainer(owner: ContainerOwner, url: string): Promise<boolean> {
   try {
     const { dataset } = await fetchRdf(url, { fetch: refuseRedirects(owner.fetch) });
     return new Container(url, dataset, DataFactory).contains.size === 0;

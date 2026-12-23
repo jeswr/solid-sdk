@@ -375,9 +375,13 @@ export function clearClassGrants(): Promise<void> {
 export interface AuthParams {
   readonly codeVerifier: string;
   readonly state: string;
+  readonly nonce: string;
+  /** The account this sign-in was started for; absent when it started from a provider. */
+  readonly webId?: string;
   readonly clientId: string;
   readonly issuer: string;
   readonly tokenEndpoint: string;
+  readonly jwksUri: string;
   readonly redirectUri: string;
 }
 

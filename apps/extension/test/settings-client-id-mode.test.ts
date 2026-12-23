@@ -166,6 +166,7 @@ function installChrome(): void {
           issuer,
           authorization_endpoint: `${issuer}authorize`,
           token_endpoint: `${issuer}token`,
+          jwks_uri: `${issuer}jwks`,
           registration_endpoint: registrationEndpoint,
         });
       if (url === registrationEndpoint) return Response.json({ client_id: 'fixture-dcr-client' });
