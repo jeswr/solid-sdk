@@ -452,6 +452,44 @@ describe("editing a spreadsheet in someone else's pod", () => {
     expect(written.length).toBeGreaterThan(3);
   });
 
+  it("stops using the account once the permission is given back", async () => {
+    const home = await household();
+    const grant = await home.guest.grantShared?.(home.book.container);
+    await home.guest.openShared(home.book.container);
+    home.asBob.mockClear();
+    await grant?.revoke();
+    await expect(home.guest.openShared(home.book.container)).rejects.toThrow();
+    expect(home.asBob).not.toHaveBeenCalled();
+  });
+
+  it("keeps the selection and scroll of a person whose screen catches up", async () => {
+    const { alice, bob } = await both();
+    Object.getPrototypeOf(bob.facade()).isCellEditing = () => true;
+    expect(bob.engine.isEditing?.()).toBe(true);
+    const values = vi.fn();
+    bob.engine.onValuesChange?.(values);
+    const scrollToCell = vi.fn();
+    const book = bob.facade();
+    Object.getPrototypeOf(book).getScrollStateBySheetId = () => ({
+      sheetViewStartRow: 7,
+      sheetViewStartColumn: 2,
+    });
+    Object.getPrototypeOf(bob.sheet()).scrollToCell = scrollToCell;
+    bob.sheet().setActiveRange(bob.sheet().getRange("B2"));
+    alice.sheet().setColumnWidth(0, 240);
+    await alice.save();
+    await bob.entry.refresh();
+    expect(bob.entry.behind).toBe(true);
+    bob.catchUp();
+    expect(bob.sheet().getActiveRange()?.getA1Notation()).toBe("B2");
+    expect(scrollToCell).toHaveBeenCalledWith(7, 2);
+    expect(values).toHaveBeenCalled();
+    // The sheet they were on can also be gone, and files can carry no extras at all.
+    const { data: _data, ...sheets } = { data: 0, left: { id: "left", name: "Left" } };
+    bob.engine.adopt?.({ ...base, resources: undefined, sheetOrder: ["left"], sheets }, '"9"');
+    expect(bob.engine.activeSheet().name).toBe("Left");
+  });
+
   it("copies a shared spreadsheet into the reader's own pod", async () => {
     const home = await household();
     await home.guest.grantShared?.(home.book.container);

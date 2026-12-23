@@ -18,16 +18,24 @@ test("renames, filters, opens and deletes a spreadsheet from the list", async ({
   const row = page.getByRole("link", { name: /^Quarterly budget/ });
   await expect(row).toBeVisible();
   const search = page.getByRole("searchbox", { name: "Search spreadsheets", exact: true });
-  await search.fill("bUdGeT");
+  const find = async (words: string) => {
+    // A phone keeps search behind a button.
+    if (!(await search.isVisible()))
+      await page.getByRole("button", { name: "Search spreadsheets", exact: true }).click();
+    await search.fill(words);
+    await search.press("Enter");
+    await expect(page).toHaveURL(`/sheets?q=${encodeURIComponent(words)}`);
+  };
+  await find("bUdGeT");
   await expect(row).toBeVisible();
-  await search.fill("No matching workbook");
+  await find("No matching workbook");
   await expect(
     page.getByRole("heading", { name: "No results for 'No matching workbook'" }),
   ).toBeVisible();
   await expect(row).toBeHidden();
   await accessible(page, info, "empty-search");
   await page.getByRole("button", { name: "Clear filters", exact: true }).click();
-  await expect(search).toHaveValue("");
+  await expect(page).toHaveURL("/sheets");
   await row.click();
   await waitForEngine(page);
   await expect(page.getByRole("heading", { name: "Quarterly budget", exact: true })).toBeAttached();

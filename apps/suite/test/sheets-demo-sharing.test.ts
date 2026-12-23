@@ -24,7 +24,10 @@ import { DemoBackend } from "../src/shell/session/demo-backend";
 const PERSON = "https://bob.example/profile/card#me";
 const signal = () => new AbortController().signal;
 
-vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push: vi.fn() }),
+  useSearchParams: () => new URLSearchParams(),
+}));
 vi.mock("@/components/interim-shell/suite-frame", () => ({
   SuiteFrame: ({ children }: { children: ReactNode }) => h("main", {}, children),
 }));

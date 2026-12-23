@@ -47,7 +47,7 @@ export function seedSheets(doc: Y.Doc, snapshot: Snapshot) {
     created.add(id);
     const state: SheetState = new Y.Map();
     const saved = (
-      snapshot.collaboration as unknown as { sheets: Record<string, Axes> } | undefined
+      snapshot.collaboration as unknown as { sheets?: Record<string, Axes> } | undefined
     )?.sheets[id];
     const rowIds =
       saved?.rowIds ?? Array.from({ length: sheet.rowCount ?? 1000 }, () => crypto.randomUUID());
@@ -90,8 +90,8 @@ export function checkpoint(doc: Y.Doc) {
 }
 
 export function snapshotAxes(snapshot: Snapshot, id: string, state: SheetState): Axes {
-  const saved = snapshot.collaboration as unknown as { sheets: Record<string, Axes> } | undefined;
-  if (saved?.sheets[id]) return jsonCopy(saved.sheets[id]);
+  const saved = snapshot.collaboration as unknown as { sheets?: Record<string, Axes> } | undefined;
+  if (saved?.sheets?.[id]) return jsonCopy(saved.sheets[id]);
   const initial = state.get("initial") as Axes;
   const sheet = (snapshot.sheets as unknown as IWorkbookData["sheets"] | undefined)?.[id];
   const align = (ids: string[], size: number, axis: string) => [

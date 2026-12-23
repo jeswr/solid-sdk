@@ -731,3 +731,38 @@ it("records the engine's saved revision on a new root and supplies it during dis
     }),
   );
 });
+
+it("puts its buttons in the editor's header and starts a comment from the Insert menu", async () => {
+  const header = document.createElement("div");
+  document.body.append(header);
+  const actions = { current: null as { start(): void } | null };
+  const onOpenChange = vi.fn();
+  const panel = (open: boolean) => (
+    <CellComments
+      store={store}
+      engine={engine}
+      webId={webId}
+      local
+      toolbar={header}
+      open={open}
+      onOpenChange={onOpenChange}
+      actions={actions}
+    />
+  );
+  const { rerender } = render(panel(false));
+  await waitFor(() =>
+    expect(
+      (within(header).getByRole("button", { name: "Comment" }) as HTMLButtonElement).disabled,
+    ).toBe(false),
+  );
+  act(() => actions.current?.start());
+  // The editor decides what is open: it may have another panel there.
+  expect(onOpenChange).toHaveBeenCalledWith(true);
+  expect(screen.queryByRole("region", { name: "Comments" })).toBeNull();
+  rerender(panel(true));
+  expect(screen.getByRole("region", { name: "Comments" })).toBeTruthy();
+  expect(screen.getByLabelText("Comment on B3")).toBeTruthy();
+  fireEvent.click(button("Close comments"));
+  expect(onOpenChange).toHaveBeenLastCalledWith(false);
+  header.remove();
+});

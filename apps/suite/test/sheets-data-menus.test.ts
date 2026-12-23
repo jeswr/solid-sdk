@@ -336,3 +336,88 @@ it("routes Ctrl/Cmd+K from the grid to cell links and blocks it while locked", a
   await ui.unmount();
   grid.remove();
 });
+
+/** Radix gives focus back in a timer, which is when a chosen command runs. */
+const closed = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 20)));
+
+it("gives the keyboard back to the cells before a command runs on them", async () => {
+  const f = fixture();
+  const order: string[] = [];
+  Object.assign(f.engine, {
+    focus: vi.fn(() => order.push("focus")),
+    run: vi.fn(async (action: string) => order.push(action) > 0),
+    setZoom: vi.fn(async (ratio: number) => order.push(`zoom ${ratio}`) > 0),
+    setNumberFormat: vi.fn(async (format: string) => order.push(format) > 0),
+  });
+  const start = vi.fn();
+  const hide = vi.fn();
+  const ui = await mount(
+    h(DataMenus, {
+      engine: f.engine,
+      locked: false,
+      file: [{ label: "New spreadsheet", href: "/sheets/new" }],
+      view: [{ label: "Show charts", run: hide }],
+      insert: [{ label: "Chart", run: start, after: true }],
+    }),
+  );
+  const choose = async (menu: string, label: string) => {
+    await key(button(menu), "ArrowDown");
+    await click(item(label));
+    await closed();
+  };
+  await choose("Format", "Bold");
+  await choose("View", "Zoom 150%");
+  await choose("Format", "Percent");
+  expect(order).toEqual(["focus", "bold", "focus", "zoom 1.5", "focus", "Percent"]);
+  // A chart or comment moves the keyboard itself, so the cells don't take it first.
+  await choose("Insert", "Chart");
+  expect(start).toHaveBeenCalledOnce();
+  await choose("View", "Show charts");
+  expect(hide).toHaveBeenCalledOnce();
+  expect(order).toHaveLength(6);
+  await key(button("File"), "ArrowDown");
+  expect(item("New spreadsheet").getAttribute("href")).toBe("/sheets/new");
+  // Escape chooses nothing and returns to the menu's own button.
+  await key(item("New spreadsheet"), "Escape");
+  await closed();
+  expect(document.activeElement).toBe(button("File"));
+  expect(order).toHaveLength(6);
+  await ui.unmount();
+});
+
+it("keeps every menu behind one button on a phone, a section at a time", async () => {
+  const f = fixture();
+  const ui = await mount(h(DataMenus, { engine: f.engine, locked: true, compact: true }));
+  await key(button("Menu"), "ArrowDown");
+  const names = () =>
+    [...document.querySelectorAll('[role="menuitem"]')].map((node) => node.textContent);
+  // File has nothing in it here, so it isn't offered.
+  expect(names()).toEqual(["Edit", "View", "Insert", "Format", "Data"]);
+  await click(item("Data"));
+  expect(document.activeElement).toBe(item("All menus"));
+  expect(item("Sort range").getAttribute("aria-disabled")).toBe("true");
+  await click(item("All menus"));
+  expect(document.activeElement).toBe(item("Edit"));
+  await click(item("Edit"));
+  await click(item("Find and replace"));
+  expect(f.engine.findReplace).toHaveBeenCalledOnce();
+  await ui.unmount();
+});
+
+it("does nothing when the engine goes away while its menu is open", async () => {
+  const f = fixture();
+  const ui = await mount(h(DataMenus, { engine: f.engine, locked: false }));
+  for (const [menu, label] of [
+    ["Edit", "Undo"],
+    ["View", "Zoom 50%"],
+    ["Format", "Number"],
+  ] as const) {
+    await key(button(menu), "ArrowDown");
+    const chosen = item(label);
+    await click(chosen);
+    await ui.render(h(DataMenus, { engine: null, locked: false }));
+    await closed();
+    await ui.render(h(DataMenus, { engine: f.engine, locked: false }));
+  }
+  await ui.unmount();
+});

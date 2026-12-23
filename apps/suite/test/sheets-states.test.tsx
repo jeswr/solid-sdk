@@ -143,3 +143,20 @@ it.each([
 ] as const)("classifies %o (offline=%s) as %s", (error, offline, category) => {
   expect(workbookLoadCategory(error, offline)).toBe(category);
 });
+
+// AUTHORED-BY Claude Opus 5.6
+it("says why a shared spreadsheet can't be edited, and what to do about it", () => {
+  const notice = (reason: "viewer" | "maybe-editor" | "lost", offline = false) => (
+    <SheetsAccessNotice offline={offline} readOnly reason={reason}>
+      <button type="button">Do it</button>
+    </SheetsAccessNotice>
+  );
+  const view = render(notice("viewer"));
+  expect(screen.getByRole("status").textContent).toContain("Ask its owner if you need to edit");
+  expect(screen.getByRole("button", { name: "Do it" })).toBeTruthy();
+  view.rerender(notice("maybe-editor"));
+  expect(screen.getByRole("status").textContent).toContain("open it with your account to edit");
+  // Work at risk interrupts: it is announced at once.
+  view.rerender(notice("lost"));
+  expect(screen.getByRole("alert").textContent).toContain("your latest changes aren't saved");
+});

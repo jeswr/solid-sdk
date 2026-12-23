@@ -571,3 +571,54 @@ it("asks for the workbook's folder, and nothing else, within the consent click",
   expect(state.openWithAccount).toBeUndefined();
   await editor.unmount();
 });
+
+// AUTHORED-BY Claude Opus 5.6
+it.each([
+  ["deleted", (container: string) => new WorkbookNotFoundError(container)],
+  ["no longer shared", () => new PrivateWorkbookError("denied")],
+])("shows edits still waiting when the owner's spreadsheet is %s", async (_why, failure) => {
+  const { book, options } = await setup();
+  const guest = createWorkbookService({
+    ...options,
+    podRoot: "https://pod.example/bob/",
+    webId: "https://pod.example/bob/profile/card#me",
+  });
+  context.service = guest;
+  vi.spyOn(guest, "openShared").mockRejectedValue(failure(book.container));
+  const held = pendingSaves.acquire(guest, { ...book, account: true });
+  held.setOnline(false);
+  const edit = snapshot("Bob's last words");
+  held.schedule(() => edit);
+  const editor = await mount(h(Editor, { container: book.container }));
+  expect(state.error).toBeUndefined();
+  expect(state.workbook?.snapshot).toEqual(edit);
+  expect([state.readOnly, state.stranded, state.lostEditing, state.isUnsaved()]).toEqual([
+    true,
+    true,
+    true,
+    true,
+  ]);
+  await act(() => state.discard());
+  expect(state.isUnsaved()).toBe(false);
+  await editor.unmount();
+  pendingSaves.drop(book.container, guest.webId);
+});
+
+it("asks its writer to take someone else's save, and to show it", async () => {
+  const { book, service } = await setup();
+  const editor = await mount(h(Editor, { container: book.container }));
+  const entry = pendingSaves.get(book.container, WEBID);
+  if (!entry) throw new Error("Missing writer");
+  const refresh = vi.spyOn(entry, "refresh").mockRejectedValueOnce(new Error("offline"));
+  const catchUp = vi.spyOn(entry, "catchUp");
+  const show = vi.fn();
+  await act(async () => {
+    state.refresh('"2"');
+    state.catchUp(show);
+  });
+  expect(refresh).toHaveBeenCalledWith('"2"');
+  expect(catchUp).toHaveBeenCalledWith(show);
+  expect(show).not.toHaveBeenCalled();
+  expect(service).toBe(context.service);
+  await editor.unmount();
+});

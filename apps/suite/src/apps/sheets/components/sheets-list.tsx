@@ -164,7 +164,12 @@ function SpreadsheetList() {
       app="sheets"
       flush
       sidebar={<SheetsSidebar />}
-      search={{ placeholder: "Search spreadsheets", action: "/sheets", scopeLabel: "Sheets" }}
+      search={{
+        placeholder: "Search spreadsheets",
+        action: "/sheets",
+        scopeLabel: "Sheets",
+        query: search,
+      }}
     >
       <section className="sht-list" aria-labelledby="sht-list-title">
         <div className="sht-list-heading">

@@ -2,7 +2,7 @@
 import { expect } from "@playwright/test";
 import { DEMO_ROOT } from "../../src/lib/demo-pod/constants";
 import { decodeRef, encodeRef } from "../../src/lib/refs";
-import { accessible, test, waitForEngine } from "./fixtures";
+import { accessible, openMenu, test, waitForEngine } from "./fixtures";
 
 test("a list load error retries without losing saved spreadsheets", async ({ page }, info) => {
   await page.goto("/sheets/new");
@@ -56,7 +56,7 @@ test("view-only access disables mutations and still permits downloading", async 
   await page.reload();
   await waitForEngine(page, false);
   await expect(
-    page.getByRole("status").filter({ hasText: "View only. Download a copy" }),
+    page.getByRole("status").filter({ hasText: "View only. Your account can read" }),
   ).toBeVisible();
   await expect(page.getByRole("button", { name: "Share", exact: true })).toBeDisabled();
   const before = await page.evaluate(() => window.__sheetsEngine?.exportCsv());
@@ -71,7 +71,7 @@ test("view-only access disables mutations and still permits downloading", async 
   // Univer's own "range is protected" popover (third-party, outside the grid) is dismissed first.
   await page.keyboard.press("Escape");
   await accessible(page, info, "view-only-editor");
-  await page.getByRole("button", { name: "File", exact: true }).click();
+  await openMenu(page, "File");
   await expect(page.getByRole("menuitem", { name: "Import CSV", exact: true })).toBeDisabled();
   await expect(page.getByRole("menuitem", { name: "Delete", exact: true })).toBeDisabled();
   const downloading = page.waitForEvent("download");
@@ -98,7 +98,7 @@ test("offline edits explain their status and save on reconnection", async ({ pag
   await page.keyboard.type("Offline draft");
   await page.keyboard.press("Enter");
   await expect(
-    page.getByText("Offline — changes will save when you reconnect", { exact: true }),
+    page.getByText("Offline. Changes will save when you reconnect", { exact: true }),
   ).toBeVisible();
   await accessible(page, info, "offline-editor");
   await page.evaluate(() => {

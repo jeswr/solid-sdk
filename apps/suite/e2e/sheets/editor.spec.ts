@@ -4,7 +4,7 @@ import { readFile } from "node:fs/promises";
 import { expect } from "@playwright/test";
 import type { IWorkbookData } from "@univerjs/core";
 import { strFromU8, unzipSync } from "fflate";
-import { accessible, fileMenu, test, waitForEngine } from "./fixtures";
+import { accessible, chooseFrom, fileMenu, openMenu, test, waitForEngine } from "./fixtures";
 
 test("inserts a labelled cell link, edits it with Ctrl+K and persists the target", async ({
   page,
@@ -16,7 +16,7 @@ test("inserts a labelled cell link, edits it with Ctrl+K and persists the target
     const sheetId = engine?.activeSheet().id;
     if (sheetId) engine?.selectCell?.({ sheetId, cell: "A1", deleted: false });
   });
-  await page.getByRole("button", { name: "Edit", exact: true }).click();
+  await openMenu(page, "Edit");
   const insert = page.getByRole("menuitem", { name: "Insert or edit link", exact: true });
   await expect(insert).toBeEnabled();
   await insert.click();
@@ -98,7 +98,8 @@ test("creates formulas and formatting, adds a sheet and chart, exports CSV/XLSX 
     .poll(() => page.evaluate(() => window.__sheetsEngine?.activeSheet().name))
     .toBe("Sheet1");
   const selectedRange = await page.evaluate(() => window.__sheetsEngine?.selection?.().range);
-  await page.getByRole("button", { name: "Insert chart", exact: true }).click();
+  await chooseFrom(page, "Insert", "Chart");
+  await expect(page.getByLabel("Chart title", { exact: true })).toBeFocused();
   await expect(page.getByLabel("Data range (A1)")).toHaveValue(selectedRange as string);
   await page.getByLabel("Data range (A1)").fill("A1:A4");
   await page.getByLabel("Chart title", { exact: true }).fill("Totals");
@@ -107,7 +108,7 @@ test("creates formulas and formatting, adds a sheet and chart, exports CSV/XLSX 
   await expect(page.getByRole("img", { name: /^Totals/ })).toBeVisible();
   await expect(page.getByText("Saved to your pod", { exact: true })).toBeVisible();
   await accessible(page, info, "editor-with-chart");
-  await page.getByRole("button", { name: "File", exact: true }).click();
+  await openMenu(page, "File");
   const downloaded = page.waitForEvent("download");
   await page.getByRole("menuitem", { name: "Download current sheet as CSV", exact: true }).click();
   const download = await downloaded;
@@ -145,6 +146,8 @@ test("creates formulas and formatting, adds a sheet and chart, exports CSV/XLSX 
       }),
     )
     .toBe("1\r\n2\r\n3\r\n6\r\n");
+  // Beside the grid straight away where there is room; a phone keeps the cells in view.
+  if ((page.viewportSize()?.width ?? 0) < 1024) await chooseFrom(page, "View", "Show charts");
   await expect(page.getByRole("img", { name: /^Totals/ })).toBeVisible();
   await page.getByRole("button", { name: "Edit chart", exact: true }).click();
   await page.getByLabel("Chart type").selectOption("bar");
@@ -196,7 +199,8 @@ test("persists a cell comment and its workbook anchor across reload", async ({ p
     const sheetId = engine?.activeSheet().id;
     if (sheetId) engine?.selectCell?.({ sheetId, cell: "B3", deleted: false });
   });
-  await page.getByRole("button", { name: "Comment", exact: true }).click();
+  await chooseFrom(page, "Insert", "Comment");
+  await expect(page.getByLabel("Comment on B3")).toBeFocused();
   await page.getByLabel("Comment on B3").fill("Review this cell");
   await page.getByRole("button", { name: "Send", exact: true }).click();
   await expect(page.getByText("Comment sent.", { exact: true })).toBeVisible();
@@ -215,4 +219,58 @@ test("persists a cell comment and its workbook anchor across reload", async ({ p
   await expect(page.getByText("Review this cell", { exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Sheet1!B3", exact: true })).toBeEnabled();
   await expect(page.getByText("Checked the total", { exact: true })).toBeVisible();
+});
+
+test("formats, freezes and totals the selection from the menus, and keeps them", async ({
+  page,
+}) => {
+  await page.goto("/sheets/new");
+  await waitForEngine(page);
+  await expect(page).toHaveTitle(/^Untitled spreadsheet · Sheets/);
+  const canvas = page
+    .locator('[data-testid="univer-container"] canvas[id^="univer-sheet-main-canvas"]')
+    .first();
+  await canvas.click({ position: { x: 80, y: 32 } });
+  for (const value of ["0.25", "0.5"]) {
+    await page.keyboard.type(value);
+    await page.keyboard.press("Enter");
+  }
+  interface Saved {
+    sheetOrder: string[];
+    styles: Record<string, { n?: { pattern: string }; bl?: number }>;
+    sheets: Record<
+      string,
+      {
+        freeze?: { startRow: number };
+        cellData: Record<string, Record<string, { s?: string | { n?: { pattern: string } } }>>;
+      }
+    >;
+  }
+  const first = () =>
+    page.evaluate(() => {
+      const book = window.__sheetsEngine?.snapshot() as unknown as Saved;
+      const sheet = book.sheets[book.sheetOrder[0] as string];
+      const style = sheet?.cellData["0"]?.["0"]?.s;
+      const resolved = typeof style === "string" ? book.styles[style] : style;
+      return [resolved?.n?.pattern, sheet?.freeze?.startRow];
+    });
+  await canvas.click({ position: { x: 80, y: 32 } });
+  await chooseFrom(page, "Format", "Percent");
+  await expect.poll(async () => (await first())[0]).toBe("0.00%");
+  await chooseFrom(page, "View", "Freeze first row");
+  await expect.poll(async () => (await first())[1]).toBe(1);
+  // The menu gives the keyboard back to the cells: the arrow and the total need no click.
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("ArrowDown");
+  await chooseFrom(page, "Insert", "Sum");
+  await page.keyboard.type("A1:A2");
+  await page.keyboard.press("Enter");
+  await expect
+    .poll(() => page.evaluate(() => window.__sheetsEngine?.exportCsv()))
+    .toMatch(/0\.75\r\n$/);
+  await expect(page.getByText("Saved to your pod", { exact: true })).toBeVisible();
+  await page.reload();
+  await waitForEngine(page);
+  expect(await first()).toEqual(["0.00%", 1]);
+  expect(await page.evaluate(() => window.__sheetsEngine?.exportCsv())).toMatch(/0\.75\r\n$/);
 });

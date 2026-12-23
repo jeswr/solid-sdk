@@ -274,21 +274,69 @@ test.describe("two people", () => {
     await page.close();
   });
 
-  test("a shared spreadsheet opens for the other person", async () => {
+  test("a shared spreadsheet takes edits from both people, and none from a viewer", async () => {
+    // Several reloads of a page that loads a whole spreadsheet engine.
+    test.slow();
     const page = await alice.context.newPage();
     await page.goto("/sheets/new");
-    const cell = (on: Page) => on.locator('canvas[id^="univer-sheet-main-canvas"]');
-    await cell(page).click({ position: { x: 80, y: 32 } });
-    await page.keyboard.type("Compost");
-    await page.keyboard.press("Enter");
+    /** Type in column A. Cells are drawn on a canvas, so a row is a distance from the top. */
+    const type = async (on: Page, row: number, text: string) => {
+      await on
+        .locator('canvas[id^="univer-sheet-main-canvas"]')
+        .click({ position: { x: 80, y: 32 + (row - 1) * 24 } });
+      await on.keyboard.type(text);
+      await on.keyboard.press("Enter");
+    };
+    const grid = (on: Page) => on.getByRole("region", { name: "Spreadsheet grid", exact: true });
+    const editable = (on: Page) => expect(grid(on)).toHaveAttribute("data-editable", "true");
+    const again = async (on: Page) => {
+      await on.reload();
+      const consent = on.getByRole("button", { name: "Open with your account", exact: true });
+      await consent.or(grid(on)).first().waitFor();
+      if (await consent.isVisible()) await consent.click();
+    };
+    await editable(page);
+    await type(page, 1, "Compost");
     await expect(page.getByText(/^Saved/).first()).toBeVisible();
     await page.getByRole("button", { name: "Share", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: /^Share / });
     await shareWithBob(page, dialog, "Editor");
     const theirs = await openShared(await copiedLink(page, dialog));
-    expect(await sheetCsv(theirs)).toBe("Compost");
-    // Sheets does not yet edit workbooks in another person's pod, whatever role they gave.
-    await expect(theirs.getByText("View only").first()).toBeVisible();
+    await test.step("an editor changes a cell, and the owner reads it back", async () => {
+      await editable(theirs);
+      expect(await sheetCsv(theirs)).toBe("Compost");
+      await type(theirs, 2, "Netting");
+      await settled(theirs);
+      await again(page);
+      await editable(page);
+      expect(await sheetCsv(page)).toBe("Compost\r\nNetting");
+    });
+    await test.step("both edit at once, and both changes survive", async () => {
+      await Promise.all([type(page, 3, "Twine"), type(theirs, 4, "Canes")]);
+      await Promise.all([settled(page), settled(theirs)]);
+      await Promise.all([again(page), again(theirs)]);
+      await Promise.all([editable(page), editable(theirs)]);
+      const both = "Compost\r\nNetting\r\nTwine\r\nCanes";
+      expect(await sheetCsv(page)).toBe(both);
+      expect(await sheetCsv(theirs)).toBe(both);
+    });
+    await test.step("a viewer reads it but can't change it", async () => {
+      await page.getByRole("button", { name: "Share", exact: true }).click();
+      const row = dialog.getByRole("listitem").filter({ hasText: bob.person.name });
+      await row.getByRole("combobox").click();
+      await page.getByRole("option", { name: "Viewer", exact: true }).click();
+      await expect(row.getByRole("combobox")).toContainText("Viewer");
+      await dialog.getByRole("button", { name: "Done", exact: true }).click();
+      await settled(page);
+      await again(theirs);
+      await expect(theirs.getByText(/^View only\./)).toBeVisible();
+      await expect(grid(theirs)).toHaveAttribute("data-editable", "false");
+      const before = await sheetCsv(theirs);
+      await type(theirs, 1, "Mine now");
+      expect(await sheetCsv(theirs)).toBe(before);
+      await again(page);
+      expect(await sheetCsv(page)).toBe(before);
+    });
     await theirs.close();
     await page.close();
   });
