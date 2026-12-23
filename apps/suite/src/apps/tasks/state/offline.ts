@@ -271,17 +271,48 @@ export class TasksOffline {
   // Writes and lost access still save at once.
   private saveTimer: ReturnType<typeof setTimeout> | undefined;
   private saveRead() {
-    this.saveTimer ??= setTimeout(this.flushReads, READ_SAVE_MS);
+    if (this.left) this.save();
+    else this.saveTimer ??= setTimeout(this.flushReads, READ_SAVE_MS);
   }
   /** Save reads that are still waiting, before the page or the account goes away. */
   readonly flushReads = () => {
     if (this.saveTimer !== undefined) this.save();
   };
+  /** Tasks is open. Returns the release: a read that lands after it has no page to flush it. */
+  readonly open = () => {
+    this.left = false;
+    return () => {
+      this.flushReads();
+      this.left = true;
+    };
+  };
+  private left = false;
+  /** Once Tasks is closed, a sign-out can empty the record without telling this object. */
+  private emptied(): boolean {
+    if (!this.left) return false;
+    try {
+      const raw = this.options.storage?.getItem(this.key) ?? "null";
+      return !Object.keys((JSON.parse(raw) as { documents?: object } | null)?.documents ?? {})
+        .length;
+    } catch {
+      return true;
+    }
+  }
   private save() {
     clearTimeout(this.saveTimer);
     this.saveTimer = undefined;
     if (this.cleared) return;
     const record = this.replayRecord();
+    if (this.emptied()) {
+      // Never put the account's documents back; only what its queued changes still need.
+      const kept = replayStateOnly(JSON.stringify(record));
+      try {
+        if (kept !== undefined) this.options.storage?.setItem(this.key, kept);
+      } catch {
+        /* Unavailable storage. */
+      }
+      return;
+    }
     const write = (documents: Iterable<[string, Saved]>) =>
       this.options.storage?.setItem(
         this.key,

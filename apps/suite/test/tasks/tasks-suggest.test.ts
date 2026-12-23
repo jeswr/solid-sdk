@@ -9,7 +9,12 @@ import {
   suggestionsFor,
   tokenAt,
 } from "../../src/apps/tasks/lib/compose/suggest";
-import { draftKey, readDraft, writeDraft } from "../../src/apps/tasks/state/session-draft";
+import {
+  draftKey,
+  readDraft,
+  readOffers,
+  writeDraft,
+} from "../../src/apps/tasks/state/session-draft";
 
 const ctx = {
   projects: [
@@ -129,6 +134,10 @@ describe("drafts kept for a reload", () => {
     storage({ bad: "{", odd: '{"title":3,"description":"x"}', none: "null" });
     expect(readDraft("bad")).toEqual({});
     expect(readDraft("odd")).toEqual({ description: "x" });
+    writeDraft("cut", { offers: "[" });
+    writeDraft("object", { offers: "{}" });
+    writeDraft("mixed", { offers: '["Mine",3]' });
+    expect(["cut", "object", "mixed", "none"].map(readOffers)).toEqual([[], [], ["Mine"], []]);
     expect(readDraft("none")).toEqual({});
     vi.stubGlobal("sessionStorage", undefined);
     expect(() => writeDraft("k", { title: "x" })).not.toThrow();

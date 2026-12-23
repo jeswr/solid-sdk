@@ -474,3 +474,73 @@ it("saves the reads of a long list together, at the latest when the page goes aw
     vi.useRealTimers();
   }
 });
+
+async function closedTasks(area?: Pick<Storage, "getItem" | "setItem" | "removeItem">) {
+  const f = await setup();
+  const values = area ?? (f.offlineOptions.storage as unknown as Storage);
+  const offline = new TasksOffline({ ...f.offlineOptions, storage: values });
+  const [first, late] = ["first", "late"].map((name) => `${storage}tasks/${name}.ttl`) as [
+    string,
+    string,
+  ];
+  for (const url of [first, late])
+    f.pod.seed(url, await serialize(createTask(url, { title: "Private", state: "open" })));
+  const close = offline.open();
+  await offline.fetch(first);
+  close();
+  const documents = () => Object.keys(JSON.parse(values.getItem(cacheKey) ?? "{}").documents ?? {});
+  return { offline, first, late, documents, values };
+}
+
+// It used to start a timer that nothing owned, which wrote the documents back after sign-out.
+it("does not put documents back when a read lands after Tasks closed", async () => {
+  const { offline, first, late, documents, values } = await closedTasks();
+  expect(documents()).toContain(first);
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    const landing = offline.fetch(late);
+    values.removeItem(cacheKey);
+    await landing;
+    vi.advanceTimersByTime(1000);
+    expect(values.getItem(cacheKey)).toBeNull();
+    // Replay state that a queued change needs is still kept, without documents.
+    offline.confirm(first, '"tasks-offline-1"', '"7"');
+    expect(documents()).toEqual([]);
+    expect(values.getItem(cacheKey)).toContain("tasks-offline-1");
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("saves a read that lands after Tasks closed at once while the account is still signed in", async () => {
+  const { offline, first, late, documents, values } = await closedTasks();
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    await offline.fetch(late);
+    expect(documents()).toEqual(expect.arrayContaining([first, late]));
+    expect(vi.getTimerCount()).toBe(0);
+    // Opened again after a purge, it saves as before.
+    values.removeItem(cacheKey);
+    const close = offline.open();
+    await offline.fetch(late);
+    close();
+    expect(documents()).toContain(late);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("keeps working after Tasks closed when device storage is damaged or blocked", async () => {
+  const setItem = vi.fn();
+  const { offline, first } = await closedTasks({
+    getItem: () => "{",
+    setItem,
+    removeItem: vi.fn(),
+  });
+  setItem.mockClear().mockImplementation(() => {
+    throw new DOMException("Blocked", "SecurityError");
+  });
+  expect(() => offline.confirm(first, '"tasks-offline-1"', '"7"')).not.toThrow();
+  expect(setItem).toHaveBeenCalledOnce();
+  expect(setItem.mock.calls[0]?.[1]).not.toContain("Private");
+});

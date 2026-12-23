@@ -31,11 +31,22 @@ export function writeDraft(key: string, fields: Record<string, string>): void {
   }
 }
 
-/** `text` is saved: drop its draft, or let newer words typed meanwhile say they replace it. */
-export function settleDraft(key: string, text: string): void {
-  const draft = readDraft(key);
-  if (draft.text === undefined) return;
-  writeDraft(key, draft.text === text ? {} : { text: draft.text, base: text });
+/** Texts at this key that lost to a change made elsewhere, kept until the person decides. */
+export function readOffers(key: string): string[] {
+  try {
+    const offers: unknown = JSON.parse(readDraft(key).offers ?? "[]");
+    return Array.isArray(offers) ? offers.filter((text) => typeof text === "string") : [];
+  } catch {
+    return [];
+  }
+}
+/** Replace what is being typed at this key, or the texts on offer; either leaves the other. */
+export function writeFieldDraft(
+  key: string,
+  typed: Record<string, string>,
+  offers = readOffers(key),
+): void {
+  writeDraft(key, { ...typed, ...(offers.length ? { offers: JSON.stringify(offers) } : {}) });
 }
 
 const SENT = "tasks:draft-sent";
@@ -47,7 +58,7 @@ export function dropSentDraft(key: string, fields: Record<string, string>): void
   const draft = readDraft(key);
   if (Object.entries(fields).some(([name, text]) => (draft[name] ?? "") !== text)) return;
   writeDraft(key, {});
-  dispatchEvent(new CustomEvent(SENT, { detail: key }));
+  window.dispatchEvent(new CustomEvent(SENT, { detail: key }));
 }
 /** Run `clear` when this key's words were saved by a form that was open before this one. */
 export function useSentDraft(key: string, clear: () => void): void {
@@ -57,8 +68,8 @@ export function useSentDraft(key: string, clear: () => void): void {
     const sent = (event: Event) => {
       if ((event as CustomEvent<string>).detail === key) latest.current();
     };
-    addEventListener(SENT, sent);
-    return () => removeEventListener(SENT, sent);
+    window.addEventListener(SENT, sent);
+    return () => window.removeEventListener(SENT, sent);
   }, [key]);
 }
 

@@ -15,7 +15,13 @@ import {
 import { classifyError } from "../../lib/model/errors";
 import type { StoredProject, StoredTask } from "../../lib/model/store";
 import { useMemberNames } from "../../lib/views/use-member-names";
-import { draftKey, readDraft, writeDraft } from "../../state/session-draft";
+import {
+  draftKey,
+  dropSentDraft,
+  readDraft,
+  useSentDraft,
+  writeDraft,
+} from "../../state/session-draft";
 import { useTasks } from "../../state/tasks-context";
 import "./comments.css";
 
@@ -42,6 +48,15 @@ function CommentForm({
   };
   const [busy, setBusy] = useState(false);
   const pending = useRef(false);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  const key = draft ?? "";
+  useSentDraft(key, () => setText(""));
   useEffect(() => {
     if (cancel) input.current?.focus();
   }, [cancel]);
@@ -52,6 +67,8 @@ function CommentForm({
     setBusy(true);
     try {
       if (await submit(text)) {
+        // A form opened here meanwhile holds the same words: it must not send them again.
+        if (!mounted.current) return dropSentDraft(key, { text });
         setText("");
         if (cancel) cancel();
         else requestAnimationFrame(() => input.current?.focus());
@@ -189,6 +206,8 @@ function TaskCommentsPane({ store, taskUrl }: { store: TaskCommentStore; taskUrl
       window.removeEventListener("focus", focus);
     };
   }, [refresh]);
+  const newComment = draftKey(tasks.webId, `${taskUrl} comment`);
+  useSentDraft(newComment, () => void refresh());
   const act = async (operation: () => Promise<unknown>) => {
     if (pending.current) return false;
     pending.current = true;
@@ -355,7 +374,7 @@ function TaskCommentsPane({ store, taskUrl }: { store: TaskCommentStore; taskUrl
       {!loading && writable !== false && (
         <CommentForm
           label="Comment"
-          draft={draftKey(tasks.webId, `${taskUrl} comment`)}
+          draft={newComment}
           submit={(text) => act(() => store.create(text))}
         />
       )}

@@ -57,7 +57,7 @@ vi.mock("../../src/apps/tasks/components/sort-menu", () => ({ SortMenu: () => nu
 vi.mock("@jeswr/suite-ui", async (original) => ({
   ...(await original<Record<string, unknown>>()),
   Toaster: () => null,
-  toast: { success: vi.fn(), error: vi.fn(), info: vi.fn() },
+  toast: { success: vi.fn(), error: vi.fn(), info: vi.fn(), dismiss: vi.fn() },
 }));
 const { offerNotificationPermission } = vi.hoisted(() => ({
   offerNotificationPermission: vi.fn(),
@@ -735,6 +735,193 @@ describe("detail edits", () => {
     const { task } = await store.readTask(parent.url);
     expect(label === "Task title" ? task.title : task.description).toBe("Failed text");
     expect(leavingNeedsWarning()).toBe(false);
+    expect(sessionStorage.length).toBe(0);
+  });
+
+  const offered = (call = -1) =>
+    vi.mocked(toast.info).mock.calls.at(call)?.[1] as unknown as {
+      id: string;
+      action: { onClick: () => void };
+      onDismiss: () => void;
+    };
+  const idle = () => act(() => vi.waitFor(() => expect(cache.getSnapshot().saving).toEqual([])));
+  const draftOf = (parent: StoredTask, label: string) =>
+    `suite.tasks.draft.v1:${webId}:${parent.url} ${label === "Task title" ? "title" : "description"}`;
+
+  // The typed text used to vanish from the field, and the next keystroke deleted its draft.
+  it.each([
+    "Task title",
+    "Description",
+  ])("offers the typed %s when its save meets someone else's change, and keeps it through more typing", async (label) => {
+    const { store, parent, failures } = await setup();
+    const read = async () => {
+      const { task } = await store.readTask(parent.url);
+      return label === "Task title" ? task.title : task.description;
+    };
+    const first = await mount(h(Detail, { url: parent.url }));
+    const field = textarea(label);
+    await act(() => field.focus());
+    await type(field, "My long text");
+    await store.updateTask(await store.readTask(parent.url), (task) => {
+      if (label === "Task title") task.title = "Their text";
+      else task.description = "Their text";
+    });
+    await act(() => field.blur());
+    await act(() => vi.waitFor(() => expect(failures).toHaveBeenCalledOnce()));
+    await idle();
+    expect(field.value).toBe("Their text");
+    expect(toast.info).toHaveBeenCalledOnce();
+    await act(() => field.focus());
+    await type(field, "Their text!");
+    await act(() => field.blur());
+    await idle();
+    expect(await read()).toBe("Their text!");
+    expect(sessionStorage.getItem(draftOf(parent, label))).toContain("My long text");
+    // It is offered again the next time the task opens, a reload included.
+    await first.unmount();
+    vi.mocked(toast.info).mockClear();
+    await mount(h(Detail, { url: parent.url }));
+    expect(toast.info).toHaveBeenCalledOnce();
+    vi.mocked(toast.dismiss).mockClear();
+    await act(() => offered().action.onClick());
+    await idle();
+    expect(await read()).toBe("My long text");
+    expect(textarea(label).value).toBe("My long text");
+    expect(sessionStorage.length).toBe(0);
+  });
+
+  it("offers each text that lost to a change elsewhere by itself", async () => {
+    const { store, parent } = await setup();
+    await mount(h(Detail, { url: parent.url }));
+    const field = textarea("Description");
+    const lose = async (mine: string, theirs: string) => {
+      await act(() => field.focus());
+      await type(field, mine);
+      await store.updateTask(await store.readTask(parent.url), (task) => {
+        task.description = theirs;
+      });
+      await act(() => field.blur());
+      await idle();
+      expect(field.value).toBe(theirs);
+      expect((await store.readTask(parent.url)).task.description).toBe(theirs);
+    };
+    await lose("Mine", "Theirs");
+    await lose("Mine again", "Theirs again");
+    // Turning one down leaves the other and new typing.
+    expect(offered(-2).id).not.toBe(offered().id);
+    await type(field, "Newest");
+    await act(() => offered(-2).onDismiss());
+    await act(() => offered(-2).onDismiss());
+    const kept = sessionStorage.getItem(draftOf(parent, "Description")) ?? "";
+    expect(kept).toContain("Newest");
+    expect(kept).toContain("Mine again");
+    expect(kept).not.toContain('Mine\\"');
+  });
+
+  it("withdraws the offer when Retry saves the same text", async () => {
+    const { store, parent, failures } = await setup();
+    await mount(h(Detail, { url: parent.url }));
+    const field = textarea("Description");
+    await act(() => field.focus());
+    await type(field, "Mine");
+    await store.updateTask(await store.readTask(parent.url), (task) => {
+      task.description = "Theirs";
+    });
+    await act(() => field.blur());
+    await act(() => vi.waitFor(() => expect(failures).toHaveBeenCalledOnce()));
+    await idle();
+    vi.mocked(toast.dismiss).mockClear();
+    const retry = failures.mock.calls[0]?.[1] as () => void;
+    await act(() => retry());
+    await idle();
+    expect((await store.readTask(parent.url)).task.description).toBe("Mine");
+    expect(toast.dismiss).toHaveBeenCalledWith(offered().id);
+    expect(sessionStorage.length).toBe(0);
+  });
+
+  it("puts the last of two failed saves back in the field without blaming anyone else", async () => {
+    const { pod, parent, failures } = await setup();
+    const gate = deferred<Response>();
+    pod.intercept = (request) =>
+      request.method === "PUT" && request.url === parent.url ? gate.promise : undefined;
+    await mount(h(Detail, { url: parent.url }));
+    const field = textarea("Description");
+    for (const text of ["First", "Second"]) {
+      await act(() => field.focus());
+      await type(field, text);
+      await act(() => field.blur());
+    }
+    await act(() => gate.resolve(new Response(null, { status: 503 })));
+    await act(() => vi.waitFor(() => expect(failures).toHaveBeenCalledTimes(2)));
+    await idle();
+    expect(field.value).toBe("Second");
+    expect(toast.info).not.toHaveBeenCalled();
+  });
+
+  it("keeps newer words in the field when the older ones are saved, and saves them next", async () => {
+    const { pod, store, parent } = await setup();
+    const gate = deferred<undefined>();
+    pod.intercept = (request) =>
+      request.method === "PUT" && request.url === parent.url ? gate.promise : undefined;
+    await mount(h(Detail, { url: parent.url }));
+    const field = textarea("Description");
+    await act(() => field.focus());
+    await type(field, "First");
+    await act(() => field.blur());
+    await act(() => field.focus());
+    await type(field, "Second");
+    await act(() => gate.resolve(undefined));
+    await idle();
+    expect(field.value).toBe("Second");
+    expect(JSON.parse(sessionStorage.getItem(draftOf(parent, "Description")) ?? "{}")).toEqual({
+      text: "Second",
+      base: "First",
+    });
+    await act(() => field.blur());
+    await idle();
+    expect((await store.readTask(parent.url)).task.description).toBe("Second");
+    expect(toast.info).not.toHaveBeenCalled();
+    // Typing and undoing it leaves nothing to save.
+    const writes = () => pod.requests.filter((request) => request.method === "PUT").length;
+    const before = writes();
+    await act(() => field.focus());
+    await type(field, "Second thoughts");
+    await type(field, "Second");
+    await act(() => field.blur());
+    expect(writes()).toBe(before);
+    expect(sessionStorage.length).toBe(0);
+  });
+
+  it("waits for a save that is still running before it offers a leftover text", async () => {
+    const { pod, parent } = await setup();
+    sessionStorage.setItem(
+      draftOf(parent, "Description"),
+      JSON.stringify({ text: "Mine", base: "An older text" }),
+    );
+    const gate = deferred<undefined>();
+    pod.intercept = (request) =>
+      request.method === "PUT" && request.url === parent.url ? gate.promise : undefined;
+    void cache.updateTask(parent, (task) => {
+      task.allDay = "2026-11-04";
+    });
+    await mount(h(Detail, { url: parent.url }));
+    expect(textarea("Description").value).toBe("Confirmed description");
+    expect(toast.info).not.toHaveBeenCalled();
+    await act(() => gate.resolve(undefined));
+    await idle();
+    expect(toast.info).toHaveBeenCalledOnce();
+  });
+
+  it("does not write typed text back to storage after signing out has cleared it", async () => {
+    const { pod, parent } = await setup();
+    const mounted = await mount(h(Detail, { url: parent.url }));
+    await type(textarea("Description"), "Private words");
+    expect(sessionStorage.length).toBe(1);
+    // Sign-out clears drafts while Tasks is still open, and ends the session.
+    sessionStorage.clear();
+    pod.intercept = () => new Response(null, { status: 401 });
+    await mounted.unmount();
+    await idle();
     expect(sessionStorage.length).toBe(0);
   });
 
