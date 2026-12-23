@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+import "./helpers/british-dates";
 import { describe, expect, it } from "vitest";
 import type { CalendarEvent } from "../src/apps/calendar/lib/model";
 import {

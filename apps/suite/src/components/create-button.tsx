@@ -12,12 +12,24 @@ type CreateButtonProps = {
   label: string;
   place: "sidebar" | "phone";
   disabled?: boolean;
+  /** A key that does the same, for `aria-keyshortcuts`. */
+  shortcut?: string;
 } & ({ href: string; onClick?: () => void } | { href?: undefined; onClick: () => void });
 
-export function CreateButton({ label, place, href, onClick, disabled }: CreateButtonProps) {
+export function CreateButton({
+  label,
+  place,
+  href,
+  onClick,
+  disabled,
+  shortcut,
+}: CreateButtonProps) {
   const phone = place === "phone";
-  const className = phone ? "create-button-phone" : "create-button-sidebar";
-  const name = phone ? label : undefined;
+  const shared = {
+    className: phone ? "create-button-phone" : "create-button-sidebar",
+    "aria-label": phone ? label : undefined,
+    "aria-keyshortcuts": shortcut,
+  };
   const content = (
     <>
       <Plus aria-hidden="true" size={phone ? 24 : 16} />
@@ -25,13 +37,13 @@ export function CreateButton({ label, place, href, onClick, disabled }: CreateBu
     </>
   );
   return href !== undefined && !disabled ? (
-    <Button asChild className={className} aria-label={name}>
-      <Link href={href} onClick={onClick}>
+    <Button asChild {...shared}>
+      <Link href={href} {...(onClick && { onClick })}>
         {content}
       </Link>
     </Button>
   ) : (
-    <Button className={className} aria-label={name} disabled={disabled} onClick={onClick}>
+    <Button {...shared} disabled={disabled} onClick={onClick}>
       {content}
     </Button>
   );

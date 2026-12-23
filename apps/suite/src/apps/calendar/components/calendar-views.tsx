@@ -340,7 +340,7 @@ function MonthView({ events, tasks }: { events: Occurrence[]; tasks: DueTask[] }
       navigate(next, "month");
     }
   }
-  const agendaLabel = new Intl.DateTimeFormat("en-GB", { dateStyle: "full" }).format(
+  const agendaLabel = new Intl.DateTimeFormat(undefined, { dateStyle: "full" }).format(
     localDate(agendaDay),
   );
   const dayTasks = tasks.filter((task) => dateKey(task.due) === agendaDay);
@@ -358,7 +358,7 @@ function MonthView({ events, tasks }: { events: Occurrence[]; tasks: DueTask[] }
           <tr className="cal-weekdays">
             {(weeks[0]?.days ?? []).map((cell) => (
               <th scope="col" key={cell.date}>
-                {new Intl.DateTimeFormat("en-GB", { weekday: "short" }).format(
+                {new Intl.DateTimeFormat(undefined, { weekday: "short" }).format(
                   localDate(cell.date),
                 )}
               </th>
@@ -369,7 +369,7 @@ function MonthView({ events, tasks }: { events: Occurrence[]; tasks: DueTask[] }
               {week.days.map((cell) => {
                 const dayEvents = cell.events;
                 const target = ghost && occursOn(ghost.preview, cell.date);
-                const label = new Intl.DateTimeFormat("en-GB", { dateStyle: "full" }).format(
+                const label = new Intl.DateTimeFormat(undefined, { dateStyle: "full" }).format(
                   localDate(cell.date),
                 );
                 return (
@@ -589,7 +589,7 @@ function MonthView({ events, tasks }: { events: Occurrence[]; tasks: DueTask[] }
   );
 }
 const longDay = (day: string) =>
-  new Intl.DateTimeFormat("en-GB", { weekday: "long", day: "numeric", month: "long" }).format(
+  new Intl.DateTimeFormat(undefined, { weekday: "long", day: "numeric", month: "long" }).format(
     localDate(day),
   );
 /**
@@ -851,7 +851,9 @@ function TimeView({
             >
               {/* The space keeps the link's name in words: "Wed 23". */}
               <span className="cal-weekday">
-                {new Intl.DateTimeFormat("en-GB", { weekday: "short" }).format(localDate(day))}{" "}
+                {new Intl.DateTimeFormat(undefined, { weekday: "short" }).format(
+                  localDate(day),
+                )}{" "}
               </span>
               <span className="cal-header-number">{localDate(day).getDate()}</span>
             </Link>
@@ -1067,7 +1069,7 @@ function Agenda({
       {groups.map(({ day, events: dayEvents, tasks: dayTasks }) => (
         <section key={day} data-today={day === dateKey(new Date()) || undefined}>
           <h2>
-            {new Intl.DateTimeFormat("en-GB", {
+            {new Intl.DateTimeFormat(undefined, {
               weekday: "long",
               day: "numeric",
               month: "long",
@@ -1180,8 +1182,8 @@ export function CalendarSearch() {
   const from = addMonths(date, -6);
   const to = addMonths(date, 6);
   const state = useEventsInRange(from, to);
-  const format = new Intl.DateTimeFormat("en-GB", { dateStyle: "medium" });
-  const dayFormat = new Intl.DateTimeFormat("en-GB", {
+  const format = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
+  const dayFormat = new Intl.DateTimeFormat(undefined, {
     weekday: "short",
     day: "numeric",
     month: "short",

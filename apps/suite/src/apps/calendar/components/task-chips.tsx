@@ -7,7 +7,7 @@ import Link from "next/link";
 import { useId } from "react";
 import { type DueTask, type DueTasksState, useShowTasks } from "../state/task-due";
 
-const timeFormat = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit" });
+const timeFormat = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" });
 
 /** One open task on the day it is due; it opens in Tasks. Read-only here. */
 export function TaskChip({ task, tabIndex }: { task: DueTask; tabIndex?: number }) {

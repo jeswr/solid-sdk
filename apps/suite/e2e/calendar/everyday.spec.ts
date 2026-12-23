@@ -31,6 +31,23 @@ const times = async (page: Page) => {
   ];
 };
 
+test("a form with unsaved work asks before the page closes, an untouched one doesn't", async ({
+  page,
+}) => {
+  await open(page);
+  await page.getByRole("button", { name: "New event", exact: true }).click();
+  const asks = () =>
+    page.evaluate(() => {
+      const event = new Event("beforeunload", { cancelable: true });
+      window.dispatchEvent(event);
+      return event.defaultPrevented;
+    });
+  await expect(eventEditor(page).getByLabel("Title", { exact: true })).toBeVisible();
+  expect(await asks()).toBe(false);
+  await eventEditor(page).getByLabel("Title", { exact: true }).fill("Choir");
+  await expect.poll(asks).toBe(true);
+});
+
 test("New event starts at the next full hour today and at 09:00 on another day", async ({
   page,
 }) => {

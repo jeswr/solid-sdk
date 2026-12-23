@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.5
+import "./helpers/british-dates";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { StoredProject, StoredTask } from "../src/apps/tasks/lib/model/store";
 import { createDemoPod } from "../src/lib/demo-pod/pod";

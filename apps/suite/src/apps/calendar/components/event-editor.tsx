@@ -30,6 +30,7 @@ import {
 } from "@jeswr/suite-ui/date-time";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { createContext, type ReactNode, useContext, useEffect, useRef, useState } from "react";
+import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
 import {
   asDate,
   type CalendarDate,
@@ -560,6 +561,7 @@ function EventEditor({
       when,
       rule,
     }) !== originalSignature.current;
+  useEffect(() => (dirty && !busy ? warnBeforeLeaving() : undefined), [dirty, busy]);
   const close = () => {
     closeEvent();
     const back = params.get("return");
@@ -742,7 +744,7 @@ function EventEditor({
               />
             )}
             <RecurrenceEditor
-              locale="en-GB"
+              locale={navigator.language}
               value={rule}
               startDate={fieldDay(start ?? zoneFieldDate(initial.start, data.timeZone))}
               onChange={(value) => {

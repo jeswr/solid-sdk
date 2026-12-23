@@ -33,6 +33,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
+import { CreateButton } from "@/components/create-button";
 import { PodSessionProvider } from "@/lib/session/pod-session";
 import { AppFrame, AppSessionGuard } from "@/shell/app-frame";
 import { characterShortcutsEnabled } from "@/shell/lib/shortcut-settings";
@@ -166,12 +167,13 @@ export function CreateCalendar({ compact = false }: { compact?: boolean }) {
     </>
   );
 }
-function Sidebar() {
+function Sidebar({ onCreate }: { onCreate: () => void }) {
   const { date, view, navigate, weekStart } = useCalendarNavigation();
   const calendars = useCalendars();
   const { prefs, setPrefs } = useCalendarState();
   return (
     <div className="cal-sidebar">
+      <CreateButton label="New event" place="sidebar" onClick={onCreate} shortcut="C" />
       <Calendar
         mode="single"
         selected={localDate(date)}
@@ -287,16 +289,6 @@ function CalendarChrome({ children }: { children: ReactNode }) {
       ),
     [router, view, date],
   );
-  const newEvent = phone ? (
-    <IconButton className="cal-new" label="New event" onClick={create}>
-      <Plus size={20} aria-hidden="true" />
-    </IconButton>
-  ) : (
-    <Button size="sm" onClick={create} aria-keyshortcuts="C">
-      <Plus size={16} aria-hidden="true" />
-      New event
-    </Button>
-  );
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape" && selected) {
@@ -340,14 +332,13 @@ function CalendarChrome({ children }: { children: ReactNode }) {
     <AppFrame
       app="calendar"
       flush
-      sidebar={<Sidebar />}
+      sidebar={<Sidebar onCreate={create} />}
       search={{
         placeholder: "Search in Calendar",
         scopeLabel: "in Calendar",
         action: "/calendar/search",
       }}
       details={selected ? <EventDetails key={selected.id} /> : undefined}
-      actions={phone || editor ? undefined : newEvent}
       onDetailsClose={closeEvent}
       detailsReturnFocus={eventTrigger}
     >
@@ -424,7 +415,12 @@ function CalendarChrome({ children }: { children: ReactNode }) {
               </ToggleGroupItem>
             ))}
           </ToggleGroup>
-          {phone && newEvent}
+          {!editor && (
+            <Button size="sm" className="cal-new suite-in-sidebar" onClick={create}>
+              <Plus size={16} aria-hidden="true" />
+              New event
+            </Button>
+          )}
           <IconButton
             variant="ghost"
             className="cal-print"
@@ -449,6 +445,7 @@ function CalendarChrome({ children }: { children: ReactNode }) {
         </p>
       )}
       <CalendarDropArea>{children}</CalendarDropArea>
+      {!editor && !settings && <CreateButton label="New event" place="phone" onClick={create} />}
     </AppFrame>
   );
 }

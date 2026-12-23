@@ -25,7 +25,7 @@ const Transfer = createContext<
   | { choose: (calendar: string) => void; read: (files: File[], target?: string) => Promise<void> }
   | undefined
 >(undefined);
-const startDay = new Intl.DateTimeFormat("en-GB", {
+const startDay = new Intl.DateTimeFormat(undefined, {
   day: "numeric",
   month: "short",
   year: "numeric",

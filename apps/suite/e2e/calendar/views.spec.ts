@@ -58,9 +58,14 @@ test("month bars span weeks and the phone day target opens its full agenda witho
     await expect(agenda).toHaveAccessibleName("Events on Monday, 2 November 2026");
     await expect(agenda.getByRole("button", { name: /^Three-day trip,/ })).toBeVisible();
     await expect(agenda.getByRole("button", { name: /^Team stand-up,/ })).toBeVisible();
-    for (const button of await agenda.getByRole("button").all()) {
-      expect((await button.boundingBox())?.height).toBeGreaterThanOrEqual(44);
-    }
+    // All at once and retried: the day's tasks arrive after its events and redraw the list.
+    await expect
+      .poll(() =>
+        agenda
+          .getByRole("button")
+          .evaluateAll((all) => Math.min(...all.map((b) => b.getBoundingClientRect().height))),
+      )
+      .toBeGreaterThanOrEqual(44);
     expect((await new AxeBuilder({ page }).include(".cal-screen").analyze()).violations).toEqual(
       [],
     );

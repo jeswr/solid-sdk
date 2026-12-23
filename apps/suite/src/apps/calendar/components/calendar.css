@@ -60,6 +60,15 @@
   margin-inline: 8px;
   white-space: nowrap;
 }
+@media (max-width: 767px) {
+  /* The floating + takes its place, and the last event scrolls clear of that. */
+  .cal-new[data-slot] {
+    display: none;
+  }
+  .cal-screen {
+    padding-bottom: 72px;
+  }
+}
 .cal-page-title {
   padding: 16px 16px 0;
 }
@@ -651,7 +660,7 @@
   background: var(--app-calendar-soft);
 }
 @media (max-width: 639px) {
-  /* Two short rows: the dates, then the view and New event. */
+  /* Two short rows: the dates, then the view. */
   .cal-toolbar {
     flex-wrap: wrap;
     gap: 4px 8px;
@@ -681,15 +690,6 @@
   .cal-view-switch button {
     flex: 1;
     padding-inline: 4px;
-  }
-  .cal-new {
-    background: var(--primary);
-    color: var(--primary-foreground);
-  }
-  .cal-new:hover {
-    background: var(--primary);
-    color: var(--primary-foreground);
-    opacity: 0.9;
   }
   /* Phones have no printer at hand; the browser's own menu still prints. */
   .cal-print {

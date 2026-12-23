@@ -25,7 +25,7 @@ export function monthBarLabel(event: CalendarEvent): string {
 /** The inclusive day range of an all-day or multi-day event, e.g. "Sun 1 Nov 2026 – Tue 3 Nov 2026". */
 export function monthRangeLabel(event: CalendarEvent): string {
   const { startDate, endDate } = monthEventRange(event);
-  const format = new Intl.DateTimeFormat("en-GB", {
+  const format = new Intl.DateTimeFormat(undefined, {
     weekday: "short",
     day: "numeric",
     month: "short",

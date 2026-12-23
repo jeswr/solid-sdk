@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 
+import "./helpers/british-dates";
 import { tokens } from "@jeswr/suite-ui/tokens";
 import { describe, expect, it } from "vitest";
 import type { CalendarEvent, RecurrenceRule } from "../src/apps/calendar/lib/model";
@@ -32,8 +33,8 @@ import {
   recurrenceSummary,
   reminderSummary,
   spansDays,
-  storedPreferences,
   stepDate,
+  storedPreferences,
   viewForKey,
   visibleRange,
 } from "../src/apps/calendar/state/view";

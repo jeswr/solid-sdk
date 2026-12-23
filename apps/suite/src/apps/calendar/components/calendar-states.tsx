@@ -31,7 +31,7 @@ export function CalendarFirstRun({ date, view }: { date: string; view: CalendarV
 }
 
 export function CalendarEmptyRange({ from, to }: { from: string; to: string }) {
-  const format = new Intl.DateTimeFormat("en-GB", { dateStyle: "medium" });
+  const format = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
   return (
     <EmptyState
       headingLevel={2}

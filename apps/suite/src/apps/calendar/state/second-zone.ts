@@ -87,7 +87,7 @@ export function zoneCity(zone: string): string {
   return (zone.split("/").at(-1) as string).replaceAll("_", " ");
 }
 
-const dayName = new Intl.DateTimeFormat("en-GB", {
+const dayName = new Intl.DateTimeFormat(undefined, {
   weekday: "short",
   day: "numeric",
   month: "short",
