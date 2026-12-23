@@ -9,6 +9,7 @@ import {
   type InvitationScan,
   type Room,
 } from "../src/apps/chat/lib/client";
+import { personLabel } from "../src/apps/chat/lib/text";
 import {
   ChatProvider,
   type ChatSession,
@@ -274,14 +275,16 @@ const button = (host: Element, text: string) =>
     (button) => button.textContent === text,
   ) as HTMLElement;
 
-it("renders foreign-pod invitations as plain text with short dismiss names, collapses over three, and dismisses all", async () => {
+it("links foreign-pod invitations to the page that asks first, with short names, collapses over three, and dismisses all", async () => {
   const invitations = Array.from({ length: 4 }, (_, i) => ({
     room: `https://foreign.example/chat/rooms/r${i}/`,
     actor: SENDER,
   }));
   vi.mocked(ChatClient.prototype.invitations).mockResolvedValue(scan(invitations));
   const view = await mount(content());
-  expect(view.host.querySelector("a")).toBeNull();
+  expect([...view.host.querySelectorAll("a")].map((link) => link.getAttribute("href"))).toEqual(
+    invitations.map(({ room }) => `/chat/r/${encodeRef(room)}`),
+  );
   expect(view.host.querySelector("details")?.open).toBe(false);
   expect(view.host.querySelector("summary")?.textContent).toBe(
     "4 invitations that could not be checked",
@@ -289,11 +292,16 @@ it("renders foreign-pod invitations as plain text with short dismiss names, coll
   const names = Array.from(view.host.querySelectorAll("li button")).map((button) =>
     button.getAttribute("aria-label"),
   );
-  expect(names).toEqual(invitations.map((_, i) => `Dismiss invitation to foreign.example/r${i}`));
+  expect(names).toEqual(
+    invitations.flatMap((_, i) => [
+      `Dismiss invitation to foreign.example/r${i}`,
+      `Block ${personLabel(SENDER)}`,
+    ]),
+  );
   // Host and slug only: the poster's whole URL is never printed.
-  expect(view.host.textContent).toContain("Room invitation (foreign.example/r0), not checked");
+  expect(view.host.textContent).toContain("Room invitation (foreign.example/r0)");
   expect(view.host.textContent).not.toContain(invitations[0]?.room);
-  expect(view.host.textContent).toContain("Opens when Chat supports rooms in other pods");
+  expect(view.host.textContent).toContain("Kept in another pod. Chat asks before opening it.");
   await click(button(view.host, "Dismiss all 4 invitations"));
   expect(view.host.querySelector("li")).toBeNull();
   expect(document.activeElement).toBe(view.host.querySelector("h2"));
@@ -536,7 +544,7 @@ it("moves focus to the first revealed row after Show all, with the button outsid
   expect(status.textContent).toBe("More unverified invitations are hidden.");
   show.focus();
   await click(show);
-  const first = view.host.querySelector(".chat-invitations-more li button") as HTMLElement;
+  const first = view.host.querySelector(".chat-invitations-more li a") as HTMLElement;
   expect(document.activeElement).toBe(first);
   expect(document.activeElement).not.toBe(document.body);
 });
@@ -558,11 +566,12 @@ it("when own rooms could not be checked, forged own-pod claims are text after ev
     [claims[1]?.room, "false"],
     [foreign.room, "false"],
   ]);
-  // The only link is the checked row; every unchecked row says so in its own text.
+  // An unchecked claim about the own pod is never a link; a room elsewhere leads to a question.
   expect(Array.from(view.host.querySelectorAll("a")).map((link) => link.textContent)).toEqual([
     "Book club",
+    "Room invitation (foreign.example/f)",
   ]);
-  for (const row of rows.slice(1)) expect(row.textContent).toContain(", not checked");
+  for (const row of rows.slice(1, 3)) expect(row.textContent).toContain(", not checked");
   expect(rows[0]?.textContent).not.toContain("not checked");
   // Several sender claims for one room: no single claim is shown.
   expect(rows[3]?.textContent).toContain("Invitations claim 2 different senders");
@@ -669,24 +678,34 @@ it("says when the inbox refused the read, instead of an empty panel (sst-8z7s)",
   expect(forbidden.host.querySelector("a")?.textContent).toBe("Book club");
 });
 
-it("dismisses the old invitations to a room the user leaves, and a later Offer shows again (F18)", async () => {
-  let now = 100_000;
-  vi.spyOn(Date, "now").mockImplementation(() => now);
+it("dismisses the old invitations to a room the user leaves, leaving nothing hidden when none are there (F18)", async () => {
   vi.spyOn(ChatClient.prototype, "leave").mockResolvedValue();
-  const first = `${ROOT}inbox/1.ttl`;
   // Joined: the scan lists nothing for the room.
   const read = vi.mocked(ChatClient.prototype.invitations).mockResolvedValue(scan([]));
   const view = await mount(content());
   await click(button(view.host, "Leave test room"));
   expect(ChatClient.prototype.leave).toHaveBeenCalledWith(ROOM);
-  expect(JSON.parse(localStorage.getItem(key(ME)) ?? "null").ids).toEqual([ROOM]);
+  // Nothing in the inbox names the room, so nothing is left hidden for a later invitation.
+  expect(JSON.parse(localStorage.getItem(key(ME)) ?? "null").ids).toEqual([]);
+  expect(read).toHaveBeenCalledTimes(2);
+  await view.unmount();
+});
+
+it("shows the first invitation sent after leaving, and keeps the ones from before hidden", async () => {
+  let now = 100_000;
+  vi.spyOn(Date, "now").mockImplementation(() => now);
+  vi.spyOn(ChatClient.prototype, "leave").mockResolvedValue();
+  const first = `${ROOT}inbox/1.ttl`;
+  const read = vi.mocked(ChatClient.prototype.invitations).mockResolvedValue(scan([]));
+  const view = await mount(content());
   // Left: the scan lists the earlier Offer again, which stays hidden and is keyed by its item.
   read.mockResolvedValue({
     ...scan([{ room: ROOM, actor: SENDER, name: "Book club" }]),
     notifications: { [ROOM]: [first] },
   });
-  now += 30_000;
-  await act(() => window.dispatchEvent(new Event("focus")));
+  // Leaving reads the inbox itself: it used to wait for the next check, and a new invitation
+  // that arrived before it was hidden with the old one.
+  await click(button(view.host, "Leave test room"));
   expect(read).toHaveBeenCalledTimes(2);
   expect(view.host.querySelector("li")).toBeNull();
   expect(JSON.parse(localStorage.getItem(key(ME)) ?? "null").ids).toEqual([first]);

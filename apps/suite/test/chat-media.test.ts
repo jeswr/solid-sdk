@@ -88,7 +88,9 @@ it("shows other files as a row that opens in Drive, and says when an image is go
   ).toEqual(["Plan.pdf", "logo.svg"]);
   expect(view.host.querySelector("a.chat-file")?.getAttribute("href")).toMatch(/^\/drive\/p\//);
   // Only the raster image is read.
-  expect(fetch.mock.calls.map(([url]) => String(url))).toEqual([file("gone.png")]);
+  expect(
+    fetch.mock.calls.map(([url]) => String(url)).filter((url) => !url.includes("/settings/")),
+  ).toEqual([file("gone.png")]);
 });
 
 const composer = (props: object) =>

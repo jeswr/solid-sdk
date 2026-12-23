@@ -27,7 +27,7 @@ import {
   useRef,
   useState,
 } from "react";
-import type { Message } from "../lib/client";
+import type { Message, Room } from "../lib/client";
 import { messagePlainText, personLabel } from "../lib/text";
 import {
   buildTimeline,
@@ -64,6 +64,11 @@ function dayLabel(day: string) {
     ? "Yesterday"
     : new Date(`${day}T12:00:00`).toLocaleDateString(undefined, { dateStyle: "long" });
 }
+/** The article of a message, wherever a refresh has put it. */
+const messageElement = (id: string) =>
+  [...document.querySelectorAll<HTMLElement>("[data-message-id]")].find(
+    (node) => node.dataset.messageId === id,
+  );
 function MessageArticle({
   url,
   message,
@@ -82,6 +87,7 @@ function MessageArticle({
   highlighted,
   thread,
   onThread,
+  room,
 }: {
   url: string;
   message: TimelineMessage;
@@ -104,9 +110,14 @@ function MessageArticle({
   thread?: ThreadSummary | undefined;
   /** Opens the thread rooted at the given message; absent inside a thread. */
   onThread?: ((root: string) => void) | undefined;
+  /** The conversation, for a report to say where it was written and who runs it. */
+  room?: Room | undefined;
 }) {
-  const { session } = useChat();
+  const { session, blocked, askSafety } = useChat();
   const actions = useChatActions();
+  const [shown, setShown] = useState(false);
+  const isBlocked = message.author !== undefined && blocked.ids.has(message.author);
+  const article = useRef<HTMLElement>(null);
   // A ref guards double submits; chips stay focusable (aria-disabled) so focus is never dropped.
   // IconButton's `disabled` is aria-disabled too, so the picker returns focus to its trigger.
   const busy = useRef(false);
@@ -140,13 +151,38 @@ function MessageArticle({
     if (active && active !== document.body && active.isConnected) return;
     addReaction.current?.focus();
   }, [message.reactions]);
-  const { shown, hidden } = visibleReactions(message.reactions);
+  const { shown: chosen, hidden } = visibleReactions(message.reactions);
   const profile = useProfile(message.author ?? "");
   const name =
     profile.displayName || (message.author ? personLabel(message.author) : "Unknown author");
   const time = message.published ? formatTime(message.published) : "Unknown time";
+  if (isBlocked && !shown)
+    return (
+      <article
+        ref={article}
+        className="chat-message chat-blocked-message"
+        data-message-id={message.id}
+        data-highlighted={highlighted ? "" : undefined}
+        tabIndex={tabIndex}
+        aria-label={`Message from someone you blocked, ${time}`}
+        onFocus={onFocus}
+      >
+        <p>Message from someone you blocked</p>
+        <Button
+          size="sm"
+          variant="ghost"
+          onClick={() => {
+            setShown(true);
+            article.current?.focus({ preventScroll: true });
+          }}
+        >
+          Show
+        </Button>
+      </article>
+    );
   return (
     <article
+      ref={article}
       className="chat-message"
       data-message-id={message.id}
       data-highlighted={highlighted ? "" : undefined}
@@ -173,6 +209,19 @@ function MessageArticle({
             {time}
           </time>
           {message.edited && <span className="chat-edited">edited</span>}
+          {isBlocked && (
+            <Button
+              size="sm"
+              variant="link"
+              className="chat-hide-message"
+              onClick={() => {
+                setShown(false);
+                article.current?.focus({ preventScroll: true });
+              }}
+            >
+              Hide
+            </Button>
+          )}
         </div>
         {message.deleted ? (
           <p className="chat-deleted">Message deleted</p>
@@ -207,7 +256,7 @@ function MessageArticle({
         )}
         {!message.deleted && !message.status && message.reactions.length > 0 && (
           <fieldset ref={chips} className="chat-reactions" aria-label="Reactions">
-            {shown.map(({ emoji, count, reactedByMe }) => (
+            {chosen.map(({ emoji, count, reactedByMe }) => (
               <Button
                 key={emoji}
                 size="sm"
@@ -337,6 +386,35 @@ function MessageArticle({
               >
                 Copy text
               </DropdownMenuItem>
+              {message.author !== session.webId && room && (
+                <DropdownMenuItem
+                  onSelect={() =>
+                    askSafety({
+                      kind: "report",
+                      room,
+                      message,
+                      name,
+                      returnTo: () => messageElement(message.id),
+                    })
+                  }
+                >
+                  Report message
+                </DropdownMenuItem>
+              )}
+              {message.author !== undefined && message.author !== session.webId && !isBlocked && (
+                <DropdownMenuItem
+                  onSelect={() =>
+                    askSafety({
+                      kind: "block",
+                      webId: message.author as string,
+                      name,
+                      returnTo: () => messageElement(message.id),
+                    })
+                  }
+                >
+                  Block {name}
+                </DropdownMenuItem>
+              )}
             </DropdownMenuContent>
           </DropdownMenu>
         </div>
@@ -366,6 +444,7 @@ export function Timeline({
   thread,
   onThread,
   lastRead,
+  room,
 }: {
   url: string;
   messages: Message[];
@@ -396,8 +475,13 @@ export function Timeline({
    * then marks the first later message from someone else; undefined shows no line.
    */
   lastRead?: number | null | undefined;
+  /** The conversation the messages are from; without it, none can be reported. */
+  room?: Room | undefined;
 }) {
-  const { session } = useChat();
+  const { session, blocked } = useChat();
+  const blockedIds = blocked.ids;
+  const isBlocked = (message: Message) =>
+    message.author !== undefined && blockedIds.has(message.author);
   const scroll = useRef<HTMLDivElement>(null);
   const anchor = useRef<{ id: string; top: number } | null>(null);
   const known = useRef<Set<string> | null>(null);
@@ -461,6 +545,7 @@ export function Timeline({
       : rows.find(
           ({ message }) =>
             message.author !== session.webId &&
+            !isBlocked(message) &&
             !message.status &&
             !message.deleted &&
             message.published !== undefined &&
@@ -497,7 +582,10 @@ export function Timeline({
     if (known.current) {
       const added = messages.filter(
         (message) =>
-          !known.current?.has(message.id) && message.author !== session.webId && !message.deleted,
+          !known.current?.has(message.id) &&
+          message.author !== session.webId &&
+          !(message.author !== undefined && blockedIds.has(message.author)) &&
+          !message.deleted,
       );
       // Backwards pages are explicitly anchored, and never announce history.
       if (!historyRequest.current && added.length)
@@ -515,7 +603,7 @@ export function Timeline({
     }
     known.current = ids;
     if (!loading) historyRequest.current = false;
-  }, [messages, thread, session.webId, loading, historyRequest, url]);
+  }, [messages, thread, session.webId, loading, historyRequest, url, blockedIds]);
   // Sending from further up the history shows the message just sent.
   useLayoutEffect(() => {
     const ids = new Set(
@@ -780,6 +868,7 @@ export function Timeline({
               readOnly={readOnly}
               thread={summaries?.get(message.id)}
               onThread={thread === undefined ? onThread : undefined}
+              room={room}
             />
           </div>
         ))}

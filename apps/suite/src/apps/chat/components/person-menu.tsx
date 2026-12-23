@@ -5,8 +5,9 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
+  toast,
 } from "@jeswr/suite-ui";
-import { MessageSquare, UserPlus, UserRound } from "lucide-react";
+import { Ban, MessageSquare, UserPlus, UserRound } from "lucide-react";
 import Link from "next/link";
 import { type ReactNode, useRef, useState } from "react";
 import { useChat } from "../state/chat-context";
@@ -61,7 +62,7 @@ export function PersonMenu({
   direct?: boolean;
   decorative?: boolean;
 }) {
-  const { session } = useChat();
+  const { session, blocked, askSafety } = useChat();
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   if (!webId || webId === session.webId) return <>{children}</>;
@@ -96,6 +97,32 @@ export function PersonMenu({
           </DropdownMenuItem>
         )}
         <ContactItem webId={webId} name={name} />
+        {blocked.ids.has(webId) ? (
+          <DropdownMenuItem
+            onSelect={() => {
+              void blocked.set(webId, false).then(
+                () => toast(`${name} is unblocked`),
+                () => toast.error("Couldn't unblock. Try again."),
+              );
+            }}
+          >
+            <Ban size={16} aria-hidden="true" /> Unblock
+          </DropdownMenuItem>
+        ) : (
+          <DropdownMenuItem
+            onSelect={() =>
+              askSafety({
+                kind: "block",
+                webId,
+                name,
+                returnTo: () =>
+                  decorative ? trigger.current?.closest<HTMLElement>("article") : trigger.current,
+              })
+            }
+          >
+            <Ban size={16} aria-hidden="true" /> Block
+          </DropdownMenuItem>
+        )}
       </DropdownMenuContent>
     </DropdownMenu>
   );

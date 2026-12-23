@@ -270,7 +270,7 @@ it("honours an encoded message reference by paging backwards and focusing the ro
   expect(document.activeElement).toBe(article);
   expect(article?.hasAttribute("data-highlighted")).toBe(true);
 });
-it("never offers a composer for a room in another pod, so no send can target it (PR 601 F15)", async () => {
+it("never offers a composer for a room in another pod before it is opened, so no send can target it (PR 601 F15)", async () => {
   const pod = createDemoPod({ root: ROOT });
   const send = vi.spyOn(ChatClient.prototype, "send");
   const view = await mount(
@@ -279,9 +279,10 @@ it("never offers a composer for a room in another pod, so no send can target it 
       children: h(RoomRoute, { reference: encodeRef("https://bob.example/chat/rooms/elsewhere/") }),
     }),
   );
-  expect(view.host.querySelector('[role="alert"]')?.textContent).toContain(
-    "This conversation is in another pod",
+  expect(view.host.querySelector("h1, h2")?.textContent).toBe(
+    "Open a conversation in another pod?",
   );
+  expect(view.host.textContent).toContain("kept in a pod at bob.example, not in yours");
   expect(view.host.querySelector("textarea")).toBeNull();
   expect(send).not.toHaveBeenCalled();
 });
@@ -757,8 +758,8 @@ async function fill(field: HTMLInputElement | HTMLTextAreaElement, value: string
   });
 }
 
-it("rejects external and sibling-pod room routes before making any request", async () => {
-  const fetch = vi.fn();
+it("asks before opening external and sibling-pod rooms, and requests nothing outside the own pod", async () => {
+  const fetch = vi.fn(async (_input: RequestInfo | URL) => new Response(null, { status: 404 }));
   const activeSession = {
     ...session(createDemoPod({ root: ROOT })),
     storageUrl: `${ROOT}alice/`,
@@ -771,8 +772,14 @@ it("rejects external and sibling-pod room routes before making any request", asy
         children: h(RoomRoute, { reference: encodeRef(url) }),
       }),
     );
-    expect(view.host.textContent).toContain("Chat can't open conversations there yet");
-    expect(fetch).not.toHaveBeenCalled();
+    await vi.waitFor(() =>
+      expect(view.host.textContent).toContain("A demo pod can't open conversations in other pods"),
+    );
+    expect(
+      fetch.mock.calls
+        .map(([input]) => String(input))
+        .filter((at) => !at.startsWith(`${ROOT}alice/`)),
+    ).toEqual([]);
     await view.unmount();
   }
 });
@@ -1038,7 +1045,9 @@ it.each([
     expect(dialog().textContent).toContain(
       `Chat couldn't deliver an invitation to ${samePod ? `${ROOT}bob/profile#me` : "https://bob.example.org/profile/card#me"}. Send them this link by email or message.`,
     );
-    expect(dialog().textContent?.includes("can't open the conversation yet")).toBe(!samePod);
+    expect(dialog().textContent?.includes("People who use a different pod are asked")).toBe(
+      !samePod,
+    );
     // The dialog says it all: no second notice on top of it.
     expect(toast.getHistory()).toHaveLength(before);
     await click(

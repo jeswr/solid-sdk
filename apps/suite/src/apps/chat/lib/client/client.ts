@@ -96,6 +96,7 @@ import {
   remoteRoomFetch,
   withinDay,
 } from "./remote";
+import { deliverReport, type Report } from "./report";
 import { findSolidOsChats } from "./solidos";
 
 export interface Room {
@@ -123,7 +124,13 @@ export interface KnownRoom {
   /** The other person, in a direct message. */
   partner?: string;
 }
-export type JoinedRoom = Room | { url: string; error: unknown; known?: KnownRoom | undefined };
+/** A joined room that can't be shown for now; `error` is undefined while it is being opened. */
+export interface UnreadableRoom {
+  url: string;
+  error: unknown;
+  known?: KnownRoom | undefined;
+}
+export type JoinedRoom = Room | UnreadableRoom;
 /** A room in another pod the person has not opened in this session. */
 export const isClosedRoom = (room: JoinedRoom): boolean =>
   "error" in room && remoteRefusal(room.error) === "closed";
@@ -934,6 +941,17 @@ export class ChatClient {
     if (this.invitationScan === scan) this.invitationScan = undefined;
   }
 
+  /** Send a report of a message to the person who runs its conversation; false if it failed. */
+  async report(recipient: string, report: Report): Promise<boolean> {
+    const result = await deliverReport(
+      deliveryFetch(this.sessionFetch, this.publicFetch),
+      this.webId,
+      this.resolvedNames.get(this.webId) ?? personLabel(this.webId),
+      recipient,
+      report,
+    );
+    return result.delivered;
+  }
   private async invited(room: Room, signal?: AbortSignal): Promise<CreatedRoom> {
     if (!this.notifyAgents) return { ...room, invitations: [] };
     return {

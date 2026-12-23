@@ -17,6 +17,7 @@ import {
   invitationDismissals,
   MAX_DISMISSALS,
 } from "../state/local-state";
+import { nameWithoutAsking } from "./remote-room";
 
 /** Unverified rows listed before "Show all"; verified rows are always listed. */
 const MAX_UNVERIFIED_SHOWN = 20;
@@ -64,14 +65,17 @@ function InvitationRow({ invitation, dismiss }: { invitation: Invitation; dismis
         {name}
       </Link>
       <p className="chat-hint">{senderHost(invitation)}</p>
-      <Button
-        variant="ghost"
-        size="sm"
-        aria-label={`Dismiss invitation to ${name}`}
-        onClick={dismiss}
-      >
-        Dismiss
-      </Button>
+      <div className="chat-invitation-actions">
+        <Button
+          variant="ghost"
+          size="sm"
+          aria-label={`Dismiss invitation to ${name}`}
+          onClick={dismiss}
+        >
+          Dismiss
+        </Button>
+        <BlockSender invitation={invitation} />
+      </div>
     </li>
   );
 }
@@ -110,15 +114,37 @@ function UncheckedInvitationRow({
             ? "Kept in another pod. Chat asks before opening it."
             : "Chat can't open this address"}
       </p>
-      <Button
-        variant="ghost"
-        size="sm"
-        aria-label={`Dismiss invitation to ${roomLabel(invitation.room)}`}
-        onClick={dismiss}
-      >
-        Dismiss
-      </Button>
+      <div className="chat-invitation-actions">
+        <Button
+          variant="ghost"
+          size="sm"
+          aria-label={`Dismiss invitation to ${roomLabel(invitation.room)}`}
+          onClick={dismiss}
+        >
+          Dismiss
+        </Button>
+        <BlockSender invitation={invitation} />
+      </div>
     </li>
+  );
+}
+/** Block the one person an invitation names; several names are nobody in particular. */
+function BlockSender({ invitation: { actor } }: { invitation: Invitation }) {
+  const { client, session, askSafety } = useChat();
+  if (!actor || actor === session.webId || !URL.canParse(actor)) return null;
+  const name = nameWithoutAsking(client, actor);
+  return (
+    <Button
+      variant="ghost"
+      size="sm"
+      aria-label={`Block ${name}`}
+      onClick={(event) => {
+        const button = event.currentTarget;
+        askSafety({ kind: "block", webId: actor, name, claimed: true, returnTo: () => button });
+      }}
+    >
+      Block
+    </Button>
   );
 }
 /** More than three rows collapse behind their count. */
@@ -136,7 +162,7 @@ function Collapsed({ summary, children }: { summary: string; children: ReactNode
   );
 }
 export function Invitations() {
-  const { client, session } = useChat();
+  const { client, session, blocked } = useChat();
   const polled = session.mode !== "demo";
   // Sidebar and drawer copies share the client's in-flight scan, room checks included.
   const result = useAsync(
@@ -227,7 +253,9 @@ export function Invitations() {
   const live =
     result.data?.invitations.filter(
       (invitation) =>
-        !hidden.has(invitation.room) && !keysFor(invitation.room).every((key) => hidden.has(key)),
+        !(invitation.actor && blocked.ids.has(invitation.actor)) &&
+        !hidden.has(invitation.room) &&
+        !keysFor(invitation.room).every((key) => hidden.has(key)),
     ) ?? [];
   const unverified = live.filter((invitation) => !invitation.verified);
   const overflow = unverified.slice(MAX_UNVERIFIED_SHOWN);

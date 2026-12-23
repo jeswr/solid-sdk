@@ -168,7 +168,7 @@ export function remoteRoomFetch(
     if (!lifetime) throw new RemoteRoomError("closed");
     if (left-- <= 0) throw new RemoteRoomError("too-large");
     const timeout = AbortSignal.timeout(timeoutMs);
-    const signal = AbortSignal.any([lifetime, timeout, ...(init?.signal ? [init.signal] : [])]);
+    const signal = AbortSignal.any([lifetime, timeout, init?.signal].filter((one) => !!one));
     try {
       const response = await sessionFetch(input, { ...init, signal });
       // Errors carry nothing to read; a redirect is refused by the wrapper below.

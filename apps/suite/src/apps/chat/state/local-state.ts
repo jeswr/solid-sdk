@@ -46,9 +46,9 @@ export async function settleRoomDismissal(client: ChatClient, room: string): Pro
   const store = invitationDismissals(webId);
   store.save(new Set(items));
   store.remove?.(new Set([room]));
-  window.dispatchEvent(
-    new CustomEvent(DISMISSALS_CHANGED, { detail: { webId, rooms: [...store.load()] } }),
-  );
+  // Also when storage is denied: open panels keep the old invitations hidden for this visit.
+  const rooms = [...new Set([...store.load(), ...items])].filter((key) => key !== room);
+  window.dispatchEvent(new CustomEvent(DISMISSALS_CHANGED, { detail: { webId, rooms } }));
 }
 type Kind = "outbox" | "draft" | "access" | "room" | "blocked";
 const keyFor = (kind: Kind, webId: string, room: string) =>

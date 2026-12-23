@@ -113,6 +113,12 @@ export class RemoteRooms {
       };
     });
   }
+  /** The open direct conversations with one person. */
+  directWith(webId: string): string[] {
+    return [...this.entries].flatMap(([url, { room }]) =>
+      room?.isDirect && room.members.includes(webId) ? [url] : [],
+    );
+  }
   summaries(): Record<string, RoomSummary> {
     return Object.fromEntries(
       [...this.entries].flatMap(([url, { summary }]) => (summary ? [[url, summary]] : [])),

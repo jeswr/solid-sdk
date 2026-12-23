@@ -29,6 +29,7 @@ import {
   type JoinedRoom,
   MAX_QUIET_ROOMS,
   type Message,
+  type Room,
   type RoomSummary,
 } from "../lib/client";
 import { blockedUrl, ChatModelError, type ReadPreferences } from "../lib/model";
@@ -84,6 +85,20 @@ export interface AsyncResult<T> {
   error: unknown;
   retry: () => void;
 }
+export type SafetyQuestion = {
+  /** Where focus goes when the question closes. */
+  returnTo?: (() => HTMLElement | null | undefined) | undefined;
+} & (
+  | {
+      kind: "block";
+      webId: string;
+      name: string;
+      /** The address came from an invitation, which anyone can write. */
+      claimed?: boolean;
+    }
+  | { kind: "blocked-people" }
+  | { kind: "report"; room: Room; message: Message; name: string }
+);
 /** How often the conversations are read again while Chat is on screen, on a pod on a server. */
 export const LIST_POLL_MS = 60_000;
 /** How often the conversation on screen is checked for something new, there. */
@@ -101,6 +116,9 @@ interface ChatContextValue {
   /** Bumped whenever a room in another pod is opened or closed. */
   grantRevision: number;
   blocked: Blocked;
+  /** The block, unblock or report question on screen (see `SafetyDialogs`). */
+  safety: SafetyQuestion | undefined;
+  askSafety: (question: SafetyQuestion | undefined) => void;
   outbox: Outgoing[];
   send: (room: string, text: string, inReplyTo?: string) => void;
   retrySend: (id: string) => void;
@@ -153,6 +171,7 @@ export function ChatProvider({ session, children }: { session: ChatSession; chil
   const remote = useMemo(() => new RemoteRooms(client, local), [client, local]);
   const grantRevision = useSyncExternalStore(grants.subscribe, grants.snapshot, grants.snapshot);
   const blocked = useBlockedPeople(client, local);
+  const [safety, askSafety] = useState<SafetyQuestion>();
   const { ids: blockedIds, reread: rereadBlocked } = blocked;
   const notifySaved = useRef<(message: Message) => void>(() => {});
   useLayoutEffect(() => {
@@ -305,6 +324,8 @@ export function ChatProvider({ session, children }: { session: ChatSession; chil
       remote,
       grantRevision,
       blocked,
+      safety,
+      askSafety,
       outbox,
       send,
       retrySend,
@@ -325,6 +346,7 @@ export function ChatProvider({ session, children }: { session: ChatSession; chil
       remote,
       grantRevision,
       blocked,
+      safety,
       outbox,
       send,
       retrySend,

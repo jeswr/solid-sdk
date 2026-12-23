@@ -34,6 +34,7 @@ import { ConversationsNav, ConversationsPage } from "./conversation-list";
 import { canRemoveMember, DeleteFile, RemoveMember } from "./members";
 import { PersonMenu } from "./person-menu";
 import { RemoteFailure, roomHost } from "./remote-room";
+import { SafetyDialogs, useHiddenRoom } from "./safety";
 import { ChatShortcuts } from "./shortcuts";
 
 export function ChatFailure({ error, retry }: { error: unknown; retry: () => void }) {
@@ -83,6 +84,7 @@ export function PersonName({ webId, first = false }: { webId: string; first?: bo
 function MemberRow({ room, webId, actor }: { room: Room; webId: string; actor: string }) {
   const { displayName } = useProfile(webId);
   const name = displayName || personLabel(webId);
+  const { blocked } = useChat();
   const host = URL.canParse(webId) ? new URL(webId).host : "";
   return (
     <li>
@@ -94,6 +96,7 @@ function MemberRow({ room, webId, actor }: { room: Room; webId: string; actor: s
           </PersonMenu>
           {webId === actor && <span className="chat-member-host">You</span>}
           {host && !name.includes(host) && <span className="chat-member-host">{host}</span>}
+          {blocked.ids.has(webId) && <span className="chat-member-host">Blocked</span>}
         </div>
       </div>
       {canRemoveMember(room, actor, webId) && (
@@ -224,6 +227,7 @@ function Chrome({ children }: { children: ReactNode }) {
       onDetailsClose={() => setDetails(false)}
     >
       <ChatShortcuts />
+      <SafetyDialogs />
       {children}
     </AppFrame>
   );
@@ -263,11 +267,12 @@ function OpenLatestRoom() {
   const rooms = useRooms();
   const preferences = useReadPreferences();
   const router = useRouter();
+  const hidden = useHiddenRoom();
   const ready = rooms.status === "ready" && preferences.status === "ready";
   const all = rooms.data ?? [];
   // Chat opens at a conversation it can show, not at a question about another pod.
-  const readable = all.filter((room) => !("error" in room));
-  const joined = readable.length ? readable : all;
+  const readable = all.filter((room) => !("error" in room) && !hidden(room));
+  const joined = readable.length ? readable : all.filter((room) => !hidden(room));
   const mostRecent = [...(preferences.data ?? [])]
     .filter((marker) => joined.some((room) => room.url === marker.roomId))
     .sort((a, b) => (b.lastRead ?? -Infinity) - (a.lastRead ?? -Infinity))[0]?.roomId;

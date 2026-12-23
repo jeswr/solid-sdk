@@ -13,6 +13,7 @@ import {
   type JoinedRoom,
   type Room,
   type RoomSummary,
+  type UnreadableRoom,
 } from "../lib/client";
 import { messagePreview, shortWhen } from "../lib/text";
 import { useChat, useRoomSummaries, useRooms, useSolidOsChats } from "../state/chat-context";
@@ -20,6 +21,7 @@ import { ChatAvatar, RoomAvatar } from "./avatar";
 import { ChatFailure, PersonName, RoomName } from "./chat-app";
 import { Invitations } from "./invitations";
 import { ReopenRooms, roomHost } from "./remote-room";
+import { BlockedPeopleEntry, useHiddenRoom } from "./safety";
 import { ChatSearchField } from "./search-field";
 
 /** The newest thing said in a room, whether or not the pod has it yet. */
@@ -101,7 +103,7 @@ function ConversationRow({
   );
 }
 /** A joined room that shows no messages for now, and why. */
-function UnreadableRow({ room }: { room: Extract<JoinedRoom, { error: unknown }> }) {
+function UnreadableRow({ room }: { room: UnreadableRoom }) {
   const { client } = useChat();
   const own = client.canOpen(room.url);
   const host = roomHost(room.url);
@@ -176,11 +178,12 @@ function SolidOsChats({ joined, now }: { joined: readonly JoinedRoom[] | undefin
 function Conversations({ page }: { page: boolean }) {
   const { outbox } = useChat();
   const rooms = useRooms();
+  const hidden = useHiddenRoom();
   const summaries = useRoomSummaries(rooms.data);
   const now = useMinute();
   const joined = useMemo(
-    () => (rooms.data ?? []).filter((room): room is Room => !("error" in room)),
-    [rooms.data],
+    () => (rooms.data ?? []).filter((room): room is Room => !("error" in room) && !hidden(room)),
+    [rooms.data, hidden],
   );
   const sorted = useMemo(() => {
     const newest = new Map<string, Latest>();
@@ -210,7 +213,9 @@ function Conversations({ page }: { page: boolean }) {
       unread: (summaries.data?.[room.url] as RoomSummary | undefined)?.unread ?? 0,
     }));
   }, [joined, summaries.data, outbox]);
-  const unreadable = (rooms.data ?? []).filter((room) => "error" in room);
+  const unreadable = (rooms.data ?? []).filter(
+    (room): room is UnreadableRoom => "error" in room && !hidden(room),
+  );
   const closed = unreadable.filter(isClosedRoom);
   const broken = unreadable.filter((room) => !closed.includes(room));
   return (
@@ -283,6 +288,7 @@ function Conversations({ page }: { page: boolean }) {
           </Button>
         </p>
       )}
+      <BlockedPeopleEntry />
     </>
   );
 }

@@ -38,7 +38,7 @@ import { decodeIdentifierRef, decodeRef, encodeIdentifierRef, encodeRef } from "
 import { useRouteParams } from "@/lib/route-params";
 import { AppHeading, useAppShell } from "@/shell/app-frame";
 import { RequiresOnline } from "@/shell/sync/requires-online";
-import type { Message } from "../lib/client";
+import { type Message, remoteRoom } from "../lib/client";
 import { messageResource, roomContainer } from "../lib/model";
 import { messagePreview, personLabel } from "../lib/text";
 import { threadRoots } from "../lib/timeline";
@@ -55,10 +55,11 @@ import {
 } from "../state/chat-context";
 import { AddPeopleDialog } from "./add-people";
 import { ChatAvatar, directPartner, RoomAvatar } from "./avatar";
-import { ChatFailure, RoomName, useProfile } from "./chat-app";
+import { ChatFailure, PersonName, RoomName, useProfile } from "./chat-app";
 import { Composer } from "./composer";
 import { PersonMenu } from "./person-menu";
 import { RemoteFailure, RoomGate, roomHost } from "./remote-room";
+import { UnblockButton } from "./safety";
 import { copyRoomLink } from "./share-link";
 import { ThreadPane } from "./thread";
 import { Timeline } from "./timeline";
@@ -222,7 +223,7 @@ export function RoomView({
   const messages = useMessages(url, room.data?.created);
   const send = useSend(url);
   const actions = useChatActions();
-  const { session, client, details, setDetails, setCurrentRoom } = useChat();
+  const { session, client, blocked, details, setDetails, setCurrentRoom } = useChat();
   const inShell = useAppShell();
   const [editing, setEditing] = useState<Message>();
   const [deleting, setDeleting] = useState<Message>();
@@ -458,6 +459,8 @@ export function RoomView({
   // Only what is in one's own pod is one's own to run, whatever a room elsewhere says.
   const runs = !data.remote && data.creator === session.webId;
   const canModerate = runs && data.memberContainers !== undefined;
+  const partner = data.isDirect ? directPartner(data, session.webId) : undefined;
+  const blockedPartner = partner && blocked.ids.has(partner) ? partner : undefined;
   const canRewrite =
     !data.solidOs &&
     (data.creator === session.webId ||
@@ -613,6 +616,7 @@ export function RoomView({
       ) : (
         <Timeline
           url={url}
+          room={data.solidOs ? undefined : data}
           messages={list}
           messageId={messageId}
           historyLoading={historyRequest}
@@ -682,6 +686,13 @@ export function RoomView({
           >
             {busy ? "Joining…" : "Join room"}
           </Button>
+        </div>
+      ) : blockedPartner ? (
+        <div className="chat-join">
+          <p>
+            You blocked <PersonName webId={blockedPartner} />. Unblock them to write here.
+          </p>
+          <UnblockButton webId={blockedPartner} name={personLabel(blockedPartner)} />
         </div>
       ) : (
         <Composer
@@ -758,6 +769,7 @@ export function RoomView({
       <ThreadPane
         key={threadRoot ?? ""}
         url={url}
+        room={data}
         root={threadRoot ?? ""}
         messages={threadList}
         outgoing={send.data}
@@ -774,9 +786,11 @@ export function RoomView({
             ? "Chat shows this SolidOS chat read-only."
             : !isJoined || !member
               ? "Join this room to reply."
-              : messages.status === "error"
-                ? "Messages couldn't be loaded. Retry to send a message."
-                : undefined
+              : blockedPartner
+                ? "You blocked this person. Unblock them to reply."
+                : messages.status === "error"
+                  ? "Messages couldn't be loaded. Retry to send a message."
+                  : undefined
         }
         send={send.send}
         attach={attach}
@@ -831,12 +845,15 @@ function RoomRouteContent({
   thread?: string | undefined;
 }) {
   const messageReference = useSearchParams().get("message");
+  const { client } = useChat();
   let url: string;
   let messageId: string | undefined;
   try {
     // A room elsewhere in one's own pod still opens; one in another pod has to be in the
     // chat/rooms/<slug>/ form an invitation uses (see RoomGate).
     url = roomContainer(decodeRef(reference));
+    // One spelling of the address, so what is asked about is exactly what is opened.
+    url = remoteRoom(url, client.storageUrl) ?? url;
   } catch {
     return (
       <div className="chat-state" role="alert">

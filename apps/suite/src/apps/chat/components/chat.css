@@ -1021,3 +1021,86 @@ a.chat-file:hover {
   margin: var(--space-2) 0;
   padding-inline: var(--space-2);
 }
+.chat-invitation-actions {
+  display: flex;
+  flex-wrap: wrap;
+}
+.chat-blocked-message {
+  align-items: center;
+  color: var(--foreground-muted);
+  font-size: var(--text-sm);
+}
+.chat-blocked-message p {
+  margin: 0;
+  /* In line with what other people wrote. */
+  padding-inline-start: calc(var(--space-10) + var(--space-3));
+}
+.chat-hide-message {
+  height: auto;
+  padding: 0;
+}
+.chat-sidebar .chat-blocked-entry {
+  align-self: flex-start;
+  color: var(--foreground-muted);
+}
+.chat-blocked-people {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.chat-blocked-people li {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+.chat-blocked-people .chat-member-name {
+  flex: 1;
+}
+.chat-report-quote {
+  margin: 0;
+  padding-inline-start: var(--space-3);
+  border-inline-start: 2px solid var(--border-strong);
+}
+.chat-report-quote p {
+  display: -webkit-box;
+  overflow: hidden;
+  margin: 0;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+.chat-fieldset legend {
+  padding: 0;
+  font-weight: var(--weight-lg);
+}
+.chat-choice {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--space-8);
+}
+.chat-choice input {
+  width: var(--space-4);
+  height: var(--space-4);
+  flex-shrink: 0;
+  accent-color: var(--primary);
+}
+.chat-report-note {
+  resize: vertical;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--input);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  color: var(--foreground);
+  font: inherit;
+}
+.chat-report-step {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  margin: 0;
+}

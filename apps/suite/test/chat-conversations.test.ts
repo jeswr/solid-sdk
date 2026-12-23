@@ -273,6 +273,7 @@ it("offers Message and Contacts on a person, from their name in a room", async (
       "Add to contacts",
       `/contacts/new?${new URLSearchParams({ name: "Bob Fennick", webid: BOB })}`,
     ],
+    ["Block", null],
   ]);
   expect((await menu("Carol Wilder"))[1]).toEqual([
     "Open in Contacts",
