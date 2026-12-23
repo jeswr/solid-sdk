@@ -118,7 +118,7 @@ export function Composer({
           rows={1}
           value={text}
           maxLength={TURN_TEXT_LIMIT}
-          placeholder="Message your agent, or type / for commands"
+          placeholder="Message, or / for commands"
           aria-describedby={counted ? `${id}-count` : undefined}
           aria-autocomplete="list"
           aria-controls={open ? `${id}-commands` : undefined}

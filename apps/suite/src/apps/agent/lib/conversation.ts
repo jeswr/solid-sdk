@@ -147,9 +147,12 @@ export interface ConversationSummary {
   /** The start of the last message. */
   preview: string;
   updatedAt: string;
-  last?: { role: "owner" | "agent"; createdAt: string };
+  last: { role: "owner" | "agent"; createdAt: string };
 }
-/** Every conversation, most recent first, from its first and last message only. */
+/**
+ * Every conversation, most recent first, from its first and last message only. One that was
+ * opened but never written in has nothing to show, and is left out.
+ */
 export async function readConversationList(
   client: AgentClient,
 ): Promise<Collection<ConversationSummary>> {
@@ -158,7 +161,7 @@ export async function readConversationList(
   );
   const rows = await mapBounded(
     containers.members,
-    async ({ url }): Promise<Row<ConversationSummary>> => {
+    async ({ url }): Promise<Row<ConversationSummary>[]> => {
       try {
         const { members } = await listed(client, url);
         const [last, first] = await Promise.all(
@@ -167,24 +170,21 @@ export async function readConversationList(
         for (const row of [last, first]) if (row && "error" in row) throw row.error;
         const ending = (last as Loaded<ConversationTurn> | undefined)?.record;
         const opening = (first as Loaded<ConversationTurn> | undefined)?.record;
-        return {
-          url,
-          etag: null,
-          verified: "unchecked",
-          record: {
-            id: url,
-            title: conversationTitle(opening?.text),
-            preview: ending ? plainText(ending.text).replace(/\s+/g, " ").slice(0, 160) : "",
-            updatedAt: ending?.createdAt ?? "",
-            ...(ending ? { last: { role: ending.role, createdAt: ending.createdAt } } : {}),
-          },
+        if (!ending || !opening) return [];
+        const record: ConversationSummary = {
+          id: url,
+          title: conversationTitle(opening.text),
+          preview: plainText(ending.text).replace(/\s+/g, " ").slice(0, 160),
+          updatedAt: ending.createdAt,
+          last: { role: ending.role, createdAt: ending.createdAt },
         };
+        return [{ url, etag: null, verified: "unchecked", record }];
       } catch (error) {
-        return { url, error };
+        return [{ url, error }];
       }
     },
   );
-  return collection(newest(rows), containers);
+  return collection(newest(rows.flat()), containers);
 }
 
 const TITLE_LIMIT = 60;

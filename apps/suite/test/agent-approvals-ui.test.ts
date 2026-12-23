@@ -216,7 +216,7 @@ it("drops a selected digest that changes and signs only the other reviewed terms
   signing.signApproval.mockReset().mockResolvedValue(undefined);
   const view = await mount(f.tree(h(ApprovalsScreen)));
   await until(() => Boolean(view.host.querySelector('[type="checkbox"]')));
-  await click(checkbox(view.host, "Project catch-up"));
+  await click(checkbox(view.host, "Reply to Dana about the helpers' meeting"));
   await click(checkbox(view.host, "Second request"));
   expect(button(view.host, "Approve all").disabled).toBe(false);
   const changed = {
@@ -228,7 +228,7 @@ it("drops a selected digest that changes and signs only the other reviewed terms
   };
   await act(() => f.rewrite(changed));
   await until(() => Boolean(view.host.textContent?.includes("A selected request changed")));
-  expect(checkbox(view.host, "Project catch-up").checked).toBe(false);
+  expect(checkbox(view.host, "Reply to Dana about the helpers' meeting").checked).toBe(false);
   expect(checkbox(view.host, "Second request").checked).toBe(true);
   expect(view.host.querySelector('ul[aria-label="Approval requests"] [role="status"]')).toBeNull();
   expect(view.host.querySelector('ul[aria-label="Approval requests"] [aria-live]')).toBeNull();
@@ -243,7 +243,7 @@ it("drops a selected digest that changes and signs only the other reviewed terms
       Boolean(view.host.querySelector('[type="checkbox"]')) &&
       !checkbox(view.host, "Second request").checked,
   );
-  await click(checkbox(view.host, "Project catch-up"));
+  await click(checkbox(view.host, "Reply to Dana about the helpers' meeting"));
   await click(button(view.host, "Approve all"));
   await until(() => signing.signApproval.mock.calls.length === 2);
   expect(signing.signApproval).toHaveBeenLastCalledWith(changed, "approve");
@@ -259,7 +259,7 @@ it("rechecks a later bulk row after an earlier signature finishes", async () => 
     .mockResolvedValue(undefined);
   const view = await mount(f.tree(h(ApprovalsScreen)));
   await until(() => Boolean(view.host.querySelector('[type="checkbox"]')));
-  await click(checkbox(view.host, "Project catch-up"));
+  await click(checkbox(view.host, "Reply to Dana about the helpers' meeting"));
   await click(checkbox(view.host, "Second request"));
   await click(button(view.host, "Approve all"));
   await until(() => signing.signApproval.mock.calls.length === 1);
@@ -334,15 +334,17 @@ it("clears a settled optimistic entry before an unrelated request starts saving"
   signing.signApproval.mockReset().mockResolvedValueOnce(undefined);
   const view = await mount(f.tree(h(ApprovalsScreen)));
   await until(() => Boolean(view.host.querySelector('[type="checkbox"]')));
-  await click(checkbox(view.host, "Project catch-up"));
+  await click(checkbox(view.host, "Reply to Dana about the helpers' meeting"));
   await click(button(view.host, "Approve all"));
   await until(() => signing.signApproval.mock.calls.length === 1);
   await until(
     () =>
       Boolean(view.host.querySelector('[type="checkbox"]')) &&
-      !checkbox(view.host, "Project catch-up").checked,
+      !checkbox(view.host, "Reply to Dana about the helpers' meeting").checked,
   );
-  expect(requestRow(view.host, "Project catch-up").textContent).not.toContain("Approved");
+  expect(
+    requestRow(view.host, "Reply to Dana about the helpers' meeting").textContent,
+  ).not.toContain("Approved");
   const saving = deferred<void>();
   signing.signApproval.mockImplementationOnce(() => saving.promise);
   await click(checkbox(view.host, "Second request"));
@@ -350,7 +352,9 @@ it("clears a settled optimistic entry before an unrelated request starts saving"
   await until(() =>
     Boolean(requestRow(view.host, "Second request").textContent?.includes("Approved")),
   );
-  expect(requestRow(view.host, "Project catch-up").textContent).not.toContain("Approved");
+  expect(
+    requestRow(view.host, "Reply to Dana about the helpers' meeting").textContent,
+  ).not.toContain("Approved");
   expect(view.host.querySelector('[role="status"][aria-live="polite"]')?.textContent).toBe(
     "1 request approved and waiting for the agent.",
   );
@@ -381,7 +385,7 @@ it("shows a verified denial as refused after expiry, even without an outbox reco
   await until(() => Boolean(view.host.querySelector('[aria-label="Refused approvals"]')));
   await act(() => vi.advanceTimersByTime(5000));
   expect(view.host.querySelector('[aria-label="Refused approvals"]')?.textContent).toContain(
-    "Project catch-up",
+    "Reply to Dana about the helpers' meeting",
   );
   expect(view.host.querySelector('[aria-label="Expired approvals"]')).toBeNull();
   expect(
@@ -416,7 +420,7 @@ it("does not show an expired denial from an unregistered key as a refusal", asyn
   const view = await mount(f.tree(h(ExpiredApprovalRequests)));
   await until(() => Boolean(view.host.querySelector('[aria-label="Expired approvals"]')));
   expect(view.host.querySelector('[aria-label="Expired approvals"]')?.textContent).toContain(
-    "Project catch-up",
+    "Reply to Dana about the helpers' meeting",
   );
   expect(view.host.querySelector('[aria-label="Refused approvals"]')).toBeNull();
 });

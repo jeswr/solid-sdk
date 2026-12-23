@@ -338,7 +338,7 @@ function Chat({ id }: { id?: string | undefined }) {
   const composing = id !== undefined || ["new", "q", "about"].some((name) => params.has(name));
   const title = id ? conversationTitle(turns[0]?.text ?? pending[0]?.text) : "New conversation";
   const subtitle = {
-    running: status.demo ? "Demo agent. Replies come from rules, not an AI model." : "Running",
+    running: status.demo ? "Demo agent: fixed rules, not AI" : "Running",
     paused: "Paused",
     stopped: "Stopped",
     offline: "Offline",

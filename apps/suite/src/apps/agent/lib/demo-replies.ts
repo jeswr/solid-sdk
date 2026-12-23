@@ -14,7 +14,7 @@ import {
   personByHash,
   personNamed,
 } from "./demo-people";
-import { dayAgenda, itemChip, plainDay, whenOf } from "./demo-plan";
+import { dayAgenda, itemChip, whenOf } from "./demo-plan";
 
 /** A message in the agent's inbox, with what the rules make of it. */
 export interface InboxEntry {
@@ -56,8 +56,7 @@ export const DEMO_HELP =
   "I can plan your day or week, answer questions about what is in your pod, sum up my inbox, write messages for you to approve, and remember things you tell me.\n\nTry one of these:\n• What's on this week?\n• What needs my attention?\n• Reply to Dana\n• Remember that I prefer afternoon meetings\n\nI am a demo agent. My answers come from fixed rules, not an AI model, and nothing leaves your browser.";
 const CANNOT =
   "I can't do that in this demo. I can plan your days, answer questions about your pod, write messages for you to approve and remember things.";
-const NOT_FOUND =
-  "I couldn't find anything about that in your pod. I only know what is stored there, and I would rather say so than guess.";
+const NOT_FOUND = "I couldn't find anything about that in your pod, so I won't guess.";
 const MEMORY_LIMIT = 500;
 
 const sentence = (text: string) => {
@@ -168,8 +167,8 @@ const VERBS: Record<string, Verb> = {
 const REQUEST = new RegExp(
   `^(?:please |can you |could you |would you |will you |help me (?:to )?|i(?:'d| would) like (?:you )?to |i want (?:you )?to )*(${Object.keys(
     VERBS,
-  ).join("|")})\\b\\s*(.*)$`,
-  "is",
+  ).join("|")})\\b\\s*([\\s\\S]*)$`,
+  "i",
 );
 /** Fixed openings, by what the owner asked for. */
 const SUBJECTS: Record<Verb, string> = {
@@ -289,10 +288,10 @@ function change(instruction: string, proposal: ActionProposal | undefined): Demo
   let body = email.body;
   let did = "I have added that.";
   const replaced =
-    /^(?:replace (?:it|the (?:text|message)) with|(?:just|instead|only) say|say instead|rewrite(?: it)?(?: as)?)\b[\s:,]*(.+)$/is.exec(
+    /^(?:replace (?:it|the (?:text|message)) with|(?:just|instead|only) say|say instead|rewrite(?: it)?(?: as)?)\b[\s:,]*([\s\S]+)$/i.exec(
       wish,
     )?.[1];
-  const newSubject = /^(?:the )?subject(?: line)?(?: to| should be| is)?[\s:]+(.+)$/is.exec(
+  const newSubject = /^(?:the )?subject(?: line)?(?: to| should be| is)?[\s:]+([\s\S]+)$/i.exec(
     wish,
   )?.[1];
   if (newSubject) {
@@ -342,9 +341,7 @@ async function plan(text: string, k: DemoKnowledge): Promise<DemoReply> {
   const days = /\bweek\b/i.test(text) ? 7 : 1;
   const agenda = dayAgenda(items, k.now, day, days);
   const lead =
-    days === 7
-      ? "Here are the next seven days."
-      : `Here is ${day ? "tomorrow" : "today"}, ${plainDay(k.now, day)}.`;
+    days === 7 ? "Here are the next seven days." : `Here is ${day ? "tomorrow" : "today"}.`;
   const empty =
     days === 7
       ? "Your calendar and task list are clear for the next seven days."
@@ -408,7 +405,7 @@ async function fromPod(text: string, k: DemoKnowledge): Promise<DemoReply> {
     return {
       text: facts.length
         ? `You told me: “${facts.map((fact) => fact.replace(/\.$/, "")).join("” and “")}”. I found nothing else about it in your pod.`
-        : `${NOT_FOUND} ${CANNOT.split(". ")[1]}`,
+        : NOT_FOUND,
     };
   const sources = answer.sources.slice(0, 4).map(itemChip);
   return {
@@ -430,19 +427,17 @@ export async function replyTo(message: string, k: DemoKnowledge): Promise<DemoRe
     if (entry) return draftMessage("reply", entry.from.called[0] as string, entry.from, k);
   }
   const request = REQUEST.exec(text);
-  const person = request ? personNamed(request[2] as string) : undefined;
+  // "Can you tell Bob I am late?" asks the agent something. The message itself is no question.
+  const asked = /^(?:please )?(?:can|could|would|will) you\b/i.test(text);
+  const rest = (request?.[2] ?? "").replace(asked ? /\?+$/ : /$^/, "");
+  const person = personNamed(rest);
   if (request && person)
-    return draftMessage(
-      VERBS[(request[1] as string).toLowerCase()] as Verb,
-      request[2] as string,
-      person,
-      k,
-    );
+    return draftMessage(VERBS[(request[1] as string).toLowerCase()] as Verb, rest, person, k);
   if (proposing || request)
     return {
       text: "Who is it for? I can write to people I know, for example: Tell Bob the labels look right.",
     };
-  const wish = /^(?:please |can you |could you )*remember\b(?: that| to)?[\s:,]+(.+)$/is.exec(
+  const wish = /^(?:please |can you |could you )*remember\b(?: that| to)?[\s:,]+([\s\S]+)$/i.exec(
     text,
   )?.[1];
   if (wish) return remember(wish);

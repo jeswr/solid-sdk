@@ -24,6 +24,7 @@ import { act, click, deferred, h, key, mount } from "./drive-ui-dom";
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn() }),
   usePathname: () => "/agent/approvals",
+  useSearchParams: () => new URLSearchParams(),
 }));
 vi.mock("next/link", () => ({ default: "a" }));
 vi.mock("../src/apps/agent/components/approval-key-setup-sheet", () => ({
@@ -86,6 +87,8 @@ async function until(condition: () => boolean, timeoutMs = 5000) {
 }
 
 it("renders URN proposal references as plain text beside supported proposal links", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(NOW);
   const f = await fixture();
   const url = `${BASE}conversations/welcome/3.ttl`;
   const { recordFromTurtle } = await import("@jeswr/agent-model");
@@ -112,11 +115,11 @@ it("renders URN proposal references as plain text beside supported proposal link
   ).toBe(false);
   expect(
     [...view.host.querySelectorAll(".agent-inline-proposal button")].map((b) => b.textContent),
-  ).toEqual(["Approve", "Change", "Deny"]);
+  ).toEqual(["Approve", "Change", "Decline"]);
   await view.unmount();
 });
 
-it("disables the composer throughout a pending send and shows the model's character limit", async () => {
+it("shows a sent message at once, frees the composer and shows the character limit", async () => {
   const f = await fixture();
   const pending = deferred<void>();
   let saving = false;
@@ -145,16 +148,15 @@ it("disables the composer throughout a pending send and shows the model's charac
   expect(form.textContent).toContain("16,384 / 16,384 characters");
   await act(() => form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
   await until(() => saving);
-  expect(form.getAttribute("aria-busy")).toBe("true");
-  // Read-only, not disabled, so the focused control keeps focus during the save.
-  expect(composer.readOnly).toBe(true);
-  expect(composer.getAttribute("aria-disabled")).toBe("true");
-  expect(send.getAttribute("aria-disabled")).toBe("true");
-  expect(composer.value).toBe(draft);
-  await act(() => pending.resolve());
-  await until(() => !composer.readOnly);
+  // The message is in the conversation while it saves, and the next one can be written.
+  const sending = () => view.host.querySelector('[data-pending="saving"]');
+  expect(sending()?.textContent).toContain(draft);
   expect(composer.value).toBe("");
-  expect(form.getAttribute("aria-busy")).toBe("false");
+  expect(composer.readOnly).toBe(false);
+  await act(() => pending.resolve());
+  await until(() => !sending());
+  const own = [...view.host.querySelectorAll('.agent-turns [data-role="owner"]')];
+  expect(own.filter((row) => row.textContent?.includes(draft))).toHaveLength(1);
   await view.unmount();
 });
 
@@ -271,10 +273,12 @@ it.each([
   const f = await fixture();
   const view = await mount(f.tree(h(InboxScreen, { binding: "gmail" })));
   await until(() =>
-    [...view.host.querySelectorAll("button")].some((b) => b.textContent === "Calendar invitation"),
+    [...view.host.querySelectorAll("button")].some(
+      (b) => b.textContent === "Helpers' meeting before the open day",
+    ),
   );
   const opener = [...view.host.querySelectorAll("button")].find(
-    (b) => b.textContent === "Calendar invitation",
+    (b) => b.textContent === "Helpers' meeting before the open day",
   );
   if (!opener) throw new Error("Missing fixture button");
   opener.focus();
@@ -615,7 +619,7 @@ it("recomputes proposal and approval expiry and the sidebar waiting count withou
       Boolean(
         view.host
           .querySelector(".agent-inline-proposal")
-          ?.textContent?.includes("Approved — the agent will send within a minute"),
+          ?.textContent?.includes("Approved. Your agent will send it within a minute."),
       ),
   );
   const count = reads.mock.calls.length;
@@ -630,11 +634,10 @@ it("recomputes proposal and approval expiry and the sidebar waiting count withou
   expect(rows.some((r) => r.proposal.id === proposal.id)).toBe(false);
   expect(view.host.querySelector('[aria-label="2 waiting for approval"]')).not.toBeNull();
   expect(view.host.querySelector(".agent-inline-proposal")?.textContent).toContain(
-    "This proposal has expired",
+    "This request has expired",
   );
-  expect(
-    view.host.querySelector<HTMLButtonElement>(".agent-inline-proposal button")?.disabled,
-  ).toBe(true);
+  // Nothing is left to decide, so the choices are gone rather than greyed out.
+  expect(view.host.querySelector(".agent-inline-proposal button")).toBeNull();
   expect(reads.mock.calls.length).toBe(count);
   await view.unmount();
   vi.useRealTimers();

@@ -51,9 +51,7 @@ function playedByTest(): boolean {
 }
 /** One pass at a time across the owner's tabs, where the browser can arrange that. */
 const oneTab = (work: () => Promise<void>): Promise<void> =>
-  typeof navigator !== "undefined" && navigator.locks
-    ? navigator.locks.request("solid-suite-demo-agent", work)
-    : work();
+  "locks" in navigator ? navigator.locks.request("solid-suite-demo-agent", work) : work();
 
 /** Do the agent's work whenever something it waits for changes. */
 function startWork(session: PodSession, client: AgentClient, load: LoadRuntime): () => void {

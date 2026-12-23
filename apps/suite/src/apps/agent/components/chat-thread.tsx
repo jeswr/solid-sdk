@@ -200,7 +200,7 @@ function Reference({
       return requests.loaded ? (
         <p className="agent-chat-missing">This request can't be shown. It may have been removed.</p>
       ) : (
-        <div className="agent-inline-proposal" data-state="loading" aria-hidden="true" />
+        <div className="agent-card-loading" aria-hidden="true" />
       );
     return (
       <ProposalCard

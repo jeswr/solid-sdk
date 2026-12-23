@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 import { recordToTurtle } from "@jeswr/agent-model";
 import { exampleRecords } from "@jeswr/agent-model/testing";
 import { parseAs2Message } from "@jeswr/solid-chat-interop";
@@ -7,9 +8,16 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ConflictError, createAgentClient } from "../src/apps/agent/lib/client";
 import {
   appendOwnerTurn,
+  conversationTitle,
   isConversationUnread,
+  knownThread,
+  messageParts,
   newConversation,
   nextTurnNumber,
+  plainText,
+  readConversationList,
+  readThread,
+  replyPollDelay,
   TURN_TEXT_LIMIT,
 } from "../src/apps/agent/lib/conversation";
 import {
@@ -164,6 +172,92 @@ describe("conversation turns", () => {
     ).toBe(want));
 });
 
+describe("reading conversations", () => {
+  const rdf = { method: "PUT", headers: { "content-type": "text/turtle" } };
+  it("reads a thread oldest first, each message once, and keeps the place of a broken one", async () => {
+    const pod = createDemoPod({ root: DEMO_ROOT });
+    const fetch = vi.fn(pod.fetch);
+    const client = clientFor(fetch);
+    for (let n = 0; n < 11; n++) await appendOwnerTurn(client, "thread", DEMO_WEBID, `Turn ${n}`);
+    const reader = clientFor(fetch);
+    fetch.mockClear();
+    expect(knownThread(reader, "thread")).toEqual([]);
+    const texts = loadedRecords(await readThread(reader, "thread")).map((turn) => turn.text);
+    expect(texts).toEqual(Array.from({ length: 11 }, (_, n) => `Turn ${n}`));
+    fetch.mockClear();
+    await readThread(reader, "thread");
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual([conversation]);
+    await appendOwnerTurn(client, "other", DEMO_WEBID, "Elsewhere");
+    expect(knownThread(client, "thread").map((turn) => turn.text)).toEqual(texts);
+    await pod.fetch(`${conversation}11.ttl`, { ...rdf, body: "<> a <urn:x>." });
+    expect((await readThread(reader, "thread")).at(-1)).toMatchObject({
+      url: `${conversation}11.ttl`,
+      error: expect.anything(),
+    });
+  });
+  it("lists conversations by their last message, from the first and last only", async () => {
+    const pod = createDemoPod({ root: DEMO_ROOT });
+    const client = clientFor(pod.fetch);
+    const at = (hour: number) => () => new Date(Date.UTC(2026, 10, 1, hour));
+    await appendOwnerTurn(client, "old", DEMO_WEBID, "/remember I like\n tea", at(1));
+    await appendOwnerTurn(client, "new", DEMO_WEBID, "Hello", at(2));
+    await appendOwnerTurn(client, "new", DEMO_WEBID, "Middle", at(3));
+    await appendOwnerTurn(
+      client,
+      "new",
+      DEMO_WEBID,
+      '@[Plans](https://alice.demo.pod/a "chip:note")\nlast',
+      at(4),
+    );
+    await newConversation(client, "empty");
+    await appendOwnerTurn(client, "broken", DEMO_WEBID, "Hello", at(5));
+    await pod.fetch(`${BASE}conversations/broken/1.ttl`, { ...rdf, body: "<> a <urn:x>." });
+    const reader = clientFor(pod.fetch);
+    const rows = await readConversationList(reader);
+    expect(rows.filter((row) => "error" in row).map((row) => row.url)).toEqual([
+      `${BASE}conversations/broken/`,
+    ]);
+    expect(loadedRecords(rows)).toEqual([
+      {
+        id: `${BASE}conversations/new/`,
+        title: "Hello",
+        preview: "Plans last",
+        updatedAt: "2026-11-01T04:00:00.000Z",
+        last: { role: "owner", createdAt: "2026-11-01T04:00:00.000Z" },
+      },
+      expect.objectContaining({ title: "Remember: I like tea" }),
+    ]);
+  });
+  it("names a conversation after its first message", () => {
+    expect(conversationTitle(undefined)).toBe("New conversation");
+    expect(conversationTitle("/propose tell Bob hello")).toBe("tell Bob hello");
+    expect(conversationTitle("a".repeat(60))).toHaveLength(60);
+    expect(conversationTitle("é ".repeat(40))).toMatch(/^(?:é )+é…$/);
+  });
+  it("finds the pod items a message names, and leaves everything else as text", () => {
+    const chip = '@[Plans](https://alice.demo.pod/a "chip:note")';
+    expect(messageParts(`See ${chip} <b>now</b>`)).toEqual([
+      "See ",
+      { iri: "https://alice.demo.pod/a", kind: "note", label: "Plans" },
+      " <b>now</b>",
+    ]);
+    expect(messageParts(chip)).toHaveLength(1);
+    expect(messageParts("[a](https://x.example)")).toEqual(["[a](https://x.example)"]);
+    expect(plainText(`${chip}!`)).toBe("Plans!");
+  });
+  it("asks for an answer ever less often, then stops", () => {
+    expect([0, 29, 30, 59, 60, 119, 120].map(replyPollDelay)).toEqual([
+      2000,
+      2000,
+      10_000,
+      10_000,
+      60_000,
+      60_000,
+      undefined,
+    ]);
+  });
+});
+
 describe("device state", () => {
   it("isolates read and archive preferences per owner/resource, surviving unavailable storage", () => {
     expect(deviceState("key")).toBeNull();
@@ -212,12 +306,17 @@ describe("message parts", () => {
   it("attaches triage to its source message and keeps HTML alternatives inert", async () => {
     const pod = createDemoPod({ root: DEMO_ROOT, seed: await buildDemoSeed(Date.now()) });
     const message = loadedRecords(await readInbox(clientFor(pod.fetch), "gmail")).find(
-      (m) => m.subject === "Calendar invitation",
+      (m) => m.subject === "Helpers' meeting before the open day",
     );
     expect(message?.triage?.primary).toBe("meeting");
     expect(message?.identityStatus).toBe("unverified");
     expect(await structuredCards(message?.structuredPart ?? [])).toMatchObject([
-      { kind: "calendar", title: "Project catch-up", location: "Meeting room", model: false },
+      {
+        kind: "calendar",
+        title: "Helpers' meeting",
+        location: "Little Lantern garden",
+        model: false,
+      },
     ]);
     expect(message?.structuredPart).toHaveLength(2);
   });
