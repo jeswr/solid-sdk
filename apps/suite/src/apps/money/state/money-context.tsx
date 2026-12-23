@@ -1,8 +1,9 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 "use client";
-import type { Category, Range, Transaction } from "@jeswr/solid-money";
+import type { Category, Transaction } from "@jeswr/solid-money";
 import { toast } from "@jeswr/suite-ui";
 import {
   createContext,
@@ -15,11 +16,11 @@ import {
   useState,
 } from "react";
 import type { PodSession } from "@/lib/session/pod-session";
+import { localToday } from "../components/format";
 import { ensureSample } from "../demo/sample";
 import type { AccountSummary } from "../lib/data/accounts";
 import type { BudgetFile } from "../lib/data/budget";
 import { moneyRoot } from "../lib/data/container";
-import { type LedgerFilters, ledgerRows } from "../lib/data/ledger";
 import type { SavedRule } from "../lib/data/rules";
 import { type ReadProblem, readMoneySnapshot } from "./read-snapshot";
 export interface Snapshot {
@@ -63,7 +64,7 @@ const empty: Snapshot = {
   budgets: [],
 };
 export function MoneyProvider({ session, children }: { session: PodSession; children: ReactNode }) {
-  const today = new Date().toISOString().slice(0, 10);
+  const today = localToday();
   const [snapshot, setSnapshot] = useState(empty);
   const [status, setStatus] = useState<MoneyState["status"]>("loading");
   const [error, setError] = useState<unknown>();
@@ -198,23 +199,6 @@ export function useMoney() {
 }
 export const useAccounts = () => useMoney().accounts;
 export const useCategories = () => useMoney().categories;
-export function useTransactions(
-  account: AccountSummary | undefined,
-  range: Range,
-  filters: LedgerFilters = {},
-) {
-  const money = useMoney();
-  return {
-    status: money.status,
-    error: money.error,
-    refresh: money.refresh,
-    transactions:
-      account && range.start <= range.end
-        ? ledgerRows(account, money.transactions, range, filters, money.categories)
-        : [],
-  };
-}
-
 /** Keep the last readable version visible until the failed document can be re-read. */
 function retainUnread(next: Snapshot, previous: Snapshot): Snapshot {
   const failed = (id: string) => next.problems?.some((problem) => problem.url === id.split("#")[0]);

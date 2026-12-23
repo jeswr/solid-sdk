@@ -1,0 +1,330 @@
+// AUTHORED-BY Claude Opus 5.6
+"use client";
+import { isTransactionWritable, type Transaction } from "@jeswr/solid-money";
+import { Button, Input, toast } from "@jeswr/suite-ui";
+import { Check, Plus } from "lucide-react";
+import Link from "next/link";
+import { useMemo, useState } from "react";
+import { resolveCategory } from "../lib/data/categories";
+import {
+  byDay,
+  isTransfer,
+  merchants,
+  noteOf,
+  suggestCategory,
+  titleOf,
+} from "../lib/data/figures";
+import { bulkCategorise, categorised } from "../lib/data/ledger";
+import { storedMoney } from "../lib/data/reports";
+import { addMoney, formatMoney, type Money, money as zero } from "../lib/reports";
+import { useIncompleteFigures, useMoney } from "../state/money-context";
+import { CategoryIcon, categoryLook, TRANSFER_LOOK } from "./category-look";
+import { dayHeading } from "./format";
+import { Amount, amountText, Modal } from "./money-forms";
+import { WithheldBalance } from "./money-states";
+import { TransactionDialog } from "./transaction-dialog";
+
+/** A record with links Money can't read is shown read-only: every edit of it is refused. */
+export const readOnly = (row: Transaction) => !isTransactionWritable(row);
+const READ_ONLY_LABEL = "Read-only: holds links Money can't read";
+
+/** Files rows under a category at once, then saves. */
+export function useCategorise() {
+  const money = useMoney();
+  return (ids: readonly string[], value?: string) =>
+    money.mutate(
+      () => bulkCategorise(money.session, ids, value),
+      (snapshot) => ({
+        ...snapshot,
+        transactions: snapshot.transactions.map((row) =>
+          ids.includes(row.id) ? categorised(row, value) : row,
+        ),
+      }),
+    );
+}
+
+/** What came to or left the accounts on one day, when it is all one currency. */
+function dayTotal(rows: readonly Transaction[]): Money | undefined {
+  const own = rows.filter((row) => !isTransfer(row));
+  const currency = own[0]?.currency;
+  if (own.length < 2 || !currency || own.some((row) => row.currency !== currency)) return undefined;
+  try {
+    return own.reduce(
+      (sum, row) => addMoney(sum, storedMoney(currency, row.amount)),
+      zero(currency, 0),
+    );
+  } catch {
+    return undefined;
+  }
+}
+
+type Row = Transaction & { readonly runningBalance?: string };
+
+/** Transactions under the day they happened: tap one to edit it, or its category to change that. */
+export function TransactionList({
+  rows,
+  showAccount = false,
+  selected,
+  onToggle,
+  level = 3,
+}: {
+  /** Newest first. */
+  rows: readonly Row[];
+  /** Names the account on each row, and shows a transfer once. */
+  showAccount?: boolean;
+  /** Present while choosing several rows. */
+  selected?: ReadonlySet<string> | undefined;
+  onToggle?: (id: string) => void;
+  level?: 2 | 3;
+}) {
+  const money = useMoney();
+  const incomplete = useIncompleteFigures();
+  const categorise = useCategorise();
+  const [edit, setEdit] = useState<Transaction>();
+  const [picking, setPicking] = useState<Transaction>();
+  const known = useMemo(
+    () => merchants(money.transactions, money.categories),
+    [money.transactions, money.categories],
+  );
+  const Heading = `h${level}` as const;
+  const accountName = (id: string | undefined) =>
+    money.accounts.find((account) => account.id === id)?.label ?? "another account";
+  const label = (id: string | undefined) =>
+    money.categories.find((category) => category.id === id)?.label;
+  const file = async (row: Transaction, value: string | undefined) => {
+    const title = titleOf(row);
+    if (!(await categorise([row.id], value)) || !value) return;
+    // Others from the same place are offered together, never filed unasked.
+    const others = money.transactions.filter(
+      (other) =>
+        other.id !== row.id &&
+        !isTransfer(other) &&
+        !readOnly(other) &&
+        !resolveCategory(other.category, money.categories) &&
+        titleOf(other).toLowerCase() === title.toLowerCase(),
+    );
+    if (others.length)
+      toast(`${title} is under ${label(value)}`, {
+        action: {
+          label: `File ${others.length} more`,
+          onClick: () =>
+            void categorise(
+              others.map((other) => other.id),
+              value,
+            ),
+        },
+      });
+  };
+  return (
+    <>
+      {byDay(rows).map(({ date, rows: day }) => {
+        const total = dayTotal(day);
+        return (
+          <section key={date} className="mon-day" aria-label={dayHeading(date, money.today)}>
+            <div className="mon-day-heading">
+              <Heading>{dayHeading(date, money.today)}</Heading>
+              {total && (
+                <span>
+                  <span className="sr-only">Total </span>
+                  {amountText(formatMoney(total), total.currency)}
+                </span>
+              )}
+            </div>
+            <ul className="mon-tx-list">
+              {day.map((row) => {
+                const transfer = isTransfer(row);
+                const locked = readOnly(row);
+                const category = resolveCategory(row.category, money.categories);
+                const title = transfer
+                  ? showAccount
+                    ? `${accountName(row.debitAccount)} to ${accountName(row.creditAccount)}`
+                    : row.account === row.debitAccount
+                      ? `To ${accountName(row.creditAccount)}`
+                      : `From ${accountName(row.debitAccount)}`
+                  : titleOf(row);
+                const guess =
+                  !category && !transfer && !locked ? suggestCategory(row, known) : undefined;
+                const account = showAccount && !transfer ? accountName(row.account) : "";
+                const meta = [noteOf(row), locked ? READ_ONLY_LABEL : ""].filter(Boolean);
+                return (
+                  <li key={row.id} className="mon-tx" data-choosing={Boolean(selected)}>
+                    {selected && (
+                      <input
+                        type="checkbox"
+                        aria-label={`Select ${title}`}
+                        checked={selected.has(row.id)}
+                        onChange={() => onToggle?.(row.id)}
+                      />
+                    )}
+                    <CategoryIcon
+                      look={transfer ? TRANSFER_LOOK : categoryLook(category, money.categories)}
+                    />
+                    <button
+                      type="button"
+                      className="mon-row-open"
+                      disabled={locked}
+                      onClick={() => setEdit(row)}
+                    >
+                      <span className="mon-tx-title">{title}</span>
+                      {account && <span className="mon-tx-meta mon-tx-account">{account}</span>}
+                      {meta.length > 0 && <span className="mon-tx-meta">{meta.join(" · ")}</span>}
+                    </button>
+                    <span className="mon-tx-category">
+                      {transfer ? (
+                        <span className="mon-chip" data-still>
+                          Transfer
+                        </span>
+                      ) : (
+                        <>
+                          {guess && (
+                            <button
+                              type="button"
+                              className="mon-chip"
+                              data-guess
+                              style={categoryLook(guess, money.categories).style}
+                              aria-label={`File ${title} under ${label(guess)}`}
+                              onClick={() => void file(row, guess)}
+                            >
+                              <Plus size={14} aria-hidden="true" />
+                              {label(guess)}
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            className="mon-chip"
+                            data-empty={!category || undefined}
+                            disabled={locked}
+                            aria-label={`Category for ${title}: ${label(category) ?? "none"}`}
+                            onClick={() => setPicking(row)}
+                          >
+                            {label(category) ?? (guess ? "Other" : "Add category")}
+                          </button>
+                        </>
+                      )}
+                    </span>
+                    <span className="mon-tx-amount">
+                      {transfer && showAccount ? (
+                        <Amount amount={row.amount.replace("-", "")} currency={row.currency} />
+                      ) : (
+                        <Amount amount={row.amount} currency={row.currency} signed />
+                      )}
+                      {row.runningBalance !== undefined && (
+                        <span className="mon-card-balance">
+                          <span className="sr-only">Balance </span>
+                          {incomplete.balances ? (
+                            <WithheldBalance />
+                          ) : (
+                            <Amount amount={row.runningBalance} currency={row.currency} />
+                          )}
+                        </span>
+                      )}
+                    </span>
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
+        );
+      })}
+      <TransactionDialog
+        open={Boolean(edit)}
+        transaction={edit}
+        onOpenChange={(open) => {
+          if (!open) setEdit(undefined);
+        }}
+      />
+      <CategoryPicker
+        open={Boolean(picking)}
+        onOpenChange={(open) => {
+          if (!open) setPicking(undefined);
+        }}
+        description={
+          picking
+            ? `${titleOf(picking)}, ${amountText(picking.amount.replace("-", ""), picking.currency)}`
+            : ""
+        }
+        value={resolveCategory(picking?.category, money.categories)}
+        onChoose={(value) => {
+          if (picking) void file(picking, value);
+          setPicking(undefined);
+        }}
+      />
+    </>
+  );
+}
+
+/** A sheet of every category, to choose one with a tap. */
+export function CategoryPicker({
+  open,
+  onOpenChange,
+  description,
+  value,
+  onChoose,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  description: string;
+  value?: string | undefined;
+  onChoose: (value: string | undefined) => void;
+}) {
+  const { categories } = useMoney();
+  const [query, setQuery] = useState("");
+  const found = categories.filter((category) =>
+    category.label.toLowerCase().includes(query.trim().toLowerCase()),
+  );
+  return (
+    <Modal
+      open={open}
+      onOpenChange={(next) => {
+        setQuery("");
+        onOpenChange(next);
+      }}
+      title="Choose a category"
+      description={description}
+    >
+      {categories.length > 8 && (
+        <Input
+          type="search"
+          aria-label="Find a category"
+          placeholder="Find a category"
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+        />
+      )}
+      <ul className="mon-picker" aria-label="Categories">
+        {found.map((category) => (
+          <li key={category.id}>
+            <button
+              type="button"
+              aria-pressed={category.id === value}
+              onClick={() => {
+                setQuery("");
+                onChoose(category.id);
+              }}
+            >
+              <CategoryIcon look={categoryLook(category.id, categories)} small />
+              <span>{category.label}</span>
+              {category.id === value && <Check size={16} aria-hidden="true" />}
+            </button>
+          </li>
+        ))}
+      </ul>
+      {!found.length && (
+        <p className="mon-hint">
+          {categories.length ? (
+            "No category matches."
+          ) : (
+            <Link className="mon-more-link" href="/money/categories">
+              Create your first category
+            </Link>
+          )}
+        </p>
+      )}
+      {value && (
+        <Button variant="ghost" onClick={() => onChoose(undefined)}>
+          Remove category
+        </Button>
+      )}
+    </Modal>
+  );
+}

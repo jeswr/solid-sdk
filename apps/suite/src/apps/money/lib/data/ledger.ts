@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 
 import {
   addAmounts,
@@ -71,6 +72,34 @@ export interface LedgerFilters {
   query?: string | undefined;
   sign?: "in" | "out" | undefined;
 }
+/** Whether a row passes the filters; a category includes the ones under it. */
+export function matchesFilters(
+  row: Transaction,
+  filters: LedgerFilters,
+  categories: readonly Category[] = [],
+) {
+  if (filters.category) {
+    let current = resolveCategory(row.category, categories);
+    if (filters.category === "uncategorised") {
+      if (current || row.debitAccount || row.creditAccount) return false;
+    } else {
+      const seen = new Set<string>();
+      while (current && current !== filters.category && !seen.has(current)) {
+        seen.add(current);
+        const id: string = current;
+        current = categories.find((category) => category.id === id)?.parent;
+      }
+      if (current !== filters.category) return false;
+    }
+  }
+  return (
+    (!filters.query ||
+      `${row.payee ?? ""} ${row.description}`
+        .toLowerCase()
+        .includes(filters.query.toLowerCase())) &&
+    (!filters.sign || (filters.sign === "out") === row.amount.startsWith("-"))
+  );
+}
 export function ledgerRows(
   account: AccountSummary,
   transactions: readonly Transaction[],
@@ -91,19 +120,7 @@ export function ledgerRows(
     account.id,
     { amount: opening, currency: account.currency },
     range,
-  ).filter(
-    (row) =>
-      (!filters.category ||
-        (filters.category === "uncategorised"
-          ? !resolveCategory(row.category, categories)
-          : resolveCategory(row.category, categories) === filters.category)) &&
-      (!filters.query ||
-        `${row.payee ?? ""} ${row.description}`
-          .toLowerCase()
-          .includes(filters.query.toLowerCase())) &&
-      (!filters.sign ||
-        (filters.sign === "out" ? row.amount.startsWith("-") : !row.amount.startsWith("-"))),
-  );
+  ).filter((row) => matchesFilters(row, filters, categories));
 }
 export async function loadLedger(
   client: MoneyClient,

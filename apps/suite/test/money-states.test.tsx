@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { act, click, deferred, h, mount } from "./drive-ui-dom";
@@ -15,13 +16,12 @@ vi.mock("next/navigation", () => ({
 import { BudgetScreen } from "../src/apps/money/components/budget";
 import { CategoriesScreen } from "../src/apps/money/components/categories";
 import { ImportScreen } from "../src/apps/money/components/import";
-import { LedgerScreen } from "../src/apps/money/components/ledger";
+import { LedgerScreen, TransactionsScreen } from "../src/apps/money/components/ledger";
 import { MoneyContent } from "../src/apps/money/components/money-states";
-import { AccountsScreen } from "../src/apps/money/components/overview";
+import { AccountsScreen, OverviewScreen } from "../src/apps/money/components/overview";
 import { RecurringScreen } from "../src/apps/money/components/recurring";
 import { ReportsScreen } from "../src/apps/money/components/reports";
 import { RulesScreen } from "../src/apps/money/components/rules";
-import { SearchScreen } from "../src/apps/money/components/search";
 import { createAccount } from "../src/apps/money/lib/data/accounts";
 import { saveBudgetAssignments } from "../src/apps/money/lib/data/budget";
 import { saveCategories } from "../src/apps/money/lib/data/categories";
@@ -81,10 +81,7 @@ function Probe() {
   money = useMoney();
   return null;
 }
-async function render(
-  session: PodSession,
-  children: ReactNode = h(AccountsScreen, { overviewPage: true }),
-) {
+async function render(session: PodSession, children: ReactNode = h(OverviewScreen)) {
   return mount(
     h(MoneyProvider, {
       session,
@@ -107,20 +104,15 @@ function button(host: HTMLElement, label: string) {
 }
 
 const empties = [
-  ["/money", h(AccountsScreen, { overviewPage: true }), "No accounts yet", "Add an account"],
+  ["/money", h(OverviewScreen), "No accounts yet", "Add an account"],
   ["/money/accounts", h(AccountsScreen), "No accounts yet", "Add an account"],
-  [
-    "/money/budget",
-    h(BudgetScreen),
-    "Assign money to categories to start budgeting",
-    "Add categories",
-  ],
+  ["/money/budget", h(BudgetScreen), "Set your first amounts", "Add categories"],
   ["/money/categories", h(CategoriesScreen), "No categories yet", "Add category"],
   ["/money/import", h(ImportScreen), "No account to import into yet", "Create an account"],
   ["/money/recurring", h(RecurringScreen), "No recurring payments yet", "Import a statement"],
   ["/money/reports", h(ReportsScreen), "Nothing to report yet", "Import a statement"],
   ["/money/rules", h(RulesScreen), "Add a category first", "Go to categories"],
-  ["/money/search", h(SearchScreen), "No transactions to search yet", "Import a statement"],
+  ["/money/transactions", h(TransactionsScreen), "No transactions yet", "Import a statement"],
 ] as const;
 
 it.each(
@@ -219,7 +211,7 @@ async function seed(f: ReturnType<typeof fixture>) {
 it("keeps healthy items and last readable copies, dismisses partial problems, and retries repaired documents", async () => {
   const f = fixture();
   await seed(f);
-  const app = await render(f.session, h(SearchScreen));
+  const app = await render(f.session, h(TransactionsScreen));
   await settled();
   const before = money.transactions;
   let broken = true;
@@ -258,7 +250,7 @@ it("lets a problem that leaves every figure whole be dismissed", async () => {
         : f.pod.fetch(input, init),
     ),
   );
-  const app = await render(f.session, h(SearchScreen));
+  const app = await render(f.session, h(TransactionsScreen));
   await settled();
   expect(app.host.textContent).toContain("1 item couldn't be read");
   await click(must(app.host.querySelector('[aria-label="Dismiss read problems"]')));
@@ -295,7 +287,7 @@ describe("partial transaction reads (F1)", () => {
   }
 
   it("withholds overview balances and keeps the notice until the read is repaired", async () => {
-    const { app, fail, repair } = await open(() => h(AccountsScreen, { overviewPage: true }));
+    const { app, fail, repair } = await open(() => h(OverviewScreen));
     expect(app.host.textContent).not.toContain("Incomplete");
     expect(app.host.textContent).toContain("£90.00");
     await fail();
@@ -332,8 +324,7 @@ describe("partial transaction reads (F1)", () => {
 });
 
 describe("partial reads, Integration 14 follow-ups", () => {
-  it("withholds the ledger's running balance in both layouts (F1 remainder)", async () => {
-    // "This month" is the ledger's default range: pin it to the seeded October.
+  it("withholds the ledger's running balance (F1 remainder)", async () => {
     vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-10-20T12:00:00Z") });
     onTestFinished(() => {
       vi.useRealTimers();
@@ -344,7 +335,7 @@ describe("partial reads, Integration 14 follow-ups", () => {
     await settled();
     const cards = () =>
       Array.from(app.host.querySelectorAll(".mon-card-balance")).map((n) => n.textContent);
-    expect(cards()).toEqual(["Balance £90.00"]);
+    expect(cards()).toEqual(["Balance £90.00", "Balance £95.00"]);
     f.intercept(
       vi.fn(async (input, init) =>
         String(input).endsWith("transactions/2026-10.ttl")
@@ -354,7 +345,7 @@ describe("partial reads, Integration 14 follow-ups", () => {
     );
     await act(() => money.refresh());
     // The retained October row is still listed, but no running balance is shown for any row.
-    expect(cards()).toEqual(["Balance Unavailable (incomplete data)"]);
+    expect(cards()).toEqual(Array(2).fill("Balance Unavailable (incomplete data)"));
     expect(app.host.textContent).not.toContain("£90.00");
   });
 
@@ -416,7 +407,7 @@ describe("partial reads, Integration 14 follow-ups", () => {
           : f.pod.fetch(input, init),
       ),
     );
-    const app = await render(f.session, h(AccountsScreen, { overviewPage: true }));
+    const app = await render(f.session, h(OverviewScreen));
     await settled();
     expect(money.incomplete?.accounts).toBe(true);
     expect(app.host.textContent).toContain(
@@ -430,7 +421,7 @@ describe("partial reads, Integration 14 follow-ups", () => {
   it("derives status from the retained accounts on refresh, as mutate does (F8)", async () => {
     const f = fixture();
     await seed(f);
-    await render(f.session, h(SearchScreen));
+    await render(f.session, h(TransactionsScreen));
     await settled();
     expect(money.status).toBe("ready");
     f.intercept(
@@ -459,7 +450,7 @@ describe("partial reads, Integration 14 follow-ups", () => {
           : f.pod.fetch(input, init),
       ),
     );
-    const app = await render(f.session, h(SearchScreen));
+    const app = await render(f.session, h(TransactionsScreen));
     await settled();
     await click(must(app.host.querySelector('[aria-label="Dismiss read problems"]')));
     await act(() => money.refresh());
@@ -486,7 +477,7 @@ describe("partial reads, Integration 14 follow-ups", () => {
           : f.pod.fetch(input, init),
       ),
     );
-    const app = await render(f.session, h(SearchScreen));
+    const app = await render(f.session, h(TransactionsScreen));
     await settled();
     await click(must(app.host.querySelector('[aria-label="Dismiss read problems"]')));
     status = 503;
@@ -537,8 +528,9 @@ it("shows records with unreadable links as read-only and warns before deleting t
   await store.write(shard.url, shard.document, shard.condition);
   const app = await render(f.session, h(LedgerScreen, { accountId: account.id }));
   await settled();
+  await click(button(app.host, "Select"));
   const card = must(
-    Array.from(app.host.querySelectorAll(".mon-ledger-card")).find((node) =>
+    Array.from(app.host.querySelectorAll(".mon-tx")).find((node) =>
       node.textContent?.includes("Purchase 10"),
     ),
   );
@@ -719,11 +711,6 @@ it("keeps the existing reset flow reachable when the rules file is corrupt", asy
 
 it("distinguishes a searched empty from first use and an empty ledger from a filtered ledger", async () => {
   const f = fixture();
-  navigation.query = "q=missing";
-  const app = await render(f.session, h(SearchScreen));
-  await settled();
-  expect(app.host.textContent).toContain("No results for 'missing'");
-  await app.unmount();
   const account = await createAccount(f.session, "cash", {
     name: "Cash",
     type: "cash",
@@ -742,13 +729,20 @@ it("distinguishes a searched empty from first use and an empty ledger from a fil
     description: "Old",
   });
   await act(() => money.refresh());
-  expect(ledger.host.textContent).toContain("No transactions match this view");
+  // Every transaction shows at first, however old.
+  expect(ledger.host.querySelector(".mon-tx")?.textContent).toContain("Old");
   await ledger.unmount();
-  navigation.query = "";
-  const search = await render(f.session, h(SearchScreen));
+  navigation.query = "q=missing";
+  const searched = await render(f.session, h(TransactionsScreen));
   await settled();
-  expect(search.host.textContent).toContain("No transactions in the last 24 months");
-  expect(search.host.textContent).toContain("Import a statement");
+  expect(searched.host.textContent).toContain("No results for 'missing'");
+  await searched.unmount();
+  navigation.query = "period=2026-10";
+  const filtered = await render(f.session, h(TransactionsScreen));
+  await settled();
+  expect(filtered.host.textContent).toContain("No transactions match this view");
+  await click(button(filtered.host, "Clear filters"));
+  expect(filtered.host.querySelector(".mon-tx")?.textContent).toContain("Old");
 });
 
 it.each([
@@ -817,7 +811,7 @@ it("never applies in-memory rules while the rules file is unreadable (F6)", asyn
     "application/json",
     { create: true },
   );
-  await render(f.session, h(SearchScreen));
+  await render(f.session, h(TransactionsScreen));
   await settled();
   expect(money.rules).toHaveLength(1);
   f.intercept(

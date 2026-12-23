@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 import { Container } from "@solid/object";
 import { DataFactory } from "n3";
 import {
@@ -142,7 +143,11 @@ export function budgetMonthBounds(
   };
 }
 
-/** Recalculate from the earliest recorded month. Account balance snapshots are not new income. */
+/**
+ * Recalculate from the earliest recorded month. Account balance snapshots are not new income.
+ * Money that came and went before the first budget only sets what there is to assign: nobody
+ * overspent an envelope that did not exist yet.
+ */
 export function budgetView(
   files: readonly BudgetFile[],
   transactions: readonly Transaction[],
@@ -160,6 +165,12 @@ export function budgetView(
     ...transactions.map((row) => row.postingTime.slice(0, 7)),
   ].sort()[0] as string;
   const end = [month, ...files.map((file) => file.month)].sort().pop() as string;
+  const budgeted = [
+    month,
+    ...files
+      .filter((file) => file.assignments.some((row) => row.amount.minor !== 0))
+      .map((file) => file.month),
+  ].sort()[0] as string;
   const knownCurrencies = new Set([
     ...currencies,
     ...files.flatMap((file) => file.assignments.map((row) => row.amount.currency)),
@@ -183,7 +194,8 @@ export function budgetView(
       for (const row of byMonth.get(key) ?? []) {
         const amount = storedMoney(row.currency, row.amount);
         const value = money(amount.currency, amount.minor);
-        if (row.category && !incomeIds.has(row.category))
+        if (key < budgeted) income.push(value);
+        else if (row.category && !incomeIds.has(row.category))
           activity.push({ categoryId: row.category, amount: value });
         else if (value.minor >= 0 || (row.category && incomeIds.has(row.category)))
           income.push(value);

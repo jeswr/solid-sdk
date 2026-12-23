@@ -117,7 +117,6 @@ export function RulesScreen() {
     <>
       <header className="mon-heading">
         <div>
-          <p className="mon-eyebrow">Make it your own</p>
           <h1>Rules</h1>
           <p className="mon-subtitle">
             File imported transactions automatically. The first rule that matches wins.
