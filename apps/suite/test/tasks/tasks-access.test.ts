@@ -234,15 +234,14 @@ describe("reopening the Inbox of a signed-in pod", () => {
     await visit().bootstrapInbox();
     return { ...real, asked, visit };
   }
-  // Its five privacy checks each walked the same folders and rules: 82 requests, now 23.
-  it("reads each folder and access document once for all its privacy checks", async () => {
+  // Its five privacy checks each walked the same folders and rules: 82 requests, now 31.
+  it("shares most reads of folders and access documents between its privacy checks", async () => {
     const { asked, visit } = await ready();
     expect((await visit().bootstrapInbox()).tracker.title).toBe("Inbox");
     expect(asked.filter((request) => !/^(GET|HEAD|OPTIONS) /.test(request))).toEqual([]);
-    // Checked apart from the rest: tasks are written into this folder next.
-    const own = asked.filter((request) => request.includes("/inbox/")).length;
-    expect(own).toBeGreaterThan(2);
-    expect(asked.length).toBeLessThanOrEqual(45);
+    // Four checks share one walk; the folder that tasks are written into has one of its own.
+    expect(asked.filter((request) => request === `HEAD ${storageUrl}tasks/`)).toHaveLength(2);
+    expect(asked.length).toBeLessThanOrEqual(35);
   });
   it.each([
     "tasks/",

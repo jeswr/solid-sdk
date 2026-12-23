@@ -3,6 +3,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
+import type { OwnerOnlySweep } from "@jeswr/pod-access";
 import { Writer } from "n3";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { classifyError, ModelError } from "../../src/apps/tasks/lib/model/errors";
@@ -183,15 +184,16 @@ describe("project discovery and first use", () => {
     const tracker = { ...pod.files.get(inbox.url) };
     const container = { ...pod.files.get(inbox.tracker.stateStore as string) };
     const writes = pod.mutations().length;
-    const verify = vi.fn(async (url: string) => url !== denied);
+    const verify = vi.fn(
+      async (url: string, _owner: string, _sweep?: OwnerOnlySweep) => url !== denied,
+    );
     const tasks = store(pod, { ensurePrivateTasksAccess: verify, typeIndex: false });
     await expect(tasks.bootstrapInbox()).rejects.toMatchObject({ status: 403, url: denied });
     // Reopening shares reads, except for the folder that tasks are written into next.
-    expect(verify).toHaveBeenCalledWith(
-      denied,
-      webId,
-      ...(denied.endsWith("inbox/") ? [] : [expect.anything()]),
-    );
+    expect(verify).toHaveBeenCalledWith(denied, webId, expect.anything());
+    const sweeps = new Map(verify.mock.calls.map(([url, , sweep]) => [url, sweep]));
+    expect(sweeps.get(`${projects}inbox.ttl`)).toBe(sweeps.get(projects));
+    expect(sweeps.get(`${projects}inbox/`)).not.toBe(sweeps.get(projects));
     expect(pod.mutations()).toHaveLength(writes);
     expect(pod.files.get(inbox.url)).toEqual(tracker);
     expect(pod.files.get(inbox.tracker.stateStore as string)).toEqual(container);

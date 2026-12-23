@@ -210,9 +210,10 @@ export class TaskStore {
       return undefined;
     const root = new URL("tasks/", this.options.storage).href;
     // Every policy is confirmed before the Inbox is returned; the first refusal is reported.
-    // Tasks are written into the stateStore next, so its check shares nothing with the others.
+    // Tasks are written into the stateStore next, so its check is a whole walk of its
+    // own, sharing nothing with the others.
     for (const check of await readEach([root, this.projects, url, stateStore], (target) =>
-      this.protectTasks(target, target === stateStore ? undefined : sweep),
+      this.protectTasks(target, target === stateStore ? createOwnerOnlySweep() : sweep),
     ))
       if (check.status === "rejected") throw check.reason;
     return (await registering) ? { ...existing, tracker } : undefined;
