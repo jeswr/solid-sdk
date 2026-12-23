@@ -819,11 +819,15 @@
 /* Thread pane (/chat/r/[ref]/t/[msgRef]): beside the room, or in its place on narrow screens. */
 .chat-room-split {
   container-type: inline-size;
+  position: relative;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(18rem, 26rem);
+  grid-template-columns: minmax(0, 1fr);
   height: 100%;
   min-height: 0;
   min-width: 0;
+}
+.chat-room-split[data-thread] {
+  grid-template-columns: minmax(0, 1fr) minmax(18rem, 26rem);
 }
 .chat-thread {
   position: relative;
@@ -836,10 +840,15 @@
   border-inline-start: 1px solid var(--border);
   background: var(--surface);
 }
-/* With the details open too there may be no room for both: the thread takes the space. */
+/*
+ * A phone, or a desktop with the details open too, has no space for both: the thread takes it.
+ * The room is made invisible rather than removed, so it keeps its scroll position.
+ */
 @container (max-width: 40rem) {
-  .chat-room-split > .chat-room {
-    display: none;
+  .chat-room-split[data-thread] > .chat-room {
+    visibility: hidden;
+    position: absolute;
+    inset: 0;
   }
   .chat-room-split > .chat-thread {
     grid-column: 1 / -1;
@@ -915,15 +924,6 @@
   .chat-message-tools {
     opacity: 1;
     inset-inline-end: var(--space-1);
-  }
-  .chat-room-split {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .chat-room-split > .chat-room {
-    display: none;
-  }
-  .chat-thread {
-    border-inline-start: 0;
   }
 }
 .chat-files {

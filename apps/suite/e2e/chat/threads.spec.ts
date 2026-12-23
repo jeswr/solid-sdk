@@ -199,3 +199,17 @@ test("the thread takes the room's place when the details leave no space for both
   await page.getByRole("button", { name: "Close details", exact: true }).click();
   await expect(roomLog(page)).toBeVisible();
 });
+
+test("opening and closing a thread keeps the place someone was reading at", async ({ page }) => {
+  await createRoom(page, "Long room");
+  for (let number = 1; number <= 24; number += 1) await send(page, `Note ${number}`);
+  const log = roomLog(page);
+  const note = log.getByRole("article").filter({ hasText: /Note 3(?!\d)/ });
+  await note.scrollIntoViewIfNeeded();
+  const pane = await openThread(page, "Note 3");
+  await pane.getByRole("button", { name: "Close thread", exact: true }).click();
+  await expect(pane).toBeHidden();
+  // The room used to be mounted again, which went back to the latest message.
+  await expect(note).toBeInViewport();
+  await expect(page.getByRole("button", { name: "Jump to latest", exact: true })).toBeVisible();
+});

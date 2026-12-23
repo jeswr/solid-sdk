@@ -725,42 +725,45 @@ export function RoomView({
       )}
     </div>
   );
-  if (thread === undefined) return roomPane;
+  // One wrapper with or without a thread: otherwise opening one would mount the room again, and
+  // whoever was reading back would lose their place.
   return (
-    <div className="chat-room-split">
+    <div className="chat-room-split" data-thread={thread === undefined ? undefined : ""}>
       {roomPane}
-      <ThreadPane
-        key={threadRoot ?? ""}
-        url={url}
-        root={threadRoot ?? ""}
-        messages={threadList}
-        outgoing={send.data}
-        state={threadState}
-        partial={
-          !!own?.length && threadGap(threadHistory?.weeks ?? [], messages.data?.next ?? null)
-        }
-        loadOlder={messages.loadOlder}
-        reload={needsHistory ? () => setThreadReload((value) => value + 1) : undefined}
-        canRewrite={canRewrite}
-        canModerate={canModerate}
-        disabledReason={
-          data.solidOs
-            ? "Chat shows this SolidOS chat read-only."
-            : !isJoined || !member
-              ? "Join this room to reply."
-              : messages.status === "error"
-                ? "Messages couldn't be loaded. Retry to send a message."
-                : undefined
-        }
-        send={send.send}
-        attach={attach}
-        detach={detach}
-        onDelete={confirmDelete}
-        onTask={setTask}
-        retry={send.retry}
-        discard={send.discard}
-        onClose={() => router.push(roomHref(url))}
-      />
+      {thread !== undefined && (
+        <ThreadPane
+          key={threadRoot ?? ""}
+          url={url}
+          root={threadRoot ?? ""}
+          messages={threadList}
+          outgoing={send.data}
+          state={threadState}
+          partial={
+            !!own?.length && threadGap(threadHistory?.weeks ?? [], messages.data?.next ?? null)
+          }
+          loadOlder={messages.loadOlder}
+          reload={needsHistory ? () => setThreadReload((value) => value + 1) : undefined}
+          canRewrite={canRewrite}
+          canModerate={canModerate}
+          disabledReason={
+            data.solidOs
+              ? "Chat shows this SolidOS chat read-only."
+              : !isJoined || !member
+                ? "Join this room to reply."
+                : messages.status === "error"
+                  ? "Messages couldn't be loaded. Retry to send a message."
+                  : undefined
+          }
+          send={send.send}
+          attach={attach}
+          detach={detach}
+          onDelete={confirmDelete}
+          onTask={setTask}
+          retry={send.retry}
+          discard={send.discard}
+          onClose={() => router.push(roomHref(url))}
+        />
+      )}
     </div>
   );
 }
@@ -843,7 +846,7 @@ function RoomRouteContent({
         <AppHeading>This conversation is in another pod</AppHeading>
         <p>
           The person who started it keeps it in their own pod, and Chat can't open conversations
-          there yet. Ask them to reach you another way, or start one here and invite them.
+          there yet. Ask them to reach you another way for now.
         </p>
         <a href="/chat">Back to Chat</a>
       </div>
