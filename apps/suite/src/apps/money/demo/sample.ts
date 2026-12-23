@@ -1,6 +1,14 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 
-import type { Category } from "@jeswr/solid-money";
+import {
+  type Category,
+  monthKey,
+  putTransaction,
+  type Transaction,
+  validateTransaction,
+} from "@jeswr/solid-money";
+import { addDays, storyDates } from "@/lib/demo-pod/story/facts";
 import type { PodSession } from "@/lib/session/pod-session";
 import { parseMoney } from "../lib/budget";
 import type { AccountSummary } from "../lib/data/accounts";
@@ -9,7 +17,6 @@ import { saveBudgetAssignments } from "../lib/data/budget";
 import { saveCategories } from "../lib/data/categories";
 import { provision, storeOf } from "../lib/data/container";
 import {
-  addTransaction,
   allTransactions,
   createTransfer,
   transactionKey,
@@ -86,6 +93,7 @@ async function seed(session: PodSession, now: Date) {
     ["Bills", ["Rent", "Utilities", "Phone"]],
     ["Food", ["Groceries", "Eating out"]],
     ["Transport", []],
+    ["Travel", []],
     ["Fun", []],
   ] as const) {
     const id = `${base}#${parent.toLowerCase()}`;
@@ -100,28 +108,26 @@ async function seed(session: PodSession, now: Date) {
   await alreadyDone(() => saveCategories(session, () => categories, true));
   const category = (label: string) => categories.find((c) => c.label === label)?.id;
   let index = 0;
+  const rows: Transaction[] = [];
+  const spending = tripSpending(seedDate.getTime());
   for (let day = 1; day <= 90; day++) {
     const at = new Date(start);
     at.setUTCDate(at.getUTCDate() + day);
     const postingTime = date(at);
     const write = (description: string, amount: string, label?: string) => {
-      const key = `sample-${index++}`;
-      return alreadyDone(
-        () =>
-          addTransaction(session, key, {
-            account: current.id,
-            postingTime,
-            description,
-            amount,
-            currency: "GBP",
-            ...(category(label ?? "") ? { category: category(label ?? "") as string } : {}),
-          }),
-        async () => (await allTransactions(session)).some((row) => transactionKey(row.id) === key),
-      );
+      rows.push({
+        id: store.transactionId(`sample-${index++}`, postingTime),
+        account: current.id,
+        postingTime,
+        description,
+        amount,
+        currency: "GBP",
+        ...(category(label ?? "") ? { category: category(label ?? "") as string } : {}),
+      });
     };
     if (at.getUTCDate() === 1) {
-      await write("Northbank Studio · Salary", "3200", "Salary");
-      await write("Willow Court · Rent", "-1100", "Rent");
+      write("Northbank Studio · Salary", "3200", "Salary");
+      write("Willow Court · Rent", "-1100", "Rent");
       const key = `sample-transfer-${index++}`;
       await alreadyDone(
         () => createTransfer(session, key, current, savings, postingTime, "350"),
@@ -133,21 +139,24 @@ async function seed(session: PodSession, now: Date) {
         },
       );
     }
+    for (const [description, amount, label] of spending[postingTime] ?? [])
+      write(description, amount, label);
     if (at.getUTCDate() === 12) {
-      await write("Bright Energy", "-86.4", "Utilities");
-      await write("Mobile plan", "-18", "Phone");
+      write("Bright Energy", "-86.4", "Utilities");
+      write("Mobile plan", "-18", "Phone");
     }
     if (day % 7 === 0) {
-      await write("Green Lane Market", `-${42 + (day % 19)}.65`, "Groceries");
-      await write("The Corner Kitchen", "-24.5", "Eating out");
-      await write("City transport", "-16.8", "Transport");
-      await write(
+      write("Green Lane Market", `-${42 + (day % 19)}.65`, "Groceries");
+      write("The Corner Kitchen", "-24.5", "Eating out");
+      write("City transport", "-16.8", "Transport");
+      write(
         day % 14 === 0 ? "Weekend cinema" : "Bookshop",
         "-12",
         day % 21 === 0 ? undefined : "Fun",
       );
     }
   }
+  await saveMissing(session, rows);
   for (const offset of [-1, 0]) {
     const month = new Date(seedDate);
     month.setUTCDate(1);
@@ -158,11 +167,48 @@ async function seed(session: PodSession, now: Date) {
       [
         { categoryId: category("Rent") as string, amount: parseMoney("GBP", "1100") },
         { categoryId: category("Groceries") as string, amount: parseMoney("GBP", "250") },
+        { categoryId: category("Travel") as string, amount: parseMoney("GBP", "450") },
       ],
       [],
     );
   }
   await alreadyDone(() => store.put(".sample-complete", "", "text/plain", { create: true }));
+}
+
+/** What the story's trips and plans cost, by day. Later days are not in the ledger yet. */
+function tripSpending(now: number): Record<string, [string, string, string][]> {
+  const { today, ghent } = storyDates(now);
+  return {
+    [addDays(ghent.start, -14)]: [["Example Rail · Ghent return", "-118", "Travel"]],
+    [ghent.start]: [
+      ["Canal House Rooms, Ghent", "-164", "Travel"],
+      ["Supper by the canal, Ghent", "-38.2", "Eating out"],
+    ],
+    [addDays(ghent.start, 1)]: [
+      ["Gravensteen castle, Ghent", "-22", "Fun"],
+      ["The Blue Bicycle, Ghent", "-14.6", "Eating out"],
+    ],
+    [addDays(today, -10)]: [["Little Lantern garden · Seeds and pots", "-27.45", "Fun"]],
+    [addDays(today, -6)]: [["Example Air · Lisbon return", "-136", "Travel"]],
+    [addDays(today, -3)]: [["Example Stays · Lisbon flat", "-330", "Travel"]],
+    [addDays(today, -2)]: [["Maya Quill · Lisbon flat share", "110", "Travel"]],
+  };
+}
+
+/** Add the sample transactions that are not stored yet, with one write for each month's file. */
+async function saveMissing(session: PodSession, rows: readonly Transaction[]) {
+  const store = storeOf(session);
+  const stored = new Set((await allTransactions(session)).map((row) => transactionKey(row.id)));
+  const missing = rows.filter((row) => !stored.has(transactionKey(row.id)));
+  for (const month of new Set(missing.map((row) => monthKey(row.postingTime)))) {
+    const shard = await store.read(`transactions/${month}.ttl`);
+    for (const row of missing) {
+      if (monthKey(row.postingTime) !== month) continue;
+      validateTransaction(row);
+      putTransaction(shard.document, row);
+    }
+    await store.write(shard.url, shard.document, shard.condition);
+  }
 }
 
 /** A create conflict is a completed deterministic write from an earlier attempt. */

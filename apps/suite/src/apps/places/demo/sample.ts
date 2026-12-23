@@ -1,105 +1,151 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 import type { TimelineImport } from "@jeswr/solid-places";
+import { addDays, storyDates } from "@/lib/demo-pod/story/facts";
+
+type SamplePlace = TimelineImport["places"][number];
+const HOME = { latitude: 48.2, longitude: -27.4 };
 /** Merewick is fictional; these Atlantic coordinates are illustrative, never a home address. */
-export function sampleWeek(): TimelineImport {
-  const places: TimelineImport["places"] = [
-    {
-      id: "demo-home",
-      data: {
-        name: "The little blue house",
-        address: "Merewick · fictional town",
-        latitude: 48.2,
-        longitude: -27.4,
-        category: "home",
-        saved: true,
-        notes: "A fictional home for this sample week.",
-      },
+const PLACES = {
+  home: {
+    id: "demo-home",
+    data: {
+      name: "The little blue house",
+      address: "Merewick · fictional town",
+      ...HOME,
+      category: "home",
+      saved: true,
+      notes: "Home. The spare key is with Dana.",
     },
-    {
-      id: "demo-cafe",
-      data: {
-        name: "Fern & Finch café",
-        address: "Market Square, Merewick · fictional",
-        latitude: 48.204,
-        longitude: -27.397,
-        category: "food",
-        saved: true,
-        notes: "Good coffee and a quiet window seat.",
-      },
+  },
+  cafe: {
+    id: "demo-cafe",
+    data: {
+      name: "Fern & Finch café",
+      address: "Market Square, Merewick · fictional",
+      latitude: 48.204,
+      longitude: -27.397,
+      category: "food",
+      saved: true,
+      notes: "Good coffee and a quiet window seat.",
     },
-    {
-      id: "demo-park",
-      data: {
-        name: "Willowbank gardens",
-        address: "Merewick · fictional",
-        latitude: 48.209,
-        longitude: -27.389,
-        category: "outdoors",
-        saved: false,
-      },
+  },
+  studio: {
+    id: "demo-studio",
+    data: {
+      name: "Northbank Studio",
+      address: "3 Quay Street, Merewick · fictional",
+      latitude: 48.207,
+      longitude: -27.401,
+      category: "work",
+      saved: true,
     },
-    {
-      id: "demo-library",
-      data: {
-        name: "Merewick library",
-        address: "Merewick · fictional",
-        latitude: 48.206,
-        longitude: -27.394,
-        category: "culture",
-        saved: true,
-      },
+  },
+  garden: {
+    id: "demo-garden",
+    data: {
+      name: "Little Lantern garden",
+      address: "Willowbank, Merewick · fictional",
+      latitude: 48.209,
+      longitude: -27.389,
+      category: "outdoors",
+      saved: true,
+      notes: "Volunteer mornings are on Saturdays. Bring gloves.",
     },
-  ];
+  },
+  library: {
+    id: "demo-library",
+    data: {
+      name: "Merewick library",
+      address: "Merewick · fictional",
+      latitude: 48.206,
+      longitude: -27.394,
+      category: "culture",
+      saved: true,
+    },
+  },
+  graslei: {
+    id: "demo-ghent-graslei",
+    data: {
+      name: "Graslei waterfront",
+      address: "Ghent, Belgium",
+      latitude: 51.0543,
+      longitude: 3.7205,
+      category: "outdoors",
+      saved: true,
+      notes: "Go back in the evening, when the lights come on.",
+    },
+  },
+  castle: {
+    id: "demo-ghent-castle",
+    data: {
+      name: "Gravensteen castle",
+      address: "Ghent, Belgium",
+      latitude: 51.0573,
+      longitude: 3.7208,
+      category: "culture",
+      saved: false,
+    },
+  },
+  waffles: {
+    id: "demo-ghent-waffles",
+    data: {
+      name: "The Blue Bicycle waffle bar",
+      address: "Ghent, Belgium · fictional",
+      latitude: 51.0551,
+      longitude: 3.7239,
+      category: "food",
+      saved: true,
+      notes: "Carol says these were the best of the trip.",
+    },
+  },
+} satisfies Record<string, SamplePlace>;
+
+/** A week in Merewick up to yesterday, and the long weekend in Ghent a few weeks earlier. */
+export function sampleWeek(now = Date.now()): TimelineImport {
+  const { today, ghent } = storyDates(now);
   const visits: TimelineImport["visits"] = [];
   const journeys: TimelineImport["journeys"] = [];
-  for (let day = 5; day <= 11; day++) {
-    const date = `2026-11-${String(day).padStart(2, "0")}`;
-    const destination = day % 2 === 0 ? places[2]! : places[1]!;
-    visits.push(
-      {
-        id: `demo-${day}-home`,
-        placeId: "demo-home",
-        data: {
-          startTime: new Date(`${date}T07:00:00Z`),
-          endTime: new Date(`${date}T09:00:00Z`),
-          source: "manual",
-        },
-      },
-      {
-        id: `demo-${day}-visit`,
-        placeId: destination.id,
-        data: {
-          startTime: new Date(`${date}T09:20:00Z`),
-          endTime: new Date(`${date}T10:15:00Z`),
-          source: "check-in",
-          confidence: 1,
-        },
-      },
-    );
-    journeys.push({
-      id: `demo-${day}-walk`,
+  const at = (day: string, time: string) => new Date(`${day}T${time}:00Z`);
+  const visit = (day: string, place: SamplePlace, from: string, to: string) =>
+    visits.push({
+      id: `demo-${day}-${place.id.slice(5)}-${from.slice(0, 2)}`,
+      placeId: place.id,
       data: {
-        startTime: new Date(`${date}T09:00:00Z`),
-        endTime: new Date(`${date}T09:20:00Z`),
-        startLatitude: 48.2,
-        startLongitude: -27.4,
+        startTime: at(day, from),
+        endTime: at(day, to),
+        source: place === PLACES.home ? "manual" : "check-in",
+        confidence: 1,
+      },
+    });
+  for (let offset = 7; offset >= 1; offset--) {
+    const day = addDays(today, -offset);
+    const weekday = new Date(`${day}T12:00:00Z`).getUTCDay();
+    const saturday = weekday === 6;
+    const destination = saturday ? PLACES.garden : weekday === 0 ? PLACES.cafe : PLACES.studio;
+    visit(day, PLACES.home, "07:00", "08:40");
+    visit(day, destination, "09:00", weekday === 0 ? "10:15" : saturday ? "12:30" : "17:30");
+    if (weekday === 3) visit(day, PLACES.library, "17:45", "18:45");
+    const cycling = saturday || weekday % 2 === 0;
+    journeys.push({
+      id: `demo-${day}-out`,
+      data: {
+        startTime: at(day, "08:40"),
+        endTime: at(day, "09:00"),
+        startLatitude: HOME.latitude,
+        startLongitude: HOME.longitude,
         endLatitude: destination.data.latitude,
         endLongitude: destination.data.longitude,
-        activityType: day % 2 === 0 ? "cycling" : "walking",
-        distance: day % 2 === 0 ? 1500 : 650,
+        activityType: cycling ? "cycling" : "walking",
+        distance: cycling ? 1500 : 850,
         source: "manual",
       },
     });
   }
-  visits.push({
-    id: "demo-library-visit",
-    placeId: "demo-library",
-    data: {
-      startTime: new Date("2026-11-11T11:00:00Z"),
-      endTime: new Date("2026-11-11T12:00:00Z"),
-      source: "manual",
-    },
-  });
-  return { places, visits, journeys, skipped: 0, traces: 0 };
+  visit(ghent.start, PLACES.graslei, "16:30", "18:00");
+  visit(addDays(ghent.start, 1), PLACES.castle, "10:00", "12:15");
+  visit(addDays(ghent.start, 1), PLACES.waffles, "12:40", "13:30");
+  visit(ghent.end, PLACES.graslei, "09:30", "10:30");
+  return { places: Object.values(PLACES), visits, journeys, skipped: 0, traces: 0 };
 }
