@@ -25,14 +25,14 @@ it("keeps a client title when Next commits the route's static title after it", a
   expect(document.title).toBe("Home · Tasks · Solid Suite");
 });
 
-it("reapplies the latest client title, and leaves title text changes alone", async () => {
+it("reapplies the latest client title, also when the title's text is changed in place", async () => {
   window.history.replaceState(null, "", "/docs/d/1");
   setDocumentTitle("Draft · Docs · Solid Suite");
   setDocumentTitle("Plan · Docs · Solid Suite");
-  // A write that bypasses the helper changes text, not elements: nothing is reapplied.
-  document.title = "Elsewhere";
+  // React does this on a full load: it writes the route's title into the existing element.
+  document.title = "Docs · Solid Suite";
   await observed();
-  expect(document.title).toBe("Elsewhere");
+  expect(document.title).toBe("Plan · Docs · Solid Suite");
   commitMetadataTitle("Document · Docs · Solid Suite");
   await observed();
   expect(document.title).toBe("Plan · Docs · Solid Suite");

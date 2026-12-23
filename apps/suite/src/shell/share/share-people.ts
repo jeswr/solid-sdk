@@ -78,5 +78,9 @@ export function useShareNames(
   }, [session, key]);
   return (webId) =>
     (names?.session === session ? names?.found.get(webId) : undefined) ??
+    // The account's own name is known even when its profile cannot be read.
+    (webId === session?.webId && session.displayName !== shortWebId(webId)
+      ? session.displayName
+      : undefined) ??
     contacts.find((person) => person.webId === webId)?.displayName;
 }

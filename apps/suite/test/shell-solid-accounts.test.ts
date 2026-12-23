@@ -889,6 +889,18 @@ describe("a session that cannot be checked at start-up", () => {
     expect((await bobFetch(`${f.roots.bob}x`)).status).toBe(200);
   });
 
+  it("does not wait for a check that can never run, as when sign-in cannot start here", async () => {
+    const f = fixture();
+    const shell = f.backend({
+      createManager: () => {
+        throw new TypeError("redirectUri requires HTTPS");
+      },
+    });
+    const { alice } = await reloaded();
+    await expect(shell.restoreAll()).rejects.toThrow("redirectUri requires HTTPS");
+    expect(shell.unverified(alice)).toBe(false);
+  });
+
   it("reports a refused grant as ended, not as unverified, and never tries it again", async () => {
     const { f, alice, bob, shell } = await reloaded();
     f.ops.alice.failRefresh("invalid_grant");

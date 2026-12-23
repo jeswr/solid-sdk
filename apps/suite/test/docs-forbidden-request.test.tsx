@@ -6,14 +6,16 @@ import { createElement, type ReactNode } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import {
   cleanup,
+  fireEvent,
   render,
   screen,
+  waitFor,
 } from "../../../packages/suite-ui/node_modules/@testing-library/react";
 import type { PodSession } from "../src/lib/session/pod-session";
 import { accessRequestProps } from "../src/shell/share";
 import { WacSharingAdapter } from "../src/shell/share/wac-adapter";
 
-const failure = vi.hoisted(() => ({ error: null as unknown }));
+const failure = vi.hoisted(() => ({ error: null as unknown, recover: vi.fn() }));
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn() }),
   useSearchParams: () => new URLSearchParams(),
@@ -23,7 +25,7 @@ vi.mock("@/components/interim-shell/suite-frame", () => ({
   SuiteFrame: ({ children }: { children: ReactNode }) => createElement("div", null, children),
 }));
 vi.mock("../src/apps/docs/hooks/use-document", () => ({
-  useDocument: () => ({ runtime: null, error: failure.error, recover: vi.fn() }),
+  useDocument: () => ({ runtime: null, error: failure.error, recover: failure.recover }),
 }));
 
 import { DocumentEditor } from "../src/apps/docs/components/document-editor";
@@ -75,4 +77,35 @@ it("builds request props with the session's credential-free fetch and the capabi
     grantPurpose: false,
     managerRole: false,
   });
+});
+
+const shared = "https://owner.example/docs/plan.ttl";
+const unauthorized = () => Object.assign(new Error("Unauthorized"), { status: 401 });
+function showShared(grantResource: (url: string) => Promise<{ revoke: () => void }>) {
+  failure.error = unauthorized();
+  render(
+    <CapabilityProvider capabilities={{}}>
+      <DocumentEditor session={{ ...session, grantResource } as PodSession} resource={shared} />
+    </CapabilityProvider>,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Open with your account" }));
+}
+
+it("opens a private document on another server once its reader agrees to send the account", async () => {
+  const grantResource = vi.fn(async () => ({ revoke: vi.fn() }));
+  showShared(grantResource);
+  expect(grantResource.mock.calls).toEqual([[shared], ["https://owner.example/docs/plan/"]]);
+  await waitFor(() => expect(failure.recover).toHaveBeenCalledOnce());
+});
+
+it("lets go of a half-made grant and stays on the page", async () => {
+  failure.recover.mockClear();
+  const revoke = vi.fn();
+  showShared(async (url) => {
+    if (url.endsWith("/")) throw new Error("refused");
+    return { revoke };
+  });
+  expect(await screen.findByRole("alert")).toBeTruthy();
+  expect(revoke).toHaveBeenCalledOnce();
+  expect(failure.recover).not.toHaveBeenCalled();
 });

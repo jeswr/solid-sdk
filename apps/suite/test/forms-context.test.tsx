@@ -13,7 +13,6 @@ import {
 import { sampleForms } from "../src/apps/forms/demo/sample";
 import { openDemoFormsStore } from "../src/apps/forms/lib/data/demo-store";
 import { createMemoryFormsStore } from "../src/apps/forms/lib/data/memory-store";
-import { formRuntime } from "../src/apps/forms/lib/runtime";
 import { FormsProvider, useForms, useFormsState } from "../src/apps/forms/state/forms-context";
 import type { PodSession } from "../src/lib/session/pod-session";
 
@@ -41,35 +40,18 @@ function Probe() {
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
-  formRuntime.current = null;
-  formRuntime.openStore = null;
 });
 describe("Forms session context", () => {
-  it("uses only the installed production runtime and host store for real sessions", async () => {
+  it("opens the session's own store and shows it once it is ready", async () => {
     const real = { ...demo, mode: "extension" } as unknown as PodSession;
-    formRuntime.current = {
-      compileForm: vi.fn(),
-      validate: vi.fn(),
-      build: vi.fn(),
-      parse: vi.fn(),
-      serialize: vi.fn(),
-      formToShapes: vi.fn(),
-    };
-    const incomplete = render(
-      <FormsProvider session={real} unavailable={<p>Unavailable</p>}>
-        <Probe />
-      </FormsProvider>,
-    );
-    expect(screen.getByText("Unavailable")).toBeTruthy();
-    incomplete.unmount();
-    formRuntime.openStore = vi.fn(async () => createMemoryFormsStore(root, sampleForms(root)));
+    const openStore = vi.fn(async () => createMemoryFormsStore(root, sampleForms(root)));
     render(
-      <FormsProvider session={real} unavailable={<p>Unavailable</p>}>
+      <FormsProvider session={real} openStore={openStore}>
         <Probe />
       </FormsProvider>,
     );
     await screen.findByText("Demo · ready · 2");
-    expect(formRuntime.openStore).toHaveBeenCalledWith(real, formRuntime.current);
+    expect(openStore).toHaveBeenCalledWith(real);
     expect(openDemoFormsStore).not.toHaveBeenCalled();
   });
   it("discards late opening failures after unmount", async () => {
@@ -80,10 +62,11 @@ describe("Forms session context", () => {
       }),
     );
     const view = render(
-      <FormsProvider session={demo} unavailable={<p>Unavailable</p>}>
+      <FormsProvider session={demo}>
         <Probe />
       </FormsProvider>,
     );
+    await waitFor(() => expect(openDemoFormsStore).toHaveBeenCalled(), { timeout: 10_000 });
     view.unmount();
     await act(async () => reject(new Error("offline")));
     expect(screen.queryByRole("alert")).toBeNull();
@@ -106,7 +89,7 @@ describe("Forms session context", () => {
       );
     }
     render(
-      <FormsProvider session={demo} store={store} unavailable={null}>
+      <FormsProvider session={demo} store={store}>
         <Save />
       </FormsProvider>,
     );
@@ -126,7 +109,7 @@ describe("Forms session context", () => {
   it("uses an injected store and subscribes to optimistic state", async () => {
     const store = createMemoryFormsStore(root, sampleForms(root));
     render(
-      <FormsProvider session={demo} store={store} unavailable={<p>Unavailable</p>}>
+      <FormsProvider session={demo} store={store}>
         <Probe />
       </FormsProvider>,
     );
@@ -138,7 +121,7 @@ describe("Forms session context", () => {
       createMemoryFormsStore(root, sampleForms(root)),
     );
     const view = render(
-      <FormsProvider session={demo} unavailable={<p>Unavailable</p>}>
+      <FormsProvider session={demo}>
         <Probe />
       </FormsProvider>,
     );
@@ -146,20 +129,22 @@ describe("Forms session context", () => {
     view.unmount();
     vi.mocked(openDemoFormsStore).mockRejectedValueOnce(new Error("offline"));
     render(
-      <FormsProvider session={demo} unavailable={<p>Unavailable</p>}>
+      <FormsProvider session={demo}>
         <Probe />
       </FormsProvider>,
     );
     await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("Couldn't open"));
   });
-  it("never substitutes demo data for a real session", () => {
-    const real = { ...demo, mode: "extension" } as unknown as PodSession;
+  it("never substitutes demo data when a real session's pod cannot be opened", async () => {
+    const fetch = vi.fn(async () => new Response(null, { status: 503 }));
+    const real = { ...demo, fetch, mode: "extension" } as unknown as PodSession;
     render(
-      <FormsProvider session={real} unavailable={<p>Runtime unavailable</p>}>
+      <FormsProvider session={real}>
         <Probe />
       </FormsProvider>,
     );
-    expect(screen.getByText("Runtime unavailable")).toBeTruthy();
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("Couldn't open"));
+    expect(fetch).toHaveBeenCalled();
     expect(openDemoFormsStore).not.toHaveBeenCalled();
   });
   it("discards late results after unmount", async () => {
@@ -170,11 +155,12 @@ describe("Forms session context", () => {
       }),
     );
     const view = render(
-      <FormsProvider session={demo} unavailable={<p>Unavailable</p>}>
+      <FormsProvider session={demo}>
         <Probe />
       </FormsProvider>,
     );
     expect(screen.getByRole("status").textContent).toContain("Opening");
+    await waitFor(() => expect(openDemoFormsStore).toHaveBeenCalled(), { timeout: 10_000 });
     view.unmount();
     await act(async () => resolve(createMemoryFormsStore(root, sampleForms(root))));
     expect(screen.queryByText("Demo · ready · 2")).toBeNull();

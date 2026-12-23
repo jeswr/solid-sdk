@@ -752,7 +752,7 @@ the existing provenance wrapper lazily when needed. `./mail/constants`, `./mail/
 `documentSlug`, `systemFolderSlug` and `attachmentPath` leave validation to their caller.
 The connector helpers keep rejecting blank/dot account or document keys; the suite keeps
 its looser legacy document/attachment validation and explicit system-key spelling.
-`folderSlug` maps exact system titles such as `Inbox` to `system:inbox`; a generic
+`folderSlug` maps exact system titles such as `Inbox` to `system%3Ainbox`; a generic
 `documentSlug("folders", "Inbox")` remains a custom document.
 
 Only address conversion is shared from MIME handling: the entire address is encoded in
@@ -783,7 +783,7 @@ also expose `bodyTruncated: true`. Plain MIME text still takes precedence and re
 (`format=raw`), later runs replay `users.history.list` from the persisted `historyId` (an expired
 id, HTTP 404, falls back to a full sync). Messages land in the pod-mail layout used by the Mail app
 (apps MAI-01), inside the connector container: `mail/<account>/messages/gmail-<messageId>.ttl` with the
-RFC 822 source beside it as `.eml`, `threads/gmail-<threadId>.ttl`, `folders/system:inbox.ttl` etc.
+RFC 822 source beside it as `.eml`, `threads/gmail-<threadId>.ttl`, `folders/system%3Ainbox.ttl` etc.
 for system labels and `folders/<label>.ttl` for user labels, attachments under
 `mail/attachments/<account>/`. Messages without INBOX, SENT, DRAFT or TRASH go to Archive; UNREAD
 clears `schema:dateRead`; SPAM and deleted messages are removed together with their source and

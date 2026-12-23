@@ -138,6 +138,7 @@ first; storage failures are harmless. Providers use monograms by default; host-s
   `boundary.storageEndpoints` names exact (or trailing-`/` prefix) paths on each verified storage's
   origin, for server APIs outside the pod folder; they share that storage's grant and stay out of
   `Identity.storages`. Use it only for endpoints of the server that hosts the storage.
+- `preemptive: true` sends credentials first, only to the account's own storage: use it for `WAC-Allow` (CSS pod roots are public).
 - `auth.fetch` and `auth.fetchFor` buffer bodies for replay after a 401; bodies over `maxReplayBodyBytes` (default
   16 MiB) reject with `ReplayBodyTooLargeError` (`maxBytes`) before sending. Streams are cancelled
   once past the limit, never buffered whole. A `Blob`/`File` body is replayed as it is and never

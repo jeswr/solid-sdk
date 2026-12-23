@@ -132,6 +132,21 @@ the limit has been read, so it is never held in memory whole; only bodies that a
 body is replayed as it is, without buffering or limit, so pass uploads as a `File` rather than
 raising the limit. Node agents keep the default.
 
+### Credentials on the first attempt
+
+By default every request goes out unauthenticated and is repeated with credentials after a 401. A
+publicly readable resource never answers 401, so its owner is answered as a visitor. Community Solid
+Server makes every pod root publicly readable, and its `WAC-Allow` then tells the owner they cannot
+write. `createPodAuth({ ..., preemptive: true })` (and the account manager, which passes it on) sends
+the credentials straight away to the account's own Solid-OIDC storage, which also saves a round trip
+per request. The set of URLs that can receive credentials does not change: resource grants, extra
+origins and other hosts still wait for their challenge. The storage's protocol is not known before its
+first challenge, so a storage that turns out to use UMA or LWS sees the DPoP-bound Solid-OIDC token on
+that first request, then answers with the challenge its own provider handles. Pre-emptive attempts use cached
+credentials and refresh grants only. When there is no usable session, when the storage answers 401, or
+when it redirects a GET or HEAD, the request runs again unauthenticated and follows the usual rules, so
+public resources still never prompt. The `challenge` event is not emitted for an attempt that succeeds.
+
 ### Background reads that must never sign in
 
 `auth.nonInteractiveFetch` is `auth.fetch` for code the user did not just ask to run, such as a

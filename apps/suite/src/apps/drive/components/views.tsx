@@ -12,7 +12,8 @@ import { Alert, AlertDescription, Button, FileTypeIcon, IconButton } from "@jesw
 import { OnlineGate } from "@jeswr/suite-ui/sync";
 import { Clock, FolderOpen, HardDrive, Search, Star, Trash2, Users } from "lucide-react";
 import { notFound, useRouter, useSearchParams } from "next/navigation";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type ComponentProps, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { OpenSharedLink, sharedLinkGrant } from "@/components/open-shared-link";
 import { decodeRef, InvalidRefError } from "@/lib/refs";
 import { useHiddenSharedItems } from "@/lib/shared/hidden";
 import { AppHeading } from "@/shell/app-frame";
@@ -34,7 +35,12 @@ import type { TrashEntry } from "../lib/operations/trash-index";
 import { isWorkbookAddress } from "../lib/preview/workbook";
 import { withInboxShares } from "../lib/sharing/inbox-rows";
 import { formatSize } from "../lib/view/view";
-import { ForeignPreviewScope, useDrive, useFolder } from "../state/drive-context";
+import {
+  ForeignPreviewScope,
+  useDrive,
+  useFolder,
+  useForeignConsent,
+} from "../state/drive-context";
 import { useDriveListingFocus } from "../state/listing-focus";
 import { pruneDeleted } from "../state/prefs";
 import { withHydratedMetadata } from "../state/resource";
@@ -67,6 +73,7 @@ export function FolderView({ url }: { url?: string }) {
   // "private" for the very items that were shared with you, so that listing has no column.
   const ownFolder = !folder || isOwnStorage(folder, session.storageUrl);
   const listing = useFolder(folder);
+  const consent = useForeignConsent();
   const isRoot = folder === driveRoot;
   const recordOpen = useRecordSharedOpen();
   useEffect(() => {
@@ -80,6 +87,11 @@ export function FolderView({ url }: { url?: string }) {
   ) {
     notFound();
   }
+  const grant =
+    folder && listing.status === "error"
+      ? sharedLinkGrant(session, folder, listing.error)
+      : undefined;
+  if (folder && grant) return <PrivateItem grant={grant} url={folder} onGranted={consent} />;
   return (
     <>
       {folder && driveRoot && !isRoot ? <Breadcrumbs folder={folder} /> : null}
@@ -486,8 +498,32 @@ export function PreviewRouteView() {
   );
 }
 
+/** Another person's private file or folder, before the reader agrees to open it as themselves. */
+function PrivateItem({
+  grant,
+  url,
+  onGranted,
+}: {
+  grant: ComponentProps<typeof OpenSharedLink>["grant"];
+  url: string;
+  onGranted: () => void;
+}) {
+  return (
+    <div className="drv-state">
+      <AppHeading>This item is private</AppHeading>
+      <OpenSharedLink
+        grant={grant}
+        addresses={[url]}
+        kind={url.endsWith("/") ? "folder" : "file"}
+        onGranted={onGranted}
+      />
+    </div>
+  );
+}
+
 function ResolvedPreviewRouteView({ url }: { url: string }) {
-  const { client } = useDrive();
+  const { client, session } = useDrive();
+  const consent = useForeignConsent();
   const [result, setResult] = useState<{
     url: string;
     client: DriveClient;
@@ -512,6 +548,9 @@ function ResolvedPreviewRouteView({ url }: { url: string }) {
   if (error instanceof DriveError && (error.status === 404 || error.status === 410)) notFound();
   if (current && !current.item) {
     const status = error instanceof DriveError ? error.status : undefined;
+    const retry = () => setAttempt((value) => value + 1);
+    const grant = sharedLinkGrant(session, url, error);
+    if (grant) return <PrivateItem grant={grant} url={url} onGranted={consent} />;
     return (
       <div className="drv-state" role="alert">
         <AppHeading>
@@ -528,7 +567,7 @@ function ResolvedPreviewRouteView({ url }: { url: string }) {
               ? "Request access from the owner, then retry."
               : "The storage didn't respond. Try again."}
         </p>
-        <Button variant="outline" onClick={() => setAttempt((value) => value + 1)}>
+        <Button variant="outline" onClick={retry}>
           Retry
         </Button>
       </div>

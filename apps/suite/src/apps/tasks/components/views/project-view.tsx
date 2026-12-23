@@ -12,6 +12,7 @@ import {
 import { Inbox, ListTodo } from "lucide-react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useEffect } from "react";
+import { OpenSharedLink, sharedLinkGrant } from "@/components/open-shared-link";
 import { useRoutePathname } from "@/lib/route-params";
 import { setDocumentTitle } from "../../../../shell/lib/document-title";
 import { useConnectionState } from "../../../../shell/sync/connection-state";
@@ -53,6 +54,10 @@ export function ProjectView({
   const url = inbox ? tasks.inboxUrl : projectUrl;
   const project = tasks.projects.find((project) => project.url === url);
   const load = url ? tasks.tasks[url] : undefined;
+  const grant =
+    url && load?.status === "error"
+      ? sharedLinkGrant(tasks.groupSession, url, load.error)
+      : undefined;
   const title = inbox
     ? "Inbox"
     : (project?.tracker.title ??
@@ -179,6 +184,14 @@ export function ProjectView({
                 if (url) void tasks.cache.retryProject(url);
               }}
             >
+              {url && grant && (
+                <OpenSharedLink
+                  grant={grant}
+                  addresses={[url, url.replace(/\.ttl$/, "/")]}
+                  kind="project"
+                  onGranted={() => void tasks.cache.retryProject(url)}
+                />
+              )}
               {classifyError(load.error) === "forbidden" && url && (
                 <ProjectForbidden url={url} title={title} />
               )}

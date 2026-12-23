@@ -55,12 +55,6 @@ function SessionGate({ children }: { children: ReactNode }) {
         <FormsProvider
           key={`${state.session.mode}:${state.session.webId}:${state.session.storageUrl}`}
           session={state.session}
-          unavailable={
-            <EmptyState
-              title="Forms is getting ready for your pod"
-              body="The SHACL runtime connection is still being built. Explore Forms with a demo account for now."
-            />
-          }
         >
           <Fragment key={visit}>{children}</Fragment>
         </FormsProvider>

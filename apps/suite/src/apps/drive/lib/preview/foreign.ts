@@ -25,11 +25,16 @@ function demoAware(session: PreviewSession, http: typeof fetch): typeof fetch {
       : http(input, init);
 }
 
-/** Reads for a previewed resource: the session inside the storage, credential-free elsewhere. */
+/**
+ * Reads for a previewed resource: the session inside the storage, credential-free elsewhere.
+ * `granted` is a folder outside it that the reader agreed to open with their account.
+ */
 export function foreignPreviewFetch(
   session: PreviewSession & { fetch: typeof fetch },
+  granted?: string,
 ): typeof fetch {
-  return demoAware(session, podScopedFetch(session.fetch, session.storageUrl));
+  const { fetch: signedIn, storageUrl } = session;
+  return demoAware(session, podScopedFetch(signedIn, granted ? [storageUrl, granted] : storageUrl));
 }
 
 /**

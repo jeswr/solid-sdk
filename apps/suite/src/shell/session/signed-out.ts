@@ -7,7 +7,7 @@ import type { SuiteAccount } from "./types";
  * sign-out waits for anything: a closed tab cannot undo it, and other tabs hear of it at once
  * through the `storage` event. Public account details only, as in the account list itself.
  */
-export const SIGNED_OUT_KEY = "suite.auth.signed-out.v1";
+export const SIGNED_OUT_KEY = "suite.accounts.signing-out.v1";
 
 /** The accounts in a stored value of SIGNED_OUT_KEY; none when it is unset or malformed. */
 export const parseSignedOut = (value: string | null): SuiteAccount[] =>

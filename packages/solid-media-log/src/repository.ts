@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 import { checkOwnerOnly } from "@jeswr/pod-access";
+import { ensurePrivateContainerAccess } from "@jeswr/pod-access/roles";
 import { createTypeIndex, type TypeHint, type TypeIndex } from "@jeswr/pod-type-index";
 import {
   createPodClient,
@@ -134,6 +135,12 @@ export function mediaRepository(
   storage: StorageClient,
   index: TypeIndex | undefined,
   verifyPrivate: VerifyPrivate,
+  /**
+   * Make a media folder this repository has just created, and which is still empty, its owner's
+   * alone. Without it a folder is only created under a root that is already private, which rules
+   * out pods whose front page is public, as Community Solid Server's is.
+   */
+  seal?: (url: string) => Promise<boolean>,
 ): MediaRepository {
   const pending = new WeakMap<object, { url: string; attempted: MediaEntry }>();
   const conventional = new URL("media/", storage.root).href;
@@ -203,8 +210,8 @@ export function mediaRepository(
         } catch (error) {
           if (!(error instanceof StorageError) || error.code !== "not-found") throw error;
           signal.throwIfAborted();
-          // A private root must be established before bootstrapping a destination.
-          if (!(await isPrivate(storage.root, signal))) {
+          // Without a seal, a private root must be established before bootstrapping a destination.
+          if (!seal && !(await isPrivate(storage.root, signal))) {
             initialising = undefined;
             return { container: conventional, present: false };
           }
@@ -215,6 +222,12 @@ export function mediaRepository(
                 signal,
               )
             ).url;
+            // A refusal leaves an empty folder, and every save verifies the folder again.
+            if (seal)
+              await interrupted(
+                seal(container).catch(() => false),
+                signal,
+              );
           } catch (conflict) {
             if (!(conflict instanceof StorageError) || conflict.code !== "conflict") throw conflict;
             const head = await interrupted(storage.head(conventional, { signal }), signal);
@@ -629,5 +642,21 @@ export async function createMediaRepository(options: {
   } catch (error) {
     if (!(error instanceof StorageError) || error.code !== "scope") throw error;
   }
-  return mediaRepository(storage, index, verify);
+  const seal =
+    options.knownSolid || storage.protocol !== "solid"
+      ? undefined
+      : async (url: string) =>
+          (
+            await ensurePrivateContainerAccess(
+              {
+                fetch: options.fetch,
+                storageUrl: options.storage,
+                webId: options.webId,
+                mode: "solid",
+              },
+              url,
+              { created: true, storage },
+            )
+          ).private;
+  return mediaRepository(storage, index, verify, seal);
 }

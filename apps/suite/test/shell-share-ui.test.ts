@@ -18,6 +18,8 @@ const axe = requireUi(
 
 import { MAX_PURPOSE_LENGTH } from "@jeswr/pod-access/requests-solid";
 import { Toaster } from "@jeswr/suite-ui";
+import { SessionContext } from "../src/lib/session/shell-pod-session";
+import type { PodSession } from "../src/lib/session/types";
 import { MemorySharingAdapter } from "../src/shell/share/memory-adapter";
 import { RequestAccess } from "../src/shell/share/request-access";
 import { ShareDialog, type ShareDialogProps } from "../src/shell/share/share-dialog";
@@ -93,6 +95,67 @@ async function selectRawPerson() {
   fireEvent.keyDown(picker, { key: "Enter" });
   fireEvent.click(screen.getByRole("button", { name: "Add" }));
 }
+it("names people from their public profiles, and always shows whose account it is", async () => {
+  // Access rules hold only Account IDs, so on a real server the dialog listed bare addresses.
+  const root = "https://pod.example/ash/";
+  const profile = `${root}profile/card`;
+  const ash = `${profile}#me`;
+  const publicFetch = vi.fn(async (input: RequestInfo | URL) =>
+    String(input) === "https://pod.example/bo/profile/card"
+      ? new Response('<#me> <http://xmlns.com/foaf/0.1/name> "Bo Lind".', {
+          headers: { "content-type": "text/turtle" },
+        })
+      : new Response(null, { status: 404 }),
+  );
+  const session = {
+    mode: "solid",
+    webId: ash,
+    displayName: "Ash Reed",
+    storageUrl: root,
+    fetch: vi.fn(),
+    publicFetch,
+    subscribe: () => () => {},
+  } as unknown as PodSession;
+  const adapter = new MemorySharingAdapter(
+    {
+      ...initial,
+      people: [
+        { webId: ash, role: "owner" },
+        { webId: "https://pod.example/bo/profile/card#me", role: "viewer" },
+        { webId: "https://pod.example/unknown/profile/card#me", role: "viewer" },
+      ],
+    },
+    0,
+  );
+  render(
+    h(
+      SessionContext,
+      {
+        value: {
+          status: "ready",
+          session,
+          extension: { status: "absent" },
+          connectExtension: async () => {},
+        } as never,
+      },
+      h(ShareDialog, { ...defaults(adapter), selfWebId: ash }),
+    ),
+  );
+  await loaded();
+  const bo = await screen.findByRole("listitem", { name: "Bo Lind" });
+  expect(within(bo).getByText("pod.example/bo")).toBeTruthy();
+  expect(within(bo).getByRole("combobox", { name: "Role for Bo Lind" })).toBeTruthy();
+  expect(screen.getByRole("listitem", { name: "Ash Reed (you)" })).toBeTruthy();
+  expect(
+    screen.getByRole("listitem", { name: "https://pod.example/unknown/profile/card#me" }),
+  ).toBeTruthy();
+  // The account's credentials are for its own contacts, never for another person's profile.
+  for (const [input] of vi.mocked(session.fetch).mock.calls) {
+    const url = input instanceof Request ? input.url : String(input);
+    expect(url.startsWith(root)).toBe(true);
+    expect(url).not.toContain("/bo/");
+  }
+});
 it("does not show an unconfirmed grant and locks the confirmed list after forbidden writes", async () => {
   const adapter = new MemorySharingAdapter(initial, 0);
   const pending = deferred<void>();
