@@ -17,7 +17,9 @@ To change the model, change it in Concord, pull the release, then run
 From the release and `codegen/codegen.config.json`, `@jeswr/federation-codegen` generates
 `src/generated/`; the byte-for-byte regeneration test covers all artifacts. Do not
 edit generated files. The package ships the release's ontology and shapes in `codegen/concord/`, in
-place of the former `legacy.ttl` and `legacy.shacl.ttl`.
+place of the former `legacy.ttl` and `legacy.shacl.ttl`, and `codegen/shapes.ttl`, which has the
+former shapes' stricter rules: links are addresses, never blank nodes, and months and days are
+`xsd:integer`. The parser follows those.
 
 The identity sector models people and claims, not inactivity plans, so
 this package has its own profile. It reuses Dublin Core creator/created/modified, schema.org

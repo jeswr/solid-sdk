@@ -21,6 +21,7 @@
   "files": [
     "dist",
     "codegen/concord",
+    "codegen/shapes.ttl",
     "README.md",
     "SKILL.md"
   ],

@@ -22,7 +22,8 @@ The model is a release of the Written documents ontology made in
 and pinned in `codegen/concord.json` through
 [`@jeswr/concord-models`](../../tools/concord-models/README.md). It defines the `pod-docs`
 terms and says which terms of Dublin Core, PROV, the Web Annotation vocabulary, schema.org and RDF
-Schema go with them, and in what form.
+Schema go with them, and in what form. It replaces the earlier draft in
+`apps/pod-docs/vocab/pod-docs.ttl`, which nothing reads.
 To change the model, change it in Concord, pull the release, then run
 `pnpm run codegen --update-lock`. Never edit `codegen/concord/` or `codegen/shapes.ttl`.
 

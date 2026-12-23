@@ -121,7 +121,7 @@ discover connector metric directories.
   time, value and UCUM-unit violations, and it accepts `buildObservation` output. The
   gap is filed as tracker inbox note `personal-connectors-codegen-node-composition`
   under the codegen epic sst-ild; drop the composition file once the generator admits it.
-  The exported shapes now have the names Concord gives them, such as
+  The exported class shapes now have the names Concord gives them, such as
   `https://jeswr.org/ns/profiles/health/shapes#ObservationShape`, in place of those under
   `https://jeswr.org/ns/sectors/health/import-shapes#`.
 
