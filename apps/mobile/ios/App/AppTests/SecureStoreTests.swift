@@ -1,6 +1,7 @@
 // AUTHORED-BY GPT-5.6 Codex
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 import Capacitor
 import Foundation
 import CryptoKit
@@ -129,15 +130,17 @@ final class SecureStoreNavigationObserverTests: XCTestCase {
         XCTAssertEqual(webView.url, second)
         XCTAssertFalse(cancellation.isCurrent(ticket), "URL-only observation misses reloads")
 
-        // Same-document URL changes do not start loading, but also invalidate outstanding reads.
+        // sst-5rq8: a page that moves within itself is the same document and keeps its own reads.
+        // Cancelling them made a signed-in person look signed out.
         ticket = cancellation.ticket(key: "a")
         webView.evaluateJavaScript("history.pushState(null, '', '#next'); 0;") { _, error in
             XCTAssertNil(error)
         }
         let changed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-            !cancellation.isCurrent(ticket)
+            webView.url?.fragment == "next"
         }, object: nil)
         wait(for: [changed], timeout: 10)
+        XCTAssertTrue(cancellation.isCurrent(ticket), "In-page moves must not cancel the page's reads")
 
         XCTAssertNotNil(observer)
         observer = nil

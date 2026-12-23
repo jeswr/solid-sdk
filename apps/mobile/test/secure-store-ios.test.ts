@@ -152,7 +152,8 @@ describe("iOS secure store guardrails", () => {
       /DispatchQueue\.main\.async \{\s+(?:\/\/[^\n]*\s+)*cancellation\.deliver\(ticket, result\)/,
     );
     expect(plugin).toContain("store.teardown()");
-    expect(plugin).toContain("webView.observe(\\.url, options: [.new])");
+    // In-page moves change the URL but not the document (sst-5rq8).
+    expect(plugin).not.toContain("webView.observe(\\.url");
     expect(plugin).toContain("webView.observe(\\.isLoading, options: [.new])");
     expect(plugin).toContain("if change.newValue == true { navigated() }");
     const proxy = plugin.slice(plugin.indexOf("final class SecureStoreNavigationGuard:"));

@@ -1,6 +1,7 @@
 // AUTHORED-BY GPT-5.6 Codex
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 import Foundation
 import Capacitor
 import LocalAuthentication
@@ -294,16 +295,15 @@ final class SecureStoreNavigationGuard: NSObject, WKNavigationDelegate {
     }
 }
 
-/// Adds early cancellation alongside the definitive commit hook. URL changes cover navigation,
-/// redirects and history changes; loading covers reloads whose URL stays identical.
-/// Cancellation is deliberately conservative and starts before commit. The callback invalidates
-/// tickets synchronously, then enqueues prompt cleanup without waiting for the storage queue.
+/// Adds early cancellation alongside the definitive commit hook, when a load or reload starts.
+/// It never watches the URL: a page that moves within itself (the app's router, or tidying the
+/// address after sign-in) is still the same document, and cancelling its own read of the saved
+/// sign-in showed the person an ended session (sst-5rq8). The callback invalidates tickets
+/// synchronously, then enqueues prompt cleanup without waiting for the storage queue.
 final class SecureStoreNavigationObserver {
-    private let urlObservation: NSKeyValueObservation
     private let loadingObservation: NSKeyValueObservation
 
     init(webView: WKWebView, navigated: @escaping () -> Void) {
-        urlObservation = webView.observe(\.url, options: [.new]) { _, _ in navigated() }
         loadingObservation = webView.observe(\.isLoading, options: [.new]) { _, change in
             if change.newValue == true { navigated() }
         }

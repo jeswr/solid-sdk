@@ -403,12 +403,18 @@ export function quoteAndroidShell(value: string): string {
  * `cancelled` is shown to the person as an ended session (sst-5rq8), so none may fail.
  */
 export function checkEarlyReads(
-  rounds: readonly { answered?: number; failures?: readonly string[]; drawnAfter?: number | null }[],
+  rounds: readonly {
+    answered?: number;
+    failures?: readonly string[];
+    drawnAfter?: number | null;
+  }[],
 ): string[] {
   if (rounds.length === 0) return ["No early-read rounds ran"];
   return rounds.flatMap(({ answered, failures, drawnAfter }, round) => [
     ...(answered ? [] : [`Round ${round}: no read was answered`]),
     ...(typeof drawnAfter === "number" ? [] : [`Round ${round}: the page was never drawn`]),
-    ...(failures ?? ["no failure list"]).map((failure) => `Round ${round}: read failed: ${failure}`),
+    ...(failures ?? ["no failure list"]).map(
+      (failure) => `Round ${round}: read failed: ${failure}`,
+    ),
   ]);
 }

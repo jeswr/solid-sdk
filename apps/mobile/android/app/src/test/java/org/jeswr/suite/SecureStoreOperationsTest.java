@@ -1,5 +1,6 @@
 // AUTHORED-BY GPT-5.6 Codex
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 package org.jeswr.suite;
 
 import static org.junit.Assert.*;
@@ -142,6 +143,48 @@ public class SecureStoreOperationsTest {
         assertEquals(List.of("secret:1"), replacement.events);
         assertEquals(1, crypto.opens);
         assertEquals("cancelled", assertThrows(SecureStoreException.class, () -> operations.takeReadTicket("read", "a")).code);
+    }
+
+    /** sst-5rq8: the page-started signal is posted, so a new page may already be reading. */
+    @Test public void aNewPagesOwnReadSurvivesItsLatePageStartedSignal() {
+        operations.foreground(true);
+        operations.navigation(); operations.document();
+        Result outgoing = admitRead("old", "a");
+        operations.document();
+        Result own = admitRead("new", "a");
+        operations.navigation();
+        dispatch.run(); serial.run(); main.run();
+        assertEquals(List.of("cancelled"), outgoing.events);
+        prompts.get(0).callback.success("authorized"); serial.run(); main.run();
+        assertEquals(List.of("secret:1"), own.events); assertEquals(1, prompts.size());
+        // The late signal was used up: the next page change cancels as usual, in either order.
+        Result next = admitRead("next", "a"); dispatch.run(); serial.run(); main.run();
+        operations.navigation(); main.run();
+        assertEquals(List.of("cancelled"), next.events); assertEquals(1, prompts.get(1).cancels);
+    }
+
+    @Test public void aNewPagesReadsSurviveWhenItsPageStartedSignalComesFirst() {
+        operations.foreground(true);
+        for (int page = 0; page < 3; page++) {
+            Result outgoing = admitRead("read", "a");
+            operations.navigation(); operations.document();
+            int before = prompts.size();
+            Result own = admitRead("read", "a");
+            dispatch.run(); serial.run(); main.run();
+            assertEquals(List.of("cancelled"), outgoing.events);
+            prompts.get(before).callback.success("authorized"); serial.run(); main.run();
+            assertEquals(List.of("secret:1"), own.events);
+        }
+    }
+
+    @Test public void aNewDocumentsFirstMessageCancelsAReadStartedAfterPageStarted() {
+        // Older WebViews report page started before the old page is gone; it may read once more.
+        operations.foreground(true);
+        operations.navigation();
+        Result outgoing = admitRead("read", "a"); dispatch.run(); serial.run(); main.run();
+        operations.document(); main.run();
+        prompts.get(0).callback.success("late"); serial.run(); main.run();
+        assertEquals(List.of("cancelled"), outgoing.events); assertEquals(0, crypto.opens);
     }
 
     @Test public void missingOrMismatchedAdmissionRejectsBeforeCryptoOrPrompt() {

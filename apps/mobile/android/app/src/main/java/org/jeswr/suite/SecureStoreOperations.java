@@ -1,5 +1,6 @@
 // AUTHORED-BY GPT-5.6 Codex
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 package org.jeswr.suite;
 
 import java.util.ArrayDeque;
@@ -48,6 +49,8 @@ final class SecureStoreOperations {
     private boolean foreground;
     private long nextId;
     private long generation;
+    /** Which of a new document's two signals has arrived without the other. */
+    private boolean started, spoke;
     private final Map<String, Long> keyGenerations = new HashMap<>();
     private final Map<String, ArrayDeque<Ticket>> admittedReads = new HashMap<>();
     private Operation pending;
@@ -58,7 +61,21 @@ final class SecureStoreOperations {
 
     synchronized void foreground(boolean active) { foreground = active; if (!active) cancel(); }
     synchronized boolean foreground() { return foreground; }
-    synchronized void navigation() { cancel(); }
+    /**
+     * A new main-frame document sent its first message, so every earlier read belongs to another
+     * document. The page-started signal for the same document may come before or after this.
+     */
+    synchronized void document() {
+        cancel();
+        if (started) started = false;
+        else spoke = true;
+    }
+    /** WebView reported a new main-frame page: cancel the old page's reads, never the new one's. */
+    synchronized void navigation() {
+        if (spoke) { spoke = false; return; } // Its first message already cancelled them.
+        cancel();
+        started = true;
+    }
     synchronized void remove(String key) {
         keyGenerations.put(key, keyGenerations.getOrDefault(key, 0L) + 1);
         if (pending != null && pending.read.key.equals(key)) cancelPending();
