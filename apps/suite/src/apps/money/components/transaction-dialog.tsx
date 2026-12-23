@@ -14,7 +14,6 @@ import {
   addTransaction,
   categorised,
   createTransfer,
-  type DeletedTransaction,
   deleteTransaction,
   restoreTransaction,
   updateTransaction,
@@ -26,11 +25,13 @@ import {
   amountText,
   CategorySelect,
   date,
-  decimal,
   FormErrors,
   Modal,
   MoneySelect,
+  positiveDecimal,
 } from "./money-forms";
+import { TransferDialog } from "./transfer-dialog";
+import { useUndoable } from "./undoable";
 
 export type EntryKind = "out" | "in" | "transfer";
 const KINDS: readonly { id: EntryKind; label: string }[] = [
@@ -41,10 +42,7 @@ const KINDS: readonly { id: EntryKind; label: string }[] = [
 const schema = z
   .object({
     kind: z.enum(["out", "in", "transfer"]),
-    amount: decimal.refine(
-      (value) => !value.startsWith("-") && Number(value) > 0,
-      "Enter an amount above zero",
-    ),
+    amount: positiveDecimal,
     description: z.string().trim(),
     category: z.string(),
     account: z.string().min(1, "Choose an account"),
@@ -114,6 +112,7 @@ export function TransactionDialog({
     reset,
     formState: { errors, isSubmitting },
   } = useForm<Entry>({ resolver: zodResolver(schema) });
+  const undoable = useUndoable();
   const latest = useRef(money);
   latest.current = money;
   const accountId = account?.id;
@@ -152,48 +151,18 @@ export function TransactionDialog({
     );
     setValue("category", match?.category ?? "");
   };
+  // Mounted afresh each time, so it holds both sides as they were when it was opened.
   if (transaction && isTransfer(transaction))
-    return (
-      <Modal
-        open={open}
-        onOpenChange={onOpenChange}
-        title="Transfer"
-        description="Both sides of a transfer belong together, so it can't be edited yet."
-      >
-        <TransferSummary transaction={transaction} />
-        <Button onClick={() => onOpenChange(false)}>Done</Button>
-      </Modal>
-    );
-  const remove = async (row: Transaction) => {
+    return open ? <TransferDialog transaction={transaction} onOpenChange={onOpenChange} /> : null;
+  const remove = (row: Transaction) => {
     const others = (rows: Transaction[]) => rows.filter((other) => other.id !== row.id);
-    const result: { deleted?: DeletedTransaction | undefined } = {};
-    const gone = await money.mutate(
-      async () => {
-        result.deleted = await deleteTransaction(money.session, row);
-      },
-      (snapshot) => ({ ...snapshot, transactions: others(snapshot.transactions) }),
-    );
-    if (!gone) return;
-    const { deleted } = result;
-    toast.success(`Deleted “${titleOf(row)}”`, {
-      duration: 8000,
-      // Nothing to bring back when it was already gone.
-      ...(deleted
-        ? {
-            action: {
-              label: "Undo",
-              // The same record comes back, so a link to it works again.
-              onClick: () =>
-                void latest.current.mutate(
-                  () => restoreTransaction(latest.current.session, deleted),
-                  (snapshot) => ({
-                    ...snapshot,
-                    transactions: [...others(snapshot.transactions), row],
-                  }),
-                ),
-            },
-          }
-        : {}),
+    return undoable({
+      message: `Deleted “${titleOf(row)}”`,
+      write: () => deleteTransaction(money.session, row),
+      after: (rows) => others(rows),
+      // The same record comes back, so a link to it works again.
+      undo: (deleted) => restoreTransaction(money.session, deleted),
+      before: (rows) => [...others(rows), row],
     });
   };
   const submit = async (input: Entry) => {
@@ -213,7 +182,7 @@ export function TransactionDialog({
       const to = others.find((row) => row.id === input.to);
       if (!chosen || !to) return setError("to", { message: "Choose where it went" });
       saved = await money.mutate(() =>
-        createTransfer(money.session, key, chosen, to, input.date, input.amount),
+        createTransfer(money.session, key, chosen, to, input.date, input.amount, input.note),
       );
     } else {
       const value = {
@@ -368,12 +337,10 @@ export function TransactionDialog({
             <Input id={`${id}-date`} aria-describedby={errorId} type="date" {...register("date")} />
           </label>
         </div>
-        {kind !== "transfer" && (
-          <label htmlFor={`${id}-note`}>
-            Note (optional)
-            <Input id={`${id}-note`} {...register("note")} />
-          </label>
-        )}
+        <label htmlFor={`${id}-note`}>
+          Note (optional)
+          <Input id={`${id}-note`} {...register("note")} />
+        </label>
         <FormErrors errors={errors} id={errorId} />
         <div className="mon-entry-actions">
           <Button
@@ -414,18 +381,6 @@ export function TransactionDialog({
         </div>
       </form>
     </Modal>
-  );
-}
-
-function TransferSummary({ transaction }: { transaction: Transaction }) {
-  const { accounts } = useMoney();
-  const name = (id: string | undefined) =>
-    accounts.find((row) => row.id === id)?.label ?? "Another account";
-  return (
-    <p>
-      {amountText(transaction.amount.replace("-", ""), transaction.currency)} from{" "}
-      {name(transaction.debitAccount)} to {name(transaction.creditAccount)}.
-    </p>
   );
 }
 

@@ -430,7 +430,9 @@ test("Music keeps a playlist", async ({ page }) => {
   await expect(page.getByText("Digging songs").first()).toBeVisible();
 });
 
-test("Health keeps a diary entry, a goal and a dose, and Insights reads them", async ({ page }) => {
+test("Health keeps a diary entry, a goal, a dose and a corrected reading, and Insights reads them", async ({
+  page,
+}) => {
   await page.goto("/health/diary");
   await button(page, "Log meal").click();
   const sheet = page.getByRole("dialog");
@@ -448,14 +450,37 @@ test("Health keeps a diary entry, a goal and a dose, and Insights reads them", a
   await page.goto("/health/medications");
   await button(page, "Add medication").click();
   await sheet.getByLabel("Name", { exact: true }).fill("Vitamin C");
-  await sheet.getByRole("button", { name: /^(Save|Add)/ }).click();
+  // Due from the first minute of the day, so there is a dose to answer whenever this runs.
+  await sheet.getByLabel("Reminder time", { exact: true }).fill("00:00");
+  await sheet.getByRole("button", { name: "Add another time" }).click();
+  await expect(sheet.getByLabel("Reminder time 2")).toHaveValue("12:00");
+  await sheet.getByRole("button", { name: "Save record" }).click();
   await expect(sheet).toBeHidden();
   await button(page, /Vitamin C/).click();
-  await sheet.getByRole("button", { name: /as taken/ }).click();
+  await expect(sheet.getByText(/Every day at .+ and .+/)).toBeVisible();
+  await sheet
+    .getByRole("button", { name: /as taken/ })
+    .last()
+    .click();
   await expect(sheet.getByText(/^Taken/).first()).toBeVisible();
   await reload(page);
   await button(page, /Vitamin C/).click();
   await expect(sheet.getByText(/^Taken/).first()).toBeVisible();
+  await expect(sheet.getByText(/Every day at .+ and .+/)).toBeVisible();
+
+  await page.goto("/health/m/weight");
+  await button(page, "Add weight").click();
+  await sheet.getByLabel("Value", { exact: true }).fill("71");
+  await sheet.getByRole("button", { name: "Save measurement" }).click();
+  await expect(sheet).toBeHidden();
+  await button(page, /^Actions for 71 kg/).click();
+  await page.getByRole("menuitem", { name: "Edit" }).click();
+  await sheet.getByLabel("Value", { exact: true }).fill("72.5");
+  await sheet.getByRole("button", { name: "Save measurement" }).click();
+  await expect(sheet).toBeHidden();
+  await reload(page);
+  await expect(button(page, /^Actions for 72.5 kg/)).toBeVisible();
+  await expect(button(page, /^Actions for 71 kg/)).toHaveCount(0);
 
   const writes: string[] = [];
   page.on("request", (request) => {

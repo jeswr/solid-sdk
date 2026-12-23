@@ -44,9 +44,11 @@ class RecordFields extends RecordDetails {
     );
   }
 }
+type ScheduleKey = "startTime" | "repeatFrequency" | "scheduleTimezone";
 /**
- * The schedule as a resource of its own (schema:Schedule), a part of the medication record, whose
- * dcterms:modified is when the days doses fall on last changed.
+ * One time of day a medication is due, as a schema:Schedule that is part of its record and can be
+ * read alone: a medication with several times has one for each. On the first, dcterms:modified is
+ * when the days doses fall on, or how many there are, last changed.
  */
 class ScheduleFields extends TermWrapper {
   get types(): Set<string> {
@@ -57,6 +59,12 @@ class ScheduleFields extends TermWrapper {
       NamedNodeFrom.string,
     );
   }
+  text(key: ScheduleKey): string | undefined {
+    return OptionalFrom.subjectPredicate(this, `${NS.SCHEMA}${key}`, LiteralAs.string);
+  }
+  setText(key: ScheduleKey, value: string | undefined): void {
+    OptionalAs.object(this, `${NS.SCHEMA}${key}`, value, LiteralFrom.string);
+  }
   get modified(): Date | undefined {
     return OptionalFrom.subjectPredicate(this, `${NS.DCT}modified`, LiteralAs.date);
   }
@@ -64,7 +72,8 @@ class ScheduleFields extends TermWrapper {
     OptionalAs.object(this, `${NS.DCT}modified`, value, LiteralFrom.dateTime);
   }
 }
-const scheduleIri = (iri: string) => `${iri}-schedule`;
+/** The address of the first schedule, and of the ones after it. */
+const scheduleIri = (iri: string, index = 0) => `${iri}-schedule${index ? `-${index + 1}` : ""}`;
 export type ClinicalKind = Exclude<RecordKind, "records">;
 export interface ClinicalRecord {
   id: string;
@@ -79,7 +88,8 @@ export interface ClinicalRecord {
   frequency: "daily" | "weekly" | "none" | "other";
   /** The stored repeat itself, such as "P2D", when `frequency` is "other". */
   repeat?: string | undefined;
-  time: string;
+  /** The times of day it is due, as HH:MM: at least one, sorted, none twice. */
+  times: string[];
   timeZone: string;
   /** The last day of a medication that has a known end; empty while it goes on. */
   endDate?: string | undefined;
@@ -89,8 +99,68 @@ export interface ClinicalRecord {
 }
 export type RecordDraft = Pick<
   ClinicalRecord,
-  "name" | "note" | "dose" | "date" | "endDate" | "frequency" | "time" | "timeZone"
+  "name" | "note" | "dose" | "date" | "endDate" | "frequency" | "times" | "timeZone"
 >;
+/** How many times a day the form offers; one stored elsewhere with more keeps them. */
+export const MAX_TIMES = 6;
+/** What a draft's times are stored as. As needed has no use for more than the first. */
+export function timesOf({ frequency, times }: Pick<RecordDraft, "frequency" | "times">): string[] {
+  const sorted = [...new Set(times)].sort();
+  return frequency === "none" ? sorted.slice(0, 1) : sorted;
+}
+type Repeating = Record<ScheduleKey, string | undefined>;
+/**
+ * The times a record is due at, and its repeat. The record's own fields describe the first of its
+ * schedules. An app that only knows those may have changed them since, and then no schedule matches
+ * and the record's own win. A schedule that repeats differently from the record is one Health can't
+ * follow yet: `mixed` says so, so that no dose is quietly left out.
+ */
+function storedTimes(own: Repeating, schedules: readonly Repeating[]) {
+  const timed = schedules.filter(({ startTime }) => startTime !== undefined);
+  const alike = timed.filter(
+    (schedule) =>
+      schedule.repeatFrequency === own.repeatFrequency &&
+      schedule.scheduleTimezone === own.scheduleTimezone,
+  );
+  const agrees =
+    own.startTime === undefined
+      ? alike.length > 0
+      : alike.some(({ startTime }) => startTime === own.startTime);
+  if (!agrees) return { times: [own.startTime ?? "08:00"], mixed: false };
+  return {
+    times: [...new Set(alike.map(({ startTime }) => startTime as string))].sort(),
+    mixed: alike.length < timed.length,
+  };
+}
+const DAY_MINUTES = 24 * 60;
+const clockText = (minutes: number) =>
+  [Math.floor(minutes / 60), minutes % 60].map((part) => String(part).padStart(2, "0")).join(":");
+/**
+ * A time to offer beside the others: the middle of the longest wait between two of them on one
+ * day, or else of the night, so 08:00 is joined by 20:00 and those two by 14:00.
+ */
+export function anotherTime(times: readonly string[]): string {
+  const minutes = times
+    .filter((time) => /^\d\d:\d\d$/.test(time))
+    .map((time) => Number(time.slice(0, 2)) * 60 + Number(time.slice(3)))
+    .sort((a, b) => a - b);
+  const first = minutes[0];
+  if (first === undefined) return "08:00";
+  const waits = minutes.map((from, index) => ({
+    from,
+    length: (minutes[index + 1] ?? first + DAY_MINUTES) - from,
+  }));
+  const night = waits.pop() as (typeof waits)[number];
+  const { from, length } = waits
+    .filter((wait) => wait.length >= 120)
+    .reduce((best, wait) => (wait.length > best.length ? wait : best), { ...night, length: 0 });
+  // A quarter of an hour is as exact as a suggestion needs to be.
+  return clockText(
+    length
+      ? Math.floor((from + length / 2) / 15) * 15
+      : Math.floor(night.from + night.length / 2) % DAY_MINUTES,
+  );
+}
 /** Gregorian record dates are independent of the medication scheduler's horizon. */
 export function isRecordDate(date: string): boolean {
   if (!/^(?!0000)\d{4}-\d{2}-\d{2}$/.test(date)) return false;
@@ -106,24 +176,29 @@ export function scheduleFor(id: string, input: RecordDraft): MedicationSchedule 
   if (input.frequency === "none" || input.frequency === "other")
     return { ...base, kind: "as-needed" };
   if (input.frequency === "weekly")
-    return { ...base, kind: "interval", everyDays: 7, times: [input.time] };
-  return { ...base, kind: "daily", times: [input.time] };
+    return { ...base, kind: "interval", everyDays: 7, times: input.times };
+  return { ...base, kind: "daily", times: input.times };
 }
 const FREQUENCIES = { P1D: "daily", P1W: "weekly" } as const;
+const REPEATS = { daily: "P1D", weekly: "P1W", none: "", other: undefined } as const;
 const frequencyOf = (repeat: string): ClinicalRecord["frequency"] =>
   Object.hasOwn(FREQUENCIES, repeat)
     ? FREQUENCIES[repeat as keyof typeof FREQUENCIES]
     : repeat
       ? "other"
       : "none";
-/** When the schedule last changed, once `next` replaces `previous`. A new time of day isn't one. */
+/**
+ * When the schedule last changed, once `next` replaces `previous`. Moving a dose to another time of
+ * day isn't a change; one more or one fewer a day is.
+ */
 export function scheduleChange(
-  previous: Pick<ClinicalRecord, "frequency" | "date" | "scheduleChanged">,
-  next: Pick<ClinicalRecord, "frequency" | "date">,
+  previous: Pick<ClinicalRecord, "frequency" | "date" | "times" | "scheduleChanged">,
+  next: Pick<ClinicalRecord, "frequency" | "date" | "times">,
   now: Date,
 ): Date | undefined {
   const same =
     previous.frequency === next.frequency &&
+    previous.times.length === next.times.length &&
     // A weekly medication falls on the weekday it started.
     (next.frequency !== "weekly" || previous.date === next.date);
   return same ? previous.scheduleChanged : now;
@@ -131,12 +206,23 @@ export function scheduleChange(
 function describe(iri: string, document: HealthDocument) {
   const fields = new RecordFields(iri, document, DataFactory);
   const repeat = fields.text("repeatFrequency") ?? "";
-  const frequency = frequencyOf(repeat);
+  const schedules = [...fields.parts]
+    .map((part) => new ScheduleFields(part, document, DataFactory))
+    .filter((part) => part.types.has(`${NS.SCHEMA}Schedule`));
+  const repeating = (source: { text(key: ScheduleKey): string | undefined }): Repeating => ({
+    startTime: source.text("startTime"),
+    repeatFrequency: source.text("repeatFrequency"),
+    scheduleTimezone: source.text("scheduleTimezone"),
+  });
+  const { times, mixed } = storedTimes(repeating(fields), schedules.map(repeating));
+  const frequency = mixed ? "other" : frequencyOf(repeat);
   const changed = new ScheduleFields(scheduleIri(iri), document, DataFactory).modified;
   return {
     fields,
     repeat,
     frequency,
+    times,
+    schedules: schedules.map(({ value }) => value),
     date: fields.text("startDate") ?? "",
     scheduleChanged: changed && Number.isFinite(changed.getTime()) ? changed : undefined,
     reminders: [...fields.reminders].flatMap((reminder) => {
@@ -157,7 +243,7 @@ export async function loadRecords(
     const path = entry.value.split("#")[0] as string;
     // A record named after another document is that document's to describe.
     const { document, etag } = path === source.url ? source : await store.read(path);
-    const { fields, repeat, frequency, date, scheduleChanged, reminders } = describe(
+    const { fields, repeat, frequency, date, times, scheduleChanged, reminders } = describe(
       entry.value,
       document,
     );
@@ -173,7 +259,7 @@ export async function loadRecords(
       endDate: fields.text("endDate") ?? "",
       frequency,
       ...(frequency === "other" ? { repeat } : {}),
-      time: fields.text("startTime") ?? "08:00",
+      times,
       timeZone: fields.text("scheduleTimezone") ?? "UTC",
       ...(scheduleChanged ? { scheduleChanged } : {}),
       reminders: reminders.map(({ at }) => at),
@@ -186,17 +272,19 @@ export async function saveRecord(
   owner: string,
   kind: ClinicalKind,
   id: string,
-  input: RecordDraft,
+  draft: RecordDraft,
   condition: Precondition,
   now: Date,
   subject?: string,
 ) {
+  const input = { ...draft, times: timesOf(draft) };
   if (subject === undefined && !/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(id))
     throw new TypeError("Invalid record ID");
   if (!input.name.trim()) throw new TypeError("Enter a name");
   if (!isRecordDate(input.date)) throw new TypeError("Choose a valid date");
   if (input.endDate && (!isRecordDate(input.endDate) || input.endDate < input.date))
     throw new TypeError("Choose an end date on or after the start date");
+  if (!input.times.length) throw new TypeError("Enter a time");
   const iri = subject ?? `${store.base}${kind}/${id}.ttl#it`;
   const path = iri.split("#")[0] as string;
   const start = new Date(now);
@@ -238,22 +326,41 @@ export async function saveRecord(
         })),
   });
   const fields = new RecordFields(iri, document, DataFactory);
-  if (kind === "medications" && !("create" in condition)) {
-    const changed = scheduleChange(previous, input, now);
+  if (kind === "medications" && !kept) {
+    const changed = "create" in condition ? undefined : scheduleChange(previous, input, now);
+    // One time needs no schedule of its own: the record's own fields say it all.
+    const due = input.times.length > 1 ? input.times : [];
+    const stored = previous.schedules;
+    for (const part of new Set([...stored, ...due.map((_, index) => scheduleIri(iri, index))])) {
+      const time = due.find((_, index) => scheduleIri(iri, index) === part);
+      const schedule = new ScheduleFields(part, document, DataFactory);
+      schedule.setText("startTime", time);
+      schedule.setText("repeatFrequency", time && REPEATS[input.frequency]);
+      schedule.setText("scheduleTimezone", time && input.timeZone);
+      if (time) {
+        schedule.types.add(`${NS.SCHEMA}Schedule`);
+        fields.parts.add(part);
+      } else if (part !== scheduleIri(iri)) {
+        schedule.types.delete(`${NS.SCHEMA}Schedule`);
+        fields.parts.delete(part);
+      }
+    }
+    // The first one stays without a time, to say when the schedule changed.
+    const first = new ScheduleFields(scheduleIri(iri), document, DataFactory);
     if (changed) {
-      const schedule = new ScheduleFields(scheduleIri(iri), document, DataFactory);
-      schedule.types.add(`${NS.SCHEMA}Schedule`);
-      schedule.modified = changed;
+      first.types.add(`${NS.SCHEMA}Schedule`);
+      first.modified = changed;
       fields.parts.add(scheduleIri(iri));
+    } else if (!due.length && !first.modified) {
+      first.types.delete(`${NS.SCHEMA}Schedule`);
+      fields.parts.delete(scheduleIri(iri));
     }
   }
   for (const [key, value] of Object.entries({
     text: input.dose,
     startDate: input.date,
-    repeatFrequency: { daily: "P1D", weekly: "P1W", none: "", other: previous.repeat }[
-      input.frequency
-    ],
-    startTime: input.time,
+    repeatFrequency: kept ? previous.repeat : (REPEATS[input.frequency] as string),
+    ...(kept ? {} : { startTime: input.times[0] as string }),
     scheduleTimezone: input.timeZone,
   }))
     fields.setText(key, value);

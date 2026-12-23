@@ -93,7 +93,7 @@ const DRAFT: RecordDraft = {
   dose: "1 tablet",
   date: "2026-11-01",
   frequency: "daily",
-  time: "08:00",
+  times: ["08:00"],
   timeZone: "UTC",
 };
 /** A day's doses that are already due, in the medication's own zone. */
@@ -679,7 +679,7 @@ describe("clinical records and reminders", () => {
       note: "",
       date: "",
       frequency: "none",
-      time: "08:00",
+      times: ["08:00"],
       timeZone: "UTC",
     });
     expect(legacy.reminders).toHaveLength(2);

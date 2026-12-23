@@ -143,6 +143,10 @@ export function Modal({
 export const decimal = z
   .string()
   .regex(/^-?(?:0|[1-9]\d*)(?:\.\d+)?$/, "Enter a decimal amount, such as 12.50");
+export const positiveDecimal = decimal.refine(
+  (value) => !value.startsWith("-") && Number(value) > 0,
+  "Enter an amount above zero",
+);
 export const date = z
   .string()
   .regex(/^\d{4}-\d{2}-\d{2}$/, "Choose a date")

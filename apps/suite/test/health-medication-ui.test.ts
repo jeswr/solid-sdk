@@ -38,7 +38,7 @@ const draft = (partial: Partial<RecordDraft> = {}): RecordDraft => ({
   note: "",
   date: "2026-01-01",
   // Due from the first minute of the day, so it is never "later" whenever this runs.
-  time: "00:00",
+  times: ["00:00"],
   timeZone: localZone(),
   frequency: "daily",
   ...partial,
@@ -447,4 +447,86 @@ it("won't log a meal again from a form with unsaved changes", async () => {
   await fill("#hlt-diary-tags", "breakfast");
   await click(button("Log this meal again now"));
   expect(onRepeat).toHaveBeenCalledOnce();
+});
+
+it("takes several reminder times, and refuses the same one twice", async () => {
+  const { store, session } = await setup();
+  const view = await mount(
+    h(HealthProvider, { session, children: h(RecordsView, { kind: "medications" }) }),
+  );
+  await eventually(() => button("Add medication", view.host));
+  await click(button("Add medication", view.host));
+  await fill("#hlt-record-name", "Example pill");
+  const labels = () =>
+    [...document.querySelectorAll('[role="dialog"] input[type="time"]')].map((input) =>
+      input.getAttribute("aria-label"),
+    );
+  expect(labels()).toEqual([null]);
+  await click(button("Add another time"));
+  expect(labels()).toEqual(["Reminder time 1", "Reminder time 2"]);
+  const second = document.querySelector<HTMLInputElement>("#hlt-time-2");
+  expect(second?.value).toBe("20:00");
+  expect(document.activeElement).toBe(second);
+  await fill("#hlt-time-2", "08:00");
+  await submit();
+  await eventually(() =>
+    expect(document.querySelector("#hlt-time-2-error")?.textContent).toContain(
+      "is already in the list",
+    ),
+  );
+  expect(await loadRecords(store, "medications")).toEqual([]);
+  await fill("#hlt-time-2", "21:00");
+  await eventually(() => expect(document.querySelector("#hlt-time-2-error")?.textContent).toBe(""));
+  for (let more = 0; more < 4; more++) await click(button("Add another time"));
+  // Six is as many as the form offers.
+  expect(() => button("Add another time")).toThrow();
+  for (let extra = 6; extra > 2; extra--) await click(button(`Remove reminder time ${extra}`));
+  expect(document.activeElement).toBe(button("Add another time"));
+  await submit();
+  await eventually(() => expect(document.querySelector('[role="dialog"]')).toBeNull());
+  expect(await loadRecords(store, "medications")).toMatchObject([{ times: ["08:00", "21:00"] }]);
+  const clock = (time: string) =>
+    new Date(`2001-01-01T${time}:00`).toLocaleTimeString(undefined, {
+      hour: "numeric",
+      minute: "2-digit",
+    });
+  await eventually(() =>
+    expect(view.host.textContent).toContain(`Every day at ${clock("08:00")} and ${clock("21:00")}`),
+  );
+});
+
+it("tells two doses of one medicine on the same day apart by their times", async () => {
+  const { store, session, add } = await setup();
+  await add("medications", "pill", { times: ["00:00", "00:01"] });
+  await add("medications", "other", { name: "Other pill" });
+  const clock = (minute: number) =>
+    new Date(shift(new Date(), 0).getTime() + minute * 60_000).toLocaleTimeString(undefined, {
+      hour: "numeric",
+      minute: "2-digit",
+    });
+  const view = await mount(h(HealthProvider, { session, children: h(MedicationToday) }));
+  await eventually(() => button(`Skip Example pill, ${clock(1)}`, view.host));
+  // Due once today, so its name is enough.
+  button("Taken Other pill", view.host);
+  await click(button(`Taken Example pill, ${clock(1)}`, view.host));
+  await eventually(() => button(`Undo Example pill, ${clock(1)}`, view.host));
+  button(`Taken Example pill, ${clock(0)}`, view.host);
+  await eventually(async () =>
+    expect(await loadDoses(store, doseRange(new Date()))).toMatchObject([
+      { scheduledAt: new Date(shift(new Date(), 0).getTime() + 60_000) },
+    ]),
+  );
+  await view.unmount?.();
+  const records = await mount(
+    h(HealthProvider, { session, children: h(RecordsView, { kind: "medications" }) }),
+  );
+  await eventually(() => button("Example pill", records.host));
+  await click(button("Example pill", records.host));
+  const today = new Date().toLocaleDateString(undefined, {
+    weekday: "short",
+    day: "numeric",
+    month: "short",
+  });
+  await eventually(() => button(`Undo ${today}, ${clock(1)}`));
+  button(`Mark as taken, ${today}, ${clock(0)}`);
 });

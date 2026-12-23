@@ -44,7 +44,7 @@ function record(partial: Partial<ClinicalRecord>): ClinicalRecord {
     dose: "",
     date: "2026-10-01",
     frequency: "none",
-    time: "08:00",
+    times: ["08:00"],
     timeZone: "UTC",
     reminders: [],
     ...partial,
@@ -71,7 +71,7 @@ describe("toFhirRecords", () => {
       ],
       [
         record({ name: "Daily pill", dose: "5 mg", frequency: "daily" }),
-        record({ name: "Weekly shot", frequency: "weekly", time: "18:30", timeZone: " " }),
+        record({ name: "Weekly shot", frequency: "weekly", times: ["18:30"], timeZone: " " }),
         record({ name: "Spray", frequency: "none", dose: "  " }),
         record({ name: "Undated", date: "" }),
       ],
@@ -215,7 +215,7 @@ describe("exportHealth", () => {
       dose: "1 tablet",
       note: "",
       date: "2026-10-01",
-      time: "08:00",
+      times: ["08:00"],
       timeZone: "UTC",
       frequency: "daily",
     };

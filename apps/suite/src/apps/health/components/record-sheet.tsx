@@ -2,18 +2,22 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { Button, Input, Textarea } from "@jeswr/suite-ui";
-import { useState } from "react";
+import { Button, IconButton, Input, Textarea } from "@jeswr/suite-ui";
+import { X } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
 import {
+  anotherTime,
   type ClinicalKind,
   type ClinicalRecord,
   canDelete,
   isRecordDate,
+  MAX_TIMES,
   type RecordDraft,
 } from "../lib/data/records";
 import { diaryDay, localZone } from "../lib/diary-time";
+import { clockLabel } from "../lib/format";
 import { useHealth } from "../state/health-context";
 import { HealthSheet, useFinish } from "./health-sheet";
 
@@ -40,7 +44,18 @@ export const recordSchema = (kind: ClinicalKind) =>
         .refine((date) => !date || isRecordDate(date), "Choose a valid date")
         .optional(),
       frequency: z.enum(["daily", "weekly", "none", "other"]),
-      time: z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/, "Enter a valid time"),
+      times: z
+        .array(z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/, "Enter a valid time"))
+        .min(1)
+        .superRefine((times, context) => {
+          for (const [index, time] of times.entries())
+            if (times.indexOf(time) !== index)
+              context.addIssue({
+                code: "custom",
+                path: [index],
+                message: `${clockLabel(time)} is already in the list. Choose another time, or remove this one.`,
+              });
+        }),
       timeZone: z.string().min(1),
     })
     .refine(({ date, endDate }) => !endDate || endDate >= date, {
@@ -75,13 +90,26 @@ export function RecordSheet({
       date: diaryDay(new Date()),
       endDate: "",
       frequency: kind === "medications" ? "daily" : "none",
-      time: "08:00",
+      times: ["08:00"],
       timeZone: localZone(),
       note: "",
     },
   });
   const frequency = form.watch("frequency");
   const timeZone = form.watch("timeZone");
+  const times = form.watch("times");
+  const setTimes = (next: string[]) =>
+    form.setValue("times", next, {
+      shouldDirty: true,
+      shouldValidate: form.formState.isSubmitted,
+    });
+  // Adding or removing a time leaves focus on what comes next, not on a button that has gone.
+  const focusNext = useRef("");
+  // biome-ignore lint/correctness/useExhaustiveDependencies: runs once the list has been redrawn
+  useEffect(() => {
+    document.getElementById(focusNext.current)?.focus();
+    focusNext.current = "";
+  }, [times.length]);
   const fieldError = (name: keyof RecordDraft) => form.formState.errors[name]?.message;
   const described = (name: keyof RecordDraft, id: string) => ({
     ...form.register(name),
@@ -89,6 +117,8 @@ export function RecordSheet({
     "aria-describedby": `${id}-error`,
   });
   const elsewhere = timeZone !== localZone();
+  const place = elsewhere ? ` (${zoneName(timeZone)})` : "";
+  const timeId = (index: number) => (index ? `hlt-time-${index + 1}` : "hlt-time");
   return (
     <HealthSheet
       title={`${record ? "Edit" : "Add"} ${SINGULAR[kind]}`}
@@ -143,12 +173,62 @@ export function RecordSheet({
             {(frequency === "daily" || frequency === "weekly") && (
               <>
                 <label htmlFor="hlt-time">
-                  Reminder time{elsewhere ? ` (${zoneName(timeZone)})` : ""}
+                  {times.length > 1 ? "Reminder times" : "Reminder time"}
+                  {place}
                 </label>
-                <Input id="hlt-time" type="time" {...described("time", "hlt-time")} />
-                <p id="hlt-time-error" role="alert">
-                  {fieldError("time")}
-                </p>
+                {times.map((time, index) => {
+                  const id = timeId(index);
+                  const problem = form.formState.errors.times?.[index]?.message;
+                  return (
+                    // biome-ignore lint/suspicious/noArrayIndexKey: a time has no identity but its place
+                    <div key={index}>
+                      <div className="hlt-time-row">
+                        <Input
+                          id={id}
+                          type="time"
+                          value={time}
+                          {...(times.length > 1
+                            ? { "aria-label": `Reminder time ${index + 1}${place}` }
+                            : {})}
+                          aria-invalid={!!problem}
+                          aria-describedby={`${id}-error`}
+                          onChange={({ target }) =>
+                            setTimes(times.map((was, at) => (at === index ? target.value : was)))
+                          }
+                        />
+                        {times.length > 1 && (
+                          <IconButton
+                            type="button"
+                            variant="ghost"
+                            label={`Remove reminder time ${index + 1}`}
+                            onClick={() => {
+                              focusNext.current = "hlt-add-time";
+                              setTimes(times.filter((_, at) => at !== index));
+                            }}
+                          >
+                            <X size={16} aria-hidden="true" />
+                          </IconButton>
+                        )}
+                      </div>
+                      <p id={`${id}-error`} role="alert">
+                        {problem}
+                      </p>
+                    </div>
+                  );
+                })}
+                {times.length < MAX_TIMES && (
+                  <button
+                    id="hlt-add-time"
+                    type="button"
+                    className="hlt-text-button"
+                    onClick={() => {
+                      focusNext.current = timeId(times.length);
+                      setTimes([...times, anotherTime(times)]);
+                    }}
+                  >
+                    Add another time
+                  </button>
+                )}
                 {elsewhere && (
                   <p className="hlt-muted hlt-small">
                     This medication keeps {zoneName(timeZone)} time.{" "}

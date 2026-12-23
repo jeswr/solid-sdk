@@ -21,7 +21,7 @@ import {
 } from "@jeswr/solid-money";
 import { Container } from "@solid/object";
 import { DataFactory } from "n3";
-import { conditionalHeaders, MoneyIoError, type MoneyStore } from "../model";
+import { MoneyIoError, type MoneyStore, takeTransaction } from "../model";
 import { parseMoney } from "../reports";
 import type { AccountSummary } from "./accounts";
 import { loadCategories, resolveCategory } from "./categories";
@@ -35,9 +35,12 @@ export const READ_ONLY_TRANSACTION =
 function assertWritable(row: Transaction) {
   if (!isTransactionWritable(row)) throw new Error(READ_ONLY_TRANSACTION);
 }
-/** Shown for any change to one leg of a transfer, including an older producer's standalone node. */
+/** Shown when an ordinary edit or delete reaches one side of a transfer. */
 export const TRANSFER_LEGS_TOGETHER =
-  "Transfer legs must be changed together. Editing transfers is not supported yet.";
+  "This is one side of a transfer, and both sides have to change together. Close it, then open the transfer again.";
+/** Shown for an older producer's standalone transfer: nothing says where its other side is. */
+export const TRANSFER_WITHOUT_ACCOUNTS =
+  "This transfer doesn't say which accounts it was between, so Money can't change it.";
 /** True when the stored node is typed as a transfer, with or without readable account links. */
 export function isStoredTransfer(document: MoneyDocument, id: string): boolean {
   return document.node(id).types.has(V.transferClass);
@@ -50,7 +53,7 @@ function assertStoredWritable(document: MoneyDocument, id: string) {
     // what refused it instead (int6 money F2).
     const row = document.transactions().find((value) => value.id === id);
     if (isStoredTransfer(document, id) && !row?.unreadableLinks?.length)
-      throw new Error(TRANSFER_LEGS_TOGETHER, { cause });
+      throw new Error(TRANSFER_WITHOUT_ACCOUNTS, { cause });
     throw new Error(READ_ONLY_TRANSACTION, { cause });
   }
 }
@@ -228,7 +231,8 @@ export async function updateTransaction(
   );
   return value;
 }
-function sameTransaction(left: Transaction, right: Transaction) {
+/** Whether two readings of a record hold the same values. */
+export function sameTransaction(left: Transaction, right: Transaction) {
   // Ledger rows also carry presentation fields such as runningBalance. Compare persisted fields only.
   return (
     [
@@ -247,38 +251,30 @@ function sameTransaction(left: Transaction, right: Transaction) {
   ).every((key) => left[key] === right[key]);
 }
 /**
- * Reuse the model's RDF deletion, pinned to the document version whose transaction we checked.
- * Returns what it removed; nothing when the transaction was already gone.
+ * Deletes the transaction from the document version whose record we checked. Returns what it
+ * removed, also when the answer was lost and only a second look shows that it is gone: a 412
+ * can't tell our own delete from someone else's, and restoring refuses if the ID was reused.
+ * Nothing is returned when the transaction was already gone before.
  */
 async function deleteAtVersion(
   client: MoneyClient,
   row: Transaction,
   loaded: Awaited<ReturnType<MoneyStore["read"]>>,
 ): Promise<MoneyDocument | undefined> {
-  let removed: MoneyDocument | undefined;
+  const store = storeOf(client);
+  const removed = new MoneyDocument();
   await reconcileMutation(
     loaded,
     (value) => !value.document.transactions().some((current) => current.id === row.id),
     async () => {
       if (!loaded.document.transactions().some((value) => sameTransaction(value, row)))
         throw new MoneyIoError(412);
-      const headers = conditionalHeaders(loaded.condition);
-      const store = storeOf(client, (input, init) =>
-        client.fetch(
-          input,
-          init?.method === "PUT"
-            ? {
-                ...init,
-                headers: { ...Object.fromEntries(new Headers(init.headers)), ...headers },
-              }
-            : init,
-        ),
-      );
-      removed = await store.deleteTransaction(transactionKey(row.id), row.postingTime);
+      takeTransaction(loaded.document, row.id, removed);
+      await store.write(loaded.url, loaded.document, loaded.condition);
     },
-    () => storeOf(client).read(loaded.url),
+    () => store.read(loaded.url),
   );
-  return removed;
+  return removed.dataset.size ? removed : undefined;
 }
 const TRANSFERS_IN_SELECTION =
   "Transfer legs must be changed together. Exclude transfers from your selection.";
@@ -345,7 +341,11 @@ export async function bulkCategorise(
   }
   return saved;
 }
-/** A deleted transaction as it was stored, with everything other apps had added to it. */
+/** Records deleted from one document as they were stored, with all other apps had added. */
+export interface DeletedRecords {
+  readonly rows: readonly Transaction[];
+  readonly turtle: string;
+}
 export interface DeletedTransaction {
   readonly row: Transaction;
   readonly turtle: string;
@@ -355,60 +355,107 @@ export async function deleteTransaction(
   client: MoneyClient,
   row: Transaction,
 ): Promise<DeletedTransaction | undefined> {
-  const loaded = await storeOf(client).read(row.id.slice(0, row.id.indexOf("#")));
+  const loaded = await storeOf(client).read(documentOf(row.id));
   const current = loaded.document.transactions().find((value) => value.id === row.id);
-  // An unreadable derivedFrom is left out of the listed record: check every stored value, so
-  // a row of an unfinished import cannot be deleted because its link was ambiguous.
-  if (current)
-    for (const derivedFrom of loaded.document.linkIris(current.id, "derivedFrom"))
-      await assertImportDeletionAllowed(client, derivedFrom);
+  if (current?.debitAccount || current?.creditAccount) throw new Error(TRANSFER_LEGS_TOGETHER);
+  if (isStoredTransfer(loaded.document, row.id)) throw new Error(TRANSFER_WITHOUT_ACCOUNTS);
+  if (current) await assertStatementsImported(client, loaded.document, current.id);
   const removed = await deleteAtVersion(client, row, loaded);
   return current && removed ? { row: current, turtle: await serialiseMoney(removed) } : undefined;
+}
+/**
+ * An unreadable derivedFrom is left out of the listed record: check every stored value, so
+ * a row of an unfinished import cannot be deleted because its link was ambiguous.
+ */
+export async function assertStatementsImported(
+  client: MoneyClient,
+  document: MoneyDocument,
+  id: string,
+) {
+  for (const derivedFrom of document.linkIris(id, "derivedFrom"))
+    await assertImportDeletionAllowed(client, derivedFrom);
 }
 /** Shown when a deleted transaction's ID now belongs to something else. */
 export const TRANSACTION_REPLACED =
   "Something else has been saved in this transaction's place, so it can't be brought back.";
+/** Shown when a deletion that spanned two months is only half undone. */
+export const PARTLY_RESTORED =
+  "One side of this transfer is back, but the other isn't yet. Try again to bring it back too.";
 /** Puts a deleted transaction back exactly as it was stored, under the same ID. */
-export async function restoreTransaction(
+export const restoreTransaction = (
   client: MoneyClient,
   { row, turtle }: DeletedTransaction,
+): Promise<void> => restoreRecords(client, [{ rows: [row], turtle }]);
+/**
+ * Puts deleted records back, one write for each document. Nothing is written unless all of them
+ * can come back, and a second try skips the documents that are done.
+ */
+export async function restoreRecords(
+  client: MoneyClient,
+  parts: readonly DeletedRecords[],
 ): Promise<void> {
   const store = storeOf(client);
-  const url = row.id.slice(0, row.id.indexOf("#"));
-  // Parsing gives its blank nodes labels of their own, so they can't meet others in the month.
-  const { dataset } = await parseMoneyDocument(turtle, url);
-  const stored = [...dataset];
-  const isBack = (document: MoneyDocument) =>
-    document.listTransactions().items.some((value) => sameTransaction(value, row)) &&
-    stored.every(
-      (quad) =>
-        quad.subject.termType === "BlankNode" ||
-        quad.object.termType === "BlankNode" ||
-        document.dataset.has(quad),
-    );
-  const loaded = await store.read(url);
-  await reconcileMutation(
-    loaded,
-    (value) => isBack(value.document),
-    async () => {
-      const { document } = loaded;
-      // A move keeps the key, so look in every month. An older layout can leave the ID in use as
-      // another record's amount, which is no reuse of it.
-      if (
-        [...document.node(row.id).types].some((type) => type !== V.amountClass) ||
-        (await allTransactions(client)).some(
-          (value) => transactionKey(value.id) === transactionKey(row.id),
+  const writes: (() => Promise<void>)[] = [];
+  for (const { rows, turtle } of parts) {
+    const url = documentOf((rows[0] as Transaction).id);
+    // Parsing gives its blank nodes labels of their own, so they can't meet others in the month.
+    const stored = [...(await parseMoneyDocument(turtle, url)).dataset];
+    const isBack = (document: MoneyDocument) => {
+      const { items } = document.listTransactions();
+      return (
+        rows.every((row) => items.some((value) => sameTransaction(value, row))) &&
+        stored.every(
+          (quad) =>
+            quad.subject.termType === "BlankNode" ||
+            quad.object.termType === "BlankNode" ||
+            document.dataset.has(quad),
         )
+      );
+    };
+    const loaded = await store.read(url);
+    const { document } = loaded;
+    if (isBack(document)) continue;
+    const used = new Set((await allTransactions(client)).map((row) => transactionKey(row.id)));
+    // A move keeps the key, so look in every month. An older layout can leave the ID in use as
+    // another record's amount, which is no reuse of it.
+    if (
+      rows.some(
+        (row) =>
+          used.has(transactionKey(row.id)) ||
+          [...document.node(row.id).types].some((type) => type !== V.amountClass),
       )
-        throw new Error(TRANSACTION_REPLACED);
-      for (const quad of stored) document.dataset.add(quad);
-      // Never save a mixture of this record and statements made about its ID since.
-      if (!isBack(document)) throw new Error(TRANSACTION_REPLACED);
-      await store.write(url, document, loaded.condition);
-    },
-    () => store.read(url),
+    )
+      throw new Error(TRANSACTION_REPLACED);
+    for (const quad of stored) document.dataset.add(quad);
+    // Never save a mixture of this record and statements made about its ID since.
+    if (!isBack(document)) throw new Error(TRANSACTION_REPLACED);
+    writes.push(() => saveDocument(store, loaded, isBack));
+  }
+  for (const [index, write] of writes.entries()) {
+    try {
+      await write();
+    } catch (cause) {
+      if (index || writes.length < parts.length) throw new Error(PARTLY_RESTORED, { cause });
+      throw cause;
+    }
+  }
+}
+/** Saves a changed document over the version it was read at; a lost answer is looked up. */
+export function saveDocument(
+  store: MoneyStore,
+  loaded: Awaited<ReturnType<MoneyStore["read"]>>,
+  isDone: (document: MoneyDocument) => boolean,
+): Promise<void> {
+  return reconcileMutation(
+    loaded,
+    (value) => isDone(value.document),
+    () => store.write(loaded.url, loaded.document, loaded.condition),
+    () => store.read(loaded.url),
+    false,
   );
 }
+/** The document a record is stored in. */
+export const documentOf = (id: string) => id.slice(0, id.indexOf("#"));
 /** The fragment remains stable when a transaction is explicitly moved to another month. */
 export function transactionKey(id: string) {
   return id.slice(id.indexOf("#") + 1);
@@ -420,6 +467,7 @@ export async function createTransfer(
   to: AccountSummary,
   date: string,
   amount: string,
+  note = "",
 ) {
   parseMoney(from.currency, amount);
   if (from.currency !== to.currency)
@@ -436,6 +484,8 @@ export async function createTransfer(
       amount,
       currency: from.currency,
     },
+  ).map((leg) =>
+    note.trim() ? { ...leg, description: `${leg.description}\n${note.trim()}` } : leg,
   );
   const persisted = (await allTransactions(client)).filter((row) =>
     expected.some((leg) => transactionKey(leg.id) === transactionKey(row.id)),
@@ -445,7 +495,14 @@ export async function createTransfer(
       throw new MoneyIoError(412);
     return persisted;
   }
-  return store.transfer(key, from.id, to.id, date, { amount, currency: from.currency });
+  return store.transfer(
+    key,
+    from.id,
+    to.id,
+    date,
+    { amount, currency: from.currency },
+    expected[0]?.description,
+  );
 }
 
 /** Remove absent optional fields rather than persisting an undefined value. */
