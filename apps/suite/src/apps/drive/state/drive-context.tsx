@@ -243,23 +243,24 @@ export function DriveProvider({
   useEffect(() => {
     if (!provision) return;
     let live = true;
-    const check = async () => {
+    const check = async (retry = false) => {
       try {
-        // Usually nothing was waiting: listings are current, so leave them alone.
-        let waited = false;
+        // Usually nothing was waiting on load: listings are current, so leave them alone.
+        // Before a Retry, another tab or operation may already have settled the deletion.
+        let refresh = retry;
         const unresolved = await client.recheckDeletions?.(() => {
-          waited = true;
+          refresh = true;
         });
         if (!live) return;
-        if (waited) invalidate(session.storageUrl);
+        if (refresh) invalidate(session.storageUrl);
         if (unresolved?.length)
           toast.error("Still deleting on the server", {
-            action: { label: "Retry", onClick: () => void check() },
+            action: { label: "Retry", onClick: () => void check(true) },
           });
       } catch {
         if (live)
           toast.error("Couldn't check pending deletions", {
-            action: { label: "Retry", onClick: () => void check() },
+            action: { label: "Retry", onClick: () => void check(true) },
           });
       }
     };

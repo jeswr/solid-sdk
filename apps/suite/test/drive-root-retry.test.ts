@@ -13,6 +13,11 @@ const discovery = vi.hoisted(() => vi.fn());
 const ensure = vi.hoisted(() => vi.fn());
 const createFolder = vi.hoisted(() => vi.fn());
 const recheckDeletions = vi.hoisted(() => vi.fn());
+const toastError = vi.hoisted(() => vi.fn());
+vi.mock("@jeswr/suite-ui", async (original) => ({
+  ...(await original<object>()),
+  toast: Object.assign(vi.fn(), { error: toastError }),
+}));
 vi.mock("../src/apps/docs/lib/model/type-index", () => ({
   discoverProfileRegistrations: discovery,
   ensureTypeRegistrations: ensure,
@@ -122,4 +127,23 @@ it.each([
   expect(drive.driveRoot).toBeUndefined();
   expect(ensure).toHaveBeenCalledOnce();
   expect(discovery).toHaveBeenCalledOnce();
+});
+
+it("refreshes listings on Retry even when the deletion was already settled elsewhere", async () => {
+  discovery.mockResolvedValue([]);
+  recheckDeletions.mockResolvedValueOnce(["https://pod.example/drive/a.txt"]);
+  recheckDeletions.mockResolvedValueOnce([]);
+  let drive!: ReturnType<typeof useDrive>;
+  function Probe() {
+    drive = useDrive();
+    return null;
+  }
+  await mount(h(DriveProvider, { session, children: h(Probe) }));
+  const refresh = vi.fn();
+  drive.changes.subscribe("https://pod.example/drive/", refresh);
+  const [message, options] = toastError.mock.calls[0] ?? [];
+  expect(message).toBe("Still deleting on the server");
+  await act(async () => options.action.onClick());
+  expect(recheckDeletions).toHaveBeenCalledTimes(2);
+  expect(refresh).toHaveBeenCalled();
 });
