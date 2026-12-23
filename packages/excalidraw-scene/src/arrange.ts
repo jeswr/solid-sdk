@@ -15,22 +15,27 @@ import {
   rotatePoint,
   sceneBounds,
 } from "./geometry.js";
-import { moveElements, updateElements } from "./operations.js";
+import { shiftElements, updateElements } from "./operations.js";
 import type { Bounds, Point, Revision, Scene, SceneElement } from "./types.js";
 
 export type Alignment = "left" | "centre" | "right" | "top" | "middle" | "bottom";
 /** What arranging treats as one thing: a group, or a shape outside any group. */
 function units(scene: Scene, ids: readonly string[]): { ids: string[]; bounds: Bounds }[] {
   const chosen = new Set(ids);
-  const found = new Map<string, string[]>();
+  const found = new Map<string, SceneElement[]>();
   for (const e of scene.elements) {
     // Labels go with their shape and attached arrows follow theirs.
     if (!chosen.has(e.id) || !isRenderable(e) || e.containerId || e.startBinding || e.endBinding)
       continue;
     const key = e.groupIds.at(-1) ?? e.id;
-    found.set(key, [...(found.get(key) ?? []), e.id]);
+    const unit = found.get(key);
+    if (unit) unit.push(e);
+    else found.set(key, [e]);
   }
-  return [...found.values()].map((unit) => ({ ids: unit, bounds: sceneBounds(scene, unit) }));
+  return [...found.values()].map((elements) => ({
+    ids: elements.map((e) => e.id),
+    bounds: sceneBounds({ ...scene, elements }),
+  }));
 }
 export function alignElements(
   scene: Scene,
@@ -44,10 +49,12 @@ export function alignElements(
   const share = to === "left" || to === "top" ? 0 : to === "right" || to === "bottom" ? 1 : 0.5;
   const start = Math.min(...all.map((unit) => unit.bounds[at]));
   const end = Math.max(...all.map((unit) => unit.bounds[at] + unit.bounds[size]));
-  return all.reduce((next, { ids: unit, bounds }) => {
+  const moves = new Map<string, Point>();
+  for (const { ids: unit, bounds } of all) {
     const by = start + (end - start) * share - (bounds[at] + bounds[size] * share);
-    return by ? moveElements(next, unit, horizontal ? by : 0, horizontal ? 0 : by, revision) : next;
-  }, scene);
+    if (by) for (const id of unit) moves.set(id, horizontal ? [by, 0] : [0, by]);
+  }
+  return moves.size ? shiftElements(scene, moves, revision) : scene;
 }
 /** Evens out the space between shapes. The first and last stay where they are. */
 export function distributeElements(
@@ -68,13 +75,13 @@ export function distributeElements(
   const middle = (unit: (typeof all)[number]) => unit.bounds[axis] + unit.bounds[size] / 2;
   const step = (middle(last) - middle(first)) / (all.length - 1);
   let at = first.bounds[axis];
-  return all.reduce((next, unit, i) => {
+  const moves = new Map<string, Point>();
+  for (const [i, unit] of all.entries()) {
     const by = gap < 0 ? middle(first) + step * i - middle(unit) : at - unit.bounds[axis];
     at += unit.bounds[size] + gap;
-    return by
-      ? moveElements(next, unit.ids, axis === "x" ? by : 0, axis === "x" ? 0 : by, revision)
-      : next;
-  }, scene);
+    if (by) for (const id of unit.ids) moves.set(id, axis === "x" ? [by, 0] : [0, by]);
+  }
+  return moves.size ? shiftElements(scene, moves, revision) : scene;
 }
 /** Scales shapes together about a fixed point, text sizes included. */
 export function scaleElements(

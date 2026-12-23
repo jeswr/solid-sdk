@@ -1,16 +1,9 @@
 // AUTHORED-BY Claude Opus 5.6
 /** Labels inside shapes and arrows attached to shapes, stored the way Excalidraw stores them. */
 import { elementCentre, isRenderable, localBounds, rotatePoint } from "./geometry.js";
-import { changed, createElement, deleteElements, updateElements } from "./operations.js";
+import { changed, createElement, deleteElements, isFull, updateElements } from "./operations.js";
 import { validateScene } from "./parse.js";
-import {
-  type Bounds,
-  LIMITS,
-  type Point,
-  type Revision,
-  type Scene,
-  type SceneElement,
-} from "./types.js";
+import type { Bounds, Point, Revision, Scene, SceneElement } from "./types.js";
 
 /** The width of one row of text. Browsers pass a real measurement; the default is an estimate. */
 export type Measure = (row: string, style: { fontSize?: number; fontFamily?: unknown }) => number;
@@ -21,6 +14,9 @@ const LABEL_SIZE = 20;
 const GAP = 5;
 const ENDS = ["startBinding", "endBinding"] as const;
 type End = (typeof ENDS)[number];
+/** The words in a text element as they were typed, before any wrapping. */
+export const writtenIn = (e: SceneElement): string =>
+  typeof e.originalText === "string" ? e.originalText : typeof e.text === "string" ? e.text : "";
 interface Link {
   [key: string]: unknown;
   id: string;
@@ -38,7 +34,8 @@ export const canAttach = (e: SceneElement) =>
   !e.containerId &&
   ["rectangle", "ellipse", "diamond", "text", "image"].includes(e.type);
 
-const links = (e: SceneElement): Link[] =>
+/** What a shape says is attached to it, without entries that name nothing. */
+export const boundLinks = (e: SceneElement): Link[] =>
   Array.isArray(e.boundElements)
     ? e.boundElements.filter((b) => b !== null && typeof b === "object" && "id" in b)
     : [];
@@ -135,8 +132,7 @@ export function fitLabels(
     const size = label.fontSize as number;
     const lineHeight = typeof label.lineHeight === "number" ? label.lineHeight : 1.25;
     const box = labelBox(container, size);
-    const source = typeof label.originalText === "string" ? label.originalText : label.text;
-    const value = wrapText(source as string, box.width, (row) => measure(row, label));
+    const value = wrapText(writtenIn(label), box.width, (row) => measure(row, label));
     const rows = value.split("\n");
     const height = rows.length * size * lineHeight;
     const width = Math.max(1, ...rows.map((row) => measure(row, label)));
@@ -185,7 +181,7 @@ export function setLabel(
   let next = scene;
   if (label) next = updateElements(scene, [label.id], { originalText: value }, revision);
   else {
-    if (scene.elements.length >= LIMITS.elements) throw new TypeError("Too many elements");
+    if (isFull(scene)) throw new TypeError("Too many elements");
     const added = createElement("text", container.x, container.y, 1, 1, {
       fontSize: LABEL_SIZE,
       textAlign: "center",
@@ -206,7 +202,7 @@ export function setLabel(
           ? [
               changed(
                 e,
-                { boundElements: [...links(e), { id: added.id, type: "text" }] },
+                { boundElements: [...boundLinks(e), { id: added.id, type: "text" }] },
                 revision,
               ),
               added,
@@ -413,7 +409,7 @@ export function attachArrow(
         ? { [end]: shapeId ? { elementId: shapeId, focus: 0, gap: GAP } : null }
         : {
             boundElements: [
-              ...links(e).filter((link) => link.id !== id),
+              ...boundLinks(e).filter((link) => link.id !== id),
               ...(e.id === shapeId ? [{ id, type: "arrow" }] : []),
             ],
           },
@@ -426,7 +422,7 @@ export function detachDeleted(scene: Scene, revision: Revision): Scene {
   const stale = (e: SceneElement) =>
     ENDS.filter((end) => gone.has(bindingOf(e, end)?.elementId as string));
   const ids = scene.elements
-    .filter((e) => !e.isDeleted && (stale(e).length || links(e).some((b) => gone.has(b.id))))
+    .filter((e) => !e.isDeleted && (stale(e).length || boundLinks(e).some((b) => gone.has(b.id))))
     .map((e) => e.id);
   return ids.length
     ? updateElements(
@@ -435,7 +431,7 @@ export function detachDeleted(scene: Scene, revision: Revision): Scene {
         (e) => ({
           ...Object.fromEntries(stale(e).map((end) => [end, null])),
           ...(Array.isArray(e.boundElements)
-            ? { boundElements: links(e).filter((b) => !gone.has(b.id)) }
+            ? { boundElements: boundLinks(e).filter((b) => !gone.has(b.id)) }
             : {}),
         }),
         revision,

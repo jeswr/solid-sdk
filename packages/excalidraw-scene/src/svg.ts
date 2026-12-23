@@ -1,6 +1,6 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 import { elementCentre, isRenderable, sceneBounds } from "./geometry.js";
-import { imageSource } from "./images.js";
+import { imageSource, pictureView } from "./images.js";
 import { isColour, validateScene } from "./parse.js";
 import { cornerRadius, curve, hatchPath, outline, roughnessOf, sketchPath } from "./sketch.js";
 import type { Point, Scene, SceneElement } from "./types.js";
@@ -97,6 +97,15 @@ function shapeSvg(e: SceneElement, attrs: string): string {
 /** A stand-in for a picture this file does not hold, so its place on the board is still visible. */
 const missingImage = ({ width, height }: SceneElement) =>
   `<rect width="${width}" height="${height}" fill="#e9ecef" stroke="#868e96" stroke-dasharray="6 5"/>`;
+function pictureSvg(e: SceneElement, source: string): string {
+  const { crop, flip } = pictureView(e);
+  const image = (width: number, height: number) =>
+    `<image href="${source}" width="${width}" height="${height}" preserveAspectRatio="none"/>`;
+  const body = crop
+    ? `<svg width="${e.width}" height="${e.height}" viewBox="${crop.x} ${crop.y} ${crop.width} ${crop.height}" preserveAspectRatio="none" overflow="hidden">${image(crop.naturalWidth, crop.naturalHeight)}</svg>`
+    : image(e.width, e.height);
+  return flip ? `<g transform="${flip}">${body}</g>` : body;
+}
 function elementSvg(e: SceneElement, files: Scene["files"], halo?: string): string {
   const width = e.strokeWidth;
   const dash =
@@ -110,9 +119,7 @@ function elementSvg(e: SceneElement, files: Scene["files"], halo?: string): stri
   if (e.type === "text") body = textSvg(e, halo);
   else if (e.type === "image") {
     const source = imageSource(files, e);
-    body = source
-      ? `<image href="${source}" width="${e.width}" height="${e.height}" preserveAspectRatio="none"/>`
-      : missingImage(e);
+    body = source ? pictureSvg(e, source) : missingImage(e);
   } else body = e.points ? pathSvg(e, attrs) : shapeSvg(e, attrs);
   const centre = elementCentre(e);
   return `<g opacity="${e.opacity / 100}" transform="translate(${e.x} ${e.y}) rotate(${(e.angle * 180) / Math.PI} ${centre[0] - e.x} ${centre[1] - e.y})">${body}</g>`;

@@ -71,7 +71,8 @@ export function elementBounds(e: SceneElement): Bounds {
   return { x, y, width: right - x, height: bottom - y };
 }
 export function sceneBounds(scene: Scene, ids?: readonly string[]): Bounds {
-  const elements = scene.elements.filter((e) => isRenderable(e) && (!ids || ids.includes(e.id)));
+  const only = ids && new Set(ids);
+  const elements = scene.elements.filter((e) => (!only || only.has(e.id)) && isRenderable(e));
   if (!elements.length) return { x: 0, y: 0, width: 1, height: 1 };
   const boxes = elements.map(elementBounds);
   const x = Math.min(...boxes.map((b) => b.x)),

@@ -587,3 +587,28 @@ it("draws every arrowhead, monospace text and a clear gap behind an arrow's labe
   expect(sceneToSvg(s)).not.toContain("paint-order");
   expect(() => validateScene(s)).not.toThrow();
 });
+
+it("arranges many shapes in one step, so an arrow between two of them is drawn again once", () => {
+  // Each shape used to rebuild the whole board, which took seconds with hundreds chosen.
+  let s = scene(
+    rectangle(0, 0, 100, 100, { id: "a" }),
+    rectangle(300, 50, 100, 100, { id: "b" }),
+    rectangle(600, 80, 100, 100, { id: "c" }),
+    arrow(
+      0,
+      0,
+      [
+        [0, 0],
+        [1, 1],
+      ],
+      { id: "arrow" },
+    ),
+  );
+  s = attachArrow(attachArrow(s, "arrow", "startBinding", "b"), "arrow", "endBinding", "c");
+  const version = get(s, "arrow").version;
+  const ids = ["a", "b", "c"];
+  const aligned = alignElements(s, ids, "top");
+  expect(get(aligned, "arrow").version).toBe(version + 1);
+  expect(alignElements(aligned, ids, "top")).toBe(aligned);
+  expect(distributeElements(aligned, ids, "x")).toBe(aligned);
+});

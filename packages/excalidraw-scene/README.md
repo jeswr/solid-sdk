@@ -8,9 +8,10 @@ export. No runtime dependencies, RDF, React or DOM access. The stream parser use
 types. An unedited parsed scene serialises to its original bytes, including whitespace; edits preserve
 unknown values but use JSON.stringify formatting. Unknown element types are retained but never rendered.
 Images are drawn only from PNG, JPEG, GIF or WebP data held in the scene's own `files`; any other image,
-including SVG and addresses, is kept and drawn as an empty frame. Nothing dereferences a URL. Sketched
-outlines, line fills and rounded corners approximate Excalidraw's rather than match it pixel for pixel, and
-its hand-drawn fonts are drawn in a plain sans-serif. Image crops and flips are kept but not drawn.
+including SVG and addresses, is kept and drawn as an empty frame. Cropped and flipped images are drawn that
+way (`pictureView`), though the file and an exported SVG still hold the whole picture. Nothing dereferences a
+URL. Sketched outlines, line fills and rounded corners approximate Excalidraw's rather than match it pixel for
+pixel, and its hand-drawn fonts are drawn in a plain sans-serif.
 
 Imports are limited to 8 MiB UTF-8, 5,000 elements, nesting depth 32, 250,000 JSON values and 20,000
 points per path. Coordinates must be finite and within ±10,000,000. Known element geometry, styles,
@@ -22,9 +23,11 @@ an empty object or array at level 33. Remove that extra level before saving such
 
 Constructors: `rectangle`, `ellipse`, `diamond`, `line`, `arrow`, `freedraw`, `text`, `imageReference`
 and `createElement`. Edits: `addElement`, `updateElements`, `deleteElements`, `moveElements`,
-`resizeElement`, `reorderElements`, `groupElements`, `duplicateElements`. Deletion sets `isDeleted`;
-edits advance `version`, replace `versionNonce` and stamp `updated`. A `Revision` can inject the
-clock and nonce. Array order is drawing order; reorders clear stale fractional indices.
+`shiftElements`, `resizeElement`, `reorderElements`, `groupElements`, `duplicateElements`. Deletion sets
+`isDeleted`; `dropDeleted` leaves those shapes out before a file is written, and they do not count towards
+the element limit (`isFull`). Edits advance `version`, replace `versionNonce` and stamp `updated`. A
+`Revision` can inject the clock and nonce. Array order is drawing order; reorders clear stale fractional
+indices. Constructors copy the options they are given.
 Duplication remaps selected groups, bindings and bound text references, dropping external bindings.
 
 Labels and attached arrows use Excalidraw's own fields (`containerId`, `boundElements`, `startBinding`,

@@ -1,5 +1,5 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
-import { detachDeleted, followMoved, withLabels } from "./connect.js";
+import { boundLinks, detachDeleted, followMoved, withLabels } from "./connect.js";
 import { elementCentre, localBounds, rotatePoint } from "./geometry.js";
 import { pruneFiles } from "./images.js";
 import { validateScene } from "./parse.js";
@@ -76,7 +76,8 @@ export function createElement(
       : {}),
     ...(type === "freedraw" ? { pressures: [], simulatePressure: true } : {}),
     ...(type === "image" ? { fileId: null, status: "saved", scale: [1, 1] } : {}),
-    ...options,
+    // Copied, so two shapes made with the same options never share an object.
+    ...structuredClone(options),
   };
   validateScene({ type: "excalidraw", version: 2, elements: [element], appState: {}, files: {} });
   return element;
@@ -162,8 +163,23 @@ export function changed(
     updated: revision.now ?? Date.now(),
   };
 }
+/** Whether the scene has no room for this many more shapes. Deleted ones take none. */
+export function isFull(scene: Scene, more = 1): boolean {
+  return dropDeleted(scene).elements.length + more > LIMITS.elements;
+}
+/**
+ * The scene without shapes already deleted, as Excalidraw writes its files: they would count
+ * towards the limit, and their text could still be read. Element types this package does not know
+ * are left alone.
+ */
+export function dropDeleted(scene: Scene): Scene {
+  const elements = scene.elements.filter(
+    (e) => !(e.isDeleted === true && (ELEMENT_TYPES as readonly string[]).includes(e.type)),
+  );
+  return elements.length === scene.elements.length ? scene : { ...scene, elements };
+}
 export function addElement(scene: Scene, element: SceneElement, revision: Revision = {}): Scene {
-  if (scene.elements.length >= LIMITS.elements) throw new TypeError("Too many elements");
+  if (isFull(scene)) throw new TypeError("Too many elements");
   const next = { ...scene, elements: [...scene.elements, element] };
   if (!revision.preview) validateScene(next);
   return next;
@@ -197,8 +213,24 @@ export function moveElements(
   dy: number,
   revision: Revision = {},
 ) {
-  const all = withLabels(scene, ids);
-  const next = updateElements(scene, all, (e) => ({ x: e.x + dx, y: e.y + dy }), revision);
+  return shiftElements(scene, new Map(ids.map((id) => [id, [dx, dy]])), revision);
+}
+/** Moves each shape by its own amount, in one step however many there are. */
+export function shiftElements(
+  scene: Scene,
+  by: ReadonlyMap<string, Point>,
+  revision: Revision = {},
+) {
+  const all = withLabels(scene, [...by.keys()]);
+  const next = updateElements(
+    scene,
+    all,
+    (e) => {
+      const [dx, dy] = (by.get(e.id) ?? by.get(e.containerId as string)) as Point;
+      return { x: e.x + dx, y: e.y + dy };
+    },
+    revision,
+  );
   return followMoved(next, all, revision);
 }
 function checkSize(width: number, height: number) {
@@ -289,8 +321,7 @@ export function duplicateElements(
   const [dx, dy] = typeof offset === "number" ? [offset, offset] : offset;
   const selected = new Set(withLabels(scene, ids));
   const chosen = scene.elements.filter((e) => selected.has(e.id) && !e.isDeleted);
-  if (destination.elements.length + chosen.length > LIMITS.elements)
-    throw new TypeError("Too many elements");
+  if (isFull(destination, chosen.length)) throw new TypeError("Too many elements");
   const mapping = new Map(chosen.map((e) => [e.id, newId()]));
   const groups = new Map(chosen.flatMap((e) => e.groupIds ?? []).map((g) => [g, newId()]));
   const copies = chosen.map((e) => {
@@ -305,9 +336,9 @@ export function duplicateElements(
           : null;
     }
     copy.boundElements = Array.isArray(copy.boundElements)
-      ? copy.boundElements
-          .filter((b: { id: string }) => mapping.has(b.id))
-          .map((b: { id: string }) => ({ ...b, id: mapping.get(b.id) }))
+      ? boundLinks(copy)
+          .filter((b) => mapping.has(b.id))
+          .map((b) => ({ ...b, id: mapping.get(b.id) }))
       : null;
     copy.containerId =
       typeof copy.containerId === "string" ? (mapping.get(copy.containerId) ?? null) : null;
