@@ -165,6 +165,7 @@ export function DayPicker({
       </PopoverTrigger>
       <PopoverContent className="w-auto p-0" align="start" aria-label={label}>
         <Calendar
+          className="pl-calendar"
           mode="single"
           weekStartsOn={1}
           autoFocus

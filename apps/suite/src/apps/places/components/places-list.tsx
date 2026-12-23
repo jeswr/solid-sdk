@@ -66,8 +66,10 @@ function useRows(snapshot: PlacesSnapshot, { query, category, saved, sort }: Pla
 function FilterRow({
   filter,
   change,
+  sortable = false,
 }: {
   filter: PlacesFilter;
+  sortable?: boolean;
   change: (next: Partial<PlacesFilter>) => void;
 }) {
   return (
@@ -75,7 +77,7 @@ function FilterRow({
       <Input
         type="search"
         aria-label="Search places"
-        placeholder="Search name, address or notes"
+        placeholder="Search"
         value={filter.query}
         onChange={(event) => change({ query: event.target.value })}
       />
@@ -85,26 +87,28 @@ function FilterRow({
         label="Filter by category"
         any="All categories"
       />
-      <Select
-        value={filter.sort}
-        onValueChange={(sort) => change({ sort: sort as PlacesFilter["sort"] })}
-      >
-        <SelectTrigger aria-label="Sort places">
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent>
-          <SelectItem value="name">By name</SelectItem>
-          <SelectItem value="visits">Most visited</SelectItem>
-          <SelectItem value="recent">Recently visited</SelectItem>
-        </SelectContent>
-      </Select>
+      {sortable && (
+        <Select
+          value={filter.sort}
+          onValueChange={(sort) => change({ sort: sort as PlacesFilter["sort"] })}
+        >
+          <SelectTrigger aria-label="Sort places">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="name">By name</SelectItem>
+            <SelectItem value="visits">Most visited</SelectItem>
+            <SelectItem value="recent">Recently visited</SelectItem>
+          </SelectContent>
+        </Select>
+      )}
       <Button
         variant={filter.saved ? "secondary" : "outline"}
         aria-pressed={filter.saved}
         onClick={() => change({ saved: !filter.saved })}
       >
         <Star size={16} aria-hidden="true" fill={filter.saved ? "currentColor" : "none"} />
-        Saved
+        <span className="pl-filter-saved">Saved</span>
       </Button>
     </div>
   );
@@ -184,7 +188,7 @@ export function PlacesList({ snapshot, filter, setFilter, selected, select }: Vi
   const rows = useRows(snapshot, filter);
   return (
     <section aria-label="Your places">
-      <FilterRow filter={filter} change={(next) => setFilter({ ...filter, ...next })} />
+      <FilterRow sortable filter={filter} change={(next) => setFilter({ ...filter, ...next })} />
       <p role="status" className="pl-count">
         {plural(rows.length, "place")}
       </p>

@@ -27,7 +27,7 @@ export function currentPosition(
           accuracy: coords.accuracy,
         }),
       ({ code }) => reject(new Error(PROBLEMS[code] ?? PROBLEMS[2])),
-      { enableHighAccuracy: true, timeout: 15_000, maximumAge: 30_000 },
+      { enableHighAccuracy: true, timeout: 15_000, maximumAge: 0 },
     );
   });
 }

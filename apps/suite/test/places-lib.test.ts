@@ -125,7 +125,9 @@ describe("address lookup", () => {
   function setup(answer: () => Response | Promise<Response>) {
     let now = 10_000;
     const request = vi.fn<typeof fetch>(async () => answer());
-    const wait = vi.fn(async (milliseconds: number) => void (now += milliseconds));
+    const wait = vi.fn(async (milliseconds: number) => {
+      now += milliseconds;
+    });
     return {
       request,
       wait,

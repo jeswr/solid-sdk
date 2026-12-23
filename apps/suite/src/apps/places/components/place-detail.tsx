@@ -12,7 +12,7 @@ import {
 } from "@jeswr/solid-places";
 import { Button, IconButton } from "@jeswr/suite-ui";
 import { ArrowUpRight, CalendarPlus, Pencil, Star, Trash2 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { capital, duration, plural, shortDate, time } from "../lib/format";
 import { CategoryIcon, placeMarker } from "./common";
 import { PlaceForm } from "./place-form";
@@ -44,6 +44,14 @@ export function PlaceDetail({
   showDay: (day: string) => void;
 }) {
   const [editing, setEditing] = useState(false);
+  const wasEditing = useRef(false);
+  const section = useRef<HTMLElement>(null);
+  // The button and the form replace each other: hand the keyboard over.
+  useEffect(() => {
+    if (editing === wasEditing.current) return;
+    wasEditing.current = editing;
+    section.current?.querySelector<HTMLElement>(editing ? "input" : "[data-edit]")?.focus();
+  }, [editing]);
   const [all, setAll] = useState(false);
   const marker = useMemo(() => [placeMarker(place)], [place]);
   const subject = entities.Place.subject(place.url);
@@ -57,7 +65,7 @@ export function PlaceDetail({
   const { data } = place;
   if (editing)
     return (
-      <section className="pl-detail" aria-label="Edit place">
+      <section ref={section} className="pl-detail" aria-label="Edit place">
         <h2>Edit place</h2>
         <PlaceForm
           webId={webId}
@@ -81,7 +89,7 @@ export function PlaceDetail({
   );
   const last = visits[0]?.data.startTime;
   return (
-    <section className="pl-detail" aria-label="Place details">
+    <section ref={section} className="pl-detail" aria-label="Place details">
       <header>
         <span className="pl-row-icon">
           <CategoryIcon category={data.category} />
@@ -108,6 +116,7 @@ export function PlaceDetail({
         </IconButton>
         <IconButton
           label="Edit place"
+          data-edit=""
           size="icon-sm"
           variant="outline"
           disabled={offline}

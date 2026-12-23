@@ -146,6 +146,7 @@ test("adds a place from a pasted link, corrects it, and logs, edits and deletes 
   await expect(add.getByText("51.0543, 3.7205", { exact: true })).toBeVisible();
   await add.getByLabel("Category").click();
   await page.getByRole("option", { name: "Food" }).click();
+  await add.getByLabel("Notes").fill("Closed on Mondays");
   await add.getByRole("button", { name: "Add place" }).click();
   await expect(add).toHaveCount(0);
   const details = page.getByRole("region", REGION);
@@ -154,9 +155,12 @@ test("adds a place from a pasted link, corrects it, and logs, edits and deletes 
   // The place comes before its form; the form keeps what was not changed.
   await details.getByRole("button", { name: "Edit place" }).click();
   const edit = page.getByRole("region", { name: "Edit place" });
+  await expect(edit.getByLabel("Name", { exact: true })).toBeFocused();
   await edit.getByLabel("Address").fill("1 Quay Street, Merewick");
   await edit.getByRole("button", { name: "Save changes" }).click();
   await expect(details.getByText("1 Quay Street, Merewick")).toBeVisible();
+  await expect(details.getByText("Closed on Mondays")).toBeVisible();
+  await expect(details.getByRole("button", { name: "Edit place" })).toBeFocused();
   await details.getByRole("button", { name: "Log a visit" }).click();
   const visit = page.getByRole("dialog", { name: "Log a visit" });
   await expect(visit.getByText("Harbour tearoom")).toBeVisible();
@@ -171,7 +175,7 @@ test("adds a place from a pasted link, corrects it, and logs, edits and deletes 
   const change = page.getByRole("dialog", { name: "Edit visit" });
   await change.getByLabel("Arrival time").fill("00:01");
   await change.getByLabel("Add the leaving time later").click();
-  await change.getByLabel("Leaving time").fill("00:00");
+  await change.getByLabel("Leaving time", { exact: true }).fill("00:00");
   await change.getByRole("button", { name: "Save" }).click();
   await expect(change.getByRole("alert")).toContainText("ends before it starts");
   await change.getByLabel("Arrival time").fill("00:00");
@@ -182,6 +186,10 @@ test("adds a place from a pasted link, corrects it, and logs, edits and deletes 
   await page.getByRole("menuitem", { name: "Delete" }).click();
   const confirm = page.getByRole("alertdialog", { name: "Delete this visit?" });
   await expect(confirm).toContainText("The place stays.");
+  await page.keyboard.press("Escape");
+  await expect(row.getByRole("button", { name: /^Options for/ })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await page.getByRole("menuitem", { name: "Delete" }).click();
   await confirm.getByRole("button", { name: "Delete" }).click();
   await expect(row).toHaveCount(0);
   await show(page, "Places");
@@ -248,13 +256,16 @@ test("offers the nearest known place for “I’m here now”", async ({ page, c
   await add.getByRole("button", { name: "Add place" }).click();
   await expect(visit.getByText("Heron bridge")).toBeVisible();
   await visit.getByRole("button", { name: "Log visit" }).click();
-  await expect(events(page).getByRole("button", { name: "Heron bridge" })).toBeVisible();
+  await expect(
+    events(page).getByRole("button", { name: "Heron bridge", exact: true }),
+  ).toBeVisible();
   expect(outside).toEqual([]);
 });
 
 test("filters and sorts places, and says what deleting one takes with it", async ({ page }) => {
   await page.goto("/places?view=places");
   const names = placeRows(page).getByRole("heading");
+  await expect(names.first()).toBeVisible();
   const all = await names.count();
   await page.getByLabel("Sort places").click();
   await page.getByRole("option", { name: "Most visited" }).click();
@@ -271,11 +282,12 @@ test("filters and sorts places, and says what deleting one takes with it", async
   const confirm = page.getByRole("alertdialog", { name: "Delete Fern & Finch café?" });
   await expect(confirm).toContainText(/visits? will be deleted with it/);
   await confirm.getByRole("button", { name: "Cancel" }).click();
-  await expect(details).toBeVisible();
+  await expect(details.getByRole("button", { name: "Delete place" })).toBeFocused();
   await details.getByRole("button", { name: "Delete place" }).click();
   await confirm.getByRole("button", { name: "Delete" }).click();
   await expect(details).toHaveCount(0);
   await expect(names).toHaveCount(all - 1);
+  await expect(page.getByRole("main")).toBeFocused();
   await show(page, "Stats");
   await expect(page.getByRole("heading", { name: "Most visited" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Time by category" })).toBeVisible();
@@ -315,7 +327,9 @@ test("imports a Google export and saved places, without repeating them", async (
   await choose("Timeline.json", "application/json", timeline);
   await page.getByRole("button", { name: "Open the timeline" }).click();
   await expect(page).toHaveURL(/day=2026-11-10/);
-  await expect(events(page).getByRole("button", { name: "Merewick observatory" })).toHaveCount(1);
+  await expect(
+    events(page).getByRole("button", { name: "Merewick observatory", exact: true }),
+  ).toHaveCount(1);
   await show(page, "Places");
   for (const name of ["Merewick observatory", "Heath bothy"])
     await expect(placeRows(page).getByRole("button", { name })).toHaveCount(1);

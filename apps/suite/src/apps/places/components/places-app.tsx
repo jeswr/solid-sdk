@@ -35,7 +35,7 @@ import {
   Plus,
 } from "lucide-react";
 import { usePathname, useSearchParams } from "next/navigation";
-import { Suspense, useEffect, useState, useSyncExternalStore } from "react";
+import { Suspense, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { type PodSession, PodSessionProvider, usePodSessionState } from "@/lib/session/pod-session";
 import { AppFrame, AppHeading, AppSessionGuard } from "@/shell/app-frame";
 import { useConnectionState } from "@/shell/sync/connection-state";
@@ -110,6 +110,16 @@ type Task =
     }
   | { kind: "delete"; title: string; body: string; run: () => Promise<unknown> };
 
+/** What to go back to after a dialog. A menu closes with the choice, so that is its button. */
+function openedFrom(element: Element | null) {
+  const menu = element?.closest('[role="menu"]')?.getAttribute("aria-labelledby");
+  return menu ? document.getElementById(menu) : element;
+}
+/** Give the keyboard somewhere to be when what it was on has gone. */
+function keepFocus(target?: Element | null) {
+  if (document.activeElement !== document.body) return;
+  (target?.isConnected ? (target as HTMLElement) : document.querySelector("main"))?.focus();
+}
 function Connected({ controller, session }: { controller: PlacesController; session: PodSession }) {
   const state = useSyncExternalStore(
     controller.subscribe,
@@ -121,7 +131,23 @@ function Connected({ controller, session }: { controller: PlacesController; sess
   const route = readRoute(useSearchParams());
   const { view } = route;
   const [filter, setFilter] = useState(NO_FILTER);
-  const [task, setTask] = useState<Task | null>(null);
+  const [task, showTask] = useState<Task | null>(null);
+  const opener = useRef<Element | null>(null);
+  const setTask = (next: Task | null) => {
+    if (next && !task) opener.current = openedFrom(document.activeElement);
+    showTask(next);
+  };
+  const closed = !task;
+  // These dialogs have no trigger of their own, so Radix would leave the keyboard nowhere.
+  useEffect(() => {
+    if (!closed || !opener.current) return;
+    const timer = setTimeout(() => {
+      const target = opener.current;
+      opener.current = null;
+      keepFocus(target);
+    });
+    return () => clearTimeout(timer);
+  }, [closed]);
   const { snapshot } = state;
   const { webId } = session;
   const place = route.place
@@ -222,6 +248,7 @@ function Connected({ controller, session }: { controller: PlacesController; sess
           />
         ) : undefined
       }
+      detailsTitle="Place"
       onDetailsClose={() => go({ place: undefined })}
     >
       <div className="pl-page">
@@ -377,7 +404,10 @@ function Connected({ controller, session }: { controller: PlacesController; sess
             </AlertDialogHeader>
             <AlertDialogFooter>
               <AlertDialogCancel>Cancel</AlertDialogCancel>
-              <AlertDialogAction variant="destructive" onClick={() => void task.run()}>
+              <AlertDialogAction
+                variant="destructive"
+                onClick={() => void task.run().then(() => setTimeout(() => keepFocus()))}
+              >
                 Delete
               </AlertDialogAction>
             </AlertDialogFooter>

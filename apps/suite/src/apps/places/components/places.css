@@ -20,6 +20,25 @@
 .pl-detail [data-slot="plain"] {
   cursor: pointer;
 }
+/* A name in a line of text stays that high on a touch screen; what it answers to is larger. */
+.pl-row-text h2 > button,
+.pl-event-content h2 > button,
+.pl-visits li > div > button,
+.pl-bar-name > button {
+  min-height: 0;
+}
+.pl-event-content h2 > button,
+.pl-visits li > div > button,
+.pl-bar-name > button {
+  position: relative;
+}
+.pl-event-content h2 > button::after,
+.pl-visits li > div > button::after,
+.pl-bar-name > button::after {
+  content: "";
+  position: absolute;
+  inset: -11px 0;
+}
 .pl-page h2,
 .pl-detail h3,
 .pl-page h3 {
@@ -325,6 +344,7 @@
   pointer-events: none;
 }
 .pl-map-credit {
+  min-height: 0;
   position: absolute;
   z-index: 4;
   right: 0;
@@ -390,6 +410,18 @@
 }
 .pl-filters > [data-slot="select-trigger"] {
   width: auto;
+}
+/* The star says it where there is no room for the word. */
+@media (max-width: 480px) {
+  .pl-filters > input {
+    flex-basis: 100px;
+  }
+  .pl-filter-saved {
+    position: absolute;
+    width: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
 }
 .pl-count {
   margin: var(--space-2) 0;
@@ -514,6 +546,10 @@
 .pl-day-marked[data-selected="true"] button::after {
   background: var(--primary-foreground);
 }
+.pl-calendar {
+  box-sizing: content-box;
+  width: calc(7 * var(--cell-size));
+}
 .pl-calendar-key {
   display: flex;
   align-items: center;
@@ -533,15 +569,11 @@
   grid-template-columns: minmax(0, 1fr);
   gap: var(--space-6);
 }
-.pl-day-view > .pl-map {
-  order: -1;
-}
 @container places (min-width: 680px) {
   .pl-day-view {
     grid-template-columns: minmax(0, 1fr) minmax(260px, 44%);
   }
   .pl-day-view > .pl-map {
-    order: 0;
     position: sticky;
     top: var(--space-4);
   }
@@ -750,7 +782,7 @@
   border: 1px solid var(--border);
 }
 .pl-choose [data-slot="command-list"] {
-  max-height: 190px;
+  max-height: min(190px, 22dvh);
 }
 .pl-choose [data-slot="command-item"] {
   min-height: var(--control-h);

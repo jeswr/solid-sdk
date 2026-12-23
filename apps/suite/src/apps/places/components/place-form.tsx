@@ -305,6 +305,16 @@ export function PlaceForm({
           />
         )}
       </fieldset>
+      <div className="pl-field">
+        <Label htmlFor={`${id}-notes`}>Notes</Label>
+        <Textarea
+          id={`${id}-notes`}
+          value={notes}
+          rows={2}
+          maxLength={10000}
+          onChange={(event) => change({ notes: event.target.value })}
+        />
+      </div>
       <div className="pl-form-end">
         <Button type="button" variant="outline" onClick={cancel}>
           Cancel
