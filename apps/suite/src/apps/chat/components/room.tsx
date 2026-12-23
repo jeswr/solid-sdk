@@ -412,15 +412,23 @@ export function RoomView({
       {messageNotice}
     </p>
   );
+  // Every state shares this wrapper, so the notice above stays one element for a screen reader,
+  // and opening a thread does not mount the room again and lose the reader's place.
+  const split = (pane: ReactNode, side?: ReactNode) => (
+    <div className="chat-room-split" data-thread={side ? "" : undefined}>
+      {pane}
+      {side}
+    </div>
+  );
   if (!room.data && room.status === "loading")
-    return (
+    return split(
       <div className="chat-room">
         {notice}
         <LoadingSkeleton preset="list" label="Opening conversation" />
-      </div>
+      </div>,
     );
   if (!room.data)
-    return (
+    return split(
       <div className="chat-state">
         {notice}
         <ChatFailure error={room.error} retry={room.retry} />
@@ -432,7 +440,7 @@ export function RoomView({
           lastOwn={undefined}
           disabledReason="The room couldn't be loaded. Retry to send a message."
         />
-      </div>
+      </div>,
     );
   const data = room.data;
   const canModerate = data.memberContainers !== undefined && data.creator === session.webId;
@@ -725,46 +733,42 @@ export function RoomView({
       )}
     </div>
   );
-  // One wrapper with or without a thread: otherwise opening one would mount the room again, and
-  // whoever was reading back would lose their place.
-  return (
-    <div className="chat-room-split" data-thread={thread === undefined ? undefined : ""}>
-      {roomPane}
-      {thread !== undefined && (
-        <ThreadPane
-          key={threadRoot ?? ""}
-          url={url}
-          root={threadRoot ?? ""}
-          messages={threadList}
-          outgoing={send.data}
-          state={threadState}
-          partial={
-            !!own?.length && threadGap(threadHistory?.weeks ?? [], messages.data?.next ?? null)
-          }
-          loadOlder={messages.loadOlder}
-          reload={needsHistory ? () => setThreadReload((value) => value + 1) : undefined}
-          canRewrite={canRewrite}
-          canModerate={canModerate}
-          disabledReason={
-            data.solidOs
-              ? "Chat shows this SolidOS chat read-only."
-              : !isJoined || !member
-                ? "Join this room to reply."
-                : messages.status === "error"
-                  ? "Messages couldn't be loaded. Retry to send a message."
-                  : undefined
-          }
-          send={send.send}
-          attach={attach}
-          detach={detach}
-          onDelete={confirmDelete}
-          onTask={setTask}
-          retry={send.retry}
-          discard={send.discard}
-          onClose={() => router.push(roomHref(url))}
-        />
-      )}
-    </div>
+  return split(
+    roomPane,
+    thread !== undefined && (
+      <ThreadPane
+        key={threadRoot ?? ""}
+        url={url}
+        root={threadRoot ?? ""}
+        messages={threadList}
+        outgoing={send.data}
+        state={threadState}
+        partial={
+          !!own?.length && threadGap(threadHistory?.weeks ?? [], messages.data?.next ?? null)
+        }
+        loadOlder={messages.loadOlder}
+        reload={needsHistory ? () => setThreadReload((value) => value + 1) : undefined}
+        canRewrite={canRewrite}
+        canModerate={canModerate}
+        disabledReason={
+          data.solidOs
+            ? "Chat shows this SolidOS chat read-only."
+            : !isJoined || !member
+              ? "Join this room to reply."
+              : messages.status === "error"
+                ? "Messages couldn't be loaded. Retry to send a message."
+                : undefined
+        }
+        send={send.send}
+        attach={attach}
+        detach={detach}
+        onDelete={confirmDelete}
+        onTask={setTask}
+        retry={send.retry}
+        discard={send.discard}
+        onClose={() => router.push(roomHref(url))}
+      />
+    ),
   );
 }
 /**
