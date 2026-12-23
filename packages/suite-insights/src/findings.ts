@@ -1,4 +1,6 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
+// AUTHORED-BY Claude Opus 5.6
+import { leastSquares } from "@jeswr/suite-charts/scale";
 import {
   type AlignedPoint,
   alignDaily,
@@ -42,7 +44,27 @@ export interface Finding {
   description: string;
   pairs: AlignedPoint[];
 }
-/** Exploratory ranking: strongest lag per unordered pair, with at least 14 paired days. */
+/** What is left of each side once its straight-line drift over time is taken away. */
+function withoutDrift(pairs: readonly AlignedPoint[], side: "x" | "y"): number[] {
+  const points = pairs.map((p) => ({ x: Date.parse(p.day) / 86_400_000, y: p[side] as number }));
+  const line = leastSquares(points) as { slope: number; intercept: number };
+  return points.map((p) => p.y - line.slope * p.x - line.intercept);
+}
+/**
+ * Upper bound on how often chance alone gives a coefficient this far from zero somewhere among
+ * `comparisons` unrelated pairs (Fisher's transformation with a Bonferroni correction). Days are
+ * taken as independent, which daily habits only roughly are.
+ */
+export function chanceBound(coefficient: number, n: number, comparisons: number): number {
+  if (n <= 3) return 1;
+  const z = Math.atanh(Math.min(1, Math.abs(coefficient))) * Math.sqrt(n - 3);
+  return Math.min(1, comparisons * Math.exp((-z * z) / 2));
+}
+/**
+ * Exploratory ranking: strongest lag per unordered pair, with at least 14 paired days. A pair is
+ * reported only if it holds without the two series' drift over time, and is stronger than chance
+ * would plausibly produce among all the pairs and lags compared.
+ */
 export function insights(
   series: readonly Series[],
   options: { timeZone: string; lags?: readonly number[]; limit?: number },
@@ -50,6 +72,7 @@ export function insights(
   const findings: Finding[] = [];
   const daily = series.map((s) => dailySeries(s.points, options.timeZone, s.aggregation));
   const lags = new Set(options.lags ?? [-1, 0, 1]);
+  const comparisons = ((series.length * (series.length - 1)) / 2) * lags.size;
   for (let i = 0; i < series.length; i++) {
     for (let j = i + 1; j < series.length; j++) {
       const x = series[i] as Series;
@@ -67,6 +90,17 @@ export function insights(
           rank === null ||
           Math.abs(rank) < 0.3 ||
           Math.sign(rank) !== Math.sign(r.coefficient)
+        )
+          continue;
+        const steady = pearson(withoutDrift(result.pairs, "x"), withoutDrift(result.pairs, "y"));
+        if (
+          steady.coefficient === null ||
+          Math.sign(steady.coefficient) !== Math.sign(r.coefficient) ||
+          chanceBound(
+            Math.min(Math.abs(steady.coefficient), Math.abs(r.coefficient)),
+            r.n,
+            comparisons,
+          ) > 0.05
         )
           continue;
         const threshold = robustSummary(result.pairs.map((p) => p.x as number)).median as number;

@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import { useId } from "react";
 import { linearScale, toTime } from "./scale.js";
@@ -26,7 +27,7 @@ import type { LineChartProps, XValue } from "./types.js";
 function mode(x: XValue) {
   return typeof x === "number" ? "number" : "time";
 }
-function prepare({ series, events = [] }: LineChartProps) {
+function prepare({ series, events = [], formatX }: LineChartProps) {
   checkSeries(series.length);
   const first = series.flatMap((s) => s.points)[0];
   const kind = first ? mode(first.x) : events[0] ? mode(events[0].x) : "number";
@@ -58,7 +59,13 @@ function prepare({ series, events = [] }: LineChartProps) {
     }
     return [{ ...e, x, key: `event:${i}` }];
   });
-  return { groups, markers, skipped, kind };
+  // Whole days and a caller's own wording need no time zone; clock times shown as UTC do.
+  const wholeDay = (x: XValue) => typeof x === "string" && !x.includes("T");
+  const clock =
+    kind === "time" &&
+    !formatX &&
+    ![...series.flatMap((s) => s.points), ...events].every((p) => wholeDay(p.x));
+  return { groups, markers, skipped, kind, clock };
 }
 type Prepared = ReturnType<typeof prepare>;
 export function LineChart(props: LineChartProps) {
@@ -135,6 +142,7 @@ export function LineChart(props: LineChartProps) {
 function LinePlot({
   groups,
   markers,
+  clock,
   kind,
   width,
   height,
@@ -245,7 +253,7 @@ function LinePlot({
           label={unit}
         />
         <XAxis values={ticks} scale={x} bottom={bottom} format={axisFormatX} />
-        {kind === "time" && (
+        {clock && (
           <text className="sc-axis" x={right} y={height - 4} textAnchor="end">
             UTC
           </text>
@@ -313,7 +321,7 @@ function LinePlot({
             <g
               key={mark.key}
               {...interaction.props(mark, i)}
-              className={`sc-point sc-series-${slot + 1}`}
+              className={`sc-point sc-series-${slot + 1}${pointMarks.length * 12 > right - left ? " sc-dense" : ""}`}
             >
               <circle className="sc-hit" cx={mark.px} cy={mark.py} r="12" />
               <circle className="sc-mark" cx={mark.px} cy={mark.py} r="4" />

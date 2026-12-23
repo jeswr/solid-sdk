@@ -1,13 +1,14 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import {
-  correlationVerdict,
   dailySeries,
   insights,
   laggedCorrelation,
   robustSummary,
   rollingAverage,
   type Series,
+  shiftDay,
   weekdayAggregation,
 } from "@jeswr/suite-insights";
 import {
@@ -19,126 +20,176 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@jeswr/suite-ui";
+import {
+  type Activity,
+  ArrowRight,
+  CalendarDays,
+  ChartLine,
+  CheckCheck,
+  Footprints,
+  HeartPulse,
+  Moon,
+  Music,
+  Scale,
+  Smile,
+  TrendingUp,
+  Wallet,
+} from "lucide-react";
+import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { useMemo, useState } from "react";
+import { formatDay } from "@/lib/dates";
 import { AppHeading } from "@/shell/app-frame";
-import { availableSeries, weekComparison } from "../lib/presentation";
+import { metric } from "../lib/metrics";
+import {
+  availableSeries,
+  changeText,
+  compareDays,
+  describeFinding,
+  lastSevenDays,
+  notices,
+  pairVerdict,
+} from "../lib/presentation";
 import { useInsights } from "../state/insights-context";
-import { BarChart, LineChart, ScatterChart, StatTile } from "./charts";
+import { BarChart, chartDay, DayBars, LineChart, ScatterChart, Sparkline } from "./charts";
 
-const format = (v: number | null) =>
-  v === null ? "—" : v.toLocaleString("en-GB", { maximumFractionDigits: 1 });
+const ICONS: Record<string, typeof Activity> = {
+  "health.steps": Footprints,
+  "health.sleep": Moon,
+  "health.heartRate": HeartPulse,
+  "health.weight": Scale,
+  "journal.mood": Smile,
+  "music.listens": Music,
+  "tasks.completed": CheckCheck,
+  "calendar.events": CalendarDays,
+};
+const iconOf = (id: string) => ICONS[id] ?? (id.startsWith("money.") ? Wallet : ChartLine);
+const anchor = (id: string) => id.replace(/[^a-z0-9]+/giu, "-");
+const trendLink = (id: string) => `/insights/trends#${anchor(id)}`;
+
 function NoSeries() {
   return (
     <EmptyState
-      title="Your patterns start here"
-      body="Add records in Health, Money or Music, then refresh your sources. Two series with at least 14 shared days can reveal a finding."
-    />
-  );
-}
-function PairChart({
-  x,
-  y,
-  lag,
-  pairs,
-}: {
-  x: Series;
-  y: Series;
-  lag: number;
-  pairs: { day: string; x: number | null; y: number | null }[];
-}) {
-  return (
-    <ScatterChart
-      title={`${x.label} and ${y.label}`}
-      description={
-        lag
-          ? `X today, Y ${Math.abs(lag)} day(s) ${lag > 0 ? "later" : "earlier"}. Dates identify the X day.`
-          : "Each point is one observed day."
-      }
-      points={pairs.map((p) => ({ id: p.day, label: p.day, x: p.x as number, y: p.y as number }))}
-      xLabel={x.label}
-      yLabel={y.label}
-      xUnit={x.unit}
-      yUnit={y.unit}
-      trend
+      title="Nothing to go on yet"
+      body="Insights looks for patterns across Health, Money, Journal, Music, Tasks and Calendar. Use any two of them for a couple of weeks and come back."
+      primaryAction={<Link href="/health">Open Health</Link>}
     />
   );
 }
 export function Overview() {
   const { sources, timeZone, now } = useInsights();
   const series = useMemo(() => availableSeries(sources), [sources]);
-  const findings = useMemo(() => insights(series, { timeZone, limit: 4 }), [series, timeZone]);
-  const weeks = useMemo(
-    () => new Map(series.map((s) => [s.id, weekComparison(s, now, timeZone)])),
+  const findings = useMemo(
+    () =>
+      insights(series, { timeZone, limit: 6 }).flatMap((finding) => {
+        const told = describeFinding(finding, series);
+        return told ? [{ finding, ...told }] : [];
+      }),
+    [series, timeZone],
+  );
+  const recent = useMemo(
+    () =>
+      series.flatMap((s) => {
+        const week = lastSevenDays(s, now, timeZone);
+        const spark = dailySeries(s.points, timeZone, s.aggregation)
+          .slice(-30)
+          .map((p) => p.value as number);
+        return week.value === null ? [] : [{ s, ...week, value: week.value, spark }];
+      }),
+    [series, now, timeZone],
+  );
+  const noticed = useMemo(
+    () => series.flatMap((s) => notices(s, now, timeZone)),
     [series, now, timeZone],
   );
   return (
     <>
-      <header>
-        <p className="ins-eyebrow">YOUR LIFE, IN CONTEXT</p>
-        <AppHeading>Overview</AppHeading>
-        <p className="ins-muted">Small patterns across your day. A starting point for curiosity.</p>
-      </header>
+      <AppHeading>Overview</AppHeading>
       {!series.length ? (
         <NoSeries />
       ) : (
         <>
-          <section aria-label="This week compared with last week">
-            <h2>This week so far</h2>
-            <p className="ins-muted">
-              Average per observed day, Monday to yesterday, compared with the same weekdays last
-              week. Gaps are excluded.
-            </p>
-            <div className="ins-stats">
-              {series.slice(0, 4).map((s) => {
-                const week = weeks.get(s.id) as ReturnType<typeof weekComparison>;
-                return (
-                  <StatTile
-                    key={s.id}
-                    label={s.label}
-                    value={format(week.value)}
-                    unit={s.unit}
-                    {...(week.delta === null
-                      ? {}
-                      : {
-                          delta: {
-                            value: `${format(Math.abs(week.delta))} ${s.unit}`,
-                            direction:
-                              week.delta > 0
-                                ? ("up" as const)
-                                : week.delta < 0
-                                  ? ("down" as const)
-                                  : ("flat" as const),
-                          },
-                        })}
-                    footnote={`${week.days} of ${week.elapsed} days this week · ${week.previousDays} last week`}
-                  />
-                );
-              })}
-            </div>
-          </section>
-          <section aria-label="Top findings">
-            <h2>Connections worth exploring</h2>
-            {findings.length === 0 ? (
-              <EmptyState
-                title="A little more time"
-                body="No clear relationships yet. Findings need at least 14 paired days, variation in both series and consistent Pearson and Spearman results."
-              />
+          <section aria-label="Last seven days">
+            <h2>Last 7 days</h2>
+            {recent.length === 0 ? (
+              <p className="ins-muted">Nothing recorded in the last week.</p>
             ) : (
-              <div className="ins-grid">
-                {findings.map((f) => {
-                  const x = series.find((s) => s.id === f.xId) as Series;
-                  const y = series.find((s) => s.id === f.yId) as Series;
+              <ul className="ins-tiles">
+                {recent.map(({ s, value, delta, days, spark }) => {
+                  const Icon = iconOf(s.id);
+                  const { total, format, daily } = metric(s);
                   return (
-                    <article className="ins-card" key={f.id}>
-                      <p className="ins-eyebrow">
-                        {f.confidence} data confidence · {f.correlation.n} paired days
+                    <li key={s.id}>
+                      <h3>
+                        <Icon size={16} aria-hidden="true" />
+                        <Link href={trendLink(s.id)}>{s.label}</Link>
+                      </h3>
+                      <p className="ins-value">
+                        {format(value)}
+                        {!total && daily && <span>{daily}</span>}
                       </p>
-                      <h3>{f.description}</h3>
-                      <PairChart x={x} y={y} lag={f.lagDays} pairs={f.pairs} />
-                    </article>
+                      <p className="ins-muted">
+                        {delta === null
+                          ? "Nothing the week before"
+                          : `${changeText(s, delta)}${!total && days < 7 ? `, from ${days} ${days === 1 ? "day" : "days"}` : ""}`}
+                      </p>
+                      {spark.length > 6 && <Sparkline values={spark} label={`${s.label} lately`} />}
+                    </li>
                   );
                 })}
-              </div>
+              </ul>
+            )}
+          </section>
+          {noticed.length > 0 && (
+            <section aria-label="What stands out">
+              <h2>What stands out</h2>
+              <ul className="ins-notices">
+                {noticed.map((notice) => {
+                  const Icon = notice.kind === "change" ? TrendingUp : CalendarDays;
+                  return (
+                    <li key={notice.id}>
+                      <Icon size={18} aria-hidden="true" />
+                      <Link href={trendLink(notice.seriesId)}>{notice.text}</Link>
+                    </li>
+                  );
+                })}
+              </ul>
+            </section>
+          )}
+          <section aria-label="What goes together">
+            <h2>What goes together</h2>
+            {findings.length === 0 ? (
+              <p className="ins-muted">
+                No clear links between your records yet. It takes at least two weeks of days with
+                both, and usually longer. You can still{" "}
+                <Link href="/insights/explore">compare any two</Link>.
+              </p>
+            ) : (
+              <>
+                <p className="ins-muted">
+                  These happen together. That doesn't mean one causes the other.
+                </p>
+                <div className="ins-grid">
+                  {findings.map(({ finding, title, groups }) => (
+                    <article className="ins-card" key={finding.id}>
+                      <h3>{title}</h3>
+                      <DayBars groups={groups} />
+                      <p className="ins-card-foot">
+                        <span className="ins-muted">
+                          {pairVerdict(finding.correlation.coefficient, finding.correlation.n)}{" "}
+                          {finding.correlation.n} days
+                        </span>
+                        <Link
+                          href={`/insights/explore?${new URLSearchParams({ x: finding.xId, y: finding.yId, lag: String(finding.lagDays) })}`}
+                          aria-label={`See every day: ${title}`}
+                        >
+                          See every day <ArrowRight size={14} aria-hidden="true" />
+                        </Link>
+                      </p>
+                    </article>
+                  ))}
+                </div>
+              </>
             )}
           </section>
         </>
@@ -177,12 +228,31 @@ function Choice({
     </div>
   );
 }
+const LAGS = Array.from({ length: 15 }, (_, i) => {
+  const lag = i - 7;
+  const days = Math.abs(lag);
+  return {
+    id: String(lag),
+    label:
+      lag === 0
+        ? "On the same day"
+        : lag === 1
+          ? "The next day"
+          : lag === -1
+            ? "The day before"
+            : `${days} days ${lag > 0 ? "later" : "before"}`,
+  };
+});
 export function Explore() {
   const { sources, timeZone } = useInsights();
+  const asked = useSearchParams();
   const series = useMemo(() => availableSeries(sources), [sources]);
-  const [xId, setX] = useState("health.steps");
-  const [yId, setY] = useState("health.sleep");
-  const [lag, setLag] = useState("0");
+  const [xId, setX] = useState(asked?.get("x") ?? "health.steps");
+  const [yId, setY] = useState(asked?.get("y") ?? "health.sleep");
+  const [lag, setLag] = useState(() => {
+    const wanted = asked?.get("lag");
+    return LAGS.find((l) => l.id === wanted)?.id ?? "0";
+  });
   const x = series.find((s) => s.id === xId) ?? series[0];
   const y =
     series.find((s) => s.id === yId && s.id !== x?.id) ?? series.find((s) => s.id !== x?.id);
@@ -190,176 +260,229 @@ export function Explore() {
     () => (x && y ? laggedCorrelation(x, y, timeZone, Number(lag)) : null),
     [x, y, timeZone, lag],
   );
+  const comparison = x && y && result && compareDays(x, y, result.pairs, Number(lag));
+  const when = LAGS.find((l) => l.id === lag)?.label.toLowerCase();
+  const { coefficient = null, n = 0 } = result?.pearson ?? {};
+  const linked = n >= 14 && coefficient !== null && Math.abs(coefficient) >= 0.3;
   return (
     <>
-      <header>
-        <AppHeading>Explore</AppHeading>
-        <p className="ins-muted">Choose two parts of your day and see how they move together.</p>
-      </header>
+      <AppHeading>Compare</AppHeading>
       {!x || !y || !result ? (
         <NoSeries />
       ) : (
         <>
           <div className="ins-controls">
-            <Choice
-              id="ins-x"
-              label="First series (X)"
-              value={x.id}
-              options={series}
-              onChange={setX}
-            />
+            <Choice id="ins-x" label="Compare" value={x.id} options={series} onChange={setX} />
             <Choice
               id="ins-y"
-              label="Second series (Y)"
+              label="With"
               value={y.id}
               options={series.filter((s) => s.id !== x.id)}
               onChange={setY}
             />
-            <Choice
-              id="ins-lag"
-              label="Compare Y"
-              value={lag}
-              options={Array.from({ length: 15 }, (_, i) => ({
-                id: String(i - 7),
-                label:
-                  i === 7
-                    ? "On the same day"
-                    : `${Math.abs(i - 7)} day(s) ${i > 7 ? "later" : "earlier"}`,
-              }))}
-              onChange={setLag}
-            />
+            <Choice id="ins-lag" label="When" value={lag} options={LAGS} onChange={setLag} />
           </div>
           <article className="ins-card">
-            <p className="ins-verdict" role="status">
-              {correlationVerdict(result.pearson)}
-            </p>
-            <div className="ins-stats">
-              <StatTile label="Paired days" value={result.pearson.n} />
-              <StatTile label="Pearson r" value={format(result.pearson.coefficient)} />
-              <StatTile label="Spearman ρ" value={format(result.spearman.coefficient)} />
+            <div role="status">
+              <h2>{linked && comparison ? comparison.title : pairVerdict(coefficient, n)}</h2>
+              <p className="ins-muted">
+                {linked ? `${pairVerdict(coefficient, n)} ` : ""}
+                {n >= 14 && `From ${n} days with both. `}
+                {linked && "Happening together doesn't mean one causes the other."}
+              </p>
             </div>
-            <PairChart x={x} y={y} lag={Number(lag)} pairs={result.pairs} />
+            {comparison && <DayBars groups={comparison.groups} />}
+            {n > 0 && (
+              <ScatterChart
+                title={`${x.label} and ${y.label}`}
+                description={`Each dot is one day${lag === "0" ? "" : `, with ${y.label.toLowerCase()} from ${when}`}.`}
+                points={result.pairs.map((p) => ({
+                  id: p.day,
+                  label: formatDay(p.day),
+                  x: p.x as number,
+                  y: p.y as number,
+                }))}
+                xLabel={x.label}
+                yLabel={y.label}
+                xUnit={x.unit === x.label.toLowerCase() ? "" : x.unit}
+                yUnit={y.unit === y.label.toLowerCase() ? "" : y.unit}
+                trend={linked}
+              />
+            )}
+            <details>
+              <summary>The statistics</summary>
+              <dl className="ins-figures">
+                <div>
+                  <dt>Days with both</dt>
+                  <dd>{n}</dd>
+                </div>
+                <div>
+                  <dt>Pearson correlation</dt>
+                  <dd>{coefficient?.toFixed(2) ?? "None"}</dd>
+                </div>
+                <div>
+                  <dt>Spearman rank correlation</dt>
+                  <dd>{result.spearman.coefficient?.toFixed(2) ?? "None"}</dd>
+                </div>
+              </dl>
+              <p className="ins-muted">
+                Both run from -1 to 1, and 0 is no link. Two things that each rise or fall over the
+                months can look linked without being so. Overview leaves those out, and any link
+                weak enough to be chance among everything it compares.
+              </p>
+            </details>
           </article>
         </>
       )}
     </>
   );
 }
+const PERIODS = [30, 90, 150] as const;
 export function Trends() {
-  const { sources, timeZone } = useInsights();
+  const { sources, timeZone, now } = useInsights();
+  const [period, setPeriod] = useState<number>(90);
   const series = useMemo(() => availableSeries(sources), [sources]);
-  const trends = useMemo(
-    () =>
-      series.map((s) => {
-        const daily = dailySeries(s.points, timeZone, s.aggregation);
-        return {
-          s,
-          summary: robustSummary(daily.map((p) => p.value as number)),
-          rolling: rollingAverage(daily, 30),
-          weekdays: weekdayAggregation(daily),
-        };
-      }),
-    [series, timeZone],
-  );
+  const trends = useMemo(() => {
+    const start = shiftDay(now.toISOString().slice(0, 10), -period);
+    return series.map((s: Series) => {
+      const all = dailySeries(s.points, timeZone, s.aggregation);
+      const daily = all.filter((p) => p.day >= start);
+      return {
+        s,
+        summary: robustSummary(daily.map((p) => p.value as number)),
+        // Averaged over all the days first, so the period's first week isn't thin.
+        rolling: rollingAverage(all, 7, 2).filter((p) => p.day >= start && p.value !== null),
+        weekdays: weekdayAggregation(daily).filter((b) => b.value !== null),
+      };
+    });
+  }, [series, timeZone, now, period]);
   return (
     <>
-      <header>
+      <div className="ins-title-row">
         <AppHeading>Trends</AppHeading>
-        <p className="ins-muted">
-          Your typical week and the longer view. A rolling average needs 30 observed days in its
-          30-day window.
-        </p>
-      </header>
+        {series.length > 0 && (
+          <fieldset className="ins-periods">
+            <legend className="ins-sr">Period</legend>
+            {PERIODS.map((days) => (
+              <label key={days}>
+                <input
+                  type="radio"
+                  name="ins-period"
+                  checked={period === days}
+                  onChange={() => setPeriod(days)}
+                />
+                <span>{days === 150 ? "5 months" : days === 90 ? "3 months" : "30 days"}</span>
+              </label>
+            ))}
+          </fieldset>
+        )}
+      </div>
       {!series.length ? (
         <NoSeries />
       ) : (
-        <div className="ins-grid">
-          {trends.map(({ s, summary, rolling, weekdays }) => {
-            return (
-              <article className="ins-card" key={s.id}>
-                <h2>{s.label}</h2>
+        trends.map(({ s, summary, rolling, weekdays }) => {
+          const { format, axis, daily } = metric(s);
+          const Icon = iconOf(s.id);
+          return (
+            <section
+              className="ins-card ins-trend"
+              key={s.id}
+              id={anchor(s.id)}
+              aria-label={s.label}
+            >
+              <div className="ins-trend-head">
+                <h2>
+                  <Icon size={18} aria-hidden="true" />
+                  {s.label}
+                </h2>
                 <p className="ins-muted">
-                  {summary.n} observed days · median {format(summary.median)} {s.unit} · IQR{" "}
-                  {format(summary.iqr)} {s.unit}
+                  {summary.median === null
+                    ? "Nothing recorded in this period."
+                    : `Usually ${format(summary.median)}${daily}, from ${summary.n} ${summary.n === 1 ? "day" : "days"}`}
                 </p>
-                <BarChart
-                  title="Weekday pattern"
-                  description="Mean per observed day; empty weekdays are omitted."
-                  data={weekdays.flatMap((b) =>
-                    b.value === null
-                      ? []
-                      : [{ id: b.id, label: `${b.label} (n=${b.n})`, value: b.value }],
+              </div>
+              {summary.n > 0 && (
+                <div className="ins-trend-charts">
+                  {rolling.length > 1 && (
+                    <LineChart
+                      title={`${s.label}, 7-day average`}
+                      height={220}
+                      series={[
+                        {
+                          id: s.id,
+                          label: s.label,
+                          points: rolling.map((p) => ({ x: p.day, y: p.value as number })),
+                        },
+                      ]}
+                      unit=""
+                      formatX={chartDay}
+                      formatY={axis}
+                    />
                   )}
-                  unit={s.unit}
-                />
-                <LineChart
-                  title="30-day rolling average"
-                  series={[
-                    {
-                      id: s.id,
-                      label: s.label,
-                      points: rolling.flatMap((p) =>
-                        p.value === null ? [] : [{ x: p.day, y: p.value }],
-                      ),
-                    },
-                  ]}
-                  unit={s.unit}
-                />
-                {!rolling.some((p) => p.value !== null) && (
-                  <p className="ins-muted">No complete 30-day windows yet.</p>
-                )}
-              </article>
-            );
-          })}
-        </div>
+                  <BarChart
+                    title={`${s.label} by weekday`}
+                    height={220}
+                    data={weekdays.map((b) => ({
+                      id: b.id,
+                      label: b.label.slice(0, 3),
+                      value: b.value as number,
+                    }))}
+                    unit=""
+                    formatY={axis}
+                  />
+                </div>
+              )}
+            </section>
+          );
+        })
       )}
     </>
   );
 }
+const WHERE: Record<string, string> = {
+  health: "/health",
+  money: "/money",
+  journal: "/journal",
+  music: "/music",
+  tasks: "/tasks",
+  calendar: "/calendar",
+};
 export function Sources() {
   const { sources } = useInsights();
   return (
     <>
-      <header>
-        <AppHeading>Sources</AppHeading>
-        <p className="ins-muted">
-          Records available to Insights in your current pod. Missing records are never assumed to be
-          zero.
-        </p>
-      </header>
-      <div className="ins-grid">
+      <AppHeading>Sources</AppHeading>
+      <p className="ins-muted">
+        Insights reads the last five months from these apps. A day with nothing recorded is left
+        out, never counted as zero. From Journal it reads only the mood you picked.
+      </p>
+      <ul className="ins-sources">
         {sources.map((source) => (
-          <article key={source.id} className="ins-card">
-            <h2>{source.label}</h2>
+          <li key={source.id}>
+            <h2>
+              {WHERE[source.id] ? (
+                <Link href={WHERE[source.id] as string}>{source.label}</Link>
+              ) : (
+                source.label
+              )}
+            </h2>
             <p>
-              <strong>{source.days}</strong> observed days ·{" "}
               {source.status === "found"
-                ? "Connected"
+                ? new Intl.ListFormat("en-GB").format(
+                    source.series.filter((s) => s.points.length > 0).map((s) => s.label),
+                  )
                 : source.status === "empty"
-                  ? "No records yet"
-                  : source.status === "error"
-                    ? "Could not read"
-                    : "Coming later"}
+                  ? "Nothing recorded yet"
+                  : source.message}
             </p>
-            {source.message && (
-              <p role={source.status === "error" ? "status" : undefined}>{source.message}</p>
-            )}
-            {!!source.droppedPoints && (
-              <p className="ins-muted">
-                {source.droppedPoints} invalid{" "}
-                {source.droppedPoints === 1 ? "record was" : "records were"} left out.
-              </p>
-            )}
-            <ul>
-              {source.series.map((s) => (
-                <li key={s.id}>
-                  {s.label} · {s.unit} · daily {s.aggregation}
-                </li>
-              ))}
-            </ul>
-          </article>
+            <p className="ins-muted">
+              {source.status === "found" && `${source.days} ${source.days === 1 ? "day" : "days"}`}
+              {!!source.droppedPoints &&
+                `, ${source.droppedPoints} unreadable ${source.droppedPoints === 1 ? "record" : "records"} left out`}
+            </p>
+          </li>
         ))}
-      </div>
+      </ul>
     </>
   );
 }

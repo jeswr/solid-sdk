@@ -41,7 +41,7 @@ export interface ClinicalRecord {
   time: string;
   timeZone: string;
   /** The last day of a medication that has a known end; empty while it goes on. */
-  endDate?: string;
+  endDate?: string | undefined;
   reminders: Date[];
 }
 export type RecordDraft = Pick<

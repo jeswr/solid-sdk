@@ -1,10 +1,12 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 import { calendarDay, type Series, shiftDay } from "@jeswr/suite-insights";
 import { boundedRead } from "@/lib/session/bounded-read";
 import type { PodSession } from "@/lib/session/pod-session";
 import { readCalendarEvents } from "../../sources/adapters/calendar";
 import { readHealthMeasurements } from "../../sources/adapters/health";
+import { readMoods } from "../../sources/adapters/journal";
 import { readMoneyTransactions } from "../../sources/adapters/money";
 import { readMusicHistory } from "../../sources/adapters/music";
 import { readCompletedTasks } from "../../sources/adapters/tasks";
@@ -12,7 +14,7 @@ import { readCompletedTasks } from "../../sources/adapters/tasks";
 export interface Source {
   id: string;
   label: string;
-  status: "found" | "empty" | "error" | "unavailable";
+  status: "found" | "empty" | "error";
   days: number;
   series: Series[];
   message?: string;
@@ -129,7 +131,29 @@ export const calendarSource: SourceAdapter = {
     ];
   },
 };
-export const adapters = [healthSource, moneySource, musicSource, tasksSource, calendarSource];
+export const journalSource: SourceAdapter = {
+  id: "journal",
+  label: "Journal",
+  async read({ session }) {
+    return [
+      {
+        id: "journal.mood",
+        label: "Mood",
+        unit: "out of 5",
+        aggregation: "mean",
+        points: await readMoods(session),
+      },
+    ];
+  },
+};
+export const adapters = [
+  healthSource,
+  moneySource,
+  journalSource,
+  musicSource,
+  tasksSource,
+  calendarSource,
+];
 
 const SOURCE_TIMEOUT_MS = 15_000;
 
@@ -171,7 +195,7 @@ export async function loadSources(
 ): Promise<Source[]> {
   const end = calendarDay(context.now, context.timeZone);
   const start = shiftDay(end, -149);
-  const sources = await Promise.all(
+  return Promise.all(
     readers.map(async (reader): Promise<Source> => {
       try {
         let droppedPoints = 0;
@@ -210,20 +234,9 @@ export async function loadSources(
           status: "error",
           days: 0,
           series: [],
-          message: "Could not read this source. Check your connection and access, then refresh.",
+          message: "Couldn't read this. Check your connection, then refresh.",
         };
       }
     }),
   );
-  return [
-    ...sources,
-    {
-      id: "journal",
-      label: "Journal mood",
-      status: "unavailable",
-      days: 0,
-      series: [],
-      message: "Journal mood isn’t available yet.",
-    },
-  ];
 }

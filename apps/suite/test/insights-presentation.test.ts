@@ -1,0 +1,210 @@
+// AUTHORED-BY Claude Opus 5.6
+import { type Finding, type Series, shiftDay } from "@jeswr/suite-insights";
+import { describe, expect, it } from "vitest";
+import { duration, metric } from "../src/apps/insights/lib/metrics";
+import {
+  availableSeries,
+  changeText,
+  compareDays,
+  describeFinding,
+  lastSevenDays,
+  notices,
+  pairVerdict,
+} from "../src/apps/insights/lib/presentation";
+
+const now = new Date("2026-11-11T12:00:00Z");
+const today = "2026-11-11";
+/** One value a day, the last of them yesterday. */
+const daily = (id: string, values: readonly number[], unit = "u"): Series => ({
+  id,
+  label: "Thing",
+  unit,
+  aggregation: "sum",
+  points: values.map((value, i) => ({ at: shiftDay(today, i - values.length), value })),
+});
+const repeat = (length: number, value: (i: number) => number) =>
+  Array.from({ length }, (_, i) => value(i));
+
+describe("the last seven days", () => {
+  it("averages a daily measure and leaves today and gaps out", () => {
+    const steps = daily("health.steps", [...repeat(7, () => 5000), ...repeat(7, () => 6000)]);
+    const withToday = { ...steps, points: [...steps.points, { at: today, value: 10 }] };
+    expect(lastSevenDays(withToday, now, "UTC")).toEqual({
+      value: expect.closeTo(6000),
+      days: 7,
+      delta: expect.closeTo(1000),
+    });
+    const gaps = { ...steps, points: steps.points.slice(0, 10) };
+    expect(lastSevenDays(gaps, now, "UTC")).toMatchObject({ value: 6000, days: 3 });
+  });
+  it("adds up what is counted, such as spending", () => {
+    const spending = daily(
+      "money.spending.GBP",
+      repeat(14, (i) => (i < 7 ? 10 : 20)),
+      "GBP",
+    );
+    expect(lastSevenDays(spending, now, "UTC")).toEqual({ value: 140, days: 7, delta: 70 });
+  });
+  it("has no change to tell without both weeks", () => {
+    expect(lastSevenDays(daily("health.steps", [1]), now, "UTC").delta).toBeNull();
+    expect(lastSevenDays(daily("health.steps", []), now, "UTC")).toEqual({
+      value: null,
+      days: 0,
+      delta: null,
+    });
+    const old = { ...daily("health.steps", []), points: [{ at: "2026-10-30", value: 3 }] };
+    expect(lastSevenDays(old, now, "UTC")).toEqual({ value: null, days: 0, delta: null });
+  });
+  it("words a change in the measure's own terms", () => {
+    const steps = daily("health.steps", []);
+    expect(changeText(steps, 958)).toBe("Up 960 steps on the week before");
+    expect(changeText(steps, -958)).toBe("Down 960 steps on the week before");
+    expect(changeText(steps, 3)).toBe("Same as the week before");
+    expect(changeText(daily("journal.mood", []), 0.42)).toBe("Up 0.4 points on the week before");
+  });
+});
+
+describe("what stands out", () => {
+  it("tells a change that lasted a month", () => {
+    const wobble = (i: number) => (i % 2 ? 200 : -200);
+    const more = daily(
+      "health.steps",
+      repeat(60, (i) => (i < 30 ? 6000 : 8000) + wobble(i)),
+    );
+    expect(notices(more, now, "UTC")).toMatchObject([
+      {
+        kind: "change",
+        text: "You walk more than a month ago: 8,000 steps a day over the last 30 days, 6,000 steps over the 30 before.",
+      },
+    ]);
+    const less = daily(
+      "health.steps",
+      repeat(60, (i) => (i < 30 ? 8000 : 6000) + wobble(i)),
+    );
+    expect(notices(less, now, "UTC")[0]?.text).toContain("You walk less than a month ago");
+  });
+  it("tells which weekday stands out", () => {
+    const busySaturday = daily(
+      "health.steps",
+      repeat(56, (i) => {
+        const weekday = new Date(shiftDay(today, i - 56)).getUTCDay();
+        return (weekday === 6 ? 9000 : weekday === 1 ? 4000 : 6000) + (i % 3) * 50;
+      }),
+    );
+    expect(notices(busySaturday, now, "UTC")).toMatchObject([
+      {
+        kind: "weekday",
+        text: "You walk most on Saturdays: 9,040 steps on average, against 4,050 steps on Mondays.",
+      },
+    ]);
+  });
+  it("stays quiet about noise, a flat line and too few days", () => {
+    expect(
+      notices(
+        daily(
+          "health.steps",
+          repeat(60, (i) => (i * 7919) % 100),
+        ),
+        now,
+        "UTC",
+      ),
+    ).toEqual([]);
+    expect(
+      notices(
+        daily(
+          "health.steps",
+          repeat(60, () => 5),
+        ),
+        now,
+        "UTC",
+      ),
+    ).toEqual([]);
+    expect(notices(daily("health.steps", [1, 2, 3]), now, "UTC")).toEqual([]);
+  });
+});
+
+describe("two kinds of day", () => {
+  const steps = daily("health.steps", []);
+  const sleep = daily("health.sleep", []);
+  const pairs = repeat(20, (i) => i).map((i) => ({
+    day: shiftDay("2026-10-01", i),
+    x: 1000 * i,
+    y: i < 10 ? 400 : 432,
+  }));
+  it("splits the days at the middle and says what was different", () => {
+    expect(compareDays(steps, sleep, pairs, 0)).toEqual({
+      title: "You sleep longer on days you walk more",
+      groups: [
+        { label: "Over 9,500 steps", value: expect.closeTo(432), text: "7 h 12 min" },
+        { label: "Up to 9,500 steps", value: 400, text: "6 h 40 min" },
+      ],
+    });
+    const fewer = pairs.map((p) => ({ ...p, y: -p.y }));
+    expect(compareDays(steps, sleep, fewer, 1)?.title).toBe(
+      "You sleep less the day after you walk more",
+    );
+    expect(compareDays(steps, sleep, pairs, 3)?.title).toBe(
+      "You sleep longer 3 days after you walk more",
+    );
+  });
+  it("tells an earlier effect forwards in time", () => {
+    // Steps paired with the sleep before them: the sleep comes first.
+    expect(compareDays(steps, sleep, pairs, -1)?.title).toBe(
+      "You walk more the day after you sleep longer",
+    );
+  });
+  it("needs a few days on each side", () => {
+    expect(compareDays(steps, sleep, pairs.slice(0, 8), 0)).toBeNull();
+  });
+  it("describes a finding whose series are both there", () => {
+    const finding = { xId: steps.id, yId: sleep.id, lagDays: 0, pairs } as unknown as Finding;
+    expect(describeFinding(finding, [steps, sleep])).toMatchObject({
+      x: steps,
+      y: sleep,
+      title: "You sleep longer on days you walk more",
+    });
+    expect(describeFinding(finding, [steps])).toBeNull();
+    expect(describeFinding(finding, [])).toBeNull();
+    expect(describeFinding({ ...finding, pairs: pairs.slice(0, 4) }, [steps, sleep])).toBeNull();
+  });
+  it("sizes a link in words", () => {
+    expect(pairVerdict(0.9, 1)).toBe("Only 1 day has both. It takes at least 14 to compare.");
+    expect(pairVerdict(0.9, 13)).toBe("Only 13 days have both. It takes at least 14 to compare.");
+    expect(pairVerdict(null, 20)).toMatch(/hardly changes/);
+    expect([0.1, -0.4, 0.6, -0.9].map((r) => pairVerdict(r, 20))).toEqual([
+      "No clear link.",
+      "A slight link.",
+      "A clear link.",
+      "A strong link.",
+    ]);
+  });
+});
+
+describe("measures in words", () => {
+  it("says hours and minutes", () => {
+    expect([0, 45, 60, 432].map(duration)).toEqual(["0 min", "45 min", "1 h", "7 h 12 min"]);
+  });
+  it("formats every measure Insights reads, and one it doesn't know", () => {
+    const told = (id: string, value: number, unit = "") => {
+      const words = metric({ id, label: "Water", unit });
+      return [words.format(value), words.axis(value)];
+    };
+    expect(told("health.steps", 8123)).toEqual(["8,120 steps", "8,123"]);
+    expect(told("health.sleep", 450)).toEqual(["7 h 30 min", "7.5 h"]);
+    expect(told("health.heartRate", 61.4)).toEqual(["61 bpm", "61"]);
+    expect(told("health.weight", 73.24)).toEqual(["73.2 kg", "73.2"]);
+    expect(told("journal.mood", 4)).toEqual(["4 out of 5", "4"]);
+    expect(told("music.listens", 1)).toEqual(["1 play", "1"]);
+    expect(told("tasks.completed", 2.5)).toEqual(["2.5 tasks", "2.5"]);
+    expect(told("calendar.events", 12.4)).toEqual(["12 events", "12.4"]);
+    expect(told("money.spending.GBP", 12.5, "GBP")).toEqual(["£12.50", "£13"]);
+    expect(told("money.spending.GBP", 40, "GBP")[0]).toBe("£40");
+    expect(told("money.spending.GBP", 936.49, "GBP")[0]).toBe("£936");
+    expect(told("other", 2.25, "litres")).toEqual(["2.3 litres", "2.3"]);
+    expect(metric({ id: "other", label: "Water", unit: "" }).more).toBe("water is higher");
+  });
+  it("only offers series with records", () => {
+    const full = daily("a", [1]);
+    expect(availableSeries([{ series: [full, daily("b", [])] }, { series: [] }])).toEqual([full]);
+  });
+});

@@ -62,7 +62,7 @@ async function setup(
     saveRecord(store, OWNER, kind, id, draft(partial), { create: true }, NOW);
   return { pod, store, session, add };
 }
-async function eventually(assert: () => void | Promise<void>) {
+async function eventually(assert: () => unknown) {
   await vi.waitFor(
     async () => {
       await act(async () => {});
