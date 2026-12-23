@@ -26,7 +26,7 @@ export const pageErrors: string[] = [];
 const pending = new WeakMap<Page, Set<Request>>();
 /** Count each page's unfinished pod requests, for `settled`. */
 const track = (page: Page) => {
-  page.on("pageerror", (error) => pageErrors.push(`${error.name}: ${error.message}`));
+  page.on("pageerror", (error) => pageErrors.push(`${page.url()} ${error.stack ?? error.message}`));
   const active = new Set<Request>();
   pending.set(page, active);
   page.on("request", (request) => {

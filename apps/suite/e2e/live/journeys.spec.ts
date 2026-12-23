@@ -333,6 +333,12 @@ test.describe("two people", () => {
       await expect(grid(theirs)).toHaveAttribute("data-editable", "false");
       const before = await sheetCsv(theirs);
       await type(theirs, 1, "Mine now");
+      // The grid says why, unless the last Enter has already closed the message.
+      const refused = theirs
+        .getByRole("dialog")
+        .filter({ hasText: "This spreadsheet is view only" });
+      if (await refused.isVisible()) await theirs.keyboard.press("Enter");
+      await expect(refused).toHaveCount(0);
       expect(await sheetCsv(theirs)).toBe(before);
       await again(page);
       expect(await sheetCsv(page)).toBe(before);

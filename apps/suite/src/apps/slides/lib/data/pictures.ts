@@ -63,7 +63,10 @@ function loadImage(session: PodSession, url: string, transport: typeof fetch) {
     image = readSlideImage(transport, url).then((picture) => ({ picture }));
     known.set(url, image);
     // A failed read is forgotten, so the next picture to ask tries again.
-    image.catch(() => known.delete(url));
+    const asked = image;
+    image.catch(() => {
+      if (known.get(url) === asked) known.delete(url);
+    });
     const oldest = known.size > PICTURE_CACHE_LIMIT && known.keys().next().value;
     if (oldest) known.delete(oldest);
   }
@@ -79,6 +82,14 @@ function foreignDrawings(session: PodSession, url: string): DrawingSession {
   const known = sites.get(site) ?? { fetch: sharedTransport(session), storageUrl: site };
   sites.set(site, known);
   return known;
+}
+/**
+ * Ask for every picture again: the reader has just agreed to open more of them with their account,
+ * and a read still on its way was sent without it.
+ */
+export function forgetPictures(session: PodSession) {
+  images.get(session)?.clear();
+  foreign.delete(session);
 }
 export function loadPicture(
   session: PodSession,

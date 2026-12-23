@@ -94,3 +94,17 @@ it("forgets words that something else saved", async () => {
   expect(save).toHaveBeenCalledOnce();
   expect(states.at(-1)).toBe("saved");
 });
+// Words written while a slow save was running once stayed on "Saving soon…" for ever: their pause
+// ended during that save, and nothing was left to send them.
+it("sends words written during a save that outlasts their pause", async () => {
+  const { states, save, autosave, finish } = fixture();
+  autosave.change("a");
+  await vi.advanceTimersByTimeAsync(100);
+  autosave.change("b");
+  await vi.advanceTimersByTimeAsync(400);
+  expect(save).toHaveBeenCalledOnce();
+  await finish();
+  expect(save).toHaveBeenLastCalledWith("b");
+  await finish();
+  expect(states.at(-1)).toBe("saved");
+});

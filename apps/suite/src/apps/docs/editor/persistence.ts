@@ -1252,8 +1252,24 @@ export class DocumentPersistence {
         this.title = "Untitled document";
       }
     }
+    // The editor reports its first drawing of a document as a change.
+    if (this.matchesStored()) return;
     this.markDirty();
     if (this.creation !== "created") void this.flush();
+  }
+  /** Whether nothing waits to be saved and the words are the ones in the pod: reading is no edit. */
+  private matchesStored(): boolean {
+    if (this.creation !== "created" || !this.stored) return false;
+    if (this.version !== this.savedVersion || this.pendingEdit) return false;
+    if (this.title !== this.stored.data.title) return false;
+    try {
+      const extensions = baseExtensions(this.session.fetch);
+      const schema = getSchema(extensions);
+      const stored = parseDocumentHtml(this.stored.data.body, extensions);
+      return schema.nodeFromJSON(this.json).eq(schema.nodeFromJSON(stored));
+    } catch {
+      return false;
+    }
   }
   stageTitle(title: string) {
     if (this.readOnly) return;
@@ -1352,6 +1368,7 @@ export class DocumentPersistence {
   }
   private async write(replacements = 0): Promise<void> {
     let writingSnapshot = false;
+    const savedBefore = this.savedVersion;
     try {
       await this.mirrorRestart;
       await this.refreshLocalState();
@@ -1493,7 +1510,9 @@ export class DocumentPersistence {
         }
       }
       this.state = this.conflict ? "failed" : "saved";
-      if (this.state === "saved" && this.stored && !this.stopped) {
+      // Only a save is worth a version: opening a document reaches this point too.
+      const wrote = this.savedVersion !== savedBefore;
+      if (this.state === "saved" && wrote && this.stored && !this.stopped) {
         void this.automaticVersions.afterSave(
           new DocumentVersionStore(
             docContainerUrls(this.stored.url).versions,
@@ -1643,7 +1662,7 @@ export class DocumentPersistence {
     await sync();
     if ((!this.stopped || allowStopped) && provider === this.provider && this.updates !== updates) {
       this.captureDoc();
-      this.markDirty();
+      if (!this.matchesStored()) this.markDirty();
     }
   }
   /**

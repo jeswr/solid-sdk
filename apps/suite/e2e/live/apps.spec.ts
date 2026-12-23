@@ -77,15 +77,18 @@ test("Sheets keeps a spreadsheet", async ({ page }) => {
 
 test("Slides keeps a presentation", async ({ page }) => {
   await page.goto("/slides");
-  await button(page, "From Markdown").click();
-  const dialog = page.getByRole("dialog");
-  await dialog.getByRole("textbox").last().fill("# Orchard update\n\n---\n\n## What grew");
-  await dialog.getByRole("button", { name: "Create presentation", exact: true }).click();
-  await page.getByLabel("Presentation name", { exact: true }).fill("Orchard update");
-  await page.getByLabel("Presentation name", { exact: true }).press("Tab");
-  await expect(page.getByText("All changes saved", { exact: true })).toBeVisible();
+  await button(page, "Blank").click();
+  const title = page.getByRole("textbox", { name: "Slide title", exact: true });
+  await title.click();
+  await page.keyboard.type("Orchard update");
+  await button(page, "New slide").click();
+  await page.keyboard.type("What grew");
+  await expect(page.getByText("Saved", { exact: true })).toBeVisible();
   await reload(page, "/slides");
-  await expect(button(page, "Open Orchard update")).toBeVisible();
+  await button(page, "Open Orchard update").click();
+  await expect(title).toHaveText("Orchard update");
+  await page.getByRole("navigation", { name: "Slides" }).getByRole("button").nth(1).click();
+  await expect(title).toHaveText("What grew");
 });
 
 test("Whiteboard keeps a board", async ({ page }) => {

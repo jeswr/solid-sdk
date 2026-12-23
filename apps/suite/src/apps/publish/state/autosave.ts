@@ -36,7 +36,7 @@ export function createAutosave<T>(
         return false;
       }
       if (waiting === sent) waiting = undefined;
-      else if (waiting && !urgent) {
+      else if (waiting && !urgent && timer !== undefined) {
         // More was written meanwhile, and its own pause is already being waited for.
         tell("unsaved");
         return false;
@@ -47,6 +47,7 @@ export function createAutosave<T>(
   }
   function start(): Promise<boolean> {
     clearTimeout(timer);
+    timer = undefined;
     running ??= run().finally(() => {
       running = undefined;
       urgent = false;
@@ -73,6 +74,7 @@ export function createAutosave<T>(
     },
     settle() {
       clearTimeout(timer);
+      timer = undefined;
       waiting = undefined;
       since = 0;
       tell("saved");

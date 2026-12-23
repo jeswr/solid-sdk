@@ -11,6 +11,7 @@ import { RequestAccess } from "../../../shell/share/request-access";
 import { accessRequestProps } from "../../../shell/share/request-props";
 import { resolveItemOwner } from "../../drive/lib/client/ownership";
 import { foreignSecondaryFetch } from "../../drive/lib/preview/foreign";
+import { forgetPictures } from "../lib/data/pictures";
 import { rememberSharedDeck } from "../state/shared-decks";
 import { useSlides } from "../state/slides-context";
 import { DeckEditor } from "./deck-editor";
@@ -246,6 +247,7 @@ export function OpenDeck({
           addresses={hidden}
           kind={hidden.length === 1 ? "picture" : "pictures"}
           onGranted={() => {
+            forgetPictures(session);
             setHidden([]);
             setAllowed((count) => count + 1);
           }}

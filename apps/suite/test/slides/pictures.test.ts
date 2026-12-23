@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { DrawingError } from "../../src/apps/slides/lib/data/drawing";
 import {
   choosePicture,
+  forgetPictures,
   isChosen,
   loadPicture,
   onChosen,
@@ -145,4 +146,26 @@ it("reads other people's pods without identifying the reader until they agree", 
     credentials: "omit",
     referrerPolicy: "no-referrer",
   });
+});
+// A picture still loading when the reader agreed once stayed private: the next read joined the
+// one that had been sent without their account, and was refused with it.
+it("asks again after consent instead of waiting for the read that was sent without it", async () => {
+  const session = signIn();
+  const url = "https://alice.example/slides/a.png";
+  let refuse: (error: Error) => void = () => {};
+  reads.image.mockImplementationOnce(
+    () =>
+      new Promise((_, reject) => {
+        refuse = reject;
+      }),
+  );
+  const before = loadPicture(session, "beside", "image", url);
+  forgetPictures(session);
+  const after = loadPicture(session, "beside", "image", url);
+  refuse(Object.assign(new Error("no"), { status: 401 }));
+  await expect(before).rejects.toThrow("no");
+  await expect(after).resolves.toMatchObject({ picture: expect.any(Blob) });
+  // The late refusal leaves the picture that did load where the next slide finds it.
+  await loadPicture(session, "beside", "image", url);
+  expect(reads.image).toHaveBeenCalledTimes(2);
 });

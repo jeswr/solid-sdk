@@ -70,6 +70,7 @@ import { workbookToCsv } from "../univer-spike/workbook";
 import { LIMITS } from "../xlsx/common";
 import { renameSheetReferences } from "../xlsx/sheet-refs";
 import { NUMBER_FORMATS, sheetCommand } from "./commands";
+import { viewOnlyMessages } from "./messages";
 import { sheetsTheme } from "./theme";
 
 /**
@@ -146,6 +147,7 @@ export const mountUniver: MountEngine = async (container, options) => {
         UniverPresetSheetsFilterEnUS,
         UniverPresetSheetsFindReplaceEnUS,
         UniverPresetSheetsHyperLinkEnUS,
+        viewOnlyMessages(UniverPresetSheetsCoreEnUS),
       ),
     },
     darkMode: options.dark,

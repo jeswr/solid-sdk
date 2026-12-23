@@ -27,6 +27,7 @@ import { Autoformat } from "./autoformat";
 import { caretKeys } from "./caret-keys";
 import { FindDecorations } from "./find-plugin";
 import { clearFormatting } from "./formatting";
+import { lastParagraph } from "./last-paragraph";
 import { protectiveLinkRel } from "./link-rel";
 import { privateImage } from "./private-image";
 import { SuggestionDelete, SuggestionInsert } from "./suggestion-marks";
@@ -35,44 +36,46 @@ import { textStyleExtensions } from "./text-style";
 const SafeStarterKit = StarterKit.extend({
   addExtensions() {
     return (this.parent?.() ?? []).map((extension) =>
-      extension.name === "orderedList"
-        ? extension.extend({
-            addAttributes(this: { parent: () => Record<string, Attribute> }) {
-              const attrs = this.parent();
-              return {
-                ...attrs,
-                type: {
-                  ...attrs.type,
-                  // HTML's type selector is case insensitive. A data attribute
-                  // lets CSS distinguish a/A and i/I across browser engines.
-                  renderHTML: (attributes: Record<string, unknown>) => ({
-                    type: attributes.type,
-                    "data-list-type": attributes.type,
-                  }),
-                },
-              };
-            },
-          })
-        : extension.name === "codeBlock"
-          ? extension.extend({ marks: "suggestionInsert suggestionDelete" })
-          : extension.name === "link"
-            ? extension.extend({
-                addAttributes(this: { parent: (() => Record<string, Attribute>) | undefined }) {
-                  const attrs = this.parent?.() ?? {};
-                  return {
-                    ...attrs,
-                    rel: {
-                      ...attrs.rel,
-                      parseHTML: (element: HTMLElement) =>
-                        protectiveLinkRel(element.getAttribute("rel")),
-                      renderHTML: (attrs: Record<string, unknown>) => ({
-                        rel: protectiveLinkRel(attrs.rel),
-                      }),
-                    },
-                  };
-                },
-              })
-            : extension,
+      extension.name === "trailingNode"
+        ? extension.extend({ addProseMirrorPlugins: () => [lastParagraph()] })
+        : extension.name === "orderedList"
+          ? extension.extend({
+              addAttributes(this: { parent: () => Record<string, Attribute> }) {
+                const attrs = this.parent();
+                return {
+                  ...attrs,
+                  type: {
+                    ...attrs.type,
+                    // HTML's type selector is case insensitive. A data attribute
+                    // lets CSS distinguish a/A and i/I across browser engines.
+                    renderHTML: (attributes: Record<string, unknown>) => ({
+                      type: attributes.type,
+                      "data-list-type": attributes.type,
+                    }),
+                  },
+                };
+              },
+            })
+          : extension.name === "codeBlock"
+            ? extension.extend({ marks: "suggestionInsert suggestionDelete" })
+            : extension.name === "link"
+              ? extension.extend({
+                  addAttributes(this: { parent: (() => Record<string, Attribute>) | undefined }) {
+                    const attrs = this.parent?.() ?? {};
+                    return {
+                      ...attrs,
+                      rel: {
+                        ...attrs.rel,
+                        parseHTML: (element: HTMLElement) =>
+                          protectiveLinkRel(element.getAttribute("rel")),
+                        renderHTML: (attrs: Record<string, unknown>) => ({
+                          rel: protectiveLinkRel(attrs.rel),
+                        }),
+                      },
+                    };
+                  },
+                })
+              : extension,
     );
   },
 });
