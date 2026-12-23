@@ -3,6 +3,8 @@
  * The demo account's notifications. Each one is about something that is really in the demo pod
  * (`lib/demo-pod`) and opens that thing, with the same names and times as the app that holds it.
  */
+
+import { formatDay, formatTime } from "@/lib/dates";
 import { DEMO_ROOT } from "@/lib/demo-pod/constants";
 import { LINKS, PEOPLE, type Person } from "@/lib/demo-pod/story/facts";
 import { encodeRef } from "@/lib/refs";
@@ -51,7 +53,7 @@ export function storyNotifications(now = new Date()): SuiteNotification[] {
       kind: "task",
       target: { id: CALL_CAROL, title: "Call Carol about Sunday lunch" },
       title: "Call Carol about Sunday lunch",
-      body: `Due ${now.toLocaleDateString("en-GB", { day: "numeric", month: "long" })} at 18:00`,
+      body: `Due ${formatDay(now)} at ${formatTime(new Date(now).setHours(18, 0, 0, 0))}`,
       href: taskHref(CALL_CAROL),
       createdAt: ago(0.5),
       read: false,

@@ -3,13 +3,14 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import { AppGlyph, FileTypeIcon, suiteApps } from "@jeswr/suite-ui";
+import { useDateFormat } from "@/lib/use-date-format";
 import { type SearchResult, technicalAddress } from "../lib/search-results";
 import { useDisplayPreferences } from "../settings/display";
 
 /** "3 Dec", with the year once it is not this one. */
-function shortDate(date: Date): string {
+function shortDate(date: Date, locale: string | undefined): string {
   const sameYear = date.getFullYear() === new Date().getFullYear();
-  return new Intl.DateTimeFormat(undefined, {
+  return new Intl.DateTimeFormat(locale, {
     month: "short",
     day: "numeric",
     ...(sameYear ? {} : { year: "numeric" }),
@@ -18,6 +19,7 @@ function shortDate(date: Date): string {
 
 /** Two lines at most: the title, then the app with where the item is or a line of its text. */
 export function SearchResultRow({ result }: { result: SearchResult }) {
+  const { locale } = useDateFormat();
   // Settings › Advanced › "Show technical details" reveals where the result is stored.
   const address = useDisplayPreferences().technicalDetails ? technicalAddress(result) : undefined;
   const app = suiteApps.find(({ slug }) => slug === result.app)?.name;
@@ -39,7 +41,7 @@ export function SearchResultRow({ result }: { result: SearchResult }) {
           className="shrink-0 text-xs text-muted-foreground"
           dateTime={result.modified.toISOString()}
         >
-          {shortDate(result.modified)}
+          {shortDate(result.modified, locale)}
         </time>
       )}
     </span>

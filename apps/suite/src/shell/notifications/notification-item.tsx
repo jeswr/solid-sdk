@@ -22,6 +22,7 @@ import {
   X,
 } from "lucide-react";
 import { useId, useRef, useState } from "react";
+import { useDateFormat } from "@/lib/use-date-format";
 import {
   type AccessDecision,
   type NotificationKind,
@@ -60,6 +61,7 @@ export function NotificationItem({
   onOpenSync,
   onOpen,
 }: NotificationItemProps) {
+  const dates = useDateFormat();
   const caps = useCapabilities();
   const { accountIds } = useDisplayPreferences();
   const id = useId();
@@ -127,12 +129,7 @@ export function NotificationItem({
         )}
         {item.createdAt.getTime() !== UNDATED && (
           <time className={styles.muted} dateTime={item.createdAt.toISOString()}>
-            {new Intl.DateTimeFormat(undefined, {
-              month: "short",
-              day: "numeric",
-              hour: "numeric",
-              minute: "2-digit",
-            }).format(item.createdAt)}
+            {dates.formatAge(item.createdAt)}
           </time>
         )}
         {item.request?.purpose && <p className={styles.muted}>{item.request.purpose}</p>}

@@ -13,6 +13,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { mayLeave } from "../lib/leave-warning";
 import { useAccounts } from "../session/accounts-context";
 import type { AccountsContextValue } from "../session/accounts-provider";
 import { onBeforeSignOut } from "../session/sign-out-cleanup";
@@ -210,7 +211,8 @@ export function PushLaunch({ runtime }: { runtime: PushRuntime | null }) {
     const current = accounts;
     if (destination.accountId && signedIn(current, destination.accountId)) {
       if (current.active?.id !== destination.accountId) {
-        current.switchTo(destination.accountId);
+        if (mayLeave()) current.switchTo(destination.accountId);
+        else setDestination(null);
         return; // Wait for the account provider to render the selected account.
       }
       if (current.status !== "ready" || !current.isActiveAccount(destination.accountId)) return;

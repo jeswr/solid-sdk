@@ -4,6 +4,7 @@
 import { useTheme } from "next-themes";
 import { useState } from "react";
 import { useShellNavigate } from "@/shell/shell-link";
+import { mayLeave } from "../lib/leave-warning";
 import { isShortcutLayerTarget } from "../lib/shortcuts";
 import {
   CommandPalette,
@@ -84,7 +85,9 @@ export function GlobalShortcuts({
       .map((account) => ({
         id: `account.${account.id}`,
         label: `Switch to ${account.name}`,
-        run: () => accounts?.switchTo(account.id),
+        run: () => {
+          if (mayLeave()) accounts?.switchTo(account.id);
+        },
       })),
   ];
   const openHelp = (returnTo: HTMLElement | null = null) => {

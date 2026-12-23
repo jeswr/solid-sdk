@@ -33,8 +33,7 @@ function SessionGate({ children }: { children: ReactNode }) {
               href="/forms"
               aria-current={onList ? "page" : undefined}
               onNavigate={(event) => {
-                if (!mayLeave())
-                  event.preventDefault();
+                if (!mayLeave()) event.preventDefault();
                 else if (onList) setVisit((value) => value + 1);
               }}
             >
