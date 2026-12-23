@@ -299,7 +299,6 @@ describe("bounded pod storage", () => {
     const store = createTripsStore({ storage, index, protect: async () => {} });
     await store.initialise();
     expect((await store.scan([])).notice.capped).toBe(true);
-    await expect(importEmail("hello")).rejects.toThrow("Coming soon");
     const extract = vi.fn(async () => [
       { kind: "EventReservation" as const, trust: "verified" as const },
     ]);
