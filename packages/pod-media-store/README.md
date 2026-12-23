@@ -60,6 +60,10 @@ included. An abort is `failed` / `aborted`. No operation throws, whatever it is 
   `put` creates and registers the library **before** it asks the probe about it, so on a pod whose root is
   exposed it leaves an empty container behind and then refuses (`exposed`). To decide first, call
   `ensureLibrary` (below) and put only when the answer is acceptable.
+- When `classes` gains a class after a Solid library was made, the next `put` also registers the library
+  for that class in the private index, so other apps find the new kind of item. It does so only after the
+  exposure check, only when the private index already names the library, and best effort: a failure
+  never fails the `put`.
 - Month shards `<library>/<yyyy>/<mm>/` by the item's UTC creation time, created as needed. Binary,
   thumbnail and description sit side by side in the shard. On Solid shards are matched by URL segment. On
   LWS identifiers are the server's, so after creating a shard the store checks the identifier and, if the

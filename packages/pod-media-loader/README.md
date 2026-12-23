@@ -1,5 +1,6 @@
 <!-- AUTHORED-BY Claude Sonnet 5.5 -->
 <!-- AUTHORED-BY GPT 6.2 Astra (Codex) -->
+<!-- AUTHORED-BY Claude Opus 5.6 -->
 
 # @jeswr/pod-media-loader
 
@@ -159,7 +160,7 @@ Incomplete evidence, malformed animation headers, and other admitted image types
 
 ## Type rules
 
-The default allowlist is PNG, JPEG, GIF, WebP, AVIF, MP4, WebM, MP3, WAV, Ogg (Vorbis or Opus),
+The default allowlist is PNG, JPEG, GIF, WebP, AVIF, MP4, WebM, MP3, M4A, WAV, Ogg (Vorbis or Opus),
 FLAC and GLB. `allow` replaces it, but only with passive `image/`, `audio/`, `video/` or `model/`
 types and never anything naming svg, xml, html or script: such a list throws at creation.
 
@@ -170,7 +171,7 @@ types and never anything naming svg, xml, html or script: such a list throws at 
   HTML, XML, text, UTF-16 markup) is `unsupported-type`.
 - MP3 needs a valid ID3v2 header followed by a plausible MPEG frame, or two consecutive frame
   headers, so plain text does not sniff as audio.
-- Anything the sniffer does not recognise, or recognises but `allow` omits (HEIC, M4A and QuickTime
+- Anything the sniffer does not recognise, or recognises but `allow` omits (HEIC and QuickTime
   are sniffed but not on the default list), is `unsupported-type`.
 - A custom `sniff` receives the first 64 KiB and the full size `(bytes, size)`.
 - `inert: true` is for download-only use. It **never fails for type or pixel reasons**: anything not

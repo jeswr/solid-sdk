@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Sonnet 5.5
+// AUTHORED-BY Claude Opus 5.6
 /** Shared test fixtures. Not exported from the package. */
 import type { DatasetCore, Quad } from "@rdfjs/types";
 import type { AssetDescription } from "../src/assets.js";
@@ -59,6 +60,22 @@ export const video: AssetDescription = {
     keywords: ["fox"],
   },
   generation: { prompt: "a fox running", settings: [{ propertyID: "seed", value: "42" }] },
+};
+
+export const audio: AssetDescription = {
+  kind: "audio",
+  asset: {
+    name: "Fox theme",
+    contentUrl: "https://pod.example/creative/files/fox.mp3",
+    encodingFormat: "audio/mpeg",
+    duration: "PT92.4S",
+    keywords: ["music"],
+  },
+  thumbnail: {
+    contentUrl: "https://pod.example/creative/files/fox-cover.webp",
+    encodingFormat: "image/webp",
+  },
+  generation: { prompt: "a gentle folk tune", model: { identifier: "music-gen-1" } },
 };
 
 export const mesh: AssetDescription = {

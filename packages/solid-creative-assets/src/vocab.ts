@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Sonnet 5.5
+// AUTHORED-BY Claude Opus 5.6
 import { NS } from "@jeswr/suite-vocab";
 
 /**
@@ -20,6 +21,7 @@ export const prov = (local: string): string => `${PROV}${local}`;
 export const CLASSES = {
   image: schema("ImageObject"),
   video: schema("VideoObject"),
+  audio: schema("AudioObject"),
   model3d: schema("3DModel"),
   creativeWork: schema("CreativeWork"),
   collection: schema("Collection"),
@@ -36,6 +38,7 @@ export const CLASSES = {
 export const LEGACY_CLASSES = {
   image: `${SCHEMA_LEGACY}ImageObject`,
   video: `${SCHEMA_LEGACY}VideoObject`,
+  audio: `${SCHEMA_LEGACY}AudioObject`,
   model3d: `${SCHEMA_LEGACY}3DModel`,
   creativeWork: `${SCHEMA_LEGACY}CreativeWork`,
   collection: `${SCHEMA_LEGACY}Collection`,
