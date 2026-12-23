@@ -53,7 +53,7 @@ for (const group of ["packages", "tools"]) {
     const expected = group === "packages" && unscoped.has(slug) ? slug : `@jeswr/${slug}`;
     if (name !== expected) failures.push(`${path} name is ${name}; expected ${expected}`);
     if (group === "packages") workspacePackageNames.add(name);
-    // suite.json also lists the two conformance tools. The guide is documentation only.
+    // suite.json also lists the other tools. The guide is documentation only.
     if (group === "tools" && slug === "guide-examples") continue;
     if (!inventory.delete(name))
       failures.push(`${path} (${name}) missing from suite.json packages`);
