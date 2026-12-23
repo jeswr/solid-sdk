@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.5 (L2 S1)
+// AUTHORED-BY Claude Opus 5.6
 import type { AuditRecord } from "@jeswr/agent-audit";
 import type { AgentMemory } from "@jeswr/agent-memory";
 import { type ConversationTurn, digestOf, podRecordSchema } from "@jeswr/agent-model";
@@ -49,6 +50,18 @@ export const RECHECK_MS = 5 * 60_000;
  * listing can leave it unchanged.
  */
 export const MODIFIED_MARGIN_MS = 2_000;
+
+/**
+ * Servers notify about a new conversation but not about a further turn inside one, so a
+ * conversation in use is polled: every ACTIVE_POLL_MS until ACTIVE_FOR_MS after its last turn,
+ * then every RECENT_POLL_MS until RECENT_FOR_MS, then only with the ordinary passes.
+ */
+export const ACTIVE_POLL_MS = 2_000;
+export const ACTIVE_FOR_MS = 2 * 60_000;
+export const RECENT_POLL_MS = 5_000;
+export const RECENT_FOR_MS = 10 * 60_000;
+/** Conversations polled this way at once, most recently used first (one listing each). */
+export const MAX_POLLED = 3;
 
 export const REPLIES = {
   remembered:
@@ -143,6 +156,24 @@ export function createConversationWatcher(o: ConversationWatcherOptions) {
   let checks = 0;
   /** Conversations with nothing left to do, by container URL. */
   const settled = new Map<string, Settled>();
+  /** Conversations in use: when the last turn was written, by container URL. */
+  const inUse = new Map<string, number>();
+  /** The newest turn `changed` last reported, so one it cannot answer yet is reported once. */
+  const reported = new Map<string, number>();
+  const touch = (conversation: string, at: number) => {
+    const now = o.now();
+    if (Number.isFinite(at) && now - at < RECENT_FOR_MS)
+      inUse.set(conversation, Math.max(Math.min(at, now), inUse.get(conversation) ?? 0));
+  };
+  /** Conversations in use now, most recently used first. */
+  function polled(at: number) {
+    for (const [conversation, last] of inUse)
+      if (at - last >= RECENT_FOR_MS) {
+        inUse.delete(conversation);
+        reported.delete(conversation);
+      }
+    return [...inUse].sort((a, b) => b[1] - a[1]).slice(0, MAX_POLLED);
+  }
   const owner = (turn: ConversationTurn) =>
     turn.role === "owner" && turn.attributedTo === o.ownerWebId;
   const agent = (turn: ConversationTurn) =>
@@ -197,7 +228,10 @@ export function createConversationWatcher(o: ConversationWatcherOptions) {
         refersToProposal: result.proposals.map(({ id }) => id),
       };
       // A 412 means another writer reserved the name: re-list, as appendOwnerTurn does.
-      if (await o.workspace.appendTurn(turn)) return done("written", turn.id);
+      if (await o.workspace.appendTurn(turn)) {
+        touch(conversation, o.now());
+        return done("written", turn.id);
+      }
     }
     o.log?.(scrubLog("Conversation busy; reply left for the next pass"));
     return false;
@@ -367,6 +401,7 @@ export function createConversationWatcher(o: ConversationWatcherOptions) {
       return true;
     }
     const [newest] = await recent(numbered, 1);
+    if (newest) touch(conversation, Date.parse(newest.turn.createdAt));
     if (newest && owner(newest.turn) && !(await answer(conversation, newest, numbered, attempt)))
       return false;
     // The newest listed turn is remembered only if it was read and kept, and not left with a
@@ -434,6 +469,35 @@ export function createConversationWatcher(o: ConversationWatcherOptions) {
             settled.set(url, { ...seen, newest: Number.NaN });
         }
       }
+    },
+    /** How long until the conversations in use should be looked at again, if there are any. */
+    nextPoll(): number | undefined {
+      const at = o.now();
+      const [latest] = polled(at);
+      if (!latest) return undefined;
+      return at - latest[1] < ACTIVE_FOR_MS ? ACTIVE_POLL_MS : RECENT_POLL_MS;
+    },
+    /**
+     * List only the conversations in use; true when one has a turn no pass has seen, which the
+     * next pass then answers with every ordinary check. An unreadable listing changes nothing.
+     */
+    async changed(): Promise<boolean> {
+      let found = false;
+      for (const [conversation] of polled(o.now())) {
+        const memo = settled.get(conversation);
+        // Not settled, or to be read again anyway: that is the ordinary pass's work.
+        if (!memo || Number.isNaN(memo.newest)) continue;
+        try {
+          const newest = (await o.workspace.turns(conversation)).at(-1)?.n ?? -1;
+          if (newest === memo.newest || newest === reported.get(conversation)) continue;
+          reported.set(conversation, newest);
+          settled.set(conversation, { ...memo, at: undefined, trusted: false });
+          found = true;
+        } catch {
+          // The ordinary pass reports a pod that cannot be read.
+        }
+      }
+      return found;
     },
     /**
      * Stop trusting what is known of the conversation holding `url` (a change notification), or

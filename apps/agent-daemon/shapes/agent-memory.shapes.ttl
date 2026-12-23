@@ -1,0 +1,21 @@
+# AUTHORED-BY Claude Opus 5.6
+# What a remembered fact must look like before the agent saves it as memory: one complete
+# nanopublication per fact, with its status, category and source. The agent's memory package
+# checks the owner's signed approval as well; this file only checks the shape of the data.
+@prefix sh: <http://www.w3.org/ns/shacl#> .
+@prefix np: <http://www.nanopub.org/nschema#> .
+@prefix pkg: <https://jeswr.org/ns/pkg#> .
+@prefix dpv: <https://w3id.org/dpv#> .
+@prefix prov: <http://www.w3.org/ns/prov#> .
+
+[] a sh:NodeShape ;
+  sh:targetClass np:Nanopublication ;
+  sh:property [ sh:path np:hasAssertion ; sh:minCount 1 ; sh:maxCount 1 ; sh:nodeKind sh:IRI ] ,
+    [ sh:path np:hasProvenance ; sh:minCount 1 ; sh:maxCount 1 ; sh:nodeKind sh:IRI ] ,
+    [ sh:path np:hasPublicationInfo ; sh:minCount 1 ; sh:maxCount 1 ; sh:nodeKind sh:IRI ] .
+
+[] a sh:NodeShape ;
+  sh:targetObjectsOf np:hasAssertion ;
+  sh:property [ sh:path pkg:epistemicStatus ; sh:minCount 1 ; sh:maxCount 1 ; sh:nodeKind sh:IRI ] ,
+    [ sh:path pkg:validityStatus ; sh:minCount 1 ; sh:maxCount 1 ; sh:nodeKind sh:IRI ] ,
+    [ sh:path dpv:hasPersonalData ; sh:minCount 1 ; sh:nodeKind sh:IRI ] .

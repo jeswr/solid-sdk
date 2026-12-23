@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5 (L2 S1)
+// AUTHORED-BY Claude Opus 5.6
 
 import type { BridgeMessage } from "@jeswr/agent-channels";
 import { type ActionProposal, canonicalJson, digestOf } from "@jeswr/agent-model";
@@ -1349,5 +1350,92 @@ describe("Proposer conversation input", () => {
     );
     expect(r?.reply).toBe("First");
     expect(r?.calls).toHaveLength(1);
+  });
+  it("offers no propose tool, and says so, when no account is connected", async () => {
+    const ctx = { ...context(), proposals: false as const };
+    const s = setup({}, [response([call("reply", { text: "I can draft it." })]), response()]);
+    await s.gateway.proposer.converse?.(input("propose"), ctx);
+    const body = JSON.parse(String(s.requests[0]?.init?.body));
+    expect(body.tools.map((t: { name: string }) => t.name)).toEqual([
+      "pod_read",
+      "pod_search",
+      "memory_recall",
+      "reply",
+    ]);
+    expect(body.instructions).toContain("no connected accounts");
+    expect(body.instructions).not.toContain("asked for a proposal");
+    const refused = setup({}, [response([call("propose", { action: proposal })])]);
+    await failure(refused.gateway.proposer.converse?.(input(), ctx) as Promise<unknown>);
+  });
+  it("asks for short, sourced, honest answers within a bounded number of lookups", async () => {
+    const s = setup({ maxTurns: 6 }, [response([call("reply", { text: "Hi" })]), response()]);
+    await s.gateway.proposer.converse?.(input(), context());
+    const { instructions } = JSON.parse(String(s.requests[0]?.init?.body));
+    expect(instructions).toContain("pod_search");
+    expect(instructions).toContain("Name what you used in words");
+    expect(instructions).toContain("Never say that something was sent");
+    expect(instructions).toContain("at most 3 rounds");
+  });
+});
+describe("Current Claude models and failure reasons", () => {
+  it("ignores the thinking blocks a reader answer starts with and sets the effort", async () => {
+    const s = setup({ provider: "anthropic", effort: "low" }, [
+      Response.json({
+        content: [
+          { type: "thinking", thinking: "", signature: "opaque" },
+          { type: "text", text: '{"summary":"safe"}' },
+        ],
+        stop_reason: "end_turn",
+        usage,
+      }),
+    ]);
+    expect((await s.gateway.reader.extract(message, schema)).data).toEqual({ summary: "safe" });
+    expect(JSON.parse(String(s.requests[0]?.init?.body)).output_config).toEqual({ effort: "low" });
+  });
+  it("passes the effort to the SDK session only when it is configured", async () => {
+    sdk.query.mockImplementation(async function* () {
+      yield assistant("msg-1");
+      yield success;
+    });
+    await setup({ provider: "anthropic", effort: "medium" }).gateway.proposer.propose(
+      [],
+      context(),
+    );
+    expect(sdk.query.mock.calls[0]?.[0].options.effort).toBe("medium");
+    await setup({ provider: "anthropic" }).gateway.proposer.propose([], context());
+    expect(sdk.query.mock.calls[1]?.[0].options).not.toHaveProperty("effort");
+  });
+  it.each([
+    [401, "key-refused"],
+    [403, "key-refused"],
+    [402, "billing"],
+    [404, "model-not-found"],
+    [429, "rate-limited"],
+    [400, "unavailable"],
+    [500, "unavailable"],
+  ])("reports HTTP %i as %s without provider text", async (status, reason) => {
+    const s = setup({}, [new Response(KEY, { status }), new Response(KEY, { status })]);
+    const reader = await failure(s.gateway.reader.extract(message, schema));
+    expect(reader.reason).toBe(reason);
+    const proposer = await failure(s.gateway.proposer.propose([], context()));
+    expect(proposer.reason).toBe(reason);
+    expect(`${reader.message}${proposer.message}`).not.toContain(KEY);
+  });
+  it.each([
+    ["authentication_failed", "key-refused"],
+    ["billing_error", "billing"],
+    ["model_not_found", "model-not-found"],
+    ["server_error", "unavailable"],
+  ])("reports the SDK error %s as %s, on a retry or an answer", async (error, reason) => {
+    for (const event of [
+      { type: "system", subtype: "api_retry", error },
+      { ...assistant("msg-1"), error },
+    ]) {
+      sdk.query.mockImplementation(async function* () {
+        yield event;
+      });
+      const s = setup({ provider: "anthropic" });
+      expect((await failure(s.gateway.proposer.propose([], context()))).reason).toBe(reason);
+    }
   });
 });

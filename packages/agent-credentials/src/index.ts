@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.6
 /** Private credential storage, explicit OAuth login and channel token supply. */
 
 /** Dependencies and safe summaries for explicit OAuth operations. */
@@ -14,6 +15,7 @@ export type {
   GoogleClient,
   Grant,
   MicrosoftClient,
+  PodClient,
   Profile,
   TokenFile,
   TokenFileProvider,

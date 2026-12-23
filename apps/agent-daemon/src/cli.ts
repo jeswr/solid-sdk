@@ -3,6 +3,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-80c)
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-80b)
+// AUTHORED-BY Claude Opus 5.6
 import {
   aggregateTaskStats,
   type EvidenceLedger,
@@ -43,6 +44,7 @@ import {
 import { installLaunchd } from "./launchd.js";
 import { type createLocalState, createProcessLease } from "./local.js";
 import { scrubLog } from "./logging.js";
+import { AwpError } from "./settings.js";
 import type { AuthenticatedComposition, Daemon } from "./types.js";
 
 export interface CliIo {
@@ -515,7 +517,12 @@ export async function runCli(
         return 2;
     }
     return 0;
-  } catch {
+  } catch (error) {
+    // Written for the person at the terminal, and nothing else.
+    if (error instanceof AwpError) {
+      io.print(error.message);
+      return 1;
+    }
     // Provider, auth and filesystem errors can contain paths, WebIDs and secret values.
     io.print("awp command failed; no authority granted");
     return 1;
@@ -526,6 +533,10 @@ let configured: CliHost | undefined;
 export function configureCli(host: CliHost): void {
   if (configured) throw new Error("CLI host already configured");
   configured = host;
+}
+/** Whether a trusted preload configured its own host, which then takes every host command. */
+export function hasConfiguredCli(): boolean {
+  return configured !== undefined;
 }
 export async function runConfiguredCli(args: readonly string[], io: CliIo): Promise<number> {
   return runCli(args, configured, io);
