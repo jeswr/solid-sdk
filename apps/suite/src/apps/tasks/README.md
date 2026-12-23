@@ -31,10 +31,12 @@ raises `ProjectFolderError`: the project stays listed with nothing read or saved
 its page offers **Repair project** (one conditional write that restores the folder).
 Share, archive and delete still work and always use the project's own folder. Issues
 trackers outside `tasks/projects/` keep their own rule: a container strictly inside
-the tracker's directory.
+the tracker's directory. Other projects keep working meanwhile, except that **Clear
+completed** waits and names the project to repair.
 
 Opening Share may narrow the task folder's access to match the project, never widen
-it. People with less access to the tasks than to the project are named, and the owner
+it. Taking access away also takes copies of it off single task files that have their own
+access document. People with less access to the tasks than to the project are named, and the owner
 gives the access back with **Give the access shown**.
 
 # Text search and saved filters
