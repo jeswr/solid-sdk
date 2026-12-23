@@ -1,0 +1,171 @@
+# Made by @jeswr/concord-models from https://jeswr.org/ns/profiles/calendar 0.1.0 and concord.json. Do not edit.
+@prefix sh: <http://www.w3.org/ns/shacl#>.
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#>.
+@prefix schema: <http://schema.org/>.
+
+<https://jeswr.org/ns/profiles/calendar/shapes#CalendarShape> a sh:NodeShape;
+    sh:targetClass <https://jeswr.org/ns/sectors/scheduling#Calendar>;
+    sh:property [
+  sh:name "title";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path <http://purl.org/dc/terms/title>;
+  sh:minCount 1
+], [
+  sh:name "color";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path [
+  sh:alternativePath (<https://schema.org/color> schema:color)
+];
+  sh:severity sh:Info
+].
+<https://jeswr.org/ns/profiles/calendar/shapes#CalendarEventShape> a sh:NodeShape;
+    sh:targetClass <https://jeswr.org/ns/sectors/scheduling#CalendarEvent>, <https://schema.org/Event>, schema:Event, <https://w3id.org/jeswr/sectors/scheduling#CalendarEvent>;
+    sh:property [
+  sh:name "timeZone";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path [
+  sh:alternativePath (<https://jeswr.org/ns/sectors/scheduling#timeZone> <https://w3id.org/jeswr/sectors/scheduling#timeZone>)
+];
+  sh:severity sh:Info
+], [
+  sh:name "description";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path [
+  sh:alternativePath (<https://schema.org/description> schema:description)
+];
+  sh:severity sh:Info
+], [
+  sh:name "uid";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path [
+  sh:alternativePath (<https://schema.org/identifier> schema:identifier)
+];
+  sh:severity sh:Info
+], [
+  sh:name "location";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path [
+  sh:alternativePath (<https://schema.org/location> schema:location)
+];
+  sh:severity sh:Info
+], [
+  sh:name "name";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path [
+  sh:alternativePath (<https://schema.org/name> schema:name)
+];
+  sh:severity sh:Info
+].
+<https://jeswr.org/ns/profiles/calendar/shapes#CalendarShape2> a sh:NodeShape;
+    sh:targetClass <https://w3id.org/jeswr/sectors/scheduling#Calendar>;
+    sh:property [
+  sh:name "description";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path <https://w3id.org/jeswr/sectors/scheduling#description>;
+  sh:severity sh:Info
+], [
+  sh:name "organizer";
+  sh:maxCount 1;
+  sh:path <https://w3id.org/jeswr/sectors/scheduling#organizer>;
+  sh:nodeKind sh:IRI;
+  sh:severity sh:Info
+], [
+  sh:name "summary";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path <https://w3id.org/jeswr/sectors/scheduling#summary>;
+  sh:minCount 1
+].
+<https://jeswr.org/ns/profiles/calendar/shapes#RecurrenceRuleShape> a sh:NodeShape;
+    sh:targetClass <https://w3id.org/jeswr/sectors/scheduling#RecurrenceRule>;
+    sh:property [
+  sh:name "count";
+  sh:datatype xsd:positiveInteger;
+  sh:maxCount 1;
+  sh:path <https://w3id.org/jeswr/sectors/scheduling#count>;
+  sh:severity sh:Info
+], [
+  sh:name "frequency";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path <https://w3id.org/jeswr/sectors/scheduling#frequency>;
+  sh:minCount 1;
+  sh:in ("DAILY" "WEEKLY" "MONTHLY" "YEARLY")
+], [
+  sh:name "interval";
+  sh:datatype xsd:positiveInteger;
+  sh:maxCount 1;
+  sh:path <https://w3id.org/jeswr/sectors/scheduling#interval>;
+  sh:severity sh:Info
+], [
+  sh:name "until";
+  sh:maxCount 1;
+  sh:path <https://w3id.org/jeswr/sectors/scheduling#until>;
+  sh:datatype xsd:dateTime;
+  sh:severity sh:Info
+].
+<https://jeswr.org/ns/profiles/calendar/shapes#TaskShape> a sh:NodeShape;
+    sh:targetClass <https://w3id.org/jeswr/sectors/scheduling#Task>;
+    sh:property [
+  sh:name "completed";
+  sh:datatype xsd:boolean;
+  sh:maxCount 1;
+  sh:path <https://w3id.org/jeswr/sectors/scheduling#completed>;
+  sh:severity sh:Info
+], [
+  sh:name "completedAt";
+  sh:maxCount 1;
+  sh:path <https://w3id.org/jeswr/sectors/scheduling#completedAt>;
+  sh:datatype xsd:dateTime;
+  sh:severity sh:Info
+], [
+  sh:name "description";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path <https://w3id.org/jeswr/sectors/scheduling#description>;
+  sh:severity sh:Info
+], [
+  sh:name "dueTime";
+  sh:maxCount 1;
+  sh:path <https://w3id.org/jeswr/sectors/scheduling#dueTime>;
+  sh:datatype xsd:dateTime;
+  sh:severity sh:Info
+], [
+  sh:name "inCalendar";
+  sh:maxCount 1;
+  sh:path <https://w3id.org/jeswr/sectors/scheduling#inCalendar>;
+  sh:nodeKind sh:IRI;
+  sh:severity sh:Info
+], [
+  sh:name "organizer";
+  sh:maxCount 1;
+  sh:path <https://w3id.org/jeswr/sectors/scheduling#organizer>;
+  sh:nodeKind sh:IRI;
+  sh:severity sh:Info
+], [
+  sh:name "recurrence";
+  sh:maxCount 1;
+  sh:path <https://w3id.org/jeswr/sectors/scheduling#recurrence>;
+  sh:class <https://w3id.org/jeswr/sectors/scheduling#RecurrenceRule>;
+  sh:severity sh:Info
+], [
+  sh:name "startTime";
+  sh:maxCount 1;
+  sh:path <https://w3id.org/jeswr/sectors/scheduling#startTime>;
+  sh:datatype xsd:dateTime;
+  sh:severity sh:Info
+], [
+  sh:name "summary";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path <https://w3id.org/jeswr/sectors/scheduling#summary>;
+  sh:minCount 1
+].

@@ -35,8 +35,8 @@ only the second event class (`schema:Event`). Event dates, `jsched:summary`,
 says why); its divergences are pinned in `test/suite-calendar-compatibility.test.ts`.
 
 `scheduling.shacl.ttl` is the published package profile (Task, RecurrenceRule, Reminder,
-Calendar); `codegen/scheduling.shapes.ttl` is the generation input derived from it, with
-the differences listed in its header;
+Calendar); the generated model comes from a Concord release pinned in
+`codegen/concord.json`, and the README ("Where the model comes from") lists how it differs;
 `src/shape.test.ts` validates it with rdf-validate-shacl. `scheduling.proposals.ttl` holds
 `fedcon:Proposal` candidates for sector gaps; do not edit the sector from here.
 

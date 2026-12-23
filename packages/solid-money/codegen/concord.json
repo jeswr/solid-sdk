@@ -1,0 +1,136 @@
+{
+  "fields": {
+    "https://jeswr.org/ns/sectors/finance#FinancialAccount": {
+      "http://www.w3.org/2004/02/skos/core#prefLabel": "label"
+    },
+    "https://jeswr.org/ns/sectors/finance#BudgetCategory": {
+      "http://www.w3.org/2004/02/skos/core#prefLabel": "label",
+      "http://www.w3.org/2004/02/skos/core#broader": {
+        "name": "parent",
+        "severity": "info"
+      }
+    },
+    "https://jeswr.org/ns/sectors/finance#Balance": {
+      "https://jeswr.org/ns/pod-money#ofAccount": "balanceAccount"
+    },
+    "https://jeswr.org/ns/sectors/finance#MonetaryAmount": {
+      "https://schema.org/currency": "currency"
+    },
+    "https://jeswr.org/ns/sectors/finance#Transaction": {
+      "https://jeswr.org/ns/pod-money#account": "account",
+      "https://schema.org/description": {
+        "name": "description",
+        "severity": "info"
+      },
+      "https://jeswr.org/ns/pod-money#category": {
+        "name": "category",
+        "severity": "info"
+      },
+      "https://jeswr.org/ns/sectors/finance#hasCounterparty": {
+        "name": "payee",
+        "severity": "info"
+      },
+      "http://www.w3.org/ns/prov#wasDerivedFrom": {
+        "name": "derivedFrom",
+        "severity": "info"
+      },
+      "https://jeswr.org/ns/sectors/finance#debitAccount": {
+        "name": "debitAccount",
+        "severity": "info"
+      },
+      "https://jeswr.org/ns/sectors/finance#creditAccount": {
+        "name": "creditAccount",
+        "severity": "info"
+      }
+    },
+    "https://jeswr.org/ns/sectors/finance#Transfer": {
+      "https://jeswr.org/ns/pod-money#account": "account",
+      "https://schema.org/description": {
+        "name": "description",
+        "severity": "info"
+      },
+      "https://jeswr.org/ns/pod-money#category": {
+        "name": "category",
+        "severity": "info"
+      },
+      "https://jeswr.org/ns/sectors/finance#hasCounterparty": {
+        "name": "payee",
+        "severity": "info"
+      },
+      "http://www.w3.org/ns/prov#wasDerivedFrom": {
+        "name": "derivedFrom",
+        "severity": "info"
+      },
+      "https://jeswr.org/ns/sectors/finance#debitAccount": {
+        "name": "debitAccount",
+        "severity": "info"
+      },
+      "https://jeswr.org/ns/sectors/finance#creditAccount": {
+        "name": "creditAccount",
+        "severity": "info"
+      }
+    },
+    "https://jeswr.org/ns/sectors/finance#Payment": {
+      "https://jeswr.org/ns/pod-money#account": "account",
+      "https://schema.org/description": {
+        "name": "description",
+        "severity": "info"
+      },
+      "https://jeswr.org/ns/pod-money#category": {
+        "name": "category",
+        "severity": "info"
+      },
+      "https://jeswr.org/ns/sectors/finance#hasCounterparty": {
+        "name": "payee",
+        "severity": "info"
+      },
+      "http://www.w3.org/ns/prov#wasDerivedFrom": {
+        "name": "derivedFrom",
+        "severity": "info"
+      },
+      "https://jeswr.org/ns/sectors/finance#debitAccount": {
+        "name": "debitAccount",
+        "severity": "info"
+      },
+      "https://jeswr.org/ns/sectors/finance#creditAccount": {
+        "name": "creditAccount",
+        "severity": "info"
+      }
+    },
+    "https://jeswr.org/ns/sectors/finance#CardPayment": {
+      "https://jeswr.org/ns/pod-money#account": "account",
+      "https://schema.org/description": {
+        "name": "description",
+        "severity": "info"
+      },
+      "https://jeswr.org/ns/pod-money#category": {
+        "name": "category",
+        "severity": "info"
+      },
+      "https://jeswr.org/ns/sectors/finance#hasCounterparty": {
+        "name": "payee",
+        "severity": "info"
+      },
+      "http://www.w3.org/ns/prov#wasDerivedFrom": {
+        "name": "derivedFrom",
+        "severity": "info"
+      },
+      "https://jeswr.org/ns/sectors/finance#debitAccount": {
+        "name": "debitAccount",
+        "severity": "info"
+      },
+      "https://jeswr.org/ns/sectors/finance#creditAccount": {
+        "name": "creditAccount",
+        "severity": "info"
+      }
+    }
+  },
+  "release": {
+    "ontology": "https://jeswr.org/ns/profiles/money",
+    "version": "0.1.0",
+    "sha256": {
+      "ontology.ttl": "34e4c8d55cbbac3d00412ff23b2da6560f6df0d9ce3e01429dd89aa0fe0cb88b",
+      "ontology.shacl.ttl": "7010629c1235419c41d5d028cd094ad6ae099abf8392f21e6b234cbc92178c21"
+    }
+  }
+}

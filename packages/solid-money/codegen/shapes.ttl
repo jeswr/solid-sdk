@@ -1,0 +1,226 @@
+# Made by @jeswr/concord-models from https://jeswr.org/ns/profiles/money 0.1.0 and concord.json. Do not edit.
+@prefix sh: <http://www.w3.org/ns/shacl#>.
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#>.
+@prefix schema: <http://schema.org/>.
+
+<https://jeswr.org/ns/profiles/money/shapes#BalanceShape> a sh:NodeShape;
+    sh:targetClass <https://jeswr.org/ns/sectors/finance#Balance>;
+    sh:property [
+  sh:name "balanceAccount";
+  sh:maxCount 1;
+  sh:minCount 1;
+  sh:nodeKind sh:IRI;
+  sh:path <https://jeswr.org/ns/pod-money#ofAccount>
+].
+<https://jeswr.org/ns/profiles/money/shapes#BudgetCategoryShape> a sh:NodeShape;
+    sh:targetClass <https://jeswr.org/ns/sectors/finance#BudgetCategory>;
+    sh:property [
+  sh:name "parent";
+  sh:maxCount 1;
+  sh:path <http://www.w3.org/2004/02/skos/core#broader>;
+  sh:severity sh:Info
+], [
+  sh:name "label";
+  sh:maxCount 1;
+  sh:minCount 1;
+  sh:path <http://www.w3.org/2004/02/skos/core#prefLabel>;
+  sh:datatype xsd:string
+].
+<https://jeswr.org/ns/profiles/money/shapes#CardPaymentShape> a sh:NodeShape;
+    sh:targetClass <https://jeswr.org/ns/sectors/finance#CardPayment>;
+    sh:property [
+  sh:name "derivedFrom";
+  sh:maxCount 1;
+  sh:nodeKind sh:IRI;
+  sh:path <http://www.w3.org/ns/prov#wasDerivedFrom>;
+  sh:severity sh:Info
+], [
+  sh:name "account";
+  sh:maxCount 1;
+  sh:minCount 1;
+  sh:nodeKind sh:IRI;
+  sh:path <https://jeswr.org/ns/pod-money#account>
+], [
+  sh:name "category";
+  sh:maxCount 1;
+  sh:nodeKind sh:IRI;
+  sh:path <https://jeswr.org/ns/pod-money#category>;
+  sh:severity sh:Info
+], [
+  sh:name "creditAccount";
+  sh:maxCount 1;
+  sh:nodeKind sh:IRI;
+  sh:path <https://jeswr.org/ns/sectors/finance#creditAccount>;
+  sh:severity sh:Info
+], [
+  sh:name "debitAccount";
+  sh:maxCount 1;
+  sh:nodeKind sh:IRI;
+  sh:path <https://jeswr.org/ns/sectors/finance#debitAccount>;
+  sh:severity sh:Info
+], [
+  sh:name "payee";
+  sh:maxCount 1;
+  sh:nodeKind sh:IRI;
+  sh:path <https://jeswr.org/ns/sectors/finance#hasCounterparty>;
+  sh:severity sh:Info
+], [
+  sh:name "description";
+  sh:maxCount 1;
+  sh:path <https://schema.org/description>;
+  sh:datatype xsd:string;
+  sh:severity sh:Info
+].
+<https://jeswr.org/ns/profiles/money/shapes#FinancialAccountShape> a sh:NodeShape;
+    sh:targetClass <https://jeswr.org/ns/sectors/finance#FinancialAccount>;
+    sh:property [
+  sh:name "label";
+  sh:maxCount 1;
+  sh:minCount 1;
+  sh:path <http://www.w3.org/2004/02/skos/core#prefLabel>;
+  sh:datatype xsd:string
+].
+<https://jeswr.org/ns/profiles/money/shapes#MonetaryAmountShape> a sh:NodeShape;
+    sh:targetClass <https://jeswr.org/ns/sectors/finance#MonetaryAmount>;
+    sh:property [
+  sh:name "currency";
+  sh:maxCount 1;
+  sh:minCount 1;
+  sh:path <https://schema.org/currency>;
+  sh:datatype xsd:string
+].
+<https://jeswr.org/ns/profiles/money/shapes#PaymentShape> a sh:NodeShape;
+    sh:targetClass <https://jeswr.org/ns/sectors/finance#Payment>;
+    sh:property [
+  sh:name "derivedFrom";
+  sh:maxCount 1;
+  sh:nodeKind sh:IRI;
+  sh:path <http://www.w3.org/ns/prov#wasDerivedFrom>;
+  sh:severity sh:Info
+], [
+  sh:name "account";
+  sh:maxCount 1;
+  sh:minCount 1;
+  sh:nodeKind sh:IRI;
+  sh:path <https://jeswr.org/ns/pod-money#account>
+], [
+  sh:name "category";
+  sh:maxCount 1;
+  sh:nodeKind sh:IRI;
+  sh:path <https://jeswr.org/ns/pod-money#category>;
+  sh:severity sh:Info
+], [
+  sh:name "creditAccount";
+  sh:maxCount 1;
+  sh:nodeKind sh:IRI;
+  sh:path <https://jeswr.org/ns/sectors/finance#creditAccount>;
+  sh:severity sh:Info
+], [
+  sh:name "debitAccount";
+  sh:maxCount 1;
+  sh:nodeKind sh:IRI;
+  sh:path <https://jeswr.org/ns/sectors/finance#debitAccount>;
+  sh:severity sh:Info
+], [
+  sh:name "payee";
+  sh:maxCount 1;
+  sh:nodeKind sh:IRI;
+  sh:path <https://jeswr.org/ns/sectors/finance#hasCounterparty>;
+  sh:severity sh:Info
+], [
+  sh:name "description";
+  sh:maxCount 1;
+  sh:path <https://schema.org/description>;
+  sh:datatype xsd:string;
+  sh:severity sh:Info
+].
+<https://jeswr.org/ns/profiles/money/shapes#TransactionShape> a sh:NodeShape;
+    sh:targetClass <https://jeswr.org/ns/sectors/finance#Transaction>;
+    sh:property [
+  sh:name "derivedFrom";
+  sh:maxCount 1;
+  sh:nodeKind sh:IRI;
+  sh:path <http://www.w3.org/ns/prov#wasDerivedFrom>;
+  sh:severity sh:Info
+], [
+  sh:name "account";
+  sh:maxCount 1;
+  sh:minCount 1;
+  sh:nodeKind sh:IRI;
+  sh:path <https://jeswr.org/ns/pod-money#account>
+], [
+  sh:name "category";
+  sh:maxCount 1;
+  sh:nodeKind sh:IRI;
+  sh:path <https://jeswr.org/ns/pod-money#category>;
+  sh:severity sh:Info
+], [
+  sh:name "creditAccount";
+  sh:maxCount 1;
+  sh:nodeKind sh:IRI;
+  sh:path <https://jeswr.org/ns/sectors/finance#creditAccount>;
+  sh:severity sh:Info
+], [
+  sh:name "debitAccount";
+  sh:maxCount 1;
+  sh:nodeKind sh:IRI;
+  sh:path <https://jeswr.org/ns/sectors/finance#debitAccount>;
+  sh:severity sh:Info
+], [
+  sh:name "payee";
+  sh:maxCount 1;
+  sh:nodeKind sh:IRI;
+  sh:path <https://jeswr.org/ns/sectors/finance#hasCounterparty>;
+  sh:severity sh:Info
+], [
+  sh:name "description";
+  sh:maxCount 1;
+  sh:path <https://schema.org/description>;
+  sh:datatype xsd:string;
+  sh:severity sh:Info
+].
+<https://jeswr.org/ns/profiles/money/shapes#TransferShape> a sh:NodeShape;
+    sh:targetClass <https://jeswr.org/ns/sectors/finance#Transfer>;
+    sh:property [
+  sh:name "derivedFrom";
+  sh:maxCount 1;
+  sh:nodeKind sh:IRI;
+  sh:path <http://www.w3.org/ns/prov#wasDerivedFrom>;
+  sh:severity sh:Info
+], [
+  sh:name "account";
+  sh:maxCount 1;
+  sh:minCount 1;
+  sh:nodeKind sh:IRI;
+  sh:path <https://jeswr.org/ns/pod-money#account>
+], [
+  sh:name "category";
+  sh:maxCount 1;
+  sh:nodeKind sh:IRI;
+  sh:path <https://jeswr.org/ns/pod-money#category>;
+  sh:severity sh:Info
+], [
+  sh:name "creditAccount";
+  sh:maxCount 1;
+  sh:nodeKind sh:IRI;
+  sh:path <https://jeswr.org/ns/sectors/finance#creditAccount>;
+  sh:severity sh:Info
+], [
+  sh:name "debitAccount";
+  sh:maxCount 1;
+  sh:nodeKind sh:IRI;
+  sh:path <https://jeswr.org/ns/sectors/finance#debitAccount>;
+  sh:severity sh:Info
+], [
+  sh:name "payee";
+  sh:maxCount 1;
+  sh:nodeKind sh:IRI;
+  sh:path <https://jeswr.org/ns/sectors/finance#hasCounterparty>;
+  sh:severity sh:Info
+], [
+  sh:name "description";
+  sh:maxCount 1;
+  sh:path <https://schema.org/description>;
+  sh:datatype xsd:string;
+  sh:severity sh:Info
+].
