@@ -15,7 +15,7 @@ export interface EventData {
   "address"?: string;
   "description"?: string;
   "endDate"?: Date;
-  "eventStatus": "https://schema.org/EventScheduled" | "https://schema.org/EventCancelled" | "https://schema.org/EventPostponed";
+  "eventStatus": "https://schema.org/EventCancelled" | "https://schema.org/EventPostponed" | "https://schema.org/EventScheduled";
   "image"?: string;
   "location"?: string;
   "capacity"?: number;
@@ -35,7 +35,7 @@ export interface EventWrapper extends EntityWrapper {
   "address"?: string;
   "description"?: string;
   "endDate"?: Date;
-  "eventStatus"?: "https://schema.org/EventScheduled" | "https://schema.org/EventCancelled" | "https://schema.org/EventPostponed";
+  "eventStatus"?: "https://schema.org/EventCancelled" | "https://schema.org/EventPostponed" | "https://schema.org/EventScheduled";
   "image"?: string;
   "location"?: string;
   "capacity"?: number;
@@ -106,7 +106,7 @@ export interface RsvpData {
   "comment"?: string;
   "displayName"?: string;
   "event": string;
-  "response": "https://schema.org/RsvpResponseYes" | "https://schema.org/RsvpResponseNo" | "https://schema.org/RsvpResponseMaybe";
+  "response": "https://schema.org/RsvpResponseMaybe" | "https://schema.org/RsvpResponseNo" | "https://schema.org/RsvpResponseYes";
   "repliedAt": Date;
 }
 
@@ -117,7 +117,7 @@ export interface RsvpWrapper extends EntityWrapper {
   "comment"?: string;
   "displayName"?: string;
   "event"?: string;
-  "response"?: "https://schema.org/RsvpResponseYes" | "https://schema.org/RsvpResponseNo" | "https://schema.org/RsvpResponseMaybe";
+  "response"?: "https://schema.org/RsvpResponseMaybe" | "https://schema.org/RsvpResponseNo" | "https://schema.org/RsvpResponseYes";
   "repliedAt"?: Date;
 }
 

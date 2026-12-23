@@ -1,0 +1,309 @@
+@prefix dcterms: <http://purl.org/dc/terms/> .
+@prefix mcp: <https://jeswr.org/ns/mcp#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+@prefix vann: <http://purl.org/vocab/vann/> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+#################################################################
+### Ontology
+#################################################################
+
+<https://jeswr.org/ns/mcp> a owl:Ontology ;
+    owl:versionIRI <https://jeswr.org/ns/mcp/0.1.0> ;
+    owl:versionInfo "0.1.0" ;
+    dcterms:title "Assistant connections"@en ;
+    dcterms:description "The assistants a person has let use their Solid pod over the Model Context Protocol, and what each was allowed to do. These records describe a connection and can end it, but never grant access."@en ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:bibliographicCitation "Assistant connections. Version 0.1.0. https://jeswr.org/ns/mcp" ;
+    dcterms:issued "2026-12-23"^^xsd:date ;
+    dcterms:license <https://creativecommons.org/licenses/by/4.0/> ;
+    dcterms:modified "2026-12-23"^^xsd:date ;
+    vann:preferredNamespacePrefix "mcp" ;
+    vann:preferredNamespaceUri "https://jeswr.org/ns/mcp#"^^xsd:anyURI .
+
+#################################################################
+### Classes
+#################################################################
+
+skos:Concept a owl:Class .
+
+skos:ConceptScheme a owl:Class .
+
+mcp:ClientConnection a owl:Class ;
+    rdfs:label "Client connection"@en ;
+    skos:definition "A record, kept by the pod’s owner, of one assistant’s connection. The owner can end the connection by marking it revoked."@en ;
+    rdfs:subClassOf [ a owl:Restriction ;
+            owl:onProperty mcp:lastUsed ;
+            owl:allValuesFrom xsd:date ] ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:created ;
+            owl:allValuesFrom xsd:dateTime ] ,
+        [ a owl:Restriction ;
+            owl:onProperty mcp:expiresAt ;
+            owl:allValuesFrom xsd:dateTime ] ,
+        [ a owl:Restriction ;
+            owl:onProperty mcp:revokedAt ;
+            owl:allValuesFrom xsd:dateTime ] ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:title ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty mcp:scope ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty mcp:client ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty mcp:redirectOrigin ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty mcp:resource ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://w3id.org/dpv#hasPurpose> ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:created ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty mcp:access ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty mcp:client ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty mcp:expiresAt ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty mcp:personalDataMode ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty mcp:resource ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:title ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty mcp:lastUsed ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty mcp:redirectOrigin ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty mcp:revokedAt ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty mcp:scope ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/mcp> ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:provenance "assistant-connections#1" .
+
+#################################################################
+### Object properties
+#################################################################
+
+skos:broader a owl:ObjectProperty .
+
+skos:inScheme a owl:ObjectProperty .
+
+skos:topConceptOf a owl:ObjectProperty .
+
+mcp:access a owl:ObjectProperty ;
+    rdfs:label "access"@en ;
+    skos:definition "Whether the assistant may only read, or also write."@en ;
+    rdfs:domain mcp:ClientConnection ;
+    rdfs:range [ a owl:Class ;
+            owl:intersectionOf (
+                    skos:Concept
+                    [ a owl:Restriction ;
+                        owl:onProperty skos:inScheme ;
+                        owl:hasValue mcp:AccessList ]
+                ) ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/mcp> ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:provenance "assistant-connections#1" .
+
+mcp:client a owl:ObjectProperty ;
+    rdfs:label "client"@en ;
+    skos:definition "The assistant that is connected."@en ;
+    rdfs:domain mcp:ClientConnection ;
+    rdfs:range owl:Thing ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/mcp> ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:provenance "assistant-connections#1" .
+
+mcp:personalDataMode a owl:ObjectProperty ;
+    rdfs:label "personal data mode"@en ;
+    skos:definition "What decides whether the assistant sees personal data."@en ;
+    rdfs:domain mcp:ClientConnection ;
+    rdfs:range [ a owl:Class ;
+            owl:intersectionOf (
+                    skos:Concept
+                    [ a owl:Restriction ;
+                        owl:onProperty skos:inScheme ;
+                        owl:hasValue mcp:PersonalDataModeList ]
+                ) ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/mcp> ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:provenance "assistant-connections#1" .
+
+mcp:redirectOrigin a owl:ObjectProperty ;
+    rdfs:label "redirect origin"@en ;
+    skos:definition "The website the assistant signs in from."@en ;
+    rdfs:domain mcp:ClientConnection ;
+    rdfs:range owl:Thing ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/mcp> ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:provenance "assistant-connections#1" .
+
+mcp:resource a owl:ObjectProperty ;
+    rdfs:label "resource"@en ;
+    skos:definition "The server the assistant connects to."@en ;
+    rdfs:domain mcp:ClientConnection ;
+    rdfs:range owl:Thing ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/mcp> ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:provenance "assistant-connections#1" .
+
+<https://w3id.org/dpv#hasPurpose> a owl:ObjectProperty ;
+    rdfs:label "has purpose"@en .
+
+#################################################################
+### Datatype properties
+#################################################################
+
+dcterms:created a owl:DatatypeProperty ;
+    rdfs:label "created"@en .
+
+dcterms:title a owl:DatatypeProperty ;
+    rdfs:label "title"@en .
+
+skos:notation a owl:DatatypeProperty .
+
+mcp:expiresAt a owl:DatatypeProperty ;
+    rdfs:label "expires at"@en ;
+    skos:definition "When the connection ends unless it is renewed."@en ;
+    rdfs:domain mcp:ClientConnection ;
+    rdfs:range xsd:dateTime ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/mcp> ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:provenance "assistant-connections#1" .
+
+mcp:lastUsed a owl:DatatypeProperty ;
+    rdfs:label "last used"@en ;
+    skos:definition "The day the assistant last used the connection."@en ;
+    rdfs:domain mcp:ClientConnection ;
+    rdfs:range xsd:date ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/mcp> ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:provenance "assistant-connections#1" .
+
+mcp:revokedAt a owl:DatatypeProperty ;
+    rdfs:label "revoked at"@en ;
+    skos:definition "When the owner ended the connection."@en ;
+    rdfs:domain mcp:ClientConnection ;
+    rdfs:range xsd:dateTime ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/mcp> ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:provenance "assistant-connections#1" .
+
+mcp:scope a owl:DatatypeProperty ;
+    rdfs:label "scope"@en ;
+    skos:definition "The access the assistant asked for when it connected, as OAuth scopes."@en ;
+    rdfs:domain mcp:ClientConnection ;
+    rdfs:range xsd:string ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/mcp> ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:provenance "assistant-connections#1" .
+
+#################################################################
+### Annotation properties
+#################################################################
+
+dcterms:bibliographicCitation a owl:AnnotationProperty .
+
+dcterms:creator a owl:AnnotationProperty .
+
+dcterms:description a owl:AnnotationProperty .
+
+dcterms:issued a owl:AnnotationProperty .
+
+dcterms:license a owl:AnnotationProperty .
+
+dcterms:modified a owl:AnnotationProperty .
+
+dcterms:provenance a owl:AnnotationProperty .
+
+vann:preferredNamespacePrefix a owl:AnnotationProperty .
+
+vann:preferredNamespaceUri a owl:AnnotationProperty .
+
+skos:definition a owl:AnnotationProperty .
+
+skos:prefLabel a owl:AnnotationProperty .
+
+#################################################################
+### Individuals
+#################################################################
+
+mcp:AccessList a owl:NamedIndividual , skos:ConceptScheme ;
+    skos:prefLabel "kinds of access"@en ;
+    skos:definition "The kinds of access an assistant can have."@en ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/mcp> ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:provenance "assistant-connections#1" .
+
+mcp:Mandate a owl:NamedIndividual , skos:Concept ;
+    skos:prefLabel "mandate"@en ;
+    skos:definition "A mandate the owner has signed decides what personal data the assistant sees. This describes the connection and grants nothing."@en ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/mcp> ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:provenance "assistant-connections#1" ;
+    skos:inScheme mcp:PersonalDataModeList ;
+    skos:topConceptOf mcp:PersonalDataModeList .
+
+mcp:NoPersonalData a owl:NamedIndividual , skos:Concept ;
+    skos:prefLabel "no personal data"@en ;
+    skos:definition "The assistant sees no personal data. This describes the connection and grants nothing."@en ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/mcp> ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:provenance "assistant-connections#1" ;
+    skos:inScheme mcp:PersonalDataModeList ;
+    skos:topConceptOf mcp:PersonalDataModeList .
+
+mcp:OwnerPolicy a owl:NamedIndividual , skos:Concept ;
+    skos:prefLabel "owner policy"@en ;
+    skos:definition "The owner’s own policy decides what personal data the assistant sees. This describes the connection and grants nothing."@en ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/mcp> ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:provenance "assistant-connections#1" ;
+    skos:inScheme mcp:PersonalDataModeList ;
+    skos:topConceptOf mcp:PersonalDataModeList .
+
+mcp:PersonalDataModeList a owl:NamedIndividual , skos:ConceptScheme ;
+    skos:prefLabel "personal data modes"@en ;
+    skos:definition "The ways personal data can be handled in a connection."@en ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/mcp> ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:provenance "assistant-connections#1" .
+
+mcp:ReadOnly a owl:NamedIndividual , skos:Concept ;
+    skos:prefLabel "read only"@en ;
+    skos:definition "The assistant may read but not write. This describes the connection and grants nothing."@en ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/mcp> ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:provenance "assistant-connections#1" ;
+    skos:inScheme mcp:AccessList ;
+    skos:topConceptOf mcp:AccessList .
+
+mcp:ReadWrite a owl:NamedIndividual , skos:Concept ;
+    skos:prefLabel "read and write"@en ;
+    skos:definition "The assistant may read and write. This describes the connection and grants nothing."@en ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/mcp> ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:provenance "assistant-connections#1" ;
+    skos:inScheme mcp:AccessList ;
+    skos:topConceptOf mcp:AccessList .

@@ -1,0 +1,198 @@
+# Made by @jeswr/concord-models from https://jeswr.org/ns/recipe 0.1.0 and concord.json. Do not edit.
+@prefix sh: <http://www.w3.org/ns/shacl#>.
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#>.
+@prefix schema: <http://schema.org/>.
+
+<https://jeswr.org/ns/recipe/shapes#NutritionInformationShape> a sh:NodeShape;
+    sh:targetClass schema:NutritionInformation;
+    sh:property [
+  sh:name "calories";
+  sh:maxCount 1;
+  sh:path schema:calories;
+  sh:datatype xsd:string
+].
+<https://jeswr.org/ns/recipe/shapes#RatingShape> a sh:NodeShape;
+    sh:targetClass schema:Rating;
+    sh:property [
+  sh:name "rating";
+  sh:maxCount 1;
+  sh:path schema:ratingValue;
+  sh:maxInclusive 5;
+  sh:minInclusive 0;
+  sh:datatype xsd:decimal
+].
+<https://jeswr.org/ns/recipe/shapes#RecipeShape> a sh:NodeShape;
+    sh:targetClass schema:Recipe;
+    sh:property [
+  sh:name "created";
+  sh:maxCount 1;
+  sh:path <http://purl.org/dc/terms/created>;
+  sh:datatype xsd:dateTime
+], [
+  sh:name "modified";
+  sh:maxCount 1;
+  sh:path <http://purl.org/dc/terms/modified>;
+  sh:datatype xsd:dateTime
+], [
+  sh:name "author";
+  sh:maxCount 1;
+  sh:path schema:author;
+  sh:datatype xsd:string
+], [
+  sh:name "cookTime";
+  sh:maxCount 1;
+  sh:path schema:cookTime;
+  sh:datatype xsd:duration
+], [
+  sh:name "description";
+  sh:maxCount 1;
+  sh:path schema:description;
+  sh:datatype xsd:string
+], [
+  sh:name "image";
+  sh:maxCount 1;
+  sh:nodeKind sh:IRI;
+  sh:path schema:image;
+  sh:pattern "^https?://"
+], [
+  sh:name "keywords";
+  sh:path schema:keywords;
+  sh:datatype xsd:string
+], [
+  sh:name "name";
+  sh:maxCount 1;
+  sh:path schema:name;
+  sh:datatype xsd:string;
+  sh:minCount 1;
+  sh:pattern "\\S"
+], [
+  sh:name "nutrition";
+  sh:maxCount 1;
+  sh:path schema:nutrition;
+  sh:node <https://jeswr.org/ns/recipe/shapes#NutritionInformationShape>;
+  sh:nodeKind sh:IRI
+], [
+  sh:name "prepTime";
+  sh:maxCount 1;
+  sh:path schema:prepTime;
+  sh:datatype xsd:duration
+], [
+  sh:name "category";
+  sh:maxCount 1;
+  sh:path schema:recipeCategory;
+  sh:datatype xsd:string
+], [
+  sh:name "cuisine";
+  sh:maxCount 1;
+  sh:path schema:recipeCuisine;
+  sh:datatype xsd:string
+], [
+  sh:name "ingredients";
+  sh:path schema:recipeIngredient;
+  sh:datatype xsd:string
+], [
+  sh:name "instructions";
+  sh:path schema:recipeInstructions;
+  sh:datatype xsd:string
+], [
+  sh:name "recipeYield";
+  sh:maxCount 1;
+  sh:path schema:recipeYield;
+  sh:datatype xsd:string
+], [
+  sh:name "personalReview";
+  sh:maxCount 1;
+  sh:path schema:review;
+  sh:node <https://jeswr.org/ns/recipe/shapes#ReviewShape>;
+  sh:nodeKind sh:IRI
+], [
+  sh:name "totalTime";
+  sh:maxCount 1;
+  sh:path schema:totalTime;
+  sh:datatype xsd:duration
+], [
+  sh:name "url";
+  sh:maxCount 1;
+  sh:nodeKind sh:IRI;
+  sh:path schema:url;
+  sh:pattern "^https?://"
+], [
+  sh:name "favourite";
+  sh:maxCount 1;
+  sh:path <https://jeswr.org/ns/recipe#favourite>;
+  sh:datatype xsd:boolean
+], [
+  sh:name "orderedIngredients";
+  sh:path <https://jeswr.org/ns/recipe#orderedIngredient>;
+  sh:datatype xsd:string
+], [
+  sh:name "orderedInstructions";
+  sh:path <https://jeswr.org/ns/recipe#orderedInstruction>;
+  sh:datatype xsd:string
+].
+<https://jeswr.org/ns/recipe/shapes#ReviewShape> a sh:NodeShape;
+    sh:targetClass schema:Review;
+    sh:property [
+  sh:name "personalRating";
+  sh:maxCount 1;
+  sh:path schema:reviewRating;
+  sh:node <https://jeswr.org/ns/recipe/shapes#RatingShape>;
+  sh:nodeKind sh:IRI
+].
+<https://jeswr.org/ns/recipe/shapes#MealPlanShape> a sh:NodeShape;
+    sh:targetClass <https://jeswr.org/ns/recipe#MealPlan>;
+    sh:property [
+  sh:name "name";
+  sh:maxCount 1;
+  sh:path schema:name;
+  sh:datatype xsd:string;
+  sh:minCount 1;
+  sh:pattern "\\S"
+], [
+  sh:name "startDate";
+  sh:maxCount 1;
+  sh:path schema:startDate;
+  sh:datatype xsd:date
+], [
+  sh:name "friday";
+  sh:maxCount 1;
+  sh:nodeKind sh:IRI;
+  sh:path <https://jeswr.org/ns/recipe#friday>;
+  sh:pattern "^https?://"
+], [
+  sh:name "monday";
+  sh:maxCount 1;
+  sh:nodeKind sh:IRI;
+  sh:path <https://jeswr.org/ns/recipe#monday>;
+  sh:pattern "^https?://"
+], [
+  sh:name "saturday";
+  sh:maxCount 1;
+  sh:nodeKind sh:IRI;
+  sh:path <https://jeswr.org/ns/recipe#saturday>;
+  sh:pattern "^https?://"
+], [
+  sh:name "sunday";
+  sh:maxCount 1;
+  sh:nodeKind sh:IRI;
+  sh:path <https://jeswr.org/ns/recipe#sunday>;
+  sh:pattern "^https?://"
+], [
+  sh:name "thursday";
+  sh:maxCount 1;
+  sh:nodeKind sh:IRI;
+  sh:path <https://jeswr.org/ns/recipe#thursday>;
+  sh:pattern "^https?://"
+], [
+  sh:name "tuesday";
+  sh:maxCount 1;
+  sh:nodeKind sh:IRI;
+  sh:path <https://jeswr.org/ns/recipe#tuesday>;
+  sh:pattern "^https?://"
+], [
+  sh:name "wednesday";
+  sh:maxCount 1;
+  sh:nodeKind sh:IRI;
+  sh:path <https://jeswr.org/ns/recipe#wednesday>;
+  sh:pattern "^https?://"
+].

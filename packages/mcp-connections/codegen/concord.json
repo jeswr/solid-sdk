@@ -1,0 +1,35 @@
+{
+  "fields": {
+    "https://jeswr.org/ns/mcp#ClientConnection": {
+      "https://jeswr.org/ns/mcp#resource": {
+        "name": "resource",
+        "links": "http"
+      },
+      "https://jeswr.org/ns/mcp#client": {
+        "name": "client",
+        "links": "http"
+      },
+      "http://purl.org/dc/terms/title": "title",
+      "https://jeswr.org/ns/mcp#redirectOrigin": {
+        "name": "redirectOrigin",
+        "links": "http"
+      },
+      "https://jeswr.org/ns/mcp#scope": "scope",
+      "https://jeswr.org/ns/mcp#access": "access",
+      "https://jeswr.org/ns/mcp#personalDataMode": "personalDataMode",
+      "https://w3id.org/dpv#hasPurpose": "purposes",
+      "http://purl.org/dc/terms/created": "created",
+      "https://jeswr.org/ns/mcp#expiresAt": "expiresAt",
+      "https://jeswr.org/ns/mcp#lastUsed": "lastUsed",
+      "https://jeswr.org/ns/mcp#revokedAt": "revokedAt"
+    }
+  },
+  "release": {
+    "ontology": "https://jeswr.org/ns/mcp",
+    "version": "0.1.0",
+    "sha256": {
+      "ontology.ttl": "a51f9532d5cecbc5084d2672859f069d579cdc961330b28e958676d23523bcba",
+      "ontology.shacl.ttl": "0740eb9c73b89f058828777dbfffb66be83e6dbe4f3df686aab4bfb51d14bdc4"
+    }
+  }
+}

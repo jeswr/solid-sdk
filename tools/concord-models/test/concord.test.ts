@@ -92,11 +92,15 @@ describe("shapes", () => {
   });
 
   it("checks something kept in the same file against its own shape, when told so", () => {
-    const fields = { [`${X}A`]: { [`${X}p`]: { name: "p", nested: true as const } } };
+    const bound = (nested: true | "typed") => ({ [`${X}A`]: { [`${X}p`]: { name: "p", nested } } });
+    const fields = bound(true);
     const inner = "x:T a sh:NodeShape ; sh:targetClass x:B .";
     const made = toCodegenShapes(`${shape("sh:class x:B")} ${inner}`, fields, "");
     expect(made).toContain("sh:node <https://example.org/x#T>");
-    expect(made).toContain("sh:class <https://example.org/x#B>");
+    expect(made).not.toContain("sh:class");
+    expect(toCodegenShapes(`${shape("sh:class x:B")} ${inner}`, bound("typed"), "")).toContain(
+      "sh:class <https://example.org/x#B>",
+    );
     expect(made).toContain("sh:nodeKind sh:IRI");
     expect(() => convert("sh:class x:B", fields)).toThrow(/class has no shape/);
     expect(() => convert("sh:maxCount 1", fields)).toThrow(/class has no shape/);
@@ -113,6 +117,14 @@ describe("shapes", () => {
     expect(convert("sh:in ( x:a x:b )")).toContain("sh:nodeKind sh:IRI");
     expect(convert("sh:in ( x:a ) ; sh:nodeKind sh:IRI").match(/nodeKind/g)).toHaveLength(1);
     expect(convert('sh:in ( "a" )')).not.toContain("sh:nodeKind");
+  });
+
+  it("reads older addresses of the codes in a list", () => {
+    const alsoValues = ["https://example.org/old#a"];
+    const fields = { [`${X}A`]: { [`${X}p`]: { name: "p", alsoValues } } };
+    expect(convert("sh:in ( x:a )", fields)).toMatch(/sh:in \(<\S+x#a> <\S+old#a>\)/);
+    expect(() => convert('sh:in ( "a" )', fields)).toThrow(/not of codes/);
+    expect(() => convert("sh:maxCount 1", fields)).toThrow(/no list/);
   });
 
   it("refuses shapes that Concord says are incomplete", () => {

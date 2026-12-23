@@ -3,10 +3,19 @@
 <!-- AUTHORED-BY GPT-6.3-Astra (OpenAI Codex) -->
 # @jeswr/solid-events
 
-Solid-native invitations with an independent, reusable RSVP model. `codegen/events.ontology.ttl`,
-`events.shapes.ttl` and `codegen.config.json` are the source of truth. Generated entities, typed
+Solid-native invitations with an independent, reusable RSVP model. The source of
+truth is a release of the Event invitations ontology made in
+[Concord](https://github.com/standards-concord/standards-concord), copied into `codegen/concord/` and
+pinned in `codegen/concord.json` through
+[`@jeswr/concord-models`](../../tools/concord-models/README.md), and `codegen.config.json`. Generated entities, typed
 wrappers, SHACL and hashes live in `src/generated/`; regenerate with `pnpm run codegen --update-lock`.
 The drift test regenerates every artifact and compares its bytes. Never edit generated output.
+
+The model starts from the federation scheduling sector's calendar event and attendance shapes, and uses
+the matching schema.org invitation terms. It narrows or leaves out: dates are date-times only; the
+organizer is required and its type is not checked; recurrence, calendars, tasks, reminders and
+availability are left out, because an invitation is not a schedule; a reply is a `schema:RsvpAction` of
+its own; extra guests are 0 to 20. `model.ts` checks what spans fields, such as the order of times.
 
 The public browser entry exports `entities.Event`, `entities.Rsvp`, `entities.Invitee`, their Data
 interfaces, domain validation, `summariseRsvps`, invitation/reply I/O and `createEventsRepository`.

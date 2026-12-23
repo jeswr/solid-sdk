@@ -102,9 +102,9 @@ const manifest = {
           "minCount": 1,
           "maxCount": 1,
           "in": [
-            "https://jeswr.org/ns/mcp#OwnerPolicy",
             "https://jeswr.org/ns/mcp#Mandate",
-            "https://jeswr.org/ns/mcp#NoPersonalData"
+            "https://jeswr.org/ns/mcp#NoPersonalData",
+            "https://jeswr.org/ns/mcp#OwnerPolicy"
           ],
           "guards": {
             "requiredFailClosed": true
