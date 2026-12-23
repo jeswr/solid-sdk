@@ -5,8 +5,73 @@
 <!-- AUTHORED-BY Codex GPT-6 (Review round 5) -->
 <!-- AUTHORED-BY Claude Opus 5.5 (Brief 60-80d) -->
 <!-- AUTHORED-BY Claude Opus 5.5 (L2 S1) -->
+<!-- AUTHORED-BY Claude Opus 5.6 (setup guide, built-in host) -->
 
 # @jeswr/app-agent-daemon
+
+Your personal agent. It runs on your computer, reads your pod, and answers you in the
+Agent app of the suite.
+
+## Set up your agent
+
+You need Node 24, [pnpm](https://pnpm.io/installation) and a pod on a
+[Community Solid Server](https://github.com/CommunitySolidServer/CommunitySolidServer).
+This package is private, so it runs from a clone of this repository:
+
+```sh
+git clone https://github.com/jeswr/solid-sdk.git
+cd solid-sdk
+pnpm install --frozen-lockfile
+pnpm --filter @jeswr/app-agent-daemon... build
+alias awp="node $PWD/apps/agent-daemon/bin/awp.mjs"
+awp setup
+```
+
+`awp setup` asks four things, and you can stop and run it again at any point:
+
+1. **Your pod.** Your WebID, or just your pod's address.
+2. **Signing in.** Either your account's email and password, used once to make a token and
+   never saved, or a token you make yourself on your server's account page.
+3. **You.** The name it should call you, and your time zone.
+4. **An AI model.** An Anthropic key (Claude Opus 5.6, or Claude Sonnet 5.6), an OpenAI key,
+   or none for now. Your questions, and what the agent reads to answer them, go to that
+   provider, which charges your account.
+
+It then tests each part and says what to do about anything that fails. Start the agent and
+say hello in the Agent app:
+
+```sh
+awp run
+```
+
+| Command | What it does |
+| --- | --- |
+| `awp doctor` | Checks every part again |
+| `awp status` | Says whether the agent is running |
+| `awp halt` | Stops it at once, even if your pod can't be reached |
+| `awp resume` | Undoes `awp halt`, after you press Resume in the Agent app |
+| `awp unlock` | Tidies up after it was cut off, for example by a power cut |
+| `awp setup` | Changes the model or its key, or signs in again |
+| `awp install-launchd` | Starts it when you log in, on a Mac |
+| `awp install-systemd` | Starts it when you log in, on Linux |
+
+**What it can do today.** It answers questions from what is in your pod, and remembers things
+you ask it to with `/remember` once you approve them. Without a model it still runs: it says it
+has no model yet, and stop, resume, approvals and `/remember` keep working. It can't send email
+or messages: no accounts are connected by default, so it is given no way to propose an action.
+`awp login` and the channel packages need a host of your own (see
+[Compose your own host](#compose-your-own-host)).
+
+**Where things are kept.** Settings, the sign-in token, the model key and the activity log are in
+a folder only you can open (`awp status` prints it). `awp --dir <folder> <command>`, or the
+`AWP_HOME` variable, keeps an agent somewhere else. The key that controls the agent's safety gate
+is in a separate folder beside it, named `<folder>-owner-key`. Nothing secret is written to your
+pod. To take away the agent's access, delete its token ("Personal agent") on your server's account
+page.
+
+The rest of this page is the reference for people working on the daemon.
+
+## Reference
 
 Experimental, private Node 24 ESM application for A-012 / sst-wpz. The pod connects
 its Reader, Proposer, executor and UI. Default operation opens no listening port.
@@ -62,7 +127,8 @@ from the owner's preferences document). Registration preserves existing RDF and
 uses ETags, retries at most three conflicts, and refuses unreadable indexes or
 missing validators. A missing index is created owner-private. The registration
 uses `solid:instance` to identify `<storage>/agent/` as `agent:AgentWorkspace`.
-Provisioning the preferences/profile links remains the host's responsibility.
+Provisioning the preferences/profile links remains the host's responsibility; `awp setup`
+does it for the built-in host, and edits the public profile only after asking.
 On every start, after the owner-only workspace ACL and before any inbox content, the
 daemon writes `agent/descriptors/agent.ttl`: an `agent:ImplementationDescription` whose
 `agent:describes` is the configured agent WebID. The owner's app reads the agent's
@@ -134,7 +200,37 @@ Both `run` and `once` receive the CLI shutdown signal. Cancellation during inges
 prevents a new outbox execution pass, while watcher cleanup and executor drain
 finish under the process lease. A signal passed to `once` still runs only one pass.
 
-A trusted local Node preload calls `configureCli(host)` before the executable:
+### The built-in host
+
+When no preload has configured a host, `run`, `once`, `halt`, `resume`, `status`, `stats`,
+`audit` and the installers use `createBuiltinHost` (`src/builtin-host.ts`) with the settings
+`awp setup` saved. It composes the parts described on this page:
+
+- the owner's client credentials, from the private credential store, bound to the storage root and
+  to the same server's `/.notifications/` folder;
+- controls, approvals and mandates from `createPodAuthority`, each checked against the keys in the
+  owner's WebID profile every time it is used. A profile or folder that cannot be read counts as
+  stopped, and so does an unexpired Halt that cannot be verified and is newer than the last
+  verified Resume;
+- the inbound and outbound gate, whose owner key setup creates in a separate directory;
+- a `FileLedger` mirrored to the pod, owner memory with signed approvals, and the executor with no
+  accounts or bindings;
+- the model gateway with fixed bounds for each answer: 9 model turns, 16,000 output tokens a turn,
+  two retries and three minutes. The model is told the time, the time zone, the owner's name and
+  where each app's data is, from the Type Index.
+
+The agent signs in as the owner, with the owner's full access to the storage, because that is
+what Community Solid Server tokens grant. The model's tools are read-only and stay inside the
+storage root. A pass that fails because the pod is away is retried after 5, 15 and 60 seconds and
+then every 5 minutes. After five failures in a row with the pod reachable the agent stops.
+
+A lease left by a crash is still never stolen: `awp unlock` removes it only when its process is
+gone and the operator says yes. `awp status --json` prints the machine-readable status.
+
+### Compose your own host
+
+A trusted local Node preload calls `configureCli(host)` before the executable, and then takes
+every host command in place of the built-in host:
 
 ```sh
 node --import /absolute/private/compose.mjs apps/agent-daemon/bin/awp.mjs run
@@ -142,9 +238,9 @@ node --import /absolute/private/compose.mjs apps/agent-daemon/bin/awp.mjs once
 node --import /absolute/private/compose.mjs apps/agent-daemon/bin/awp.mjs halt
 ```
 
-This explicit composition is required because the stacked registry remains a
-scaffold, and channel send factories are executor-only. Commands requiring a host
-fail closed when unconfigured. Help and offline `stats --ledger <path>` need no
+Accounts and send bindings need this explicit composition, because the stacked registry
+remains a scaffold and channel send factories are executor-only. Commands requiring a host
+fail closed when there is neither a preload nor a finished setup. Help and offline `stats --ledger <path>` need no
 composition; they never authenticate or send. Preloads
 must be inert until a command needs their capabilities; keep secrets out of argv,
 logs, plist arguments and source control. No deployment module is downloaded or
@@ -774,8 +870,10 @@ loop, after the account passes and before the outbox runs, under the same lease 
 ordering as channel ingest. The notification subscription includes `conversations/`; a
 change notified there ends the loop's pause. Solid container notifications cover membership
 only, so a new conversation wakes the loop at once, but a follow-up turn in an existing
-conversation changes `conversations/<id>/`, not `conversations/`, and is picked up by the
-next poll (at most 30 seconds) unless the server reports it.
+conversation changes `conversations/<id>/`, not `conversations/`. So the loop also lists the
+conversations in use (at most three): every 2 seconds until two minutes after the last turn, every
+5 seconds until ten minutes, and after that only with the ordinary pass (at most 30 seconds). A
+listing that shows a new turn starts an ordinary pass, with every check below.
 
 - **Which turns.** Only turns stored at their own URL in their own conversation inside the
   owner-only workspace, attributed to the owner WebID in the `owner` role, are answered.
@@ -902,7 +1000,9 @@ umask and logs under `~/Library/Logs/jeswr-agent/`. Supply an absolute Node comm
 including the trusted preload, executable and `run` argument. It refuses an
 existing plist or symlink and does not load the job. Noninteractive invocations
 cancel. Operational errors discard arbitrary exception text; command output and
-logs redact paths, WebIDs and addresses. OAuth authorization URLs go only to the
+logs redact paths, WebIDs and addresses.
+`install-systemd` does the same for a Linux user unit (`jeswr-agent.service`): it asks first, never
+replaces an existing file, and prints the command that starts the service instead of running it. OAuth authorization URLs go only to the
 host's explicit browser opener, never to its logger.
 
 Run the app's `lint`, `build`, `typecheck`, `test`, then the repository gate. Tests

@@ -228,7 +228,7 @@ it("reads an archived-only tail and rejects absent or corrupt files", async () =
 it("runs the unchanged packaged binary for help and offline JSON/CSV exports", async () => {
   const binary = fileURLToPath(new URL("../bin/awp.mjs", import.meta.url));
   const exec = promisify(execFile);
-  expect((await exec(process.execPath, [binary, "--help"])).stdout).toContain("Usage: awp run");
+  expect((await exec(process.execPath, [binary, "--help"])).stdout).toContain("awp setup  ");
   const ledgerPath = path();
   const ledger = new FileLedger(ledgerPath);
   ledger.append(record, AT);

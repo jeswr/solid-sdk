@@ -17,6 +17,10 @@ to the current user and refuse group/world permissions and symbolic links. Write
 exclusive temporary file inside the store, fsync and atomic rename. The store creates
 `clients`, `profiles`, `grants`, `providers`, `locks` and `ledger`; the daemon owns `HALT`.
 
+`putPodClient` and `podClient` keep one Solid server token (id and secret) for one WebID in
+`clients/pod.json`. The server that issued it can delete it at any time. A provider key typed
+at a private prompt, rather than read with `op`, is stored with `credentialRef: "prompt"`.
+
 Register client records with `putClient`, then a profile with `putProfile`. Profiles require
 `provider`, `account` (the exact address verified at consent), `connectionId` (registry id),
 `purpose: read | send` and `resource: mail | calendar | teams`. Use `login(deps, name, { onUrl })`
