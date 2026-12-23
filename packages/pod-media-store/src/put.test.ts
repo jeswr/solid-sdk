@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Sonnet 5.5
 // AUTHORED-BY GPT 6.2 Astra (Codex)
+// AUTHORED-BY Claude Opus 5.6
 import { StorageError } from "@jeswr/storage-client";
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -57,6 +58,25 @@ describe.each(["solid", "lws"] as const)("put (%s)", (protocol) => {
     const hex = Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
     expect(binary.endsWith(`/${hex}.jpg`)).toBe(true);
     if (protocol === "solid") expect(listing.some((url) => url.endsWith(`/${hex}`))).toBe(true);
+  });
+
+  it.each([
+    ["audio/mpeg", ".mp3", "ID3\x04\0\0\0\0\x02\x01"],
+    ["audio/wav", ".wav", "RIFF\x24\0\0\0WAVEfmt "],
+    ["audio/ogg", ".ogg", `OggS${"\0".repeat(24)}OpusHead`],
+    ["audio/flac", ".flac", "fLaC\0\0\0\x22"],
+    ["audio/mp4", ".m4a", "\0\0\0\x18ftypM4A \0\0\0\0isomM4A "],
+  ])("stores %s under its own type and the %s extension", async (contentType, extension, head) => {
+    const h = await harness(protocol);
+    const bytes = new Uint8Array(64);
+    bytes.set(Uint8Array.from(head, (c) => c.charCodeAt(0)));
+    const out = must(
+      await h.store.put(putInput({ bytes, contentType, extension, thumbnail: { bytes: jpeg(1) } })),
+    );
+    expect((await h.storage.head(out.binaryUrl)).contentType).toBe(contentType);
+    if (protocol === "solid")
+      expect(out.binaryUrl.endsWith(`/${out.sha256}${extension}`)).toBe(true);
+    expect(out.thumbnailUrl).toBeDefined();
   });
 
   describe("Blob bodies", () => {

@@ -1,4 +1,5 @@
 # AUTHORED-BY Claude Sonnet 5.5
+# AUTHORED-BY Claude Opus 5.6
 #
 # Generation INPUT for @jeswr/solid-creative-assets; not published and not an ontology.
 #
@@ -22,6 +23,9 @@ schema:ImageObject a owl:Class ;
 schema:VideoObject a owl:Class ;
     rdfs:label "VideoObject"@en ;
     rdfs:comment "A video file; here an AI-generated video."@en .
+schema:AudioObject a owl:Class ;
+    rdfs:label "AudioObject"@en ;
+    rdfs:comment "An audio file; here AI-generated music, speech or a sound effect."@en .
 schema:3DModel a owl:Class ;
     rdfs:label "3DModel"@en ;
     rdfs:comment "A 3D model file; here a mesh or a gaussian splat, told apart by its encoding format."@en .
@@ -83,7 +87,7 @@ schema:isBasedOn a owl:ObjectProperty ; rdfs:label "isBasedOn"@en ;
     rdfs:comment "A resource the item was made from."@en ;
     rdfs:domain rdfs:Resource ; rdfs:range rdfs:Resource .
 schema:duration a owl:DatatypeProperty ; rdfs:label "duration"@en ;
-    rdfs:comment "The length of the video as an ISO 8601 duration."@en ;
+    rdfs:comment "The length of the video or audio as an ISO 8601 duration."@en ;
     rdfs:domain rdfs:Resource ; rdfs:range rdfs:Resource .
 schema:text a owl:DatatypeProperty ; rdfs:label "text"@en ;
     rdfs:comment "The textual content of a creative work, here the prompt."@en ;

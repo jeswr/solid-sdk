@@ -192,6 +192,142 @@ const manifest = {
       ]
     },
     {
+      "name": "Audio",
+      "typeIris": [
+        "https://schema.org/AudioObject"
+      ],
+      "aliasTypeIris": [
+        "http://schema.org/AudioObject"
+      ],
+      "subject": {
+        "convention": "self"
+      },
+      "fields": [
+        {
+          "name": "wasDerivedFrom",
+          "predicate": "http://www.w3.org/ns/prov#wasDerivedFrom",
+          "kind": "iri",
+          "collection": "set",
+          "guards": {
+            "iriScheme": "http-https",
+            "iriPattern": "http-https"
+          }
+        },
+        {
+          "name": "wasGeneratedBy",
+          "predicate": "http://www.w3.org/ns/prov#wasGeneratedBy",
+          "kind": "iri",
+          "maxCount": 1,
+          "guards": {
+            "iriScheme": "http-https",
+            "iriPattern": "http-https"
+          }
+        },
+        {
+          "name": "contentSize",
+          "predicate": "https://schema.org/contentSize",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#string",
+          "maxCount": 1,
+          "guards": {}
+        },
+        {
+          "name": "contentUrl",
+          "predicate": "https://schema.org/contentUrl",
+          "kind": "iri",
+          "minCount": 1,
+          "maxCount": 1,
+          "guards": {
+            "iriScheme": "http-https",
+            "iriPattern": "http-https",
+            "requiredFailClosed": true
+          }
+        },
+        {
+          "name": "creator",
+          "predicate": "https://schema.org/creator",
+          "kind": "iri",
+          "maxCount": 1,
+          "guards": {
+            "iriScheme": "http-https",
+            "iriPattern": "http-https"
+          }
+        },
+        {
+          "name": "dateCreated",
+          "predicate": "https://schema.org/dateCreated",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#dateTime",
+          "maxCount": 1,
+          "guards": {}
+        },
+        {
+          "name": "description",
+          "predicate": "https://schema.org/description",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#string",
+          "maxCount": 1,
+          "guards": {}
+        },
+        {
+          "name": "duration",
+          "predicate": "https://schema.org/duration",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#duration",
+          "maxCount": 1,
+          "guards": {}
+        },
+        {
+          "name": "encodingFormat",
+          "predicate": "https://schema.org/encodingFormat",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#string",
+          "maxCount": 1,
+          "guards": {}
+        },
+        {
+          "name": "isBasedOn",
+          "predicate": "https://schema.org/isBasedOn",
+          "kind": "iri",
+          "collection": "set",
+          "guards": {
+            "iriScheme": "http-https",
+            "iriPattern": "http-https"
+          }
+        },
+        {
+          "name": "keywords",
+          "predicate": "https://schema.org/keywords",
+          "kind": "literal",
+          "collection": "set",
+          "datatype": "http://www.w3.org/2001/XMLSchema#string",
+          "guards": {
+            "trim": true,
+            "dropBlank": true,
+            "sortOnRead": true
+          }
+        },
+        {
+          "name": "name",
+          "predicate": "https://schema.org/name",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#string",
+          "maxCount": 1,
+          "guards": {}
+        },
+        {
+          "name": "thumbnail",
+          "predicate": "https://schema.org/thumbnail",
+          "kind": "iri",
+          "maxCount": 1,
+          "guards": {
+            "iriScheme": "http-https",
+            "iriPattern": "http-https"
+          }
+        }
+      ]
+    },
+    {
       "name": "Collection",
       "typeIris": [
         "https://schema.org/Collection"

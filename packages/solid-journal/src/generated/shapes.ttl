@@ -4,57 +4,55 @@
 @prefix shapes: <https://jeswr.org/ns/journal/shapes#>.
 @prefix xsd: <http://www.w3.org/2001/XMLSchema#>.
 
-shapes:0f6f6517ab239aa456f3a0be4694f5720eea203c2cc769940d5a588bcf51a60c-Entry-articleBody sh:datatype xsd:string;
+shapes:19430545291671539dcf1ec762ec048ae40a418768742bb65df55ad7e226af9e-n2 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> "great";
+    <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> <http://www.w3.org/1999/02/22-rdf-syntax-ns#nil>.
+shapes:204141a8cddc25a25cb11091e91f0cbbadabe0d89d5f6e5ef0f18b33c0f3129c-Entry-keywords sh:datatype xsd:string;
+    sh:name "tags";
+    sh:path schema:keywords.
+shapes:2ad6b5519679b27097f63c111c7b68905477236eca800a721b9662b2042120b6-Entry-articleBody sh:datatype xsd:string;
     sh:maxCount 1;
     sh:minCount 1;
     sh:name "text";
     sh:path schema:articleBody;
-    sh:pattern "\\S";
-    sh:severity sh:Violation.
-shapes:130d98dc35ad0ccb96fcb67f840202308cae35c4e7d454ac8d8358a3b66eba75-Entry-image sh:name "images";
-    sh:nodeKind sh:IRI;
-    sh:path schema:image;
-    sh:pattern "^https?://".
-shapes:293b6aa8063ae7ac11467c68c4bd56ff72859a8930fbce0942def74989c07fcc-Entry-dateCreated sh:datatype xsd:dateTime;
-    sh:maxCount 1;
-    sh:minCount 1;
-    sh:name "created";
-    sh:path schema:dateCreated;
-    sh:severity sh:Violation.
-shapes:35e08ab0070a4219c323560bd7790706f2ec545a3ca3eb60fc6db5ea9d2ae31d-n2 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> "great";
-    <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> <http://www.w3.org/1999/02/22-rdf-syntax-ns#nil>.
-shapes:4f5f0b8a8a21ab9978ddfda4e3956d5ea623f3373b0a2a0dacece6166c227e4f-Entry-keywords sh:datatype xsd:string;
-    sh:name "tags";
-    sh:path schema:keywords.
-shapes:80cd154a8e65a3016229d935f35bbe63f6fa97b3ba902c6c1317ec65a6e6750b-Entry-locationCreated sh:datatype xsd:string;
-    sh:maxCount 1;
-    sh:name "location";
-    sh:path schema:locationCreated.
-shapes:89652d3823dc31ed08a306df244d1abb3d6a513d175289e80e88ac12597bd6e0-n4 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> "good";
-    <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> shapes:35e08ab0070a4219c323560bd7790706f2ec545a3ca3eb60fc6db5ea9d2ae31d-n2.
-shapes:8eb3961ee240218c6bda9e590f2d9810f6c4503d66cb6c2629dc889899abaef9-Entry-weather sh:datatype xsd:string;
-    sh:maxCount 1;
-    sh:name "weather";
-    sh:path journal:weather.
-shapes:8fb04e6abde9bd20d3ee15c09858b8c3f9c29aabc4599c2e191967ab8ca2377e-n3 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> "awful";
-    <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> shapes:d9b8cf933f3db2588e6c0ac33577354aab96bacba922eefd5fb1b4c27c568e21-n1.
-shapes:a986d071c90fce46ea23b2574f76a7b54eb5f1749580af2980a17a95248bf784-Entry-mood sh:datatype xsd:string;
-    sh:in shapes:8fb04e6abde9bd20d3ee15c09858b8c3f9c29aabc4599c2e191967ab8ca2377e-n3;
-    sh:maxCount 1;
-    sh:name "mood";
-    sh:path journal:mood.
-shapes:b1ce35b3f574ed050f2ed04a3b1147d25a1af97414562f8b96c451f2a8947d49-Entry-dateModified sh:datatype xsd:dateTime;
-    sh:maxCount 1;
-    sh:name "modified";
-    sh:path schema:dateModified.
-shapes:be05cf1e3a4b40827bedf0aee3582fd4cf3582ca72242b3e7ef9861bd633589b-Entry-headline sh:datatype xsd:string;
+    sh:pattern "\\S".
+shapes:45ca568cc0c538c586ca41c5233e49dc0ee1fdf95ca235e93150d35b669626de-n3 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> "okay";
+    <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> shapes:703a7ee22999ded1ef91d5d962538182149f5a1a60d2af04d0e947bd7a886bf2-n4.
+shapes:49c804b7db0ad018173725a3fb510013da8cc19f753beb865487b21b42676da1-Entry-headline sh:datatype xsd:string;
     sh:maxCount 1;
     sh:name "title";
     sh:path schema:headline.
-shapes:c3849f5ad6a3d89eb87f6810119486051bfb2ff29d128fa2035ab740721fed62-EntryShape a sh:NodeShape;
-    sh:property shapes:0f6f6517ab239aa456f3a0be4694f5720eea203c2cc769940d5a588bcf51a60c-Entry-articleBody, shapes:130d98dc35ad0ccb96fcb67f840202308cae35c4e7d454ac8d8358a3b66eba75-Entry-image, shapes:293b6aa8063ae7ac11467c68c4bd56ff72859a8930fbce0942def74989c07fcc-Entry-dateCreated, shapes:4f5f0b8a8a21ab9978ddfda4e3956d5ea623f3373b0a2a0dacece6166c227e4f-Entry-keywords, shapes:80cd154a8e65a3016229d935f35bbe63f6fa97b3ba902c6c1317ec65a6e6750b-Entry-locationCreated, shapes:8eb3961ee240218c6bda9e590f2d9810f6c4503d66cb6c2629dc889899abaef9-Entry-weather, shapes:a986d071c90fce46ea23b2574f76a7b54eb5f1749580af2980a17a95248bf784-Entry-mood, shapes:b1ce35b3f574ed050f2ed04a3b1147d25a1af97414562f8b96c451f2a8947d49-Entry-dateModified, shapes:be05cf1e3a4b40827bedf0aee3582fd4cf3582ca72242b3e7ef9861bd633589b-Entry-headline;
+shapes:4d684fba69cdde5f43baf98899365db45fa536ada4c444adf03b157989ff6e9c-Entry-dateCreated sh:datatype xsd:dateTime;
+    sh:maxCount 1;
+    sh:minCount 1;
+    sh:name "created";
+    sh:path schema:dateCreated.
+shapes:51b73300df26ae2613ad5f4e9622a8dbf45cbc9badb682f2461a71d375630524-Entry-locationCreated sh:datatype xsd:string;
+    sh:maxCount 1;
+    sh:name "location";
+    sh:path schema:locationCreated.
+shapes:6b4dbfc5bf16995c56ed7ea1f767af6e90c80c7fc86ee140c1dd412178488caa-Entry-image sh:name "images";
+    sh:nodeKind sh:IRI;
+    sh:path schema:image;
+    sh:pattern "^https?://".
+shapes:703a7ee22999ded1ef91d5d962538182149f5a1a60d2af04d0e947bd7a886bf2-n4 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> "good";
+    <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> shapes:19430545291671539dcf1ec762ec048ae40a418768742bb65df55ad7e226af9e-n2.
+shapes:79db98c089e4460135998aaf6c21d17d89ccf32e5ed74c636b02bb6d749a4776-Entry-mood sh:datatype xsd:string;
+    sh:in shapes:e457e27581247387227447434e8d23d547fc021599955583641edf10f215a398-n1;
+    sh:maxCount 1;
+    sh:name "mood";
+    sh:path journal:mood.
+shapes:EntryShape a sh:NodeShape;
+    sh:property shapes:204141a8cddc25a25cb11091e91f0cbbadabe0d89d5f6e5ef0f18b33c0f3129c-Entry-keywords, shapes:2ad6b5519679b27097f63c111c7b68905477236eca800a721b9662b2042120b6-Entry-articleBody, shapes:49c804b7db0ad018173725a3fb510013da8cc19f753beb865487b21b42676da1-Entry-headline, shapes:4d684fba69cdde5f43baf98899365db45fa536ada4c444adf03b157989ff6e9c-Entry-dateCreated, shapes:51b73300df26ae2613ad5f4e9622a8dbf45cbc9badb682f2461a71d375630524-Entry-locationCreated, shapes:6b4dbfc5bf16995c56ed7ea1f767af6e90c80c7fc86ee140c1dd412178488caa-Entry-image, shapes:79db98c089e4460135998aaf6c21d17d89ccf32e5ed74c636b02bb6d749a4776-Entry-mood, shapes:cd9d48b68bcf7cdaf03cb58d12c03755332bf542007d470291f5489f33ce4694-Entry-weather, shapes:e994f6cad75397f0e2f4f6cb2644f1739fdffe9dcab8b600e80934d6056c85f6-Entry-dateModified;
     sh:targetClass journal:Entry.
-shapes:d9b8cf933f3db2588e6c0ac33577354aab96bacba922eefd5fb1b4c27c568e21-n1 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> "bad";
-    <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> shapes:db718a8e2f815713007137062308a8af954a6dc5516a4dbae4c56c551590e9ff-n0.
-shapes:db718a8e2f815713007137062308a8af954a6dc5516a4dbae4c56c551590e9ff-n0 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> "okay";
-    <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> shapes:89652d3823dc31ed08a306df244d1abb3d6a513d175289e80e88ac12597bd6e0-n4.
+shapes:cd9d48b68bcf7cdaf03cb58d12c03755332bf542007d470291f5489f33ce4694-Entry-weather sh:datatype xsd:string;
+    sh:maxCount 1;
+    sh:name "weather";
+    sh:path journal:weather.
+shapes:d0768e9569774c164838ab273f66122fa46b3c7198bc2d0cbbc93443666e1742-n0 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> "bad";
+    <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> shapes:45ca568cc0c538c586ca41c5233e49dc0ee1fdf95ca235e93150d35b669626de-n3.
+shapes:e457e27581247387227447434e8d23d547fc021599955583641edf10f215a398-n1 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> "awful";
+    <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> shapes:d0768e9569774c164838ab273f66122fa46b3c7198bc2d0cbbc93443666e1742-n0.
+shapes:e994f6cad75397f0e2f4f6cb2644f1739fdffe9dcab8b600e80934d6056c85f6-Entry-dateModified sh:datatype xsd:dateTime;
+    sh:maxCount 1;
+    sh:name "modified";
+    sh:path schema:dateModified.

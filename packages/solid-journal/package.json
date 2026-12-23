@@ -22,7 +22,8 @@
   ],
   "scripts": {
     "build": "tsc -p tsconfig.build.json && node scripts/copy-generated.mjs",
-    "codegen": "node node_modules/@jeswr/federation-codegen/dist/cli.js gen --ontology codegen/journal.ontology.ttl --shapes codegen/journal.shapes.ttl --config codegen.config.json --out src/generated",
+    "codegen": "node node_modules/@jeswr/federation-codegen/dist/cli.js gen --ontology codegen/concord/ontology.ttl --shapes codegen/shapes.ttl --config codegen.config.json --out src/generated",
+    "concord": "node node_modules/@jeswr/concord-models/src/cli.ts",
     "lint": "pnpm -w exec biome check packages/solid-journal",
     "typecheck": "tsc --noEmit",
     "test": "pnpm -w exec vitest run --root packages/solid-journal"
@@ -37,6 +38,7 @@
     "n3": "^2.0.3"
   },
   "devDependencies": {
+    "@jeswr/concord-models": "workspace:*",
     "@jeswr/federation-codegen": "workspace:*",
     "@types/n3": "^1.26.1",
     "typescript": "^6.0.3"

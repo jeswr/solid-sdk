@@ -89,6 +89,58 @@ export interface Model3DEntity {
   ): Promise<Model3DData | undefined>;
 }
 
+export interface AudioData {
+  "wasDerivedFrom"?: string[];
+  "wasGeneratedBy"?: string;
+  "contentSize"?: string;
+  "contentUrl": string;
+  "creator"?: string;
+  "dateCreated"?: Date;
+  "description"?: string;
+  "duration"?: string;
+  "encodingFormat"?: string;
+  "isBasedOn"?: string[];
+  "keywords"?: string[];
+  "name"?: string;
+  "thumbnail"?: string;
+}
+
+export interface AudioWrapper extends EntityWrapper {
+  readonly "wasDerivedFrom": Set<string>;
+  "wasGeneratedBy"?: string;
+  "contentSize"?: string;
+  "contentUrl"?: string;
+  "creator"?: string;
+  "dateCreated"?: Date;
+  "description"?: string;
+  "duration"?: string;
+  "encodingFormat"?: string;
+  readonly "isBasedOn": Set<string>;
+  readonly "keywords": Set<string>;
+  "name"?: string;
+  "thumbnail"?: string;
+}
+
+export interface AudioEntity {
+  readonly name: "Audio";
+  readonly typeIri: string;
+  readonly Wrapper: new (
+    term: string | Term,
+    dataset: DatasetCore,
+    factory: DataFactory,
+  ) => AudioWrapper;
+  subject(resourceUrl: string): string;
+  build(resourceUrl: string, data: AudioData): Store;
+  parse(resourceUrl: string, dataset: DatasetCore, options?: ParseOptions): AudioData | undefined;
+  serialize(resourceUrl: string, data: AudioData): Promise<string>;
+  storeToTurtle(store: Store): Promise<string>;
+  parseDocument(
+    resourceUrl: string,
+    body: string,
+    contentType?: string | null,
+  ): Promise<AudioData | undefined>;
+}
+
 export interface CollectionData {
   "dateCreated"?: Date;
   "hasPart"?: string[];
@@ -349,6 +401,7 @@ export interface GeneratedModel {
   readonly entities: {
   readonly Run: RunEntity;
   readonly Model3D: Model3DEntity;
+  readonly Audio: AudioEntity;
   readonly Collection: CollectionEntity;
   readonly CreativeWork: CreativeWorkEntity;
   readonly Image: ImageEntity;

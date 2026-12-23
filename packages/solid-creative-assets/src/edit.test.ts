@@ -1,8 +1,9 @@
 // AUTHORED-BY Claude Sonnet 5.5
+// AUTHORED-BY Claude Opus 5.6
 import { isDeepStrictEqual } from "node:util";
 import { parseRdf } from "@jeswr/fetch-rdf";
 import { describe, expect, it } from "vitest";
-import { DOC, fullImage, graphOf, mesh, video } from "../test/fixtures.js";
+import { audio, DOC, fullImage, graphOf, mesh, video } from "../test/fixtures.js";
 import type { AssetDescription } from "./assets.js";
 import { parseAssetDocumentTtl, serializeAssetDocument } from "./documents.js";
 import { AssetEditRefusedError, editAssetDocument } from "./edit.js";
@@ -99,8 +100,8 @@ describe("editAssetDocument name", () => {
     expect(await editAssetDocument(DOC, removed, TTL, { name: null })).toBeUndefined();
   });
 
-  it("edits video and 3D assets", async () => {
-    for (const d of [video, mesh]) {
+  it("edits video, audio and 3D assets", async () => {
+    for (const d of [video, audio, mesh]) {
       const out = (await editAssetDocument(DOC, await asTurtle(d), TTL, { name: "Z" })) as string;
       expect(await parsed(out)).toEqual({ ...d, asset: { ...d.asset, name: "Z" } });
     }
@@ -234,7 +235,7 @@ describe("editAssetDocument round-trip property", () => {
       { contentUrl: "https://pod.example/t1.png" },
       { contentUrl: "https://pod.example/t2.png", encodingFormat: "image/png" },
     ];
-    for (const start of [fullImage, mesh, video]) {
+    for (const start of [fullImage, mesh, video, audio]) {
       const body = plus(await asTurtle(start), FOREIGN_TRIPLES);
       for (const name of names) {
         for (const thumbnail of thumbs) {
