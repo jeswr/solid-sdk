@@ -33,9 +33,7 @@ export function inInbox(url: string, inboxes: readonly string[] = []): boolean {
 
 /** Tasks calls its first list "Inbox". Only the owner writes to it. */
 const isTaskList = (containers: readonly string[], at: number): boolean =>
-  containers[at] === "inbox" &&
-  containers[at - 1] === "projects" &&
-  /^(?:pod-)?tasks$/u.test(containers[at - 2] ?? "");
+  /\/(?:pod-)?tasks\/projects\/inbox$/u.test(containers.slice(0, at + 1).join("/"));
 
 interface InboxDiscovery {
   urls: readonly string[];

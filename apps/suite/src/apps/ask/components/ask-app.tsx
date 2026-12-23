@@ -17,7 +17,6 @@ import {
   LoadingSkeleton,
   Switch,
   Textarea,
-  Toaster,
 } from "@jeswr/suite-ui";
 import { ArrowUp } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -361,7 +360,6 @@ export function AskApp() {
             />
           )}
         </PodSessionGate>
-        <Toaster position="bottom-center" />
       </PodSessionProvider>
     </AppSessionGuard>
   );

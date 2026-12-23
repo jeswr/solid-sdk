@@ -162,8 +162,8 @@ export class AskController {
       relevant.map((item) => passageOf(item, clock)),
     );
     // List exactly the sources the prompt keeps, so numbers and the disclosure match it.
-    const kept = new Map(relevant.map((item) => [item.url, item]));
-    const sent = prompt.passages.flatMap(({ url }) => kept.get(url) ?? []);
+    const kept = new Set(prompt.passages.map(({ url }) => url));
+    const sent = relevant.filter(({ url }) => kept.has(url));
     if (!sent.length) return;
     const plan = { model, prompt };
     this.#plan = plan;
