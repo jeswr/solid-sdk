@@ -85,7 +85,9 @@
 }
 @media (max-width: 767px) {
   .shell-mobile-account {
-    display: block;
+    display: flex;
+    align-items: center;
+    margin-inline-start: var(--space-1);
   }
   .shell-search .suite-button {
     display: none;

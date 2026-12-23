@@ -255,7 +255,7 @@ function Frame({
                 }
               : sidebar && {
                   ...sidebar,
-                  brand: (
+                  brand: sidebar.brand ?? (
                     <>
                       <AppIcon app={slug} size={32} decorative />
                       {app.name}

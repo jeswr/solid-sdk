@@ -243,11 +243,13 @@ it("Home flags a claimed sender on a different pod and previews the resource", a
 
 it("shows the suite's own roles as badges and quotes anything else a sender wrote", async () => {
   const base = state.items[0] as SharedItem;
-  state.items = ["editor", "manager (direct role on this folder)", "Verified"].map((role, i) => ({
-    ...base,
-    url: `https://bob.example/role-${i}`,
-    role,
-  }));
+  state.items = ["editor", "manager (direct role on this folder’s co…", "Verified"].map(
+    (role, i) => ({
+      ...base,
+      url: `https://bob.example/role-${i}`,
+      role,
+    }),
+  );
   const view = await mount(h(SharedCard));
   const rows = [...view.host.querySelectorAll("li")].map((row) => row.textContent);
   expect(rows[0]).toMatch(/Editor$/);

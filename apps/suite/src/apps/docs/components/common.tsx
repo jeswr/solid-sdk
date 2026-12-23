@@ -9,6 +9,7 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from "@jeswr/suite-ui";
+import { Plus } from "lucide-react";
 import Link from "next/link";
 import { type ReactNode, useState } from "react";
 export function Hint({ text, children }: { text: string | undefined; children: ReactNode }) {
@@ -30,7 +31,9 @@ export function DocsSidebar({ filter = "all" }: { filter?: string }) {
   return (
     <div className="docs-sidebar">
       <Button asChild>
-        <Link href="/docs/new">＋ New document</Link>
+        <Link href="/docs/new">
+          <Plus size={16} aria-hidden="true" /> New document
+        </Link>
       </Button>
       <nav aria-label="Documents">
         <Link href="/docs" aria-current={filter === "all" ? "page" : undefined}>

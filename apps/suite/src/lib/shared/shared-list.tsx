@@ -7,8 +7,8 @@ import Link from "next/link";
 import { useEffect, useId, useRef, useState } from "react";
 import { appLabel, sharedItemHref, sharedSender } from "./items";
 
-/** The roles the suite sends, with the scope it may add: `editor (direct role on this folder)`. */
-const ROLE = /^(viewer|commenter|editor|manager|owner)(?: \(direct role on [^()]*\))?$/i;
+/** The roles the suite sends, with the scope it may add (the inbox cuts a long one short with `…`). */
+const ROLE = /^(viewer|commenter|editor|manager|owner)(?: \(direct role on [^()]*[)…])?$/i;
 
 function knownRole(role: string): string | undefined {
   const name = ROLE.exec(role)?.[1]?.toLowerCase();

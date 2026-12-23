@@ -1,6 +1,8 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 "use client";
 import { EmptyState, ErrorState, LoadingSkeleton } from "@jeswr/suite-ui";
+import Link from "next/link";
+import { usePathname } from "next/navigation";
 import type { ReactNode } from "react";
 import { PodSessionProvider, usePodSessionState } from "@/lib/session/pod-session";
 import { AppFrame, AppSessionGuard } from "@/shell/app-frame";
@@ -10,6 +12,7 @@ import { FormsProvider } from "../state/forms-context";
 function SessionGate({ children }: { children: ReactNode }) {
   const state = usePodSessionState();
   const connection = useConnectionState();
+  const pathname = usePathname();
   if (state.status === "loading") return <LoadingSkeleton label="Opening your pod…" />;
   if (state.status === "error") return <ErrorState error="unknown" />;
   if (state.status === "signed-out")
@@ -21,7 +24,11 @@ function SessionGate({ children }: { children: ReactNode }) {
       app="forms"
       sidebar={
         <div className="fm-sidebar">
-          <a href="/forms">All forms</a>
+          <nav aria-label="Forms">
+            <Link href="/forms" aria-current={pathname === "/forms" ? "page" : undefined}>
+              All forms
+            </Link>
+          </nav>
         </div>
       }
     >
@@ -32,10 +39,7 @@ function SessionGate({ children }: { children: ReactNode }) {
           </p>
         )}
         {state.session.mode === "demo" && (
-          <p className="fm-notice">
-            Demo · Fictional forms and responses. This preview uses a JSON simulation in your demo
-            pod.
-          </p>
+          <p className="fm-notice">Demo · Fictional forms and responses.</p>
         )}
         <FormsProvider
           key={`${state.session.mode}:${state.session.webId}:${state.session.storageUrl}`}

@@ -86,6 +86,22 @@
   min-height: 0;
   padding: 0;
 }
+/* Whatever an app puts in its sidebar, its links look alike and show the current one alike. */
+.suite-sidebar-nav[data-custom] nav a:not([data-slot="button"]) {
+  color: var(--foreground);
+  text-decoration: none;
+}
+.suite-sidebar-nav[data-custom]
+  :is(nav, ul)
+  :is(a, button):is([aria-current="page"], [aria-pressed="true"]) {
+  background: var(--primary-soft);
+  color: var(--primary-soft-foreground);
+  font-weight: 500;
+}
+/* A control the open sidebar already offers; the page shows it only without the sidebar. */
+.suite-shell:has(.suite-sidebar-slot:not([hidden])) .suite-in-sidebar {
+  display: none;
+}
 .suite-nav-section {
   margin-bottom: var(--space-2);
 }
