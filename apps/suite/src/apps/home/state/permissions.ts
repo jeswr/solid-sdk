@@ -7,6 +7,8 @@ import { fetchRdf } from "@jeswr/fetch-rdf";
 import { assertWithinPodScope } from "@jeswr/guarded-fetch";
 import { toast } from "@jeswr/suite-ui";
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
+import { demoPublicFetch } from "@/lib/demo-pod/constants";
+import type { PodSession } from "@/lib/session/types";
 import { groupDirectory } from "@/shell/groups/client";
 import { useHomeSession } from "../components/home-app";
 import { httpUrl, inStorage, subjectOf } from "../lib/model/rdf";
@@ -195,8 +197,13 @@ export function permissionsReducer(
   }
 }
 
-// Public profile reads never use the pod's authenticated transport. Cache failures too.
-export function createPeopleNameResolver() {
+// Public profile reads never use the pod's authenticated transport, except that the demo answers
+// for its own fictional people. Cache failures too.
+export function createPeopleNameResolver(session?: Pick<PodSession, "fetch" | "mode">) {
+  const publicFetch: typeof globalThis.fetch =
+    session?.mode === "demo"
+      ? demoPublicFetch(session)
+      : (input, init) => globalThis.fetch(input, init);
   const names = new Map<string, Promise<string | undefined>>();
   return (id: string): Promise<string | undefined> => {
     let pending = names.get(id);
@@ -207,7 +214,7 @@ export function createPeopleNameResolver() {
         const timer = setTimeout(() => controller.abort(), 5000);
         try {
           const plainFetch: typeof globalThis.fetch = (input, init) =>
-            globalThis.fetch(input, {
+            publicFetch(input, {
               ...init,
               credentials: "omit",
               redirect: "error",
@@ -310,7 +317,7 @@ export function usePermissions() {
   if (!cache || cache.identity !== identity) {
     cache = {
       identity,
-      people: createPeopleNameResolver(),
+      people: createPeopleNameResolver(session),
       clients: {},
       names: {},
       undos: new Map(),

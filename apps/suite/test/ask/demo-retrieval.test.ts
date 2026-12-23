@@ -27,7 +27,7 @@ it("retrieves seeded evidence through the actual shared pod warmer and Node WASM
     expect(answer.citations[0]?.url).toContain("ask-sample-passport.ttl#it");
     expect(hits[0]?.href).toMatch(/^\/notes\/n\//);
     expect(
-      retrieval.retrieve("Rowan garden", "notes").some((s) => s.text.includes("lavender")),
+      retrieval.retrieve("Dana garden", "notes").some((s) => s.text.includes("lavender")),
     ).toBe(true);
     expect(retrieval.retrieve("unicorns", undefined)).toEqual([]);
   } finally {

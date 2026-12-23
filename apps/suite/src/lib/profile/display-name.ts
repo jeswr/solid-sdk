@@ -6,6 +6,7 @@ import { assertWithinPodScope, createPodScopedFetch } from "@jeswr/guarded-fetch
 import { SetFrom, TermAs, TermFrom } from "@rdfjs/wrapper";
 import { Agent } from "@solid/object";
 import { DataFactory } from "n3";
+import { demoPublicFetch } from "../demo-pod/constants";
 import type { PodSession } from "../session/types";
 
 const predicates = [
@@ -66,7 +67,7 @@ export async function readProfile(session: PodSession, webId: string): Promise<P
   } catch {
     // Foreign profiles use the existing credential-free page transport,
     // never the authenticated session or extension bridge.
-    http = session.mode === "demo" ? globalThis.fetch : session.publicFetch;
+    http = session.mode === "demo" ? demoPublicFetch(session) : session.publicFetch;
   }
   const { dataset } = await fetchRdf(url.href, {
     fetch: (input, init) => http(input, { ...init, credentials: "omit", redirect: "error" }),

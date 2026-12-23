@@ -66,7 +66,7 @@ describe("browser evidence retrieval", () => {
       row("passport", { modified: new Date("2026-11-10T10:00:00Z") }),
       row("garden", {
         title: "Garden",
-        snippet: "Rowan will plant lavender in the garden.",
+        snippet: "Dana will plant lavender in the garden.",
         type: "https://schema.org/DigitalDocument",
       }),
       row("task", {
@@ -87,7 +87,7 @@ describe("browser evidence retrieval", () => {
     });
     expect(retrieval.retrieve("garden", "notes")).toEqual([]);
     expect(
-      retrieval.retrieve("What did I agree with Rowan about the garden?", undefined)[0]?.href,
+      retrieval.retrieve("What did I agree with Dana about the garden?", undefined)[0]?.href,
     ).toMatch(/^\/docs\/d\//);
     expect(retrieval.retrieve("", undefined)).toEqual([]);
     expect(retrieval.retrieve("unicorn", undefined)).toEqual([]);

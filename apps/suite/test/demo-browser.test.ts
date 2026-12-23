@@ -2,7 +2,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.1-Sol
 import { createRequire } from "node:module";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, expect, it, vi } from "vitest";
 import { Doc } from "yjs";
 import { deleteDocument, restoreDocument } from "../src/apps/docs/editor/operations";
 import { applySharing, loadSharing } from "../src/apps/drive/lib/sharing/adapter";
@@ -60,6 +60,8 @@ async function stored(value: unknown) {
   db.close();
 }
 
+// The first opening would otherwise count loading every app's sample against its own test.
+beforeAll(() => import("../src/lib/demo-pod/story"), 30_000);
 afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -587,4 +589,55 @@ it("replays a deleted folder and starts again after another tab resets the pod",
     201,
   );
   expect((await (await tab()).getDemoPod()).has(`${DEMO_ROOT}drive/new`)).toBe(true);
+});
+
+it("gives every open tab the same new pod after one of them resets the demo", async () => {
+  storage(true);
+  const [first, second] = [await tab(), await tab()];
+  await first.getDemoPod();
+  const other = await second.getDemoPod();
+  await first.resetDemoPod();
+  await vi.waitFor(async () => {
+    const [mine, theirs] = [(await first.getDemoPod()).snapshot(), other.snapshot()];
+    // The second tab used to keep a story of its own, whose items nothing had saved.
+    expect(theirs.resources.map(([url]) => url)).toEqual(mine.resources.map(([url]) => url));
+    expect(theirs.resources[0]?.[1].modified).toBe(mine.resources[0]?.[1].modified);
+  }, 15_000);
+  const [url] = other
+    .snapshot()
+    .resources.find(([address]) => address.includes("/photos/items/")) as [string, unknown];
+  const read = await other.fetch(url);
+  const saved = await other.fetch(url, {
+    method: "PUT",
+    headers: { "content-type": "text/turtle", "if-match": read.headers.get("etag") ?? "" },
+    body: await read.text(),
+  });
+  expect(saved.ok).toBe(true);
+});
+
+it("tries again after the demo could not be built", async () => {
+  storage();
+  const browser = await tab();
+  const build = vi.fn(async () => {
+    throw new Error("Loading chunk failed");
+  });
+  vi.doMock("../src/lib/demo-pod/story", () => ({ buildDemoStory: build }));
+  await expect(browser.getDemoPod()).rejects.toThrow("Loading chunk failed");
+  build.mockResolvedValueOnce(
+    createDemoPod({
+      root: DEMO_ROOT,
+      seed: await buildDemoSeed(Date.now()),
+    }).snapshot() as never,
+  );
+  await expect(browser.getDemoPod()).resolves.toHaveProperty("root", DEMO_ROOT);
+  vi.doUnmock("../src/lib/demo-pod/story");
+});
+
+it("serves the story's people read-only", async () => {
+  storage();
+  const demo = await (await tab()).getDemoPod();
+  const bob = "https://bob.demo.pod/profile/card";
+  expect(await (await demo.fetch(bob)).text()).toContain("Bob Meadow");
+  for (const method of ["PUT", "DELETE"])
+    expect((await demo.fetch(bob, { method })).status).toBe(405);
 });

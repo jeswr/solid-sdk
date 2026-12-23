@@ -74,8 +74,8 @@ function AccountSearchSource({
       });
     }
     if (demo)
-      void import("../../lib/demo-pod/seed")
-        .then(({ buildDemoSeed }) => buildDemoSeed(Date.now()))
+      void import("../../lib/demo-pod/search")
+        .then(({ demoSearchSeed }) => demoSearchSeed())
         .then((seed) => {
           if (!cancelled) setSource(createLocalSearchSource(demoSearchItems(seed)));
         })

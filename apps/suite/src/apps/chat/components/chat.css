@@ -394,7 +394,7 @@
   line-height: var(--lh-base);
   white-space: pre-wrap;
 }
-.chat-message-text a {
+.chat-message-text a:not(.suite-chip) {
   display: inline;
   min-height: auto;
   text-decoration: underline;

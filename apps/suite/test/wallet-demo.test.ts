@@ -32,7 +32,7 @@ it("seeds four fictional items, privately registers DigitalDocument, verifies th
   const { repository } = await openWallet(session);
   const records = await repository.list();
   expect(records).toHaveLength(4);
-  expect(records.every((item) => item.holderName === "Rowan Meadow")).toBe(true);
+  expect(records.every((item) => item.holderName === "Alice Wilder")).toBe(true);
   const credential = records.find((item) => item.credential);
   const source = await repository.credential(credential?.credential as string);
   expect(await checkCredential(source, walletVerification(session, now))).toMatchObject({

@@ -8,8 +8,9 @@ import { editorExtensions } from "../src/apps/docs/editor/extensions";
 import { DocumentPersistence } from "../src/apps/docs/editor/persistence";
 import { parseDocument } from "../src/apps/docs/lib/model/document";
 import { createDocsStore } from "../src/apps/docs/lib/model/store";
-import { createDemoPod } from "../src/lib/demo-pod/pod";
+import { createDemoPod, type DemoPod } from "../src/lib/demo-pod/pod";
 import { buildDemoSeed, DEMO_NAME, DEMO_ROOT, DEMO_WEBID } from "../src/lib/demo-pod/seed";
+import { buildDemoStory } from "../src/lib/demo-pod/story";
 import type { PodSession } from "../src/lib/session/pod-session";
 
 // Use the same IndexedDB shim as the other Docs integration tests, with real mirrors.
@@ -33,31 +34,7 @@ afterEach(async () => {
 it("opens every seeded Docs document through the editor loader with its title and body", async () => {
   // Keep the production seed options and await initialization just as getDemoPod does.
   const seed = await buildDemoSeed(Date.now());
-  const pod = createDemoPod({ root: DEMO_ROOT, seed });
-  const session: PodSession = {
-    mode: "demo",
-    webId: DEMO_WEBID,
-    storageUrl: DEMO_ROOT,
-    displayName: DEMO_NAME,
-    fetch: pod.fetch,
-    subscribe: pod.subscribe,
-    reset: async () => {},
-  };
-  // Inspect the seed itself so a document silently omitted from list() cannot escape testing.
-  const documents = [];
-  for (const file of seed) {
-    // Template content snapshots are Docs-shaped but are not documents (sst-3yw7).
-    if (
-      file.path.startsWith("templates/") ||
-      file.contentType !== "text/turtle" ||
-      file.path.endsWith("/")
-    )
-      continue;
-    const url = new URL(file.path, DEMO_ROOT).href;
-    const { dataset } = await fetchRdf(url, { fetch: pod.fetch });
-    const data = parseDocument(url, dataset);
-    if (data) documents.push({ url, data });
-  }
+  const documents = await openEveryDocument(createDemoPod({ root: DEMO_ROOT, seed }));
   expect(documents).toEqual(
     expect.arrayContaining([
       {
@@ -70,6 +47,39 @@ it("opens every seeded Docs document through the editor loader with its title an
       },
     ]),
   );
+});
+
+it("opens the story's documents through the editor loader, with their links", async () => {
+  const snapshot = await buildDemoStory(Date.now());
+  const documents = await openEveryDocument(createDemoPod({ root: DEMO_ROOT, snapshot }));
+  expect(documents.map(({ data }) => data.title).sort()).toEqual([
+    "Harbour Map brief",
+    "Launch plan",
+    "Open day plan",
+    "Three days in Ghent",
+  ]);
+});
+
+/** Inspects the pod itself, so a document silently omitted from list() cannot escape testing. */
+async function openEveryDocument(pod: DemoPod) {
+  const session: PodSession = {
+    mode: "demo",
+    webId: DEMO_WEBID,
+    storageUrl: DEMO_ROOT,
+    displayName: DEMO_NAME,
+    fetch: pod.fetch,
+    subscribe: pod.subscribe,
+    reset: async () => {},
+  };
+  const documents = [];
+  for (const [url, { contentType }] of pod.snapshot().resources) {
+    // Notes and template content snapshots are Docs-shaped but not documents (sst-3yw7).
+    const [app = ""] = url.slice(DEMO_ROOT.length).split("/");
+    if (["notes", "templates"].includes(app) || contentType !== "text/turtle") continue;
+    const { dataset } = await fetchRdf(url, { fetch: pod.fetch });
+    const data = parseDocument(url, dataset);
+    if (data) documents.push({ url, data });
+  }
   const store = createDocsStore({ podRoot: DEMO_ROOT, webId: DEMO_WEBID, fetchImpl: pod.fetch });
   expect((await store.list()).map(({ url }) => url).sort()).toEqual(
     documents.map(({ url }) => url).sort(),
@@ -91,10 +101,12 @@ it("opens every seeded Docs document through the editor loader with its title an
         data.format === "text/plain"
           ? data.body
           : new window.DOMParser().parseFromString(data.body, "text/html").body.textContent;
-      expect(editor.getText()).toBe(expectedText);
+      // The editor separates blocks with blank lines, which the stored HTML has no text for.
+      expect(editor.getText({ blockSeparator: "" })).toBe(expectedText);
     } finally {
       editor.destroy();
     }
     await runtime.destroy();
   }
-});
+  return documents;
+}

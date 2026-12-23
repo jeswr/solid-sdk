@@ -3,7 +3,8 @@
 "use client";
 import { useMemo } from "react";
 import { ShareDialog, wacShareCapabilities } from "../../../shell/share";
-import { DeckSharingAdapter, deckDrawings, deckHref, deckImages } from "../lib/sharing";
+import { deckHref } from "../lib/deck-link";
+import { DeckSharingAdapter, deckDrawings, deckImages } from "../lib/sharing";
 import { useSlides } from "../state/slides-context";
 
 /** Sharing covers the presentation file only, so the dialog says what it leaves out: images and drawings. */
