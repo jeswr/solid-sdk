@@ -492,6 +492,39 @@
     line-height: var(--lh-lg);
   }
 }
+/* Up to two actions share the phone header's one line. A button with an icon drops its words,
+   which stay in its accessible name. Editors, and rows of three or more, keep the second line. */
+@media (min-width: 360px) and (max-width: 767px) {
+  .suite-topbar:has(.suite-topbar-actions > *):not(
+    :has([data-only], .suite-topbar-actions > :nth-child(3 of :not(template)))
+  ) {
+    flex-wrap: nowrap;
+  }
+  .suite-topbar:not(:has([data-only], .suite-topbar-actions > :nth-child(3 of :not(template))))
+    > .suite-topbar-actions {
+    order: 0;
+    flex: none;
+    padding-block: 0;
+    overflow: visible;
+  }
+  .suite-topbar:not(:has([data-only], .suite-topbar-actions > :nth-child(3 of :not(template))))
+    .suite-topbar-actions
+    [data-slot="button"]:has(> svg) {
+    width: 40px;
+    height: 40px;
+    padding: 0;
+    gap: 0;
+    font-size: 0;
+    border-radius: var(--radius-full, 999px);
+  }
+  .suite-topbar:not(:has([data-only], .suite-topbar-actions > :nth-child(3 of :not(template))))
+    .suite-topbar-actions
+    [data-slot="button"]
+    > svg {
+    width: 20px;
+    height: 20px;
+  }
+}
 @media (pointer: coarse) {
   .suite-shell-icon-button,
   .suite-nav-section a,

@@ -101,7 +101,7 @@ test.describe("scenario 9: requests (accessRequests)", () => {
     await expect(link.locator(".hm-permission-count")).toHaveText("1 pending");
     await link.click();
     await expect(page).toHaveURL("/permissions/requests");
-    await expect(page.getByRole("heading", { level: 2, name: "Requests" })).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1, name: "Requests" })).toBeVisible();
     const row = page.getByRole("listitem", { name: "Request from MaraCoach" });
     await expect(row).toContainText("Activity");
     await expect(row).toContainText("Build your training plan");
