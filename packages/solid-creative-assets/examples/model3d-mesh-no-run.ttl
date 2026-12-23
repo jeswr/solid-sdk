@@ -1,0 +1,10 @@
+@prefix schema: <https://schema.org/>.
+@prefix prov: <http://www.w3.org/ns/prov#>.
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>.
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#>.
+
+<https://pod.example/creative/assets/sunset#it> a schema:3DModel;
+    schema:contentSize "3 MB";
+    schema:contentUrl <https://pod.example/creative/files/fox.glb>;
+    schema:encodingFormat "model/gltf-binary";
+    schema:name "Fox mesh".
