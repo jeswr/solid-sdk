@@ -1,6 +1,6 @@
 // AUTHORED-BY Claude Opus 5.5
 import { describe, expect, it, vi } from "vitest";
-import { MAX_RDF_BYTES } from "../src/apps/contacts/lib/model/transport";
+import { INDEX_LIMITS, MAX_RDF_BYTES } from "../src/apps/contacts/lib/model/transport";
 import {
   ContactsController,
   ContactsOfflineError,
@@ -208,7 +208,7 @@ describe("Contacts saved copy", () => {
     const storage = new MemoryIntentStorage();
     const cache = new ContactsReadCache(storage, KEY, OFFLINE);
     const saveCache = recording(cache);
-    await cache.wrap(async () => new Response("y".repeat(MAX_RDF_BYTES + 1)))(DOC);
+    await cache.wrap(async () => new Response("y".repeat(INDEX_LIMITS.bytes + 1)))(DOC);
     saveCache(false);
     expect(storage.getItem(KEY)).toBe("[]");
     const broken = new ReadableStream({

@@ -145,28 +145,33 @@ function photoField(initial?: string) {
       "Enter an image address that starts with https://.",
     );
 }
-const contactFormBase = z.object({
-  name: z.string().trim().min(1, "Enter a full name."),
-  organization: z.string().trim(),
-  emails: z.array(
-    z.object({
-      value: z
-        .string()
-        .trim()
-        .refine(
-          (value) => value === "" || z.email().safeParse(value.replace(/^mailto:/i, "")).success,
-          "Enter a valid email address.",
-        ),
-    }),
-  ),
-  phones: z.array(z.object({ value: phoneField() })),
-  webId: z
+/** An email, or one the contact already has, kept as it is whoever wrote it. */
+const emailField = (stored: readonly string[] = []) =>
+  z
     .string()
     .trim()
     .refine(
-      (value) => value === "" || secureContactUrl(value),
+      (value) =>
+        value === "" ||
+        stored.includes(value) ||
+        z.email().safeParse(value.replace(/^mailto:/i, "")).success,
+      "Enter a valid email address.",
+    );
+/** An account address, or the one the contact already has. */
+const accountField = (stored?: string) =>
+  z
+    .string()
+    .trim()
+    .refine(
+      (value) => value === "" || value === stored || secureContactUrl(value),
       "Enter the whole account address, starting with https://.",
-    ),
+    );
+const contactFormBase = z.object({
+  name: z.string().trim().min(1, "Enter a full name."),
+  organization: z.string().trim(),
+  emails: z.array(z.object({ value: emailField() })),
+  phones: z.array(z.object({ value: phoneField() })),
+  webId: accountField(),
   note: z.string().trim(),
   birthday: z
     .string()
@@ -181,14 +186,18 @@ const contactFormBase = z.object({
 });
 /**
  * The form's schema; pass the contact's loaded addresses so unchanged ones skip the limits,
- * its loaded photo so an unchanged one is accepted, and how to read phone numbers.
+ * its loaded photo so an unchanged one is accepted, how to read phone numbers, and its loaded
+ * emails and account address, which are accepted while unchanged.
  */
 export function contactFormSchemaFor(
   initial?: readonly AddressFormValues[],
   photo?: string,
   phone?: PhoneOptions,
+  stored?: { emails: readonly string[]; webId: string },
 ) {
   return contactFormBase.extend({
+    emails: z.array(z.object({ value: emailField(stored?.emails) })),
+    webId: accountField(stored?.webId),
     addresses: addressList(initial),
     photo: photoField(photo),
     phones: z.array(z.object({ value: phoneField(phone) })),

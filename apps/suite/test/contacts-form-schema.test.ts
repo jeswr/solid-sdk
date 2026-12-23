@@ -294,3 +294,28 @@ describe("Phone numbers as people type them", () => {
     });
   });
 });
+
+describe("values the contact already has", () => {
+  const stored = { emails: ["alice@intranet"], webId: "http://alice.example/#me" };
+  const values = {
+    ...contactFormDefaults({ name: "Alice" }),
+    emails: [{ value: "alice@intranet" }],
+    webId: "http://alice.example/#me",
+  };
+  it("accepts an unusual email or account address while it is unchanged", () => {
+    const schema = contactFormSchemaFor([], "", undefined, stored);
+    expect(schema.safeParse(values).success).toBe(true);
+    expect(contactFormData(values, schema)).toMatchObject({
+      emails: ["mailto:alice@intranet"],
+      webId: "http://alice.example/#me",
+    });
+  });
+  it("still refuses a different one, or the same one on a new contact", () => {
+    const schema = contactFormSchemaFor([], "", undefined, stored);
+    expect(schema.safeParse({ ...values, webId: "http://bob.example/#me" }).success).toBe(false);
+    expect(schema.safeParse({ ...values, emails: [{ value: "bob@intranet" }] }).success).toBe(
+      false,
+    );
+    expect(contactFormSchema.safeParse(values).success).toBe(false);
+  });
+});
