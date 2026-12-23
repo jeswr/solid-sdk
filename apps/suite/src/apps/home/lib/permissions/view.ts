@@ -48,9 +48,16 @@ export interface AccessLeft {
   /** Parts of the pod weren't checked. */
   incomplete: boolean;
 }
-/** Whether a grant on one of these places reaches the other. */
-function overlaps(a: string, b: string): boolean {
-  return a === b || (a.endsWith("/") && b.startsWith(a)) || (b.endsWith("/") && a.startsWith(b));
+type Place = PermissionLine["resources"][number];
+/**
+ * Whether a grant on one of these places reaches the other. A grant on a folder's own resource
+ * reaches its listing only, and one on its members leaves the listing out.
+ */
+function overlaps(a: Place, b: Place): boolean {
+  if (a.url === b.url) return !a.scope || !b.scope || a.scope === b.scope;
+  const holds = (folder: Place, item: Place) =>
+    folder.scope !== "resource" && folder.url.endsWith("/") && item.url.startsWith(folder.url);
+  return holds(a, b) || holds(b, a);
 }
 /**
  * `line`: only that line is removed, so only groups with access to the same places count. Public
@@ -72,7 +79,7 @@ export function accessLeft(
         !state.removed[held.key] &&
         (!lines ||
           held.resources.some((r) =>
-            lines.some(({ resources }) => resources.some((s) => overlaps(r.url, s.url))),
+            lines.some(({ resources }) => resources.some((s) => overlaps(r, s))),
           )),
     );
   const groups =
