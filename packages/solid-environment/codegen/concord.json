@@ -1,0 +1,41 @@
+{
+  "fields": {
+    "http://www.w3.org/ns/sosa/Sensor": {
+      "http://www.w3.org/2000/01/rdf-schema#label": "label",
+      "https://schema.org/manufacturer": "manufacturer",
+      "https://schema.org/model": "model",
+      "http://www.w3.org/ns/sosa/isHostedBy": {
+        "name": "isHostedBy",
+        "nested": "typed"
+      }
+    },
+    "http://www.w3.org/ns/sosa/Platform": {
+      "http://www.w3.org/2000/01/rdf-schema#label": "label"
+    },
+    "http://www.w3.org/ns/sosa/FeatureOfInterest": {
+      "http://www.w3.org/2000/01/rdf-schema#label": "label"
+    },
+    "http://www.w3.org/ns/sosa/Observation": {
+      "http://www.w3.org/ns/sosa/madeBySensor": "madeBySensor",
+      "http://www.w3.org/ns/sosa/observedProperty": "observedProperty",
+      "http://www.w3.org/ns/sosa/hasFeatureOfInterest": "hasFeatureOfInterest",
+      "http://www.w3.org/ns/sosa/resultTime": "resultTime",
+      "http://www.w3.org/ns/sosa/hasResult": {
+        "name": "hasResult",
+        "nested": "typed"
+      }
+    },
+    "http://qudt.org/schema/qudt/QuantityValue": {
+      "http://qudt.org/schema/qudt/numericValue": "numericValue",
+      "http://qudt.org/schema/qudt/unit": "unit"
+    }
+  },
+  "release": {
+    "ontology": "https://jeswr.org/ns/profiles/environment",
+    "version": "0.1.0",
+    "sha256": {
+      "ontology.ttl": "adf0ffa5b00d8a4fcfc428f9a4a47f57632289a0d0a9716481228b308497d67d",
+      "ontology.shacl.ttl": "f3797e6cf844c884f8a33e9ec7953f47b329eaa424524db87ecf7e5b3cef7fb0"
+    }
+  }
+}

@@ -76,6 +76,37 @@ function moveResult(store: Store, iri: string, resultIri: string) {
   links.clear();
   links.add(DataFactory.namedNode(resultIri));
 }
+/** Every rule of a shapes file by class and property. The order of a list doesn't matter. */
+function rulesOf(turtle: string): Record<string, string[]> {
+  const Sh = "http://www.w3.org/ns/shacl#";
+  const store = new Store(new Parser().parse(turtle));
+  const lists = store.extractLists();
+  const target = (shape: Term) => store.getObjects(shape, `${Sh}targetClass`, null)[0]?.value;
+  const rules: Record<string, string[]> = {};
+  for (const shape of store.getSubjects(RDF_TYPE, `${Sh}NodeShape`, null))
+    for (const { predicate, object } of store.getQuads(shape, null, null, null)) {
+      if (predicate.value !== `${Sh}property`) {
+        if (![RDF_TYPE, `${Sh}targetClass`].includes(predicate.value))
+          throw new Error(`Unexpected rule on a whole shape: ${predicate.value}`);
+        continue;
+      }
+      const path = store.getObjects(object, `${Sh}path`, null)[0]?.value;
+      const key = `${target(shape)} ${path}`;
+      if (rules[key]) throw new Error(`Two shapes for ${key}`);
+      rules[key] = store
+        .getQuads(object, null, null, null)
+        // sh:name is the field name the app uses, which the sector doesn't give.
+        .filter((rule) => rule.predicate.value !== `${Sh}name`)
+        .map((rule) => {
+          const list = lists[rule.object.value]?.map(({ value }) => value).sort();
+          const value =
+            rule.predicate.value === `${Sh}node` ? target(rule.object) : rule.object.value;
+          return `${rule.predicate.value} ${list?.join(" ") ?? value}`;
+        })
+        .sort();
+    }
+  return rules;
+}
 const shapes = env.dataset(
   new Parser().parse(
     readFileSync(
@@ -106,11 +137,11 @@ describe("generated models and the environment sector", () => {
       ),
       "utf8",
     );
-    const profile = readFileSync(
-      new URL("../codegen/environment.shapes.ttl", import.meta.url),
-      "utf8",
-    );
-    expect(profile.slice(profile.indexOf("@prefix"))).toBe(sector.slice(sector.indexOf("@prefix")));
+    const profile = readFileSync(new URL("../codegen/shapes.ttl", import.meta.url), "utf8");
+    // The profile comes from Concord, so only its wording may differ, never a rule.
+    const expected = rulesOf(sector);
+    expect(Object.keys(expected)).toHaveLength(13);
+    expect(rulesOf(profile)).toEqual(expected);
     const ontology = new Store(
       new Parser().parse(
         readFileSync(
