@@ -121,7 +121,7 @@ export function warnBeforeLeaving(
   { within }: { within?: string } = {},
 ): () => void {
   const warn = (event: BeforeUnloadEvent) => {
-    if (!unsaved()) return;
+    if (!holders.has(warn) || !unsaved()) return;
     event.preventDefault();
     event.returnValue = "";
   };
@@ -142,6 +142,9 @@ export function warnBeforeLeaving(
 }
 
 export const leavingNeedsWarning = () => [...holders.values()].some(({ unsaved }) => unsaved());
+
+/** Everything unsaved has been given up, so the page can close without a question. */
+export const leaveWithoutAsking = () => holders.clear();
 
 let ask: ((go: () => void) => void) | undefined;
 

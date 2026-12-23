@@ -3,6 +3,12 @@
 "use client";
 import { useT } from "@jeswr/suite-i18n/react";
 import {
+  AlertDialog,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
   Button,
   Dialog,
   DialogContent,
@@ -21,6 +27,7 @@ import { mayLeave } from "../lib/leave-warning";
 import { reportProblemUrl } from "../lib/report-problem";
 import { appForPath } from "../registry";
 import { useAccounts } from "../session/accounts-provider";
+import { resetDemo } from "../session/reset-demo";
 import { useDisplayPreferences } from "../settings/display";
 import { ShellLink } from "../shell-link";
 import { ShortcutHelpSheet } from "../shortcuts/help-sheet";
@@ -37,8 +44,19 @@ export function AccountMenu() {
   const [about, setAbout] = useState(false);
   const [help, setHelp] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
-  const nextDialog = useRef<"help" | "about" | null>(null);
+  const [reset, setReset] = useState<"asking" | "resetting">();
+  const nextDialog = useRef<"help" | "about" | "reset" | null>(null);
   if (!active) return null;
+  const startAgain = async () => {
+    setReset("resetting");
+    try {
+      // The open item may not exist in a fresh demo, so start from the app's first page.
+      await resetDemo(appForPath(pathname)?.basePath ?? "/home");
+    } catch {
+      setReset(undefined);
+      toast.error("Couldn't reset the demo. Please try again.");
+    }
+  };
   const signout = async (all: boolean) => {
     if (!mayLeave()) return;
     setOpen(false);
@@ -83,6 +101,7 @@ export function AccountMenu() {
               trigger.current?.focus();
               nextDialog.current = null;
               if (dialog === "about") setAbout(true);
+              else if (dialog === "reset") setReset("asking");
               else setHelp(true);
             }
           }}
@@ -139,6 +158,18 @@ export function AccountMenu() {
                 {t("settings.title")}
               </ShellLink>
             </Button>
+            {active.kind === "demo" && (
+              <Button
+                variant="ghost"
+                className="justify-start"
+                onClick={() => {
+                  nextDialog.current = "reset";
+                  setOpen(false);
+                }}
+              >
+                Reset demo
+              </Button>
+            )}
             {active.kind !== "extension" && (
               <Button variant="ghost" className="justify-start" onClick={() => void signout(false)}>
                 {t("account.signOut")}
@@ -208,6 +239,43 @@ export function AccountMenu() {
           </a>
         </DialogContent>
       </Dialog>
+      <AlertDialog
+        open={!!reset}
+        onOpenChange={(value) => {
+          if (!value && reset === "asking") setReset(undefined);
+        }}
+      >
+        <AlertDialogContent
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            trigger.current?.focus();
+          }}
+        >
+          <AlertDialogHeader>
+            <AlertDialogTitle>Reset the demo?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Everything you have added or changed in the demo, in every app, will be deleted. You
+              can't undo this.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <Button
+              variant="outline"
+              disabled={reset === "resetting"}
+              onClick={() => setReset(undefined)}
+            >
+              Cancel
+            </Button>
+            <Button
+              variant="destructive"
+              disabled={reset === "resetting"}
+              onClick={() => void startAgain()}
+            >
+              Reset demo
+            </Button>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
       <ShortcutHelpSheet
         open={help}
         onOpenChange={(value) => {
