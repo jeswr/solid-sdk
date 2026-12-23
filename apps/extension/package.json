@@ -3,7 +3,7 @@
   "version": "0.2.0",
   "private": true,
   "$comment": "// AUTHORED-BY Codex GPT-6",
-  "description": "Browser extension (MV3) for Solid authentication — injects window.solid (DPoP-authenticated fetch) and a pinned avatar account menu, consistent with the @jeswr Solid app suite.",
+  "description": "Browser extension (MV3) for Solid: saves pages, recipes and events to your pod, signs in by provider, and injects window.solid (DPoP-authenticated fetch) and a pinned avatar account menu, consistent with the @jeswr Solid app suite.",
   "license": "MIT",
   "author": "Jesse Wright",
   "type": "module",

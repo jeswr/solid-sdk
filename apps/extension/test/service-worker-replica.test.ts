@@ -1,9 +1,5 @@
 import { decodeJwt } from 'jose';
-import {
-  base64ToBytes,
-  bytesToBase64,
-  MAX_BODY_BYTES,
-} from '../src/shared/body-codec';
+import { base64ToBytes, bytesToBase64, MAX_BODY_BYTES } from '../src/shared/body-codec';
 import { seedOriginGrantFixtures } from './profile-fixtures';
 // AUTHORED-BY Claude Opus 4.8
 //
