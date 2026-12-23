@@ -342,7 +342,11 @@ export class DocumentPersistence {
         mirror,
         (current) => {
           const edits = pendingEdits(current);
-          const remaining = edits.filter((edit) => edit.title !== title && hasTitleIntent(edit));
+          // This tab's own earlier title was replaced by the one just saved. Left behind, it
+          // came back on the next visit as a clash between the author's own two titles.
+          const remaining = edits.filter(
+            (edit) => edit.title !== title && edit.owner !== this.editOwner && hasTitleIntent(edit),
+          );
           if (remaining.length === edits.length && remaining.length) return undefined;
           return {
             ...pendingEditMetadata(remaining),
