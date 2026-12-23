@@ -203,7 +203,7 @@
     "ontology": "https://jeswr.org/ns/creative-assets",
     "version": "0.1.0",
     "sha256": {
-      "ontology.ttl": "5410c74871d3c56013a8228ef456d6bc81d2ee9aa8588cb5652989088183c944",
+      "ontology.ttl": "cd5aac9ff792357365f16f19cc0af97739da9bff81427b0d254078a05da1925c",
       "ontology.shacl.ttl": "49ab2f49b3dd46fcb3967de06cab51f8b3321a3047a8d87a1f1a7052cb0f6670"
     }
   }

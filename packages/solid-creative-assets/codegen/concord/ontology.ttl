@@ -16,7 +16,7 @@
     owl:versionIRI <https://jeswr.org/ns/creative-assets/0.1.0> ;
     owl:versionInfo "0.1.0" ;
     dcterms:title "AI-generated creative assets"@en ;
-    dcterms:description "Images, video, audio, 3D models and projects made with AI tools and kept in a person’s Solid pod, with a record of how each was generated. The terms come from schema.org and PROV-O. This says which of them a file that follows this profile has, and in what form. It sets no rules for other uses of those terms."@en ;
+    dcterms:description "Images, video, audio, 3D models and projects made with AI tools and kept in a person’s Solid pod, with a record of how each was generated. The terms come from schema.org and PROV-O. This says which of them a file that follows this profile has, and in what form. Its rules are meant only for such files, so do not load it to reason over other schema.org or PROV-O data."@en ;
     dcterms:created "2026-12-23"^^xsd:date ;
     dcterms:bibliographicCitation "AI-generated creative assets. Version 0.1.0. https://jeswr.org/ns/creative-assets" ;
     dcterms:issued "2026-12-23"^^xsd:date ;

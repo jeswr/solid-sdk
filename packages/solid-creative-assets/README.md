@@ -7,7 +7,7 @@ A generated, typed model for AI-generated creative assets saved to a Solid pod b
 ArtCraft: images, video, audio, 3D models (mesh or gaussian splat), project documents and
 collections, with PROV-O provenance of how each asset was produced.
 
-Only real vocabularies are used and nothing is minted: `schema:` is `https://schema.org/`
+Only real vocabularies are used and no term that appears in data is minted: `schema:` is `https://schema.org/`
 (written form; the legacy `http://schema.org/` classes are read aliases) and `prov:` is
 `http://www.w3.org/ns/prov#`.
 
@@ -88,8 +88,8 @@ The facade follows a link (`schema:thumbnail`, `prov:wasGeneratedBy`, `prov:used
 `prov:wasAssociatedWith`) only to the conventional hash node of the same document. A link to
 another document is never fetched, and is not carried through a parse.
 
-[`examples/`](examples/README.md) holds documents this package writes, each with its input, for testing
-another reader or writer of the same format.
+[`examples/`](https://github.com/jeswr/solid-sdk/blob/main/packages/solid-creative-assets/examples/README.md) holds documents this package writes, each
+with its input, and some it must read or refuse, for testing another reader or writer of the format.
 
 ## Document URLs
 
@@ -116,10 +116,11 @@ The model is a release of the "AI-generated creative assets" ontology made in
 [Concord](https://github.com/standards-concord/standards-concord). The release is copied into
 `codegen/concord/` and pinned by version and hash in `codegen/concord.json`, which also holds the
 field names, the links limited to `http(s)` and the older `http://schema.org/` classes
-([`@jeswr/concord-models`](../../tools/concord-models/README.md)). Nothing is fetched on build or
+([`@jeswr/concord-models`](https://github.com/jeswr/solid-sdk/blob/main/tools/concord-models/README.md)). Nothing is fetched on build or
 install. The ontology mints two datatypes for its own checks (`PixelCount` and `NonBlankText`),
-which never appear in data; every class and property is a schema.org or PROV-O term, described
-only as this profile uses it.
+which never appear in data; every class and property is a schema.org or PROV-O term. Its
+restrictions sit on those terms but are meant only for files that follow this profile, so do not
+load it to reason over other data.
 
 `codegen/shapes.ttl` is made from the release and is what the package exports as
 `./creative-assets.shacl.ttl`. It and `codegen.config.json` drive `@jeswr/federation-codegen`, which

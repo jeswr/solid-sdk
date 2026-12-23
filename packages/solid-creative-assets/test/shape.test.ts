@@ -56,12 +56,11 @@ describe("every written shape validates against the SHACL profile", () => {
       dateCreated: new Date("2026-01-01T00:00:00Z"),
       dateModified: new Date("2026-01-02T00:00:00Z"),
     });
-    expect(await builtConforms(project)).toBe(true);
-    expect(
-      await builtConforms(
-        buildCollection(DOC, { name: "c", hasPart: ["https://pod.example/a#it"] }),
-      ),
-    ).toBe(true);
+    const collection = buildCollection(DOC, { name: "c", hasPart: ["https://pod.example/a#it"] });
+    for (const profile of [shapes, generatedShapes, releaseShapes]) {
+      expect(await builtConforms(project, profile)).toBe(true);
+      expect(await builtConforms(collection, profile)).toBe(true);
+    }
   });
 });
 

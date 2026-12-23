@@ -9,7 +9,7 @@
     "major": 0
   },
   "inputs": {
-    "ontology.ttl": "5410c74871d3c56013a8228ef456d6bc81d2ee9aa8588cb5652989088183c944",
+    "ontology.ttl": "cd5aac9ff792357365f16f19cc0af97739da9bff81427b0d254078a05da1925c",
     "shapes.shacl.ttl": "8e79dcf316d62a65ddf458c3098963da36112ced503d165ff2f817d08a2a6909",
     "codegen.config.json": "8d0aca5559ea1310c72901468ef0f8e90110fdc97d2b4ed7b82eacf0939f4cd9"
   },

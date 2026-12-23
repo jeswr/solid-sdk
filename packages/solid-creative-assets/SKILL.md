@@ -7,9 +7,9 @@ description: Use when reading or writing AI-generated creative assets (images, v
 
 # Solid creative assets
 
-The model is a Concord release pinned in [codegen/concord.json](./codegen/concord.json)
+The model is a Concord release pinned in [codegen/concord.json](https://github.com/jeswr/solid-sdk/blob/main/packages/solid-creative-assets/codegen/concord.json)
 (`tools/concord-models/README.md` at the root). That file, the copied release in `codegen/concord/`
-and [codegen.config.json](./codegen.config.json) are the source of truth. `codegen/shapes.ttl`
+and [codegen.config.json](https://github.com/jeswr/solid-sdk/blob/main/packages/solid-creative-assets/codegen.config.json) are the source of truth. `codegen/shapes.ttl`
 (exported as `./creative-assets.shacl.ttl`) is made from them, and `src/generated/` is compiled by
 `@jeswr/federation-codegen`; never edit either, or the copied release. After an intentional change
 run `pnpm --filter @jeswr/solid-creative-assets run codegen --update-lock` and review the
