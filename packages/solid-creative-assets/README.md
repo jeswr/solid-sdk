@@ -7,7 +7,7 @@ A generated, typed model for AI-generated creative assets saved to a Solid pod b
 ArtCraft: images, video, audio, 3D models (mesh or gaussian splat), project documents and
 collections, with PROV-O provenance of how each asset was produced.
 
-Only real vocabularies are used and nothing is minted: `schema:` is `https://schema.org/`
+Only real vocabularies are used and no term that appears in data is minted: `schema:` is `https://schema.org/`
 (written form; the legacy `http://schema.org/` classes are read aliases) and `prov:` is
 `http://www.w3.org/ns/prov#`.
 
@@ -88,6 +88,9 @@ The facade follows a link (`schema:thumbnail`, `prov:wasGeneratedBy`, `prov:used
 `prov:wasAssociatedWith`) only to the conventional hash node of the same document. A link to
 another document is never fetched, and is not carried through a parse.
 
+[`examples/`](https://github.com/jeswr/solid-sdk/blob/main/packages/solid-creative-assets/examples/README.md) holds documents this package writes, each
+with its input, and some it must read or refuse, for testing another reader or writer of the format.
+
 ## Document URLs
 
 `documentUrl` accepts only an `http(s)` URL in normalised form (`new URL(x).href === x`) with no
@@ -109,11 +112,19 @@ is still to be added.
 
 ## Generated, not hand-written
 
-`codegen/creative-assets.ontology.ttl` (generator input only, not published; its properties
-state `rdfs:Resource` domains and ranges so it asserts nothing about schema.org),
-`creative-assets.shacl.ttl` (the SHACL profile; its
-header states what it covers and omits) and `codegen.config.json` drive
-`@jeswr/federation-codegen`, which writes `src/generated/`. Never edit `src/generated/`.
+The model is a release of the "AI-generated creative assets" ontology made in
+[Concord](https://github.com/standards-concord/standards-concord). The release is copied into
+`codegen/concord/` and pinned by version and hash in `codegen/concord.json`, which also holds the
+field names, the links limited to `http(s)` and the older `http://schema.org/` classes
+([`@jeswr/concord-models`](https://github.com/jeswr/solid-sdk/blob/main/tools/concord-models/README.md)). Nothing is fetched on build or
+install. The ontology mints two datatypes for its own checks (`PixelCount` and `NonBlankText`),
+which never appear in data; every class and property is a schema.org or PROV-O term. Its
+restrictions sit on those terms but are meant only for files that follow this profile, so do not
+load it to reason over other data.
+
+`codegen/shapes.ttl` is made from the release and is what the package exports as
+`./creative-assets.shacl.ttl`. It and `codegen.config.json` drive `@jeswr/federation-codegen`, which
+writes `src/generated/`. Never edit `codegen/concord/`, `codegen/shapes.ttl` or `src/generated/`.
 `src/assets.ts` and `src/documents.ts` are the facade: they choose fragments, link nodes,
 and refuse a write whose required value the generated guards dropped. All RDF goes through
 the generated entities, `@jeswr/fetch-rdf` and the runtime's `n3.Writer` boundary.
@@ -121,14 +132,29 @@ the generated entities, `@jeswr/fetch-rdf` and the runtime's `n3.Writer` boundar
 ```sh
 pnpm turbo run build --filter "@jeswr/solid-creative-assets..."
 pnpm --filter @jeswr/solid-creative-assets run codegen
-# after an intentional change to the profile, ontology or config:
+# after a new Concord release (a URL or a path, without the file ending):
+pnpm --filter @jeswr/solid-creative-assets run concord pull <release>
+# after a new release, or a change to codegen/concord.json (run concord sync first) or the config:
 pnpm --filter @jeswr/solid-creative-assets run codegen --update-lock
 ```
 
 `test/codegen.test.ts` regenerates into a temporary directory and compares every file
-byte for byte; `check:codegen` at the root requires it. `creative-assets.shacl.ttl` is also
-used to validate everything the package writes (`test/shape.test.ts`), which is what catches a
+byte for byte, and checks the pinned release; `check:codegen` at the root requires it. Both
+`codegen/shapes.ttl` and the release's own SHACL are used to validate everything the package writes (`test/shape.test.ts`), which is what catches a
 wrongly typed literal such as an `xsd:date` where a dateTime is required.
+
+### What the model leaves out
+
+- A prompt's second type (`prov:Entity`) and a model's (`prov:SoftwareAgent`), which the facade adds;
+  the class of what a link points to; and older `http://schema.org/` addresses of properties. See
+  [Generator gaps](#generator-gaps).
+- A project document and a prompt are both `schema:CreativeWork`, so they share one shape and every
+  property in it is optional.
+- `schema:duration` is an `xsd:duration`, such as `PT5.5S`. ISO 8601 week forms such as `P1W` are not,
+  and are dropped on read.
+- Width and height are whole numbers of at least 1. schema.org allows more.
+- The release's own SHACL says nothing about `http(s)` links or the older classes, which Concord
+  has no way to state. `codegen/shapes.ttl` adds both.
 
 ## Behaviour on malformed data
 

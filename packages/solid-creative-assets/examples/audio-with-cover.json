@@ -1,0 +1,22 @@
+{
+  "kind": "audio",
+  "asset": {
+    "name": "Fox theme",
+    "contentUrl": "https://pod.example/creative/files/fox.mp3",
+    "encodingFormat": "audio/mpeg",
+    "duration": "PT92.4S",
+    "keywords": [
+      "music"
+    ]
+  },
+  "thumbnail": {
+    "contentUrl": "https://pod.example/creative/files/fox-cover.webp",
+    "encodingFormat": "image/webp"
+  },
+  "generation": {
+    "prompt": "a gentle folk tune",
+    "model": {
+      "identifier": "music-gen-1"
+    }
+  }
+}

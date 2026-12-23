@@ -157,8 +157,8 @@
 .wb-properties {
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 8px 20px;
+  gap: 8px 10px;
+  padding: 8px 16px;
   flex-wrap: wrap;
   background: var(--surface);
   border-bottom: 1px solid var(--border);
@@ -322,6 +322,9 @@
   border: 1px solid var(--border);
   border-radius: 6px;
   padding: 4px;
+}
+.wb-properties input[type="number"]:disabled {
+  opacity: 0.5;
 }
 .wb-import-note {
   padding: 10px 16px;

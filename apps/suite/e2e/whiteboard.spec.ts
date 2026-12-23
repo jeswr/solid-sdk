@@ -119,10 +119,13 @@ test("editing imported large text preserves its font size and drawing in dark mo
   });
   await page.getByRole("button", { name: "Open Large text", exact: true }).click();
   const canvas = page.getByRole("application", { name: "Whiteboard canvas" });
+  // Selecting used to add a row above the canvas, so the second click landed beside the text.
+  const top = (await canvas.boundingBox())?.y;
   await canvas.dblclick({ position: { x: 100, y: 100 } });
   await page.getByLabel("Text", { exact: true }).fill("After\nSecond line");
   await page.getByRole("button", { name: "Save text", exact: true }).click();
   await expect(page.getByLabel("Shape height", { exact: true })).toHaveValue("120");
+  expect((await canvas.boundingBox())?.y).toBe(top);
   await page.evaluate(() => document.documentElement.classList.add("dark"));
   await canvas.focus();
   await page.keyboard.press("r");
