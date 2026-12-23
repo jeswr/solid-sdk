@@ -164,8 +164,9 @@ export function DocumentList({ session }: { session: PodSession }) {
             download={(format) =>
               void act(async () => {
                 const json = await rowExportJson(entry.url, session);
-                const name = await downloadDocument(json, entry.title, format, session, entry.url);
-                toast.success(`Downloaded ${name}`);
+                toast.success(
+                  await downloadDocument(json, entry.title, format, session, entry.url),
+                );
               })
             }
             print={() => router.push(`/docs/d/${encodeRef(entry.url)}?print=1`)}

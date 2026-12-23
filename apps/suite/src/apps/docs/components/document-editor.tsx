@@ -699,14 +699,15 @@ function HydratedEditor({
             download={(format) =>
               void act(async () => {
                 if (!editor) return;
-                const name = await downloadDocument(
+                const message = await downloadDocument(
                   editor.getJSON(),
                   title,
                   format,
                   runtime.session,
                   runtime.stored?.url,
+                  documentImageConsent(runtime),
                 );
-                toast.success(`Downloaded ${name}`);
+                toast.success(message);
               })
             }
             print={print}
