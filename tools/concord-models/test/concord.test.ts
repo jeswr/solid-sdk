@@ -2,19 +2,101 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DataFactory, Parser, Store } from "n3";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { check, pull, sync } from "../src/release.ts";
-import { type Bindings, toCodegenShapes } from "../src/shapes.ts";
+import { type Bindings, type FieldBinding, toCodegenShapes } from "../src/shapes.ts";
 
 const PREFIXES = `@prefix sh: <http://www.w3.org/ns/shacl#> . @prefix x: <https://example.org/x#> .
 @prefix xsd: <http://www.w3.org/2001/XMLSchema#> . @prefix owl: <http://www.w3.org/2002/07/owl#> .`;
 const shape = (rules: string) =>
   `${PREFIXES} x:S a sh:NodeShape ; sh:targetClass x:A ; sh:property [ sh:path x:p ; sh:codeIdentifier "p" ; ${rules} ] .`;
 const X = "https://example.org/x#";
+const nodeShapes = (turtle: string) => {
+  const store = new Store(new Parser().parse(turtle));
+  const target = DataFactory.namedNode("http://www.w3.org/ns/shacl#targetClass");
+  return {
+    subjects: store.getSubjects(target, null, null).length,
+    targets: store
+      .getObjects(null, target, null)
+      .map((t) => t.value)
+      .sort(),
+  };
+};
 const convert = (rules: string, bindings: Bindings = {}) =>
   toCodegenShapes(shape(rules), bindings, "");
 
 describe("shapes", () => {
+  it("makes a shape without rules for a declared class with an empty entry", () => {
+    const rules = shape("sh:datatype xsd:string ; sh:maxCount 1");
+    const made = (fields: Bindings, older = {}) =>
+      toCodegenShapes(rules, fields, "", older, new Set([`${X}A`, `${X}B`, `${X}Unused`]));
+    const { subjects, targets } = nodeShapes(made({ [`${X}B`]: {} }));
+    expect(targets).toEqual([`${X}A`, `${X}B`]);
+    expect(subjects).toBe(2);
+    expect(made({ [`${X}B`]: {} }).match(/sh:property/g)).toHaveLength(1);
+    // The same text every time, as `check` compares it.
+    expect(made({ [`${X}B`]: {} })).toBe(made({ [`${X}B`]: {} }));
+    // One that has a shape already keeps it, and one that nobody asks for gets none.
+    expect(made({ [`${X}A`]: {} })).toBe(made({}));
+    expect(nodeShapes(made({}, { [`${X}A`]: [`${X}Old`] })).subjects).toBe(1);
+    expect(nodeShapes(made({ [`${X}B`]: {} }, { [`${X}B`]: [`${X}Old`] })).targets).toEqual([
+      `${X}A`,
+      `${X}B`,
+      `${X}Old`,
+    ]);
+    expect(() => made({ [`${X}C`]: {} })).toThrow(/entry for .*#C, which .* doesn't declare/);
+    // It is a shape like any other, so a nested record can be checked against it.
+    const linked = toCodegenShapes(
+      shape("sh:class x:B"),
+      { [`${X}A`]: { [`${X}p`]: { name: "p", nested: "typed" } }, [`${X}B`]: {} },
+      "",
+      {},
+      new Set([`${X}B`]),
+    );
+    expect(linked).toContain(`sh:node <${X}BShape>`);
+    expect(linked).toContain(`<${X}BShape> a sh:NodeShape`);
+    const taken = shape("sh:maxCount 1 ; sh:datatype xsd:string").replaceAll("x:S", "x:BShape");
+    expect(() => toCodegenShapes(taken, { [`${X}B`]: {} }, "", {}, new Set([`${X}B`]))).toThrow(
+      /already has a shape named/,
+    );
+    // Fields need the release to say something about them.
+    expect(() => made({ [`${X}B`]: { [`${X}p`]: "p" } })).toThrow(/doesn't have/);
+  });
+
+  it("checks a nested record against the shape of the narrower class it is", () => {
+    const made = (field: object) =>
+      toCodegenShapes(
+        shape("sh:class x:Thing"),
+        { [`${X}A`]: { [`${X}p`]: { name: "p", ...field } as FieldBinding }, [`${X}B`]: {} },
+        "",
+        {},
+        new Set([`${X}B`]),
+      );
+    const linked = made({ nested: "typed", kind: `${X}B` });
+    expect(linked).toContain(`sh:class <${X}Thing>`);
+    expect(linked).toContain(`sh:node <${X}BShape>`);
+    expect(() => made({ nested: "typed" })).toThrow(/has no shape/);
+    expect(() => made({ nested: "typed", kind: `${X}Other` })).toThrow(/has no shape/);
+    expect(() => made({ kind: `${X}B` })).toThrow(/should be a name/);
+    expect(() => made({ nested: true, kind: "B" })).toThrow(/should be a name/);
+  });
+
+  it("reads a value every record has as a list of one", () => {
+    const code = convert("sh:hasValue x:v ; sh:maxCount 1");
+    expect(code).toMatch(/sh:in \(<https:\/\/example.org\/x#v>\)/);
+    expect(code).toContain("sh:nodeKind sh:IRI");
+    expect(code).toContain("sh:minCount 1");
+    expect(code).not.toContain("sh:hasValue");
+    const text = convert('sh:hasValue "v" ; sh:maxCount 1');
+    expect(text).toMatch(/sh:in \("v"\)/);
+    expect(text).toContain("sh:datatype xsd:string");
+    expect(() => convert("sh:hasValue x:v")).toThrow(/may have others/);
+    expect(() => convert("sh:hasValue x:v ; sh:maxCount 1 ; sh:in ( x:v x:w )")).toThrow(/a list/);
+    expect(() => convert("sh:hasValue x:v, x:w ; sh:maxCount 1")).toThrow(/more than one/);
+    expect(() => convert("sh:hasValue [] ; sh:maxCount 1")).toThrow(/neither/);
+  });
+
   it("names a field as the app does, or as Concord does", () => {
     expect(convert("sh:datatype xsd:string ; sh:maxCount 1")).toContain('sh:name "p"');
     expect(
@@ -242,6 +324,19 @@ describe("release", () => {
     expect(() => check(dir)).toThrow(/unknown entry: olderType/);
     config({ olderTypes: { [`${X}A`]: [] } });
     await expect(pull(dir, release("1.2.0"))).rejects.toThrow(/should be addresses/);
+  });
+
+  it("makes a shape for a class only the ontology declares", async () => {
+    const config = (fields: Bindings) =>
+      writeFileSync(file("concord.json"), JSON.stringify({ fields }));
+    const source = async (ending: string) =>
+      (await release("1.0.0")(ending)) + (ending === ".ttl" ? " x:B a owl:Class ." : "");
+    config({ [`${X}C`]: {} });
+    await expect(pull(dir, source)).rejects.toThrow(/doesn't declare/);
+    config({ [`${X}B`]: {} });
+    await pull(dir, source);
+    check(dir);
+    expect(nodeShapes(readFileSync(file("shapes.ttl"), "utf8")).targets).toContain(`${X}B`);
   });
 
   it("refuses other files under a pinned version, another ontology, or a release that doesn't fit", async () => {

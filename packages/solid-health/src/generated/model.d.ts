@@ -91,7 +91,7 @@ export interface StepsEntity {
 
 export interface ObservationData {
   "source"?: string;
-  "unit"?: "http://qudt.org/vocab/unit/NUM" | "http://qudt.org/vocab/unit/M" | "http://qudt.org/vocab/unit/SEC" | "http://qudt.org/vocab/unit/BEAT-PER-MIN";
+  "unit"?: "http://qudt.org/vocab/unit/BEAT-PER-MIN" | "http://qudt.org/vocab/unit/M" | "http://qudt.org/vocab/unit/NUM" | "http://qudt.org/vocab/unit/SEC";
   "unitCode": string;
   "measuredValue": number;
   "description"?: string;
@@ -104,7 +104,7 @@ export interface ObservationData {
 
 export interface ObservationWrapper extends EntityWrapper {
   "source"?: string;
-  "unit"?: "http://qudt.org/vocab/unit/NUM" | "http://qudt.org/vocab/unit/M" | "http://qudt.org/vocab/unit/SEC" | "http://qudt.org/vocab/unit/BEAT-PER-MIN";
+  "unit"?: "http://qudt.org/vocab/unit/BEAT-PER-MIN" | "http://qudt.org/vocab/unit/M" | "http://qudt.org/vocab/unit/NUM" | "http://qudt.org/vocab/unit/SEC";
   "unitCode"?: string;
   "measuredValue"?: number;
   "description"?: string;
@@ -148,7 +148,7 @@ export interface ObservationObservationNodeWrapper extends EntityWrapper {
   "source"?: string;
   "time"?: string;
   "code"?: string;
-  "unit"?: "http://qudt.org/vocab/unit/NUM" | "http://qudt.org/vocab/unit/M" | "http://qudt.org/vocab/unit/SEC" | "http://qudt.org/vocab/unit/BEAT-PER-MIN";
+  "unit"?: "http://qudt.org/vocab/unit/BEAT-PER-MIN" | "http://qudt.org/vocab/unit/M" | "http://qudt.org/vocab/unit/NUM" | "http://qudt.org/vocab/unit/SEC";
   "patient"?: string;
   "unitCode"?: string;
   "measuredValue"?: number;
