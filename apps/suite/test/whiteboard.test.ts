@@ -1382,11 +1382,75 @@ it.each([
     { contentType: "text/turtle", ifMatch: etag as string },
   );
   const opened = await repository.read(first.descriptor);
-  await expect(repository.save(opened, scene())).rejects.toThrow("isn't its own");
+  await expect(repository.save(opened, scene())).rejects.toThrow("may belong to another board");
   await repository.remove(opened);
   await expect(repository.read(first.descriptor)).rejects.toThrow();
   const kept = await repository.read(second.descriptor);
   expect(kept.scene.elements).toEqual([]);
   // The other board is unaffected.
   await repository.save(kept, scene());
+});
+
+/** Storage that ignores the names it is asked for. */
+async function namingFixture() {
+  const pod = await fixture("lws");
+  const create = pod.storage.create.bind(pod.storage);
+  let next = 0;
+  vi.spyOn(pod.storage, "create").mockImplementation((container, body, options) =>
+    create(container, body, {
+      ...options,
+      name: `${++next}${options?.contentType === "text/turtle" ? ".ttl" : ""}`,
+    }),
+  );
+  return pod;
+}
+/** A board as it was made before canvases recorded their board. */
+async function earlierBoard(
+  { repository, storage }: Awaited<ReturnType<typeof fixture>>,
+  title: string,
+) {
+  const board = await repository.create(title, scene());
+  const { etag } = await storage.head(board.blob);
+  await storage.write(board.blob, serializeScene(scene()), {
+    contentType: "application/json",
+    ifMatch: etag as string,
+  });
+  return board;
+}
+it("keeps earlier boards editable where the storage chose the names", async () => {
+  const pod = await namingFixture();
+  const first = await earlierBoard(pod, "First");
+  await earlierBoard(pod, "Second");
+  const again = new WhiteboardRepository(pod.storage, pod.repository.container);
+  await again.save(await again.read(first.descriptor), emptyScene());
+  // The canvas now records its board, so later saves need no search.
+  const list = vi.spyOn(pod.storage, "listAll");
+  const later = new WhiteboardRepository(pod.storage, pod.repository.container);
+  await later.save(await later.read(first.descriptor), scene());
+  expect(list).not.toHaveBeenCalled();
+});
+it("doesn't take an earlier board's canvas that another board names", async () => {
+  const pod = await namingFixture();
+  const { repository, storage } = pod;
+  const first = await earlierBoard(pod, "First");
+  const second = await earlierBoard(pod, "Second");
+  const { etag } = await storage.head(first.descriptor);
+  await storage.write(
+    first.descriptor,
+    await descriptor(first.descriptor, { ...first.metadata, sceneDocument: second.blob }),
+    { contentType: "text/turtle", ifMatch: etag as string },
+  );
+  const again = new WhiteboardRepository(storage, repository.container);
+  const opened = await again.read(first.descriptor);
+  await expect(again.save(opened, emptyScene())).rejects.toThrow("may belong to another board");
+  // Nor when the other board can't be read to tell.
+  const read = storage.read.bind(storage);
+  vi.spyOn(storage, "read").mockImplementation(async (url, options) => {
+    if (url === second.descriptor) throw new StorageError("network", { method: "GET", url });
+    return read(url, options);
+  });
+  await expect(again.save(opened, emptyScene())).rejects.toMatchObject({ code: "network" });
+  vi.mocked(storage.read).mockRestore();
+  await again.remove(opened);
+  expect((await again.read(second.descriptor)).scene.elements).toHaveLength(1);
 });
