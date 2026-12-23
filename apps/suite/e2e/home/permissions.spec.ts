@@ -225,7 +225,7 @@ test("row names deep-link to person and pseudo-agent detail; unknown accounts ar
   await bobCard(page).getByRole("link", { name: "Bob Meadow", exact: true }).click();
   await expect(page).toHaveURL(`/permissions/a/${encodeRef(BOB)}`);
   await expect(
-    page.getByRole("heading", { level: 2, name: "Bob Meadow", exact: true }),
+    page.getByRole("heading", { level: 1, name: "Bob Meadow", exact: true }),
   ).toBeVisible();
   await expect(page.getByText("Account ID", { exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Copy Account ID", exact: true })).toBeVisible();
@@ -235,7 +235,7 @@ test("row names deep-link to person and pseudo-agent detail; unknown accounts ar
   await accessible(page);
   await page.goto("/permissions/a/public");
   await expect(
-    page.getByRole("heading", { level: 2, name: "Anyone with the link", exact: true }),
+    page.getByRole("heading", { level: 1, name: "Anyone with the link", exact: true }),
   ).toBeVisible();
   await expect(page.getByRole("button", { name: "Make private", exact: true })).toBeVisible();
   await accessible(page);

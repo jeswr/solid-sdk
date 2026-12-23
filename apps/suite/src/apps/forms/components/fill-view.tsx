@@ -5,6 +5,7 @@ import { Button, EmptyState, ErrorState, LoadingSkeleton, toast } from "@jeswr/s
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
+import { AppHeading } from "@/shell/app-frame";
 import {
   DemoSnapshotConflictError,
   type FormResponse,
@@ -78,7 +79,7 @@ export function FillView() {
   if (saved)
     return (
       <div className="fm-card fm-stack">
-        <h2>Your response is saved</h2>
+        <AppHeading>Your response is saved</AppHeading>
         <p>
           It lives in your own pod under forms/responses/. Sending a link to the author's inbox is
           not connected yet.
