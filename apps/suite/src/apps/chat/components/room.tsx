@@ -57,6 +57,7 @@ import { ChatAvatar, directPartner, RoomAvatar } from "./avatar";
 import { ChatFailure, RoomName, useProfile } from "./chat-app";
 import { Composer } from "./composer";
 import { PersonMenu } from "./person-menu";
+import { copyRoomLink } from "./share-link";
 import { ThreadPane } from "./thread";
 import { Timeline } from "./timeline";
 
@@ -386,12 +387,6 @@ export function RoomView({
       document.removeEventListener("visibilitychange", mark);
     };
   }, [actions, url, isJoined, messages.data, room.data, renderedAt, readKnown]);
-  const copy = () => {
-    void navigator.clipboard.writeText(client.inviteLink(url, location.origin)).then(
-      () => toast.success("Link copied"),
-      () => toast.error("Couldn't copy the link"),
-    );
-  };
   const leave = (direct: boolean) => {
     setBusy(true);
     void actions
@@ -543,7 +538,7 @@ export function RoomView({
             </IconButton>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" aria-label="Conversation options">
-            <DropdownMenuItem onSelect={copy}>
+            <DropdownMenuItem onSelect={() => copyRoomLink(client, url)}>
               <Link2 size={16} aria-hidden="true" />
               {data.isDirect || data.solidOs ? "Copy link" : "Copy invite link"}
             </DropdownMenuItem>

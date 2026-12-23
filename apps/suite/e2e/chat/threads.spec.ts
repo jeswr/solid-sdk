@@ -107,7 +107,7 @@ test("a search result for a reply opens the thread it belongs to", async ({ page
   ).toBeVisible();
 });
 
-test("an attached file is linked in the draft and the sent message links to it in Drive", async ({
+test("an attached file waits under the draft and the sent message links to it in Drive", async ({
   page,
 }) => {
   await createRoom(page, "Files room");
@@ -118,7 +118,11 @@ test("an attached file is linked in the draft and the sent message links to it i
     mimeType: "text/plain",
     buffer: Buffer.from("Fictional meeting minutes"),
   });
-  await expect(composer).toHaveValue(/^Minutes attached\nhttps:\/\/\S+minutes\.txt$/);
+  // The file sits under the message box; its address is never put in the text.
+  await expect(
+    page.getByRole("list", { name: "Attached files", exact: true }).getByRole("listitem"),
+  ).toContainText("minutes.txt");
+  await expect(composer).toHaveValue("Minutes attached");
   await composer.press("Enter");
   const sent = page.getByRole("article").filter({ hasText: "Minutes attached" });
   await expect(sent).toBeVisible();

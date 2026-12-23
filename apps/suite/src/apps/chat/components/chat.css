@@ -607,6 +607,11 @@
   align-items: flex-end;
   gap: var(--space-2);
 }
+.chat-hint {
+  font-size: var(--text-xs);
+  line-height: var(--lh-xs);
+  color: var(--foreground-muted);
+}
 .chat-draft-files {
   display: flex;
   flex-wrap: wrap;
@@ -685,11 +690,6 @@
 }
 .chat-compose-row textarea:disabled {
   background: var(--surface-2);
-}
-.chat-hint {
-  font-size: var(--text-xs);
-  line-height: var(--lh-xs);
-  color: var(--foreground-muted);
 }
 .chat-invitation .chat-hint {
   margin: 0;

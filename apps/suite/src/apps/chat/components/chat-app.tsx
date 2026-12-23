@@ -52,16 +52,20 @@ export function ChatFailure({ error, retry }: { error: unknown; retry: () => voi
 }
 export function useProfile(webId: string) {
   const { client, session } = useChat();
-  const [name, setName] = useState("");
+  const own = webId === session.webId;
+  const [loaded, setLoaded] = useState({ webId: "", name: "" });
   useEffect(() => {
+    if (!webId || own) return;
     let active = true;
-    setName("");
-    if (webId === session.webId) setName(session.displayName);
-    else if (webId) void client.profile(webId).then((value) => active && setName(value));
+    void client.profile(webId).then((name) => active && setLoaded({ webId, name }));
     return () => {
       active = false;
     };
-  }, [client, session, webId]);
+  }, [client, own, webId]);
+  // A name already read shows at once, so names and initials do not flicker between rooms.
+  const name = own
+    ? session.displayName
+    : (client.knownName(webId) ?? (loaded.webId === webId ? loaded.name : ""));
   return { displayName: name, loading: !name && !!webId };
 }
 /** A person by name; `first` keeps the first word, for a line with little room. */

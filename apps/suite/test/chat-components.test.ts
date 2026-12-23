@@ -1038,7 +1038,7 @@ it.each([
     expect(dialog().textContent).toContain(
       `Chat couldn't deliver an invitation to ${samePod ? `${ROOT}bob/profile#me` : "https://bob.example.org/profile/card#me"}. Send them this link by email or message.`,
     );
-    expect(dialog().textContent?.includes("kept in another person's pod")).toBe(!samePod);
+    expect(dialog().textContent?.includes("can't open the conversation yet")).toBe(!samePod);
     // The dialog says it all: no second notice on top of it.
     expect(toast.getHistory()).toHaveLength(before);
     await click(

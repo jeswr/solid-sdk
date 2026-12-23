@@ -34,6 +34,7 @@ import { ChatEmpty, PersonName, useNarrow, useProfile } from "./chat-app";
 import { ConversationsPage } from "./conversation-list";
 import { keepPickerFocus } from "./picker-focus";
 import { RoomView } from "./room";
+import { copyRoomLink, OtherPodNote } from "./share-link";
 
 /** The person a `?with=` link names, or undefined when it names nobody one can write to. */
 export function linkedPerson(value: string | null, webId: string): string | undefined {
@@ -68,8 +69,12 @@ export function NewRoomPage() {
   const partner = linkedPerson(useSearchParams().get("with"), session.webId);
   const router = useRouter();
   const rooms = useRooms();
+  // Once the form is up it stays: the direct message it creates joins the list too, and must not
+  // replace the step that shows the link to send.
+  const [form, setForm] = useState<string>();
   const existing =
     partner &&
+    form !== partner &&
     rooms.data?.find(
       (room) =>
         !("error" in room) &&
@@ -83,9 +88,16 @@ export function NewRoomPage() {
   // Wait for the list rather than show a form for a conversation that may already exist.
   if (existing || (partner && !rooms.data && rooms.status === "loading"))
     return <LoadingSkeleton preset="list" label="Opening conversation" />;
-  return <NewConversation key={partner} partner={partner} />;
+  return <NewConversation key={partner} partner={partner} onShown={setForm} />;
 }
-function NewConversation({ partner }: { partner: string | undefined }) {
+function NewConversation({
+  partner,
+  onShown,
+}: {
+  partner: string | undefined;
+  onShown: (partner: string | undefined) => void;
+}) {
+  useEffect(() => onShown(partner), [partner, onShown]);
   const { client, currentRoom, invalidate } = useChat();
   const narrow = useNarrow();
   const contacts = useContactPeople();
@@ -125,7 +137,6 @@ function NewConversation({ partner }: { partner: string | undefined }) {
   const invited = created?.members.filter((member) => member !== client.webId) ?? [];
   // Whoever has to be sent the link: those not reached, or everyone where nothing can be sent.
   const waiting = client.notifyAgents ? unreached.map((item) => item.webId) : invited;
-  const elsewhere = invited.some((member) => !client.canOpen(member));
   const link =
     created && typeof location !== "undefined"
       ? client.inviteLink(created.url, location.origin)
@@ -154,7 +165,7 @@ function NewConversation({ partner }: { partner: string | undefined }) {
                 <>
                   {client.notifyAgents
                     ? "Chat couldn't deliver an invitation to "
-                    : "Your storage can't send invitations, so nothing has reached "}
+                    : "This is a demo pod, so nothing has been sent to "}
                   <PeopleNames webIds={waiting} />
                   {". Send them this link by email or message. "}
                   {notified > 0 && "Everyone else has been invited."}
@@ -168,21 +179,10 @@ function NewConversation({ partner }: { partner: string | undefined }) {
             <div className="chat-invite">
               <Label htmlFor={`${id}-link`}>Invite link</Label>
               <Input id={`${id}-link`} value={link} readOnly />
-              <p>
-                They open it signed in to the account you added; nobody else can use it.
-                {elsewhere &&
-                  " Chat can't open conversations kept in another person's pod yet, so someone whose pod is elsewhere won't be able to join until it can."}
-              </p>
+              <p>They open it signed in to the account you added; nobody else can use it.</p>
+              <OtherPodNote people={invited} />
               <DialogFooter>
-                <Button
-                  variant="outline"
-                  onClick={() => {
-                    void navigator.clipboard.writeText(link).then(
-                      () => toast.success("Link copied"),
-                      () => toast.error("Couldn't copy the link"),
-                    );
-                  }}
-                >
+                <Button variant="outline" onClick={() => copyRoomLink(client, created.url)}>
                   Copy invite link
                 </Button>
                 <Button onClick={close}>Open conversation</Button>
@@ -239,14 +239,7 @@ function NewConversation({ partner }: { partner: string | undefined }) {
                             ? {
                                 action: {
                                   label: "Copy link",
-                                  onClick: () => {
-                                    void navigator.clipboard
-                                      .writeText(client.inviteLink(room.url, location.origin))
-                                      .then(
-                                        () => toast.success("Link copied"),
-                                        () => toast.error("Couldn't copy the link"),
-                                      );
-                                  },
+                                  onClick: () => copyRoomLink(client, room.url),
                                 },
                               }
                             : undefined,
@@ -316,6 +309,7 @@ function NewConversation({ partner }: { partner: string | undefined }) {
                   useProfile={useKnownProfile}
                 />
               </div>
+              <OtherPodNote people={people.map((person) => person.webId)} />
               {error && <p role="alert">{error}</p>}
               <DialogFooter>
                 <Button type="button" variant="outline" onClick={close} disabled={busy}>

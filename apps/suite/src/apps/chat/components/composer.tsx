@@ -316,7 +316,7 @@ export function Composer({
       ) : (
         // Seen while typing on a device with a keyboard; it takes no room of its own.
         <p className="chat-hint chat-compose-hint" id={`${id}-hint`}>
-          *bold* _italic_ `code` · @ to link something · Enter to send · Shift+Enter for a new line
+          **bold** *italic* `code` · @ to link something · Enter to send · Shift+Enter for a new line
         </p>
       )}
       {dropping && (

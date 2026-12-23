@@ -21,6 +21,7 @@ import { useAccessUnchecked, useChat, useChatActions } from "../state/chat-conte
 import { useContactPeople } from "../state/contacts";
 import { useKnownProfile } from "./new-room";
 import { keepPickerFocus } from "./picker-focus";
+import { copyRoomLink, OtherPodNote } from "./share-link";
 
 const UNVERIFIED =
   "Couldn't confirm who has access to this room. Check access to match it to the member list.";
@@ -97,14 +98,7 @@ export function AddPeopleDialog({ room, onClose }: { room: Room; onClose: () => 
                       {
                         action: {
                           label: "Copy link",
-                          onClick: () => {
-                            void navigator.clipboard
-                              .writeText(client.inviteLink(room.url, location.origin))
-                              .then(
-                                () => toast.success("Invite link copied"),
-                                () => toast.error("Couldn't copy invite link"),
-                              );
-                          },
+                          onClick: () => copyRoomLink(client, room.url),
                         },
                       },
                     );
@@ -142,6 +136,7 @@ export function AddPeopleDialog({ room, onClose }: { room: Room; onClose: () => 
           {people.length > 0 && !fresh.length && (
             <p className="chat-hint">Everyone you chose is already in this room.</p>
           )}
+          <OtherPodNote people={fresh.map((person) => person.webId)} />
           {check && !error && <p className="chat-hint">{UNVERIFIED}</p>}
           {error && <p role="alert">{error}</p>}
           <DialogFooter>

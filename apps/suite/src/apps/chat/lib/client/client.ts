@@ -287,6 +287,10 @@ export class ChatClient {
     this.preferences = new PreferencesStore(this.fetch, storageUrl);
     if (displayName) this.resolvedNames.set(webId, displayName);
   }
+  /** A name `profile` has already read, without a request. */
+  knownName(webId: string): string | undefined {
+    return this.resolvedNames.get(webId);
+  }
   canOpen(url: string): boolean {
     return isWithinPodScope(this.storageUrl, url);
   }

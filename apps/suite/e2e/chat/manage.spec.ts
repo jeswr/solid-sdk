@@ -58,7 +58,10 @@ test("a person deletes a file they attached from the Files list", async ({ page 
     mimeType: "text/plain",
     buffer: Buffer.from("Fictional meeting minutes"),
   });
-  await expect(composer).toHaveValue(/minutes\.txt$/);
+  // The file waits below the message as a file, not as an address in the text.
+  const attached = page.getByRole("list", { name: "Attached files", exact: true });
+  await expect(attached.getByRole("listitem")).toHaveText(/minutes\.txt/);
+  await expect(composer).toHaveValue("");
   await composer.press("Enter");
   const details = await openDetails(page);
   const item = details.getByRole("listitem").filter({ hasText: "minutes.txt" });

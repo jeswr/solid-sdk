@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY Claude Opus 5.6
 import { mkdir } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import AxeBuilder from "@axe-core/playwright";
@@ -40,7 +41,7 @@ async function newConversation(page: Page) {
     (page.viewportSize()?.width ?? 1280) < 1024
       ? page.getByRole("dialog", { name: "Chat navigation", exact: true })
       : page.getByRole("navigation", { name: "Conversations", exact: true });
-  await navigation.getByRole("link", { name: "New room", exact: true }).click();
+  await navigation.getByRole("link", { name: "New conversation", exact: true }).click();
   if ((page.viewportSize()?.width ?? 1280) < 1024) await expect(navigation).toBeHidden();
   await expect(page.getByRole("dialog", { name: "New conversation", exact: true })).toBeVisible();
 }
@@ -51,7 +52,15 @@ test("empty state and the new room dialog are accessible", async ({ page }, info
   ).toBeVisible();
   await accessible(page);
   await capture(page, info, "empty");
-  await page.getByRole("main").getByRole("link", { name: "Start a room", exact: true }).click();
+  // A phone shows the conversation list as the page; a wider window has it beside the empty state.
+  await page
+    .getByRole("main")
+    .getByRole("link", {
+      name:
+        (page.viewportSize()?.width ?? 1280) < 1024 ? "New conversation" : "Start a conversation",
+      exact: true,
+    })
+    .click();
   await expect(page.getByRole("dialog", { name: "New conversation", exact: true })).toBeVisible();
   await accessible(page);
   await capture(page, info, "new");
@@ -235,7 +244,8 @@ test("creates and reopens a DM and copies an invitation", async ({ page }) => {
   await page.getByRole("button", { name: "Add person", exact: true }).click();
   await page.getByRole("button", { name: "Start direct message", exact: true }).click();
   await expect(page).toHaveURL(dmUrl);
-  await page.getByRole("button", { name: "Copy invite link", exact: true }).click();
+  await page.getByRole("button", { name: "Conversation options", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Copy link", exact: true }).click();
   await expect
     .poll(() => page.evaluate(() => sessionStorage.getItem("chat-test-clipboard")))
     .toBe(dmUrl);
@@ -282,7 +292,8 @@ test("demo inbox offers open, join and disappear after leaving through the UI", 
   ).toBeVisible();
   await expect(page.getByRole("textbox", { name: "Message", exact: true })).toBeEnabled();
   const roomUrl = page.url();
-  await page.getByRole("button", { name: "Leave room", exact: true }).click();
+  await page.getByRole("button", { name: "Conversation options", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Leave room", exact: true }).click();
   await expect(page.getByRole("button", { name: "Join room", exact: true })).toBeEnabled();
   const root = "https://alice.demo.pod/";
   const room = `${root}chat/rooms/invited-book-club/`;
@@ -304,8 +315,6 @@ test("demo inbox offers open, join and disappear after leaving through the UI", 
     { root, body },
   );
   await page.goto("/chat");
-  if ((page.viewportSize()?.width ?? 1280) < 1024)
-    await page.getByRole("button", { name: "Toggle sidebar", exact: true }).click();
   const invitations = page.getByRole("region", { name: "Invitations", exact: true });
   await expect(
     invitations.getByRole("link", { name: "Invited book club", exact: true }),
@@ -340,7 +349,13 @@ test("slash reaches search with a collapsed desktop sidebar or a closed narrow d
   }
   await main.focus();
   await page.keyboard.press("/");
-  await expect(page).toHaveURL(/\/chat\/search$/);
+  if ((page.viewportSize()?.width ?? 1280) < 1024) {
+    // The conversation list is the page, with its own search field.
+    const field = main.getByRole("searchbox", { name: "Search messages", exact: true });
+    await expect(field).toBeFocused();
+    await field.press("Enter");
+  }
+  await expect(page).toHaveURL(/\/chat\/search(?:\?q=)?$/);
   const search = page.getByRole("searchbox", {
     name: "Search messages in joined rooms",
     exact: true,
@@ -360,7 +375,7 @@ test("closes the narrow drawer after selecting a room and returns details focus 
     await page.goto("/chat/search");
     await page.getByRole("button", { name: "Toggle sidebar", exact: true }).click();
     const drawer = page.getByRole("dialog", { name: "Chat navigation", exact: true });
-    await drawer.getByRole("link", { name: "Drawer room", exact: true }).click();
+    await drawer.getByRole("link", { name: /^Drawer room/ }).click();
     await expect(drawer).toBeHidden();
     await expect(page.locator(".chat-room-heading")).toContainText("Drawer room");
   }

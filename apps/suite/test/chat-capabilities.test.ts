@@ -91,7 +91,7 @@ it("sends no invitation without notifyAgents, and the invite step says to share 
   await vi.waitFor(
     () =>
       expect(document.querySelector('[role="dialog"]')?.textContent).toContain(
-        "Your storage can't send invitations, so nothing has reached",
+        "This is a demo pod, so nothing has been sent to",
       ),
     { timeout: 5000 },
   );
