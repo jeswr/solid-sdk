@@ -149,7 +149,9 @@ it("names people from their public profiles, and always shows whose account it i
   expect(
     screen.getByRole("listitem", { name: "https://pod.example/unknown/profile/card#me" }),
   ).toBeTruthy();
-  expect(session.fetch).not.toHaveBeenCalled();
+  // Only the person's own contacts are read as them, never someone else's profile.
+  for (const [input] of vi.mocked(session.fetch).mock.calls)
+    expect(String(input).startsWith(root)).toBe(true);
 });
 it("does not show an unconfirmed grant and locks the confirmed list after forbidden writes", async () => {
   const adapter = new MemorySharingAdapter(initial, 0);

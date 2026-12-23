@@ -1,7 +1,11 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import {
+  APP_ICONS,
+  AppIcon,
+  type AppId,
   Avatar,
   AvatarFallback,
   AvatarImage,
@@ -16,7 +20,6 @@ import {
   Input,
   Label,
   LoadingSkeleton,
-  PeoplePicker,
   RoleSelect,
   Select,
   SelectContent,
@@ -51,6 +54,7 @@ import {
 import { useDisplayPreferences } from "../settings/display";
 import { RequiresOnline, useNeedsConnection } from "../sync/requires-online";
 import { bounded, SAVE_WRITE_TIMEOUT_MS, ShareTimeoutError } from "./bounded";
+import { ContactPicker } from "./contact-picker";
 import { RequestAccess } from "./request-access";
 import styles from "./share.module.css";
 import {
@@ -72,6 +76,7 @@ export interface ShareDialogProps {
   adapter: SharingAdapter;
   caps: ShareCapabilities;
   suiteHref: string;
+  /** Offer these people instead of the signed-in person's own contacts. */
   contacts?: SharingPerson[];
   groupSession?: GroupsSession | undefined;
   groupTargets?: string[] | undefined;
@@ -90,6 +95,11 @@ export interface ShareDialogProps {
   selfWebId?: string;
   /** AUTHORED-BY Claude Opus 5.5: narrow the roles offered, e.g. view-only for an auditor. */
   roles?: readonly ShareRole[];
+}
+/** The app the shared item opens in. Drive's own files and folders show their type instead. */
+function openingApp(href: string): AppId | undefined {
+  const app = new URL(href).pathname.split("/")[1];
+  return app && app !== "drive" && Object.hasOwn(APP_ICONS, app) ? (app as AppId) : undefined;
 }
 /** AUTHORED-BY Claude Opus 5.5: what an `onSaved` notification changed. */
 export interface ShareSaveEvent {
@@ -201,7 +211,7 @@ function SharingContent({
   suiteHref,
   onOpenChange,
   onPeopleAdded,
-  contacts = [],
+  contacts,
   groupSession,
   groupTargets,
   useProfile = emptyProfile,
@@ -349,6 +359,7 @@ function SharingContent({
   const generalAllowed = generalAccessOptions(caps).some(
     (option) => option.value === state?.general.mode && !option.disabled,
   );
+  const app = openingApp(suiteHref);
   const Title = mobile ? SheetTitle : DialogTitle;
   const Description = mobile ? SheetDescription : DialogDescription;
 
@@ -517,10 +528,14 @@ function SharingContent({
           and the page's own stays exposed while the modal is open (aria-hidden keeps any
           ancestor of an aria-live region, such as the topbar's save status). */}
       <div className={styles.header} ref={header}>
-        <FileTypeIcon
-          name={name}
-          contentType={kind === "folder" ? "folder" : kind === "document" ? "pd:document" : ""}
-        />
+        {app ? (
+          <AppIcon app={app} size={32} decorative />
+        ) : (
+          <FileTypeIcon
+            name={name}
+            contentType={kind === "folder" ? "folder" : kind === "document" ? "pd:document" : ""}
+          />
+        )}
         <div>
           <Title>Share {name}</Title>
           <Description>
@@ -562,13 +577,9 @@ function SharingContent({
           <section aria-label="Add people" className={styles.section} data-share-row="add">
             <fieldset disabled={grantsDisabled} className={styles.section}>
               <legend className="sr-only">Add people</legend>
-              <PeoplePicker
-                contacts={{
-                  people: contacts.filter(
-                    (person) => !state.people.some((existing) => existing.webId === person.webId),
-                  ),
-                  state: { kind: "ready" },
-                }}
+              <ContactPicker
+                contacts={contacts}
+                except={state.people.map((person) => person.webId)}
                 value={selected}
                 onChange={setSelected}
                 query={query}

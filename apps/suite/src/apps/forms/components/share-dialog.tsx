@@ -11,7 +11,6 @@ import {
   Input,
   Label,
   LoadingSkeleton,
-  PeoplePicker,
   RadioGroup,
   RadioGroupItem,
   type SharingPerson,
@@ -19,6 +18,7 @@ import {
 } from "@jeswr/suite-ui";
 import { useEffect, useRef, useState } from "react";
 import { useDisplayNames } from "@/lib/profile/use-display-names";
+import { ContactPicker } from "@/shell/share/contact-picker";
 import { type Audience, type FormAccess, FormAccessError, MAX_PEOPLE } from "../lib/data/access";
 import { fillLink } from "../lib/form-url";
 import { unfinished } from "../lib/questions";
@@ -219,8 +219,7 @@ export function ShareDialog({
               ))}
             </RadioGroup>
             {kind === "people" && (
-              <PeoplePicker
-                contacts={{ people: [], state: { kind: "ready" } }}
+              <ContactPicker
                 value={people}
                 onChange={setPeople}
                 query={query}
