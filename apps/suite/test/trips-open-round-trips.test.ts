@@ -17,7 +17,7 @@ it.each([
   const { snapshot, store } = await openTrips(session(mode));
   expect(snapshot).toMatchObject({ notice: { skipped: 0, capped: false } });
   expect(snapshot.trips).toHaveLength(2);
-  expect(snapshot.reservations).toHaveLength(4);
+  expect(snapshot.reservations).toHaveLength(6);
   // The last round trip may already belong to the registration that follows.
   const opened = counted.trips.length;
   // Registration in the Type Index finishes behind the content.

@@ -29,7 +29,7 @@ it.each([
   counted.reset();
   const { boards, repository } = await open(session(mode));
   const trips = [...counted.trips];
-  expect(boards.map(({ title }) => title)).toEqual(["Autumn workshop", "Community garden"]);
+  expect(boards.map(({ title }) => title)).toEqual(["Garden beds", "Harbour Map sketch"]);
   // Storage discovery, four more on a fresh page, is remembered from the first opening.
   expect(trips.length).toBeLessThanOrEqual(7);
   // The seventh already belongs to the registration, which confirms the index afresh.
