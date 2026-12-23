@@ -68,6 +68,14 @@ it("says when a presentation can only be read, and nothing when the server doesn
   const silent = await alice();
   expect(await silent.repo.read(silent.url)).not.toHaveProperty("canWrite");
 });
+it("says nothing of a file anyone may read, whose answer isn't about the reader's account", async () => {
+  const anyone = await alice('user="read", public="read"');
+  expect(await anyone.repo.read(anyone.url)).not.toHaveProperty("canWrite");
+  const wiki = await alice('user="read write",public="read write"');
+  expect((await wiki.repo.read(wiki.url)).canWrite).toBe(true);
+  const broken = await alice("user=read");
+  expect(await broken.repo.read(broken.url)).not.toHaveProperty("canWrite");
+});
 it("refuses addresses that are not one plain file, or any when sharing isn't set up", async () => {
   const { repo, url, fetch } = await alice();
   for (const address of [

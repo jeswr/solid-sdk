@@ -9,6 +9,7 @@ import {
   type Entry,
   type StorageClient,
   StorageError,
+  wacUserAllow,
 } from "@jeswr/storage-client";
 import { type Deck, renumber } from "./deck.js";
 import { PRESENTATION_CLASS, parseDeck, prepareDeck, serializeDeck } from "./model.js";
@@ -19,8 +20,9 @@ export interface StoredDeck {
   etag: string;
   deck: Deck;
   /**
-   * Only for a presentation in another person's storage, when that storage said what this account
-   * may do: false means it can be read but not saved.
+   * Only for a presentation in another person's storage: whether whoever asked may save it. Absent
+   * when that storage doesn't say. That includes a file anyone may read: it is answered without
+   * asking who the reader is, so the answer says nothing about what their account may do.
    */
   canWrite?: boolean;
 }
@@ -124,6 +126,8 @@ export function createDeckRepository(
      * credentials are sent there. Without it only presentations in `storage` can be opened.
      */
     shared?: (folder: string) => StorageClient | Promise<StorageClient>;
+    /** What another person's storage last said about saving this file, if it said anything. */
+    mayWrite?: (url: string) => boolean | undefined;
   },
 ) {
   // A WebID outside this storage cannot be registered through it: `createTypeIndex` throws a
@@ -193,11 +197,12 @@ export function createDeckRepository(
     if (dataset.size === 0 && counted.bytes === 0) throw new UnfinishedDeckError(response.etag);
     const deck = parseDeck(url, dataset);
     if (!deck) throw new InvalidDeckError(response.etag);
+    const canWrite = isOwn(url) ? undefined : options.mayWrite?.(url);
     return {
       url,
       etag: response.etag ?? "",
       deck,
-      ...(!isOwn(url) && response.allow ? { canWrite: response.allow.write } : {}),
+      ...(canWrite === undefined ? {} : { canWrite }),
     };
   };
   const writeDeck = async (
@@ -384,6 +389,14 @@ function isMissingStorageLink(error: unknown, storageUrl: string): boolean {
  * backend. `assumeSolidWhenUndescribed` is only for transports known to be plain Solid that
  * advertise no storage description at all (the Suite's demo pod): LWS storages always do.
  */
+/** Whether a response lets whoever asked write: yes, no, or it doesn't say. */
+function writeAllowed(header: string): boolean | undefined {
+  const reader = wacUserAllow(header);
+  if (reader.state === "known") return reader.write;
+  // Everyone may write: seen by reading the header as if it named no `public` group.
+  const anyone = wacUserAllow(header.replace(/(^|,)\s*public\s*=/gi, "$1others="));
+  return anyone.state === "known" && anyone.write ? true : undefined;
+}
 export async function openDeckRepository(options: {
   fetch: typeof globalThis.fetch;
   storageUrl: string;
@@ -413,14 +426,26 @@ export async function openDeckRepository(options: {
     storage = createSolidBackend({ fetch: options.fetch, root: options.storageUrl });
   }
   const { sharedFetch } = options;
+  const answers = new Map<string, boolean | undefined>();
   return createDeckRepository(storage, {
     profile: options.profile,
     ...(sharedFetch
       ? {
           shared: async (root: string) => {
             const { createSolidBackend } = await import("@jeswr/storage-client/solid");
-            return createSolidBackend({ fetch: sharedFetch, root });
+            const fetch: typeof globalThis.fetch = async (input, init) => {
+              const response = await sharedFetch(input, init);
+              const header = response.headers.get("wac-allow");
+              if (response.ok && header)
+                answers.set(
+                  input instanceof Request ? input.url : String(input),
+                  writeAllowed(header),
+                );
+              return response;
+            };
+            return createSolidBackend({ fetch, root });
           },
+          mayWrite: (url: string) => answers.get(new URL(url).href),
         }
       : {}),
   });

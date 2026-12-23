@@ -89,25 +89,37 @@ export function OpenDeck({
   const item = decks.find((entry) => entry.url === url);
   const foreign = !repository.isOwn(url);
   const [attempt, setAttempt] = useState(0);
+  /** Whether the reader agreed to open this address with their account. */
+  const [consented, setConsented] = useState(false);
   const [failure, setFailure] = useState<unknown>();
   const [allowed, setAllowed] = useState(0);
   /** Pictures its owner's pod keeps private: asked for together, by exact address. */
   const [hidden, setHidden] = useState<readonly string[]>([]);
   const [asking, setAsking] = useState(false);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: attempt asks again after consent.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: attempt asks again.
   useEffect(() => {
     const controller = new AbortController();
     setFailure(undefined);
     repository.read(url, controller.signal).then(
       (opened) => {
-        if (!controller.signal.aborted) store.adopt(opened);
+        if (controller.signal.aborted) return;
+        // Without word from the pod, only a reader who agreed to be known there gets to try an
+        // edit. If the pod then refuses to save it, the editor says so and keeps it.
+        store.adopt(
+          foreign && opened.canWrite === undefined ? { ...opened, canWrite: consented } : opened,
+        );
       },
       (error: unknown) => {
         if (!controller.signal.aborted) setFailure(error);
       },
     );
     return () => controller.abort();
-  }, [url, attempt, repository, store]);
+  }, [url, attempt, consented, repository, store, foreign]);
+  const agreed = () => {
+    setAsking(false);
+    setConsented(true);
+    setAttempt((count) => count + 1);
+  };
   const owner = useOwner(url);
   const known = foreign && owner !== new URL(url).host ? owner : undefined;
   const name = item?.deck.name;
@@ -144,12 +156,7 @@ export function OpenDeck({
           body="If it was shared with you, open it with your account."
           onBack={onBack}
         >
-          <OpenSharedLink
-            grant={grant}
-            addresses={[url]}
-            kind="presentation"
-            onGranted={() => setAttempt((count) => count + 1)}
-          />
+          <OpenSharedLink grant={grant} addresses={[url]} kind="presentation" onGranted={agreed} />
         </Page>
       );
     const code = status(failure);
@@ -225,21 +232,13 @@ export function OpenDeck({
           Keep my earlier changes as a copy
         </Button>
       )}
-      {readOnly && grant && !asking && attempt === 0 && (
+      {readOnly && grant && !asking && !consented && (
         <Button size="sm" variant="outline" onClick={() => setAsking(true)}>
           Can you edit this? Open it with your account
         </Button>
       )}
       {asking && grant && (
-        <OpenSharedLink
-          grant={grant}
-          addresses={[url]}
-          kind="presentation"
-          onGranted={() => {
-            setAsking(false);
-            setAttempt((count) => count + 1);
-          }}
-        />
+        <OpenSharedLink grant={grant} addresses={[url]} kind="presentation" onGranted={agreed} />
       )}
       {hidden.length > 0 && grant && (
         <OpenSharedLink
