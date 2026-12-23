@@ -1,0 +1,210 @@
+// AUTHORED-BY Claude Opus 5.6
+"use client";
+import type { PodItem } from "@jeswr/pod-ask";
+import { AppGlyph, Button, suiteApps } from "@jeswr/suite-ui";
+import { Bot, CornerDownRight, SearchX } from "lucide-react";
+import Link from "next/link";
+import { useId, useState } from "react";
+import { driveHref } from "../lib/items/source";
+import { type Clock, sourceLine } from "../lib/source-line";
+import type { AskState } from "../state/controller";
+
+/** Display names come from the suite registry; CSS capitalisation is invisible to assistive tech. */
+export const appOf = (slug: string) => suiteApps.find((app) => app.slug === slug);
+const appName = (slug: string) => appOf(slug)?.name ?? slug;
+const FEW = 5;
+
+function Source({ item, clock, number }: { item: PodItem; clock: Clock; number?: number }) {
+  const app = appOf(item.app);
+  const line = sourceLine(item, clock);
+  return (
+    <li>
+      <Link className="ask-source" href={item.href ?? driveHref(item.url)} prefetch={false}>
+        {app && <AppGlyph app={app.slug} />}
+        <span className="ask-source-words">
+          <span className="ask-source-title">
+            {number !== undefined && <span className="ask-number">{number}</span>}
+            {item.title}
+          </span>
+          {line && <span className="ask-source-line">{line}</span>}
+        </span>
+        <span className="ask-source-app">{appName(item.app)}</span>
+      </Link>
+    </li>
+  );
+}
+
+function Sources({
+  items,
+  clock,
+  numbered,
+}: {
+  items: readonly PodItem[];
+  clock: Clock;
+  numbered: boolean;
+}) {
+  const [all, setAll] = useState(false);
+  const heading = useId();
+  const shown = all || items.length <= FEW + 1 ? items : items.slice(0, FEW);
+  return (
+    <section className="ask-sources" aria-labelledby={heading}>
+      <h2 id={heading}>
+        {items.length === 1 ? "From this item" : `From these ${items.length} items`}
+      </h2>
+      <ol>
+        {shown.map((item, index) => (
+          <Source
+            key={item.url}
+            item={item}
+            clock={clock}
+            {...(numbered ? { number: index + 1 } : {})}
+          />
+        ))}
+      </ol>
+      {shown.length < items.length && (
+        <Button variant="ghost" onClick={() => setAll(true)}>
+          Show all {items.length}
+        </Button>
+      )}
+    </section>
+  );
+}
+
+/** Limits an answer to one app, when it came from several and there is something to narrow. */
+function AppFilter({ state, onScope }: { state: AskState; onScope: (app?: string) => void }) {
+  const { apps, scope, answer } = state;
+  if (!scope && (apps.length < 2 || (answer?.sources.length ?? 0) < 4)) return null;
+  return (
+    <fieldset className="ask-scopes">
+      <legend className="ask-sr">Answer from</legend>
+      <Button
+        size="sm"
+        variant={scope ? "ghost" : "secondary"}
+        aria-pressed={!scope}
+        onClick={() => onScope()}
+      >
+        All apps
+      </Button>
+      {apps.map((slug) => {
+        const app = appOf(slug);
+        return (
+          <Button
+            key={slug}
+            size="sm"
+            variant={scope === slug ? "secondary" : "ghost"}
+            aria-pressed={scope === slug}
+            onClick={() => onScope(slug)}
+          >
+            {app && <AppGlyph app={app.slug} />}
+            {appName(slug)}
+          </Button>
+        );
+      })}
+    </fieldset>
+  );
+}
+
+function Written({ state }: { state: AskState }) {
+  return (
+    <div className="ask-text">
+      {state.written?.sentences.map((sentence, index) => (
+        <p
+          // biome-ignore lint/suspicious/noArrayIndexKey: an answer never reorders, and its sentences can repeat
+          key={`${index}:${sentence.text}`}
+          className={sentence.unsupported ? "ask-unsupported" : undefined}
+        >
+          {sentence.text}
+          {sentence.citations.map(({ number }) => (
+            <sup key={number} className="ask-citation">
+              <span className="ask-sr">Source </span>
+              {number}
+            </sup>
+          ))}
+          {(sentence.unsupported || sentence.invalidCitations.length > 0) && (
+            <span className="ask-warning">No source for this</span>
+          )}
+        </p>
+      ))}
+    </div>
+  );
+}
+
+export function AskAnswer({
+  state,
+  clock,
+  onAsk,
+  onScope,
+}: {
+  state: AskState;
+  clock: Clock;
+  onAsk: (question: string) => void;
+  onScope: (app?: string) => void;
+}) {
+  const { answer, written, question, scope, sent } = state;
+  if (!answer) return null;
+  const byModel = written !== null && !written.notFound;
+  const missing = answer.kind === "not-found" && !byModel;
+  const sources = byModel ? sent : answer.sources;
+  const next = answer.followUps?.length
+    ? answer.followUps
+    : missing
+      ? state.examples.slice(0, 3)
+      : [];
+  return (
+    <>
+      <section className="ask-answer" aria-label="Answer">
+        <p className="ask-asked">{question}</p>
+        {byModel ? (
+          <Written state={state} />
+        ) : (
+          <div className="ask-text" data-long={answer.text.length > 180 || undefined}>
+            <p>
+              {missing && <SearchX size={22} aria-hidden="true" />}
+              {answer.text}
+            </p>
+          </div>
+        )}
+        {missing && (
+          <p className="ask-muted">
+            {scope
+              ? `Only ${appName(scope)} was searched. Try all apps, or other words.`
+              : "Try a name, a date or a different word. Files that Ask can't read, such as PDFs and pictures, are not searched."}
+          </p>
+        )}
+        {byModel && (
+          <p className="ask-muted">Written by an AI model. Check it against the sources.</p>
+        )}
+        {written?.notFound && (
+          <p className="ask-muted">The AI model found no better answer in your pod.</p>
+        )}
+        {!byModel && answer.understood && (
+          <p className="ask-understood">
+            Understood as: <span>{answer.understood}</span>
+          </p>
+        )}
+      </section>
+      <AppFilter state={state} onScope={onScope} />
+      {sources.length > 0 && (
+        <Sources
+          key={`${question}\n${scope ?? ""}`}
+          items={sources}
+          clock={clock}
+          numbered={byModel}
+        />
+      )}
+      <section className="ask-next" aria-label="Ask next">
+        {next.map((option) => (
+          <Button key={option} variant="outline" onClick={() => onAsk(option)}>
+            <CornerDownRight size={16} aria-hidden="true" />
+            {option}
+          </Button>
+        ))}
+        {/* A plain link: a prefetch would send the question to the server before it is chosen. */}
+        <a className="ask-agent" href={`/agent/chat?q=${encodeURIComponent(question)}`}>
+          <Bot size={16} aria-hidden="true" />
+          Ask your agent instead
+        </a>
+      </section>
+    </>
+  );
+}

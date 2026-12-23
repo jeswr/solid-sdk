@@ -254,6 +254,26 @@ function follow(answer: PodAnswer, question: string, corpus: Corpus, limit = 3):
   return found;
 }
 
+/**
+ * The items that have most to do with a question, for a caller that gives them to an
+ * `AnswerModel`: what the answer was made from, then the closest other texts.
+ */
+export function relevantItems(
+  question: string,
+  items: readonly PodItem[],
+  options: AnswerOptions,
+  limit = 8,
+): PodItem[] {
+  const corpus = corpusOf(items, options);
+  const { subject } = read(question.slice(0, MAX_QUESTION), corpus);
+  const close = corpus.entries
+    .map((entry) => ({ entry, score: corpus.bm25(entry, subject) }))
+    .filter(({ entry, score }) => score > 0 && corpus.relevance(entry, subject).coverage >= 0.4)
+    .sort((a, b) => b.score - a.score)
+    .map(({ entry }) => entry.item);
+  return [...new Set([...solve(question, corpus).sources, ...close])].slice(0, limit);
+}
+
 /** Example questions that this pod can answer, each about a different kind of thing in it. */
 export function suggestQuestions(
   items: readonly PodItem[],

@@ -5,6 +5,7 @@ import {
   type AnswerOptions,
   answerQuestion,
   type PodItem,
+  relevantItems,
   suggestQuestions,
 } from "../src/index.js";
 import { make, options, pod } from "./pod.js";
@@ -260,5 +261,16 @@ describe("suggestions", () => {
     const frozen = structuredClone(pod);
     expect(ask("What's on tomorrow?")).toEqual(ask("What's on tomorrow?"));
     expect(pod).toEqual(frozen);
+  });
+});
+
+describe("relevantItems", () => {
+  it("gives what the answer was made from, then the closest texts, up to the limit", () => {
+    const found = relevantItems("Who has the spare key?", pod, options);
+    expect(found[0]?.title).toBe("The little blue house");
+    const lisbon = relevantItems("When do we fly to Lisbon?", pod, options, 3);
+    expect(lisbon).toHaveLength(3);
+    expect(lisbon[0]?.title).toBe("Flight to Lisbon");
+    expect(relevantItems("unicorn astrophysics", pod, options)).toEqual([]);
   });
 });

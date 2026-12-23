@@ -17,6 +17,8 @@ and owns retrieval, consent and the `AnswerModel` implementation.
   question was read, and `followUps` are questions that have been tried on the same items.
 - `suggestQuestions(items, options, limit)` gives example questions that these items can
   answer. The caller maps its RDF to `PodItem`s; `src/items.ts` documents the fields.
+- `relevantItems(question, items, options, limit)` gives the items to make the passages of
+  a grounded prompt from.
 - `buildGroundedPrompt(question, passages, opts)` produces separate system/user text
   and the exact retained sources. Budgets count UTF-16 code units, including framing,
   JSON escaping, metadata and question. Defaults: 24,000 total, 3,000 per passage,

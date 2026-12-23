@@ -3,10 +3,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 "use client";
-import { NOT_FOUND } from "@jeswr/pod-ask";
-import type { AppSlug } from "@jeswr/suite-ui";
 import {
-  AppGlyph,
   Button,
   Dialog,
   DialogContent,
@@ -19,410 +16,275 @@ import {
   Label,
   LoadingSkeleton,
   Switch,
-  suiteApps,
   Textarea,
   Toaster,
-  toast,
 } from "@jeswr/suite-ui";
-import { ArrowUp, BookOpen, LockKeyhole, MessageCircleQuestionMark } from "lucide-react";
+import { ArrowUp } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { type PodSession, PodSessionProvider } from "@/lib/session/pod-session";
 import { AppFrame, AppHeading, AppSessionGuard, PodSessionGate } from "@/shell/app-frame";
 import { useConnectionState } from "@/shell/sync/connection-state";
-import { ensureAskSample } from "../demo/sample";
-import { type AskPassage, openAskRetrieval } from "../lib/retrieval";
 import { AskContext, useAsk } from "../state/ask-context";
 import { AskController } from "../state/controller";
+import { AskAnswer } from "./ask-answer";
 
-const suggestions = [
-  "When does my passport expire?",
-  "What did I agree with Dana about the garden?",
-];
-// Model errors and copy below apply only when an AnswerModel is configured (none is today).
+// These apply only when an AnswerModel is configured (none is today).
 const errors = {
-  "not-configured":
-    "AI answers aren't configured on this server. You can still answer from your pod without AI.",
-  "rate-limited": "Too many questions for now. Try again later, or use an answer without AI.",
-  network: "We couldn't reach the answer service. Your question is still here.",
-  invalid: "The answer service returned an incomplete reply. Try an answer without AI.",
+  "not-configured": "No AI model is set up here.",
+  "rate-limited": "The AI model has had too many questions for now. Try it again later.",
+  network: "We couldn't reach the AI model.",
+  invalid: "The AI model sent an incomplete reply.",
 };
-/** Display names come from the suite registry; CSS capitalisation is invisible to assistive tech. */
-function appName(slug: AppSlug): string {
-  return suiteApps.find((app) => app.slug === slug)?.name ?? slug;
+
+/** The question is kept after the #, which browsers never send to a server. */
+const HASH = "#q=";
+function savedQuestion(): string {
+  try {
+    const { hash } = location;
+    return hash.startsWith(HASH) ? decodeURIComponent(hash.slice(HASH.length)).slice(0, 2000) : "";
+  } catch {
+    return "";
+  }
 }
 
-function SourceLink({ source, number }: { source: AskPassage; number: number }) {
+function HowThisWorks({ onRefresh }: { onRefresh: () => void }) {
+  const { controller, state } = useAsk();
+  const { reading } = state;
   return (
-    <a className="ask-citation" href={source.href} aria-label={`Source ${number}: ${source.title}`}>
-      <sup>{number}</sup>
-    </a>
+    <details className="ask-how">
+      <summary>How this works</summary>
+      <p>
+        Ask reads what your apps keep in your pod, such as events, tasks, notes, messages and
+        payments. It finds the answer with fixed rules, on this device
+        {controller.model ? ", unless you turn on AI answers" : " and without AI"}. Everything in an
+        answer comes from the items listed under it.
+      </p>
+      <p>
+        It can't read PDFs, pictures or other binary files. Inboxes are left out, because anyone can
+        put things there
+        {reading?.inboxUnidentified
+          ? ", but your profile couldn't be read to find all of them, so an item from one may appear"
+          : ""}
+        . Your questions are not saved to your pod.
+      </p>
+      {reading && (
+        <p>
+          {reading.items.length.toLocaleString("en-GB")} items were read when you opened this page.
+          {reading.limited &&
+            " Some files were left out, because there are too many or they couldn't be read."}{" "}
+          <Button variant="link" onClick={onRefresh}>
+            Read my pod again
+          </Button>
+        </p>
+      )}
+    </details>
   );
 }
+
 /** With `retry`, the pod could not be read: a question asked meanwhile stays, and waits for it. */
-export function AskWorkspace({ retry }: { retry?: (() => void) | undefined }) {
+export function AskWorkspace({
+  retry,
+  onRefresh,
+}: {
+  retry?: (() => void) | undefined;
+  onRefresh: () => void;
+}) {
   const { controller, state } = useAsk();
-  const [question, setQuestion] = useState("");
-  const [scope, setScope] = useState<AppSlug>();
+  const [question, setQuestion] = useState(state.question);
   const [noAi, setNoAi] = useState(true);
   const connection = useConnectionState();
   const input = useRef<HTMLTextAreaElement>(null);
   const online = connection === "online";
-  const busy = state.status === "answering";
+  const { status, reading, progress, answer } = state;
   const hasModel = controller.model !== undefined;
-  useEffect(() => {
-    if (state.error) toast.error(errors[state.error]);
-  }, [state.error]);
-  const ask = (value = question) => {
-    void controller.ask(value, scope, noAi, online);
+  const ask = (value: string, scope?: string) => {
+    if (!value.trim()) return;
+    setQuestion(value);
+    history.replaceState(history.state, "", `${HASH}${encodeURIComponent(value.trim())}`);
+    void controller.ask(value, noAi, online, scope);
   };
+  /** A question that was chosen, not typed: show its answer from the top. */
   const choose = (value: string) => {
-    setQuestion(value);
-    input.current?.focus();
-  };
-  const reask = (value: string) => {
-    setQuestion(value);
     ask(value);
+    input.current?.focus({ preventScroll: true });
+    input.current?.form?.scrollIntoView?.({ block: "nearest" });
   };
-  const rescope = (value: AppSlug | undefined) => {
-    setScope(value);
-    // An edited, unsubmitted question waits for Ask; the filter applies to it then.
-    if (question.trim() === state.question) void controller.reask(value, noAi, online);
-  };
-  const { retrieval } = state;
-  const scopes = retrieval?.scopes ?? [];
-  const sidebar = (
-    <div className="ask-sidebar">
-      <div className="ask-eyebrow">
-        <LockKeyhole size={16} aria-hidden="true" /> Your sources, in your control
-      </div>
-      <h2>Recent questions</h2>
-      <p className="ask-muted">Only in this session. Nothing is saved to your pod.</p>
-      {state.recent.length ? (
-        <ul>
-          {state.recent.map((recent) => (
-            <li key={recent}>
-              <Button variant="ghost" onClick={() => reask(recent)}>
-                {recent}
-              </Button>
-            </li>
-          ))}
-        </ul>
-      ) : (
-        <p className="ask-muted">Your questions will appear here.</p>
-      )}
-    </div>
-  );
+  const waiting = status === "preparing" && !retry;
+  const started = status !== "idle";
   return (
-    <AppFrame app="ask" sidebar={sidebar}>
-      <div className="ask-workspace">
-        <header className="ask-intro">
-          <div className="ask-emblem">
-            <MessageCircleQuestionMark size={28} aria-hidden="true" />
-          </div>
-          <AppHeading>Answers, with a source.</AppHeading>
-          <p>Ask a question about your own pod. Follow each citation back to the original.</p>
-          {controller.demo && (
-            <p className="ask-demo">
-              {hasModel
-                ? "Fictional sample pod · answers use extracts, with no AI call."
-                : "Fictional sample pod."}
-            </p>
+    <AppFrame
+      app="ask"
+      sidebar={
+        <div className="ask-sidebar">
+          <h2>Recent questions</h2>
+          {state.recent.length ? (
+            <ul>
+              {state.recent.map((recent) => (
+                <li key={recent}>
+                  <Button variant="ghost" onClick={() => choose(recent)}>
+                    {recent}
+                  </Button>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="ask-muted">Your questions appear here until you leave this page.</p>
           )}
-        </header>
-        {!online && (
-          <p className="ask-notice" role="status">
-            You're offline. Answers use the snippets already loaded in this session
-            {hasModel ? ", without AI." : "."}
-          </p>
-        )}
+        </div>
+      }
+    >
+      <div className="ask-workspace" data-started={started || undefined}>
+        <AppHeading>What would you like to know?</AppHeading>
         <form
           className="ask-question"
           onSubmit={(event) => {
             event.preventDefault();
-            ask();
+            ask(question);
           }}
         >
-          <Label htmlFor="ask-question">Your question</Label>
+          <Label htmlFor="ask-question" className="ask-sr">
+            Your question
+          </Label>
           <Textarea
             ref={input}
             id="ask-question"
+            rows={1}
             value={question}
             maxLength={2000}
-            placeholder="When does my passport expire?"
+            enterKeyHint="search"
+            placeholder="Ask about your plans, people, messages or money"
             onChange={(event) => setQuestion(event.target.value)}
             onKeyDown={(event) => {
               if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
                 event.preventDefault();
-                ask();
+                ask(question);
               }
             }}
-            aria-describedby="ask-question-help"
           />
-          <div className="ask-question-foot">
-            <span id="ask-question-help" className="ask-muted">
-              Enter to ask · Shift+Enter for a new line
-            </span>
-            <Button type="submit" disabled={!question.trim() || busy}>
-              <ArrowUp size={16} aria-hidden="true" /> Ask my pod
-            </Button>
-          </div>
-          {hasModel ? (
-            <>
-              <div className="ask-mode">
-                <Switch
-                  id="ask-no-ai"
-                  checked={noAi || controller.demo}
-                  disabled={controller.demo}
-                  onCheckedChange={(checked) => {
-                    setNoAi(checked);
-                    if (checked) controller.showExtracts();
-                  }}
-                />
-                <Label htmlFor="ask-no-ai">Answer from my pod only (no AI)</Label>
-              </div>
-              <p className="ask-muted">
-                {noAi || controller.demo
-                  ? "Shows matching extracts. Your question stays in your browser."
-                  : "An AI model writes an answer from selected snippets after you give consent."}
-              </p>
-            </>
-          ) : (
-            <p className="ask-muted ask-mode">
-              Answers are extracts from your pod. Nothing leaves your browser.
-            </p>
-          )}
-        </form>
-        <fieldset className="ask-scopes" aria-label="Search scope">
           <Button
-            size="sm"
-            variant={!scope ? "secondary" : "ghost"}
-            aria-pressed={!scope}
-            onClick={() => rescope(undefined)}
+            type="submit"
+            size="icon"
+            aria-label="Ask"
+            disabled={!question.trim() || status === "answering"}
           >
-            All apps
+            <ArrowUp size={18} aria-hidden="true" />
           </Button>
-          {scopes.map((app) => (
-            <Button
-              key={app}
-              size="sm"
-              variant={scope === app ? "secondary" : "ghost"}
-              aria-pressed={scope === app}
-              onClick={() => rescope(app)}
-            >
-              <AppGlyph app={app} />
-              <span>{appName(app)}</span>
-            </Button>
-          ))}
-        </fieldset>
-        {retry && (
-          <ErrorState error="unreachable" actions={{ retry }}>
-            <p>We couldn't read your pod to answer from it. Reconnect and try again.</p>
-          </ErrorState>
+        </form>
+        {hasModel && !controller.demo && (
+          <div className="ask-mode">
+            <Switch
+              id="ask-no-ai"
+              checked={noAi}
+              onCheckedChange={(checked) => {
+                setNoAi(checked);
+                if (checked) controller.withoutModel();
+              }}
+            />
+            <Label htmlFor="ask-no-ai">Answer without AI</Label>
+          </div>
         )}
-        <p className="ask-muted ask-coverage" role="status" hidden={retry !== undefined}>
-          {retrieval ? (
-            <>
-              {retrieval.count} resources indexed in this session. Search covers readable labels and
-              description snippets within the shared search's limits, rather than every file's
-              contents.{retrieval.limited && " The 1,000-resource limit was reached."}
-            </>
-          ) : (
-            "Reading your pod. You can ask now, and the answer appears when it's ready."
-          )}
+        <p className="ask-privacy">
+          {hasModel && !noAi && !controller.demo
+            ? "Before anything is sent to an AI model, you are asked."
+            : "Answers come only from your pod. Your question stays on this device."}
         </p>
-        {retrieval?.inboxUnidentified && (
+        {!online && (
           <p className="ask-notice" role="status">
-            Couldn't identify every inbox from your profile. Items from unidentified inboxes may
-            appear as sources.
+            {reading
+              ? "You're offline. Answers use what was read from your pod before."
+              : "You're offline. Ask can answer once it has read your pod."}
           </p>
         )}
-        <div aria-live="polite" aria-busy={busy || (state.status === "preparing" && !retry)}>
-          {state.status === "idle" && (
-            <div className="ask-start">
-              <EmptyState
-                title="What would you like to find?"
-                body="Try a name, date or topic. Answers are grounded in the matching snippets."
-                icon={<BookOpen size={24} />}
-              />
-              <div className="ask-suggestions">
-                {suggestions.map((suggestion) => (
-                  <Button key={suggestion} variant="outline" onClick={() => choose(suggestion)}>
-                    {suggestion}
-                  </Button>
-                ))}
-              </div>
-            </div>
-          )}
-          {state.status === "preparing" && !retry && (
-            <LoadingSkeleton preset="document" count={3} label="Reading your pod to answer…" />
-          )}
-          {busy && (
-            <LoadingSkeleton
-              preset="document"
-              count={3}
-              label="Writing an answer from your sources…"
-            />
-          )}
-          {state.status === "empty" && (
-            <EmptyState
-              variant="no-results"
-              title="Nothing in your pod matches; try other words"
-              body="Try a shorter phrase, a name, or a different app filter. Only indexed snippets are searched."
-            />
-          )}
-          {state.status === "error" && (
-            <ErrorState error="unknown">
-              <p>{errors[state.error ?? "network"]}</p>
-              <Button variant="outline" onClick={() => controller.showExtracts()}>
-                Use an answer without AI
-              </Button>
-            </ErrorState>
-          )}
-          {state.answer?.notFound && (
-            <EmptyState
-              variant="no-results"
-              title={NOT_FOUND}
-              body="Some sources below share words with your question, but none of them answers it. Try other words or another app."
-            />
-          )}
-          {state.answer && !state.answer.notFound && (
-            <section className="ask-answer" aria-label="Answer">
-              <div className="ask-answer-header">
-                <h2>{state.method === "extractive" ? "From your pod" : "Answer"}</h2>
-                <span className="ask-method">
-                  {state.method === "model"
-                    ? "Written by AI · check the sources"
-                    : hasModel
-                      ? "Matching extracts · no AI"
-                      : "Matching extracts"}
-                </span>
-              </div>
-              <p className="ask-asked">{state.question}</p>
-              <div className="ask-answer-text">
-                {state.answer.sentences.map((sentence, index) => (
-                  <p
-                    // biome-ignore lint/suspicious/noArrayIndexKey: an answer never reorders, and its sentences can repeat
-                    key={`${index}:${sentence.text}`}
-                    className={sentence.unsupported ? "ask-unsupported" : undefined}
-                  >
-                    {sentence.text}
-                    {sentence.citations.map((citation) => {
-                      const source = state.passages[citation.number - 1];
-                      return source ? (
-                        <SourceLink
-                          key={citation.number}
-                          source={source}
-                          number={citation.number}
-                        />
-                      ) : null;
-                    })}
-                    {sentence.unsupported && (
-                      <span className="ask-warning">No valid source citation</span>
-                    )}
-                    {sentence.invalidCitations.length > 0 && (
-                      <span className="ask-warning">Unknown citation removed</span>
-                    )}
-                  </p>
-                ))}
-              </div>
-              <p className="ask-muted">
-                Citations identify sources. They do not independently verify what a source says.
-              </p>
+        {retry && (
+          <ErrorState error="unreachable" actions={{ retry }}>
+            <p>We couldn't read your pod, so there is nothing to answer from yet. Try again.</p>
+          </ErrorState>
+        )}
+        <div
+          className="ask-result"
+          aria-live="polite"
+          aria-busy={waiting || status === "answering"}
+        >
+          {status === "idle" && !retry && (
+            <section className="ask-start" aria-label="Questions to try">
+              {state.examples.map((example) => (
+                <Button key={example} variant="outline" onClick={() => choose(example)}>
+                  {example}
+                </Button>
+              ))}
+              {!reading && (
+                <p className="ask-muted">
+                  Reading your pod{progress ? `, ${progress.read} files so far` : ""}. You can ask
+                  now.
+                </p>
+              )}
+              {reading && !state.examples.length && (
+                <p className="ask-muted">
+                  Your pod has little to answer from yet. Add an event, a task or a note, then ask
+                  about it here.
+                </p>
+              )}
             </section>
           )}
+          {waiting && (
+            <>
+              <p className="ask-asked">{state.question}</p>
+              <LoadingSkeleton preset="document" count={2} label="Reading your pod to answer…" />
+            </>
+          )}
+          {status === "answering" && (
+            <LoadingSkeleton
+              preset="document"
+              count={2}
+              label="Writing an answer from your items…"
+            />
+          )}
+          {status === "error" && (
+            <p className="ask-notice">
+              {errors[state.error ?? "network"]} This answer was made without it.
+            </p>
+          )}
+          {answer && status !== "answering" && status !== "preparing" && (
+            <AskAnswer
+              state={state}
+              clock={controller.clock()}
+              onAsk={choose}
+              onScope={(app) => ask(state.question, app)}
+            />
+          )}
         </div>
-        {state.passages.length > 0 && (
-          <section className="ask-sources" aria-labelledby="ask-sources-title">
-            <h2 id="ask-sources-title">
-              Sources <span className="ask-muted">({state.passages.length})</span>
-            </h2>
-            <ol>
-              {state.passages.map((source, index) => (
-                <li key={source.url}>
-                  <div className="ask-source-head">
-                    <AppGlyph app={source.app} />
-                    <a href={source.href}>{source.title}</a>
-                    <span className="ask-muted">[{index + 1}]</span>
-                  </div>
-                  <p>{source.text}</p>
-                  <div className="ask-source-meta">
-                    <span>{appName(source.app)}</span>
-                    {source.modified && (
-                      <time dateTime={source.modified}>
-                        {new Date(source.modified).toLocaleDateString("en-GB", {
-                          day: "numeric",
-                          month: "short",
-                          year: "numeric",
-                          timeZone: "UTC",
-                        })}
-                      </time>
-                    )}
-                    <a href={source.url} target="_blank" rel="noopener noreferrer">
-                      Open raw resource<span className="ask-sr">: {source.title} (new tab)</span>
-                    </a>
-                  </div>
-                </li>
-              ))}
-            </ol>
-            <details className="ask-disclosure">
-              <summary>Which data was used</summary>
-              <p>
-                {state.method === "model"
-                  ? "Only your question and the snippets, titles, source URLs and metadata listed above are sent to the AI provider. Your pod credentials and recent questions are never sent."
-                  : "Only the snippets listed above were used, in your browser. Nothing left your browser."}
-              </p>
-              <p>
-                Search uses a bounded, session-only index. Refresh this page to load recent pod
-                changes. This first cut searches labels and descriptions; binary files and full
-                collaborative document bodies may not be included.{" "}
-                {retrieval?.inboxUnidentified
-                  ? "Known inboxes and containers named inbox are left out, because anyone can send items to them. Items from unidentified inboxes may be included."
-                  : "Inbox items are left out, because anyone can send them."}
-              </p>
-            </details>
-          </section>
-        )}
+        <HowThisWorks onRefresh={onRefresh} />
         {hasModel && (
           <Dialog
-            open={state.status === "consent"}
+            open={status === "consent"}
             onOpenChange={(open) => {
-              if (!open) controller.showExtracts();
+              if (!open) controller.withoutModel();
             }}
           >
             <DialogContent>
               <DialogHeader>
                 <DialogTitle>Let an AI model write this answer?</DialogTitle>
                 <DialogDescription>
-                  Your question and the matching snippets from your pod will be sent to the AI
-                  provider to write the answer.
+                  Your question and the {state.sent.length} items below will be sent to the AI
+                  provider. Nothing else is sent. Your choice lasts until you leave this page.
                 </DialogDescription>
               </DialogHeader>
-              <p>
-                Only the {state.passages.length} sources listed on this page will be sent. This
-                choice lasts for this Ask session.
-              </p>
-              <details className="ask-disclosure">
-                <summary>Review the selected snippets</summary>
-                <ol>
-                  {state.passages.map((source) => (
-                    <li key={source.url}>
-                      <strong>{source.title}</strong>
-                      <p>{source.text}</p>
-                    </li>
-                  ))}
-                </ol>
-              </details>
+              <ul className="ask-sent">
+                {state.sent.map((item) => (
+                  <li key={item.url}>{item.title}</li>
+                ))}
+              </ul>
               <DialogFooter>
-                <Button variant="outline" onClick={() => controller.showExtracts()}>
-                  Use without AI
+                <Button variant="outline" onClick={() => controller.withoutModel()}>
+                  Answer without AI
                 </Button>
                 <Button
                   onClick={() => {
                     if (online) void controller.consent();
-                    else controller.showExtracts();
+                    else controller.withoutModel();
                   }}
                 >
-                  Allow for this session
+                  Allow
                 </Button>
               </DialogFooter>
             </DialogContent>
@@ -439,31 +301,42 @@ function Connected({ session }: { session: PodSession }) {
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     // The question box is usable at once; answers wait until the pod has been read.
-    // No model until the agent gateway offers a grounded completion: answers are extracts.
-    const created = new AskController(undefined, undefined, session.mode === "demo");
+    // No model until the agent gateway offers a grounded completion.
+    const created = new AskController({
+      owner: session.displayName,
+      demo: session.mode === "demo",
+    });
+    const question = savedQuestion();
+    if (question.trim()) void created.ask(question, true, true);
     setController(created);
     return () => created.dispose();
   }, [session]);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: attempt explicitly retries search initialisation
+  // biome-ignore lint/correctness/useExhaustiveDependencies: attempt explicitly reads the pod again
   useEffect(() => {
     if (!controller) return;
     const abort = new AbortController();
     setFailed(false);
-    void ensureAskSample(session)
-      .then(() => {
-        abort.signal.throwIfAborted();
-        return openAskRetrieval(session, abort.signal);
-      })
-      .then((retrieval) => controller.ready(retrieval))
+    // The readers of every app's data are a large chunk that the question box does not need.
+    void import("../lib/pod-items")
+      .then(({ readPodItems }) =>
+        readPodItems(session, {
+          signal: abort.signal,
+          onProgress: (progress) => {
+            if (progress.read % 25 === 0) controller.progress(progress);
+          },
+        }),
+      )
+      .then((reading) => controller.ready(reading))
       .catch(() => {
         if (!abort.signal.aborted) setFailed(true);
       });
     return () => abort.abort();
   }, [session, controller, attempt]);
   if (!controller) return null;
+  const again = () => setAttempt((value) => value + 1);
   return (
     <AskContext value={controller}>
-      <AskWorkspace retry={failed ? () => setAttempt((value) => value + 1) : undefined} />
+      <AskWorkspace retry={failed ? again : undefined} onRefresh={again} />
     </AskContext>
   );
 }
