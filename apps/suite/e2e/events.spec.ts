@@ -46,7 +46,7 @@ test("demo invitation, reply change, edit and cancellation are accessible and pe
   await expect(page.getByText("Saving invitation…", { exact: true })).toHaveCount(0);
   await page.reload();
   await page
-    .getByRole("button", { name: "Cancelled", exact: true })
+    .getByRole("button", { name: /^Cancelled/ })
     .filter({ visible: true })
     .first()
     .click();

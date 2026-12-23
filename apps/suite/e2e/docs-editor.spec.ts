@@ -1,9 +1,11 @@
 // AUTHORED-BY Codex
 // AUTHORED-BY Claude Opus 5.5
+
 import { mkdir } from "node:fs/promises";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
 import { seedDemoSession } from "./demo-session";
+import { savedSnapshot } from "./demo-storage";
 
 async function audit(page: Page) {
   const results = await new AxeBuilder({ page }).analyze();
@@ -162,35 +164,13 @@ async function demoOffline(page: Page, offline: boolean) {
   }, offline);
 }
 async function podDocument(page: Page) {
-  return page.evaluate(async () => {
-    const snapshot = await new Promise<{
-      resources: [string, { body: Uint8Array }][];
-    }>((resolve, reject) => {
-      const open = indexedDB.open("solid-suite-demo", 1);
-      open.onerror = () => reject(open.error);
-      open.onsuccess = () => {
-        const db = open.result;
-        const read = db.transaction("pods").objectStore("pods").get("https://alice.demo.pod/");
-        read.onsuccess = () => {
-          // The demo pod stores { revision, snapshot }; older saves held the bare snapshot.
-          resolve(read.result.snapshot ?? read.result);
-          db.close();
-        };
-        read.onerror = () => {
-          reject(read.error);
-          db.close();
-        };
-      };
-    });
-    const entry = snapshot.resources.find(([url]) => url.endsWith("/docs/offline-notes.ttl"));
-    const url = entry?.[0] ?? "";
-    return {
-      body: entry ? new TextDecoder().decode(entry[1].body) : "",
-      updates: snapshot.resources.filter(([child]) =>
-        child.startsWith(`${url.slice(0, -4)}/updates/`),
-      ).length,
-    };
-  });
+  const { resources } = await savedSnapshot(page);
+  const entry = resources.find(([url]) => url.endsWith("/docs/offline-notes.ttl"));
+  const url = entry?.[0] ?? "";
+  return {
+    body: entry ? new TextDecoder().decode(entry[1].body) : "",
+    updates: resources.filter(([child]) => child.startsWith(`${url.slice(0, -4)}/updates/`)).length,
+  };
 }
 test("find replaces atomically and recovers failed offline writes across an offline reload", async ({
   page,

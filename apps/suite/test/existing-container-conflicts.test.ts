@@ -66,3 +66,14 @@ it("creates a second chat room with the same name", async () => {
   expect(first.url).toMatch(/plot-nine\/$/);
   expect(second.url).toMatch(/plot-nine-2\/$/);
 });
+
+it("reports a room conflict that is not about an existing room", async () => {
+  const chat = new ChatClient(
+    await strictPod(`${DEMO_ROOT}chat/rooms/plot-nine/`),
+    DEMO_ROOT,
+    DEMO_WEBID,
+  );
+  await expect(chat.createRoom({ name: "Plot nine", members: [] })).rejects.toMatchObject({
+    status: 409,
+  });
+});

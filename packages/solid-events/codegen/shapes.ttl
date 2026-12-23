@@ -1,0 +1,195 @@
+# Made by @jeswr/concord-models from https://jeswr.org/ns/events 0.1.0 and concord.json. Do not edit.
+@prefix sh: <http://www.w3.org/ns/shacl#>.
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#>.
+@prefix schema: <http://schema.org/>.
+
+<https://jeswr.org/ns/events/shapes#EventShape> a sh:NodeShape;
+    sh:targetClass <https://schema.org/Event>;
+    sh:property [
+  sh:name "created";
+  sh:maxCount 1;
+  sh:path <http://purl.org/dc/terms/created>;
+  sh:minCount 1;
+  sh:datatype xsd:dateTime
+], [
+  sh:name "modified";
+  sh:maxCount 1;
+  sh:path <http://purl.org/dc/terms/modified>;
+  sh:minCount 1;
+  sh:datatype xsd:dateTime
+], [
+  sh:name "guestListVisible";
+  sh:datatype xsd:boolean;
+  sh:maxCount 1;
+  sh:path <https://jeswr.org/ns/events#guestListVisible>;
+  sh:minCount 1
+], [
+  sh:name "publication";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path <https://jeswr.org/ns/events#publication>;
+  sh:minCount 1;
+  sh:in ("draft" "published")
+], [
+  sh:name "rsvpDeadline";
+  sh:maxCount 1;
+  sh:path <https://jeswr.org/ns/events#rsvpDeadline>;
+  sh:datatype xsd:dateTime
+], [
+  sh:name "visibility";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path <https://jeswr.org/ns/events#visibility>;
+  sh:minCount 1;
+  sh:in ("invitees" "link")
+], [
+  sh:name "address";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path <https://schema.org/address>
+], [
+  sh:name "description";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path <https://schema.org/description>
+], [
+  sh:name "endDate";
+  sh:maxCount 1;
+  sh:path <https://schema.org/endDate>;
+  sh:datatype xsd:dateTime
+], [
+  sh:name "eventStatus";
+  sh:maxCount 1;
+  sh:path <https://schema.org/eventStatus>;
+  sh:minCount 1;
+  sh:nodeKind sh:IRI;
+  sh:in (<https://schema.org/EventCancelled> <https://schema.org/EventPostponed> <https://schema.org/EventScheduled>);
+  sh:pattern "^https?://"
+], [
+  sh:name "image";
+  sh:maxCount 1;
+  sh:path <https://schema.org/image>;
+  sh:nodeKind sh:IRI;
+  sh:pattern "^https?://"
+], [
+  sh:name "location";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path <https://schema.org/location>
+], [
+  sh:name "capacity";
+  sh:maxCount 1;
+  sh:path <https://schema.org/maximumAttendeeCapacity>;
+  sh:datatype xsd:integer;
+  sh:maxInclusive 1000000;
+  sh:minInclusive 0
+], [
+  sh:name "name";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path <https://schema.org/name>;
+  sh:minCount 1;
+  sh:pattern "\\S"
+], [
+  sh:name "organizer";
+  sh:maxCount 1;
+  sh:path <https://schema.org/organizer>;
+  sh:minCount 1;
+  sh:nodeKind sh:IRI;
+  sh:pattern "^https?://"
+], [
+  sh:name "startDate";
+  sh:maxCount 1;
+  sh:path <https://schema.org/startDate>;
+  sh:minCount 1;
+  sh:datatype xsd:dateTime
+], [
+  sh:name "onlineUrl";
+  sh:maxCount 1;
+  sh:path <https://schema.org/url>;
+  sh:nodeKind sh:IRI;
+  sh:pattern "^https?://"
+].
+<https://jeswr.org/ns/events/shapes#InviteActionShape> a sh:NodeShape;
+    sh:targetClass <https://schema.org/InviteAction>;
+    sh:property [
+  sh:name "displayName";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path <https://schema.org/name>;
+  sh:pattern "\\S"
+], [
+  sh:name "event";
+  sh:maxCount 1;
+  sh:path <https://schema.org/object>;
+  sh:minCount 1;
+  sh:nodeKind sh:IRI;
+  sh:pattern "^https?://"
+], [
+  sh:name "webId";
+  sh:maxCount 1;
+  sh:path <https://schema.org/recipient>;
+  sh:nodeKind sh:IRI;
+  sh:pattern "^https?://"
+], [
+  sh:name "invitedAt";
+  sh:maxCount 1;
+  sh:path <https://schema.org/startTime>;
+  sh:minCount 1;
+  sh:datatype xsd:dateTime
+].
+<https://jeswr.org/ns/events/shapes#RsvpActionShape> a sh:NodeShape;
+    sh:targetClass <https://schema.org/RsvpAction>;
+    sh:property [
+  sh:name "guestKey";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path <https://jeswr.org/ns/events#guestKey>;
+  sh:pattern "\\S"
+], [
+  sh:name "additionalGuests";
+  sh:maxCount 1;
+  sh:path <https://schema.org/additionalNumberOfGuests>;
+  sh:minCount 1;
+  sh:datatype xsd:integer;
+  sh:maxInclusive 20;
+  sh:minInclusive 0
+], [
+  sh:name "agent";
+  sh:maxCount 1;
+  sh:path <https://schema.org/agent>;
+  sh:nodeKind sh:IRI;
+  sh:pattern "^https?://"
+], [
+  sh:name "comment";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path <https://schema.org/comment>
+], [
+  sh:name "displayName";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path <https://schema.org/name>;
+  sh:pattern "\\S"
+], [
+  sh:name "event";
+  sh:maxCount 1;
+  sh:path <https://schema.org/object>;
+  sh:minCount 1;
+  sh:nodeKind sh:IRI;
+  sh:pattern "^https?://"
+], [
+  sh:name "response";
+  sh:maxCount 1;
+  sh:path <https://schema.org/rsvpResponse>;
+  sh:minCount 1;
+  sh:nodeKind sh:IRI;
+  sh:in (<https://schema.org/RsvpResponseMaybe> <https://schema.org/RsvpResponseNo> <https://schema.org/RsvpResponseYes>);
+  sh:pattern "^https?://"
+], [
+  sh:name "repliedAt";
+  sh:maxCount 1;
+  sh:path <https://schema.org/startTime>;
+  sh:minCount 1;
+  sh:datatype xsd:dateTime
+].

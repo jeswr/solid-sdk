@@ -200,9 +200,10 @@ export async function hostileProbes(config: ProbeConfig): Promise<ProbeResult> {
   const settle = (
     element: HTMLElement,
     attach: () => void,
+    withinMs = config.observeMs,
   ): Promise<"load" | "error" | "threw" | "timeout"> =>
     new Promise((resolve) => {
-      const timer = setTimeout(() => resolve("timeout"), config.observeMs);
+      const timer = setTimeout(() => resolve("timeout"), withinMs);
       element.addEventListener("load", () => {
         clearTimeout(timer);
         resolve("load");
@@ -232,11 +233,17 @@ export async function hostileProbes(config: ProbeConfig): Promise<ProbeResult> {
       ?.getAttribute("content") ?? null;
 
   // Positive controls first: the device-file path must work for media, or every refusal is vacuous.
+  // This one has to load, and the page may still be starting on a slow emulator, so it gets longer
+  // than the windows that watch for something not happening.
   const image = document.createElement("img");
   const control = {
-    image: await settle(image, () => {
-      image.src = config.files["control.png"];
-    }),
+    image: await settle(
+      image,
+      () => {
+        image.src = config.files["control.png"];
+      },
+      Math.max(config.observeMs, 15_000),
+    ),
     fetch: (await status(config.files["control.png"])).status,
   };
   const fetches: Record<string, number | null> = {};
@@ -572,21 +579,16 @@ export interface OfflineStart {
   externalFetch: unknown;
   podFetch: unknown;
   startPath: string;
-  signInPath: string;
   webIdForm: boolean;
   updateScreen: boolean;
-  /** The cold-start page rendered its signed-out state from the bundle. */
-  startRendered: boolean;
-  /** The cold-start page links to /signin, so a first launch is no dead end (sst-94cf). */
-  signInLink: boolean;
-  /** Both pages say "You're offline. Connect to sign in." (MOB-P3 §4, sst-3b9o). */
+  /** The page says "You're offline. Connect to sign in." (MOB-P3 §4, sst-3b9o). */
   offlineNotice: boolean;
 }
 
 /**
- * E4 §6: a cold start with networking disabled renders the native entry (`/` redirects to
- * `/drive/my/` in the native build, see apps/suite/scripts/build-native.mjs) from the bundle, and
- * the sign-in card loads offline too, with no update screen.
+ * E4 §6: a cold start with networking disabled goes from the native entry (`/`, see
+ * apps/suite/src/shell/phone/entry.tsx) straight to the sign-in card, all from the bundle, with no
+ * update screen.
  */
 export function checkOfflineStart(value: OfflineStart): string[] {
   const failures: string[] = [];
@@ -595,11 +597,8 @@ export function checkOfflineStart(value: OfflineStart): string[] {
   if (value.onLine !== false) failures.push("The WebView still reported navigator.onLine");
   if (value.externalFetch !== "failed" || value.podFetch !== "failed")
     failures.push("A network fetch succeeded during the offline cold start");
-  if (!/^\/drive\/my\/?$/.test(value.startPath) || !value.startRendered)
-    failures.push("Cold start did not render the native entry page");
-  if (!value.signInLink) failures.push("The native entry page has no sign-in link");
   if (!value.offlineNotice) failures.push("Offline cold start did not say it needs a connection");
-  if (!/^\/signin\/?$/.test(value.signInPath) || !value.webIdForm)
+  if (!/^\/signin\/?$/.test(value.startPath) || !value.webIdForm)
     failures.push("Offline cold start did not reach the sign-in card");
   if (value.updateScreen) failures.push("Startup check showed the update screen");
   return failures;

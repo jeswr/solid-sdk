@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
-import { registerPlugin } from "@capacitor/core";
+import { registerPlugin, SystemBars } from "@capacitor/core";
+import type { AppPlugin, SystemBarsPlugin } from "./app.js";
 import type { AuthSessionPlugin } from "./auth-session.js";
 import type { PdfPreviewPlugin } from "./pdf-preview.js";
 import type { NativePushPlugin } from "./push.js";
@@ -29,3 +30,7 @@ export const secureStorePlugin = registerPlugin<SecureStorePlugin>("SuiteSecureS
 export const sharePlugin = registerPlugin<SharePlugin>("Share");
 
 export const pushPlugin = registerPlugin<NativePushPlugin>("SuitePush");
+/** The `@capacitor/app` native plugin, registered by name so the suite needs no extra package. */
+export const appPlugin = registerPlugin<AppPlugin>("App");
+/** Capacitor registers this one itself; registering it again would only log a warning. */
+export const systemBarsPlugin = SystemBars as SystemBarsPlugin;

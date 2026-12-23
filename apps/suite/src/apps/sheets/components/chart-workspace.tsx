@@ -4,7 +4,7 @@
 /** @jsxImportSource react */
 // Named because a browser spec renders ChartSvg itself, and Playwright has a JSX of its own.
 "use client";
-import { Button } from "@jeswr/suite-ui";
+import { Button, IconButton } from "@jeswr/suite-ui";
 import { BarChart3, X } from "lucide-react";
 import { type Ref, useEffect, useId, useImperativeHandle, useRef, useState } from "react";
 import { chartModel } from "../lib/charts/model";
@@ -216,10 +216,9 @@ export function ChartWorkspace({
           Insert chart
         </Button>
         {onClose && (
-          <Button variant="ghost" size="icon" onClick={onClose}>
-            <X aria-hidden="true" />
-            <span className="sr-only">Close charts</span>
-          </Button>
+          <IconButton label="Close charts" variant="ghost" onClick={onClose}>
+            <X />
+          </IconButton>
         )}
       </div>
       {error && (

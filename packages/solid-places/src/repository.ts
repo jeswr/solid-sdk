@@ -2,8 +2,16 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
+// AUTHORED-BY Claude Opus 5.6
 import { parseRdf } from "@jeswr/fetch-rdf";
-import { ACP, type AcpDialect, checkOwnerOnly, detectAccessControl } from "@jeswr/pod-access";
+import {
+  ACP,
+  type AcpDialect,
+  checkOwnerOnly,
+  createOwnerOnlySweep,
+  detectAccessControl,
+  type OwnerOnlySweep,
+} from "@jeswr/pod-access";
 import { readAccessModes, setGrants } from "@jeswr/pod-access/roles";
 import { createTypeIndex } from "@jeswr/pod-type-index";
 import {
@@ -123,6 +131,31 @@ function version(etag: string | null): string {
   return etag;
 }
 
+const LOAD_CONCURRENCY = 12;
+/** Bounds the requests of one load. Never nest: a job waiting for another would hold its slot. */
+function createPool(signal: AbortSignal) {
+  let active = 0;
+  const waiting: (() => void)[] = [];
+  return async <T>(work: () => Promise<T>): Promise<T> => {
+    if (active < LOAD_CONCURRENCY) active++;
+    else await new Promise<void>((resolve) => waiting.push(resolve));
+    try {
+      signal.throwIfAborted();
+      return await work();
+    } finally {
+      const next = waiting.shift();
+      if (next) next();
+      else active--;
+    }
+  };
+}
+
+/** What a walk found below one container, in listing order. */
+interface Found {
+  records: RecordValue<AnyRecord>[];
+  skipped: number;
+}
+
 export class PlacesPrivacyError extends Error {
   constructor() {
     super("Cannot confirm owner-only Places storage");
@@ -155,6 +188,12 @@ function policyClient(client: StorageClient): StorageClient {
 export interface PlacesAccessOptions {
   /** Trusted deployment configuration. Required for ACP, ignored for WAC. */
   acpDialect?: AcpDialect;
+  /**
+   * For an app that opens Places to show it: `initialize()` reads the history alongside its folder
+   * checks, for the next `load()` to return if they passed, and returns without waiting for Type
+   * Index registration. A registration warning goes to `onRegistrationWarning` instead.
+   */
+  opening?: { onRegistrationWarning: (message: string) => void } | undefined;
 }
 
 /** Unsupported or ambiguous access models refuse before history is written. */
@@ -162,7 +201,7 @@ export function createPlacesRepository(
   client: StorageClient,
   fetch: typeof globalThis.fetch,
   owner: string,
-  { acpDialect }: PlacesAccessOptions = {},
+  { acpDialect, opening }: PlacesAccessOptions = {},
 ) {
   const storage = policyClient(client);
   const model = storage.features.accessControl.detail.model;
@@ -180,7 +219,12 @@ export function createPlacesRepository(
     return model;
   }
   const base = new URL("places/", storage.root).href;
-  const collection = new URL("places/", base).href;
+  const folders = {
+    places: new URL("places/", base).href,
+    visits: new URL("visits/", base).href,
+    journeys: new URL("journeys/", base).href,
+  };
+  const collection = folders.places;
   let initialized = false;
   const scope = (url: string) => {
     if (!storage.isWithinStorage(url)) throw new Error("Untrusted places location");
@@ -210,10 +254,10 @@ export function createPlacesRepository(
     proofHeads.clear();
     proofReads.clear();
   }
-  async function requireOwnerOnly(url: string, accessStorage = storage) {
+  async function requireOwnerOnly(url: string, accessStorage = storage, sweep?: OwnerOnlySweep) {
     requireSupported();
     if (
-      !(await checkOwnerOnly({ storage: accessStorage, url, ownerWebId: owner, acpDialect }))
+      !(await checkOwnerOnly({ storage: accessStorage, url, ownerWebId: owner, acpDialect, sweep }))
         .private
     )
       throw new PlacesPrivacyError();
@@ -266,11 +310,9 @@ export function createPlacesRepository(
       for (const [key, value] of reads) proofReads.set(key, value);
     }
   }
-  // This only creates absent access documents. A concurrent winner must never
-  // be replaced by ownOnly, even if it appeared before setGrants' first read.
-  async function provisionMissing(url: string, existing: Head) {
-    const { links, kind } = existing;
-    if (existing.url !== url || (kind === "container") !== url.endsWith("/"))
+  /** The one access document a resource advertises as its own; it may not exist yet. */
+  function ownPolicy(url: string, { url: found, links, kind }: Head) {
+    if (found !== url || (kind === "container") !== url.endsWith("/"))
       throw new PlacesPrivacyError();
     if (model === "wac" && links.has(acpRel)) throw new PlacesPrivacyError();
     const targets = new Set(
@@ -278,7 +320,13 @@ export function createPlacesRepository(
     );
     const [target] = targets;
     if (!target || targets.size !== 1) throw new Error("Cannot find unambiguous access rules");
-    const endpoint = scope(target);
+    return scope(target);
+  }
+  // This only creates absent access documents. A concurrent winner must never
+  // be replaced by ownOnly, even if it appeared before setGrants' first read.
+  async function provisionMissing(url: string, existing: Head) {
+    const { kind } = existing;
+    const endpoint = ownPolicy(url, existing);
     if (await head(endpoint)) return;
     if (kind === "container") {
       for await (const entry of storage.listAll(url, { maxBytes: MAX_RESOURCE_BYTES }))
@@ -308,19 +356,22 @@ export function createPlacesRepository(
     if (sealed.failed.length && !(await head(endpoint)))
       throw new Error("Cannot protect Places storage");
   }
+  /** Refuse to seal a folder under WAC when the root shows another or an ambiguous model. */
+  async function requireRootModel() {
+    if (model !== "wac") return;
+    const evidence = await detectAccessControl({ storage, url: storage.root });
+    if (
+      evidence.model === "acp" ||
+      (evidence.model === "undecided" &&
+        ["mixed-models", "ambiguous-link", "ambiguous-dialect"].includes(evidence.reason))
+    )
+      throw new PlacesPrivacyError();
+  }
   async function folder(parent: string, name: string) {
     const url = scope(new URL(`${name}/`, parent).href);
     if (verified.has(url)) return url;
     let existing = await head(url);
-    if (model === "wac" && parent === storage.root) {
-      const evidence = await detectAccessControl({ storage, url: parent });
-      if (
-        evidence.model === "acp" ||
-        (evidence.model === "undecided" &&
-          ["mixed-models", "ambiguous-link", "ambiguous-dialect"].includes(evidence.reason))
-      )
-        throw new PlacesPrivacyError();
-    }
+    if (parent === storage.root) await requireRootModel();
     if (!existing) {
       if (model === "acp" && parent !== storage.root) await verifyPrivacy(parent);
       try {
@@ -337,12 +388,18 @@ export function createPlacesRepository(
     await verifyPrivacy(url);
     return url;
   }
-  /** Set when the last `initialize()` could not register Places in the private Type Index. The
-   * data is still readable and writable; only discovery by other apps is affected. */
-  let registrationWarning: string | undefined;
+  /** An existing folder with an access document of its own that proves it owner-only. */
+  async function requireSealed(url: string, sweep: OwnerOnlySweep) {
+    const sealed = async () => {
+      // The same requests as the check beside it, so a session that joins reads sends them once.
+      const existing = await storage.head(url, { revalidate: true });
+      await storage.head(ownPolicy(url, existing), { revalidate: true });
+    };
+    await Promise.all([requireOwnerOnly(url, storage, sweep), sealed()]);
+  }
   async function initialize(): Promise<{ registrationWarning?: string }> {
     initialized = false;
-    registrationWarning = undefined;
+    dropOpened();
     forgetProofs();
     if (requireSupported() === "acp") {
       // A public Read on the root itself is common. Only member grants reach
@@ -366,10 +423,39 @@ export function createPlacesRepository(
           throw new PlacesPrivacyError();
       }
     }
-    await folder(storage.root, "places");
-    await folder(base, "places");
-    await folder(base, "visits");
-    await folder(base, "journeys");
+    // Folders sealed by an earlier open are checked together. Anything short of that, a missing
+    // folder included, goes through the one-by-one path, which provisions and decides what to report.
+    const sweep = createOwnerOnlySweep();
+    const history = opening && readHistory(sweep);
+    try {
+      await Promise.all([
+        requireRootModel(),
+        ...[base, ...Object.values(folders)].map((url) => requireSealed(url, sweep)),
+      ]);
+      opened = history;
+    } catch {
+      history?.stop();
+      await folder(storage.root, "places");
+      await folder(base, "places");
+      await folder(base, "visits");
+      await folder(base, "journeys");
+    }
+    initialized = true;
+    const registered = register();
+    if (opening) {
+      void registered.then((warning) => {
+        if (warning) opening.onRegistrationWarning(warning);
+      });
+      return {};
+    }
+    const registrationWarning = await registered;
+    return registrationWarning ? { registrationWarning } : {};
+  }
+  /**
+   * Add Places to the private Type Index; resolves to a warning when it could not. The data is
+   * still readable and writable then; only discovery by other apps is affected.
+   */
+  async function register(): Promise<string | undefined> {
     // A private Type Index is merely unlisted. Guard every index/preferences write,
     // including bootstrap destinations, rather than assuming that it is private.
     const profile = owner.split("#")[0];
@@ -377,7 +463,7 @@ export function createPlacesRepository(
       get(target, key) {
         if (key === "readRdf")
           return async (...args: Parameters<StorageClient["readRdf"]>) => {
-            if (args[0] !== profile) await verifyPrivacy(args[0]);
+            if (args[0] !== profile) await requireOwnerOnly(scope(args[0]));
             return target.readRdf(...args);
           };
         if (key === "writeRdf")
@@ -403,12 +489,10 @@ export function createPlacesRepository(
         features: storage.features,
         profile: owner,
       }).register(PLACE_CLASS, { container: collection }, { index: "private" });
+      return undefined;
     } catch {
-      registrationWarning =
-        "Places is open, but it couldn't be added to your private Type Index, so other apps may not find it.";
+      return "Places is open, but it couldn't be added to your private Type Index, so other apps may not find it.";
     }
-    initialized = true;
-    return registrationWarning ? { registrationWarning } : {};
   }
   function ready() {
     if (!initialized) throw new Error("Open private Places storage first");
@@ -416,6 +500,11 @@ export function createPlacesRepository(
   }
   async function resource(url: string, verify = verifyPrivacy) {
     await verify(scope(url));
+    return document(url);
+  }
+  /** Read one record without checking it: the caller has, or drops the result if its check fails. */
+  async function document(url: string) {
+    scope(url);
     const response = await storage.read(url, { accept: "text/turtle" });
     const dataset = await parseRdf(response.body ?? "", response.contentType ?? "text/turtle", {
       baseIRI: url,
@@ -424,65 +513,97 @@ export function createPlacesRepository(
     });
     return { dataset, etag: response.etag };
   }
+  /**
+   * Read the whole history. Every container and file is read alongside its own check, and nothing
+   * found in one that fails is kept. One sweep shares the policy reads of this load only.
+   */
+  function readHistory(sweep: OwnerOnlySweep) {
+    const stop = new AbortController();
+    const pool = createPool(stop.signal);
+    const verify = async (url: string) => requireOwnerOnly(scope(url), storage, sweep);
+    let readCount = 0;
+    const file = async (url: string, kind: RecordKind): Promise<Found> => {
+      const [checked, read] = await pool(() => Promise.allSettled([verify(url), document(url)]));
+      if (checked.status === "rejected" || read.status === "rejected")
+        return { records: [], skipped: 1 };
+      const { dataset, etag } = read.value;
+      try {
+        const data = entities[kind].parse(url, dataset);
+        if (!data || ("endTime" in data && data.endTime < data.startTime))
+          throw new Error("Invalid record");
+        return { records: [{ url, etag, data }], skipped: 0 };
+      } catch {
+        return { records: [], skipped: 1 };
+      }
+    };
+    const shard = async (url: string, kind: RecordKind, depth: number): Promise<Found> => {
+      const [checked, found] = await Promise.allSettled([
+        pool(() => verify(url)),
+        walk(url, kind, depth),
+      ]);
+      // A shared or unrepresentable shard is skipped like a file, whatever is in it.
+      if (checked.status === "rejected") return { records: [], skipped: 1 };
+      if (found.status === "rejected") throw found.reason;
+      return found.value;
+    };
+    const walk = async (url: string, kind: RecordKind, depth: number): Promise<Found> => {
+      const entries: { url: string; container: boolean }[] = [];
+      await pool(async () => {
+        for await (const entry of storage.listAll(scope(url), { maxBytes: 4 * 1024 * 1024 })) {
+          if (++readCount > MAX_RESOURCES)
+            throw new RangeError("Places history is too large to open in one view");
+          const container = entry.kind === "container";
+          if (container ? kind === "Place" : !new URL(entry.url).pathname.endsWith(".ttl"))
+            continue;
+          if (container && depth >= 2) throw new RangeError("Unexpected Places shard depth");
+          entries.push({ url: entry.url, container });
+        }
+      });
+      const found = await Promise.all(
+        entries.map((entry) =>
+          entry.container ? shard(entry.url, kind, depth + 1) : file(entry.url, kind),
+        ),
+      );
+      return {
+        records: found.flatMap(({ records }) => records),
+        skipped: found.reduce((total, { skipped }) => total + skipped, 0),
+      };
+    };
+    const read = async (): Promise<PlacesSnapshot> => {
+      const collections = [
+        [folders.places, "Place"],
+        [folders.visits, "Visit"],
+        [folders.journeys, "Journey"],
+      ] as const;
+      const checks = Promise.all(collections.map(([url]) => verify(url)));
+      const walks = Promise.all(collections.map(([url, kind]) => walk(url, kind, 0)));
+      walks.catch(() => {});
+      await checks;
+      const [places, visits, journeys] = (await walks) as [Found, Found, Found];
+      return {
+        places: places.records as RecordValue<PlaceData>[],
+        visits: visits.records as RecordValue<VisitData>[],
+        journeys: journeys.records as RecordValue<JourneyData>[],
+        skipped: places.skipped + visits.skipped + journeys.skipped,
+      };
+    };
+    const snapshot = read();
+    // Ends the rest of a failed load, and of one nobody waits for.
+    snapshot.catch(() => stop.abort());
+    return { snapshot, stop: () => stop.abort() };
+  }
+  /** What an `opening` initialize read; one load takes it, and any write ends it. */
+  let opened: ReturnType<typeof readHistory> | undefined;
+  function dropOpened() {
+    opened?.stop();
+    opened = undefined;
+  }
   async function load(): Promise<PlacesSnapshot> {
     ready();
     forgetProofs();
-    const snapshot: PlacesSnapshot = { places: [], visits: [], journeys: [], skipped: 0 };
-    let readCount = 0;
-    let skipped = 0;
-    // `url` is already verified private. Listed shards are checked before their listing.
-    const walk = async (
-      url: string,
-      kind: "Place" | "Visit" | "Journey",
-      depth: number,
-    ): Promise<void> => {
-      for await (const entry of storage.listAll(url, { maxBytes: 4 * 1024 * 1024 })) {
-        if (++readCount > MAX_RESOURCES)
-          throw new RangeError("Places history is too large to open in one view");
-        if (entry.kind === "container") {
-          if (kind === "Place") continue;
-          if (depth >= 2) throw new RangeError("Unexpected Places shard depth");
-          try {
-            await verifyPrivacy(entry.url);
-          } catch {
-            // A shared or unrepresentable shard is skipped like a file; nothing is read.
-            skipped++;
-            continue;
-          }
-          await walk(entry.url, kind, depth + 1);
-          continue;
-        }
-        if (!new URL(entry.url).pathname.endsWith(".ttl")) continue;
-        try {
-          const { dataset, etag } = await resource(entry.url);
-          if (kind === "Place") {
-            const data = entities.Place.parse(entry.url, dataset);
-            if (!data) throw new Error("Invalid place");
-            snapshot.places.push({ url: entry.url, etag, data });
-          } else if (kind === "Visit") {
-            const data = entities.Visit.parse(entry.url, dataset);
-            if (!data || data.endTime < data.startTime) throw new Error("Invalid visit");
-            snapshot.visits.push({ url: entry.url, etag, data });
-          } else {
-            const data = entities.Journey.parse(entry.url, dataset);
-            if (!data || data.endTime < data.startTime) throw new Error("Invalid journey");
-            snapshot.journeys.push({ url: entry.url, etag, data });
-          }
-        } catch {
-          skipped++;
-        }
-      }
-    };
-    for (const [url, kind] of [
-      [collection, "Place"],
-      [new URL("visits/", base).href, "Visit"],
-      [new URL("journeys/", base).href, "Journey"],
-    ] as const) {
-      await verifyPrivacy(url);
-      await walk(url, kind, 0);
-    }
-    snapshot.skipped = skipped;
-    return snapshot;
+    const history = opened ?? readHistory(createOwnerOnlySweep());
+    opened = undefined;
+    return history.snapshot;
   }
   async function destination(kind: "visits" | "journeys", at: Date) {
     const date = at.toISOString();
@@ -611,6 +732,7 @@ export function createPlacesRepository(
     signal?: AbortSignal,
   ) {
     ready();
+    dropOpened();
     forgetProofs();
     renamedCache = new Map();
     let done = 0;
@@ -659,6 +781,7 @@ export function createPlacesRepository(
     patch: Partial<Pick<PlaceData, "name" | "category" | "notes" | "saved">>,
   ) {
     ready();
+    dropOpened();
     const target = new URL(record.url);
     if (
       target.href !== record.url ||

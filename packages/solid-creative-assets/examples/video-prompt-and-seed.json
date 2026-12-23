@@ -1,0 +1,23 @@
+{
+  "kind": "video",
+  "asset": {
+    "name": "Fox run",
+    "contentUrl": "https://pod.example/creative/files/fox.mp4",
+    "encodingFormat": "video/mp4",
+    "width": 1280,
+    "height": 720,
+    "duration": "PT5.5S",
+    "keywords": [
+      "fox"
+    ]
+  },
+  "generation": {
+    "prompt": "a fox running",
+    "settings": [
+      {
+        "propertyID": "seed",
+        "value": "42"
+      }
+    ]
+  }
+}

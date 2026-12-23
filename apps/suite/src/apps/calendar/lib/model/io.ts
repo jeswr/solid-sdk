@@ -1,12 +1,14 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 import { fetchRdf, RdfFetchError } from "@jeswr/fetch-rdf";
 import { assertWithinPodScope, createPodScopedFetch } from "@jeswr/guarded-fetch";
 import { canonicalize, NS } from "@jeswr/suite-vocab";
 import type { DatasetCore } from "@rdfjs/types";
 import { ContainerDataset } from "@solid/object";
 import { DataFactory } from "n3";
+import { createConcurrentMapper } from "@/lib/parallel";
 import {
   buildCalendar,
   buildEvent,
@@ -33,9 +35,12 @@ function strongEtag(etag: string): string {
     throw new TypeError("A strong ETag is required");
   return etag;
 }
+/** Event documents read at the same time, across every calendar read through one `calendarIO`. */
+const READS_AT_ONCE = 12;
 /** Explicit scope + fetch; no authentication or ambient global fetch assumptions. */
 export function calendarIO(fetch: typeof globalThis.fetch, podRoot: string) {
   const scoped = createPodScopedFetch(podRoot, { fetch });
+  const concurrently = createConcurrentMapper(READS_AT_ONCE);
   function document(url: string): string {
     assertWithinPodScope(podRoot, url, { allowRoot: false });
     const u = new URL(url);
@@ -151,17 +156,28 @@ export function calendarIO(fetch: typeof globalThis.fetch, podRoot: string) {
       onUnreadable?: (url: string, error: unknown) => void,
     ): Promise<StoredItem<CalendarEvent>[]> {
       const events: StoredItem<CalendarEvent>[] = [];
-      for (const url of await listResources(containerUrl)) {
+      const reads = await concurrently(await listResources(containerUrl), async (url) => {
         // One event that fails validation must not hide the rest of the range. Network, scope
         // and RDF syntax errors still propagate.
-        const item = await load(url, (target, dataset) => {
-          try {
-            return parseEvent(target, dataset);
-          } catch (error) {
-            onUnreadable?.(url, error);
-            return undefined;
-          }
-        });
+        const unreadable: unknown[] = [];
+        try {
+          const item = await load(url, (target, dataset) => {
+            try {
+              return parseEvent(target, dataset);
+            } catch (error) {
+              unreadable.push(error);
+              return undefined;
+            }
+          });
+          return { url, item, unreadable };
+        } catch (error) {
+          return { url, failed: { error }, unreadable };
+        }
+      });
+      // Taken in listing order, so what is reported does not depend on which answer came first.
+      for (const { url, item, failed, unreadable } of reads) {
+        if (failed) throw failed.error;
+        for (const error of unreadable) onUnreadable?.(url, error);
         if (item)
           for (const data of expandEvent(item.data, from, to, timeZone))
             events.push({ ...item, data });

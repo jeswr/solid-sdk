@@ -6,6 +6,7 @@ import { isRoleError, type RoleGrant, readGrants, setGrants } from "@jeswr/pod-a
 import { createTypeIndex, type TypeIndex } from "@jeswr/pod-type-index";
 import {
   createPodClient,
+  type Entry,
   type StorageClient,
   StorageError,
   type WriteResult,
@@ -124,6 +125,28 @@ function validator(etag: string | null): string {
   if (!etag || !/^"[^"\r\n]*"$/.test(etag))
     throw new PublicationError("Your pod did not return a safe version. Reload before saving.");
   return etag;
+}
+const READ_CONCURRENCY = 12;
+/** Bounded, in-order map. After a failure nothing new starts and the earliest failure is thrown. */
+async function mapBounded<T, U>(items: readonly T[], work: (item: T) => Promise<U>): Promise<U[]> {
+  const results: U[] = [];
+  const failures: { index: number; error: unknown }[] = [];
+  let next = 0;
+  await Promise.all(
+    Array.from({ length: Math.min(READ_CONCURRENCY, items.length) }, async () => {
+      while (next < items.length && !failures.length) {
+        const index = next++;
+        try {
+          results[index] = await work(items[index] as T);
+        } catch (error) {
+          failures.push({ index, error });
+        }
+      }
+    }),
+  );
+  const first = failures.sort((a, b) => a.index - b.index)[0];
+  if (first) throw first.error;
+  return results;
 }
 /** All reusable listing, source privacy, Type Index and static I/O stay in the SDK. */
 export function publishRepository(
@@ -358,23 +381,80 @@ export function publishRepository(
     if (!(error instanceof StorageError) || error.code !== "scope") throw error;
   }
   let indexWarned = false;
+  function sessionExpired(cause: unknown) {
+    return new PublicationError("Your pod session has expired. Reconnect to open Publish.", {
+      cause,
+    });
+  }
+  /** A container's members; `absent` answers when the container itself does not exist. */
+  async function members(url: string, absent: () => Promise<Entry[]>): Promise<Entry[]> {
+    const entries: Entry[] = [];
+    try {
+      for await (const entry of storage.listAll(url)) entries.push(entry);
+    } catch (error) {
+      if (missing(error) && !entries.length) return absent();
+      throw error;
+    }
+    return entries;
+  }
+  /** Read sources together, keeping their order. Missing ones are skipped, unusable ones reported. */
+  async function readAll<T>(
+    urls: readonly string[],
+    parse: typeof parseSite | typeof parsePage,
+  ): Promise<PublishListing<Stored<T>>> {
+    const items: Stored<T>[] = [];
+    const invalid: { url: string }[] = [];
+    const found = await mapBounded(urls, async (url) => {
+      try {
+        return await read<T>(url, parse);
+      } catch (error) {
+        if (missing(error)) return null;
+        if (error instanceof StorageError && error.code === "unauthenticated")
+          throw sessionExpired(error);
+        if (
+          error instanceof InvalidDocumentError ||
+          (error instanceof StorageError &&
+            ["not-rdf", "forbidden", "payload-too-large"].includes(error.code))
+        )
+          return "invalid";
+        throw error;
+      }
+    });
+    for (const [position, entry] of found.entries()) {
+      if (entry === "invalid") invalid.push({ url: urls[position] as string });
+      else if (entry) items.push(entry);
+    }
+    return { items, invalid };
+  }
+  /** The source folder's members; the first open creates the folder. */
+  async function sourceMembers(): Promise<Entry[]> {
+    return members(sourceRoot, async () => {
+      await initialise();
+      const entries: Entry[] = [];
+      for await (const entry of storage.listAll(sourceRoot)) entries.push(entry);
+      return entries;
+    });
+  }
   async function listSites(): Promise<PublishListing<StoredSite>> {
-    await initialise();
+    // Both only discover sites, so they are read together; a folder failure is reported first.
+    const [folder, discovered] = await Promise.allSettled([
+      sourceMembers(),
+      index?.find(SITE_CLASS),
+    ]);
+    if (folder.status === "rejected") throw folder.reason;
     const urls = new Set<string>();
-    for await (const entry of storage.listAll(sourceRoot)) {
+    for (const entry of folder.value) {
       if (entry.kind !== "container") continue;
       const key = entry.url.slice(sourceRoot.length, -1);
       if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(key) || key.length > 80) continue;
       urls.add(new URL("site.ttl", entry.url).href);
     }
     let hints: string[] = [];
-    try {
-      hints = (await index?.find(SITE_CLASS)) ?? [];
-    } catch (cause) {
+    if (discovered.status === "fulfilled") hints = discovered.value ?? [];
+    else {
+      const cause: unknown = discovered.reason;
       if (cause instanceof StorageError && cause.code === "unauthenticated")
-        throw new PublicationError("Your pod session has expired. Reconnect to open Publish.", {
-          cause,
-        });
+        throw sessionExpired(cause);
       // One notice per repository: every reload would otherwise repeat the same fallback toast.
       if (!indexWarned)
         onWarning(
@@ -391,27 +471,8 @@ export function publishRepository(
         /* Foreign models remain untouched. */
       }
     }
-    const result: StoredSite[] = [];
-    const invalid: { url: string }[] = [];
-    for (const url of urls) {
-      try {
-        result.push(await read<SiteData>(url, parseSite));
-      } catch (error) {
-        if (missing(error)) continue;
-        if (error instanceof StorageError && error.code === "unauthenticated")
-          throw new PublicationError("Your pod session has expired. Reconnect to open Publish.", {
-            cause: error,
-          });
-        if (
-          error instanceof InvalidDocumentError ||
-          (error instanceof StorageError &&
-            ["not-rdf", "forbidden", "payload-too-large"].includes(error.code))
-        )
-          invalid.push({ url });
-        else throw error;
-      }
-    }
-    return { items: result.sort((a, b) => a.data.name.localeCompare(b.data.name)), invalid };
+    const { items, invalid } = await readAll<SiteData>([...urls], parseSite);
+    return { items: items.sort((a, b) => a.data.name.localeCompare(b.data.name)), invalid };
   }
   async function listChanges(site: StoredSite): Promise<Set<string>> {
     const found = new Set<string>();
@@ -438,46 +499,42 @@ export function publishRepository(
   }
   async function listPages(site: StoredSite): Promise<PublishListing<StoredPage>> {
     siteKey(site);
-    const root = new URL("pages/", site.url).href;
-    try {
-      await storage.head(root);
-    } catch (error) {
-      if (missing(error)) return { items: [], invalid: [] };
-      throw error;
-    }
-    const result: StoredPage[] = [];
-    const invalid: { url: string }[] = [];
-    const edited = await listChanges(site);
-    for await (const entry of storage.listAll(root)) {
+    const urls: string[] = [];
+    for (const entry of await members(new URL("pages/", site.url).href, async () => [])) {
       if (entry.kind !== "resource" || !/\/[-a-z0-9]+\.ttl$/.test(entry.url)) continue;
-      const candidate = { url: entry.url } as StoredPage;
-      pageScope(site, candidate);
+      pageScope(site, { url: entry.url } as StoredPage);
+      urls.push(entry.url);
+    }
+    const [{ items: stored, invalid }, edited] = await Promise.all([
+      readAll<PageData>(urls, parsePage),
+      listChanges(site),
+    ]);
+    const items: StoredPage[] = [];
+    const withChanges = await mapBounded(stored, async (page): Promise<StoredPage | null> => {
+      const url = changesUrl(site, page);
+      if (page.data.status !== "published" || !edited.has(url)) return page;
       try {
-        const page: StoredPage = await read<PageData>(entry.url, parsePage);
-        const url = changesUrl(site, page);
-        if (page.data.status === "published" && edited.has(url)) {
-          const changes = await readChanges(url);
-          // Older edits are already published; only their clean-up was interrupted.
-          if (changes && changes.data.modified > page.data.modified) page.changes = changes;
-        }
-        result.push(page);
+        const changes = await readChanges(url);
+        // Older edits are already published; only their clean-up was interrupted.
+        return changes && changes.data.modified > page.data.modified ? { ...page, changes } : page;
       } catch (error) {
-        if (missing(error)) continue;
+        if (missing(error)) return page;
         if (error instanceof StorageError && error.code === "unauthenticated")
-          throw new PublicationError("Your pod session has expired. Reconnect to open Publish.", {
-            cause: error,
-          });
+          throw sessionExpired(error);
         if (
-          error instanceof InvalidDocumentError ||
-          (error instanceof StorageError &&
-            ["not-rdf", "forbidden", "payload-too-large"].includes(error.code))
+          error instanceof StorageError &&
+          ["not-rdf", "forbidden", "payload-too-large"].includes(error.code)
         )
-          invalid.push({ url: entry.url });
-        else throw error;
+          return null;
+        throw error;
       }
+    });
+    for (const [position, page] of withChanges.entries()) {
+      if (page) items.push(page);
+      else invalid.push({ url: (stored[position] as StoredPage).url });
     }
     return {
-      items: result.sort(
+      items: items.sort(
         (a, b) => a.data.position - b.data.position || a.data.slug.localeCompare(b.data.slug),
       ),
       invalid,

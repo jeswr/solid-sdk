@@ -110,6 +110,15 @@ describe("Google Photos read-only source", () => {
       groups: [],
     });
   });
+  it("raises a failed import listing only after the user's own photos were read", async () => {
+    const { io, requests } = await setup();
+    const googlePhotos = {
+      ...(io.googlePhotos as NonNullable<typeof io.googlePhotos>),
+      listPhotos: () => Promise.reject(new Error("import unavailable")),
+    };
+    await expect(listLibrary({ ...io, googlePhotos })).rejects.toThrow("import unavailable");
+    expect(requests.map(({ url }) => url)).toContain(`${io.root}items/`);
+  });
   it.each([
     SOURCE,
     DOCUMENT,

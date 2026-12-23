@@ -1,10 +1,12 @@
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import type { TripsRegistration, TripsStore } from "@jeswr/solid-trips";
 import { Button } from "@jeswr/suite-ui";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
-type Store = Pick<TripsStore, "registration" | "sharedFolders" | "retryRegistration">;
+type Store = Pick<TripsStore, "registration" | "sharedFolders" | "retryRegistration"> &
+  Partial<Pick<TripsStore, "registered">>;
 
 /**
  * What the store knows about its own folders: a folder that is shared (so private writes refuse
@@ -15,6 +17,16 @@ export function StorageNotice({ store }: { store: Store }) {
   const [registration, setRegistration] = useState<TripsRegistration>(store.registration);
   const [retrying, setRetrying] = useState(false);
   const [retryFailed, setRetryFailed] = useState(false);
+  // Trips opens before its registration finishes.
+  useEffect(() => {
+    let live = true;
+    void store.registered?.then((outcome) => {
+      if (live) setRegistration(outcome);
+    });
+    return () => {
+      live = false;
+    };
+  }, [store]);
   // Read on every render: each load refreshes the store's view of its folders.
   const shared = store.sharedFolders;
   const unregistered =

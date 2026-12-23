@@ -3,7 +3,14 @@
 // AUTHORED-BY Claude Opus 5.5
 "use client";
 import { assertWithinPodScope } from "@jeswr/guarded-fetch";
-import { Button, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@jeswr/suite-ui";
+import {
+  Button,
+  IconButton,
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from "@jeswr/suite-ui";
 import { MessageSquarePlus, MessageSquareText, RefreshCw, X } from "lucide-react";
 import {
   type ReactNode,
@@ -32,28 +39,15 @@ import type { SheetEngine } from "../lib/contract";
 /** How long the grid waits for its comments before it opens for editing without them. */
 export const COMMENTS_WAIT_MS = 15_000;
 
-function CommentHint({
-  reason,
-  focusable = true,
-  children,
-}: {
-  reason: string;
-  /** False when the button inside is always enabled, so it takes focus itself. */
-  focusable?: boolean;
-  children: ReactNode;
-}) {
+function CommentHint({ reason, children }: { reason: string; children: ReactNode }) {
   return (
     <TooltipProvider>
       <Tooltip>
         <TooltipTrigger asChild>
-          {focusable ? (
-            // biome-ignore lint/a11y/noNoninteractiveTabindex: exposes the disabled button's reason to keyboard users
-            <span tabIndex={0} title={reason}>
-              {children}
-            </span>
-          ) : (
-            <span>{children}</span>
-          )}
+          {/* biome-ignore lint/a11y/noNoninteractiveTabindex: exposes the disabled button's reason to keyboard users */}
+          <span tabIndex={0} title={reason}>
+            {children}
+          </span>
         </TooltipTrigger>
         <TooltipContent>{reason}</TooltipContent>
       </Tooltip>
@@ -360,37 +354,32 @@ export function CellComments({
         ? "Reconnect to comment."
         : undefined
       : reason);
+  const blocked = reason ?? (selection ? undefined : "Select a cell first.");
+  const add = (
+    <IconButton
+      label="Comment"
+      variant="ghost"
+      disabled={busy || !!blocked}
+      // While it can't be used, the hint around it takes the pointer and the focus.
+      {...(blocked && { tabIndex: -1, style: { pointerEvents: "none" as const } })}
+      onClick={() => start("add")}
+    >
+      <MessageSquarePlus />
+    </IconButton>
+  );
   const tools = (
     <div className="sht-comment-buttons" role="toolbar" aria-label="Cell comments">
-      <CommentHint
-        reason={
-          reason ??
-          (!selection ? "Select a cell first." : "Comment on the selected cell (Ctrl+Alt+M)")
-        }
+      {blocked ? <CommentHint reason={blocked}>{add}</CommentHint> : add}
+      <IconButton
+        ref={toggle}
+        label={`Comments (${count} on this sheet)`}
+        variant="ghost"
+        aria-expanded={open}
+        data-count={count || undefined}
+        onClick={() => setOpen(!open)}
       >
-        <Button
-          variant="ghost"
-          size="icon"
-          disabled={busy || !!reason || !selection}
-          onClick={() => start("add")}
-        >
-          <MessageSquarePlus aria-hidden="true" />
-          <span className="sr-only">Comment</span>
-        </Button>
-      </CommentHint>
-      <CommentHint reason="Show comments" focusable={false}>
-        <Button
-          ref={toggle}
-          variant="ghost"
-          size="icon"
-          aria-expanded={open}
-          data-count={count || undefined}
-          onClick={() => setOpen(!open)}
-        >
-          <MessageSquareText aria-hidden="true" />
-          <span className="sr-only">Comments ({count} on this sheet)</span>
-        </Button>
-      </CommentHint>
+        <MessageSquareText />
+      </IconButton>
     </div>
   );
   return (
@@ -400,22 +389,25 @@ export function CellComments({
         <section className="sht-panel sht-comments" aria-label="Comments">
           <div className="sht-panel-heading">
             <h2>Comments</h2>
-            <Button variant="ghost" size="icon" disabled={busy} onClick={() => void run()}>
-              <RefreshCw aria-hidden="true" />
-              <span className="sr-only">{error && !loaded ? "Retry" : "Refresh comments"}</span>
-            </Button>
-            <Button
+            <IconButton
+              label={error && !loaded ? "Retry" : "Refresh comments"}
               variant="ghost"
-              size="icon"
+              disabled={busy}
+              onClick={() => void run()}
+            >
+              <RefreshCw />
+            </IconButton>
+            <IconButton
+              label="Close comments"
+              variant="ghost"
               onClick={() => {
                 setOpen(false);
                 if (!busy) setComposer(undefined);
                 toggle.current?.focus();
               }}
             >
-              <X aria-hidden="true" />
-              <span className="sr-only">Close comments</span>
-            </Button>
+              <X />
+            </IconButton>
           </div>
           {sent && <p role="status">Comment sent.</p>}
           {error && <p role="alert">{error}</p>}

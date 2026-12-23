@@ -8,6 +8,7 @@ import { type ReactNode, Suspense } from "react";
 import { useRoutePathname } from "@/lib/route-params";
 import { PodSessionProvider, usePodSessionState } from "@/lib/session/pod-session";
 import { AppFrame, AppSessionGuard } from "@/shell/app-frame";
+import { leavingNeedsWarning } from "@/shell/lib/leave-warning";
 import { useConnectionState } from "@/shell/sync/offline-provider";
 import { FormsProvider, useForms } from "./forms-context";
 

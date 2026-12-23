@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
@@ -41,6 +42,12 @@ function store(pod: Pod, extra = {}) {
 }
 afterEach(() => vi.restoreAllMocks());
 
+/** An Inbox whose creator never recorded that it finished, so opening it must adopt it. */
+async function unfinish(pod: Pod, url: string) {
+  const dataset = await pod.dataset(url);
+  node(`${url}#this`, dataset).clear(initializationState);
+  pod.seed(url, await serialize(dataset));
+}
 describe("project discovery and first use", () => {
   it.each([
     "create",
@@ -364,6 +371,7 @@ describe("project discovery and first use", () => {
     const pod = new Pod();
     const tasks = store(pod, { typeIndex: false });
     const inbox = await tasks.bootstrapInbox();
+    await unfinish(pod, inbox.url);
     let writes = 0;
     let conflicted = false;
     pod.intercept = async (request) => {
@@ -534,9 +542,10 @@ describe("project discovery and first use", () => {
     const tasks = store(pod, { typeIndex: false });
     const inbox = await tasks.bootstrapInbox();
     const container = inbox.tracker.stateStore as string;
+    await unfinish(pod, inbox.url);
     let reads = 0;
     pod.intercept = async (request) => {
-      if (request.method === "GET" && request.url === inbox.url && ++reads === 2) {
+      if (request.method === "GET" && request.url === inbox.url && ++reads === 3) {
         const dataset = await pod.dataset(inbox.url);
         const marker = node(inbox.tracker.id, dataset);
         marker.setText(initializationState, "cleanup");
@@ -554,6 +563,85 @@ describe("project discovery and first use", () => {
       pod.requests.some((request) => request.method === "DELETE" && request.url === container),
     ).toBe(true);
   });
+  it("reopens a finished Inbox without writing, and records that an adopted one is finished", async () => {
+    const pod = new Pod();
+    const inbox = await store(pod).bootstrapInbox();
+    const writes = pod.mutations().length;
+    const again = await store(pod).bootstrapInbox();
+    expect(again.etag).toBe(inbox.etag);
+    expect(again.tracker.title).toBe("Inbox");
+    expect(pod.mutations()).toHaveLength(writes);
+    await unfinish(pod, inbox.url);
+    await store(pod).bootstrapInbox();
+    const adopted = pod.mutations().length;
+    expect(adopted).toBeGreaterThan(writes);
+    await store(pod).bootstrapInbox();
+    expect(pod.mutations()).toHaveLength(adopted);
+  });
+  it.each([
+    "folder",
+    "registration",
+    "index",
+  ])("repairs a finished Inbox whose %s has gone", async (missing) => {
+    const pod = new Pod();
+    const inbox = await store(pod).bootstrapInbox();
+    const container = inbox.tracker.stateStore as string;
+    if (missing === "folder") pod.files.delete(container);
+    else if (missing === "registration") {
+      const dataset = await pod.dataset(indexUrl);
+      for (const quad of dataset.match(null, null, DataFactory.namedNode(container)))
+        dataset.delete(quad);
+      pod.seed(indexUrl, await serialize(dataset));
+    } else {
+      const preferences = `${storage}settings/prefs.ttl`;
+      const dataset = await pod.dataset(preferences);
+      node(webId, dataset).clear(`${NS.SOLID}privateTypeIndex`);
+      pod.seed(preferences, await serialize(dataset));
+    }
+    await store(pod).bootstrapInbox();
+    expect(pod.files.has(container)).toBe(true);
+    expect(
+      (await pod.dataset(indexUrl)).match(null, null, DataFactory.namedNode(container)).size,
+    ).toBe(1);
+  });
+  it("refuses to reopen a finished Inbox when the private Type Index is not private", async () => {
+    const pod = new Pod();
+    await store(pod).bootstrapInbox();
+    const writes = pod.mutations().length;
+    await expect(
+      store(pod, { ensurePrivateIndexAccess: async () => false }).bootstrapInbox(),
+    ).rejects.toMatchObject({ status: 403, url: indexUrl });
+    await expect(
+      store(pod, { ensurePrivateIndexAccess: undefined }).bootstrapInbox(),
+    ).rejects.toThrow("access verifier");
+    expect(pod.mutations()).toHaveLength(writes);
+  });
+  it("drops its own unfinished cleanup when someone else has finished the Inbox", async () => {
+    const pod = new Pod();
+    const url = `${projects}inbox.ttl`;
+    const tasks = store(pod, { typeIndex: false });
+    pod.intercept = async (request) =>
+      request.url === `${projects}inbox/` && request.method === "PUT"
+        ? new Response(null, { status: 500 })
+        : request.method === "DELETE"
+          ? new Response(null, { status: 503 })
+          : undefined;
+    await expect(tasks.bootstrapInbox()).rejects.toThrow();
+    pod.intercept = undefined;
+    await store(pod, { typeIndex: false }).bootstrapInbox();
+    expect((await tasks.bootstrapInbox()).url).toBe(url);
+    expect(pod.files.has(url)).toBe(true);
+    const writes = pod.mutations().length;
+    await tasks.bootstrapInbox();
+    expect(pod.mutations()).toHaveLength(writes);
+  });
+  it("fails to list projects when the Type Index cannot be read", async () => {
+    const pod = new Pod();
+    await store(pod).bootstrapInbox();
+    pod.intercept = async (request) =>
+      request.url === indexUrl ? new Response(null, { status: 500 }) : undefined;
+    await expect(store(pod).listProjects()).rejects.toMatchObject({ status: 500 });
+  });
   it("adopts an existing Inbox without a modification timestamp", async () => {
     const pod = new Pod();
     const url = `${projects}inbox.ttl`;
@@ -562,6 +650,7 @@ describe("project discovery and first use", () => {
     const dataset = await pod.dataset(url);
     node(`${url}#this`, dataset).clear(`${NS.DCT}modified`);
     pod.seed(url, await serialize(dataset));
+    await unfinish(pod, url);
     expect((await tasks.bootstrapInbox()).tracker.modified).toEqual(new Date(now.getTime() + 1));
   });
   it("creates and adopts projects when all successful PUTs omit ETags", async () => {

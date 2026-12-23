@@ -1,0 +1,140 @@
+@prefix dcterms: <http://purl.org/dc/terms/> .
+@prefix environmentsh: <https://jeswr.org/ns/profiles/environment/shapes#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix schema: <https://schema.org/> .
+@prefix sh: <http://www.w3.org/ns/shacl#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+#################################################################
+### Ontology
+#################################################################
+
+<https://jeswr.org/ns/profiles/environment/shapes> a owl:Ontology ;
+    rdfs:label "SHACL shapes derived from Indoor air readings"@en ;
+    dcterms:source <https://jeswr.org/ns/profiles/environment/0.1.0> .
+
+#################################################################
+### Shapes
+#################################################################
+
+environmentsh:FeatureOfInterestShape a sh:NodeShape ;
+    sh:codeIdentifier "FeatureOfInterest" ;
+    sh:name "Feature of interest"@en ;
+    sh:property [ sh:codeIdentifier "label" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:minCount 1 ;
+            sh:minLength 1 ;
+            sh:path rdfs:label ;
+            sh:pattern "^([\\s\\S]*\\S[\\s\\S]*)$" ] ;
+    sh:targetClass <http://www.w3.org/ns/sosa/FeatureOfInterest> .
+
+environmentsh:ObservationShape a sh:NodeShape ;
+    sh:codeIdentifier "Observation" ;
+    sh:name "Observation"@en ;
+    sh:property [ sh:class <http://qudt.org/schema/qudt/QuantityValue> ;
+            sh:codeIdentifier "hasResult" ;
+            sh:maxCount 1 ;
+            sh:minCount 1 ;
+            sh:path <http://www.w3.org/ns/sosa/hasResult> ] ,
+        [ sh:codeIdentifier "hasFeatureOfInterest" ;
+            sh:maxCount 1 ;
+            sh:minCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path <http://www.w3.org/ns/sosa/hasFeatureOfInterest> ] ,
+        [ sh:codeIdentifier "madeBySensor" ;
+            sh:maxCount 1 ;
+            sh:minCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path <http://www.w3.org/ns/sosa/madeBySensor> ] ,
+        [ sh:codeIdentifier "observedProperty" ;
+            sh:in (
+                    <https://jeswr.org/ns/sectors/environment#AirQualityIndex>
+                    <https://jeswr.org/ns/sectors/environment#AirTemperature>
+                    <https://jeswr.org/ns/sectors/environment#CO2Concentration>
+                    <https://jeswr.org/ns/sectors/environment#FanSpeedLevel>
+                    <https://jeswr.org/ns/sectors/environment#FilterLifeRemaining>
+                    <https://jeswr.org/ns/sectors/environment#PM10MassConcentration>
+                    <https://jeswr.org/ns/sectors/environment#PM2_5MassConcentration>
+                    <https://jeswr.org/ns/sectors/environment#RelativeHumidity>
+                    <https://jeswr.org/ns/sectors/environment#VOCIndex>
+                ) ;
+            sh:maxCount 1 ;
+            sh:minCount 1 ;
+            sh:path <http://www.w3.org/ns/sosa/observedProperty> ] ,
+        [ sh:codeIdentifier "resultTime" ;
+            sh:maxCount 1 ;
+            sh:minCount 1 ;
+            sh:or ( [ sh:datatype xsd:dateTime ] [ sh:datatype xsd:dateTimeStamp ] ) ;
+            sh:path <http://www.w3.org/ns/sosa/resultTime> ] ;
+    sh:targetClass <http://www.w3.org/ns/sosa/Observation> .
+
+environmentsh:PlatformShape a sh:NodeShape ;
+    sh:codeIdentifier "Platform" ;
+    sh:name "Platform"@en ;
+    sh:property [ sh:codeIdentifier "label" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path rdfs:label ] ;
+    sh:targetClass <http://www.w3.org/ns/sosa/Platform> .
+
+environmentsh:QuantityValueShape a sh:NodeShape ;
+    sh:codeIdentifier "QuantityValue" ;
+    sh:name "Quantity value"@en ;
+    sh:property [ sh:codeIdentifier "numericValue" ;
+            sh:maxCount 1 ;
+            sh:minCount 1 ;
+            sh:or (
+                    [ sh:datatype xsd:decimal ]
+                    [ sh:datatype xsd:integer ]
+                    [ sh:datatype xsd:nonPositiveInteger ]
+                    [ sh:datatype xsd:negativeInteger ]
+                    [ sh:datatype xsd:long ]
+                    [ sh:datatype xsd:int ]
+                    [ sh:datatype xsd:short ]
+                    [ sh:datatype xsd:byte ]
+                    [ sh:datatype xsd:nonNegativeInteger ]
+                    [ sh:datatype xsd:unsignedLong ]
+                    [ sh:datatype xsd:unsignedInt ]
+                    [ sh:datatype xsd:unsignedShort ]
+                    [ sh:datatype xsd:unsignedByte ]
+                    [ sh:datatype xsd:positiveInteger ]
+                ) ;
+            sh:path <http://qudt.org/schema/qudt/numericValue> ] ,
+        [ sh:codeIdentifier "unit" ;
+            sh:in (
+                    <http://qudt.org/vocab/unit/DEG_C>
+                    <http://qudt.org/vocab/unit/MicroGM-PER-M3>
+                    <http://qudt.org/vocab/unit/PERCENT>
+                    <http://qudt.org/vocab/unit/PPM>
+                    <http://qudt.org/vocab/unit/UNITLESS>
+                ) ;
+            sh:maxCount 1 ;
+            sh:minCount 1 ;
+            sh:path <http://qudt.org/schema/qudt/unit> ] ;
+    sh:targetClass <http://qudt.org/schema/qudt/QuantityValue> .
+
+environmentsh:SensorShape a sh:NodeShape ;
+    sh:codeIdentifier "Sensor" ;
+    sh:name "Sensor"@en ;
+    sh:property [ sh:class <http://www.w3.org/ns/sosa/Platform> ;
+            sh:codeIdentifier "isHostedBy" ;
+            sh:maxCount 1 ;
+            sh:path <http://www.w3.org/ns/sosa/isHostedBy> ] ,
+        [ sh:codeIdentifier "label" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:minCount 1 ;
+            sh:minLength 1 ;
+            sh:path rdfs:label ;
+            sh:pattern "^([\\s\\S]*\\S[\\s\\S]*)$" ] ,
+        [ sh:codeIdentifier "manufacturer" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path schema:manufacturer ] ,
+        [ sh:codeIdentifier "model" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path schema:model ] ;
+    sh:targetClass <http://www.w3.org/ns/sosa/Sensor> .

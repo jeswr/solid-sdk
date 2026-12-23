@@ -11,6 +11,10 @@ import {
   type StoredSite,
 } from "@jeswr/solid-publish";
 import { StorageError } from "@jeswr/storage-client";
+import { mapConcurrent } from "@/lib/parallel";
+
+/** Each site's pages are themselves read a dozen at a time. */
+const SITE_CONCURRENCY = 4;
 
 export interface PublishData {
   sites: StoredSite[];
@@ -96,9 +100,13 @@ export function createPublishWorkspace(
       const { items: sites, invalid: siteInvalid } = await repository.listSites();
       const invalid = [...siteInvalid];
       const pages: PublishData["pages"] = {};
-      for (const value of sites) {
-        const listing = await repository.listPages(value);
-        pages[value.url] = listing.items;
+      const listings = await mapConcurrent(
+        sites,
+        async (value) => ({ url: value.url, listing: await repository.listPages(value) }),
+        SITE_CONCURRENCY,
+      );
+      for (const { url, listing } of listings) {
+        pages[url] = listing.items;
         invalid.push(...listing.invalid);
       }
       if (!active || version !== generation || pending.length) return;

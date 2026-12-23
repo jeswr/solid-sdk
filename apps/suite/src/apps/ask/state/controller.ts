@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 import {
   type AnswerModel,
   buildGroundedPrompt,
@@ -18,13 +19,16 @@ interface ModelPlan {
   prompt: GroundedPrompt;
 }
 export interface AskState {
-  status: "idle" | "consent" | "answering" | "answered" | "empty" | "error";
+  /** `preparing`: asked before the search index was ready; it is answered once it is. */
+  status: "idle" | "preparing" | "consent" | "answering" | "answered" | "empty" | "error";
   question: string;
   passages: AskPassage[];
   answer: GroundedAnswer | null;
   recent: string[];
   error: AskErrorCode | null;
   method: "extractive" | "model";
+  /** What can be searched; undefined while the pod is still being read. */
+  retrieval: AskRetrieval | undefined;
 }
 
 /**
@@ -41,6 +45,7 @@ export class AskController {
     recent: [],
     error: null,
     method: "extractive",
+    retrieval: undefined,
   };
   #listeners = new Set<() => void>();
   #consented = false;
@@ -48,11 +53,26 @@ export class AskController {
   #plan: ModelPlan | undefined;
   #disposed = false;
   #request = new AbortController();
+  /** The question asked while the pod was still being read. */
+  #waiting: { scope: AppSlug | undefined; noAi: boolean; online: boolean } | undefined;
   constructor(
-    readonly retrieval: AskRetrieval,
+    retrieval: AskRetrieval | undefined,
     readonly model: AnswerModel | undefined,
     readonly demo: boolean,
-  ) {}
+  ) {
+    this.#state.retrieval = retrieval;
+  }
+  /** Hand over the finished search index, and answer the question that was waiting for it. */
+  async ready(retrieval: AskRetrieval): Promise<void> {
+    if (this.#disposed) {
+      retrieval.dispose();
+      return;
+    }
+    this.#set({ retrieval });
+    const waiting = this.#waiting;
+    this.#waiting = undefined;
+    if (waiting) await this.ask(this.#state.question, waiting.scope, waiting.noAi, waiting.online);
+  }
   getSnapshot = () => this.#state;
   subscribe = (listener: () => void) => {
     this.#listeners.add(listener);
@@ -76,7 +96,13 @@ export class AskController {
     this.#request.abort();
     this.#request = new AbortController();
     const recent = [q, ...this.#state.recent.filter((entry) => entry !== q)].slice(0, 8);
-    let passages = this.retrieval.retrieve(q, scope);
+    const { retrieval } = this.#state;
+    if (!retrieval) {
+      this.#waiting = { scope, noAi, online };
+      this.#set({ status: "preparing", question: q, recent });
+      return;
+    }
+    let passages = retrieval.retrieve(q, scope);
     const model = noAi || this.demo || !online ? undefined : this.model;
     let plan: ModelPlan | undefined;
     if (model && passages.length) {
@@ -152,7 +178,7 @@ export class AskController {
   dispose() {
     this.#disposed = true;
     this.#request.abort();
-    this.retrieval.dispose();
+    this.#state.retrieval?.dispose();
     this.#listeners.clear();
   }
 }

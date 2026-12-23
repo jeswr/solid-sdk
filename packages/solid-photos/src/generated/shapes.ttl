@@ -7,390 +7,390 @@
 @prefix shapes: <https://jeswr.org/ns/photos/shapes#>.
 @prefix xsd: <http://www.w3.org/2001/XMLSchema#>.
 
-shapes:0261d50c382531b923a6aa9f05797cdcba44c5e1bc3aa1a924ee2f6a3f50ea18-VideoObject-lensModel sh:datatype xsd:string;
-    sh:maxCount 1;
-    sh:name "exifLensModel";
-    sh:path exif:lensModel;
-    sh:severity sh:Info.
-shapes:03e46d1b9d2e87d7bc15a6600dccc83a467d18587f21617cc8ab38bb36d98589-Photograph-exposureTime sh:datatype xsd:double;
-    sh:maxCount 1;
-    sh:name "exifExposureTime";
-    sh:path exif:exposureTime;
-    sh:severity sh:Info.
-shapes:04bce0a9120240a5acce268763cf8155a1bc9ae4c890c45458b69da3de739e1f-VideoObject-dateCreated sh:datatype xsd:dateTime;
-    sh:maxCount 1;
-    sh:name "dateCreated";
-    sh:path schema:dateCreated;
-    sh:severity sh:Info.
-shapes:067cdfb371d23456e6eb9d4fbd24be549eb57b7ee3f24074d131291dad8dc565-ImageObject-keywords sh:datatype xsd:string;
-    sh:name "keywords";
-    sh:path schema:keywords;
-    sh:severity sh:Info.
-shapes:077e8ffc17273ae75535bef5a69c407a6cdb4ade46f453a60093ae7e4be05b2b-Point-long sh:datatype xsd:double;
-    sh:maxCount 1;
-    sh:name "long";
-    sh:path geo:long;
-    sh:severity sh:Info.
-shapes:086415ff55e0c26b18a531e7d7d7d69f208cc483e63d6800035b2f672a8c638d-PointShape a sh:NodeShape;
-    sh:property shapes:077e8ffc17273ae75535bef5a69c407a6cdb4ade46f453a60093ae7e4be05b2b-Point-long, shapes:52b1b56e0246137c6bc86d1eb7a0452aed3395f96c0c20896d0cd44369ac77e9-Point-lat;
-    sh:targetClass geo:Point.
-shapes:0c16aa6c55d498587219a22f69c8a91461982d996cada47f952b49080d8bbca9-ImageObject-duration sh:datatype xsd:duration;
-    sh:maxCount 1;
-    sh:name "duration";
-    sh:path schema:duration;
-    sh:severity sh:Info.
-shapes:0c95813a23f39d93b5794ee42547045f53a639a6ac7c92b39943ffdd6af8d342-VideoObject-exposureTime sh:datatype xsd:double;
-    sh:maxCount 1;
-    sh:name "exifExposureTime";
-    sh:path exif:exposureTime;
-    sh:severity sh:Info.
-shapes:0ce02f84ac1a1dea34c7c7735f2250b74913df8c2ad0c26f589ce32d407ddd5d-Photograph-name sh:datatype xsd:string;
-    sh:maxCount 1;
-    sh:name "name";
-    sh:path schema:name;
-    sh:severity sh:Info.
-shapes:1137a858f0dbcbf707161614c352f0d7bfc3f48d7564a4d59609310cedfb60ae-VideoObject-focalLength sh:datatype xsd:double;
-    sh:maxCount 1;
-    sh:name "exifFocalLength";
-    sh:path exif:focalLength;
-    sh:severity sh:Info.
-shapes:147705157857326b12b4704f46d667a83cdf82208f7a270939583d43c55badf5-EntityShape a sh:NodeShape;
-    sh:property shapes:49a3ef5ea66d76ac7975817bccfed6ab916e4a210ca2400973c2b08a34b71bb8-Entity-creativeWorkStatus, shapes:669896c54bb75fd177f73bb1502f2b2ac68ddf775133258ae835ba5cb6131bf7-Entity-invalidatedAtTime, shapes:9e4eae4aa63462e86d29dfa28c97fb33679e3d5c9c775ccb0b7452891d1948d4-Entity-wasDerivedFrom, shapes:d0abc8a5307dde4a118d5a68476cb0166d076db021e03c211661b8cfc213f16b-Entity-wasAttributedTo, shapes:d4c719f8ac9f956f63cecbd39413ed5135fd2c170675700cb32fb0d186405a52-Entity-wasGeneratedBy;
-    sh:targetClass prov:Entity.
-shapes:161e67f54a978fce3ab1fe9bb1dfce3675c790e5be40ab728584a6c1046a2c7d-ImageGallery-hasPart sh:name "legacyMembers";
+shapes:082e335ad5ca5bb385761bc1dda08df0868c2f1ee9fc9ac8c4fa8e29cda4c59d-VideoObject-wasGeneratedBy sh:maxCount 1;
+    sh:name "restoreActivity";
     sh:nodeKind sh:IRI;
-    sh:path schema:hasPart;
+    sh:path prov:wasGeneratedBy;
     sh:severity sh:Info.
-shapes:1a6e80d8fe2eee81073075408cdf35db01e4ec169ee669456fab91068426cc77-Photograph-description sh:datatype xsd:string;
-    sh:maxCount 1;
-    sh:name "description";
-    sh:path schema:description;
-    sh:severity sh:Info.
-shapes:1dd3485ec50f8151b1dc75699e72784a5004e68a2c1e1dbcbde9fc37d3f58ceb-VideoObject-description sh:datatype xsd:string;
-    sh:maxCount 1;
-    sh:name "description";
-    sh:path schema:description;
-    sh:severity sh:Info.
-shapes:1edfbc5d9b4dacc5c7611f2397656eb3627de0c4938fd206712d9cbb4ff3c755-VideoObject-thumbnailUrl sh:maxCount 1;
-    sh:name "thumbnailUrl";
+shapes:08be992cc09826dc512ce3a6adaf8566db73ac6c867af2fd95f8facae5879f94-Entity-wasGeneratedBy sh:maxCount 1;
+    sh:name "restoreActivity";
     sh:nodeKind sh:IRI;
-    sh:path schema:thumbnailUrl;
+    sh:path prov:wasGeneratedBy;
     sh:severity sh:Info.
-shapes:245da17843bf84545378a8791b4c5e198327f92005b684898bb545424c30332f-ImageGallery-image sh:maxCount 1;
-    sh:name "coverUrl";
-    sh:nodeKind sh:IRI;
-    sh:path schema:image;
-    sh:severity sh:Info.
-shapes:26c29f291c0da52939f93f830dc10191e68f8d3112670e2114d9d14b482303f2-ListItem-item sh:maxCount 1;
-    sh:name "item";
-    sh:nodeKind sh:IRI;
-    sh:path schema:item;
-    sh:severity sh:Info.
-shapes:27a8b2c3c08fdab21f0473834de8655e3d0675128fc11d6926908c7c4e0f77fd-ImageObject-name sh:datatype xsd:string;
-    sh:maxCount 1;
-    sh:name "name";
-    sh:path schema:name;
-    sh:severity sh:Info.
-shapes:290bb80d440bd553ff7b0d9c63768724f294b2f448a8d9f19908301e038773ad-ImageObjectShape a sh:NodeShape;
-    sh:property shapes:067cdfb371d23456e6eb9d4fbd24be549eb57b7ee3f24074d131291dad8dc565-ImageObject-keywords, shapes:0c16aa6c55d498587219a22f69c8a91461982d996cada47f952b49080d8bbca9-ImageObject-duration, shapes:27a8b2c3c08fdab21f0473834de8655e3d0675128fc11d6926908c7c4e0f77fd-ImageObject-name, shapes:322e169a671fb63934c3d67fe5c384efda7f0604c3ea59e5e59bb2bc51055f11-ImageObject-description, shapes:33e7013dde61ea6925d34e1ea55150f5ffc9859f52091611cc4f0b04897fb7f8-ImageObject-contentUrl, shapes:34fd043fef3336285f4a2313cd01fd177b05b55a1a08b39cdc1814b04fe80daa-ImageObject-fNumber, shapes:81da33b9ec5eea09bc4007cf9e851743ca653aff7c3376966f70727489237775-ImageObject-thumbnailUrl, shapes:885547a4f0aebcab555c7b7260f667b221dc9070899958fa2e170f0184424015-ImageObject-focalLength, shapes:96aee9b41264ef97e147d83f50cf4dca9ba7dd72e8f472e9e0de014536830ce8-ImageObject-model, shapes:96ffc73db2d353073abd04af32485b02656e6c6cbb2aaa3d5666c5e1f0bd9be1-ImageObject-make, shapes:99e1b7f4a64d6a65453fd34ee5ca9bb4debd88ce2ee0b29268eb345b7bc32b39-ImageObject-wasGeneratedBy, shapes:a7c72e664da1d1936fed748c21c4c91250f4a38f26c93010dd861b120c3073f3-ImageObject-modified, shapes:ad6f4c53899c7a40e459d7c813798ad0113df2b7cb78fa4b182095b1672f25e7-ImageObject-exposureTime, shapes:b4e6dc45bc31b74ae4395d4a8a51cb3edd6d96d9662d4097127c441fa6da7279-ImageObject-isoSpeedRatings, shapes:b618daa726e0a610a5c4fd19545be0bcef94f57ab66ec96388e8558ccaa3e6cc-ImageObject-dateCreated, shapes:c24c580d0ff99ed366c4d0864c5b62c123aaafdcdd889ad7d2d98c8f4267c7fa-ImageObject-created, shapes:c602d11f4b69cc01e30910162d08a202f68a04ff8438b33b56919812d671d8f6-ImageObject-width, shapes:cbf71460d90c7f294c5d60ac2fcb9e0e9478f5eae883303604f732d72835f933-ImageObject-lensModel, shapes:d948a84afd9d477e38fafc0e718a79752cd8a47efac52f69e44b53cf266d6310-ImageObject-height, shapes:eb8ca2c4d9c84893be18a5d8eb86ec99a45a841f1c20d4337ff81f632280af5d-ImageObject-orientation;
-    sh:targetClass schema:ImageObject.
-shapes:2934f4a7843b77fac80fb3f45ec0086b81e8288efb990c57e3408223021913e2-Photograph-width sh:datatype xsd:integer;
-    sh:maxCount 1;
-    sh:name "width";
-    sh:path schema:width;
-    sh:severity sh:Info.
-shapes:30afe0ed6acc64ccaf36c6cc7a3bf9e939f28399e52fdc497238597b1baf3cfb-VideoObject-model sh:datatype xsd:string;
-    sh:maxCount 1;
-    sh:name "exifModel";
-    sh:path exif:model;
-    sh:severity sh:Info.
-shapes:322e169a671fb63934c3d67fe5c384efda7f0604c3ea59e5e59bb2bc51055f11-ImageObject-description sh:datatype xsd:string;
-    sh:maxCount 1;
-    sh:name "description";
-    sh:path schema:description;
-    sh:severity sh:Info.
-shapes:32bbb088ad6472b7397af6e80758b6592c388726930fe8b5dc6854b5619c6d2b-Photograph-height sh:datatype xsd:integer;
+shapes:125ed016a82cb78363d8c75332649ff4c68fffc11460d84c9d6bbd056dee2e1b-VideoObject-height sh:datatype xsd:integer;
     sh:maxCount 1;
     sh:name "height";
     sh:path schema:height;
     sh:severity sh:Info.
-shapes:335ad1762e836b4de58c488d52d2c0a4cb21dcf4d125fa2967954e711c57ed67-ImageGallery-dateCreated sh:datatype xsd:dateTime;
+shapes:1394c8f2e0dbd81368d20095d70b58fe634abe11d21731af56d9747f4c8cc4d9-ImageObject-description sh:datatype xsd:string;
     sh:maxCount 1;
-    sh:name "dateCreated";
-    sh:path schema:dateCreated;
+    sh:name "description";
+    sh:path schema:description;
     sh:severity sh:Info.
-shapes:33e7013dde61ea6925d34e1ea55150f5ffc9859f52091611cc4f0b04897fb7f8-ImageObject-contentUrl sh:maxCount 1;
-    sh:name "contentUrl";
-    sh:nodeKind sh:IRI;
-    sh:path schema:contentUrl;
-    sh:severity sh:Info.
-shapes:34eeb0ca274bd7b873688b9fcec2a1a0bd6fc2ccbe579abb844920371e5cd545-ListItemShape a sh:NodeShape;
-    sh:property shapes:26c29f291c0da52939f93f830dc10191e68f8d3112670e2114d9d14b482303f2-ListItem-item, shapes:5b87727cebe124d76c6a76955384c773b43c267158104078eb2d01e81c89f6e6-ListItem-position;
-    sh:targetClass schema:ListItem.
-shapes:34fd043fef3336285f4a2313cd01fd177b05b55a1a08b39cdc1814b04fe80daa-ImageObject-fNumber sh:datatype xsd:double;
-    sh:maxCount 1;
-    sh:name "exifFNumber";
-    sh:path exif:fNumber;
-    sh:severity sh:Info.
-shapes:384541ae41ca6525534921fea209dfecde6ab5ad76e0d2d9a3e514ccd98dbab3-Photograph-created sh:datatype xsd:dateTime;
-    sh:maxCount 1;
-    sh:name "created";
-    sh:path dct:created;
-    sh:severity sh:Info.
-shapes:49a3ef5ea66d76ac7975817bccfed6ab916e4a210ca2400973c2b08a34b71bb8-Entity-creativeWorkStatus sh:datatype xsd:string;
-    sh:maxCount 1;
-    sh:name "state";
-    sh:path schema:creativeWorkStatus;
-    sh:severity sh:Info.
-shapes:4a73e598a5e28d6da63fb30222cd69b2466cf12f120faef6fa3bc5ffe43d7267-ImageGalleryShape a sh:NodeShape;
-    sh:property shapes:161e67f54a978fce3ab1fe9bb1dfce3675c790e5be40ab728584a6c1046a2c7d-ImageGallery-hasPart, shapes:245da17843bf84545378a8791b4c5e198327f92005b684898bb545424c30332f-ImageGallery-image, shapes:335ad1762e836b4de58c488d52d2c0a4cb21dcf4d125fa2967954e711c57ed67-ImageGallery-dateCreated, shapes:64615294178d7000b51bd1bc0967c540f8506acc451454626cf70d7c93f37e75-ImageGallery-name, shapes:a07e8b0374a9c0cf4ab174b59d38a95e883203d088ad6a505aa858d4dccf2581-ImageGallery-description;
-    sh:targetClass schema:ImageGallery.
-shapes:4b916f30ff34ee045023692d037cc19065a6e538991e5b62946076812ab977a8-Photograph-orientation sh:datatype xsd:integer;
+shapes:157d99999056b42f6ee7a65b5d1f757a524b5c29b91db624b1f11015e04291a9-VideoObject-orientation sh:datatype xsd:integer;
     sh:maxCount 1;
     sh:name "exifOrientation";
     sh:path exif:orientation;
     sh:severity sh:Info.
-shapes:50ee375e5e23477ecdd283bdf68f8b751bd594ad3a2d16926d05fab5710bff0a-Photograph-keywords sh:datatype xsd:string;
+shapes:23214f14d4c6114462900c2baaca6707a87dc79d794e4b289caebc818dde241e-Photograph-orientation sh:datatype xsd:integer;
+    sh:maxCount 1;
+    sh:name "exifOrientation";
+    sh:path exif:orientation;
+    sh:severity sh:Info.
+shapes:249a7a8ebb7ce48ad66c042fed18877c1922faa0b6e4383c18be624f23c3f1dd-VideoObject-isoSpeedRatings sh:datatype xsd:integer;
+    sh:maxCount 1;
+    sh:name "exifIso";
+    sh:path exif:isoSpeedRatings;
+    sh:severity sh:Info.
+shapes:26c3a28bdca8cb7d2e83f2fb8495c2f3771341a896349591efa920e8231e5737-ImageObject-name sh:datatype xsd:string;
+    sh:maxCount 1;
+    sh:name "name";
+    sh:path schema:name;
+    sh:severity sh:Info.
+shapes:2996b4bac654ae700d174d35ac044d6a595f81185029b128672c4e8646a1396d-ImageGallery-description sh:datatype xsd:string;
+    sh:maxCount 1;
+    sh:name "description";
+    sh:path schema:description;
+    sh:severity sh:Info.
+shapes:2ad9eb0c2d86ece1005bbdd16a8975f16acf7968a830810d7c04b59e922ce5ba-VideoObject-description sh:datatype xsd:string;
+    sh:maxCount 1;
+    sh:name "description";
+    sh:path schema:description;
+    sh:severity sh:Info.
+shapes:2b94543e2386b31d4a9c7e400a94c29cc8883de46a51750299301b7d59bde3ee-ImageObject-focalLength sh:datatype xsd:double;
+    sh:maxCount 1;
+    sh:name "exifFocalLength";
+    sh:path exif:focalLength;
+    sh:severity sh:Info.
+shapes:2c137572a07ab8e1922b4417479d514d1d5f73bf149ea3a8ff43277b055a81cf-VideoObject-modified sh:datatype xsd:dateTime;
+    sh:maxCount 1;
+    sh:name "modified";
+    sh:path dct:modified;
+    sh:severity sh:Info.
+shapes:2e48c806e0de3d045d4116e26b9a1296117db145741c47e77433ed09e256f9e9-VideoObject-keywords sh:datatype xsd:string;
     sh:name "keywords";
     sh:path schema:keywords;
     sh:severity sh:Info.
-shapes:52b1b56e0246137c6bc86d1eb7a0452aed3395f96c0c20896d0cd44369ac77e9-Point-lat sh:datatype xsd:double;
+shapes:2f3fdc88a464106af2df741442b389f78b666e28473396f71b9f8f6f975c6d5e-ImageObject-width sh:datatype xsd:integer;
     sh:maxCount 1;
-    sh:name "lat";
-    sh:path geo:lat;
+    sh:name "width";
+    sh:path schema:width;
     sh:severity sh:Info.
-shapes:58357b89291c9c70f2d87305cc51d49a29cfcfbc9d25568f2ff89f1544da78cb-Photograph-thumbnailUrl sh:maxCount 1;
-    sh:name "thumbnailUrl";
-    sh:nodeKind sh:IRI;
-    sh:path schema:thumbnailUrl;
-    sh:severity sh:Info.
-shapes:584ee70d76b45eaedb7a4b69c253aad1ac235be0e13bf6061b06ea0babae9ebb-Photograph-fNumber sh:datatype xsd:double;
-    sh:maxCount 1;
-    sh:name "exifFNumber";
-    sh:path exif:fNumber;
-    sh:severity sh:Info.
-shapes:5b87727cebe124d76c6a76955384c773b43c267158104078eb2d01e81c89f6e6-ListItem-position sh:datatype xsd:integer;
-    sh:maxCount 1;
-    sh:name "position";
-    sh:path schema:position;
-    sh:severity sh:Info.
-shapes:64615294178d7000b51bd1bc0967c540f8506acc451454626cf70d7c93f37e75-ImageGallery-name sh:datatype xsd:string;
-    sh:maxCount 1;
-    sh:name "name";
-    sh:path schema:name;
-    sh:severity sh:Info.
-shapes:64b51963f0ada2213a92ef171ec9d7b6db2c998024ce177c75a7045ba6fa53e9-PhotographShape a sh:NodeShape;
-    sh:property shapes:03e46d1b9d2e87d7bc15a6600dccc83a467d18587f21617cc8ab38bb36d98589-Photograph-exposureTime, shapes:0ce02f84ac1a1dea34c7c7735f2250b74913df8c2ad0c26f589ce32d407ddd5d-Photograph-name, shapes:1a6e80d8fe2eee81073075408cdf35db01e4ec169ee669456fab91068426cc77-Photograph-description, shapes:2934f4a7843b77fac80fb3f45ec0086b81e8288efb990c57e3408223021913e2-Photograph-width, shapes:32bbb088ad6472b7397af6e80758b6592c388726930fe8b5dc6854b5619c6d2b-Photograph-height, shapes:384541ae41ca6525534921fea209dfecde6ab5ad76e0d2d9a3e514ccd98dbab3-Photograph-created, shapes:4b916f30ff34ee045023692d037cc19065a6e538991e5b62946076812ab977a8-Photograph-orientation, shapes:50ee375e5e23477ecdd283bdf68f8b751bd594ad3a2d16926d05fab5710bff0a-Photograph-keywords, shapes:58357b89291c9c70f2d87305cc51d49a29cfcfbc9d25568f2ff89f1544da78cb-Photograph-thumbnailUrl, shapes:584ee70d76b45eaedb7a4b69c253aad1ac235be0e13bf6061b06ea0babae9ebb-Photograph-fNumber, shapes:6d78c5a4bfed5abb8006bfc5e27eee55b762889a7f19671d13cb7610f50a82a3-Photograph-modified, shapes:7d68e4f5ce785639eb20fddff11b23267f70dce0a6b71ed67531b591ca10a074-Photograph-model, shapes:847962df75fc57d589676734029bb3d42381060ea0f97893b9f617b941509b9f-Photograph-make, shapes:93b907d2c88afa916a7360c9df63d67512da89c12e2bc4c669b26cf140c3a49c-Photograph-focalLength, shapes:b36bb34f3001e45be9bfbae818181714bda7fc83aef177c4b6235fb4deb7c4db-Photograph-isoSpeedRatings, shapes:bfdc00755be14dd8dcb75f04834292c6393e321dbff3b321056803d6e0bbf4df-Photograph-dateCreated, shapes:cc4debeba245f35e016e06c0fbb8307c1f11f88eaa92dde97a5495160eeb2ce9-Photograph-lensModel, shapes:d1facc4f03e56cb4d53e99c0bb4a3eb7efb4bff423a000018b03b741a5d6f131-Photograph-contentUrl, shapes:e3ecae3891e8c4b35530bfd957295fe90dcdf690f5edef7ed0b47fcfd47f8033-Photograph-wasGeneratedBy, shapes:f91ca9b90425a606aa122bcc94df376d281216159d7c88148a13c930d56ea1a7-Photograph-duration;
-    sh:targetClass schema:Photograph.
-shapes:6604a92c09400dcc1b768293f1892f241ac92862ff5c75ced8a734f93f745dbc-VideoObject-name sh:datatype xsd:string;
-    sh:maxCount 1;
-    sh:name "name";
-    sh:path schema:name;
-    sh:severity sh:Info.
-shapes:669896c54bb75fd177f73bb1502f2b2ac68ddf775133258ae835ba5cb6131bf7-Entity-invalidatedAtTime sh:datatype xsd:dateTime;
+shapes:311d30afc3ac8e382ca8949ef3bdf9a7da165bd806674104e62a763415d3afd4-Entity-invalidatedAtTime sh:datatype xsd:dateTime;
     sh:maxCount 1;
     sh:name "trashedAt";
     sh:path prov:invalidatedAtTime;
     sh:severity sh:Info.
-shapes:6d78c5a4bfed5abb8006bfc5e27eee55b762889a7f19671d13cb7610f50a82a3-Photograph-modified sh:datatype xsd:dateTime;
-    sh:maxCount 1;
-    sh:name "modified";
-    sh:path dct:modified;
-    sh:severity sh:Info.
-shapes:7d68e4f5ce785639eb20fddff11b23267f70dce0a6b71ed67531b591ca10a074-Photograph-model sh:datatype xsd:string;
-    sh:maxCount 1;
-    sh:name "exifModel";
-    sh:path exif:model;
-    sh:severity sh:Info.
-shapes:8051f5c6ee3e7123d0267ffef26d1a98a9b8fe916a4543fdc97aab85b299752f-VideoObject-contentUrl sh:maxCount 1;
-    sh:name "contentUrl";
-    sh:nodeKind sh:IRI;
-    sh:path schema:contentUrl;
-    sh:severity sh:Info.
-shapes:81da33b9ec5eea09bc4007cf9e851743ca653aff7c3376966f70727489237775-ImageObject-thumbnailUrl sh:maxCount 1;
-    sh:name "thumbnailUrl";
-    sh:nodeKind sh:IRI;
-    sh:path schema:thumbnailUrl;
-    sh:severity sh:Info.
-shapes:847962df75fc57d589676734029bb3d42381060ea0f97893b9f617b941509b9f-Photograph-make sh:datatype xsd:string;
-    sh:maxCount 1;
-    sh:name "exifMake";
-    sh:path exif:make;
-    sh:severity sh:Info.
-shapes:8574bb1181323712f78ce8e3a2fa695b7e6b0bba0876cd866f0ff8c054b327b8-VideoObject-width sh:datatype xsd:integer;
-    sh:maxCount 1;
-    sh:name "width";
-    sh:path schema:width;
-    sh:severity sh:Info.
-shapes:8828c951a1bb5f4ceb3081c9a5d947381ff37be0b0a5ebc9baae7520349573de-VideoObject-isoSpeedRatings sh:datatype xsd:integer;
-    sh:maxCount 1;
-    sh:name "exifIso";
-    sh:path exif:isoSpeedRatings;
-    sh:severity sh:Info.
-shapes:885547a4f0aebcab555c7b7260f667b221dc9070899958fa2e170f0184424015-ImageObject-focalLength sh:datatype xsd:double;
-    sh:maxCount 1;
-    sh:name "exifFocalLength";
-    sh:path exif:focalLength;
-    sh:severity sh:Info.
-shapes:93b907d2c88afa916a7360c9df63d67512da89c12e2bc4c669b26cf140c3a49c-Photograph-focalLength sh:datatype xsd:double;
-    sh:maxCount 1;
-    sh:name "exifFocalLength";
-    sh:path exif:focalLength;
-    sh:severity sh:Info.
-shapes:96aee9b41264ef97e147d83f50cf4dca9ba7dd72e8f472e9e0de014536830ce8-ImageObject-model sh:datatype xsd:string;
-    sh:maxCount 1;
-    sh:name "exifModel";
-    sh:path exif:model;
-    sh:severity sh:Info.
-shapes:96ffc73db2d353073abd04af32485b02656e6c6cbb2aaa3d5666c5e1f0bd9be1-ImageObject-make sh:datatype xsd:string;
-    sh:maxCount 1;
-    sh:name "exifMake";
-    sh:path exif:make;
-    sh:severity sh:Info.
-shapes:99e1b7f4a64d6a65453fd34ee5ca9bb4debd88ce2ee0b29268eb345b7bc32b39-ImageObject-wasGeneratedBy sh:maxCount 1;
-    sh:name "restoreActivity";
-    sh:nodeKind sh:IRI;
-    sh:path prov:wasGeneratedBy;
-    sh:severity sh:Info.
-shapes:9e4eae4aa63462e86d29dfa28c97fb33679e3d5c9c775ccb0b7452891d1948d4-Entity-wasDerivedFrom sh:maxCount 1;
-    sh:name "originalUrl";
-    sh:nodeKind sh:IRI;
-    sh:path prov:wasDerivedFrom;
-    sh:severity sh:Info.
-shapes:a02d58150ef26ec51471a3980ec094a6e9ee42e9338dc94096f282e333bbf804-VideoObject-make sh:datatype xsd:string;
-    sh:maxCount 1;
-    sh:name "exifMake";
-    sh:path exif:make;
-    sh:severity sh:Info.
-shapes:a07e8b0374a9c0cf4ab174b59d38a95e883203d088ad6a505aa858d4dccf2581-ImageGallery-description sh:datatype xsd:string;
-    sh:maxCount 1;
-    sh:name "description";
-    sh:path schema:description;
-    sh:severity sh:Info.
-shapes:a7383bde173805618d5a78793daf0d3131c20deabb1b1f7d28db0cc119a83883-VideoObjectShape a sh:NodeShape;
-    sh:property shapes:0261d50c382531b923a6aa9f05797cdcba44c5e1bc3aa1a924ee2f6a3f50ea18-VideoObject-lensModel, shapes:04bce0a9120240a5acce268763cf8155a1bc9ae4c890c45458b69da3de739e1f-VideoObject-dateCreated, shapes:0c95813a23f39d93b5794ee42547045f53a639a6ac7c92b39943ffdd6af8d342-VideoObject-exposureTime, shapes:1137a858f0dbcbf707161614c352f0d7bfc3f48d7564a4d59609310cedfb60ae-VideoObject-focalLength, shapes:1dd3485ec50f8151b1dc75699e72784a5004e68a2c1e1dbcbde9fc37d3f58ceb-VideoObject-description, shapes:1edfbc5d9b4dacc5c7611f2397656eb3627de0c4938fd206712d9cbb4ff3c755-VideoObject-thumbnailUrl, shapes:30afe0ed6acc64ccaf36c6cc7a3bf9e939f28399e52fdc497238597b1baf3cfb-VideoObject-model, shapes:6604a92c09400dcc1b768293f1892f241ac92862ff5c75ced8a734f93f745dbc-VideoObject-name, shapes:8051f5c6ee3e7123d0267ffef26d1a98a9b8fe916a4543fdc97aab85b299752f-VideoObject-contentUrl, shapes:8574bb1181323712f78ce8e3a2fa695b7e6b0bba0876cd866f0ff8c054b327b8-VideoObject-width, shapes:8828c951a1bb5f4ceb3081c9a5d947381ff37be0b0a5ebc9baae7520349573de-VideoObject-isoSpeedRatings, shapes:a02d58150ef26ec51471a3980ec094a6e9ee42e9338dc94096f282e333bbf804-VideoObject-make, shapes:bbd35817580d460852a0b6f9981e32c2072f4a36fe3c58bcc0983c3a7de0a019-VideoObject-orientation, shapes:cdf9455fc181d8d7f95ee5f171bc8ca01bbff75d4c51a409b0e8809dbf926dcc-VideoObject-created, shapes:d0e25b390abb41f90bc226cf967ee054d496ba4f5c5ef386d7b4e73393456989-VideoObject-modified, shapes:d914a8cb9cc8686b877e099aed684154d10967eea119142c3332a7f2eb4de39b-VideoObject-duration, shapes:e93a42015ae3a1a2f29c8eb1fae869063ed9798d74208d1a21f95b9e04c78176-VideoObject-wasGeneratedBy, shapes:ea611d54d54e5ee4ce76657343e7376ae03b07564e7b3decd886ebddb30f9c01-VideoObject-height, shapes:ef5ec16a38b48c5ec6b52e780de3ef803621fe3f97f1194b5c9579459bd57276-VideoObject-fNumber, shapes:fba610cc5beff628c19f4d8d6c9546413f717b1939a9821f5d1dc1864a232e91-VideoObject-keywords;
-    sh:targetClass schema:VideoObject.
-shapes:a7c72e664da1d1936fed748c21c4c91250f4a38f26c93010dd861b120c3073f3-ImageObject-modified sh:datatype xsd:dateTime;
-    sh:maxCount 1;
-    sh:name "modified";
-    sh:path dct:modified;
-    sh:severity sh:Info.
-shapes:ad6f4c53899c7a40e459d7c813798ad0113df2b7cb78fa4b182095b1672f25e7-ImageObject-exposureTime sh:datatype xsd:double;
+shapes:37530c9c06d2c5c00d647f92616f7190d2c034d4500f67e4c953e9efd0c572d0-VideoObject-exposureTime sh:datatype xsd:double;
     sh:maxCount 1;
     sh:name "exifExposureTime";
     sh:path exif:exposureTime;
     sh:severity sh:Info.
-shapes:b36bb34f3001e45be9bfbae818181714bda7fc83aef177c4b6235fb4deb7c4db-Photograph-isoSpeedRatings sh:datatype xsd:integer;
+shapes:3c3d96fb8bd3b7f77a2792a8c5f3685e720be69515d80d95e2b3ca455bd826e1-Photograph-name sh:datatype xsd:string;
     sh:maxCount 1;
-    sh:name "exifIso";
-    sh:path exif:isoSpeedRatings;
+    sh:name "name";
+    sh:path schema:name;
     sh:severity sh:Info.
-shapes:b4e6dc45bc31b74ae4395d4a8a51cb3edd6d96d9662d4097127c441fa6da7279-ImageObject-isoSpeedRatings sh:datatype xsd:integer;
+shapes:40aa44c16728b41a840cbaaf2a519c4b0f3242cd3fdb40a282e400c54bfa89ae-VideoObject-make sh:datatype xsd:string;
     sh:maxCount 1;
-    sh:name "exifIso";
-    sh:path exif:isoSpeedRatings;
+    sh:name "exifMake";
+    sh:path exif:make;
     sh:severity sh:Info.
-shapes:b618daa726e0a610a5c4fd19545be0bcef94f57ab66ec96388e8558ccaa3e6cc-ImageObject-dateCreated sh:datatype xsd:dateTime;
+shapes:40c30115da5f5bb6977de91fe8f8837df6e31e432d2a25013f5bd90dae2e16be-Photograph-model sh:datatype xsd:string;
     sh:maxCount 1;
-    sh:name "dateCreated";
-    sh:path schema:dateCreated;
+    sh:name "exifModel";
+    sh:path exif:model;
     sh:severity sh:Info.
-shapes:bbd35817580d460852a0b6f9981e32c2072f4a36fe3c58bcc0983c3a7de0a019-VideoObject-orientation sh:datatype xsd:integer;
-    sh:maxCount 1;
-    sh:name "exifOrientation";
-    sh:path exif:orientation;
+shapes:4247f4d2dd765cea8c1633d44eb34e0187a3af826ea637574540cd792e63cf85-Photograph-keywords sh:datatype xsd:string;
+    sh:name "keywords";
+    sh:path schema:keywords;
     sh:severity sh:Info.
-shapes:bfdc00755be14dd8dcb75f04834292c6393e321dbff3b321056803d6e0bbf4df-Photograph-dateCreated sh:datatype xsd:dateTime;
-    sh:maxCount 1;
-    sh:name "dateCreated";
-    sh:path schema:dateCreated;
-    sh:severity sh:Info.
-shapes:c24c580d0ff99ed366c4d0864c5b62c123aaafdcdd889ad7d2d98c8f4267c7fa-ImageObject-created sh:datatype xsd:dateTime;
+shapes:527eeee61f7aeb01c4da3d2d4d8fcf8179d61ca77c1771a0d1f7abd397e9930a-VideoObject-created sh:datatype xsd:dateTime;
     sh:maxCount 1;
     sh:name "created";
     sh:path dct:created;
     sh:severity sh:Info.
-shapes:c602d11f4b69cc01e30910162d08a202f68a04ff8438b33b56919812d671d8f6-ImageObject-width sh:datatype xsd:integer;
+shapes:53301ed4e537c8d6e3d16bfd5809e1fd1d539f7b7afc26d22bf77578298da9a5-VideoObject-width sh:datatype xsd:integer;
     sh:maxCount 1;
     sh:name "width";
     sh:path schema:width;
     sh:severity sh:Info.
-shapes:cbf71460d90c7f294c5d60ac2fcb9e0e9478f5eae883303604f732d72835f933-ImageObject-lensModel sh:datatype xsd:string;
-    sh:maxCount 1;
-    sh:name "exifLensModel";
-    sh:path exif:lensModel;
-    sh:severity sh:Info.
-shapes:cc4debeba245f35e016e06c0fbb8307c1f11f88eaa92dde97a5495160eeb2ce9-Photograph-lensModel sh:datatype xsd:string;
-    sh:maxCount 1;
-    sh:name "exifLensModel";
-    sh:path exif:lensModel;
-    sh:severity sh:Info.
-shapes:cdf9455fc181d8d7f95ee5f171bc8ca01bbff75d4c51a409b0e8809dbf926dcc-VideoObject-created sh:datatype xsd:dateTime;
-    sh:maxCount 1;
-    sh:name "created";
-    sh:path dct:created;
-    sh:severity sh:Info.
-shapes:d0abc8a5307dde4a118d5a68476cb0166d076db021e03c211661b8cfc213f16b-Entity-wasAttributedTo sh:maxCount 1;
-    sh:name "actor";
+shapes:565c8d73b96499f85c5104999cebb71a14c09d73be6c016e13f3233f1f325bf2-ImageObject-thumbnailUrl sh:maxCount 1;
+    sh:name "thumbnailUrl";
     sh:nodeKind sh:IRI;
-    sh:path prov:wasAttributedTo;
+    sh:path schema:thumbnailUrl;
     sh:severity sh:Info.
-shapes:d0e25b390abb41f90bc226cf967ee054d496ba4f5c5ef386d7b4e73393456989-VideoObject-modified sh:datatype xsd:dateTime;
-    sh:maxCount 1;
-    sh:name "modified";
-    sh:path dct:modified;
-    sh:severity sh:Info.
-shapes:d1facc4f03e56cb4d53e99c0bb4a3eb7efb4bff423a000018b03b741a5d6f131-Photograph-contentUrl sh:maxCount 1;
-    sh:name "contentUrl";
-    sh:nodeKind sh:IRI;
-    sh:path schema:contentUrl;
-    sh:severity sh:Info.
-shapes:d4c719f8ac9f956f63cecbd39413ed5135fd2c170675700cb32fb0d186405a52-Entity-wasGeneratedBy sh:maxCount 1;
-    sh:name "restoreActivity";
-    sh:nodeKind sh:IRI;
-    sh:path prov:wasGeneratedBy;
-    sh:severity sh:Info.
-shapes:d914a8cb9cc8686b877e099aed684154d10967eea119142c3332a7f2eb4de39b-VideoObject-duration sh:datatype xsd:duration;
+shapes:5b726daa49eab5b66a125bc6593e307c6b882d25aed00131982a380fcbb35ec5-Photograph-duration sh:datatype xsd:duration;
     sh:maxCount 1;
     sh:name "duration";
     sh:path schema:duration;
     sh:severity sh:Info.
-shapes:d948a84afd9d477e38fafc0e718a79752cd8a47efac52f69e44b53cf266d6310-ImageObject-height sh:datatype xsd:integer;
+shapes:5c7acfe4fd24bc32cfca73cf497da5995b76738c3780f329fa146744747419b7-Point-lat sh:datatype xsd:double;
     sh:maxCount 1;
-    sh:name "height";
-    sh:path schema:height;
+    sh:name "lat";
+    sh:path geo:lat;
     sh:severity sh:Info.
-shapes:e3ecae3891e8c4b35530bfd957295fe90dcdf690f5edef7ed0b47fcfd47f8033-Photograph-wasGeneratedBy sh:maxCount 1;
-    sh:name "restoreActivity";
+shapes:5d049b41b8e3099de5c4ec19c274c49e5d8d2c75cd2f3ab394edaff3d355a7e7-ImageGallery-hasPart sh:name "legacyMembers";
     sh:nodeKind sh:IRI;
-    sh:path prov:wasGeneratedBy;
+    sh:path schema:hasPart;
     sh:severity sh:Info.
-shapes:e93a42015ae3a1a2f29c8eb1fae869063ed9798d74208d1a21f95b9e04c78176-VideoObject-wasGeneratedBy sh:maxCount 1;
-    sh:name "restoreActivity";
-    sh:nodeKind sh:IRI;
-    sh:path prov:wasGeneratedBy;
-    sh:severity sh:Info.
-shapes:ea611d54d54e5ee4ce76657343e7376ae03b07564e7b3decd886ebddb30f9c01-VideoObject-height sh:datatype xsd:integer;
+shapes:601bfdaa374b5d2c06f2a1931668195ef7fa58135f0af1679bd440f792e13c9e-Entity-creativeWorkStatus sh:datatype xsd:string;
     sh:maxCount 1;
-    sh:name "height";
-    sh:path schema:height;
+    sh:name "state";
+    sh:path schema:creativeWorkStatus;
     sh:severity sh:Info.
-shapes:eb8ca2c4d9c84893be18a5d8eb86ec99a45a841f1c20d4337ff81f632280af5d-ImageObject-orientation sh:datatype xsd:integer;
+shapes:6156e1ac64417626749f2aaf795e4b57f3f3e02f9c0f962ad79c58b6a1c96cb6-ImageObject-orientation sh:datatype xsd:integer;
     sh:maxCount 1;
     sh:name "exifOrientation";
     sh:path exif:orientation;
     sh:severity sh:Info.
-shapes:ef5ec16a38b48c5ec6b52e780de3ef803621fe3f97f1194b5c9579459bd57276-VideoObject-fNumber sh:datatype xsd:double;
+shapes:640e73f3415e54d21029acf5a6af061862309949d697f2614f801eaf27b851c3-Photograph-exposureTime sh:datatype xsd:double;
+    sh:maxCount 1;
+    sh:name "exifExposureTime";
+    sh:path exif:exposureTime;
+    sh:severity sh:Info.
+shapes:64d7b757decd06adf2ee4598c80e67102b6a0597ded16475f8f241ddfa2d862e-VideoObject-focalLength sh:datatype xsd:double;
+    sh:maxCount 1;
+    sh:name "exifFocalLength";
+    sh:path exif:focalLength;
+    sh:severity sh:Info.
+shapes:6608d253c3bc6a3e27a14e861a480386a92abb90b4513334b396b5513002f360-VideoObject-name sh:datatype xsd:string;
+    sh:maxCount 1;
+    sh:name "name";
+    sh:path schema:name;
+    sh:severity sh:Info.
+shapes:66e3c03c24089bc054ca408c942ab523bd7c18c4677482392595ecf0f2c03db1-ImageObject-fNumber sh:datatype xsd:double;
     sh:maxCount 1;
     sh:name "exifFNumber";
     sh:path exif:fNumber;
     sh:severity sh:Info.
-shapes:f91ca9b90425a606aa122bcc94df376d281216159d7c88148a13c930d56ea1a7-Photograph-duration sh:datatype xsd:duration;
+shapes:67c584b6edb89768643e0cc4ddb6e5bb292734aec8c4a9504920da742c6c8f07-Photograph-fNumber sh:datatype xsd:double;
+    sh:maxCount 1;
+    sh:name "exifFNumber";
+    sh:path exif:fNumber;
+    sh:severity sh:Info.
+shapes:6be4e2d53097d2d96dbe154b5bc50bbffd04c57ceee2bde44b54ec14cf37da2f-Entity-wasDerivedFrom sh:maxCount 1;
+    sh:name "originalUrl";
+    sh:nodeKind sh:IRI;
+    sh:path prov:wasDerivedFrom;
+    sh:severity sh:Info.
+shapes:73dd94d04fc01e25a4a99456aba329c32d553431db14b4388a522654fcd7e20a-Photograph-created sh:datatype xsd:dateTime;
+    sh:maxCount 1;
+    sh:name "created";
+    sh:path dct:created;
+    sh:severity sh:Info.
+shapes:7717c27e89197bec0eed7047c4da067bd1e4756e668d681fdd39b4e3175d0f67-ImageObject-lensModel sh:datatype xsd:string;
+    sh:maxCount 1;
+    sh:name "exifLensModel";
+    sh:path exif:lensModel;
+    sh:severity sh:Info.
+shapes:78148fd55546c0b5da3de97577b703f12eacf74d21c26b0847244a326239880f-ImageObject-duration sh:datatype xsd:duration;
     sh:maxCount 1;
     sh:name "duration";
     sh:path schema:duration;
     sh:severity sh:Info.
-shapes:fba610cc5beff628c19f4d8d6c9546413f717b1939a9821f5d1dc1864a232e91-VideoObject-keywords sh:datatype xsd:string;
+shapes:7f10e1010a628f8b88c7121971a4dbb6c7f6dc5ce6cccf633e55efb0b0393c76-Photograph-wasGeneratedBy sh:maxCount 1;
+    sh:name "restoreActivity";
+    sh:nodeKind sh:IRI;
+    sh:path prov:wasGeneratedBy;
+    sh:severity sh:Info.
+shapes:80e5fd9a5489cd30c0ee539ec742a3184b3033c23a233539af0c297f382261ba-ImageObject-dateCreated sh:datatype xsd:dateTime;
+    sh:maxCount 1;
+    sh:name "dateCreated";
+    sh:path schema:dateCreated;
+    sh:severity sh:Info.
+shapes:84a445b4cc34c11e98a1059e622acc1ae3b879c4431ff2f7f1c234b78706c8f5-ImageObject-isoSpeedRatings sh:datatype xsd:integer;
+    sh:maxCount 1;
+    sh:name "exifIso";
+    sh:path exif:isoSpeedRatings;
+    sh:severity sh:Info.
+shapes:889de85907bc5efc26954bee266ce677df3352f178aac75e009df75c2ac59a1e-VideoObject-dateCreated sh:datatype xsd:dateTime;
+    sh:maxCount 1;
+    sh:name "dateCreated";
+    sh:path schema:dateCreated;
+    sh:severity sh:Info.
+shapes:8ec0dae91334da4aeca927a29d95f365d112fec7642f79151771a66e9cf63bd9-VideoObject-fNumber sh:datatype xsd:double;
+    sh:maxCount 1;
+    sh:name "exifFNumber";
+    sh:path exif:fNumber;
+    sh:severity sh:Info.
+shapes:9ce2b8d636e97ec1d0cfd834c0088863b0a5093b5361d58e84c01ac5895a58ff-VideoObject-duration sh:datatype xsd:duration;
+    sh:maxCount 1;
+    sh:name "duration";
+    sh:path schema:duration;
+    sh:severity sh:Info.
+shapes:9de10df644fee6fcd578bcbb67e013506c97c2b42a841aa6746180653b542e30-ListItem-position sh:datatype xsd:integer;
+    sh:maxCount 1;
+    sh:name "position";
+    sh:path schema:position;
+    sh:severity sh:Info.
+shapes:a136201f577e36c089ab50416c93531817fa8f5f0136645226edd7f53b275419-ListItem-item sh:maxCount 1;
+    sh:name "item";
+    sh:nodeKind sh:IRI;
+    sh:path schema:item;
+    sh:severity sh:Info.
+shapes:a5411c63e1f639497f59f87b6c40f8c679b47b0382537d5935aefc00e0dc6351-Photograph-make sh:datatype xsd:string;
+    sh:maxCount 1;
+    sh:name "exifMake";
+    sh:path exif:make;
+    sh:severity sh:Info.
+shapes:a662ed8c94f941e2cc2c96224c8a275faa8b40045c7b3fddfaec7a673d42d045-ImageObject-make sh:datatype xsd:string;
+    sh:maxCount 1;
+    sh:name "exifMake";
+    sh:path exif:make;
+    sh:severity sh:Info.
+shapes:aba04e9daed13c1c1af0e5b5d5064cb4e185ee59646d54ff8590dec3732e5a39-ImageObject-model sh:datatype xsd:string;
+    sh:maxCount 1;
+    sh:name "exifModel";
+    sh:path exif:model;
+    sh:severity sh:Info.
+shapes:abb1e0c21910b312119665f364cd73e1de9c45a67869cd2ed546940a1520389b-ImageObject-modified sh:datatype xsd:dateTime;
+    sh:maxCount 1;
+    sh:name "modified";
+    sh:path dct:modified;
+    sh:severity sh:Info.
+shapes:b44f5232bce3ac6b94a69c840067cf77dea560ec7114b8f6394d001c8d139765-ImageGallery-image sh:maxCount 1;
+    sh:name "coverUrl";
+    sh:nodeKind sh:IRI;
+    sh:path schema:image;
+    sh:severity sh:Info.
+shapes:b484385963a797c750789a6195970419a9fff9fde8ce9ce7152a2539914c7d9c-Photograph-contentUrl sh:maxCount 1;
+    sh:name "contentUrl";
+    sh:nodeKind sh:IRI;
+    sh:path schema:contentUrl;
+    sh:severity sh:Info.
+shapes:bb131607ffdd5b4fbdd521d142fc5aafd1b98afb069f86a0c99d80ebbef4403e-VideoObject-contentUrl sh:maxCount 1;
+    sh:name "contentUrl";
+    sh:nodeKind sh:IRI;
+    sh:path schema:contentUrl;
+    sh:severity sh:Info.
+shapes:be043c57d13280f083ccf5d2e8df9c29be0fd05e53fbe498ef358629441de8f0-ImageObject-created sh:datatype xsd:dateTime;
+    sh:maxCount 1;
+    sh:name "created";
+    sh:path dct:created;
+    sh:severity sh:Info.
+shapes:bf8692dfd0f4fc1d432617fb5fda38744d9246501eb359418bc38810106b5d9e-ImageObject-wasGeneratedBy sh:maxCount 1;
+    sh:name "restoreActivity";
+    sh:nodeKind sh:IRI;
+    sh:path prov:wasGeneratedBy;
+    sh:severity sh:Info.
+shapes:c40fe52bdd11e244326dfa0fa688e0e02aaa11566bca8f9a5b833289667cb537-Point-long sh:datatype xsd:double;
+    sh:maxCount 1;
+    sh:name "long";
+    sh:path geo:long;
+    sh:severity sh:Info.
+shapes:c5bba4e6405c77c8b09cb6ffefbbe753731dcfe9caf432c644a44cee341163af-Photograph-isoSpeedRatings sh:datatype xsd:integer;
+    sh:maxCount 1;
+    sh:name "exifIso";
+    sh:path exif:isoSpeedRatings;
+    sh:severity sh:Info.
+shapes:c5f08178add182fefbbf440d4a7c74bae9dfa15f276c69ad0ee263307ad2c63f-Photograph-width sh:datatype xsd:integer;
+    sh:maxCount 1;
+    sh:name "width";
+    sh:path schema:width;
+    sh:severity sh:Info.
+shapes:c6a820ef9ae39a9d5da532339fee51b4be12bd12e2ff99044ce4572f55a20186-Photograph-height sh:datatype xsd:integer;
+    sh:maxCount 1;
+    sh:name "height";
+    sh:path schema:height;
+    sh:severity sh:Info.
+shapes:c7a059562d49cc30a75cc945dfbe7cfa9e73640ebaef275ebd91547a9be9883e-ImageObject-exposureTime sh:datatype xsd:double;
+    sh:maxCount 1;
+    sh:name "exifExposureTime";
+    sh:path exif:exposureTime;
+    sh:severity sh:Info.
+shapes:ce543a2ffa116f28fdb9c39b339482aafbd812a38321fb6a480bf3176fffa7a4-Photograph-dateCreated sh:datatype xsd:dateTime;
+    sh:maxCount 1;
+    sh:name "dateCreated";
+    sh:path schema:dateCreated;
+    sh:severity sh:Info.
+shapes:ceeacea884c9119ab50117f087450c0b205768fe436bbfd024a34a470e30cef6-ImageGallery-dateCreated sh:datatype xsd:dateTime;
+    sh:maxCount 1;
+    sh:name "dateCreated";
+    sh:path schema:dateCreated;
+    sh:severity sh:Info.
+shapes:cf2452ce01418fea5ddb96ee6f9d8a6ede8f05d55a49add351142227762370c5-Photograph-lensModel sh:datatype xsd:string;
+    sh:maxCount 1;
+    sh:name "exifLensModel";
+    sh:path exif:lensModel;
+    sh:severity sh:Info.
+shapes:d2187c586714789dae9b5e11426f1404abbdd14451775a94fef91b0d14a0130c-VideoObject-thumbnailUrl sh:maxCount 1;
+    sh:name "thumbnailUrl";
+    sh:nodeKind sh:IRI;
+    sh:path schema:thumbnailUrl;
+    sh:severity sh:Info.
+shapes:d2ef3838d0d4272c3e234370b77fdc0a8fa375cd50bc8f9951dd61b37d46879c-Photograph-focalLength sh:datatype xsd:double;
+    sh:maxCount 1;
+    sh:name "exifFocalLength";
+    sh:path exif:focalLength;
+    sh:severity sh:Info.
+shapes:e4d9ba09848b2293c39a14475ce50a0fd89d0c04aedf01604aa23567fe7f616f-Photograph-thumbnailUrl sh:maxCount 1;
+    sh:name "thumbnailUrl";
+    sh:nodeKind sh:IRI;
+    sh:path schema:thumbnailUrl;
+    sh:severity sh:Info.
+shapes:e821e443936f9391fb6df52697fd8f57b1538d34d9fa1ae599f8f873dcad29bc-Photograph-modified sh:datatype xsd:dateTime;
+    sh:maxCount 1;
+    sh:name "modified";
+    sh:path dct:modified;
+    sh:severity sh:Info.
+shapes:ef49d6a6898d3fc30fa26107fe2af9a1971b3e8c79b86ad96b38b33c6f1ed636-Photograph-description sh:datatype xsd:string;
+    sh:maxCount 1;
+    sh:name "description";
+    sh:path schema:description;
+    sh:severity sh:Info.
+shapes:f18641cab159b3c0e8b0dbcc65bc68794ff67df051818852faaf9161f281fe25-ImageObject-height sh:datatype xsd:integer;
+    sh:maxCount 1;
+    sh:name "height";
+    sh:path schema:height;
+    sh:severity sh:Info.
+shapes:f2e48a965dd45dbee08b8aa8587a54a3dd102b41d73887b17565fd948d20c164-ImageGallery-name sh:datatype xsd:string;
+    sh:maxCount 1;
+    sh:name "name";
+    sh:path schema:name;
+    sh:severity sh:Info.
+shapes:f32c6bf1d1ee4e56e7a79c8c2364e05334338457a032593b4539b0daf423989e-VideoObject-model sh:datatype xsd:string;
+    sh:maxCount 1;
+    sh:name "exifModel";
+    sh:path exif:model;
+    sh:severity sh:Info.
+shapes:f4e20d77246f1a1e7f0cbb1d9def3e8cc1ecba714af2cf7a13efda362ee4a422-ImageObject-contentUrl sh:maxCount 1;
+    sh:name "contentUrl";
+    sh:nodeKind sh:IRI;
+    sh:path schema:contentUrl;
+    sh:severity sh:Info.
+shapes:f966ff8166784b634e00e69c92738ac20b5352d62f60d0087311ca47ab50b036-Entity-wasAttributedTo sh:maxCount 1;
+    sh:name "actor";
+    sh:nodeKind sh:IRI;
+    sh:path prov:wasAttributedTo;
+    sh:severity sh:Info.
+shapes:f970f4a2ecb26d58517b186f7f0a8268ece23ea6acfbd17675ed4548eec29871-VideoObject-lensModel sh:datatype xsd:string;
+    sh:maxCount 1;
+    sh:name "exifLensModel";
+    sh:path exif:lensModel;
+    sh:severity sh:Info.
+shapes:fc15dcc172d19bb15fc6ed1fa2c36a02143193abeb345a85c339b4aea3ceb375-ImageObject-keywords sh:datatype xsd:string;
     sh:name "keywords";
     sh:path schema:keywords;
     sh:severity sh:Info.
+<https://jeswr.org/ns/profiles/photos/shapes#EntityShape> a sh:NodeShape;
+    sh:property shapes:08be992cc09826dc512ce3a6adaf8566db73ac6c867af2fd95f8facae5879f94-Entity-wasGeneratedBy, shapes:311d30afc3ac8e382ca8949ef3bdf9a7da165bd806674104e62a763415d3afd4-Entity-invalidatedAtTime, shapes:601bfdaa374b5d2c06f2a1931668195ef7fa58135f0af1679bd440f792e13c9e-Entity-creativeWorkStatus, shapes:6be4e2d53097d2d96dbe154b5bc50bbffd04c57ceee2bde44b54ec14cf37da2f-Entity-wasDerivedFrom, shapes:f966ff8166784b634e00e69c92738ac20b5352d62f60d0087311ca47ab50b036-Entity-wasAttributedTo;
+    sh:targetClass prov:Entity.
+<https://jeswr.org/ns/profiles/photos/shapes#ImageGalleryShape> a sh:NodeShape;
+    sh:property shapes:2996b4bac654ae700d174d35ac044d6a595f81185029b128672c4e8646a1396d-ImageGallery-description, shapes:5d049b41b8e3099de5c4ec19c274c49e5d8d2c75cd2f3ab394edaff3d355a7e7-ImageGallery-hasPart, shapes:b44f5232bce3ac6b94a69c840067cf77dea560ec7114b8f6394d001c8d139765-ImageGallery-image, shapes:ceeacea884c9119ab50117f087450c0b205768fe436bbfd024a34a470e30cef6-ImageGallery-dateCreated, shapes:f2e48a965dd45dbee08b8aa8587a54a3dd102b41d73887b17565fd948d20c164-ImageGallery-name;
+    sh:targetClass schema:ImageGallery.
+<https://jeswr.org/ns/profiles/photos/shapes#ImageObjectShape> a sh:NodeShape;
+    sh:property shapes:1394c8f2e0dbd81368d20095d70b58fe634abe11d21731af56d9747f4c8cc4d9-ImageObject-description, shapes:26c3a28bdca8cb7d2e83f2fb8495c2f3771341a896349591efa920e8231e5737-ImageObject-name, shapes:2b94543e2386b31d4a9c7e400a94c29cc8883de46a51750299301b7d59bde3ee-ImageObject-focalLength, shapes:2f3fdc88a464106af2df741442b389f78b666e28473396f71b9f8f6f975c6d5e-ImageObject-width, shapes:565c8d73b96499f85c5104999cebb71a14c09d73be6c016e13f3233f1f325bf2-ImageObject-thumbnailUrl, shapes:6156e1ac64417626749f2aaf795e4b57f3f3e02f9c0f962ad79c58b6a1c96cb6-ImageObject-orientation, shapes:66e3c03c24089bc054ca408c942ab523bd7c18c4677482392595ecf0f2c03db1-ImageObject-fNumber, shapes:7717c27e89197bec0eed7047c4da067bd1e4756e668d681fdd39b4e3175d0f67-ImageObject-lensModel, shapes:78148fd55546c0b5da3de97577b703f12eacf74d21c26b0847244a326239880f-ImageObject-duration, shapes:80e5fd9a5489cd30c0ee539ec742a3184b3033c23a233539af0c297f382261ba-ImageObject-dateCreated, shapes:84a445b4cc34c11e98a1059e622acc1ae3b879c4431ff2f7f1c234b78706c8f5-ImageObject-isoSpeedRatings, shapes:a662ed8c94f941e2cc2c96224c8a275faa8b40045c7b3fddfaec7a673d42d045-ImageObject-make, shapes:aba04e9daed13c1c1af0e5b5d5064cb4e185ee59646d54ff8590dec3732e5a39-ImageObject-model, shapes:abb1e0c21910b312119665f364cd73e1de9c45a67869cd2ed546940a1520389b-ImageObject-modified, shapes:be043c57d13280f083ccf5d2e8df9c29be0fd05e53fbe498ef358629441de8f0-ImageObject-created, shapes:bf8692dfd0f4fc1d432617fb5fda38744d9246501eb359418bc38810106b5d9e-ImageObject-wasGeneratedBy, shapes:c7a059562d49cc30a75cc945dfbe7cfa9e73640ebaef275ebd91547a9be9883e-ImageObject-exposureTime, shapes:f18641cab159b3c0e8b0dbcc65bc68794ff67df051818852faaf9161f281fe25-ImageObject-height, shapes:f4e20d77246f1a1e7f0cbb1d9def3e8cc1ecba714af2cf7a13efda362ee4a422-ImageObject-contentUrl, shapes:fc15dcc172d19bb15fc6ed1fa2c36a02143193abeb345a85c339b4aea3ceb375-ImageObject-keywords;
+    sh:targetClass schema:ImageObject.
+<https://jeswr.org/ns/profiles/photos/shapes#ListItemShape> a sh:NodeShape;
+    sh:property shapes:9de10df644fee6fcd578bcbb67e013506c97c2b42a841aa6746180653b542e30-ListItem-position, shapes:a136201f577e36c089ab50416c93531817fa8f5f0136645226edd7f53b275419-ListItem-item;
+    sh:targetClass schema:ListItem.
+<https://jeswr.org/ns/profiles/photos/shapes#PhotographShape> a sh:NodeShape;
+    sh:property shapes:23214f14d4c6114462900c2baaca6707a87dc79d794e4b289caebc818dde241e-Photograph-orientation, shapes:3c3d96fb8bd3b7f77a2792a8c5f3685e720be69515d80d95e2b3ca455bd826e1-Photograph-name, shapes:40c30115da5f5bb6977de91fe8f8837df6e31e432d2a25013f5bd90dae2e16be-Photograph-model, shapes:4247f4d2dd765cea8c1633d44eb34e0187a3af826ea637574540cd792e63cf85-Photograph-keywords, shapes:5b726daa49eab5b66a125bc6593e307c6b882d25aed00131982a380fcbb35ec5-Photograph-duration, shapes:640e73f3415e54d21029acf5a6af061862309949d697f2614f801eaf27b851c3-Photograph-exposureTime, shapes:67c584b6edb89768643e0cc4ddb6e5bb292734aec8c4a9504920da742c6c8f07-Photograph-fNumber, shapes:73dd94d04fc01e25a4a99456aba329c32d553431db14b4388a522654fcd7e20a-Photograph-created, shapes:7f10e1010a628f8b88c7121971a4dbb6c7f6dc5ce6cccf633e55efb0b0393c76-Photograph-wasGeneratedBy, shapes:a5411c63e1f639497f59f87b6c40f8c679b47b0382537d5935aefc00e0dc6351-Photograph-make, shapes:b484385963a797c750789a6195970419a9fff9fde8ce9ce7152a2539914c7d9c-Photograph-contentUrl, shapes:c5bba4e6405c77c8b09cb6ffefbbe753731dcfe9caf432c644a44cee341163af-Photograph-isoSpeedRatings, shapes:c5f08178add182fefbbf440d4a7c74bae9dfa15f276c69ad0ee263307ad2c63f-Photograph-width, shapes:c6a820ef9ae39a9d5da532339fee51b4be12bd12e2ff99044ce4572f55a20186-Photograph-height, shapes:ce543a2ffa116f28fdb9c39b339482aafbd812a38321fb6a480bf3176fffa7a4-Photograph-dateCreated, shapes:cf2452ce01418fea5ddb96ee6f9d8a6ede8f05d55a49add351142227762370c5-Photograph-lensModel, shapes:d2ef3838d0d4272c3e234370b77fdc0a8fa375cd50bc8f9951dd61b37d46879c-Photograph-focalLength, shapes:e4d9ba09848b2293c39a14475ce50a0fd89d0c04aedf01604aa23567fe7f616f-Photograph-thumbnailUrl, shapes:e821e443936f9391fb6df52697fd8f57b1538d34d9fa1ae599f8f873dcad29bc-Photograph-modified, shapes:ef49d6a6898d3fc30fa26107fe2af9a1971b3e8c79b86ad96b38b33c6f1ed636-Photograph-description;
+    sh:targetClass schema:Photograph.
+<https://jeswr.org/ns/profiles/photos/shapes#PointShape> a sh:NodeShape;
+    sh:property shapes:5c7acfe4fd24bc32cfca73cf497da5995b76738c3780f329fa146744747419b7-Point-lat, shapes:c40fe52bdd11e244326dfa0fa688e0e02aaa11566bca8f9a5b833289667cb537-Point-long;
+    sh:targetClass geo:Point.
+<https://jeswr.org/ns/profiles/photos/shapes#VideoObjectShape> a sh:NodeShape;
+    sh:property shapes:082e335ad5ca5bb385761bc1dda08df0868c2f1ee9fc9ac8c4fa8e29cda4c59d-VideoObject-wasGeneratedBy, shapes:125ed016a82cb78363d8c75332649ff4c68fffc11460d84c9d6bbd056dee2e1b-VideoObject-height, shapes:157d99999056b42f6ee7a65b5d1f757a524b5c29b91db624b1f11015e04291a9-VideoObject-orientation, shapes:249a7a8ebb7ce48ad66c042fed18877c1922faa0b6e4383c18be624f23c3f1dd-VideoObject-isoSpeedRatings, shapes:2ad9eb0c2d86ece1005bbdd16a8975f16acf7968a830810d7c04b59e922ce5ba-VideoObject-description, shapes:2c137572a07ab8e1922b4417479d514d1d5f73bf149ea3a8ff43277b055a81cf-VideoObject-modified, shapes:2e48c806e0de3d045d4116e26b9a1296117db145741c47e77433ed09e256f9e9-VideoObject-keywords, shapes:37530c9c06d2c5c00d647f92616f7190d2c034d4500f67e4c953e9efd0c572d0-VideoObject-exposureTime, shapes:40aa44c16728b41a840cbaaf2a519c4b0f3242cd3fdb40a282e400c54bfa89ae-VideoObject-make, shapes:527eeee61f7aeb01c4da3d2d4d8fcf8179d61ca77c1771a0d1f7abd397e9930a-VideoObject-created, shapes:53301ed4e537c8d6e3d16bfd5809e1fd1d539f7b7afc26d22bf77578298da9a5-VideoObject-width, shapes:64d7b757decd06adf2ee4598c80e67102b6a0597ded16475f8f241ddfa2d862e-VideoObject-focalLength, shapes:6608d253c3bc6a3e27a14e861a480386a92abb90b4513334b396b5513002f360-VideoObject-name, shapes:889de85907bc5efc26954bee266ce677df3352f178aac75e009df75c2ac59a1e-VideoObject-dateCreated, shapes:8ec0dae91334da4aeca927a29d95f365d112fec7642f79151771a66e9cf63bd9-VideoObject-fNumber, shapes:9ce2b8d636e97ec1d0cfd834c0088863b0a5093b5361d58e84c01ac5895a58ff-VideoObject-duration, shapes:bb131607ffdd5b4fbdd521d142fc5aafd1b98afb069f86a0c99d80ebbef4403e-VideoObject-contentUrl, shapes:d2187c586714789dae9b5e11426f1404abbdd14451775a94fef91b0d14a0130c-VideoObject-thumbnailUrl, shapes:f32c6bf1d1ee4e56e7a79c8c2364e05334338457a032593b4539b0daf423989e-VideoObject-model, shapes:f970f4a2ecb26d58517b186f7f0a8268ece23ea6acfbd17675ed4548eec29871-VideoObject-lensModel;
+    sh:targetClass schema:VideoObject.

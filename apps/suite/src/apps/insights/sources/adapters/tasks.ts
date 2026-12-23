@@ -1,10 +1,12 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 import { createPodScopedFetch, podScopedUrl, refuseRedirects } from "@jeswr/guarded-fetch";
 import { parseTask } from "@jeswr/solid-task-model";
 import type { Sample } from "@jeswr/suite-insights";
 import { documentUrl, NS, node, Store, serialize } from "@/apps/tasks/lib/model/rdf";
 import { TaskStore } from "@/apps/tasks/lib/model/store";
+import { mapConcurrent } from "@/lib/parallel";
 import type { PodSession } from "@/lib/session/pod-session";
 
 function discoveryFetch(session: PodSession, podFetch: typeof fetch): typeof fetch {
@@ -43,10 +45,12 @@ export async function readCompletedTasks(session: PodSession): Promise<Sample[]>
   const store = new TaskStore({ ...options, fetch: podFetch });
   const points: Sample[] = [];
   const seen = new Set<string>();
-  for (const project of projects) {
+  const lists = await mapConcurrent(projects, async (project) => {
     const container = project.tracker.stateStore;
-    if (!container) continue;
-    for (const item of await store.listTasks(container, { strict: true })) {
+    return container ? store.listTasks(container, { strict: true }) : [];
+  });
+  for (const list of lists) {
+    for (const item of list) {
       if (seen.has(item.url)) continue;
       seen.add(item.url);
       const task = parseTask(item.url, item.dataset);

@@ -10,7 +10,7 @@
  * it does here. Linked drawings are not exported: `pptxExportWarning` says which slides lose one.
  * Every string passes through `xmlText` before it reaches a part.
  */
-import type { Deck, Slide } from "@jeswr/solid-slides";
+import { type Deck, EXTRA_ACCENTS, type Slide } from "@jeswr/solid-slides";
 import { strToU8, zipSync } from "fflate";
 import {
   BODY_SIZE,
@@ -252,11 +252,7 @@ function themeXml(name: string, theme: Deck["theme"]): string {
     dk2: muted,
     lt2: soft,
     accent1: accent,
-    accent2: "#7C3AED",
-    accent3: "#059669",
-    accent4: "#D97706",
-    accent5: "#DC2626",
-    accent6: "#0891B2",
+    ...Object.fromEntries(EXTRA_ACCENTS.map((value, index) => [`accent${index + 2}`, value])),
     hlink: accent,
     folHlink: accent,
   };

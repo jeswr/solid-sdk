@@ -29,6 +29,9 @@ const container = "https://pod.example/sheets/book/";
 const webId = "https://pod.example/profile#me";
 const anchor = { sheetId: "stable", cell: "B3", deleted: false };
 const button = (name: string | RegExp) => screen.getByRole("button", { name });
+/** Icon buttons stay focusable while they can't be used, so they say so with aria-disabled. */
+const isDisabled = (element: HTMLElement) =>
+  (element as HTMLButtonElement).disabled || element.getAttribute("aria-disabled") === "true";
 let store: CellCommentStore;
 let engine: SheetEngine;
 let select: (anchor: CellAnchor | undefined) => void;
@@ -90,8 +93,7 @@ afterEach(() => {
 });
 async function mount(local = true) {
   const view = render(<CellComments store={store} engine={engine} webId={webId} local={local} />);
-  if (local)
-    await waitFor(() => expect((button("Comment") as HTMLButtonElement).disabled).toBe(false));
+  if (local) await waitFor(() => expect(isDisabled(button("Comment"))).toBe(false));
   return view;
 }
 async function add(text = "Discuss") {
@@ -108,7 +110,7 @@ async function saved(text: string) {
     expect(
       within(screen.getByRole("list", { name: "Comment threads" })).getByText(text),
     ).toBeTruthy();
-    expect((button("Refresh comments") as HTMLButtonElement).disabled).toBe(false);
+    expect(isDisabled(button("Refresh comments"))).toBe(false);
   });
 }
 async function seed() {
@@ -181,7 +183,7 @@ it("shifts through row and column mutations, retains deleted cells and counts by
     structure({ sheet: "stable", axis: "column", kind: "delete", index: 2, count: 1 }),
   );
   await screen.findByText("Cell deleted");
-  expect((button("Renamed sheet!B3") as HTMLButtonElement).disabled).toBe(true);
+  expect(isDisabled(button("Renamed sheet!B3"))).toBe(true);
   await act(async () => select({ ...anchor, sheetId: "other" }));
   expect(button("Comments (0 on this sheet)")).toBeTruthy();
 });
@@ -260,7 +262,7 @@ it("keeps comments readable without Append, with foreign authors and deleted she
   fireEvent.click(button("Comments (0 on this sheet)"));
   await screen.findByText("Other reply");
   expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
-  expect((button("Comment") as HTMLButtonElement).disabled).toBe(true);
+  expect(isDisabled(button("Comment"))).toBe(true);
   expect(button("Comment").parentElement?.title).toContain("only people the owner lets comment");
   expect(button("Reply").title).toContain("only people the owner lets comment");
   fireEvent.keyDown(window, { key: "m", ctrlKey: true, altKey: true });
@@ -273,7 +275,7 @@ it("requires a selected cell and explains offline controls", async () => {
   fireEvent.keyDown(window, { key: "m", ctrlKey: true, altKey: true });
   expect(screen.queryByRole("textbox")).toBeNull();
   view.rerender(<CellComments store={store} engine={engine} webId={webId} local />);
-  await waitFor(() => expect((button("Comment") as HTMLButtonElement).disabled).toBe(false));
+  await waitFor(() => expect(isDisabled(button("Comment"))).toBe(false));
   Object.defineProperty(navigator, "onLine", { configurable: true, value: false });
   view.rerender(<CellComments store={store} engine={engine} webId={webId} local />);
   expect(button("Comment").parentElement?.title).toBe("Reconnect to comment.");
@@ -315,9 +317,7 @@ it("retains drafts after failures, rejects empty/double submissions and refreshe
   fireEvent.focus(window);
   await waitFor(() => expect(list).toHaveBeenCalled());
   fireEvent.click(button("Refresh comments"));
-  await waitFor(() =>
-    expect((button("Refresh comments") as HTMLButtonElement).disabled).toBe(false),
-  );
+  await waitFor(() => expect(isDisabled(button("Refresh comments"))).toBe(false));
 });
 it.each([
   new Error("Can't load"),
@@ -338,13 +338,13 @@ it.each([
   await screen.findByText(cause instanceof Error ? cause.message : "Couldn't load comments.");
   expect(engine.setCommentsLoading).toHaveBeenLastCalledWith(false);
   expect(onLoadingChange).toHaveBeenLastCalledWith(false);
-  expect((button("Comment") as HTMLButtonElement).disabled).toBe(true);
+  expect(isDisabled(button("Comment"))).toBe(true);
   fireEvent.keyDown(window, { key: "m", ctrlKey: true, altKey: true });
   expect(screen.queryByRole("textbox")).toBeNull();
   fireEvent.click(button("Retry"));
   await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
   // Retry clears the alert before its refresh finishes; wait for the reload to enable Comment.
-  await waitFor(() => expect((button("Comment") as HTMLButtonElement).disabled).toBe(false));
+  await waitFor(() => expect(isDisabled(button("Comment"))).toBe(false));
   expect(engine.setCommentsLoading).toHaveBeenLastCalledWith(false);
   let finish: (rows: []) => void = () => {};
   list.mockImplementationOnce(
@@ -377,7 +377,7 @@ it.each([
   await screen.findByText("Comments unavailable");
   expect(engine.setCommentsLoading).toHaveBeenLastCalledWith(false);
   for (const name of ["Comment", "Reply", "Edit", "Delete", "Resolve", "Send"])
-    expect((button(name) as HTMLButtonElement).disabled, name).toBe(true);
+    expect(isDisabled(button(name)), name).toBe(true);
   fireEvent.submit(screen.getByRole("textbox").closest("form") as HTMLFormElement);
   expect(edit).not.toHaveBeenCalled();
   await act(async () =>
@@ -385,11 +385,11 @@ it.each([
   );
   expect(button("Renamed sheet!B4")).toBeTruthy();
   fireEvent.click(button("Retry"));
-  await waitFor(() => expect((button("Comment") as HTMLButtonElement).disabled).toBe(false));
+  await waitFor(() => expect(isDisabled(button("Comment"))).toBe(false));
   expect(screen.queryByRole("alert")).toBeNull();
   expect(button("Renamed sheet!B4")).toBeTruthy();
   for (const name of ["Comment", "Reply", "Edit", "Delete", "Resolve", "Send"])
-    expect((button(name) as HTMLButtonElement).disabled, name).toBe(false);
+    expect(isDisabled(button(name)), name).toBe(false);
 });
 it("renders session-bound comments and uses the anonymous read transport for public views", async () => {
   sessionState.current = { status: "loading" };
@@ -400,7 +400,7 @@ it("renders session-bound comments and uses the anonymous read transport for pub
     session: { storageUrl: "https://pod.example/", webId, fetch: pod.fetch },
   };
   view.rerender(<WorkbookComments container={container} engine={engine} />);
-  await waitFor(() => expect((button("Comment") as HTMLButtonElement).disabled).toBe(false));
+  await waitFor(() => expect(isDisabled(button("Comment"))).toBe(false));
   view.unmount();
   await seed();
   const publicFetch = vi.fn(pod.fetch);
@@ -411,7 +411,7 @@ it("renders session-bound comments and uses the anonymous read transport for pub
   render(<WorkbookComments container={container} engine={engine} />);
   fireEvent.click(button("Comments (0 on this sheet)"));
   await screen.findByText("Root");
-  expect((button("Comment") as HTMLButtonElement).disabled).toBe(true);
+  expect(isDisabled(button("Comment"))).toBe(true);
   expect(publicFetch.mock.calls.every(([, init]) => init?.credentials === "omit")).toBe(true);
 });
 
@@ -476,7 +476,7 @@ it("isolates late successful and failed writes across store/account changes and 
     view.rerender(
       <CellComments store={next} engine={engine} webId="https://next.example/#me" local />,
     );
-    await waitFor(() => expect((button("Comment") as HTMLButtonElement).disabled).toBe(false));
+    await waitFor(() => expect(isDisabled(button("Comment"))).toBe(false));
     fireEvent.click(button("Comment"));
     fireEvent.change(screen.getByRole("textbox"), { target: { value: "New draft" } });
     list.mockClear();
@@ -487,7 +487,7 @@ it("isolates late successful and failed writes across store/account changes and 
     expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe("New draft");
     expect(screen.queryByText("Comment sent.")).toBeNull();
     expect(screen.queryByRole("alert")).toBeNull();
-    expect((button("Send") as HTMLButtonElement).disabled).toBe(false);
+    expect(isDisabled(button("Send"))).toBe(false);
     view.unmount();
     store = next;
   }
@@ -633,7 +633,7 @@ it("moves an open draft with its cell and prevents sending after that cell is de
   fireEvent.click(button("Send"));
   await saved("Moved draft");
   expect((await store.list())[0]?.root.anchor?.cell).toBe("B4");
-  await waitFor(() => expect((button("Comment") as HTMLButtonElement).disabled).toBe(false));
+  await waitFor(() => expect(isDisabled(button("Comment"))).toBe(false));
   fireEvent.click(button("Comment"));
   fireEvent.change(screen.getByRole("textbox"), { target: { value: "Deleted draft" } });
   const create = vi.spyOn(store, "create");
@@ -641,7 +641,7 @@ it("moves an open draft with its cell and prevents sending after that cell is de
     structure({ sheet: "stable", axis: "column", kind: "delete", index: 2, count: 1 }),
   );
   expect(screen.getByRole("alert").textContent).toBe("Cell deleted");
-  expect((button("Send") as HTMLButtonElement).disabled).toBe(true);
+  expect(isDisabled(button("Send"))).toBe(true);
   fireEvent.submit(screen.getByRole("textbox").closest("form") as HTMLFormElement);
   expect(create).not.toHaveBeenCalled();
 });
@@ -698,7 +698,7 @@ it("uses creation selectors when an engine has no draft tracker and explains an 
   Object.defineProperty(navigator, "onLine", { configurable: true, value: false });
   fireEvent.change(screen.getByLabelText("Edit comment"), { target: { value: "Offline edit" } });
   expect(button("Send").title).toBe("Reconnect to comment.");
-  expect((button("Send") as HTMLButtonElement).disabled).toBe(true);
+  expect(isDisabled(button("Send"))).toBe(true);
   Object.defineProperty(navigator, "onLine", { configurable: true, value: true });
 });
 
@@ -765,9 +765,7 @@ it("puts its buttons in the editor's header and starts a comment from the Insert
   );
   const { rerender } = render(panel(false));
   await waitFor(() =>
-    expect(
-      (within(header).getByRole("button", { name: "Comment" }) as HTMLButtonElement).disabled,
-    ).toBe(false),
+    expect(isDisabled(within(header).getByRole("button", { name: "Comment" }))).toBe(false),
   );
   act(() => actions.current?.start());
   // The editor decides what is open: it may have another panel there.

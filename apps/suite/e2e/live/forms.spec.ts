@@ -104,7 +104,9 @@ test("a form open to anyone takes answers that only its author can read, until i
     page.on("request", (request) => {
       if (request.url().startsWith(folder) && request.url() !== folder) names.push(request.url());
     });
-    await page.getByRole("tab", { name: /^Answers/ }).click();
+    const answers = page.getByRole("tab", { name: /^Answers/ });
+    await answers.click();
+    await expect(answers).toHaveAttribute("aria-selected", "true");
     await page.reload();
     await expect(page.getByRole("heading", { name: "2 answers", exact: true })).toBeVisible();
     await page.getByRole("tab", { name: "Table", exact: true }).click();

@@ -189,10 +189,13 @@ export function openIn(item: DomainItem, storageUrl: string) {
     : { app, href };
 }
 
-/** Work to pick up again: the latest changes to documents, notes, files and the like. */
+/** Work to pick up again: the latest documents, notes and files. A saved link isn't work begun. */
 export function recentWork(items: readonly DomainItem[], storageUrl: string, limit = 6) {
   return items
-    .filter((item) => item.modified && item.domain.id === "documents")
+    .filter(
+      (item) =>
+        item.modified && item.domain.id === "documents" && item.dataType?.id !== "bookmarks",
+    )
     .sort((a, b) => Date.parse(b.modified as string) - Date.parse(a.modified as string))
     .slice(0, limit)
     .map((item) => ({ item, ...openIn(item, storageUrl) }));

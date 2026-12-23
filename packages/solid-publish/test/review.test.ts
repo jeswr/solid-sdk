@@ -382,3 +382,90 @@ describe("fail-closed source and repair error branches", () => {
     ).toBeUndefined();
   });
 });
+describe("opening reads", () => {
+  it("lists sites and pages without a HEAD first, and creates the source folder only when absent", async () => {
+    const empty = await podFixture();
+    const first = publishRepository(empty.storage, empty.fetch, owner);
+    expect(await first.listSites()).toEqual({ items: [], invalid: [] });
+    expect((await empty.storage.head(`${root}publish/`)).kind).toBe("container");
+    expect(await (await empty.storage.read(`${root}publish/.acl`)).text()).not.toContain("Agent>");
+    const pod = await prepared();
+    const heads: string[] = [];
+    const repo = publishRepository(
+      pod.wrap({
+        head: async (url, options) => {
+          heads.push(url);
+          return pod.storage.head(url, options);
+        },
+        create: async () => {
+          throw new Error("nothing should be created");
+        },
+      }),
+      pod.fetch,
+      owner,
+    );
+    expect((await repo.listSites()).items).toHaveLength(1);
+    expect((await repo.listPages(pod.site)).items).toHaveLength(1);
+    expect(heads.filter((url) => url.startsWith(`${root}publish/`))).toEqual([]);
+  });
+  it("reads pages together, at most twelve at a time, and stops at the earliest failure", async () => {
+    const pod = await prepared();
+    const urls = Array.from(
+      { length: 30 },
+      (_, index) => `${pod.site.url.replace("site.ttl", "pages/")}p${index}.ttl`,
+    );
+    let active = 0;
+    let most = 0;
+    const started: string[] = [];
+    const listing = (fail: readonly string[]) =>
+      publishRepository(
+        pod.wrap({
+          listAll: async function* () {
+            for (const url of urls)
+              yield {
+                url,
+                kind: "resource" as const,
+                etag: null,
+                contentType: null,
+                size: null,
+                modified: null,
+                types: [],
+              };
+          },
+          readRdf: async (url) => {
+            started.push(url);
+            most = Math.max(most, ++active);
+            // The later of two failures settles first.
+            await new Promise((resolve) => setTimeout(resolve, url === fail[0] ? 8 : 2));
+            active--;
+            if (fail.includes(url)) throw new Error(`offline ${url}`);
+            throw new StorageError("not-rdf", { url, method: "GET", status: 200 });
+          },
+        }),
+        pod.fetch,
+        owner,
+      ).listPages(pod.site);
+    expect((await listing([])).invalid).toEqual(urls.map((url) => ({ url })));
+    expect(most).toBe(12);
+    started.length = 0;
+    await expect(listing([urls[1] as string, urls[5] as string])).rejects.toThrow(
+      `offline ${urls[1]}`,
+    );
+    expect(started.length).toBeLessThan(urls.length);
+  });
+  it("does not mistake a listing that fails part way for an absent folder", async () => {
+    const pod = await prepared();
+    const repo = publishRepository(
+      pod.wrap({
+        listAll: async function* (url) {
+          yield* pod.storage.listAll(url);
+          throw new StorageError("not-found", { url, method: "GET", status: 404 });
+        },
+      }),
+      pod.fetch,
+      owner,
+    );
+    await expect(repo.listPages(pod.site)).rejects.toMatchObject({ code: "not-found" });
+    await expect(repo.listSites()).rejects.toMatchObject({ code: "not-found" });
+  });
+});

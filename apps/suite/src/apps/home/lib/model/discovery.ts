@@ -1,7 +1,8 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 // Container orchestration ported from PM pod-data.ts; no app or SDK runtime imports.
-import { RdfFetchError } from "@jeswr/fetch-rdf";
+import { extractMediaType, RdfFetchError, SUPPORTED_RDF_MEDIA_TYPES } from "@jeswr/fetch-rdf";
 import { TEMPLATE_CLASS } from "@jeswr/suite-templates";
 import { NS } from "@jeswr/suite-vocab";
 import type { DatasetCore, Term } from "@rdfjs/types";
@@ -164,6 +165,19 @@ interface Visit {
   container: boolean;
   files: boolean;
   parent: string;
+  /** Found in a container listing, rather than registered or expected at a known address. */
+  listed?: boolean;
+}
+
+/** A readable file that isn't linked data, such as an app's JSON settings beside its records. */
+function isOtherFile(url: string, error: unknown): boolean {
+  // A server that mislabels a data file has hidden a record, which is worth reporting.
+  if (/\.(ttl|nt|nq|trig|n3|jsonld)$/i.test(new URL(url).pathname)) return false;
+  if (!(error instanceof RdfFetchError) || error.status !== undefined || error.code) return false;
+  const type = error.contentType && extractMediaType(error.contentType);
+  return (
+    Boolean(type) && !(SUPPORTED_RDF_MEDIA_TYPES as readonly string[]).includes(type as string)
+  );
 }
 
 /** Normalize HTTP resource identities without rewriting RDF subject identifiers. */
@@ -345,6 +359,15 @@ export async function discoverDomainItems(
     } else queue.push({ url: documentUrl, container: false, files: false, parent: storage });
   }
 
+  const read = budget.readAhead(fetch);
+  /** What the loop below will read next, as far as the queue is known. */
+  function* upcoming(from: number) {
+    for (const visit of queue.slice(from)) {
+      const url = resourceUrl(visit.url);
+      if (seen.has(url) || !inStorage(visit.url, storage)) continue;
+      if (visit.container || visit.files || !documents.has(url)) yield url;
+    }
+  }
   for (let index = 0; index < queue.length; index++) {
     if (budget.truncated) break;
     const visit = queue[index] as Visit;
@@ -365,7 +388,7 @@ export async function discoverDomainItems(
         addDataset(cached.dataset, url, visit.parent, cached.etag);
         continue;
       }
-      const resource = await budget.read(fetch, url);
+      const resource = await read(url, () => upcoming(index + 1));
       if (!resource) break;
       const { dataset, etag } = resource;
       etags.set(url, etag);
@@ -418,12 +441,14 @@ export async function discoverDomainItems(
               container: false,
               files: false,
               parent: url,
+              listed: true,
             });
           }
         }
       } else addDataset(dataset, url, visit.parent, etag);
     } catch (error) {
       budget.throwIfCancelled();
+      if (visit.listed && isOtherFile(url, error)) continue;
       if (!(error instanceof RdfFetchError && error.status === 404))
         result.failures.push({ url, error });
     }

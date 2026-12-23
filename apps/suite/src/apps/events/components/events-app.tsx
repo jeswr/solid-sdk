@@ -94,7 +94,7 @@ function EventsWorkspace() {
               <Sparkles size={33} strokeWidth={1.4} />
             </span>
           </header>
-          <fieldset className="ev-mobile-filters" aria-label="Filter invitations">
+          <fieldset className="ev-mobile-filters suite-in-sidebar" aria-label="Filter invitations">
             {filters.map((name) => (
               <Button
                 key={name}

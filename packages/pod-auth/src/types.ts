@@ -204,8 +204,9 @@ export interface Identity {
  * `storage-description` (claimed by the document's Solid storage description link) or
  * `storage-type` (an ancestor container whose HEAD carries `Link: <pim:Storage>; rel="type"`).
  * Reasons for `none`: `no-storage-declared` (no such evidence, an unreadable container that might
- * itself be the storage stopped the search, or past a passed container the only candidate was not
- * a typed, unclaimed pod nested in a claimed server storage), `profile-redirected` (the WebID
+ * itself be the storage stopped the search, or past a passed container the only candidate was
+ * neither a typed, unclaimed pod nested in a claimed server storage nor a claimed pod holding the
+ * document at `profile/card`), `profile-redirected` (the WebID
  * document was reached through any redirect, same-origin included, or one the platform hid),
  * `storage-unconfirmed` (the server's evidence was ambiguous or contradicted itself, e.g. the
  * profile response carries several or a cross-origin storage description link, a claimed

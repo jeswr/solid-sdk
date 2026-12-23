@@ -169,7 +169,7 @@ export function locate(
 export async function loadAccessDocument(
   storage: Storage,
   endpoint: string,
-): Promise<{ dataset: DatasetCore } | undefined> {
+): Promise<{ dataset: DatasetCore; head: Head } | undefined> {
   let head: Head;
   try {
     head = await storage.head(endpoint, { revalidate: true });
@@ -197,7 +197,7 @@ export async function loadAccessDocument(
     baseIRI: endpoint,
     maxQuads: MAX_QUADS,
   });
-  return { dataset };
+  return { dataset, head };
 }
 
 /**

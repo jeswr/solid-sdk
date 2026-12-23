@@ -1,0 +1,235 @@
+{
+  "fields": {
+    "https://w3id.org/jeswr/sectors/media#PlaybackEvent": {
+      "https://w3id.org/jeswr/sectors/media#playedWork": "playedWork",
+      "https://w3id.org/jeswr/core#hadParticipant": {
+        "name": "hadParticipant",
+        "severity": "warning"
+      },
+      "https://w3id.org/jeswr/core#atTime": "atTime",
+      "https://w3id.org/jeswr/sectors/media#onAccount": {
+        "name": "onAccount",
+        "severity": "warning"
+      },
+      "https://w3id.org/jeswr/sectors/media#msPlayed": {
+        "name": "msPlayed",
+        "severity": "info"
+      },
+      "https://w3id.org/jeswr/sectors/media#completionFraction": {
+        "name": "completionFraction",
+        "severity": "info"
+      },
+      "https://w3id.org/jeswr/sectors/media#loved": {
+        "name": "loved",
+        "severity": "info"
+      }
+    },
+    "https://w3id.org/jeswr/sectors/media#Track": {
+      "http://purl.org/dc/terms/title": "title",
+      "https://w3id.org/jeswr/sectors/media#performedByArtist": {
+        "name": "performedByArtist",
+        "severity": "info"
+      },
+      "https://w3id.org/jeswr/sectors/media#inAlbum": {
+        "name": "inAlbum",
+        "severity": "info"
+      },
+      "https://w3id.org/jeswr/sectors/media#durationSeconds": {
+        "name": "durationSeconds",
+        "severity": "info"
+      },
+      "https://w3id.org/jeswr/sectors/media#isrc": {
+        "name": "isrc",
+        "severity": "warning"
+      }
+    },
+    "http://www.w3.org/2006/time#Instant": {
+      "http://www.w3.org/2006/time#inXSDDateTime": "inXSDDateTime"
+    },
+    "https://w3id.org/jeswr/sectors/media#Artist": {
+      "http://xmlns.com/foaf/0.1/name": {
+        "name": "name",
+        "severity": "info"
+      }
+    },
+    "https://w3id.org/jeswr/sectors/media#Album": {
+      "http://purl.org/dc/terms/title": {
+        "name": "title",
+        "severity": "warning"
+      }
+    },
+    "https://jeswr.org/ns/sectors/media#Track": {
+      "http://purl.org/dc/terms/title": "title",
+      "https://schema.org/name": {
+        "name": "name",
+        "severity": "info"
+      },
+      "https://schema.org/byArtist": {
+        "name": "byArtist",
+        "severity": "info"
+      },
+      "https://jeswr.org/ns/sectors/media#performedByArtist": {
+        "name": "performedByArtist",
+        "severity": "info"
+      },
+      "https://schema.org/url": {
+        "name": "url",
+        "severity": "info"
+      },
+      "https://schema.org/image": {
+        "name": "image",
+        "severity": "info"
+      },
+      "https://jeswr.org/ns/sectors/media#inAlbum": {
+        "name": "inAlbum",
+        "severity": "info"
+      },
+      "https://schema.org/inAlbum": {
+        "name": "schemaInAlbum",
+        "severity": "info"
+      },
+      "https://jeswr.org/ns/sectors/media#durationSeconds": {
+        "name": "durationSeconds",
+        "severity": "info"
+      },
+      "https://schema.org/duration": {
+        "name": "duration",
+        "severity": "info"
+      },
+      "https://jeswr.org/ns/sectors/media#loved": {
+        "name": "loved",
+        "severity": "info"
+      },
+      "https://jeswr.org/ns/sectors/media#isrc": {
+        "name": "isrc",
+        "severity": "info"
+      },
+      "https://schema.org/contentUrl": {
+        "name": "contentUrl",
+        "severity": "info"
+      },
+      "https://schema.org/lyrics": {
+        "name": "lyrics",
+        "severity": "info"
+      }
+    },
+    "https://jeswr.org/ns/sectors/media#Artist": {
+      "http://xmlns.com/foaf/0.1/name": {
+        "name": "foafName",
+        "severity": "info"
+      },
+      "https://schema.org/name": {
+        "name": "name",
+        "severity": "info"
+      },
+      "https://schema.org/byArtist": {
+        "name": "byArtist",
+        "severity": "info"
+      },
+      "https://jeswr.org/ns/sectors/media#performedByArtist": {
+        "name": "performedByArtist",
+        "severity": "info"
+      },
+      "https://schema.org/url": {
+        "name": "url",
+        "severity": "info"
+      },
+      "https://schema.org/image": {
+        "name": "image",
+        "severity": "info"
+      }
+    },
+    "https://jeswr.org/ns/sectors/media#Album": {
+      "http://purl.org/dc/terms/title": {
+        "name": "title",
+        "severity": "warning"
+      },
+      "https://schema.org/name": {
+        "name": "name",
+        "severity": "info"
+      },
+      "https://schema.org/byArtist": {
+        "name": "byArtist",
+        "severity": "info"
+      },
+      "https://jeswr.org/ns/sectors/media#performedByArtist": {
+        "name": "performedByArtist",
+        "severity": "info"
+      },
+      "https://schema.org/url": {
+        "name": "url",
+        "severity": "info"
+      },
+      "https://schema.org/image": {
+        "name": "image",
+        "severity": "info"
+      },
+      "https://schema.org/track": {
+        "name": "track",
+        "severity": "info"
+      }
+    },
+    "https://jeswr.org/ns/sectors/media#Playlist": {
+      "http://purl.org/dc/terms/title": {
+        "name": "title",
+        "severity": "warning"
+      },
+      "https://schema.org/name": {
+        "name": "name",
+        "severity": "info"
+      },
+      "https://schema.org/byArtist": {
+        "name": "byArtist",
+        "severity": "info"
+      },
+      "https://jeswr.org/ns/sectors/media#performedByArtist": {
+        "name": "performedByArtist",
+        "severity": "info"
+      },
+      "https://schema.org/url": {
+        "name": "url",
+        "severity": "info"
+      },
+      "https://schema.org/image": {
+        "name": "image",
+        "severity": "info"
+      }
+    },
+    "https://jeswr.org/ns/sectors/media#PlaybackEvent": {
+      "https://jeswr.org/ns/sectors/media#playedWork": "playedWork",
+      "https://schema.org/object": {
+        "name": "listenedTo",
+        "severity": "info"
+      },
+      "https://jeswr.org/ns/core#atTime": "atTime",
+      "https://schema.org/startTime": {
+        "name": "startTime",
+        "severity": "info"
+      },
+      "https://schema.org/endTime": {
+        "name": "endTime",
+        "severity": "info"
+      },
+      "https://jeswr.org/ns/core#hadParticipant": {
+        "name": "hadParticipant",
+        "severity": "warning"
+      },
+      "https://schema.org/agent": {
+        "name": "agent",
+        "severity": "info"
+      },
+      "https://jeswr.org/ns/sectors/media#msPlayed": {
+        "name": "msPlayed",
+        "severity": "info"
+      }
+    }
+  },
+  "release": {
+    "ontology": "https://jeswr.org/ns/profiles/music",
+    "version": "0.1.0",
+    "sha256": {
+      "ontology.ttl": "692988231cb3077a60712b1c989ed757f1079267a5d449da7634454b7c5fe2f9",
+      "ontology.shacl.ttl": "64595a759a4d62edde207589e3c6ed779b44dc82895ed2feec89d0f7fd2465ec"
+    }
+  }
+}

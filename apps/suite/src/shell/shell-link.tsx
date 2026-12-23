@@ -4,19 +4,23 @@ import type { NavigationLinkProps } from "@jeswr/suite-ui";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { type ComponentProps, useCallback } from "react";
-import { leavingNeedsWarning } from "./lib/leave-warning";
+import { leaveBy, leavingNeedsWarning } from "./lib/leave-warning";
 
 /** The shell's own links: client navigation, unless leaving has to show the browser's warning. */
 export function ShellLink({ href, ...props }: NavigationLinkProps) {
+  const router = useRouter();
   return (
     <Link
       {...(props as Omit<ComponentProps<typeof Link>, "href">)}
       href={href}
       onNavigate={(event) => {
         if (!leavingNeedsWarning()) return;
-        // Only a page load raises `beforeunload`, which asks before the work is lost.
         event.preventDefault();
-        window.location.assign(href);
+        // Only a page load raises `beforeunload`, which asks before the work is lost.
+        leaveBy(
+          () => router.push(href),
+          () => window.location.assign(href),
+        );
       }}
     />
   );
@@ -26,10 +30,11 @@ export function ShellLink({ href, ...props }: NavigationLinkProps) {
 export function useShellNavigate() {
   const router = useRouter();
   return useCallback(
-    (href: string) => {
-      if (leavingNeedsWarning()) window.location.assign(href);
-      else router.push(href);
-    },
+    (href: string) =>
+      leaveBy(
+        () => router.push(href),
+        () => window.location.assign(href),
+      ),
     [router],
   );
 }

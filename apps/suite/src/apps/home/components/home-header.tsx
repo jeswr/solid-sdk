@@ -51,6 +51,8 @@ export function HomeHeader({
 export interface HomePodProps {
   items: readonly DomainItem[];
   used: number | undefined;
+  /** The storage total is still being counted. */
+  measuring?: boolean;
   status: "loading" | "ready" | "error" | "offline";
   now: number;
   quota?: number;
@@ -58,8 +60,29 @@ export interface HomePodProps {
   onRetry: () => void;
 }
 
+const sharedWithNobody = (access: Exclude<HomeAccess, "failed">) =>
+  access.apps + access.people + access.publicItems === 0;
+
+function accessHeadline(access: HomeAccess | undefined): string {
+  if (!access || access === "failed") return "See who has access";
+  if (sharedWithNobody(access))
+    return access.partial ? "See who has access" : "Only you have access";
+  const apps = `${access.apps} ${access.apps === 1 ? "app" : "apps"}`;
+  const people = `${access.people} ${access.people === 1 ? "person" : "people"}`;
+  return `${access.partial ? "At least " : ""}${apps} and ${people} have access`;
+}
+
 /** How full the pod is and who can see into it. */
-export function HomePod({ items, used, status, now, quota, access, onRetry }: HomePodProps) {
+export function HomePod({
+  items,
+  used,
+  measuring = false,
+  status,
+  now,
+  quota,
+  access,
+  onRetry,
+}: HomePodProps) {
   const t = useT();
   const latest = sortItems(items.filter((item) => item.modified))[0];
   return (
@@ -84,7 +107,7 @@ export function HomePod({ items, used, status, now, quota, access, onRetry }: Ho
             ) : (
               <>
                 {used === undefined ? (
-                  <p>Storage usage unavailable</p>
+                  <p>{measuring ? "Checking storage usage…" : "Storage usage unavailable"}</p>
                 ) : (
                   <PodMeter used={used} {...(quota === undefined ? {} : { quota })} />
                 )}
@@ -95,27 +118,24 @@ export function HomePod({ items, used, status, now, quota, access, onRetry }: Ho
             )}
           </div>
           <div className="hm-access">
-            <Link href="/permissions">
-              {access && access !== "failed"
-                ? access.apps + access.people + access.publicItems === 0
-                  ? "Only you have access"
-                  : `${access.apps} ${access.apps === 1 ? "app" : "apps"} and ${access.people} ${access.people === 1 ? "person" : "people"} have access`
-                : "See who has access"}
-            </Link>
-            {access && access !== "failed" ? (
-              access.publicItems > 0 ? (
-                <p className="hm-warning">
-                  Anyone with the link can see {access.publicItems}{" "}
-                  {access.publicItems === 1 ? "item" : "items"}
-                </p>
-              ) : null
-            ) : (
-              <p className="hm-muted">
-                {access === "failed"
-                  ? "Couldn't check who has access."
-                  : "Checking who has access…"}
+            <Link href="/permissions">{accessHeadline(access)}</Link>
+            {access && access !== "failed" && access.publicItems > 0 ? (
+              <p className="hm-warning">
+                Anyone with the link can see {access.partial ? "at least " : ""}
+                {access.publicItems} {access.publicItems === 1 ? "item" : "items"}
               </p>
-            )}
+            ) : null}
+            {!access ? (
+              <p className="hm-muted">Checking who has access…</p>
+            ) : access === "failed" ? (
+              <p className="hm-muted">Couldn't check who has access.</p>
+            ) : access.partial ? (
+              <p className="hm-muted">
+                {sharedWithNobody(access)
+                  ? "Nobody else has access to the parts checked so far."
+                  : "Part of your pod hasn't been checked."}
+              </p>
+            ) : null}
           </div>
           <div className="hm-last-change">
             {latest?.modified ? (

@@ -1,2 +1,6 @@
 /* AUTHORED-BY GPT-5.6 Codex */
 "NSFaceIDUsageDescription" = "Unlock Solid Suite to access your saved session.";
+/* AUTHORED-BY Claude Opus 5.6 */
+"NSCameraUsageDescription" = "Take a photo or video to add to your suite.";
+"NSMicrophoneUsageDescription" = "Record sound with a video you take to add to your suite.";
+"NSPhotoLibraryAddUsageDescription" = "Save pictures you share from Solid Suite to your photos.";

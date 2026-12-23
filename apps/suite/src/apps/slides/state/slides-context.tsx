@@ -1,3 +1,4 @@
+// AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
@@ -12,6 +13,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
+import { lendFirstLoad } from "@/lib/lend-first-load";
 import { warnRegistrationFailed } from "@/lib/registration-notice";
 import type { PodSession } from "@/lib/session/pod-session";
 import { SlideSessionContext } from "../components/slide-picture";
@@ -58,13 +60,17 @@ export function SlidesProvider({
     const key = `solid-slides:drafts:${session.mode}:${session.webId}:${session.storageUrl}`;
     setError(false);
     void (async () => {
-      const repository = await connectSlides(session);
-      await repository.initialise();
-      // Type Index registration only helps other apps find presentations; the deck list is usable.
-      if (active && repository.registration.state === "failed")
-        warnRegistrationFailed("Presentations");
+      const opened = await connectSlides(session);
+      await opened.initialise({ deferRegistration: true });
+      // Type Index registration only helps other apps find presentations; the deck list is
+      // usable, and shown, before it finishes.
+      void opened.registered.then(() => {
+        if (active && opened.registration.state === "failed")
+          warnRegistrationFailed("Presentations");
+      });
+      const { store: repository, take } = lendFirstLoad(opened, "list");
       await seedSlides(session, repository);
-      const listing = await repository.list();
+      const listing = await take();
       const local = createDraftStorage(key);
       // Pod access remains usable without browser storage.
       const saved = await local.load().catch((): string[] => []);
@@ -74,7 +80,7 @@ export function SlidesProvider({
       }
       drafts = local;
       store = new SlidesStore(
-        repository,
+        opened,
         listing.decks,
         (message) => toast.error(message),
         (value) => local.save(value),
@@ -82,7 +88,7 @@ export function SlidesProvider({
       );
       for (const value of saved) store.restore(value);
       // Named like a draft, so signing out clears it from this device too.
-      setConnection({ store, repository, session, sharedKey: `${key}:shared` });
+      setConnection({ store, repository: opened, session, sharedKey: `${key}:shared` });
     })().catch(() => {
       if (active) setError(true);
     });

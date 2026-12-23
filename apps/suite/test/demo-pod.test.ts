@@ -741,3 +741,22 @@ describe("demo INSERT DATA PATCH", () => {
     ).rejects.toThrow("serialize");
   });
 });
+
+it("keeps listings right as resources and folders come and go after the first listing", async () => {
+  const pod = createDemoPod({ root: "https://index.pod/base/" });
+  const list = async (path: string) =>
+    [
+      ...(await (await pod.fetch(`https://index.pod/base/${path}`)).text()).matchAll(
+        /<https:\/\/index\.pod\/base\/([^>]+)> a /g,
+      ),
+    ].map((match) => match[1]);
+  expect(await list("")).toEqual([]);
+  await pod.fetch("https://index.pod/base/a/b/c.txt", { method: "PUT", body: "c" });
+  await pod.fetch("https://index.pod/base/a/b/.acl", { method: "PUT", body: "" });
+  expect(await list("")).toEqual(["a/"]);
+  expect(await list("a/b/")).toEqual(["a/b/", "a/b/c.txt"]);
+  await pod.fetch("https://index.pod/base/a/b/c.txt", { method: "DELETE" });
+  expect((await pod.fetch("https://index.pod/base/a/b/", { method: "DELETE" })).status).toBe(205);
+  expect(await list("a/")).toEqual(["a/"]);
+  expect(pod.has("https://index.pod/base/a/b/.acl")).toBe(false);
+});

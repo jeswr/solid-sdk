@@ -1,9 +1,10 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 import { wacUserAllow } from "@jeswr/storage-client";
 import type { DatasetCore } from "@rdfjs/types";
 import { Agent } from "@solid/object";
-import type { RdfIO } from "../model/io";
+import type { RdfIO, Resource } from "../model/io";
 import { DataFactory, documentUrl, NS, node, requireHttp } from "../model/rdf";
 
 /** Path segments that would escape or smuggle a separator once decoded. */
@@ -56,11 +57,13 @@ export async function discoverIssues(
   webId: string,
   io: RdfIO,
   storage?: string,
+  /** The caller's own read of the profile, when it needs that document too. */
+  profile?: Promise<Resource>,
 ): Promise<string[]> {
   const urls = new Set<string>();
   const roots = new Set(storage ? [storage] : []);
   try {
-    const { dataset } = await io.read(documentUrl(webId));
+    const { dataset } = await (profile ?? io.read(documentUrl(webId)));
     for (const root of storageRoots(webId, dataset)) roots.add(root);
     const indexUrl = node(webId, dataset).iri(`${NS.SOLID}publicTypeIndex`);
     if (indexUrl && [...roots].some((root) => inside(documentUrl(indexUrl), root))) {

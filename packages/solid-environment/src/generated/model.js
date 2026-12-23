@@ -95,15 +95,15 @@ const manifest = {
               "minCount": 1,
               "maxCount": 1,
               "in": [
-                "https://jeswr.org/ns/sectors/environment#CO2Concentration",
-                "https://jeswr.org/ns/sectors/environment#PM2_5MassConcentration",
-                "https://jeswr.org/ns/sectors/environment#PM10MassConcentration",
-                "https://jeswr.org/ns/sectors/environment#VOCIndex",
                 "https://jeswr.org/ns/sectors/environment#AirQualityIndex",
                 "https://jeswr.org/ns/sectors/environment#AirTemperature",
-                "https://jeswr.org/ns/sectors/environment#RelativeHumidity",
+                "https://jeswr.org/ns/sectors/environment#CO2Concentration",
                 "https://jeswr.org/ns/sectors/environment#FanSpeedLevel",
-                "https://jeswr.org/ns/sectors/environment#FilterLifeRemaining"
+                "https://jeswr.org/ns/sectors/environment#FilterLifeRemaining",
+                "https://jeswr.org/ns/sectors/environment#PM10MassConcentration",
+                "https://jeswr.org/ns/sectors/environment#PM2_5MassConcentration",
+                "https://jeswr.org/ns/sectors/environment#RelativeHumidity",
+                "https://jeswr.org/ns/sectors/environment#VOCIndex"
               ],
               "guards": {
                 "requiredFailClosed": true
@@ -147,10 +147,10 @@ const manifest = {
               "minCount": 1,
               "maxCount": 1,
               "in": [
-                "http://qudt.org/vocab/unit/PPM",
-                "http://qudt.org/vocab/unit/MicroGM-PER-M3",
                 "http://qudt.org/vocab/unit/DEG_C",
+                "http://qudt.org/vocab/unit/MicroGM-PER-M3",
                 "http://qudt.org/vocab/unit/PERCENT",
+                "http://qudt.org/vocab/unit/PPM",
                 "http://qudt.org/vocab/unit/UNITLESS"
               ],
               "guards": {
@@ -305,15 +305,15 @@ const nodeViewsManifest = {
           "minCount": 1,
           "maxCount": 1,
           "in": [
-            "https://jeswr.org/ns/sectors/environment#CO2Concentration",
-            "https://jeswr.org/ns/sectors/environment#PM2_5MassConcentration",
-            "https://jeswr.org/ns/sectors/environment#PM10MassConcentration",
-            "https://jeswr.org/ns/sectors/environment#VOCIndex",
             "https://jeswr.org/ns/sectors/environment#AirQualityIndex",
             "https://jeswr.org/ns/sectors/environment#AirTemperature",
-            "https://jeswr.org/ns/sectors/environment#RelativeHumidity",
+            "https://jeswr.org/ns/sectors/environment#CO2Concentration",
             "https://jeswr.org/ns/sectors/environment#FanSpeedLevel",
-            "https://jeswr.org/ns/sectors/environment#FilterLifeRemaining"
+            "https://jeswr.org/ns/sectors/environment#FilterLifeRemaining",
+            "https://jeswr.org/ns/sectors/environment#PM10MassConcentration",
+            "https://jeswr.org/ns/sectors/environment#PM2_5MassConcentration",
+            "https://jeswr.org/ns/sectors/environment#RelativeHumidity",
+            "https://jeswr.org/ns/sectors/environment#VOCIndex"
           ],
           "guards": {
             "requiredFailClosed": true
@@ -359,10 +359,10 @@ const nodeViewsManifest = {
           "minCount": 1,
           "maxCount": 1,
           "in": [
-            "http://qudt.org/vocab/unit/PPM",
-            "http://qudt.org/vocab/unit/MicroGM-PER-M3",
             "http://qudt.org/vocab/unit/DEG_C",
+            "http://qudt.org/vocab/unit/MicroGM-PER-M3",
             "http://qudt.org/vocab/unit/PERCENT",
+            "http://qudt.org/vocab/unit/PPM",
             "http://qudt.org/vocab/unit/UNITLESS"
           ],
           "guards": {

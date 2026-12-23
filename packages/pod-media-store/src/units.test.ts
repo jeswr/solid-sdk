@@ -480,6 +480,17 @@ describe("journal and exposure adapters", () => {
     );
   });
 
+  it("exposureFromOwnerOnly: hands the url, the signal and the question to the check", async () => {
+    const seen: unknown[][] = [];
+    const probe = exposureFromOwnerOnly(async (...args) => {
+      seen.push(args);
+      return { private: true };
+    });
+    const { signal } = new AbortController();
+    await probe("https://pod.example/alice/", signal, { forNewMember: true });
+    expect(seen).toEqual([["https://pod.example/alice/", signal, { forNewMember: true }]]);
+  });
+
   it("exposureFromOwnerOnly: a throwing or rejecting check is a failure, never unknown", async () => {
     const url = "https://pod.example/alice/";
     const throwing = exposureFromOwnerOnly(() => {

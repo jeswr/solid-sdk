@@ -1,8 +1,8 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 import { RdfFetchError } from "@jeswr/fetch-rdf";
-import { NamedNodeAs, OptionalFrom, TermWrapper } from "@rdfjs/wrapper";
 import { Container } from "@solid/object";
 import { DataFactory, Store } from "n3";
 import type { AddressBookData, ContactData, ContactGroupData } from "../lib/model";
@@ -53,7 +53,7 @@ import {
   type StoredFields,
   withMember,
 } from "./outbox";
-import { optionalDocument } from "./recovery";
+import { optionalDocument, pointer } from "./recovery";
 
 /**
  * A delete queued on this device (offline, or behind other queued changes): `undo` takes it out
@@ -104,7 +104,7 @@ const empty = (): ContactsData => ({
   registrationPending: false,
 });
 
-/** Six workers, preserving input order. Rejections stop the load rather than hiding contacts. */
+/** Twelve workers, preserving input order. Rejections stop the load rather than hiding contacts. */
 export async function mapContacts<T, R>(
   items: readonly T[],
   read: (item: T) => Promise<R>,
@@ -112,7 +112,7 @@ export async function mapContacts<T, R>(
   const result: R[] = new Array(items.length);
   let cursor = 0;
   await Promise.all(
-    Array.from({ length: Math.min(6, items.length) }, async () => {
+    Array.from({ length: Math.min(12, items.length) }, async () => {
       while (cursor < items.length) {
         const index = cursor++;
         result[index] = await read(items[index] as T);
@@ -295,6 +295,11 @@ export function writeMessage(error: unknown): string {
     : "Could not save your contacts. Reloaded the latest version; please try again.";
 }
 
+/** An address book and its two indexes, being read while discovery goes on. */
+interface Opening {
+  url: string;
+  opened: ReturnType<ContactsController["openBook"]>;
+}
 /** One load's recovery that could not reach the pod; rethrown unless the load is the saved copy. */
 interface Load {
   deferred?: { error: unknown };
@@ -375,31 +380,48 @@ export class ContactsController {
     };
     for (const listener of this.listeners) listener();
   }
+  private async openBook(book: Snapshot<AddressBookData>) {
+    const [people, groups] = await Promise.all([
+      this.model.loadPeople(book),
+      this.model.loadGroups(book),
+    ]);
+    return { book, people, groups };
+  }
   private async discover() {
-    const pointer = async (url: string, predicate: string) =>
-      this.model.transport.read(url, (dataset) =>
-        OptionalFrom.subjectPredicate(
-          new TermWrapper(this.webId, dataset, DataFactory),
-          predicate,
-          NamedNodeAs.string,
-        ),
-      );
-    const profile = await pointer(this.webId, "http://www.w3.org/ns/pim/space#preferencesFile");
-    const index = await optionalDocument(() =>
-      pointer(profile.data ?? this.webId, "http://www.w3.org/ns/solid/terms#privateTypeIndex"),
+    const read = (url: string) => this.model.transport.read(url, (dataset) => dataset);
+    const profile = await read(this.webId);
+    const preferences = pointer(
+      profile,
+      this.webId,
+      "http://www.w3.org/ns/pim/space#preferencesFile",
     );
-    this.indexUrl = this.model.transport.url(index?.data ?? this.indexUrl);
+    const linking = preferences ? await optionalDocument(() => read(preferences)) : profile;
+    const index =
+      linking && pointer(linking, this.webId, "http://www.w3.org/ns/solid/terms#privateTypeIndex");
+    this.indexUrl = this.model.transport.url(index ?? this.indexUrl);
+    // The first book found opens while discovery looks for the rest.
+    let opening: Opening | undefined;
     try {
       // AddressBook registrations precede the potentially large Individual containers. Discovery
       // is bounded independently of the full people index load and reports truncation to the UI.
-      const found = await discoverContacts(this.model, this.indexUrl);
+      const found = await discoverContacts(
+        this.model,
+        this.indexUrl,
+        undefined,
+        undefined,
+        (document) => {
+          const opened = (async () => this.openBook(this.model.addressBook(document)))();
+          opened.catch(() => {});
+          opening = { url: document.url, opened };
+        },
+      );
       this.bookUrl = this.model.transport.url(found.books[0] ?? this.model.bookUrl);
       this.registrationPending = !found.books.length;
-      return found;
+      return { ...found, opening };
     } catch (error) {
       if (error instanceof RdfFetchError && error.status === 404) {
         this.registrationPending = true;
-        return { flat: [], incomplete: false };
+        return { flat: [] as ContactsData["flat"], incomplete: false, opening: undefined };
       }
       throw error;
     }
@@ -487,28 +509,37 @@ export class ContactsController {
   private async read(discovery: boolean, load: Load): Promise<ContactsData> {
     // Recover the conventional/previous book before discovery can observe half a migration.
     const recovered = await this.recover(load);
-    let found =
+    let discovered: Awaited<ReturnType<ContactsController["discover"]>> =
       discovery || recovered
         ? await this.discover()
-        : { flat: this.baseline.flat, incomplete: this.baseline.incomplete };
+        : {
+            flat: this.baseline.flat,
+            incomplete: this.baseline.incomplete,
+            opening: undefined,
+          };
     // No ready list can hide a partially written document, even in a fresh tab/controller.
-    if (await this.recover(load)) found = await this.discover();
-    let book: Snapshot<AddressBookData>;
-    try {
-      book = await this.model.loadAddressBook(this.bookUrl);
-    } catch (error) {
-      if (error instanceof RdfFetchError && error.status === 404) return { ...empty(), ...found };
-      throw error;
+    if (await this.recover(load)) discovered = await this.discover();
+    const { opening, ...found } = discovered;
+    let opened: Awaited<Opening["opened"]>;
+    if (opening?.url === this.bookUrl) opened = await opening.opened;
+    else {
+      let book: Snapshot<AddressBookData>;
+      try {
+        book = await this.model.loadAddressBook(this.bookUrl);
+      } catch (error) {
+        if (error instanceof RdfFetchError && error.status === 404) return { ...empty(), ...found };
+        throw error;
+      }
+      opened = await this.openBook(book);
     }
-    const [people, groups] = await Promise.all([
-      this.model.loadPeople(book),
-      this.model.loadGroups(book),
-    ]);
+    const { book, people, groups } = opened;
     // Validate book-relative references before fetching documents from an index.
     const safe = (id: string) => decodeContactRef(book.url, encodeContactRef(book.url, id));
-    const contacts = await mapContacts(people.data, (entry) =>
-      this.model.loadContact(safe(entry.id)),
-    );
+    const [contacts, labels, trash] = await Promise.all([
+      mapContacts(people.data, (entry) => this.model.loadContact(safe(entry.id))),
+      mapContacts(groups.data, (entry) => this.model.loadGroup(safe(entry.id))),
+      this.loadTrash(book.url),
+    ]);
     const names = new Map<string, string>();
     people.data.forEach((entry, index) => {
       const name = (contacts[index] as Snapshot<ContactData>).data.name;
@@ -521,8 +552,8 @@ export class ContactsController {
       ...found,
       registrationPending: this.registrationPending,
       people: contacts,
-      groups: await mapContacts(groups.data, (entry) => this.model.loadGroup(safe(entry.id))),
-      ...(await this.loadTrash(book.url)),
+      groups: labels,
+      ...trash,
     };
   }
   /**

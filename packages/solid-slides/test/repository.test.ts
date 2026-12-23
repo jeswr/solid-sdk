@@ -1,3 +1,4 @@
+// AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.5
 import type { TypeIndex } from "@jeswr/pod-type-index";
@@ -328,7 +329,7 @@ describe("listing never fails for one bad file", () => {
     controller.abort(new Error("stop"));
     await expect(repo.read(item.url, controller.signal)).rejects.toThrow();
   });
-  it("reads at most four presentations at once", async () => {
+  it("reads at most eight presentations at once", async () => {
     const { repo, storage } = setup();
     await repo.initialise();
     for (let index = 0; index < 9; index++) await repo.create(newDeck(`Deck ${index}`));
@@ -347,7 +348,7 @@ describe("listing never fails for one bad file", () => {
     });
     expect((await repo.list()).decks).toHaveLength(9);
     expect(peak).toBeGreaterThan(1);
-    expect(peak).toBeLessThanOrEqual(4);
+    expect(peak).toBeLessThanOrEqual(8);
   });
   it("uses the extension when listing metadata omits a content type", async () => {
     const { repo, storage } = setup();

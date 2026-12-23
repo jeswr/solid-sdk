@@ -14,6 +14,7 @@ import {
   DropdownMenuItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
+  IconButton,
 } from "@jeswr/suite-ui";
 import { ArrowLeft, ChevronRight, Menu as MenuIcon } from "lucide-react";
 import Link from "next/link";
@@ -343,10 +344,9 @@ export function DataMenus({
           align="end"
           engine={engine}
           trigger={
-            <Button ref={fileTrigger} variant="ghost" size="icon" disabled={fileDisabled}>
-              <MenuIcon aria-hidden="true" />
-              <span className="sr-only">Menu</span>
-            </Button>
+            <IconButton ref={fileTrigger} label="Menu" variant="ghost" disabled={fileDisabled}>
+              <MenuIcon />
+            </IconButton>
           }
         >
           {(choose) => <Sections menus={shown} choose={choose} />}

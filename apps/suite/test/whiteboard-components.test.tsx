@@ -1,3 +1,4 @@
+// AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Codex GPT-6
 
@@ -405,6 +406,28 @@ it("warns, without blocking the boards, when Type Index registration failed", as
     expect(String(notices.warning.mock.calls[0]?.[0])).toMatch(/Boards.*Type Index/);
   } finally {
     repo.registration = { state: "registered" };
+  }
+});
+it("warns about a registration that fails later, unless Whiteboard has closed", async () => {
+  for (const closed of [false, true]) {
+    let settle!: () => void;
+    Object.assign(repo, {
+      registration: { state: "pending" },
+      registered: new Promise<void>((resolve) => {
+        settle = resolve;
+      }),
+    });
+    try {
+      const { driver } = await mount();
+      expect(notices.warning).toHaveBeenCalledTimes(closed ? 1 : 0);
+      if (closed) driver.unmount();
+      repo.registration = { state: "failed", reason: "forbidden" };
+      settle();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(notices.warning).toHaveBeenCalledTimes(1);
+    } finally {
+      Object.assign(repo, { registration: { state: "registered" }, registered: undefined });
+    }
   }
 });
 it("stays quiet about registration when it succeeded", async () => {

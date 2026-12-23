@@ -27,7 +27,20 @@ Concord gives it. A field can say more, as `{ "name": "images", … }`:
 
 - `"links": "http"` limits links to `http:` and `https:`.
 - `"separate": true`: the linked thing is in a file of its own, so its class is not checked here.
+- `"nested": true`: the linked thing is in the same file and is checked against its own shape. Its
+  type is not checked, so it may be missing or something else; `"nested": "typed"` checks it. Beside
+  it, `"kind": "http://www.w3.org/2006/time#Instant"` names the narrower class the thing always is, and
+  it is checked against that class's shape.
+- `"severity": "info"` (or `"warning"`): the rules on the property are advice, so a file that breaks
+  them is still read, without the values that break them. Concord has no way to say this: its rules hold for everyone, and how strict to
+  be with files other apps wrote is the app's choice.
 - `"also": ["http://schema.org/name"]`: older addresses of the property, read but never written.
+- `"alsoValues": ["https://schema.org/Movie"]`: older addresses of codes in the property's list. They
+  are read; the app has to write the current ones.
+
+Concord makes no shape for a class that has no rules, and the generator can't read a class without
+one. An empty entry, such as `"http://www.w3.org/ns/solid/terms#TypeIndex": {}`, makes a shape
+without rules for it. The release's ontology has to declare the class.
 
 `olderTypes`, beside `fields`, does the same for classes: `{ "https://schema.org/Place": ["http://schema.org/Place"] }`.
 
@@ -36,9 +49,12 @@ What changes between Concord's shapes and the generator's:
 - A list of a datatype and the types derived from it becomes that datatype. Values an app writes use
   it, but data written elsewhere with a derived type (such as `xsd:dateTimeStamp` for
   `xsd:dateTime`) is not read.
-- "An IRI or a blank node" becomes an IRI.
+- "An IRI or a blank node" becomes an IRI, and so do a code from a code list and a link to a class,
+  for which Concord writes only the class.
 - A whole number with bounds, which Concord writes as a decimal with a pattern, becomes
   `xsd:integer`. A value written elsewhere as `"4.0"^^xsd:decimal` is not read.
+- "Has this value", when the property holds one value at most, becomes a list of that one value, of
+  which exactly one is required.
 - The whole-value pattern for "has a visible character" becomes `\S`.
 
 Anything else the tool does not know is an error, never dropped. So is a release whose shapes Concord

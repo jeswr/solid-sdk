@@ -1,3 +1,4 @@
+// AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
@@ -54,6 +55,7 @@ import type { Reply } from "./summary.js";
 
 const INVITATION_BYTES = 2 * 1024 * 1024;
 const REPLY_BYTES = 64 * 1024;
+const LIST_CONCURRENCY = 8;
 
 function boundedBody(body: string, maxBytes: number) {
   if (new TextEncoder().encode(body).byteLength > maxBytes)
@@ -621,18 +623,22 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
     async list(): Promise<Invitation[]> {
       const members = await readContainerMembers(fetch, base, { scope: base });
       if (!members) return [];
-      const events: Invitation[] = [];
-      for (const { url: folder } of members) {
-        if (folder.endsWith("/")) {
+      const folders = members.map(({ url }) => url).filter((url) => url.endsWith("/"));
+      // Results keep the listing's order, whichever read finishes first.
+      const events: (Invitation | undefined)[] = [];
+      let next = 0;
+      const worker = async () => {
+        while (next < folders.length) {
+          const index = next++;
           try {
-            const event = await readFolder(folder);
-            if (event) events.push(event);
+            events[index] = await readFolder(folders[index] as string);
           } catch {
             options.onInvalidInvitation?.();
           }
         }
-      }
-      return events;
+      };
+      await Promise.all(Array.from({ length: LIST_CONCURRENCY }, worker));
+      return events.filter((event) => event !== undefined);
     },
     async create(
       data: EventData,

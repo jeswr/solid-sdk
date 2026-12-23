@@ -931,8 +931,8 @@
   display: grid;
   place-items: center;
   overflow: hidden;
-  background: #000;
-  color: #fff;
+  background: black;
+  color: white;
   outline: none;
   touch-action: pan-y pinch-zoom;
   user-select: none;
@@ -955,8 +955,8 @@
   gap: 0.25rem;
   padding: 0.25rem 0.5rem;
   border-radius: 999px;
-  background: rgb(20 20 20 / 88%);
-  box-shadow: 0 0 0 1px rgb(255 255 255 / 22%);
+  background: color-mix(in srgb, black 80%, transparent);
+  box-shadow: 0 0 0 1px color-mix(in srgb, white 22%, transparent);
   translate: -50%;
   transition: opacity 200ms;
 }
@@ -964,13 +964,13 @@
   min-width: 2.75rem;
   min-height: 2.75rem;
   border-radius: 999px;
-  color: #fff;
+  color: white;
 }
 .sld-present-controls [data-slot="button"]:is(:hover, [aria-pressed="true"]) {
-  background: rgb(255 255 255 / 18%);
+  background: color-mix(in srgb, white 18%, transparent);
 }
 .sld-present-controls :focus-visible {
-  outline: 2px solid #fff;
+  outline: 2px solid white;
   outline-offset: -2px;
 }
 .sld-present-controls > [role="status"] {

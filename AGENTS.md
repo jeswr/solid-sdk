@@ -195,7 +195,7 @@ domain policy SHACL cannot express (bead sst-ild.7.6; design of record
 - Start from the federation sector's SHACL where one exists
   (`packages/solid-federation-vocab/sectors/<sector>/<sector>.shacl.ttl`). A package's
   codegen profile may narrow it, and states each narrowing and omission in the profile
-  header or the package README (see `packages/solid-listening/codegen/media.shapes.ttl`).
+  header or the package README (see `packages/solid-listening/README.md`).
 - When closed admission rejects a construct the model needs, file a bead against the
   generator (or extend it under review) instead of hand-writing accessors around it.
 - Packages with a `codegen/concord.json` (such as `packages/solid-journal`) take their ontology and shapes from releases made in

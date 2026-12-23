@@ -141,7 +141,10 @@ function Workspace() {
       }
     >
       <div className="recipes-app">
-        <nav className="recipes-actions recipes-view-switch" aria-label="Recipe workspace">
+        <nav
+          className="recipes-actions recipes-view-switch suite-in-sidebar"
+          aria-label="Recipe workspace"
+        >
           <Button
             variant={tab === "box" ? "secondary" : "ghost"}
             aria-pressed={tab === "box" && !record}

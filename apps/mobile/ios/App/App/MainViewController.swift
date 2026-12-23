@@ -1,6 +1,7 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY GPT-5.6 Codex
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 import Capacitor
 import UIKit
 import WebKit
@@ -13,6 +14,10 @@ class MainViewController: CAPBridgeViewController {
     // WKWebView.navigationDelegate is weak too; retain the forwarding proxy alongside KVO.
     private var navigationGuard: SecureStoreNavigationGuard?
     private var navigationObserver: SecureStoreNavigationObserver?
+    /// The quick action that launched the app, set before the view loads.
+    private var launchShortcut: String?
+    /// A quick action chosen while a page is loading waits for that load to end.
+    private var shortcutWait: NSKeyValueObservation?
 
     /// Bundled mode (MOB-P3 E4): SuiteSchemeHandler takes over the local scheme, wrapping
     /// Capacitor's handler for device files. It refuses to start without a valid route manifest.
@@ -44,7 +49,54 @@ class MainViewController: CAPBridgeViewController {
         return config
     }
 
+    override open func webView(with frame: CGRect, configuration: WKWebViewConfiguration) -> WKWebView {
+        return SuiteWebView(frame: frame, configuration: configuration)
+    }
+
+    /// Opens a Home Screen quick action, at launch or while running. HomeShortcut holds the list.
+    @discardableResult
+    func open(shortcut type: String) -> Bool {
+        guard HomeShortcut.paths[type] != nil else { return false }
+        guard isViewLoaded, let webView = webView else {
+            launchShortcut = type
+            return true
+        }
+        guard let target = HomeShortcut.target(type: type, serverURL: bridge?.config.serverURL,
+                                               localURL: bridge?.config.localURL) else { return false }
+        shortcutWait = nil
+        guard webView.isLoading else {
+            openInPage(target)
+            return true
+        }
+        shortcutWait = webView.observe(\.isLoading, options: [.new]) { [weak self] _, change in
+            guard change.newValue == false else { return }
+            DispatchQueue.main.async {
+                guard let self = self, self.shortcutWait != nil else { return }
+                self.shortcutWait = nil
+                self.openInPage(target)
+            }
+        }
+        return true
+    }
+
+    /// Asks the page to move itself (window.suiteOpenPath, apps/suite/src/shell/phone), which keeps
+    /// the app's state and its warning about unsaved work. A page without that hook is loaded
+    /// afresh. The path crosses as an argument, never as script text.
+    private func openInPage(_ target: URL) {
+        guard let webView = webView else { return }
+        let parts = URLComponents(url: target, resolvingAgainstBaseURL: false)
+        let path = (parts?.percentEncodedPath ?? "/") + (parts?.percentEncodedQuery.map { "?" + $0 } ?? "")
+        webView.callAsyncJavaScript("return !!window.suiteOpenPath && window.suiteOpenPath(path) === true;",
+                                    arguments: ["path": path], in: nil, in: .page) { [weak webView] result in
+            if case .success(let moved) = result, moved as? Bool == true { return }
+            _ = webView?.load(URLRequest(url: target))
+        }
+    }
+
     override open func capacitorDidLoad() {
+        // The launch screen's colour, light or dark, until the first page paints.
+        webView?.backgroundColor = UIColor(named: "SuiteBackground")
+        webView?.scrollView.backgroundColor = UIColor(named: "SuiteBackground")
         // The protocol hides the delegation handler; the concrete bridge exposes it.
         guard let bridge = bridge as? CapacitorBridge else {
             fatalError("Capacitor bridge is not a CapacitorBridge")
@@ -83,6 +135,11 @@ class MainViewController: CAPBridgeViewController {
         let ui = UIDelegateOriginGuard(inner: handler, allowed: allowed)
         bridge.webView?.uiDelegate = ui
         uiGuard = ui
+        if let type = launchShortcut {
+            launchShortcut = nil
+            (webView as? SuiteWebView)?.startURL = HomeShortcut.target(
+                type: type, serverURL: bridge.config.serverURL, localURL: bridge.config.localURL)
+        }
         if let webView = bridge.webView {
             let navigation = SecureStoreNavigationGuard(inner: handler) { [weak secureStore] in
                 secureStore?.navigationCommitted()

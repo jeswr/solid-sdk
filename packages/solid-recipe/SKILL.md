@@ -10,14 +10,14 @@ description: Use when reading or writing Solid recipes and weekly meal plans thr
 Recipes (`http://schema.org/Recipe`) and weekly plans
 (`https://jeswr.org/ns/recipe#MealPlan`) use the generated model in
 `src/generated/model.js`. `src/model.ts` is a thin facade for validation and ordered
-text. Never edit `src/generated/`; change `codegen/recipe.ontology.ttl`,
-`codegen/recipe.shapes.ttl` or `codegen.config.json`, then run
+text. Never edit `src/generated/`; change the model in Concord and
+pull the release (`tools/concord-models/README.md`), or change `codegen.config.json`, then run
 `pnpm --filter @jeswr/solid-recipe run codegen --update-lock`. The byte-for-byte drift
 test and the README's "Exact divergences" regression pins must pass.
 
 The composite Recipe includes optional NutritionInformation and personal Review →
 Rating nodes. No federation recipe sector exists in this revision; profile
-narrowings are documented in the SHACL header. MealPlan is generated with one
+narrowings are documented in the README. MealPlan is generated with one
 optional recipe subject IRI per weekday and optional `schema:startDate` (`xsd:date`,
 a Monday at midnight UTC), mirrored into `schema:name` for existing week lookups.
 The facade still reads legacy name-only weeks. The pod model reads and writes only
@@ -46,7 +46,8 @@ invalid, unsupported or unsafe-size optional imports. `scaleIngredient` affects
 only an initial quantity or range.
 
 `openRecipeStore` uses fixed container names and optional private Type Index
-registration on Solid. On LWS it discovers server-assigned collection identifiers
+registration on Solid. `deferRegistration: true` opens without waiting for that;
+`store.registration` settles, never rejects, once `registrationError` is final. On LWS it discovers server-assigned collection identifiers
 by their type markers. `recipeStore(storage, container, planContainer?, ownerWebId?)`
 defaults to co-location. Pass the owner WebID and authenticated storage transport
 to enable owner-only verification before writes. Listing uses bounded reads,

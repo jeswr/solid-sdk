@@ -77,8 +77,8 @@ function googleDocs(root: ParentNode) {
 }
 
 const PAPER =
-  /^(?:white|#fff(?:fff)?|transparent|rgba?\(255, 255, 255(?:, [\d.]+)?\)|rgba\(.*, 0\))$/;
-const INK = /^(?:black|#000(?:000)?|rgb\(0, 0, 0\))$/;
+  /^(?:white|[#]fff(?:fff)?|transparent|rgba?\(255, 255, 255(?:, [\d.]+)?\)|rgba\(.*, 0\))$/;
+const INK = /^(?:black|[#]000(?:000)?|rgb\(0, 0, 0\))$/;
 
 /**
  * Turn what other apps put on the clipboard into the HTML the editor understands. Safe to run

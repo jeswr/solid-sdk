@@ -8,11 +8,17 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { expect, it } from "vitest";
 
+const cwd = fileURLToPath(new URL("..", import.meta.url));
+
+it("reads the shapes of the Concord release it is pinned to", async () => {
+  await promisify(execFile)("pnpm", ["run", "concord", "check"], { cwd });
+});
+
 it("regenerates every committed artifact byte-for-byte through the package codegen script", async () => {
   const output = mkdtempSync(join(tmpdir(), "solid-money-codegen-"));
   try {
     await promisify(execFile)("pnpm", ["run", "codegen", "--out", output], {
-      cwd: fileURLToPath(new URL("..", import.meta.url)),
+      cwd,
     });
     const committed = new URL("../src/generated/", import.meta.url);
     const files = readdirSync(committed).sort();

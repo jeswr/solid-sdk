@@ -1,10 +1,13 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY GPT-5.6 Codex
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 package org.jeswr.suite;
 
 import android.content.Intent;
 import android.content.pm.ApplicationInfo;
+import android.content.res.Configuration;
+import android.net.Uri;
 import android.os.Bundle;
 import android.view.Gravity;
 import android.webkit.WebView;
@@ -15,6 +18,7 @@ import com.getcapacitor.BridgeActivity;
 import com.getcapacitor.CapConfig;
 import java.io.ByteArrayInputStream;
 import java.io.InputStream;
+import org.json.JSONObject;
 
 /**
  * The suite shell. Registers the local plugins and refuses to start the Capacitor bridge on a
@@ -47,6 +51,21 @@ public class MainActivity extends BridgeActivity {
         super.onCreate(savedInstanceState);
     }
 
+    /**
+     * A WebView is white until its page paints, which flashes between a dark splash and a dark page.
+     * Give it the window's own colour; uiMode changes reach this activity without recreating it.
+     */
+    private void paintBackground() {
+        if (bridge == null || bridge.getWebView() == null) return;
+        bridge.getWebView().setBackgroundColor(getColor(R.color.suite_background));
+    }
+
+    @Override
+    public void onConfigurationChanged(Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        paintBackground();
+    }
+
     @Override
     protected void load() {
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)
@@ -69,6 +88,7 @@ public class MainActivity extends BridgeActivity {
             WebView.setWebContentsDebuggingEnabled(false);
         }
         WebView webView = bridge.getWebView();
+        paintBackground();
         if (usesProxyInjection()) {
             // addDocumentStartJavaScript threw and Capacitor fell back to the proxy: fail closed.
             webView.stopLoading();
@@ -86,9 +106,9 @@ public class MainActivity extends BridgeActivity {
         }
         bridge.setWebViewClient(client);
         webView.stopLoading();
-        // Reinstall Capacitor's listener with synchronous secure-store admission. Its inherited
-        // listener checks the main frame and WebView enforces these exact-origin rules before
-        // SuiteMessageHandler.postMessage can take a ticket or dispatch any plugin invocation.
+        // Replace Capacitor's listener with the shell's own. It checks the main frame, and WebView
+        // enforces these exact-origin rules, before SuiteMessageHandler.postMessage can take a
+        // secure-store ticket or dispatch any plugin invocation. A failure to install it refuses.
         try {
             String appUrl = NavigationPolicy.appUrl(bridge.getServerUrl(), bridge.getLocalUrl());
             if (appUrl == null) throw new IllegalStateException("Missing suite origin");
@@ -126,7 +146,24 @@ public class MainActivity extends BridgeActivity {
         super.onNewIntent(intent);
         if (!ready || bridge == null || bridge.getWebView() == null) return;
         String target = deepLink(intent);
-        if (target != null) bridge.getWebView().loadUrl(target);
+        if (target != null) openInPage(target);
+    }
+
+    /**
+     * Asks the page to move itself (window.suiteOpenPath, apps/suite/src/shell/phone), which keeps
+     * the app's state and its warning about unsaved work. A page without that hook is loaded afresh.
+     * Only the validated path crosses, as a quoted string.
+     */
+    private void openInPage(String target) {
+        WebView webView = bridge.getWebView();
+        Uri uri = Uri.parse(target);
+        String query = uri.getEncodedQuery();
+        String path = uri.getEncodedPath() + (query == null ? "" : "?" + query);
+        webView.evaluateJavascript(
+                "!!window.suiteOpenPath && window.suiteOpenPath(" + JSONObject.quote(path) + ") === true",
+                moved -> {
+                    if (!"true".equals(moved)) webView.loadUrl(target);
+                });
     }
 
     /** The same-origin URL for a VIEW intent's deep link, or null (sst-gths). */

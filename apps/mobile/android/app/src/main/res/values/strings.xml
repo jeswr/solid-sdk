@@ -11,4 +11,13 @@
     <string name="secure_store_unlock">Unlock Solid Suite</string>
     <!-- AUTHORED-BY Claude Opus 5.5 -->
     <string name="secure_store_unlock_off">Turn off unlock for Solid Suite</string>
+    <!-- AUTHORED-BY Claude Opus 5.6: launcher shortcuts (long-press the icon). -->
+    <string name="shortcut_document">New document</string>
+    <string name="shortcut_document_long">Start a new document</string>
+    <string name="shortcut_task">New task</string>
+    <string name="shortcut_task_long">Add a new task</string>
+    <string name="shortcut_search">Search</string>
+    <string name="shortcut_search_long">Search your suite</string>
+    <string name="shortcut_calendar">Calendar</string>
+    <string name="shortcut_calendar_long">Open your calendar</string>
 </resources>

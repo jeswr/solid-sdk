@@ -6,24 +6,29 @@
 @prefix shapes: <https://jeswr.org/ns/ldp-container/shapes#>.
 @prefix xsd: <http://www.w3.org/2001/XMLSchema#>.
 
-shapes:0b4bcbfcd040501211f8558fc20e6cdac03e920e0f2048ab1ea0828c1120e275-Container-contains sh:minCount 0;
+shapes:0628fa8572dbf1970b0e84bd2f2904fb28d60a33b8f4f6524d0ea7a154c3a9ba-Resource-title sh:datatype xsd:string;
+    sh:minCount 0;
+    sh:name "title";
+    sh:path dct:title.
+shapes:4ab1cac58ffbdc600efa86570cba249dfbf96322ae7bf82a3d4bd714069a6e0a-Resource-modified sh:datatype xsd:dateTime;
+    sh:minCount 0;
+    sh:name "modified";
+    sh:path dct:modified.
+shapes:708c6cbbd4c504733a68af5bc316a415e85d93e12bd7935e87a928c650236abc-Resource-size sh:datatype xsd:integer;
+    sh:minCount 0;
+    sh:name "size";
+    sh:path posix:size.
+shapes:79f0565ae1eb69eed8536632229b63bce5ff5262280f23488132bfa0ca15f6e7-Container-contains sh:minCount 0;
+    sh:name "contains";
     sh:nodeKind sh:IRI;
     sh:path ldp:contains.
-shapes:4a701297d4443bdd660c61514a7e2008867f6181bd6e478d4985363ab75bb770-Resource-size sh:datatype xsd:integer;
+shapes:ac7093c5328cdffaf1cbca39715797d6493b57084ea68c2007c36bbc95ff6f73-Resource-format sh:datatype xsd:string;
     sh:minCount 0;
-    sh:path posix:size.
-shapes:64eef3eb873557fdf5327e860c29fd6e5fe59da829565d79ad5f449e7acbd42e-Resource-title sh:datatype xsd:string;
-    sh:minCount 0;
-    sh:path dct:title.
-shapes:ContainerShape a sh:NodeShape;
-    sh:property shapes:0b4bcbfcd040501211f8558fc20e6cdac03e920e0f2048ab1ea0828c1120e275-Container-contains;
-    sh:targetClass ldp:Container.
-shapes:MemberShape a sh:NodeShape;
-    sh:property shapes:4a701297d4443bdd660c61514a7e2008867f6181bd6e478d4985363ab75bb770-Resource-size, shapes:64eef3eb873557fdf5327e860c29fd6e5fe59da829565d79ad5f449e7acbd42e-Resource-title, shapes:a415f4382658f629882aacf4d89c986dbd4a33cf05e8ec9750c8c4252bf64394-Resource-format, shapes:df3ea4f6741077845b8f3268920273a1908d0e5925f6c2934bae1c9ede92023f-Resource-modified;
-    sh:targetClass ldp:Resource.
-shapes:a415f4382658f629882aacf4d89c986dbd4a33cf05e8ec9750c8c4252bf64394-Resource-format sh:datatype xsd:string;
-    sh:minCount 0;
+    sh:name "format";
     sh:path dct:format.
-shapes:df3ea4f6741077845b8f3268920273a1908d0e5925f6c2934bae1c9ede92023f-Resource-modified sh:datatype xsd:dateTime;
-    sh:minCount 0;
-    sh:path dct:modified.
+<https://jeswr.org/ns/profiles/container-listing/shapes#ContainerShape> a sh:NodeShape;
+    sh:property shapes:79f0565ae1eb69eed8536632229b63bce5ff5262280f23488132bfa0ca15f6e7-Container-contains;
+    sh:targetClass ldp:Container.
+<https://jeswr.org/ns/profiles/container-listing/shapes#ResourceShape> a sh:NodeShape;
+    sh:property shapes:0628fa8572dbf1970b0e84bd2f2904fb28d60a33b8f4f6524d0ea7a154c3a9ba-Resource-title, shapes:4ab1cac58ffbdc600efa86570cba249dfbf96322ae7bf82a3d4bd714069a6e0a-Resource-modified, shapes:708c6cbbd4c504733a68af5bc316a415e85d93e12bd7935e87a928c650236abc-Resource-size, shapes:ac7093c5328cdffaf1cbca39715797d6493b57084ea68c2007c36bbc95ff6f73-Resource-format;
+    sh:targetClass ldp:Resource.

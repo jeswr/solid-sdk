@@ -401,7 +401,8 @@ test("Health keeps a diary entry", async ({ page }) => {
 
 test("a save still on its way when you leave an app is finished", async ({ page }) => {
   await page.goto("/notes");
-  await button(page, "Create a note").click();
+  // Not "Create a note": this person may already have one, and only an empty Notes offers that.
+  await page.getByRole("textbox", { name: "Take a note", exact: true }).click();
   await page.getByRole("textbox", { name: "Note title", exact: true }).fill("Left in a hurry");
   await settled(page);
   // From here every write of a note takes two seconds to reach the pod.

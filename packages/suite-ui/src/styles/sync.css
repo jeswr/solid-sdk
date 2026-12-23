@@ -54,6 +54,24 @@
   height: var(--control-h);
   padding: 0;
 }
+.suite-offline-pill[data-sync-variant="pill"] .suite-offline-icon {
+  display: none;
+}
+/* The phone header has no room for the words: they stay in the button's name and its sheet. */
+@media (max-width: 767px) {
+  .suite-topbar .suite-offline-pill[data-sync-variant="pill"] {
+    position: relative;
+    width: 44px;
+    height: 44px;
+    padding: 0;
+  }
+  .suite-topbar .suite-offline-pill .suite-offline-label {
+    display: none;
+  }
+  .suite-topbar .suite-offline-pill[data-sync-variant="pill"] .suite-offline-icon {
+    display: block;
+  }
+}
 .suite-sync-sheet[data-slot="sheet-content"] {
   inset: 0 0 0 auto;
   width: min(440px, 100%);

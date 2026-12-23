@@ -244,9 +244,10 @@ export async function serveChild(tlsDir) {
     const { account, resource, pdf, anonymousStatus } = fixture;
     process.send({ kind: "ready", seed: { account, resource, pdf, anonymousStatus } });
     process.on("message", () => process.send({ kind: "evidence", evidence: fixture.evidence() }));
-    process.once("SIGTERM", () => {
-      void fixture.stop().finally(() => process.exit(0));
-    });
+    const stop = () => void fixture.stop().finally(() => process.exit(0));
+    process.once("SIGTERM", stop);
+    // A driver that dies must not leave this server holding its port.
+    process.once("disconnect", stop);
   } catch {
     process.send({ kind: "failed" });
     process.exitCode = 1;

@@ -47,7 +47,7 @@ async function controllerSetup() {
   return { controller, pod, errors, storage };
 }
 describe("Contacts reads and discovery", () => {
-  it("bounds per-person reads to six while preserving index order", async () => {
+  it("bounds per-person reads to twelve while preserving index order", async () => {
     let active = 0;
     let max = 0;
     const result = await mapContacts(
@@ -59,7 +59,7 @@ describe("Contacts reads and discovery", () => {
         return i * 2;
       },
     );
-    expect(max).toBe(6);
+    expect(max).toBe(12);
     expect(result).toEqual(Array.from({ length: 20 }, (_, i) => i * 2));
     expect(await mapContacts([], async (x) => x)).toEqual([]);
     await expect(

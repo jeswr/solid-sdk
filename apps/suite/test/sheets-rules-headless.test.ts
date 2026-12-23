@@ -211,9 +211,12 @@ it.each(
   const host = document.createElement("div");
   document.body.append(host);
   const panel = createRoot(host);
+  /** Icon buttons stay focusable while they can't be used, so they say so with aria-disabled. */
+  const isDisabled = (element: HTMLButtonElement) =>
+    element.disabled || element.getAttribute("aria-disabled") === "true";
   const button = (name: string) => {
     const found = [...host.querySelectorAll<HTMLButtonElement>("button")].find(
-      (button) => button.textContent === name,
+      (button) => (button.getAttribute("aria-label") ?? button.textContent) === name,
     );
     if (!found) throw new Error(`Missing ${name}`);
     return found;
@@ -236,12 +239,12 @@ it.each(
     await vi.waitFor(() => expect(loading).toHaveBeenLastCalledWith(false));
     await act(async () => host.querySelector<HTMLButtonElement>("button[aria-expanded]")?.click());
     expect(host.querySelector('[role="alert"]')).not.toBeNull();
-    expect(button("Comment").disabled).toBe(true);
+    expect(isDisabled(button("Comment"))).toBe(true);
     if (scenario === "permissions") {
       await vi.waitFor(() => expect(host.textContent).toContain("Unseen comment"));
       expect(button("Data!B3")).toBeTruthy();
       for (const name of ["Reply", "Edit", "Delete", "Resolve"])
-        expect(button(name).disabled, name).toBe(true);
+        expect(isDisabled(button(name)), name).toBe(true);
     } else expect(engine.snapshot().commentAnchors).toBeUndefined();
     await row("insert", 0);
     if (scenario === "undo-redo") {
@@ -275,7 +278,7 @@ it.each(
       cell: deleted ? "B3" : scenario === "slow-retry" ? "B5" : "B4",
       deleted,
     });
-    expect(button(deleted ? "Data!B3" : `Data!${current().cell}`).disabled).toBe(deleted);
+    expect(isDisabled(button(deleted ? "Data!B3" : `Data!${current().cell}`))).toBe(deleted);
     if (deleted) {
       expect(host.textContent).toContain("Cell deleted");
       if (scenario === "unrelated-insert") {
@@ -293,7 +296,7 @@ it.each(
       );
     }
     if (scenario === "late-list") {
-      expect(button("Comment").disabled).toBe(true);
+      expect(isDisabled(button("Comment"))).toBe(true);
       expect(host.querySelector('[role="alert"]')?.textContent).toBe("Permissions failed");
     }
     await pod.service.save(book.container, engine.snapshot(), book.version);
@@ -563,8 +566,15 @@ it.each([
     expect(host.querySelector('[role="alert"]')?.textContent).toBe("Comments unavailable");
     expect(loading).toHaveBeenLastCalledWith(false);
     const buttons = [...host.querySelectorAll<HTMLButtonElement>("button")];
+    const unusable = (name: string) => {
+      const found = buttons.find(
+        (button) => (button.getAttribute("aria-label") ?? button.textContent) === name,
+      );
+      if (!found) throw new Error(`Missing ${name}`);
+      return found.disabled || found.getAttribute("aria-disabled") === "true";
+    };
     for (const name of ["Comment", "Reply", "Edit", "Delete", "Resolve"])
-      expect(buttons.find((button) => button.textContent === name)?.disabled, name).toBe(true);
+      expect(unusable(name), name).toBe(true);
     engine.setCharts?.(withCharts({}, [chart]).charts);
     expect(readCharts(engine.snapshot()).charts).toEqual([chart]);
     const params = { unitId: "failed-comments", subUnitId: "data" };
@@ -601,12 +611,12 @@ it.each([
         status: "imported",
       });
     });
-    const retry = buttons.find((button) => button.textContent === "Retry");
+    const retry = buttons.find((button) => button.getAttribute("aria-label") === "Retry");
     if (!retry) throw new Error("Missing Retry button");
     await click(retry);
     await vi.waitFor(() => expect(host.querySelector('[role="alert"]')).toBeNull());
     expect(currentCommentAnchor(engine.snapshot(), root.url, anchor).cell).toBe("B3");
-    expect(buttons.find((button) => button.textContent === "Reply")?.disabled).toBe(false);
+    expect(unusable("Reply")).toBe(false);
   } finally {
     await act(async () => {
       panel.unmount();

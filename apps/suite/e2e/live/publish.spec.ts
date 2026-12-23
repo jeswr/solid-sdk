@@ -1,8 +1,9 @@
 // AUTHORED-BY Claude Opus 5.6
 // Who can read a site is decided by the server, so it is asked here, as a visitor who has never
 // signed in: nothing of a draft, everything of a published page, and nothing again afterwards.
-import { type APIRequestContext, type Page, request } from "@playwright/test";
-import { expect, settled, test } from "./people";
+import type { Browser, Page } from "@playwright/test";
+import { POD_ORIGIN } from "./origins";
+import { expect, newContext, settled, test } from "./people";
 
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
 const saved = (page: Page) => expect(page.locator(".pub-save-state")).toHaveText("Saved");
@@ -31,14 +32,28 @@ async function picture(page: Page) {
 }
 const PRIVATE = [401, 403];
 const GONE = [401, 403, 404];
-const status = async (visitor: APIRequestContext, url: string) => (await visitor.get(url)).status();
+/** A browser that has never signed in, reading straight from the server. */
+async function newVisitor(browser: Browser) {
+  const context = await newContext(browser);
+  const page = await context.newPage();
+  await page.goto(`${POD_ORIGIN}/.account/login/password/register/`);
+  const get = (url: string) =>
+    page.evaluate(async (url) => {
+      const response = await fetch(url, { credentials: "omit", cache: "no-store" });
+      return { status: response.status, text: await response.text() };
+    }, url);
+  return { get, close: () => context.close() };
+}
+type Visitor = Awaited<ReturnType<typeof newVisitor>>;
+const status = async (visitor: Visitor, url: string) => (await visitor.get(url)).status;
 
 test("a visitor can read a post and its picture only while it is published", async ({
   page,
   me,
+  browser,
 }) => {
   test.slow();
-  const visitor = await request.newContext({ ignoreHTTPSErrors: true });
+  const visitor = await newVisitor(browser);
   const pictures = seen(page, /\/publish\/pond-notes\/images\/[0-9a-f-]{36}\.png$/);
   const sources = seen(page, /\/publish\/pond-notes\/pages\/[0-9a-f-]{36}\.ttl$/);
   await page.goto("/publish");
@@ -71,7 +86,7 @@ test("a visitor can read a post and its picture only while it is published", asy
   await button(page, "Publish now").click();
   await expect(page.getByRole("dialog", { name: "“The pond” is live" })).toBeVisible();
   await button(page, "Keep writing").click();
-  const html = await (await visitor.get(address)).text();
+  const html = (await visitor.get(address)).text;
   expect(html).toContain("Still water.");
   expect(html).not.toMatch(/<script/i);
   const shown = /<img[^>]* src="([^"]+)" alt="A dark pond"/.exec(html)?.[1];
@@ -79,7 +94,7 @@ test("a visitor can read a post and its picture only while it is published", asy
   expect(copy.startsWith(root), "a public page shows its own copy of a picture").toBe(true);
   for (const url of [address, copy, `${root}index.html`, `${root}feed.xml`])
     expect(await status(visitor, url), url).toBe(200);
-  expect(await (await visitor.get(`${root}feed.xml`)).text()).toContain("The pond");
+  expect((await visitor.get(`${root}feed.xml`)).text).toContain("The pond");
   // Publishing makes a copy public, never the original.
   for (const url of [source, original]) expect(PRIVATE, url).toContain(await status(visitor, url));
 
@@ -89,13 +104,13 @@ test("a visitor can read a post and its picture only while it is published", asy
   await expect(page.getByText("Unpublished changes", { exact: true })).toBeVisible();
   await saved(page);
   await settled(page);
-  expect(await (await visitor.get(address)).text()).not.toContain("frozen");
-  expect(await (await visitor.get(`${root}index.html`)).text()).not.toContain("frozen");
+  expect((await visitor.get(address)).text).not.toContain("frozen");
+  expect((await visitor.get(`${root}index.html`)).text).not.toContain("frozen");
   expect(changes.size).toBeGreaterThan(0);
   for (const url of changes) expect(PRIVATE, url).toContain(await status(visitor, url));
   await button(page, "Update").click();
   await expect
-    .poll(async () => (await visitor.get(address)).text(), { timeout: 30_000 })
+    .poll(async () => (await visitor.get(address)).text, { timeout: 30_000 })
     .toContain("The frozen pond");
 
   await button(page, "More").click();
@@ -111,12 +126,12 @@ test("a visitor can read a post and its picture only while it is published", asy
     "The frozen pond",
   );
   await expect(page.getByRole("img", { name: "A dark pond" })).toBeVisible();
-  await visitor.dispose();
+  await visitor.close();
 });
 
-test("a new look reaches readers without publishing again", async ({ page, me }) => {
+test("a new look reaches readers without publishing again", async ({ page, me, browser }) => {
   test.slow();
-  const visitor = await request.newContext({ ignoreHTTPSErrors: true });
+  const visitor = await newVisitor(browser);
   await page.goto("/publish");
   await button(page, "Create site").first().click();
   const create = page.getByRole("dialog", { name: "Create a site" });
@@ -133,7 +148,7 @@ test("a new look reaches readers without publishing again", async ({ page, me })
   await button(page, "Save settings").click();
   const address = `${me.person.storage}public/sites/shed-news/new-roof/index.html`;
   await expect
-    .poll(async () => (await visitor.get(address)).text(), { timeout: 30_000 })
+    .poll(async () => (await visitor.get(address)).text, { timeout: 30_000 })
     .toMatch(/class="garden"[\s\S]*Dry at last/);
-  await visitor.dispose();
+  await visitor.close();
 });

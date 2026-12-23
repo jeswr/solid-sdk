@@ -354,7 +354,7 @@ it("hydrates list timestamps independently of browser clocks and locale formatti
     expect(host.querySelector("time")?.textContent).toBe("1 min ago");
     expect(host.querySelector("time")?.title).toBe(value);
     await act(async () => root.render(createElement(ModifiedTime, { value: undefined })));
-    expect(host.textContent).toBe("—");
+    expect(host.textContent).toBe("Date unknown");
   } finally {
     await act(async () => root.unmount());
   }

@@ -53,7 +53,16 @@ const scene = await parseSceneTtl(sceneUrl, turtle, "text/turtle");
 
 ## Generated model
 
-[`codegen/`](./codegen/) contains the generation-only ontology, SHACL profile and config.
+The model is a release of the Drawings ontology made in
+[Concord](https://github.com/standards-concord/standards-concord), copied into `codegen/concord/`
+and pinned in `codegen/concord.json` through
+[`@jeswr/concord-models`](../../tools/concord-models/README.md). It is an application profile: every
+class and property comes from [`drawing.ttl`](./drawing.ttl), Dublin Core, schema.org or PROV, and the
+ontology says only which of them the scene model reads and writes, and in what form. The `draw:` terms
+are defined in `drawing.ttl` alone; the release only names them.
+To change the model, change it in Concord, pull the release, then run
+`pnpm run codegen --update-lock`. Never edit `codegen/concord/` or `codegen/shapes.ttl`.
+
 The committed `src/generated/` holds the manifest, typed runtime shim, normalized SHACL
 and input/output hashes. [`src/scene.ts`](./src/scene.ts) is the thin facade: all nine
 scene fields build and parse through `entities.Scene`. There was no public accessor
@@ -68,12 +77,15 @@ carries non-string/language-tagged version and background literals that the gene
 profile cannot admit. Generic `storeToTurtle` still uses `@jeswr/rdf-serialize` and
 preserves arbitrary Stores' legacy terms; `serializeScene` uses the generated serializer.
 
-The [profile header](./codegen/drawing.shapes.ttl) lists every difference from the
-[federation drawing sector](../solid-federation-vocab/sectors/drawing/drawing.shacl.ttl):
-keep the package namespace, accept its existing w3id aliases, make the title optional
-and singleton, and add its timestamp/background/about/provenance fields. The sector's
-required title is deliberately relaxed to preserve the oracle. Sector profile metadata
-is omitted. The package's published arbitrary-literal version/background constraints
+Compared with the
+[federation drawing sector](../solid-federation-vocab/sectors/drawing/drawing.shacl.ttl), the profile
+keeps the package namespace instead of `https://jeswr.org/ns/sectors/drawing#`, accepts its existing
+w3id aliases (`also` and `olderTypes` in `codegen/concord.json`), makes the title optional
+and singleton, and adds optional singleton `dct:created`, `dct:modified`, `draw:viewBackgroundColor`,
+`schema:about` and `prov:wasGeneratedBy`. The sector's
+required title is deliberately relaxed to preserve the oracle. The scene document is still required,
+the schema version is still a warning and the thumbnail still information (`severity` in
+`codegen/concord.json`). Sector profile metadata and messages are left out. The package's published arbitrary-literal version/background constraints
 are narrowed to `xsd:string` only in the codegen profile, with public reads carried by
 the facade. `drawing.ttl`, `drawing.shacl.ttl`, their subpath exports and the Node-only
 `/shape` helpers continue to expose the unchanged published package profile.

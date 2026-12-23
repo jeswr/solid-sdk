@@ -244,7 +244,7 @@ export function DocumentList({ session }: { session: PodSession }) {
             <Button variant="outline" onClick={() => setImporting(true)}>
               Upload
             </Button>
-            <Button asChild className="docs-desktop-new">
+            <Button asChild className="docs-desktop-new suite-in-sidebar">
               <Link href="/docs/new">
                 <Plus aria-hidden="true" />
                 New document

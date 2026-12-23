@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import { NOT_FOUND } from "@jeswr/pod-ask";
 import type { AppSlug } from "@jeswr/suite-ui";
@@ -57,7 +58,8 @@ function SourceLink({ source, number }: { source: AskPassage; number: number }) 
     </a>
   );
 }
-export function AskWorkspace() {
+/** With `retry`, the pod could not be read: a question asked meanwhile stays, and waits for it. */
+export function AskWorkspace({ retry }: { retry?: (() => void) | undefined }) {
   const { controller, state } = useAsk();
   const [question, setQuestion] = useState("");
   const [scope, setScope] = useState<AppSlug>();
@@ -86,7 +88,8 @@ export function AskWorkspace() {
     // An edited, unsubmitted question waits for Ask; the filter applies to it then.
     if (question.trim() === state.question) void controller.reask(value, noAi, online);
   };
-  const scopes = controller.retrieval.scopes;
+  const { retrieval } = state;
+  const scopes = retrieval?.scopes ?? [];
   const sidebar = (
     <div className="ask-sidebar">
       <div className="ask-eyebrow">
@@ -211,18 +214,29 @@ export function AskWorkspace() {
             </Button>
           ))}
         </fieldset>
-        <p className="ask-muted ask-coverage">
-          {controller.retrieval.count} resources indexed in this session. Search covers readable
-          labels and description snippets within the shared search's limits, rather than every
-          file's contents.{controller.retrieval.limited && " The 1,000-resource limit was reached."}
+        {retry && (
+          <ErrorState error="unreachable" actions={{ retry }}>
+            <p>We couldn't read your pod to answer from it. Reconnect and try again.</p>
+          </ErrorState>
+        )}
+        <p className="ask-muted ask-coverage" role="status" hidden={retry !== undefined}>
+          {retrieval ? (
+            <>
+              {retrieval.count} resources indexed in this session. Search covers readable labels and
+              description snippets within the shared search's limits, rather than every file's
+              contents.{retrieval.limited && " The 1,000-resource limit was reached."}
+            </>
+          ) : (
+            "Reading your pod. You can ask now, and the answer appears when it's ready."
+          )}
         </p>
-        {controller.retrieval.inboxUnidentified && (
+        {retrieval?.inboxUnidentified && (
           <p className="ask-notice" role="status">
             Couldn't identify every inbox from your profile. Items from unidentified inboxes may
             appear as sources.
           </p>
         )}
-        <div aria-live="polite" aria-busy={busy}>
+        <div aria-live="polite" aria-busy={busy || (state.status === "preparing" && !retry)}>
           {state.status === "idle" && (
             <div className="ask-start">
               <EmptyState
@@ -238,6 +252,9 @@ export function AskWorkspace() {
                 ))}
               </div>
             </div>
+          )}
+          {state.status === "preparing" && !retry && (
+            <LoadingSkeleton preset="document" count={3} label="Reading your pod to answer…" />
           )}
           {busy && (
             <LoadingSkeleton
@@ -358,7 +375,7 @@ export function AskWorkspace() {
                 Search uses a bounded, session-only index. Refresh this page to load recent pod
                 changes. This first cut searches labels and descriptions; binary files and full
                 collaborative document bodies may not be included.{" "}
-                {controller.retrieval.inboxUnidentified
+                {retrieval?.inboxUnidentified
                   ? "Known inboxes and containers named inbox are left out, because anyone can send items to them. Items from unidentified inboxes may be included."
                   : "Inbox items are left out, because anyone can send them."}
               </p>
@@ -417,52 +434,36 @@ export function AskWorkspace() {
 }
 
 function Connected({ session }: { session: PodSession }) {
-  const [boot, setBoot] = useState<{ controller?: AskController; error?: boolean }>({});
+  const [controller, setController] = useState<AskController>();
+  const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    // The question box is usable at once; answers wait until the pod has been read.
+    // No model until the agent gateway offers a grounded completion: answers are extracts.
+    const created = new AskController(undefined, undefined, session.mode === "demo");
+    setController(created);
+    return () => created.dispose();
+  }, [session]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: attempt explicitly retries search initialisation
   useEffect(() => {
+    if (!controller) return;
     const abort = new AbortController();
-    let controller: AskController | undefined;
-    setBoot({});
+    setFailed(false);
     void ensureAskSample(session)
       .then(() => {
         abort.signal.throwIfAborted();
         return openAskRetrieval(session, abort.signal);
       })
-      .then((retrieval) => {
-        if (abort.signal.aborted) {
-          retrieval.dispose();
-          return;
-        }
-        // No model until the agent gateway offers a grounded completion: answers are extracts.
-        controller = new AskController(retrieval, undefined, session.mode === "demo");
-        setBoot({ controller });
-      })
+      .then((retrieval) => controller.ready(retrieval))
       .catch(() => {
-        if (!abort.signal.aborted) setBoot({ error: true });
+        if (!abort.signal.aborted) setFailed(true);
       });
-    return () => {
-      abort.abort();
-      controller?.dispose();
-    };
-  }, [session, attempt]);
-  if (boot.error)
-    return (
-      <div className="ask-workspace">
-        <ErrorState error="unreachable" actions={{ retry: () => setAttempt((value) => value + 1) }}>
-          <p>We couldn't prepare your pod's search index. Reconnect and try again.</p>
-        </ErrorState>
-      </div>
-    );
-  if (!boot.controller)
-    return (
-      <div className="ask-workspace">
-        <LoadingSkeleton preset="document" label="Preparing your pod's search index…" />
-      </div>
-    );
+    return () => abort.abort();
+  }, [session, controller, attempt]);
+  if (!controller) return null;
   return (
-    <AskContext value={boot.controller}>
-      <AskWorkspace />
+    <AskContext value={controller}>
+      <AskWorkspace retry={failed ? () => setAttempt((value) => value + 1) : undefined} />
     </AskContext>
   );
 }
@@ -471,7 +472,12 @@ export function AskApp() {
     <AppSessionGuard>
       <PodSessionProvider>
         <PodSessionGate
-          loading={<LoadingSkeleton label="Opening your pod…" />}
+          loading={
+            <>
+              <AppHeading>Ask</AppHeading>
+              <LoadingSkeleton label="Opening your pod…" />
+            </>
+          }
           signedOut={
             <EmptyState
               title="Sign in to ask your pod"

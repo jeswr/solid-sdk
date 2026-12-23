@@ -1,11 +1,12 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.6
 
 import { Authorization } from "@solid/object";
 import { isDirectChild } from "../../../docs/lib/model/layout";
 import { projectMoveData } from "../detail/task-data";
 import { TaskCommentStore } from "./comments";
 import { InboxAclRecoveryError, ModelError } from "./errors";
-import { RdfIO, type Resource, requireEtag } from "./io";
+import { listContainers, RdfIO, type Resource, readEach, requireEtag } from "./io";
 import { TaskMove } from "./move";
 import {
   DataFactory,
@@ -19,7 +20,7 @@ import {
 } from "./rdf";
 import { createTask, type TaskDetails, TaskItem, taskDetails, validateTask } from "./task";
 import { createTracker, TaskTracker } from "./tracker";
-import { type PrivateIndexAccess, TypeIndex } from "./type-index";
+import { type PrivateIndexAccess, type Registration, TypeIndex } from "./type-index";
 
 const initializationState = `${NS.SCHEDULING}initializationState`;
 const initializationOwner = `${NS.SCHEDULING}initializationOwner`;
@@ -98,37 +99,52 @@ export class TaskStore {
     { strict = false, collection }: { strict?: boolean; collection?: string } = {},
   ): Promise<StoredProject[]> {
     // Family mutations need only the collection whose trackers can share parent links.
+    const root = collection ?? this.projects;
+    const members = this.io.list(root, { strict });
+    const registered =
+      this.options.typeIndex === false
+        ? Promise.resolve([])
+        : this.index.locations(`${NS.WF}Tracker`);
+    registered.catch(() => {});
     const urls = new Set(
-      (await this.io.list(collection ?? this.projects, { strict })).filter(
+      (await members).filter(
         (url) => url.endsWith(".ttl") && (!collection || new URL("./", url).href === collection),
       ),
     );
-    if (this.options.typeIndex !== false)
-      for (const reg of await this.index.locations(`${NS.WF}Tracker`)) {
-        if (reg.kind === "instance") {
-          // Directly registered trackers need not end in .ttl; keep those in this family.
-          const url = documentUrl(reg.location);
-          if (!collection || new URL("./", url).href === collection) urls.add(url);
-        } else if (!collection) {
-          try {
-            const listed = await this.io.list(reg.location, { strict });
-            for (const url of listed.filter((member) => member.endsWith(".ttl"))) urls.add(url);
-          } catch (error) {
-            if (!onError) throw error;
-            onError(reg.location, error);
-          }
+    const registrations = await registered;
+    // The projects folder is itself registered: it has just been listed.
+    const listings = await listContainers(collection ? [] : registrations, (url) =>
+      url === root ? members : this.io.list(url, { strict }),
+    );
+    for (const reg of registrations) {
+      if (reg.kind === "instance") {
+        // Directly registered trackers need not end in .ttl; keep those in this family.
+        const url = documentUrl(reg.location);
+        if (!collection || new URL("./", url).href === collection) urls.add(url);
+      } else if (!collection) {
+        const listed = listings.get(reg.location) as PromiseSettledResult<string[]>;
+        if (listed.status === "fulfilled") {
+          for (const url of listed.value) if (url.endsWith(".ttl")) urls.add(url);
+        } else {
+          if (!onError) throw listed.reason;
+          onError(reg.location, listed.reason);
         }
       }
+    }
     const projects: StoredProject[] = [];
-    for (const url of urls) {
-      try {
-        const resource = strict ? await this.io.read(url) : await this.readListedResource(url);
-        if (!resource) continue;
-        const tracker = new TaskTracker(`${resource.url}#this`, resource.dataset, DataFactory);
-        if (tracker.isTracker) projects.push({ ...resource, tracker });
-      } catch (error) {
-        if (!onError) throw error;
-        onError(url, error);
+    const candidates = [...urls];
+    const reads = await readEach(candidates, async (url) => {
+      const resource = strict ? await this.io.read(url) : await this.readListedResource(url);
+      if (!resource) return undefined;
+      const tracker = new TaskTracker(`${resource.url}#this`, resource.dataset, DataFactory);
+      return tracker.isTracker ? { ...resource, tracker } : undefined;
+    });
+    for (const [index, read] of reads.entries()) {
+      if (read.status === "fulfilled") {
+        if (read.value) projects.push(read.value);
+      } else {
+        if (!onError) throw read.reason;
+        onError(candidates[index] as string, read.reason);
       }
     }
     return projects.sort((a, b) => (a.tracker.position ?? 0) - (b.tracker.position ?? 0));
@@ -142,12 +158,15 @@ export class TaskStore {
       throw error;
     }
   }
-  private async register(stateStore: string): Promise<void> {
-    if (this.options.typeIndex === false) return;
-    await this.index.register([
+  private registrations(stateStore: string): Registration[] {
+    return [
       { forClass: `${NS.WF}Tracker`, location: this.projects, kind: "instanceContainer" },
       { forClass: `${NS.WF}Task`, location: stateStore, kind: "instanceContainer" },
-    ]);
+    ];
+  }
+  private async register(stateStore: string): Promise<void> {
+    if (this.options.typeIndex === false) return;
+    await this.index.register(this.registrations(stateStore));
   }
   private async protectTasks(url?: string): Promise<void> {
     const verify = this.options.ensurePrivateTasksAccess;
@@ -157,7 +176,46 @@ export class TaskStore {
     if (url === undefined) await this.io.container(target);
     if ((await verify(target, this.options.webId)) !== true) throw new ModelError(403, target);
   }
+  /**
+   * Reopen an Inbox whose creation finished, with reads and access checks alone. Only a tracker
+   * marked ready qualifies: no creator is still working on it, so there is nothing to fence and
+   * nothing to repair. Undefined means `bootstrapInbox` has to create, adopt or repair it.
+   */
+  private async openInbox(): Promise<StoredProject | undefined> {
+    const url = `${this.projects}inbox.ttl`;
+    const stateStore = `${this.projects}inbox/`;
+    const registering =
+      this.options.typeIndex === false
+        ? Promise.resolve(true)
+        : this.index.registered(this.registrations(stateStore));
+    registering.catch(() => {});
+    const [existing, members] = await Promise.all([
+      this.io.optional(url),
+      this.io.list(this.projects),
+    ]);
+    if (!existing || !members.includes(stateStore)) return undefined;
+    const tracker = new TaskTracker(`${url}#this`, existing.dataset, DataFactory);
+    const state = node(tracker.id, existing.dataset);
+    if (
+      !tracker.isTracker ||
+      tracker.stateStore !== stateStore ||
+      state.text(initializationState) !== "ready" ||
+      state.text(deletionState) === "pending"
+    )
+      return undefined;
+    const root = new URL("tasks/", this.options.storage).href;
+    // Every policy is confirmed before the Inbox is returned; the first refusal is reported.
+    for (const check of await readEach([root, this.projects, url, stateStore], (target) =>
+      this.protectTasks(target),
+    ))
+      if (check.status === "rejected") throw check.reason;
+    return (await registering) ? { ...existing, tracker } : undefined;
+  }
   async bootstrapInbox(): Promise<StoredProject> {
+    if (!this.pendingCleanup.has(`${this.projects}inbox.ttl`)) {
+      const ready = await this.openInbox();
+      if (ready) return ready;
+    }
     await this.protectTasks();
     await this.protectTasks(this.projects);
     await this.retryCleanup("Inbox", true);
@@ -182,7 +240,8 @@ export class TaskStore {
           let resource = await this.claimResource(project, project.tracker.id);
           await this.taskContainer(stateStore);
           await this.register(stateStore);
-          resource = await this.claimResource(resource, project.tracker.id);
+          // Finished: the next open can skip these fences.
+          resource = await this.claimResource(resource, project.tracker.id, true);
           return {
             ...resource,
             tracker: new TaskTracker(project.tracker.id, resource.dataset, DataFactory),
@@ -408,15 +467,17 @@ export class TaskStore {
     } = {},
   ): Promise<StoredTask[]> {
     const tasks: StoredTask[] = [];
-    for (const url of await this.io.list(stateStore, { strict })) {
-      if (!isTaskMember(url, stateStore)) continue;
-      let resource: Resource | undefined;
-      try {
-        resource = strict ? await this.io.read(url) : await this.readListedResource(url);
-      } catch (error) {
-        if (skipInvalid && error instanceof TypeError) continue;
-        throw error;
+    const members = (await this.io.list(stateStore, { strict })).filter((url) =>
+      isTaskMember(url, stateStore),
+    );
+    for (const read of await readEach(members, (url) =>
+      strict ? this.io.read(url) : this.readListedResource(url),
+    )) {
+      if (read.status === "rejected") {
+        if (skipInvalid && read.reason instanceof TypeError) continue;
+        throw read.reason;
       }
+      const resource = read.value;
       if (!resource) continue;
       if (strict) {
         try {

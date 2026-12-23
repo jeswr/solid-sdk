@@ -53,12 +53,27 @@ lives there. solid-mail never depends on pod-connectors.
 
 ## Generated core and facade
 
-`codegen/mail.ontology.ttl` documents reused classes; `codegen/mail.shapes.ttl`
-defines the package profile. There is no federation mail sector to narrow. The
-profile models every existing accessor: optional scalar strings/dates/IRIs,
+The model is a release of the Mailbox ontology made in
+[Concord](https://github.com/standards-concord/standards-concord), copied into `codegen/concord/`
+and pinned in `codegen/concord.json` through
+[`@jeswr/concord-models`](../../tools/concord-models/README.md). It is an application profile: every
+class and property comes from schema.org, SIOC or Dublin Core, and the ontology says only which of
+them this package's files need, and in what form. To change the model, change it in Concord, pull
+the release, then run `pnpm run codegen --update-lock`. Never edit `codegen/concord/` or
+`codegen/shapes.ttl`.
+
+There is no federation mail sector to narrow. The profile models every existing accessor: optional scalar strings/dates/IRIs,
 unbounded IRI sets, and integer attachment sizes. Links remain flat IRIs so sibling
 documents, contact addresses and dangling memberships remain representable.
-The shapes header lists every narrowing and omitted unused vocabulary term.
+Compared with the app's original mappers:
+
+- A single field holds one value. Text is `xsd:string` (no language tags or other datatypes), dates
+  are `xsd:dateTime` (the old mapper also read `xsd:date`) and sizes are `xsd:integer`.
+- Links have no class: contacts, threads, folders, attachments and messages may be described in
+  another document.
+- `schema:about`, `sioc:reply_of`, `schema:email`, `schema:ContactPoint` and `ldp:Container` have
+  constants but no field. SIOC's Thread is written beside `schema:Conversation`, never read in its place.
+- An attachment has no type until it is marked. `schema:MediaObject` is the type the connector uses.
 
 The six artifacts in `src/generated/` contain the manifest, runtime shim, precise
 declarations, normalized SHACL and hashes. Every entity field delegates directly

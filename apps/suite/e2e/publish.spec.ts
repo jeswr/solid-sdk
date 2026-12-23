@@ -43,7 +43,7 @@ async function picture(page: Page) {
     canvas.width = 2400;
     canvas.height = 1200;
     const context = canvas.getContext("2d") as CanvasRenderingContext2D;
-    context.fillStyle = "#2a6";
+    context.fillStyle = "seagreen";
     context.fillRect(0, 0, 2400, 1200);
     return canvas.toDataURL("image/png").split(",")[1] as string;
   });

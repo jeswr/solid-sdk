@@ -120,7 +120,12 @@ describe("Home's today", () => {
       item(`docs/${name}.ttl`, "documents", "docs", "<#it> a schema:Thing.", at(20 + index, 9)),
     );
     const recent = recentWork(
-      [...docs, event("dinner", at(23, 19)), task("late", at(21, 10))],
+      [
+        ...docs,
+        event("dinner", at(23, 19)),
+        task("late", at(21, 10)),
+        item("bookmarks/link", "documents", "bookmarks", "", at(23, 14)),
+      ],
       pod,
       2,
     );
@@ -215,6 +220,22 @@ describe("Home's today", () => {
     expect(unread).toBe(false);
     // Mondays at 20:00 in New York are Tuesdays at 01:00 in London.
     expect(events.map(({ start }) => start?.toISOString())).toEqual(["2026-12-29T01:00:00.000Z"]);
+  });
+
+  it("repeats a series in the reader's zone when its rule names no real zone", () => {
+    const series = item(
+      "integrations/outlook/calendar.ttl",
+      "calendar",
+      "agenda",
+      `<#it> a schema:Event; schema:name "Class";
+         schema:startDate "2026-12-15T09:00:00Z"^^xsd:dateTime;
+         schema:endDate "2026-12-15T10:00:00Z"^^xsd:dateTime; sched:recurrence <#rule> .
+       <#rule> sched:frequency "WEEKLY"; schema:byDay schema:Tuesday;
+         schema:scheduleTimezone "Romance Standard Time" .`,
+    );
+    const { events, unread } = weekEvents([series], now, "Europe/London");
+    expect(unread).toBe(false);
+    expect(events.map(({ start }) => start?.toISOString())).toEqual(["2026-12-29T09:00:00.000Z"]);
   });
 
   it("reports an event it cannot read instead of calling the week clear", () => {

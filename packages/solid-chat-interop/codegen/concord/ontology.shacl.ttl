@@ -1,0 +1,103 @@
+@prefix chatsh: <https://jeswr.org/ns/profiles/chat/shapes#> .
+@prefix dcterms: <http://purl.org/dc/terms/> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix prov: <http://www.w3.org/ns/prov#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix sdo: <http://schema.org/> .
+@prefix sh: <http://www.w3.org/ns/shacl#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+#################################################################
+### Ontology
+#################################################################
+
+<https://jeswr.org/ns/profiles/chat/shapes> a owl:Ontology ;
+    rdfs:label "SHACL shapes derived from Chat messages and conversations"@en ;
+    dcterms:source <https://jeswr.org/ns/profiles/chat/0.1.0> .
+
+#################################################################
+### Shapes
+#################################################################
+
+chatsh:CollectionShape a sh:NodeShape ;
+    sh:codeIdentifier "Collection" ;
+    sh:name "Collection"@en ;
+    sh:property [ sh:codeIdentifier "identifier" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:minCount 1 ;
+            sh:path dcterms:identifier ] ,
+        [ sh:codeIdentifier "name" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:minCount 1 ;
+            sh:path <https://www.w3.org/ns/activitystreams#name> ] ;
+    sh:targetClass <https://www.w3.org/ns/activitystreams#Collection> .
+
+chatsh:NoteShape a sh:NodeShape ;
+    sh:codeIdentifier "Note" ;
+    sh:name "Note"@en ;
+    sh:property [ sh:codeIdentifier "assignee" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path <http://www.w3.org/2005/01/wf/flow#assignee> ] ,
+        [ sh:codeIdentifier "attributedTo" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path <https://www.w3.org/ns/activitystreams#attributedTo> ] ,
+        [ sh:codeIdentifier "content" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:minCount 1 ;
+            sh:path <https://www.w3.org/ns/activitystreams#content> ] ,
+        [ sh:codeIdentifier "context" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path <https://www.w3.org/ns/activitystreams#context> ] ,
+        [ sh:codeIdentifier "dateDeleted" ;
+            sh:maxCount 1 ;
+            sh:or ( [ sh:datatype xsd:dateTime ] [ sh:datatype xsd:dateTimeStamp ] ) ;
+            sh:path sdo:dateDeleted ] ,
+        [ sh:codeIdentifier "identifier" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path dcterms:identifier ] ,
+        [ sh:codeIdentifier "inReplyTo" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path <https://www.w3.org/ns/activitystreams#inReplyTo> ] ,
+        [ sh:codeIdentifier "isReplacedBy" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path dcterms:isReplacedBy ] ,
+        [ sh:codeIdentifier "mediaType" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path <https://www.w3.org/ns/activitystreams#mediaType> ] ,
+        [ sh:codeIdentifier "published" ;
+            sh:maxCount 1 ;
+            sh:minCount 1 ;
+            sh:or ( [ sh:datatype xsd:dateTime ] [ sh:datatype xsd:dateTimeStamp ] ) ;
+            sh:path <https://www.w3.org/ns/activitystreams#published> ] ,
+        [ sh:codeIdentifier "title" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path dcterms:title ] ,
+        [ sh:codeIdentifier "type_" ;
+            sh:datatype xsd:string ;
+            sh:in ( "system" "user" "assistant" "tool" ) ;
+            sh:maxCount 1 ;
+            sh:path dcterms:type ] ,
+        [ sh:codeIdentifier "wasAttributedTo" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path prov:wasAttributedTo ] ,
+        [ sh:codeIdentifier "wasDerivedFrom" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path prov:wasDerivedFrom ] ,
+        [ sh:codeIdentifier "wasGeneratedBy" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path prov:wasGeneratedBy ] ;
+    sh:targetClass <https://www.w3.org/ns/activitystreams#Note> .

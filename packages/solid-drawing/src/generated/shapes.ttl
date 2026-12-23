@@ -8,66 +8,65 @@
 @prefix shapes: <https://jeswr.org/ns/drawing/shapes#>.
 @prefix xsd: <http://www.w3.org/2001/XMLSchema#>.
 
-shapes:13ddadcc831014aadd137cc79a6646fce33d0ddb47923e6755a8bf1fd1f44f13-Scene-created sh:datatype xsd:dateTime;
-    sh:maxCount 1;
-    sh:name "created";
-    sh:path dct:created.
-shapes:1643c9838efd4a5d53d617454ee6c3eccb38a6d15e74fadc18a2ee4d70de3c17-n3 rdf:first <https://w3id.org/jeswr/drawing#viewBackgroundColor>;
-    rdf:rest rdf:nil.
-shapes:1f741769d298fc43613a9b945dd35f4bfa4287d920b0a31748dac59c368910c5-n5 rdf:first draw:viewBackgroundColor;
-    rdf:rest shapes:1643c9838efd4a5d53d617454ee6c3eccb38a6d15e74fadc18a2ee4d70de3c17-n3.
-shapes:22bacca81b092c4dad944a32e10da683bb9913e887637a783b8384eb2ee9517e-Scene-wasGeneratedBy sh:maxCount 1;
-    sh:name "wasGeneratedBy";
-    sh:nodeKind sh:IRI;
-    sh:path prov:wasGeneratedBy.
-shapes:4637e4f89e4199ae9b2ec5a31b656a14f0b79a086a639f63f20f92a5f47f0eee-n9 rdf:first draw:schemaVersion;
-    rdf:rest shapes:bcd8ff865b5c4b3ad53c9156fe49fc4d98219d49a182a1e26a2714b6e4998f24-n1.
-shapes:46c11c5feeb1d2ed5f19ca108f24f6b351759946c5353d9432a2bcfaece10008-Scene-viewBackgroundColor sh:datatype xsd:string;
-    sh:maxCount 1;
-    sh:name "viewBackgroundColor";
-    sh:path _:path_071d48f6bd6a8b85bffed83e992ae95535097abb29332a68163c11c0ce652e54.
-shapes:739ece58a52fc7bd15ecfb44f915564e348cf4f787e2f0f17f4ca09b3e9346a6-Scene-thumbnail sh:maxCount 1;
-    sh:name "thumbnail";
-    sh:nodeKind sh:IRI;
-    sh:path _:path_92be669423a627358ef96de6dbb21b98c8561c32196baa832391c487da4bd0e3;
-    sh:severity sh:Info.
-shapes:75df533d84260c1fab4b8655d318b036c7614fb7e1403b82037d7bccda5a8d3f-SceneShape a sh:NodeShape;
-    sh:property shapes:13ddadcc831014aadd137cc79a6646fce33d0ddb47923e6755a8bf1fd1f44f13-Scene-created, shapes:22bacca81b092c4dad944a32e10da683bb9913e887637a783b8384eb2ee9517e-Scene-wasGeneratedBy, shapes:46c11c5feeb1d2ed5f19ca108f24f6b351759946c5353d9432a2bcfaece10008-Scene-viewBackgroundColor, shapes:739ece58a52fc7bd15ecfb44f915564e348cf4f787e2f0f17f4ca09b3e9346a6-Scene-thumbnail, shapes:8cedaabcf8448754196ce5b112745551f4b7526453b87ec8a26e8d96629621a8-Scene-schemaVersion, shapes:a9b163fe593d05cf353d760017603df49058d43bc72d9e3b9d30dff2283474c9-Scene-sceneDocument, shapes:c3b3013a718aeeb675f302675227038f04b6b322d1035ed0abfe7b25fd9a2831-Scene-title, shapes:e5a1cda1f95e8eb9924799afec21825bb7fefee9b8f73843d5fe2f40de737344-Scene-modified, shapes:e89c5c288f88d37924999edb9b1ea81c557c39947a49e41a3949380803417dd1-Scene-about;
-    sh:targetClass draw:Scene, <https://w3id.org/jeswr/drawing#Scene>.
-shapes:8cedaabcf8448754196ce5b112745551f4b7526453b87ec8a26e8d96629621a8-Scene-schemaVersion sh:datatype xsd:string;
+shapes:096562d79b291e9a4d0c7138acd78181d3b6a1f82ea81db116c3dd2bca81122b-Scene-schemaVersion sh:datatype xsd:string;
     sh:maxCount 1;
     sh:name "schemaVersion";
-    sh:path _:path_f9cac503f0054e8fd7005727ccca552fb4952bad8a22ae5ffdb6175d14a1fa77;
+    sh:path _:path_c08e180d19d35a946845c5c1bc9ba46293447848b68dd5e47ff7a1a7cad2eb8b;
     sh:severity sh:Warning.
-shapes:a9b163fe593d05cf353d760017603df49058d43bc72d9e3b9d30dff2283474c9-Scene-sceneDocument sh:maxCount 1;
-    sh:minCount 1;
-    sh:name "sceneDocument";
-    sh:nodeKind sh:IRI;
-    sh:path _:path_c0ed502aed770903681aa02dbe158b9e1518dfa772556fc8ee06bc8744d97322;
-    sh:severity sh:Violation.
-shapes:ab05ff7ea0678e5b80f9fd79d57908628b9eda97eec840f15d33e7748de10896-n8 rdf:first <https://w3id.org/jeswr/drawing#thumbnail>;
-    rdf:rest rdf:nil.
-shapes:acc3890ae0487a06a0c01e84b21af4e408e6b500e520b94fd9b5027d94d5edc7-n7 rdf:first draw:sceneDocument;
-    rdf:rest shapes:be62cb8b3cb5f16328e6a194f478ed383860c9e632fd1acd181e873ffb406675-n0.
-shapes:bcd8ff865b5c4b3ad53c9156fe49fc4d98219d49a182a1e26a2714b6e4998f24-n1 rdf:first <https://w3id.org/jeswr/drawing#schemaVersion>;
-    rdf:rest rdf:nil.
-shapes:be62cb8b3cb5f16328e6a194f478ed383860c9e632fd1acd181e873ffb406675-n0 rdf:first <https://w3id.org/jeswr/drawing#sceneDocument>;
-    rdf:rest rdf:nil.
-shapes:c3b3013a718aeeb675f302675227038f04b6b322d1035ed0abfe7b25fd9a2831-Scene-title sh:datatype xsd:string;
+shapes:1dd85743f81859272b04b71cb17b6d5e97160f43d21387a55f717a788c4780e5-Scene-title sh:datatype xsd:string;
     sh:maxCount 1;
     sh:name "title";
     sh:path dct:title.
-shapes:e5a1cda1f95e8eb9924799afec21825bb7fefee9b8f73843d5fe2f40de737344-Scene-modified sh:datatype xsd:dateTime;
+shapes:33f7ce9b0d51e7d398cacae9afb117b76ed8f07895aa1ea06af74efaa72809fd-n8 rdf:first draw:viewBackgroundColor;
+    rdf:rest shapes:750dd0a1d8a757e82869f7b6bb758226092d1c379126f33f463178ce80c18fba-n7.
+shapes:3d4e659769867e514d3e7ae81d980f3435f04c07f280d105777967fcf40acfee-Scene-viewBackgroundColor sh:datatype xsd:string;
     sh:maxCount 1;
-    sh:name "modified";
-    sh:path dct:modified.
-shapes:e89c5c288f88d37924999edb9b1ea81c557c39947a49e41a3949380803417dd1-Scene-about sh:maxCount 1;
+    sh:name "viewBackgroundColor";
+    sh:path _:path_ce8cafe66b6d6405728bbba814939c29d9925a424c14aa5b81798e80bf74bebb.
+shapes:4c99d64b35d499567b390914c267a8860636052d77d5db1e88a660a99d9bb767-n1 rdf:first <https://w3id.org/jeswr/drawing#schemaVersion>;
+    rdf:rest rdf:nil.
+shapes:6037caa85a2437088f0f6ecd44142aa7791343008ccd0f1ff404020136bfa135-Scene-created sh:datatype xsd:dateTime;
+    sh:maxCount 1;
+    sh:name "created";
+    sh:path dct:created.
+shapes:6d1d4fd50f3d4ba266728557f001562a7754b101c33206417b357f44a8eddae8-n10 rdf:first <https://w3id.org/jeswr/drawing#thumbnail>;
+    rdf:rest rdf:nil.
+shapes:750dd0a1d8a757e82869f7b6bb758226092d1c379126f33f463178ce80c18fba-n7 rdf:first <https://w3id.org/jeswr/drawing#viewBackgroundColor>;
+    rdf:rest rdf:nil.
+shapes:80b9306d2d7c0d33cd1daba56a2586ec9a529a483cf2159ff4d3949c5f033717-Scene-about sh:maxCount 1;
     sh:name "about";
     sh:nodeKind sh:IRI;
     sh:path schema:about.
-shapes:f3a6080a2f5e4202d383ca062ad1be70c840a96302dde60eebad6cab62ad9088-n11 rdf:first draw:thumbnail;
-    rdf:rest shapes:ab05ff7ea0678e5b80f9fd79d57908628b9eda97eec840f15d33e7748de10896-n8.
-_:path_071d48f6bd6a8b85bffed83e992ae95535097abb29332a68163c11c0ce652e54 sh:alternativePath shapes:1f741769d298fc43613a9b945dd35f4bfa4287d920b0a31748dac59c368910c5-n5.
-_:path_92be669423a627358ef96de6dbb21b98c8561c32196baa832391c487da4bd0e3 sh:alternativePath shapes:f3a6080a2f5e4202d383ca062ad1be70c840a96302dde60eebad6cab62ad9088-n11.
-_:path_c0ed502aed770903681aa02dbe158b9e1518dfa772556fc8ee06bc8744d97322 sh:alternativePath shapes:acc3890ae0487a06a0c01e84b21af4e408e6b500e520b94fd9b5027d94d5edc7-n7.
-_:path_f9cac503f0054e8fd7005727ccca552fb4952bad8a22ae5ffdb6175d14a1fa77 sh:alternativePath shapes:4637e4f89e4199ae9b2ec5a31b656a14f0b79a086a639f63f20f92a5f47f0eee-n9.
+shapes:8e843b0b48914bd2968912e48d2eff6c2af0903c8d3470c811edf4dd8657db7a-Scene-modified sh:datatype xsd:dateTime;
+    sh:maxCount 1;
+    sh:name "modified";
+    sh:path dct:modified.
+shapes:aa69dbf8424a4dba91fe127f7e6b08249bb7dc0a78a1bafe69c28a7256ce1678-n6 rdf:first draw:thumbnail;
+    rdf:rest shapes:6d1d4fd50f3d4ba266728557f001562a7754b101c33206417b357f44a8eddae8-n10.
+shapes:b864b0698a337a467cebf82c926e5255258916ba9f305f08866722034be9b71f-n4 rdf:first draw:sceneDocument;
+    rdf:rest shapes:f670f383d3f20092ceb4d54ae3c66ae71d0f84eaba2d14a892769c5d959a3a86-n11.
+shapes:ba2ef156e91e6dc4c706a511199c1c76c0ee42ce6a6d036a98b3b8d1718ca045-Scene-sceneDocument sh:maxCount 1;
+    sh:minCount 1;
+    sh:name "sceneDocument";
+    sh:nodeKind sh:IRI;
+    sh:path _:path_9eaa6d00f8a347eafa4ec32eca4ec4e2f86d9f797894ec30ebfd66773959684f.
+shapes:be7fea43e739d2b8a094a2e44eba2931a21f4148aad74b83820d5b34f0319b83-Scene-wasGeneratedBy sh:maxCount 1;
+    sh:name "wasGeneratedBy";
+    sh:nodeKind sh:IRI;
+    sh:path prov:wasGeneratedBy.
+shapes:d0c0697f4fcfe93e45171f2b653cddb1c7d0e80d251b2d8e24c80f895cd84977-n0 rdf:first draw:schemaVersion;
+    rdf:rest shapes:4c99d64b35d499567b390914c267a8860636052d77d5db1e88a660a99d9bb767-n1.
+shapes:ebf9d286f6a6c64f0a91475a64304bd24347fae573757590aa04b0a5a3e8acdf-Scene-thumbnail sh:maxCount 1;
+    sh:name "thumbnail";
+    sh:nodeKind sh:IRI;
+    sh:path _:path_9eeeac43f880b7608884939b4987ced41ec7ae9bb5527af795469a18cf1d61e9;
+    sh:severity sh:Info.
+shapes:f670f383d3f20092ceb4d54ae3c66ae71d0f84eaba2d14a892769c5d959a3a86-n11 rdf:first <https://w3id.org/jeswr/drawing#sceneDocument>;
+    rdf:rest rdf:nil.
+<https://jeswr.org/ns/profiles/drawing/shapes#SceneShape> a sh:NodeShape;
+    sh:property shapes:096562d79b291e9a4d0c7138acd78181d3b6a1f82ea81db116c3dd2bca81122b-Scene-schemaVersion, shapes:1dd85743f81859272b04b71cb17b6d5e97160f43d21387a55f717a788c4780e5-Scene-title, shapes:3d4e659769867e514d3e7ae81d980f3435f04c07f280d105777967fcf40acfee-Scene-viewBackgroundColor, shapes:6037caa85a2437088f0f6ecd44142aa7791343008ccd0f1ff404020136bfa135-Scene-created, shapes:80b9306d2d7c0d33cd1daba56a2586ec9a529a483cf2159ff4d3949c5f033717-Scene-about, shapes:8e843b0b48914bd2968912e48d2eff6c2af0903c8d3470c811edf4dd8657db7a-Scene-modified, shapes:ba2ef156e91e6dc4c706a511199c1c76c0ee42ce6a6d036a98b3b8d1718ca045-Scene-sceneDocument, shapes:be7fea43e739d2b8a094a2e44eba2931a21f4148aad74b83820d5b34f0319b83-Scene-wasGeneratedBy, shapes:ebf9d286f6a6c64f0a91475a64304bd24347fae573757590aa04b0a5a3e8acdf-Scene-thumbnail;
+    sh:targetClass draw:Scene, <https://w3id.org/jeswr/drawing#Scene>.
+_:path_9eaa6d00f8a347eafa4ec32eca4ec4e2f86d9f797894ec30ebfd66773959684f sh:alternativePath shapes:b864b0698a337a467cebf82c926e5255258916ba9f305f08866722034be9b71f-n4.
+_:path_9eeeac43f880b7608884939b4987ced41ec7ae9bb5527af795469a18cf1d61e9 sh:alternativePath shapes:aa69dbf8424a4dba91fe127f7e6b08249bb7dc0a78a1bafe69c28a7256ce1678-n6.
+_:path_c08e180d19d35a946845c5c1bc9ba46293447848b68dd5e47ff7a1a7cad2eb8b sh:alternativePath shapes:d0c0697f4fcfe93e45171f2b653cddb1c7d0e80d251b2d8e24c80f895cd84977-n0.
+_:path_ce8cafe66b6d6405728bbba814939c29d9925a424c14aa5b81798e80bf74bebb sh:alternativePath shapes:33f7ce9b0d51e7d398cacae9afb117b76ed8f07895aa1ea06af74efaa72809fd-n8.

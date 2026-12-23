@@ -129,3 +129,118 @@ it("joins an Inbox kept under both names, and stays joined", async () => {
     { total: 12 - iris.length },
   ]);
 });
+
+/** One system folder kept as raw documents, with a way to answer some requests differently. */
+async function folderPair() {
+  const folders = `${DEMO_ROOT}mail/${account}/folders/`;
+  const current = `${folders}system%3Ainbox.ttl`;
+  const older = `${folders}system:inbox.ttl`;
+  const pod = createDemoPod({ root: DEMO_ROOT });
+  const put = async (url: string, messages: string[] | undefined) => {
+    const mailbox = new MailboxDataset(new Store(), DataFactory);
+    if (messages) {
+      const folder = mailbox.createFolder(`${url}#it`);
+      folder.title = "Inbox";
+      for (const message of messages) folder.addMessage(message);
+    }
+    const response = await pod.fetch(url, {
+      method: "PUT",
+      headers: { "content-type": "text/turtle" },
+      body: serialiseToTurtle(mailbox),
+    });
+    expect(response.ok).toBe(true);
+  };
+  let answer: (method: string, url: string) => Response | Promise<Response> | undefined = () =>
+    undefined;
+  const store = new MailStore(async (input, init) => {
+    const url = input instanceof Request ? input.url : String(input);
+    const method = init?.method ?? (input instanceof Request ? input.method : "GET");
+    return (await answer(method, url)) ?? pod.fetch(input, init);
+  }, DEMO_ROOT);
+  const messages = (loaded: { mailbox: MailboxDataset }) =>
+    [...(loaded.mailbox.findFolder(`${current}#it`)?.messageIris ?? [])].sort();
+  return {
+    pod,
+    store,
+    folders,
+    current,
+    older,
+    put,
+    messages,
+    answerWith: (next: typeof answer) => {
+      answer = next;
+    },
+  };
+}
+const one = `${DEMO_ROOT}mail/${account}/messages/one.ttl#it`;
+const two = `${DEMO_ROOT}mail/${account}/messages/two.ttl#it`;
+
+it("keeps the older folder's mail when the current document does not describe the folder", async () => {
+  const { pod, store, folders, current, older, put, messages } = await folderPair();
+  await put(older, [one]);
+  await put(current, undefined);
+  await store.list(folders);
+  const loaded = await store.load(current);
+  expect(messages(loaded)).toEqual([one]);
+  await store.save(loaded);
+  expect((await pod.fetch(older)).status).toBe(404);
+  expect(messages(await new MailStore(pod.fetch, DEMO_ROOT).load(current))).toEqual([one]);
+});
+
+it("follows a folder that another app renames or removes after it was listed", async () => {
+  const { pod, store, folders, current, older, put, messages } = await folderPair();
+  await put(older, [one]);
+  await put(current, [two]);
+  await store.list(folders);
+  await pod.fetch(older, { method: "DELETE" });
+  expect(messages(await store.load(current))).toEqual([two]);
+
+  await put(older, [one]);
+  await pod.fetch(current, { method: "DELETE" });
+  await store.list(folders);
+  await pod.fetch(older, { method: "DELETE" });
+  await put(current, [two]);
+  expect(messages(await store.load(current))).toEqual([two]);
+
+  await pod.fetch(current, { method: "DELETE" });
+  await expect(store.load(current)).rejects.toMatchObject({ code: "not-found" });
+});
+
+it("leaves an older folder in place when the server gives it no validator", async () => {
+  const { pod, store, folders, current, older, put, messages, answerWith } = await folderPair();
+  await put(older, [one]);
+  await put(current, [two]);
+  await store.list(folders);
+  answerWith(async (method, url) => {
+    if (method !== "GET" || url !== older) return undefined as never;
+    const response = await pod.fetch(url);
+    const headers = new Headers(response.headers);
+    headers.delete("etag");
+    return new Response(await response.text(), { headers });
+  });
+  const loaded = await store.load(current);
+  expect(messages(loaded)).toEqual([one, two]);
+  await store.save(loaded);
+  expect((await pod.fetch(older)).ok).toBe(true);
+});
+
+it("says so when the older folder cannot be removed, and allows for one changed meanwhile", async () => {
+  const { store, folders, current, older, put, answerWith } = await folderPair();
+  await put(older, [one]);
+  await put(current, [two]);
+  await store.list(folders);
+  answerWith((method) => (method === "DELETE" ? new Response(null, { status: 500 }) : undefined));
+  await expect(store.save(await store.load(current))).rejects.toMatchObject({ status: 500 });
+  answerWith((method) => (method === "DELETE" ? new Response(null, { status: 412 }) : undefined));
+  const loaded = await store.load(current);
+  await store.save(loaded);
+  expect(loaded.older).toBeUndefined();
+});
+
+it("does not take a lost connection for a missing folder", async () => {
+  const { store, folders, current, answerWith } = await folderPair();
+  answerWith((_method, url) =>
+    url === folders ? Promise.reject(new TypeError("Failed to fetch")) : undefined,
+  );
+  await expect(store.load(current, true)).rejects.toThrow();
+});

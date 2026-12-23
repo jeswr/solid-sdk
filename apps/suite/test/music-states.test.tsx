@@ -117,7 +117,7 @@ it.each(
     await loaded();
     expect(ui.host.querySelectorAll("h1")).toHaveLength(1);
     const empty = [...ui.host.querySelectorAll(".suite-async-state")].find(
-      (node) => node.querySelector("h3")?.textContent === title,
+      (node) => node.querySelector("h2")?.textContent === title,
     );
     expect(empty).toBeDefined();
     expect(empty?.querySelector("p")?.textContent?.length).toBeGreaterThan(10);

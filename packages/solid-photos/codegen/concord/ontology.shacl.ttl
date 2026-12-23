@@ -1,0 +1,541 @@
+@prefix dcterms: <http://purl.org/dc/terms/> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix photossh: <https://jeswr.org/ns/profiles/photos/shapes#> .
+@prefix prov: <http://www.w3.org/ns/prov#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix schema: <https://schema.org/> .
+@prefix sh: <http://www.w3.org/ns/shacl#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+#################################################################
+### Ontology
+#################################################################
+
+<https://jeswr.org/ns/profiles/photos/shapes> a owl:Ontology ;
+    rdfs:label "SHACL shapes derived from Photo library"@en ;
+    dcterms:source <https://jeswr.org/ns/profiles/photos/0.1.0> .
+
+#################################################################
+### Shapes
+#################################################################
+
+photossh:EntityShape a sh:NodeShape ;
+    sh:codeIdentifier "Entity" ;
+    sh:name "Entity"@en ;
+    sh:property [ sh:codeIdentifier "creativeWorkStatus" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path schema:creativeWorkStatus ] ,
+        [ sh:codeIdentifier "invalidatedAtTime" ;
+            sh:maxCount 1 ;
+            sh:or ( [ sh:datatype xsd:dateTime ] [ sh:datatype xsd:dateTimeStamp ] ) ;
+            sh:path prov:invalidatedAtTime ] ,
+        [ sh:codeIdentifier "wasAttributedTo" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path prov:wasAttributedTo ] ,
+        [ sh:codeIdentifier "wasDerivedFrom" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path prov:wasDerivedFrom ] ,
+        [ sh:codeIdentifier "wasGeneratedBy" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path prov:wasGeneratedBy ] ;
+    sh:targetClass prov:Entity .
+
+photossh:ImageGalleryShape a sh:NodeShape ;
+    sh:codeIdentifier "ImageGallery" ;
+    sh:name "Image gallery"@en ;
+    sh:property [ sh:codeIdentifier "dateCreated" ;
+            sh:maxCount 1 ;
+            sh:or ( [ sh:datatype xsd:dateTime ] [ sh:datatype xsd:dateTimeStamp ] ) ;
+            sh:path schema:dateCreated ] ,
+        [ sh:codeIdentifier "description" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path schema:description ] ,
+        [ sh:codeIdentifier "hasPart" ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path schema:hasPart ] ,
+        [ sh:codeIdentifier "image" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path schema:image ] ,
+        [ sh:codeIdentifier "name" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path schema:name ] ;
+    sh:targetClass schema:ImageGallery .
+
+photossh:ImageObjectShape a sh:NodeShape ;
+    sh:codeIdentifier "ImageObject" ;
+    sh:name "Image object"@en ;
+    sh:property [ sh:codeIdentifier "contentUrl" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path schema:contentUrl ] ,
+        [ sh:codeIdentifier "created" ;
+            sh:maxCount 1 ;
+            sh:or ( [ sh:datatype xsd:dateTime ] [ sh:datatype xsd:dateTimeStamp ] ) ;
+            sh:path dcterms:created ] ,
+        [ sh:codeIdentifier "dateCreated" ;
+            sh:maxCount 1 ;
+            sh:or ( [ sh:datatype xsd:dateTime ] [ sh:datatype xsd:dateTimeStamp ] ) ;
+            sh:path schema:dateCreated ] ,
+        [ sh:codeIdentifier "description" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path schema:description ] ,
+        [ sh:codeIdentifier "duration" ;
+            sh:maxCount 1 ;
+            sh:or (
+                    [ sh:datatype xsd:duration ]
+                    [ sh:datatype xsd:yearMonthDuration ]
+                    [ sh:datatype xsd:dayTimeDuration ]
+                ) ;
+            sh:path schema:duration ] ,
+        [ sh:codeIdentifier "exposureTime" ;
+            sh:datatype xsd:double ;
+            sh:maxCount 1 ;
+            sh:path <http://www.w3.org/2003/12/exif/ns#exposureTime> ] ,
+        [ sh:codeIdentifier "fNumber" ;
+            sh:datatype xsd:double ;
+            sh:maxCount 1 ;
+            sh:path <http://www.w3.org/2003/12/exif/ns#fNumber> ] ,
+        [ sh:codeIdentifier "focalLength" ;
+            sh:datatype xsd:double ;
+            sh:maxCount 1 ;
+            sh:path <http://www.w3.org/2003/12/exif/ns#focalLength> ] ,
+        [ sh:codeIdentifier "height" ;
+            sh:maxCount 1 ;
+            sh:or (
+                    [ sh:datatype xsd:integer ]
+                    [ sh:datatype xsd:nonPositiveInteger ]
+                    [ sh:datatype xsd:negativeInteger ]
+                    [ sh:datatype xsd:long ]
+                    [ sh:datatype xsd:int ]
+                    [ sh:datatype xsd:short ]
+                    [ sh:datatype xsd:byte ]
+                    [ sh:datatype xsd:nonNegativeInteger ]
+                    [ sh:datatype xsd:unsignedLong ]
+                    [ sh:datatype xsd:unsignedInt ]
+                    [ sh:datatype xsd:unsignedShort ]
+                    [ sh:datatype xsd:unsignedByte ]
+                    [ sh:datatype xsd:positiveInteger ]
+                ) ;
+            sh:path schema:height ] ,
+        [ sh:codeIdentifier "isoSpeedRatings" ;
+            sh:maxCount 1 ;
+            sh:or (
+                    [ sh:datatype xsd:integer ]
+                    [ sh:datatype xsd:nonPositiveInteger ]
+                    [ sh:datatype xsd:negativeInteger ]
+                    [ sh:datatype xsd:long ]
+                    [ sh:datatype xsd:int ]
+                    [ sh:datatype xsd:short ]
+                    [ sh:datatype xsd:byte ]
+                    [ sh:datatype xsd:nonNegativeInteger ]
+                    [ sh:datatype xsd:unsignedLong ]
+                    [ sh:datatype xsd:unsignedInt ]
+                    [ sh:datatype xsd:unsignedShort ]
+                    [ sh:datatype xsd:unsignedByte ]
+                    [ sh:datatype xsd:positiveInteger ]
+                ) ;
+            sh:path <http://www.w3.org/2003/12/exif/ns#isoSpeedRatings> ] ,
+        [ sh:codeIdentifier "keywords" ;
+            sh:datatype xsd:string ;
+            sh:path schema:keywords ] ,
+        [ sh:codeIdentifier "lensModel" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path <http://www.w3.org/2003/12/exif/ns#lensModel> ] ,
+        [ sh:codeIdentifier "make" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path <http://www.w3.org/2003/12/exif/ns#make> ] ,
+        [ sh:codeIdentifier "model" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path <http://www.w3.org/2003/12/exif/ns#model> ] ,
+        [ sh:codeIdentifier "modified" ;
+            sh:maxCount 1 ;
+            sh:or ( [ sh:datatype xsd:dateTime ] [ sh:datatype xsd:dateTimeStamp ] ) ;
+            sh:path dcterms:modified ] ,
+        [ sh:codeIdentifier "name" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path schema:name ] ,
+        [ sh:codeIdentifier "orientation" ;
+            sh:maxCount 1 ;
+            sh:or (
+                    [ sh:datatype xsd:integer ]
+                    [ sh:datatype xsd:nonPositiveInteger ]
+                    [ sh:datatype xsd:negativeInteger ]
+                    [ sh:datatype xsd:long ]
+                    [ sh:datatype xsd:int ]
+                    [ sh:datatype xsd:short ]
+                    [ sh:datatype xsd:byte ]
+                    [ sh:datatype xsd:nonNegativeInteger ]
+                    [ sh:datatype xsd:unsignedLong ]
+                    [ sh:datatype xsd:unsignedInt ]
+                    [ sh:datatype xsd:unsignedShort ]
+                    [ sh:datatype xsd:unsignedByte ]
+                    [ sh:datatype xsd:positiveInteger ]
+                ) ;
+            sh:path <http://www.w3.org/2003/12/exif/ns#orientation> ] ,
+        [ sh:codeIdentifier "thumbnailUrl" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path schema:thumbnailUrl ] ,
+        [ sh:codeIdentifier "wasGeneratedBy" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path prov:wasGeneratedBy ] ,
+        [ sh:codeIdentifier "width" ;
+            sh:maxCount 1 ;
+            sh:or (
+                    [ sh:datatype xsd:integer ]
+                    [ sh:datatype xsd:nonPositiveInteger ]
+                    [ sh:datatype xsd:negativeInteger ]
+                    [ sh:datatype xsd:long ]
+                    [ sh:datatype xsd:int ]
+                    [ sh:datatype xsd:short ]
+                    [ sh:datatype xsd:byte ]
+                    [ sh:datatype xsd:nonNegativeInteger ]
+                    [ sh:datatype xsd:unsignedLong ]
+                    [ sh:datatype xsd:unsignedInt ]
+                    [ sh:datatype xsd:unsignedShort ]
+                    [ sh:datatype xsd:unsignedByte ]
+                    [ sh:datatype xsd:positiveInteger ]
+                ) ;
+            sh:path schema:width ] ;
+    sh:targetClass schema:ImageObject .
+
+photossh:ListItemShape a sh:NodeShape ;
+    sh:codeIdentifier "ListItem_" ;
+    sh:name "List item"@en ;
+    sh:property [ sh:codeIdentifier "item" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path schema:item ] ,
+        [ sh:codeIdentifier "position" ;
+            sh:maxCount 1 ;
+            sh:or (
+                    [ sh:datatype xsd:integer ]
+                    [ sh:datatype xsd:nonPositiveInteger ]
+                    [ sh:datatype xsd:negativeInteger ]
+                    [ sh:datatype xsd:long ]
+                    [ sh:datatype xsd:int ]
+                    [ sh:datatype xsd:short ]
+                    [ sh:datatype xsd:byte ]
+                    [ sh:datatype xsd:nonNegativeInteger ]
+                    [ sh:datatype xsd:unsignedLong ]
+                    [ sh:datatype xsd:unsignedInt ]
+                    [ sh:datatype xsd:unsignedShort ]
+                    [ sh:datatype xsd:unsignedByte ]
+                    [ sh:datatype xsd:positiveInteger ]
+                ) ;
+            sh:path schema:position ] ;
+    sh:targetClass schema:ListItem .
+
+photossh:PhotographShape a sh:NodeShape ;
+    sh:codeIdentifier "Photograph" ;
+    sh:name "Photograph"@en ;
+    sh:property [ sh:codeIdentifier "contentUrl" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path schema:contentUrl ] ,
+        [ sh:codeIdentifier "created" ;
+            sh:maxCount 1 ;
+            sh:or ( [ sh:datatype xsd:dateTime ] [ sh:datatype xsd:dateTimeStamp ] ) ;
+            sh:path dcterms:created ] ,
+        [ sh:codeIdentifier "dateCreated" ;
+            sh:maxCount 1 ;
+            sh:or ( [ sh:datatype xsd:dateTime ] [ sh:datatype xsd:dateTimeStamp ] ) ;
+            sh:path schema:dateCreated ] ,
+        [ sh:codeIdentifier "description" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path schema:description ] ,
+        [ sh:codeIdentifier "duration" ;
+            sh:maxCount 1 ;
+            sh:or (
+                    [ sh:datatype xsd:duration ]
+                    [ sh:datatype xsd:yearMonthDuration ]
+                    [ sh:datatype xsd:dayTimeDuration ]
+                ) ;
+            sh:path schema:duration ] ,
+        [ sh:codeIdentifier "exposureTime" ;
+            sh:datatype xsd:double ;
+            sh:maxCount 1 ;
+            sh:path <http://www.w3.org/2003/12/exif/ns#exposureTime> ] ,
+        [ sh:codeIdentifier "fNumber" ;
+            sh:datatype xsd:double ;
+            sh:maxCount 1 ;
+            sh:path <http://www.w3.org/2003/12/exif/ns#fNumber> ] ,
+        [ sh:codeIdentifier "focalLength" ;
+            sh:datatype xsd:double ;
+            sh:maxCount 1 ;
+            sh:path <http://www.w3.org/2003/12/exif/ns#focalLength> ] ,
+        [ sh:codeIdentifier "height" ;
+            sh:maxCount 1 ;
+            sh:or (
+                    [ sh:datatype xsd:integer ]
+                    [ sh:datatype xsd:nonPositiveInteger ]
+                    [ sh:datatype xsd:negativeInteger ]
+                    [ sh:datatype xsd:long ]
+                    [ sh:datatype xsd:int ]
+                    [ sh:datatype xsd:short ]
+                    [ sh:datatype xsd:byte ]
+                    [ sh:datatype xsd:nonNegativeInteger ]
+                    [ sh:datatype xsd:unsignedLong ]
+                    [ sh:datatype xsd:unsignedInt ]
+                    [ sh:datatype xsd:unsignedShort ]
+                    [ sh:datatype xsd:unsignedByte ]
+                    [ sh:datatype xsd:positiveInteger ]
+                ) ;
+            sh:path schema:height ] ,
+        [ sh:codeIdentifier "isoSpeedRatings" ;
+            sh:maxCount 1 ;
+            sh:or (
+                    [ sh:datatype xsd:integer ]
+                    [ sh:datatype xsd:nonPositiveInteger ]
+                    [ sh:datatype xsd:negativeInteger ]
+                    [ sh:datatype xsd:long ]
+                    [ sh:datatype xsd:int ]
+                    [ sh:datatype xsd:short ]
+                    [ sh:datatype xsd:byte ]
+                    [ sh:datatype xsd:nonNegativeInteger ]
+                    [ sh:datatype xsd:unsignedLong ]
+                    [ sh:datatype xsd:unsignedInt ]
+                    [ sh:datatype xsd:unsignedShort ]
+                    [ sh:datatype xsd:unsignedByte ]
+                    [ sh:datatype xsd:positiveInteger ]
+                ) ;
+            sh:path <http://www.w3.org/2003/12/exif/ns#isoSpeedRatings> ] ,
+        [ sh:codeIdentifier "keywords" ;
+            sh:datatype xsd:string ;
+            sh:path schema:keywords ] ,
+        [ sh:codeIdentifier "lensModel" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path <http://www.w3.org/2003/12/exif/ns#lensModel> ] ,
+        [ sh:codeIdentifier "make" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path <http://www.w3.org/2003/12/exif/ns#make> ] ,
+        [ sh:codeIdentifier "model" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path <http://www.w3.org/2003/12/exif/ns#model> ] ,
+        [ sh:codeIdentifier "modified" ;
+            sh:maxCount 1 ;
+            sh:or ( [ sh:datatype xsd:dateTime ] [ sh:datatype xsd:dateTimeStamp ] ) ;
+            sh:path dcterms:modified ] ,
+        [ sh:codeIdentifier "name" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path schema:name ] ,
+        [ sh:codeIdentifier "orientation" ;
+            sh:maxCount 1 ;
+            sh:or (
+                    [ sh:datatype xsd:integer ]
+                    [ sh:datatype xsd:nonPositiveInteger ]
+                    [ sh:datatype xsd:negativeInteger ]
+                    [ sh:datatype xsd:long ]
+                    [ sh:datatype xsd:int ]
+                    [ sh:datatype xsd:short ]
+                    [ sh:datatype xsd:byte ]
+                    [ sh:datatype xsd:nonNegativeInteger ]
+                    [ sh:datatype xsd:unsignedLong ]
+                    [ sh:datatype xsd:unsignedInt ]
+                    [ sh:datatype xsd:unsignedShort ]
+                    [ sh:datatype xsd:unsignedByte ]
+                    [ sh:datatype xsd:positiveInteger ]
+                ) ;
+            sh:path <http://www.w3.org/2003/12/exif/ns#orientation> ] ,
+        [ sh:codeIdentifier "thumbnailUrl" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path schema:thumbnailUrl ] ,
+        [ sh:codeIdentifier "wasGeneratedBy" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path prov:wasGeneratedBy ] ,
+        [ sh:codeIdentifier "width" ;
+            sh:maxCount 1 ;
+            sh:or (
+                    [ sh:datatype xsd:integer ]
+                    [ sh:datatype xsd:nonPositiveInteger ]
+                    [ sh:datatype xsd:negativeInteger ]
+                    [ sh:datatype xsd:long ]
+                    [ sh:datatype xsd:int ]
+                    [ sh:datatype xsd:short ]
+                    [ sh:datatype xsd:byte ]
+                    [ sh:datatype xsd:nonNegativeInteger ]
+                    [ sh:datatype xsd:unsignedLong ]
+                    [ sh:datatype xsd:unsignedInt ]
+                    [ sh:datatype xsd:unsignedShort ]
+                    [ sh:datatype xsd:unsignedByte ]
+                    [ sh:datatype xsd:positiveInteger ]
+                ) ;
+            sh:path schema:width ] ;
+    sh:targetClass schema:Photograph .
+
+photossh:PointShape a sh:NodeShape ;
+    sh:codeIdentifier "Point" ;
+    sh:name "Point"@en ;
+    sh:property [ sh:codeIdentifier "lat" ;
+            sh:datatype xsd:double ;
+            sh:maxCount 1 ;
+            sh:path <http://www.w3.org/2003/01/geo/wgs84_pos#lat> ] ,
+        [ sh:codeIdentifier "long" ;
+            sh:datatype xsd:double ;
+            sh:maxCount 1 ;
+            sh:path <http://www.w3.org/2003/01/geo/wgs84_pos#long> ] ;
+    sh:targetClass <http://www.w3.org/2003/01/geo/wgs84_pos#Point> .
+
+photossh:VideoObjectShape a sh:NodeShape ;
+    sh:codeIdentifier "VideoObject" ;
+    sh:name "Video object"@en ;
+    sh:property [ sh:codeIdentifier "contentUrl" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path schema:contentUrl ] ,
+        [ sh:codeIdentifier "created" ;
+            sh:maxCount 1 ;
+            sh:or ( [ sh:datatype xsd:dateTime ] [ sh:datatype xsd:dateTimeStamp ] ) ;
+            sh:path dcterms:created ] ,
+        [ sh:codeIdentifier "dateCreated" ;
+            sh:maxCount 1 ;
+            sh:or ( [ sh:datatype xsd:dateTime ] [ sh:datatype xsd:dateTimeStamp ] ) ;
+            sh:path schema:dateCreated ] ,
+        [ sh:codeIdentifier "description" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path schema:description ] ,
+        [ sh:codeIdentifier "duration" ;
+            sh:maxCount 1 ;
+            sh:or (
+                    [ sh:datatype xsd:duration ]
+                    [ sh:datatype xsd:yearMonthDuration ]
+                    [ sh:datatype xsd:dayTimeDuration ]
+                ) ;
+            sh:path schema:duration ] ,
+        [ sh:codeIdentifier "exposureTime" ;
+            sh:datatype xsd:double ;
+            sh:maxCount 1 ;
+            sh:path <http://www.w3.org/2003/12/exif/ns#exposureTime> ] ,
+        [ sh:codeIdentifier "fNumber" ;
+            sh:datatype xsd:double ;
+            sh:maxCount 1 ;
+            sh:path <http://www.w3.org/2003/12/exif/ns#fNumber> ] ,
+        [ sh:codeIdentifier "focalLength" ;
+            sh:datatype xsd:double ;
+            sh:maxCount 1 ;
+            sh:path <http://www.w3.org/2003/12/exif/ns#focalLength> ] ,
+        [ sh:codeIdentifier "height" ;
+            sh:maxCount 1 ;
+            sh:or (
+                    [ sh:datatype xsd:integer ]
+                    [ sh:datatype xsd:nonPositiveInteger ]
+                    [ sh:datatype xsd:negativeInteger ]
+                    [ sh:datatype xsd:long ]
+                    [ sh:datatype xsd:int ]
+                    [ sh:datatype xsd:short ]
+                    [ sh:datatype xsd:byte ]
+                    [ sh:datatype xsd:nonNegativeInteger ]
+                    [ sh:datatype xsd:unsignedLong ]
+                    [ sh:datatype xsd:unsignedInt ]
+                    [ sh:datatype xsd:unsignedShort ]
+                    [ sh:datatype xsd:unsignedByte ]
+                    [ sh:datatype xsd:positiveInteger ]
+                ) ;
+            sh:path schema:height ] ,
+        [ sh:codeIdentifier "isoSpeedRatings" ;
+            sh:maxCount 1 ;
+            sh:or (
+                    [ sh:datatype xsd:integer ]
+                    [ sh:datatype xsd:nonPositiveInteger ]
+                    [ sh:datatype xsd:negativeInteger ]
+                    [ sh:datatype xsd:long ]
+                    [ sh:datatype xsd:int ]
+                    [ sh:datatype xsd:short ]
+                    [ sh:datatype xsd:byte ]
+                    [ sh:datatype xsd:nonNegativeInteger ]
+                    [ sh:datatype xsd:unsignedLong ]
+                    [ sh:datatype xsd:unsignedInt ]
+                    [ sh:datatype xsd:unsignedShort ]
+                    [ sh:datatype xsd:unsignedByte ]
+                    [ sh:datatype xsd:positiveInteger ]
+                ) ;
+            sh:path <http://www.w3.org/2003/12/exif/ns#isoSpeedRatings> ] ,
+        [ sh:codeIdentifier "keywords" ;
+            sh:datatype xsd:string ;
+            sh:path schema:keywords ] ,
+        [ sh:codeIdentifier "lensModel" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path <http://www.w3.org/2003/12/exif/ns#lensModel> ] ,
+        [ sh:codeIdentifier "make" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path <http://www.w3.org/2003/12/exif/ns#make> ] ,
+        [ sh:codeIdentifier "model" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path <http://www.w3.org/2003/12/exif/ns#model> ] ,
+        [ sh:codeIdentifier "modified" ;
+            sh:maxCount 1 ;
+            sh:or ( [ sh:datatype xsd:dateTime ] [ sh:datatype xsd:dateTimeStamp ] ) ;
+            sh:path dcterms:modified ] ,
+        [ sh:codeIdentifier "name" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path schema:name ] ,
+        [ sh:codeIdentifier "orientation" ;
+            sh:maxCount 1 ;
+            sh:or (
+                    [ sh:datatype xsd:integer ]
+                    [ sh:datatype xsd:nonPositiveInteger ]
+                    [ sh:datatype xsd:negativeInteger ]
+                    [ sh:datatype xsd:long ]
+                    [ sh:datatype xsd:int ]
+                    [ sh:datatype xsd:short ]
+                    [ sh:datatype xsd:byte ]
+                    [ sh:datatype xsd:nonNegativeInteger ]
+                    [ sh:datatype xsd:unsignedLong ]
+                    [ sh:datatype xsd:unsignedInt ]
+                    [ sh:datatype xsd:unsignedShort ]
+                    [ sh:datatype xsd:unsignedByte ]
+                    [ sh:datatype xsd:positiveInteger ]
+                ) ;
+            sh:path <http://www.w3.org/2003/12/exif/ns#orientation> ] ,
+        [ sh:codeIdentifier "thumbnailUrl" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path schema:thumbnailUrl ] ,
+        [ sh:codeIdentifier "wasGeneratedBy" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path prov:wasGeneratedBy ] ,
+        [ sh:codeIdentifier "width" ;
+            sh:maxCount 1 ;
+            sh:or (
+                    [ sh:datatype xsd:integer ]
+                    [ sh:datatype xsd:nonPositiveInteger ]
+                    [ sh:datatype xsd:negativeInteger ]
+                    [ sh:datatype xsd:long ]
+                    [ sh:datatype xsd:int ]
+                    [ sh:datatype xsd:short ]
+                    [ sh:datatype xsd:byte ]
+                    [ sh:datatype xsd:nonNegativeInteger ]
+                    [ sh:datatype xsd:unsignedLong ]
+                    [ sh:datatype xsd:unsignedInt ]
+                    [ sh:datatype xsd:unsignedShort ]
+                    [ sh:datatype xsd:unsignedByte ]
+                    [ sh:datatype xsd:positiveInteger ]
+                ) ;
+            sh:path schema:width ] ;
+    sh:targetClass schema:VideoObject .

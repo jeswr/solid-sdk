@@ -1,0 +1,109 @@
+# Made by @jeswr/concord-models from https://jeswr.org/ns/legacy 0.1.0 and concord.json. Do not edit.
+@prefix sh: <http://www.w3.org/ns/shacl#>.
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#>.
+@prefix schema: <http://schema.org/>.
+
+<https://jeswr.org/ns/legacy/shapes#LegacyContactShape> a sh:NodeShape;
+    sh:targetClass <https://jeswr.org/ns/legacy#LegacyContact>;
+    sh:property [
+  sh:name "displayName";
+  sh:maxCount 1;
+  sh:minCount 1;
+  sh:path <http://www.w3.org/2006/vcard/ns#fn>;
+  sh:datatype xsd:string;
+  sh:minLength 1
+], [
+  sh:name "mode";
+  sh:nodeKind sh:IRI;
+  sh:in (<http://www.w3.org/ns/odrl/2/read>);
+  sh:maxCount 1;
+  sh:minCount 1;
+  sh:path <http://www.w3.org/ns/odrl/2/action>
+], [
+  sh:name "targets";
+  sh:maxCount 100;
+  sh:minCount 1;
+  sh:path <http://www.w3.org/ns/odrl/2/target>;
+  sh:nodeKind sh:IRI
+], [
+  sh:name "scope";
+  sh:in ("whole-pod" "containers");
+  sh:maxCount 1;
+  sh:minCount 1;
+  sh:path <https://jeswr.org/ns/legacy#scope>;
+  sh:datatype xsd:string
+], [
+  sh:name "webId";
+  sh:maxCount 1;
+  sh:minCount 1;
+  sh:path <https://schema.org/url>;
+  sh:nodeKind sh:IRI
+].
+<https://jeswr.org/ns/legacy/shapes#LegacyPlanShape> a sh:NodeShape;
+    sh:targetClass <https://jeswr.org/ns/legacy#LegacyPlan>;
+    sh:property [
+  sh:name "created";
+  sh:maxCount 1;
+  sh:minCount 1;
+  sh:path <http://purl.org/dc/terms/created>;
+  sh:datatype xsd:dateTime
+], [
+  sh:name "owner";
+  sh:maxCount 1;
+  sh:minCount 1;
+  sh:path <http://purl.org/dc/terms/creator>;
+  sh:nodeKind sh:IRI
+], [
+  sh:name "modified";
+  sh:maxCount 1;
+  sh:minCount 1;
+  sh:path <http://purl.org/dc/terms/modified>;
+  sh:datatype xsd:dateTime
+], [
+  sh:name "contactUrls";
+  sh:maxCount 50;
+  sh:minCount 0;
+  sh:path <https://jeswr.org/ns/legacy#contact>;
+  sh:nodeKind sh:IRI
+], [
+  sh:name "inactivityMonths";
+  sh:maxCount 1;
+  sh:minCount 1;
+  sh:path <https://jeswr.org/ns/legacy#inactivityMonths>;
+  sh:datatype xsd:integer;
+  sh:maxInclusive 120000;
+  sh:minInclusive 1
+], [
+  sh:name "notifyMeBy";
+  sh:in ("settings" "tray");
+  sh:maxCount 2;
+  sh:minCount 1;
+  sh:path <https://jeswr.org/ns/legacy#notifyMeBy>;
+  sh:datatype xsd:string
+], [
+  sh:name "warningDays";
+  sh:maxCount 10;
+  sh:minCount 1;
+  sh:path <https://jeswr.org/ns/legacy#warningDays>;
+  sh:datatype xsd:integer;
+  sh:maxInclusive 36600;
+  sh:minInclusive 1
+], [
+  sh:name "storage";
+  sh:maxCount 1;
+  sh:minCount 1;
+  sh:path <https://schema.org/contentUrl>;
+  sh:nodeKind sh:IRI
+], [
+  sh:name "enabled";
+  sh:maxCount 1;
+  sh:minCount 1;
+  sh:path <https://schema.org/isActive>;
+  sh:datatype xsd:boolean
+], [
+  sh:name "lastActivity";
+  sh:maxCount 1;
+  sh:minCount 1;
+  sh:path <https://schema.org/lastInteractionDate>;
+  sh:datatype xsd:dateTime
+].

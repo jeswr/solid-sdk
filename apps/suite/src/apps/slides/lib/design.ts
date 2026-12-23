@@ -1,56 +1,13 @@
 // AUTHORED-BY Claude Opus 5.6
 /**
  * How a slide looks: one set of colours, sizes and positions for the editor, thumbnails,
- * presenting, print and PowerPoint. The colours are fixed rather than the suite's tokens, so a
- * presentation looks the same to everyone, whichever theme they browse in.
+ * presenting, print and PowerPoint. The colours belong to the presentation (`PALETTES` in
+ * `@jeswr/solid-slides`), so it looks the same to everyone, whichever theme they browse in.
  */
 import type { Deck, Slide } from "@jeswr/solid-slides";
 
-export interface Palette {
-  paper: string;
-  ink: string;
-  /** Quieter text: the line under a title. */
-  muted: string;
-  /** Bullets, rules and links, and the whole background of a section slide. */
-  accent: string;
-  onAccent: string;
-  /** Panels behind code. */
-  soft: string;
-}
-export const PALETTES: Record<Deck["theme"], Palette> = {
-  light: {
-    paper: "#ffffff",
-    ink: "#16252b",
-    muted: "#4f626a",
-    accent: "#0f766e",
-    onAccent: "#ffffff",
-    soft: "#e8f3f1",
-  },
-  dark: {
-    paper: "#101a2e",
-    ink: "#f2f6fc",
-    muted: "#b3c1d6",
-    accent: "#5cc8f5",
-    onAccent: "#0b1424",
-    soft: "#1d2a45",
-  },
-  contrast: {
-    paper: "#000000",
-    ink: "#ffffff",
-    muted: "#ffffff",
-    accent: "#ffd400",
-    onAccent: "#000000",
-    soft: "#262626",
-  },
-  warm: {
-    paper: "#fff8ee",
-    ink: "#3b1d12",
-    muted: "#7a5142",
-    accent: "#b23f1c",
-    onAccent: "#fff8ee",
-    soft: "#fbe7d4",
-  },
-};
+export { PALETTES } from "@jeswr/solid-slides";
+
 export interface Box {
   x: number;
   y: number;

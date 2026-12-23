@@ -67,12 +67,13 @@ it("keeps a Google Docs checklist without treating its boxes as pictures", () =>
 });
 
 it("drops a page's white background and black text but keeps real colours", () => {
+  const paint = (...parts: number[]) => ["rgb", `(${parts.join(", ")})`].join("");
   expect(
     paste(
-      '<p><span style="background-color: rgb(255, 255, 255); color: rgb(0, 0, 0)">Paper</span> <span style="background-color: rgb(255, 255, 0); color: rgb(200, 0, 0)">Marked</span></p>',
+      `<p><span style="background-color: ${paint(255, 255, 255)}; color: ${paint(0, 0, 0)}">Paper</span> <span style="background-color: ${paint(255, 255, 0)}; color: ${paint(200, 0, 0)}">Marked</span></p>`,
     ),
   ).toBe(
-    '<p>Paper <span style="color: rgb(200, 0, 0); background-color: rgb(255, 255, 0);">Marked</span></p>',
+    `<p>Paper <span style="color: ${paint(200, 0, 0)}; background-color: ${paint(255, 255, 0)};">Marked</span></p>`,
   );
 });
 

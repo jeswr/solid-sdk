@@ -612,7 +612,7 @@
   gap: 0.35rem;
 }
 .pub-picture-tools button {
-  box-shadow: var(--shadow-sm);
+  box-shadow: var(--shadow-1);
 }
 .pub-picture-words {
   display: grid;
@@ -780,7 +780,7 @@
   border-radius: 1.2rem;
   box-shadow:
     0 0 0 1px var(--border),
-    var(--shadow-sm);
+    var(--shadow-1);
 }
 
 .pub-sidebar nav {

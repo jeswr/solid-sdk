@@ -1,0 +1,447 @@
+@prefix dcterms: <http://purl.org/dc/terms/> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix recipe: <https://jeswr.org/ns/recipe#> .
+@prefix sdo: <http://schema.org/> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+@prefix vann: <http://purl.org/vocab/vann/> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+#################################################################
+### Ontology
+#################################################################
+
+<https://jeswr.org/ns/recipe> a owl:Ontology ;
+    owl:versionIRI <https://jeswr.org/ns/recipe/0.1.0> ;
+    owl:versionInfo "0.1.0" ;
+    dcterms:title "Recipes"@en ;
+    dcterms:description "A personal recipe box kept in a Solid pod: recipes with the owner’s rating, and weekly meal plans."@en ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:bibliographicCitation "Recipes. Version 0.1.0. https://jeswr.org/ns/recipe" ;
+    dcterms:issued "2026-12-23"^^xsd:date ;
+    dcterms:license <https://creativecommons.org/licenses/by/4.0/> ;
+    dcterms:modified "2026-12-23"^^xsd:date ;
+    vann:preferredNamespacePrefix "recipe" ;
+    vann:preferredNamespaceUri "https://jeswr.org/ns/recipe#"^^xsd:anyURI .
+
+#################################################################
+### Classes
+#################################################################
+
+sdo:CreativeWork a owl:Class ;
+    rdfs:label "Creative work"@en .
+
+sdo:NutritionInformation a owl:Class ;
+    rdfs:label "Nutrition information"@en ;
+    rdfs:subClassOf [ a owl:Restriction ;
+            owl:onProperty sdo:calories ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:calories ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] .
+
+sdo:Rating a owl:Class ;
+    rdfs:label "Personal rating"@en ;
+    rdfs:subClassOf [ a owl:Restriction ;
+            owl:onProperty sdo:ratingValue ;
+            owl:allValuesFrom recipe:RatingValueRange ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:ratingValue ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] .
+
+sdo:Recipe a owl:Class ;
+    rdfs:label "Recipe"@en ;
+    rdfs:subClassOf [ a owl:Restriction ;
+            owl:onProperty sdo:nutrition ;
+            owl:allValuesFrom sdo:NutritionInformation ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:review ;
+            owl:allValuesFrom sdo:Review ] ,
+        [ a owl:Restriction ;
+            owl:onProperty recipe:favourite ;
+            owl:allValuesFrom xsd:boolean ] ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:created ;
+            owl:allValuesFrom xsd:dateTime ] ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:modified ;
+            owl:allValuesFrom xsd:dateTime ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:cookTime ;
+            owl:allValuesFrom xsd:duration ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:prepTime ;
+            owl:allValuesFrom xsd:duration ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:totalTime ;
+            owl:allValuesFrom xsd:duration ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:author ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:description ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:keywords ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:recipeCategory ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:recipeCuisine ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:recipeIngredient ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:recipeInstructions ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:recipeYield ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty recipe:orderedIngredient ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty recipe:orderedInstruction ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:image ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:url ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:name ;
+            owl:allValuesFrom recipe:NonBlankText ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:name ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:created ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:modified ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:author ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:cookTime ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:description ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:image ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:nutrition ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:prepTime ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:recipeCategory ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:recipeCuisine ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:recipeYield ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:review ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:totalTime ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:url ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty recipe:favourite ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] .
+
+sdo:Review a owl:Class ;
+    rdfs:label "Personal review"@en ;
+    rdfs:subClassOf [ a owl:Restriction ;
+            owl:onProperty sdo:reviewRating ;
+            owl:allValuesFrom sdo:Rating ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:reviewRating ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] .
+
+recipe:MealPlan a owl:Class ;
+    rdfs:label "Meal plan"@en ;
+    skos:definition "The recipes a person plans to cook in one week."@en ;
+    rdfs:subClassOf sdo:CreativeWork ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:startDate ;
+            owl:allValuesFrom xsd:date ] ,
+        [ a owl:Restriction ;
+            owl:onProperty recipe:friday ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty recipe:monday ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty recipe:saturday ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty recipe:sunday ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty recipe:thursday ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty recipe:tuesday ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty recipe:wednesday ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:name ;
+            owl:allValuesFrom recipe:NonBlankText ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:name ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:startDate ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty recipe:friday ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty recipe:monday ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty recipe:saturday ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty recipe:sunday ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty recipe:thursday ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty recipe:tuesday ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty recipe:wednesday ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/recipe> ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:provenance "recipes#1" .
+
+#################################################################
+### Object properties
+#################################################################
+
+sdo:image a owl:ObjectProperty ;
+    rdfs:label "image"@en .
+
+sdo:nutrition a owl:ObjectProperty ;
+    rdfs:label "nutrition"@en .
+
+sdo:review a owl:ObjectProperty ;
+    rdfs:label "review"@en .
+
+sdo:reviewRating a owl:ObjectProperty ;
+    rdfs:label "review rating"@en .
+
+sdo:url a owl:ObjectProperty ;
+    rdfs:label "url"@en .
+
+recipe:friday a owl:ObjectProperty ;
+    rdfs:label "Friday"@en ;
+    skos:definition "The recipe planned for Friday."@en ;
+    rdfs:domain recipe:MealPlan ;
+    rdfs:range owl:Thing ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/recipe> ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:provenance "recipes#1" .
+
+recipe:monday a owl:ObjectProperty ;
+    rdfs:label "Monday"@en ;
+    skos:definition "The recipe planned for Monday."@en ;
+    rdfs:domain recipe:MealPlan ;
+    rdfs:range owl:Thing ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/recipe> ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:provenance "recipes#1" .
+
+recipe:saturday a owl:ObjectProperty ;
+    rdfs:label "Saturday"@en ;
+    skos:definition "The recipe planned for Saturday."@en ;
+    rdfs:domain recipe:MealPlan ;
+    rdfs:range owl:Thing ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/recipe> ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:provenance "recipes#1" .
+
+recipe:sunday a owl:ObjectProperty ;
+    rdfs:label "Sunday"@en ;
+    skos:definition "The recipe planned for Sunday."@en ;
+    rdfs:domain recipe:MealPlan ;
+    rdfs:range owl:Thing ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/recipe> ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:provenance "recipes#1" .
+
+recipe:thursday a owl:ObjectProperty ;
+    rdfs:label "Thursday"@en ;
+    skos:definition "The recipe planned for Thursday."@en ;
+    rdfs:domain recipe:MealPlan ;
+    rdfs:range owl:Thing ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/recipe> ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:provenance "recipes#1" .
+
+recipe:tuesday a owl:ObjectProperty ;
+    rdfs:label "Tuesday"@en ;
+    skos:definition "The recipe planned for Tuesday."@en ;
+    rdfs:domain recipe:MealPlan ;
+    rdfs:range owl:Thing ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/recipe> ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:provenance "recipes#1" .
+
+recipe:wednesday a owl:ObjectProperty ;
+    rdfs:label "Wednesday"@en ;
+    skos:definition "The recipe planned for Wednesday."@en ;
+    rdfs:domain recipe:MealPlan ;
+    rdfs:range owl:Thing ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/recipe> ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:provenance "recipes#1" .
+
+#################################################################
+### Datatype properties
+#################################################################
+
+dcterms:created a owl:DatatypeProperty ;
+    rdfs:label "created"@en .
+
+dcterms:modified a owl:DatatypeProperty ;
+    rdfs:label "modified"@en .
+
+sdo:author a owl:DatatypeProperty ;
+    rdfs:label "author"@en .
+
+sdo:calories a owl:DatatypeProperty ;
+    rdfs:label "calories"@en .
+
+sdo:cookTime a owl:DatatypeProperty ;
+    rdfs:label "cook time"@en .
+
+sdo:description a owl:DatatypeProperty ;
+    rdfs:label "description"@en .
+
+sdo:keywords a owl:DatatypeProperty ;
+    rdfs:label "keywords"@en .
+
+sdo:name a owl:DatatypeProperty ;
+    rdfs:label "name"@en .
+
+sdo:prepTime a owl:DatatypeProperty ;
+    rdfs:label "prep time"@en .
+
+sdo:ratingValue a owl:DatatypeProperty ;
+    rdfs:label "rating value"@en .
+
+sdo:recipeCategory a owl:DatatypeProperty ;
+    rdfs:label "recipe category"@en .
+
+sdo:recipeCuisine a owl:DatatypeProperty ;
+    rdfs:label "recipe cuisine"@en .
+
+sdo:recipeIngredient a owl:DatatypeProperty ;
+    rdfs:label "recipe ingredient"@en .
+
+sdo:recipeInstructions a owl:DatatypeProperty ;
+    rdfs:label "recipe instructions"@en .
+
+sdo:recipeYield a owl:DatatypeProperty ;
+    rdfs:label "recipe yield"@en .
+
+sdo:startDate a owl:DatatypeProperty ;
+    rdfs:label "start date"@en .
+
+sdo:totalTime a owl:DatatypeProperty ;
+    rdfs:label "total time"@en .
+
+recipe:favourite a owl:DatatypeProperty ;
+    rdfs:label "favourite"@en ;
+    skos:definition "Whether the person has marked the recipe as a favourite."@en ;
+    rdfs:domain sdo:Recipe ;
+    rdfs:range xsd:boolean ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/recipe> ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:provenance "recipes#1" .
+
+recipe:orderedIngredient a owl:DatatypeProperty ;
+    rdfs:label "ordered ingredient"@en ;
+    skos:definition "An ingredient with its place in the list in front of it, so that order and repeated lines are kept."@en ;
+    rdfs:domain sdo:Recipe ;
+    rdfs:range xsd:string ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/recipe> ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:provenance "recipes#1" .
+
+recipe:orderedInstruction a owl:DatatypeProperty ;
+    rdfs:label "ordered instruction"@en ;
+    skos:definition "A step with its place in the method in front of it, so that order and repeated lines are kept."@en ;
+    rdfs:domain sdo:Recipe ;
+    rdfs:range xsd:string ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/recipe> ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:provenance "recipes#1" .
+
+#################################################################
+### Annotation properties
+#################################################################
+
+dcterms:bibliographicCitation a owl:AnnotationProperty .
+
+dcterms:creator a owl:AnnotationProperty .
+
+dcterms:description a owl:AnnotationProperty .
+
+dcterms:issued a owl:AnnotationProperty .
+
+dcterms:license a owl:AnnotationProperty .
+
+dcterms:provenance a owl:AnnotationProperty .
+
+dcterms:title a owl:AnnotationProperty .
+
+vann:preferredNamespacePrefix a owl:AnnotationProperty .
+
+vann:preferredNamespaceUri a owl:AnnotationProperty .
+
+skos:definition a owl:AnnotationProperty .
+
+#################################################################
+### Datatypes
+#################################################################
+
+recipe:NonBlankText a rdfs:Datatype ;
+    rdfs:label "non-blank text"@en ;
+    skos:definition "Text with at least one visible character."@en ;
+    owl:equivalentClass [ a rdfs:Datatype ;
+            owl:onDatatype xsd:string ;
+            owl:withRestrictions ( [ xsd:pattern "[\\s\\S]*\\S[\\s\\S]*" ] ) ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/recipe> ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:provenance "recipes#1" .
+
+recipe:RatingValueRange a rdfs:Datatype ;
+    rdfs:label "rating out of five"@en ;
+    skos:definition "A personal rating from 0 to 5."@en ;
+    owl:equivalentClass [ a rdfs:Datatype ;
+            owl:onDatatype xsd:decimal ;
+            owl:withRestrictions ( [ xsd:minInclusive "0"^^xsd:decimal ] [ xsd:maxInclusive "5"^^xsd:decimal ] ) ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/recipe> ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:provenance "recipes#1" .
