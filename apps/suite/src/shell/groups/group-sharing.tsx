@@ -16,6 +16,8 @@ export function GroupSharing({
   url,
   disabled,
   onSaved,
+  onRemoved,
+  onSharing,
   hold,
   targets = [url],
 }: {
@@ -23,6 +25,10 @@ export function GroupSharing({
   url: string;
   disabled?: boolean;
   onSaved?(): void;
+  /** AUTHORED-BY Claude Opus 5.6: a group's access to every target was removed. */
+  onRemoved?(group: { id: string; name: string }): void;
+  /** AUTHORED-BY Claude Opus 5.6: a group is about to be given access. */
+  onSharing?(id: string): void;
   /**
    * AUTHORED-BY Claude Opus 5.5: take the dialog's hold for one group write; call the returned
    * release once the write settles or times out, never earlier (also not on unmount: sst-5446).
@@ -105,6 +111,8 @@ export function GroupSharing({
       setSelected([]);
       setQuery("");
       onSaved?.();
+      if (remove)
+        onRemoved?.({ id: remove, name: groups.find((g) => g.id === remove)?.name ?? remove });
     } catch (error) {
       const unknown = error instanceof ShareTimeoutError;
       setMessage(
@@ -145,9 +153,15 @@ export function GroupSharing({
         );
         if (result.failed.length) throw result.failed[0]?.error;
       }
+      // What the group could open only because it was in one of these (a shared album's photos).
+      let left = 0;
+      for (const target of new Set([url, ...targets]))
+        left += (await directory.retract(target, { group: remove })).failed.length;
+      if (left) throw new Error("The group may still open some of what this contains.");
     } else
       for (const group of selected) {
         signal.throwIfAborted();
+        onSharing?.(group.webId);
         const results = await directory.share(group.webId, targets, role, { signal });
         if (results.some((result) => !result.delivered)) {
           const message = "Access saved. Some members could not receive a notification.";

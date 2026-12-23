@@ -32,7 +32,11 @@ vi.mock("../src/apps/contacts/lib/model/discovery", () => ({
     throw new Error("Unavailable");
   },
 }));
-vi.mock("@jeswr/pod-access/roles", () => ({ readGrants: vi.fn(), removeGrant: vi.fn() }));
+vi.mock("@jeswr/pod-access/roles", () => ({
+  readGrants: vi.fn(),
+  removeGrant: vi.fn(),
+  removeCopiedGrants: vi.fn(),
+}));
 afterEach(cleanup);
 const root = "https://pod.example/";
 const session = { webId: `${root}profile#me`, storageUrl: root, fetch: vi.fn() };
@@ -68,6 +72,7 @@ function setup() {
       async (_group: string, _targets: string[], _role: string, _options?: object) =>
         [] as { delivered: boolean }[],
     ),
+    retract: vi.fn(async () => ({ removed: [], kept: [], failed: [] })),
     setupFamily: vi.fn(async () => []),
     addMember: vi.fn(),
     removeMember: vi.fn(),

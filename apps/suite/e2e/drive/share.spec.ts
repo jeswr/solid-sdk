@@ -102,7 +102,7 @@ test("shares a folder as Editor and persists the row after reopening", async ({ 
     return page.getByRole("dialog", { name: "Share Photos" });
   };
   let dialog = await open();
-  await expect(dialog.getByRole("note")).toContainText("have their own sharing won't change");
+  await expect(dialog.getByRole("note")).toContainText("have their own sharing aren't shared with people you add here");
   await add(page, dialog, BOB, "Editor");
   await expect(person(dialog, BOB).getByRole("combobox")).toContainText("Editor");
   await dialog.getByRole("button", { name: "Done" }).click();

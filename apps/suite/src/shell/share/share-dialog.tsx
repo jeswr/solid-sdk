@@ -51,6 +51,7 @@ import {
 import { useDisplayPreferences } from "../settings/display";
 import { RequiresOnline, useNeedsConnection } from "../sync/requires-online";
 import { bounded, SAVE_WRITE_TIMEOUT_MS, ShareTimeoutError } from "./bounded";
+import { clearInside } from "./inside-access";
 import { RequestAccess } from "./request-access";
 import styles from "./share.module.css";
 import {
@@ -62,6 +63,7 @@ import {
   type SharingAdapter,
   type SharingState,
 } from "./types";
+import { InsideNotices, useInsideAccess } from "./use-inside-access";
 
 export interface ShareDialogProps {
   open: boolean;
@@ -235,6 +237,7 @@ function SharingContent({
   const [saving, setSaving] = useState("");
   const [expiryRevision, setExpiryRevision] = useState(0);
   const [copied, setCopied] = useState(false);
+  const inside = useInsideAccess();
   const alive = useRef(true);
   const generation = useRef(0);
   // Aborted when this content unmounts (the dialog closed or switched account): widening writes in
@@ -431,6 +434,21 @@ function SharingContent({
       }
     }
   }
+  /** The folder's access for a person or the public went down: the copies inside follow. */
+  function narrowInside(
+    agent: { type: "webid"; id: string } | { type: "public" },
+    name: string,
+    reduced: boolean,
+  ) {
+    if (!url.endsWith("/") || !adapter.clearInside) return;
+    void inside.start({
+      key: agent.type === "public" ? "public" : agent.id,
+      name,
+      reduced,
+      run: (options) =>
+        (adapter.clearInside as NonNullable<typeof adapter.clearInside>)(url, agent, options),
+    });
+  }
   function remove(person: SharePerson) {
     if (person.role === "owner" || person.inherited) return;
     const previousRole = person.role;
@@ -438,6 +456,7 @@ function SharingContent({
       person.webId,
       (signal) => adapter.setPerson(url, person.webId, null, { signal }),
       (loaded) => {
+        narrowInside({ type: "webid", id: person.webId }, person.name ?? person.webId, false);
         toasts.current.push(
           toast(`Removed access for ${person.name ?? person.webId}`, {
             duration: 8000,
@@ -450,11 +469,17 @@ function SharingContent({
                   if (current.current?.people.some((entry) => entry.webId === person.webId)) return;
                   if (!sharingGrantPolicy(current.current).allowsPerson(undefined, previousRole))
                     return;
-                  void act(person.webId, (signal) =>
-                    adapter.setPerson(url, person.webId, previousRole, {
-                      ...(person.expires ? { expires: person.expires } : {}),
-                      signal,
-                    }),
+                  const lost = inside.stop(person.webId);
+                  void act(
+                    person.webId,
+                    (signal) =>
+                      adapter.setPerson(url, person.webId, previousRole, {
+                        ...(person.expires ? { expires: person.expires } : {}),
+                        signal,
+                      }),
+                    () => {
+                      if (lost) inside.restored(person.webId, person.name ?? person.webId);
+                    },
                   );
                 },
               },
@@ -488,6 +513,7 @@ function SharingContent({
           // Adding a contact never changes an existing person's role implicitly.
           if (current.current?.people.some((entry) => entry.webId === person.webId))
             throw new Error("Already shared");
+          inside.stop(person.webId);
           await adapter.setPerson(url, person.webId, newRole, {
             ...(expires ? { expires } : {}),
             ...(caps.grantPurpose && purpose.trim() ? { purpose: purpose.trim() } : {}),
@@ -529,6 +555,10 @@ function SharingContent({
         </div>
       </div>
       {(error || warning) && <p role="alert">{error || warning}</p>}
+      <InsideNotices
+        entries={inside.entries}
+        onContinue={(walk, before) => void inside.start(walk, before)}
+      />
       {state?.pendingAccess && (
         <p className="text-sm text-muted-foreground" role="status">
           Updating access…
@@ -766,7 +796,14 @@ function SharingContent({
                                   ...(person.expires ? { expires: person.expires } : {}),
                                   signal,
                                 }),
-                              undefined,
+                              () => {
+                                if (shareRoleRank[next] < shareRoleRank[person.role])
+                                  narrowInside(
+                                    { type: "webid", id: person.webId },
+                                    person.name ?? person.webId,
+                                    true,
+                                  );
+                              },
                               undefined,
                               shareRoleRank[next] < shareRoleRank[person.role],
                             );
@@ -786,6 +823,17 @@ function SharingContent({
               targets={groupTargets}
               disabled={disabled}
               hold={guard.acquire}
+              onSharing={inside.stop}
+              onRemoved={(group) => {
+                const folders = groupTargets ?? [url];
+                if (!folders.some((target) => target.endsWith("/"))) return;
+                void inside.start({
+                  key: group.id,
+                  name: group.name,
+                  run: (options) =>
+                    clearInside(folders, { type: "group", id: group.id }, groupSession, options),
+                });
+              }}
               onSaved={() => {
                 saved.current?.({ url, change: "group" });
                 setAnnouncement("Saved");
@@ -807,7 +855,8 @@ function SharingContent({
                   sharingGrantPolicy(current.current).allowsGeneral(current.current.general, {
                     mode: option.value,
                   })
-                )
+                ) {
+                  if (option.value !== "restricted") inside.stop("public");
                   void act(
                     "general",
                     (signal) =>
@@ -819,10 +868,14 @@ function SharingContent({
                         },
                         { signal },
                       ),
-                    undefined,
+                    () => {
+                      if (option.value === "restricted")
+                        narrowInside({ type: "public" }, "anyone with the link", false);
+                    },
                     undefined,
                     option.value === "restricted",
                   );
+                }
               }}
             >
               <SelectTrigger id={`${id}-general`}>
@@ -876,7 +929,10 @@ function SharingContent({
                       "general",
                       (signal) =>
                         adapter.setGeneral(url, { ...state.general, role: next }, { signal }),
-                      undefined,
+                      () => {
+                        if (shareRoleRank[next] < shareRoleRank[state.general.role as ShareRole])
+                          narrowInside({ type: "public" }, "anyone with the link", true);
+                      },
                       undefined,
                       // No role reads as Viewer, the lowest: nothing is below it (rank undefined).
                       shareRoleRank[next] < shareRoleRank[state.general.role as ShareRole],

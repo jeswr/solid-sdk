@@ -648,7 +648,7 @@ it("says how far each scope's access reaches", async () => {
   expect(
     inside.getByText(/Applies to everything inside this folder, including subfolders/),
   ).toBeTruthy();
-  expect(inside.getByText(/Items inside that have their own sharing won't change/)).toBeTruthy();
+  expect(inside.getByText(/Items inside that have their own sharing aren't shared/)).toBeTruthy();
   expect(
     inside.getByText(/Anyone can access everything inside this folder, including subfolders/),
   ).toBeTruthy();
