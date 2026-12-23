@@ -12,7 +12,7 @@ import {
   detectAccessControl,
 } from "@jeswr/pod-access";
 import { type PrivateAccessSession, readAccessModes, setGrants } from "@jeswr/pod-access/roles";
-import type { StorageClient } from "@jeswr/storage-client";
+import { type StorageClient, StorageError } from "@jeswr/storage-client";
 import { EVENT_STATUS, type EventData, guestListAvailable, type InviteeData } from "./model.js";
 
 /** The HTTP client lowercases Link relations. Preserve conflicting targets
@@ -334,6 +334,15 @@ export async function publishAccess(
 }
 
 const documentsOf = (eventUrl: string) => [eventUrl, new URL("rsvps/", eventUrl).href];
+/** Whether there is nothing at an address; fails when that can't be told. */
+export const isGone = (storage: StorageClient, url: string): Promise<boolean> =>
+  storage.head(url).then(
+    () => false,
+    (error: unknown) => {
+      if (error instanceof StorageError && error.code === "not-found") return true;
+      throw error;
+    },
+  );
 const agentKey = (agent: AccessGrant["agent"]) => JSON.stringify(agent);
 
 /** Everyone but the organiser who has access of their own to the invitation or its replies. A
@@ -345,7 +354,16 @@ export async function othersWithAccess(
   acpDialect?: AcpDialect,
 ): Promise<AccessGrant["agent"][]> {
   const access = sharing(storage, acpDialect);
-  const grants = await Promise.all(documentsOf(eventUrl).map((url) => access.grants(url)));
+  const read = async (url: string) => {
+    try {
+      return await access.grants(url);
+    } catch (error) {
+      // A deletion that stopped half way takes the replies first: nobody has access to nothing.
+      if (url.endsWith("/") && (await isGone(storage, url))) return [];
+      throw error;
+    }
+  };
+  const grants = await Promise.all(documentsOf(eventUrl).map(read));
   return grants.flat().flatMap(({ agent }) => (agent === owner ? [] : [agent]));
 }
 

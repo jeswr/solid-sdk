@@ -114,7 +114,15 @@ removed guest sent are kept.
 Index entry. Anything else is refused, as is a folder that holds other files. A cancelled invitation that is
 still shared is first withdrawn as `unshare` does (`UnshareError` if that can't be confirmed, and nothing is
 deleted). The invitation document goes last and conditionally, so a deletion that stops half way still shows
-the invitation and can be repeated.
+the invitation and can be repeated. Its replies, and perhaps its guest list, are gone by then. The next edit,
+publication or deletion makes the reply folder again, and `create` with the same id, details and guests puts
+the guest list back.
+
+Repeat a `create` that failed with the same `id`. It finishes what the earlier attempts left, with the details
+and guests it is given now, so a lost answer never makes a second invitation. The repository remembers what it
+sent for an id until an answer says it is saved, and carries on only from a stored document that says one of
+those things (or what is being saved now); any other is left alone (`AddressTakenError`). An empty document, or
+one with broken Turtle, is deleted at the version that was read and started over. `sameEvent` compares two versions.
 
 Policy checks, content writes and grant changes are separate requests. No check locks an ancestor.
 
@@ -143,8 +151,9 @@ Publishing is a multi-resource operation and commits state before it widens acce
 state is written first, then the audience's grants. For a named audience, publishing and `reshare` then read
 the guest list again (`cache: "no-store"`): anyone who came off it meanwhile loses the access just given, and
 anyone new on it gets it. If that can't be done, the publication fails like any other. Publishing or editing a
-draft first withdraws any access left on it, and saves nothing if that can't be confirmed (`UnshareError` with
-`drafted: true`). `reshare` first withdraws anyone who has access to an invitation for named guests without being
+draft first withdraws any access others have to it, and saves nothing if that can't be confirmed (`UnshareError`
+with `drafted: true` and `unsaved: true`). That includes access given outside Events: `onAccessRemoved` is called
+when somebody lost access that the same save doesn't give back. `reshare` first withdraws anyone who has access to an invitation for named guests without being
 on its list. On failure the repository attempts to revoke
 the grants and reads them back to confirm withdrawal. It builds the draft from the original
 PUT body and restores it conditionally using the publish response's strong ETag.

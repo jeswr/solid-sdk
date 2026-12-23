@@ -2,12 +2,10 @@
 // Changing who is invited, and deleting, on the memory pod through the real pod-access code.
 
 import { readContainerMembers } from "@jeswr/ldp-container";
-import { type AcpDialect, createAccessClient, ownerPolicy, writeAcp } from "@jeswr/pod-access";
 import { type StorageClient, StorageError } from "@jeswr/storage-client";
 import { beforeEach, expect, it, vi } from "vitest";
 import {
   appendRsvp,
-  createEventsRepository,
   EVENT_STATUS,
   type EventData,
   entities,
@@ -15,7 +13,7 @@ import {
   RSVP_RESPONSE,
   UnshareError,
 } from "../src/index.js";
-import { eventData, harness, OWNER, ROOT } from "./harness.js";
+import { eventData, OWNER, open, ROOT, refuse } from "./harness.js";
 
 vi.mock("@jeswr/storage-client", async (original) => ({
   ...(await original<typeof import("@jeswr/storage-client")>()),
@@ -36,49 +34,6 @@ const named = (patch: Partial<EventData> = {}): EventData => ({
 });
 const url = `${ROOT}events/supper/index.ttl`;
 const replies = `${ROOT}events/supper/rsvps/`;
-
-/** The same behaviour is required of both access models. */
-async function open(model: "wac" | "acp") {
-  const pod = harness(OWNER, model);
-  const acpDialect: AcpDialect | undefined = model === "acp" ? "css" : undefined;
-  if (model === "acp")
-    await pod.storage.create(
-      ROOT,
-      await writeAcp(ownerPolicy(OWNER, true), ROOT, `${ROOT}.acr`, "css"),
-      { name: ".acr", contentType: "text/turtle" },
-    );
-  const repository = createEventsRepository({
-    fetch: pod.fetch,
-    storageRoot: ROOT,
-    owner: OWNER,
-    acpDialect,
-  });
-  const access = createAccessClient({ storage: pod.storage, acpDialect });
-  /** Each named agent's modes on a document, the organiser left out. */
-  const modes = async (target: string) => {
-    const found: Record<string, string[]> = {};
-    for (const { agent, modes } of await access.grants(target)) {
-      if (agent === OWNER) continue;
-      const key = typeof agent === "string" ? agent : (Object.keys(agent)[0] as string);
-      found[key] = [...new Set([...(found[key] ?? []), ...modes])].sort();
-    }
-    return found;
-  };
-  const list = async () =>
-    (await repository.invitees((await repository.list())[0] as never)).map((g) => g.webId);
-  return { ...pod, repository, access, modes, list, suffix: model === "acp" ? ".acr" : ".acl" };
-}
-/** Fail access writes to one document while `on`, counting from its nth write. */
-function refuse(storage: StorageClient, target: string, nth = 1) {
-  const write = storage.write.bind(storage);
-  const state = { on: true, seen: 0 };
-  storage.write = async (at, ...rest) => {
-    // writeRdf goes through write too.
-    if (at === target && state.on && ++state.seen >= nth) throw new Error("offline");
-    return write(at, ...rest);
-  };
-  return state;
-}
 
 it.each([
   "wac",

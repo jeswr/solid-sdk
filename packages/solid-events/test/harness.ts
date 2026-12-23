@@ -2,12 +2,23 @@
 // AUTHORED-BY Claude Sonnet 5.5
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { readContainerMembers } from "@jeswr/ldp-container";
-import type { EffectivePolicy } from "@jeswr/pod-access";
+import {
+  type AcpDialect,
+  createAccessClient,
+  type EffectivePolicy,
+  ownerPolicy,
+  writeAcp,
+} from "@jeswr/pod-access";
 import { createTypeIndex } from "@jeswr/pod-type-index";
-import { createPodClient, StorageError } from "@jeswr/storage-client";
+import { createPodClient, type StorageClient, StorageError } from "@jeswr/storage-client";
 import { createMemoryStorage } from "@jeswr/storage-client/memory";
 import { type Mock, vi } from "vitest";
-import { createEventsRepository, EVENT_STATUS, type EventData } from "../src/index.js";
+import {
+  createEventsRepository,
+  EVENT_STATUS,
+  type EventData,
+  type EventsRepositoryOptions,
+} from "../src/index.js";
 
 export const ROOT = "https://host.example/";
 export const OWNER = `${ROOT}profile/card#me`;
@@ -129,4 +140,48 @@ export function harness(owner = OWNER, model: "wac" | "acp" = "wac", rel = "acl"
     unregister,
     repository: createEventsRepository({ fetch, storageRoot: ROOT, owner }),
   };
+}
+
+/** The same behaviour is required of both access models. */
+export async function open(model: "wac" | "acp", options: Partial<EventsRepositoryOptions> = {}) {
+  const pod = harness(OWNER, model);
+  const acpDialect: AcpDialect | undefined = model === "acp" ? "css" : undefined;
+  if (model === "acp")
+    await pod.storage.create(
+      ROOT,
+      await writeAcp(ownerPolicy(OWNER, true), ROOT, `${ROOT}.acr`, "css"),
+      { name: ".acr", contentType: "text/turtle" },
+    );
+  const repository = createEventsRepository({
+    fetch: pod.fetch,
+    storageRoot: ROOT,
+    owner: OWNER,
+    acpDialect,
+    ...options,
+  });
+  const access = createAccessClient({ storage: pod.storage, acpDialect });
+  /** Each named agent's modes on a document, the organiser left out. */
+  const modes = async (target: string) => {
+    const found: Record<string, string[]> = {};
+    for (const { agent, modes } of await access.grants(target)) {
+      if (agent === OWNER) continue;
+      const key = typeof agent === "string" ? agent : (Object.keys(agent)[0] as string);
+      found[key] = [...new Set([...(found[key] ?? []), ...modes])].sort();
+    }
+    return found;
+  };
+  const list = async () =>
+    (await repository.invitees((await repository.list())[0] as never)).map((g) => g.webId);
+  return { ...pod, repository, access, modes, list, suffix: model === "acp" ? ".acr" : ".acl" };
+}
+/** Fail access writes to one document while `on`, counting from its nth write. */
+export function refuse(storage: StorageClient, target: string, nth = 1) {
+  const write = storage.write.bind(storage);
+  const state = { on: true, seen: 0 };
+  storage.write = async (at, ...rest) => {
+    // writeRdf goes through write too.
+    if (at === target && state.on && ++state.seen >= nth) throw new Error("offline");
+    return write(at, ...rest);
+  };
+  return state;
 }
