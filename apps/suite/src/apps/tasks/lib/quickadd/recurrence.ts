@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.6
 import type { RecurrenceRule, Weekday } from "./types";
 
 const weekdays: Weekday[] = [
@@ -10,24 +11,40 @@ const weekdays: Weekday[] = [
   "Friday",
   "Saturday",
 ];
+const mondayFirst: Weekday[] = [...weekdays.slice(1), "Sunday"];
 const dayPattern =
-  "(?:mon(?:day)?|tue(?:sday)?|wed(?:nesday)?|thu(?:rsday)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?)";
+  "(?:mon(?:day)?|tue(?:s(?:day)?)?|wed(?:nesday)?|thu(?:r(?:s(?:day)?)?)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?)";
+const dayListPattern = `${dayPattern}(?:\\s*(?:,\\s*(?:and\\s+)?|&|/|\\s+and\\s+)\\s*${dayPattern})*`;
 // Mask invalid ordinals as a whole so they cannot become a partial rule/date.
 export const recurrencePattern = new RegExp(
-  `\\b(?:daily|weekly|monthly|yearly|every\\s+(?:last\\s+${dayPattern}|\\d+(?:st|nd|rd|th)(?:\\s+${dayPattern})?|(?:\\d+\\s+)?(?:days?|weeks?|months?|years?)|weekday|${dayPattern}))(?![\\p{L}\\p{N}_])`,
+  `\\b(?:daily|weekly|monthly|yearly|every\\s+(?:last\\s+${dayPattern}|\\d+(?:st|nd|rd|th)(?:\\s+${dayPattern})?|(?:\\d+\\s+|other\\s+)?weeks?\\s+on\\s+${dayListPattern}|(?:\\d+\\s+|other\\s+)?(?:days?|weeks?|months?|years?)|weekday|weekend|(?:other\\s+)?${dayListPattern}))(?![\\p{L}\\p{N}_])`,
   "giu",
 );
+
+const validInterval = (value: number) => Number.isSafeInteger(value) && value >= 1;
 
 export function parseRecurrence(phrase: string): RecurrenceRule | undefined {
   const value = phrase.toLowerCase().replace(/\s+/g, " ");
   if (value === "every weekday") {
     return { freq: "WEEKLY", interval: 1, byDay: weekdays.slice(1, 6) };
   }
-  const weekday = weekdays.find((day) => {
-    const name = value.replace(/^every /, "");
-    return name === day.toLowerCase() || name === day.slice(0, 3).toLowerCase();
-  });
-  if (weekday) return { freq: "WEEKLY", interval: 1, byDay: [weekday] };
+  if (value === "every weekend") {
+    return { freq: "WEEKLY", interval: 1, byDay: ["Saturday", "Sunday"] };
+  }
+  const listed = new RegExp(
+    `^every (?:(?:(other|\\d+) )?weeks? on |(other) )?(${dayListPattern})$`,
+  ).exec(value);
+  if (listed) {
+    const every = listed[1] ?? listed[2];
+    const interval = every === undefined ? 1 : every === "other" ? 2 : Number(every);
+    if (!validInterval(interval)) return undefined;
+    const names = (listed[3] as string).match(new RegExp(dayPattern, "g")) as string[];
+    return {
+      freq: "WEEKLY",
+      interval,
+      byDay: mondayFirst.filter((day) => names.some((name) => day.toLowerCase().startsWith(name))),
+    };
+  }
   const nth = new RegExp(`^every (1st|2nd|3rd|4th|5th|last) (${dayPattern})$`).exec(value);
   if (nth) {
     const day = weekdays.find((day) => day.toLowerCase().startsWith(nth[2] as string)) as Weekday;
@@ -46,12 +63,13 @@ export function parseRecurrence(phrase: string): RecurrenceRule | undefined {
     if (day < 1 || day > 31 || ordinal[2] !== suffix) return undefined;
     return { freq: "MONTHLY", interval: 1, byMonthDay: [day] };
   }
-  const unit = /^(?:every (?:(\d+) )?(day|week|month|year)s?|(daily|weekly|monthly|yearly))$/.exec(
-    value,
-  );
+  const unit =
+    /^(?:every (?:(\d+|other) )?(day|week|month|year)s?|(daily|weekly|monthly|yearly))$/.exec(
+      value,
+    );
   if (!unit) return undefined;
-  const interval = Number(unit[1] ?? 1);
-  if (!Number.isSafeInteger(interval) || interval < 1) return undefined;
+  const interval = unit[1] === "other" ? 2 : Number(unit[1] ?? 1);
+  if (!validInterval(interval)) return undefined;
   const name = unit[2] ?? unit[3];
   const freq =
     name === "day" || name === "daily"
