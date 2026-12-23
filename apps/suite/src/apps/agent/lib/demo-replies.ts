@@ -231,18 +231,27 @@ async function draftMessage(
         : `What would you like to say to ${name}? For example: Tell ${name} I will call tomorrow.`,
     };
   const subject = replying ? `Re: ${received.subject}` : SUBJECTS[verb];
+  // A second answer to the same message takes the place of the first, so only one can be sent.
+  const earlier = replying
+    ? k.waiting.find(
+        (request) =>
+          request.intent.recipientHash === person.hash &&
+          splitEmail(request.renderedPreview).subject === subject,
+      )
+    : undefined;
   const context = relevantMemories(k.memories, `${words} ${replying ? received.subject : ""}`);
   return {
     text: `${
       detail
         ? `Here is a message to ${name} in your words.`
         : `Here is a reply to ${name}, who ${received?.gist}.`
-    } I will send it if you approve it.${keptInMind(context)}`,
+    } ${earlier ? "It replaces the draft that was waiting. " : ""}I will send it if you approve it.${keptInMind(context)}`,
     draft: {
       action: "SendMessage",
       to: person,
       summary: replying ? `Reply to ${name}: ${received.subject}` : `${subject} to ${name}`,
       preview: emailPreview(person, subject, letter(person, words, signature(k.memories))),
+      ...(earlier ? { replaces: earlier.id } : {}),
     },
   };
 }

@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 import { issueApproval } from "@jeswr/agent-mandate/approval";
+import { issueControlStatement } from "@jeswr/agent-mandate/control";
 import { digestOf, type PodRecord, recordToTurtle } from "@jeswr/agent-model";
 import { exampleRecords } from "@jeswr/agent-model/testing";
 import { serialize } from "@jeswr/rdf-serialize";
@@ -333,15 +334,6 @@ export async function buildAgentSeed(now: number): Promise<DemoSeedFile[]> {
     startedAt: at(-DAY - 2.5 * MINUTE),
     endedAt: at(-DAY - 2.4 * MINUTE),
   });
-  records.push({
-    ...exampleRecords["control-statement"],
-    id: id("control/resume.ttl"),
-    kind: "Resume",
-    restrictions: undefined,
-    attributedTo: OWNER,
-    createdAt: at(-DAY - HOUR),
-    expires: at(86_400_000),
-  });
   const audit: AuditEntry[] = [];
   let prev = "sha-256:genesis";
   for (let seq = 1; seq <= 12; seq++) {
@@ -407,6 +399,24 @@ export async function buildAgentSeed(now: number): Promise<DemoSeedFile[]> {
       },
       await demoApprovalKey(),
       new Date(at(-DAY - 3 * MINUTE + 10_000)),
+    ),
+    contentType: "application/trig",
+    modified: now,
+  });
+  // Signed like the owner's own, so that Activity can check it.
+  const resumed = -DAY - HOUR;
+  files.push({
+    path: "agent/control/resume.trig",
+    body: await issueControlStatement(
+      {
+        id: id("control/resume.trig"),
+        kind: "Resume",
+        attributedTo: OWNER,
+        createdAt: at(resumed),
+        expires: at(DAY),
+      },
+      await demoApprovalKey(),
+      new Date(at(resumed)),
     ),
     contentType: "application/trig",
     modified: now,

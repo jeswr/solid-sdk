@@ -38,6 +38,8 @@ test("ask, draft, change, approve, remember, stop and resume", async ({ page }, 
   });
   await expect(answer(page)).toContainText("I will bring the lanterns too.");
   await expect(log(page).getByText("Replaced by a newer version")).toBeVisible();
+  // The header stays where it is, however long the conversation has become.
+  await expect(page.getByRole("button", { name: "Agent options", exact: true })).toBeInViewport();
   await answer(page).getByRole("button", { name: "Approve", exact: true }).click();
   await page
     .getByRole("dialog")
@@ -81,16 +83,13 @@ test("ask, draft, change, approve, remember, stop and resume", async ({ page }, 
   await agentScreenshot(page, info, "demo-stopped");
   await log(page).getByRole("button", { name: "Resume", exact: true }).click();
   await page.getByLabel("Type RESUME to confirm").fill("RESUME");
-  await page
-    .getByRole("alertdialog")
-    .getByRole("button", { name: "Resume", exact: true })
-    .click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Resume", exact: true }).click();
   await expect(answer(page)).toContainText("This is what I would look at first", {
     timeout: 15_000,
   });
 
   await page.goto("/agent/activity");
-  await expect(page.getByText(/^Sent email to/).first()).toBeVisible();
+  await expect(page.getByText("Sent your reply to Dana Finch, which you approved")).toBeVisible();
   await page.goto("/agent/approvals");
   await expect(page.getByRole("heading", { level: 1 }).first()).toBeVisible();
   // The request that was sent is not waiting any more; the newest draft is.
@@ -109,8 +108,8 @@ test("two tabs give one answer", async ({ page, context }) => {
   await other.waitForTimeout(2500);
   const before = await log(page).locator("[data-role]").count();
   await say(page, "Sum up my inbox");
-  await expect(answer(page)).toContainText("I have read six messages:", { timeout: 15_000 });
-  await expect(answer(other)).toContainText("I have read six messages:", { timeout: 15_000 });
+  await expect(answer(page)).toContainText("I have read seven messages:", { timeout: 15_000 });
+  await expect(answer(other)).toContainText("I have read seven messages:", { timeout: 15_000 });
   await page.waitForTimeout(3000);
   await expect(log(page).locator("[data-role]")).toHaveCount(before + 2);
   await expect(log(other).locator("[data-role]")).toHaveCount(before + 2);

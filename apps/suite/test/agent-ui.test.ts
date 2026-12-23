@@ -648,7 +648,7 @@ it("keeps Stopped after 500 unsigned Resumes alongside a verified unexpired Halt
   vi.setSystemTime(NOW);
   const f = await fixture();
   const { exampleRecords } = await import("@jeswr/agent-model/testing");
-  await f.pod.fetch(`${BASE}control/resume.ttl`, { method: "DELETE" });
+  await f.pod.fetch(`${BASE}control/resume.trig`, { method: "DELETE" });
   const templateId = "urn:test:unsigned-resume";
   // Halt and Resume are global: binding fields belong to SetBindingState only.
   const {

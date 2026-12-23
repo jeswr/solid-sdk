@@ -74,10 +74,23 @@ export function Thread({
   useLayoutEffect(() => {
     if (sent) toEnd();
   }, [sent]);
+  const opened = useRef(false);
   // biome-ignore lint/correctness/useExhaustiveDependencies: runs for each message that arrives
   useLayoutEffect(() => {
-    if (follow.current) toEnd();
-    else if (newest?.role === "agent") setBehind(true);
+    const arrived = opened.current;
+    opened.current = turns.length > 0;
+    if (follow.current) {
+      toEnd();
+      const rows = box.current?.querySelectorAll<HTMLElement>(".agent-turns [data-role]");
+      const row = rows?.[rows.length - 1];
+      // An answer longer than the screen is read from its start.
+      if (arrived && newest?.role === "agent" && box.current && row) {
+        if (row.offsetHeight > box.current.clientHeight - NEAR_END) {
+          follow.current = false;
+          box.current.scrollTop = row.offsetTop - 12;
+        }
+      }
+    } else if (newest?.role === "agent") setBehind(true);
   }, [newest?.id]);
   // Request cards fill in after their message, and the phone's keyboard shrinks the box.
   useEffect(() => {

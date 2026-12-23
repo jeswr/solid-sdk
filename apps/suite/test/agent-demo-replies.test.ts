@@ -195,6 +195,17 @@ describe("drafts", () => {
     const { draft } = await say(message);
     expect(draft?.preview).toContain(`,\n\n${words}\n\nAlice`);
   });
+  it("replaces an answer to the same message that is still waiting", async () => {
+    const same = request(
+      emailPreview(dana, "Re: Helpers' meeting before the open day", letter(dana, "Yes.")),
+    );
+    const other = request(emailPreview(dana, "Posters", letter(dana, "Yes.")));
+    const { text, draft } = await say("Reply to Dana", { waiting: [other, same] });
+    expect(text).toContain("It replaces the draft that was waiting.");
+    expect(draft?.replaces).toBe(same.id);
+    expect((await say("Reply to Dana", { waiting: [other] })).draft?.replaces).toBeUndefined();
+    expect((await say("Tell Dana hello", { waiting: [same] })).draft?.replaces).toBeUndefined();
+  });
   it("asks for what is missing instead of guessing", async () => {
     expect((await say("Tell Bob")).text).toContain("What would you like to say to Bob?");
     expect((await say("Tell Dana")).text).toContain("Dana Finch wrote to you about");
