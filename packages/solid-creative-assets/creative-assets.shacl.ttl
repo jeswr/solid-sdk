@@ -1,4 +1,5 @@
 # AUTHORED-BY Claude Sonnet 5.5
+# AUTHORED-BY Claude Opus 5.6
 #
 # SHACL profile for @jeswr/solid-creative-assets: AI-generated creative assets saved to a
 # Solid pod (ArtCraft and similar apps). It is the input to @jeswr/federation-codegen; the
@@ -13,8 +14,8 @@
 # (`#thumbnail`) and settings (`#setting-<n>`); the facade composes them, each node being
 # one flat generated entity.
 #
-# COVERS: Image (schema:ImageObject), Video (schema:VideoObject), 3D model
-#   (schema:3DModel), CreativeWork (the project-document AND the prompt node: see below),
+# COVERS: Image (schema:ImageObject), Video (schema:VideoObject), Audio
+#   (schema:AudioObject), 3D model (schema:3DModel), CreativeWork (the project-document AND the prompt node: see below),
 #   Collection, generation run (prov:Activity), model (schema:SoftwareApplication) and
 #   setting (schema:PropertyValue).
 #
@@ -175,6 +176,91 @@
     sh:name "height" ;
     sh:datatype xsd:integer ;
     sh:minInclusive 1 ;
+    sh:maxCount 1 ;
+  ] ;
+  sh:property [
+    sh:path schema:contentSize ;
+    sh:name "contentSize" ;
+    sh:datatype xsd:string ;
+    sh:maxCount 1 ;
+  ] ;
+  sh:property [
+    sh:path schema:dateCreated ;
+    sh:name "dateCreated" ;
+    sh:datatype xsd:dateTime ;
+    sh:maxCount 1 ;
+  ] ;
+  sh:property [
+    sh:path schema:keywords ;
+    sh:name "keywords" ;
+    sh:datatype xsd:string ;
+  ] ;
+  sh:property [
+    sh:path schema:thumbnail ;
+    sh:name "thumbnail" ;
+    sh:nodeKind sh:IRI ;
+    sh:pattern "^https?://" ;
+    sh:maxCount 1 ;
+  ] ;
+  sh:property [
+    sh:path schema:creator ;
+    sh:name "creator" ;
+    sh:nodeKind sh:IRI ;
+    sh:pattern "^https?://" ;
+    sh:maxCount 1 ;
+  ] ;
+  sh:property [
+    sh:path prov:wasGeneratedBy ;
+    sh:name "wasGeneratedBy" ;
+    sh:nodeKind sh:IRI ;
+    sh:pattern "^https?://" ;
+    sh:maxCount 1 ;
+  ] ;
+  sh:property [
+    sh:path prov:wasDerivedFrom ;
+    sh:name "wasDerivedFrom" ;
+    sh:nodeKind sh:IRI ;
+    sh:pattern "^https?://" ;
+  ] ;
+  sh:property [
+    sh:path schema:isBasedOn ;
+    sh:name "isBasedOn" ;
+    sh:nodeKind sh:IRI ;
+    sh:pattern "^https?://" ;
+  ] ;
+  sh:property [
+    sh:path schema:duration ;
+    sh:name "duration" ;
+    sh:datatype xsd:duration ;
+    sh:maxCount 1 ;
+  ] .
+
+[] a sh:NodeShape ;
+  sh:targetClass schema:AudioObject, hschema:AudioObject ;
+  sh:property [
+    sh:path schema:name ;
+    sh:name "name" ;
+    sh:datatype xsd:string ;
+    sh:maxCount 1 ;
+  ] ;
+  sh:property [
+    sh:path schema:description ;
+    sh:name "description" ;
+    sh:datatype xsd:string ;
+    sh:maxCount 1 ;
+  ] ;
+  sh:property [
+    sh:path schema:contentUrl ;
+    sh:name "contentUrl" ;
+    sh:nodeKind sh:IRI ;
+    sh:pattern "^https?://" ;
+    sh:minCount 1 ;
+    sh:maxCount 1 ;
+  ] ;
+  sh:property [
+    sh:path schema:encodingFormat ;
+    sh:name "encodingFormat" ;
+    sh:datatype xsd:string ;
     sh:maxCount 1 ;
   ] ;
   sh:property [

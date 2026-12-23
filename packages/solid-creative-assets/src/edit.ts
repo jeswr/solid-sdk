@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Sonnet 5.5
+// AUTHORED-BY Claude Opus 5.6
 /**
  * A preserving edit of an asset description document. Parse-then-rebuild keeps only what
  * the facade models, so it deletes every triple another tool added. This edit instead
@@ -14,6 +15,7 @@ import {
   type AssetDescription,
   build,
   documentUrl,
+  ENTITIES,
   nodeIri,
   parseAssetDocument,
   type ThumbnailData,
@@ -257,9 +259,7 @@ async function edit(
   const store = new Store(original);
   const iri = nodeIri(doc, FRAGMENTS.asset);
   const thumbIri = nodeIri(doc, FRAGMENTS.thumbnail);
-  const Entity = { image: entities.Image, video: entities.Video, model3d: entities.Model3D }[
-    before.kind
-  ];
+  const Entity = ENTITIES[before.kind];
   const asset = new Entity.Wrapper(iri, store, DataFactory);
   const expected: AssetDescription = structuredClone(before);
   const hasAlias = (subject: string): boolean =>

@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Sonnet 5.5
 // AUTHORED-BY GPT 6.2 Astra (Codex)
+// AUTHORED-BY Claude Opus 5.6
 import type { StorageClient } from "@jeswr/storage-client";
 import { type AnimationState, imageAnimation, SNIFF_WINDOW } from "./animation.js";
 import { inspectImage } from "./dimensions.js";
@@ -26,6 +27,7 @@ export const DEFAULT_ALLOWED_TYPES: readonly string[] = Object.freeze([
   "video/mp4",
   "video/webm",
   "audio/mpeg",
+  "audio/mp4",
   "audio/wav",
   "audio/ogg",
   "audio/flac",

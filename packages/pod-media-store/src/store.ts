@@ -1,6 +1,7 @@
 // AUTHORED-BY GPT 6.2 Astra (Codex)
 // AUTHORED-BY Claude Sonnet 5.5
 // AUTHORED-BY GPT 6.2 Astra (Codex)
+// AUTHORED-BY Claude Opus 5.6
 import { displayNameOf, type Entry } from "@jeswr/storage-client";
 import { isExactChildUrl, retryOnConflict } from "@jeswr/storage-client/helpers";
 import { decodeCursor, encodeCursor, type ListPosition } from "./cursor.js";
@@ -203,6 +204,8 @@ export async function openMediaStore<T, I>(
   }
 
   let library: string | null = null;
+  /** Classes the discovered library is not registered for yet; taken by the next `put`. */
+  let unregistered: string[] = [];
   const children = new Map<string, string>();
 
   // ---- containment ---------------------------------------------------------------------
@@ -292,7 +295,9 @@ export async function openMediaStore<T, I>(
     for (const cls of classes) {
       const urls = (found.get(cls) ?? []).filter(isCandidate).sort(preferNamed);
       if (urls[0] !== undefined) {
-        library = urls[0];
+        const url = urls[0];
+        library = url;
+        unregistered = lws ? [] : classes.filter((one) => !found.get(one)?.includes(url));
         return library;
       }
     }
@@ -374,6 +379,29 @@ export async function openMediaStore<T, I>(
     }
     children.set(cacheKey, url);
     return url;
+  }
+
+  /**
+   * A library made before a class was added to `classes` is registered for that class too, so other
+   * apps can find the new kind of item. Only for a library the person's PRIVATE index already names
+   * (a container planted through the public index is not promoted), once per store, and best effort:
+   * it never fails the `put` it runs in.
+   */
+  async function registerAddedClasses(lib: string, signal: AbortSignal | undefined): Promise<void> {
+    const added = unregistered.splice(0);
+    if (added.length === 0) return;
+    try {
+      const own = await abortable(
+        signal,
+        typeIndex.findAll([...classes], { sources: ["private"], signal }),
+      );
+      if (![...own.values()].some((urls) => urls.includes(lib))) return;
+      for (const cls of added) {
+        await abortable(signal, typeIndex.register(cls, { container: lib }, { index: "private" }));
+      }
+    } catch {
+      throwIfAborted(signal);
+    }
   }
 
   function findOrCreateLibrary(signal: AbortSignal | undefined) {
@@ -919,6 +947,7 @@ export async function openMediaStore<T, I>(
     if (known !== undefined) return known;
     const { url: lib } = await findOrCreateLibrary(signal);
     await requireNotExposed(lib, signal);
+    await registerAddedClasses(lib, signal);
     const [year, month] = prepared.key.split("/") as [string, string];
     const shardUrl = await ensureChild(await ensureChild(lib, year, signal), month, signal);
     await requireNotExposed(shardUrl, signal);

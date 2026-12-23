@@ -1,9 +1,10 @@
 <!-- AUTHORED-BY Claude Sonnet 5.5 -->
+<!-- AUTHORED-BY Claude Opus 5.6 -->
 
 # @jeswr/solid-creative-assets
 
 A generated, typed model for AI-generated creative assets saved to a Solid pod by apps such as
-ArtCraft: images, video, 3D models (mesh or gaussian splat), project documents and
+ArtCraft: images, video, audio, 3D models (mesh or gaussian splat), project documents and
 collections, with PROV-O provenance of how each asset was produced.
 
 Only real vocabularies are used and nothing is minted: `schema:` is `https://schema.org/`
@@ -21,7 +22,7 @@ import {
 
 const doc = "https://alice.example/creative/assets/fox"; // no fragment
 const description: AssetDescription = {
-  kind: "image", // "image" | "video" | "model3d"
+  kind: "image", // "image" | "video" | "audio" | "model3d"
   asset: {
     name: "Sunset fox",
     contentUrl: "https://alice.example/creative/files/fox.png",
@@ -57,6 +58,7 @@ the same document, never blank nodes. A node exists only when its data was given
 |---|---|---|---|
 | Image | `#it` | `schema:ImageObject` | name, description, contentUrl (required IRI), encodingFormat, width, height (integer, at least 1), contentSize, dateCreated (dateTime), keywords (set), thumbnail, creator, prov:wasGeneratedBy, prov:wasDerivedFrom (set), schema:isBasedOn (set) |
 | Video | `#it` | `schema:VideoObject` | the Image set plus duration (`xsd:duration`, such as `PT5.5S`) |
+| Audio | `#it` | `schema:AudioObject` | the Image set without width and height, plus duration; its thumbnail is cover art |
 | 3D model | `#it` | `schema:3DModel` | the Image set without width and height; mesh and splat differ by encodingFormat |
 | Thumbnail | `#thumbnail` | `schema:ImageObject` | contentUrl, width, height, encodingFormat |
 | Run | `#run` | `prov:Activity` | startedAtTime, endedAtTime, prov:used (set: prompt, source assets, settings), prov:wasAssociatedWith (set: model, user WebID) |
@@ -69,6 +71,9 @@ the same document, never blank nodes. A node exists only when its data was given
 The two second types (`prov:Entity`, `prov:SoftwareAgent`) are added through the generated
 wrapper's `types`, as `solid-sheets` does; they are written and survive a round trip, but the
 SHACL profile does not state or check them. Width and height must be integers of at least 1.
+
+Audio was added after the first release. A reader built before it returns `undefined` for an audio
+document (as for any document that is not one of its kinds) and reads every other kind as before.
 
 **The library asset is always `<doc#it>`.** `#thumbnail` is a second `schema:ImageObject` in the
 same document (the object of `schema:thumbnail`); it is not a library item. A reader that lists
@@ -257,7 +262,7 @@ around with hand-written accessors. Paths are under `packages/federation-codegen
    (`compile.ts:535-536`), fixes each node's fragment in config (`compile.ts:488`; no
    `#setting-<n>`), allows only single-valued nested links (`compile.ts:415`), rejects
    aliases on links (`compile.ts:401`), and so cannot reuse run/prompt/model nodes across
-   image, video and 3D, nor type a thumbnail with the root's class. The model is instead one
+   image, video, audio and 3D, nor type a thumbnail with the root's class. The model is instead one
    flat entity per class with `subject.convention: "self"` (`manifest.ts:651` offers only
    `hash-it` and `self`), and the facade passes each node's own fragment IRI.
 5. **No class check on IRI links.** `sh:class` on a flat property needs a composite link

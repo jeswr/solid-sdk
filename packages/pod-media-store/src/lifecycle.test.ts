@@ -1,6 +1,7 @@
 // AUTHORED-BY Claude Sonnet 5.5
+// AUTHORED-BY Claude Opus 5.6
 import { type Entry, type StorageClient, StorageError } from "@jeswr/storage-client";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   allResources,
   CLASS,
@@ -118,6 +119,51 @@ describe("openMediaStore", () => {
 });
 
 describe("library creation (Solid)", () => {
+  describe("a class added after the library was made (Solid)", () => {
+    const Added = "https://example.org/ns#Added";
+    const setup = async () => {
+      const h = await harness("solid");
+      must(await h.store.put(putInput()));
+      return h;
+    };
+    const registered = async (h: Awaited<ReturnType<typeof setup>>) =>
+      (await h.options.typeIndex.findAll([Added], { sources: ["private"] })).get(Added);
+
+    it("is registered for the same library by the next put", async () => {
+      const h = await setup();
+      const next = await h.reopen({ classes: [...h.options.classes, Added] });
+      expect(next.library).toBe(h.store.library);
+      expect(await registered(h)).toEqual([]);
+      must(await next.put(putInput({ seed: 2 })));
+      expect(await registered(h)).toEqual([h.store.library]);
+    });
+
+    it("never fails the put, and is not tried again by the same store", async () => {
+      const h = await setup();
+      const register = vi.fn(async () => {
+        throw new Error("refused");
+      });
+      const next = await h.reopen({
+        classes: [...h.options.classes, Added],
+        typeIndex: { findAll: h.options.typeIndex.findAll, register },
+      });
+      must(await next.put(putInput({ seed: 2 })));
+      must(await next.put(putInput({ seed: 3 })));
+      expect(register).toHaveBeenCalledTimes(1);
+    });
+
+    it("is not registered for a library only the public index names", async () => {
+      const h = await harness("solid");
+      await h.storage.create(ROOT, null, { kind: "container", name: "media" });
+      const [cls] = h.options.classes as [string];
+      await h.options.typeIndex.register(cls, { container: `${ROOT}media/` }, { index: "public" });
+      const next = await h.reopen({ classes: [cls, Added] });
+      expect(next.library).toBe(`${ROOT}media/`);
+      must(await next.put(putInput()));
+      expect(await registered(h)).toEqual([]);
+    });
+  });
+
   it("adopts a container that exists under the default name but was never registered", async () => {
     const h = await harness("solid");
     const existing = await h.storage.create(ROOT, null, { kind: "container", name: "media" });

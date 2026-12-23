@@ -1,8 +1,9 @@
 ---
 name: solid-creative-assets
-description: Use when reading or writing AI-generated creative assets (images, video, 3D models, project documents, collections) and their PROV-O generation provenance on a Solid pod through @jeswr/solid-creative-assets, changing its SHACL profile or codegen config, regenerating src/generated, or extending the facade.
+description: Use when reading or writing AI-generated creative assets (images, video, audio, 3D models, project documents, collections) and their PROV-O generation provenance on a Solid pod through @jeswr/solid-creative-assets, changing its SHACL profile or codegen config, regenerating src/generated, or extending the facade.
 ---
 <!-- AUTHORED-BY Claude Sonnet 5.5 -->
+<!-- AUTHORED-BY Claude Opus 5.6 -->
 
 # Solid creative assets
 
@@ -16,7 +17,7 @@ diff. The drift test and root `check:codegen` fail on a stale generated director
 Use the facade, never triples:
 
 - `buildAssetDocument` / `parseAssetDocument` / `serializeAssetDocument` / `parseAssetDocumentTtl`
-  for an image, video or 3D asset with its optional thumbnail and generation (run, prompt,
+  for an image, video, audio or 3D asset with its optional thumbnail and generation (run, prompt,
   model, settings).
 - `editAssetDocument(url, body, contentType, patch)` changes `name` and/or `thumbnail` of an
   existing document and keeps every other quad (checked by a quad diff; no alias migration).
