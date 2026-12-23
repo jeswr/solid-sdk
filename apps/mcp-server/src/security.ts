@@ -12,6 +12,8 @@ li+li{margin-top:.35rem}
 form{margin:1.5rem 0}
 label{display:block;font-weight:600;margin-bottom:.35rem}
 input:not([type=hidden]){box-sizing:border-box;width:100%;min-height:2.75rem;padding:.5rem .75rem;font:inherit;border:1px solid GrayText;border-radius:.5rem}
+#webid-error{margin:0 0 .5rem;padding-inline-start:.75rem;border-inline-start:4px solid light-dark(#b42318,#ff9d94);color:light-dark(#b42318,#ff9d94)}
+input[aria-invalid=true]{border-color:light-dark(#b42318,#ff9d94)!important}
 #webid-help{margin:.5rem 0 1rem;font-size:.9rem}
 button,main>p>a:only-child{display:inline-block;min-height:2.75rem;box-sizing:border-box;padding:.55rem 1.25rem;margin:0 .75rem .5rem 0;font:inherit;font-weight:600;text-decoration:none;border:1px solid light-dark(#1d4ed8,#93b4ff);border-radius:.5rem;background:Canvas;color:light-dark(#1d4ed8,#93b4ff);cursor:pointer}
 button:first-of-type,main>p>a:only-child{background:light-dark(#1d4ed8,#93b4ff);color:light-dark(#fff,#0b1533)}
@@ -49,10 +51,10 @@ export function escapeHtml(value: string): string {
   );
 }
 
-export function page(title: string, content: string): Response {
+export function page(title: string, content: string, status = 200): Response {
   return new Response(
     `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><meta name="robots" content="noindex"><title>${escapeHtml(title)}</title><style>${STYLE}</style></head><body><main><h1>${escapeHtml(title)}</h1>${content}</main></body></html>`,
-    { headers: { "content-type": "text/html; charset=utf-8" } },
+    { status, headers: { "content-type": "text/html; charset=utf-8" } },
   );
 }
 

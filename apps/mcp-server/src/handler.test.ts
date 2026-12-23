@@ -484,6 +484,145 @@ describe("OAuth composition", () => {
     expect(f.sessions.revoke).toHaveBeenCalledWith("pod-session");
   });
 
+  describe("a login address that doesn't work", () => {
+    const Wrong = "That address didn't work.";
+    async function submit(
+      f: Awaited<ReturnType<typeof fixture>>,
+      login: { cookie: string; csrf: string },
+      webid: string,
+    ) {
+      const response = await f.app(post("/auth/login", login.cookie, { csrf: login.csrf, webid }));
+      return { response, html: await response.text() };
+    }
+    const refuse = (f: Awaited<ReturnType<typeof fixture>>) =>
+      vi.mocked(f.sessions.begin).mockRejectedValueOnce(new Error("secret upstream detail"));
+
+    it("shows the form again with a plain message, then signs in with the right one", async () => {
+      const f = await fixture();
+      const login = await f.start();
+      refuse(f);
+      const { response, html } = await submit(f, login, "https://typo.example/");
+      expect(response.status).toBe(400);
+      expect(response.headers.get("content-type")).toContain("text/html");
+      expect(response.headers.get("content-security-policy")).toContain("default-src 'none'");
+      expect(html).toContain("<h1>Connect your pod</h1>");
+      expect(html).toMatch(/<p id="webid-error" role="alert">That address didn't work\./);
+      expect(html).toMatch(/<input id="webid"[^>]*aria-invalid="true"/);
+      expect(html).toMatch(/<input id="webid"[^>]*aria-describedby="webid-error webid-help"/);
+      expect(html).toContain('value="https://typo.example/"');
+      expect(html).not.toMatch(/secret upstream detail|invalid_request|server_error/);
+      const retry = { cookie: login.cookie, csrf: csrf(html) };
+      const second = await submit(f, retry, "https://pod.example/");
+      expect(second.response.status).toBe(200);
+      expect(second.html).toContain("Continue to sign in");
+      const callback = await f.app(
+        request("/auth/callback?code=pod-code&state=upstream-state", {
+          headers: { cookie: login.cookie },
+        }),
+      );
+      expect(await callback.text()).toContain("Allow this assistant to use your pod?");
+    });
+
+    it.each([
+      "",
+      "not an address",
+      "javascript:alert(1)",
+      "http://pod.example/",
+    ])("asks again for %j without contacting anything", async (webid) => {
+      const upstream = vi.fn<typeof fetch>(async () => new Response(null, { status: 404 }));
+      const f = await fixture(upstream);
+      vi.mocked(f.sessions.begin).mockImplementation(async (address) => {
+        throw new Error(`refused ${address}`);
+      });
+      const { response, html } = await submit(f, await f.start(), webid);
+      expect(response.status).toBe(400);
+      expect(html).toContain(Wrong);
+      expect(html).not.toMatch(/href=/);
+      expect(upstream).not.toHaveBeenCalled();
+    });
+
+    it("gives one answer whatever went wrong, so it can't be used to probe other servers", async () => {
+      const seen = new Set<string>();
+      const answers: (() => Promise<Response>)[] = [
+        async () => new Response(null, { status: 404 }),
+        async () => new Response("internal", { status: 500 }),
+        async () => new Response("<a> <b> <c>.", { headers: { "content-type": "text/turtle" } }),
+        async () => {
+          throw new Error("ECONNREFUSED 10.0.0.1");
+        },
+      ];
+      for (const answer of answers) {
+        const f = await fixture(answer);
+        vi.mocked(f.sessions.begin).mockRejectedValue(new Error("no issuer"));
+        const login = await f.start();
+        const { response, html } = await submit(f, login, "https://target.example/card#me");
+        seen.add(`${response.status} ${html.replaceAll(login.csrf, "")}`);
+      }
+      expect(seen.size).toBe(1);
+    });
+
+    it("returns the typed address as inert text", async () => {
+      const f = await fixture();
+      refuse(f);
+      const { html } = await submit(
+        f,
+        await f.start(),
+        'https://x.example/"><script>alert(1)</script>',
+      );
+      expect(html).toContain(Wrong);
+      expect(html).not.toContain("<script");
+      expect(html).toContain("&quot;&gt;&lt;script&gt;");
+    });
+
+    it("still refuses another site, a wrong token and a missing cookie after a failed try", async () => {
+      const f = await fixture();
+      const login = await f.start();
+      refuse(f);
+      await submit(f, login, "https://typo.example/");
+      const right = { csrf: login.csrf, webid: "https://pod.example/" };
+      const refused = [
+        post("/auth/login", login.cookie, right, "https://evil.example"),
+        post("/auth/login", login.cookie, { ...right, csrf: "wrong" }),
+        post("/auth/login", "", right),
+      ];
+      for (const attempt of refused) {
+        const response = await f.app(attempt);
+        expect(response.status).toBeGreaterThanOrEqual(400);
+        expect(response.headers.get("content-type")).toContain("application/json");
+      }
+      expect(f.sessions.begin).toHaveBeenCalledTimes(1);
+    });
+
+    it("does not extend the time allowed, and lets only one of two attempts through", async () => {
+      const f = await fixture();
+      const login = await f.start();
+      refuse(f);
+      await submit(f, login, "https://typo.example/");
+      const both = await Promise.all([
+        submit(f, login, "https://pod.example/"),
+        submit(f, login, "https://pod.example/"),
+      ]);
+      expect(both.map(({ response }) => response.status).sort()).toEqual([200, 400]);
+      const late = await f.start();
+      f.advance(590);
+      refuse(f);
+      expect((await submit(f, late, "https://typo.example/")).html).toContain(Wrong);
+      f.advance(20);
+      const expired = await submit(f, late, "https://pod.example/");
+      expect(expired.response.status).toBe(400);
+      expect(expired.html).not.toContain("Continue to sign in");
+    });
+
+    it("sends a faulty request from the assistant back to it, not to the form", async () => {
+      const f = await fixture();
+      const login = await f.start({ scope: "everything" });
+      const { html } = await submit(f, login, "https://pod.example/");
+      expect(html).not.toContain(Wrong);
+      expect(html).toContain("error=invalid_scope");
+      expect(f.sessions.begin).not.toHaveBeenCalled();
+    });
+  });
+
   it("resolves fragment WebIDs before discovery and rejects a different verified owner", async () => {
     const f = await fixture(
       async () =>

@@ -5,13 +5,16 @@ import { escapeHtml } from "./security.js";
 
 const READS = [
   "Read your calendar, tasks, contacts, notes and saved links",
-  "Read most other files in your pod, and conversations saved there",
-  "Read your profile, address, health details and remembered facts, but only where your pod's rules allow it",
+  "Read files kept by your other apps, including Money, and conversations saved in your pod",
 ];
+/** Reading a health fact must be recorded in the pod, so a read-only server always refuses it. */
+const facts = (readOnly: boolean) =>
+  `Read your profile, and facts assistants have saved about you, such as your address${readOnly ? "" : " or health"}, but only where your pod's rules allow it`;
 const CHANGES = [
   "Add calendar events, tasks, notes and links, and tick off or edit tasks",
   "Create files in your pod, and replace what is in an existing file",
   "Save conversations, and remember or forget facts about you",
+  "Put text where other people can see it, if you share the place it saves to",
 ];
 const list = (items: readonly string[]) =>
   `<ul>${items.map((item) => `<li>${escapeHtml(item)}</li>`).join("")}</ul>`;
@@ -28,11 +31,12 @@ export function consentContent(context: ConsentContext, readOnly: boolean): stri
   return `${who}
 <p>Whatever you choose, you go back to ${isolated(new URL(authorization.redirectUri).host)}. If you don't recognise that address, choose Don't allow.</p>
 <h2>It will be able to</h2>
-${list(readOnly ? READS : [...READS, ...CHANGES])}
+${list([...READS, facts(readOnly), ...(readOnly ? [] : CHANGES)])}
 <h2>It won't be able to</h2>
 ${list([
   ...(readOnly ? ["Add, change or remove your events, tasks, notes, links or files"] : []),
   ...(readOnly ? [] : ["Delete your files"]),
+  "Open the files your Health app keeps",
   "Change who can see your files, or invite anyone",
 ])}
 <p>What it reads is sent to the company that runs the assistant. You can disconnect it at any time in your suite, under Settings › Assistants.</p>`;

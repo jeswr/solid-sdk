@@ -43,6 +43,28 @@ it("lists changes as allowed only when the server permits them", () => {
   for (const html of [cannotWrite, never]) expect(html).toContain("Change who can see your files");
 });
 
+it("says that files from other apps can be read, Money included, and that the Health app's can't", () => {
+  for (const readOnly of [true, false]) {
+    const [can, cannot] = split(consentContent(context(), readOnly));
+    expect(can).toContain("files kept by your other apps, including Money");
+    expect(can).toContain("facts assistants have saved about you");
+    expect(can).not.toContain("health details");
+    expect(cannot).toContain("Open the files your Health app keeps");
+  }
+});
+
+it("promises health facts only where the server can record that they were read", () => {
+  // health_query refuses on a read-only server, because its audit entry could not be saved.
+  expect(split(consentContent(context(), true))[0]).not.toMatch(/health/i);
+  expect(split(consentContent(context(), false))[0]).toContain("such as your address or health");
+});
+
+it("warns that what it writes may be seen by others, but only when it can write", () => {
+  const warning = "Put text where other people can see it, if you share the place it saves to";
+  expect(split(consentContent(context(), false))[0]).toContain(warning);
+  expect(consentContent(context(), true)).not.toContain(warning);
+});
+
 it("says that a name proves nothing, and always shows where the person will be sent", () => {
   const html = consentContent(context(), true);
   expect(html).toContain("calls itself <strong><bdi>Claude</bdi></strong>");
