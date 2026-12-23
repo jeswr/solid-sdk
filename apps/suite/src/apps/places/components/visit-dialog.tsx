@@ -27,6 +27,7 @@ import {
 } from "@jeswr/suite-ui";
 import { LocateFixed } from "lucide-react";
 import { useEffect, useId, useMemo, useState } from "react";
+import { useDiscardQuestion } from "@/components/discard-question";
 import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
 import { addDays, clock, dayDate, distance, instantAt } from "../lib/format";
 import { currentPosition } from "../lib/locate";
@@ -111,6 +112,11 @@ export function VisitDialog({
   useEffect(() => {
     if (dirty) return warnBeforeLeaving();
   }, [dirty]);
+  const discard = useDiscardQuestion(
+    dirty,
+    visit ? "Discard your changes?" : "Discard this visit?",
+    close,
+  );
   const [problem, setProblem] = useState("");
   const [busy, setBusy] = useState<"locating" | "saving" | null>(null);
   const [nearby, setNearby] = useState<{ at: Position; places: Nearby[] } | null>(null);
@@ -166,7 +172,7 @@ export function VisitDialog({
     if (result) saved(result);
   };
   return (
-    <Dialog open onOpenChange={(open) => !open && close()}>
+    <Dialog open onOpenChange={(open) => !open && discard.close()}>
       <DialogContent className="pl-dialog" aria-describedby={undefined}>
         <DialogHeader>
           <DialogTitle>{visit ? "Edit visit" : "New visit"}</DialogTitle>
@@ -350,7 +356,7 @@ export function VisitDialog({
             </p>
           )}
           <div className="pl-form-end">
-            <Button type="button" variant="outline" onClick={close}>
+            <Button type="button" variant="outline" onClick={discard.close}>
               Cancel
             </Button>
             <Button type="submit" disabled={offline || !!busy}>
@@ -358,6 +364,7 @@ export function VisitDialog({
             </Button>
           </div>
         </form>
+        {discard.question}
       </DialogContent>
     </Dialog>
   );

@@ -4,14 +4,6 @@
 "use client";
 import { durationMinutes, type RecipeData, validateRecipe } from "@jeswr/solid-recipe";
 import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
   Button,
   Input,
   Label,
@@ -24,6 +16,7 @@ import {
 } from "@jeswr/suite-ui";
 import { Camera, ChevronDown, ImagePlus, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { useDiscardQuestion } from "@/components/discard-question";
 import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
 import { ownTotal, recipeFromForm } from "../lib/recipes";
 import { useRecipes } from "../state/recipes-context";
@@ -67,7 +60,6 @@ export function RecipeForm({
   const [error, setError] = useState("");
   const [openedAt] = useState(() => new Date());
   const [dirty, setDirty] = useState(unsaved);
-  const [leaving, setLeaving] = useState(false);
   const [rating, setRating] = useState(initial?.rating);
   const [photo, setPhoto] = useState<{ blob: Blob; src: string }>();
   // A picture in the pod is not something to type; one on another site can be corrected.
@@ -82,7 +74,12 @@ export function RecipeForm({
   useEffect(() => {
     if (dirty) return warnBeforeLeaving();
   }, [dirty]);
-  const close = () => (dirty && !saving ? setLeaving(true) : onClose());
+  // Asks while it is being saved too: that can still fail.
+  const discard = useDiscardQuestion(
+    dirty,
+    initial && !unsaved ? "Discard your changes?" : "Discard this recipe?",
+    onClose,
+  );
   const choose = async (file: File | undefined) => {
     if (!file) return;
     setError("");
@@ -102,7 +99,7 @@ export function RecipeForm({
     </div>
   );
   return (
-    <Sheet open onOpenChange={(open) => !open && close()}>
+    <Sheet open onOpenChange={(open) => !open && discard.close()}>
       <SheetContent className="recipes-sheet" side="right">
         <SheetHeader>
           <SheetTitle>{title}</SheetTitle>
@@ -316,7 +313,7 @@ export function RecipeForm({
           </div>
           <footer className="recipes-form-footer">
             {offline && <p role="status">You're offline. Keep this open and reconnect to save.</p>}
-            <Button variant="outline" onClick={close}>
+            <Button variant="outline" onClick={discard.close}>
               Cancel
             </Button>
             <Button type="submit" disabled={offline || saving}>
@@ -324,22 +321,7 @@ export function RecipeForm({
             </Button>
           </footer>
         </form>
-        <AlertDialog open={leaving} onOpenChange={setLeaving}>
-          <AlertDialogContent>
-            <AlertDialogHeader>
-              <AlertDialogTitle>Leave without saving?</AlertDialogTitle>
-              <AlertDialogDescription>
-                What you have entered here will be lost.
-              </AlertDialogDescription>
-            </AlertDialogHeader>
-            <AlertDialogFooter>
-              <AlertDialogCancel>Keep editing</AlertDialogCancel>
-              <AlertDialogAction variant="destructive" onClick={onClose}>
-                Leave
-              </AlertDialogAction>
-            </AlertDialogFooter>
-          </AlertDialogContent>
-        </AlertDialog>
+        {discard.question}
       </SheetContent>
     </Sheet>
   );

@@ -12,7 +12,7 @@ import {
 } from "@jeswr/solid-places";
 import { Button, IconButton } from "@jeswr/suite-ui";
 import { ArrowUpRight, CalendarPlus, Pencil, Star, Trash2 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { capital, duration, plural, shortDate, time } from "../lib/format";
 import { CategoryIcon, placeMarker } from "./common";
 import { PlaceForm } from "./place-form";
@@ -24,6 +24,8 @@ export function PlaceDetail({
   place,
   snapshot,
   offline,
+  editing,
+  edit,
   save,
   logVisit,
   editVisit,
@@ -35,23 +37,32 @@ export function PlaceDetail({
   place: RecordValue<PlaceData>;
   snapshot: PlacesSnapshot;
   offline: boolean;
-  /** Resolves to whether the change was saved. */
-  save: (patch: PlacePatch) => Promise<boolean>;
+  /** Set while the form is open; `place` is then the version it was opened with. */
+  editing?:
+    | {
+        save: (patch: PlacePatch) => Promise<void>;
+        cancel: () => void;
+        onUnsaved: (unsaved: boolean) => void;
+        question: ReactNode;
+      }
+    | undefined;
+  edit: () => void;
+  save: (patch: PlacePatch) => void;
   logVisit: () => void;
   editVisit: (visit: RecordValue<VisitData>) => void;
   removeVisit: (visit: RecordValue<VisitData>) => void;
   remove: () => void;
   showDay: (day: string) => void;
 }) {
-  const [editing, setEditing] = useState(false);
+  const open = !!editing;
   const wasEditing = useRef(false);
   const section = useRef<HTMLElement>(null);
   // The button and the form replace each other: hand the keyboard over.
   useEffect(() => {
-    if (editing === wasEditing.current) return;
-    wasEditing.current = editing;
-    section.current?.querySelector<HTMLElement>(editing ? "input" : "[data-edit]")?.focus();
-  }, [editing]);
+    if (open === wasEditing.current) return;
+    wasEditing.current = open;
+    section.current?.querySelector<HTMLElement>(open ? "input" : "[data-edit]")?.focus();
+  }, [open]);
   const [all, setAll] = useState(false);
   const marker = useMemo(() => [placeMarker(place)], [place]);
   const subject = entities.Place.subject(place.url);
@@ -73,14 +84,19 @@ export function PlaceDetail({
           place={data}
           offline={offline}
           submitLabel="Save changes"
-          cancel={() => setEditing(false)}
-          submit={async (next) => {
-            const changed = Object.fromEntries(
-              Object.entries(next).filter(([key, value]) => data[key as keyof PlaceData] !== value),
-            ) as PlacePatch;
-            if (await save(changed)) setEditing(false);
-          }}
+          cancel={editing.cancel}
+          onUnsaved={editing.onUnsaved}
+          submit={(next) =>
+            editing.save(
+              Object.fromEntries(
+                Object.entries(next).filter(
+                  ([key, value]) => data[key as keyof PlaceData] !== value,
+                ),
+              ) as PlacePatch,
+            )
+          }
         />
+        {editing.question}
       </section>
     );
   const total = visits.reduce(
@@ -110,7 +126,7 @@ export function PlaceDetail({
           variant="outline"
           disabled={offline}
           aria-pressed={data.saved}
-          onClick={() => void save({ saved: !data.saved })}
+          onClick={() => save({ saved: !data.saved })}
         >
           <Star size={16} aria-hidden="true" fill={data.saved ? "currentColor" : "none"} />
         </IconButton>
@@ -120,7 +136,7 @@ export function PlaceDetail({
           size="icon-sm"
           variant="outline"
           disabled={offline}
-          onClick={() => setEditing(true)}
+          onClick={edit}
         >
           <Pencil size={16} aria-hidden="true" />
         </IconButton>

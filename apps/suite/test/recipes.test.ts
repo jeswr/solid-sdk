@@ -346,14 +346,47 @@ describe("recipe optimistic state", () => {
     expect(errors).toHaveBeenCalledTimes(2);
     expect(state.getSnapshot().recipes).toHaveLength(2);
   });
-  it("keeps loaded recipes available when a pod read goes offline", async () => {
+  // A pod that was briefly down used to empty the box, after which an open edit could not be saved.
+  it.each<[StorageErrorCode, number | null]>([
+    ["network", null],
+    ["rate-limited", 429],
+    ["server", 500],
+  ])("keeps loaded recipes available when a pod read fails with %s", async (code, status) => {
     const { state, store } = setup();
     await state.refresh();
     vi.mocked(store.list).mockRejectedValueOnce(
-      new StorageError("network", { method: "GET", url: store.container }),
+      new StorageError(code, { method: "GET", status, url: store.container }),
     );
     await state.refresh();
     expect(state.getSnapshot()).toMatchObject({ status: "ready", recipes: [record] });
+  });
+  it("keeps a recipe and a week whose own files didn't answer, so an open edit can be saved", async () => {
+    const { state, store } = setup();
+    const plan = { url: `${record.url}plan`, etag: '"1"', data: { name: "2026-12-21" } };
+    const other = { ...record, url: `${record.url}2` };
+    const bad = { url: `${store.container}bad`, reason: "unreadable" as const };
+    vi.mocked(store.list)
+      .mockResolvedValueOnce({ recipes: [record, other], plans: [plan], skipped: [] })
+      .mockResolvedValueOnce({
+        recipes: [],
+        plans: [],
+        skipped: [
+          { url: record.url, reason: "unreadable" },
+          { url: plan.url, reason: "unreadable" },
+          { url: other.url, reason: "invalid-data" },
+          bad,
+        ],
+      });
+    await state.refresh();
+    await state.refresh();
+    expect(state.getSnapshot()).toMatchObject({
+      recipes: [record],
+      plans: [plan],
+      skipped: [{ url: other.url }, bad],
+    });
+    state.save({ ...data, name: "Bean soup" }, { opened: record });
+    await vi.waitFor(() => expect(state.getSnapshot().pending).toBe(0));
+    expect(state.getSnapshot().recipes[0]?.data.name).toBe("Bean soup");
   });
   it("does not resurrect a failed favourite change through a later editor save", async () => {
     const { state, store } = setup();
@@ -660,6 +693,55 @@ describe("recipe pictures and deletion", () => {
     expect(store.removePicture).toHaveBeenCalledOnce();
     state.dispose();
     expect(store.removePicture).toHaveBeenLastCalledWith(PICTURE);
+  });
+  // Undoing the second used to bring back a recipe without its picture.
+  it("keeps a picture for a deleted copy that can still be put back", async () => {
+    const { state, store } = setup();
+    const copy = { ...pictured, url: `${record.url}2` };
+    vi.mocked(store.list).mockResolvedValueOnce({
+      recipes: [pictured, copy],
+      plans: [],
+      skipped: [],
+    });
+    await state.refresh();
+    const removed: RemovedRecipe[] = [];
+    state.remove(pictured.url, (value) => removed.push(value));
+    state.remove(copy.url, (value) => removed.push(value));
+    await settled(state);
+    const [first, second] = removed as [RemovedRecipe, RemovedRecipe];
+    vi.mocked(store.create).mockRejectedValueOnce(new Error("offline"));
+    second.restore();
+    first.forget();
+    await settled(state);
+    expect(store.removePicture).not.toHaveBeenCalled();
+    vi.mocked(store.create).mockResolvedValueOnce(copy);
+    second.restore();
+    await settled(state);
+    expect(state.getSnapshot().recipes).toEqual([copy]);
+    expect(store.removePicture).not.toHaveBeenCalled();
+    // Once it is back it counts like any other: its last recipe takes the picture along.
+    state.remove(copy.url);
+    await settled(state);
+    expect(store.removePicture).toHaveBeenCalledExactlyOnceWith(old);
+  });
+  it("keeps a picture while the recipes that may show it can't be listed", async () => {
+    const { state, store } = setup();
+    const copy = { ...pictured, url: `${record.url}2` };
+    vi.mocked(store.list).mockResolvedValueOnce({
+      recipes: [pictured, copy],
+      plans: [],
+      skipped: [],
+    });
+    await state.refresh();
+    let removed: RemovedRecipe | undefined;
+    state.remove(copy.url, (value) => {
+      removed = value;
+    });
+    await settled(state);
+    vi.mocked(store.list).mockRejectedValueOnce(new RecipePrivacyError());
+    await state.refresh();
+    removed?.forget();
+    expect(store.removePicture).not.toHaveBeenCalled();
   });
   it("brings a recipe back when the pod refuses to delete it", async () => {
     const { state, store, errors } = setup();

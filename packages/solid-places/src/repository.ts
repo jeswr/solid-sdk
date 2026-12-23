@@ -181,9 +181,19 @@ interface Found {
 }
 
 export class PlacesPrivacyError extends Error {
-  constructor() {
+  constructor(
+    /** The access rules could not be read, which says nothing about who has access. */
+    readonly unanswered = false,
+  ) {
     super("Cannot confirm owner-only Places storage");
     this.name = "PlacesPrivacyError";
+  }
+}
+/** The record is no longer the version that the caller read. Nothing was saved or deleted. */
+export class PlacesChangedError extends Error {
+  constructor(kind: RecordKind) {
+    super(`This ${kind.toLowerCase()} changed elsewhere. Reload before editing.`);
+    this.name = "PlacesChangedError";
   }
 }
 
@@ -280,11 +290,15 @@ export function createPlacesRepository(
   }
   async function requireOwnerOnly(url: string, accessStorage = storage, sweep?: OwnerOnlySweep) {
     requireSupported();
-    if (
-      !(await checkOwnerOnly({ storage: accessStorage, url, ownerWebId: owner, acpDialect, sweep }))
-        .private
-    )
-      throw new PlacesPrivacyError();
+    const verdict = await checkOwnerOnly({
+      storage: accessStorage,
+      url,
+      ownerWebId: owner,
+      acpDialect,
+      sweep,
+    });
+    if (!verdict.private)
+      throw new PlacesPrivacyError(verdict.reasons.every(({ reason }) => reason === "unknown"));
   }
   async function verifyPrivacy(url: string) {
     scope(url);
@@ -599,10 +613,20 @@ export function createPlacesRepository(
         [folders.visits, "Visit"],
         [folders.journeys, "Journey"],
       ] as const;
-      const checks = Promise.all(collections.map(([url]) => verify(url)));
+      const checks = Promise.allSettled(collections.map(([url]) => verify(url)));
       const walks = Promise.all(collections.map(([url, kind]) => walk(url, kind, 0)));
       walks.catch(() => {});
-      await checks;
+      const refusals = (await checks).flatMap((check) =>
+        check.status === "rejected" ? [check.reason] : [],
+      );
+      if (refusals.length) {
+        const answered = refusals.find(
+          (error) => !(error instanceof PlacesPrivacyError && error.unanswered),
+        );
+        // A lost connection fails the checks and the listing alike. Only the listing says so.
+        if (!answered) await walks;
+        throw answered ?? refusals[0];
+      }
       const [places, visits, journeys] = (await walks) as [Found, Found, Found];
       return {
         places: places.records as RecordValue<PlaceData>[],
@@ -831,8 +855,7 @@ export function createPlacesRepository(
     requireOwn(kind, record.url);
     // A save must observe the current inherited ACL even while a load or import is running.
     const current = await resource(record.url, requireOwnerOnly);
-    if (current.etag !== record.etag)
-      throw new Error(`This ${kind.toLowerCase()} changed elsewhere. Reload before editing.`);
+    if (current.etag !== record.etag) throw new PlacesChangedError(kind);
     return current;
   }
   async function saveRecord<K extends "Place" | "Visit">(

@@ -7,6 +7,7 @@ import {
   type JourneyData,
   type PlaceData,
   type PlacePatch,
+  PlacesChangedError,
   PlacesPrivacyError,
   type PlacesRepository,
   type PlacesSnapshot,
@@ -15,9 +16,15 @@ import {
   type VisitData,
   type VisitPatch,
 } from "@jeswr/solid-places";
+import { StorageError } from "@jeswr/storage-client";
 import { sampleWeek } from "../demo/sample";
 import { readTimeline } from "../lib/import-worker";
 
+/** What the edit form shows. A star given elsewhere does not stop its changes. */
+const FORM_FIELDS = ["name", "category", "address", "notes", "latitude", "longitude"] as const;
+/** The storage could not be asked, which says nothing about the places or who may see them. */
+const unreachable = (error: unknown) =>
+  error instanceof StorageError && (error.retryable || error.code === "server");
 const empty = (): PlacesSnapshot => ({ places: [], visits: [], journeys: [] });
 export interface PlacesState {
   status: "loading" | "ready" | "error";
@@ -100,13 +107,15 @@ export function placesController(
         publish({ status: "ready", snapshot: visible() });
       }
     } catch {
-      if (current === generation)
+      if (current === generation) {
+        confirmed = empty();
         publish({
           status: "error",
           snapshot: empty(),
           error:
             "We could not confirm private access to your places. Check your connection and storage permissions, then try again.",
         });
+      }
     } finally {
       if (opening === current) {
         opening = undefined;
@@ -130,31 +139,52 @@ export function placesController(
         confirmed = data;
         publish({ snapshot: visible(), status: "ready", error: null });
       }
-    } catch {
-      if (current === generation)
+    } catch (error) {
+      if (current !== generation) return;
+      if (state.status === "ready" && unreachable(error)) {
         publish({
-          status: "error",
-          snapshot: empty(),
-          error: "Your places could not be refreshed. Reconnect and try again.",
+          error: "Your places could not be refreshed, so these may be out of date.",
         });
+        return;
+      }
+      // Never keep showing places whose access may have changed.
+      confirmed = empty();
+      publish({
+        status: "error",
+        snapshot: empty(),
+        error: "Your places could not be refreshed. Reconnect and try again.",
+      });
     }
   }
-  /** Resolves to whether the change was saved. */
-  function save(place: RecordValue<PlaceData>, patch: PlacePatch): Promise<boolean> {
+  /**
+   * Resolves to whether the change was saved. With `form`, `place` is the version that a form was
+   * opened with, and the change is refused if what the form shows has changed since.
+   */
+  function save(
+    place: RecordValue<PlaceData>,
+    patch: PlacePatch,
+    { form = false }: { form?: boolean } = {},
+  ): Promise<boolean> {
     if (Object.entries(patch).every(([key, value]) => place.data[key as keyof PlaceData] === value))
       return Promise.resolve(true);
     const id = ++nextEdit;
     edits.set(id, { url: place.url, patch });
     ++generation;
     publish({ snapshot: visible(), saving: state.saving + 1 });
+    let changed = false;
     const task = queue.then(async () => {
       if (!alive) return;
-      const baseline = confirmed.places.find((item) => item.url === place.url);
-      if (!baseline) throw new Error("Place no longer exists");
-      const written = await repository.savePlace(baseline, patch);
+      const known = confirmed.places.find((item) => item.url === place.url);
+      if (!known && !form) throw new Error("Place no longer exists");
+      if (known && form && FORM_FIELDS.some((key) => known.data[key] !== place.data[key]))
+        throw new PlacesChangedError("Place");
+      // A refresh can miss a place that a form is open on; the repository checks its version.
+      const written = await repository.savePlace(known ?? place, patch);
       confirmed = {
         ...confirmed,
-        places: confirmed.places.map((item) => (item.url === place.url ? written : item)),
+        places: known
+          ? confirmed.places.map((item) => (item.url === place.url ? written : item))
+          : [...confirmed.places, written],
       };
     });
     queue = task.catch(() => {});
@@ -162,11 +192,18 @@ export function placesController(
       .then(
         () => alive,
         (error) => {
+          changed = error instanceof PlacesChangedError;
           if (alive)
             failed(
               error instanceof PlacesPrivacyError
                 ? "Could not confirm owner-only access to this place. Check your storage permissions, then reload."
-                : "Could not save this place. Your change was rolled back; reconnect or reload and try again.",
+                : changed
+                  ? `This place was changed somewhere else, so nothing was saved. ${
+                      form
+                        ? "Copy what you want to keep, then close the form and edit the place again."
+                        : "Try again."
+                    }`
+                  : "Could not save this place. Your change was rolled back; reconnect or reload and try again.",
             );
           return false;
         },
@@ -175,7 +212,8 @@ export function placesController(
         edits.delete(id);
         publish({ snapshot: visible(), saving: Math.max(0, state.saving - 1) });
         // `refresh` waits for saves, so the last one shows the places an overtaken opening left.
-        if (alive && state.status === "loading" && opening === undefined) void refresh();
+        if (alive && (changed || state.status === "loading") && opening === undefined)
+          void refresh();
       });
   }
   /**
@@ -240,10 +278,13 @@ export function placesController(
       confirmed = { ...confirmed, journeys: without(confirmed.journeys, journey.url) };
       return [deleted];
     }, "Could not delete this journey. Reload in case it changed elsewhere, then try again.");
-  /** Deletes the visits to the place too: a visit is nothing without its place. */
-  const removePlace = ({ url }: RecordValue<PlaceData>) =>
-    write(async () => {
-      const deleted: DeletedRecord[] = [];
+  /**
+   * Deletes the visits to the place too: a visit is nothing without its place. After a failure
+   * part of the way it still resolves to what was deleted, so that this can be put back.
+   */
+  const removePlace = async ({ url }: RecordValue<PlaceData>) => {
+    const deleted: DeletedRecord[] = [];
+    const all = await write(async () => {
       const place = confirmed.places.find((item) => item.url === url);
       if (!place) return deleted;
       const subject = entities.Place.subject(url);
@@ -260,7 +301,9 @@ export function placesController(
         },
       );
       return deleted;
-    }, "Could not delete all of this place. Some of its visits may be gone. Reload, then try again.");
+    }, "Could not delete all of this place. Check your connection, then try again.");
+    return all ?? (deleted.length ? deleted : undefined);
+  };
   /** Undo a deletion. Doing it again after a failure only adds what is still missing. */
   const restore = (deleted: readonly DeletedRecord[]) =>
     write(async () => {

@@ -267,6 +267,9 @@ test("imports pasted text and recipe data, and says why a link can't be read", a
   expect(elsewhere).toEqual(["https://recipes.example/soup"]);
   elsewhere = [];
   await checkPage(page);
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("alertdialog", { name: "Discard this import?" })).toBeVisible();
+  await page.getByRole("button", { name: "Keep editing" }).click();
   await dialog
     .getByLabel("Or paste the recipe")
     .fill("Leek soup\n\nIngredients\n2 leeks\n1 litre stock\n\nMethod\nSlice the leeks.\nSimmer.");

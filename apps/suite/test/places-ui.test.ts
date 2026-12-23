@@ -69,18 +69,20 @@ beforeEach(() => {
 const webId = "https://pod.example/me";
 const named = (label: string) =>
   document.querySelector<HTMLElement>(`[aria-label="${label}"]`) as HTMLElement;
-const detail = (save = vi.fn(async () => true)) =>
+const detail = (props: object = {}) =>
   h(PlaceDetail, {
     webId,
     place,
     snapshot,
     offline: false,
-    save,
+    edit: vi.fn(),
+    save: vi.fn(),
     logVisit: vi.fn(),
     editVisit: vi.fn(),
     removeVisit: vi.fn(),
     remove: vi.fn(),
     showDay: vi.fn(),
+    ...props,
   });
 const day = (props: object = {}) =>
   h(TimelineView, {
@@ -97,12 +99,16 @@ const day = (props: object = {}) =>
     ...props,
   });
 it("shows a place before its form, and saves only what changed", async () => {
-  const save = vi.fn(async () => true);
-  await mount(detail(save));
+  const save = vi.fn(async () => {});
+  const edit = vi.fn();
+  const ui = await mount(detail({ edit }));
   expect(text()).toContain(place.data.name);
   expect(text()).toContain("1 visit");
   expect(document.querySelector("form")).toBeNull();
   await click(named("Edit place"));
+  expect(edit).toHaveBeenCalledOnce();
+  const editing = { save, cancel: vi.fn(), onUnsaved: vi.fn(), question: null };
+  await ui.render(detail({ editing }));
   const label = [...document.querySelectorAll("label")].find(
     (item) => item.textContent === "Category",
   )!;
@@ -113,7 +119,6 @@ it("shows a place before its form, and saves only what changed", async () => {
       .dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
   });
   expect(save).toHaveBeenCalledWith({});
-  expect(document.querySelector("form")).toBeNull();
 });
 const listProps = {
   snapshot,

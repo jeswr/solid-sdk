@@ -126,17 +126,29 @@ export function createRecipeState(store: RecipeStore, onError: (error: unknown) 
     try {
       const data = await load();
       if (!alive || captured !== generation) return;
-      confirmed = data;
-      skipped = data.skipped;
+      // A file that didn't answer is still what it was; an open edit needs it to save.
+      const silent = new Set(
+        data.skipped.flatMap(({ url, reason }) => (reason === "unreadable" ? [url] : [])),
+      );
+      const kept: Content = {
+        recipes: confirmed.recipes.filter(({ url }) => silent.has(url)),
+        plans: confirmed.plans.filter(({ url }) => silent.has(url)),
+      };
+      const known = new Set([...kept.recipes, ...kept.plans].map(({ url }) => url));
+      confirmed = {
+        recipes: [...data.recipes, ...kept.recipes],
+        plans: [...data.plans, ...kept.plans],
+      };
+      skipped = data.skipped.filter(({ url }) => !known.has(url));
       emit("ready");
     } catch (error) {
       if (!alive || captured !== generation) return;
       if (
         snapshot.status === "ready" &&
         error instanceof StorageError &&
-        error.code === "network"
+        (error.retryable || error.code === "server")
       ) {
-        // A disconnected pod cannot invalidate recipes already open on this device.
+        // A pod that can't be asked cannot invalidate recipes already open on this device.
         emit("ready");
         return;
       }
@@ -146,9 +158,16 @@ export function createRecipeState(store: RecipeStore, onError: (error: unknown) 
       emit("error");
     }
   }
+  /** The pictures of deleted recipes that can still be put back, by how to forget each. */
+  const restorable = new Map<() => void, string | undefined>();
   /** Delete a picture from the pod once no recipe shows it. A copy that lingers does no harm. */
   async function tidyPicture(image: string | undefined, recipes: readonly RecipeRecord[]) {
-    if (!image || !store.ownsPicture(image) || recipes.some(({ data }) => data.image === image))
+    if (
+      !image ||
+      !store.ownsPicture(image) ||
+      recipes.some(({ data }) => data.image === image) ||
+      [...restorable.values()].includes(image)
+    )
       return;
     await store.removePicture(image).catch(() => {});
   }
@@ -176,14 +195,12 @@ export function createRecipeState(store: RecipeStore, onError: (error: unknown) 
       },
     });
   }
-  /** Pictures of deleted recipes that can still be put back. */
-  const forgetting = new Set<() => void>();
   function putBack(
     original: RecipeRecord,
     deleted: DeletedRecipe | undefined,
     planned: readonly { week: string; days: Day[] }[],
-    onSaved?: () => void,
-    onFailed?: () => void,
+    onSaved: () => void,
+    onFailed: (() => void) | undefined,
   ) {
     enqueue({
       onSaved,
@@ -302,16 +319,28 @@ export function createRecipeState(store: RecipeStore, onError: (error: unknown) 
       enqueue({
         onSaved() {
           const { image } = original.data;
+          let restoring = false;
           const forget = () => {
-            if (forgetting.delete(forget)) void tidyPicture(image, confirmed.recipes);
+            if (restoring || !restorable.delete(forget)) return;
+            // Without the list, another recipe may show the picture unseen.
+            if (snapshot.status === "ready") void tidyPicture(image, confirmed.recipes);
           };
-          forgetting.add(forget);
+          restorable.set(forget, image);
           const removed: RemovedRecipe = {
             forget,
-            restore(...done) {
-              // From here on the picture stays: a restore that seems to fail may have worked.
-              forgetting.delete(forget);
-              putBack(original, deleted, planned, ...done);
+            restore(onSaved, onFailed) {
+              // Until it is back the picture stays: a restore that seems to fail may have worked.
+              restoring = true;
+              putBack(
+                original,
+                deleted,
+                planned,
+                () => {
+                  restorable.delete(forget);
+                  onSaved?.();
+                },
+                onFailed,
+              );
             },
           };
           if (onSaved) onSaved(removed);
@@ -364,7 +393,7 @@ export function createRecipeState(store: RecipeStore, onError: (error: unknown) 
       });
     },
     dispose() {
-      for (const forget of [...forgetting]) forget();
+      for (const forget of [...restorable.keys()]) forget();
       alive = false;
       generation++;
       listeners.clear();

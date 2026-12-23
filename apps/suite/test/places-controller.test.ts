@@ -7,11 +7,13 @@ import {
   entities,
   type JourneyData,
   type PlaceData,
+  PlacesChangedError,
   PlacesPrivacyError,
   type PlacesRepository,
   type PlacesSnapshot,
   type VisitData,
 } from "@jeswr/solid-places";
+import { StorageError, type StorageErrorCode } from "@jeswr/storage-client";
 import { expect, it, vi } from "vitest";
 import { sampleWeek } from "../src/apps/places/demo/sample";
 import { placesController } from "../src/apps/places/state/controller";
@@ -139,6 +141,76 @@ it("hides stale data after failed privacy checks or refreshes and can retry", as
   await controller.refresh();
   expect(controller.getSnapshot().status).toBe("error");
   expect(controller.getSnapshot().snapshot.places).toEqual([]);
+});
+// Coming back to the window without a connection used to empty Places, and close an open edit.
+it.each<[StorageErrorCode, number | null]>([
+  ["network", null],
+  ["rate-limited", 429],
+  ["server", 500],
+])("keeps showing the places when a refresh fails with %s, and says so", async (code, status) => {
+  const { controller, repo } = setup();
+  await controller.open();
+  repo.load.mockRejectedValueOnce(new StorageError(code, { method: "GET", status, url: "x" }));
+  await controller.refresh();
+  expect(controller.getSnapshot()).toMatchObject({
+    status: "ready",
+    snapshot: { places: [place] },
+    error: expect.stringContaining("out of date"),
+  });
+  await controller.refresh();
+  expect(controller.getSnapshot().error).toBeNull();
+});
+it.each([
+  new StorageError("forbidden", { method: "GET", status: 403, url: "x" }),
+  new PlacesPrivacyError(),
+])("lets go of the places when a refresh is refused: %s", async (refusal) => {
+  const { controller, repo } = setup();
+  await controller.open();
+  repo.load.mockRejectedValueOnce(refusal);
+  await controller.refresh();
+  expect(controller.getSnapshot()).toMatchObject({ status: "error", snapshot: { places: [] } });
+  // Another change used to publish them again.
+  await controller.removePlace(place);
+  expect(controller.getSnapshot().snapshot.places).toEqual([]);
+});
+// The form's text was written over whatever another device had saved in the meantime.
+it("refuses a form's changes when the place changed since it was opened", async () => {
+  const { controller, repo, failed } = setup();
+  await controller.open();
+  const newer = { ...place, etag: '"2"', data: { ...place.data, notes: "From the phone" } };
+  repo.load.mockResolvedValue({ ...initial(), places: [newer] });
+  await controller.refresh();
+  expect(await controller.save(place, { notes: "From the desk" }, { form: true })).toBe(false);
+  expect(repo.savePlace).not.toHaveBeenCalled();
+  expect(failed).toHaveBeenCalledExactlyOnceWith(
+    expect.stringMatching(/changed somewhere else, so nothing was saved.*close the form/),
+  );
+  expect(controller.getSnapshot().snapshot.places).toEqual([newer]);
+  // A star is not in the form.
+  const starred = { ...newer, etag: '"3"', data: { ...newer.data, saved: true } };
+  repo.load.mockResolvedValue({ ...initial(), places: [starred] });
+  await controller.refresh();
+  expect(await controller.save(newer, { notes: "From the desk" }, { form: true })).toBe(true);
+  expect(repo.savePlace).toHaveBeenCalledExactlyOnceWith(starred, { notes: "From the desk" });
+});
+it("reads the places again when the storage holds another version", async () => {
+  const { controller, repo, failed } = setup();
+  await controller.open();
+  repo.savePlace.mockRejectedValueOnce(new PlacesChangedError("Place"));
+  const newer = { ...place, etag: '"2"', data: { ...place.data, name: "Common" } };
+  repo.load.mockResolvedValue({ ...initial(), places: [newer] });
+  expect(await controller.save(place, { saved: true })).toBe(false);
+  expect(failed).toHaveBeenCalledWith(expect.stringMatching(/nothing was saved. Try again.$/));
+  await vi.waitFor(() => expect(controller.getSnapshot().snapshot.places).toEqual([newer]));
+});
+it("saves a form although a refresh missed its place", async () => {
+  const { controller, repo } = setup();
+  await controller.open();
+  repo.load.mockResolvedValueOnce({ ...initial(), places: [], skipped: 1 });
+  await controller.refresh();
+  expect(await controller.save(place, { notes: "Bring a hat" }, { form: true })).toBe(true);
+  expect(repo.savePlace).toHaveBeenCalledWith(place, { notes: "Bring a hat" });
+  expect(controller.getSnapshot().snapshot.places[0]?.data.notes).toBe("Bring a hat");
 });
 it("opens Places and surfaces a Type Index registration warning without failing", async () => {
   const repo = setup().repo;
@@ -585,12 +657,15 @@ it("explains a failed change, keeps what was not deleted, and stays quiet once c
     removed?.(deleted("Visit", first!.url));
     throw new Error("Offline");
   });
-  expect(await controller.removePlace(place)).toBeUndefined();
+  // The visits that did go can be put back; there used to be no way to.
+  expect(await controller.removePlace(place)).toEqual([deleted("Visit", visit("one").url)]);
   expect(failed).toHaveBeenLastCalledWith(expect.stringContaining("Could not delete all"));
   expect(controller.getSnapshot().snapshot).toMatchObject({
     places: [place],
     visits: [visit("two")],
   });
+  repo.removePlace.mockRejectedValueOnce(new Error("Offline"));
+  expect(await controller.removePlace(place)).toBeUndefined();
   repo.addPlace.mockRejectedValueOnce(new PlacesPrivacyError());
   expect(await controller.addPlace(place.data)).toBeUndefined();
   expect(failed).toHaveBeenLastCalledWith(expect.stringContaining("only you can see"));

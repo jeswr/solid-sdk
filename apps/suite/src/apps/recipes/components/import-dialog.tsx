@@ -15,6 +15,7 @@ import {
 } from "@jeswr/suite-ui";
 import { ExternalLink, FileUp } from "lucide-react";
 import { useEffect, useState } from "react";
+import { useDiscardQuestion } from "@/components/discard-question";
 import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
 
 const MAX_PAGE = 5_000_000;
@@ -67,9 +68,11 @@ export function ImportDialog({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const pasted = !!source.trim();
+  const unsaved = pasted || !!link.trim();
   useEffect(() => {
-    if (pasted) return warnBeforeLeaving();
-  }, [pasted]);
+    if (unsaved) return warnBeforeLeaving();
+  }, [unsaved]);
+  const discard = useDiscardQuestion(unsaved, "Discard this import?", onClose);
   /** A site that would not let us read it: the link is kept as the recipe's source. */
   const [refused, setRefused] = useState<string>();
   const read = (text: string, page?: string) => {
@@ -104,7 +107,7 @@ export function ImportDialog({
     read(text, page);
   };
   return (
-    <Dialog open onOpenChange={(open) => !open && onClose()}>
+    <Dialog open onOpenChange={(open) => !open && discard.close()}>
       <DialogContent className="recipes-dialog">
         <DialogHeader>
           <DialogTitle>Import a recipe</DialogTitle>
@@ -202,6 +205,7 @@ export function ImportDialog({
             </Button>
           </div>
         </form>
+        {discard.question}
       </DialogContent>
     </Dialog>
   );

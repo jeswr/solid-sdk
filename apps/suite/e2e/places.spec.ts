@@ -209,6 +209,45 @@ test("adds a place from a pasted link, corrects it, and logs, edits and deletes 
   expect(outside).toEqual([]);
 });
 
+test("asks before a form with something in it closes", async ({ page }) => {
+  await page.goto("/places");
+  await page.getByRole("button", { name: "New place" }).first().click();
+  const add = page.getByRole("dialog", { name: "New place" });
+  // Untouched, it closes at once.
+  await page.keyboard.press("Escape");
+  await expect(add).toHaveCount(0);
+  await page.getByRole("button", { name: "New place" }).first().click();
+  await add.getByLabel("Name", { exact: true }).fill("Harbour tearoom");
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("alertdialog", { name: "Discard this place?" })).toBeVisible();
+  await page.getByRole("button", { name: "Keep editing" }).click();
+  await expect(add.getByLabel("Name", { exact: true })).toHaveValue("Harbour tearoom");
+  await add.getByRole("button", { name: "Cancel" }).click();
+  await page.getByRole("button", { name: "Discard", exact: true }).click();
+  await expect(add).toHaveCount(0);
+  await page.getByRole("button", { name: "New visit" }).first().click();
+  const visit = page.getByRole("dialog", { name: "New visit" });
+  await visit.getByLabel("Notes").fill("Scones");
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("alertdialog", { name: "Discard this visit?" })).toBeVisible();
+  await page.getByRole("button", { name: "Discard", exact: true }).click();
+  await expect(visit).toHaveCount(0);
+  // Closing the details of a place would take its open form along.
+  await show(page, "Places");
+  await placeRows(page).getByRole("button", { name: "Merewick library", exact: true }).click();
+  await page.getByRole("region", REGION).getByRole("button", { name: "Edit place" }).click();
+  const edit = page.getByRole("region", { name: "Edit place" });
+  await edit.getByLabel("Notes").fill("Closed on Sundays");
+  await page
+    .getByRole("button", { name: /close details/i })
+    .first()
+    .click();
+  await expect(page.getByRole("alertdialog", { name: "Discard your changes?" })).toBeVisible();
+  await page.getByRole("button", { name: "Keep editing" }).click();
+  await edit.getByRole("button", { name: "Save changes" }).click();
+  await expect(page.getByRole("region", REGION).getByText("Closed on Sundays")).toBeVisible();
+});
+
 test("looks up an address once, and only when asked", async ({ page }) => {
   await page.goto("/places");
   await page.getByRole("button", { name: "New place" }).first().click();

@@ -15,7 +15,7 @@ import { HOME, type RecipesRoute, routeHref } from "../src/apps/recipes/lib/rout
 import { useDevice } from "../src/apps/recipes/state/device";
 import { createPictures, type RecipePictures } from "../src/apps/recipes/state/pictures";
 import { createRecipeState, type RecipeState } from "../src/apps/recipes/state/recipe-state";
-import { act, click, h, mount } from "./drive-ui-dom";
+import { act, click, h, key, mount } from "./drive-ui-dom";
 
 const frame: { search?: { onSubmit?: (query: string) => void } | undefined } = {};
 let currentState: RecipeState;
@@ -61,9 +61,17 @@ vi.mock("@/lib/session/pod-session", () => ({
 }));
 vi.mock("@/shell/app-frame", () => ({
   AppSessionGuard: ({ children }: { children: ReactNode }) => children,
-  AppFrame: ({ children, search }: { children: ReactNode; search: typeof frame.search }) => {
+  AppFrame: ({
+    children,
+    actions,
+    search,
+  }: {
+    children: ReactNode;
+    actions: ReactNode;
+    search: typeof frame.search;
+  }) => {
     frame.search = search;
-    return h("main", { children });
+    return h("main", {}, actions, children);
   },
   AppHeading: ({ children }: { children: ReactNode }) => h("h1", { children }),
 }));
@@ -103,6 +111,13 @@ function setup(
   currentState = createRecipeState(store, vi.fn());
   currentPictures = createPictures(store);
   return store;
+}
+async function type(field: Element, value: string) {
+  const prototype = field.tagName === "INPUT" ? HTMLInputElement : window.HTMLTextAreaElement;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(prototype.prototype, "value")?.set?.call(field, value);
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  });
 }
 const visit = (route: Partial<RecipesRoute>) =>
   window.history.replaceState(null, "", routeHref({ ...HOME, ...route }));
@@ -294,6 +309,60 @@ it("offers a new recipe on phones only over the box and the meal plan", async ()
   visit({ recipe: record.url, cook: true });
   const cooking = await mount(h(RecipesApp));
   expect(cooking.host.querySelector(".create-button-phone")).toBeNull();
+});
+
+// Escape, a click outside and the X threw away a pasted recipe.
+it("asks before the import dialog closes with something in it", async () => {
+  setup();
+  await currentState.refresh();
+  const view = await mount(h(RecipesApp));
+  const dialog = () => document.querySelector("[role=dialog]");
+  const pressEscape = () => key(document.activeElement ?? document.body, "Escape");
+  const load = async () =>
+    click(
+      [...document.querySelectorAll("button")].find(
+        (item) => item.textContent === "Import",
+      ) as Element,
+    );
+  await load();
+  await pressEscape();
+  expect(dialog()).toBeNull();
+  await load();
+  await type(document.querySelector("#recipe-import-source") as Element, "Leek soup");
+  await pressEscape();
+  expect(document.querySelector("[role=alertdialog]")?.textContent).toContain(
+    "Discard this import?",
+  );
+  await click(button(document.body, "Keep editing"));
+  expect((document.querySelector("#recipe-import-source") as HTMLTextAreaElement).value).toBe(
+    "Leek soup",
+  );
+  await pressEscape();
+  await click(button(document.body, "Discard"));
+  expect(dialog()).toBeNull();
+  await view.unmount();
+});
+// A save that failed after the form had been closed lost the recipe.
+it("asks before a changed recipe closes, also while it is being saved", async () => {
+  setup();
+  const onClose = vi.fn();
+  const form = (saving: boolean) =>
+    h(RecipeForm, {
+      title: "Edit recipe",
+      initial: data,
+      offline: false,
+      saving,
+      onSave: vi.fn(),
+      onClose,
+    });
+  const view = await mount(form(false));
+  await type(document.querySelector("#recipe-name") as Element, "Leek soup");
+  await view.render(form(true));
+  await click(button(document.body, "Cancel"));
+  expect(onClose).not.toHaveBeenCalled();
+  expect(document.body.textContent).toContain("Discard your changes?");
+  await click(button(document.body, "Discard"));
+  expect(onClose).toHaveBeenCalledOnce();
 });
 
 it("shows a quiet skipped-file notice while keeping valid recipes available", async () => {

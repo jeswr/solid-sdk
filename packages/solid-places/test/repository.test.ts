@@ -22,6 +22,7 @@ import {
   type DeletedRecord,
   importId,
   openPlacesRepository,
+  PlacesChangedError,
   PlacesPrivacyError,
   type RestoredRecord,
   sameImportedRecord,
@@ -197,7 +198,7 @@ it("creates private folders and a private Type Index, imports shards, edits, and
     saved: true,
     category: "outdoors",
   });
-  await expect(repo.savePlace(before, { name: "Stale" })).rejects.toThrow("changed elsewhere");
+  await expect(repo.savePlace(before, { name: "Stale" })).rejects.toThrow(PlacesChangedError);
   await repo.importTimeline(input);
   snapshot = await repo.load();
   expect(snapshot.places).toHaveLength(1);
@@ -1715,6 +1716,38 @@ describe("opening Places to show it", () => {
       .filter((url) => url.startsWith(`${root}places/`) && url.endsWith(".acl"));
     expect(new Set(policies).size).toBe(policies.length);
     await share(f, collection);
+    await expect(f.repo.load()).rejects.toThrow(PlacesPrivacyError);
+  });
+  // Every lost connection used to be reported as storage that others might see.
+  it("tells a lost connection from access that has changed", async () => {
+    const f = await reopening();
+    await f.repo.initialize();
+    await f.repo.load();
+    const lost = (url: string) => new StorageError("network", { method: "GET", url });
+    const [head, read] = [vi.mocked(f.storage.head), vi.mocked(f.storage.read)];
+    const [answerHead, answerRead] = [head.getMockImplementation(), read.getMockImplementation()];
+    if (!answerHead || !answerRead) throw new Error("Missing storage");
+    const offline = (answers: (url: string) => boolean) => {
+      head.mockImplementation(async (url, ...rest) => {
+        if (answers(url)) return answerHead(url, ...rest);
+        throw lost(url);
+      });
+      read.mockImplementation(async (url, ...rest) => {
+        if (answers(url)) return answerRead(url, ...rest);
+        throw lost(url);
+      });
+    };
+    offline(() => false);
+    // The listing still answers, so nothing explains the checks: that is no proof of privacy.
+    await expect(f.repo.load()).rejects.toThrow(PlacesPrivacyError);
+    // A generator that fails before its first entry.
+    f.listed.mockImplementation((url) => ({
+      [Symbol.asyncIterator]: () => ({ next: () => Promise.reject(lost(url)) }),
+    }));
+    await expect(f.repo.load()).rejects.toMatchObject({ code: "network" });
+    // One folder that is known to be shared outweighs whatever else could not be asked.
+    await share(f, `${root}places/journeys/`);
+    offline((url) => !url.startsWith(collection));
     await expect(f.repo.load()).rejects.toThrow(PlacesPrivacyError);
   });
   it("doesn't wait for registration, and hands its warning over", async () => {

@@ -13,7 +13,8 @@ import {
   Textarea,
 } from "@jeswr/suite-ui";
 import { LocateFixed, MapPinned, Search } from "lucide-react";
-import { type ReactNode, useEffect, useId, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useState } from "react";
+import { useDiscardQuestion } from "@/components/discard-question";
 import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
 import { currentPosition } from "../lib/locate";
 import { type AddressMatch, lookup } from "../lib/lookup";
@@ -30,17 +31,7 @@ type Fields = Pick<PlaceData, "name" | "category"> & {
 const message = (error: unknown) =>
   error instanceof Error ? error.message : "Something went wrong. Try again.";
 
-/** The fields of a new or existing place. `submit` receives only what is filled in. */
-export function PlaceForm({
-  webId,
-  snapshot,
-  place,
-  position: initial,
-  offline,
-  submitLabel,
-  submit,
-  cancel,
-}: {
+interface PlaceFormProps {
   webId: string;
   snapshot: PlacesSnapshot;
   /** The place being changed; absent for a new one. */
@@ -52,7 +43,21 @@ export function PlaceForm({
     data: PlacePatch & Pick<PlaceData, "name" | "category" | "latitude" | "longitude">,
   ) => Promise<void>;
   cancel: () => void;
-}) {
+  /** Told whether closing the form would lose something. Must not change between renders. */
+  onUnsaved: (unsaved: boolean) => void;
+}
+/** The fields of a new or existing place. `submit` receives only what is filled in. */
+export function PlaceForm({
+  webId,
+  snapshot,
+  place,
+  position: initial,
+  offline,
+  submitLabel,
+  submit,
+  cancel,
+  onUnsaved,
+}: PlaceFormProps) {
   const id = useId();
   const [fields, setFields] = useState<Fields>({
     name: place?.name ?? "",
@@ -67,8 +72,14 @@ export function PlaceForm({
   const [opened] = useState(fields);
   const dirty = fields !== opened || !!pasted;
   useEffect(() => {
-    if (dirty) return warnBeforeLeaving();
-  }, [dirty]);
+    if (!dirty) return;
+    onUnsaved(true);
+    const release = warnBeforeLeaving();
+    return () => {
+      release();
+      onUnsaved(false);
+    };
+  }, [dirty, onUnsaved]);
   const [problem, setProblem] = useState("");
   const [busy, setBusy] = useState<"locating" | "searching" | "saving" | null>(null);
   const [matches, setMatches] = useState<AddressMatch[] | null>(null);
@@ -333,14 +344,25 @@ export function PlaceForm({
     </form>
   );
 }
-export function AddPlaceDialog({ close, children }: { close: () => void; children: ReactNode }) {
+export function AddPlaceDialog({
+  close,
+  ...form
+}: Omit<PlaceFormProps, "cancel" | "onUnsaved" | "place" | "submitLabel"> & { close: () => void }) {
+  const [unsaved, setUnsaved] = useState(false);
+  const discard = useDiscardQuestion(unsaved, "Discard this place?", close);
   return (
-    <Dialog open onOpenChange={(open) => !open && close()}>
+    <Dialog open onOpenChange={(open) => !open && discard.close()}>
       <DialogContent className="pl-dialog" aria-describedby={undefined}>
         <DialogHeader>
           <DialogTitle>New place</DialogTitle>
         </DialogHeader>
-        {children}
+        <PlaceForm
+          {...form}
+          submitLabel="Save place"
+          cancel={discard.close}
+          onUnsaved={setUnsaved}
+        />
+        {discard.question}
       </DialogContent>
     </Dialog>
   );

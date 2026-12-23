@@ -23,6 +23,7 @@ import {
 import { usePathname, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { CreateButton } from "@/components/create-button";
+import { useDiscardQuestion } from "@/components/discard-question";
 import { type PodSession, PodSessionProvider, usePodSessionState } from "@/lib/session/pod-session";
 import { AppFrame, AppHeading, AppSessionGuard } from "@/shell/app-frame";
 import { useConnectionState } from "@/shell/sync/connection-state";
@@ -33,7 +34,7 @@ import { type PlacesRoute, placeKey, readRoute, routeHref, type View } from "../
 import { type PlacesController, placesController } from "../state/controller";
 import { ImportView } from "./import-view";
 import { PlaceDetail } from "./place-detail";
-import { AddPlaceDialog, PlaceForm } from "./place-form";
+import { AddPlaceDialog } from "./place-form";
 import { MapView, NO_FILTER, PlacesList } from "./places-list";
 import { StatsView } from "./stats-view";
 import { TimelineView } from "./timeline-view";
@@ -108,16 +109,24 @@ function keepFocus(target?: Element | null) {
 /** Says what was deleted, and puts it back when asked. */
 function useUndo(controller: PlacesController) {
   const offers = useRef(new Set<string | number>());
+  const closed = useRef(false);
   // Closing Places closes its storage, after which nothing can be put back.
   useEffect(() => {
     const open = offers.current;
+    closed.current = false;
     return () => {
+      closed.current = true;
       for (const id of open) toast.dismiss(id);
     };
   }, []);
-  const offer = (what: string, records: DeletedRecord[] | undefined, description?: string) => {
+  const offer = (
+    what: string,
+    records: DeletedRecord[] | undefined,
+    description?: string,
+    back = "is back",
+  ) => {
     // Nothing was deleted, and the controller has said why.
-    if (!records) return;
+    if (!records || closed.current) return;
     // The keyboard was on what has gone.
     setTimeout(() => keepFocus());
     if (!records.length) return;
@@ -127,8 +136,8 @@ function useUndo(controller: PlacesController) {
         label: "Undo",
         onClick: () =>
           void controller.restore(records).then((restored) => {
-            if (restored) toast.success(`${what[0]?.toUpperCase()}${what.slice(1)} is back`);
-            else offer(what, records, description);
+            if (restored) toast.success(`${what[0]?.toUpperCase()}${what.slice(1)} ${back}`);
+            else offer(what, records, description, back);
           }),
       },
     });
@@ -169,7 +178,22 @@ function Connected({ controller, session }: { controller: PlacesController; sess
   const place = route.place
     ? snapshot.places.find(({ url }) => placeKey(url) === route.place)
     : undefined;
-  const open = !!place;
+  // The version that is being edited, so that no refresh or change elsewhere takes the form away.
+  const [edited, setEdited] = useState<RecordValue<PlaceData> | null>(null);
+  const [unsaved, setUnsaved] = useState(false);
+  const afterEdit = useRef<(() => void) | undefined>(undefined);
+  const discard = useDiscardQuestion(unsaved, "Discard your changes?", () => {
+    setEdited(null);
+    afterEdit.current?.();
+  });
+  // Going back in the browser can't ask first: it closes an untouched form and keeps any other.
+  if (edited && !unsaved && placeKey(edited.url) !== route.place) setEdited(null);
+  const closeEdit = (then?: () => void) => {
+    afterEdit.current = then;
+    discard.close();
+  };
+  const shown = edited ?? (state.status === "ready" ? place : undefined);
+  const open = !!shown;
   const wasOpen = useRef(open);
   // Deleting the open place takes the pane and the button that was pressed with it.
   useEffect(() => {
@@ -181,11 +205,16 @@ function Connected({ controller, session }: { controller: PlacesController; sess
   }, [open]);
   // Next.js keeps useSearchParams in step with the history API; a router push to the same path
   // would ask the server for a page that never changes.
-  const go = (next: Partial<PlacesRoute>) => {
+  const move = (next: Partial<PlacesRoute>) => {
     // From the address, not this render: a deletion can end after the person has moved on.
     const now = readRoute(new URLSearchParams(window.location.search));
     const href = routeHref(pathname, { ...now, ...next });
     if (href !== `${pathname}${window.location.search}`) window.history.pushState(null, "", href);
+  };
+  const go = (next: Partial<PlacesRoute>) => {
+    if (edited && "place" in next && next.place !== placeKey(edited.url))
+      closeEdit(() => move(next));
+    else move(next);
   };
   const search = (query: string) =>
     go({ view: view === "map" ? "map" : "places", place: undefined, query });
@@ -208,7 +237,17 @@ function Connected({ controller, session }: { controller: PlacesController; sess
   };
   const deletePlace = async (target: RecordValue<PlaceData>) => {
     const records = await controller.removePlace(target);
-    if (records) go({ place: undefined });
+    if (records?.length && !records.some(({ kind }) => kind === "Place")) {
+      deleted(
+        `${plural(records.length, "visit")} to '${target.data.name}'`,
+        records,
+        "The place itself is still here.",
+        records.length === 1 ? undefined : "are back",
+      );
+      return;
+    }
+    const now = readRoute(new URLSearchParams(window.location.search));
+    if (records && now.place === placeKey(target.url)) move({ place: undefined });
     const visits = (records?.length ?? 0) - 1;
     deleted(
       `'${target.data.name}'`,
@@ -260,18 +299,32 @@ function Connected({ controller, session }: { controller: PlacesController; sess
         </Button>
       }
       details={
-        ready && place ? (
+        shown ? (
           <PlaceDetail
-            key={place.url}
+            key={shown.url}
             webId={webId}
-            place={place}
+            place={shown}
             snapshot={snapshot}
             offline={offline}
-            save={(patch) => controller.save(place, patch)}
+            editing={
+              edited
+                ? {
+                    save: async (patch) => {
+                      if (await controller.save(edited, patch, { form: true }))
+                        setEdited((now) => (now === edited ? null : now));
+                    },
+                    cancel: () => closeEdit(),
+                    onUnsaved: setUnsaved,
+                    question: discard.question,
+                  }
+                : undefined
+            }
+            edit={() => setEdited(shown)}
+            save={(patch) => void controller.save(shown, patch)}
             logVisit={logVisit}
             editVisit={(visit) => setTask({ kind: "visit", visit })}
-            removeVisit={(visit) => void deleteVisit(visit, place.data.name)}
-            remove={() => void deletePlace(place)}
+            removeVisit={(visit) => void deleteVisit(visit, shown.data.name)}
+            remove={() => void deletePlace(shown)}
             showDay={(day) => go({ view: "timeline", day, place: undefined })}
           />
         ) : undefined
@@ -301,6 +354,14 @@ function Connected({ controller, session }: { controller: PlacesController; sess
           </ErrorState>
         ) : (
           <>
+            {state.error && !offline && (
+              <div role="status" className="pl-notice">
+                {state.error}
+                <Button variant="outline" size="sm" onClick={() => void controller.refresh()}>
+                  Try again
+                </Button>
+              </div>
+            )}
             {!!snapshot.skipped && (
               <p role="status" className="pl-notice">
                 {plural(snapshot.skipped, "record")} could not be opened safely and{" "}
@@ -361,39 +422,36 @@ function Connected({ controller, session }: { controller: PlacesController; sess
         </p>
       </div>
       {/* Not over an open place, a form or an import. */}
-      {!task && !place && view !== "import" && (
+      {!task && !shown && view !== "import" && (
         <CreateButton label="New visit" place="phone" onClick={logVisit} disabled={locked} />
       )}
       {task?.kind === "add-place" && (
-        <AddPlaceDialog close={() => setTask(null)}>
-          <PlaceForm
-            webId={webId}
-            snapshot={snapshot}
-            position={task.position}
-            offline={offline}
-            submitLabel="Save place"
-            cancel={() => setTask(null)}
-            submit={async ({ address, notes, ...data }) => {
-              const added = await controller.addPlace({
-                name: data.name,
-                category: data.category,
-                latitude: data.latitude,
-                longitude: data.longitude,
-                saved: !task.thenVisit,
-                ...(address ? { address } : {}),
-                ...(notes ? { notes } : {}),
-              });
-              if (!added) return;
-              if (task.thenVisit) {
-                setTask({ kind: "visit", place: added, here: !!task.position });
-                return;
-              }
-              setTask(null);
-              go({ place: placeKey(added.url), ...(view === "map" ? {} : { view: "places" }) });
-              toast.success(`Added ${added.data.name}`);
-            }}
-          />
-        </AddPlaceDialog>
+        <AddPlaceDialog
+          close={() => setTask(null)}
+          webId={webId}
+          snapshot={snapshot}
+          position={task.position}
+          offline={offline}
+          submit={async ({ address, notes, ...data }) => {
+            const added = await controller.addPlace({
+              name: data.name,
+              category: data.category,
+              latitude: data.latitude,
+              longitude: data.longitude,
+              saved: !task.thenVisit,
+              ...(address ? { address } : {}),
+              ...(notes ? { notes } : {}),
+            });
+            if (!added) return;
+            if (task.thenVisit) {
+              setTask({ kind: "visit", place: added, here: !!task.position });
+              return;
+            }
+            setTask(null);
+            go({ place: placeKey(added.url), ...(view === "map" ? {} : { view: "places" }) });
+            toast.success(`Added ${added.data.name}`);
+          }}
+        />
       )}
       {task?.kind === "visit" && (
         <VisitDialog
