@@ -172,6 +172,8 @@ export function BoardEditor({
     [tool, setTool] = useState<Tool>(carried?.tool ?? "select"),
     [view, setView] = useState(carried?.view ?? INITIAL_VIEW),
     [saveStatus, setSaveStatus] = useState<SaveState>("saved"),
+    // The board names a canvas it can't be saved to: only a new board can hold the drawing.
+    [foreign, setForeign] = useState(false),
     [remote, setRemote] = useState<Board | null>(null),
     [conflict, setConflict] = useState<Scene | null>(null),
     [marquee, setMarquee] = useState<ReturnType<typeof dragBox> | null>(null),
@@ -221,10 +223,11 @@ export function BoardEditor({
           ...saved,
           scene: pending ? current.current.present : saved.scene,
         });
+        setForeign(status === "error" && error instanceof BoardCanvasError);
         if (status === "error")
           toast.error(
             error instanceof BoardCanvasError
-              ? `${error.message} Your changes are kept in this browser; export a copy to keep them.`
+              ? `${error.message} Save it as a new board to go on. Your changes are kept in this browser.`
               : "Couldn't save. Your board is kept in this browser; retry or export a copy.",
           );
         if (status === "conflict") {
@@ -557,6 +560,24 @@ export function BoardEditor({
           {saveStatus === "error" && (
             <Button size="sm" variant="outline" onClick={() => void writer.retry()}>
               Retry save
+            </Button>
+          )}
+          {saveStatus === "error" && foreign && (
+            <Button
+              size="sm"
+              onClick={() => {
+                retireWriter();
+                // The new board holds the drawing; this one goes back to what the pod has.
+                callbacks.current.onCopy(current.current.present);
+                callbacks.current.retain(board, false);
+                void repository.read(board.descriptor).then(
+                  (stored) => callbacks.current.onChange(stored, true),
+                  () => {},
+                );
+                onBack();
+              }}
+            >
+              Save as a new board
             </Button>
           )}
         </div>

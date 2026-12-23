@@ -10,7 +10,13 @@ import { isIssuesProject } from "../lib/issues/model";
 import { ModelError, ProjectFolderError, ProjectMembersSyncError } from "../lib/model/errors";
 import { readEach } from "../lib/model/io";
 import type { TaskMove } from "../lib/model/move";
-import { DataFactory, isSharedTrackerUrl, NS, requireProjectFolder } from "../lib/model/rdf";
+import {
+  DataFactory,
+  isSharedTrackerUrl,
+  NS,
+  projectFolder,
+  requireProjectFolder,
+} from "../lib/model/rdf";
 import type { ProjectCreation, StoredProject, StoredTask, TaskStore } from "../lib/model/store";
 import { createTask, type TaskDetails, TaskItem } from "../lib/model/task";
 import { createTracker, type SavedViewDef, type TaskTracker } from "../lib/model/tracker";
@@ -562,20 +568,19 @@ export class TasksCache {
     }
     try {
       const urls = typeof change === "string" ? [change] : change;
-      const matches = (project: StoredProject) =>
-        urls.some(
-          (url) =>
-            url.startsWith(project.tracker.stateStore as string) ||
-            (project.tracker.stateStore as string).startsWith(url) ||
-            url === project.url,
+      const matches = (project: StoredProject) => {
+        const folder = this.ownFolder(project);
+        return urls.some(
+          (url) => url.startsWith(folder) || folder.startsWith(url) || url === project.url,
         );
+      };
       const affected = new Set(
         this.baseline.projects.filter(matches).map((project) => project.url),
       );
       // A change inside a known project's task folder changes only its task list.
       const taskOnly = (url: string) =>
         this.baseline.projects.some((project) => {
-          const folder = project.tracker.stateStore as string;
+          const folder = this.ownFolder(project);
           return url !== folder && url.startsWith(folder) && !this.projectFailures.has(project.url);
         });
       if (
@@ -648,6 +653,12 @@ export class TasksCache {
     } catch {
       return false;
     }
+  }
+  /** Where a project's tasks live. A tracker that names another folder says nothing about that one. */
+  private ownFolder({ url, tracker }: StoredProject): string {
+    return this.projectFailures.get(url) instanceof ProjectFolderError || !tracker.stateStore
+      ? projectFolder(url)
+      : tracker.stateStore;
   }
   private project(url: string): StoredProject {
     if (this.projectFailures.has(url)) throw this.projectFailures.get(url);
@@ -1319,6 +1330,14 @@ export class TasksCache {
       )
     );
   }
+  /** Projects that stop completed tasks being cleared until their task folder is repaired. */
+  projectsToRepair(): string[] {
+    return this.baseline.projects.flatMap(({ url, tracker }) =>
+      this.projectFailures.get(url) instanceof ProjectFolderError
+        ? [tracker.title?.trim() || "Untitled project"]
+        : [],
+    );
+  }
   /** Strict refresh shares the write queue; failed reads cannot authorize destructive planning. */
   refreshCompletedDeletion(): Promise<TaskView[] | undefined> {
     return this.mutate(
@@ -1352,13 +1371,11 @@ export class TasksCache {
     item: StoredTask,
     options: { silent?: boolean; completedOnly?: boolean } = {},
   ): Promise<boolean | undefined> {
-    const project = this.baseline.projects.find((project) => {
-      const folder = project.tracker.stateStore;
-      return (
+    const project = this.baseline.projects.find(
+      (project) =>
         this.baseline.tasks[project.url]?.items.some((task) => task.url === item.url) ||
-        (folder !== undefined && item.url.startsWith(folder))
-      );
-    });
+        item.url.startsWith(this.ownFolder(project)),
+    );
     if (!project) return Promise.resolve(undefined);
     const remove: Patch = (state) => replaceTask(state, project.url, item.url);
     return this.mutate(

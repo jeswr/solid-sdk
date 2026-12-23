@@ -158,6 +158,7 @@ export function SessionProvider({
     // during discovery, never POST under the next user's identity.
     setIssueAssignments(new IssueAssignmentAnnouncer({
       actorWebId: webId,
+      ownStorageRoots: [...identity.storages],
       fetchImpl: async (input, init) => {
         if (!auth || !active()) throw new Error("Session changed");
         return auth.fetch(input, init);

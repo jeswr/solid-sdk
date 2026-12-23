@@ -84,7 +84,7 @@ export function useNotify(options: Omit<NotifyOptions, "fetch" | "webId"> = {}):
           devLoopback,
           dnsLookup,
           ownInboxUrl,
-          ownStorageRoots: rootsKey === undefined ? undefined : (JSON.parse(rootsKey) as string[]),
+          ownStorageRoots: rootsKey === undefined ? [] : (JSON.parse(rootsKey) as string[]),
         })
       : null;
     const action: NotifyAction = async (agentWebId, activity) => {

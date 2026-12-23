@@ -51,6 +51,7 @@ async function fixture() {
     webId: owner,
     trackerUrl: project.url,
     folderUrl: folder,
+    storageUrl: root,
     projectsContainer: store.projects,
     ensurePrivate,
     syncMembers,
@@ -1096,4 +1097,27 @@ it("rejects documents that cease to be trackers before writing access", async ()
     code: "unsupported",
   });
   expect(puts(f)).toEqual([]);
+});
+
+it("takes a removed person off tasks that have their own access", async () => {
+  const f = await fixture();
+  await f.adapter.setPerson(f.project.url, bob, "viewer");
+  const task = await f.store.createTask(f.project, { title: "Own sharing", state: "open" });
+  const access = { fetch: f.pod.fetch, root, webId: owner, model: "wac" as const };
+  const carol = { type: "webid" as const, id: "https://carol.test/#me" };
+  await addGrant(
+    [task.url],
+    { agent: carol, role: "viewer", inherited: false, source: "" },
+    access,
+  );
+  const named = async () => (await f.grants(task.url)).flatMap((grant) => grant.agents);
+  expect(await named()).toContain(bob);
+  await f.adapter.setPerson(f.project.url, bob, null);
+  const { changed } = await f.adapter.clearInside(f.folder, { type: "webid", id: bob });
+  expect(changed).toEqual([task.url]);
+  expect(await named()).not.toContain(bob);
+  expect(await named()).toContain(carol.id);
+  await expect(
+    f.adapter.clearInside(`${root}drive/`, { type: "webid", id: bob }),
+  ).rejects.toMatchObject({ code: "unsupported" });
 });

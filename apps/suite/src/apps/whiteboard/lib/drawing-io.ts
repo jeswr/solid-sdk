@@ -12,11 +12,19 @@ import {
 } from "@jeswr/excalidraw-scene";
 import type { TypeHint } from "@jeswr/pod-type-index";
 import {
+  DRAW_SCENE_IRI,
   serializeScene as descriptorTtl,
   parseSceneTtl,
   type SceneData,
 } from "@jeswr/solid-drawing";
-import { type StorageClient, StorageError, type WriteResult } from "@jeswr/storage-client";
+import {
+  type Entry,
+  type StorageClient,
+  StorageError,
+  type WriteResult,
+} from "@jeswr/storage-client";
+import { mapConcurrent } from "@/lib/parallel";
+
 export interface Board {
   id: string;
   title: string;
@@ -34,10 +42,12 @@ function validator(etag: string | null): string {
     throw new Error("Your pod did not provide a safe version for this board");
   return etag;
 }
+/** Boards looked at to tell whether a canvas belongs to only one of them. */
+const NEIGHBOUR_LIMIT = 500;
 /** Everyone who may edit a board can change which canvas its descriptor names. */
 export class BoardCanvasError extends Error {
   constructor() {
-    super("This board now points to a canvas that isn't its own, so it can't be saved.");
+    super("This board points to a canvas that may belong to another board, so it can't be saved.");
     this.name = "BoardCanvasError";
   }
 }
@@ -54,6 +64,13 @@ function namedTogether(descriptor: string, canvas: string): boolean {
     !to.search &&
     !to.hash &&
     [`${folder}${id}.excalidraw`, `${folder}${id}.excalidraw.json`].includes(to.pathname)
+  );
+}
+/** Whether a listed file is a board's descriptor; storage that chooses names may add no `.ttl`. */
+export function isBoardEntry(entry: Pick<Entry, "kind" | "url" | "types">): boolean {
+  return (
+    entry.kind === "resource" &&
+    (entry.url.endsWith(".ttl") || entry.types.includes(DRAW_SCENE_IRI))
   );
 }
 /** In a canvas file: the board it belongs to, kept when the server chose the files' names. */
@@ -124,15 +141,48 @@ export class DrawingIO implements DrawingAccess {
    */
   private async ownsCanvas({ descriptor, blob }: Board): Promise<boolean> {
     if (namedTogether(descriptor, blob)) return true;
-    if (!this.linked.has(`${descriptor} ${blob}`))
-      this.link(
-        descriptor,
-        blob,
-        await parseSceneStream(
-          (await this.storage.read(blob, { ...freshRead, accept: "application/json" })).body,
-        ),
-      );
+    if (this.linked.has(`${descriptor} ${blob}`)) return true;
+    const scene = await parseSceneStream(
+      (await this.storage.read(blob, { ...freshRead, accept: "application/json" })).body,
+    );
+    this.link(descriptor, blob, scene);
+    // Boards made before canvases recorded their board, on storage that chooses the names. The
+    // next save records it.
+    if (
+      this.storage.protocol !== "solid" &&
+      scene[BOARD_KEY] === undefined &&
+      (await this.namedByNoOther(descriptor, blob))
+    )
+      this.linked.add(`${descriptor} ${blob}`);
     return this.linked.has(`${descriptor} ${blob}`);
+  }
+  /**
+   * Whether the canvas is a file in the boards folder that no other board there names. False when
+   * the folder holds too many boards to tell; a board that can't be read is an error, not an answer.
+   */
+  private async namedByNoOther(descriptor: string, canvas: string): Promise<boolean> {
+    const others: string[] = [];
+    let present = false;
+    for await (const entry of this.storage.listAll(this.container, { maxBytes: 2 * 1024 * 1024 })) {
+      if (entry.url === canvas) present = entry.kind === "resource";
+      else if (entry.url !== descriptor && isBoardEntry(entry)) others.push(entry.url);
+      if (others.length > NEIGHBOUR_LIMIT) return false;
+    }
+    if (!present) return false;
+    const named = await mapConcurrent(others, async (url) => {
+      try {
+        const { body, contentType } = await this.storage.read(url, {
+          ...freshRead,
+          accept: "text/turtle",
+        });
+        return (await parseSceneTtl(url, await boundedText(body, url), contentType))?.sceneDocument;
+      } catch (error) {
+        if (error instanceof StorageError && error.code !== "not-found") throw error;
+        // Gone, or not a board: it names no canvas.
+        return undefined;
+      }
+    });
+    return !named.includes(canvas);
   }
   async read(url: string): Promise<Board> {
     const description = await this.storage.read(url, { ...freshRead, accept: "text/turtle" });
