@@ -86,7 +86,7 @@ export function KnowledgeProvider({
         })
         .catch(() => {
           if (generation.current !== request) return;
-          setError("Couldn't open the fictional sample. Reload to try again.");
+          setError("Couldn't open assistant knowledge. Reload to try again.");
           setLoading(false);
         });
     }

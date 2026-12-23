@@ -3,6 +3,7 @@
 @prefix owl: <http://www.w3.org/2002/07/owl#> .
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
 @prefix schema: <https://schema.org/> .
+@prefix sh: <http://www.w3.org/ns/shacl#> .
 @prefix skos: <http://www.w3.org/2004/02/skos/core#> .
 @prefix vann: <http://purl.org/vocab/vann/> .
 @prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
@@ -12,15 +13,18 @@
 #################################################################
 
 <https://jeswr.org/ns/profiles/environment> a owl:Ontology ;
-    owl:versionIRI <https://jeswr.org/ns/profiles/environment/0.1.0> ;
-    owl:versionInfo "0.1.0" ;
+    owl:versionIRI <https://jeswr.org/ns/profiles/environment/1.0.0> ;
+    owl:versionInfo "1.0.0" ;
+    owl:priorVersion <https://jeswr.org/ns/profiles/environment/0.1.0> ;
+    owl:incompatibleWith <https://jeswr.org/ns/profiles/environment/0.1.0> ;
     dcterms:title "Indoor air readings"@en ;
-    dcterms:description "Readings from air quality monitors and air purifiers at home or at work: what was measured, in which room, by which sensor, when, and in what unit. The terms come from the SOSA sensor vocabulary, the QUDT units vocabulary, schema.org, RDF Schema and the Solid Indoor Environment vocabulary. This says which of them a file that follows this profile has, and in what form. Its rules are meant only for files that follow this profile, so do not use it to reason over other data. The package that uses it also checks that the unit fits what was measured."@en ;
+    dcterms:description "Readings from air quality monitors and air purifiers at home or at work: what was measured, in which room, by which sensor, when, and in what unit. The terms come from the SOSA sensor vocabulary, the QUDT units vocabulary, schema.org, RDF Schema and the Solid Indoor Environment vocabulary. This says which of them a file that follows this profile has, and in what form. The package that uses it also checks that the unit fits what was measured."@en ;
     dcterms:created "2026-12-23"^^xsd:date ;
-    dcterms:bibliographicCitation "Indoor air readings. Version 0.1.0. https://jeswr.org/ns/profiles/environment" ;
+    dcterms:bibliographicCitation "Indoor air readings. Version 1.0.0. https://jeswr.org/ns/profiles/environment" ;
     dcterms:issued "2026-12-23"^^xsd:date ;
     dcterms:license <https://creativecommons.org/licenses/by/4.0/> ;
     dcterms:modified "2026-12-23"^^xsd:date ;
+    dcterms:type <http://www.w3.org/ns/dx/prof/Profile> ;
     vann:preferredNamespacePrefix "environment" ;
     vann:preferredNamespaceUri "https://jeswr.org/ns/profiles/environment#"^^xsd:anyURI .
 
@@ -29,42 +33,42 @@
 #################################################################
 
 <http://qudt.org/schema/qudt/QuantityValue> a owl:Class ;
-    rdfs:label "Quantity value"@en ;
-    rdfs:subClassOf [ a owl:Restriction ;
-            owl:onProperty <http://qudt.org/schema/qudt/unit> ;
-            owl:allValuesFrom [ a owl:Class ;
-                    owl:intersectionOf (
-                            skos:Concept
-                            [ a owl:Restriction ;
-                                owl:onProperty skos:inScheme ;
-                                owl:hasValue environment:UnitList ]
-                        ) ] ] ,
-        [ a owl:Restriction ;
-            owl:onProperty <http://qudt.org/schema/qudt/numericValue> ;
-            owl:allValuesFrom xsd:decimal ] ,
-        [ a owl:Restriction ;
-            owl:onProperty <http://qudt.org/schema/qudt/numericValue> ;
-            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
-        [ a owl:Restriction ;
-            owl:onProperty <http://qudt.org/schema/qudt/unit> ;
-            owl:cardinality "1"^^xsd:nonNegativeInteger ] .
+    rdfs:label "Quantity value"@en .
 
 skos:Concept a owl:Class .
 
 skos:ConceptScheme a owl:Class .
 
 <http://www.w3.org/ns/sosa/FeatureOfInterest> a owl:Class ;
-    rdfs:label "Feature of interest"@en ;
-    rdfs:subClassOf [ a owl:Restriction ;
+    rdfs:label "Feature of interest"@en .
+
+<http://www.w3.org/ns/sosa/Observation> a owl:Class ;
+    rdfs:label "Observation"@en .
+
+<http://www.w3.org/ns/sosa/Platform> a owl:Class ;
+    rdfs:label "Platform"@en .
+
+<http://www.w3.org/ns/sosa/Sensor> a owl:Class ;
+    rdfs:label "Sensor"@en .
+
+environment:FeatureOfInterest-rules a owl:Class ;
+    rdfs:label "FeatureOfInterest in this profile"@en ;
+    rdfs:comment "Any FeatureOfInterest as described in data that follows this profile. These rules are about that data only, not about the class everywhere."@en ;
+    rdfs:subClassOf <http://www.w3.org/ns/sosa/FeatureOfInterest> ,
+        [ a owl:Restriction ;
             owl:onProperty rdfs:label ;
             owl:allValuesFrom environment:LabelRange ] ,
         [ a owl:Restriction ;
             owl:onProperty rdfs:label ;
-            owl:cardinality "1"^^xsd:nonNegativeInteger ] .
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/environment> ;
+    sh:targetClass <http://www.w3.org/ns/sosa/FeatureOfInterest> .
 
-<http://www.w3.org/ns/sosa/Observation> a owl:Class ;
-    rdfs:label "Observation"@en ;
-    rdfs:subClassOf [ a owl:Restriction ;
+environment:Observation-rules a owl:Class ;
+    rdfs:label "Observation in this profile"@en ;
+    rdfs:comment "Any Observation as described in data that follows this profile. These rules are about that data only, not about the class everywhere."@en ;
+    rdfs:subClassOf <http://www.w3.org/ns/sosa/Observation> ,
+        [ a owl:Restriction ;
             owl:onProperty <http://www.w3.org/ns/sosa/observedProperty> ;
             owl:allValuesFrom [ a owl:Class ;
                     owl:intersectionOf (
@@ -99,20 +103,53 @@ skos:ConceptScheme a owl:Class .
             owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
         [ a owl:Restriction ;
             owl:onProperty <http://www.w3.org/ns/sosa/resultTime> ;
-            owl:cardinality "1"^^xsd:nonNegativeInteger ] .
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/environment> ;
+    sh:targetClass <http://www.w3.org/ns/sosa/Observation> .
 
-<http://www.w3.org/ns/sosa/Platform> a owl:Class ;
-    rdfs:label "Platform"@en ;
-    rdfs:subClassOf [ a owl:Restriction ;
+environment:Platform-rules a owl:Class ;
+    rdfs:label "Platform in this profile"@en ;
+    rdfs:comment "Any Platform as described in data that follows this profile. These rules are about that data only, not about the class everywhere."@en ;
+    rdfs:subClassOf <http://www.w3.org/ns/sosa/Platform> ,
+        [ a owl:Restriction ;
             owl:onProperty rdfs:label ;
             owl:allValuesFrom xsd:string ] ,
         [ a owl:Restriction ;
             owl:onProperty rdfs:label ;
-            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] .
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/environment> ;
+    sh:targetClass <http://www.w3.org/ns/sosa/Platform> .
 
-<http://www.w3.org/ns/sosa/Sensor> a owl:Class ;
-    rdfs:label "Sensor"@en ;
-    rdfs:subClassOf [ a owl:Restriction ;
+environment:QuantityValue-rules a owl:Class ;
+    rdfs:label "QuantityValue in this profile"@en ;
+    rdfs:comment "Any QuantityValue as described in data that follows this profile. These rules are about that data only, not about the class everywhere."@en ;
+    rdfs:subClassOf <http://qudt.org/schema/qudt/QuantityValue> ,
+        [ a owl:Restriction ;
+            owl:onProperty <http://qudt.org/schema/qudt/unit> ;
+            owl:allValuesFrom [ a owl:Class ;
+                    owl:intersectionOf (
+                            skos:Concept
+                            [ a owl:Restriction ;
+                                owl:onProperty skos:inScheme ;
+                                owl:hasValue environment:UnitList ]
+                        ) ] ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <http://qudt.org/schema/qudt/numericValue> ;
+            owl:allValuesFrom xsd:decimal ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <http://qudt.org/schema/qudt/numericValue> ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <http://qudt.org/schema/qudt/unit> ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/environment> ;
+    sh:targetClass <http://qudt.org/schema/qudt/QuantityValue> .
+
+environment:Sensor-rules a owl:Class ;
+    rdfs:label "Sensor in this profile"@en ;
+    rdfs:comment "Any Sensor as described in data that follows this profile. These rules are about that data only, not about the class everywhere."@en ;
+    rdfs:subClassOf <http://www.w3.org/ns/sosa/Sensor> ,
+        [ a owl:Restriction ;
             owl:onProperty schema:manufacturer ;
             owl:allValuesFrom xsd:string ] ,
         [ a owl:Restriction ;
@@ -135,7 +172,9 @@ skos:ConceptScheme a owl:Class .
             owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
         [ a owl:Restriction ;
             owl:onProperty schema:model ;
-            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] .
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/environment> ;
+    sh:targetClass <http://www.w3.org/ns/sosa/Sensor> .
 
 #################################################################
 ### Object properties
@@ -205,6 +244,8 @@ dcterms:provenance a owl:AnnotationProperty .
 
 dcterms:title a owl:AnnotationProperty .
 
+dcterms:type a owl:AnnotationProperty .
+
 vann:preferredNamespacePrefix a owl:AnnotationProperty .
 
 vann:preferredNamespaceUri a owl:AnnotationProperty .
@@ -212,6 +253,8 @@ vann:preferredNamespaceUri a owl:AnnotationProperty .
 skos:definition a owl:AnnotationProperty .
 
 skos:prefLabel a owl:AnnotationProperty .
+
+sh:targetClass a owl:AnnotationProperty .
 
 #################################################################
 ### Datatypes

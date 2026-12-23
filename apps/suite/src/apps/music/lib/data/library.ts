@@ -30,6 +30,7 @@ const rdfMediaTypes = new Set<string>(SUPPORTED_RDF_MEDIA_TYPES);
 export interface MusicTrack extends LibraryTrack {
   contentUrl?: string | undefined;
   lyricsUrl?: string | undefined;
+  genre?: string | undefined;
   artistId: string;
   artistIds: string[];
   loved: boolean;
@@ -141,7 +142,10 @@ export async function loadLibrary(
   }
   const base = musicRoot(root);
   const history = new URL("history/", base).href;
-  const preferences = new URL("preferences.json", base).href;
+  // Audio is only read when it plays, and Music's own settings are read by themselves.
+  const apart = new Set(
+    ["files/", "preferences.json", "smart-playlists.json"].map((name) => new URL(name, base).href),
+  );
   const limited = createConcurrentMapper(READS_AT_ONCE);
   /** A readable document and, for a container, its members being read. */
   type Branch = { url: string; doc: MusicDocument; members: Member[] };
@@ -176,7 +180,7 @@ export async function loadLibrary(
       for (const member of new Container(url, doc.dataset, DataFactory).contains) {
         if (member.termType !== "NamedNode") continue;
         const child = podScopedUrl(url, member.value, { allowRoot: false });
-        if (!child || child.startsWith(history) || child === preferences) continue;
+        if (!child || child.startsWith(history) || apart.has(child)) continue;
         members.push({ url: child, branch: started(walk(child)) });
       }
     return { url, doc, members };
@@ -232,12 +236,18 @@ export function withLiveState(
   });
 }
 
+/** Every word must appear somewhere in the text, in any order and any case. */
+export function matcher(query: string): (text: string) => boolean {
+  const words = query.toLocaleLowerCase().split(/\s+/u).filter(Boolean);
+  return (text) => {
+    const folded = text.toLocaleLowerCase();
+    return words.every((word) => folded.includes(word));
+  };
+}
 export function search(library: Library, query: string): MusicTrack[] {
-  const words = query.toLocaleLowerCase().trim().split(/\s+/u);
+  const matches = matcher(query);
   return library.tracks.filter((track) =>
-    words.every((word) =>
-      `${track.title} ${track.artist} ${track.albumTitle}`.toLocaleLowerCase().includes(word),
-    ),
+    matches(`${track.title} ${track.artist} ${track.albumTitle}`),
   );
 }
 export function sortTracks(

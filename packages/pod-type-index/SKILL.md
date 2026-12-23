@@ -56,7 +56,7 @@ first, then run this package's lint, build, typecheck, and test scripts plus the
 
 The Solid model is generated from the Concord release pinned in `codegen/concord.json` and from
 `codegen/codegen.config.json`. Change the model in Concord and pull the release with `pnpm run concord pull <release>`; never edit
-`codegen/concord/` or `codegen/shapes.ttl`.
+`codegen/concord/`, `codegen/ontology.ttl` or `codegen/shapes.ttl`.
 The runtime owns named-subject
 registration build/parse, TypeIndex typing, and pointer sets.
 Whole-document serialization uses `n3.Writer` directly with the runtime's exported

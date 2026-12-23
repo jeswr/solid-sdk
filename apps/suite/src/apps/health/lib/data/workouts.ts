@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 import {
   type GpxTrackPoint,
   haversineMetres,
@@ -29,6 +30,7 @@ export async function listWorkouts(store: HealthStore, fetch: typeof globalThis.
         elevationGain: route?.profile.some((point) => point.elevation !== null)
           ? route.elevationGain
           : null,
+        segments: route?.segments ?? null,
         routeError: detail.routeError,
       };
     }),

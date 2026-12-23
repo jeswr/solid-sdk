@@ -42,10 +42,10 @@
   },
   "release": {
     "ontology": "https://jeswr.org/ns/profiles/health",
-    "version": "0.1.0",
+    "version": "1.0.0",
     "sha256": {
-      "ontology.ttl": "4ad9b312e31e4f3db05815ee75fbbd6290d221b173814cf4b4bd1f56730dc105",
-      "ontology.shacl.ttl": "fde546c5ae97347bd593a6b1617e63a0dc35d5e0968113ae9e0f4f8e2b64d959"
+      "ontology.ttl": "40dcbbf2e8814b68915a82582245bd432298b54d86821684419ed9d396600670",
+      "ontology.shacl.ttl": "0b7c1b65584c1ac4609b3a096acf70c3cfc24439af80cfc306690400eeb4a729"
     }
   }
 }

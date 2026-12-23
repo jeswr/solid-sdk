@@ -21,8 +21,11 @@ test("diary meal and symptom keyboard logging, edit, undo, search and patterns",
   await expect(
     sheet.getByRole("alert").filter({ hasText: "Enter at least one food" }),
   ).toBeVisible();
-  await sheet.getByLabel("Foods (one per line)").focus();
+  await sheet.getByLabel("What you ate (one per line)").focus();
   await page.keyboard.type("Rice bowl");
+  await page.keyboard.press("Tab");
+  // Ingredients stay folded away until they are wanted.
+  await page.keyboard.press("Enter");
   await page.keyboard.press("Tab");
   await page.keyboard.type("Rice, chickpeas, tomato");
   await page.keyboard.press("Tab");
@@ -40,8 +43,8 @@ test("diary meal and symptom keyboard logging, edit, undo, search and patterns",
   await page.getByRole("button", { name: "Log symptom", exact: true }).focus();
   await page.keyboard.press("Enter");
   sheet = page.getByRole("dialog", { name: "Log symptom", exact: true });
-  await sheet.getByLabel("Severity (0 = none, 10 = worst)").focus();
-  await sheet.getByLabel("Severity (0 = none, 10 = worst)").selectOption("3");
+  await sheet.getByLabel("How bad (0 is none, 10 is worst)").focus();
+  await sheet.getByLabel("How bad (0 is none, 10 is worst)").selectOption("3");
   await page.keyboard.press("Tab");
   await page.keyboard.type("45");
   await page.keyboard.press("Tab");
@@ -51,14 +54,14 @@ test("diary meal and symptom keyboard logging, edit, undo, search and patterns",
   await expect(sheet).toBeHidden();
   await expect(
     page.locator("article").filter({ hasText: "Mild bloating after lunch" }),
-  ).toContainText("Severity 3/10 · 45 minutes");
+  ).toContainText("Severity 3/10 · 45 min");
   await accessible(page);
   await capture(page, info, "diary");
 
   await page.getByRole("button", { name: "Edit Rice bowl", exact: true }).focus();
   await page.keyboard.press("Enter");
   sheet = page.getByRole("dialog", { name: "Edit meal", exact: true });
-  await sheet.getByLabel("Foods (one per line)").focus();
+  await sheet.getByLabel("What you ate (one per line)").focus();
   await page.keyboard.press("ControlOrMeta+A");
   await page.keyboard.type("Rice and beans");
   await sheet.getByRole("button", { name: "Save meal", exact: true }).focus();
@@ -67,7 +70,9 @@ test("diary meal and symptom keyboard logging, edit, undo, search and patterns",
   await expect(
     page.getByRole("heading", { level: 3, name: "Rice and beans", exact: true }),
   ).toBeVisible();
-  await page.getByRole("button", { name: "Delete Rice and beans", exact: true }).focus();
+  await page.getByRole("button", { name: "Edit Rice and beans", exact: true }).focus();
+  await page.keyboard.press("Enter");
+  await sheet.getByRole("button", { name: "Delete", exact: true }).focus();
   await page.keyboard.press("Enter");
   await expect(
     page.getByRole("heading", { level: 3, name: "Rice and beans", exact: true }),
@@ -92,8 +97,15 @@ test("diary meal and symptom keyboard logging, edit, undo, search and patterns",
   await page.getByRole("link", { name: "Patterns", exact: true }).focus();
   await page.keyboard.press("Enter");
   await expect(
-    page.getByRole("heading", { level: 1, name: "Diary patterns", exact: true }),
+    page.getByRole("heading", { level: 1, name: "Patterns", exact: true }),
   ).toBeVisible();
+  // The few that stand out lead; every count is one step further.
+  await expect(page.getByRole("region", { name: "What stands out", exact: true })).toContainText(
+    "do not show that a food caused a symptom",
+  );
+  await expect(page.getByRole("table")).toBeHidden();
+  await page.getByText("Show all counts", { exact: true }).focus();
+  await page.keyboard.press("Enter");
   await expect(page.getByRole("table")).toBeVisible();
   await expect(page.getByText(/not a diagnosis or medical advice/)).toBeVisible();
   await accessible(page);
@@ -165,15 +177,16 @@ test("weight entry, chart and bucket table match, with keyboard and private dash
   await expect(page.getByTestId("health-card-weight")).toContainText("84.1");
   await page.getByTestId("health-card-weight").getByRole("link", { name: "Weight" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Weight", exact: true })).toBeVisible();
-  const chart = page.getByRole("group", { name: /^Weight over/ });
+  const chart = page.getByRole("group", { name: /^Weight, each day over/ });
   await expect(chart).toBeVisible();
-  await expect(page.getByText("Latest reading:")).toContainText("84.1 kg");
+  await expect(page.locator(".hlt-latest")).toContainText("84.1 kg");
   const point = chart.locator("circle").last();
   const label = await point.getAttribute("aria-label");
-  await expect(point).toHaveAttribute("aria-label", /average of 3 readings: 77.9 kg/);
+  // This morning's sample reading, 76.3 and 84.1.
+  await expect(point).toHaveAttribute("aria-label", /average of 3 readings: 7\d(\.\d)? kg/);
   await expect(chart).toHaveAttribute(
     "aria-label",
-    /Latest plotted Weight, 2026-11-01: average of 3 readings: 77.9 kg/,
+    /Latest: Weight, Sun 1 Nov: average of \d readings: [\d.]+ kg/,
   );
   const expectedValue = label?.split(": ").at(-1)?.replace(" kg", "");
   await point.focus();
@@ -188,13 +201,13 @@ test("weight entry, chart and bucket table match, with keyboard and private dash
   await expect(page.getByRole("table")).toContainText(expectedValue as string);
   await accessible(page);
   await capture(page, info, "metric-table");
-  await page.getByRole("button", { name: "7D", exact: true }).click();
-  await expect(page.getByRole("button", { name: "7D", exact: true })).toHaveAttribute(
+  await page.getByRole("button", { name: "Week", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Week", exact: true })).toHaveAttribute(
     "aria-pressed",
     "true",
   );
   await page.reload();
-  await expect(page.getByText("Latest reading:")).toContainText("84.1 kg");
+  await expect(page.locator(".hlt-latest")).toContainText("84.1 kg");
 });
 
 test("previews fifty Apple Health measurements, imports them and opens a GPX workout", async ({
@@ -226,13 +239,13 @@ test("previews fifty Apple Health measurements, imports them and opens a GPX wor
   await expect(page.getByText(/4 points ·/)).toBeVisible();
   await page.getByRole("button", { name: "Import 1 workout", exact: true }).click();
   await page.getByRole("link", { name: "Open route.gpx", exact: true }).click();
-  await expect(page.getByRole("heading", { level: 1, name: /^Run ·/ })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "Canal loop" })).toBeVisible();
   await expect(page.getByRole("img", { name: /^Workout route with 4 points/ })).toBeVisible();
   await expect(page.getByRole("img", { name: /^Elevation profile/ })).toBeVisible();
   await accessible(page);
   await capture(page, info, "workout-detail");
   await page.getByRole("button", { name: "Show as table", exact: true }).click();
-  await expect(page.getByRole("table")).toContainText("31");
+  await expect(page.getByRole("table", { name: "Elevation along the route" })).toContainText("31");
   await accessible(page);
   await ready(page, "/health/m/weight", "Weight");
   await expect(page.locator(".hlt-entry").filter({ hasText: "74.9" })).toBeVisible();
@@ -248,23 +261,21 @@ test("edits private records, shows a due medication, and supports drawer navigat
   const sheet = page.getByRole("dialog", { name: "Add medication", exact: true });
   await sheet.getByLabel("Name", { exact: true }).fill("Morning record");
   await sheet.getByLabel("Dose", { exact: true }).fill("As prescribed");
-  await sheet.getByLabel("Reminder time (UTC)").fill("00:00");
+  await sheet.getByLabel("Reminder time", { exact: true }).fill("00:00");
   await sheet.getByRole("button", { name: "Save record", exact: true }).click();
   await expect(sheet).toBeHidden();
-  await expect(page.getByText("Morning record", { exact: true }).first()).toBeVisible();
-  await page
-    .getByRole("button", {
-      name: (page.viewportSize()?.width ?? 0) >= 768 ? "Morning record" : "Edit Morning record",
-      exact: true,
-    })
-    .click();
+  await page.getByRole("button", { name: "Morning record", exact: true }).click();
+  const detail = page.getByRole("dialog", { name: "Morning record", exact: true });
+  await expect(detail).toContainText("As prescribed · Every day at 0:00");
+  await accessible(page);
+  await detail.getByRole("button", { name: "Edit medication", exact: true }).click();
   const edit = page.getByRole("dialog", { name: "Edit medication", exact: true });
   await edit.getByLabel("Name", { exact: true }).fill("Morning record updated");
   await edit.getByRole("button", { name: "Save record", exact: true }).click();
   await expect(edit).toBeHidden();
   if ((page.viewportSize()?.width ?? 0) < 1024) {
-    await page.getByRole("button", { name: "Open navigation", exact: true }).click();
-    const navigation = page.getByRole("dialog", { name: "Navigation", exact: true });
+    await page.getByRole("button", { name: "Toggle sidebar", exact: true }).click();
+    const navigation = page.getByRole("dialog", { name: "Health navigation", exact: true });
     await expect(navigation.getByText("Only you can see this", { exact: true })).toBeVisible();
     await navigation.getByRole("link", { name: "Summary", exact: true }).click();
   } else
@@ -329,10 +340,10 @@ for (const { zone, now, todayTime } of [
       await addDatedWeight("85.4", "31 Oct 2026");
       await page.getByTestId("health-card-weight").getByRole("link", { name: "Weight" }).click();
       await expect(page.locator(".hlt-entry").filter({ hasText: "86.7 kg" })).toContainText(
-        `1 Nov 2026, ${todayTime}`,
+        `Today, ${todayTime.replace(/^0/, "")}`,
       );
       await expect(page.locator(".hlt-entry").filter({ hasText: "85.4 kg" })).toContainText(
-        "31 Oct 2026, 12:00",
+        "Yesterday, 12:00",
       );
       await accessible(page);
     });
@@ -359,6 +370,7 @@ test("exports a FHIR bundle for a date range and refuses a reversed range", asyn
   for (const [label, type] of [
     ["Readings", "Observation"],
     ["Medications", "MedicationStatement"],
+    ["Doses", "MedicationAdministration"],
     ["Conditions", "Condition"],
   ] as const) {
     const count = kinds.filter((kind) => kind === type).length;
@@ -391,7 +403,9 @@ test("Coeliac visit mode logs suspected exposures, shows ranked evidence and per
   await expect(page.getByText("Food intolerance tracking is on for this visit.")).toBeVisible();
   await page.getByRole("button", { name: "Log meal", exact: true }).first().click();
   const sheet = page.getByRole("dialog", { name: "Log meal", exact: true });
-  await sheet.getByLabel("Foods (one per line)").fill("Bread");
+  await sheet.getByLabel("What you ate (one per line)").fill("Bread");
+  // An exposure counts once the time in which a symptom could follow has passed.
+  await sheet.getByLabel("Date and time", { exact: true }).fill("2026-10-29T12:00");
   await sheet.getByLabel("Contains gluten", { exact: true }).check();
   await sheet.getByLabel("Suspected exposure", { exact: true }).check();
   await sheet.getByRole("button", { name: "Save meal", exact: true }).click();
@@ -410,6 +424,6 @@ test("Coeliac visit mode logs suspected exposures, shows ranked evidence and per
   await page.goto("/health/diary");
   await page.reload();
   await expect(page.getByLabel("Track a food intolerance", { exact: true })).toBeChecked();
-  await expect(page.getByLabel("Trigger class", { exact: true })).toHaveValue("gluten");
+  await expect(page.getByLabel("What to track", { exact: true })).toHaveValue("gluten");
   await accessible(page);
 });

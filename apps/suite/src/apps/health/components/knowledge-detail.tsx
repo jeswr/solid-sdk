@@ -107,7 +107,7 @@ function EvidenceTimestamp({ value }: { value: string | undefined }) {
   return (
     <time dateTime={value}>
       {" · "}
-      {new Date(time).toLocaleTimeString("en-GB", {
+      {new Date(time).toLocaleTimeString(undefined, {
         hour: "2-digit",
         minute: "2-digit",
         second: "2-digit",

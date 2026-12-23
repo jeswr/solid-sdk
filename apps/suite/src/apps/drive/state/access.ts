@@ -3,7 +3,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { loadSharing, type SharingSnapshot } from "../lib/sharing/adapter";
+import { isPartialScope, loadSharing, type SharingSnapshot } from "../lib/sharing/adapter";
 import type { SharingState } from "../lib/sharing/types";
 import { useDrive } from "./drive-context";
 import { useResourceVersion } from "./resource";
@@ -24,8 +24,15 @@ export function accessSummary(
   return snapshot.contentsDiffer ? "Access unknown" : sharingSummary(snapshot.state, webId);
 }
 
+export interface ItemAccess {
+  readonly label: string;
+  /** Everyone but the account who was given access by name; empty when that isn't known. */
+  readonly people: SharingState["people"];
+}
+const UNKNOWN: ItemAccess = { label: "Access unknown", people: [] };
+
 /** Recheck effective access on selection or invalidation, hiding superseded results. */
-export function useAccessLabel(url: string | undefined): string {
+export function useItemAccess(url: string | undefined): ItemAccess {
   const {
     session: { fetch: http, storageUrl, webId },
   } = useDrive();
@@ -36,7 +43,7 @@ export function useAccessLabel(url: string | undefined): string {
     storageUrl: string;
     webId: string;
     version: number;
-    label: string;
+    access: ItemAccess;
   }>();
   useEffect(() => {
     if (!url) return;
@@ -50,11 +57,20 @@ export function useAccessLabel(url: string | undefined): string {
             storageUrl,
             webId,
             version,
-            label: accessSummary(snapshot, webId),
+            access: {
+              label: accessSummary(snapshot, webId),
+              people: snapshot.contentsDiffer
+                ? []
+                : snapshot.state.people.filter((person) => person.webId !== webId),
+            },
           });
       })
-      .catch(() => {
-        if (live) setResult({ url, http, storageUrl, webId, version, label: "Access unknown" });
+      .catch((error: unknown) => {
+        // A folder that shares its contents but not itself is shared, though not in one word.
+        const access = isPartialScope(error)
+          ? { ...UNKNOWN, label: "Its files and folders are shared in different ways" }
+          : UNKNOWN;
+        if (live) setResult({ url, http, storageUrl, webId, version, access });
       });
     return () => {
       live = false;
@@ -66,6 +82,10 @@ export function useAccessLabel(url: string | undefined): string {
     result.storageUrl === storageUrl &&
     result.webId === webId &&
     result.version === version
-    ? result.label
-    : "Access unknown";
+    ? result.access
+    : UNKNOWN;
+}
+
+export function useAccessLabel(url: string | undefined): string {
+  return useItemAccess(url).label;
 }

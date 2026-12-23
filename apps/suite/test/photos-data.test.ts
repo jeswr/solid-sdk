@@ -1,7 +1,7 @@
 // AUTHORED-BY Codex GPT-6
+import { statSync } from "node:fs";
 import { DataFactory, Store } from "n3";
 import { describe, expect, it } from "vitest";
-import { scenes } from "../src/apps/photos/demo/images";
 import { ensureSample } from "../src/apps/photos/demo/sample";
 import {
   changeMembers,
@@ -13,18 +13,14 @@ import {
   saveAlbum,
 } from "../src/apps/photos/lib/data/albums";
 import { preferenceStore, setFavourites } from "../src/apps/photos/lib/data/favourites";
-import {
-  dayGroups,
-  listLibrary,
-  saveKeywords,
-  searchPhotos,
-} from "../src/apps/photos/lib/data/library";
+import { dayGroups, listLibrary, savePhotoChanges } from "../src/apps/photos/lib/data/library";
+import { searchPhotos } from "../src/apps/photos/lib/data/search";
 import { children, collect, requireEtag, statusOf } from "../src/apps/photos/lib/data/shared";
 import { photoDataStorage } from "../src/apps/photos/lib/data/storage";
 import {
-  emptyTrash,
   listTrash,
   purgePhoto,
+  purgePhotos,
   restorePhoto,
   trashPhoto,
 } from "../src/apps/photos/lib/data/trash";
@@ -37,8 +33,10 @@ import {
   PhotographDoc,
   photoStorage,
 } from "../src/apps/photos/lib/model";
+import { assetOf, type DemoAsset } from "../src/lib/demo-pod/assets";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import type { PodSession } from "../src/lib/session/pod-session";
+import { scenes } from "./photos-scenes";
 
 /** These tests exercise storage, not owner-only policy: every destination passes. */
 const ownerOnly = async () => true;
@@ -131,28 +129,32 @@ describe("Photos library and shared reads", () => {
     expect(library.items).toHaveLength(4);
     const imported = library.items.find((item) => item.ref === `${url}#it`);
     if (!imported) throw new Error("Missing connector photo");
-    await expect(saveKeywords(io, imported, ["keep others"])).rejects.toThrow("read-only");
+    await expect(savePhotoChanges(io, imported, { keywords: ["keep others"] })).rejects.toThrow(
+      "read-only",
+    );
     expect(library.failures).toHaveLength(1);
     expect(library.groups.map((group) => group.key)).toEqual(["2026-10-29", "undated"]);
-    expect(library.groups[0]?.monthLabel).toBe("October 2026");
-    expect(library.groups[1]?.monthLabel).toBe("Undated");
     const album = { ...(await createAlbum(io, "Ghent trip", NOW)), members: [`${url}#it`] };
     expect(searchPhotos(library.items, [album], "October water")).toHaveLength(1);
     expect(searchPhotos(library.items, [album], "2026-10")).toHaveLength(2);
     expect(searchPhotos(library.items, [album], "Ghent trip")).toHaveLength(1);
     expect(searchPhotos(library.items, [], "undated")).toHaveLength(2);
-    expect(searchPhotos(library.items, [], "")).toHaveLength(4);
+    expect(searchPhotos(library.items, [], "")).toEqual([]);
     expect(searchPhotos(library.items, [], "missing")).toEqual([]);
     const own = library.items.find((item) => item.name === "one.png");
     expect(own).toBeDefined();
     if (!own) throw new Error("Missing own photo");
-    await saveKeywords(io, own, ["new", "new"]);
+    await savePhotoChanges(io, own, { keywords: ["new", "new"] });
     expect((await io.loadPhoto(own.url)).photo?.keywords).toEqual(["new"]);
-    await expect(saveKeywords(io, own, ["stale"])).rejects.toMatchObject({ status: 412 });
-    await expect(saveKeywords(io, { ...own, ref: `${url}#other` }, [])).rejects.toThrow(
-      "read-only",
+    await expect(savePhotoChanges(io, own, { keywords: ["stale"] })).rejects.toMatchObject({
+      status: 412,
+    });
+    await expect(
+      savePhotoChanges(io, { ...own, ref: `${url}#other` }, { keywords: [] }),
+    ).rejects.toThrow("read-only");
+    await expect(savePhotoChanges(io, { ...own, etag: null }, { keywords: [] })).rejects.toThrow(
+      "ETag",
     );
-    await expect(saveKeywords(io, { ...own, etag: null }, [])).rejects.toThrow("ETag");
     failures.set(`GET ${io.root}items/`, 403);
     await expect(listLibrary(io)).rejects.toMatchObject({ status: 403 });
   });
@@ -160,7 +162,7 @@ describe("Photos library and shared reads", () => {
     const { io, fetch } = setup();
     let active = 0;
     let max = 0;
-    const urls = Array.from({ length: 20 }, (_, index) => `${index}`);
+    const urls = Array.from({ length: 50 }, (_, index) => `${index}`);
     const values = await collect(urls, async (value) => {
       active++;
       max = Math.max(max, active);
@@ -169,7 +171,7 @@ describe("Photos library and shared reads", () => {
       if (value === "7") throw new Error("Bad item");
       return [value];
     });
-    expect(max).toBe(12);
+    expect(max).toBe(32);
     expect(values.items).toEqual(urls.filter((value) => value !== "7"));
     expect(values.failures[0]?.url).toBe("7");
     expect(await collect([], async () => [])).toEqual({ items: [], failures: [] });
@@ -353,7 +355,7 @@ describe("Photos trash adapter", () => {
       { create: true },
     );
     await io.write(`${io.root}.trash/malformed.ttl`, new Store(), { create: true });
-    const emptied = await emptyTrash(io);
+    const emptied = await purgePhotos(io, await io.list(`${io.root}.trash/`));
     expect(emptied.purged).toHaveLength(1);
     expect(emptied.failures).toHaveLength(2);
     expect((await io.loadPhotos(url)).photos).toEqual([]);
@@ -495,19 +497,33 @@ it("seeds a small realistic demo through the adapters once and preserves a user'
   };
   await Promise.all([ensureSample(session), ensureSample(session)]);
   const library = await listLibrary(io);
-  expect(library.items).toHaveLength(13);
+  expect(library.items).toHaveLength(30);
   expect(library.items.find((item) => item.kind === "video")).toMatchObject({
-    name: "Lake breeze",
-    durationSeconds: 62.5,
+    name: "Evening at the harbour",
+    durationSeconds: 8,
   });
   expect((await listAlbums(io)).items.map((album) => album.name).sort()).toEqual([
     "Garden",
     "Ghent trip",
+    "Harbour",
   ]);
-  expect((await preferenceStore(fetch, ROOT, ownerOnly).read()).favourites).toHaveLength(2);
+  expect((await preferenceStore(fetch, ROOT, ownerOnly).read()).favourites).toHaveLength(3);
   expect(library.items.some((item) => item.exif.location)).toBe(true);
   await ensureSample({ ...session });
-  expect((await listLibrary(io)).items).toHaveLength(13);
+  expect((await listLibrary(io)).items).toHaveLength(30);
+  // Every file is a shipped one with its true size, kept outside the saved pod.
+  for (const { contentUrl, thumbnailUrl } of library.items)
+    for (const url of [contentUrl, thumbnailUrl as string]) {
+      const body = pod.snapshot().resources.find(([key]) => key === url)?.[1].body;
+      const asset = assetOf(body as Uint8Array) as DemoAsset;
+      expect(statSync(`public${asset.path}`).size).toBe(asset.size);
+    }
+  expect(
+    library.items.every(
+      ({ exif }) =>
+        (exif.dateTimeOriginal ?? "") <= new Date(Date.now() + 86_400_000).toISOString(),
+    ),
+  ).toBe(true);
   const total = pod
     .snapshot()
     .resources.reduce((sum, [, resource]) => sum + resource.body.byteLength, 0);

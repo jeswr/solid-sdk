@@ -22,6 +22,8 @@ const ALLOWED: Record<string, Partial<typeof BUDGET>> = {
   places: { requests: 200 },
   // Permissions reads the access rules of every item in the pod before it reports on them.
   permissions: { chain: 90, requests: 1500 },
+  // Insights shows moods too, and a journal is one file an entry, each read and checked for privacy.
+  insights: { requests: 200 },
 };
 
 // The demo that a visitor sees, with its story: more data than the other specs' plain demo.

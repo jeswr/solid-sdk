@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import { toast, type UploadItem } from "@jeswr/suite-ui";
 import {
@@ -11,12 +12,12 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
 import type { PodSession } from "@/lib/session/pod-session";
-import { groupDirectory } from "../../../shell/groups/client";
-import { ensureSample } from "../demo/sample";
 import { browserEncoder, LocationStripError } from "../lib/browser/encoder";
-import { shareAddedPhotos } from "../lib/data/album-groups";
+import { clearMediaCaches, mediaCache } from "../lib/browser/media-cache";
+import { sharedWith } from "../lib/data/access";
 import {
   changeMembers,
   createAlbum,
@@ -25,7 +26,13 @@ import {
   type StoredAlbum,
 } from "../lib/data/albums";
 import { preferenceStore, setFavourites } from "../lib/data/favourites";
-import { createKeywordWriter, type LibraryPhoto, listLibrary } from "../lib/data/library";
+import {
+  changePhoto,
+  createPhotoWriter,
+  type LibraryPhoto,
+  listLibrary,
+  type PhotoChanges,
+} from "../lib/data/library";
 import {
   destinationConfirmer,
   destinationGuard,
@@ -41,18 +48,20 @@ import {
   type TakeoutImportResult,
   takeoutFailure,
 } from "../lib/data/takeout-import";
+import { limitedFetch } from "../lib/data/time-limit";
 import {
-  emptyTrash,
   listTrash,
-  purgePhoto,
+  purgePhotos,
   restorePhoto,
   resumeTrash,
   type TrashedPhoto,
   trashPhoto,
 } from "../lib/data/trash";
 import { type UploadResult, uploadFiles } from "../lib/data/upload";
-import { type CaptureMetadata, PrivateDestinationError } from "../lib/model";
+import { quarterTurn } from "../lib/library/turn";
+import { type CaptureMetadata, PrivateDestinationError, thumbnailPlan } from "../lib/model";
 import { VideoLocationError } from "../lib/model/mp4";
+import { accessRunner } from "./access-runner";
 
 interface Snapshot {
   photos: LibraryPhoto[];
@@ -71,7 +80,12 @@ const empty: Snapshot = {
   warnings: 0,
   albumFailures: [],
 };
+/** How long restoring photos waits for changes to who can open them. */
+const CLOSING_WAIT_MS = 3_000;
 const Context = createContext<ReturnType<typeof usePhotosState> | null>(null);
+
+const deletedMessage = (photos: readonly Pick<LibraryPhoto, "name">[]) =>
+  photos.length === 1 ? `Deleted “${photos[0]?.name}”` : `Deleted ${photos.length} photos`;
 
 function usePhotosState(session: PodSession) {
   // One upload per file: reuse a recent positive owner-only result instead of re-walking all
@@ -96,13 +110,29 @@ function usePhotosState(session: PodSession) {
     () => preferenceStore(session.fetch, session.storageUrl, verifyDestination, verifyNewDocument),
     [session, verifyDestination, verifyNewDocument],
   );
-  const writeKeywords = useMemo(() => createKeywordWriter(io), [io]);
+  const writePhoto = useMemo(() => createPhotoWriter(io), [io]);
   const writeAlbum = useMemo(() => createAlbumWriter(io), [io]);
   const trashOperations = useRef(new Map<string, string>());
   const [snapshot, setSnapshot] = useState<Snapshot>(empty);
   const [status, setStatus] = useState<"loading" | "ready" | "empty" | "error">("loading");
   const [saving, setSaving] = useState(false);
   const [announcement, announce] = useState("");
+  /** Changes to who can open photos; they go on when this page closes. */
+  const access = useMemo(() => accessRunner(session), [session]);
+  useEffect(() => {
+    // These requests have a time limit: one that is never answered would hold up all later changes.
+    const limited = { ...session, fetch: limitedFetch(session.fetch) };
+    return access.attach({
+      session: limited,
+      io: photoDataStorage(limited.fetch, session.storageUrl, {
+        verifyDestination,
+        verifyNewDocument,
+      }),
+    });
+  }, [access, session, verifyDestination, verifyNewDocument]);
+  const accessProgress = useSyncExternalStore(access.subscribe, access.progress, access.progress);
+  /** Whether the library was read at least once. */
+  const loaded = useRef(false);
   const baseline = useRef(empty);
   const pending = useRef<{ id: number; patch: Patch }[]>([]);
   /** Takeout imports in progress; they refresh the library once, at their end. */
@@ -123,6 +153,7 @@ function usePhotosState(session: PodSession) {
     if (alive.current)
       setSnapshot(pending.current.reduce((value, item) => item.patch(value), baseline.current));
   }, []);
+  const refreshAgain = useRef<() => Promise<void>>(async () => {});
   const refresh = useCallback(async () => {
     if (pending.current.length) return;
     const request = ++generation.current;
@@ -142,21 +173,35 @@ function usePhotosState(session: PodSession) {
         warnings: library.failures.length + albums.failures.length + trash.failures.length,
         albumFailures: albums.failures,
       };
+      loaded.current = true;
       redraw();
       setStatus(library.items.length ? "ready" : "empty");
     } catch {
-      if (alive.current && request === generation.current) {
+      if (!alive.current || request !== generation.current) return;
+      // What was read before is still worth showing, and a photo may be open.
+      if (loaded.current)
+        toast.error("Couldn't refresh your photos. You're seeing them as they were.", {
+          id: "photos-refresh",
+          action: { label: "Try again", onClick: () => void refreshAgain.current() },
+        });
+      else {
         baseline.current = empty;
         redraw();
         setStatus("error");
       }
     }
   }, [io, preferences, redraw]);
+  refreshAgain.current = refresh;
   useEffect(() => {
     alive.current = true;
     let timer: ReturnType<typeof setTimeout>;
     let live = true;
-    void ensureSample(session).then(
+    // The sample library is downloaded only for the demo.
+    const ready =
+      session.mode === "demo"
+        ? import("../demo/sample").then(({ ensureSample }) => ensureSample(session))
+        : Promise.resolve();
+    void ready.then(
       () => {
         if (live) return refresh();
       },
@@ -176,8 +221,11 @@ function usePhotosState(session: PodSession) {
       ++generation.current;
       clearTimeout(timer);
       unsubscribe();
+      // Other people's pictures too: none outlives the visit, nor the account's sign-out.
+      clearMediaCaches();
     };
   }, [session, io, refresh]);
+  /** Shows a change at once and saves it in its turn. */
   const run = useCallback(
     (patch: Patch, work: () => Promise<Patch>): Promise<boolean> => {
       const id = ++sequence.current;
@@ -186,7 +234,7 @@ function usePhotosState(session: PodSession) {
       redraw();
       setSaving(true);
       let succeeded = false;
-      const next = queue.current.then(async () => {
+      const save = async () => {
         try {
           const confirmed = await work();
           baseline.current = confirmed(baseline.current);
@@ -208,30 +256,11 @@ function usePhotosState(session: PodSession) {
             if (!importing.current) await refresh();
           }
         }
-      });
-      queue.current = next;
-      return next.then(() => succeeded);
+      };
+      queue.current = queue.current.then(save);
+      return queue.current.then(() => succeeded);
     },
     [redraw, refresh],
-  );
-  /** Groups the album is shared with get Viewer access to the photos added to it. */
-  const shareWithAlbumGroups = useCallback(
-    async (album: string, refs: string[]) => {
-      let directory: Awaited<ReturnType<typeof groupDirectory>>;
-      try {
-        directory = await groupDirectory(session);
-      } catch {
-        return; // Group sharing is WAC-only; elsewhere no group can hold the album.
-      }
-      try {
-        await shareAddedPhotos(directory, io, album, refs);
-      } catch {
-        toast.warning(
-          "Photos added. Groups sharing this album may not see them yet; add them again to retry.",
-        );
-      }
-    },
-    [session, io],
   );
   const editAlbum = useCallback(
     (url: string, transform: (album: StoredAlbum) => StoredAlbum, message = "Album saved") => {
@@ -243,12 +272,27 @@ function usePhotosState(session: PodSession) {
         // Only refs THIS edit's transform added: members someone else (e.g. a group Editor)
         // wrote to the album in the meantime must never be extended to the album's groups.
         let added: string[] = [];
-        const saved = await writeAlbum.edit(url, (fresh) => {
-          const changed = transform(fresh);
-          added = changed.members.filter((member) => !fresh.members.includes(member));
-          return changed;
-        });
-        if (added.length) await shareWithAlbumGroups(url, added);
+        // Photos taken out are closed to the album's people. Who they are is read first: if it
+        // can't be, the photos stay in the album rather than open to people it no longer shows.
+        const shown = baseline.current.albums.find((album) => album.url === url);
+        const kept = new Set(shown && transform(shown).members);
+        const leaving = shown?.members.filter((member) => !kept.has(member)) ?? [];
+        const who = leaving.length ? await sharedWith(session, url) : [];
+        const closing = who.length
+          ? access.prepare({ op: "close", target: url, refs: leaving, who })
+          : undefined;
+        let saved: StoredAlbum;
+        try {
+          saved = await writeAlbum.edit(url, (fresh) => {
+            const changed = transform(fresh);
+            added = changed.members.filter((member) => !fresh.members.includes(member));
+            return changed;
+          });
+        } finally {
+          void closing?.run();
+        }
+        // The people and groups who can open the album can open the photos added to it.
+        if (added.length) void access.add({ op: "open", target: url, refs: added });
         announce(message);
         return (state) => ({
           ...state,
@@ -256,27 +300,28 @@ function usePhotosState(session: PodSession) {
         });
       });
     },
-    [writeAlbum, run, shareWithAlbumGroups],
+    [writeAlbum, run, access, session],
   );
+  /** Resolves with the new album's address, or undefined when it wasn't saved. */
   const newAlbum = useCallback(
-    (name: string, refs: string[] = []) => {
+    async (name: string, refs: string[] = []): Promise<string | undefined> => {
       const temporary: StoredAlbum = {
         name,
         url: `${io.root}albums/pending-${crypto.randomUUID()}.ttl`,
         etag: null,
         members: refs,
       };
-      return run(
+      let url: string | undefined;
+      const ok = await run(
         (s) => ({ ...s, albums: [...s.albums, temporary] }),
         async () => {
           const created = await createAlbum(io, name, new Date().toISOString(), refs);
-          const patch: Patch = (s) => ({
-            ...s,
-            albums: [...s.albums, { ...created, members: refs }],
-          });
-          return patch;
+          url = created.url;
+          announce(`${name} created`);
+          return (s) => ({ ...s, albums: [...s.albums, { ...created, members: refs }] });
         },
       );
+      return ok ? url : undefined;
     },
     [io, run],
   );
@@ -287,11 +332,33 @@ function usePhotosState(session: PodSession) {
         albums: s.albums.filter((value) => value.url !== album.url),
       });
       return run(patch, async () => {
-        await writeAlbum.remove(album);
+        const who = await sharedWith(session, album.url);
+        const closing = who.length
+          ? access.prepare({ op: "close", target: album.url, refs: album.members, who })
+          : undefined;
+        try {
+          await writeAlbum.remove(album);
+        } finally {
+          void closing?.run();
+        }
         return patch;
       });
     },
-    [writeAlbum, run],
+    [writeAlbum, run, access, session],
+  );
+  /** Undoes the deletion of an album. Who it was shared with is not brought back. */
+  const restoreAlbum = useCallback(
+    (album: StoredAlbum) => {
+      const { url, etag: _, ...rest } = album;
+      const patch =
+        (etag: string | null): Patch =>
+        (s) => ({ ...s, albums: [...s.albums, { ...album, etag }] });
+      return run(patch(null), async () => {
+        await io.ensureContainers(["", "albums/"]);
+        return patch((await io.saveAlbum(url, rest, { create: true })).etag);
+      });
+    },
+    [io, run],
   );
   const favourite = useCallback(
     (refs: string[], enabled: boolean) => {
@@ -309,22 +376,39 @@ function usePhotosState(session: PodSession) {
     },
     [io, preferences, run],
   );
+  /** `refs`: the photos, when they left the library too recently to be among the trash shown. */
   const restore = useCallback(
-    (urls: string[]) => {
+    (urls: string[], refs?: readonly string[]) => {
       const patch: Patch = (s) => ({
         ...s,
         trash: s.trash.filter((item) => !urls.includes(item.url)),
       });
+      const returning = new Set(
+        refs ??
+          baseline.current.trash
+            .filter((item) => urls.includes(item.url))
+            .map(({ record }) => `${record.originalUrl}#it`),
+      );
       return run(patch, async () => {
-        for (const url of urls) {
-          const outcome = await restorePhoto(io, url);
-          if (!outcome.ok) throw outcome.error;
+        // A photo should come back only once its files are private again, so that none is shared
+        // unsaid. If that takes too long it comes back open to the same people as before. The wait
+        // is part of the save, so that emptying the trash can't overtake it.
+        await access.settled(returning, CLOSING_WAIT_MS);
+        const restored: string[] = [];
+        try {
+          for (const url of urls) {
+            const outcome = await restorePhoto(io, url);
+            if (!outcome.ok) throw outcome.error;
+            restored.push(`${outcome.value}#it`);
+          }
+        } finally {
+          if (restored.length) void access.add({ op: "unseal", refs: restored });
         }
         announce(`${urls.length} photo${urls.length === 1 ? "" : "s"} restored`);
         return patch;
       });
     },
-    [io, run],
+    [io, run, access],
   );
   const moveToTrash = useCallback(
     (photos: LibraryPhoto[]) => {
@@ -338,6 +422,10 @@ function usePhotosState(session: PodSession) {
         const urls: string[] = [];
         const moved = new Set<string>();
         const failures: unknown[] = [];
+        const sealing = access.prepare({
+          op: "seal",
+          refs: photos.filter(({ readOnly }) => !readOnly).map(({ ref }) => ref),
+        });
         for (const photo of photos) {
           if (photo.readOnly) {
             failures.push(new Error("Imported photos are read-only"));
@@ -373,10 +461,14 @@ function usePhotosState(session: PodSession) {
           urls.push(outcome.value);
           moved.add(photo.ref);
         }
+        // Nobody else may open a deleted photo. Also after a failure: the move may have gone
+        // through although its answer was lost. A photo still in the library is left as it was.
+        if (photos.some(({ readOnly }) => !readOnly)) void sealing.run();
+        else sealing.cancel();
         complete = failures.length === 0;
         if (failures.length)
           toast.error(
-            `${failures.length} photo${failures.length === 1 ? "" : "s"} couldn't be moved to trash. ${
+            `${failures.length} photo${failures.length === 1 ? "" : "s"} couldn't be deleted. ${
               failures.some((error) => statusOf(error) === 412)
                 ? "An item changed elsewhere. Your photos have been refreshed."
                 : "Please try again."
@@ -384,81 +476,120 @@ function usePhotosState(session: PodSession) {
           );
         if (urls.length)
           toast(
-            complete
-              ? "Moved to trash"
-              : `Moved ${urls.length} of ${photos.length} photos to trash`,
+            complete ? deletedMessage(photos) : `Deleted ${urls.length} of ${photos.length} photos`,
             {
               duration: 10000,
               action: {
                 label: "Undo",
-                onClick: () => restore(urls),
+                onClick: () => restore(urls, [...moved]),
               },
             },
           );
         return (s) => ({ ...s, photos: s.photos.filter((photo) => !moved.has(photo.ref)) });
       }).then((ok) => ok && complete);
     },
-    [io, run, session.webId, restore],
+    [io, run, access, session.webId, restore],
   );
   const purge = useCallback(
-    (urls?: string[]) => {
+    (urls: string[]) => {
       const patch: Patch = (s) => ({
         ...s,
-        trash: s.trash.filter(
-          (item) => item.status === "needs-recovery" || (urls && !urls.includes(item.url)),
-        ),
+        trash: s.trash.filter((item) => !urls.includes(item.url)),
       });
       return run(patch, async () => {
-        if (!urls) {
-          const result = await emptyTrash(io);
-          if (result.failures.length) throw result.failures[0]?.error;
-        } else
-          for (const url of urls) {
-            const result = await purgePhoto(io, url);
-            if (!result.ok) throw result.error;
-          }
+        const { purged, failures } = await purgePhotos(io, urls);
+        access.dropSealed(
+          baseline.current.trash
+            .filter((item) => purged.includes(item.url))
+            .map(({ record }) => `${record.originalUrl}#it`),
+        );
+        if (failures.length) throw failures[0]?.error;
         announce("Photos permanently deleted");
         return patch;
       });
     },
-    [io, run],
+    [io, run, access],
   );
   const resume = useCallback(
     (urls: string[]) =>
       run(
         (s) => s,
         async () => {
-          for (const url of urls) {
-            const outcome = await resumeTrash(io, url);
-            if (!outcome.ok) throw outcome.error;
+          const moved = baseline.current.trash.filter((item) => urls.includes(item.url));
+          const sealing = access.prepare({
+            op: "seal",
+            refs: moved.map(({ record }) => `${record.originalUrl}#it`),
+          });
+          try {
+            for (const url of urls) {
+              const outcome = await resumeTrash(io, url);
+              if (!outcome.ok) throw outcome.error;
+            }
+          } finally {
+            void sealing.run();
           }
-          announce("Move to trash completed");
-          toast("Moved to trash", {
+          const message = deletedMessage(moved.map(({ photo }) => photo));
+          announce(message);
+          toast(message, {
             duration: 10000,
             action: { label: "Undo", onClick: () => restore(urls) },
           });
           return (s) => s;
         },
       ),
-    [io, run, restore],
+    [io, run, access, restore],
   );
-  const keywords = useCallback(
-    (photo: LibraryPhoto, value: string[]) => {
+  /** Save a caption, keywords or details; the photo's own file never changes. */
+  const editPhoto = useCallback(
+    (photo: LibraryPhoto, changes: PhotoChanges, after?: () => Promise<void>) => {
       const patch: Patch = (s) => ({
         ...s,
         photos: s.photos.map((item) =>
-          item.ref === photo.ref ? { ...item, keywords: value } : item,
+          item.ref === photo.ref ? changePhoto(item, changes) : item,
         ),
       });
       return run(patch, async () => {
-        const saved = await writeKeywords(photo, value);
+        const saved = await writePhoto(photo, changes);
+        await after?.();
         return (s) => ({
           ...s,
           photos: s.photos.map((item) => (item.ref === saved.ref ? saved : item)),
         });
       });
     },
-    [writeKeywords, run],
+    [writePhoto, run],
+  );
+  /**
+   * Turn a photo a quarter to the right. Only how it is shown is saved, with a new thumbnail:
+   * the original file keeps every byte, so turning it back loses nothing.
+   */
+  const rotate = useCallback(
+    async (photo: LibraryPhoto) => {
+      const orientation = quarterTurn(photo.exif.orientation ?? 1);
+      const { pixelWidth, pixelHeight } = photo.exif;
+      return editPhoto(photo, { exif: { ...photo.exif, orientation } }, async () => {
+        const { thumbnailUrl } = photo;
+        if (!thumbnailUrl || !pixelWidth || !pixelHeight) return;
+        try {
+          const image = mediaCache(session).use(photo.contentUrl);
+          try {
+            const { src } = await image.ready;
+            const original = await (await fetch(src)).blob();
+            const thumbnail = await browserEncoder.thumbnail(
+              original,
+              thumbnailPlan(pixelWidth, pixelHeight, orientation),
+            );
+            await io.replaceThumbnail(thumbnailUrl, thumbnail);
+          } finally {
+            image.release();
+          }
+        } catch {
+          toast.warning("The photo was turned, but its small preview wasn't updated.");
+        }
+        mediaCache(session).forget(thumbnailUrl);
+      });
+    },
+    [editPhoto, io, session],
   );
   /** Resolves with the saved photo's document URL, or undefined when it didn't save. */
   const startUpload = useCallback(
@@ -625,7 +756,7 @@ function usePhotosState(session: PodSession) {
               (current) => changeMembers(current, refs, true),
               `Added photos to ${title}`,
             ),
-          createAlbum: (title, refs) => newAlbum(title, refs),
+          createAlbum: async (title, refs) => Boolean(await newAlbum(title, refs)),
           ...progress,
         });
       } finally {
@@ -640,7 +771,7 @@ function usePhotosState(session: PodSession) {
     // can be cancelled; active files finish and remain visible in the library.
     const item = uploads.find((value) => value.id === id);
     if (item?.status === "uploading") {
-      toast("This photo is already saving. You can move it to trash after upload.");
+      toast("This photo is already saving. You can delete it after the upload.");
       return;
     }
     cancelled.current.add(id);
@@ -669,12 +800,16 @@ function usePhotosState(session: PodSession) {
     newAlbum,
     editAlbum,
     removeAlbum,
+    restoreAlbum,
     favourite,
     moveToTrash,
     restore,
     resume,
     purge,
-    keywords,
+    editPhoto,
+    rotate,
+    access,
+    accessProgress,
     uploads,
     upload,
     importTakeout,

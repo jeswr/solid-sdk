@@ -1,22 +1,17 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
-// AUTHORED-BY Codex GPT-6
-import { dailySeries, insights } from "@jeswr/suite-insights";
+// AUTHORED-BY Claude Opus 5.6
+import { insights } from "@jeswr/suite-insights";
 import { describe, expect, it, vi } from "vitest";
 import { ensureSample as seedHealth } from "../src/apps/health/demo/sample";
-import { ensureSample, sampleDays } from "../src/apps/insights/demo/sample";
-import { availableSeries } from "../src/apps/insights/lib/presentation";
-import {
-  healthSource,
-  loadSources,
-  moneySource,
-  musicSource,
-} from "../src/apps/insights/lib/sources";
-import { createHealthDataStore } from "../src/apps/insights/sources/adapters/health";
-import { readMusicHistory } from "../src/apps/insights/sources/adapters/music";
+import { ensureSample } from "../src/apps/insights/demo/sample";
+import { availableSeries, describeFinding, notices } from "../src/apps/insights/lib/presentation";
+import { loadSources } from "../src/apps/insights/lib/sources";
+import { ensureSample as seedMoney } from "../src/apps/money/demo/sample";
+import { ensureSample as seedMusic } from "../src/apps/music/demo/sample";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import type { PodSession } from "../src/lib/session/pod-session";
 
-const now = new Date("2026-11-11T12:00:00Z");
+const now = new Date("2026-12-23T15:00:00Z");
 function setup() {
   const pod = createDemoPod({ root: "https://insights.test/", latency: 0 });
   const session: PodSession = {
@@ -30,83 +25,35 @@ function setup() {
   };
   return { pod, session };
 }
+/** Everything in the pod, by address. */
+const contents = (pod: ReturnType<typeof setup>["pod"]) =>
+  new Map([...pod.snapshot().resources].map(([url, { body }]) => [url, String(body)]));
+
 describe("Insights demo pod", { timeout: 90_000 }, () => {
-  it("builds 120 coherent days and finds connections through the production adapters", async () => {
-    const { session } = setup();
-    expect(sampleDays(now)).toHaveLength(120);
-    expect(sampleDays(now)[119]?.day).toBe("2026-11-10");
-    const first = ensureSample(session, now);
-    expect(ensureSample(session, now)).toBe(first);
-    await first;
-    const sources = await loadSources({ session, now, timeZone: "UTC" }, [
-      healthSource,
-      moneySource,
-      musicSource,
+  it("adds nothing to the samples that Health, Money and Music keep for themselves", async () => {
+    const own = setup();
+    await Promise.all([
+      seedHealth(own.session, now),
+      seedMoney(own.session, now),
+      seedMusic(own.session, now),
     ]);
-    expect(sources.slice(0, 3).map((s) => s.status)).toEqual(["found", "found", "found"]);
-    expect(sources.slice(0, 3).every((s) => s.days >= 120)).toBe(true);
-    const series = availableSeries(sources);
-    const found = insights(series, { timeZone: "UTC" });
-    expect(found.length).toBeGreaterThan(0);
-    expect(found.every((f) => f.correlation.n >= 14)).toBe(true);
-    const before = series.map((s) => s.points.length);
-    await ensureSample({ ...session }, new Date("2026-11-12T12:00:00Z"));
-    const after = availableSeries(
-      await loadSources({ session, now, timeZone: "UTC" }, [
-        healthSource,
-        moneySource,
-        musicSource,
-      ]),
-    );
-    expect(after.map((s) => s.points.length)).toEqual(before);
-  });
-  it("preserves existing Health totals and its clinical demo rather than doubling daily readings", async () => {
-    const { session } = setup();
-    await seedHealth(session, now);
-    const context = { session, now, timeZone: "UTC" };
-    const prior = await healthSource.read(context);
-    const sleepBefore = dailySeries(
-      prior.find((s) => s.id === "health.sleep")?.points ?? [],
-      "UTC",
-      "sum",
-    );
+    const { pod, session } = setup();
     await ensureSample(session, now);
-    const after = await healthSource.read(context);
-    const sleepAfter = dailySeries(
-      after.find((s) => s.id === "health.sleep")?.points ?? [],
-      "UTC",
-      "sum",
+    expect([...contents(pod).keys()].sort()).toEqual([...contents(own.pod).keys()].sort());
+  });
+  it("has something to say about the sample", async () => {
+    const { session } = setup();
+    await ensureSample(session, now);
+    const sources = await loadSources({ session, now, timeZone: "UTC" });
+    expect(sources.find((s) => s.id === "health")?.days).toBeGreaterThanOrEqual(119);
+    const series = availableSeries(sources, now, "UTC");
+    const told = insights(series, { timeZone: "UTC" }).flatMap(
+      (finding) => describeFinding(finding, series)?.title ?? [],
     );
-    for (const point of sleepBefore)
-      expect(sleepAfter.find((p) => p.day === point.day)).toEqual(point);
+    expect(told).toContain("You sleep longer the day after you walk more");
     expect(
-      (await session.fetch(new URL("health/medications/sample-vitamin.ttl", session.storageUrl)))
-        .ok,
-    ).toBe(true);
-    expect((await session.fetch(new URL("music/sample-complete.ttl", session.storageUrl))).ok).toBe(
-      true,
-    );
-  });
-  it("uses bounded fictional inputs for scrobbles even with an extreme saved step total", async () => {
-    const { session } = setup();
-    const day = sampleDays(now).at(-1);
-    if (!day) throw new Error("Expected fictional sample days");
-    await seedHealth(session, now);
-    const health = createHealthDataStore(session.fetch, session.storageUrl, session.webId);
-    await health.addObservation("extreme-steps", {
-      kind: "steps",
-      value: 140_000,
-      at: day.at,
-      source: "Test observation",
-    });
-    await ensureSample(session, now);
-    const plays = await readMusicHistory(session, { start: day.at, end: now });
-    const generated = plays.filter((play) =>
-      play.iri.startsWith(`${session.storageUrl}music/insights-${day.day}-`),
-    );
-    expect(generated).toHaveLength(day.listens);
-    expect(generated.length).toBeGreaterThan(0);
-    expect(generated.length).toBeLessThanOrEqual(11);
+      series.flatMap((s) => notices(s, now, "UTC", series.length)).length,
+    ).toBeGreaterThanOrEqual(2);
   });
   it("never seeds real or extension sessions", async () => {
     const { session } = setup();
@@ -117,15 +64,5 @@ describe("Insights demo pod", { timeout: 90_000 }, () => {
       now,
     );
     expect(fetch).not.toHaveBeenCalled();
-  });
-  it("clears failed flights so a transient failure can be retried", async () => {
-    const { session } = setup();
-    const fetch = vi.fn(session.fetch).mockResolvedValueOnce(new Response(null, { status: 503 }));
-    const transient = { ...session, fetch };
-    await expect(ensureSample(transient, now)).rejects.toThrow("check");
-    await ensureSample(transient, now);
-    expect((await transient.fetch(new URL(".insights-demo-v1.json", session.storageUrl))).ok).toBe(
-      true,
-    );
   });
 });

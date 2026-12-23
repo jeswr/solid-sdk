@@ -2,7 +2,6 @@
 
 import { toast } from "@jeswr/suite-ui";
 import { expect, it, vi } from "vitest";
-import { scenes } from "../src/apps/photos/demo/images";
 import { browserEncoder } from "../src/apps/photos/lib/browser/encoder";
 import { photoDataStorage } from "../src/apps/photos/lib/data/storage";
 import { uploadFiles } from "../src/apps/photos/lib/data/upload";
@@ -11,6 +10,7 @@ import { createDemoPod } from "../src/lib/demo-pod/pod";
 import type { PodSession } from "../src/lib/session/pod-session";
 import { act, deferred, h, mount } from "./drive-ui-dom";
 import { animatedPng } from "./photos/animated-png";
+import { scenes } from "./photos-scenes";
 
 /** These tests exercise storage, not owner-only policy: every destination passes. */
 const ownerOnly = async () => true;
@@ -134,16 +134,14 @@ it("reports a failure on the second bulk trash photo and offers Undo for every s
   });
   expect(s.state.photos.map((photo) => photo.ref)).toEqual([second.ref]);
   expect(s.state.trash).toHaveLength(2);
-  expect(messages.error).toHaveBeenCalledWith(
-    "1 photo couldn't be moved to trash. Please try again.",
-  );
+  expect(messages.error).toHaveBeenCalledWith("1 photo couldn't be deleted. Please try again.");
   expect(toast).toHaveBeenCalledWith(
-    "Moved 2 of 3 photos to trash",
+    "Deleted 2 of 3 photos",
     expect.objectContaining({ action: expect.objectContaining({ label: "Undo" }) }),
   );
   const options = vi
     .mocked(toast)
-    .mock.calls.find(([message]) => message === "Moved 2 of 3 photos to trash")?.[1];
+    .mock.calls.find(([message]) => message === "Deleted 2 of 3 photos")?.[1];
   const undo = options?.action;
   if (!undo || typeof undo !== "object" || !("onClick" in undo)) throw new Error("Missing Undo");
   await act(async () => {
@@ -171,8 +169,8 @@ it("persists two keyword changes queued before the first save settles", async ()
   let first!: Promise<boolean>;
   let second!: Promise<boolean>;
   await act(async () => {
-    first = s.state.keywords(original, ["garden"]);
-    second = s.state.keywords(original, ["garden", "roses"]);
+    first = s.state.editPhoto(original, { keywords: ["garden"] });
+    second = s.state.editPhoto(original, { keywords: ["garden", "roses"] });
     await started.promise;
   });
   expect(s.state.photos[0]?.keywords).toEqual(["garden", "roses"]);
@@ -223,7 +221,11 @@ it("keeps recovery copies when emptying trash and can still retry from the live 
   const recoveryUrl = s.state.trash.find((item) => item.status === "needs-recovery")?.url;
   expect(recoveryUrl).toBeDefined();
   await act(async () => {
-    expect(await s.state.purge()).toBe(true);
+    expect(
+      await s.state.purge(
+        s.state.trash.filter((item) => item.url !== recoveryUrl).map((item) => item.url),
+      ),
+    ).toBe(true);
   });
   expect(s.state.trash.map((item) => item.url)).toEqual([recoveryUrl]);
   s.intercept(undefined);
@@ -237,8 +239,8 @@ it("keeps recovery copies when emptying trash and can still retry from the live 
 it("retains album-specific document failures and clears them after Retry", async () => {
   const s = await setup();
   await act(async () => {
-    expect(await s.state.newAlbum("Garden")).toBe(true);
-    expect(await s.state.newAlbum("Trip")).toBe(true);
+    expect(await s.state.newAlbum("Garden")).toMatch(/^https:.*\.ttl$/);
+    expect(await s.state.newAlbum("Trip")).toMatch(/^https:.*\.ttl$/);
   });
   const broken = `${s.io.root}albums/garden.ttl`;
   s.intercept(async (url) => (url === broken ? new Response(null, { status: 500 }) : undefined));
@@ -255,7 +257,7 @@ it("creates an album populated with the selection when PUT supplies no ETag", as
   const refs = s.state.photos.map((photo) => photo.ref);
   s.omitEtags.add(`${s.io.root}albums/selected.ttl`);
   await act(async () => {
-    expect(await s.state.newAlbum("Selected", refs)).toBe(true);
+    expect(await s.state.newAlbum("Selected", refs)).toMatch(/^https:.*\.ttl$/);
   });
   expect(s.state.albums).toHaveLength(1);
   expect(s.state.albums[0]?.members).toEqual(refs);

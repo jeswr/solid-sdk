@@ -37,10 +37,10 @@
   },
   "release": {
     "ontology": "https://jeswr.org/ns/profiles/mail",
-    "version": "0.1.0",
+    "version": "1.0.0",
     "sha256": {
-      "ontology.ttl": "ded144ce52cf7c9085981c769f3b4b1c6e2e69cc9acc970e32101a7ba45784a6",
-      "ontology.shacl.ttl": "2b937b964577c838a9987cf8ccb15d7cb58e009956553b9458d52be2bc756ae0"
+      "ontology.ttl": "e74e6e641c52242633ba7e80ef285498fa2e364c1e77e33e3c30a8f8188218b6",
+      "ontology.shacl.ttl": "235aa85976c277f1c9325bfcc334905be1d94177c4f9351e1ead64a184d6f888"
     }
   }
 }

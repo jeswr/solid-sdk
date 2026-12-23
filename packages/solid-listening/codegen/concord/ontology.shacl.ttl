@@ -13,7 +13,7 @@
 
 <https://jeswr.org/ns/profiles/music/shapes> a owl:Ontology ;
     rdfs:label "SHACL shapes derived from Music library and listening"@en ;
-    dcterms:source <https://jeswr.org/ns/profiles/music/0.1.0> .
+    dcterms:source <https://jeswr.org/ns/profiles/music/1.0.0> .
 
 #################################################################
 ### Shapes
@@ -25,31 +25,38 @@ musicsh:AlbumShape a sh:NodeShape ;
     sh:property [ sh:codeIdentifier "byArtist" ;
             sh:maxCount 1 ;
             sh:nodeKind sh:BlankNodeOrIRI ;
-            sh:path schema:byArtist ] ,
+            sh:path schema:byArtist ;
+            sh:severity sh:Info ] ,
         [ sh:codeIdentifier "image" ;
             sh:maxCount 1 ;
             sh:nodeKind sh:BlankNodeOrIRI ;
-            sh:path schema:image ] ,
+            sh:path schema:image ;
+            sh:severity sh:Info ] ,
         [ sh:codeIdentifier "name" ;
             sh:datatype xsd:string ;
             sh:maxCount 1 ;
-            sh:path schema:name ] ,
+            sh:path schema:name ;
+            sh:severity sh:Info ] ,
         [ sh:codeIdentifier "performedByArtist" ;
             sh:maxCount 1 ;
             sh:nodeKind sh:BlankNodeOrIRI ;
-            sh:path <https://jeswr.org/ns/sectors/media#performedByArtist> ] ,
+            sh:path <https://jeswr.org/ns/sectors/media#performedByArtist> ;
+            sh:severity sh:Info ] ,
         [ sh:codeIdentifier "title" ;
             sh:datatype xsd:string ;
             sh:maxCount 1 ;
             sh:minCount 1 ;
-            sh:path dcterms:title ] ,
+            sh:path dcterms:title ;
+            sh:severity sh:Warning ] ,
         [ sh:codeIdentifier "track" ;
             sh:nodeKind sh:BlankNodeOrIRI ;
-            sh:path schema:track ] ,
+            sh:path schema:track ;
+            sh:severity sh:Info ] ,
         [ sh:codeIdentifier "url" ;
             sh:maxCount 1 ;
             sh:nodeKind sh:BlankNodeOrIRI ;
-            sh:path schema:url ] ;
+            sh:path schema:url ;
+            sh:severity sh:Info ] ;
     sh:targetClass <https://jeswr.org/ns/sectors/media#Album> .
 
 musicsh:AlbumShape2 a sh:NodeShape ;
@@ -59,7 +66,8 @@ musicsh:AlbumShape2 a sh:NodeShape ;
             sh:datatype xsd:string ;
             sh:maxCount 1 ;
             sh:minCount 1 ;
-            sh:path dcterms:title ] ;
+            sh:path dcterms:title ;
+            sh:severity sh:Warning ] ;
     sh:targetClass <https://w3id.org/jeswr/sectors/media#Album> .
 
 musicsh:ArtistShape a sh:NodeShape ;
@@ -68,27 +76,33 @@ musicsh:ArtistShape a sh:NodeShape ;
     sh:property [ sh:codeIdentifier "byArtist" ;
             sh:maxCount 1 ;
             sh:nodeKind sh:BlankNodeOrIRI ;
-            sh:path schema:byArtist ] ,
+            sh:path schema:byArtist ;
+            sh:severity sh:Info ] ,
         [ sh:codeIdentifier "image" ;
             sh:maxCount 1 ;
             sh:nodeKind sh:BlankNodeOrIRI ;
-            sh:path schema:image ] ,
+            sh:path schema:image ;
+            sh:severity sh:Info ] ,
         [ sh:codeIdentifier "name" ;
             sh:datatype xsd:string ;
             sh:maxCount 1 ;
-            sh:path foaf:name ] ,
+            sh:path foaf:name ;
+            sh:severity sh:Info ] ,
         [ sh:codeIdentifier "name2" ;
             sh:datatype xsd:string ;
             sh:maxCount 1 ;
-            sh:path schema:name ] ,
+            sh:path schema:name ;
+            sh:severity sh:Info ] ,
         [ sh:codeIdentifier "performedByArtist" ;
             sh:maxCount 1 ;
             sh:nodeKind sh:BlankNodeOrIRI ;
-            sh:path <https://jeswr.org/ns/sectors/media#performedByArtist> ] ,
+            sh:path <https://jeswr.org/ns/sectors/media#performedByArtist> ;
+            sh:severity sh:Info ] ,
         [ sh:codeIdentifier "url" ;
             sh:maxCount 1 ;
             sh:nodeKind sh:BlankNodeOrIRI ;
-            sh:path schema:url ] ;
+            sh:path schema:url ;
+            sh:severity sh:Info ] ;
     sh:targetClass <https://jeswr.org/ns/sectors/media#Artist> .
 
 musicsh:ArtistShape2 a sh:NodeShape ;
@@ -97,7 +111,8 @@ musicsh:ArtistShape2 a sh:NodeShape ;
     sh:property [ sh:codeIdentifier "name" ;
             sh:datatype xsd:string ;
             sh:maxCount 1 ;
-            sh:path foaf:name ] ;
+            sh:path foaf:name ;
+            sh:severity sh:Info ] ;
     sh:targetClass <https://w3id.org/jeswr/sectors/media#Artist> .
 
 musicsh:InstantShape a sh:NodeShape ;
@@ -116,7 +131,8 @@ musicsh:PlaybackEventShape a sh:NodeShape ;
     sh:property [ sh:codeIdentifier "agent" ;
             sh:maxCount 1 ;
             sh:nodeKind sh:BlankNodeOrIRI ;
-            sh:path schema:agent ] ,
+            sh:path schema:agent ;
+            sh:severity sh:Info ] ,
         [ sh:codeIdentifier "atTime" ;
             sh:maxCount 1 ;
             sh:minCount 1 ;
@@ -125,12 +141,14 @@ musicsh:PlaybackEventShape a sh:NodeShape ;
         [ sh:codeIdentifier "endTime" ;
             sh:maxCount 1 ;
             sh:or ( [ sh:datatype xsd:dateTime ] [ sh:datatype xsd:dateTimeStamp ] ) ;
-            sh:path schema:endTime ] ,
+            sh:path schema:endTime ;
+            sh:severity sh:Info ] ,
         [ sh:codeIdentifier "hadParticipant" ;
             sh:maxCount 1 ;
             sh:minCount 1 ;
             sh:nodeKind sh:BlankNodeOrIRI ;
-            sh:path <https://jeswr.org/ns/core#hadParticipant> ] ,
+            sh:path <https://jeswr.org/ns/core#hadParticipant> ;
+            sh:severity sh:Warning ] ,
         [ sh:codeIdentifier "msPlayed" ;
             sh:maxCount 1 ;
             sh:minInclusive 0 ;
@@ -151,11 +169,13 @@ musicsh:PlaybackEventShape a sh:NodeShape ;
                     [ sh:datatype xsd:positiveInteger ]
                 ) ;
             sh:path <https://jeswr.org/ns/sectors/media#msPlayed> ;
-            sh:pattern "^[+-]?([0-9]+(\\.0*)?|\\.0+)$" ] ,
+            sh:pattern "^[+-]?([0-9]+(\\.0*)?|\\.0+)$" ;
+            sh:severity sh:Info ] ,
         [ sh:codeIdentifier "object_" ;
             sh:maxCount 1 ;
             sh:nodeKind sh:BlankNodeOrIRI ;
-            sh:path schema:object ] ,
+            sh:path schema:object ;
+            sh:severity sh:Info ] ,
         [ sh:codeIdentifier "playedWork" ;
             sh:maxCount 1 ;
             sh:minCount 1 ;
@@ -164,7 +184,8 @@ musicsh:PlaybackEventShape a sh:NodeShape ;
         [ sh:codeIdentifier "startTime" ;
             sh:maxCount 1 ;
             sh:or ( [ sh:datatype xsd:dateTime ] [ sh:datatype xsd:dateTimeStamp ] ) ;
-            sh:path schema:startTime ] ;
+            sh:path schema:startTime ;
+            sh:severity sh:Info ] ;
     sh:targetClass <https://jeswr.org/ns/sectors/media#PlaybackEvent> .
 
 musicsh:PlaybackEventShape2 a sh:NodeShape ;
@@ -178,11 +199,13 @@ musicsh:PlaybackEventShape2 a sh:NodeShape ;
         [ sh:class <https://w3id.org/jeswr/core#Agent> ;
             sh:codeIdentifier "hadParticipant" ;
             sh:minCount 1 ;
-            sh:path <https://w3id.org/jeswr/core#hadParticipant> ] ,
+            sh:path <https://w3id.org/jeswr/core#hadParticipant> ;
+            sh:severity sh:Warning ] ,
         [ sh:class <https://w3id.org/jeswr/sectors/media#MediaAccount> ;
             sh:codeIdentifier "onAccount" ;
             sh:maxCount 1 ;
-            sh:path <https://w3id.org/jeswr/sectors/media#onAccount> ] ,
+            sh:path <https://w3id.org/jeswr/sectors/media#onAccount> ;
+            sh:severity sh:Warning ] ,
         [ sh:class <https://w3id.org/jeswr/sectors/media#Track> ;
             sh:codeIdentifier "playedWork" ;
             sh:maxCount 1 ;
@@ -208,11 +231,13 @@ musicsh:PlaybackEventShape2 a sh:NodeShape ;
                     [ sh:datatype xsd:unsignedByte ]
                     [ sh:datatype xsd:positiveInteger ]
                 ) ;
-            sh:path <https://w3id.org/jeswr/sectors/media#completionFraction> ] ,
+            sh:path <https://w3id.org/jeswr/sectors/media#completionFraction> ;
+            sh:severity sh:Info ] ,
         [ sh:codeIdentifier "loved" ;
             sh:datatype xsd:boolean ;
             sh:maxCount 1 ;
-            sh:path <https://w3id.org/jeswr/sectors/media#loved> ] ,
+            sh:path <https://w3id.org/jeswr/sectors/media#loved> ;
+            sh:severity sh:Info ] ,
         [ sh:codeIdentifier "msPlayed" ;
             sh:maxCount 1 ;
             sh:minInclusive 0 ;
@@ -233,7 +258,8 @@ musicsh:PlaybackEventShape2 a sh:NodeShape ;
                     [ sh:datatype xsd:positiveInteger ]
                 ) ;
             sh:path <https://w3id.org/jeswr/sectors/media#msPlayed> ;
-            sh:pattern "^[+-]?([0-9]+(\\.0*)?|\\.0+)$" ] ;
+            sh:pattern "^[+-]?([0-9]+(\\.0*)?|\\.0+)$" ;
+            sh:severity sh:Info ] ;
     sh:targetClass <https://w3id.org/jeswr/sectors/media#PlaybackEvent> .
 
 musicsh:PlaylistShape a sh:NodeShape ;
@@ -242,28 +268,34 @@ musicsh:PlaylistShape a sh:NodeShape ;
     sh:property [ sh:codeIdentifier "byArtist" ;
             sh:maxCount 1 ;
             sh:nodeKind sh:BlankNodeOrIRI ;
-            sh:path schema:byArtist ] ,
+            sh:path schema:byArtist ;
+            sh:severity sh:Info ] ,
         [ sh:codeIdentifier "image" ;
             sh:maxCount 1 ;
             sh:nodeKind sh:BlankNodeOrIRI ;
-            sh:path schema:image ] ,
+            sh:path schema:image ;
+            sh:severity sh:Info ] ,
         [ sh:codeIdentifier "name" ;
             sh:datatype xsd:string ;
             sh:maxCount 1 ;
-            sh:path schema:name ] ,
+            sh:path schema:name ;
+            sh:severity sh:Info ] ,
         [ sh:codeIdentifier "performedByArtist" ;
             sh:maxCount 1 ;
             sh:nodeKind sh:BlankNodeOrIRI ;
-            sh:path <https://jeswr.org/ns/sectors/media#performedByArtist> ] ,
+            sh:path <https://jeswr.org/ns/sectors/media#performedByArtist> ;
+            sh:severity sh:Info ] ,
         [ sh:codeIdentifier "title" ;
             sh:datatype xsd:string ;
             sh:maxCount 1 ;
             sh:minCount 1 ;
-            sh:path dcterms:title ] ,
+            sh:path dcterms:title ;
+            sh:severity sh:Warning ] ,
         [ sh:codeIdentifier "url" ;
             sh:maxCount 1 ;
             sh:nodeKind sh:BlankNodeOrIRI ;
-            sh:path schema:url ] ;
+            sh:path schema:url ;
+            sh:severity sh:Info ] ;
     sh:targetClass <https://jeswr.org/ns/sectors/media#Playlist> .
 
 musicsh:TrackShape a sh:NodeShape ;
@@ -272,15 +304,18 @@ musicsh:TrackShape a sh:NodeShape ;
     sh:property [ sh:codeIdentifier "byArtist" ;
             sh:maxCount 1 ;
             sh:nodeKind sh:BlankNodeOrIRI ;
-            sh:path schema:byArtist ] ,
+            sh:path schema:byArtist ;
+            sh:severity sh:Info ] ,
         [ sh:codeIdentifier "contentUrl" ;
             sh:maxCount 1 ;
             sh:nodeKind sh:BlankNodeOrIRI ;
-            sh:path schema:contentUrl ] ,
+            sh:path schema:contentUrl ;
+            sh:severity sh:Info ] ,
         [ sh:codeIdentifier "duration" ;
             sh:datatype xsd:string ;
             sh:maxCount 1 ;
-            sh:path schema:duration ] ,
+            sh:path schema:duration ;
+            sh:severity sh:Info ] ,
         [ sh:codeIdentifier "durationSeconds" ;
             sh:maxCount 1 ;
             sh:minInclusive 0 ;
@@ -300,39 +335,48 @@ musicsh:TrackShape a sh:NodeShape ;
                     [ sh:datatype xsd:unsignedByte ]
                     [ sh:datatype xsd:positiveInteger ]
                 ) ;
-            sh:path <https://jeswr.org/ns/sectors/media#durationSeconds> ] ,
+            sh:path <https://jeswr.org/ns/sectors/media#durationSeconds> ;
+            sh:severity sh:Info ] ,
         [ sh:codeIdentifier "image" ;
             sh:maxCount 1 ;
             sh:nodeKind sh:BlankNodeOrIRI ;
-            sh:path schema:image ] ,
+            sh:path schema:image ;
+            sh:severity sh:Info ] ,
         [ sh:codeIdentifier "inAlbum" ;
             sh:maxCount 1 ;
             sh:nodeKind sh:BlankNodeOrIRI ;
-            sh:path <https://jeswr.org/ns/sectors/media#inAlbum> ] ,
+            sh:path <https://jeswr.org/ns/sectors/media#inAlbum> ;
+            sh:severity sh:Info ] ,
         [ sh:codeIdentifier "inAlbum2" ;
             sh:maxCount 1 ;
             sh:nodeKind sh:BlankNodeOrIRI ;
-            sh:path schema:inAlbum ] ,
+            sh:path schema:inAlbum ;
+            sh:severity sh:Info ] ,
         [ sh:codeIdentifier "isrc" ;
             sh:datatype xsd:string ;
             sh:maxCount 1 ;
-            sh:path <https://jeswr.org/ns/sectors/media#isrc> ] ,
+            sh:path <https://jeswr.org/ns/sectors/media#isrc> ;
+            sh:severity sh:Info ] ,
         [ sh:codeIdentifier "loved" ;
             sh:datatype xsd:boolean ;
             sh:maxCount 1 ;
-            sh:path <https://jeswr.org/ns/sectors/media#loved> ] ,
+            sh:path <https://jeswr.org/ns/sectors/media#loved> ;
+            sh:severity sh:Info ] ,
         [ sh:codeIdentifier "lyrics" ;
             sh:maxCount 1 ;
             sh:nodeKind sh:BlankNodeOrIRI ;
-            sh:path schema:lyrics ] ,
+            sh:path schema:lyrics ;
+            sh:severity sh:Info ] ,
         [ sh:codeIdentifier "name" ;
             sh:datatype xsd:string ;
             sh:maxCount 1 ;
-            sh:path schema:name ] ,
+            sh:path schema:name ;
+            sh:severity sh:Info ] ,
         [ sh:codeIdentifier "performedByArtist" ;
             sh:maxCount 1 ;
             sh:nodeKind sh:BlankNodeOrIRI ;
-            sh:path <https://jeswr.org/ns/sectors/media#performedByArtist> ] ,
+            sh:path <https://jeswr.org/ns/sectors/media#performedByArtist> ;
+            sh:severity sh:Info ] ,
         [ sh:codeIdentifier "title" ;
             sh:datatype xsd:string ;
             sh:maxCount 1 ;
@@ -343,7 +387,8 @@ musicsh:TrackShape a sh:NodeShape ;
         [ sh:codeIdentifier "url" ;
             sh:maxCount 1 ;
             sh:nodeKind sh:BlankNodeOrIRI ;
-            sh:path schema:url ] ;
+            sh:path schema:url ;
+            sh:severity sh:Info ] ;
     sh:targetClass <https://jeswr.org/ns/sectors/media#Track> .
 
 musicsh:TrackShape2 a sh:NodeShape ;
@@ -352,11 +397,13 @@ musicsh:TrackShape2 a sh:NodeShape ;
     sh:property [ sh:class <https://w3id.org/jeswr/sectors/media#Album> ;
             sh:codeIdentifier "inAlbum" ;
             sh:maxCount 1 ;
-            sh:path <https://w3id.org/jeswr/sectors/media#inAlbum> ] ,
+            sh:path <https://w3id.org/jeswr/sectors/media#inAlbum> ;
+            sh:severity sh:Info ] ,
         [ sh:class <https://w3id.org/jeswr/sectors/media#Artist> ;
             sh:codeIdentifier "performedByArtist" ;
             sh:maxCount 1 ;
-            sh:path <https://w3id.org/jeswr/sectors/media#performedByArtist> ] ,
+            sh:path <https://w3id.org/jeswr/sectors/media#performedByArtist> ;
+            sh:severity sh:Info ] ,
         [ sh:codeIdentifier "durationSeconds" ;
             sh:maxCount 1 ;
             sh:minInclusive 0 ;
@@ -376,11 +423,13 @@ musicsh:TrackShape2 a sh:NodeShape ;
                     [ sh:datatype xsd:unsignedByte ]
                     [ sh:datatype xsd:positiveInteger ]
                 ) ;
-            sh:path <https://w3id.org/jeswr/sectors/media#durationSeconds> ] ,
+            sh:path <https://w3id.org/jeswr/sectors/media#durationSeconds> ;
+            sh:severity sh:Info ] ,
         [ sh:codeIdentifier "isrc" ;
             sh:datatype xsd:string ;
             sh:maxCount 1 ;
-            sh:path <https://w3id.org/jeswr/sectors/media#isrc> ] ,
+            sh:path <https://w3id.org/jeswr/sectors/media#isrc> ;
+            sh:severity sh:Warning ] ,
         [ sh:codeIdentifier "title" ;
             sh:datatype xsd:string ;
             sh:maxCount 1 ;

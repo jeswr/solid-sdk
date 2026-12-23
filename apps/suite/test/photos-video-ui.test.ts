@@ -10,9 +10,13 @@ import { act, click, h, mount } from "./drive-ui-dom";
 
 const state = vi.hoisted(() => ({ usePhotos: vi.fn() }));
 vi.mock("../src/apps/photos/state/photos-context", () => state);
-vi.mock("../src/apps/photos/components/photos-app", () => ({ useRequestUpload: () => vi.fn() }));
+vi.mock("../src/apps/photos/components/photos-app", () => ({
+  useRequestUpload: () => vi.fn(),
+  useUploadChoice: () => ({ choose: vi.fn() }),
+}));
 vi.mock("next/navigation", () => ({
   usePathname: () => "/photos",
+  useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
   useSearchParams: () => new URLSearchParams(),
 }));
 const { VideoPlayer } = await import("../src/apps/photos/components/video-player");
@@ -21,7 +25,7 @@ const { usePhotoUrl, VIDEO_PLAYBACK_LIMIT } = await import(
 );
 const { PhotoGrid } = await import("../src/apps/photos/components/photo-grid");
 const { StorageScreen } = await import("../src/apps/photos/components/storage");
-const { AlbumsScreen } = await import("../src/apps/photos/components/collections");
+const { AlbumsScreen } = await import("../src/apps/photos/components/albums-screen");
 const { getByRole } = createRequire(
   new URL("../../../packages/suite-ui/package.json", import.meta.url),
 )("@testing-library/dom") as {
@@ -89,7 +93,8 @@ it("loads an authenticated video and poster, retries network failure and pauses 
   await view.unmount();
   expect(pause.mock.contexts).toContain(current);
   expect(revoke).toHaveBeenCalledWith("blob:video/mp4");
-  expect(revoke).toHaveBeenCalledWith("blob:image/webp");
+  // Pictures are kept for the visit, so going back shows them at once; the provider clears them.
+  expect(revoke).not.toHaveBeenCalledWith("blob:image/webp");
 });
 
 it.each([
@@ -101,7 +106,7 @@ it.each([
   Object.defineProperty(node, "error", { value: { code } });
   const requests = fetch.mock.calls.length;
   await act(() => node.dispatchEvent(new window.Event("error")));
-  expect(view.host.textContent).toContain("This video format can't be played in this browser");
+  expect(view.host.textContent).toContain("This browser can't play this video");
   const download = getByRole(view.host, "link", { name: "Download video" });
   expect(download.getAttribute("href")).toBe("blob:video/mp4");
   expect(download.getAttribute("download")).toBe(photo.name);
@@ -116,7 +121,7 @@ it("treats a downloaded blob's metadata timeout as decode failure and retries th
     const view = await mount(h(VideoPlayer, { photo }));
     const requests = fetch.mock.calls.length;
     await act(() => vi.advanceTimersByTimeAsync(15000));
-    expect(view.host.textContent).toContain("This video format can't be played in this browser");
+    expect(view.host.textContent).toContain("This browser can't play this video");
     expect(getByRole(view.host, "link", { name: "Download video" }).getAttribute("href")).toBe(
       "blob:video/mp4",
     );
@@ -221,8 +226,8 @@ describe("the playback limit for large videos (sst-cs81 F5)", () => {
     expect(view.host.textContent).toContain(
       `This video is over ${formatBytes(VIDEO_PLAYBACK_LIMIT)}`,
     );
-    expect(view.host.querySelector(".pho-file-size")?.textContent).toBe(
-      formatBytes(VIDEO_PLAYBACK_LIMIT + 1),
+    expect(view.host.textContent).toContain(
+      `Its size is ${formatBytes(VIDEO_PLAYBACK_LIMIT + 1)}.`,
     );
     fetch.mockImplementation(real);
     await click(getByRole(view.host, "button", { name: "Load it anyway" }));
@@ -234,8 +239,8 @@ describe("the playback limit for large videos (sst-cs81 F5)", () => {
     const view = await mount(h(VideoPlayer, { photo }));
     expect(cancel).toHaveBeenCalled();
     expect(view.host.querySelector("video")).toBeNull();
-    expect(view.host.querySelector(".pho-file-size")?.textContent).toBe(
-      `Over ${formatBytes(VIDEO_PLAYBACK_LIMIT)}`,
+    expect(view.host.textContent).toContain(
+      `This video is over ${formatBytes(VIDEO_PLAYBACK_LIMIT)}`,
     );
     expect(getByRole(view.host, "button", { name: "Load it anyway" })).toBeTruthy();
   });

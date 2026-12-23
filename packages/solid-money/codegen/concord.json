@@ -5,10 +5,7 @@
     },
     "https://jeswr.org/ns/sectors/finance#BudgetCategory": {
       "http://www.w3.org/2004/02/skos/core#prefLabel": "label",
-      "http://www.w3.org/2004/02/skos/core#broader": {
-        "name": "parent",
-        "severity": "info"
-      }
+      "http://www.w3.org/2004/02/skos/core#broader": "parent"
     },
     "https://jeswr.org/ns/sectors/finance#Balance": {
       "https://jeswr.org/ns/pod-money#ofAccount": "balanceAccount"
@@ -18,119 +15,47 @@
     },
     "https://jeswr.org/ns/sectors/finance#Transaction": {
       "https://jeswr.org/ns/pod-money#account": "account",
-      "https://schema.org/description": {
-        "name": "description",
-        "severity": "info"
-      },
-      "https://jeswr.org/ns/pod-money#category": {
-        "name": "category",
-        "severity": "info"
-      },
-      "https://jeswr.org/ns/sectors/finance#hasCounterparty": {
-        "name": "payee",
-        "severity": "info"
-      },
-      "http://www.w3.org/ns/prov#wasDerivedFrom": {
-        "name": "derivedFrom",
-        "severity": "info"
-      },
-      "https://jeswr.org/ns/sectors/finance#debitAccount": {
-        "name": "debitAccount",
-        "severity": "info"
-      },
-      "https://jeswr.org/ns/sectors/finance#creditAccount": {
-        "name": "creditAccount",
-        "severity": "info"
-      }
+      "https://schema.org/description": "description",
+      "https://jeswr.org/ns/pod-money#category": "category",
+      "https://jeswr.org/ns/sectors/finance#hasCounterparty": "payee",
+      "http://www.w3.org/ns/prov#wasDerivedFrom": "derivedFrom",
+      "https://jeswr.org/ns/sectors/finance#debitAccount": "debitAccount",
+      "https://jeswr.org/ns/sectors/finance#creditAccount": "creditAccount"
     },
     "https://jeswr.org/ns/sectors/finance#Transfer": {
       "https://jeswr.org/ns/pod-money#account": "account",
-      "https://schema.org/description": {
-        "name": "description",
-        "severity": "info"
-      },
-      "https://jeswr.org/ns/pod-money#category": {
-        "name": "category",
-        "severity": "info"
-      },
-      "https://jeswr.org/ns/sectors/finance#hasCounterparty": {
-        "name": "payee",
-        "severity": "info"
-      },
-      "http://www.w3.org/ns/prov#wasDerivedFrom": {
-        "name": "derivedFrom",
-        "severity": "info"
-      },
-      "https://jeswr.org/ns/sectors/finance#debitAccount": {
-        "name": "debitAccount",
-        "severity": "info"
-      },
-      "https://jeswr.org/ns/sectors/finance#creditAccount": {
-        "name": "creditAccount",
-        "severity": "info"
-      }
+      "https://schema.org/description": "description",
+      "https://jeswr.org/ns/pod-money#category": "category",
+      "https://jeswr.org/ns/sectors/finance#hasCounterparty": "payee",
+      "http://www.w3.org/ns/prov#wasDerivedFrom": "derivedFrom",
+      "https://jeswr.org/ns/sectors/finance#debitAccount": "debitAccount",
+      "https://jeswr.org/ns/sectors/finance#creditAccount": "creditAccount"
     },
     "https://jeswr.org/ns/sectors/finance#Payment": {
       "https://jeswr.org/ns/pod-money#account": "account",
-      "https://schema.org/description": {
-        "name": "description",
-        "severity": "info"
-      },
-      "https://jeswr.org/ns/pod-money#category": {
-        "name": "category",
-        "severity": "info"
-      },
-      "https://jeswr.org/ns/sectors/finance#hasCounterparty": {
-        "name": "payee",
-        "severity": "info"
-      },
-      "http://www.w3.org/ns/prov#wasDerivedFrom": {
-        "name": "derivedFrom",
-        "severity": "info"
-      },
-      "https://jeswr.org/ns/sectors/finance#debitAccount": {
-        "name": "debitAccount",
-        "severity": "info"
-      },
-      "https://jeswr.org/ns/sectors/finance#creditAccount": {
-        "name": "creditAccount",
-        "severity": "info"
-      }
+      "https://schema.org/description": "description",
+      "https://jeswr.org/ns/pod-money#category": "category",
+      "https://jeswr.org/ns/sectors/finance#hasCounterparty": "payee",
+      "http://www.w3.org/ns/prov#wasDerivedFrom": "derivedFrom",
+      "https://jeswr.org/ns/sectors/finance#debitAccount": "debitAccount",
+      "https://jeswr.org/ns/sectors/finance#creditAccount": "creditAccount"
     },
     "https://jeswr.org/ns/sectors/finance#CardPayment": {
       "https://jeswr.org/ns/pod-money#account": "account",
-      "https://schema.org/description": {
-        "name": "description",
-        "severity": "info"
-      },
-      "https://jeswr.org/ns/pod-money#category": {
-        "name": "category",
-        "severity": "info"
-      },
-      "https://jeswr.org/ns/sectors/finance#hasCounterparty": {
-        "name": "payee",
-        "severity": "info"
-      },
-      "http://www.w3.org/ns/prov#wasDerivedFrom": {
-        "name": "derivedFrom",
-        "severity": "info"
-      },
-      "https://jeswr.org/ns/sectors/finance#debitAccount": {
-        "name": "debitAccount",
-        "severity": "info"
-      },
-      "https://jeswr.org/ns/sectors/finance#creditAccount": {
-        "name": "creditAccount",
-        "severity": "info"
-      }
+      "https://schema.org/description": "description",
+      "https://jeswr.org/ns/pod-money#category": "category",
+      "https://jeswr.org/ns/sectors/finance#hasCounterparty": "payee",
+      "http://www.w3.org/ns/prov#wasDerivedFrom": "derivedFrom",
+      "https://jeswr.org/ns/sectors/finance#debitAccount": "debitAccount",
+      "https://jeswr.org/ns/sectors/finance#creditAccount": "creditAccount"
     }
   },
   "release": {
     "ontology": "https://jeswr.org/ns/profiles/money",
-    "version": "0.1.0",
+    "version": "1.0.0",
     "sha256": {
-      "ontology.ttl": "6de2315960f43b00617a6457a433000dded5eb56b5d58766b8ef2cea9cc23d5d",
-      "ontology.shacl.ttl": "24a43c08a4b06d8100f05e65cc269e78321ca3a1bd39385e95af4c35a805350c"
+      "ontology.ttl": "3e95cb47328c66ddce405301ea093b4fb82d9285f3a3617b1cb7d91897122a50",
+      "ontology.shacl.ttl": "b86140089ba8c7c162d3610accccb83e7266dd5418c352c7b214067ee779cd94"
     }
   }
 }

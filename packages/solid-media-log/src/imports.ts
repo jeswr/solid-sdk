@@ -1,12 +1,20 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 import {
   MAX_CSV_COLUMNS,
   MAX_CSV_HEADER_CHARS,
   parseCsvRows,
 } from "@jeswr/pod-connectors/core/csv";
 import { goodreadsStatus } from "./goodreads.js";
-import { isMediaDate, type MediaEntry, mediaUrl, validateEntry } from "./model.js";
+import {
+  isMediaDate,
+  type MediaEntry,
+  type MediaKind,
+  type MediaStatus,
+  mediaUrl,
+  validateEntry,
+} from "./model.js";
 
 export interface ImportIssue {
   row: number;
@@ -15,6 +23,8 @@ export interface ImportIssue {
 export interface MediaImport {
   entries: MediaEntry[];
   issues: ImportIssue[];
+  /** Entries read from this package's own export: each is a log of its own, never a guess. */
+  own?: ReadonlySet<MediaEntry>;
 }
 export const MAX_IMPORT_CHARS = 4 * 1024 * 1024;
 export const MAX_IMPORT_ROWS = 5000;
@@ -43,31 +53,47 @@ export function mediaImportKey(entry: MediaEntry): string {
 export function mediaImportOccurrence(entry: MediaEntry): string {
   return JSON.stringify([mediaImportKey(entry), entry.status === "finished", entry.finished ?? ""]);
 }
+/** Everything an entry holds, for telling whether two are the same in every field. */
+function mediaContents(entry: MediaEntry): string {
+  return JSON.stringify(
+    Object.values(COLUMNS).map((key) => {
+      const value = entry[key];
+      return typeof value === "string" ? value.trim() || null : (value ?? null);
+    }),
+  );
+}
+/**
+ * `own` marks an entry of this package's own export. Only an entry with the same contents is a
+ * duplicate of it, so a reread or an undated log beside a dated one is kept.
+ */
 export interface MediaImportIndex {
-  has(entry: MediaEntry): boolean;
+  has(entry: MediaEntry, own?: boolean): boolean;
   /** An undated want/in-progress item that this completion should update, if not a duplicate. */
-  completionTarget(entry: MediaEntry): MediaEntry | undefined;
-  add(entry: MediaEntry): void;
+  completionTarget(entry: MediaEntry, own?: boolean): MediaEntry | undefined;
+  add(entry: MediaEntry, own?: boolean): void;
 }
 /** Build identity keys once: large CSVs and complete libraries need linear indexing. */
 export function mediaImportIndex(entries: Iterable<MediaEntry> = []): MediaImportIndex {
   const dates = new Map<string, Set<string>>();
   const abandoned = new Set<string>();
   const unfinished = new Map<string, MediaEntry>();
+  const contents = new Set<string>();
   let building = true;
   const index: MediaImportIndex = {
-    has(entry) {
+    has(entry, own = false) {
+      if (own) return contents.has(mediaContents(entry));
       const key = mediaImportKey(entry);
       const known = dates.get(key);
       if (entry.status !== "finished") return !!known || unfinished.has(key) || abandoned.has(key);
       return !!known && (!entry.finished || known.has("") || known.has(entry.finished));
     },
-    completionTarget(entry) {
-      return entry.status === "finished" && !index.has(entry)
+    completionTarget(entry, own = false) {
+      return !own && entry.status === "finished" && !index.has(entry)
         ? unfinished.get(mediaImportKey(entry))
         : undefined;
     },
-    add(entry) {
+    add(entry, own = false) {
+      contents.add(mediaContents(entry));
       const key = mediaImportKey(entry);
       if (entry.status === "abandoned") {
         abandoned.add(key);
@@ -79,7 +105,7 @@ export function mediaImportIndex(entries: Iterable<MediaEntry> = []): MediaImpor
       }
       // Existing history may coexist with a new watchlist/reread cycle. Only newly
       // accepted completions consume its pending target, once, during this import.
-      if (!building && entry.status === "finished") unfinished.delete(key);
+      if (!building && !own && entry.status === "finished") unfinished.delete(key);
       let known = dates.get(key);
       if (!known) {
         known = new Set();
@@ -104,6 +130,58 @@ export function decodeMediaCsv(bytes: Uint8Array): { text: string; legacyEncodin
   } catch {
     return { text: new TextDecoder("windows-1252").decode(bytes), legacyEncoding: true };
   }
+}
+
+/** Leave out only entries that are the same in every field. */
+function distinct(entries: readonly MediaEntry[]): Map<MediaEntry, MediaEntry> {
+  const known = mediaImportIndex();
+  const kept = new Map<MediaEntry, MediaEntry>();
+  for (const entry of entries) {
+    if (known.has(entry, true)) continue;
+    known.add(entry, true);
+    kept.set(entry, entry);
+  }
+  return kept;
+}
+/**
+ * Rows that say most about a work go first: dated, then reviewed or rated, then the rest. Giving up
+ * is a log of its own that a later finish does not replace, so it goes before all of them.
+ */
+function detail({ status, finished, rating, review }: MediaEntry): number {
+  if (status === "finished")
+    return finished ? 4 : review !== undefined || rating !== undefined ? 3 : 2;
+  return status === "abandoned" ? 5 : status === "want" ? 0 : 1;
+}
+/**
+ * Keep one entry for each logged time through a work, whatever order the rows came in. A rating or
+ * review that only a duplicate has goes to the log of the same date, or else to the latest one.
+ * Returns what became of each entry; nothing for a duplicate.
+ */
+function mergeDuplicates(
+  entries: readonly MediaEntry[],
+  known = mediaImportIndex(),
+): Map<MediaEntry, MediaEntry> {
+  const kept = new Map<MediaEntry, MediaEntry>();
+  const logs = new Map<string, MediaEntry[]>();
+  for (const entry of [...entries].sort((a, b) => detail(b) - detail(a))) {
+    const key = mediaImportKey(entry);
+    const same = logs.get(key) ?? [];
+    if (!known.has(entry)) {
+      const merged = { ...entry };
+      known.add(merged);
+      kept.set(entry, merged);
+      if (entry.status === "finished") logs.set(key, [...same, merged]);
+      continue;
+    }
+    if (entry.status !== "finished") continue;
+    const target =
+      same.find(({ finished }) => entry.finished && finished === entry.finished) ??
+      [...same].sort((a, b) => (b.finished ?? "").localeCompare(a.finished ?? ""))[0];
+    if (!target) continue;
+    target.rating ??= entry.rating;
+    target.review ??= entry.review;
+  }
+  return kept;
 }
 
 function date(raw: string | undefined): string | undefined {
@@ -149,6 +227,7 @@ function parse(
   text: string,
   required: string[],
   map: (row: Readonly<Record<string, string>>) => MediaEntry,
+  own = false,
 ): MediaImport {
   if (text.length > MAX_IMPORT_CHARS) throw new TypeError("Choose a CSV smaller than 4 MiB");
   const rows = boundedRows(text);
@@ -157,9 +236,8 @@ function parse(
     throw new TypeError(`This export needs these columns: ${required.join(", ")}`);
   if (new Set(headers).size !== headers.length)
     throw new TypeError("The CSV contains duplicate columns");
-  const result: MediaImport = { entries: [], issues: [] };
-  const known = mediaImportIndex();
-
+  const issues: ImportIssue[] = [];
+  const read: { row: number; entry: MediaEntry }[] = [];
   let rowNumber = 1;
   for (const cells of rows) {
     const row = Object.fromEntries(
@@ -167,21 +245,24 @@ function parse(
     );
     rowNumber++;
     try {
-      const entry = validateEntry(map(row));
-      if (known.has(entry)) {
-        result.issues.push({ row: rowNumber, message: "Duplicate item" });
-        continue;
-      }
-      known.add(entry);
-      result.entries.push(entry);
+      read.push({ row: rowNumber, entry: validateEntry(map(row)) });
     } catch (error) {
-      result.issues.push({
+      issues.push({
         row: rowNumber,
         message: error instanceof TypeError ? error.message : "Invalid row",
       });
     }
   }
-  return result;
+  const all = read.map(({ entry }) => entry);
+  const kept = own ? distinct(all) : mergeDuplicates(all);
+  const entries: MediaEntry[] = [];
+  for (const { row, entry } of read) {
+    const result = kept.get(entry);
+    if (result) entries.push(result);
+    else issues.push({ row, message: "Duplicate item" });
+  }
+  issues.sort((a, b) => a.row - b.row);
+  return { entries, issues, ...(own ? { own: new Set(entries) } : {}) };
 }
 /** Accepts Letterboxd diary, watched, ratings, reviews and watchlist CSV exports. */
 export function parseLetterboxdCsv(
@@ -239,10 +320,147 @@ export function parseGoodreadsCsv(text: string): MediaImport {
       status,
       rating: rating === 0 ? undefined : rating,
       finished,
-      review: row["My Review"] || undefined,
+      // Goodreads writes line breaks in reviews as HTML.
+      review: row["My Review"]?.replace(/<br\s*\/?>/gi, "\n") || undefined,
       repeatCount: count === undefined ? undefined : Math.max(0, count - 1),
       source: "Goodreads",
       origin: id ? `https://www.goodreads.com/book/show/${id}` : undefined,
     };
   });
+}
+
+/** StoryGraph rates in quarter stars, which are kept to the nearest half. */
+export function parseStoryGraphCsv(text: string): MediaImport {
+  return parse(text, ["Title", "Authors", "Read Status"], (row) => {
+    const status = goodreadsStatus(row["Read Status"]);
+    const rating = number(row["Star Rating"]);
+    const count = number(row["Read Count"]);
+    let finished: string | undefined;
+    let started: string | undefined;
+    if (status === "finished") {
+      try {
+        finished = date(row["Last Date Read"]);
+        // "Dates Read" lists each reading as "start-end"; only the last one is this entry's.
+        const [first, last] = (row["Dates Read"]?.split(",").at(-1)?.trim() ?? "").split("-");
+        if (finished && last && date(last) === finished) started = date(first);
+      } catch {
+        /* Keep the book when its dates are unreadable. */
+      }
+    }
+    return {
+      title: row.Title ?? "",
+      kind: "book",
+      creator: row.Authors || undefined,
+      status,
+      started,
+      finished,
+      rating: rating ? Math.max(0.5, Math.round(rating * 2) / 2) : undefined,
+      review: row.Review || undefined,
+      repeatCount: count === undefined ? undefined : Math.max(0, count - 1),
+      source: "StoryGraph",
+    };
+  });
+}
+
+/** Columns of this package's own export, in order. */
+const COLUMNS = {
+  Title: "title",
+  Kind: "kind",
+  Status: "status",
+  Year: "year",
+  Creator: "creator",
+  Started: "started",
+  Finished: "finished",
+  Rating: "rating",
+  Repeats: "repeatCount",
+  Progress: "progress",
+  "Progress unit": "progressUnit",
+  Review: "review",
+  Cover: "cover",
+  Source: "source",
+  Address: "origin",
+} as const satisfies Record<string, keyof MediaEntry>;
+
+/** Spreadsheets run cells that start like a formula, so those get a leading apostrophe. */
+function cell(value: string | number | undefined): string {
+  const text = value === undefined ? "" : String(value);
+  const inert = /^[=+\-@\t\r']/.test(text) ? `'${text}` : text;
+  return /[",\r\n]/.test(inert) ? `"${inert.replaceAll('"', '""')}"` : inert;
+}
+/** Everything an entry holds, in a file that `parseMediaCsv` reads back unchanged. */
+export function serializeMediaCsv(entries: Iterable<MediaEntry>): string {
+  const lines = [Object.keys(COLUMNS).join(",")];
+  for (const entry of entries)
+    lines.push(
+      Object.values(COLUMNS)
+        .map((key) => cell(entry[key]))
+        .join(","),
+    );
+  return `${lines.join("\r\n")}\r\n`;
+}
+function parseOwnCsv(text: string): MediaImport {
+  const map = (row: Readonly<Record<string, string>>): MediaEntry => {
+    const read = (key: keyof typeof COLUMNS) => row[key]?.replace(/^'/, "") || undefined;
+    return {
+      title: read("Title") ?? "",
+      kind: read("Kind") as MediaKind,
+      status: read("Status") as MediaStatus,
+      year: number(read("Year")),
+      creator: read("Creator"),
+      started: date(read("Started")),
+      finished: date(read("Finished")),
+      rating: number(read("Rating")),
+      repeatCount: number(read("Repeats")),
+      progress: number(read("Progress")),
+      progressUnit: read("Progress unit") as MediaEntry["progressUnit"],
+      review: read("Review"),
+      cover: read("Cover"),
+      source: read("Source"),
+      origin: read("Address"),
+    };
+  };
+  return parse(text, ["Title", "Kind", "Status"], map, true);
+}
+
+/** The file is a CSV, but not one of the exports that can be read here. */
+export class UnknownMediaExportError extends TypeError {
+  constructor() {
+    super(
+      "This doesn't look like a Letterboxd, Goodreads or StoryGraph export. Choose the CSV file they gave you.",
+    );
+  }
+}
+export type MediaCsvFormat = "letterboxd" | "goodreads" | "storygraph" | "suite";
+/** Recognise an export by its column names. Letterboxd's watchlist is only told by its file name. */
+export function parseMediaCsv(
+  text: string,
+  fileName = "",
+): MediaImport & { format: MediaCsvFormat } {
+  const [header = ""] = text.replace(/^\uFEFF/, "").split(/\r?\n/, 1);
+  const columns = new Set(header.split(",").map((name) => name.trim().replace(/^"(.*)"$/, "$1")));
+  if (columns.has("Exclusive Shelf")) return { format: "goodreads", ...parseGoodreadsCsv(text) };
+  if (columns.has("Read Status")) return { format: "storygraph", ...parseStoryGraphCsv(text) };
+  if (columns.has("Kind") && columns.has("Status"))
+    return { format: "suite", ...parseOwnCsv(text) };
+  if (columns.has("Name") && columns.has("Year"))
+    return {
+      format: "letterboxd",
+      ...parseLetterboxdCsv(text, /watchlist/i.test(fileName) ? "want" : "finished"),
+    };
+  throw new UnknownMediaExportError();
+}
+/**
+ * Join several files of one export. The same work in a file with less to say (Letterboxd's
+ * watched.csv) is the duplicate, and a rating or review that only it has is kept. Entries of this
+ * package's own export stay as they are.
+ */
+export function joinMediaImports(imports: readonly MediaImport[]): MediaImport {
+  const own = [...distinct(imports.flatMap((file) => [...(file.own ?? [])])).keys()];
+  const known = mediaImportIndex(own);
+  const others = imports.flatMap((file) => file.entries.filter((entry) => !file.own?.has(entry)));
+  return {
+    entries: [...own, ...mergeDuplicates(others, known).values()],
+    issues: imports.flatMap((file) => file.issues),
+    own: new Set(own),
+  };
 }

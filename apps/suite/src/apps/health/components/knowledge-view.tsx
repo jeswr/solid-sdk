@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import {
   Button,
@@ -11,7 +12,6 @@ import {
   TabsList,
   TabsTrigger,
 } from "@jeswr/suite-ui";
-import { BrainCircuit, LockKeyhole } from "lucide-react";
 import { useEffect, useState } from "react";
 import { factKey } from "../lib/knowledge/view-model";
 import { useHealth } from "../state/health-context";
@@ -35,13 +35,19 @@ export function KnowledgeView() {
     </KnowledgeProvider>
   );
 }
-function KnowledgeFile() {
+function KnowledgeFile({ hidden }: { hidden: boolean }) {
   const { owner, setOwner, busy, loading, openFile, applyOwner, hasFile, data } = useKnowledge();
   return (
-    <section className="hlt-panel hlt-knowledge-file" aria-labelledby="hlt-knowledge-file-title">
-      <h2 id="hlt-knowledge-file-title">Open a knowledge graph file</h2>
+    <section
+      className="hlt-panel hlt-knowledge-file"
+      id="hlt-knowledge-file-section"
+      aria-labelledby="hlt-knowledge-file-title"
+      hidden={hidden}
+    >
+      <h2 id="hlt-knowledge-file-title">Open a file</h2>
       <p className="hlt-muted" id="hlt-knowledge-file-privacy">
-        The file is read in this browser and never uploaded.
+        Look through a knowledge graph an assistant exported. The file is read in this browser and
+        never uploaded.
       </p>
       <form
         className="hlt-form"
@@ -98,6 +104,7 @@ function KnowledgeFile() {
 function KnowledgePage() {
   const { data, loading, busy, error } = useKnowledge();
   const [tab, setTab] = useState<Tab>("overview");
+  const [choosing, setChoosing] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   useEffect(() => {
@@ -124,27 +131,35 @@ function KnowledgePage() {
     <div className="hlt-page hlt-knowledge">
       <header className="hlt-page-header">
         <div>
-          <p className="hlt-eyebrow">
-            <BrainCircuit size={16} aria-hidden="true" /> ASSISTANT KNOWLEDGE
-          </p>
-          <h1>What your assistant knows</h1>
+          <h1>Assistant knowledge</h1>
           <p className="hlt-muted">
             {data?.source === "demo"
-              ? "A fictional sample of health facts an assistant drew from conversations, with their sources and uncertainty."
+              ? "Health facts an assistant drew from conversations, where each came from and how sure it is. You have the final say."
               : data?.source === "file"
-                ? "Health facts from the file you opened, with their sources and uncertainty. You have the final say."
-                : "Health facts drawn from your conversations, with their sources and uncertainty. You have the final say."}
+                ? "Health facts from the file you opened, where each came from and how sure it is."
+                : "Health facts drawn from your conversations, where each came from and how sure it is. You have the final say."}
           </p>
+          {data && !loading && (
+            <p className="hlt-muted hlt-small" role="status" aria-label="Knowledge data source">
+              {data.source === "demo"
+                ? "Changes last for this visit."
+                : "Local file, only open in this browser. It can't be changed here."}
+              {data.source === "file" && (
+                <span className="hlt-knowledge-owner">About: {data.owner}</span>
+              )}
+            </p>
+          )}
         </div>
-        {/* A local file or the sample is not stored anywhere: say where it lives (K13). */}
-        <span className="hlt-private">
-          <LockKeyhole size={14} aria-hidden="true" />{" "}
-          {data?.source === "file" || data?.source === "demo"
-            ? "Only in this browser"
-            : "Private to you"}
-        </span>
+        <Button
+          variant="outline"
+          aria-expanded={choosing}
+          aria-controls="hlt-knowledge-file-section"
+          onClick={() => setChoosing(!choosing)}
+        >
+          Open a file
+        </Button>
       </header>
-      <KnowledgeFile />
+      <KnowledgeFile hidden={!choosing} />
       {error && (
         <p role="alert" className="hlt-info-note">
           {error}
@@ -152,20 +167,15 @@ function KnowledgePage() {
       )}
       {busy && <p role="status">Working in this browser…</p>}
       {loading ? (
-        <LoadingSkeleton preset="grid" label="Opening fictional knowledge sample" />
+        <LoadingSkeleton preset="grid" label="Opening assistant knowledge" />
       ) : !data ? (
         <EmptyState
-          title="Your pod knowledge is coming"
-          body="Reading assistant knowledge from your pod is coming. Open a knowledge graph file above to explore it privately in this browser."
+          title="Nothing to show yet"
+          body="Reading assistant knowledge from your pod is coming. Until then you can look through an exported file in this browser."
+          primaryAction={<Button onClick={() => setChoosing(true)}>Open a file</Button>}
         />
       ) : (
         <>
-          <p className="hlt-info-note" role="status" aria-label="Knowledge data source">
-            {data.source === "demo"
-              ? "Fictional sample · Changes last for this visit only."
-              : "Local file · Read-only · Open it from your pod to make changes"}
-            <span className="hlt-knowledge-owner">Owner: {data.owner}</span>
-          </p>
           <Tabs value={tab} onValueChange={changeTab} className="hlt-knowledge-tabs">
             <TabsList className="hlt-knowledge-tablist" aria-label="Assistant knowledge views">
               {TABS.map((id) => (
@@ -209,9 +219,11 @@ function KnowledgePage() {
             onSelect={(f) => setSelected(factKey(f))}
           />
           <p className="hlt-muted hlt-small">
-            {data.view.unrecognised.length} unrecognised records · {data.view.excludedOtherSubjects}{" "}
-            nanopublications with records for other people excluded. Beliefs reflect what was said;
-            they are not clinical conclusions.
+            These reflect what was said in conversations. They are not clinical conclusions.
+            {data.view.unrecognised.length > 0 &&
+              ` ${data.view.unrecognised.length} records couldn't be read.`}
+            {data.view.excludedOtherSubjects > 0 &&
+              ` ${data.view.excludedOtherSubjects} about other people were left out.`}
           </p>
         </>
       )}

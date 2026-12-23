@@ -13,7 +13,7 @@
 
 <https://jeswr.org/ns/profiles/chat/shapes> a owl:Ontology ;
     rdfs:label "SHACL shapes derived from Chat messages and conversations"@en ;
-    dcterms:source <https://jeswr.org/ns/profiles/chat/0.1.0> .
+    dcterms:source <https://jeswr.org/ns/profiles/chat/1.0.0> .
 
 #################################################################
 ### Shapes

@@ -1,15 +1,14 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import {
   credentialFileText,
-  ITEM_KINDS,
-  type ItemKind,
   inputDate,
-  KIND_LABELS,
   MAX_CREDENTIAL_BYTES,
   parseCredential,
   summariseCredential,
+  type WalletItemData,
   type WalletRecord,
 } from "@jeswr/solid-wallet";
 import {
@@ -17,291 +16,482 @@ import {
   Dialog,
   DialogContent,
   DialogDescription,
-  DialogHeader,
   DialogTitle,
   Input,
   Label,
   Textarea,
-  toast,
 } from "@jeswr/suite-ui";
-import { useId, useState } from "react";
+import { Camera, ChevronLeft, FileText, Paperclip, X } from "lucide-react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useConnectionState } from "@/shell/sync/connection-state";
+import {
+  CARD_TYPES,
+  type CardType,
+  cardType,
+  defaultName,
+  ownTags,
+  storedTags,
+} from "../lib/card-types";
+import { claimLabel } from "../lib/claims";
+import { addYears, localDay, storedDay } from "../lib/dates";
 import { useWallet } from "../state/wallet-context";
+import { useBlobUrl } from "./attached-file";
+import { CardIcon, cardColour } from "./card-face";
+
+const FILE_TYPES = ["image/jpeg", "image/png", "image/webp", "application/pdf"];
+const MAX_FILE_BYTES = 10_485_760;
+const conflicted = (error: unknown) =>
+  error instanceof Error && "code" in error && error.code === "precondition-failed";
+
 export function ItemForm({
-  mode,
   item,
+  type: initialType,
   close,
 }: {
-  mode: "manual" | "credential";
-  item?: WalletRecord;
+  item?: WalletRecord | undefined;
+  type?: CardType | undefined;
   close: () => void;
 }) {
-  const { state, session } = useWallet();
+  const { state } = useWallet();
+  const [type, setType] = useState(initialType ?? (item && cardType(item)));
+  const [picking, setPicking] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const step = picking || !type ? "pick" : type.id === "credential" && !item ? "import" : "fields";
+  const title = item
+    ? step === "pick"
+      ? "What kind of card is it?"
+      : `Edit ${item.name}`
+    : step === "pick"
+      ? "What would you like to add?"
+      : `Add ${type?.label.toLowerCase()}`;
+  // The back button can take the form away while it saves. What is open then isn't ours to close.
+  const shown = useRef(true);
+  useEffect(() => {
+    shown.current = true;
+    return () => {
+      shown.current = false;
+    };
+  }, []);
+  /** Saves, then closes. A failure keeps everything typed on screen. */
+  async function save(
+    data: WalletItemData,
+    options: { file?: Blob | undefined; credential?: string } = {},
+  ) {
+    setBusy(true);
+    try {
+      await state.save(data, item, options.file, options.credential);
+    } catch (error) {
+      setBusy(false);
+      void state.refresh();
+      throw new Error(
+        conflicted(error)
+          ? "This card was changed somewhere else since you opened it. Close this and open the card again to see the latest."
+          : "Couldn't save. What you typed is still here, so check your connection and try again.",
+      );
+    }
+    if (shown.current) close();
+  }
+  return (
+    <Dialog open onOpenChange={(open) => !open && !busy && close()}>
+      <DialogContent className="wallet-dialog">
+        <DialogTitle>{title}</DialogTitle>
+        <DialogDescription className={step === "import" ? "wallet-muted" : "wallet-sr"}>
+          {step === "import"
+            ? "A digital credential is a file its issuer signed. Wallet keeps the original and checks the signature whenever you open it."
+            : step === "pick"
+              ? "Choose the kind of card"
+              : "Card details"}
+        </DialogDescription>
+        {step === "pick" || !type ? (
+          <ul className="wallet-picker">
+            {CARD_TYPES.filter((option) => !item || option.id !== "credential").map((option) => (
+              <li key={option.id}>
+                <button
+                  type="button"
+                  data-slot="wallet"
+                  style={cardColour(option)}
+                  aria-current={option === type || undefined}
+                  onClick={() => {
+                    setType(option);
+                    setPicking(false);
+                  }}
+                >
+                  <span className="wallet-picker-icon">
+                    <CardIcon type={option} size={22} />
+                  </span>
+                  <span>
+                    <b>{option.label}</b>
+                    <small>{option.hint}</small>
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        ) : step === "import" ? (
+          <CredentialForm busy={busy} save={save} back={() => setPicking(true)} />
+        ) : null}
+        {type && (item || type.id !== "credential") && (
+          // Stays mounted behind the picker, so changing the kind keeps what was typed.
+          <div hidden={step !== "fields"}>
+            <CardForm
+              item={item}
+              type={type}
+              busy={busy}
+              save={save}
+              changeType={() => setPicking(true)}
+              close={close}
+            />
+          </div>
+        )}
+      </DialogContent>
+    </Dialog>
+  );
+}
+type Save = (
+  data: WalletItemData,
+  options?: { file?: Blob | undefined; credential?: string },
+) => Promise<void>;
+
+function useOnline() {
+  const { session } = useWallet();
   const connection = useConnectionState();
-  const online = session.mode === "demo" || connection === "online";
+  return session.mode === "demo" || connection === "online";
+}
+const message = (reason: unknown) =>
+  reason instanceof Error ? reason.message : "Couldn't read this. Check it and try again.";
+
+function CardForm({
+  item,
+  type,
+  busy,
+  save,
+  changeType,
+  close,
+}: {
+  item?: WalletRecord | undefined;
+  type: CardType;
+  busy: boolean;
+  save: Save;
+  changeType: () => void;
+  close: () => void;
+}) {
+  const online = useOnline();
   const prefix = useId();
+  const signed = !!item?.credential;
   const [name, setName] = useState(item?.name ?? "");
-  const [kind, setKind] = useState<ItemKind>(item?.kind ?? "other");
   const [identifier, setIdentifier] = useState(item?.identifier ?? "");
   const [issuer, setIssuer] = useState(item?.issuerName ?? "");
   const [holder, setHolder] = useState(item?.holderName ?? "");
-  const [from, setFrom] = useState(item?.validFrom?.toISOString().slice(0, 10) ?? "");
-  const [expires, setExpires] = useState(item?.expires?.toISOString().slice(0, 10) ?? "");
+  const [from, setFrom] = useState(item?.validFrom ? storedDay(item.validFrom) : "");
+  const [expires, setExpires] = useState(item?.expires ? storedDay(item.expires) : "");
   const [notes, setNotes] = useState(item?.notes ?? "");
-  const [tags, setTags] = useState(item?.tags?.join(", ") ?? "");
-  const [favourite, setFavourite] = useState(item?.favourite ?? false);
+  const [tags, setTags] = useState(ownTags(type, item?.tags).join(", "));
   const [file, setFile] = useState<File>();
-  const [source, setSource] = useState("");
   const [error, setError] = useState("");
-  const title = item ? "Edit document" : mode === "credential" ? "Add credential" : "Add document";
-  const textFields = [
-    { key: "name", label: "Name", value: name, set: setName },
-    { key: "identifier", label: "Number or identifier", value: identifier, set: setIdentifier },
-    { key: "issuer", label: "Issuer name", value: issuer, set: setIssuer },
-    { key: "holder", label: "Holder name", value: holder, set: setHolder },
-  ];
+  const alert = useRef<HTMLParagraphElement>(null);
+  const picture = useBlobUrl(file?.type.startsWith("image/") ? file : undefined);
+  // A field this type doesn't ask for still shows while there is something in it, so nothing is
+  // saved out of sight.
+  const hasFrom = !signed && (type.from || !!item?.validFrom || !!from);
+  const hasHolder = !signed && (type.holder || !!item?.holderName || !!holder);
+  const start = from || localDay(new Date());
+  function fail(text: string) {
+    setError(text);
+    requestAnimationFrame(() => alert.current?.scrollIntoView({ block: "nearest" }));
+  }
+  function choose(next: File | undefined) {
+    if (!next) return;
+    if (!FILE_TYPES.includes(next.type))
+      return fail("Choose a photo (JPEG, PNG or WebP) or a PDF.");
+    if (next.size > MAX_FILE_BYTES) return fail("Choose a file smaller than 10 MB.");
+    setError("");
+    setFile(next);
+  }
+  async function submit() {
+    if (!online) throw new Error("You're offline. Reconnect, then save.");
+    // A signed card's dates are what its issuer said, times included.
+    const validFrom = signed ? item.validFrom : inputDate(from);
+    const until = signed ? item.expires : inputDate(expires);
+    if (validFrom && until && validFrom > until)
+      throw new Error("The expiry date is before the start date.");
+    const now = new Date();
+    await save(
+      {
+        created: item?.created ?? now,
+        modified: now,
+        name: name.trim() || defaultName(type, issuer),
+        kind: type.kind,
+        identifier: identifier.trim() || undefined,
+        issuerName: issuer.trim() || undefined,
+        holderName: holder.trim() || undefined,
+        validFrom,
+        expires: until,
+        notes: notes.trim() || undefined,
+        tags: storedTags(type, tags.split(",")),
+        favourite: item?.favourite ?? false,
+        file: item?.file,
+        credential: item?.credential,
+      },
+      { file },
+    );
+  }
+  const text = (
+    key: string,
+    label: string,
+    value: string,
+    set: (value: string) => void,
+    placeholder = "",
+  ) => (
+    <div>
+      <Label htmlFor={`${prefix}-${key}`}>{label}</Label>
+      <Input
+        id={`${prefix}-${key}`}
+        value={value}
+        placeholder={placeholder}
+        autoComplete="off"
+        maxLength={1000}
+        onChange={(event) => set(event.target.value)}
+      />
+    </div>
+  );
   return (
-    <Dialog
-      open
-      onOpenChange={(open) => {
-        if (!open) close();
+    <form
+      className="wallet-form"
+      onSubmit={(event) => {
+        event.preventDefault();
+        setError("");
+        submit().catch((reason) => fail(message(reason)));
       }}
     >
-      <DialogContent className="wallet-dialog">
-        <DialogHeader>
-          <DialogTitle>{title}</DialogTitle>
-          <DialogDescription>
-            {mode === "credential"
-              ? "Paste or upload the original VC JSON-LD. Its signature and status are checked separately from its claims."
-              : "Save a document's details and an optional scan in your private pod."}
-          </DialogDescription>
-        </DialogHeader>
-        <form
-          className="wallet-form"
-          onSubmit={(event) => {
-            event.preventDefault();
-            setError("");
-            if (!online) {
-              setError("Reconnect before saving this document");
-              return;
-            }
-            void (async () => {
-              const now = new Date();
-              if (mode === "credential") {
-                const parsed = await parseCredential(source);
-                const summary = summariseCredential(parsed);
-                const data = {
-                  created: now,
-                  modified: now,
-                  name:
-                    name.trim() ||
-                    summary.types
-                      .filter((type) => !type.endsWith("VerifiableCredential"))
-                      .at(0)
-                      ?.split(/[/#]/)
-                      .at(-1) ||
-                    "Credential",
-                  kind: "verifiable-credential" as const,
-                  issuerName: summary.issuer,
-                  holderName: summary.holderName,
-                  validFrom: summary.validFrom ? new Date(summary.validFrom) : undefined,
-                  expires: summary.validUntil ? new Date(summary.validUntil) : undefined,
-                  tags: [],
-                  notes: "Imported claims are untrusted until verification completes.",
-                };
-                void state.save(data, undefined, undefined, source).catch(() => {});
-                close();
-                return;
-              }
-              if (!name.trim()) throw new TypeError("Enter a name for this document");
-              const start = inputDate(from),
-                end = inputDate(expires);
-              if (start && end && start > end)
-                throw new TypeError("The expiry date must be on or after the start date");
-              if (
-                file &&
-                (!["image/jpeg", "image/png", "image/webp", "application/pdf"].includes(
-                  file.type,
-                ) ||
-                  file.size > 10_485_760)
-              )
-                throw new TypeError("Choose a JPEG, PNG, WebP or PDF up to 10 MiB");
-              void state
-                .save(
-                  {
-                    created: item?.created ?? now,
-                    modified: now,
-                    name: name.trim(),
-                    kind,
-                    identifier: identifier.trim() || undefined,
-                    issuerName: issuer.trim() || undefined,
-                    holderName: holder.trim() || undefined,
-                    validFrom: start,
-                    expires: end,
-                    notes: notes.trim() || undefined,
-                    tags: tags
-                      .split(",")
-                      .map((tag) => tag.trim())
-                      .filter(Boolean),
-                    favourite,
-                    file: item?.file,
-                    credential: item?.credential,
-                  },
-                  item,
-                  file,
-                )
-                .catch(() => {});
-              close();
-            })().catch((reason) =>
-              setError(reason instanceof Error ? reason.message : "Couldn't read this document"),
-            );
-          }}
-        >
-          {error && (
-            <p role="alert" id={`${prefix}-error`}>
-              {error}
-            </p>
-          )}
-          {mode === "credential" ? (
-            <>
-              <Label htmlFor={`${prefix}-vc-name`}>Name (optional)</Label>
+      {!signed && (
+        <div className="wallet-form-type" style={cardColour(type)}>
+          <span className="wallet-picker-icon">
+            <CardIcon type={type} size={22} />
+          </span>
+          <b>{type.label}</b>
+          <Button variant="ghost" onClick={changeType} disabled={busy}>
+            Change
+          </Button>
+        </div>
+      )}
+      {!signed && text("identifier", type.numberLabel, identifier, setIdentifier)}
+      {!signed && text("issuer", type.issuerLabel, issuer, setIssuer, type.issuerExample)}
+      {text("name", "Name for this card", name, setName, defaultName(type, issuer))}
+      {hasHolder && text("holder", "Name on the card", holder, setHolder)}
+      {!signed && (
+        <div className="wallet-dates">
+          {hasFrom && (
+            <div>
+              <Label htmlFor={`${prefix}-from`}>Valid from</Label>
               <Input
-                id={`${prefix}-vc-name`}
-                maxLength={1000}
-                value={name}
-                onChange={(event) => setName(event.target.value)}
+                type="date"
+                id={`${prefix}-from`}
+                value={from}
+                onChange={(event) => setFrom(event.target.value)}
               />
-              <Label htmlFor={`${prefix}-json`}>Credential JSON-LD</Label>
-              <Textarea
-                id={`${prefix}-json`}
-                maxLength={MAX_CREDENTIAL_BYTES}
-                rows={10}
-                value={source}
-                onChange={(event) => setSource(event.target.value)}
-                aria-describedby={error ? `${prefix}-error` : undefined}
-                placeholder="Paste the complete original credential"
-              />
-              <Label htmlFor={`${prefix}-json-file`}>Upload a JSON credential</Label>
-              <Input
-                id={`${prefix}-json-file`}
-                type="file"
-                accept=".json,.jsonld,application/json,application/ld+json"
-                onChange={(event) => {
-                  const selected = event.target.files?.[0];
-                  if (!selected) return;
-                  if (selected.size > MAX_CREDENTIAL_BYTES) {
-                    setError("Credential must be smaller than 256 KiB");
-                    return;
-                  }
-                  void selected
-                    .arrayBuffer()
-                    .then(credentialFileText)
-                    .then(setSource, () => {
-                      setError("Couldn't read this file");
-                      toast.error("Couldn't read the credential file");
-                    });
-                }}
-              />
-            </>
-          ) : (
-            <>
-              {textFields.map((field) => (
-                <div key={field.key}>
-                  <Label htmlFor={`${prefix}-${field.key}`}>{field.label}</Label>
-                  <Input
-                    id={`${prefix}-${field.key}`}
-                    value={field.value}
-                    onChange={(event) => field.set(event.target.value)}
-                    maxLength={1000}
-                    aria-required={field.key === "name"}
-                    aria-describedby={field.key === "name" && error ? `${prefix}-error` : undefined}
-                  />
-                </div>
-              ))}
-              <div>
-                <Label htmlFor={`${prefix}-kind`}>Document kind</Label>
-                <select
-                  id={`${prefix}-kind`}
-                  className="wallet-select"
-                  value={kind}
-                  onChange={(event) => setKind(event.target.value as ItemKind)}
-                >
-                  {ITEM_KINDS.map((value) => (
-                    <option key={value} value={value}>
-                      {KIND_LABELS[value]}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="wallet-dates">
-                <div>
-                  <Label htmlFor={`${prefix}-from`}>Valid from</Label>
-                  <Input
-                    type="date"
-                    id={`${prefix}-from`}
-                    value={from}
-                    onChange={(event) => setFrom(event.target.value)}
-                  />
-                </div>
-                <div>
-                  <Label htmlFor={`${prefix}-expires`}>Expires</Label>
-                  <Input
-                    type="date"
-                    id={`${prefix}-expires`}
-                    value={expires}
-                    onChange={(event) => setExpires(event.target.value)}
-                  />
-                </div>
-              </div>
-              <div>
-                <Label htmlFor={`${prefix}-tags`}>Tags (comma separated)</Label>
-                <Input
-                  id={`${prefix}-tags`}
-                  value={tags}
-                  onChange={(event) => setTags(event.target.value)}
-                />
-              </div>
-              <div>
-                <Label htmlFor={`${prefix}-notes`}>Notes</Label>
-                <Textarea
-                  id={`${prefix}-notes`}
-                  value={notes}
-                  onChange={(event) => setNotes(event.target.value)}
-                  maxLength={10000}
-                />
-              </div>
-              <div>
-                <Label htmlFor={`${prefix}-file`}>
-                  {item?.file ? "Replace attached file" : "Attach scan or PDF"}
-                </Label>
-                <Input
-                  type="file"
-                  id={`${prefix}-file`}
-                  accept="image/jpeg,image/png,image/webp,application/pdf"
-                  onChange={(event) => setFile(event.target.files?.[0])}
-                />
-                <p className="wallet-muted">JPEG, PNG, WebP or PDF · up to 10 MiB</p>
-              </div>
-              <Label className="wallet-check">
-                <input
-                  type="checkbox"
-                  checked={favourite}
-                  onChange={(event) => setFavourite(event.target.checked)}
-                />{" "}
-                Favourite
-              </Label>
-            </>
+            </div>
           )}
-          <div className="wallet-actions">
-            <Button type="button" variant="outline" onClick={close}>
-              Cancel
-            </Button>
-            <Button type="submit" disabled={!online}>
-              {mode === "credential" ? "Save credential" : "Save document"}
-            </Button>
+          <div>
+            <Label htmlFor={`${prefix}-expires`}>{type.dated ? "Date" : "Expires"}</Label>
+            <Input
+              type="date"
+              id={`${prefix}-expires`}
+              value={expires}
+              onChange={(event) => setExpires(event.target.value)}
+            />
           </div>
-        </form>
-      </DialogContent>
-    </Dialog>
+          {type.years && (
+            <fieldset className="wallet-quick">
+              <legend>
+                {from && hasFrom ? "Expires after its start date" : "Expires from today"}
+              </legend>
+              {type.years.map((years) => (
+                <button
+                  key={years}
+                  type="button"
+                  className="wallet-chip"
+                  data-slot="wallet"
+                  aria-pressed={expires === addYears(start, years)}
+                  onClick={() => setExpires(addYears(start, years))}
+                >
+                  {years === 1 ? "1 year" : `${years} years`}
+                </button>
+              ))}
+            </fieldset>
+          )}
+        </div>
+      )}
+      {!signed && (
+        <fieldset className="wallet-attach">
+          <legend>{item?.file ? "Replace the photo or PDF" : "Photo or PDF"}</legend>
+          {file ? (
+            <div className="wallet-attached">
+              {picture ? (
+                // biome-ignore lint/performance/noImgElement: a private file held in memory, which the image optimiser cannot fetch
+                <img src={picture} alt="" />
+              ) : (
+                <FileText size={28} aria-hidden="true" />
+              )}
+              <span>{file.name}</span>
+              <Button variant="ghost" onClick={() => setFile(undefined)}>
+                <X aria-hidden="true" /> Remove
+              </Button>
+            </div>
+          ) : (
+            <div className="wallet-row">
+              <label className="wallet-file wallet-camera">
+                <Camera size={20} aria-hidden="true" /> Take a photo
+                <input
+                  type="file"
+                  accept="image/*"
+                  capture="environment"
+                  onChange={(event) => choose(event.target.files?.[0])}
+                />
+              </label>
+              <label className="wallet-file">
+                <Paperclip size={20} aria-hidden="true" /> Choose a file
+                <input
+                  type="file"
+                  accept={FILE_TYPES.join(",")}
+                  onChange={(event) => choose(event.target.files?.[0])}
+                />
+              </label>
+            </div>
+          )}
+        </fieldset>
+      )}
+      <div>
+        <Label htmlFor={`${prefix}-notes`}>Notes</Label>
+        <Textarea
+          id={`${prefix}-notes`}
+          rows={2}
+          value={notes}
+          maxLength={10000}
+          placeholder={type.id === "insurance" ? "Helpline number, what it covers" : ""}
+          onChange={(event) => setNotes(event.target.value)}
+        />
+      </div>
+      <details open={tags !== "" || undefined}>
+        <summary>Tags</summary>
+        <Label htmlFor={`${prefix}-tags`}>Tags, separated by commas</Label>
+        <Input
+          id={`${prefix}-tags`}
+          value={tags}
+          onChange={(event) => setTags(event.target.value)}
+        />
+      </details>
+      {error && (
+        <p role="alert" ref={alert}>
+          {error}
+        </p>
+      )}
+      <div className="wallet-row wallet-form-foot">
+        <Button variant="outline" onClick={close} disabled={busy}>
+          Cancel
+        </Button>
+        <Button type="submit" disabled={!online || busy}>
+          {busy ? "Saving…" : item ? "Save changes" : "Add to wallet"}
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+function CredentialForm({ busy, save, back }: { busy: boolean; save: Save; back: () => void }) {
+  const online = useOnline();
+  const prefix = useId();
+  const [name, setName] = useState("");
+  const [source, setSource] = useState("");
+  const [error, setError] = useState("");
+  async function submit() {
+    if (!online) throw new Error("You're offline. Reconnect, then save.");
+    if (!source.trim()) throw new Error("Choose the credential's file, or paste its text.");
+    const parsed = await parseCredential(source).catch((reason) => {
+      throw reason instanceof SyntaxError
+        ? new Error("This isn't a credential file. It should start with { and end with }.")
+        : reason;
+    });
+    const summary = summariseCredential(parsed);
+    const kind = summary.types.filter((type) => !type.endsWith("VerifiableCredential")).at(0);
+    const now = new Date();
+    const date = (value: string | undefined) => (value ? new Date(value) : undefined);
+    await save(
+      {
+        created: now,
+        modified: now,
+        name: name.trim() || (kind ? claimLabel(kind) : "Credential"),
+        kind: "verifiable-credential",
+        issuerName: summary.issuer,
+        holderName: summary.holderName,
+        validFrom: date(summary.validFrom),
+        expires: date(summary.validUntil),
+        tags: [],
+      },
+      { credential: source },
+    );
+  }
+  return (
+    <form
+      className="wallet-form"
+      onSubmit={(event) => {
+        event.preventDefault();
+        setError("");
+        submit().catch((reason) => setError(message(reason)));
+      }}
+    >
+      <label className="wallet-file wallet-file-large">
+        <Paperclip size={20} aria-hidden="true" /> Choose the credential file
+        <input
+          type="file"
+          accept=".json,.jsonld,application/json,application/ld+json"
+          onChange={(event) => {
+            const selected = event.target.files?.[0];
+            if (!selected) return;
+            if (selected.size > MAX_CREDENTIAL_BYTES)
+              return setError("This file is too large for a credential.");
+            void selected
+              .arrayBuffer()
+              .then(credentialFileText)
+              .then(
+                (text) => {
+                  setError("");
+                  setSource(text);
+                },
+                () => setError("Couldn't read this file."),
+              );
+          }}
+        />
+      </label>
+      <div>
+        <Label htmlFor={`${prefix}-json`}>Or paste its text</Label>
+        <Textarea
+          id={`${prefix}-json`}
+          className="wallet-source"
+          maxLength={MAX_CREDENTIAL_BYTES}
+          rows={6}
+          value={source}
+          spellCheck={false}
+          onChange={(event) => setSource(event.target.value)}
+        />
+      </div>
+      <div>
+        <Label htmlFor={`${prefix}-vc-name`}>Name for this card (optional)</Label>
+        <Input
+          id={`${prefix}-vc-name`}
+          maxLength={1000}
+          value={name}
+          onChange={(event) => setName(event.target.value)}
+        />
+      </div>
+      {error && <p role="alert">{error}</p>}
+      <div className="wallet-row wallet-form-foot">
+        <Button variant="outline" onClick={back} disabled={busy}>
+          <ChevronLeft aria-hidden="true" /> Back
+        </Button>
+        <Button type="submit" disabled={!online || busy}>
+          {busy ? "Saving…" : "Add to wallet"}
+        </Button>
+      </div>
+    </form>
   );
 }

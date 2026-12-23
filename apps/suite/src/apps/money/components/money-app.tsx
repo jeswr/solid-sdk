@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import { Button, ErrorState, Toaster } from "@jeswr/suite-ui";
 import {
@@ -11,87 +12,135 @@ import {
   ListTree,
   PiggyBank,
   Plus,
+  ReceiptText,
   Repeat,
   Wallet,
 } from "lucide-react";
 import Link from "next/link";
 import type { ReactNode } from "react";
-import { useState } from "react";
 import { encodeRef } from "@/lib/refs";
 import { useRoutePathname } from "@/lib/route-params";
 import { PodSessionProvider, usePodSessionState } from "@/lib/session/pod-session";
 import { AppFrame, AppSessionGuard } from "@/shell/app-frame";
-import { MoneyProvider, useMoney } from "../state/money-context";
-import { AccountDialog } from "./money-forms";
+import { isShortcutLayerTarget } from "@/shell/lib/shortcuts";
+import { useShortcut } from "@/shell/shortcuts/provider";
+import { MoneyProvider, useIncompleteFigures, useMoney } from "../state/money-context";
+import { AddTransactionProvider, useAddTransaction } from "./add-transaction";
+import { Amount } from "./money-forms";
 import { MoneyContent, MoneyLoading } from "./money-states";
+
+const LINKS = [
+  { href: "/money", label: "Overview", Icon: LayoutDashboard },
+  { href: "/money/transactions", label: "Transactions", Icon: ReceiptText },
+  { href: "/money/budget", label: "Budget", Icon: PiggyBank },
+  { href: "/money/reports", label: "Reports", Icon: BarChart3 },
+  { href: "/money/recurring", label: "Recurring", Icon: Repeat },
+  { href: "/money/accounts", label: "Accounts", Icon: Wallet },
+];
+const SETUP = [
+  { href: "/money/categories", label: "Categories", Icon: ListTree },
+  { href: "/money/rules", label: "Rules", Icon: ListChecks },
+  { href: "/money/import", label: "Import", Icon: ArrowDownToLine },
+];
+
+function Links({ links, path }: { links: typeof LINKS; path: string }) {
+  return (
+    <ul>
+      {links.map(({ href, label, Icon }) => (
+        <li key={href}>
+          <Link href={href} aria-current={path === href ? "page" : undefined}>
+            <Icon size={18} aria-hidden="true" />
+            {label}
+          </Link>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function Sidebar({ path }: { path: string }) {
+  const money = useMoney();
+  const withheld = useIncompleteFigures().balances;
+  const add = useAddTransaction();
+  return (
+    <nav className="mon-sidebar" aria-label="Money">
+      <Button onClick={() => add()}>
+        <Plus size={16} aria-hidden="true" />
+        Add transaction
+      </Button>
+      <Links links={LINKS} path={path} />
+      {money.accounts.length > 0 && (
+        <div>
+          <h2>Your accounts</h2>
+          <ul>
+            {money.accounts.map((account) => {
+              const href = `/money/a/${encodeRef(account.id)}`;
+              return (
+                <li key={account.id}>
+                  <Link href={href} aria-current={path === href ? "page" : undefined}>
+                    <span>{account.label}</span>
+                    {!withheld && (
+                      <Amount amount={account.currentBalance} currency={account.currency} />
+                    )}
+                  </Link>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      )}
+      <Links links={SETUP} path={path} />
+    </nav>
+  );
+}
+
+/** Inside the frame, where the suite's keyboard shortcuts are. */
+function AddAnywhere() {
+  const add = useAddTransaction();
+  const { status } = useMoney();
+  useShortcut({
+    id: "money.add",
+    keys: "n",
+    label: "Add transaction",
+    group: "Money",
+    run: () => add(),
+    // Over an open sheet it would start that sheet again, or open a second one.
+    when: () => status === "ready" && !isShortcutLayerTarget(document.activeElement),
+  });
+  if (status !== "ready") return null;
+  return (
+    <button type="button" className="mon-fab" aria-label="Add transaction" onClick={() => add()}>
+      <Plus size={24} aria-hidden="true" />
+    </button>
+  );
+}
 
 function Chrome({ children }: { children: ReactNode }) {
   const money = useMoney();
   const path = useRoutePathname();
-  const [add, setAdd] = useState(false);
-  const links = [
-    { href: "/money", label: "Overview", Icon: LayoutDashboard },
-    { href: "/money/budget", label: "Budget", Icon: PiggyBank },
-    { href: "/money/accounts", label: "Accounts", Icon: Wallet },
-    { href: "/money/reports", label: "Reports", Icon: BarChart3 },
-    { href: "/money/recurring", label: "Recurring", Icon: Repeat },
-    { href: "/money/categories", label: "Categories", Icon: ListTree },
-    { href: "/money/rules", label: "Rules", Icon: ListChecks },
-    { href: "/money/import", label: "Import", Icon: ArrowDownToLine },
-  ];
   return (
-    <AppFrame
-      app="money"
-      flush
-      search={{ placeholder: "Search in Money", action: "/money/search", scopeLabel: "in Money" }}
-      actions={
-        <span className="mon-save" role="status">
-          {money.saving ? "Saving…" : ""}
-        </span>
-      }
-      sidebar={
-        <nav className="mon-sidebar" aria-label="Money">
-          <Button onClick={() => setAdd(true)}>
-            <Plus size={16} aria-hidden="true" />
-            Add account
-          </Button>
-          <ul>
-            {links.map(({ href, label, Icon }) => (
-              <li key={href}>
-                <Link href={href} aria-current={path === href ? "page" : undefined}>
-                  <Icon size={18} aria-hidden="true" />
-                  {label}
-                </Link>
-              </li>
-            ))}
-          </ul>
-          <p className="mon-eyebrow">Your accounts</p>
-          <ul>
-            {money.accounts.map((account) => (
-              <li key={account.id}>
-                <Link
-                  href={`/money/a/${encodeRef(account.id)}`}
-                  aria-current={path === `/money/a/${encodeRef(account.id)}` ? "page" : undefined}
-                >
-                  <Wallet size={16} aria-hidden="true" />
-                  {account.label}
-                </Link>
-              </li>
-            ))}
-          </ul>
-          <p className="mon-private">
-            Your finances, in your pod.
-            <br />
-            No bank connections needed.
-          </p>
-        </nav>
-      }
-    >
-      <div className="mon-page">
-        <MoneyContent>{children}</MoneyContent>
-      </div>
-      <AccountDialog open={add} onOpenChange={setAdd} />
-    </AppFrame>
+    <AddTransactionProvider>
+      <AppFrame
+        app="money"
+        flush
+        search={{
+          placeholder: "Search in Money",
+          action: "/money/transactions",
+          scopeLabel: "in Money",
+        }}
+        actions={
+          <span className="mon-save" role="status">
+            {money.saving ? "Saving…" : ""}
+          </span>
+        }
+        sidebar={<Sidebar path={path} />}
+      >
+        <div className="mon-page">
+          <MoneyContent>{children}</MoneyContent>
+        </div>
+        <AddAnywhere />
+      </AppFrame>
+    </AddTransactionProvider>
   );
 }
 function Gate({ children }: { children: ReactNode }) {
