@@ -25,6 +25,7 @@ const mine = [
   `solid-slides:drafts:solid:${account.webId}:${account.storageUrl}`,
   `solid-slides:drafts:solid:${account.webId}:${account.storageUrl}:window:1`,
   `events:reply:${account.webId}:https://host.example/events/e/index.ttl`,
+  `recipes:device:${account.webId}:timers`,
 ];
 const theirs = [
   `publish:editor:1:${JSON.stringify([account.webId, "demo:https://alice.example/", "p"])}`,
@@ -35,6 +36,7 @@ const theirs = [
   `solid-slides:drafts:demo:${account.webId}:${account.storageUrl}`,
   "events:reply:anonymous:https://host.example/events/e/index.ttl",
   "events:reply:https://bob.example/#me:https://host.example/events/e/index.ttl",
+  "recipes:device:https://bob.example/#me:timers",
   "unrelated",
 ];
 afterEach(() => localStorage.clear());

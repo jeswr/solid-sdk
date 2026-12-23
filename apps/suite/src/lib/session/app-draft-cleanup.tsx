@@ -7,7 +7,8 @@ import type { SuiteAccount } from "@/shell/session/types";
 /** Whether a device-storage key holds an unsaved draft or reply receipt of this account. Keys:
  * Publish `publish:editor:1:[webId, "<mode>:<storage>", page]` and
  * `publish:outdated:1:[webId, "<mode>:<storage>"]`, Slides
- * `solid-slides:drafts:<mode>:<webId>:<storage>[:…]`, Events `events:reply:<webId>:<event>`. */
+ * `solid-slides:drafts:<mode>:<webId>:<storage>[:…]`, Events `events:reply:<webId>:<event>`,
+ * Recipes `recipes:device:<webId>:<name>` (shopping ticks and running timers). */
 export function isAccountDraftKey(
   key: string,
   account: Pick<SuiteAccount, "webId" | "storageUrl" | "kind">,
@@ -24,11 +25,11 @@ export function isAccountDraftKey(
   }
   const slides = `solid-slides:drafts:${kind}:${webId}:${storageUrl}`;
   if (key === slides || key.startsWith(`${slides}:`)) return true;
-  return key.startsWith(`events:reply:${webId}:`);
+  return key.startsWith(`events:reply:${webId}:`) || key.startsWith(`recipes:device:${webId}:`);
 }
 
-/** Remove this account's Publish and Slides drafts, Publish's outdated-site notes and Events
- * reply receipts (sst-j25j). */
+/** Remove this account's Publish and Slides drafts, Publish's outdated-site notes, Events
+ * reply receipts (sst-j25j) and Recipes device notes. */
 export function purgeAccountDrafts(
   storage: Storage | undefined,
   account: Pick<SuiteAccount, "webId" | "storageUrl" | "kind">,
