@@ -1,7 +1,9 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // @vitest-environment jsdom
+
 import { toast } from "@jeswr/suite-ui";
 import { Editor, EditorContent } from "@tiptap/react";
+import { ySyncPluginKey } from "@tiptap/y-tiptap";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
   act,
@@ -67,10 +69,13 @@ it("switches between Editing and Suggesting and reflects the current per-documen
   expect(select.textContent).toBe("Editing");
   await chooseOption("Editing mode", "Suggesting");
   expect(change).toHaveBeenLastCalledWith(true);
-  view.rerender(<SuggestionModeSwitch suggesting change={change} />);
+  const done = vi.fn();
+  view.rerender(<SuggestionModeSwitch suggesting change={change} done={done} />);
   expect(select.textContent).toBe("Suggesting");
   await chooseOption("Editing mode", "Editing");
   expect(change).toHaveBeenLastCalledWith(false);
+  // The editor takes the focus back, so writing can go on at once.
+  expect(done).toHaveBeenCalledOnce();
 });
 it.each([
   true,
@@ -525,4 +530,23 @@ it("names the author with the document's own account, not the shell's, and expos
   const name = popup.querySelector(`[title="${author}"]`) as HTMLElement;
   expect(name.textContent).toBe("You");
   expect(name.getAttribute("aria-description")).toBe(author);
+});
+
+it("keeps a review open when someone else's edit arrives", async () => {
+  insert();
+  render(
+    <>
+      <EditorContent editor={editor} />
+      <SuggestionPopover editor={editor} />
+    </>,
+  );
+  await screen.findByRole("dialog", { name: "Review suggestion" });
+  await act(async () =>
+    editor.view.dispatch(
+      editor.state.tr.insertText("!", 1).setMeta(ySyncPluginKey, { isChangeOrigin: true }),
+    ),
+  );
+  expect(screen.getByRole("dialog", { name: "Review suggestion" }).textContent).toContain(
+    "Suggested addition",
+  );
 });
