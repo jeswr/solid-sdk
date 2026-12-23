@@ -1,11 +1,15 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Sonnet 5.5
+// AUTHORED-BY Claude Opus 5.6
 import {
+  entities,
+  type JourneyData,
   type PlaceData,
   PlacesPrivacyError,
   type PlacesRepository,
   type PlacesSnapshot,
+  type VisitData,
 } from "@jeswr/solid-places";
 import { expect, it, vi } from "vitest";
 import { sampleWeek } from "../src/apps/places/demo/sample";
@@ -25,6 +29,16 @@ const place = {
     longitude: -1,
   } satisfies PlaceData,
 };
+const visit = (name: string) => ({
+  url: `https://pod.example/places/visits/${name}.ttl`,
+  etag: '"1"',
+  data: {
+    place: entities.Place.subject(place.url),
+    source: "manual" as const,
+    startTime: new Date("2026-12-01T10:00:00Z"),
+    endTime: new Date("2026-12-01T11:00:00Z"),
+  } satisfies VisitData,
+});
 const initial = (): PlacesSnapshot => ({
   places: [structuredClone(place)],
   visits: [],
@@ -41,6 +55,25 @@ function setup(demo = false) {
       etag: '"2"',
     })),
     importTimeline: vi.fn<PlacesRepository["importTimeline"]>(async () => {}),
+    addPlace: vi.fn<PlacesRepository["addPlace"]>(async (data) => ({
+      url: "https://pod.example/places/places/new.ttl",
+      etag: '"1"',
+      data,
+    })),
+    addVisit: vi.fn<PlacesRepository["addVisit"]>(async (url, data) => ({
+      ...visit("new"),
+      data: { ...data, place: entities.Place.subject(url) },
+    })),
+    saveVisit: vi.fn<PlacesRepository["saveVisit"]>(async (before, patch) => ({
+      ...before,
+      etag: '"2"',
+      data: { ...before.data, ...patch } as VisitData,
+    })),
+    removePlace: vi.fn<PlacesRepository["removePlace"]>(async (record, visits, removed) => {
+      for (const { url } of [...visits, record]) removed?.(url);
+    }),
+    removeVisit: vi.fn<PlacesRepository["removeVisit"]>(async () => {}),
+    removeJourney: vi.fn<PlacesRepository["removeJourney"]>(async () => {}),
   } satisfies PlacesRepository;
   const failed = vi.fn();
   const controller = placesController(repo, demo, failed);
@@ -451,4 +484,96 @@ it("ends every sample visit before now, wherever the demo is opened", () => {
     if (zone === undefined) delete process.env.TZ;
     else process.env.TZ = zone;
   }
+});
+
+it("adds a place and its visit, corrects the visit, and shows each at once", async () => {
+  const { controller, repo } = setup();
+  await controller.open();
+  const added = await controller.addPlace({ ...place.data, name: "Café" });
+  expect(controller.getSnapshot().snapshot.places.map(({ data }) => data.name)).toEqual([
+    "Park",
+    "Café",
+  ]);
+  const { startTime, endTime, source } = visit("x").data;
+  const logged = await controller.addVisit(added!.url, { startTime, endTime, source });
+  expect(controller.getSnapshot().snapshot.visits).toEqual([logged]);
+  await controller.saveVisit(logged!, { notes: "Lunch" });
+  expect(controller.getSnapshot().snapshot.visits[0]).toMatchObject({
+    etag: '"2"',
+    data: { notes: "Lunch" },
+  });
+  // Another visit is left as it was.
+  await controller.addVisit(added!.url, { startTime, endTime, source });
+  await controller.saveVisit({ ...logged!, url: "elsewhere" }, { notes: "Other" });
+  expect(controller.getSnapshot().snapshot.visits[0]?.data.notes).toBe("Lunch");
+  expect(controller.getSnapshot().saving).toBe(0);
+  expect(repo.load).toHaveBeenCalledTimes(1);
+});
+it("deletes a visit, a journey, and a place with exactly its own visits", async () => {
+  const { controller, repo } = setup();
+  const other = { ...visit("other"), data: { ...visit("other").data, place: "https://else/#it" } };
+  const journey = {
+    url: "https://pod.example/places/journeys/1.ttl",
+    etag: '"1"',
+    data: {} as JourneyData,
+  };
+  repo.load.mockResolvedValueOnce({
+    ...initial(),
+    visits: [visit("one"), visit("two"), other],
+    journeys: [journey],
+  });
+  await controller.open();
+  expect(await controller.removeVisit(visit("one"))).toBe(true);
+  expect(await controller.removeJourney(journey)).toBe(true);
+  expect(controller.getSnapshot().snapshot.journeys).toEqual([]);
+  expect(await controller.removePlace(place)).toBe(true);
+  expect(repo.removePlace).toHaveBeenCalledWith(place, [visit("two")], expect.any(Function));
+  expect(controller.getSnapshot().snapshot).toMatchObject({ places: [], visits: [other] });
+  // Already gone: nothing to do.
+  expect(await controller.removePlace(place)).toBe(true);
+  expect(repo.removePlace).toHaveBeenCalledTimes(1);
+});
+it("explains a failed change, keeps what was not deleted, and stays quiet once closed", async () => {
+  const { controller, repo, failed } = setup();
+  repo.load.mockResolvedValueOnce({ ...initial(), visits: [visit("one"), visit("two")] });
+  await controller.open();
+  repo.removePlace.mockImplementationOnce(async (_place, [first], removed) => {
+    removed?.(first!.url);
+    throw new Error("Offline");
+  });
+  expect(await controller.removePlace(place)).toBeUndefined();
+  expect(failed).toHaveBeenLastCalledWith(expect.stringContaining("Could not delete all"));
+  expect(controller.getSnapshot().snapshot).toMatchObject({
+    places: [place],
+    visits: [visit("two")],
+  });
+  repo.addPlace.mockRejectedValueOnce(new PlacesPrivacyError());
+  expect(await controller.addPlace(place.data)).toBeUndefined();
+  expect(failed).toHaveBeenLastCalledWith(expect.stringContaining("only you can see"));
+  expect(await controller.save(place, { name: "" })).toBe(true);
+  failed.mockClear();
+  repo.removeVisit.mockImplementationOnce(async () => {
+    controller.dispose();
+    throw new Error("Late");
+  });
+  expect(await controller.removeVisit(visit("two"))).toBeUndefined();
+  expect(await controller.removeVisit(visit("two"))).toBeUndefined();
+  expect(repo.removeVisit).toHaveBeenCalledTimes(1);
+  expect(failed).not.toHaveBeenCalled();
+});
+it("shows the places when another change overtakes the opening", async () => {
+  const { controller, repo } = setup();
+  await controller.open();
+  const slow = deferred<PlacesSnapshot>();
+  const added = deferred<void>();
+  repo.load.mockReturnValueOnce(slow.promise);
+  const opening = controller.open();
+  await vi.waitFor(() => expect(repo.load).toHaveBeenCalledTimes(2));
+  repo.removeVisit.mockReturnValueOnce(added.promise);
+  const removing = controller.removeVisit(visit("one"));
+  slow.resolve(initial());
+  await opening;
+  added.resolve();
+  await removing;
+  await vi.waitFor(() => expect(controller.getSnapshot().status).toBe("ready"));
 });

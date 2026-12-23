@@ -2,37 +2,141 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import {
+  type JourneyData,
+  localDay,
+  type PlaceData,
+  type RecordValue,
+  type VisitData,
+} from "@jeswr/solid-places";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
   Button,
   EmptyState,
   ErrorState,
-  Input,
   LoadingSkeleton,
   Toaster,
   toast,
 } from "@jeswr/suite-ui";
-import { CalendarDays, ChartNoAxesColumn, FileUp, LockKeyhole, MapPin } from "lucide-react";
-import { useEffect, useState, useSyncExternalStore } from "react";
+import {
+  CalendarDays,
+  CalendarPlus,
+  ChartNoAxesColumn,
+  FileUp,
+  LockKeyhole,
+  Map as MapIcon,
+  MapPin,
+  Plus,
+} from "lucide-react";
+import { usePathname, useSearchParams } from "next/navigation";
+import { Suspense, useEffect, useState, useSyncExternalStore } from "react";
 import { type PodSession, PodSessionProvider, usePodSessionState } from "@/lib/session/pod-session";
 import { AppFrame, AppHeading, AppSessionGuard } from "@/shell/app-frame";
 import { useConnectionState } from "@/shell/sync/connection-state";
 import { openPlaces } from "../lib/data";
+import { plural, shortDate } from "../lib/format";
+import type { Position } from "../lib/map";
+import { type PlacesRoute, placeKey, readRoute, routeHref, type View } from "../lib/route";
 import { type PlacesController, placesController } from "../state/controller";
+import { useSubjects } from "./common";
 import { ImportView } from "./import-view";
-import { PlaceDetail, PlacesList, StatsView, TimelineView } from "./views";
+import { PlaceDetail } from "./place-detail";
+import { AddPlaceDialog, PlaceForm } from "./place-form";
+import { MapView, NO_FILTER, PlacesList } from "./places-list";
+import { StatsView } from "./stats-view";
+import { TimelineView } from "./timeline-view";
+import { VisitDialog } from "./visit-dialog";
 
-type View = "timeline" | "places" | "import" | "stats";
+const NAV = [
+  { id: "timeline", label: "Timeline", Icon: CalendarDays },
+  { id: "map", label: "Map", Icon: MapIcon },
+  { id: "places", label: "Places", Icon: MapPin },
+  { id: "stats", label: "Stats", Icon: ChartNoAxesColumn },
+  { id: "import", label: "Import", Icon: FileUp },
+] as const;
+const HEADINGS: Record<View, string> = {
+  timeline: "Timeline",
+  map: "Map",
+  places: "Places",
+  stats: "Stats",
+  import: "Import",
+};
+function ViewLinks({
+  view,
+  href,
+  go,
+  className,
+}: {
+  view: View;
+  href: (view: View) => string;
+  go: (view: View) => void;
+  className: string;
+}) {
+  return (
+    <nav aria-label="Places views" className={className}>
+      {NAV.map(({ id, label, Icon }) => (
+        <a
+          key={id}
+          href={href(id)}
+          aria-current={view === id ? "page" : undefined}
+          onClick={(event) => {
+            // Other clicks open a new tab or window, as for any link.
+            if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)
+              return;
+            event.preventDefault();
+            go(id);
+          }}
+        >
+          <Icon size={18} strokeWidth={1.75} aria-hidden="true" />
+          {label}
+        </a>
+      ))}
+    </nav>
+  );
+}
+type Task =
+  | { kind: "add-place"; position?: Position | undefined; thenVisit?: boolean }
+  | {
+      kind: "visit";
+      visit?: RecordValue<VisitData>;
+      place?: RecordValue<PlaceData> | undefined;
+      here?: boolean;
+    }
+  | { kind: "delete"; title: string; body: string; run: () => Promise<unknown> };
+
 function Connected({ controller, session }: { controller: PlacesController; session: PodSession }) {
   const state = useSyncExternalStore(
     controller.subscribe,
     controller.getSnapshot,
     controller.getSnapshot,
   );
-  const connection = useConnectionState();
-  const offline = connection !== "online";
-  const [view, setView] = useState<View>("timeline");
-  const [selected, setSelected] = useState<string | null>(null);
-  const [query, setQuery] = useState("");
-  const place = state.snapshot.places.find((item) => item.url === selected);
+  const offline = useConnectionState() !== "online";
+  const pathname = usePathname();
+  const route = readRoute(useSearchParams());
+  const { view } = route;
+  const [filter, setFilter] = useState(NO_FILTER);
+  const [task, setTask] = useState<Task | null>(null);
+  const { snapshot } = state;
+  const { webId } = session;
+  const place = route.place
+    ? snapshot.places.find(({ url }) => placeKey(url) === route.place)
+    : undefined;
+  const subjects = useSubjects(snapshot);
+  // Next.js keeps useSearchParams in step with the history API; a router push to the same path
+  // would ask the server for a page that never changes.
+  const go = (next: Partial<PlacesRoute>) => {
+    const href = routeHref(pathname, { ...route, ...next });
+    if (href !== `${pathname}${window.location.search}`) window.history.pushState(null, "", href);
+  };
+  const goTo = (next: View) => go({ view: next, place: undefined });
+  const hrefTo = (next: View) => routeHref(pathname, { ...route, view: next, place: undefined });
+  const select = (url: string) => go({ place: placeKey(url) });
   useEffect(
     () =>
       session.subscribe((url) => {
@@ -40,108 +144,107 @@ function Connected({ controller, session }: { controller: PlacesController; sess
       }),
     [session, controller],
   );
-  const nav = [
-    { id: "timeline", label: "Timeline", Icon: CalendarDays },
-    { id: "places", label: "Places", Icon: MapPin },
-    { id: "import", label: "Import", Icon: FileUp },
-    { id: "stats", label: "Stats", Icon: ChartNoAxesColumn },
-  ] as const;
+  const deleteVisit = (visit: RecordValue<VisitData>, name: string) =>
+    setTask({
+      kind: "delete",
+      title: "Delete this visit?",
+      body: `Your visit to ${name} on ${shortDate(visit.data.startTime)} will be deleted. The place stays.`,
+      run: () => controller.removeVisit(visit),
+    });
+  const deleteJourney = (journey: RecordValue<JourneyData>, name: string) =>
+    setTask({
+      kind: "delete",
+      title: "Delete this journey?",
+      body: `“${name}” on ${shortDate(journey.data.startTime)} will be deleted.`,
+      run: () => controller.removeJourney(journey),
+    });
+  const deletePlace = (target: RecordValue<PlaceData>) => {
+    const visits = snapshot.visits.filter(({ data }) => subjects.get(data.place) === target).length;
+    setTask({
+      kind: "delete",
+      title: `Delete ${target.data.name}?`,
+      body: visits
+        ? `Its ${visits === 1 ? "visit" : plural(visits, "visit")} will be deleted with it and disappear from your timeline and stats. This can’t be undone.`
+        : "It has no visits. This can’t be undone.",
+      run: async () => {
+        if (await controller.removePlace(target)) go({ place: undefined });
+      },
+    });
+  };
+  const ready = state.status === "ready";
   return (
     <AppFrame
       app="places"
       sidebar={
         <div className="pl-sidebar">
-          <nav aria-label="Places views">
-            {nav.map(({ id, label, Icon }) => (
-              <Button
-                key={id}
-                variant={view === id ? "secondary" : "ghost"}
-                aria-pressed={view === id}
-                onClick={() => setView(id)}
-              >
-                <Icon size={18} aria-hidden="true" />
-                {label}
-              </Button>
-            ))}
-          </nav>
-          <div className="pl-privacy">
-            <LockKeyhole size={18} aria-hidden="true" />
-            <strong>Just for you</strong>
-            <p>Your history stays in your pod. Maps are always your choice.</p>
-            {session.mode === "demo" && <p>Fictional sample week · Merewick</p>}
-          </div>
+          <ViewLinks view={view} href={hrefTo} go={goTo} className="pl-nav" />
+          <p className="pl-privacy">
+            <LockKeyhole size={16} aria-hidden="true" />
+            Only you can see your places and history.
+          </p>
         </div>
       }
       actions={
-        <Button size="sm" onClick={() => setView("import")}>
-          <FileUp size={16} aria-hidden="true" />
-          Import history
-        </Button>
+        <>
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={!ready || offline}
+            onClick={() => setTask({ kind: "add-place" })}
+          >
+            <Plus size={16} aria-hidden="true" />
+            Add a place
+          </Button>
+          <Button
+            size="sm"
+            disabled={!ready || offline}
+            onClick={() => setTask({ kind: "visit", place })}
+          >
+            <CalendarPlus size={16} aria-hidden="true" />
+            Log a visit
+          </Button>
+        </>
       }
       details={
-        state.status === "ready" && place ? (
+        ready && place ? (
           <PlaceDetail
             key={place.url}
+            webId={webId}
             place={place}
-            snapshot={state.snapshot}
+            snapshot={snapshot}
             offline={offline}
             save={(patch) => controller.save(place, patch)}
+            logVisit={() => setTask({ kind: "visit", place })}
+            editVisit={(visit) => setTask({ kind: "visit", visit })}
+            removeVisit={(visit) => deleteVisit(visit, place.data.name)}
+            remove={() => deletePlace(place)}
+            showDay={(day) => go({ view: "timeline", day, place: undefined })}
           />
         ) : undefined
       }
-      onDetailsClose={() => setSelected(null)}
+      onDetailsClose={() => go({ place: undefined })}
     >
       <div className="pl-page">
+        <ViewLinks view={view} href={hrefTo} go={goTo} className="pl-tabs" />
         {offline && (
           <p role="status" className="pl-notice">
-            You’re offline. Places already open stay visible. Reconnect to save or import history.
+            You’re offline. You can look at your places, and change them once you reconnect.
           </p>
         )}
+        <AppHeading>{HEADINGS[view]}</AppHeading>
         {state.status === "loading" ? (
-          <>
-            <AppHeading>Opening your places</AppHeading>
-            <LoadingSkeleton preset="list" label="Loading private places" />
-          </>
+          <LoadingSkeleton preset="list" label="Loading your places" />
         ) : state.status === "error" ? (
-          <>
-            <AppHeading>Your places need attention</AppHeading>
-            <ErrorState error="unreachable" actions={{ retry: () => void controller.open() }}>
-              <p>{state.error}</p>
-            </ErrorState>
-          </>
+          <ErrorState error="unreachable" actions={{ retry: () => void controller.open() }}>
+            <p>{state.error}</p>
+          </ErrorState>
         ) : (
           <>
-            <header className="pl-heading">
-              <div>
-                <p className="pl-eyebrow">YOUR WORLD, REMEMBERED</p>
-                <AppHeading>
-                  {view === "timeline"
-                    ? "Your timeline"
-                    : view === "places"
-                      ? "Your places"
-                      : view === "stats"
-                        ? "A sense of distance"
-                        : "Bring your history home"}
-                </AppHeading>
-                <p className="pl-muted">
-                  {view === "timeline"
-                    ? "The stops and small journeys that made your day."
-                    : view === "places"
-                      ? "Favourite corners and places you’ve been."
-                      : view === "stats"
-                        ? "A view of the ground you’ve covered."
-                        : "Import an export you already own, straight into your private pod."}
-                </p>
-              </div>
-              <span className="pl-private-pill">
-                <LockKeyhole size={14} aria-hidden="true" />
-                Owner only
-              </span>
-            </header>
-            {!!state.snapshot.skipped && (
+            {!!snapshot.skipped && (
               <p role="status" className="pl-notice">
-                {state.snapshot.skipped} records could not be opened safely and were skipped. Check
-                your connection or storage permissions, then reload to try again.
+                {plural(snapshot.skipped, "record")} could not be opened safely and{" "}
+                {snapshot.skipped === 1 ? "is" : "are"} not shown. Check your connection or storage
+                permissions, then reload.
               </p>
             )}
             {view !== "import" &&
@@ -150,43 +253,137 @@ function Connected({ controller, session }: { controller: PlacesController; sess
                   {state.import.stage === "reading"
                     ? `Reading ${state.import.filename}…`
                     : `Saving ${state.import.progress.done} of ${state.import.progress.total} records…`}
-                  <Button variant="outline" onClick={() => setView("import")}>
+                  <Button variant="outline" size="sm" onClick={() => goTo("import")}>
                     View import
                   </Button>
-                  <Button variant="outline" onClick={() => controller.cancelImport()}>
+                  <Button variant="outline" size="sm" onClick={() => controller.cancelImport()}>
                     Cancel {state.import.stage === "reading" ? "reading" : "import"}
                   </Button>
                 </div>
               )}
-            {view === "timeline" && <TimelineView snapshot={state.snapshot} select={setSelected} />}
-            {view === "places" && (
-              <>
-                <label className="pl-search" htmlFor="pl-search">
-                  Search places
-                  <Input
-                    type="search"
-                    id="pl-search"
-                    value={query}
-                    onChange={(event) => setQuery(event.target.value)}
-                    placeholder="Name, address or notes"
-                  />
-                </label>
-                <PlacesList snapshot={state.snapshot} query={query} select={setSelected} />
-              </>
+            {view === "timeline" && (
+              <TimelineView
+                webId={webId}
+                snapshot={snapshot}
+                day={route.day}
+                setDay={(day) => go({ day })}
+                selected={place?.url}
+                select={select}
+                offline={offline}
+                editVisit={(visit) => setTask({ kind: "visit", visit })}
+                removeVisit={deleteVisit}
+                removeJourney={deleteJourney}
+              />
             )}
-            {view === "stats" && <StatsView snapshot={state.snapshot} />}
-            {view === "import" && <ImportView controller={controller} offline={offline} />}
-            {state.snapshot.places.length === 0 && view !== "import" && (
-              <Button variant="outline" onClick={() => setView("import")}>
-                Import your first Timeline file
-              </Button>
+            {view === "map" && (
+              <MapView
+                webId={webId}
+                snapshot={snapshot}
+                filter={filter}
+                setFilter={setFilter}
+                selected={place?.url}
+                select={select}
+              />
+            )}
+            {view === "places" && (
+              <PlacesList
+                snapshot={snapshot}
+                filter={filter}
+                setFilter={setFilter}
+                selected={place?.url}
+                select={select}
+              />
+            )}
+            {view === "stats" && (
+              <StatsView
+                snapshot={snapshot}
+                period={route.period}
+                setPeriod={(period) => go({ period })}
+                select={select}
+              />
+            )}
+            {view === "import" && (
+              <ImportView
+                controller={controller}
+                offline={offline}
+                showDay={(day) => go({ view: "timeline", day, place: undefined })}
+                showMap={() => goTo("map")}
+              />
             )}
           </>
         )}
-        <p role="status" aria-live="polite" className="pl-saving">
-          {state.saving ? "Saving to your private pod…" : ""}
+        <p role="status" aria-live="polite" className="sr-only">
+          {state.saving ? "Saving…" : ""}
         </p>
       </div>
+      {task?.kind === "add-place" && (
+        <AddPlaceDialog close={() => setTask(null)}>
+          <PlaceForm
+            webId={webId}
+            snapshot={snapshot}
+            position={task.position}
+            offline={offline}
+            submitLabel="Add place"
+            cancel={() => setTask(null)}
+            submit={async ({ address, notes, ...data }) => {
+              const added = await controller.addPlace({
+                name: data.name,
+                category: data.category,
+                latitude: data.latitude,
+                longitude: data.longitude,
+                saved: !task.thenVisit,
+                ...(address ? { address } : {}),
+                ...(notes ? { notes } : {}),
+              });
+              if (!added) return;
+              if (task.thenVisit) {
+                setTask({ kind: "visit", place: added, here: !!task.position });
+                return;
+              }
+              setTask(null);
+              go({ place: placeKey(added.url), ...(view === "map" ? {} : { view: "places" }) });
+              toast.success(`Added ${added.data.name}`);
+            }}
+          />
+        </AddPlaceDialog>
+      )}
+      {task?.kind === "visit" && (
+        <VisitDialog
+          key={task.visit?.url ?? "new"}
+          snapshot={snapshot}
+          controller={controller}
+          visit={task.visit}
+          place={task.place}
+          here={task.here ?? false}
+          offline={offline}
+          close={() => setTask(null)}
+          addPlace={(position) => setTask({ kind: "add-place", position, thenVisit: true })}
+          saved={({ data }) => {
+            setTask(null);
+            if (task.visit) toast.success("Visit saved");
+            else {
+              go({ view: "timeline", day: localDay(data.startTime), place: undefined });
+              toast.success("Visit logged");
+            }
+          }}
+        />
+      )}
+      <AlertDialog open={task?.kind === "delete"} onOpenChange={(open) => !open && setTask(null)}>
+        {task?.kind === "delete" && (
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>{task.title}</AlertDialogTitle>
+              <AlertDialogDescription>{task.body}</AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel>Cancel</AlertDialogCancel>
+              <AlertDialogAction variant="destructive" onClick={() => void task.run()}>
+                Delete
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        )}
+      </AlertDialog>
     </AppFrame>
   );
 }
@@ -249,7 +446,7 @@ function SessionPlaces() {
     return (
       <EmptyState
         title="Sign in to open your places"
-        body="Your private timeline will be here when you sign in."
+        body="Your places and history will be here."
       />
     );
   if (result.status === "error")
@@ -265,7 +462,10 @@ export function PlacesApp() {
   return (
     <AppSessionGuard>
       <PodSessionProvider>
-        <SessionPlaces />
+        {/* The address decides the view, which a static export only knows in the browser. */}
+        <Suspense fallback={<LoadingSkeleton preset="list" label="Opening Places" />}>
+          <SessionPlaces />
+        </Suspense>
         <Toaster />
       </PodSessionProvider>
     </AppSessionGuard>

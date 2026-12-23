@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 import type { PlacesRepository } from "@jeswr/solid-places";
 import { beforeEach, expect, it, vi } from "vitest";
 import { sampleWeek } from "../src/apps/places/demo/sample";
@@ -10,9 +11,13 @@ const mocks = vi.hoisted(() => ({ native: false, read: vi.fn() }));
 vi.mock("@jeswr/suite-native", () => ({ isNativeApp: () => mocks.native }));
 vi.mock("../src/apps/places/lib/import-worker", () => ({ readTimeline: mocks.read }));
 const { ImportView } = await import("../src/apps/places/components/import-view");
-const { PlaceDetail, PlacesList, TimelineView, StatsView } = await import(
-  "../src/apps/places/components/views"
+const { PlaceDetail } = await import("../src/apps/places/components/place-detail");
+const { MapView, NO_FILTER, PlacesList } = await import(
+  "../src/apps/places/components/places-list"
 );
+const { TimelineView } = await import("../src/apps/places/components/timeline-view");
+const { StatsView } = await import("../src/apps/places/components/stats-view");
+const { allowMapImages } = await import("../src/apps/places/state/map-images");
 const { entities } = await import("@jeswr/solid-places");
 const place = {
   url: "https://pod.example/places/places/p.ttl",
@@ -42,6 +47,16 @@ function button(name: string) {
   expect(found, name).toBeDefined();
   return found!;
 }
+const unused = () => ({
+  savePlace: vi.fn(),
+  saveVisit: vi.fn(),
+  addPlace: vi.fn(),
+  addVisit: vi.fn(),
+  removePlace: vi.fn(),
+  removeVisit: vi.fn(),
+  removeJourney: vi.fn(),
+});
+const importView = { offline: false, showDay: vi.fn(), showMap: vi.fn() };
 const text = () => document.body.textContent ?? "";
 vi.stubGlobal("HTMLFormElement", window.HTMLFormElement);
 vi.stubGlobal("DocumentFragment", window.DocumentFragment);
@@ -49,56 +64,143 @@ beforeEach(() => {
   mocks.native = false;
   mocks.read.mockReset();
 });
-it("associates the category label and exposes the saved icon as an image", async () => {
-  const ui = await mount(h(PlaceDetail, { place, snapshot, offline: false, save: vi.fn() }));
+const webId = "https://pod.example/me";
+const named = (label: string) =>
+  document.querySelector<HTMLElement>(`[aria-label="${label}"]`) as HTMLElement;
+const detail = (save = vi.fn(async () => true)) =>
+  h(PlaceDetail, {
+    webId,
+    place,
+    snapshot,
+    offline: false,
+    save,
+    logVisit: vi.fn(),
+    editVisit: vi.fn(),
+    removeVisit: vi.fn(),
+    remove: vi.fn(),
+    showDay: vi.fn(),
+  });
+const day = (props: object = {}) =>
+  h(TimelineView, {
+    webId,
+    snapshot,
+    day: undefined,
+    setDay: vi.fn(),
+    selected: undefined,
+    select: vi.fn(),
+    offline: false,
+    editVisit: vi.fn(),
+    removeVisit: vi.fn(),
+    removeJourney: vi.fn(),
+    ...props,
+  });
+it("shows a place before its form, and saves only what changed", async () => {
+  const save = vi.fn(async () => true);
+  await mount(detail(save));
+  expect(text()).toContain(place.data.name);
+  expect(text()).toContain("1 visit");
+  expect(document.querySelector("form")).toBeNull();
+  await click(named("Edit place"));
   const label = [...document.querySelectorAll("label")].find(
     (item) => item.textContent === "Category",
   )!;
-  expect(label.htmlFor).toBeTruthy();
   expect(document.getElementById(label.htmlFor)?.getAttribute("role")).toBe("combobox");
-  await ui.render(h(PlacesList, { snapshot, query: "", select: vi.fn() }));
+  await act(async () => {
+    document
+      .querySelector("form")!
+      .dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
+  });
+  expect(save).toHaveBeenCalledWith({});
+  expect(document.querySelector("form")).toBeNull();
+});
+it("lists places with words for their visits, and filters by every word typed", async () => {
+  const list = (query: string) =>
+    h(PlacesList, {
+      snapshot,
+      filter: { ...NO_FILTER, query },
+      setFilter: vi.fn(),
+      selected: undefined,
+      select: vi.fn(),
+    });
+  const ui = await mount(list("blue merewick"));
   expect(document.querySelector('[role="img"][aria-label="Saved"]')).not.toBeNull();
+  expect(text()).toContain("1 place");
+  expect(text()).toContain("1 visit");
+  expect(text()).not.toContain("1 visits");
+  await ui.render(list("blue nowhere"));
+  expect(text()).toContain("No places match");
 });
-it.each([
-  false,
-  true,
-])("only offers an opt-in embedded map on the web (native=%s)", async (native) => {
-  mocks.native = native;
-  await mount(h(PlaceDetail, { place, snapshot, offline: false, save: vi.fn() }));
-  expect(document.querySelector("iframe")).toBeNull();
-  expect(document.querySelector('a[href^="https://www.openstreetmap.org/"]')).not.toBeNull();
-  if (native) expect(text()).not.toContain("Show on map");
-  else {
-    await click(button("Show on map"));
-    expect(document.querySelector("iframe")).not.toBeNull();
-    await click(button("Hide map"));
-    expect(document.querySelector("iframe")).toBeNull();
-  }
-});
-it("shows local dates and times, and selects the local month for stats", async () => {
-  // The suite test environment uses Europe/London: 23:30Z in July is 00:30 the next day.
-  const ui = await mount(h(TimelineView, { snapshot, select: vi.fn() }));
-  expect(document.querySelector<HTMLInputElement>('input[type="date"]')?.value).toBe("2026-07-02");
-  expect(document.querySelector("time")?.textContent).toBe("00:30");
-  expect(text()).toContain("your local time zone");
-  expect(text()).not.toContain("UTC");
-  await ui.render(
-    h(StatsView, {
-      snapshot: {
-        ...snapshot,
-        visits: snapshot.visits.map((row) => ({
-          ...row,
-          data: {
-            ...row.data,
-            startTime: new Date("2026-07-31T23:30:00Z"),
-            endTime: new Date("2026-08-01T00:30:00Z"),
-          },
-        })),
-      },
+const images = () =>
+  [...document.querySelectorAll("img")].filter((image) => image.src.includes("openstreetmap"));
+it("fetches map images only once allowed, and stops when that is taken back", async () => {
+  localStorage.clear();
+  await mount(
+    h(MapView, {
+      webId,
+      snapshot,
+      filter: NO_FILTER,
+      setFilter: vi.fn(),
+      selected: undefined,
+      select: vi.fn(),
     }),
   );
-  expect(document.querySelector<HTMLInputElement>('input[type="month"]')?.value).toBe("2026-08");
-  expect(text()).toContain("Periods use your local time zone");
+  expect(named("Map of 1 place").getAttribute("role")).toBe("application");
+  expect(document.querySelector(".pl-map-marker")?.getAttribute("aria-label")).toBe(
+    place.data.name,
+  );
+  expect(images()).toHaveLength(0);
+  expect(text()).not.toContain("OpenStreetMap contributors");
+  await click(button("Show map images"));
+  expect(images().length).toBeGreaterThan(0);
+  for (const image of images()) {
+    expect(image.src).toMatch(/^https:\/\/tile\.openstreetmap\.org\/\d+\/\d+\/\d+\.png$/);
+    expect(image.getAttribute("referrerpolicy")).toBe("origin");
+  }
+  expect(text()).toContain("© OpenStreetMap contributors");
+  await click(named("Turn off map images"));
+  expect(images()).toHaveLength(0);
+});
+it("draws the map without images in the native app, even where they were allowed", async () => {
+  mocks.native = true;
+  allowMapImages(webId, true);
+  await mount(detail());
+  expect(document.querySelector(".pl-map-marker")).not.toBeNull();
+  expect(images()).toHaveLength(0);
+  expect(text()).not.toContain("Show map images");
+  expect(document.querySelector('a[href^="https://www.openstreetmap.org/"]')).not.toBeNull();
+  allowMapImages(webId, false);
+});
+it("shows local times on the most recent day, without the import's own terms", async () => {
+  // The suite test environment uses Europe/London: 23:30Z in July is 00:30 the next day.
+  const ui = await mount(day());
+  expect(named("Day: Thursday 2 July")).not.toBeNull();
+  expect(document.querySelector("time")?.textContent).toBe("00:30");
+  expect(text()).toContain("1 visit");
+  for (const noise of ["manual", "confidence", "UTC", "1 visits"])
+    expect(text()).not.toContain(noise);
+  const setDay = vi.fn();
+  await ui.render(day({ day: "2026-07-10", setDay }));
+  expect(text()).toContain("Nothing recorded on Friday 10 July");
+  await click(button("Thursday 2 July"));
+  expect(setDay).toHaveBeenCalledWith("2026-07-02");
+});
+it("offers to finish a visit that has no leaving time yet", async () => {
+  const [first] = snapshot.visits;
+  const open = { ...first!, data: { ...first!.data, endTime: first!.data.startTime } };
+  const editVisit = vi.fn();
+  await mount(day({ snapshot: { ...snapshot, visits: [open] }, editVisit }));
+  expect(text()).toContain("Arrived");
+  await click(button("Add leaving time"));
+  expect(editVisit).toHaveBeenCalledWith(expect.objectContaining({ url: open.url }));
+});
+it("opens the statistics on the month of the latest visit", async () => {
+  const setPeriod = vi.fn();
+  await mount(h(StatsView, { snapshot, period: undefined, setPeriod, select: vi.fn() }));
+  expect(text()).toContain("July 2026");
+  expect(text()).toContain("Most visited");
+  expect(text()).toContain("Time by category");
+  await click(named("Previous month"));
+  expect(setPeriod).toHaveBeenCalledWith("2026-06");
 });
 it("retains preview, progress and cancellation after the import view unmounts", async () => {
   const saved = deferred<void>();
@@ -107,7 +209,7 @@ it("retains preview, progress and cancellation after the import view unmounts", 
     base: "https://pod.example/places/",
     initialize: vi.fn(async () => ({})),
     load: vi.fn(async () => snapshot),
-    savePlace: vi.fn(),
+    ...unused(),
     importTimeline: vi.fn(async (_data, progress, active) => {
       signal = active!;
       progress!(1, 26);
@@ -118,18 +220,18 @@ it("retains preview, progress and cancellation after the import view unmounts", 
   const controller = placesController(repo, false, vi.fn());
   await controller.open();
   mocks.read.mockResolvedValue(sampleWeek());
-  const ui = await mount(h(ImportView, { controller, offline: false }));
+  const ui = await mount(h(ImportView, { controller, ...importView }));
   await act(async () => {
     await controller.readFile(new File(["{}"], "Timeline.json"));
   });
-  expect(text()).toContain("Preview · Timeline.json");
-  await click(button("Import into my private pod"));
+  expect(text()).toContain("Timeline.json");
+  await click(button("Import"));
   expect(text()).toContain("Saving 1 of 26 records");
   await ui.render(h("p", {}, "Timeline tab"));
   expect(signal.aborted).toBe(false);
-  await ui.render(h(ImportView, { controller, offline: false }));
+  await ui.render(h(ImportView, { controller, ...importView }));
   expect(text()).toContain("Saving 1 of 26 records");
-  expect(text()).toContain("Preview · Timeline.json");
+  expect(text()).toContain("Timeline.json");
   await click(button("Cancel import"));
   expect(signal.aborted).toBe(true);
   await act(async () => {
@@ -144,7 +246,7 @@ it("keeps file reading in the controller and ignores superseded or disposed read
     base: "https://pod.example/places/",
     initialize: vi.fn(),
     load: vi.fn(async () => snapshot),
-    savePlace: vi.fn(),
+    ...unused(),
     importTimeline: vi.fn(),
   } satisfies PlacesRepository;
   const controller = placesController(repo, false, vi.fn());
@@ -171,28 +273,28 @@ it("keeps file reading in the controller and ignores superseded or disposed read
 });
 it.each([
   [0, null],
-  [1, "1 raw location trace ignored."],
-  [3, "3 raw location traces ignored."],
+  [1, "1 raw location trace left out."],
+  [3, "3 raw location traces left out."],
 ])("reports %i raw traces apart from invalid records", async (traces, notice) => {
   const repo = {
     base: "https://pod.example/places/",
     initialize: vi.fn(),
     load: vi.fn(async () => snapshot),
-    savePlace: vi.fn(),
+    ...unused(),
     importTimeline: vi.fn(),
   } satisfies PlacesRepository;
   const controller = placesController(repo, false, vi.fn());
   await controller.open();
   mocks.read.mockResolvedValue({ ...sampleWeek(), skipped: 2, traces });
-  await mount(h(ImportView, { controller, offline: false }));
+  await mount(h(ImportView, { controller, ...importView }));
   await act(async () => {
     await controller.readFile(new File(["{}"], "Timeline.json"));
   });
-  expect(text()).toContain("2 unsupported or invalid records skipped.");
-  if (notice) expect(text()).toContain(`skipped. ${notice} These counts describe this file.`);
+  expect(text()).toContain("2 records could not be used.");
+  if (notice) expect(text()).toContain(`could not be used. ${notice} Anything`);
   else {
     expect(text()).not.toContain("raw location");
-    expect(text()).toContain("skipped. These counts describe this file.");
+    expect(text()).toContain("could not be used. Anything");
   }
   controller.dispose();
 });

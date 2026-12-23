@@ -2,12 +2,17 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 import {
+  entities,
+  type JourneyData,
   type PlaceData,
+  type PlacePatch,
   PlacesPrivacyError,
   type PlacesRepository,
   type PlacesSnapshot,
   type RecordValue,
   type TimelineImport,
+  type VisitData,
+  type VisitPatch,
 } from "@jeswr/solid-places";
 import { sampleWeek } from "../demo/sample";
 import { readTimeline } from "../lib/import-worker";
@@ -52,10 +57,7 @@ export function placesController(
   let generation = 0;
   let queue = Promise.resolve();
   let confirmed = empty();
-  const edits = new Map<
-    number,
-    { url: string; patch: Partial<Pick<PlaceData, "name" | "category" | "notes" | "saved">> }
-  >();
+  const edits = new Map<number, { url: string; patch: PlacePatch }>();
   let nextEdit = 0;
   const publish = (next: Partial<PlacesState>) => {
     if (!alive) return;
@@ -66,7 +68,8 @@ export function placesController(
     const byUrl = new Map(confirmed.places.map((place) => [place.url, place]));
     for (const { url, patch } of edits.values()) {
       const original = byUrl.get(url);
-      if (original) byUrl.set(url, { ...original, data: { ...original.data, ...patch } });
+      if (original)
+        byUrl.set(url, { ...original, data: { ...original.data, ...patch } as PlaceData });
     }
     return { ...confirmed, places: [...byUrl.values()] };
   };
@@ -135,12 +138,10 @@ export function placesController(
         });
     }
   }
-  function save(
-    place: RecordValue<PlaceData>,
-    patch: Partial<Pick<PlaceData, "name" | "category" | "notes" | "saved">>,
-  ) {
+  /** Resolves to whether the change was saved. */
+  function save(place: RecordValue<PlaceData>, patch: PlacePatch): Promise<boolean> {
     if (Object.entries(patch).every(([key, value]) => place.data[key as keyof PlaceData] === value))
-      return Promise.resolve();
+      return Promise.resolve(true);
     const id = ++nextEdit;
     edits.set(id, { url: place.url, patch });
     ++generation;
@@ -157,14 +158,18 @@ export function placesController(
     });
     queue = task.catch(() => {});
     return task
-      .catch((error) => {
-        if (alive)
-          failed(
-            error instanceof PlacesPrivacyError
-              ? "Could not confirm owner-only access to this place. Check your storage permissions, then reload."
-              : "Could not save this place. Your change was rolled back; reconnect or reload and try again.",
-          );
-      })
+      .then(
+        () => alive,
+        (error) => {
+          if (alive)
+            failed(
+              error instanceof PlacesPrivacyError
+                ? "Could not confirm owner-only access to this place. Check your storage permissions, then reload."
+                : "Could not save this place. Your change was rolled back; reconnect or reload and try again.",
+            );
+          return false;
+        },
+      )
       .finally(() => {
         edits.delete(id);
         publish({ snapshot: visible(), saving: Math.max(0, state.saving - 1) });
@@ -172,6 +177,87 @@ export function placesController(
         if (alive && state.status === "loading" && opening === undefined) void refresh();
       });
   }
+  /**
+   * Run one write after those before it, then show what it confirmed. Resolves to its result, or
+   * to undefined once `failed` has explained why there is none.
+   */
+  async function write<T>(work: () => Promise<T>, problem: string): Promise<T | undefined> {
+    ++generation;
+    publish({ saving: state.saving + 1 });
+    const task = queue.then(() => (alive ? work() : undefined));
+    queue = task.then(
+      () => {},
+      () => {},
+    );
+    try {
+      return await task;
+    } catch (error) {
+      if (alive)
+        failed(
+          error instanceof PlacesPrivacyError
+            ? "Could not confirm that only you can see this. Check your storage permissions, then reload."
+            : problem,
+        );
+      return undefined;
+    } finally {
+      publish({ snapshot: visible(), saving: Math.max(0, state.saving - 1) });
+      if (alive && state.status === "loading" && opening === undefined) void refresh();
+    }
+  }
+  const without = <T extends { url: string }>(records: T[], url: string) =>
+    records.filter((record) => record.url !== url);
+  const addPlace = (data: Omit<PlaceData, "created" | "modified">) =>
+    write(async () => {
+      const place = await repository.addPlace(data);
+      confirmed = { ...confirmed, places: [...confirmed.places, place] };
+      return place;
+    }, "Could not add this place. Check your connection, then try again.");
+  const addVisit = (placeUrl: string, data: Omit<VisitData, "place">) =>
+    write(async () => {
+      const visit = await repository.addVisit(placeUrl, data);
+      confirmed = { ...confirmed, visits: [...confirmed.visits, visit] };
+      return visit;
+    }, "Could not save this visit. Check your connection, then try again.");
+  const saveVisit = (visit: RecordValue<VisitData>, patch: VisitPatch) =>
+    write(async () => {
+      const written = await repository.saveVisit(visit, patch);
+      confirmed = {
+        ...confirmed,
+        visits: confirmed.visits.map((item) => (item.url === visit.url ? written : item)),
+      };
+      return written;
+    }, "Could not change this visit. Reload in case it changed elsewhere, then try again.");
+  const removeVisit = (visit: RecordValue<VisitData>) =>
+    write(async () => {
+      await repository.removeVisit(visit);
+      confirmed = { ...confirmed, visits: without(confirmed.visits, visit.url) };
+      return true;
+    }, "Could not delete this visit. Reload in case it changed elsewhere, then try again.");
+  const removeJourney = (journey: RecordValue<JourneyData>) =>
+    write(async () => {
+      await repository.removeJourney(journey);
+      confirmed = { ...confirmed, journeys: without(confirmed.journeys, journey.url) };
+      return true;
+    }, "Could not delete this journey. Reload in case it changed elsewhere, then try again.");
+  /** Deletes the visits to the place too: a visit is nothing without its place. */
+  const removePlace = ({ url }: RecordValue<PlaceData>) =>
+    write(async () => {
+      const place = confirmed.places.find((item) => item.url === url);
+      if (!place) return true;
+      const subject = entities.Place.subject(url);
+      await repository.removePlace(
+        place,
+        confirmed.visits.filter(({ data }) => data.place === subject),
+        (removed) => {
+          confirmed = {
+            ...confirmed,
+            places: without(confirmed.places, removed),
+            visits: without(confirmed.visits, removed),
+          };
+        },
+      );
+      return true;
+    }, "Could not delete all of this place. Some of its visits may be gone. Reload, then try again.");
   const publishImport = (next: Partial<PlacesState["import"]>) =>
     publish({ import: { ...state.import, ...next } });
   async function readFile(file: File) {
@@ -251,6 +337,12 @@ export function placesController(
     open,
     refresh,
     save,
+    addPlace,
+    addVisit,
+    saveVisit,
+    removePlace,
+    removeVisit,
+    removeJourney,
     importTimeline,
     readFile,
     cancelImport: () => operation?.abort(),
