@@ -91,6 +91,30 @@ describe("shapes", () => {
     expect(() => convert("sh:maxCount 1", fields)).toThrow(/has no class/);
   });
 
+  it("checks something kept in the same file against its own shape, when told so", () => {
+    const fields = { [`${X}A`]: { [`${X}p`]: { name: "p", nested: true as const } } };
+    const inner = "x:T a sh:NodeShape ; sh:targetClass x:B .";
+    const made = toCodegenShapes(`${shape("sh:class x:B")} ${inner}`, fields, "");
+    expect(made).toContain("sh:node <https://example.org/x#T>");
+    expect(made).toContain("sh:class <https://example.org/x#B>");
+    expect(made).toContain("sh:nodeKind sh:IRI");
+    expect(() => convert("sh:class x:B", fields)).toThrow(/class has no shape/);
+    expect(() => convert("sh:maxCount 1", fields)).toThrow(/class has no shape/);
+  });
+
+  it("makes the rules on a property advice, when told so", () => {
+    const fields = { [`${X}A`]: { [`${X}p`]: { name: "p", severity: "info" as const } } };
+    expect(convert("sh:minCount 1")).not.toContain("sh:severity");
+    expect(convert("sh:minCount 1", fields)).toContain("sh:severity sh:Info");
+    expect(() => convert("sh:severity sh:Warning", fields)).toThrow(/already has a severity/);
+  });
+
+  it("reads a list of codes as links, and a list of words as text", () => {
+    expect(convert("sh:in ( x:a x:b )")).toContain("sh:nodeKind sh:IRI");
+    expect(convert("sh:in ( x:a ) ; sh:nodeKind sh:IRI").match(/nodeKind/g)).toHaveLength(1);
+    expect(convert('sh:in ( "a" )')).not.toContain("sh:nodeKind");
+  });
+
   it("refuses shapes that Concord says are incomplete", () => {
     const text = `# Note: x:p values must be in x:Short. The shapes don't check that.\n${shape("sh:maxCount 1")}`;
     expect(() => toCodegenShapes(text, {}, "")).toThrow(/incomplete.*x:Short/);
@@ -101,6 +125,10 @@ describe("shapes", () => {
     { name: "p", links: "https" },
     { links: "http" },
     { name: "p", separate: false },
+    { name: "p", nested: false },
+    { name: "p", nested: true, separate: true },
+    { name: "p", severity: "Info" },
+    { name: "p", severity: "toString" },
     { name: "p", also: [] },
     { name: "p", also: "https://example.org/old#p" },
     { name: "p", also: ["sdo:name"] },

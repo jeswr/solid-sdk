@@ -14,6 +14,9 @@ const XSD = "http://www.w3.org/2001/XMLSchema#";
 const RDF_TYPE = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
 const { namedNode, literal } = DataFactory;
 
+/** How SHACL grades advice. Concord's rules have no grade, which makes them all violations. */
+const SEVERITY = { info: "Info", warning: "Warning" } as const;
+
 /** What the app adds to one property: its field name, and whether a link must be to the web. */
 export interface FieldBinding {
   name: string;
@@ -21,6 +24,10 @@ export interface FieldBinding {
   links?: "http";
   /** The linked thing is described in a file of its own, so its class can't be checked here. */
   separate?: true;
+  /** The linked thing is described in the same file, and has to fit its own shape too. */
+  nested?: true;
+  /** The rules on this property are advice: a file that breaks them is still read. */
+  severity?: keyof typeof SEVERITY;
   /** Older addresses of this property: read, never written. */
   also?: string[];
 }
@@ -100,16 +107,19 @@ const isAddresses = (value: unknown): value is string[] =>
 function fieldOf(bound: string | FieldBinding | undefined, where: string): Partial<FieldBinding> {
   if (bound === undefined) return {};
   if (typeof bound === "string") return { name: bound };
-  const { name, links, separate, also, ...others } = bound;
+  const { name, links, separate, nested, severity, also, ...others } = bound;
   if (
     typeof name !== "string" ||
     Object.keys(others).length ||
     ![undefined, "http"].includes(links) ||
     ![undefined, true].includes(separate) ||
+    ![undefined, true].includes(nested) ||
+    (separate && nested) ||
+    (severity !== undefined && !Object.hasOwn(SEVERITY, severity)) ||
     (also !== undefined && !isAddresses(also))
   )
     throw new Error(
-      `The binding of ${where} should be a name, or a name with "links": "http", "separate": true or "also": [addresses]`,
+      `The binding of ${where} should be a name, or a name with "links": "http", "separate": true or "nested": true, "severity": "info" or "warning", or "also": [addresses]`,
     );
   return bound;
 }
@@ -199,6 +209,9 @@ export function toCodegenShapes(
       } else if (rule === "in") {
         const values = lists[object.value];
         if (!values?.length) throw new Error(`${where} has an empty sh:in`);
+        // Codes are links, but Concord's list of them has no node kind of its own.
+        if (values.every((v) => v.termType === "NamedNode") && !one(shape, "nodeKind"))
+          say("nodeKind", namedNode(`${SH}IRI`));
         say("in", writer.list(values as Quad_Object[]) as unknown as Quad_Object);
       } else if (rule && KEPT.has(rule)) {
         say(rule, object as Quad_Object);
@@ -211,6 +224,17 @@ export function toCodegenShapes(
     if (field.separate) {
       if (!one(shape, "class")) throw new Error(`${where} is bound as separate but has no class`);
       if (!one(shape, "nodeKind")) say("nodeKind", namedNode(`${SH}IRI`));
+    }
+    if (field.nested) {
+      const target = one(shape, "class");
+      const [inner] = target ? store.getSubjects(namedNode(`${SH}targetClass`), target, null) : [];
+      if (!inner) throw new Error(`${where} is bound as nested but its class has no shape`);
+      say("node", inner as Quad_Object);
+      if (!one(shape, "nodeKind")) say("nodeKind", namedNode(`${SH}IRI`));
+    }
+    if (field.severity) {
+      if (one(shape, "severity")) throw new Error(`${where} already has a severity`);
+      say("severity", namedNode(SH + SEVERITY[field.severity]));
     }
     if (field.links) {
       if (!out.some((q) => q.predicate.value === `${SH}nodeKind`))
