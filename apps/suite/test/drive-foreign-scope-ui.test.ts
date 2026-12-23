@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Sonnet 5.5
 // Which transport Drive's preview client uses: the signed-in session only inside the storage.
+import { act } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import type { PodSession } from "../src/lib/session/pod-session";
 import { h, mount } from "./drive-ui-dom";
@@ -20,7 +21,11 @@ vi.mock("../src/apps/docs/lib/model/type-index", () => ({
   ensureTypeRegistrations: vi.fn(),
 }));
 
-import { DriveProvider, ForeignPreviewScope } from "../src/apps/drive/state/drive-context";
+import {
+  DriveProvider,
+  ForeignPreviewScope,
+  useForeignConsent,
+} from "../src/apps/drive/state/drive-context";
 
 const MINE = "https://pod.example/alice/";
 const sessionFetch = vi.fn<typeof fetch>(async () => new Response("mine"));
@@ -69,6 +74,29 @@ it("uses the session transport only inside the storage for a foreign preview", a
     expect(init?.credentials).toBe("omit");
     expect(new Headers(init?.headers).has("authorization")).toBe(false);
   }
+});
+
+it("uses the session in the item's own folder, and nowhere else there, once the reader consents", async () => {
+  vi.stubGlobal("fetch", globalFetch);
+  let consent = () => {};
+  function Reader() {
+    consent = useForeignConsent();
+    return null;
+  }
+  const url = "https://bob.example/pod/shared/doc.ttl";
+  const view = await mount(
+    h(DriveProvider, { session, children: h(ForeignPreviewScope, { url, children: h(Reader) }) }),
+  );
+  await act(async () => consent());
+  const foreign = mocks.created.at(-1)?.fetch as typeof fetch;
+  sessionFetch.mockClear();
+  globalFetch.mockClear();
+  await foreign(url);
+  expect(sessionFetch).toHaveBeenCalledTimes(1);
+  await foreign("https://bob.example/pod/private.ttl");
+  expect(sessionFetch).toHaveBeenCalledTimes(1);
+  expect(globalFetch).toHaveBeenCalledTimes(1);
+  await view.unmount();
 });
 
 it("keeps the account's own client for a resource inside the storage", async () => {

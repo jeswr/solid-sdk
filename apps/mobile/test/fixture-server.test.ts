@@ -133,6 +133,11 @@ describe("loopback-only static fixture server", () => {
     for (const script of ["/index.js", "/hostile.js"])
       expect(String(request(script).body)).toContain('script.src = "/secure-store.js"');
   });
+  test("serves the early-read page with its script in the head", () => {
+    const page = String(request("/early-read.html").body);
+    expect(page.indexOf('<script src="/early-read.js">')).toBeLessThan(page.indexOf("</head>"));
+    expect(request("/early-read.js?round=1").headers["Content-Type"]).toContain("javascript");
+  });
   test("serves HEAD without a body", () => {
     const response = request("/index.js", "HEAD");
     expect(response.status).toBe(200);

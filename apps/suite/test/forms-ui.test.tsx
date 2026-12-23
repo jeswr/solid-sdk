@@ -50,7 +50,7 @@ describe("descriptor-driven answer controls", () => {
     const store = createMemoryFormsStore(root, { version: 1, forms: [initial], responses: [] });
     const save = vi.spyOn(store, "saveForm");
     render(
-      <FormsProvider session={session} store={store} unavailable={null}>
+      <FormsProvider session={session} store={store}>
         <Designer initial={initial} onSaved={() => {}} onClose={() => {}} />
       </FormsProvider>,
     );
@@ -80,7 +80,7 @@ describe("descriptor-driven answer controls", () => {
     if (!initial) throw new Error("Missing demo form");
     await first.saveForm({ ...initial, label: "Other tab's title" });
     render(
-      <FormsProvider session={session} store={second} unavailable={null}>
+      <FormsProvider session={session} store={second}>
         <Designer initial={initial} onSaved={() => {}} onClose={() => {}} />
       </FormsProvider>,
     );
@@ -116,7 +116,7 @@ describe("descriptor-driven answer controls", () => {
     const store = createMemoryFormsStore(root, { version: 1, forms: [initial], responses: [] });
     const saved = vi.fn();
     render(
-      <FormsProvider session={session} store={store} unavailable={null}>
+      <FormsProvider session={session} store={store}>
         <Designer initial={initial} onSaved={saved} onClose={() => {}} />
       </FormsProvider>,
     );
@@ -142,7 +142,7 @@ describe("descriptor-driven answer controls", () => {
     const saved = vi.fn();
     const close = vi.fn();
     render(
-      <FormsProvider session={session} store={store} unavailable={null}>
+      <FormsProvider session={session} store={store}>
         <Designer
           initial={newForm(`${root}forms/picnic.ttl#form`)}
           onSaved={saved}
@@ -200,7 +200,7 @@ describe("descriptor-driven answer controls", () => {
     };
     const store = createMemoryFormsStore(root, { version: 1, forms: [initial], responses: [] });
     render(
-      <FormsProvider session={session} store={store} unavailable={null}>
+      <FormsProvider session={session} store={store}>
         <Designer initial={initial} onSaved={() => {}} onClose={() => {}} />
       </FormsProvider>,
     );
@@ -241,7 +241,7 @@ describe("descriptor-driven answer controls", () => {
     const saved = vi.fn();
     render(
       <StrictMode>
-        <FormsProvider session={session} store={store} unavailable={null}>
+        <FormsProvider session={session} store={store}>
           <Designer initial={initial} onSaved={saved} onClose={() => {}} />
         </FormsProvider>
       </StrictMode>,

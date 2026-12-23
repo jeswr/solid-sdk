@@ -80,6 +80,11 @@ interface Session {
  * 3. On a further 401, retry once for a DPoP nonce challenge and once after {@link TokenProvider.invalidate};
  *    otherwise return that 401.
  *
+ * A provider may ask to skip step 1 for the user's own resources ({@link TokenProvider.preempts}). Such an
+ * attempt uses cached credentials and refresh grants only. If it cannot be made, is answered with 401, or
+ * redirects a GET or HEAD, the algorithm above runs from step 1, so a public resource stays readable and
+ * never starts a sign-in.
+ *
  * Request bodies are buffered once (bounded) so every attempt can replay them. Credentialed attempts do not
  * follow redirects automatically: each hop restarts the algorithm for the new URL, so credentials are only
  * attached to URLs inside the boundary. Browsers hide the target of such redirects (`opaqueredirect`); a
@@ -95,6 +100,8 @@ export class ReactiveAuthenticationClient {
   readonly #fence: SessionFence | undefined;
   readonly #maxRedirects: number;
   readonly #maxReplayBodyBytes: number;
+  /** Origins whose challenges another provider answered: pre-emptive credentials are not for them. */
+  readonly #declined = new Set<string>();
 
   constructor(options: ReactiveAuthenticationOptions) {
     this.#providers = [...options.providers];
@@ -151,6 +158,9 @@ export class ReactiveAuthenticationClient {
   }
 
   async #run(attempt: Attempt, session: Session, hops: number): Promise<Response> {
+    const early = await this.#preempt(attempt, session, hops);
+    if (early !== undefined) return early;
+
     const response = await this.#send(attempt.request(session.signal), session);
     if (response.status !== 401) return response;
 
@@ -163,6 +173,49 @@ export class ReactiveAuthenticationClient {
     }
 
     return await this.#authenticate(attempt, response, session, hops);
+  }
+
+  /** The answer to an attempt sent with credentials straight away, or nothing to start unauthenticated. */
+  async #preempt(attempt: Attempt, session: Session, hops: number): Promise<Response | undefined> {
+    const plain = attempt.request(session.signal);
+    if (plain.headers.has("authorization") || !this.#boundary.allows(attempt.url)) return undefined;
+    const provider = this.#providers.find((candidate) => candidate.preempts?.(plain) === true);
+    if (provider === undefined || this.#declined.has(new URL(attempt.url).origin)) return undefined;
+
+    const providerGeneration = await provider.fence?.generation();
+    let challenge: ChallengeContext | undefined;
+    while (true) {
+      await this.#assertCurrent(session);
+      let upgraded: Request;
+      try {
+        upgraded = await provider.upgrade(attempt.request(session.signal), challenge, {
+          interactive: false,
+        });
+      } catch {
+        // No usable session, or it could not be refreshed: the server's own answer decides what
+        // happens next. A logout or abort meanwhile still ends the request here.
+        await this.#assertCurrent(session);
+        return undefined;
+      }
+      const result = await this.#send(
+        withRedirect(upgraded, "manual"),
+        session,
+        provider,
+        providerGeneration,
+      );
+      if (redirectStatuses.has(result.status) || result.type === "opaqueredirect") {
+        if (!attempt.isSafeMethod)
+          return await this.#followRedirect(attempt, result, session, hops);
+        // Browsers hide a redirect's target; repeating a GET or HEAD without credentials follows it.
+        await discard(result);
+        return undefined;
+      }
+      if (result.status !== 401) return result;
+      const retry = challenge === undefined;
+      challenge = { ...challengeContext(result), request: upgraded };
+      await discard(result);
+      if (!retry || !isNonceChallenge(challenge)) return undefined;
+    }
   }
 
   #eligible(url: string): boolean {
@@ -197,6 +250,7 @@ export class ReactiveAuthenticationClient {
     let challenge = challengeContext(response);
     const provider = await this.#findProvider(attempt.request(session.signal), challenge);
     if (provider === undefined) return response;
+    if (provider.preempts === undefined) this.#declined.add(new URL(attempt.url).origin);
 
     const providerGeneration = await provider.fence?.generation();
     let nonceRetries = 0;

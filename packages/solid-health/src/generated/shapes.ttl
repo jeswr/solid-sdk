@@ -8,128 +8,128 @@
 @prefix unit: <http://qudt.org/vocab/unit/>.
 @prefix xsd: <http://www.w3.org/2001/XMLSchema#>.
 
-shapes:042e112231ba39c8ea5f008e41f4c68d1b4e103371c2aeaa511a2ad709874cd2-n1 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> unit:M;
-    <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> shapes:065bae43cf192973e556f5e5aa58fdfc94aa9095bcf5c34260b644ee7cc73250-n2.
-shapes:065bae43cf192973e556f5e5aa58fdfc94aa9095bcf5c34260b644ee7cc73250-n2 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> unit:SEC;
-    <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> shapes:07600a3c2410c12994b8ac0e142fa27ffafab2773d49a85714af9c3dd0c56097-n5.
-shapes:07600a3c2410c12994b8ac0e142fa27ffafab2773d49a85714af9c3dd0c56097-n5 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> unit:BEAT-PER-MIN;
-    <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> <http://www.w3.org/1999/02/22-rdf-syntax-ns#nil>.
-shapes:16d794ed3e83201969cc2506b5e118ba173c4b477819ebabcf9c2efc76dbabdc-Observation-name sh:datatype xsd:string;
-    sh:maxCount 1;
-    sh:name "name";
-    sh:path <https://schema.org/name>.
-shapes:1bf51ff22a34f0beb53a43f8ce192265e5be784514fa593f170e909d99daac17-n0 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> unit:NUM;
-    <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> shapes:042e112231ba39c8ea5f008e41f4c68d1b4e103371c2aeaa511a2ad709874cd2-n1.
-shapes:20f9497cfa9162d2e82bbb446da82f103243a13a167a8e2fe7fe7a8df33eea47-Observation-value sh:datatype xsd:decimal;
-    sh:maxCount 1;
-    sh:minCount 1;
-    sh:name "measuredValue";
-    sh:path health:value.
-shapes:273e516bddf6d4664be59568c53c4873f79e666bcded8c1c4bc24d17c1644a8b-Observation-patient sh:class core:Person;
+<https://jeswr.org/ns/profiles/health/shapes#CodeableConceptShape> a sh:NodeShape;
+    sh:property shapes:4943015d59450746672df617839a402efc425ef1920902767b1e5a10883e8c78-CodeableConcept-value, shapes:4b4f3d3839bdd8ab15d2d5a139442d62bef1aea4a04f002f13b75d2b79a6c1cf-CodeableConcept-inScheme, shapes:8cd437a18dbdcda2c0e2c7ccd81adf9db99853d03e0ec80d83352aad6066bcdf-CodeableConcept-label;
+    sh:targetClass health:CodeableConcept.
+<https://jeswr.org/ns/profiles/health/shapes#HeartRateObservationShape> a sh:NodeShape;
+    sh:property shapes:690eba1b7a026ece2109f343220a62117c8be5e4fd88d9d57744d389b54dee85-HeartRateObservation-hasUnit;
+    sh:targetClass health:HeartRateObservation.
+<https://jeswr.org/ns/profiles/health/shapes#InstantShape> a sh:NodeShape;
+    sh:property shapes:b4cf22eea62d8d28163dea533d47eb06697d2ed4bec92405324dff566da4bb4c-Instant-inXSDDateTimeStamp;
+    sh:targetClass time:Instant.
+<https://jeswr.org/ns/profiles/health/shapes#ObservationShape> a sh:NodeShape;
+    sh:property shapes:11f6ba820618fa77b6a7c7553fdad2ac25e52f6b7f26cab26eea20d80e488290-Observation-patient, shapes:2650602f06fd93e0480ad1b71d50756742fc96b7319ca0017fa52e89ee32c163-Observation-hasUnit, shapes:2e30d6fb5178cda8481cb4fee83f33deaeef8da9893b9080382f0e3904a949ae-Observation-hasCode, shapes:406d1020957522b9eb9f29b23c9e0ce6b19780f050b60fcfdc1b17309e2d5708-Observation-source, shapes:67cdf349ac5f6f611f3dc1264f82c0aa9a9b4ae94d300d50832383f088e7c5ef-Observation-unitCode, shapes:89d62a920bffc4a35cb2c1bcbcd7c280a1accd79181508cb47400fd8fb09419a-Observation-description, shapes:b8be001dc03cc1d3751d538a6faa0389e3eaf900a724a59e108cb803c345e7df-Observation-effectiveTime, shapes:c02cb56e835cf5edc3e5b1c7f324baa0ba7143c2c9a74aa131450c3275352c63-Observation-name, shapes:daa405caad7f2a00f027beb89263a9bd282c504da627e53e7d5f5ccc0a8a5750-Observation-value;
+    sh:targetClass health:Observation.
+<https://jeswr.org/ns/profiles/health/shapes#PersonShape> a sh:NodeShape;
+    sh:targetClass core:Person.
+<https://jeswr.org/ns/profiles/health/shapes#SleepObservationShape> a sh:NodeShape;
+    sh:property shapes:305623a5937a13f8003c3eb3ca49cb1d6f53abc69f42e90d4f033dfd3bb1c198-SleepObservation-hasUnit;
+    sh:targetClass health:SleepObservation.
+<https://jeswr.org/ns/profiles/health/shapes#StepCountObservationShape> a sh:NodeShape;
+    sh:property shapes:b1730b578edef13c97e840eb70fd837c4e3cd1f0dcc0021804a40136b5e26267-StepCountObservation-hasUnit;
+    sh:targetClass health:StepCountObservation.
+shapes:11f6ba820618fa77b6a7c7553fdad2ac25e52f6b7f26cab26eea20d80e488290-Observation-patient sh:class core:Person;
     sh:maxCount 1;
     sh:minCount 1;
     sh:name "patient";
-    sh:node shapes:PatientShape;
+    sh:node <https://jeswr.org/ns/profiles/health/shapes#PersonShape>;
     sh:nodeKind sh:IRI;
     sh:path health:patient.
-shapes:2aab7588853feafee8c246d9c753776ccf76a85c3b96b93babc3b5ed217e20db-SleepObservation-hasUnit sh:in shapes:c3348a3494a44c944dbc26b8eb87f998c07df4169ff876985762d2e7d34ebae1-n4;
+shapes:2650602f06fd93e0480ad1b71d50756742fc96b7319ca0017fa52e89ee32c163-Observation-hasUnit sh:in shapes:ef5a561662dcd967ade44aa77e1ed6cc57236c3779f6ba6ec0e9b33f0a8a1e89-n7;
+    sh:maxCount 1;
+    sh:name "unit";
+    sh:nodeKind sh:IRI;
+    sh:path health:hasUnit.
+shapes:2e30d6fb5178cda8481cb4fee83f33deaeef8da9893b9080382f0e3904a949ae-Observation-hasCode sh:class health:CodeableConcept;
+    sh:maxCount 1;
+    sh:minCount 1;
+    sh:name "code";
+    sh:node <https://jeswr.org/ns/profiles/health/shapes#CodeableConceptShape>;
+    sh:nodeKind sh:IRI;
+    sh:path health:hasCode.
+shapes:305623a5937a13f8003c3eb3ca49cb1d6f53abc69f42e90d4f033dfd3bb1c198-SleepObservation-hasUnit sh:in shapes:94a27184ba5580d88e9e2e6e6af61d9af7d424f2b964b83cc48e9711327abe94-n6;
     sh:maxCount 1;
     sh:minCount 1;
     sh:name "unit";
     sh:nodeKind sh:IRI;
     sh:path health:hasUnit.
-shapes:38197c7ffb1b91b399003c8ffb35b5e09558ac0f6c8262ad3c4705ebc5ce8826-Instant-inXSDDateTimeStamp sh:datatype xsd:dateTime;
+shapes:308197200c6a31edd7d893a8c7e3ea41cca57586cc7b2d3221cb46f17d403462-n4 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> unit:NUM;
+    <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> <http://www.w3.org/1999/02/22-rdf-syntax-ns#nil>.
+shapes:406d1020957522b9eb9f29b23c9e0ce6b19780f050b60fcfdc1b17309e2d5708-Observation-source sh:datatype xsd:string;
     sh:maxCount 1;
-    sh:minCount 1;
-    sh:name "dateTime";
-    sh:path time:inXSDDateTimeStamp.
-shapes:395b5116166e90db0134b1e0674036cabb418b5d7d9ca3dbcf2dee9e6906f29e-HeartRateObservation-hasUnit sh:in shapes:dc08836d48a74239910b167bfb7d4a522c3e4c5bfa587ee6e4263019bffe0e56-n3;
-    sh:maxCount 1;
-    sh:minCount 1;
-    sh:name "unit";
-    sh:nodeKind sh:IRI;
-    sh:path health:hasUnit.
-shapes:43e17fa921fc755c8089885d621a8db5db9de32cffe94c6da7aa70f92e8ba771-Observation-description sh:datatype xsd:string;
-    sh:maxCount 1;
-    sh:name "description";
-    sh:path <https://schema.org/description>.
-shapes:468b5dd2ff55ba2cd7de25d2c57152cbe459c58025c9724636bdeb8294c8204b-CodeableConcept-inScheme sh:in shapes:fd2a180dc93e856c330fa20259ef1738fb8a9542c310e7e37e8430fd7d6a02f7-n7;
-    sh:maxCount 1;
-    sh:name "scheme";
-    sh:nodeKind sh:IRI;
-    sh:path core:inScheme.
-shapes:510f9e032bbcc8dd60bd013a5aaf468734880f9026ef1369513e53c3623fc4ed-Observation-unitCode sh:datatype xsd:string;
-    sh:maxCount 1;
-    sh:minCount 1;
-    sh:minLength 1;
-    sh:name "unitCode";
-    sh:path health:unitCode;
-    sh:pattern "\\S".
-shapes:6f576749bd189b7eaa9133722782c02da70290842ccd87497625f4f7738887d9-Observation-hasUnit sh:in shapes:1bf51ff22a34f0beb53a43f8ce192265e5be784514fa593f170e909d99daac17-n0;
-    sh:maxCount 1;
-    sh:name "unit";
-    sh:nodeKind sh:IRI;
-    sh:path health:hasUnit.
-shapes:7cbcf2e59153e756edd4f3e2b85379e2e2f1f308985e518d7db04dffa31e01fb-CodeableConcept-value sh:datatype xsd:string;
+    sh:name "source";
+    sh:path dct:source.
+shapes:4943015d59450746672df617839a402efc425ef1920902767b1e5a10883e8c78-CodeableConcept-value sh:datatype xsd:string;
     sh:maxCount 1;
     sh:minCount 1;
     sh:minLength 1;
     sh:name "codeValue";
     sh:path core:value;
     sh:pattern "\\S".
-shapes:7d9e5ecf80fdc1f2c710308ed907a648aa461f964efb2e8ea9ecff5a7499f9fa-n6 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> unit:NUM;
-    <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> <http://www.w3.org/1999/02/22-rdf-syntax-ns#nil>.
-shapes:8070349d138223b08a1522ecbde1d9b149e3caf953ea6cd01a361777073dd118-Observation-source sh:datatype xsd:string;
+shapes:4b4f3d3839bdd8ab15d2d5a139442d62bef1aea4a04f002f13b75d2b79a6c1cf-CodeableConcept-inScheme sh:in shapes:5d3dfc90a479cb4f746a5c03fcbad6e882bd6f326e12fa37a4bd2e59b1f8c0cb-n2;
     sh:maxCount 1;
-    sh:name "source";
-    sh:path dct:source.
-shapes:89a31992a495db40ff10a62cf5778d1032d4886044ae2eaae264ac90d5c013aa-StepCountObservation-hasUnit sh:in shapes:7d9e5ecf80fdc1f2c710308ed907a648aa461f964efb2e8ea9ecff5a7499f9fa-n6;
+    sh:name "scheme";
+    sh:nodeKind sh:IRI;
+    sh:path core:inScheme.
+shapes:5d3dfc90a479cb4f746a5c03fcbad6e882bd6f326e12fa37a4bd2e59b1f8c0cb-n2 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> <http://loinc.org>;
+    <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> <http://www.w3.org/1999/02/22-rdf-syntax-ns#nil>.
+shapes:67cdf349ac5f6f611f3dc1264f82c0aa9a9b4ae94d300d50832383f088e7c5ef-Observation-unitCode sh:datatype xsd:string;
+    sh:maxCount 1;
+    sh:minCount 1;
+    sh:minLength 1;
+    sh:name "unitCode";
+    sh:path health:unitCode;
+    sh:pattern "\\S".
+shapes:690eba1b7a026ece2109f343220a62117c8be5e4fd88d9d57744d389b54dee85-HeartRateObservation-hasUnit sh:in shapes:f697cb1d2dc75c803c6482e93f7bdffce8f4524356b69cb89edb6d4b030ccf85-n3;
     sh:maxCount 1;
     sh:minCount 1;
     sh:name "unit";
     sh:nodeKind sh:IRI;
     sh:path health:hasUnit.
-shapes:8faf361e57ae58a66c2dcff0161cafa8b348c2948c677bfc849c0483e41d07a0-CodeableConcept-label sh:datatype xsd:string;
+shapes:89d62a920bffc4a35cb2c1bcbcd7c280a1accd79181508cb47400fd8fb09419a-Observation-description sh:datatype xsd:string;
+    sh:maxCount 1;
+    sh:name "description";
+    sh:path <https://schema.org/description>.
+shapes:8cd437a18dbdcda2c0e2c7ccd81adf9db99853d03e0ec80d83352aad6066bcdf-CodeableConcept-label sh:datatype xsd:string;
     sh:maxCount 1;
     sh:name "display";
     sh:path rdfs:label.
-shapes:CodeShape a sh:NodeShape;
-    sh:property shapes:468b5dd2ff55ba2cd7de25d2c57152cbe459c58025c9724636bdeb8294c8204b-CodeableConcept-inScheme, shapes:7cbcf2e59153e756edd4f3e2b85379e2e2f1f308985e518d7db04dffa31e01fb-CodeableConcept-value, shapes:8faf361e57ae58a66c2dcff0161cafa8b348c2948c677bfc849c0483e41d07a0-CodeableConcept-label;
-    sh:targetClass health:CodeableConcept.
-shapes:HeartRateShape a sh:NodeShape;
-    sh:property shapes:395b5116166e90db0134b1e0674036cabb418b5d7d9ca3dbcf2dee9e6906f29e-HeartRateObservation-hasUnit;
-    sh:targetClass health:HeartRateObservation.
-shapes:InstantShape a sh:NodeShape;
-    sh:property shapes:38197c7ffb1b91b399003c8ffb35b5e09558ac0f6c8262ad3c4705ebc5ce8826-Instant-inXSDDateTimeStamp;
-    sh:targetClass time:Instant.
-shapes:ObservationShape a sh:NodeShape;
-    sh:property shapes:16d794ed3e83201969cc2506b5e118ba173c4b477819ebabcf9c2efc76dbabdc-Observation-name, shapes:20f9497cfa9162d2e82bbb446da82f103243a13a167a8e2fe7fe7a8df33eea47-Observation-value, shapes:273e516bddf6d4664be59568c53c4873f79e666bcded8c1c4bc24d17c1644a8b-Observation-patient, shapes:43e17fa921fc755c8089885d621a8db5db9de32cffe94c6da7aa70f92e8ba771-Observation-description, shapes:510f9e032bbcc8dd60bd013a5aaf468734880f9026ef1369513e53c3623fc4ed-Observation-unitCode, shapes:6f576749bd189b7eaa9133722782c02da70290842ccd87497625f4f7738887d9-Observation-hasUnit, shapes:8070349d138223b08a1522ecbde1d9b149e3caf953ea6cd01a361777073dd118-Observation-source, shapes:ce1f0564266457a16fb273c1e9170431c232866686821f42c7c303ef984ff97f-Observation-effectiveTime, shapes:eadd5a4a9864db36de312c190095c8a607e1d33e7384d29513d4c792f0735ae2-Observation-hasCode;
-    sh:targetClass health:Observation.
-shapes:PatientShape a sh:NodeShape;
-    sh:targetClass core:Person.
-shapes:SleepShape a sh:NodeShape;
-    sh:property shapes:2aab7588853feafee8c246d9c753776ccf76a85c3b96b93babc3b5ed217e20db-SleepObservation-hasUnit;
-    sh:targetClass health:SleepObservation.
-shapes:StepsShape a sh:NodeShape;
-    sh:property shapes:89a31992a495db40ff10a62cf5778d1032d4886044ae2eaae264ac90d5c013aa-StepCountObservation-hasUnit;
-    sh:targetClass health:StepCountObservation.
-shapes:c3348a3494a44c944dbc26b8eb87f998c07df4169ff876985762d2e7d34ebae1-n4 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> unit:SEC;
+shapes:94a27184ba5580d88e9e2e6e6af61d9af7d424f2b964b83cc48e9711327abe94-n6 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> unit:SEC;
     <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> <http://www.w3.org/1999/02/22-rdf-syntax-ns#nil>.
-shapes:ce1f0564266457a16fb273c1e9170431c232866686821f42c7c303ef984ff97f-Observation-effectiveTime sh:class time:TemporalEntity;
+shapes:94a3c9879a6848ee7cc04839cc12c704dc3279ce4d280e6f2390b28e0f16ab37-n5 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> unit:NUM;
+    <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> shapes:a3538e0ed8a979b9e296e01de6089cc82942467e3ff388d4796213e9eb85e259-n0.
+shapes:a3538e0ed8a979b9e296e01de6089cc82942467e3ff388d4796213e9eb85e259-n0 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> unit:SEC;
+    <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> <http://www.w3.org/1999/02/22-rdf-syntax-ns#nil>.
+shapes:ae5c711a15ad874a440652ff2f23c2a440381eb8bfb07bd6245bbebaa61e388b-n1 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> unit:M;
+    <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> shapes:94a3c9879a6848ee7cc04839cc12c704dc3279ce4d280e6f2390b28e0f16ab37-n5.
+shapes:b1730b578edef13c97e840eb70fd837c4e3cd1f0dcc0021804a40136b5e26267-StepCountObservation-hasUnit sh:in shapes:308197200c6a31edd7d893a8c7e3ea41cca57586cc7b2d3221cb46f17d403462-n4;
+    sh:maxCount 1;
+    sh:minCount 1;
+    sh:name "unit";
+    sh:nodeKind sh:IRI;
+    sh:path health:hasUnit.
+shapes:b4cf22eea62d8d28163dea533d47eb06697d2ed4bec92405324dff566da4bb4c-Instant-inXSDDateTimeStamp sh:datatype xsd:dateTime;
+    sh:maxCount 1;
+    sh:minCount 1;
+    sh:name "dateTime";
+    sh:path time:inXSDDateTimeStamp.
+shapes:b8be001dc03cc1d3751d538a6faa0389e3eaf900a724a59e108cb803c345e7df-Observation-effectiveTime sh:class time:TemporalEntity;
     sh:maxCount 1;
     sh:minCount 1;
     sh:name "time";
-    sh:node shapes:InstantShape;
+    sh:node <https://jeswr.org/ns/profiles/health/shapes#InstantShape>;
     sh:nodeKind sh:IRI;
     sh:path health:effectiveTime.
-shapes:dc08836d48a74239910b167bfb7d4a522c3e4c5bfa587ee6e4263019bffe0e56-n3 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> unit:BEAT-PER-MIN;
-    <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> <http://www.w3.org/1999/02/22-rdf-syntax-ns#nil>.
-shapes:eadd5a4a9864db36de312c190095c8a607e1d33e7384d29513d4c792f0735ae2-Observation-hasCode sh:class health:CodeableConcept;
+shapes:c02cb56e835cf5edc3e5b1c7f324baa0ba7143c2c9a74aa131450c3275352c63-Observation-name sh:datatype xsd:string;
+    sh:maxCount 1;
+    sh:name "name";
+    sh:path <https://schema.org/name>.
+shapes:daa405caad7f2a00f027beb89263a9bd282c504da627e53e7d5f5ccc0a8a5750-Observation-value sh:datatype xsd:decimal;
     sh:maxCount 1;
     sh:minCount 1;
-    sh:name "code";
-    sh:node shapes:CodeShape;
-    sh:nodeKind sh:IRI;
-    sh:path health:hasCode.
-shapes:fd2a180dc93e856c330fa20259ef1738fb8a9542c310e7e37e8430fd7d6a02f7-n7 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> <http://loinc.org>;
+    sh:name "measuredValue";
+    sh:path health:value.
+shapes:ef5a561662dcd967ade44aa77e1ed6cc57236c3779f6ba6ec0e9b33f0a8a1e89-n7 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> unit:BEAT-PER-MIN;
+    <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> shapes:ae5c711a15ad874a440652ff2f23c2a440381eb8bfb07bd6245bbebaa61e388b-n1.
+shapes:f697cb1d2dc75c803c6482e93f7bdffce8f4524356b69cb89edb6d4b030ccf85-n3 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> unit:BEAT-PER-MIN;
     <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> <http://www.w3.org/1999/02/22-rdf-syntax-ns#nil>.

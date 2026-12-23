@@ -1,6 +1,7 @@
 // AUTHORED-BY GPT-5.6 Codex
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 import Foundation
 import Capacitor
 import LocalAuthentication
@@ -269,15 +270,16 @@ enum SecureStoreUnlockPreference {
     static func set(_ enabled: Bool) { UserDefaults.standard.set(enabled, forKey: key) }
 }
 
-/// Cancels reads at every main-frame commit before forwarding to Capacitor. All other optional
-/// callbacks keep Capacitor's selector availability and Objective-C message forwarding intact.
+/// Cancels reads when a main-frame load starts and again when it commits, before forwarding to
+/// Capacitor. All other optional callbacks keep Capacitor's selector availability and Objective-C
+/// message forwarding intact.
 final class SecureStoreNavigationGuard: NSObject, WKNavigationDelegate {
     private weak var inner: (NSObject & WKNavigationDelegate)?
-    private let committed: () -> Void
+    private let replaced: () -> Void
 
-    init(inner: NSObject & WKNavigationDelegate, committed: @escaping () -> Void) {
+    init(inner: NSObject & WKNavigationDelegate, replaced: @escaping () -> Void) {
         self.inner = inner
-        self.committed = committed
+        self.replaced = replaced
     }
 
     override func responds(to selector: Selector!) -> Bool {
@@ -288,22 +290,28 @@ final class SecureStoreNavigationGuard: NSObject, WKNavigationDelegate {
         return inner?.responds(to: selector) == true ? inner : nil
     }
 
+    /// Also when the next page is only requested, and the old one, itself still loading, reads on:
+    /// `isLoading` does not change then. In-page moves never come here.
+    func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        replaced()
+        inner?.webView?(webView, didStartProvisionalNavigation: navigation)
+    }
+
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
-        committed()
+        replaced()
         inner?.webView?(webView, didCommit: navigation)
     }
 }
 
-/// Adds early cancellation alongside the definitive commit hook. URL changes cover navigation,
-/// redirects and history changes; loading covers reloads whose URL stays identical.
-/// Cancellation is deliberately conservative and starts before commit. The callback invalidates
-/// tickets synchronously, then enqueues prompt cleanup without waiting for the storage queue.
+/// Adds early cancellation alongside the definitive commit hook, when a load or reload starts.
+/// It never watches the URL: a page that moves within itself (the app's router, or tidying the
+/// address after sign-in) is still the same document, and cancelling its own read of the saved
+/// sign-in showed the person an ended session (sst-5rq8). The callback invalidates tickets
+/// synchronously, then enqueues prompt cleanup without waiting for the storage queue.
 final class SecureStoreNavigationObserver {
-    private let urlObservation: NSKeyValueObservation
     private let loadingObservation: NSKeyValueObservation
 
     init(webView: WKWebView, navigated: @escaping () -> Void) {
-        urlObservation = webView.observe(\.url, options: [.new]) { _, _ in navigated() }
         loadingObservation = webView.observe(\.isLoading, options: [.new]) { _, change in
             if change.newValue == true { navigated() }
         }
