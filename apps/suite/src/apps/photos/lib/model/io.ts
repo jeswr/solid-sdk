@@ -249,6 +249,24 @@ export function photoStorage(
     async saveAlbum(url: string, album: Album, precondition: Precondition) {
       return write(url, buildAlbum(url, album), precondition);
     },
+    /**
+     * Replace a photo's thumbnail, e.g. after turning the photo. The original is never written
+     * again: there is no method for it.
+     */
+    async replaceThumbnail(url: string, thumbnail: Blob) {
+      const folder = new URL("thumbs/", root).href;
+      if (!url.startsWith(folder) || thumbnail.type !== "image/webp")
+        throw new TypeError("Expected a thumbnail");
+      await verified(options.verifyDestination, folder);
+      const current = await scoped(url, {
+        method: "HEAD",
+        headers: { "cache-control": "no-cache" },
+      });
+      if (!current.ok) throw new PhotoIoError(url, current.status);
+      const etag = strongEtag(current.headers.get("etag"));
+      if (!etag) throw new TypeError("Replacing a thumbnail requires a strong ETag");
+      await put(url, thumbnail, "image/webp", { etag });
+    },
     async list(containerUrl: string): Promise<string[]> {
       const { dataset } = await fetchRdf(containerUrl, {
         fetch: scoped,

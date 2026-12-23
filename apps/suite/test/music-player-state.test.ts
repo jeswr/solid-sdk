@@ -13,6 +13,8 @@ import type { AudioStatus } from "../src/apps/music/lib/browser/audio";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import type { PodSession } from "../src/lib/session/pod-session";
 const audio = vi.hoisted(() => ({
+  prime: vi.fn(),
+  seek: vi.fn(),
   load: vi.fn(),
   restart: vi.fn(),
   play: vi.fn(),
@@ -184,10 +186,18 @@ async function keyboardPlayer() {
     subscribe: pod.subscribe,
     reset: async () => {},
   };
+  await provision(pod.fetch, root, { webId: session.webId, mode: "demo" });
+  const data = new Store();
+  const track = new Track(`${musicRoot(root)}tracks/a.ttl#it`, data).stampType();
+  track.title = "Only";
+  track.contentUrl = `${musicRoot(root)}files/a.wav`;
+  await createDocument(pod.fetch, root, `${musicRoot(root)}tracks/a.ttl`, data);
   const view = await mount(
     h(MusicProvider, { session, children: h(PlayerProvider, { session, children: h(Probe) }) }),
   );
   await vi.waitFor(() => expect(music.status).toBe("ready"));
+  const [song] = (music.snapshot?.library.tracks ?? []).filter((track) => track.contentUrl);
+  await act(async () => player.playTracks([song as NonNullable<typeof player.current>]));
   audio.play.mockClear();
   audio.pause.mockClear();
   return view;

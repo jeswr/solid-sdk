@@ -1,74 +1,51 @@
-// AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 "use client";
-import { podScopedUrl } from "@jeswr/guarded-fetch";
-import { useEffect, useState } from "react";
 import { usePodSessionState } from "@/lib/session/pod-session";
-import { acquireCoverUrl } from "../lib/browser/object-url";
-import { artworkUrl } from "../lib/model";
+import { Cover } from "../playback/cover";
 import { useMusic } from "../state/music-context";
+
+/** Decoration beside a name that is always written out. */
 export function Artwork({
   name,
   image,
   identity = name,
+  className = "",
 }: {
   name: string;
   image?: string | undefined;
   identity?: string;
+  className?: string;
 }) {
-  const music = useMusic();
-  const [failed, setFailed] = useState<string>();
-  const sessionState = usePodSessionState();
-  const session = sessionState.status === "ready" ? sessionState.session : undefined;
-  const local =
-    image && session ? podScopedUrl(session.storageUrl, image, { allowRoot: false }) : undefined;
-  const [localUrl, setLocalUrl] = useState<{ source: string; url: string }>();
-  useEffect(() => {
-    if (!local || !session) return;
-    const cover = acquireCoverUrl(session.fetch, session.storageUrl, local);
-    let live = true;
-    void cover.promise
-      .then((url) => {
-        if (live) setLocalUrl({ source: local, url });
-      })
-      .catch(() => {});
-    return () => {
-      live = false;
-      cover.release();
-    };
-  }, [local, session]);
-  const url = local
-    ? localUrl?.source === local
-      ? localUrl.url
-      : undefined
-    : music.snapshot
-      ? artworkUrl(image, music.snapshot.preferences.value)
-      : undefined;
-  const hash = Array.from(identity).reduce(
-    (value, char) => (Math.imul(value, 31) + (char.codePointAt(0) ?? 0)) >>> 0,
-    0,
-  );
-  const tone = hash % 6;
+  const { snapshot } = useMusic();
+  const state = usePodSessionState();
   return (
-    <span className={`mus-artwork mus-tone-${tone}`} aria-hidden="true">
-      {url && failed !== url ? (
-        // biome-ignore lint/performance/noImgElement: Artwork is opt-in and must go directly to the chosen source without a proxy.
-        <img
-          src={url}
-          alt=""
-          loading="lazy"
-          referrerPolicy="no-referrer"
-          onError={() => setFailed(url)}
-        />
-      ) : (
-        <span>
-          {name
-            .split(/\s+/u)
-            .slice(0, 2)
-            .map((word) => word[0])
-            .join("")
-            .toUpperCase()}
-        </span>
-      )}
+    <span className={`mus-artwork ${className}`} aria-hidden="true">
+      <Cover
+        identity={identity}
+        image={image}
+        session={state.status === "ready" ? state.session : undefined}
+        preferences={snapshot?.preferences.value}
+      />
+    </span>
+  );
+}
+
+/** A playlist shows the covers of what is in it: four, or one until there are four. */
+export function PlaylistArtwork({
+  id,
+  covers,
+}: {
+  id: string;
+  covers: readonly { id: string; image?: string | undefined }[];
+}) {
+  const shown = covers.length >= 4 ? covers.slice(0, 4) : covers.slice(0, 1);
+  if (shown.length < 4)
+    return <Artwork name="" identity={shown[0]?.id ?? id} image={shown[0]?.image} />;
+  return (
+    <span className="mus-artwork-mosaic" aria-hidden="true">
+      {shown.map((cover) => (
+        <Artwork key={cover.id} name="" identity={cover.id} image={cover.image} />
+      ))}
     </span>
   );
 }

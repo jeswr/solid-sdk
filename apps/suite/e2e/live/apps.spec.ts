@@ -293,7 +293,7 @@ test("Media keeps an item on a shelf", async ({ page }) => {
   await button(page, "Add item").click();
   const editor = page.getByRole("dialog");
   await editor.getByLabel("Title", { exact: true }).fill("The Hidden Orchard");
-  await editor.getByRole("button", { name: "Save item", exact: true }).click();
+  await editor.getByRole("button", { name: "Add", exact: true }).click();
   await expect(main(page).getByText("The Hidden Orchard").first()).toBeVisible();
   await reload(page);
   await expect(main(page).getByText("The Hidden Orchard").first()).toBeVisible();
