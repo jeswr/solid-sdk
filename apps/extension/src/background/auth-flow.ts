@@ -22,18 +22,13 @@ import {
   isPublishedClientIdReachable,
   PUBLISHED_CLIENT_ID_URL,
 } from './client-id';
+import { authorizationCode } from './core/authorization-response';
+import { boundedRequest } from './core/bounded-request';
 import { createDpopProof, dpopThumbprint, generateDpopKeyPair } from './core/dpop';
 import { sameIssuer, verifyIdToken } from './core/id-token';
 import { isSecureUrl } from './core/origin-policy';
 import { parseWebIdProfile, selectIssuer } from './core/webid';
-import {
-  type AuthParams,
-  clearAuthParams,
-  loadAuthParams,
-  loadClientIdMode,
-  type StoredSession,
-  saveAuthParams,
-} from './session-store';
+import { loadClientIdMode, type StoredSession } from './session-store';
 
 const SCOPE = CLIENT_ID_SCOPE;
 
@@ -43,6 +38,20 @@ interface OidcConfig {
   jwks_uri: string;
   registration_endpoint?: string;
   issuer: string;
+  authorization_response_iss_parameter_supported?: unknown;
+}
+
+/**
+ * One sign-in, from the provider window to the ID token. It stays in memory with the call that
+ * started it, so sign-ins that overlap can't read each other's values.
+ */
+interface SignIn {
+  readonly config: OidcConfig;
+  readonly clientId: string;
+  readonly redirectUri: string;
+  readonly codeVerifier: string;
+  readonly state: string;
+  readonly nonce: string;
 }
 
 /** The `https:` everywhere / `http:` loopback-only transport guard (RFC 8252 §8.3). */
@@ -53,11 +62,12 @@ function assertSecureTransport(value: string): void {
 async function fetchOidcConfig(issuer: string): Promise<OidcConfig> {
   assertSecureTransport(issuer);
   const wellKnown = `${issuer.replace(/\/$/, '')}/.well-known/openid-configuration`;
-  const response = await fetch(wellKnown);
-  if (!response.ok) {
-    throw new Error(`Failed to fetch OIDC configuration (${response.status}) from ${wellKnown}`);
-  }
-  const config = (await response.json()) as OidcConfig;
+  const config = await boundedRequest(wellKnown, {}, async (response) => {
+    if (!response.ok) {
+      throw new Error(`Failed to fetch OIDC configuration (${response.status}) from ${wellKnown}`);
+    }
+    return (await response.json()) as OidcConfig;
+  });
   // OIDC Discovery §4.3: the returned issuer must equal the requested one.
   if (!sameIssuer(String(config.issuer), issuer)) {
     throw new Error(`Issuer mismatch: requested ${issuer}, discovery returned ${config.issuer}`);
@@ -69,9 +79,10 @@ async function fetchOidcConfig(issuer: string): Promise<OidcConfig> {
 }
 
 async function fetchKeys(jwksUri: string): Promise<jose.JSONWebKeySet> {
-  const response = await fetch(jwksUri);
-  if (!response.ok) throw new Error(`Failed to fetch the provider's keys (${response.status}).`);
-  return (await response.json()) as jose.JSONWebKeySet;
+  return boundedRequest(jwksUri, {}, async (response) => {
+    if (!response.ok) throw new Error(`Failed to fetch the provider's keys (${response.status}).`);
+    return (await response.json()) as jose.JSONWebKeySet;
+  });
 }
 
 /** The fixed redirect URI this extension is registered with (chrome.identity). */
@@ -81,13 +92,14 @@ function getRedirectUri(): string {
 
 async function fetchProfile(webId: string): Promise<string> {
   assertSecureTransport(webId);
-  const response = await fetch(webId, { headers: { Accept: 'text/turtle' } });
-  // The profile decides which provider is trusted, so a redirect may not weaken its transport.
-  if (response.url) assertSecureTransport(response.url);
-  if (!response.ok) {
-    throw new Error(`Failed to fetch WebID profile (${response.status}) from ${webId}`);
-  }
-  return response.text();
+  return boundedRequest(webId, { headers: { Accept: 'text/turtle' } }, (response) => {
+    // The profile decides which provider is trusted, so a redirect may not weaken its transport.
+    if (response.url) assertSecureTransport(response.url);
+    if (!response.ok) {
+      throw new Error(`Failed to fetch WebID profile (${response.status}) from ${webId}`);
+    }
+    return response.text();
+  });
 }
 
 async function dynamicClientRegistration(
@@ -95,7 +107,7 @@ async function dynamicClientRegistration(
   redirectUri: string,
 ): Promise<string> {
   assertSecureTransport(registrationEndpoint);
-  const response = await fetch(registrationEndpoint, {
+  const init = {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -107,12 +119,13 @@ async function dynamicClientRegistration(
       scope: SCOPE,
       client_name: 'Solid Browser Extension',
     }),
+  };
+  return boundedRequest(registrationEndpoint, init, async (response) => {
+    if (!response.ok) {
+      throw new Error(`Dynamic client registration failed (${response.status})`);
+    }
+    return ((await response.json()) as { client_id: string }).client_id;
   });
-  if (!response.ok) {
-    throw new Error(`Dynamic client registration failed (${response.status})`);
-  }
-  const body = (await response.json()) as { client_id: string };
-  return body.client_id;
 }
 
 function randomB64Url(bytes: number): string {
@@ -174,74 +187,53 @@ export async function initiateLogin(options: InitiateLoginOptions): Promise<{
     }
   }
 
-  const codeVerifier = randomB64Url(32);
-  const codeChallenge = await pkceChallenge(codeVerifier);
-  const state = randomB64Url(16);
-  const nonce = randomB64Url(16);
-
-  const params: AuthParams = {
-    codeVerifier,
-    state,
-    nonce,
-    webId,
+  const signIn: SignIn = {
+    config,
     clientId,
-    issuer: config.issuer,
-    tokenEndpoint: config.token_endpoint,
-    jwksUri: config.jwks_uri,
     redirectUri,
+    codeVerifier: randomB64Url(32),
+    state: randomB64Url(16),
+    nonce: randomB64Url(16),
   };
-  await saveAuthParams(params);
+  const code = authorizationCode(await openProvider(signIn), {
+    issuer: config.issuer,
+    state: signIn.state,
+    sendsIssuer: config.authorization_response_iss_parameter_supported === true,
+  });
+  const credentials = await redeemCode(code, signIn, webId);
+  return { ...credentials, name: profile.name, photoUrl: profile.photoUrl };
+}
 
-  const authUrl = new URL(config.authorization_endpoint);
+/** Show the provider's own sign-in window and resolve with the address it answers at. */
+async function openProvider(signIn: SignIn): Promise<string> {
+  const authUrl = new URL(signIn.config.authorization_endpoint);
   authUrl.search = new URLSearchParams({
     response_type: 'code',
-    client_id: clientId,
-    redirect_uri: redirectUri,
+    client_id: signIn.clientId,
+    redirect_uri: signIn.redirectUri,
     scope: SCOPE,
-    state,
-    nonce,
-    code_challenge: codeChallenge,
+    state: signIn.state,
+    nonce: signIn.nonce,
+    code_challenge: await pkceChallenge(signIn.codeVerifier),
     code_challenge_method: 'S256',
     prompt: 'consent',
   }).toString();
 
-  const callbackUrl = await new Promise<string>((resolve, reject) => {
+  return new Promise<string>((resolve, reject) => {
     chrome.identity.launchWebAuthFlow({ url: authUrl.toString(), interactive: true }, (url) => {
       if (chrome.runtime.lastError) reject(new Error(chrome.runtime.lastError.message));
       else if (!url) reject(new Error('Authorization was cancelled.'));
       else resolve(url);
     });
   });
-
-  const credentials = await completeLogin(callbackUrl);
-  return { ...credentials, name: profile.name, photoUrl: profile.photoUrl };
 }
 
-/** Exchange the authorization code (from the callback URL) for a DPoP-bound token set. */
-async function completeLogin(
-  callbackUrl: string,
+/** Exchange the authorization code for a DPoP-bound token set for `webId`. */
+async function redeemCode(
+  code: string,
+  { config, clientId, redirectUri, codeVerifier, nonce }: SignIn,
+  webId: string,
 ): Promise<{ session: StoredSession; keyPair: CryptoKeyPair }> {
-  const callback = new URL(callbackUrl).searchParams;
-  const code = callback.get('code');
-  const returnedState = callback.get('state');
-  const returnedIss = callback.get('iss');
-
-  const params = await loadAuthParams();
-  if (!params) throw new Error('Login flow not initiated (no auth params).');
-
-  if (!code) {
-    const error = callback.get('error') ?? 'unknown';
-    throw new Error(`Authorization failed: ${error} - ${callback.get('error_description') ?? ''}`);
-  }
-  if (returnedState !== params.state) {
-    throw new Error('State mismatch — possible CSRF; aborting login.');
-  }
-  // RFC 9207 authorization-server issuer identification — defends against IdP mix-up: if the
-  // AS returned an `iss`, it MUST equal the issuer we started the flow with.
-  if (returnedIss !== null && !sameIssuer(returnedIss, params.issuer)) {
-    throw new Error('Issuer mismatch in the authorization response — aborting login.');
-  }
-
   // Generate the keypair EARLY (needed to sign the token-exchange DPoP proof itself), but do
   // return it only after the exchange succeeds. The worker commits it with its token set;
   // a failed login never overwrites any existing profile's key.
@@ -249,54 +241,54 @@ async function completeLogin(
   const dpopProof = await createDpopProof({
     keyPair,
     htm: 'POST',
-    htu: params.tokenEndpoint,
+    htu: config.token_endpoint,
   });
 
-  const response = await fetch(params.tokenEndpoint, {
+  const init = {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded', DPoP: dpopProof },
     body: new URLSearchParams({
       grant_type: 'authorization_code',
       code,
-      redirect_uri: params.redirectUri,
-      client_id: params.clientId,
-      code_verifier: params.codeVerifier,
+      redirect_uri: redirectUri,
+      client_id: clientId,
+      code_verifier: codeVerifier,
     }),
-  });
-
-  if (!response.ok) {
-    throw new Error(`Token exchange failed (${response.status}).`);
-  }
-  const tokens = (await response.json()) as {
-    access_token: string;
-    refresh_token?: string;
-    id_token: string;
-    expires_in?: number;
   };
+  const tokens = await boundedRequest(config.token_endpoint, init, async (response) => {
+    if (!response.ok) {
+      throw new Error(`Token exchange failed (${response.status}).`);
+    }
+    return (await response.json()) as {
+      access_token: string;
+      refresh_token?: string;
+      id_token: string;
+      expires_in?: number;
+    };
+  });
 
   // The requested account's profile named this provider, so the account is confirmed only if
   // the provider vouches for exactly that account.
-  const webId = await verifyIdToken(tokens.id_token, {
-    keys: await fetchKeys(params.jwksUri),
-    issuer: params.issuer,
-    clientId: params.clientId,
-    nonce: params.nonce,
-    webId: params.webId,
+  const account = await verifyIdToken(tokens.id_token, {
+    keys: await fetchKeys(config.jwks_uri),
+    issuer: config.issuer,
+    clientId,
+    nonce,
+    webId,
   });
 
   // The worker persists this key and its token set atomically under the owning profile id.
   const session: StoredSession = {
-    webId,
+    webId: account,
     accessToken: tokens.access_token,
     refreshToken: tokens.refresh_token ?? null,
     dpopJkt: await dpopThumbprint(keyPair.publicKey),
-    issuer: params.issuer,
-    tokenEndpoint: params.tokenEndpoint,
-    clientId: params.clientId,
+    issuer: config.issuer,
+    tokenEndpoint: config.token_endpoint,
+    clientId,
     expiresAt: Date.now() + (tokens.expires_in ?? 600) * 1000,
   };
 
-  await clearAuthParams();
   return { session, keyPair };
 }
 

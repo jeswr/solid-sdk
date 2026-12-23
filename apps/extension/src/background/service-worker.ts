@@ -1224,50 +1224,54 @@ function handleLoginDecision(
   return { ok: true };
 }
 
-// The legacy PKCE params slot admits one interactive auth flow at a time.
-let loginTail: Promise<unknown> = Promise.resolve();
-function handleLogin(
+/**
+ * Only storing a finished sign-in is queued. The provider window and the hosts involved can take
+ * as long as they like without holding up another sign-in.
+ */
+let loginCommits: Promise<unknown> = Promise.resolve();
+function commitLogin(
+  { session, keyPair, name, photoUrl }: Awaited<ReturnType<typeof initiateLogin>>,
+  makeDefault: boolean,
+): Promise<void> {
+  const { webId } = session;
+  const run = loginCommits.then(async () => {
+    const store = await getProfiles();
+    const existing = (await store.list()).profiles.find((p) => p.webId === webId);
+    const commit = async () => {
+      const profile = await store.login(session, keyPair, { webId, name, photoUrl });
+      if (makeDefault) await store.setDefault(profile.id);
+      await rememberAccount({ webId, name, photoUrl });
+      void refreshProfile(profile.id, webId);
+    };
+    if (existing) await withProfileLifecycle(existing.id, commit);
+    else await commit();
+  });
+  loginCommits = run.catch(() => {});
+  return run;
+}
+
+async function handleLogin(
   message: LoginRequest,
   sender: MessageSender | undefined,
   makeDefault = true,
 ): Promise<ActionResult> {
-  const run = loginTail.then(async () => {
-    try {
-      const store = await getProfiles();
-      const { profiles } = await store.list();
-      if (profiles.length >= 8 && !profiles.some((p) => p.webId === message.webId)) {
-        throw new Error('At most 8 profiles.');
-      }
-      const requestingOrigin = resolveRequestingOrigin(sender, message.origin);
-      const clientIds = await loadClientIds();
-      const candidate =
-        message.clientId || (requestingOrigin ? clientIds[requestingOrigin] : undefined);
-      const clientId = candidate && isValidClientIdUrl(candidate) ? candidate : undefined;
-      const { session, keyPair, name, photoUrl } = await initiateLogin({
-        webId: message.webId,
-        clientId,
-      });
-      const existing = profiles.find((p) => p.webId === session.webId);
-      const commit = async () => {
-        const profile = await store.login(session, keyPair, {
-          webId: session.webId,
-          name,
-          photoUrl,
-        });
-        if (makeDefault) await store.setDefault(profile.id);
-        await rememberAccount({ webId: session.webId, name, photoUrl });
-        void refreshProfile(profile.id, session.webId);
-      };
-      if (existing) await withProfileLifecycle(existing.id, commit);
-      else await commit();
-      await updateDefaultIconAndBroadcast();
-      return { ok: true, webId: session.webId };
-    } catch (err) {
-      return { error: err instanceof Error ? err.message : 'Login failed' };
+  try {
+    const { profiles } = await (await getProfiles()).list();
+    if (profiles.length >= 8 && !profiles.some((p) => p.webId === message.webId)) {
+      throw new Error('At most 8 profiles.');
     }
-  });
-  loginTail = run.catch(() => {});
-  return run;
+    const requestingOrigin = resolveRequestingOrigin(sender, message.origin);
+    const clientIds = await loadClientIds();
+    const candidate =
+      message.clientId || (requestingOrigin ? clientIds[requestingOrigin] : undefined);
+    const clientId = candidate && isValidClientIdUrl(candidate) ? candidate : undefined;
+    const signedIn = await initiateLogin({ webId: message.webId, clientId });
+    await commitLogin(signedIn, makeDefault);
+    await updateDefaultIconAndBroadcast();
+    return { ok: true, webId: signedIn.session.webId };
+  } catch (err) {
+    return { error: err instanceof Error ? err.message : 'Login failed' };
+  }
 }
 
 async function updateDefaultIconAndBroadcast(): Promise<void> {

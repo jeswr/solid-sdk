@@ -16,6 +16,9 @@ let discovery: Record<string, unknown>;
 let storage: Map<string, unknown>;
 let fetchMock: ReturnType<typeof vi.fn<typeof fetch>>;
 let exchangeSucceeds: boolean;
+/** The `iss` values in the provider's answer. */
+let answeredBy: string[];
+let stalled: string | undefined;
 
 beforeAll(async () => {
   signingKeys = await jose.generateKeyPair('ES256');
@@ -25,6 +28,8 @@ beforeEach(() => {
   claims = {};
   storage = new Map([['solid:session', { accessToken: 'fixture-legacy-unchanged' }]]);
   exchangeSucceeds = true;
+  answeredBy = [ISSUER];
+  stalled = undefined;
   discovery = {};
   mintIdToken = () =>
     new jose.SignJWT(claims)
@@ -59,14 +64,15 @@ beforeEach(() => {
           exp: now + 3600,
           ...claims,
         };
-        callback(
-          `https://fixture.chromiumapp.org/callback?code=fixture-code&state=${state}&iss=${encodeURIComponent(ISSUER)}`,
-        );
+        const answer = new URLSearchParams({ code: 'fixture-code', state });
+        for (const iss of answeredBy) answer.append('iss', iss);
+        callback(`https://fixture.chromiumapp.org/callback?${answer}`);
       },
     },
   });
   fetchMock = vi.fn(async (input, init) => {
     const url = input.toString();
+    if (url === stalled) return new Response(new ReadableStream());
     if (url === WEBID)
       return new Response(`<${WEBID}> <http://www.w3.org/ns/solid/terms#oidcIssuer> <${ISSUER}> .`);
     if (url === `${ISSUER}.well-known/openid-configuration`)
@@ -154,6 +160,64 @@ describe('profile-owned auth credentials', () => {
       /ID token|account/,
     );
     expect(storage.get('solid:session')).toEqual({ accessToken: 'fixture-legacy-unchanged' });
+  });
+
+  const tokenRequests = () => fetchMock.mock.calls.filter(([url]) => String(url) === TOKEN);
+
+  it.each([
+    ['another provider', ['https://other.example/']],
+    ['two providers', [ISSUER, 'https://other.example/']],
+    ['the right provider twice', [ISSUER, ISSUER]],
+  ])('sends no code when the answer names %s', async (_name, issuers) => {
+    answeredBy = issuers;
+    await expect(initiateLogin({ webId: WEBID, clientId: CLIENT })).rejects.toThrow(
+      'Another provider answered',
+    );
+    expect(tokenRequests()).toHaveLength(0);
+  });
+
+  it.each([
+    true,
+    undefined,
+  ])('sends no code and says why when the answer names no provider (advertised: %s)', async (supported) => {
+    answeredBy = [];
+    discovery = { authorization_response_iss_parameter_supported: supported };
+    await expect(initiateLogin({ webId: WEBID, clientId: CLIENT })).rejects.toThrow(
+      "issuer.example didn't confirm that this answer came from it",
+    );
+    expect(tokenRequests()).toHaveLength(0);
+  });
+
+  it.each([
+    WEBID,
+    `${ISSUER}.well-known/openid-configuration`,
+    TOKEN,
+    JWKS,
+  ])('stops waiting for %s when its body never arrives', async (url) => {
+    vi.useFakeTimers();
+    try {
+      stalled = url;
+      const settled = vi.fn();
+      const failure = initiateLogin({ webId: WEBID, clientId: CLIENT }).then(
+        () => 'signed in',
+        (error: Error) => {
+          settled();
+          return error.message;
+        },
+      );
+      // Signing and hashing take real time before the later requests start.
+      await vi.waitFor(() =>
+        expect(fetchMock.mock.calls.some(([requested]) => String(requested) === url)).toBe(true),
+      );
+      await vi.advanceTimersByTimeAsync(14_000);
+      expect(settled).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(await failure).toContain('took too long to answer');
+      const signal = fetchMock.mock.calls.at(-1)?.[1]?.signal;
+      expect(signal?.aborted).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('rejects an unsigned ID token', async () => {

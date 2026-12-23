@@ -31,7 +31,6 @@ const KEYS = {
   podOrigins: 'solid:pod-origins',
   grantedOrigins: 'solid:granted-origins',
   classGrants: 'solid:class-grants',
-  authParams: 'solid:auth-params',
 } as const;
 
 /**
@@ -346,31 +345,4 @@ export function clearClassGrants(): Promise<void> {
   return withClassGrantLock(async () => {
     await chrome.storage.local.remove(KEYS.classGrants);
   });
-}
-
-// --- Transient auth params (PKCE/state across the redirect) ----------------------------
-
-export interface AuthParams {
-  readonly codeVerifier: string;
-  readonly state: string;
-  readonly nonce: string;
-  /** The account this sign-in was started for. */
-  readonly webId: string;
-  readonly clientId: string;
-  readonly issuer: string;
-  readonly tokenEndpoint: string;
-  readonly jwksUri: string;
-  readonly redirectUri: string;
-}
-
-export function loadAuthParams(): Promise<AuthParams | null> {
-  return get<AuthParams>(KEYS.authParams);
-}
-
-export function saveAuthParams(params: AuthParams): Promise<void> {
-  return set(KEYS.authParams, params);
-}
-
-export async function clearAuthParams(): Promise<void> {
-  await chrome.storage.local.remove(KEYS.authParams);
 }
