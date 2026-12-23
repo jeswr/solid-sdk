@@ -513,8 +513,8 @@
 .agent-app .agent-request-preview > section[data-clamped] {
   max-height: 280px;
   overflow: hidden;
-  -webkit-mask-image: linear-gradient(#000 70%, transparent);
-  mask-image: linear-gradient(#000 70%, transparent);
+  -webkit-mask-image: linear-gradient(var(--foreground) 70%, transparent);
+  mask-image: linear-gradient(var(--foreground) 70%, transparent);
 }
 .agent-app .agent-request-preview dl > div {
   display: flex;
