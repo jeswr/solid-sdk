@@ -8,3 +8,13 @@ export const SCENE_PALETTE = [
   { name: "Coral", hex: "#e03131" },
   { name: "Sunshine", hex: "#f08c00" },
 ] as const;
+/** Light fills that keep Ink text readable, for shapes and sticky notes. */
+export const SCENE_FILLS = [
+  { name: "White", hex: "#ffffff" },
+  { name: "Grey", hex: "#e9ecef" },
+  { name: "Blue", hex: "#a5d8ff" },
+  { name: "Green", hex: "#b2f2bb" },
+  { name: "Purple", hex: "#eebefa" },
+  { name: "Red", hex: "#ffc9c9" },
+  { name: "Yellow", hex: "#ffec99" },
+] as const;

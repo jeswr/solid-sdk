@@ -430,7 +430,7 @@ describe("geometry and safe SVG", () => {
         ]),
       ),
     ).toEqual({ x: 0, y: -10, width: 30, height: 50 });
-    expect(isRenderable(imageReference(0, 0, 1, 1, "x"))).toBe(false);
+    expect(isRenderable(imageReference(0, 0, 1, 1, "x"))).toBe(true);
   });
   it("hits fill, outlines, paths and ignores deleted/unknown", () => {
     expect(hitTest(rectangle(0, 0, 100, 100), [50, 50])).toBe(false);
@@ -699,15 +699,12 @@ it("covers app-owned previews, optional bindings, and degenerate resizing", asyn
   ).toBe(24);
 });
 
-it("excludes non-rendered items from box selections", () => {
-  expect(
-    elementsInBox(addElement(emptyScene(), imageReference(0, 0, 10, 10, "image")), {
-      x: -20,
-      y: -20,
-      width: 100,
-      height: 100,
-    }),
-  ).toEqual([]);
+it("selects an image without its picture, and leaves out shapes that are not drawn", () => {
+  const box = { x: -20, y: -20, width: 100, height: 100 };
+  const image = imageReference(0, 0, 10, 10, "image");
+  const unpainted = rectangle(0, 0, 10, 10, { strokeColor: "url(x)" });
+  const scene = addElement(addElement(emptyScene(), image), unpainted);
+  expect(elementsInBox(scene, box)).toEqual([image.id]);
 });
 
 it("bounds transient additions before rendering", () => {

@@ -5,7 +5,6 @@ import { type Bounds, ELEMENT_TYPES, type Point, type Scene, type SceneElement }
 export function isRenderable(e: SceneElement): boolean {
   return (
     !e.isDeleted &&
-    e.type !== "image" &&
     (ELEMENT_TYPES as readonly string[]).includes(e.type) &&
     isColour(e.strokeColor) &&
     isColour(e.backgroundColor)
@@ -116,7 +115,7 @@ export function hitTest(e: SceneElement, point: Point, tolerance = 6): boolean {
       (v, i, all) => distanceToSegment([x, y], all[Math.max(0, i - 1)] as Point, v) <= t,
     );
   if (x < -t || y < -t || x > e.width + t || y > e.height + t) return false;
-  if (e.type === "text") return true;
+  if (e.type === "text" || e.type === "image") return true;
   const rx = Math.max(e.width / 2, 0.001),
     ry = Math.max(e.height / 2, 0.001);
   if (e.type === "ellipse") {

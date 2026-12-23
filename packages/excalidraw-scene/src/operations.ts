@@ -1,5 +1,7 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
+import { detachDeleted, followMoved, withLabels } from "./connect.js";
 import { elementCentre, localBounds, rotatePoint } from "./geometry.js";
+import { pruneFiles } from "./images.js";
 import { validateScene } from "./parse.js";
 import {
   DEFAULT_STYLE,
@@ -144,7 +146,12 @@ export function text(x: number, y: number, value: string, style: Partial<SceneEl
 }
 export const imageReference = (x: number, y: number, w: number, h: number, fileId: string) =>
   createElement("image", x, y, w, h, { fileId });
-function changed(e: SceneElement, patch: Partial<SceneElement>, revision: Revision): SceneElement {
+/** A revised copy: the version always advances, and identity never changes. */
+export function changed(
+  e: SceneElement,
+  patch: Partial<SceneElement>,
+  revision: Revision,
+): SceneElement {
   return {
     ...e,
     ...patch,
@@ -177,16 +184,22 @@ export function updateElements(
   if (!revision.preview) validateScene(next);
   return next;
 }
-export const deleteElements = (scene: Scene, ids: readonly string[], revision?: Revision) =>
-  updateElements(scene, ids, { isDeleted: true }, revision);
+/** Deletes shapes with their labels, and releases arrows and picture data that relied on them. */
+export function deleteElements(scene: Scene, ids: readonly string[], revision: Revision = {}) {
+  const next = updateElements(scene, withLabels(scene, ids), { isDeleted: true }, revision);
+  return pruneFiles(detachDeleted(next, revision));
+}
+/** Moves shapes with their labels. Arrows attached to them follow; an arrow moved alone lets go. */
 export function moveElements(
   scene: Scene,
   ids: readonly string[],
   dx: number,
   dy: number,
-  revision?: Revision,
+  revision: Revision = {},
 ) {
-  return updateElements(scene, ids, (e) => ({ x: e.x + dx, y: e.y + dy }), revision);
+  const all = withLabels(scene, ids);
+  const next = updateElements(scene, all, (e) => ({ x: e.x + dx, y: e.y + dy }), revision);
+  return followMoved(next, all, revision);
 }
 function checkSize(width: number, height: number) {
   if (!Number.isFinite(width) || !Number.isFinite(height) || width < 0 || height < 0)
@@ -241,7 +254,7 @@ export function reorderElements(
   direction: "front" | "back",
   revision: Revision = {},
 ): Scene {
-  const selected = new Set(ids);
+  const selected = new Set(withLabels(scene, ids));
   const rest = scene.elements.filter((e) => !selected.has(e.id));
   const chosen = scene.elements
     .filter((e) => selected.has(e.id))
@@ -261,7 +274,7 @@ export function groupElements(
 ) {
   return updateElements(
     scene,
-    ids,
+    withLabels(scene, ids),
     (e) => ({ groupIds: groupId === null ? [] : [...e.groupIds, groupId] }),
     revision,
   );
@@ -269,11 +282,13 @@ export function groupElements(
 export function duplicateElements(
   scene: Scene,
   ids: readonly string[],
-  offset = 24,
+  offset: number | Point = 24,
   revision: Revision = {},
   destination: Scene = scene,
 ): { scene: Scene; ids: string[] } {
-  const chosen = scene.elements.filter((e) => ids.includes(e.id) && !e.isDeleted);
+  const [dx, dy] = typeof offset === "number" ? [offset, offset] : offset;
+  const selected = new Set(withLabels(scene, ids));
+  const chosen = scene.elements.filter((e) => selected.has(e.id) && !e.isDeleted);
   if (destination.elements.length + chosen.length > LIMITS.elements)
     throw new TypeError("Too many elements");
   const mapping = new Map(chosen.map((e) => [e.id, newId()]));
@@ -300,8 +315,8 @@ export function duplicateElements(
       ...changed(
         copy,
         {
-          x: e.x + offset,
-          y: e.y + offset,
+          x: e.x + dx,
+          y: e.y + dy,
           groupIds: e.groupIds.map((g) => groups.get(g) as string),
           index: null,
         },
@@ -316,23 +331,34 @@ export function duplicateElements(
   return { scene: next, ids: copies.map((e) => e.id) };
 }
 
-/** Resize around the opposite rotated handle, using point bounds for linear elements. */
+/**
+ * Resize around the opposite rotated handle, using point bounds for linear elements.
+ * `ratio` keeps the shape's proportions.
+ */
 export function resizeFromHandle(
   scene: Scene,
   id: string,
   handle: string,
   point: Point,
-  revision: Revision = {},
+  revision: Revision & { ratio?: boolean } = {},
 ): Scene {
   const e = scene.elements.find((e) => e.id === id);
   if (!e) return scene;
   const b = localBounds(e),
     centre = elementCentre(e);
-  const p = rotatePoint(point, centre, -e.angle);
+  let p = rotatePoint(point, centre, -e.angle);
   const anchor: Point = [
     e.x + b.x + (handle.includes("w") ? b.width : 0),
     e.y + b.y + (handle.includes("n") ? b.height : 0),
   ];
+  if (revision.ratio && b.width && b.height) {
+    const [dx, dy] = [p[0] - anchor[0], p[1] - anchor[1]];
+    const scale = Math.max(Math.abs(dx) / b.width, Math.abs(dy) / b.height);
+    p = [
+      anchor[0] + (dx < 0 ? -1 : 1) * scale * b.width,
+      anchor[1] + (dy < 0 ? -1 : 1) * scale * b.height,
+    ];
+  }
   const width = Math.abs(p[0] - anchor[0]),
     height = Math.abs(p[1] - anchor[1]);
   checkSize(width, height);
