@@ -52,3 +52,25 @@ it("matches is:thread against replies and drops hostile reply targets from the s
   expect(hostile.results.map(({ message }) => message.id)).toEqual([reply.id]);
   expect(hostile.droppedRecords).toBe(3);
 });
+
+it("posts nothing more for a send whose signal has ended", async () => {
+  const pod = createDemoPod({ root: ROOT });
+  const limit = new AbortController();
+  let ending = false;
+  const methods: string[] = [];
+  const fetch: typeof globalThis.fetch = async (input, init) => {
+    const response = await pod.fetch(input, init);
+    if (ending) {
+      methods.push(init?.method ?? "GET");
+      limit.abort(new Error("Too late"));
+    }
+    return response;
+  };
+  const client = new ChatClient(fetch, ROOT, ME);
+  const room = await client.createRoom({ name: "Threads", members: [] });
+  ending = true;
+  await expect(client.send(room.url, "Late", { signal: limit.signal })).rejects.toThrow();
+  expect(methods).toEqual(["GET"]);
+  ending = false;
+  expect((await client.messages(room.url)).messages).toEqual([]);
+});

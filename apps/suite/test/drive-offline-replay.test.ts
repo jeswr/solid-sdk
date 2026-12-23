@@ -695,3 +695,76 @@ it("does not make a second kept copy when the first one landed unanswered", asyn
     created: true,
   });
 });
+
+it("sends every request of a delivery with its deadline, beside the request's own signal", async () => {
+  const f = await wacPod();
+  const { version } = await opened(f);
+  const limit = new AbortController();
+  const own = new AbortController();
+  const signals: (AbortSignal | null | undefined)[] = [];
+  const fetch: typeof globalThis.fetch = async (input, init) => {
+    signals.push(init?.signal);
+    return f.fetch(input, init);
+  };
+  const makeClient = (bound: { fetch: typeof globalThis.fetch }) => {
+    const client = createSolidDriveClient({ storageUrl: ROOT, fetch: bound.fetch, webId: OWNER });
+    const write: DriveClient["write"] = async (...args) => {
+      await bound.fetch(FILE, { method: "HEAD", signal: own.signal });
+      await bound.fetch(new Request(FILE, { signal: own.signal }));
+      return client.write(...args);
+    };
+    return { ...client, write };
+  };
+  await driveReplayDelegate({ root: DRIVE, makeClient })({ ...session(f), fetch })(
+    textDelivery(FILE, version.etag, textGuard(version.discovery, FILE).assertions),
+    { storage: {} as never, signal: limit.signal },
+  );
+  expect(signals.length).toBeGreaterThan(3);
+  expect(signals.every((signal) => signal && !signal.aborted)).toBe(true);
+  own.abort();
+  expect(signals.map((signal) => signal?.aborted)).toEqual(signals.map((_, index) => index < 2));
+  limit.abort();
+  expect(signals.every((signal) => signal?.aborted)).toBe(true);
+});
+
+it("keeps the storage's Retry-After, and only for the refusal it came with", async () => {
+  const f = await wacPod();
+  const { version } = await opened(f);
+  const delivery = textDelivery(FILE, version.etag, textGuard(version.discovery, FILE).assertions);
+  const replayWith = (respond: () => Response) =>
+    driveReplayDelegate({ root: DRIVE })({ ...session(f), fetch: async () => respond() })(
+      delivery,
+      ctx(),
+    );
+  for (const [status, code] of [
+    [429, "rate-limited"],
+    [503, "server"],
+  ] as const)
+    await expect(
+      replayWith(() => new Response(null, { status, headers: { "Retry-After": "120" } })),
+    ).rejects.toMatchObject({ status, code, retryAfterMs: 120_000 });
+  await expect(replayWith(() => new Response(null, { status: 507 }))).rejects.toMatchObject({
+    status: 507,
+    code: "insufficient-storage",
+    retryAfterMs: null,
+  });
+  // An access check that finds a fault by itself is final.
+  await expect(replayWith(() => new Response(null, { status: 403 }))).rejects.toMatchObject({
+    retryAfterMs: null,
+  });
+  // A refusal that Drive got past does not delay a later, different one.
+  const makeClient = (bound: { fetch: typeof globalThis.fetch }) => {
+    const client = createSolidDriveClient({ storageUrl: ROOT, fetch: f.fetch, webId: OWNER });
+    const write: DriveClient["write"] = async () => {
+      await bound.fetch(FILE);
+      throw new DriveError("failed", 500, FILE);
+    };
+    return { ...client, write };
+  };
+  await expect(
+    driveReplayDelegate({ root: DRIVE, makeClient })({
+      ...session(f),
+      fetch: async () => new Response(null, { status: 503, headers: { "Retry-After": "120" } }),
+    })(delivery, ctx()),
+  ).rejects.toMatchObject({ status: 500, retryAfterMs: null });
+});
