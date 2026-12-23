@@ -7,10 +7,12 @@ description: Use when reading or writing private journal entries through @jeswr/
 # Solid journal model
 
 `journal:Entry` (`https://jeswr.org/ns/journal#Entry`) is a schema:CreativeWork.
-Its fields, requiredness and mood enum come from `codegen/journal.ontology.ttl`,
-`codegen/journal.shapes.ttl` and `codegen.config.json`. `src/model.ts` is the thin
+Its fields, requiredness and mood enum come from the Concord release copied into
+`codegen/concord/`, the field names in `codegen/concord.json` and `codegen.config.json`. `src/model.ts` is the thin
 validation facade over `src/generated/model.js`; never edit generated output.
-Change the inputs, run `pnpm run codegen --update-lock`, then run the byte drift test.
+Change the model in Concord and take the new release with `pnpm run concord pull <release>`
+(never edit `codegen/concord/` or `codegen/shapes.ttl`), run `pnpm run codegen --update-lock`,
+then run the byte drift test.
 The README documents the health/social vocabulary comparison and profile narrowings.
 `validateEntry` reports invalid moods and image links instead of silently dropping them.
 `serializeEntry` adds `http://schema.org/CreativeWork` through the generated typed `types`

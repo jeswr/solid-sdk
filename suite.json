@@ -85,6 +85,7 @@
     "@jeswr/suite-charts",
     "@jeswr/rdf-engine",
     "@jeswr/storage-conformance",
+    "@jeswr/concord-models",
     "@jeswr/pkg-memory",
     "@jeswr/pkg-health",
     "@jeswr/mcp-oauth",

@@ -1,0 +1,216 @@
+// AUTHORED-BY Claude Opus 5.6
+/**
+ * Concord derives SHACL from OWL, so its shapes say what the ontology means: every datatype a
+ * value may have, any kind of node, class and property names. @jeswr/federation-codegen reads a
+ * narrower profile: one datatype per field, an IRI or a literal, and the field names an app uses.
+ * This is the step between them. It never adds a rule the binding does not ask for, and refuses
+ * what it does not understand instead of dropping it.
+ */
+import type { NamedNode, Quad, Quad_Object, Term } from "@rdfjs/types";
+import { DataFactory, Parser, Store, Writer } from "n3";
+
+const SH = "http://www.w3.org/ns/shacl#";
+const XSD = "http://www.w3.org/2001/XMLSchema#";
+const RDF_TYPE = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
+const { namedNode, literal } = DataFactory;
+
+/** What the app adds to one property: its field name, and whether a link must be to the web. */
+export interface FieldBinding {
+  name: string;
+  /** `http`: links are http: or https: only, so they are safe to follow or show. */
+  links?: "http";
+}
+/** Class IRI, then property IRI. Properties left out keep the name Concord gives them. */
+export type Bindings = Record<string, Record<string, string | FieldBinding>>;
+
+/** The XSD types Concord lists beside a type because they are derived from it. */
+const PARENT: Record<string, string> = {
+  dateTimeStamp: "dateTime",
+  yearMonthDuration: "duration",
+  dayTimeDuration: "duration",
+  integer: "decimal",
+  nonPositiveInteger: "integer",
+  negativeInteger: "nonPositiveInteger",
+  long: "integer",
+  int: "long",
+  short: "int",
+  byte: "short",
+  nonNegativeInteger: "integer",
+  positiveInteger: "nonNegativeInteger",
+  unsignedLong: "nonNegativeInteger",
+  unsignedInt: "unsignedLong",
+  unsignedShort: "unsignedInt",
+  unsignedByte: "unsignedShort",
+  normalizedString: "string",
+  token: "normalizedString",
+  language: "token",
+  NMTOKEN: "token",
+  Name: "token",
+  NCName: "Name",
+  ID: "NCName",
+  IDREF: "NCName",
+  ENTITY: "NCName",
+};
+
+function isDerivedFrom(type: string, base: string): boolean {
+  for (let t: string | undefined = type; t; t = PARENT[t]) if (t === base) return true;
+  return false;
+}
+
+const local = (term: Term) => (term.value.startsWith(SH) ? term.value.slice(SH.length) : undefined);
+
+/** What a property shape may say, besides what is translated below: passed on as it is. */
+const KEPT = new Set([
+  "path",
+  "datatype",
+  "minCount",
+  "maxCount",
+  "minInclusive",
+  "maxInclusive",
+  "minLength",
+  "class",
+  "node",
+  "severity",
+]);
+
+/**
+ * XSD patterns match the whole value, so "has a visible character" is written with `[\s\S]*` on
+ * both sides. The generator reads a pattern as "contains" and knows this one as `\S`.
+ */
+const NOT_BLANK = "^([\\s\\S]*\\S[\\s\\S]*)$";
+
+/** A misspelt binding would quietly lose what it asks for. */
+function fieldOf(bound: string | FieldBinding | undefined, where: string): Partial<FieldBinding> {
+  if (bound === undefined) return {};
+  if (typeof bound === "string") return { name: bound };
+  const { name, links, ...others } = bound;
+  if (
+    typeof name !== "string" ||
+    Object.keys(others).length ||
+    ![undefined, "http"].includes(links)
+  )
+    throw new Error(`The binding of ${where} should be a name, or { "name": …, "links": "http" }`);
+  return bound;
+}
+
+export function toCodegenShapes(turtle: string, bindings: Bindings, header: string): string {
+  // Concord says so in a comment when SHACL can't check all the ontology asks for.
+  const note = /^# Note: .*/m.exec(turtle)?.[0];
+  if (note) throw new Error(`The release's shapes are incomplete. ${note.slice(2)}`);
+  const store = new Store(new Parser({ blankNodePrefix: "" }).parse(turtle));
+  const lists = store.extractLists();
+  const of = (subject: Term) => store.getQuads(subject, null, null, null) as Quad[];
+  const one = (subject: Term, name: string) => {
+    const [first, second] = store.getObjects(subject, namedNode(SH + name), null);
+    if (second) throw new Error(`${subject.value} has more than one sh:${name}`);
+    return first;
+  };
+
+  const writer = new Writer({ prefixes: { sh: SH, xsd: XSD, schema: "http://schema.org/" } });
+  const unused = new Set(
+    Object.entries(bindings).flatMap(([c, fields]) => Object.keys(fields).map((p) => `${c} ${p}`)),
+  );
+
+  const read = new Set<string>();
+  const property = (shape: Term, targetClass: string) => {
+    read.add(shape.value);
+    const path = one(shape, "path");
+    if (path?.termType !== "NamedNode")
+      throw new Error(`A shape of ${targetClass} has no plain path`);
+    const where = `${path.value} on ${targetClass}`;
+    const field = fieldOf(bindings[targetClass]?.[path.value], where);
+    unused.delete(`${targetClass} ${path.value}`);
+    const out: { predicate: NamedNode; object: Quad_Object }[] = [];
+    const say = (name: string, object: Quad_Object) =>
+      out.push({ predicate: namedNode(SH + name), object });
+
+    const name = field.name ?? one(shape, "codeIdentifier")?.value;
+    if (!name) throw new Error(`${where} has no field name`);
+    say("name", literal(name));
+    for (const { predicate, object } of of(shape)) {
+      const rule = local(predicate);
+      if (rule === "codeIdentifier" || rule === "name" || rule === "description") continue;
+      if (rule === "or") {
+        const types = (lists[object.value] ?? []).map((alternative) => {
+          const [only, ...rest] = of(alternative);
+          const type = only && local(only.predicate) === "datatype" ? only.object.value : "";
+          if (rest.length || !type.startsWith(XSD))
+            throw new Error(`${where} allows alternatives that are not plain datatypes`);
+          return type.slice(XSD.length);
+        });
+        const base = types[0];
+        if (!base || !types.every((type) => isDerivedFrom(type, base)))
+          throw new Error(`${where} allows unrelated datatypes: ${types.join(", ")}`);
+        say("datatype", namedNode(XSD + base));
+      } else if (rule === "nodeKind") {
+        // Apps link to things by address; a blank node has none to store or follow.
+        if (object.value !== `${SH}IRI` && object.value !== `${SH}BlankNodeOrIRI`)
+          throw new Error(`${where} has a node kind that is not a link: ${object.value}`);
+        say("nodeKind", namedNode(`${SH}IRI`));
+      } else if (rule === "pattern") {
+        say("pattern", object.value === NOT_BLANK ? literal("\\S") : object);
+      } else if (rule === "in") {
+        const values = lists[object.value];
+        if (!values?.length) throw new Error(`${where} has an empty sh:in`);
+        say("in", writer.list(values as Quad_Object[]) as unknown as Quad_Object);
+      } else if (rule && KEPT.has(rule)) {
+        say(rule, object as Quad_Object);
+      } else {
+        throw new Error(`${where} uses ${predicate.value}, which the code generator can't take`);
+      }
+    }
+    if (field.links) {
+      if (!out.some((q) => q.predicate.value === `${SH}nodeKind`))
+        throw new Error(`${where} is bound as a link but its shape doesn't ask for one`);
+      if (out.some((q) => q.predicate.value === `${SH}pattern`))
+        throw new Error(`${where} is bound as a web link but already has a pattern`);
+      say("pattern", literal("^https?://"));
+    }
+    return { path: path.value, node: writer.blank(out) };
+  };
+
+  const shapes = store
+    .getSubjects(namedNode(RDF_TYPE), namedNode(`${SH}NodeShape`), null)
+    .map((shape) => {
+      const target = one(shape, "targetClass");
+      if (target?.termType !== "NamedNode") throw new Error(`${shape.value} has no target class`);
+      return { shape, target };
+    })
+    .sort((a, b) => (a.target.value < b.target.value ? -1 : 1));
+  if (!shapes.length) throw new Error("The release has no shapes");
+  for (const { shape, target } of shapes) {
+    read.add(shape.value);
+    const properties = [];
+    for (const { predicate, object } of of(shape)) {
+      const rule = local(predicate);
+      if (rule === "property") properties.push(property(object, target.value));
+      else if (
+        !(predicate.value === RDF_TYPE && object.value === `${SH}NodeShape`) &&
+        !["targetClass", "name", "description", "codeIdentifier"].includes(rule ?? "")
+      )
+        throw new Error(
+          `The shape of ${target.value} uses ${predicate.value}, which the code generator can't take`,
+        );
+    }
+    properties.sort((a, b) => (a.path < b.path ? -1 : 1));
+    writer.addQuad(shape as NamedNode, namedNode(RDF_TYPE), namedNode(`${SH}NodeShape`));
+    writer.addQuad(shape as NamedNode, namedNode(`${SH}targetClass`), target);
+    for (const { node } of properties)
+      writer.addQuad(shape as NamedNode, namedNode(`${SH}property`), node as Quad_Object);
+  }
+  for (const name of ["targetClass", "property", "path"])
+    for (const subject of store.getSubjects(namedNode(SH + name), null, null))
+      if (!read.has(subject.value))
+        throw new Error(`${subject.value} has sh:${name} but is not part of a sh:NodeShape`);
+  if (unused.size)
+    throw new Error(
+      `concord.json names fields the release doesn't have: ${[...unused].join("; ")}`,
+    );
+
+  let out = "";
+  writer.end((error, result) => {
+    if (error) throw error;
+    out = result;
+  });
+  return `${header}${out}`;
+}
