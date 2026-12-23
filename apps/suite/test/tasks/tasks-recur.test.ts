@@ -157,4 +157,37 @@ describe("monthly ordinal weekdays", () => {
     expect(parsed.recurrence).toEqual({ freq: "MONTHLY", interval: 1, byDay: [day], bySetPos });
     expect(parsed.due).toEqual({ kind: "date", date: due });
   });
+
+  it.each([
+    ["every month on the 1st", { interval: 1, byMonthDay: [1] }, "2026-12-01"],
+    ["monthly on the 15th", { interval: 1, byMonthDay: [15] }, "2026-11-15"],
+    ["every 3 months on the 1st", { interval: 3, byMonthDay: [1] }, "2026-12-01"],
+    ["every other month on 20th", { interval: 2, byMonthDay: [20] }, "2026-11-20"],
+    [
+      "every month on the last Friday",
+      { interval: 1, byDay: ["Friday"], bySetPos: -1 },
+      "2026-11-27",
+    ],
+  ] as const)("keeps the day in %s", (phrase, rule, due) => {
+    const parsed = parseQuickAdd(`Pay rent ${phrase}`, {
+      now: new Date("2026-11-11T12:00:00Z"),
+      tz: "Europe/London",
+    });
+    expect(parsed.title).toBe("Pay rent");
+    expect(parsed.recurrence).toEqual({ freq: "MONTHLY", ...rule });
+    expect(parsed.due).toEqual({ kind: "date", date: due });
+  });
+
+  it.each([
+    "every month on the 32nd",
+    "every 0 months on the 1st",
+  ])("leaves %s in the title rather than repeating on another day", (phrase) => {
+    const parsed = parseQuickAdd(`Pay rent ${phrase}`, {
+      now: new Date("2026-11-11T12:00:00Z"),
+      tz: "Europe/London",
+    });
+    expect(parsed.title).toBe(`Pay rent ${phrase}`);
+    expect(parsed.recurrence).toBeUndefined();
+    expect(parsed.due).toBeUndefined();
+  });
 });

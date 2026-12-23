@@ -14,7 +14,8 @@ Spans contain `kind`, `start`, `end` and original `text`; offsets are half-open 
 
 Recurrence is recognised before dates: daily/every day, every weekday, weekly/every week,
 every mon…sunday, every N days/weeks/months/years, monthly/every month, yearly/every year,
-and every 1st…31st (monthly day). "Every other" is an interval of two; several weekdays may be
+and every 1st…31st (monthly day), also written "every month on the 1st" or "every 3 months on
+the last Friday". "Every other" is an interval of two; several weekdays may be
 listed ("every mon, wed and fri", "every 2 weeks on tue and thu") and "every weekend" is Saturday
 and Sunday. Rules use uppercase `freq`, `interval`, optional `byDay`
 (schema weekday names) and optional `byMonthDay` integer arrays, per VOC-01. The initial due is

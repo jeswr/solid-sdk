@@ -17,7 +17,7 @@ const dayPattern =
 const dayListPattern = `${dayPattern}(?:\\s*(?:,\\s*(?:and\\s+)?|&|/|\\s+and\\s+)\\s*${dayPattern})*`;
 // Mask invalid ordinals as a whole so they cannot become a partial rule/date.
 export const recurrencePattern = new RegExp(
-  `\\b(?:daily|weekly|monthly|yearly|every\\s+(?:last\\s+${dayPattern}|\\d+(?:st|nd|rd|th)(?:\\s+${dayPattern})?|(?:\\d+\\s+|other\\s+)?weeks?\\s+on\\s+${dayListPattern}|(?:\\d+\\s+|other\\s+)?(?:days?|weeks?|months?|years?)|weekday|weekend|(?:other\\s+)?${dayListPattern}))(?![\\p{L}\\p{N}_])`,
+  `\\b(?:(?:monthly|every\\s+(?:\\d+\\s+|other\\s+)?months?)\\s+on\\s+(?:the\\s+)?(?:last\\s+${dayPattern}|\\d+(?:st|nd|rd|th)(?:\\s+${dayPattern})?)|daily|weekly|monthly|yearly|every\\s+(?:last\\s+${dayPattern}|\\d+(?:st|nd|rd|th)(?:\\s+${dayPattern})?|(?:\\d+\\s+|other\\s+)?weeks?\\s+on\\s+${dayListPattern}|(?:\\d+\\s+|other\\s+)?(?:days?|weeks?|months?|years?)|weekday|weekend|(?:other\\s+)?${dayListPattern}))(?![\\p{L}\\p{N}_])`,
   "giu",
 );
 
@@ -25,6 +25,13 @@ const validInterval = (value: number) => Number.isSafeInteger(value) && value >=
 
 export function parseRecurrence(phrase: string): RecurrenceRule | undefined {
   const value = phrase.toLowerCase().replace(/\s+/g, " ");
+  // "every 2 months on the 1st" is "every 1st" with an interval.
+  const monthly = /^(?:monthly|every (?:(\d+|other) )?months?) on (?:the )?(.+)$/.exec(value);
+  if (monthly) {
+    const interval = monthly[1] === "other" ? 2 : Number(monthly[1] ?? 1);
+    const rule = parseRecurrence(`every ${monthly[2]}`);
+    return rule && validInterval(interval) ? { ...rule, interval } : undefined;
+  }
   if (value === "every weekday") {
     return { freq: "WEEKLY", interval: 1, byDay: weekdays.slice(1, 6) };
   }
