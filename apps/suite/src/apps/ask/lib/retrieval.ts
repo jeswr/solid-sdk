@@ -15,7 +15,7 @@ import { createSnippet, SearchIndex, tokenize } from "@/lib/search";
 import type { PodSession } from "@/lib/session/pod-session";
 import { podSearchResult } from "@/shell/search/pod-results";
 import { warmSearchIndex } from "@/shell/search/pod-source";
-import { askSearchCapabilities } from "../demo/sample";
+import { askSearchCapabilities } from "./storage-description";
 
 export interface AskPassage extends Passage {
   app: AppSlug;

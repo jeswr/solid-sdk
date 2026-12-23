@@ -54,6 +54,8 @@ export interface PodItem {
   kind: PodItemKind;
   /** Suite app slug that opens it. */
   app: string;
+  /** The page that opens it, for a caller that links its sources. Never part of an answer. */
+  href?: string;
   title: string;
   /** Plain text of its body, if it has one. */
   text?: string;

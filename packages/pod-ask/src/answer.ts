@@ -4,17 +4,17 @@
  * network, no clock but the one it is given. Whatever a sentence states comes from its sources.
  */
 
-import type { Answerer, Context } from "./answers/common.js";
-import { attribute, missingAttribute, who } from "./answers/facts.js";
+import { type Answerer, about, type Context, occurrence } from "./answers/common.js";
+import { attribute, missingAttribute, reachable, who } from "./answers/facts.js";
 import { done, list, tasks, topic } from "./answers/lists.js";
 import { messages } from "./answers/messages.js";
-import { spending } from "./answers/money.js";
-import { excerpt } from "./answers/text.js";
+import { balances, spending } from "./answers/money.js";
+import { contents, excerpt } from "./answers/text.js";
 import { agenda, around, howLong, next, when, where } from "./answers/times.js";
-import { Calendar } from "./calendar.js";
-import { Corpus, fact } from "./corpus.js";
+import { Calendar, daysBetween } from "./calendar.js";
+import { Corpus, type Entry, fact } from "./corpus.js";
 import type { AnswerOptions, PodAnswer, PodItem } from "./items.js";
-import { clean, quote, titleOf } from "./phrases.js";
+import { clean, isOver, quote } from "./phrases.js";
 import { type Reading, read } from "./reading.js";
 import { words } from "./words.js";
 
@@ -22,7 +22,9 @@ const MAX_QUESTION = 2000;
 
 /** Most specific first. Each one leaves a question that it does not understand to the next. */
 const ANSWERERS: readonly Answerer[] = [
+  balances,
   attribute,
+  reachable,
   spending,
   howLong,
   who,
@@ -34,6 +36,7 @@ const ANSWERERS: readonly Answerer[] = [
   when,
   where,
   missingAttribute,
+  contents,
   list,
   topic,
   excerpt,
@@ -116,25 +119,15 @@ function anchor(context: Context): { context: Context; item: PodItem } | undefin
         terms,
         subject: reading.subject.filter((term) => !dropped(term)),
         mentions: reading.mentions.filter(({ stems }) => !stems.every(dropped)),
-        topic: reading.topic
-          .split(" ")
-          .filter((word) => words(word).length && !entry.title.has(word))
-          .join(" "),
       },
     },
   };
 }
 
 function notFound(reading: Reading, corpus: Corpus): PodAnswer {
-  const unknown = reading.topic
-    .split(" ")
-    .filter(Boolean)
-    .filter((_, index) => {
-      const term = reading.terms[index];
-      return term !== undefined && !corpus.knows(term);
-    });
-  const [first] = unknown;
-  const understood = reading.topic ? `Anything about ${quote(reading.topic, 120)}` : undefined;
+  const first = reading.said.find(({ term }) => !corpus.knows(term))?.word;
+  const topic = about(reading);
+  const understood = topic ? `Anything${topic}` : undefined;
   return {
     kind: "not-found",
     text: first
@@ -145,48 +138,79 @@ function notFound(reading: Reading, corpus: Corpus): PodAnswer {
   };
 }
 
-/** Questions of a fixed form about an item. They are offered only after they have been tried. */
-function about(item: PodItem): string[] {
+/** "my passport" for “Alice's passport”, or the title in quotation marks. */
+function named(item: PodItem, corpus: Corpus): string {
   const title = clean(item.title, 60);
+  const own = /^(\p{L}+)['’]s /u.exec(title);
+  const mine = own?.[1] !== undefined && own[1] === corpus.owner?.split(" ")[0];
+  return mine ? `my ${title.slice(own[0].length)}` : quote(title);
+}
+const saved = (name: string, corpus: Corpus) =>
+  corpus.entries.some(({ item }) => item.kind === "contact" && item.title === name);
+const givenName = (name: string) => clean(name.split(" ")[0] ?? name, 40);
+
+/** Questions of a fixed form about an item. They are offered only after they have been tried. */
+function questionsOn(entry: Entry, corpus: Corpus): string[] {
+  const { item } = entry;
+  const title = named(item, corpus);
   const to = fact(item, "to")?.value;
+  const span = occurrence(entry, corpus, false);
+  const over = !!span && isOver(span, corpus);
+  const { today } = corpus.calendar;
+  const countdown = (name: string) =>
+    !item.occurrences && span && daysBetween(today, span.start.day) > 1
+      ? [`How long until ${name}?`]
+      : [];
   switch (item.kind) {
     case "booking":
     case "trip": {
-      const place =
-        clean(to ?? item.location ?? title, 40)
-          .split(",")
-          .at(-1)
-          ?.trim() ?? title;
+      const place = clean(to ?? item.location ?? item.title, 40)
+        .split(",")
+        .at(-1)
+        ?.trim();
+      if (!place) return [];
+      if (over)
+        return [
+          `How much did I spend on ${place}?`,
+          `Where did we stay in ${place}?`,
+          `Tell me about ${place}`,
+        ];
       return [
-        ...(to ? [`What is my booking reference for ${place}?`] : []),
-        `Who is coming to ${place}?`,
         `Where am I staying in ${place}?`,
-        `How long until ${place}?`,
+        `Who is coming to ${place}?`,
+        `What is my booking reference for ${place}?`,
+        ...countdown(place),
         `Which tasks are about ${place}?`,
-        `How much did I spend on ${place}?`,
       ];
     }
     case "event":
       return [
-        ...(item.location ? [`Where is ${title}?`] : [`When is ${title}?`]),
+        ...(item.location && !item.occurrences
+          ? [`${over ? "Where was" : "Where is"} ${title}?`]
+          : []),
+        ...countdown(title),
         `Which tasks are about ${title}?`,
-        `How long until ${title}?`,
       ];
     case "task":
       return [
         "Which tasks are overdue?",
-        ...(item.group ? [`What is left to do for ${clean(item.group, 40)}?`] : []),
         "What do I need to do this week?",
+        ...(item.group && !/^inbox$/iu.test(item.group)
+          ? [`What is left to do for ${clean(item.group, 40)}?`]
+          : []),
       ];
-    case "contact":
+    case "contact": {
+      const name = givenName(item.title);
       return [
-        `What did ${clean(title.split(" ")[0] ?? title, 40)} say last?`,
-        `What is ${title}'s email address?`,
-        `When do I see ${clean(title.split(" ")[0] ?? title, 40)} next?`,
+        `What did ${name} say last?`,
+        `When do I see ${name} next?`,
+        `What is ${name}'s email address?`,
+        `What is ${name}'s phone number?`,
       ];
+    }
     case "transaction":
       return [
-        ...(item.group
+        ...(item.group && (item.amount?.value ?? 0) < 0
           ? [`How much did I spend on ${clean(item.group, 40).toLowerCase()} last month?`]
           : []),
         "What did I spend the most on this month?",
@@ -194,17 +218,17 @@ function about(item: PodItem): string[] {
       ];
     case "chat":
     case "email":
-      return item.from
+      return item.from && !corpus.isOwner(item.from) && saved(item.from, corpus)
         ? [
-            `What is ${clean(item.from, 40)}'s email address?`,
-            `What is the latest email from ${clean(item.from, 40)}?`,
+            `When do I see ${givenName(item.from)} next?`,
+            `What is ${givenName(item.from)}'s email address?`,
             "Which emails are unread?",
           ]
         : ["Which emails are unread?"];
     default:
       return fact(item, "expires")
         ? [`When does ${title} expire?`, "What expires in the next two months?"]
-        : [`Tell me about ${title}`];
+        : [];
   }
 }
 
@@ -213,11 +237,14 @@ const same = (a: string, b: string) =>
 function follow(answer: PodAnswer, question: string, corpus: Corpus, limit = 3): string[] {
   const found: string[] = [];
   const texts = new Set([answer.text]);
-  const options = answer.sources.slice(0, 3).flatMap(about);
+  const sources = new Set(answer.sources.slice(0, 3));
+  const options = corpus.entries
+    .filter(({ item }) => sources.has(item))
+    .sort((a, b) => answer.sources.indexOf(a.item) - answer.sources.indexOf(b.item))
+    .flatMap((entry) => questionsOn(entry, corpus));
   for (const option of [...options, "What is on today?", "What is next in my calendar?"]) {
     if (found.length === limit) break;
     if (same(option, question) || found.some((other) => same(other, option))) continue;
-    if (answer.kind === "not-found" && option === options[0]) continue;
     const reply = solve(option, corpus);
     // Never offer a question that this pod cannot answer, or one with the same answer again.
     if (reply.kind === "not-found" || reply.kind === "excerpt" || texts.has(reply.text)) continue;
@@ -273,8 +300,15 @@ export function suggestQuestions(
     )
       groups.set(item.group, (groups.get(item.group) ?? 0) + 1);
   const category = [...groups].sort((a, b) => b[1] - a[1])[0]?.[0];
-  const expiring = corpus.entries.find(({ item }) => fact(item, "expires"))?.item;
-  const event = first("event", (item) => !item.occurrences);
+  const expiry = ({ item }: Entry) => corpus.calendar.read(fact(item, "expires")?.value)?.day ?? "";
+  const expiring = corpus.entries
+    .filter((entry) => expiry(entry) >= today)
+    .sort(
+      (a, b) =>
+        Number(b.title.has("passport")) - Number(a.title.has("passport")) ||
+        expiry(a).localeCompare(expiry(b)),
+    )[0]?.item;
+  const event = first("event", (item) => !item.occurrences && !!item.location);
   const candidates = [
     ...(journey
       ? [
@@ -286,18 +320,14 @@ export function suggestQuestions(
     ...(category
       ? [`How much did I spend on ${clean(category, 40).toLowerCase()} this month?`]
       : []),
-    ...(correspondent
-      ? [`What did ${clean(correspondent.split(" ")[0] ?? "", 40)} say last?`]
-      : []),
-    ...(expiring
-      ? [`When does ${clean(expiring.title, 50).replace(/^\p{L}+['’]s /u, "my ")} expire?`]
-      : []),
-    ...(event ? [`Where is ${clean(titleOf(event), 60)}?`] : []),
-    ...(correspondent ? [`What is ${clean(correspondent, 40)}'s email address?`] : []),
+    ...(correspondent ? [`What did ${givenName(correspondent)} say last?`] : []),
+    ...(expiring ? [`When does ${named(expiring, corpus)} expire?`] : []),
+    ...(event ? [`Where is ${named(event, corpus)}?`] : []),
+    ...(correspondent ? [`What is ${givenName(correspondent)}'s email address?`] : []),
     "What do I need to do this week?",
     "What is next in my calendar?",
-    ...(first("note") ? [`Tell me about ${clean(first("note")?.title ?? "", 50)}`] : []),
-    ...(first("document") ? [`Tell me about ${clean(first("document")?.title ?? "", 50)}`] : []),
+    ...(first("note") ? [`What is in ${quote(first("note")?.title ?? "", 50)}?`] : []),
+    ...(first("document") ? [`What is in ${quote(first("document")?.title ?? "", 50)}?`] : []),
   ];
   const found: string[] = [];
   for (const question of candidates) {

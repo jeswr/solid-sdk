@@ -14,10 +14,10 @@ export function fold(text: string): string {
 }
 
 const PHRASES: readonly (readonly [RegExp, string])[] = [
-  [/\bwhat's\b/gu, "what is"],
-  [/\bwhen's\b/gu, "when is"],
-  [/\bwhere's\b/gu, "where is"],
-  [/\bwho's\b/gu, "who is"],
+  [/\bwhat'?s\b/gu, "what is"],
+  [/\bwhen'?s\b/gu, "when is"],
+  [/\bwhere'?s\b/gu, "where is"],
+  [/\bwho'?s\b/gu, "who is"],
   [/\bhow's\b/gu, "how is"],
   [/\bthere's\b/gu, "there is"],
   [/\bi'm\b/gu, "i am"],
@@ -129,6 +129,9 @@ export function stems(text: string): string[] {
   return words(normalise(text)).map(stem);
 }
 
+/** Words to leave out of a subject, in the form that a reading has them in. */
+export const stemmed = (list: string): ReadonlySet<string> => new Set(list.split(" ").map(stem));
+
 /** Words that carry no subject. They are dropped from a question before anything is looked up. */
 const STOP = new Set(
   `a about all also am an and any anybody anyone anything are around as at be been being but by can
@@ -142,7 +145,7 @@ const STOP = new Set(
   what when where which while who whom whose why will with would yes yet you your remind find give
   hi hello hey come coming comes came happen happens happening happened plan plans planned planning
   write wrote written wrote mention mentioned ask asked talk talked talking bring currently ago
-  pod exactly actually again today tomorrow yesterday tonight`
+  pod exactly actually again before after since until till during today tomorrow yesterday tonight`
     .split(/\s+/u)
     .filter(Boolean),
 );

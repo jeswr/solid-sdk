@@ -4,8 +4,8 @@ import { longDay, onDay } from "../calendar.js";
 import { type Corpus, type Entry, fact, passages } from "../corpus.js";
 import type { Period } from "../period.js";
 import { amountOf, clean, join, listed, money, quote, result, titleOf } from "../phrases.js";
-import { stems } from "../words.js";
-import { type Answerer, about, during, having, inPeriod } from "./common.js";
+import { isStop, normalise, stem, stemmed, stems, words } from "../words.js";
+import { type Answerer, about, during, having, inPeriod, typed } from "./common.js";
 
 const isTransfer = ({ item }: Entry) => /^transfers?$/iu.test(item.group ?? "");
 const value = ({ item }: Entry) => item.amount?.value ?? 0;
@@ -29,6 +29,44 @@ export function spent(entry: Entry, corpus: Corpus): string {
   return `You ${amount.value < 0 ? "paid" : "received"} ${money(Math.abs(amount.value), amount.currency)}${day}: ${quote(titleOf(entry.item))}.`;
 }
 
+/** "How much is left in my groceries budget?" and "What is my bank balance?" */
+export const balances: Answerer = ({ corpus, reading }) => {
+  const { full } = reading;
+  const budget = /\bbudgets?\b/u.test(full);
+  const balance =
+    /\bbalances?\b|\bhow much (?:money )?(?:do i have|have i got|is there|is) (?:in|left in|saved)\b|\bhow much (?:money )?(?:do i have|have i got)\b(?! (?:to|spent|paid))|\b(?:what|how much) (?:is|are) (?:in )?my .*\b(?:savings|account)\b/u.test(
+      full,
+    );
+  if (reading.period?.to && reading.period.to < corpus.calendar.today) return undefined;
+  if (!budget && !balance) return undefined;
+  const drop = stemmed("budget balance bank money account left amount total current");
+  const kept = reading.subject.filter((term) => !drop.has(term));
+  const label = budget ? "budget" : "balance";
+  const all = corpus.entries.filter(({ item }) => fact(item, label));
+  // "Current account" is a name as well as a common word.
+  const named = all.filter(({ title }) => /\bcurrent\b/u.test(full) && title.has(stem("current")));
+  const found = (named.length && !kept.length ? named : all).filter(({ title }) =>
+    kept.every((term) => title.has(term)),
+  );
+  if (!found.length || (!kept.length && budget && !/\bbudgets?\b/u.test(full))) return undefined;
+  const text = found.map(({ item }) => {
+    const title = quote(titleOf(item));
+    const planned = clean(fact(item, "budget")?.value ?? "", 40);
+    const left = clean(fact(item, "left")?.value ?? "", 40);
+    if (!budget) return `${title} has ${clean(fact(item, "balance")?.value ?? "", 40)}`;
+    if (!left) return `${title} is ${planned}`;
+    return left.startsWith("-")
+      ? `${title} is ${left.slice(1)} over the ${planned} planned`
+      : `${title} has ${left} left of ${planned}`;
+  });
+  return result(
+    found.length > 1 ? "list" : "fact",
+    `${listed(text, 8)}.`,
+    found,
+    `${budget ? "Budgets" : "Account balances"}${about(reading, kept)}`,
+  );
+};
+
 const MONEY_WORDS = new Set(
   "spend pay buy cost pric money total amount earn incom receiv cash pound euro dollar expens cheap biggest larg largest high highest top averag purchas payment transaction out altogether overall sum bill each per category sort type".split(
     " ",
@@ -46,7 +84,18 @@ export const spending: Answerer = (context) => {
     /\b(?:spen[dt]|spending|pay|paid|buy|bought|purchases?|payments?|transactions?|expenses?|outgoings)\b/u.test(
       full,
     );
-  if (!cost && !income && !spend) return undefined;
+  const price = /\bhow much (?:is|are|was|were) (?:my|our|the)\b/u.test(full);
+  if (!cost && !income && !spend && !price) return undefined;
+  // "What does Bob still need to pay?" is about his money, not the owner's.
+  if (
+    reading.mentions.some(({ said }) =>
+      new RegExp(
+        `\\b(?:do|does|did|has|have|can|will|should|is) ${normalise(said).replace(/[^a-z0-9 ]/gu, ".")}\\b`,
+        "u",
+      ).test(full),
+    )
+  )
+    return undefined;
   const most = /\b(?:most|biggest|largest|highest|top)\b/u.test(full);
   const amounts =
     /\bhow much\b|\bhow many\b|\bwhat (?:did|have|do|is|was|were|are)\b|\btotal\b|\bmy (?:spending|income|expenses)\b|\bshow\b|\blist\b|\bwhich\b/u.test(
@@ -69,7 +118,11 @@ export const spending: Answerer = (context) => {
     return cost ? priceInText(context) : undefined;
   // A category that has the same name as the subject decides alone; else any payment that matches.
   const filed = (entry: Entry, label: string | undefined) => {
-    const parts = new Set(stems(label ?? ""));
+    const parts = new Set(
+      words(normalise(label ?? ""))
+        .filter((word) => !isStop(word))
+        .map(stem),
+    );
     return (
       parts.size > 0 &&
       terms.length === parts.size &&
@@ -85,22 +138,26 @@ export const spending: Answerer = (context) => {
       )
     : [];
   const category = new Set(inCategory);
-  const matches = !terms.length
+  let matches = !terms.length
     ? pool
     : pool.filter((entry) =>
         category.size ? category.has(entry) : corpus.relevance(entry, terms).all,
       );
+  if (!matches.length && !category.size && terms.length) {
+    // "The hotel in Ghent" is a booking, and its payment carries the name of the booking.
+    const names = having(corpus, terms, ["booking"]).map(({ entry }) =>
+      stems(entry.item.title.replace(/\([^)]*\)/gu, "")),
+    );
+    matches = pool.filter(({ title }) =>
+      names.some((name) => name.length > 1 && name.every((term) => title.has(term))),
+    );
+  }
   const out = matches.filter((entry) => value(entry) < 0);
   const back = matches.filter((entry) => value(entry) > 0);
   const chosen = income ? back : out;
   const byDate = [...chosen].sort((a, b) => (b.date?.at ?? 0) - (a.date?.at ?? 0));
   const { today } = corpus.calendar;
-  const topic = terms.length
-    ? reading.topic
-        .split(" ")
-        .filter((word) => terms.includes(stems(word)[0] ?? ""))
-        .join(" ") || reading.mentions.map(({ said }) => said).join(" ")
-    : "";
+  const topic = typed(reading, terms);
   const categoryName = inCategory[0]
     ? filed(inCategory[0], inCategory[0].item.group)
       ? inCategory[0].item.group
@@ -113,6 +170,7 @@ export const spending: Answerer = (context) => {
     : "";
   const understood = `${income ? "Money received" : "Spending"}${topic ? (categoryName ? ` in ${clean(categoryName, 60)}` : ` that mentions “${topic}”`) : ""}${during(period)}`;
   if (!chosen.length) {
+    if (price && !cost && !spend) return undefined;
     if (!category.size && terms.length) {
       const price = priceInText(context);
       if (price) return price;
@@ -123,6 +181,16 @@ export const spending: Answerer = (context) => {
       `Your pod shows ${income ? "no money received" : `no spending${on}`}${say(period)}.`,
       [],
       understood,
+    );
+  }
+  if (price && !cost && !spend && !income) {
+    const [last] = byDate as [Entry];
+    const { amount } = last.item;
+    return result(
+      "fact",
+      `Your last payment for ${quote(topic, 60)} was ${money(Math.abs(value(last)), amount?.currency ?? "")}${last.date ? ` ${onDay(last.date.day, today)}` : ""}.`,
+      byDate,
+      `The last payment for ${quote(topic, 60)}`,
     );
   }
   if (most && !income) {
@@ -188,6 +256,19 @@ export const spending: Answerer = (context) => {
   const text = [
     `You ${income ? "received" : "spent"} ${written(totals(chosen))}${on}${range}${chosen.length > 1 ? `, in ${amountOf(chosen.length, "payment")}` : `: ${quote(titleOf(chosen[0]?.item ?? ({ title: "" } as Entry["item"])))}`}.`,
   ];
+  if (
+    !income &&
+    chosen.length > 1 &&
+    /\bwhich\b|\blist\b|\bshow\b|\bwhat did (?:i|we) (?:buy|pay)\b/u.test(full)
+  )
+    text.push(
+      `The biggest: ${listed(
+        [...chosen]
+          .sort((a, b) => value(a) - value(b))
+          .slice(0, 4)
+          .map((entry) => `${quote(titleOf(entry.item), 80)}, ${written(totals([entry]))}`),
+      )}.`,
+    );
   if (!income && terms.length && back.length)
     text.push(`You also got ${written(totals(back))} back.`);
   return result("total", text.join(" "), byDate, understood);
@@ -203,6 +284,7 @@ const AMOUNT =
 const priceInText: Answerer = ({ corpus, reading }) => {
   const terms = reading.subject.filter((term) => !MONEY_WORDS.has(term));
   if (!terms.length) return undefined;
+  const people = reading.mentions.flatMap(({ stems }) => stems);
   const found = having(corpus, terms)
     .flatMap(({ entry, score }) => {
       const lines = passages(entry.item.text ?? "").filter((line) => AMOUNT.test(line));
@@ -213,7 +295,10 @@ const priceInText: Answerer = ({ corpus, reading }) => {
         }) ??
         lines.find((line) => /\btotal|\bpaid|\bprice|\bcost/iu.test(line)) ??
         (lines.length === 1 ? lines[0] : undefined);
-      return best ? [{ entry, line: best, score }] : [];
+      const parts = new Set(stems(best ?? ""));
+      return best && people.every((name) => parts.has(name) || entry.title.has(name))
+        ? [{ entry, line: best, score }]
+        : [];
     })
     .sort((a, b) => b.score - a.score || (b.entry.date?.at ?? 0) - (a.entry.date?.at ?? 0));
   const [first] = found;
@@ -222,6 +307,6 @@ const priceInText: Answerer = ({ corpus, reading }) => {
     "excerpt",
     `${quote(titleOf(first.entry.item))} says ${quote(first.line)}`,
     found.slice(0, 5).map(({ entry }) => entry),
-    `What something cost${about(reading)}`,
+    `What something cost${about(reading, terms)}`,
   );
 };

@@ -1,11 +1,11 @@
 // AUTHORED-BY Claude Opus 5.6
 /** Who wrote what: chats, email and what was agreed with someone. */
-import { onDay } from "../calendar.js";
 import { type Corpus, type Entry, fact } from "../corpus.js";
 import type { PodItemKind } from "../items.js";
 import { amountOf, capital, clean, quote, result, titleOf } from "../phrases.js";
+import { stemmed } from "../words.js";
 import { type Answerer, about, during, inPeriod } from "./common.js";
-import { bestPassage } from "./text.js";
+import { wrote } from "./passage.js";
 
 const SAID =
   /\b(?:say|said|saying|tell|told|ask|asks|asked|mention|mentioned|write|wrote|written|message|messaged|messages|text|texted|email|emailed|emails|reply|replied|answer|answered|hear|heard|suggest|suggested|think|thought|want|wants|wanted|agree|agreed|discuss|discussed|talk|talked|chat|chats|sent|send)\b/u;
@@ -26,30 +26,9 @@ export const messages: Answerer = ({ corpus, reading }) => {
         ? ["email"]
         : ["chat", "email"];
   const unread = /\bunread\b|\bnot read\b/u.test(full);
-  const drop = new Set([
-    "message",
-    "messag",
-    "chat",
-    "email",
-    "text",
-    "reply",
-    "answer",
-    "hear",
-    "heard",
-    "suggest",
-    "think",
-    "thought",
-    "agree",
-    "discuss",
-    "agreed",
-    "send",
-    "unread",
-    "latest",
-    "told",
-    "read",
-    "room",
-    "conversation",
-  ]);
+  const drop = stemmed(
+    "message messag chat email text reply answer hear heard suggest think thought agree discuss agreed send unread latest told read room conversation",
+  );
   const terms = reading.terms.filter((term) => !drop.has(term));
   const names = new Set((mention?.people ?? []).map(({ tokens }) => tokens.join(" ")));
   const isThem = (name: string | undefined) =>
@@ -77,12 +56,12 @@ export const messages: Answerer = ({ corpus, reading }) => {
       : clean(mention.said, 80)
     : "";
   const noun = kinds.length === 1 && kinds[0] === "email" ? "email" : "message";
-  const understood = `${capital(unread ? `unread ${noun}s` : `${noun}s`)}${person ? (mutual ? ` between you and ${person}` : mine ? ` from you to ${person}` : ` from ${person}`) : mine ? " from you" : ""}${terms.length ? about({ ...reading, mentions: [] }) : ""}${during(period)}`;
+  const understood = `${capital(unread ? `unread ${noun}s` : `${noun}s`)}${person ? (mutual ? ` between you and ${person}` : mine ? ` from you to ${person}` : ` from ${person}`) : mine ? " from you" : ""}${terms.length ? about(reading, terms) : ""}${during(period)}`;
   if (!matches.length) {
     // Someone may have been asked about in words the messages do not use: leave that to the text.
     if (terms.length && !byKind && terms.every((term) => corpus.knows(term))) return undefined;
     if (!mention && terms.length) return undefined;
-    const subject = terms.length ? about({ ...reading, mentions: [] }) : "";
+    const subject = terms.length ? about(reading, terms) : "";
     return result(
       "not-found",
       unread && !within.length
@@ -113,36 +92,24 @@ export const messages: Answerer = ({ corpus, reading }) => {
   const all = [...shown, ...rest];
   const [first] = shown as [Entry];
   const single = /\b(?:last|latest|newest|most recent)\b/u.test(full) || all.length === 1;
-  if (single) return result("fact", said1(first, asked, corpus), [first], understood);
+  if (single) return result("fact", wrote(first, asked, corpus), [first], understood);
   const count = byKind || /\bhow many\b/u.test(full);
   if (count || !mention) {
-    const names = shown.slice(0, 3).map((entry) => summary(entry, corpus));
+    const names = shown
+      .slice(0, 3)
+      .map((entry) => summary(entry, corpus, !person || mine || mutual));
     return result(
       /\bhow many\b/u.test(full) ? "total" : "list",
-      `${unread ? "You have" : person ? (mutual ? `You and ${person} have` : mine ? "You sent" : `${person} sent you`) : "Your pod has"} ${amountOf(all.length, unread ? `unread ${noun}` : noun)}${terms.length ? about({ ...reading, mentions: [] }) : ""}${during(period).replace(/^, /u, " ")}. ${all.length > 3 ? "The latest are" : all.length === 1 ? "It is" : "They are"} ${names.length > 1 ? `${names.slice(0, -1).join("; ")}; and ${names.at(-1)}` : names[0]}.`,
+      `${unread ? "You have" : person ? (mutual ? `You and ${person} have` : mine ? "You sent" : `${person} sent you`) : "Your pod has"} ${amountOf(all.length, unread ? `unread ${noun}` : noun)}${terms.length ? about(reading, terms) : ""}${during(period).replace(/^, /u, " ")}. ${all.length > 3 ? "The latest are" : all.length === 1 ? "It is" : "They are"} ${names.length > 1 ? `${names.slice(0, -1).join("; ")}; and ${names.at(-1)}` : names[0]}.`,
       all,
       understood,
     );
   }
-  const text = shown.slice(0, 2).map((entry) => said1(entry, asked, corpus));
+  const text = shown.slice(0, 2).map((entry) => wrote(entry, asked, corpus));
   return result("list", text.join(" "), all, understood);
 };
 
-const summary = (entry: Entry, corpus: Corpus) =>
+const summary = (entry: Entry, corpus: Corpus, named: boolean) =>
   entry.item.kind === "email"
-    ? `${quote(titleOf(entry.item), 100)}${entry.item.from && !corpus.isOwner(entry.item.from) ? ` from ${clean(entry.item.from, 60)}` : ""}`
-    : `${quote(entry.item.text ?? entry.item.title, 100)}${entry.item.from && !corpus.isOwner(entry.item.from) ? ` from ${clean(entry.item.from, 60)}` : ""}`;
-
-/** "Bob Meadow wrote in Lisbon weekend yesterday: “…”" */
-export function said1(entry: Entry, terms: readonly string[], corpus: Corpus): string {
-  const { item } = entry;
-  const author = corpus.isOwner(item.from) ? "You" : clean(item.from ?? "Someone", 80);
-  const place =
-    item.kind === "email"
-      ? ` in ${quote(titleOf(item), 100)}`
-      : item.group && item.group !== item.from
-        ? ` in ${quote(item.group, 80)}`
-        : "";
-  const when = entry.date ? ` ${onDay(entry.date.day, corpus.calendar.today)}` : "";
-  return `${author} wrote${place}${when}: ${quote(bestPassage(entry, terms, corpus) || titleOf(item), 320)}`;
-}
+    ? `${quote(titleOf(entry.item), 100)}${named && entry.item.from && !corpus.isOwner(entry.item.from) ? ` from ${clean(entry.item.from, 60)}` : ""}`
+    : `${quote(entry.item.text ?? entry.item.title, 100)}${named && entry.item.from && !corpus.isOwner(entry.item.from) ? ` from ${clean(entry.item.from, 60)}` : ""}`;
