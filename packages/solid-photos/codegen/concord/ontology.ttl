@@ -15,7 +15,7 @@
     owl:versionIRI <https://jeswr.org/ns/profiles/photos/0.1.0> ;
     owl:versionInfo "0.1.0" ;
     dcterms:title "Photo library"@en ;
-    dcterms:description "Photographs, videos and albums a person keeps in their Solid pod, with where and how a picture was taken, and a record of what is in the trash. The terms come from schema.org, the Exif and WGS84 position vocabularies, Dublin Core and PROV. This says which of them a file that follows this profile has, and in what form. It sets no rules for other uses of those terms. The package that uses it also checks map positions, camera settings and the order of an album."@en ;
+    dcterms:description "Photographs, videos and albums a person keeps in their Solid pod, with where and how a picture was taken, and a record of what is in the trash. The terms come from schema.org, the Exif and WGS84 position vocabularies, Dublin Core and PROV. This says which of them a file that follows this profile has, and in what form. Its rules are meant only for files that follow this profile, so do not use it to reason over other data. The package that uses it also checks map positions, camera settings and the order of an album."@en ;
     dcterms:created "2026-12-23"^^xsd:date ;
     dcterms:bibliographicCitation "Photo library. Version 0.1.0. https://jeswr.org/ns/profiles/photos" ;
     dcterms:issued "2026-12-23"^^xsd:date ;

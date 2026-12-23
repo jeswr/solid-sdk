@@ -50,7 +50,7 @@
     "ontology": "https://jeswr.org/ns/profiles/chat",
     "version": "0.1.0",
     "sha256": {
-      "ontology.ttl": "e5c0adb2a0bec4d9534eb08a4cc8276d97de9fc7b28ecad072e9cb0d15dff0e9",
+      "ontology.ttl": "50faa25c188d14d3c0301a90374f590594edbac2aa5546d8f730c3c55240a8f6",
       "ontology.shacl.ttl": "2b9666b139ab22fcb95c0d0f8d60d40a87ef20f24ceecdeaed68b620cf32fc20"
     }
   }

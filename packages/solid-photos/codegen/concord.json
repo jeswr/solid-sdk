@@ -315,7 +315,7 @@
     "ontology": "https://jeswr.org/ns/profiles/photos",
     "version": "0.1.0",
     "sha256": {
-      "ontology.ttl": "be2164f55bb1686dd6bb895bd4ca25027777f20c91d96488b3e864e005d2f987",
+      "ontology.ttl": "21a00189ba9293e835bb0ff67d19b98ed8f4e307c433a3c843ebb2613a5c2b09",
       "ontology.shacl.ttl": "c3eaacf41f2c27e2132083809b2d7d1220ac96cc851827f3ceb767f91d96b78e"
     }
   }

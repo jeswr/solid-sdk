@@ -39,7 +39,7 @@
     "ontology": "https://jeswr.org/ns/profiles/mail",
     "version": "0.1.0",
     "sha256": {
-      "ontology.ttl": "a3fda24f9ed355a99c6f17dd816ae24a4e388cc2b3a1c2dd18e826ad51d0c43d",
+      "ontology.ttl": "ded144ce52cf7c9085981c769f3b4b1c6e2e69cc9acc970e32101a7ba45784a6",
       "ontology.shacl.ttl": "2b937b964577c838a9987cf8ccb15d7cb58e009956553b9458d52be2bc756ae0"
     }
   }

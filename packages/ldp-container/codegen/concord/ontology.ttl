@@ -13,7 +13,7 @@
     owl:versionIRI <https://jeswr.org/ns/profiles/container-listing/0.1.0> ;
     owl:versionInfo "0.1.0" ;
     dcterms:title "Folder listings"@en ;
-    dcterms:description "What a Solid server says about a folder, which it calls a container: the files and folders in it, with each one’s name, size, format and when it last changed. The terms come from the Linked Data Platform, Dublin Core and the POSIX file status vocabulary. This says which of them a file that follows this profile has, and in what form. It sets no rules for other uses of those terms."@en ;
+    dcterms:description "What a Solid server says about a folder, which it calls a container: the files and folders in it, with each one’s name, size, format and when it last changed. The terms come from the Linked Data Platform, Dublin Core and the POSIX file status vocabulary. This says which of them a file that follows this profile has, and in what form. Its rules are meant only for files that follow this profile, so do not use it to reason over other data."@en ;
     dcterms:created "2026-12-23"^^xsd:date ;
     dcterms:bibliographicCitation "Folder listings. Version 0.1.0. https://jeswr.org/ns/profiles/container-listing" ;
     dcterms:issued "2026-12-23"^^xsd:date ;

@@ -30,7 +30,7 @@
     "ontology": "https://jeswr.org/ns/profiles/tasks",
     "version": "0.1.0",
     "sha256": {
-      "ontology.ttl": "3a299fd72dffbc56981bdb65879918b656fb0db86447570a1f4e8aff6a333742",
+      "ontology.ttl": "a8d5a13c3f34986c70bb1d42695dc30ee17dec9239971f11a7e8f905d874be06",
       "ontology.shacl.ttl": "3d97684b5969772c60f30280f0784391b3f56b9990384734cabd5da93a3bb67c"
     }
   }

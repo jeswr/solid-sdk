@@ -14,7 +14,7 @@
     "ontology": "https://jeswr.org/ns/profiles/container-listing",
     "version": "0.1.0",
     "sha256": {
-      "ontology.ttl": "dc585a6d732b4ea8784830f8f1742b8696d444bcef5f75d917cd0ee7b7b5a210",
+      "ontology.ttl": "9693a6623e4bebb98e10f31b8f614826fe404eee3f793d83dc488b8d835258ef",
       "ontology.shacl.ttl": "3f9e0ff785ca4c82223ca9fa64bb5b1e368ef24205e88abc0dd05290257d67e7"
     }
   }

@@ -14,7 +14,7 @@
     owl:versionIRI <https://jeswr.org/ns/profiles/mail/0.1.0> ;
     owl:versionInfo "0.1.0" ;
     dcterms:title "Mailbox"@en ;
-    dcterms:description "Email kept in a person’s Solid pod: messages, the conversations and folders they belong to, and their attachments. The terms come from schema.org, SIOC and Dublin Core. This says which of them a file that follows this profile has, and in what form. It sets no rules for other uses of those terms."@en ;
+    dcterms:description "Email kept in a person’s Solid pod: messages, the conversations and folders they belong to, and their attachments. The terms come from schema.org, SIOC and Dublin Core. This says which of them a file that follows this profile has, and in what form. Its rules are meant only for files that follow this profile, so do not use it to reason over other data."@en ;
     dcterms:created "2026-12-23"^^xsd:date ;
     dcterms:bibliographicCitation "Mailbox. Version 0.1.0. https://jeswr.org/ns/profiles/mail" ;
     dcterms:issued "2026-12-23"^^xsd:date ;

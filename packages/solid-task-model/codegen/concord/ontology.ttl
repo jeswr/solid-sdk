@@ -15,7 +15,7 @@
     owl:versionIRI <https://jeswr.org/ns/profiles/tasks/0.1.0> ;
     owl:versionInfo "0.1.0" ;
     dcterms:title "Shared tasks"@en ;
-    dcterms:description "Tasks and issues kept in Solid pods and shared between apps, with who asked for them, who is doing them, when they are due and how they relate to each other. The terms come from the Workflow vocabulary, Dublin Core, schema.org and PROV. This says which of them a file that follows this profile has, and in what form. It sets no rules for other uses of those terms. Whether a task is open or closed is given by its type, which the package that uses this profile checks."@en ;
+    dcterms:description "Tasks and issues kept in Solid pods and shared between apps, with who asked for them, who is doing them, when they are due and how they relate to each other. The terms come from the Workflow vocabulary, Dublin Core, schema.org and PROV. This says which of them a file that follows this profile has, and in what form. Its rules are meant only for files that follow this profile, so do not use it to reason over other data. Whether a task is open or closed is given by its type, which the package that uses this profile checks."@en ;
     dcterms:created "2026-12-23"^^xsd:date ;
     dcterms:bibliographicCitation "Shared tasks. Version 0.1.0. https://jeswr.org/ns/profiles/tasks" ;
     dcterms:issued "2026-12-23"^^xsd:date ;

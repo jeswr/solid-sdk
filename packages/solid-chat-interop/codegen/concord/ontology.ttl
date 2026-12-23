@@ -16,7 +16,7 @@
     owl:versionIRI <https://jeswr.org/ns/profiles/chat/0.1.0> ;
     owl:versionInfo "0.1.0" ;
     dcterms:title "Chat messages and conversations"@en ;
-    dcterms:description "Chat messages and stored conversations kept in Solid pods, in a form that different chat apps can share. A message can also be a task given to someone. The terms come from ActivityStreams, Dublin Core, schema.org, PROV and the Workflow vocabulary. This says which of them a file that follows this profile has, and in what form. It sets no rules for other uses of those terms."@en ;
+    dcterms:description "Chat messages and stored conversations kept in Solid pods, in a form that different chat apps can share. A message can also be a task given to someone. The terms come from ActivityStreams, Dublin Core, schema.org, PROV and the Workflow vocabulary. This says which of them a file that follows this profile has, and in what form. Its rules are meant only for files that follow this profile, so do not use it to reason over other data."@en ;
     dcterms:created "2026-12-23"^^xsd:date ;
     dcterms:bibliographicCitation "Chat messages and conversations. Version 0.1.0. https://jeswr.org/ns/profiles/chat" ;
     dcterms:issued "2026-12-23"^^xsd:date ;
