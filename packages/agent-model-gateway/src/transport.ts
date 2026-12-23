@@ -92,6 +92,13 @@ function failure(status: number): GatewayFailure {
   return status === 429 ? "rate-limited" : "unavailable";
 }
 
+/**
+ * Claude Opus 5.6 refuses every request from an account without 30-day retention, with a 400 like
+ * any other. Only this yes or no leaves the provider's text; the text itself is dropped.
+ */
+export const needsRetention = (text: string): boolean =>
+  /must have data retention enabled/i.test(text);
+
 export function transport(options: GatewayOptions, config: Configuration) {
   const fetcher =
     options.fetch ??
@@ -130,7 +137,12 @@ export function transport(options: GatewayOptions, config: Configuration) {
           },
         );
         if (!response.ok) {
-          await response.body?.cancel();
+          const retention =
+            response.status === 400 &&
+            config.provider === "anthropic" &&
+            needsRetention(await response.text());
+          if (retention) throw new GatewayError([], "data-retention");
+          if (!response.bodyUsed) await response.body?.cancel();
           if (retries >= config.maxRetries || (response.status !== 429 && response.status < 500))
             throw new GatewayError([], failure(response.status));
           retries++;
