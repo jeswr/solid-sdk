@@ -310,7 +310,11 @@ export function createBoundary(
    * accepts only a nested pod under a server storage (CSS 7 `default.json`): a container that
    * self-identifies on a 2xx response, is not itself claimed, is not the origin root, and lies
    * strictly inside a container the description does claim. Any claimed container or typed
-   * origin root past a passed one fails closed.
+   * origin root past a passed one fails closed, except the pod of a WebID document at the
+   * conventional `<pod>/profile/card` (CSS 7 `file.json`, whose new pods have a private
+   * `/profile/` and no `pim:storage`): there the passed container is the pod's profile folder
+   * rather than a pod, so a root is accepted when it is the only claimed container holding the
+   * document and its description is served from inside it.
    * A description that cannot be read, claims no container holding the document, or contradicts
    * itself learns nothing; discovery never falls back from a failed description to the walk.
    */
@@ -359,6 +363,14 @@ export function createBoundary(
       if (!ancestors.some((root) => claimed.has(root))) return none("storage-unconfirmed");
     }
     const origin = `${document.origin}/`;
+    const holders = ancestors.filter((root) => claimed.has(root));
+    const conventionalPod = (root: string) =>
+      root !== origin &&
+      document.href === `${root}profile/card` &&
+      holders.length === 1 &&
+      holders[0] === root &&
+      description !== undefined &&
+      isWithin(new URL(description), root);
     let passed = false;
     for (const [index, root] of ancestors.entries()) {
       const probe = refusalProbe(http);
@@ -380,7 +392,8 @@ export function createBoundary(
           return none("storage-unconfirmed");
         // The origin root is a shared server storage, never learned as one user's boundary.
         if (root === origin) return none("no-storage-declared");
-        if (!passed) return { source: isClaimed ? "storage-description" : "storage-type", root };
+        if (!passed || conventionalPod(root))
+          return { source: isClaimed ? "storage-description" : "storage-type", root };
         // Past a container that might itself be (or sit inside) the user's storage, only a
         // nested pod under a broader claimed server storage is accepted.
         const nestedPod =
@@ -392,7 +405,7 @@ export function createBoundary(
       }
       if (isClaimed) {
         if (!unreadable) return none("storage-unconfirmed");
-        return passed || root === origin
+        return (passed && !conventionalPod(root)) || root === origin
           ? none("no-storage-declared")
           : { source: "storage-description", root };
       }

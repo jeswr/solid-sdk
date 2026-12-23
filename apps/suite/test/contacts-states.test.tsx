@@ -48,7 +48,7 @@ describe("Contacts empty and error states", () => {
   it("explains first use with a decorative people icon and New contact and Import actions", async () => {
     const { host } = await mount(list());
     const empty = host.querySelector('.suite-async-state[role="status"]');
-    expect(empty?.querySelector("h3")?.textContent).toBe("No contacts yet");
+    expect(empty?.querySelector("h2")?.textContent).toBe("No contacts yet");
     expect(empty?.querySelector("p")?.textContent).toBe(
       "Keep contact details together in your pod. Add a contact or import a vCard file.",
     );
@@ -65,7 +65,7 @@ describe("Contacts empty and error states", () => {
   it("explains an empty search and clears only the query, keeping the current view and filters", async () => {
     env.params = "q=nobody&created=one,two";
     const { host } = await mount(list("/contacts/starred"));
-    expect(host.querySelector("h3")?.textContent).toBe("No matches");
+    expect(host.querySelector("h2")?.textContent).toBe("No matches");
     expect(host.querySelector(".suite-async-state p")?.textContent).toBe(
       "Try another search or label.",
     );
@@ -81,7 +81,7 @@ describe("Contacts empty and error states", () => {
 
   it("keeps the first-run actions out of an empty Starred view", async () => {
     const { host } = await mount(list("/contacts/starred"));
-    expect(host.querySelector("h3")?.textContent).toBe("No matches");
+    expect(host.querySelector("h2")?.textContent).toBe("No matches");
     expect(host.textContent).toContain("Star a contact to find them here.");
     expect(host.querySelector('a[href="/contacts/new"]')).not.toBeNull();
     expect(host.querySelector('a[href="/contacts/import"]')).toBeNull();
@@ -90,7 +90,7 @@ describe("Contacts empty and error states", () => {
   it("offers address-book setup before first use when no book exists", async () => {
     env.book = false;
     const { host } = await mount(list());
-    expect(host.querySelector("h3")?.textContent).toBe("Create your address book");
+    expect(host.querySelector("h2")?.textContent).toBe("Create your address book");
     await click(host.querySelector("button") as HTMLButtonElement);
     expect(env.createAddressBook).toHaveBeenCalledOnce();
   });
@@ -100,7 +100,7 @@ describe("Contacts empty and error states", () => {
     env.book = false;
     const { host } = await mount(list());
     const alert = host.querySelector('[role="alert"]');
-    expect(alert?.querySelector("h3")?.textContent).toBe("Can't reach your storage");
+    expect(alert?.querySelector("h2")?.textContent).toBe("Can't reach your storage");
     expect(alert?.querySelector("p")?.textContent).toBe(
       "We couldn't load your contacts. Check your connection and try again.",
     );
@@ -127,7 +127,7 @@ describe("Contacts empty and error states", () => {
     env.error = Object.assign(new Error("private detail"), { status: 403 });
     const { host } = await mount(list());
     const alert = host.querySelector('[role="alert"]');
-    expect(alert?.querySelector("h3")?.textContent).toBe("You don't have access to this");
+    expect(alert?.querySelector("h2")?.textContent).toBe("You don't have access to this");
     expect(alert?.querySelector("p")?.textContent).toBe("We couldn't load your contacts.");
     expect(alert?.textContent).not.toContain("private detail");
     await click(
@@ -216,7 +216,7 @@ describe("Contacts empty and error states", () => {
     env.params = "created=one,two";
     const { host } = await mount(list());
     expect(host.querySelector("h1")?.textContent).toBe("Imported contacts");
-    expect(host.querySelector("h3")?.textContent).toBe("No matches");
+    expect(host.querySelector("h2")?.textContent).toBe("No matches");
     expect(host.querySelector(".suite-async-state p")?.textContent).toBe(
       "These imported contacts aren't here any more.",
     );

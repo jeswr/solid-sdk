@@ -30,8 +30,57 @@
 	<array>
 		<string>solid-suite.vercel.app</string>
 	</array>
+	<!-- AUTHORED-BY Claude Opus 5.6: the app encrypts only with what iOS provides (TLS, CryptoKit,
+	     WebKit's Web Crypto and the Keychain), which Apple counts as exempt. Check this again if a
+	     release bundles its own cipher; see apps/mobile/store/RELEASING.md. -->
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<!-- File pickers in the page offer the camera, and a video records sound. -->
+	<key>NSCameraUsageDescription</key>
+	<string>Take a photo or video to add to your suite.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Record sound with a video you take to add to your suite.</string>
+	<!-- "Save Image" in the share sheet. Choosing photos needs no permission. -->
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>Save pictures you share from Solid Suite to your photos.</string>
+	<!-- Opened by HomeShortcut.swift; Android's list is res/xml/shortcuts.xml. -->
+	<key>UIApplicationShortcutItems</key>
+	<array>
+		<dict>
+			<key>UIApplicationShortcutItemType</key>
+			<string>org.jeswr.suite.shortcut.document</string>
+			<key>UIApplicationShortcutItemTitle</key>
+			<string>New document</string>
+			<key>UIApplicationShortcutItemIconSymbolName</key>
+			<string>doc.badge.plus</string>
+		</dict>
+		<dict>
+			<key>UIApplicationShortcutItemType</key>
+			<string>org.jeswr.suite.shortcut.task</string>
+			<key>UIApplicationShortcutItemTitle</key>
+			<string>New task</string>
+			<key>UIApplicationShortcutItemIconSymbolName</key>
+			<string>checkmark.circle</string>
+		</dict>
+		<dict>
+			<key>UIApplicationShortcutItemType</key>
+			<string>org.jeswr.suite.shortcut.search</string>
+			<key>UIApplicationShortcutItemTitle</key>
+			<string>Search</string>
+			<key>UIApplicationShortcutItemIconSymbolName</key>
+			<string>magnifyingglass</string>
+		</dict>
+		<dict>
+			<key>UIApplicationShortcutItemType</key>
+			<string>org.jeswr.suite.shortcut.calendar</string>
+			<key>UIApplicationShortcutItemTitle</key>
+			<string>Calendar</string>
+			<key>UIApplicationShortcutItemIconSymbolName</key>
+			<string>calendar</string>
+		</dict>
+	</array>
 	<key>NSFaceIDUsageDescription</key>
 	<string>Unlock Solid Suite to access your saved session.</string>
 	<key>UIApplicationSceneManifest</key>
@@ -59,7 +108,7 @@
 	<string>Main</string>
 	<key>UIRequiredDeviceCapabilities</key>
 	<array>
-		<string>armv7</string>
+		<string>arm64</string>
 	</array>
 	<key>UISupportedInterfaceOrientations</key>
 	<array>

@@ -14,6 +14,7 @@ import {
 } from "@jeswr/suite-ui";
 import { useEffect, useState } from "react";
 import { saveBlob } from "@/lib/native/save-file";
+import { AppHeading } from "@/shell/app-frame";
 import { answerText, responsesCsv } from "../lib/csv";
 import type { FormResponse } from "../lib/data/store";
 import type { FormModel } from "../lib/runtime";
@@ -46,7 +47,7 @@ export function ResponsesView({ form, close }: { form: FormModel; close: () => v
     <section className="fm-stack">
       <div className="fm-toolbar">
         <div>
-          <h2>{form.label} · Responses</h2>
+          <AppHeading>{form.label} · Responses</AppHeading>
           <p className="fm-muted">
             Answers remain in respondents' pods. Automatic inbox delivery is coming later.
           </p>

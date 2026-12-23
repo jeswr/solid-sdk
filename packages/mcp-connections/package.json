@@ -41,7 +41,8 @@
     "typecheck": "tsc --noEmit && tsc -p tsconfig.test.json",
     "test": "vitest run --coverage",
     "test:watch": "vitest",
-    "codegen": "node node_modules/@jeswr/federation-codegen/dist/cli.js gen --ontology codegen/connections.ttl --shapes codegen/connections.shacl.ttl --config codegen.config.json --out src/generated"
+    "concord": "node node_modules/@jeswr/concord-models/src/cli.ts",
+    "codegen": "node node_modules/@jeswr/federation-codegen/dist/cli.js gen --ontology codegen/concord/ontology.ttl --shapes codegen/shapes.ttl --config codegen.config.json --out src/generated"
   },
   "dependencies": {
     "@jeswr/fetch-rdf": "workspace:*",
@@ -52,6 +53,7 @@
     "@jeswr/pkg-memory": "workspace:*"
   },
   "devDependencies": {
+    "@jeswr/concord-models": "workspace:*",
     "@biomejs/biome": "^2.5.1",
     "@types/n3": "^1.26.1",
     "typescript": "^6.0.3",

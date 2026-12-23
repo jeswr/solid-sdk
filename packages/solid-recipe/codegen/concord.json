@@ -1,0 +1,91 @@
+{
+  "fields": {
+    "http://schema.org/Recipe": {
+      "http://schema.org/name": "name",
+      "http://schema.org/description": "description",
+      "http://schema.org/image": {
+        "name": "image",
+        "links": "http"
+      },
+      "http://schema.org/url": {
+        "name": "url",
+        "links": "http"
+      },
+      "http://schema.org/author": "author",
+      "http://schema.org/recipeYield": "recipeYield",
+      "http://schema.org/prepTime": "prepTime",
+      "http://schema.org/cookTime": "cookTime",
+      "http://schema.org/totalTime": "totalTime",
+      "http://schema.org/recipeCategory": "category",
+      "http://schema.org/recipeCuisine": "cuisine",
+      "http://schema.org/keywords": "keywords",
+      "http://schema.org/recipeIngredient": "ingredients",
+      "http://schema.org/recipeInstructions": "instructions",
+      "https://jeswr.org/ns/recipe#orderedIngredient": "orderedIngredients",
+      "https://jeswr.org/ns/recipe#orderedInstruction": "orderedInstructions",
+      "https://jeswr.org/ns/recipe#favourite": "favourite",
+      "http://purl.org/dc/terms/created": "created",
+      "http://purl.org/dc/terms/modified": "modified",
+      "http://schema.org/review": {
+        "name": "personalReview",
+        "nested": true
+      },
+      "http://schema.org/nutrition": {
+        "name": "nutrition",
+        "nested": true
+      }
+    },
+    "http://schema.org/Review": {
+      "http://schema.org/reviewRating": {
+        "name": "personalRating",
+        "nested": true
+      }
+    },
+    "http://schema.org/NutritionInformation": {
+      "http://schema.org/calories": "calories"
+    },
+    "https://jeswr.org/ns/recipe#MealPlan": {
+      "http://schema.org/name": "name",
+      "http://schema.org/startDate": "startDate",
+      "https://jeswr.org/ns/recipe#monday": {
+        "name": "monday",
+        "links": "http"
+      },
+      "https://jeswr.org/ns/recipe#tuesday": {
+        "name": "tuesday",
+        "links": "http"
+      },
+      "https://jeswr.org/ns/recipe#wednesday": {
+        "name": "wednesday",
+        "links": "http"
+      },
+      "https://jeswr.org/ns/recipe#thursday": {
+        "name": "thursday",
+        "links": "http"
+      },
+      "https://jeswr.org/ns/recipe#friday": {
+        "name": "friday",
+        "links": "http"
+      },
+      "https://jeswr.org/ns/recipe#saturday": {
+        "name": "saturday",
+        "links": "http"
+      },
+      "https://jeswr.org/ns/recipe#sunday": {
+        "name": "sunday",
+        "links": "http"
+      }
+    },
+    "http://schema.org/Rating": {
+      "http://schema.org/ratingValue": "rating"
+    }
+  },
+  "release": {
+    "ontology": "https://jeswr.org/ns/recipe",
+    "version": "0.1.0",
+    "sha256": {
+      "ontology.ttl": "5fd315633eef757197f341e4c95eba9a09adc29aaf66f85714389cf67a1a3736",
+      "ontology.shacl.ttl": "e4888177beefc4e7bb302c20fa9bb3119c7d04f9f476ef1d56b1a5dde1788a20"
+    }
+  }
+}

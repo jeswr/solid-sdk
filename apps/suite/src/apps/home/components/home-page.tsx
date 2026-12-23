@@ -19,9 +19,10 @@ import {
 } from "@jeswr/suite-ui";
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { StartSomethingNew } from "@/components/templates/start-something-new";
 import { SharedCard } from "@/lib/shared/shared-card";
+import { AppHeading } from "@/shell/app-frame";
 import { domainItemKey, nameFromUrl } from "../lib/model/discovery";
 import "@/lib/shared/shared.css";
 import { encodeRef } from "../../../lib/refs";
@@ -29,6 +30,7 @@ import { DOMAINS, UNCATEGORISED, visibleDomains } from "../lib/model/domains";
 import { useHomeCaps } from "../state/caps";
 import { useConnectors } from "../state/connectors";
 import {
+  asOfTime,
   connectedSources,
   connectorsForDomain,
   parseTypes,
@@ -36,6 +38,7 @@ import {
   sectionsFor,
   serializeTypes,
 } from "../state/presentation";
+import { mayMissToday } from "../state/today";
 import { useDomainItems } from "../state/use-domain-items";
 import { useDomainSearch } from "../state/use-domain-search";
 import { useHomeAccess } from "../state/use-home-access";
@@ -43,7 +46,8 @@ import { DomainIcon } from "./domain-icon";
 import { DomainNavigation } from "./domain-navigation";
 import { useHomeSession } from "./home-app";
 import { HomeCard, HomeConnectionsContext } from "./home-card";
-import { HomeHeader } from "./home-header";
+import { HomeHeader, HomePod } from "./home-header";
+import { HomeToday } from "./home-today";
 import { AddManuallySheet } from "./item/add-manually-sheet";
 import { itemShortcut } from "./item/shortcuts";
 import { useItemActions } from "./item/use-item-actions";
@@ -59,7 +63,10 @@ export function HomePage({ domain }: { domain: string }) {
   const [connections] = useConnectors(session.webId);
   const access = useHomeAccess(session, loaded.updated);
   const { hidden } = useItemActions(session);
-  const visibleItems = loaded.items.filter((item) => !hidden.has(item.url));
+  const visibleItems = useMemo(
+    () => loaded.items.filter((item) => !hidden.has(item.url)),
+    [loaded.items, hidden],
+  );
   const data = {
     ...loaded,
     items: visibleItems,
@@ -91,6 +98,8 @@ export function HomePage({ domain }: { domain: string }) {
     fetch: session.fetch,
   });
   const domainLabel = labels.domain(entry);
+  // The landing page is about today; every other domain is just its own records.
+  const landing = domain === "personal";
   const sections = sectionsFor(entry, found.items, selected, limit).map((section) => ({
     ...section,
     label: labels.type(section),
@@ -148,21 +157,34 @@ export function HomePage({ domain }: { domain: string }) {
       <span className="suite-sr-only" role="status" aria-live="polite" aria-atomic="true">
         {data.updated ? `Updated${"\u200b".repeat(data.updated % 2)}` : ""}
       </span>
-      <HomeHeader
-        displayName={session.displayName}
-        items={data.items}
-        used={data.used}
-        measuring={data.measuring}
-        access={access}
-        status={data.status}
-        now={now}
-        offline={!online}
-        asOf={data.loadedAt}
-        onRetry={retry}
-      />
-      <HomeAgentPermissions />
-      <StartSomethingNew session={session} />
-      {domain === "personal" ? <SharedCard /> : null}
+      {landing ? (
+        <>
+          <HomeHeader
+            displayName={session.displayName}
+            now={now}
+            offline={!online}
+            asOf={data.loadedAt}
+          />
+          <HomeToday
+            items={data.items}
+            status={data.status}
+            partial={mayMissToday(loaded)}
+            now={now}
+          />
+          <SharedCard />
+          <StartSomethingNew session={session} />
+          <HomePod
+            items={data.items}
+            used={data.used}
+            measuring={data.measuring}
+            access={access}
+            status={data.status}
+            now={now}
+            onRetry={retry}
+          />
+          <HomeAgentPermissions />
+        </>
+      ) : null}
       <DomainNavigation
         domains={visibleDomains(data.items)}
         active={entry.id}
@@ -170,19 +192,20 @@ export function HomePage({ domain }: { domain: string }) {
       />
       <section className="hm-domain-content" aria-labelledby="hm-domain-heading">
         <div className="hm-domain-heading">
-          <h2 id="hm-domain-heading">
+          <AppHeading id="hm-domain-heading" level={landing ? 2 : 1}>
             <DomainIcon name={entry.icon} size={24} />
-            {labels.domain(entry)}
-          </h2>
+            {domainLabel}
+          </AppHeading>
           {canAdd ? (
             <Button ref={addButton} variant="outline" onClick={openAdd} disabled={!online}>
               Add manually
             </Button>
           ) : null}
         </div>
-        {!online && data.items.length ? (
+        {!online && data.items.length && !(landing && data.loadedAt) ? (
           <p className="hm-notice" role="status">
-            Showing saved copies
+            <span>Showing saved copies</span>
+            {data.loadedAt ? ` as of ${asOfTime(data.loadedAt)}` : null}
           </p>
         ) : null}
         <FilterChips

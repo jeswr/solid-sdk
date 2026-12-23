@@ -5,7 +5,8 @@ import { useEffect, useState } from "react";
 import { loadPermissions, type PermissionsSnapshot } from "../lib/permissions";
 import type { HomeSession } from "./use-domain-items";
 
-export type HomeAccess = PermissionsSnapshot["summary"] | "failed";
+/** `partial` means a large pod wasn't checked to the end, so the counts are minimums. */
+export type HomeAccess = (PermissionsSnapshot["summary"] & { partial?: true }) | "failed";
 
 export function useHomeAccess(session: HomeSession, version: number) {
   const [access, setAccess] = useState<HomeAccess>();
@@ -28,7 +29,11 @@ export function useHomeAccess(session: HomeSession, version: number) {
     }).then(
       (snapshot) => {
         if (!controller.signal.aborted)
-          setAccess(snapshot.failures.length || snapshot.truncated ? "failed" : snapshot.summary);
+          setAccess(
+            snapshot.failures.length
+              ? "failed"
+              : { ...snapshot.summary, ...(snapshot.truncated ? { partial: true } : {}) },
+          );
       },
       () => {
         if (!controller.signal.aborted) setAccess("failed");

@@ -56,7 +56,8 @@
   ],
   "scripts": {
     "build": "tsc -p tsconfig.build.json && node scripts/copy-generated.mjs",
-    "codegen": "node node_modules/@jeswr/federation-codegen/dist/cli.js gen --ontology codegen/photos.ontology.ttl --shapes codegen/photos.shapes.ttl --config codegen/codegen.config.json --out src/generated",
+    "concord": "node node_modules/@jeswr/concord-models/src/cli.ts",
+    "codegen": "node node_modules/@jeswr/federation-codegen/dist/cli.js gen --ontology codegen/concord/ontology.ttl --shapes codegen/shapes.ttl --config codegen/codegen.config.json --out src/generated",
     "lint": "biome check src scripts test codegen/codegen.config.json package.json",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
@@ -72,6 +73,7 @@
     "@rdfjs/types": "^2.0.1"
   },
   "devDependencies": {
+    "@jeswr/concord-models": "workspace:*",
     "@jeswr/federation-codegen": "workspace:*",
     "@jeswr/fetch-rdf": "workspace:*",
     "@rdfjs/types": "2.0.1",

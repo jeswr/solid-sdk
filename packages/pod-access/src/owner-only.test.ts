@@ -884,3 +884,120 @@ describe("checkOwnerOnly signal", () => {
     await expect(checkOwnerOnly({ ...options, signal: controller.signal })).rejects.toBe(reason);
   });
 });
+
+describe("what a new member of a container would inherit (forNewMember)", () => {
+  const Public = "acl:agentClass foaf:Agent";
+  const inherited = wac(ROOT, undefined, undefined, "acl:default");
+  // Community Solid Server's own root ACL for a new pod: anyone may list the root, nothing below it.
+  const listed = `${wac(ROOT, Public, "acl:Read")} ${wac(ROOT)} ${inherited}`;
+  const at = async (acl: string) => {
+    const made = await fixture("wac", { [ROOT]: acl }, "css", ROOT);
+    // The session signs only after a 401, so the public root shows no `allow`; its ACL does.
+    headOf(made.storage, ROOT, { allow: null } as never);
+    return made;
+  };
+
+  test("a publicly listed root that passes on only the owner's access is private for a new member", async () => {
+    const { options } = await at(listed);
+    expect(await checkOwnerOnly(options)).toMatchObject({
+      private: false,
+      reasons: [{ subject: "public", reason: "non-owner" }],
+    });
+    expect(await checkOwnerOnly({ ...options, forNewMember: true })).toEqual({ private: true });
+  });
+
+  test("public access that is passed on is still reported", async () => {
+    const { options } = await at(`${listed} ${wac(ROOT, Public, "acl:Read", "acl:default")}`);
+    expect(await checkOwnerOnly({ ...options, forNewMember: true })).toEqual({
+      private: false,
+      reasons: [{ subject: "public", modes: ["read"], reason: "non-owner" }],
+    });
+  });
+
+  test("nothing passed on, no evidence of WAC, or a url that is no container is never private", async () => {
+    const nothing = await at(wac(ROOT));
+    expect(await checkOwnerOnly({ ...nothing.options, forNewMember: true })).toEqual(
+      refusal("unknown"),
+    );
+    const silent = await at(listed);
+    headOf(silent.storage, silent.endpoints.get(ROOT) as string, { allow: null } as never);
+    expect(await checkOwnerOnly({ ...silent.options, forNewMember: true })).toEqual(
+      refusal("no-wac-evidence"),
+    );
+    const file = await fixture("wac", {
+      [FILE]: `${wac(FILE)} ${wac(FILE, undefined, undefined, "acl:default")}`,
+    });
+    expect(await checkOwnerOnly({ ...file.options, forNewMember: true })).toEqual(
+      refusal("unknown"),
+    );
+  });
+
+  test.each([
+    ["everyone", Public, "public"],
+    ["a named agent", "acl:agent <https://bob.example/#me>", "agent"],
+  ])("Control over the container alone counts, because %s could then change what is passed on", async (_who, who, subject) => {
+    const { options } = await at(`${listed} ${wac(ROOT, who, "acl:Control")}`);
+    expect(await checkOwnerOnly({ ...options, forNewMember: true })).toMatchObject({
+      private: false,
+      reasons: [{ subject, reason: "non-owner" }],
+    });
+  });
+
+  test("a resource governed by such a container's rules is not private either", async () => {
+    const { options } = await fixture("wac", {
+      [ROOT]: `${wac(ROOT, Public, "acl:Read, acl:Control")} ${inherited}`,
+    });
+    expect(await checkOwnerOnly(options)).toMatchObject({
+      private: false,
+      reasons: [{ subject: "public", modes: ["control"] }],
+    });
+  });
+
+  test("evidence from the access document counts only for a new member", async () => {
+    const { options } = await at(`${wac(ROOT)} ${inherited}`);
+    expect(await checkOwnerOnly(options)).toEqual(refusal("no-wac-evidence"));
+    expect(await checkOwnerOnly({ ...options, forNewMember: true })).toEqual({ private: true });
+  });
+
+  describe("ACP", () => {
+    const acr = (scoped: string, member: string | undefined) =>
+      `${acp(ROOT, "ess", scoped)}${
+        member === undefined
+          ? ""
+          : `
+        <> acp:memberAccessControl <#mc>. <#mc> acp:apply <#mp>.
+        <#mp> acp:allow acp:Read; acp:allOf <#mm>. <#mm> ${member}.`
+      }`;
+    const ess = async (member: string | undefined, scoped = "acp:agent acp:PublicAgent") => {
+      const { options } = await fixture("acp", { [ROOT]: acr(scoped, member) }, "ess", ROOT);
+      return checkOwnerOnly({ ...options, forNewMember: true });
+    };
+
+    test("ESS: only member policies count", async () => {
+      expect(await ess(`acp:agent <${OWNER}>`)).toEqual({ private: true });
+      expect(await ess("acp:agent acp:PublicAgent")).toMatchObject({
+        private: false,
+        reasons: [{ subject: "public" }],
+      });
+      expect(await ess(undefined)).toEqual(refusal("unknown"));
+    });
+
+    test("ESS: a folder's own member policies are enough when the root passes nothing on", async () => {
+      const own = acr(`acp:agent <${OWNER}>`, `acp:agent <${OWNER}>`);
+      const { options } = await fixture(
+        "acp",
+        { [FOLDER]: own.replace(`<${ROOT}>`, `<${FOLDER}>`) },
+        "ess",
+        FOLDER,
+      );
+      expect(await checkOwnerOnly({ ...options, forNewMember: true })).toEqual({ private: true });
+    });
+
+    test("CSS: unknown, because a new resource there has no rules this check could judge", async () => {
+      const passedOn = `${acp(ROOT, "css")} <> acp:memberAccessControl <#control>.`;
+      const { options } = await fixture("acp", { [ROOT]: passedOn }, "css", ROOT);
+      expect(await checkOwnerOnly(options)).toEqual({ private: true });
+      expect(await checkOwnerOnly({ ...options, forNewMember: true })).toEqual(refusal("unknown"));
+    });
+  });
+});

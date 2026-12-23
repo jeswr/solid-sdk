@@ -1,0 +1,4 @@
+@prefix hschema: <http://schema.org/> .
+@prefix schema: <https://schema.org/> .
+
+<https://pod.example/creative/assets/sunset#it> a hschema:ImageObject ; schema:contentUrl <https://pod.example/f.png> ; schema:name "Older class" .

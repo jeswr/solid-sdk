@@ -21,6 +21,7 @@ import {
   PreviewPane,
 } from "@jeswr/suite-ui";
 import { useEffect, useState } from "react";
+import { formatDay } from "@/lib/dates";
 import { useConnectionState } from "@/shell/sync/connection-state";
 import { claimLabel, statusLabel } from "../lib/claims";
 import { walletVerification } from "../lib/data/client";
@@ -91,8 +92,8 @@ export function ItemDetail({
     ["Number or identifier", item.identifier],
     ["Issuer", item.issuerName],
     ["Holder", item.holderName],
-    ["Valid from", item.validFrom?.toISOString().slice(0, 10)],
-    ["Expires", item.expires?.toISOString().slice(0, 10)],
+    ["Valid from", item.validFrom && formatDay(item.validFrom.toISOString().slice(0, 10))],
+    ["Expires", item.expires && formatDay(item.expires.toISOString().slice(0, 10))],
     ["Tags", item.tags?.join(", ")],
     ["Notes", item.notes],
   ];

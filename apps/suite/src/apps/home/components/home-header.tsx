@@ -1,7 +1,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 "use client";
-import { useT } from "@jeswr/suite-i18n/react";
+import { useLocale, useT } from "@jeswr/suite-i18n/react";
 import { Button, LoadingSkeleton, PodMeter } from "@jeswr/suite-ui";
 import Link from "next/link";
 import { AppHeading } from "@/shell/app-frame";
@@ -16,8 +16,39 @@ import {
 } from "../state/presentation";
 import type { HomeAccess } from "../state/use-home-access";
 
-export interface HomeHeaderProps {
+/** The greeting that titles the page. */
+export function HomeHeader({
+  displayName,
+  now,
+  offline = false,
+  asOf,
+}: {
   displayName: string;
+  now: number;
+  /** The browser is offline: what's shown is the copy read at `asOf`. */
+  offline?: boolean;
+  /** When the shown copy was read from the pod (ms). */
+  asOf?: number | undefined;
+}) {
+  const t = useT();
+  const locale = useLocale();
+  const today = new Date(now);
+  const period = greetingPeriod(today);
+  const name = firstName(displayName);
+  return (
+    <header className="hm-header">
+      <AppHeading>{name ? t(`home.${period}`, { name }) : t(`home.${period}NoName`)}</AppHeading>
+      <p className="hm-muted">
+        {today.toLocaleDateString(locale, { weekday: "long", day: "numeric", month: "long" })}
+      </p>
+      {offline && asOf !== undefined ? (
+        <p className="hm-muted">You're offline. This is your pod as of {asOfTime(asOf)}.</p>
+      ) : null}
+    </header>
+  );
+}
+
+export interface HomePodProps {
   items: readonly DomainItem[];
   used: number | undefined;
   /** The storage total is still being counted. */
@@ -26,15 +57,23 @@ export interface HomeHeaderProps {
   now: number;
   quota?: number;
   access?: HomeAccess | undefined;
-  /** The browser is offline: what's shown is the copy read at `asOf`. */
-  offline?: boolean;
-  /** When the shown copy was read from the pod (ms). */
-  asOf?: number | undefined;
   onRetry: () => void;
 }
 
-export function HomeHeader({
-  displayName,
+const sharedWithNobody = (access: Exclude<HomeAccess, "failed">) =>
+  access.apps + access.people + access.publicItems === 0;
+
+function accessHeadline(access: HomeAccess | undefined): string {
+  if (!access || access === "failed") return "See who has access";
+  if (sharedWithNobody(access))
+    return access.partial ? "See who has access" : "Only you have access";
+  const apps = `${access.apps} ${access.apps === 1 ? "app" : "apps"}`;
+  const people = `${access.people} ${access.people === 1 ? "person" : "people"}`;
+  return `${access.partial ? "At least " : ""}${apps} and ${people} have access`;
+}
+
+/** How full the pod is and who can see into it. */
+export function HomePod({
   items,
   used,
   measuring = false,
@@ -42,87 +81,73 @@ export function HomeHeader({
   now,
   quota,
   access,
-  offline = false,
-  asOf,
   onRetry,
-}: HomeHeaderProps) {
+}: HomePodProps) {
   const t = useT();
-  const period = greetingPeriod(new Date(now));
-  const name = firstName(displayName);
   const latest = sortItems(items.filter((item) => item.modified))[0];
   return (
-    <header className="hm-header">
-      <AppHeading>{name ? t(`home.${period}`, { name }) : t(`home.${period}NoName`)}</AppHeading>
-      <p className="hm-muted">{t("home.intro")}</p>
-      {offline && asOf !== undefined ? (
-        <p className="hm-muted">You're offline. This is your pod as of {asOfTime(asOf)}.</p>
-      ) : null}
-      <section className="hm-pod" aria-label={t("home.pod")}>
-        <h2>{t("home.pod")}</h2>
-        {status === "loading" ? (
-          <LoadingSkeleton preset="detail" count={3} label="Loading your pod" />
-        ) : (
-          <div className="hm-pod-columns">
-            <div>
-              {status === "error" || status === "offline" ? (
-                <>
-                  <p>
-                    {status === "offline"
-                      ? "Storage is unavailable offline"
-                      : "Couldn't read your storage"}
-                  </p>
-                  <Button variant="outline" onClick={onRetry}>
-                    Retry
-                  </Button>
-                </>
-              ) : (
-                <>
-                  {used === undefined ? (
-                    <p>{measuring ? "Checking storage usage…" : "Storage usage unavailable"}</p>
-                  ) : (
-                    <PodMeter used={used} {...(quota === undefined ? {} : { quota })} />
-                  )}
-                  {used !== undefined && quota === undefined ? (
-                    <p className="hm-muted">Your storage doesn't report a limit</p>
-                  ) : null}
-                </>
-              )}
-            </div>
-            <div className="hm-access">
-              <Link href="/permissions">
-                {access && access !== "failed"
-                  ? access.apps + access.people + access.publicItems === 0
-                    ? "Only you have access"
-                    : `${access.apps} ${access.apps === 1 ? "app" : "apps"} and ${access.people} ${access.people === 1 ? "person" : "people"} have access`
-                  : "See who has access"}
-              </Link>
-              {access && access !== "failed" ? (
-                access.publicItems > 0 ? (
-                  <p className="hm-warning">
-                    Anyone with the link can see {access.publicItems}{" "}
-                    {access.publicItems === 1 ? "item" : "items"}
-                  </p>
-                ) : null
-              ) : (
-                <p className="hm-muted">
-                  {access === "failed"
-                    ? "Couldn't check who has access."
-                    : "Checking who has access…"}
-                </p>
-              )}
-            </div>
-            <div className="hm-last-change">
-              {latest?.modified ? (
+    <section className="hm-pod" aria-label={t("home.pod")}>
+      <h2>{t("home.pod")}</h2>
+      {status === "loading" ? (
+        <LoadingSkeleton preset="detail" count={3} label="Loading your pod" />
+      ) : (
+        <div className="hm-pod-columns">
+          <div>
+            {status === "error" || status === "offline" ? (
+              <>
                 <p>
-                  Last change {relativeTime(latest.modified, now)} · {itemTitle(latest)}
+                  {status === "offline"
+                    ? "Storage is unavailable offline"
+                    : "Couldn't read your storage"}
                 </p>
-              ) : (
-                <p>No changes yet</p>
-              )}
-            </div>
+                <Button variant="outline" onClick={onRetry}>
+                  Retry
+                </Button>
+              </>
+            ) : (
+              <>
+                {used === undefined ? (
+                  <p>{measuring ? "Checking storage usage…" : "Storage usage unavailable"}</p>
+                ) : (
+                  <PodMeter used={used} {...(quota === undefined ? {} : { quota })} />
+                )}
+                {used !== undefined && quota === undefined ? (
+                  <p className="hm-muted">Your storage doesn't report a limit</p>
+                ) : null}
+              </>
+            )}
           </div>
-        )}
-      </section>
-    </header>
+          <div className="hm-access">
+            <Link href="/permissions">{accessHeadline(access)}</Link>
+            {access && access !== "failed" && access.publicItems > 0 ? (
+              <p className="hm-warning">
+                Anyone with the link can see {access.partial ? "at least " : ""}
+                {access.publicItems} {access.publicItems === 1 ? "item" : "items"}
+              </p>
+            ) : null}
+            {!access ? (
+              <p className="hm-muted">Checking who has access…</p>
+            ) : access === "failed" ? (
+              <p className="hm-muted">Couldn't check who has access.</p>
+            ) : access.partial ? (
+              <p className="hm-muted">
+                {sharedWithNobody(access)
+                  ? "Nobody else has access to the parts checked so far."
+                  : "Part of your pod hasn't been checked."}
+              </p>
+            ) : null}
+          </div>
+          <div className="hm-last-change">
+            {latest?.modified ? (
+              <p>
+                Last change {relativeTime(latest.modified, now)} · {itemTitle(latest)}
+              </p>
+            ) : (
+              <p>No changes yet</p>
+            )}
+          </div>
+        </div>
+      )}
+    </section>
   );
 }

@@ -162,9 +162,9 @@ export function TimelineView({
                     </>
                   ) : (
                     <>
-                      <h3>
+                      <h2>
                         {row.data.activityType[0]!.toUpperCase() + row.data.activityType.slice(1)}
-                      </h3>
+                      </h2>
                       <p className="pl-muted">
                         {distance(row.data.distance)} · {duration}
                       </p>
@@ -231,11 +231,11 @@ export function PlacesList({
                   {place.data.saved && <Star size={14} role="img" aria-label="Saved" />}
                 </div>
                 <p className="pl-eyebrow">{place.data.category}</p>
-                <h3>
+                <h2>
                   <Button variant="link" onClick={() => select(place.url)}>
                     {place.data.name}
                   </Button>
-                </h3>
+                </h2>
                 <p className="pl-muted">{place.data.address ?? "No address added"}</p>
                 <p>
                   {stats?.count ?? 0} visits{stats ? ` · Last ${date(stats.last)}` : ""}
@@ -426,7 +426,7 @@ export function StatsView({ snapshot }: { snapshot: PlacesSnapshot }) {
               </strong>
             </article>
           </div>
-          <h3>Distance by mode</h3>
+          <h2>Distance by mode</h2>
           {Object.keys(stats.distanceByMode).length === 0 ? (
             <EmptyState
               title="No journeys this period"

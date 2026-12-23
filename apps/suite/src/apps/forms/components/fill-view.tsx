@@ -2,8 +2,10 @@
 // AUTHORED-BY Codex GPT-6
 "use client";
 import { Button, EmptyState, ErrorState, LoadingSkeleton, toast } from "@jeswr/suite-ui";
+import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
+import { AppHeading } from "@/shell/app-frame";
 import {
   DemoSnapshotConflictError,
   type FormResponse,
@@ -56,7 +58,7 @@ export function FillView() {
       <EmptyState
         title="This form link is incomplete"
         body="Ask the author for a fill link that includes a form address."
-        secondaryAction={<a href="/forms">Return to your forms</a>}
+        secondaryAction={<Link href="/forms">Return to your forms</Link>}
       />
     );
   if (!address)
@@ -64,7 +66,7 @@ export function FillView() {
       <EmptyState
         title="This form address isn't safe to open"
         body="Ask the author for a complete HTTPS form link without a username or password."
-        secondaryAction={<a href="/forms">Return to your forms</a>}
+        secondaryAction={<Link href="/forms">Return to your forms</Link>}
       />
     );
   if (error)
@@ -77,7 +79,7 @@ export function FillView() {
   if (saved)
     return (
       <div className="fm-card fm-stack">
-        <h2>Your response is saved</h2>
+        <AppHeading>Your response is saved</AppHeading>
         <p>
           It lives in your own pod under forms/responses/. Sending a link to the author's inbox is
           not connected yet.
@@ -87,7 +89,7 @@ export function FillView() {
         <Button variant="outline" onClick={() => setSaved(undefined)}>
           Send another response
         </Button>
-        <a href="/forms">Return to your forms</a>
+        <Link href="/forms">Return to your forms</Link>
       </div>
     );
   return (

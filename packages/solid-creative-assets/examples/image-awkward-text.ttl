@@ -1,0 +1,21 @@
+@prefix schema: <https://schema.org/>.
+@prefix prov: <http://www.w3.org/ns/prov#>.
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>.
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#>.
+
+<https://pod.example/creative/assets/sunset#it> a schema:ImageObject;
+    prov:wasGeneratedBy <https://pod.example/creative/assets/sunset#run>;
+    schema:contentUrl <https://pod.example/creative/files/f%C3%BCchse%20(1).png>;
+    schema:description "First line\nSecond line\twith a tab\r\nthird";
+    schema:keywords "a, b", "naïve", "日本語";
+    schema:name "She said \"fox\" \\ \U0001f98a".
+<https://pod.example/creative/assets/sunset#run> a prov:Activity;
+    prov:used <https://pod.example/creative/assets/sunset#prompt>, <https://pod.example/creative/assets/sunset#setting-1>, <https://pod.example/creative/assets/sunset#setting-2>.
+<https://pod.example/creative/assets/sunset#prompt> a schema:CreativeWork, prov:Entity;
+    schema:text "\"\"\"triple\"\"\" quotes, a \\n that is not a newline,\nand one that is".
+<https://pod.example/creative/assets/sunset#setting-1> a schema:PropertyValue;
+    schema:propertyID "seed";
+    schema:value "18446744073709551615".
+<https://pod.example/creative/assets/sunset#setting-2> a schema:PropertyValue;
+    schema:propertyID "negative prompt";
+    schema:value "blur; 'noise'".

@@ -169,7 +169,8 @@ export function FileTypeIcon({
       ) : (
         <>
           <Glyph size={size} strokeWidth={size >= 24 ? 1.5 : 1.75} aria-hidden="true" />
-          {badge && (
+          {/* On a small icon the badge would cover the glyph. */}
+          {badge && size >= 32 && (
             <span className="suite-file-badge" aria-hidden="true">
               {badge}
             </span>

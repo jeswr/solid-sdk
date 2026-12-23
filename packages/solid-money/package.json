@@ -27,7 +27,8 @@
   ],
   "scripts": {
     "build": "pnpm -w exec tsc -p packages/solid-money/tsconfig.build.json && node scripts/copy-generated.mjs",
-    "codegen": "node node_modules/@jeswr/federation-codegen/dist/cli.js gen --ontology codegen/money.ontology.ttl --shapes codegen/money.shapes.ttl --config codegen/codegen.config.json --out src/generated",
+    "concord": "node node_modules/@jeswr/concord-models/src/cli.ts",
+    "codegen": "node node_modules/@jeswr/federation-codegen/dist/cli.js gen --ontology codegen/concord/ontology.ttl --shapes codegen/shapes.ttl --config codegen/codegen.config.json --out src/generated",
     "lint": "pnpm -w exec biome check packages/solid-money",
     "typecheck": "pnpm -w exec tsc -p packages/solid-money/tsconfig.json --noEmit",
     "test": "pnpm -w exec vitest run --root packages/solid-money"
@@ -44,6 +45,7 @@
     "@rdfjs/types": "^2.0.1"
   },
   "devDependencies": {
+    "@jeswr/concord-models": "workspace:*",
     "@jeswr/federation-codegen": "workspace:*",
     "@rdfjs/types": "2.0.1",
     "@types/n3": "1.26.1",

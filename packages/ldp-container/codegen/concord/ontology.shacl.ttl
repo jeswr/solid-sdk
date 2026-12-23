@@ -1,0 +1,62 @@
+@prefix dcterms: <http://purl.org/dc/terms/> .
+@prefix listingsh: <https://jeswr.org/ns/profiles/container-listing/shapes#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix sh: <http://www.w3.org/ns/shacl#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+#################################################################
+### Ontology
+#################################################################
+
+<https://jeswr.org/ns/profiles/container-listing/shapes> a owl:Ontology ;
+    rdfs:label "SHACL shapes derived from Folder listings"@en ;
+    dcterms:source <https://jeswr.org/ns/profiles/container-listing/0.1.0> .
+
+#################################################################
+### Shapes
+#################################################################
+
+listingsh:ContainerShape a sh:NodeShape ;
+    sh:codeIdentifier "Container" ;
+    sh:name "Container"@en ;
+    sh:property [ sh:codeIdentifier "contains" ;
+            sh:minCount 0 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path <http://www.w3.org/ns/ldp#contains> ] ;
+    sh:targetClass <http://www.w3.org/ns/ldp#Container> .
+
+listingsh:ResourceShape a sh:NodeShape ;
+    sh:codeIdentifier "Resource" ;
+    sh:name "Resource"@en ;
+    sh:property [ sh:codeIdentifier "format" ;
+            sh:datatype xsd:string ;
+            sh:minCount 0 ;
+            sh:path dcterms:format ] ,
+        [ sh:codeIdentifier "modified" ;
+            sh:minCount 0 ;
+            sh:or ( [ sh:datatype xsd:dateTime ] [ sh:datatype xsd:dateTimeStamp ] ) ;
+            sh:path dcterms:modified ] ,
+        [ sh:codeIdentifier "size" ;
+            sh:minCount 0 ;
+            sh:or (
+                    [ sh:datatype xsd:integer ]
+                    [ sh:datatype xsd:nonPositiveInteger ]
+                    [ sh:datatype xsd:negativeInteger ]
+                    [ sh:datatype xsd:long ]
+                    [ sh:datatype xsd:int ]
+                    [ sh:datatype xsd:short ]
+                    [ sh:datatype xsd:byte ]
+                    [ sh:datatype xsd:nonNegativeInteger ]
+                    [ sh:datatype xsd:unsignedLong ]
+                    [ sh:datatype xsd:unsignedInt ]
+                    [ sh:datatype xsd:unsignedShort ]
+                    [ sh:datatype xsd:unsignedByte ]
+                    [ sh:datatype xsd:positiveInteger ]
+                ) ;
+            sh:path <http://www.w3.org/ns/posix/stat#size> ] ,
+        [ sh:codeIdentifier "title" ;
+            sh:datatype xsd:string ;
+            sh:minCount 0 ;
+            sh:path dcterms:title ] ;
+    sh:targetClass <http://www.w3.org/ns/ldp#Resource> .

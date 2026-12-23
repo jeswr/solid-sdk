@@ -6,11 +6,12 @@ description: Use when reading or writing mail RDF through @jeswr/solid-mail, mai
 
 # Generated mail model
 
-The four entity models are generated from `codegen/mail.ontology.ttl`,
-`codegen/mail.shapes.ttl` and `codegen/codegen.config.json` by
+The four entity models are generated from a Concord release pinned in
+`codegen/concord.json` and from `codegen/codegen.config.json` by
 `@jeswr/federation-codegen`, then interpreted by `@jeswr/model-runtime`.
-Read those packages' local skills before changing the profile. Never edit
-`src/generated/`; regenerate with `pnpm run codegen --update-lock` after reviewing
+Change the model in Concord and pull the release. Read those packages' local
+skills before changing the config. Never edit `src/generated/`, `codegen/concord/`
+or `codegen/shapes.ttl`; regenerate with `pnpm run codegen --update-lock` after reviewing
 an intentional input change. The drift test compares every artifact byte for byte.
 
 `Message`, `Thread`, `Folder` and `Attachment` are minimal subclasses of generated
@@ -26,7 +27,7 @@ no type; its subject is the binary IRI.
 `src/vocab.ts` is the single source of the pod-mail IRIs, especially
 `http://schema.org/`; `pod-connectors/mail/constants` re-exports it (sst-yfi.2) and
 its parity test lives there. Never add a dependency on pod-connectors. No mail sector profile exists.
-The shapes header records the narrower datatype/cardinality constraints.
+The README records the narrower datatype/cardinality constraints.
 `src/iri.ts` applies the scheme policy on top of the generated accessors: address
 fields (`sender`, `to`, `cc`, `bcc`) admit `mailto:` and http(s) IRIs, every other
 IRI field http(s) only, never with credentials. Other schemes (`javascript:`,

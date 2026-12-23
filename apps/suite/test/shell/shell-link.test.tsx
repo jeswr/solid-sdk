@@ -22,11 +22,16 @@ vi.mock("next/link", () => ({
 const router = vi.hoisted(() => ({ push: vi.fn() }));
 vi.mock("next/navigation", () => ({ useRouter: () => router }));
 
-import { leavingNeedsWarning, warnBeforeLeaving } from "../../src/shell/lib/leave-warning";
+import {
+  answerLeaving,
+  leavingNeedsWarning,
+  warnBeforeLeaving,
+} from "../../src/shell/lib/leave-warning";
 import { ShellLink, useShellNavigate } from "../../src/shell/shell-link";
 
 afterEach(() => {
   cleanup();
+  router.push.mockClear();
   vi.unstubAllGlobals();
 });
 
@@ -58,6 +63,31 @@ it("uses a page load, which warns, only while leaving would lose work", () => {
   release();
   expect(leavingNeedsWarning()).toBe(false);
   expect(navigate()).toBe(0);
+});
+
+it("lets the phone app ask for itself, and leaves only on its answer", () => {
+  const assign = vi.fn();
+  vi.stubGlobal("location", { ...window.location, assign });
+  render(<ShellLink href="/drive">Drive</ShellLink>);
+  const asked: (() => void)[] = [];
+  const stop = answerLeaving((go) => asked.push(go));
+  const release = warnBeforeLeaving();
+  const preventDefault = vi.fn();
+  links.onNavigate.get("/drive")?.({ preventDefault });
+  expect(preventDefault).toHaveBeenCalledOnce();
+  expect(router.push).not.toHaveBeenCalled();
+  asked[0]?.();
+  expect(router.push).toHaveBeenCalledExactlyOnceWith("/drive");
+  expect(assign).not.toHaveBeenCalled();
+  answerLeaving(() => {});
+  // Releasing an older question leaves the newer one in place.
+  stop();
+  links.onNavigate.get("/drive")?.({ preventDefault });
+  expect(assign).not.toHaveBeenCalled();
+  answerLeaving(() => {})();
+  links.onNavigate.get("/drive")?.({ preventDefault });
+  expect(assign).toHaveBeenCalledOnce();
+  release();
 });
 
 it("applies the same rule to search results, shortcuts and New actions", () => {

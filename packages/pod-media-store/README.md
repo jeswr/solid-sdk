@@ -25,7 +25,8 @@ const opened = await openMediaStore<MyModel, MyInput>({
   parse: async (url, body, contentType) => myParse(url, body, contentType), // undefined: not mine
   build: async (url, binaryUrl, input, ctx) => ({ body: myTurtle(url, binaryUrl, input, ctx), contentType: 'text/turtle' }),
   locate: (model) => ({ binaryUrl: model.contentUrl, thumbnailUrl: model.thumbnail }),
-  exposure: exposureFromOwnerOnly((url) => checkOwnerOnly({ storage, url, ownerWebId: webId })),
+  exposure: exposureFromOwnerOnly((url, signal, question) =>
+    checkOwnerOnly({ storage, url, ownerWebId: webId, signal, ...question })),
 });
 if (!opened.ok) throw new Error(opened.error.kind);
 const store = opened.value;
@@ -83,8 +84,10 @@ the user that exact URL (and its `exposure`) before the first `put`. `put` still
 - A registered library returns `{ url, created: false, exposure, probed: url }` without writes.
   Adopting an existing unregistered Solid container registers it and also returns `created: false`.
   Concurrent initialisation in one store shares the library and shard containers.
-- No library: the storage root is probed first (a new container inherits its parent's access). Only a `private`
-  root, or an `unknown` one for which `allowUnknownExposureFor(root)` returns exactly `true`, allows creation:
+- No library: the storage root is probed first, with `{ forNewMember: true }` as the probe's third argument: a new
+  container inherits its parent's access, so the probe may answer for what one would inherit instead of for the
+  root's own listing, which many servers make public. Pass it on to `checkOwnerOnly`; a probe that ignores it
+  refuses under a publicly listed root. A listed root that passes nothing on is `unknown`, not `exposed`. Only a `private` root, or an `unknown` one for which `allowUnknownExposureFor(root)` returns exactly `true`, allows creation:
   `{ url, created: true, exposure: <probe of the new library>, probed: url }`. An `exposed` root (the override is
   not even asked), an unknown root the caller has not allowed, a missing probe, a throwing probe or a nonsense
   answer create nothing: `{ url: null, created: false, exposure, probed: <root> }` (a failed probe reads as
@@ -362,8 +365,9 @@ before writing into the library and before writing into a shard (`put`, `attachT
 `private`. `exposed` refuses with `exposed` / `library-exposed`. Anything else (`unknown`, a probe that throws,
 any other value, or no `exposure` option at all) refuses with `exposed` / `exposure-unknown`, unless the one
 exception below applies. A `private` answer is cached per container for `exposureTtlMs` (default 60 s); an
-inconclusive answer is never cached. `checkExposure()` runs the probe on demand (on the library, or the storage
-root before it exists; a failed probe reads as `unknown`). `exposureFromOwnerOnly` returns `unknown` only for a
+inconclusive answer is never cached. `checkExposure()` runs the probe on demand (on the library or, before one
+is known, for what a container made in the storage root would inherit; a failed probe reads as `unknown`). An
+existing unregistered folder can have rules of its own, so after `ensureLibrary` show the `exposure` it returned. `exposureFromOwnerOnly` returns `unknown` only for a
 check that completed and could not tell; a check that throws or rejects is rethrown, which the store treats
 as a failed probe that `allowUnknownExposureFor` can never lift. The package never writes `.acl` or `.acr`. On LWS the
 adapter answers `unknown`, so LWS needs `allowUnknownExposureFor` or a probe of the caller's own.

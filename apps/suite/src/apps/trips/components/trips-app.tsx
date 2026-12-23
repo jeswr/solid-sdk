@@ -38,6 +38,7 @@ import {
   Utensils,
 } from "lucide-react";
 import { useState } from "react";
+import { formatDays } from "@/lib/dates";
 import { PodSessionProvider, usePodSessionState } from "@/lib/session/pod-session";
 import { AppFrame, AppHeading, AppSessionGuard } from "@/shell/app-frame";
 import { useConnectionState } from "@/shell/sync/connection-state";
@@ -245,7 +246,7 @@ function Workspace() {
             </AppHeading>
             <p className="tr-muted">
               {trip
-                ? `${trip.startDate} – ${trip.endDate} · ${trip.destination ?? "Your itinerary"}`
+                ? `${formatDays(trip.startDate, trip.endDate)} · ${trip.destination ?? "Your itinerary"}`
                 : "Keep confirmations close and enjoy the journey."}
             </p>
           </div>
@@ -300,7 +301,7 @@ function Workspace() {
                   <div>
                     <h3>{suggestion.name}</h3>
                     <p>
-                      {suggestion.startDate} – {suggestion.endDate} ·{" "}
+                      {formatDays(suggestion.startDate, suggestion.endDate)} ·{" "}
                       {suggestion.reservations.length} bookings
                     </p>
                   </div>
@@ -378,9 +379,7 @@ function Workspace() {
                   <span>{item.destination ?? "Your next adventure"}</span>
                 </div>
                 <div className="tr-trip-body">
-                  <p className="tr-eyebrow">
-                    {item.startDate} – {item.endDate}
-                  </p>
+                  <p className="tr-eyebrow">{formatDays(item.startDate, item.endDate)}</p>
                   <h2>
                     <button type="button" onClick={() => setSelected(item.id)}>
                       {item.name}

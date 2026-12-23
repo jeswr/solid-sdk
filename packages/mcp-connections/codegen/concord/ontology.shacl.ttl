@@ -1,0 +1,77 @@
+@prefix dcterms: <http://purl.org/dc/terms/> .
+@prefix mcp: <https://jeswr.org/ns/mcp#> .
+@prefix mcpsh: <https://jeswr.org/ns/mcp/shapes#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix sh: <http://www.w3.org/ns/shacl#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+#################################################################
+### Ontology
+#################################################################
+
+<https://jeswr.org/ns/mcp/shapes> a owl:Ontology ;
+    rdfs:label "SHACL shapes derived from Assistant connections"@en ;
+    dcterms:source <https://jeswr.org/ns/mcp/0.1.0> .
+
+#################################################################
+### Shapes
+#################################################################
+
+mcpsh:ClientConnectionShape a sh:NodeShape ;
+    sh:codeIdentifier "ClientConnection" ;
+    sh:name "Client connection"@en ;
+    sh:property [ sh:codeIdentifier "access" ;
+            sh:in ( mcp:ReadOnly mcp:ReadWrite ) ;
+            sh:maxCount 1 ;
+            sh:minCount 1 ;
+            sh:path mcp:access ] ,
+        [ sh:codeIdentifier "client" ;
+            sh:maxCount 1 ;
+            sh:minCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path mcp:client ] ,
+        [ sh:codeIdentifier "created" ;
+            sh:maxCount 1 ;
+            sh:minCount 1 ;
+            sh:or ( [ sh:datatype xsd:dateTime ] [ sh:datatype xsd:dateTimeStamp ] ) ;
+            sh:path dcterms:created ] ,
+        [ sh:codeIdentifier "expiresAt" ;
+            sh:maxCount 1 ;
+            sh:minCount 1 ;
+            sh:or ( [ sh:datatype xsd:dateTime ] [ sh:datatype xsd:dateTimeStamp ] ) ;
+            sh:path mcp:expiresAt ] ,
+        [ sh:codeIdentifier "hasPurpose" ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path <https://w3id.org/dpv#hasPurpose> ] ,
+        [ sh:codeIdentifier "lastUsed" ;
+            sh:datatype xsd:date ;
+            sh:maxCount 1 ;
+            sh:path mcp:lastUsed ] ,
+        [ sh:codeIdentifier "personalDataMode" ;
+            sh:in ( mcp:Mandate mcp:NoPersonalData mcp:OwnerPolicy ) ;
+            sh:maxCount 1 ;
+            sh:minCount 1 ;
+            sh:path mcp:personalDataMode ] ,
+        [ sh:codeIdentifier "redirectOrigin" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path mcp:redirectOrigin ] ,
+        [ sh:codeIdentifier "resource" ;
+            sh:maxCount 1 ;
+            sh:minCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path mcp:resource ] ,
+        [ sh:codeIdentifier "revokedAt" ;
+            sh:maxCount 1 ;
+            sh:or ( [ sh:datatype xsd:dateTime ] [ sh:datatype xsd:dateTimeStamp ] ) ;
+            sh:path mcp:revokedAt ] ,
+        [ sh:codeIdentifier "scope" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path mcp:scope ] ,
+        [ sh:codeIdentifier "title" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path dcterms:title ] ;
+    sh:targetClass mcp:ClientConnection .

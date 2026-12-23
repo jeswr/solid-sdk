@@ -1,7 +1,8 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+
 import { readFile } from "node:fs/promises";
 import { expect, type Page, test } from "@playwright/test";
-import type { DemoPodSnapshot } from "../../src/lib/demo-pod/pod";
+import { savedSnapshot } from "../demo-storage";
 import { accessible, chooseView, prepareCalendar } from "./fixtures";
 
 const fixture = new URL("./fixtures/five-events.ics", import.meta.url);
@@ -164,23 +165,10 @@ test("imports five fixture events and exports all calendar masters as parseable 
         name: /^Imported breakfast edited,/,
       }),
   ).toHaveCount(1);
-  const count = await page.evaluate(async () => {
-    const request = indexedDB.open("solid-suite-demo", 1);
-    const db = await new Promise<IDBDatabase>((resolve, reject) => {
-      request.onsuccess = () => resolve(request.result);
-      request.onerror = () => reject(request.error);
-    });
-    const stored = await new Promise<{ snapshot: DemoPodSnapshot }>((resolve, reject) => {
-      const tx = db.transaction("pods");
-      const request = tx.objectStore("pods").get("https://alice.demo.pod/");
-      request.onsuccess = () => resolve(request.result);
-      request.onerror = () => reject(request.error);
-    });
-    db.close();
-    return stored.snapshot.resources.filter(
-      ([url]) => url.startsWith("https://alice.demo.pod/calendar/work/") && url.endsWith(".ttl"),
-    ).length;
-  });
+  const { resources } = await savedSnapshot(page);
+  const count = resources.filter(
+    ([url]) => url.startsWith("https://alice.demo.pod/calendar/work/") && url.endsWith(".ttl"),
+  ).length;
   await menu(page);
   const download = page.waitForEvent("download");
   await page.getByRole("menuitem", { name: "Export (.ics)", exact: true }).click();

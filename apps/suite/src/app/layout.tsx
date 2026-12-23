@@ -11,10 +11,14 @@ import { suiteEnv } from "@/shell/lib/env";
 import { LOCALE_BOOT_SCRIPT } from "@/shell/lib/locale-boot";
 import { Providers } from "./providers";
 import "./globals.css";
+import "@/shell/phone/phone.css";
 
 const background = tokens.find((token) => token.name === "--background");
 if (!background) throw new Error("suite-ui tokens lack --background");
+const native = process.env.NEXT_PUBLIC_SUITE_TARGET === "native";
 export const viewport: Viewport = {
+  // The phone app draws under the system bars; shell/phone/phone.css adds the insets.
+  ...(native ? { viewportFit: "cover" as const } : {}),
   colorScheme: "light dark",
   themeColor: [
     // Hex: older browsers drop an oklch() theme-color.
@@ -50,7 +54,6 @@ const LOCALE_BOOT = { __html: LOCALE_BOOT_SCRIPT };
  */
 // biome-ignore lint/style/useNamingConvention: React's raw-HTML prop shape.
 const INSTALL_PROMPT_BOOT = { __html: INSTALL_PROMPT_BOOT_SCRIPT };
-const native = process.env.NEXT_PUBLIC_SUITE_TARGET === "native";
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   const app = (
     <Providers environment={suiteEnv()}>
@@ -66,6 +69,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       suppressHydrationWarning
       data-density="comfortable"
       data-theme="system"
+      data-phone={native ? "" : undefined}
     >
       <head>
         {/* biome-ignore lint/security/noDangerouslySetInnerHtml: a constant script from suite-i18n, no user input. */}

@@ -1,0 +1,36 @@
+# Made by @jeswr/concord-models from https://jeswr.org/ns/profiles/container-listing 0.1.0 and concord.json. Do not edit.
+@prefix sh: <http://www.w3.org/ns/shacl#>.
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#>.
+@prefix schema: <http://schema.org/>.
+
+<https://jeswr.org/ns/profiles/container-listing/shapes#ContainerShape> a sh:NodeShape;
+    sh:targetClass <http://www.w3.org/ns/ldp#Container>;
+    sh:property [
+  sh:name "contains";
+  sh:minCount 0;
+  sh:nodeKind sh:IRI;
+  sh:path <http://www.w3.org/ns/ldp#contains>
+].
+<https://jeswr.org/ns/profiles/container-listing/shapes#ResourceShape> a sh:NodeShape;
+    sh:targetClass <http://www.w3.org/ns/ldp#Resource>;
+    sh:property [
+  sh:name "format";
+  sh:minCount 0;
+  sh:path <http://purl.org/dc/terms/format>;
+  sh:datatype xsd:string
+], [
+  sh:name "modified";
+  sh:minCount 0;
+  sh:path <http://purl.org/dc/terms/modified>;
+  sh:datatype xsd:dateTime
+], [
+  sh:name "title";
+  sh:minCount 0;
+  sh:path <http://purl.org/dc/terms/title>;
+  sh:datatype xsd:string
+], [
+  sh:name "size";
+  sh:minCount 0;
+  sh:path <http://www.w3.org/ns/posix/stat#size>;
+  sh:datatype xsd:integer
+].

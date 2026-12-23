@@ -74,6 +74,9 @@ permissions, before the lossy roles projection. Its result is `{ private: true }
 `authenticated`, `agent` other than the owner, `group`, `origin/client-scoped`, or `unknown`),
 `modes` (lowercase access modes), and `reason` (`non-owner`, `unknown`, `unrepresentable`,
 `unsupported-model`, `not-storage-root`, or `undecided`, which only `checkOwnerOnlyAuto` returns). No policy text, principal identifiers or error messages are returned.
+`forNewMember: true` judges what a resource created directly in the container `url` would inherit, leaving out
+rules for the container alone (a public root listing, for example). Control over the container alone still counts, since
+its holder can change what is passed on, and CSS-dialect ACP answers `unknown`. `checkOwnerOnlyAuto` does not take it. Check the resource itself once it exists.
 The only allowed owner is the exact supplied WebID; listing another owner is non-owner access.
 An optional `signal` goes on every HEAD and access-document read; once it aborts the check
 rejects with its reason, even if a request ignores it. Without one the walk is bounded in count
