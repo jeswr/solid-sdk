@@ -1,0 +1,475 @@
+@prefix dcterms: <http://purl.org/dc/terms/> .
+@prefix ev: <https://jeswr.org/ns/events#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix schema: <https://schema.org/> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+@prefix vann: <http://purl.org/vocab/vann/> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+#################################################################
+### Ontology
+#################################################################
+
+<https://jeswr.org/ns/events> a owl:Ontology ;
+    owl:versionIRI <https://jeswr.org/ns/events/0.1.0> ;
+    owl:versionInfo "0.1.0" ;
+    dcterms:title "Event invitations"@en ;
+    dcterms:description "Events a person invites others to from their Solid pod: the event, its guest list and each guest’s reply."@en ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:bibliographicCitation "Event invitations. Version 0.1.0. https://jeswr.org/ns/events" ;
+    dcterms:issued "2026-12-23"^^xsd:date ;
+    dcterms:license <https://creativecommons.org/licenses/by/4.0/> ;
+    dcterms:modified "2026-12-23"^^xsd:date ;
+    vann:preferredNamespacePrefix "ev" ;
+    vann:preferredNamespaceUri "https://jeswr.org/ns/events#"^^xsd:anyURI .
+
+#################################################################
+### Classes
+#################################################################
+
+skos:Concept a owl:Class .
+
+skos:ConceptScheme a owl:Class .
+
+schema:Event a owl:Class ;
+    rdfs:label "Event"@en ;
+    rdfs:subClassOf [ a owl:Restriction ;
+            owl:onProperty schema:eventStatus ;
+            owl:allValuesFrom [ a owl:Class ;
+                    owl:intersectionOf (
+                            skos:Concept
+                            [ a owl:Restriction ;
+                                owl:onProperty skos:inScheme ;
+                                owl:hasValue ev:EventStatusList ]
+                        ) ] ] ,
+        [ a owl:Restriction ;
+            owl:onProperty ev:guestListVisible ;
+            owl:allValuesFrom xsd:boolean ] ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:created ;
+            owl:allValuesFrom xsd:dateTime ] ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:modified ;
+            owl:allValuesFrom xsd:dateTime ] ,
+        [ a owl:Restriction ;
+            owl:onProperty ev:rsvpDeadline ;
+            owl:allValuesFrom xsd:dateTime ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:endDate ;
+            owl:allValuesFrom xsd:dateTime ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:startDate ;
+            owl:allValuesFrom xsd:dateTime ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:address ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:description ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:location ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:image ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:organizer ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:url ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:maximumAttendeeCapacity ;
+            owl:allValuesFrom ev:MaximumAttendeeCapacityRange ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:name ;
+            owl:allValuesFrom ev:NonBlankText ] ,
+        [ a owl:Restriction ;
+            owl:onProperty ev:publication ;
+            owl:allValuesFrom ev:PublicationValue ] ,
+        [ a owl:Restriction ;
+            owl:onProperty ev:visibility ;
+            owl:allValuesFrom ev:VisibilityValue ] ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:created ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:modified ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty ev:guestListVisible ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty ev:publication ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty ev:visibility ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:eventStatus ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:name ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:organizer ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:startDate ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty ev:rsvpDeadline ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:address ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:description ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:endDate ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:image ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:location ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:maximumAttendeeCapacity ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:url ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] .
+
+schema:InviteAction a owl:Class ;
+    rdfs:label "Invitation"@en ;
+    rdfs:subClassOf [ a owl:Restriction ;
+            owl:onProperty schema:startTime ;
+            owl:allValuesFrom xsd:dateTime ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:object ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:recipient ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:name ;
+            owl:allValuesFrom ev:NonBlankText ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:object ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:startTime ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:name ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:recipient ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] .
+
+schema:RsvpAction a owl:Class ;
+    rdfs:label "Reply"@en ;
+    rdfs:subClassOf [ a owl:Restriction ;
+            owl:onProperty schema:rsvpResponse ;
+            owl:allValuesFrom [ a owl:Class ;
+                    owl:intersectionOf (
+                            skos:Concept
+                            [ a owl:Restriction ;
+                                owl:onProperty skos:inScheme ;
+                                owl:hasValue ev:RsvpResponseList ]
+                        ) ] ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:startTime ;
+            owl:allValuesFrom xsd:dateTime ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:comment ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:agent ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:object ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:additionalNumberOfGuests ;
+            owl:allValuesFrom ev:AdditionalNumberOfGuestsRange ] ,
+        [ a owl:Restriction ;
+            owl:onProperty ev:guestKey ;
+            owl:allValuesFrom ev:NonBlankText ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:name ;
+            owl:allValuesFrom ev:NonBlankText ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:additionalNumberOfGuests ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:object ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:rsvpResponse ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:startTime ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty ev:guestKey ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:agent ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:comment ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:name ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] .
+
+#################################################################
+### Object properties
+#################################################################
+
+skos:broader a owl:ObjectProperty .
+
+skos:inScheme a owl:ObjectProperty .
+
+skos:topConceptOf a owl:ObjectProperty .
+
+schema:agent a owl:ObjectProperty ;
+    rdfs:label "agent"@en .
+
+schema:eventStatus a owl:ObjectProperty ;
+    rdfs:label "event status"@en .
+
+schema:image a owl:ObjectProperty ;
+    rdfs:label "image"@en .
+
+schema:object a owl:ObjectProperty ;
+    rdfs:label "object"@en .
+
+schema:organizer a owl:ObjectProperty ;
+    rdfs:label "organizer"@en .
+
+schema:recipient a owl:ObjectProperty ;
+    rdfs:label "recipient"@en .
+
+schema:rsvpResponse a owl:ObjectProperty ;
+    rdfs:label "answer"@en .
+
+schema:url a owl:ObjectProperty ;
+    rdfs:label "url"@en .
+
+#################################################################
+### Datatype properties
+#################################################################
+
+dcterms:created a owl:DatatypeProperty ;
+    rdfs:label "created"@en .
+
+dcterms:modified a owl:DatatypeProperty ;
+    rdfs:label "modified"@en .
+
+skos:notation a owl:DatatypeProperty .
+
+ev:guestKey a owl:DatatypeProperty ;
+    rdfs:label "guest key"@en ;
+    skos:definition "A hash that identifies a guest who has no WebID, so that their replies can be matched up."@en ;
+    rdfs:domain schema:RsvpAction ;
+    rdfs:range ev:NonBlankText ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/events> ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:provenance "event-invitations#1" .
+
+ev:guestListVisible a owl:DatatypeProperty ;
+    rdfs:label "guest list visible"@en ;
+    skos:definition "Whether guests can see who else is invited."@en ;
+    rdfs:domain schema:Event ;
+    rdfs:range xsd:boolean ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/events> ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:provenance "event-invitations#1" .
+
+ev:publication a owl:DatatypeProperty ;
+    rdfs:label "publication"@en ;
+    skos:definition "Whether the event is still a draft or its invitation has been sent out."@en ;
+    rdfs:domain schema:Event ;
+    rdfs:range ev:PublicationValue ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/events> ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:provenance "event-invitations#1" .
+
+ev:rsvpDeadline a owl:DatatypeProperty ;
+    rdfs:label "reply deadline"@en ;
+    skos:definition "When guests need to reply by."@en ;
+    rdfs:domain schema:Event ;
+    rdfs:range xsd:dateTime ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/events> ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:provenance "event-invitations#1" .
+
+ev:visibility a owl:DatatypeProperty ;
+    rdfs:label "visibility"@en ;
+    skos:definition "Who can open the invitation: only the people invited, or anyone with the link."@en ;
+    rdfs:domain schema:Event ;
+    rdfs:range ev:VisibilityValue ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/events> ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:provenance "event-invitations#1" .
+
+schema:additionalNumberOfGuests a owl:DatatypeProperty ;
+    rdfs:label "additional number of guests"@en .
+
+schema:address a owl:DatatypeProperty ;
+    rdfs:label "address"@en .
+
+schema:comment a owl:DatatypeProperty ;
+    rdfs:label "comment"@en .
+
+schema:description a owl:DatatypeProperty ;
+    rdfs:label "description"@en .
+
+schema:endDate a owl:DatatypeProperty ;
+    rdfs:label "end date"@en .
+
+schema:location a owl:DatatypeProperty ;
+    rdfs:label "location"@en .
+
+schema:maximumAttendeeCapacity a owl:DatatypeProperty ;
+    rdfs:label "maximum attendee capacity"@en .
+
+schema:name a owl:DatatypeProperty ;
+    rdfs:label "name"@en .
+
+schema:startDate a owl:DatatypeProperty ;
+    rdfs:label "start date"@en .
+
+schema:startTime a owl:DatatypeProperty ;
+    rdfs:label "start time"@en .
+
+#################################################################
+### Annotation properties
+#################################################################
+
+dcterms:bibliographicCitation a owl:AnnotationProperty .
+
+dcterms:creator a owl:AnnotationProperty .
+
+dcterms:description a owl:AnnotationProperty .
+
+dcterms:issued a owl:AnnotationProperty .
+
+dcterms:license a owl:AnnotationProperty .
+
+dcterms:provenance a owl:AnnotationProperty .
+
+dcterms:title a owl:AnnotationProperty .
+
+vann:preferredNamespacePrefix a owl:AnnotationProperty .
+
+vann:preferredNamespaceUri a owl:AnnotationProperty .
+
+skos:definition a owl:AnnotationProperty .
+
+skos:prefLabel a owl:AnnotationProperty .
+
+#################################################################
+### Datatypes
+#################################################################
+
+ev:AdditionalNumberOfGuestsRange a rdfs:Datatype ;
+    rdfs:label "extra guests"@en ;
+    skos:definition "How many extra people a guest can bring."@en ;
+    owl:equivalentClass [ a rdfs:Datatype ;
+            owl:onDatatype xsd:integer ;
+            owl:withRestrictions ( [ xsd:minInclusive 0 ] [ xsd:maxInclusive 20 ] ) ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/events> ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:provenance "event-invitations#1" .
+
+ev:MaximumAttendeeCapacityRange a rdfs:Datatype ;
+    rdfs:label "event capacity"@en ;
+    skos:definition "How many people an event can hold."@en ;
+    owl:equivalentClass [ a rdfs:Datatype ;
+            owl:onDatatype xsd:integer ;
+            owl:withRestrictions ( [ xsd:minInclusive 0 ] [ xsd:maxInclusive 1000000 ] ) ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/events> ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:provenance "event-invitations#1" .
+
+ev:NonBlankText a rdfs:Datatype ;
+    rdfs:label "non-blank text"@en ;
+    skos:definition "Text with at least one visible character."@en ;
+    owl:equivalentClass [ a rdfs:Datatype ;
+            owl:onDatatype xsd:string ;
+            owl:withRestrictions ( [ xsd:pattern "[\\s\\S]*\\S[\\s\\S]*" ] ) ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/events> ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:provenance "event-invitations#1" .
+
+ev:PublicationValue a rdfs:Datatype ;
+    rdfs:label "invitation stage"@en ;
+    skos:definition "The stages an invitation goes through."@en ;
+    owl:equivalentClass [ a rdfs:Datatype ;
+            owl:oneOf ( "draft" "published" ) ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/events> ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:provenance "event-invitations#1" .
+
+ev:VisibilityValue a rdfs:Datatype ;
+    rdfs:label "invitation audience"@en ;
+    skos:definition "The audiences an invitation can have."@en ;
+    owl:equivalentClass [ a rdfs:Datatype ;
+            owl:oneOf ( "invitees" "link" ) ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/events> ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:provenance "event-invitations#1" .
+
+#################################################################
+### Individuals
+#################################################################
+
+ev:EventStatusList a owl:NamedIndividual , skos:ConceptScheme ;
+    skos:prefLabel "event statuses"@en ;
+    skos:definition "Whether an event is going ahead."@en ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/events> ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:provenance "event-invitations#1" .
+
+ev:RsvpResponseList a owl:NamedIndividual , skos:ConceptScheme ;
+    skos:prefLabel "guest replies"@en ;
+    skos:definition "The replies a guest can give."@en ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/events> ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:provenance "event-invitations#1" .
+
+schema:EventCancelled a owl:NamedIndividual , skos:Concept ;
+    skos:prefLabel "cancelled"@en ;
+    skos:inScheme ev:EventStatusList ;
+    skos:topConceptOf ev:EventStatusList .
+
+schema:EventPostponed a owl:NamedIndividual , skos:Concept ;
+    skos:prefLabel "postponed"@en ;
+    skos:inScheme ev:EventStatusList ;
+    skos:topConceptOf ev:EventStatusList .
+
+schema:EventScheduled a owl:NamedIndividual , skos:Concept ;
+    skos:prefLabel "scheduled"@en ;
+    skos:inScheme ev:EventStatusList ;
+    skos:topConceptOf ev:EventStatusList .
+
+schema:RsvpResponseMaybe a owl:NamedIndividual , skos:Concept ;
+    skos:prefLabel "maybe"@en ;
+    skos:inScheme ev:RsvpResponseList ;
+    skos:topConceptOf ev:RsvpResponseList .
+
+schema:RsvpResponseNo a owl:NamedIndividual , skos:Concept ;
+    skos:prefLabel "no"@en ;
+    skos:inScheme ev:RsvpResponseList ;
+    skos:topConceptOf ev:RsvpResponseList .
+
+schema:RsvpResponseYes a owl:NamedIndividual , skos:Concept ;
+    skos:prefLabel "yes"@en ;
+    skos:inScheme ev:RsvpResponseList ;
+    skos:topConceptOf ev:RsvpResponseList .

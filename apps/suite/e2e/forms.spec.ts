@@ -70,7 +70,9 @@ test("Forms demo: design, reorder by keyboard, preview, fill, responses, CSV and
   await page.getByRole("button", { name: "Save form", exact: true }).click();
   await expect(page.getByRole("status").filter({ hasText: /^Saved$/ })).toBeVisible();
   expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
-  await page.getByRole("button", { name: "Back to forms", exact: true }).click();
+  // The list and the designer share an address, so the sidebar's link has to close the designer.
+  await page.getByRole("link", { name: "All forms", exact: true }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Your forms" })).toBeVisible();
   await page.reload();
   const card = page.getByRole("article").filter({
     has: page.getByRole("heading", { name: "Fictional garden gathering", exact: true }),

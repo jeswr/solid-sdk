@@ -60,6 +60,7 @@
 }
 .agent-app .agent-status {
   display: grid;
+  justify-items: start;
   gap: var(--space-1);
 }
 .agent-app .agent-status small,

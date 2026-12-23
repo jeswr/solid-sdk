@@ -1,10 +1,12 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.1-Sol
 // Run all six configured viewport/theme projects with SUITE_E2E_PORT=3313.
+
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
 import { encodeRef } from "../../src/lib/refs";
 import { seedDemoSession } from "../demo-session";
+import { savedText } from "../demo-storage";
 
 test.beforeEach(({ page }) => seedDemoSession(page));
 
@@ -48,7 +50,7 @@ function bobCard(page: Page) {
 async function open(page: Page) {
   await page.goto("/permissions");
   await expect(
-    page.getByRole("heading", { level: 2, name: "Permissions", exact: true }),
+    page.getByRole("heading", { level: 1, name: "Permissions", exact: true }),
   ).toBeVisible();
   await expect(bobCard(page)).toBeVisible();
 }
@@ -57,32 +59,6 @@ async function accessible(page: Page) {
   expect(
     report.violations.filter((v) => v.impact === "serious" || v.impact === "critical"),
   ).toEqual([]);
-}
-// Inspect the same durable demo pod used by the page, rather than issuing a real HTTP GET.
-async function podDocument(page: Page, url: string) {
-  return page.evaluate(
-    async ({ root, url }) => {
-      const db = await new Promise<IDBDatabase>((resolve, reject) => {
-        const request = indexedDB.open("solid-suite-demo", 1);
-        request.onsuccess = () => resolve(request.result);
-        request.onerror = () => reject(request.error);
-      });
-      try {
-        const stored = await new Promise<{
-          snapshot: { resources: [string, { body: Uint8Array }][] };
-        }>((resolve, reject) => {
-          const request = db.transaction("pods").objectStore("pods").get(root);
-          request.onsuccess = () => resolve(request.result);
-          request.onerror = () => reject(request.error);
-        });
-        const resource = stored.snapshot.resources.find(([id]) => id === url)?.[1];
-        return resource ? new TextDecoder().decode(resource.body) : null;
-      } finally {
-        db.close();
-      }
-    },
-    { root: ROOT, url },
-  );
 }
 
 test("People: keyboard toggle, inherited confirmation, saved policy and Undo; Make private", async ({
@@ -125,9 +101,9 @@ test("People: keyboard toggle, inherited confirmation, saved policy and Undo; Ma
   await expect(toggle).toBeFocused();
   await expect(toggle).not.toBeChecked();
   await expect(bob.getByRole("status")).toContainText("Bob Meadow will lose access to your Files");
-  await expect.poll(() => podDocument(page, `${ROOT}drive/Work/.acl`)).not.toContain(BOB);
+  await expect.poll(() => savedText(page, `${ROOT}drive/Work/.acl`)).not.toContain(BOB);
   await expect
-    .poll(() => podDocument(page, `${ROOT}drive/Work/.acl`))
+    .poll(() => savedText(page, `${ROOT}drive/Work/.acl`))
     .toContain(`${ROOT}profile/card#me`);
   await accessible(page);
   await bob.getByRole("button", { name: "Undo", exact: true }).focus();
@@ -135,7 +111,7 @@ test("People: keyboard toggle, inherited confirmation, saved policy and Undo; Ma
   await expect(toggle).toBeChecked();
   // Undo removes its own button; focus stays on the line's switch, not the page body.
   await expect(toggle).toBeFocused();
-  await expect.poll(() => podDocument(page, `${ROOT}drive/Work/.acl`)).toContain(BOB);
+  await expect.poll(() => savedText(page, `${ROOT}drive/Work/.acl`)).toContain(BOB);
   await header.press("Space");
   await expect(header).toHaveAttribute("aria-expanded", "false");
   await page.keyboard.press("Space");
@@ -153,7 +129,7 @@ test("People: keyboard toggle, inherited confirmation, saved policy and Undo; Ma
   await expect(publicCard).toHaveCount(0);
   await expect(card(page, "Anyone signed in")).toHaveCount(0);
   await expect
-    .poll(() => podDocument(page, `${ROOT}drive/Photos/sunset.png.acl`))
+    .poll(() => savedText(page, `${ROOT}drive/Photos/sunset.png.acl`))
     .not.toContain("http://xmlns.com/foaf/0.1/Agent");
   await accessible(page);
 });
@@ -208,7 +184,7 @@ test("Revoke all and r shortcut list data types and remove all former lines", as
   await expect(confirm).toBeVisible();
   await confirm.getByRole("button", { name: "Remove access", exact: true }).click();
   await expect(bob).toHaveCount(0);
-  await expect.poll(() => podDocument(page, `${ROOT}drive/Work/.acl`)).not.toContain(BOB);
+  await expect.poll(() => savedText(page, `${ROOT}drive/Work/.acl`)).not.toContain(BOB);
   await expect(
     page.locator("[data-sonner-toast]").filter({ hasText: "Bob Meadow no longer has access" }),
   ).toBeVisible();
@@ -225,7 +201,7 @@ test("row names deep-link to person and pseudo-agent detail; unknown accounts ar
   await bobCard(page).getByRole("link", { name: "Bob Meadow", exact: true }).click();
   await expect(page).toHaveURL(`/permissions/a/${encodeRef(BOB)}`);
   await expect(
-    page.getByRole("heading", { level: 2, name: "Bob Meadow", exact: true }),
+    page.getByRole("heading", { level: 1, name: "Bob Meadow", exact: true }),
   ).toBeVisible();
   await expect(page.getByText("Account ID", { exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Copy Account ID", exact: true })).toBeVisible();
@@ -235,7 +211,7 @@ test("row names deep-link to person and pseudo-agent detail; unknown accounts ar
   await accessible(page);
   await page.goto("/permissions/a/public");
   await expect(
-    page.getByRole("heading", { level: 2, name: "Anyone with the link", exact: true }),
+    page.getByRole("heading", { level: 1, name: "Anyone with the link", exact: true }),
   ).toBeVisible();
   await expect(page.getByRole("button", { name: "Make private", exact: true })).toBeVisible();
   await accessible(page);
@@ -256,7 +232,7 @@ test("an origin-only app is named by its host and its origin is never fetched", 
   });
   await page.goto(`/permissions/a/${encodeRef(APP)}`);
   await expect(
-    page.getByRole("heading", { level: 2, name: "maracoach.example", exact: true }),
+    page.getByRole("heading", { level: 1, name: "maracoach.example", exact: true }),
   ).toBeVisible();
   await expect(
     page.getByText("This app hasn't provided any details.", { exact: true }),

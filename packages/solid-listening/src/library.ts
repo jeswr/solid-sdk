@@ -3,8 +3,8 @@
 /**
  * The Suite Music library model: a thin facade over the generated flat entities
  * `LibraryTrack`, `LibraryArtist`, `LibraryAlbum`, `LibraryPlaylist` and `Listen`, plus
- * the composite's `playedAt` node view for play instants. The shapes (codegen/
- * media.shapes.ttl, "Suite Music library profile") describe exactly what the app writes,
+ * the composite's `playedAt` node view for play instants. The model (see the
+ * README, "Suite Music library") describes exactly what the app writes,
  * under the jeswr.org sector namespace it has always used.
  *
  * Two policies the generator cannot express live here:

@@ -16,7 +16,11 @@ for (const width of [375, 768, 1280]) {
       await expect(
         page.getByRole("button", { name: "Open A greener neighbourhood", exact: true }),
       ).toBeVisible();
-      await page.getByRole("button", { name: "From Markdown", exact: true }).last().click();
+      await page
+        .getByRole("button", { name: "From Markdown", exact: true })
+        .filter({ visible: true })
+        .first()
+        .click();
       const dialog = page.getByRole("dialog", { name: "Create from Markdown" });
       await dialog
         .getByLabel("Markdown", { exact: true })
@@ -103,4 +107,15 @@ test("presenter view syncs notes and navigation between windows", async ({ page,
   await presenter.getByRole("button", { name: "End presentation", exact: true }).click();
   await expect(presenter.getByText("Presentation ended", { exact: true })).toBeVisible();
   await presenter.close();
+});
+
+test("New presentation actions stay in reach when the sidebar is closed", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto("/slides");
+  const markdown = page
+    .getByRole("button", { name: "From Markdown", exact: true })
+    .filter({ visible: true });
+  await expect(markdown).toHaveCount(1);
+  await page.getByRole("button", { name: "Toggle sidebar" }).click();
+  await expect(markdown).toHaveCount(1);
 });

@@ -134,7 +134,7 @@ it.each(
     await settled();
     expect(app.host.querySelectorAll("h1")).toHaveLength(1);
     const state = Array.from(app.host.querySelectorAll(".suite-async-state")).find(
-      (node) => node.querySelector("h3")?.textContent === heading,
+      (node) => node.querySelector("h2")?.textContent === heading,
     );
     expect(state).toBeDefined();
     expect(

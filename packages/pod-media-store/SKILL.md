@@ -86,7 +86,8 @@ Rules that must survive any change:
   `Blob` is immutable. A storage 413 is `too-large` / `payload-too-large`, a 507 `insufficient-storage`.
 - `exposureFromOwnerOnly` rethrows a throwing or rejecting check (a failed probe, never overridable); only a
   completed "cannot tell" is `unknown`. Discovery cannot tell public-index from private-index registrations:
-  the exposure probe of the discovered container is the control. `sweepOrphans` selects by hash name, not type.
+  the exposure probe of the discovered container is the control. Before a library exists the probe is asked about
+  the root with `{ forNewMember: true }`: pass that third argument on to `checkOwnerOnly`. `sweepOrphans` selects by hash name, not type.
 - `.spz` accepts any gzip or `NGSP`-prefixed bytes as opaque data; the store never inflates it, a consumer must.
 - The default sniffer never returns SVG, HTML or XML types and refuses bytes carrying markup in the first 512
   bytes; MP3 needs an ID3v2 header or two consecutive valid frames. PLY needs `ply` + newline and a `format`

@@ -95,7 +95,7 @@
   gap: 0.75rem;
   min-width: 0;
 }
-.pub-site-card h3 button {
+.pub-site-card h2 button {
   padding: 0;
   text-align: left;
   white-space: normal;
@@ -178,7 +178,7 @@
   flex-wrap: wrap;
   margin: 2rem 0 1rem;
 }
-.pub-list-header h3 {
+.pub-list-header h2 {
   font-size: 1rem;
   font-weight: 650;
 }
@@ -312,7 +312,7 @@
   font-size: 0.8rem;
   color: var(--foreground-muted);
 }
-.pub-preview-heading h3 {
+.pub-preview-heading h2 {
   font-weight: 600;
   color: var(--foreground);
 }

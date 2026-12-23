@@ -250,7 +250,7 @@ export function PageEditor({
         </div>
         <div className="pub-preview">
           <div className="pub-preview-heading">
-            <h3>Live preview</h3>
+            <h2>Live preview</h2>
             <span>Same HTML as your public page</span>
           </div>
           {rendered ? (

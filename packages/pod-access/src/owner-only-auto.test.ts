@@ -1090,6 +1090,26 @@ describe("checkAudienceWithin", () => {
     expect(await compare(source, destination)).toEqual(expected);
   });
 
+  test("a rule for the root alone says nothing about who can read a note below it", async () => {
+    const links = Object.fromEntries([FILE, FOLDER, ROOT, Docs].map((url) => [url, aclLink(url)]));
+    // Anyone may list the root and even change its rules, but the note passes to its owner only.
+    const rootRules =
+      wac(ROOT, Public, "acl:Read, acl:Control") + wac(ROOT, undefined, undefined, "acl:default");
+    const { storage } = pod({
+      links,
+      docs: { [`${ROOT}.acl`]: rootRules, [`${Docs}.acl`]: docsOwner + forDocs(Public) },
+    });
+    expect(
+      await checkAudienceWithin({
+        storage,
+        source: FILE,
+        destination: Docs,
+        ownerWebId: OWNER,
+        acpDialect: "detect",
+      }),
+    ).toEqual(wider);
+  });
+
   test.each([
     [
       "another person",

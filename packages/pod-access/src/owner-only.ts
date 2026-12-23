@@ -47,6 +47,19 @@ export interface OwnerOnlyOptions extends Pick<AccessClientOptions, "storage" | 
    */
   accessModel?: "wac" | "acp" | undefined;
   /**
+   * Judge what a resource created directly in the container `url` would inherit, instead of
+   * `url` itself: rules that apply to the container alone (WAC `acl:accessTo` without
+   * `acl:default`, ACP `acp:accessControl`) are left out. Many servers make a new pod's root
+   * listing public this way while everything made inside it stays private. `private: true` then
+   * says nothing about `url` or anything already in it, and a server may hold an access document
+   * for the new resource, so check the resource itself once it exists and before filling it.
+   * Control over the container alone does count, because its holder can change what is passed on.
+   * With the CSS ACP dialect the answer is `unknown`.
+   * Under reactive authentication a public container's own HEAD shows only the anonymous view, so
+   * here WAC-Allow on the access document that decides is accepted as WAC evidence too.
+   */
+  forNewMember?: boolean | undefined;
+  /**
    * Cancels the walk: every HEAD and access-document read carries it, and once it aborts the
    * check rejects with its reason, even when a request ignores it. Without a signal the walk is
    * bounded in count (64 resources, 1 MiB per access document) but not in time.
@@ -255,6 +268,7 @@ async function inspect(
   acpDialect: "css" | "ess" | undefined,
   explicitModel: boolean,
   audience?: Audience,
+  forNewMember = false,
 ): Promise<Inspection> {
   const { storage, url, ownerWebId, sweep } = options;
   const evaluated: string[] = [];
@@ -291,6 +305,10 @@ async function inspect(
       if (current === url) {
         container = head.kind === "container";
         evidence = hasWacEvidence(head);
+        // CSS gives a new resource no ACR, which this check never judges, so nothing can vouch
+        // for what one would inherit there.
+        if (forNewMember && (!container || (model === "acp" && acpDialect === "css")))
+          return done(refused("unknown"));
       }
       const found = locate(head, storage, root);
       if ("problem" in found) return done(refused("unknown"));
@@ -312,6 +330,7 @@ async function inspect(
       }
       const { endpoint } = found;
       evaluated.push(endpoint);
+      if (forNewMember) evidence ||= hasWacEvidence(document.head);
       const dataset = document.dataset;
       if (!dataset.size) return done(refused("unknown"));
       assertAgrees(dataset, found.acpLink, model, acpDialect, explicitModel);
@@ -323,20 +342,21 @@ async function inspect(
       }
       if (!parsed.grants.length) return done(refused("unrepresentable"));
       if (
-        model === "wac" &&
-        current !== url &&
+        (forNewMember ? current === url || model === "wac" : model === "wac" && current !== url) &&
         !parsed.grants.some((grant) => grant.appliesTo !== "resource")
       )
         return done(refused("unknown"));
       for (const grant of parsed.grants) {
-        if (
-          !grant.modes.size ||
-          (current !== url && grant.appliesTo === "resource") ||
-          (current === url && !container && grant.appliesTo === "members")
-        )
+        // Of a rule for a container alone, only Control reaches what is made inside: its holder
+        // can rewrite what is passed on, but does not hold the rule's other modes there.
+        const above = (current !== url || forNewMember) && grant.appliesTo === "resource";
+        const modes = above
+          ? new Set([...grant.modes].filter((m) => m === "control"))
+          : grant.modes;
+        if (!modes.size || (current === url && !container && grant.appliesTo === "members"))
           continue;
-        if (!(audience?.own && current === url && grant.appliesTo === "members"))
-          audience?.grants.push(grant);
+        if (!(audience?.own && (above || (current === url && grant.appliesTo === "members"))))
+          audience?.grants.push({ ...grant, modes });
         // Exclusions and denials cannot make a potentially non-owner grant private here.
         // Requiring the exact supplied identity is the only accepted owner restriction.
         for (const clause of grant.who.length ? grant.who : [[]]) {
@@ -345,7 +365,7 @@ async function inspect(
           const subject = subjectKind(clause);
           reasons.push({
             subject,
-            modes: [...grant.modes],
+            modes: [...modes],
             reason: subject === "unknown" ? "unknown" : "non-owner",
           });
         }
@@ -388,7 +408,8 @@ async function inspect(
  *
  * WAC inheritance: a resource's own ACL decides when it exists (a revalidated 404 means
  * absent); otherwise the nearest ancestor ACL decides and only its `acl:default` rules apply,
- * its `acl:accessTo`-only rules being ignored. ACP evaluates the resource's own ACR and then
+ * its `acl:accessTo`-only rules being ignored unless they give Control, whose holder could
+ * change the defaults. ACP evaluates the resource's own ACR and then
  * every ancestor's member policies up to a `pim:Storage` root.
  */
 export async function checkOwnerOnly(options: OwnerOnlyOptions): Promise<OwnerOnlyResult> {
@@ -417,6 +438,8 @@ export async function checkOwnerOnly(options: OwnerOnlyOptions): Promise<OwnerOn
         model,
         acpDialect,
         options.accessModel !== undefined,
+        undefined,
+        options.forNewMember,
       ),
     )
   ).result;

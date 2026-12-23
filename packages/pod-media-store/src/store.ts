@@ -479,14 +479,16 @@ export async function openMediaStore<T, I>(
   /**
    * Whether a missing library may be created: only under a storage root that probes `private`
    * (or `unknown` with `allowUnknownExposureFor(root)` true). `null` means yes; otherwise the
-   * root's state that forbids it. A new container inherits its parent's access, so creating one
-   * under an exposed or unprobeable root is itself a write the store must not make.
+   * root's state that forbids it. The probe is told that the question is about a new member, so it
+   * may answer for the access a container made there would inherit rather than for the root's own
+   * listing. Creating one that would inherit exposure, or whose access cannot be told, is itself a
+   * write the store must not make.
    */
   async function creationBlock(
     signal: AbortSignal | undefined,
   ): Promise<ExposureState | "failed" | null> {
     const root = storage.root;
-    const state = await exposureOf(root, signal);
+    const state = await exposureOf(root, signal, { forNewMember: true });
     const allowed =
       state === "private" || (state === "unknown" && (await unknownAllowed(root, signal)));
     return allowed ? null : state;
@@ -1904,11 +1906,13 @@ export async function openMediaStore<T, I>(
       library !== null &&
       (lws ? memberShard.has(url) || verifiedShards.has(url) : isInsideLibrary(library, url)),
     checkExposure: (signal) =>
-      run(signal, async () =>
-        exposureOf(library ?? (await discover(signal)) ?? storage.root, signal).then((state) =>
-          state === "failed" ? "unknown" : state,
-        ),
-      ),
+      run(signal, async () => {
+        const known = library ?? (await discover(signal));
+        const state = await (known === null
+          ? exposureOf(storage.root, signal, { forNewMember: true })
+          : exposureOf(known, signal));
+        return state === "failed" ? "unknown" : state;
+      }),
     ensureLibrary: (options) => run(options?.signal, () => ensure(options?.signal)),
     put: (input) => run(input?.signal, () => put(input)),
     listShards: (opts) => run(opts?.signal, () => listShards(opts?.signal)),

@@ -398,6 +398,7 @@ it("does not repeat Chat's app heading on the empty shell page", async () => {
   expect([...view.host.querySelectorAll("main h1, main h2")].map((el) => el.textContent)).toEqual([
     "Chat",
     "Conversations",
+    "No conversations yet",
   ]);
 });
 

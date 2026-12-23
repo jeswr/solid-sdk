@@ -105,13 +105,15 @@ export function SheetsList() {
   return (
     <AppFrame app="sheets" flush sidebar={<SheetsSidebar />}>
       <section className="sht-list" aria-labelledby="sht-list-title">
-        <h1 id="sht-list-title">All spreadsheets</h1>
-        <TemplateLauncher app="sheets" />
+        <div className="sht-list-heading">
+          <h1 id="sht-list-title">All spreadsheets</h1>
+          <TemplateLauncher app="sheets" />
+        </div>
         <div className="sht-list-search">
-          <label htmlFor="sht-search">Search spreadsheets</label>
           <Input
-            id="sht-search"
             type="search"
+            aria-label="Search spreadsheets"
+            placeholder="Search spreadsheets"
             value={query}
             onChange={(event) => setQuery(event.target.value)}
           />

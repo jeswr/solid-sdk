@@ -1,0 +1,272 @@
+@prefix dcterms: <http://purl.org/dc/terms/> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix sdo: <http://schema.org/> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+@prefix vann: <http://purl.org/vocab/vann/> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+#################################################################
+### Ontology
+#################################################################
+
+<https://jeswr.org/ns/profiles/mail> a owl:Ontology ;
+    owl:versionIRI <https://jeswr.org/ns/profiles/mail/0.1.0> ;
+    owl:versionInfo "0.1.0" ;
+    dcterms:title "Mailbox"@en ;
+    dcterms:description "Email kept in a person’s Solid pod: messages, the conversations and folders they belong to, and their attachments. The terms come from schema.org, SIOC and Dublin Core. This says which of them a file that follows this profile has, and in what form. Its rules are meant only for files that follow this profile, so do not use it to reason over other data."@en ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:bibliographicCitation "Mailbox. Version 0.1.0. https://jeswr.org/ns/profiles/mail" ;
+    dcterms:issued "2026-12-23"^^xsd:date ;
+    dcterms:license <https://creativecommons.org/licenses/by/4.0/> ;
+    dcterms:modified "2026-12-23"^^xsd:date ;
+    vann:preferredNamespacePrefix "mail" ;
+    vann:preferredNamespaceUri "https://jeswr.org/ns/profiles/mail#"^^xsd:anyURI .
+
+#################################################################
+### Classes
+#################################################################
+
+sdo:Collection a owl:Class ;
+    rdfs:label "Collection"@en ;
+    rdfs:subClassOf [ a owl:Restriction ;
+            owl:onProperty dcterms:modified ;
+            owl:allValuesFrom xsd:dateTime ] ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:title ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:hasPart ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:modified ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:title ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] .
+
+sdo:Conversation a owl:Class ;
+    rdfs:label "Conversation"@en ;
+    rdfs:subClassOf [ a owl:Restriction ;
+            owl:onProperty dcterms:created ;
+            owl:allValuesFrom xsd:dateTime ] ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:modified ;
+            owl:allValuesFrom xsd:dateTime ] ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:title ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:hasPart ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:created ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:modified ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:title ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] .
+
+sdo:EmailMessage a owl:Class ;
+    rdfs:label "Email message"@en ;
+    rdfs:subClassOf [ a owl:Restriction ;
+            owl:onProperty sdo:dateRead ;
+            owl:allValuesFrom xsd:dateTime ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:dateReceived ;
+            owl:allValuesFrom xsd:dateTime ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:dateSent ;
+            owl:allValuesFrom xsd:dateTime ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:articleBody ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:headline ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:identifier ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:text ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <http://rdfs.org/sioc/ns#has_container> ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:bccRecipient ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:ccRecipient ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:encoding ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:isPartOf ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:messageAttachment ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:replyToUrl ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:sender ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:toRecipient ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:articleBody ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:dateRead ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:dateReceived ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:dateSent ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:encoding ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:headline ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:identifier ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:isPartOf ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:replyToUrl ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:sender ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:text ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] .
+
+sdo:MediaObject a owl:Class ;
+    rdfs:label "Media object"@en ;
+    rdfs:subClassOf [ a owl:Restriction ;
+            owl:onProperty sdo:contentSize ;
+            owl:allValuesFrom xsd:integer ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:encodingFormat ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:name ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:contentSize ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:encodingFormat ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:name ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] .
+
+#################################################################
+### Object properties
+#################################################################
+
+<http://rdfs.org/sioc/ns#has_container> a owl:ObjectProperty ;
+    rdfs:label "has container"@en .
+
+sdo:bccRecipient a owl:ObjectProperty ;
+    rdfs:label "BCC recipient"@en .
+
+sdo:ccRecipient a owl:ObjectProperty ;
+    rdfs:label "CC recipient"@en .
+
+sdo:encoding a owl:ObjectProperty ;
+    rdfs:label "encoding"@en .
+
+sdo:hasPart a owl:ObjectProperty ;
+    rdfs:label "has part"@en .
+
+sdo:isPartOf a owl:ObjectProperty ;
+    rdfs:label "is part of"@en .
+
+sdo:messageAttachment a owl:ObjectProperty ;
+    rdfs:label "message attachment"@en .
+
+sdo:replyToUrl a owl:ObjectProperty ;
+    rdfs:label "reply to URL"@en .
+
+sdo:sender a owl:ObjectProperty ;
+    rdfs:label "sender"@en .
+
+sdo:toRecipient a owl:ObjectProperty ;
+    rdfs:label "to recipient"@en .
+
+#################################################################
+### Datatype properties
+#################################################################
+
+dcterms:created a owl:DatatypeProperty ;
+    rdfs:label "created"@en .
+
+dcterms:modified a owl:DatatypeProperty ;
+    rdfs:label "modified"@en .
+
+dcterms:title a owl:DatatypeProperty ;
+    rdfs:label "title"@en .
+
+sdo:articleBody a owl:DatatypeProperty ;
+    rdfs:label "article body"@en .
+
+sdo:contentSize a owl:DatatypeProperty ;
+    rdfs:label "content size"@en .
+
+sdo:dateRead a owl:DatatypeProperty ;
+    rdfs:label "date read"@en .
+
+sdo:dateReceived a owl:DatatypeProperty ;
+    rdfs:label "date received"@en .
+
+sdo:dateSent a owl:DatatypeProperty ;
+    rdfs:label "date sent"@en .
+
+sdo:encodingFormat a owl:DatatypeProperty ;
+    rdfs:label "encoding format"@en .
+
+sdo:headline a owl:DatatypeProperty ;
+    rdfs:label "headline"@en .
+
+sdo:identifier a owl:DatatypeProperty ;
+    rdfs:label "identifier"@en .
+
+sdo:name a owl:DatatypeProperty ;
+    rdfs:label "name"@en .
+
+sdo:text a owl:DatatypeProperty ;
+    rdfs:label "text"@en .
+
+#################################################################
+### Annotation properties
+#################################################################
+
+dcterms:bibliographicCitation a owl:AnnotationProperty .
+
+dcterms:creator a owl:AnnotationProperty .
+
+dcterms:description a owl:AnnotationProperty .
+
+dcterms:issued a owl:AnnotationProperty .
+
+dcterms:license a owl:AnnotationProperty .
+
+vann:preferredNamespacePrefix a owl:AnnotationProperty .
+
+vann:preferredNamespaceUri a owl:AnnotationProperty .
+
+skos:definition a owl:AnnotationProperty .
