@@ -58,7 +58,8 @@ Decoded From/To/Cc display names are retained as typed address metadata, and att
 metadata includes the decoded byte size.
 Generated identifiers use reversible tilde escaping, avoiding encoded path delimiters while
 retaining original Message-IDs and folder titles as metadata. System folders use reserved
-`folders/system:<id>.ttl` documents (for example `system:inbox`); custom label keys retain their
+`folders/system%3A<id>.ttl` documents (the colon is percent-encoded because Community Solid
+Server refuses a literal one; mail stored under the older `system:` spelling still opens); custom label keys retain their
 case and escape colons, so even a custom `system:inbox` label stays distinct. Archive and star
 mutations use the same reserved system documents.
 `sendDemoDraft` conditionally turns an app draft into a Sent message, stamps its send date,

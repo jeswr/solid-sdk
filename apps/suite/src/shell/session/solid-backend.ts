@@ -502,6 +502,9 @@ export class SolidBackend implements SessionBackend {
           : new URL("/.well-known/solid-client-id.jsonld", location.origin).href,
       redirectUri: this.#redirectUri,
       allowInsecureLoopback: this.#insecure,
+      // Pod roots are publicly readable on Community Solid Server, so waiting for a 401 would read
+      // the owner's own pod as a visitor's and report it as read-only.
+      preemptive: true,
       // The scheme callback is accepted only with pod-auth's explicit native opt-in.
       ...(this.#native ? { nativeRedirect: true as const } : {}),
       // CSS's standard subscription service is outside the pod folder. Pin its path in

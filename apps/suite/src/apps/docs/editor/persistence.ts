@@ -143,6 +143,8 @@ export class DocumentPersistence {
   private reconnecting: { run: Promise<void>; started: number } | undefined;
   private stopped = false;
   private opened = false;
+  /** The address this document was opened by; it may be in the pod of whoever shared it. */
+  private address: string | undefined;
   private needsFullState = false;
   private providerError: Error | undefined;
   private updates = 0;
@@ -168,6 +170,7 @@ export class DocumentPersistence {
       podRoot: session.storageUrl,
       webId: session.webId,
       fetchImpl: keepaliveFetch,
+      opened: () => this.address,
     });
     this.trackUpdates();
   }
@@ -756,12 +759,16 @@ export class DocumentPersistence {
   }
   async open(url?: string, recover = false): Promise<void> {
     this.assertActive();
+    this.address = url;
     // Snapshot repair would write to the original. If access has dropped,
     // inspect the account's mirror and offer recovery to a separate document.
     const repairTarget = recover && url ? await this.store.read(url) : undefined;
     this.assertActive();
     if (recover && url && !repairTarget) throw new Error("not-found");
-    if (repairTarget?.readOnly) recover = false;
+    // Repair adds a folder beside the log, which only the document's owner can be sure to keep
+    // private; a guest reopens the shared copy instead.
+    if (repairTarget && (repairTarget.readOnly || !url?.startsWith(this.session.storageUrl)))
+      recover = false;
     let pending: unknown;
     let cached: { webId: string; document: StoredDocument } | undefined;
     if (!recover || !url) {
@@ -942,7 +949,7 @@ export class DocumentPersistence {
         !url.startsWith(this.store.legacyContainer)
       ) {
         try {
-          this.services = await documentServices(this.session, this.capabilities);
+          this.services = await documentServices(this.session, this.capabilities, this.address);
         } catch {
           // Capability discovery is optional for a read-only snapshot.
         }
@@ -1174,7 +1181,7 @@ export class DocumentPersistence {
     if (this.capabilities && !this.services) {
       // Legacy Solid pods without discovery still support the validated fetch log.
       try {
-        const services = await documentServices(this.session, this.capabilities);
+        const services = await documentServices(this.session, this.capabilities, this.address);
         if (generation === this.providerGeneration) this.services = services;
       } catch {
         /* poll */

@@ -162,14 +162,18 @@ describe("storage boundary and private Type Index adapter", () => {
   it.each([
     undefined,
     "follow-up",
-  ] as const)("refuses an uncertain write validator from %s", async (etagSource) => {
+  ] as const)("refuses a version from %s once another writer has replaced the text", async (etagSource) => {
     const pod = await podFixture();
     const repo = publishRepository(
       pod.wrap({
-        write: async (url, body, options) => ({
-          ...(await pod.storage.write(url, body, options)),
-          etagSource,
-        }),
+        write: async (url, body, options) => {
+          const saved = await pod.storage.write(url, body, options);
+          await pod.storage.write(url, `${body} # theirs`, {
+            ...options,
+            ifMatch: saved.etag as string,
+          });
+          return { ...saved, etagSource };
+        },
       }),
       pod.fetch,
       owner,

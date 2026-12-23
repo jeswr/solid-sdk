@@ -456,13 +456,13 @@ export async function checkOwnerOnly(options: OwnerOnlyOptions): Promise<OwnerOn
  * the check rejects with its reason.
  */
 export async function checkOwnerOnlyAuto(
-  options: Pick<OwnerOnlyOptions, "storage" | "url" | "ownerWebId" | "signal">,
+  options: Pick<OwnerOnlyOptions, "storage" | "url" | "ownerWebId" | "signal" | "forNewMember">,
 ): Promise<OwnerOnlyAutoResult> {
   return withSignal(options.storage, options.signal, (storage) => auto({ ...options, storage }));
 }
 
 async function auto(
-  options: Pick<OwnerOnlyOptions, "storage" | "url" | "ownerWebId">,
+  options: Pick<OwnerOnlyOptions, "storage" | "url" | "ownerWebId" | "forNewMember">,
 ): Promise<OwnerOnlyAutoResult> {
   const detected = await detectAccessControl(options);
   const reported = ({ result, decidedBy, evaluated }: Inspection): OwnerOnlyAutoResult => ({
@@ -475,7 +475,14 @@ async function auto(
     // A WAC-shaped document without WAC evidence cannot prove privacy, but the non-owner grants
     // it shows are still reported (fail closed: an exposure never reads as undecided).
     if (detected.reason === "no-wac-evidence") {
-      const inspection = await inspect(options, "wac", undefined, false);
+      const inspection = await inspect(
+        options,
+        "wac",
+        undefined,
+        false,
+        undefined,
+        options.forNewMember,
+      );
       const { result } = inspection;
       if (!result.private && result.reasons.some((entry) => entry.reason === "non-owner"))
         return reported(inspection);
@@ -484,7 +491,9 @@ async function auto(
   }
   const dialect = detected.model === "acp" ? detected.dialect : undefined;
   try {
-    return reported(await inspect(options, detected.model, dialect, true));
+    return reported(
+      await inspect(options, detected.model, dialect, true, undefined, options.forNewMember),
+    );
   } catch {
     // inspect throws only OwnerOnlyConflictError: the document changed after detection.
     return { ...refused("unknown"), detected, evaluated: [] };

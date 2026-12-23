@@ -1,0 +1,62 @@
+@prefix dcterms: <http://purl.org/dc/terms/> .
+@prefix drawingsh: <https://jeswr.org/ns/profiles/drawing/shapes#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix prov: <http://www.w3.org/ns/prov#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix sdo: <http://schema.org/> .
+@prefix sh: <http://www.w3.org/ns/shacl#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+#################################################################
+### Ontology
+#################################################################
+
+<https://jeswr.org/ns/profiles/drawing/shapes> a owl:Ontology ;
+    rdfs:label "SHACL shapes derived from Drawings"@en ;
+    dcterms:source <https://jeswr.org/ns/profiles/drawing/0.1.0> .
+
+#################################################################
+### Shapes
+#################################################################
+
+drawingsh:SceneShape a sh:NodeShape ;
+    sh:codeIdentifier "Scene" ;
+    sh:name "Drawing"@en ;
+    sh:property [ sh:codeIdentifier "about" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path sdo:about ] ,
+        [ sh:codeIdentifier "created" ;
+            sh:maxCount 1 ;
+            sh:or ( [ sh:datatype xsd:dateTime ] [ sh:datatype xsd:dateTimeStamp ] ) ;
+            sh:path dcterms:created ] ,
+        [ sh:codeIdentifier "modified" ;
+            sh:maxCount 1 ;
+            sh:or ( [ sh:datatype xsd:dateTime ] [ sh:datatype xsd:dateTimeStamp ] ) ;
+            sh:path dcterms:modified ] ,
+        [ sh:codeIdentifier "sceneDocument" ;
+            sh:maxCount 1 ;
+            sh:minCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path <https://jeswr.org/ns/drawing#sceneDocument> ] ,
+        [ sh:codeIdentifier "schemaVersion" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path <https://jeswr.org/ns/drawing#schemaVersion> ] ,
+        [ sh:codeIdentifier "thumbnail" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path <https://jeswr.org/ns/drawing#thumbnail> ] ,
+        [ sh:codeIdentifier "title" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path dcterms:title ] ,
+        [ sh:codeIdentifier "viewBackgroundColor" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path <https://jeswr.org/ns/drawing#viewBackgroundColor> ] ,
+        [ sh:codeIdentifier "wasGeneratedBy" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path prov:wasGeneratedBy ] ;
+    sh:targetClass <https://jeswr.org/ns/drawing#Scene> .

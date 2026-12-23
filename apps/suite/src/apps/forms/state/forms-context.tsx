@@ -11,9 +11,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import type { PodSession } from "@/lib/session/pod-session";
-import { openDemoFormsStore } from "../lib/data/demo-store";
 import type { FormsStore } from "../lib/data/store";
-import { formRuntime } from "../lib/runtime";
 import { FormsController } from "./controller";
 
 interface FormsContextValue {
@@ -22,32 +20,29 @@ interface FormsContextValue {
 }
 const Context = createContext<FormsContextValue | null>(null);
 
-/** The host can inject the real runtime-backed store without changing any view. */
+/** Forms and the SHACL runtime load when a session opens them, not with the shell. */
+const openSessionStore = async (session: PodSession) =>
+  (await import("../lib/data/open-store")).openFormsStore(session);
+
 export function FormsProvider({
   session,
   store,
+  openStore = openSessionStore,
   children,
-  unavailable,
 }: {
   session: PodSession;
   store?: FormsStore;
+  openStore?: (session: PodSession) => Promise<FormsStore>;
   children: ReactNode;
-  unavailable: ReactNode;
 }) {
   const [opened, setOpened] = useState<FormsStore>();
   const [failed, setFailed] = useState(false);
-  const supported = session.mode === "demo" || !!(formRuntime.current && formRuntime.openStore);
   useEffect(() => {
     let live = true;
     if (store) return;
-    const opening =
-      session.mode === "demo"
-        ? openDemoFormsStore(session)
-        : formRuntime.current && formRuntime.openStore
-          ? formRuntime.openStore(session, formRuntime.current)
-          : undefined;
-    if (!opening) return;
-    void opening.then(
+    setFailed(false);
+    setOpened(undefined);
+    void openStore(session).then(
       (result) => {
         if (live) setOpened(result);
       },
@@ -58,7 +53,7 @@ export function FormsProvider({
     return () => {
       live = false;
     };
-  }, [session, store]);
+  }, [session, store, openStore]);
   const active = store ?? opened;
   const controller = useMemo(
     () =>
@@ -73,7 +68,7 @@ export function FormsProvider({
     if (controller) void controller.load();
   }, [controller]);
   if (failed) return <div role="alert">Couldn't open your forms. Reload to try again.</div>;
-  if (!controller) return supported ? <p role="status">Opening your forms…</p> : unavailable;
+  if (!controller) return <p role="status">Opening your forms…</p>;
   return <Context value={{ session, controller }}>{children}</Context>;
 }
 export function useForms() {

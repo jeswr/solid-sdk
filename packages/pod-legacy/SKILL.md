@@ -5,7 +5,9 @@ description: Use when recording private digital legacy plans, regenerating the L
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
 
 Read README.md and the repository AGENTS.md. This package is security-critical. Generate the
-model from legacy.ttl, legacy.shacl.ttl and codegen.config.json; never edit src/generated.
+model from the Concord release pinned in codegen/concord.json and codegen/codegen.config.json; never edit src/generated.
+Change the model in Concord and pull the release with `pnpm run concord pull <release>`; never edit
+`codegen/concord/` or `codegen/shapes.ttl`.
 After deliberate input changes run codegen --update-lock and the byte-for-byte drift test.
 
 Use evaluatePlan and proposedGrants for advisory UI. Never call pod-access share/addGrant from

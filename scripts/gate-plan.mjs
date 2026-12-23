@@ -99,6 +99,7 @@ export function deliveryJobs({ full, suite, relay, changed }) {
 
   const config = "playwright.config.ts";
   const css = "playwright.css.config.ts";
+  const liveJourneys = { name: "suite-live", config: "playwright.live.config.ts" };
   if (full) {
     // A fresh server per project keeps CSS account state local to one viewport and theme.
     for (const width of [375, 768, 1280]) {
@@ -110,6 +111,7 @@ export function deliveryJobs({ full, suite, relay, changed }) {
         );
       }
     }
+    rows.push(liveJourneys);
     rows.push({ name: "suite-visual", config: "playwright.visual.config.ts" });
     // The default matrix exercises Home with requests unavailable. These two builds
     // cover the opposite branch, with and without expiry, in all six projects.
@@ -141,13 +143,9 @@ export function deliveryJobs({ full, suite, relay, changed }) {
           "e2e/open-speed.spec.ts",
         ].join(" "),
       },
-      {
-        name: "shell-css-smoke",
-        config: css,
-        project: "1280-dark",
-        specs:
-          "e2e/shell-css/sign-in.spec.ts e2e/shell-css/launcher.spec.ts e2e/shell-css/share-keyboard.spec.ts",
-      },
+      // Every app's journey, sign-up and sharing on a real server. The shell-css scenarios run
+      // nightly: they need `next dev`, so they are slower and prove less about a deployment.
+      liveJourneys,
     );
   }
   rows.push({ name: "tasks-css" });

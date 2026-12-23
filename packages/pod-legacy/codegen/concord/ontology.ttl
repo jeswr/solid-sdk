@@ -1,0 +1,339 @@
+@prefix dcterms: <http://purl.org/dc/terms/> .
+@prefix legacy: <https://jeswr.org/ns/legacy#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix schema: <https://schema.org/> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+@prefix vann: <http://purl.org/vocab/vann/> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+#################################################################
+### Ontology
+#################################################################
+
+<https://jeswr.org/ns/legacy> a owl:Ontology ;
+    owl:versionIRI <https://jeswr.org/ns/legacy/0.1.0> ;
+    owl:versionInfo "0.1.0" ;
+    dcterms:title "Digital legacy plans"@en ;
+    dcterms:description "What a person wants to happen to their Solid pod if they stop using it: whom to tell, what each of them may read, and how long to wait. A plan only records these wishes. It never gives anyone access. The terms for the plan itself are its own. The others come from Dublin Core, schema.org, vCard and ODRL."@en ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:bibliographicCitation "Digital legacy plans. Version 0.1.0. https://jeswr.org/ns/legacy" ;
+    dcterms:issued "2026-12-23"^^xsd:date ;
+    dcterms:license <https://creativecommons.org/licenses/by/4.0/> ;
+    dcterms:modified "2026-12-23"^^xsd:date ;
+    vann:preferredNamespacePrefix "legacy" ;
+    vann:preferredNamespaceUri "https://jeswr.org/ns/legacy#"^^xsd:anyURI .
+
+#################################################################
+### Classes
+#################################################################
+
+skos:Concept a owl:Class .
+
+skos:ConceptScheme a owl:Class .
+
+legacy:LegacyContact a owl:Class ;
+    rdfs:label "Legacy contact"@en ;
+    skos:definition "Someone a plan names, and what the owner wants them to be able to read."@en ;
+    rdfs:subClassOf [ a owl:Restriction ;
+            owl:onProperty <http://www.w3.org/ns/odrl/2/action> ;
+            owl:allValuesFrom [ a owl:Class ;
+                    owl:intersectionOf (
+                            skos:Concept
+                            [ a owl:Restriction ;
+                                owl:onProperty skos:inScheme ;
+                                owl:hasValue legacy:ActionList ]
+                        ) ] ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <http://www.w3.org/ns/odrl/2/target> ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:url ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <http://www.w3.org/2006/vcard/ns#fn> ;
+            owl:allValuesFrom legacy:NonEmptyText ] ,
+        [ a owl:Restriction ;
+            owl:onProperty legacy:scope ;
+            owl:allValuesFrom legacy:ScopeValue ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <http://www.w3.org/2006/vcard/ns#fn> ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <http://www.w3.org/ns/odrl/2/action> ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty legacy:scope ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:url ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <http://www.w3.org/ns/odrl/2/target> ;
+            owl:maxCardinality "100"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <http://www.w3.org/ns/odrl/2/target> ;
+            owl:minCardinality "1"^^xsd:nonNegativeInteger ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/legacy> ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:provenance "digital-legacy-plans#1" .
+
+legacy:LegacyPlan a owl:Class ;
+    rdfs:label "Legacy plan"@en ;
+    skos:definition "A person’s wishes for their pod if they stop using it. It is a record for them to review and gives nobody access."@en ;
+    rdfs:subClassOf [ a owl:Restriction ;
+            owl:onProperty schema:isActive ;
+            owl:allValuesFrom xsd:boolean ] ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:created ;
+            owl:allValuesFrom xsd:dateTime ] ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:modified ;
+            owl:allValuesFrom xsd:dateTime ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:lastInteractionDate ;
+            owl:allValuesFrom xsd:dateTime ] ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:creator ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty legacy:contact ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:contentUrl ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty legacy:inactivityMonths ;
+            owl:allValuesFrom legacy:InactivityMonthsRange ] ,
+        [ a owl:Restriction ;
+            owl:onProperty legacy:notifyMeBy ;
+            owl:allValuesFrom legacy:NotifyMeByValue ] ,
+        [ a owl:Restriction ;
+            owl:onProperty legacy:warningDays ;
+            owl:allValuesFrom legacy:WarningDaysRange ] ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:created ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:creator ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:modified ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty legacy:inactivityMonths ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:contentUrl ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:isActive ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:lastInteractionDate ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty legacy:warningDays ;
+            owl:maxCardinality "10"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty legacy:notifyMeBy ;
+            owl:maxCardinality "2"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty legacy:contact ;
+            owl:maxCardinality "50"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty legacy:contact ;
+            owl:minCardinality "0"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty legacy:notifyMeBy ;
+            owl:minCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty legacy:warningDays ;
+            owl:minCardinality "1"^^xsd:nonNegativeInteger ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/legacy> ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:provenance "digital-legacy-plans#1" .
+
+#################################################################
+### Object properties
+#################################################################
+
+dcterms:creator a owl:ObjectProperty ;
+    rdfs:label "creator"@en .
+
+skos:broader a owl:ObjectProperty .
+
+skos:inScheme a owl:ObjectProperty .
+
+skos:topConceptOf a owl:ObjectProperty .
+
+<http://www.w3.org/ns/odrl/2/action> a owl:ObjectProperty ;
+    rdfs:label "action"@en .
+
+<http://www.w3.org/ns/odrl/2/target> a owl:ObjectProperty ;
+    rdfs:label "target"@en .
+
+legacy:contact a owl:ObjectProperty ;
+    rdfs:label "contact"@en ;
+    skos:definition "A person the plan names."@en ;
+    rdfs:domain legacy:LegacyPlan ;
+    rdfs:range owl:Thing ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/legacy> ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:provenance "digital-legacy-plans#1" .
+
+schema:contentUrl a owl:ObjectProperty ;
+    rdfs:label "content URL"@en .
+
+schema:url a owl:ObjectProperty ;
+    rdfs:label "URL"@en .
+
+#################################################################
+### Datatype properties
+#################################################################
+
+dcterms:created a owl:DatatypeProperty ;
+    rdfs:label "created"@en .
+
+dcterms:modified a owl:DatatypeProperty ;
+    rdfs:label "modified"@en .
+
+skos:notation a owl:DatatypeProperty .
+
+<http://www.w3.org/2006/vcard/ns#fn> a owl:DatatypeProperty ;
+    rdfs:label "full name"@en .
+
+legacy:inactivityMonths a owl:DatatypeProperty ;
+    rdfs:label "months of inactivity"@en ;
+    skos:definition "How many calendar months the owner may be inactive before the plan is due."@en ;
+    rdfs:domain legacy:LegacyPlan ;
+    rdfs:range legacy:InactivityMonthsRange ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/legacy> ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:provenance "digital-legacy-plans#1" .
+
+legacy:notifyMeBy a owl:DatatypeProperty ;
+    rdfs:label "notify me by"@en ;
+    skos:definition "Where the app shows the owner a warning."@en ;
+    rdfs:domain legacy:LegacyPlan ;
+    rdfs:range legacy:NotifyMeByValue ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/legacy> ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:provenance "digital-legacy-plans#1" .
+
+legacy:scope a owl:DatatypeProperty ;
+    rdfs:label "scope"@en ;
+    skos:definition "Whether the contact is meant to read every folder the pod had when the plan was made, or only the ones chosen."@en ;
+    rdfs:domain legacy:LegacyContact ;
+    rdfs:range legacy:ScopeValue ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/legacy> ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:provenance "digital-legacy-plans#1" .
+
+legacy:warningDays a owl:DatatypeProperty ;
+    rdfs:label "warning days"@en ;
+    skos:definition "How many days before the plan is due to warn the owner. A plan may have several warnings."@en ;
+    rdfs:domain legacy:LegacyPlan ;
+    rdfs:range legacy:WarningDaysRange ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/legacy> ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:provenance "digital-legacy-plans#1" .
+
+schema:isActive a owl:DatatypeProperty ;
+    rdfs:label "is active"@en .
+
+schema:lastInteractionDate a owl:DatatypeProperty ;
+    rdfs:label "last interaction date"@en .
+
+#################################################################
+### Annotation properties
+#################################################################
+
+dcterms:bibliographicCitation a owl:AnnotationProperty .
+
+dcterms:description a owl:AnnotationProperty .
+
+dcterms:issued a owl:AnnotationProperty .
+
+dcterms:license a owl:AnnotationProperty .
+
+dcterms:provenance a owl:AnnotationProperty .
+
+dcterms:title a owl:AnnotationProperty .
+
+vann:preferredNamespacePrefix a owl:AnnotationProperty .
+
+vann:preferredNamespaceUri a owl:AnnotationProperty .
+
+skos:definition a owl:AnnotationProperty .
+
+skos:prefLabel a owl:AnnotationProperty .
+
+#################################################################
+### Datatypes
+#################################################################
+
+legacy:InactivityMonthsRange a rdfs:Datatype ;
+    rdfs:label "months to wait"@en ;
+    skos:definition "A whole number of months from 1 to 120,000."@en ;
+    owl:equivalentClass [ a rdfs:Datatype ;
+            owl:onDatatype xsd:integer ;
+            owl:withRestrictions ( [ xsd:minInclusive 1 ] [ xsd:maxInclusive 120000 ] ) ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/legacy> ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:provenance "digital-legacy-plans#1" .
+
+legacy:NonEmptyText a rdfs:Datatype ;
+    rdfs:label "non-empty text"@en ;
+    skos:definition "Text with at least one character."@en ;
+    owl:equivalentClass [ a rdfs:Datatype ;
+            owl:onDatatype xsd:string ;
+            owl:withRestrictions ( [ xsd:minLength "1"^^xsd:nonNegativeInteger ] ) ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/legacy> ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:provenance "digital-legacy-plans#1" .
+
+legacy:NotifyMeByValue a rdfs:Datatype ;
+    rdfs:label "place for a warning"@en ;
+    skos:definition "Settings, for a notice on the settings page, or tray, for one among the app’s notifications."@en ;
+    owl:equivalentClass [ a rdfs:Datatype ;
+            owl:oneOf ( "settings" "tray" ) ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/legacy> ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:provenance "digital-legacy-plans#1" .
+
+legacy:ScopeValue a rdfs:Datatype ;
+    rdfs:label "extent of access"@en ;
+    skos:definition "Whole-pod, for every folder there was when the plan was made except the settings, or containers, for chosen folders."@en ;
+    owl:equivalentClass [ a rdfs:Datatype ;
+            owl:oneOf ( "whole-pod" "containers" ) ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/legacy> ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:provenance "digital-legacy-plans#1" .
+
+legacy:WarningDaysRange a rdfs:Datatype ;
+    rdfs:label "days of warning"@en ;
+    skos:definition "A whole number of days from 1 to 36,600."@en ;
+    owl:equivalentClass [ a rdfs:Datatype ;
+            owl:onDatatype xsd:integer ;
+            owl:withRestrictions ( [ xsd:minInclusive 1 ] [ xsd:maxInclusive 36600 ] ) ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/legacy> ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:provenance "digital-legacy-plans#1" .
+
+#################################################################
+### Individuals
+#################################################################
+
+<http://www.w3.org/ns/odrl/2/read> a owl:NamedIndividual , skos:Concept ;
+    skos:prefLabel "read"@en ;
+    skos:definition "To open and look at the files, without changing them."@en ;
+    skos:inScheme legacy:ActionList ;
+    skos:topConceptOf legacy:ActionList .
+
+legacy:ActionList a owl:NamedIndividual , skos:ConceptScheme ;
+    skos:prefLabel "what a contact may do"@en ;
+    skos:definition "The only thing a plan can suggest for a contact."@en ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/legacy> ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:provenance "digital-legacy-plans#1" .

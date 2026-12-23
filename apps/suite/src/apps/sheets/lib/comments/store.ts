@@ -8,6 +8,7 @@ import { wacUserAllow } from "@jeswr/storage-client";
 import { LiteralAs, LiteralFrom, OptionalAs, OptionalFrom } from "@rdfjs/wrapper";
 import { Container } from "@solid/object";
 import { DataFactory, Store } from "n3";
+import { containerExists } from "@/lib/existing-container";
 import { deleteRdf, readRdf, writeRdf } from "../../../docs/lib/model/rdf-io";
 import { type CellAnchor, formatCellSelector, parseCellSelector } from "./selector";
 
@@ -194,7 +195,15 @@ export class CellCommentStore {
     try {
       await writeRdf(this.container, dataset, { fetchImpl: this.http, createOnly: true });
     } catch (error) {
-      if (!(error instanceof Error && "status" in error && error.status === 412)) throw error;
+      if (
+        !(
+          error instanceof Error &&
+          "status" in error &&
+          typeof error.status === "number" &&
+          containerExists({ status: error.status })
+        )
+      )
+        throw error;
     }
   }
   async create(

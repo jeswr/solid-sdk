@@ -103,6 +103,7 @@ export class DocsStore {
     private readonly podRoot: string,
     private readonly webId: string,
     private readonly fetchImpl: typeof fetch,
+    private readonly opened: () => string | undefined = () => undefined,
   ) {
     // Account requests, including copy adapters and profile reads, must never
     // follow a server-selected destination with the caller's credentials.
@@ -115,7 +116,15 @@ export class DocsStore {
     return docContainerUrls(slug, this.container);
   }
 
+  /**
+   * The user's own document folders, plus the one document they opened from another pod: its
+   * owner's access rules decide what they may do there. Never a second address in this pod.
+   */
   private assertScope(url: string, write = false): void {
+    if (url === this.opened() && !url.startsWith(this.podRoot)) {
+      docContainerUrls(url); // throws unless this names a document
+      return;
+    }
     if (
       !isDirectChild(url, this.container) &&
       (write || !isDirectChild(url, this.legacyContainer))
@@ -249,7 +258,19 @@ export class DocsStore {
     const dataset = new Store();
     const container = new Container(url, dataset, DataFactory);
     container.type.add(`${NS.LDP}BasicContainer`);
-    await writeRdf(url, dataset, { createOnly: true, fetchImpl: this.fetchImpl });
+    try {
+      await writeRdf(url, dataset, { createOnly: true, fetchImpl: this.fetchImpl });
+    } catch (error) {
+      // Community Solid Server answers 409, not 412, for a container that is already there. A 409
+      // that names another conflict must surface: the caller would try new names for ever.
+      if (
+        error instanceof ResourceWriteError &&
+        error.status === 409 &&
+        (await this.fetchImpl(url, { method: "HEAD" })).ok
+      )
+        throw new ResourceWriteError(url, 412, { cause: error });
+      throw error;
+    }
   }
 
   /** Allocate the readable slug, using -2, -3, … on create-only collisions. */
@@ -517,7 +538,9 @@ export function createDocsStore(options: {
   podRoot: string;
   webId: string;
   fetchImpl: typeof fetch;
+  /** The document the user opened by its address, which may belong to somebody else's pod. */
+  opened?: () => string | undefined;
 }): DocsStore {
-  return new DocsStore(options.podRoot, options.webId, options.fetchImpl);
+  return new DocsStore(options.podRoot, options.webId, options.fetchImpl, options.opened);
 }
 export { DOCS_SLUG, docContainerUrls, nameFromUrl, toSlug };
