@@ -6,7 +6,7 @@
  * This is the step between them. It never adds a rule the binding does not ask for, and refuses
  * what it does not understand instead of dropping it.
  */
-import type { NamedNode, Quad, Quad_Object, Term } from "@rdfjs/types";
+import type { NamedNode, Quad, Quad_Object, Quad_Subject, Term } from "@rdfjs/types";
 import { DataFactory, Parser, Store, Writer } from "n3";
 
 const SH = "http://www.w3.org/ns/shacl#";
@@ -29,6 +29,8 @@ export interface FieldBinding {
    * leave out its type, so that is only asked for when this is `typed`.
    */
   nested?: true | "typed";
+  /** The nested thing is always of this narrower class, and it is that class's shape it has to fit. */
+  kind?: string;
   /** The rules on this property are advice: a file that breaks them is still read. */
   severity?: keyof typeof SEVERITY;
   /** Older addresses of this property: read, never written. */
@@ -38,7 +40,10 @@ export interface FieldBinding {
 }
 /** Class IRI, then its older addresses: read, never written. */
 export type OlderTypes = Record<string, string[]>;
-/** Class IRI, then property IRI. Properties left out keep the name Concord gives them. */
+/**
+ * Class IRI, then property IRI. Properties left out keep the name Concord gives them. An empty entry
+ * asks for a shape without rules for a class the release declares but says nothing more about.
+ */
 export type Bindings = Record<string, Record<string, string | FieldBinding>>;
 
 /** The XSD types Concord lists beside a type because they are derived from it. */
@@ -112,7 +117,7 @@ const isAddresses = (value: unknown): value is string[] =>
 function fieldOf(bound: string | FieldBinding | undefined, where: string): Partial<FieldBinding> {
   if (bound === undefined) return {};
   if (typeof bound === "string") return { name: bound };
-  const { name, links, separate, nested, severity, also, alsoValues, ...others } = bound;
+  const { name, links, separate, nested, kind, severity, also, alsoValues, ...others } = bound;
   if (
     typeof name !== "string" ||
     Object.keys(others).length ||
@@ -120,21 +125,24 @@ function fieldOf(bound: string | FieldBinding | undefined, where: string): Parti
     ![undefined, true].includes(separate) ||
     ![undefined, true, "typed"].includes(nested) ||
     (separate && nested) ||
+    (kind !== undefined && (!nested || !isAddresses([kind]))) ||
     (severity !== undefined && !Object.hasOwn(SEVERITY, severity)) ||
     (also !== undefined && !isAddresses(also)) ||
     (alsoValues !== undefined && !isAddresses(alsoValues))
   )
     throw new Error(
-      `The binding of ${where} should be a name, or a name with "links": "http", "separate": true or "nested": true or "typed", "severity": "info" or "warning", or "also" or "alsoValues": [addresses]`,
+      `The binding of ${where} should be a name, or a name with "links": "http", "separate": true or "nested": true or "typed" and the "kind" that is nested, "severity": "info" or "warning", or "also" or "alsoValues": [addresses]`,
     );
   return bound;
 }
 
+/** `declared` holds the classes the release's ontology declares, whether or not they have a shape. */
 export function toCodegenShapes(
   turtle: string,
   bindings: Bindings,
   header: string,
   olderTypes: OlderTypes = {},
+  declared: ReadonlySet<string> = new Set(),
 ): string {
   // Concord says so in a comment when SHACL can't check all the ontology asks for.
   const note = /^# Note: .*/m.exec(turtle)?.[0];
@@ -224,6 +232,18 @@ export function toCodegenShapes(
         if (older.some((o, i) => [...values, ...older.slice(0, i)].some((v) => v.equals(o))))
           throw new Error(`${where} lists the same code twice`);
         say("in", writer.list([...values, ...older] as Quad_Object[]) as unknown as Quad_Object);
+      } else if (rule === "hasValue") {
+        // "Has this value" and "at most one value" together leave one choice: exactly this one.
+        if (one(shape, "maxCount")?.value !== "1")
+          throw new Error(`${where} has to have a value but may have others beside it`);
+        if (one(shape, "in") || one(shape, "minCount"))
+          throw new Error(`${where} has to have a value and has a list or a minimum as well`);
+        if (object.termType === "NamedNode") say("nodeKind", namedNode(`${SH}IRI`));
+        else if (object.termType !== "Literal")
+          throw new Error(`${where} has to have a value that is neither an address nor text`);
+        else if (!one(shape, "datatype") && !one(shape, "or")) say("datatype", object.datatype);
+        say("in", writer.list([object]) as unknown as Quad_Object);
+        say("minCount", literal("1", namedNode(`${XSD}integer`)));
       } else if (rule && KEPT.has(rule)) {
         say(rule, object as Quad_Object);
       } else {
@@ -236,15 +256,16 @@ export function toCodegenShapes(
       throw new Error(`${where} is bound as separate but has no class`);
     // Concord gives a link to a class no node kind, as the class says enough there.
     if (one(shape, "class") && !one(shape, "nodeKind")) say("nodeKind", namedNode(`${SH}IRI`));
-    if (!["nodeKind", "datatype", "or", "class", "in"].some((rule) => one(shape, rule)))
+    if (!["nodeKind", "datatype", "or", "class", "in", "hasValue"].some((rule) => one(shape, rule)))
       throw new Error(
         `${where} says neither what datatype its values have nor that they are links`,
       );
     if (field.alsoValues && !one(shape, "in"))
       throw new Error(`${where} has older values but no list`);
     if (field.nested) {
-      const target = one(shape, "class");
-      const [inner] = target ? store.getSubjects(namedNode(`${SH}targetClass`), target, null) : [];
+      const target =
+        one(shape, "class") && (field.kind ? namedNode(field.kind) : one(shape, "class"));
+      const inner = target && shapes.find((s) => s.target.equals(target))?.shape;
       if (!inner) throw new Error(`${where} is bound as nested but its class has no shape`);
       say("node", inner as Quad_Object);
     }
@@ -267,10 +288,22 @@ export function toCodegenShapes(
     .map((shape) => {
       const target = one(shape, "targetClass");
       if (target?.termType !== "NamedNode") throw new Error(`${shape.value} has no target class`);
-      return { shape, target };
-    })
-    .sort((a, b) => (a.target.value < b.target.value ? -1 : 1));
+      return { shape: shape as Quad_Subject, target };
+    });
   if (!shapes.length) throw new Error("The release has no shapes");
+  // Concord makes no shape for a class without rules, but the generator can't read one without.
+  for (const [type, fields] of Object.entries(bindings)) {
+    if (Object.keys(fields).length || shapes.some(({ target }) => target.value === type)) continue;
+    if (!declared.has(type))
+      throw new Error(`concord.json has an entry for ${type}, which the release doesn't declare`);
+    // Named as Concord would name it, so links and other shapes can refer to it.
+    const space = shapes[0]?.shape.value.replace(/[^#/]*$/, "") ?? "";
+    const name = `${space}${type.replace(/^.*[#/]/, "")}Shape`;
+    if (shapes.some(({ shape }) => shape.value === name))
+      throw new Error(`The release already has a shape named like the one of ${type}: ${name}`);
+    shapes.push({ shape: namedNode(name), target: namedNode(type) });
+  }
+  shapes.sort((a, b) => (a.target.value < b.target.value ? -1 : 1));
   for (const { shape, target } of shapes) {
     read.add(shape.value);
     const properties = [];
@@ -286,13 +319,13 @@ export function toCodegenShapes(
         );
     }
     properties.sort((a, b) => (a.path < b.path ? -1 : 1));
-    writer.addQuad(shape as NamedNode, namedNode(RDF_TYPE), namedNode(`${SH}NodeShape`));
-    writer.addQuad(shape as NamedNode, namedNode(`${SH}targetClass`), target);
+    writer.addQuad(shape, namedNode(RDF_TYPE), namedNode(`${SH}NodeShape`));
+    writer.addQuad(shape, namedNode(`${SH}targetClass`), target);
     for (const type of olderTypes[target.value] ?? [])
-      writer.addQuad(shape as NamedNode, namedNode(`${SH}targetClass`), namedNode(type));
+      writer.addQuad(shape, namedNode(`${SH}targetClass`), namedNode(type));
     unused.delete(target.value);
     for (const { node } of properties)
-      writer.addQuad(shape as NamedNode, namedNode(`${SH}property`), node as Quad_Object);
+      writer.addQuad(shape, namedNode(`${SH}property`), node as Quad_Object);
   }
   for (const name of ["targetClass", "property", "path"])
     for (const subject of store.getSubjects(namedNode(SH + name), null, null))
