@@ -76,7 +76,7 @@ permissions, before the lossy roles projection. Its result is `{ private: true }
 `unsupported-model`, `not-storage-root`, or `undecided`, which only `checkOwnerOnlyAuto` returns). No policy text, principal identifiers or error messages are returned.
 `forNewMember: true` judges what a resource created directly in the container `url` would inherit, leaving out
 rules for the container alone (a public root listing, for example). Control over the container alone still counts, since
-its holder can change what is passed on, and CSS-dialect ACP answers `unknown`. `checkOwnerOnlyAuto` takes it too. Check the resource itself once it exists.
+its holder can change what is passed on. `checkOwnerOnlyAuto` takes it too. Check the resource itself once it exists.
 The only allowed owner is the exact supplied WebID; listing another owner is non-owner access.
 An optional `signal` goes on every HEAD and access-document read; once it aborts the check
 rejects with its reason, even if a request ignores it. Without one the walk is bounded in count
@@ -98,15 +98,14 @@ violation, abort, or failure while probing or creating a destination can reject.
 `checkOwnerOnly` directly for an existing resource or container. Only `beforeWrite(url, guard)`
 honours a session's refusal; plain `verify(url)` may still create missing empty containers (only
 under a parent proven owner-only, or directly in a pod root whose member defaults are). A pod
-root is judged only by what a new container would inherit (`checkOwnerOnly`'s `forNewMember`), or by its own rules where an ACP pod cannot tell,
+root is judged only by what a new container would inherit (`checkOwnerOnly`'s `forNewMember`),
 because servers commonly publish the root itself, as Community Solid Server does by default; the
 name of a folder created there is then as visible as the root's listing, and the new folder is
 verified in full before anything is written into it. Its single client observes the run signal, so a cancellation
 can interrupt a dispatched container create. Without `acpDialect` (trusted deployment knowledge,
-as for `checkOwnerOnly`) both factories verify WAC pods only: on an ACP pod every check is false.
-`acpDialect: 'detect'` runs every check through `checkOwnerOnlyAuto` instead, which takes the
-model and the ACP dialect from each access document (CSS `acl:*` or ESS `acp:*` modes), so a caller
-without deployment knowledge can verify ACP pods too. It stays fail closed: an undecided model, an
+as for `checkOwnerOnly`) an ACP pod's dialect is read from each access document (CSS `acl:*` or ESS
+`acp:*` modes). `acpDialect: 'detect'` runs every check through `checkOwnerOnlyAuto`, which reads
+the model there too. It stays fail closed: an undecided model, an
 ambiguous dialect or a document that changes between detection and check refuses, and a dialect
 read from a document only ever decides how that owner-controlled document's modes are read.
 A rejected `openStorage` is not cached; the next call opens again.
@@ -199,6 +198,15 @@ resolves `false` even if a request never settles. `confirmationTimeoutMs` must b
 from 1 to 2 147 483 647; any other value throws a `RangeError` when the checks are created.
 Treat false or rejection as a refusal.
 
+**Rules above a CSS ACP pod.** CSS applies the member rules of every folder up to the server's
+root, above the pod as well, and the root of a stock CSS server with ACP gives everyone Read, Write
+and Control over everything below it, pods included. The owner cannot read those rules, so on a
+CSS-dialect ACP pod that is not at its server's root a private verdict also needs an anonymous HEAD
+of a random name in the pod to be refused (401 or 403): 404 or a success is reported as public Read,
+anything else as `unknown`. The request uses `publicFetch` (default `globalThis.fetch`), once per
+check or sweep. It cannot show a rule above the pod for signed-in people or one other person, which
+only the server's operator can write.
+
 `checkOwnerOnly` uses the same public `storage` and optional trusted `acpDialect: 'css' | 'ess'`
 inputs as `createAccessClient`, plus `url` and `ownerWebId`. It follows advertised access
 links within `storage.root`, including ESS query-addressed ACRs. WAC uses the resource's own
@@ -257,9 +265,8 @@ isOwnerOnlyConflictError(error: unknown): error is OwnerOnlyConflict
   view's revalidated, redirect-refusing HEAD/read, with the same 1 MiB, 10,000-quad, scope
   (`scoped` plus `storage.isWithinStorage`), validator and `@jeswr/fetch-rdf` parsing as
   `checkOwnerOnly` (the code is shared). It never uses host names or URL shapes (`.acr`,
-  `?ext=acr`); the one server-side signal it requires is `WAC-Allow` for WAC (above). A WAC resource without its own ACL walks to the nearest ancestor ACL; an absent
-  ACP resource, or an `acp:accessControl` relation whose document is absent, is
-  `no-access-document`, never inherited. The model is the vocabulary the document shows, with the WAC evidence rule (WAC
+  `?ext=acr`); the one server-side signal it requires is `WAC-Allow` for WAC (above). A resource without its own access document walks to the nearest ancestor's; an
+  `acp:accessControl` relation whose document is absent is `no-access-document`. The model is the vocabulary the document shows, with the WAC evidence rule (WAC
   `acl:Authorization` versus ACP terms; both, or an ACP relation on a WAC document, is
   `mixed-models`). The ACP dialect is the vocabulary of the modes in `acp:allow`/`acp:deny`:
   `acl:Read` etc. is `css`, `acp:Read` etc. is `ess`; none, unknown or both is
@@ -268,9 +275,9 @@ isOwnerOnlyConflictError(error: unknown): error is OwnerOnlyConflict
   `no-access-link`, `ambiguous-link`, `no-access-document`, `invalid-document` (wrong content
   type, malformed, oversized, bad validator), `mixed-models`, `unrecognised-document`,
   `ambiguous-dialect`. ACP is decided from its vocabulary alone (ESS also sends `WAC-Allow`); its
-  evaluation examines every ancestor's member policies. On CSS-ACP a resource without its own
-  ACR yields `unknown`: ACRs are never inherited, so freshly created resources get no verdict
-  until they have one. This is a package-level detector over the storage view; the separate
+  evaluation examines every ancestor's member policies. CSS gives a new
+  resource no ACR and applies the ancestors' member rules alone, so on the CSS dialect a missing
+  ACR (revalidated 404) is judged by those; on ESS it yields `unknown`. This is a package-level detector over the storage view; the separate
   `accessModel({ fetch, storage })` of `./requests-solid` (raw fetch, `wac | acp | unknown`) is
   unchanged.
 - **`checkOwnerOnlyAuto`** is a separate function, not an option, because its result carries extra

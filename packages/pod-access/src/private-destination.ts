@@ -217,13 +217,7 @@ function destinationChecks(
         if (!(error instanceof StorageError && error.status === 412)) throw error;
       }
     }
-    if (holdsMembers && url === root) {
-      if (await privateAccess(storage, url, signal, true)) return true;
-      // An ACP root's rules for new members cannot always be told (CSS dialect); one that is
-      // owner-only itself still passes.
-      if (!acpDialect) return false;
-    }
-    return privateAccess(storage, url, signal);
+    return privateAccess(storage, url, signal, holdsMembers && url === root);
   }
 
   async function verifyPrivateDestination(url: string, guard?: MutationGuard): Promise<boolean> {
