@@ -54,8 +54,15 @@ test("the week, what stands out, a comparison, trends, sources and offline brows
   await expect(page.getByRole("table")).toBeVisible();
   await accessible(page);
 
-  const navigation = page.getByRole("navigation", { name: "Insights", exact: true });
-  await navigation.getByRole("link", { name: "Trends", exact: true }).click();
+  /** The sidebar is a drawer below 1024 px. */
+  const goTo = async (name: string) => {
+    const narrow = (page.viewportSize()?.width ?? 0) < 1024;
+    if (narrow) await page.getByRole("button", { name: "Toggle sidebar", exact: true }).click();
+    const navigation = page.getByRole(narrow ? "dialog" : "navigation", { name: "Insights" });
+    await navigation.getByRole("link", { name, exact: true }).click();
+    if (narrow) await expect(navigation).toBeHidden();
+  };
+  await goTo("Trends");
   const steps = page.getByRole("region", { name: "Steps", exact: true });
   await expect(steps.getByText(/^Usually .* steps a day/)).toBeVisible();
   await page.getByRole("radio", { name: "30 days" }).check();
@@ -64,7 +71,7 @@ test("the week, what stands out, a comparison, trends, sources and offline brows
   await expect(steps.getByRole("table")).toBeVisible();
   await accessible(page);
 
-  await navigation.getByRole("link", { name: "Sources", exact: true }).click();
+  await goTo("Sources");
   for (const name of ["Health", "Money", "Journal", "Music"])
     await expect(page.getByRole("heading", { name, exact: true })).toBeVisible();
   await accessible(page);
