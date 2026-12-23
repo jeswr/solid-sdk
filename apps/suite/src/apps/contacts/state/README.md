@@ -217,7 +217,9 @@ the address book. Trashed contacts are absent from the people index, so they nev
 list, search, labels or duplicates.
 
 Book creation resumes completed empty indexes. A missing private Type Index is created and linked
-through preferences using conditional writes; unreadable documents are never treated as missing.
+through preferences using conditional writes; unreadable documents are never treated as missing. An index that answers 403 leaves the address book
+working but unlisted. Before a change is journaled, `prepareFolder` makes or checks the address
+book's folder; while others can read it nothing is saved, a queued change waits, and the list opens.
 
 The list projection flattens control characters in display text and omits unsupported email/phone
 values. Supported phone extensions contribute their base number to list search; details keep the

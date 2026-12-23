@@ -13,6 +13,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
+import { appFolder, appFolderFetch } from "@/lib/app-folder";
 import { usePodSessionState } from "@/lib/session/pod-session";
 import { reportAppQueue } from "@/shell/lib/app-queues";
 import { useOptionalPreferences } from "@/shell/settings/preferences";
@@ -83,8 +84,9 @@ export function ContactsProvider({ children }: { children: ReactNode }) {
   }, [cache, keepOffline]);
   const controller = useMemo(() => {
     if (session.status !== "ready") return null;
+    const pod = session.session;
     const controller = new ContactsController(
-      session.session.fetch,
+      appFolderFetch(pod, "contacts"),
       session.session.storageUrl,
       session.session.webId,
       (message) => toast.error(message, { duration: Infinity }),
@@ -109,6 +111,7 @@ export function ContactsProvider({ children }: { children: ReactNode }) {
         browserStorage(),
         contactsOutboxKey(session.session.webId, session.session.storageUrl),
       ),
+      (folder) => appFolder(pod, "contacts", folder).prepare(),
     );
     return controller;
   }, [session, cache]);

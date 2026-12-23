@@ -15,6 +15,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { appFolderFetch } from "@/lib/app-folder";
 import { encodeRef } from "@/lib/refs";
 import type { PodSession } from "@/lib/session/pod-session";
 import { useConnectionState } from "@/shell/sync/connection-state";
@@ -58,7 +59,7 @@ function useNotesValue(session: PodSession) {
   const store = useMemo(
     () =>
       createNotesStore({
-        fetch: session.fetch,
+        fetch: appFolderFetch(session, "notes"),
         podRoot: session.storageUrl,
         webId: session.webId,
         saved: (url, from, to) => rebaseRef.current(url, from, to),

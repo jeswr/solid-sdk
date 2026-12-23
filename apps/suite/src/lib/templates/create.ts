@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 import type { BuiltinTemplate, TemplateBody, UserTemplate } from "@jeswr/suite-templates";
+import { appFolderFetch } from "../app-folder";
 import { encodeRef } from "../refs";
 import type { PodSession } from "../session/pod-session";
 import { importTemplateImages } from "./content";
@@ -44,7 +45,7 @@ export async function createFromTemplate(
   if (template.app === "sheets") {
     const { createWorkbookService } = await import("../../apps/sheets/lib/workbook");
     const service = createWorkbookService({
-      fetch: session.fetch,
+      fetch: appFolderFetch(session, "sheets"),
       podRoot: session.storageUrl,
       webId: session.webId,
     });
@@ -69,7 +70,7 @@ export async function createFromTemplate(
   if (template.app === "notes") {
     const { createNotesStore, parseNote } = await import("../../apps/notes/lib/model");
     const store = createNotesStore({
-      fetch: session.fetch,
+      fetch: appFolderFetch(session, "notes"),
       podRoot: session.storageUrl,
       webId: session.webId,
     });

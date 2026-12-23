@@ -30,6 +30,10 @@ const mocks = vi.hoisted(() => ({
   },
   editor: undefined as Editor | undefined,
 }));
+// Who can read the Docs folder is checked in app-folder.test.ts; here only the writes count.
+vi.mock("@/lib/app-folder", () => ({
+  appFolderFetch: ({ fetch }: { fetch: typeof globalThis.fetch }) => fetch,
+}));
 vi.mock("../src/apps/notes/state/notes-context", () => ({ useNotesContext: () => mocks.context }));
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: mocks.push }),

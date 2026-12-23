@@ -21,6 +21,7 @@ import { discardQueuedCapturesFor } from "@/apps/notes/lib/offline/keys";
 import { clearTasksCachesFor } from "@/apps/tasks/state/offline-cache-key";
 import { clearReminderTray, retireReminderSurfaces } from "@/apps/tasks/state/reminder-surfaces";
 import { ownerOf, revokeDrafts } from "@/feedback/draft";
+import { privateSettingsFetch } from "@/lib/private-settings";
 import { type CopiesResult, discardCopies, settleCopies } from "@/lib/session/device-databases";
 import {
   allowDeviceWrites,
@@ -328,6 +329,16 @@ export interface AccountsContextValue {
   nativeUnlock?: NativeUnlockControl;
   /** Show a name or photo the person just saved to their profile (sst-6d96). Display only. */
   updateAccountDisplay?(id: string, display: AccountDisplay): void;
+}
+
+/** An account's own transport. Whatever its apps save, the pod's `settings/` folder stays private. */
+function fetchOf(
+  backend: SessionBackend,
+  account: SuiteAccount,
+  options?: FetchForOptions,
+): typeof fetch {
+  const send = options ? backend.fetchFor(account, options) : backend.fetchFor(account);
+  return account.kind === "demo" ? send : privateSettingsFetch(account, send, backend);
 }
 
 /** The first backend that keeps a native unlock preference, as Settings' control. */
@@ -986,7 +997,7 @@ export function AccountsProvider({
       retiring.current.has(account.id)
     )
       throw new Error("Sign in to continue");
-    return backend.fetchFor(account)(input, init);
+    return fetchOf(backend, account)(input, init);
   };
   const activeBackend = active ? sessions.current.get(active.id) : undefined;
   const grantResource = activeBackend?.grantResource
@@ -1010,7 +1021,7 @@ export function AccountsProvider({
         fetchFor: (account, options) => {
           const backend = sessions.current.get(account.id);
           if (!backend || retiring.current.has(account.id)) throw new Error("Sign in to continue");
-          return backend.fetchFor(account, options);
+          return fetchOf(backend, account, options);
         },
         sessionVersion: sessionVersion.current,
         signIn,
