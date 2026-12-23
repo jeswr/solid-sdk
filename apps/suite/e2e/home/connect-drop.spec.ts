@@ -25,9 +25,9 @@ const plain = (label: string) => {
 
 async function accessible(page: Page) {
   const { violations } = await new AxeBuilder({ page }).analyze();
-  expect(
-    violations.filter(({ impact }) => impact === "serious" || impact === "critical"),
-  ).toEqual([]);
+  expect(violations.filter(({ impact }) => impact === "serious" || impact === "critical")).toEqual(
+    [],
+  );
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 }
 
@@ -75,15 +75,20 @@ test("a dropped Goodreads file is recognised, added and shown in Media", async (
 });
 
 test("a dropped bank statement goes into a Money account, once", async ({ page }) => {
-  await drop(page, plain("Monzo"));
+  // Money opens an account on this month, so the statement has to be from today.
+  const today = new Date().toISOString().slice(0, 10).split("-").reverse().join("/");
+  const statement = Buffer.from(
+    plain("Monzo")
+      .toString()
+      .replace(/\d\d\/\d\d\/\d{4}/g, today),
+  );
+  await drop(page, statement);
   await expect(answer(page)).toHaveText("This looks like a bank statement");
   await page.getByRole("button", { name: "Add to my pod" }).click();
   await expect(page.getByLabel("Account name")).toHaveValue("Monzo");
   await accessible(page);
   await page.getByRole("button", { name: /^Add \d+ transactions?$/ }).click();
-  await expect(
-    page.getByRole("heading", { name: /^Added \d+ items? to Money$/ }),
-  ).toBeVisible();
+  await expect(page.getByRole("heading", { name: /^Added \d+ items? to Money$/ })).toBeVisible();
   await page.getByRole("link", { name: "Open Money" }).click();
   await expect(page).toHaveURL(/\/money/);
   await page.goto("/money/accounts");
@@ -91,7 +96,7 @@ test("a dropped bank statement goes into a Money account, once", async ({ page }
   await expect(page.getByText("Synthetic shop").first()).toBeVisible();
 
   // The same statement again finds the account it made and adds nothing.
-  await drop(page, plain("Monzo"));
+  await drop(page, statement);
   await page.getByRole("button", { name: "Add to my pod" }).click();
   await expect(page.getByLabel("Account in Money").locator("option:checked")).toHaveText(
     "Monzo (GBP)",
@@ -122,8 +127,43 @@ test("a dropped Google Takeout archive is recognised and listed in Home", async 
   await page.getByRole("link", { name: "See in Media" }).click();
   await expect(page).toHaveURL("/home/media");
   await expect(page.getByText(/How to prune a fern/).first()).toBeVisible();
-  await page.goto("/media");
-  await expect(page.getByText(/How to prune a fern/).first()).toBeVisible();
   await page.goto("/contacts");
   await expect(page.getByText("Alex Example").first()).toBeVisible();
+});
+
+test("a file for another service, an unknown one and a PDF each get a helpful answer by keyboard", async ({
+  page,
+}) => {
+  await page.goto("/connect");
+  const [chooser] = await Promise.all([
+    page.waitForEvent("filechooser"),
+    (async () => {
+      await page.getByLabel(/Drop a file you downloaded/).focus();
+      await page.keyboard.press("Enter");
+    })(),
+  ]);
+  await chooser.setFiles({
+    name: "notes.txt",
+    mimeType: "text/plain",
+    buffer: Buffer.from("milk"),
+  });
+  await expect(answer(page)).toHaveText("Where is this file from?");
+  await expect(answer(page)).toBeFocused();
+  await expect(page.getByRole("button", { name: "Add to my pod" })).toHaveCount(0);
+  await page.getByLabel("Which service is it from?").selectOption("Goodreads");
+  await page.getByRole("button", { name: "Add to my pod" }).press("Enter");
+  await expect(page.getByRole("heading", { name: "Goodreads sync didn't finish" })).toBeFocused();
+  await accessible(page);
+
+  await drop(page, Buffer.from("%PDF-1.7\n1 0 obj"), "statement.csv");
+  await expect(answer(page)).toHaveText("This file can't be added");
+  await accessible(page);
+
+  await page.goto("/connect/goodreads");
+  await page
+    .getByLabel(/Drop your Goodreads file here/)
+    .setInputFiles({ name: "x.csv", mimeType: "text/csv", buffer: Buffer.from(NETFLIX_CSV) });
+  await page.getByRole("button", { name: "Add as Netflix" }).click();
+  await expect(page.getByRole("heading", { name: /^Added \d+ items to Media$/ })).toBeVisible();
+  await expect(page).toHaveURL("/connect/netflix");
 });

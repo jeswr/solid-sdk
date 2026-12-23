@@ -1,6 +1,9 @@
 // AUTHORED-BY Claude Opus 5.6
-import { MAX_ROWS } from "@jeswr/pod-connectors";
+import { createRegistry, fileAdapterById, MAX_ROWS } from "@jeswr/pod-connectors";
+import { fileImport } from "@jeswr/pod-connectors/testing";
+import { connectorEntries } from "@jeswr/solid-media-log";
 import { describe, expect, it, vi } from "vitest";
+import { PLAIN_SAMPLES } from "../../../packages/pod-connectors/test/export-samples";
 import { appLinkFor, homeLink, resultLinks } from "../src/apps/home/lib/connect/app-links";
 import { catalogue } from "../src/apps/home/lib/connect/catalogue";
 import {
@@ -15,7 +18,6 @@ import { createDemoPod } from "../src/lib/demo-pod/pod";
 import { buildDemoSeed, DEMO_ROOT, DEMO_WEBID } from "../src/lib/demo-pod/seed";
 import type { PodSession } from "../src/lib/session/types";
 import "./drive-ui-dom";
-import { createRegistry } from "@jeswr/pod-connectors";
 
 const never = new AbortController().signal;
 const pocket = (text: string) => new File([text], "part_000000.csv");
@@ -44,6 +46,25 @@ describe("where imported data is shown", () => {
       expect(appLinkFor(id)).toBeDefined();
       expect(ids).toContain(id);
     }
+  });
+});
+
+/** A link to an app is a promise. Media reads only some of what connectors write. */
+describe("an app named for a service", () => {
+  it.each(
+    catalogue(createRegistry(), true)
+      .filter(({ id, acceptsFile }) => acceptsFile && appLinkFor(id)?.href === "/media")
+      .map(({ id }) => id),
+  )("shows what a %s file adds", async (id) => {
+    const adapter = fileAdapterById(id);
+    const sample = PLAIN_SAMPLES.find(({ adapterId }) => adapterId === id);
+    if (!adapter || !sample) throw new Error(`No ${id} sample`);
+    const { pod, report } = await fileImport(
+      adapter,
+      new File([sample.content as BlobPart], sample.name),
+    );
+    const shown = report.written.flatMap(({ url }) => connectorEntries(pod.dataset(url)));
+    expect(shown.length).toBeGreaterThan(0);
   });
 });
 

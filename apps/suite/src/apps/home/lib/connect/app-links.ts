@@ -18,7 +18,6 @@ const APPS: Readonly<Record<string, AppLink>> = {
   pocket: { href: "/bookmarks", label: "Bookmarks" },
   "google-photos": { href: "/photos", label: "Photos" },
   netflix: MEDIA,
-  letterboxd: MEDIA,
   steam: MEDIA,
   goodreads: MEDIA,
   storygraph: MEDIA,

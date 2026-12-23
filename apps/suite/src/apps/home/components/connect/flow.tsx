@@ -57,8 +57,11 @@ function outcomeHeading(entry: ConnectorEntry, outcome: ImportOutcome): string {
   return addedCopy(outcome.added, placeOf(entry, outcome));
 }
 /** Everything else worth saying about a finished run. */
-function outcomeDetails(outcome: ImportOutcome): string[] {
+function outcomeDetails(entry: ConnectorEntry, outcome: ImportOutcome): string[] {
   return [
+    entry.id === BANK_STATEMENTS_ID && outcome.added
+      ? "Each account in Money opens on this month. Choose a longer date range to see older transactions"
+      : "",
     outcome.added && outcome.already
       ? `${outcome.already} ${outcome.already === 1 ? "was" : "were"} already there`
       : "",
@@ -166,7 +169,7 @@ function ServiceFlow({ entry }: { entry: ConnectorEntry }) {
               ? stepCopy(progress.done, total)
               : progressCopy(written, undefined, "collections")
         : phase === "done" && outcome
-          ? `${[outcomeHeading(entry, outcome), ...outcomeDetails(outcome)].join(". ")}.`
+          ? `${[outcomeHeading(entry, outcome), ...outcomeDetails(entry, outcome)].join(". ")}.`
           : phase === "cancelled"
             ? "Last sync incomplete. Items already added are kept."
             : phase === "error"
@@ -404,7 +407,7 @@ function Finished({
       <h2 ref={headingRef} tabIndex={-1}>
         {outcomeHeading(entry, outcome)}
       </h2>
-      {outcomeDetails(outcome).map((detail) => (
+      {outcomeDetails(entry, outcome).map((detail) => (
         <p key={detail}>{detail}.</p>
       ))}
       <div className="hm-connect-actions">
