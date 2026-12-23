@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 import type { ActionProposal, Transmission } from "@jeswr/agent-model";
 import type { DisplayApproval } from "./readers";
 
@@ -16,11 +17,11 @@ export const PROPOSAL_STATE_LABELS: Record<ProposalCardState, string> = {
   pending: "Awaiting your approval",
   renew: "Needs a new approval",
   // Chat and the queue show approvedLabel(action) instead, which names a send.
-  approved: "Approved — the agent will act within a minute",
+  approved: "Approved. Your agent will do it within a minute.",
   sent: "Sent",
-  denied: "Denied",
+  denied: "Declined",
   failed: "Sending failed or couldn't be confirmed",
-  expired: "This proposal has expired",
+  expired: "This request has expired",
 };
 
 /** Display state only. Approval verification and send authorization remain in P2/the daemon. */
@@ -51,7 +52,6 @@ export function proposalCardState(
   // Approvals exist only for earlier terms: the owner changed the proposal after deciding.
   const renew = !approval && verified.length > 0;
   const latest = transmissions[0];
-  // A failed send stops counting once a newer decision or changed terms supersede it.
   // A failed send stops counting once a newer decision or changed terms supersede it. The
   // daemon links a transmission to its approval; compare clocks only without that link.
   const superseded =
