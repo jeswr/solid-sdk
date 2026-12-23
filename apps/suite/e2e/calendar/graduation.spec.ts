@@ -1,6 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 import { expect, type Page, test } from "@playwright/test";
-import { accessible, chooseView, editDemo, eventEditor, prepareCalendar } from "./fixtures";
+import { accessible, chooseView, editDemo, eventEditor, prepareCalendar, saved } from "./fixtures";
 
 test.use({ locale: "en-GB", timezoneId: "Europe/London" });
 test.beforeEach(({ page }) => prepareCalendar(page));
@@ -60,7 +60,7 @@ test("quick-create saves an event and its details survive reload", async ({ page
   await expect(quick).toBeHidden();
   const event = page.getByRole("button", { name: /^Launch review,/ });
   await expect(event).toHaveCount(1);
-  await expect(page.locator(".cal-sync-status")).toHaveText("Saved");
+  await saved(page);
   await page.reload();
   await event.click();
   await expect(page.getByRole("heading", { name: "Launch review", exact: true })).toBeVisible();
@@ -99,7 +99,7 @@ test("first-run New event creates a calendar and saves the first event", async (
   await form.getByRole("button", { name: "Save", exact: true }).click();
   await expect(page).toHaveURL(/\/calendar\/day\?d=2026-11-02$/);
   await expect(page.getByRole("button", { name: /^First plan,/ })).toBeVisible();
-  await expect(page.locator(".cal-sync-status")).toHaveText("Saved");
+  await saved(page);
   await page.reload();
   await expect(page.getByRole("button", { name: /^First plan,/ })).toBeVisible();
 });

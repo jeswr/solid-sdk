@@ -162,7 +162,9 @@ export function secondZoneColumn(
 
 /** A short name for a zone at an instant: "GMT", "BST", "GMT-5", "GMT+5:30". */
 export function zoneShortName(zone: string, at: Date): string {
-  return new Intl.DateTimeFormat("en-GB", { timeZone: zone, timeZoneName: "short" })
+  const name = new Intl.DateTimeFormat("en-GB", { timeZone: zone, timeZoneName: "short" })
     .formatToParts(at)
     .find((part) => part.type === "timeZoneName")?.value as string;
+  // Some browsers write London's winter time as "GMT+0".
+  return name.replace(/^GMT[+-]0$/, "GMT");
 }

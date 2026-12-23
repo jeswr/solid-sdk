@@ -802,7 +802,7 @@ function EventEditor({
         </Sheet>
       ) : (
         <section className="cal-editor-page" aria-label={item.url ? "Edit event" : "New event"}>
-          <h2>{item.url ? "Edit event" : "New event"}</h2>
+          <h1>{item.url ? "Edit event" : "New event"}</h1>
           {form}
         </section>
       )}

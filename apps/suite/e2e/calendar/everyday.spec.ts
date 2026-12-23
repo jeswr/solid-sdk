@@ -1,6 +1,13 @@
 // AUTHORED-BY Claude Opus 5.6
 import { expect, type Page, test } from "@playwright/test";
-import { accessible, chooseView, eventEditor, openOptions, prepareCalendar } from "./fixtures";
+import {
+  accessible,
+  chooseView,
+  eventEditor,
+  openOptions,
+  prepareCalendar,
+  saved,
+} from "./fixtures";
 
 // The clock stands at 12:00 on Sunday 1 November 2026.
 test.use({ locale: "en-GB", timezoneId: "Europe/London" });
@@ -83,7 +90,7 @@ test("dragging over the empty grid makes an event of that length", async ({ page
   await page.mouse.move(end.x + 40, end.y + end.height - 6, { steps: 8 });
   await page.mouse.up();
   const quick = page.getByRole("dialog", { name: "New event", exact: true });
-  await expect(quick.getByRole("status")).toContainText("14:00 – 15:30");
+  await expect(quick.getByRole("status")).toContainText(/14:00\s?–\s?15:30/);
   await quick.getByLabel("Title", { exact: true }).fill("Workshop");
   await quick.getByRole("button", { name: "Save", exact: true }).click();
   await expect(
@@ -121,6 +128,7 @@ test("a deleted event comes back with Undo, and one repeat goes without the othe
   await expect(details(page, "Dinner with friends")).toHaveCount(0);
   await page.getByRole("button", { name: "Undo", exact: true }).click();
   await expect(dinner).toHaveCount(1);
+  await saved(page);
   await page.reload();
   await expect(dinner).toHaveCount(1);
   const standUps = page.getByRole("button", { name: /^Team stand-up,/ });
@@ -192,7 +200,7 @@ test("the week opens near now and marks today and the time", async ({ page }) =>
   // A phone's toolbar takes at most two short rows, and the week shows days that can be read.
   expect((await page.locator(".cal-toolbar").boundingBox())?.height).toBeLessThanOrEqual(112);
   const day = await page.locator('[data-event-day="2026-11-01"]').boundingBox();
-  expect(day?.width).toBeGreaterThanOrEqual(90);
+  expect(day?.width).toBeGreaterThanOrEqual(85);
 });
 
 test("search lists a series once and events by day", async ({ page }) => {

@@ -79,9 +79,9 @@ test("Calendar opens in the default view chosen in settings", async ({ page }) =
 /** Sets the sidebar's tasks switch; a phone shows the sidebar in a drawer, closed again here. */
 async function showTasks(page: Page, show: boolean) {
   const narrow = (page.viewportSize()?.width ?? 1280) < 1024;
-  if (narrow) await page.getByRole("button", { name: "Open navigation", exact: true }).click();
+  if (narrow) await page.getByRole("button", { name: "Toggle sidebar", exact: true }).click();
   const navigation = narrow
-    ? page.getByRole("dialog", { name: "Navigation", exact: true })
+    ? page.getByRole("dialog", { name: "Calendar navigation", exact: true })
     : page.getByRole("navigation", { name: "Calendar navigation", exact: true });
   const toggle = navigation.getByRole("checkbox", {
     name: "Show tasks with due dates",
@@ -157,10 +157,14 @@ test("an event saved in another time zone shows at the viewer's time with its ow
   await expect(editor).toBeHidden();
   const chip = page.getByRole("button", { name: "Call with New York, 15:00–16:00, Personal" });
   await chip.click();
-  await expect(
-    page.getByText("Tue 3 Nov, 10:00–11:00 New York time (5 hours behind)", { exact: true }),
-  ).toBeVisible();
+  const ownClock = page.getByText("Tue 3 Nov, 10:00–11:00 New York time (5 hours behind)", {
+    exact: true,
+  });
+  await expect(ownClock).toBeVisible();
+  // The address keeps the event open; a phone shows it over the week.
   await page.reload();
+  await expect(ownClock).toBeVisible();
+  await page.getByRole("button", { name: "Close event details", exact: true }).click();
   await expect(chip).toBeVisible();
 });
 

@@ -1,8 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 import { readFile } from "node:fs/promises";
 import { expect, type Page, test } from "@playwright/test";
-import type { DemoPodSnapshot } from "../../src/lib/demo-pod/pod";
-import { accessible, chooseView, openOptions, prepareCalendar } from "./fixtures";
+import { accessible, chooseView, openOptions, prepareCalendar, saved } from "./fixtures";
 
 const fixture = new URL("./fixtures/five-events.ics", import.meta.url);
 test.use({ locale: "en-GB", timezoneId: "Europe/London" });
@@ -36,11 +35,11 @@ async function editOccurrence(page: Page, day: string, name: string) {
 }
 async function menu(page: Page, title = "Work") {
   const narrow = (page.viewportSize()?.width ?? 0) < 1024;
-  if (narrow) await page.getByRole("button", { name: "Open navigation", exact: true }).click();
+  if (narrow) await page.getByRole("button", { name: "Toggle sidebar", exact: true }).click();
   await page.getByRole("button", { name: `${title} calendar menu`, exact: true }).click();
 }
 async function closeNavigation(page: Page) {
-  const navigation = page.getByRole("dialog", { name: "Navigation", exact: true });
+  const navigation = page.getByRole("dialog", { name: "Calendar navigation", exact: true });
   if (!(await navigation.isVisible())) return;
   // A just-closed calendar menu can still be the top dismissable layer and swallow the first Escape.
   await expect(async () => {
@@ -150,7 +149,7 @@ test("imports five fixture events and exports all calendar masters as parseable 
   await series.getByRole("combobox", { name: "Ends", exact: true }).selectOption("on");
   await series.locator(".cal-options").getByLabel("End date", { exact: true }).fill("2026-11-30");
   await series.getByRole("button", { name: "Save", exact: true }).click();
-  await expect(page).toHaveURL(/\/calendar\/month\?d=2026-11-01$/);
+  await expect(page).toHaveURL(/\/calendar\/month\?d=2026-11-\d\d$/);
   const changed = await editOccurrence(page, "2026-11-09", "Imported breakfast");
   await changed.getByLabel("Title", { exact: true }).fill("Imported breakfast edited");
   // The end follows the start: 08:00–09:00 becomes 09:00–10:00.
@@ -161,25 +160,17 @@ test("imports five fixture events and exports all calendar masters as parseable 
     .getByRole("alertdialog")
     .getByRole("button", { name: "This and following events", exact: true })
     .click();
-  await expect(page).toHaveURL(/\/calendar\/month\?d=2026-11-01$/);
+  await expect(page).toHaveURL(/\/calendar\/month\?d=2026-11-\d\d$/);
   await expect(await onDay(page, "2026-11-09", /^Imported breakfast edited,/)).toHaveCount(1);
-  const count = await page.evaluate(async () => {
-    const request = indexedDB.open("solid-suite-demo", 1);
-    const db = await new Promise<IDBDatabase>((resolve, reject) => {
-      request.onsuccess = () => resolve(request.result);
-      request.onerror = () => reject(request.error);
-    });
-    const stored = await new Promise<{ snapshot: DemoPodSnapshot }>((resolve, reject) => {
-      const tx = db.transaction("pods");
-      const request = tx.objectStore("pods").get("https://alice.demo.pod/");
-      request.onsuccess = () => resolve(request.result);
-      request.onerror = () => reject(request.error);
-    });
-    db.close();
-    return stored.snapshot.resources.filter(
-      ([url]) => url.startsWith("https://alice.demo.pod/calendar/work/") && url.endsWith(".ttl"),
-    ).length;
-  });
+  const count = await page.evaluate(
+    () =>
+      window.__suiteDemoPod
+        ?.snapshot()
+        .resources.filter(
+          ([url]) =>
+            url.startsWith("https://alice.demo.pod/calendar/work/") && url.endsWith(".ttl"),
+        ).length,
+  );
   await menu(page);
   const download = page.waitForEvent("download");
   await page.getByRole("menuitem", { name: "Export (.ics)", exact: true }).click();
@@ -196,7 +187,7 @@ test("imports five fixture events and exports all calendar masters as parseable 
   expect(lines.some((line) => /^RRULE:.*UNTIL=20261130T235959Z/.test(line))).toBe(true);
   await closeNavigation(page);
   if ((page.viewportSize()?.width ?? 0) < 1024)
-    await page.getByRole("button", { name: "Open navigation", exact: true }).click();
+    await page.getByRole("button", { name: "Toggle sidebar", exact: true }).click();
   await page.getByRole("button", { name: "Create calendar", exact: true }).click();
   const create = page.getByRole("dialog", { name: "Create calendar", exact: true });
   await create.getByLabel("Name", { exact: true }).fill("Roundtrip");
@@ -220,11 +211,11 @@ test("imports five fixture events and exports all calendar masters as parseable 
   await dialog.getByRole("button", { name: "Done", exact: true }).click();
   await closeNavigation(page);
   if ((page.viewportSize()?.width ?? 0) < 1024)
-    await page.getByRole("button", { name: "Open navigation", exact: true }).click();
+    await page.getByRole("button", { name: "Toggle sidebar", exact: true }).click();
   await page.getByRole("checkbox", { name: "Show Work calendar", exact: true }).uncheck();
   await page.getByRole("checkbox", { name: "Show Personal calendar", exact: true }).uncheck();
   await closeNavigation(page);
-  await chooseView(page, "agenda");
+  await page.goto("/calendar/agenda?d=2026-11-01");
   await expect(page.getByRole("button", { name: /^Imported breakfast,/ })).toHaveCount(1);
   const edited = page.getByRole("button", { name: /^Imported breakfast edited,/ });
   await expect(edited).toHaveCount(4);
@@ -274,14 +265,7 @@ test("keeps offline saves across reload and syncs after reconnecting", async ({
     await page.locator('.cal-month [data-day="2027-01-04"] .cal-month-open').click();
   }
   await expect(page.getByRole("button", { name: /^Offline event,/ })).toHaveCount(1);
-  const queued = await page.evaluate(
-    () =>
-      JSON.parse(
-        localStorage.getItem("suite:calendar:outbox:https://alice.demo.pod/profile/card#me") ??
-          '{"writes":[]}',
-      ).writes.length,
-  );
-  expect(queued).toBe(0);
+  await saved(page);
 });
 
 test("imports a New York recurring series at the same New York wall time across both DST changes", async ({

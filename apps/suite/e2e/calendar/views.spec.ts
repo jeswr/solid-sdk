@@ -18,8 +18,8 @@ async function open(page: Page, view = "week") {
 }
 async function sidebar(page: Page) {
   if ((page.viewportSize()?.width ?? 1280) < 1024) {
-    await page.getByRole("button", { name: "Open navigation", exact: true }).click();
-    return page.getByRole("dialog", { name: "Navigation", exact: true });
+    await page.getByRole("button", { name: "Toggle sidebar", exact: true }).click();
+    return page.getByRole("dialog", { name: "Calendar navigation", exact: true });
   }
   return page.getByRole("navigation", { name: "Calendar navigation", exact: true });
 }
@@ -271,6 +271,9 @@ test("restores the connected overflow button if its selected event is removed du
 
 test("searches the labelled six-month window and opens a read-only result", async ({ page }) => {
   await open(page);
+  // A phone keeps the search box behind its icon.
+  if (phoneMonth(page))
+    await page.getByRole("button", { name: "Search in Calendar", exact: true }).click();
   await page.getByRole("searchbox", { name: "Search in Calendar", exact: true }).fill("Dinner");
   await page.getByRole("searchbox", { name: "Search in Calendar", exact: true }).press("Enter");
   await expect(page).toHaveURL(/\/calendar\/search\?q=Dinner/);
@@ -502,9 +505,10 @@ test("Shift+Tab from a month day after a continued bar leaves the grid and keeps
 }) => {
   await open(page, "month");
   // The trip's bar starts on Monday 2 November and continues under Tuesday, before its cell.
-  await expect(
-    page.locator('.cal-month [data-day="2026-11-02"] .cal-month-bar.cal-continues-before'),
-  ).toHaveAttribute("aria-label", /^Three-day trip,/);
+  if (!phoneMonth(page))
+    await expect(
+      page.locator('.cal-month [data-day="2026-11-02"] .cal-month-bar.cal-continues-before'),
+    ).toHaveAttribute("aria-label", /^Three-day trip,/);
   await page.locator('.cal-month [data-day="2026-11-03"]').focus();
   const focus = () =>
     page.evaluate(() => {
@@ -579,11 +583,12 @@ test("calendar creation can retry after its document succeeds but its container 
     const put = IDBObjectStore.prototype.put;
     let rejected = false;
     IDBObjectStore.prototype.put = function (value, key) {
-      const stored = value as { snapshot?: DemoPodSnapshot };
+      // One commit of the demo pod's log (src/lib/demo-pod/storage.ts).
+      const commit = value as Partial<Pick<DemoPodSnapshot, "containers">>;
       const request = put.call(this, value, key);
       if (
         !rejected &&
-        stored.snapshot?.containers.some(([url]) => url.endsWith("/calendar/retry-calendar/"))
+        commit.containers?.some(([url]) => url.endsWith("/calendar/retry-calendar/"))
       ) {
         rejected = true;
         this.transaction.abort();

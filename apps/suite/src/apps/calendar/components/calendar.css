@@ -313,6 +313,8 @@
   min-height: 320px;
   overflow: auto;
   overscroll-behavior: contain;
+  /* What is scrolled or tabbed to must not stop under the hours or the days. */
+  scroll-padding: 128px 0 0 var(--cal-gutter, 48px);
 }
 .cal-time-content {
   position: relative;
@@ -679,8 +681,7 @@
     opacity: 0.9;
   }
   /* Phones have no printer at hand; the browser's own menu still prints. */
-  .cal-print,
-  .cal-toolbar[data-editor] {
+  .cal-print {
     display: none;
   }
   .cal-month {
@@ -874,7 +875,14 @@
   max-width: 760px;
   margin-inline: auto;
 }
-.cal-editor-page h2 {
+/* Without room for the editor beside the calendar, it is a page of its own. */
+@media (max-width: 1023px) {
+  .cal-toolbar[data-editor] {
+    display: none;
+  }
+}
+.cal-editor-page h1 {
+  font-size: var(--text-lg);
   font-weight: 600;
   margin-bottom: 16px;
 }
