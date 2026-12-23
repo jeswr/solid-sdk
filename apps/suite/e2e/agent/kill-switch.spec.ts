@@ -12,7 +12,7 @@ import {
 import { createAgentVerifier } from "../../src/apps/agent/lib/verify";
 import { DEMO_WEBID } from "../../src/lib/demo-pod/constants";
 import { daemonDouble } from "./daemon-double";
-import { setupAgentKey } from "./helpers";
+import { hideSidebar, setupAgentKey, showSidebar } from "./helpers";
 
 test("settings and status menu stop every queued action; Resume confirms, signs, and returns focus", async ({
   page,
@@ -28,9 +28,7 @@ test("settings and status menu stop every queued action; Resume confirms, signs,
   await stop.click();
   let dialog = page.getByRole("alertdialog");
   await dialog.getByRole("button", { name: "Stop the agent", exact: true }).click();
-  await expect(
-    page.getByRole("button", { name: "Agent status: Stopped", exact: true }),
-  ).toBeVisible();
+  await expect(page.getByText(/^You stopped your agent\./)).toBeVisible();
   expect(loadedRecords(await readControl(daemon.client, verifier))).toEqual(
     expect.arrayContaining([expect.objectContaining({ kind: "Halt", verification: "verified" })]),
   );
@@ -58,12 +56,11 @@ test("settings and status menu stop every queued action; Resume confirms, signs,
   await dialog.getByRole("textbox", { name: "Type RESUME to confirm", exact: true }).fill("RESUME");
   await dialog.getByRole("button", { name: "Resume", exact: true }).click();
   await expect(stop).toBeFocused();
-  await expect(
-    page.getByRole("button", { name: "Agent status: Running", exact: true }),
-  ).toBeVisible();
+  await expect(page.getByText(/^Your agent is running\./)).toBeVisible();
   expect(loadedRecords(await readControl(daemon.client, verifier))).toEqual(
     expect.arrayContaining([expect.objectContaining({ kind: "Resume", verification: "verified" })]),
   );
+  await showSidebar(page);
   await page.getByRole("button", { name: "Agent status: Running", exact: true }).click();
   await page.getByRole("menuitem", { name: "Stop the agent", exact: true }).click();
   await dialog.getByRole("button", { name: "Stop the agent", exact: true }).click();
@@ -84,6 +81,7 @@ test("the labelled demo agent keeps its heartbeat fresh beyond the offline thres
   // Install the clock before the app starts so the demo agent's interval runs on it.
   await page.clock.install();
   await setupAgentKey(page);
+  await showSidebar(page);
   await expect(
     page.getByText("This is a demo agent. Its messages and people are made up.", { exact: true }),
   ).toBeVisible();
@@ -107,6 +105,7 @@ test("an unsigned stopped heartbeat changes the live label while Stop remains av
   page,
 }) => {
   await setupAgentKey(page);
+  await showSidebar(page);
   await page.clock.install();
   await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 1000);
   const daemon = daemonDouble(page);
@@ -130,7 +129,9 @@ test("an unsigned stopped heartbeat changes the live label while Stop remains av
   await expect(trigger).toBeVisible();
   await expect(trigger.getByRole("status")).toHaveText("Stopped");
   await expect(trigger.locator('[aria-live="polite"]')).toBeVisible();
+  await hideSidebar(page);
   await expect(page.getByRole("button", { name: "Stop the agent", exact: true })).toBeVisible();
+  await showSidebar(page);
   await page.clock.resume();
   await trigger.click();
   await expect(page.getByRole("menuitem", { name: "Stop the agent", exact: true })).toBeVisible();

@@ -15,6 +15,22 @@ export async function openAgent(page: Page, route: string) {
     page.getByRole("heading", { level: 1 }).filter({ visible: true }).first(),
   ).toBeVisible();
 }
+/** The agent's own sidebar is a drawer on small screens. */
+export async function showSidebar(page: Page) {
+  if ((page.viewportSize()?.width ?? 1280) >= 1024) return;
+  await page.getByRole("button", { name: "Toggle sidebar" }).click();
+  await expect(page.getByRole("navigation", { name: "Agent", exact: true })).toBeVisible();
+}
+export async function hideSidebar(page: Page) {
+  if ((page.viewportSize()?.width ?? 1280) >= 1024) return;
+  // The first Escape may only dismiss the focused close button's tooltip.
+  await expect(async () => {
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("navigation", { name: "Agent", exact: true })).toBeHidden({
+      timeout: 500,
+    });
+  }).toPass();
+}
 export async function agentScreenshot(page: Page, info: TestInfo, name: string) {
   const report = await new AxeBuilder({ page }).analyze();
   expect(

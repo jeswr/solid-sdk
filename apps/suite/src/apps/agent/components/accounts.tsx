@@ -292,6 +292,13 @@ function AccountCard({
     const timer = setTimeout(() => setSave(""), 1500);
     return () => clearTimeout(timer);
   }, [save]);
+  const bindingState = queue.value.bindingState;
+  // The button to connect it again only appears, or moves, once the account is switched off.
+  useEffect(() => {
+    if (bindingState !== "disabled" || !disconnectConfirmed.current) return;
+    disconnectConfirmed.current = false;
+    connectButton.current?.focus();
+  }, [bindingState]);
   const change = (patch: AccountPatch) =>
     void device.requireKey(() => {
       setSave("Saving…");
