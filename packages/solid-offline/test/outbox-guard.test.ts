@@ -1353,7 +1353,10 @@ describe('guarded conflicts', () => {
       }),
       expect.objectContaining({ storage: client.client, signal: expect.any(AbortSignal) }),
     );
-    expect(client.head).toHaveBeenCalledWith(url, { revalidate: true });
+    expect(client.head).toHaveBeenCalledWith(url, {
+      revalidate: true,
+      signal: expect.any(AbortSignal),
+    });
     expectNoDelivery(client);
     expect(outbox.pending()).toEqual([]);
   });

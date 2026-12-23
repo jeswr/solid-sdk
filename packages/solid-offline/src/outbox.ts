@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY Claude Opus 5.6
 import {
   type Body,
   type CreateOptions,
@@ -174,6 +175,12 @@ interface StoredItem {
   guard?: { tag: string; assertions?: string };
   request?: RequestDescription;
   createMode?: 'solid' | 'container';
+  /** Sends that ended without a verdict; the least-tried items go first in the next pass. */
+  attempts?: number;
+  /** Epoch ms before which no automatic pass sends (Retry-After or backoff). */
+  retryAt?: number;
+  /** An earlier send may have reached the server although no answer was seen. */
+  uncertain?: boolean;
 }
 
 /** Derived only from the arguments sent to storage, never from policy metadata. */
@@ -192,8 +199,12 @@ const sessions = new WeakMap<
     delegates: Map<string, ReplayDelegate>;
     policies: Map<string, GuardPolicy>;
     signal: AbortSignal;
+    automatic: boolean;
+    bounded: Bounded;
   }
 >();
+/** Operations whose online attempt failed without an answer, so it may have been applied. */
+const unanswered = new WeakSet<OutboxOperation>();
 const underlying = new WeakMap<StorageClient, StorageClient>();
 const quarantines = new WeakMap<
   Outbox,
@@ -210,6 +221,89 @@ const isRdf = (type: string) =>
 const networkFailure = (error: unknown) =>
   (error instanceof StorageError && error.code === 'network') ||
   (error instanceof TypeError && /fetch|network/i.test(error.message));
+
+/** First delay of an automatic retry; it doubles for each further failure. */
+const RETRY_BASE_MS = 5_000;
+const RETRY_MAX_MS = 5 * 60_000;
+/** The longest a server's Retry-After is honoured. */
+const RETRY_AFTER_MAX_MS = 15 * 60_000;
+/** A send may take a minute, plus the time its body needs at about 32 KB/s. */
+const defaultSendTimeout = (size: number) => 60_000 + size / 32;
+
+/** The HTTP status a storage client or a delegate's own error reports. */
+function statusOf(error: unknown): number | undefined {
+  const status = error instanceof Error ? (error as { status?: unknown }).status : undefined;
+  return typeof status === 'number' ? status : undefined;
+}
+const committedUrl = (error: unknown) =>
+  error instanceof StorageError ? error.committedUrl : undefined;
+/**
+ * The server may accept the same request later. 501 (not supported) and 507 (storage full) are
+ * excluded: waiting does not mend them and the person has to know. So is a create that did
+ * commit, because sending it again would make a second copy.
+ */
+function temporaryRefusal(error: unknown): boolean {
+  const status = statusOf(error);
+  return (
+    status !== undefined &&
+    committedUrl(error) === undefined &&
+    (status === 408 ||
+      status === 429 ||
+      (status >= 500 && status <= 599 && status !== 501 && status !== 507))
+  );
+}
+function retryAfter(error: unknown): number {
+  const ms = (error as { retryAfterMs?: unknown }).retryAfterMs;
+  return typeof ms === 'number' && ms > 0 ? Math.min(ms, RETRY_AFTER_MAX_MS) : 0;
+}
+
+/** Run a request with a deadline that also ends a request which ignores its signal. */
+type Bounded = <T>(
+  size: number,
+  signal: AbortSignal | undefined,
+  run: (signal: AbortSignal) => Promise<T>,
+) => Promise<T>;
+class DeadlineError extends Error {}
+const unansweredFailure = (error: unknown) =>
+  networkFailure(error) || error instanceof DeadlineError;
+const boundedBy =
+  (timeout: (size: number) => number): Bounded =>
+  async (size, signal, run) => {
+    const limit = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const expired = new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(() => {
+        const error = new DeadlineError('[solid-offline] the storage did not answer in time');
+        reject(error);
+        limit.abort(error);
+      }, timeout(size));
+    });
+    try {
+      return await Promise.race([
+        run(signal ? AbortSignal.any([signal, limit.signal]) : limit.signal),
+        expired,
+      ]);
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
+const preconditionFailed = (error: unknown): error is StorageError =>
+  error instanceof StorageError && (error.status === 412 || error.code === 'precondition-failed');
+const missing = (error: unknown) => error instanceof StorageError && error.code === 'not-found';
+const navigatorOffline = () => typeof navigator !== 'undefined' && navigator.onLine === false;
+
+/** Whether two queued changes touch one resource, or one is a folder that holds the other. */
+function related(a: OutboxItem, b: OutboxItem): boolean {
+  // A create the server names is recorded under its container, which it does not change.
+  const folder = (item: OutboxItem) =>
+    item.url.endsWith('/') && !(item.op === 'create' && item.url === item.container);
+  return (
+    a.url === b.url ||
+    (folder(a) && b.url.startsWith(a.url)) ||
+    (folder(b) && a.url.startsWith(b.url))
+  );
+}
 
 class MissingDelegateError extends Error {}
 class GuardRequiredError extends Error {}
@@ -830,6 +924,15 @@ export function createOutbox(options: {
   idb?: IDBFactory;
   now?: () => number;
   namespace?: string;
+  /**
+   * Treat 408, 429 and 5xx (except 501 and 507) as temporary: the change stays waiting, the pass
+   * stops, and a timer sends again after Retry-After or a backoff. The timer also covers network
+   * failures and changes queued while online. Off by default: such a change is then failed until
+   * `retry`, for applications that schedule their own passes.
+   */
+  automaticRetry?: boolean;
+  /** Milliseconds one send may take, given its body size. Default: 60 s plus 1 s per 32 KB. */
+  sendTimeout?: (size: number) => number;
 }): Outbox {
   if (!options.webId) throw new Error('[solid-offline] outbox requires a WebID');
   if (
@@ -840,6 +943,8 @@ export function createOutbox(options: {
   const factory = options.idb ?? globalThis.indexedDB;
   if (!factory) throw new Error('[solid-offline] outbox requires IndexedDB');
   const now = options.now ?? Date.now;
+  const automatic = options.automaticRetry === true;
+  const bounded = boundedBy(options.sendTimeout ?? defaultSendTimeout);
   // Full identity avoids the collision risk of the read-cache's short hash. An encoded WebID
   // never contains ":", so a namespaced name can never equal the default name of any WebID.
   const dbName =
@@ -916,6 +1021,7 @@ export function createOutbox(options: {
             const required = guardRequired(policies, description, guard);
             if (record.item.status === 'replaying' && required) {
               record.item.status = 'waiting';
+              record.uncertain = true;
               store.put(record);
             }
           } catch (error) {
@@ -976,6 +1082,11 @@ export function createOutbox(options: {
       .catch(() => undefined);
   });
 
+  /**
+   * One sender at a time, across tabs where Web Locks exist; the browser releases the lock of a
+   * closed tab. Holders make network requests, so work that must not wait for one (enqueue,
+   * discard) never comes through here: single IndexedDB transactions keep it consistent.
+   */
   function exclusive<T>(task: () => Promise<T>): Promise<T> {
     let scoped = queues.get(factory);
     if (!scoped) {
@@ -1033,10 +1144,43 @@ export function createOutbox(options: {
     return storage;
   }
 
+  /** Local work: hydrated and current, without waiting for any sender. */
+  async function local<T>(task: () => Promise<T>): Promise<T> {
+    await ready;
+    if (closed) throw new Error('[solid-offline] outbox is closed');
+    await refresh();
+    return task();
+  }
+
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let due = 0;
+  /** Passes in a row that a failure stopped. */
+  let stops = 0;
+  let session: AbortSignal | undefined;
+  const backoff = (failures: number) =>
+    Math.min(RETRY_BASE_MS * 2 ** (failures - 1), RETRY_MAX_MS) * (1 + Math.random() / 5);
+  /** Send again after `ms`, unless a pass is already due sooner. */
+  function schedule(ms: number): void {
+    if (!automatic || closed) return;
+    const at = Date.now() + ms;
+    if (timer !== undefined && due <= at) return;
+    clearTimeout(timer);
+    due = at;
+    timer = setTimeout(() => {
+      timer = undefined;
+      const storage = clients.get(outbox);
+      // The application replays when the browser is back online.
+      if (!storage || session?.aborted || navigatorOffline()) return;
+      // A failure here is a storage or closing error; the changes stay queued.
+      void exclusive(() => replay(storage, { signal: session })).catch(() => undefined);
+    }, ms);
+    (timer as { unref?: () => void }).unref?.();
+  }
+
   async function send(
     record: StoredItem,
     storage: StorageClient,
-    signal?: AbortSignal,
+    signal: AbortSignal,
   ): Promise<void> {
     const { item } = record;
     assertStoredItem(record);
@@ -1083,7 +1227,103 @@ export function createOutbox(options: {
     }
   }
 
-  async function replay(storage: StorageClient, opts: ReplayOptions = {}): Promise<void> {
+  /**
+   * A send whose answer was never seen may have been applied, and then its own validator refuses
+   * it the second time. True when the storage already holds what this record asked for, so that
+   * is not reported as a conflict. Only identical bytes count; anything else stays a conflict.
+   */
+  async function applied(
+    record: StoredItem,
+    storage: StorageClient,
+    signal: AbortSignal,
+  ): Promise<boolean> {
+    const request = storedRequest(record, storage);
+    if (request.op === 'create' && request.url === request.container) return false;
+    try {
+      if (request.op === 'delete') {
+        await storage.head(request.url, { revalidate: true, signal });
+        return false;
+      }
+      // The folder exists, which is all that creating it asked for.
+      if (request.kind === 'container') return true;
+      const { body } = storedOptions(record);
+      const wanted = body ?? new Uint8Array();
+      const result = await storage.read(request.url, {
+        maxBytes: wanted.byteLength + 1,
+        revalidate: true,
+        signal,
+      });
+      const stored = await result.bytes();
+      return (
+        stored.byteLength === wanted.byteLength && stored.every((byte, at) => byte === wanted[at])
+      );
+    } catch (error) {
+      if (unansweredFailure(error) || temporaryRefusal(error)) throw error;
+      return request.op === 'delete' && missing(error);
+    }
+  }
+
+  const sendable = (record: StoredItem) => ['waiting', 'replaying'].includes(record.item.status);
+  const attemptsOf = (record: StoredItem) => (count(record.attempts) ? Number(record.attempts) : 0);
+  /**
+   * The next record of a pass. Those that failed least go first, so one resource the server keeps
+   * refusing cannot hold up the rest, but never ahead of an earlier change to the same resource,
+   * or to a folder above or below it.
+   */
+  function nextRecord(done: Set<unknown>, blocked: Set<string>): StoredItem | undefined {
+    let best: StoredItem | undefined;
+    for (const [index, record] of records.entries()) {
+      if (!sendable(record) || done.has(record.order) || blocked.has(record.item.url)) continue;
+      if (best && attemptsOf(best) <= attemptsOf(record)) continue;
+      const overtakes = records
+        .slice(0, index)
+        .some(
+          (earlier) =>
+            sendable(earlier) &&
+            attemptsOf(earlier) > attemptsOf(record) &&
+            related(earlier.item, record.item),
+        );
+      if (!overtakes) best = record;
+    }
+    return best;
+  }
+
+  /** When the storage last asked to be left alone; shared by every tab through the records. */
+  function heldFor(): number {
+    const time = now();
+    return Math.max(
+      0,
+      ...records
+        .filter(sendable)
+        .map(({ retryAt }) => (typeof retryAt === 'number' ? retryAt - time : 0))
+        // A clock that moved must not hold the queue for longer than any hold set here.
+        .filter((ms) => ms <= RETRY_AFTER_MAX_MS),
+    );
+  }
+
+  /** Leave a record waiting after a send that settled nothing, and arrange the next pass. */
+  async function postpone(record: StoredItem, error: unknown): Promise<void> {
+    record.item.status = 'waiting';
+    record.uncertain = true;
+    record.attempts = attemptsOf(record) + 1;
+    stops++;
+    const delay = Math.max(backoff(stops), temporaryRefusal(error) ? retryAfter(error) : 0);
+    // A dropped connection may be back at once, so only the server's own answer holds a replay.
+    if (temporaryRefusal(error)) record.retryAt = now() + delay;
+    await save(record);
+    schedule(delay);
+  }
+
+  async function replay(
+    storage: StorageClient,
+    opts: ReplayOptions = {},
+    asked = false,
+  ): Promise<void> {
+    const hold = automatic && !asked ? heldFor() : 0;
+    if (hold > 0) {
+      schedule(hold);
+      return;
+    }
     const progress = (sent: number, total: number) => {
       try {
         opts.onProgress?.(sent, total);
@@ -1092,21 +1332,27 @@ export function createOutbox(options: {
       }
     };
     const blocked = new Set(records.filter((r) => r.conflict).map((r) => r.item.url));
-    for (const record of [...records]) {
+    const done = new Set<unknown>();
+    // Read the queue again for each item: a change queued during the pass goes out with it.
+    for (;;) {
       if (closed || opts.signal?.aborted) break;
-      if (!['waiting', 'replaying'].includes(record.item.status) || blocked.has(record.item.url))
-        continue;
+      const record = nextRecord(done, blocked);
+      if (!record) break;
+      done.add(record.order);
       if (
         guardRequired(policies, storedRequest(record, storage), record.guard) ||
         (record.guard && !delegates.has(record.guard.tag))
       ) {
         if (record.item.status !== 'waiting') {
           record.item.status = 'waiting';
+          record.uncertain = true;
           await save(record);
         }
         blocked.add(record.item.url);
         continue;
       }
+      // Only this lock's holder sends, so a record already marked was interrupted mid-send.
+      if (record.item.status === 'replaying') record.uncertain = true;
       record.item.status = 'replaying';
       await save(record);
       if (!records.some((current) => current.item.id === record.item.id)) continue;
@@ -1122,7 +1368,19 @@ export function createOutbox(options: {
       }
       progress(0, record.item.size);
       try {
-        await send(record, storage, opts.signal);
+        await bounded(record.item.size, opts.signal, async (signal) => {
+          try {
+            await send(record, storage, signal);
+          } catch (error) {
+            // Delegates check their own outcome.
+            if (record.guard) throw error;
+            if (committedUrl(error) !== undefined) return;
+            const refused =
+              preconditionFailed(error) || (record.item.op === 'delete' && missing(error));
+            if (!record.uncertain || !refused || !(await applied(record, storage, signal)))
+              throw error;
+          }
+        });
       } catch (error) {
         if (error instanceof MissingDelegateError || error instanceof GuardRequiredError) {
           record.item.status = 'waiting';
@@ -1130,19 +1388,17 @@ export function createOutbox(options: {
           await save(record);
           continue;
         }
-        if (
-          networkFailure(error) ||
-          opts.signal?.aborted ||
-          (record.guard && controller.signal.aborted)
-        ) {
+        if (opts.signal?.aborted || (record.guard && controller.signal.aborted)) {
           record.item.status = 'waiting';
+          record.uncertain = true;
           await save(record);
           break;
         }
-        if (
-          error instanceof StorageError &&
-          (error.status === 412 || error.code === 'precondition-failed')
-        ) {
+        if (unansweredFailure(error) || (automatic && temporaryRefusal(error))) {
+          await postpone(record, error);
+          break;
+        }
+        if (preconditionFailed(error)) {
           record.item.status = 'conflict';
           record.conflict = {
             id: crypto.randomUUID(),
@@ -1161,6 +1417,7 @@ export function createOutbox(options: {
         await save(record);
         continue;
       }
+      stops = 0;
       await drop(record);
       progress(record.item.size, record.item.size);
     }
@@ -1220,6 +1477,7 @@ export function createOutbox(options: {
         return conflict ? [conflict] : [];
       }),
     async enqueue(operation) {
+      const uncertain = unanswered.has(operation);
       if (
         operation.initialStatus !== undefined &&
         !['waiting', 'failed'].includes(operation.initialStatus)
@@ -1245,7 +1503,9 @@ export function createOutbox(options: {
       const request = describeRequest(operation, storage);
       // Snapshot mutable/stream bodies before waiting for the database lock.
       const body = await bytes(operation.body);
-      return exclusive(async () => {
+      // Never behind the sending lock: a request that gets no answer must not keep this change
+      // from being stored.
+      return local(async () => {
         const item: OutboxItem = {
           id: crypto.randomUUID(),
           op: operation.op,
@@ -1269,8 +1529,13 @@ export function createOutbox(options: {
           guard: persistedGuard,
           request,
           createMode: request.url === request.container ? 'container' : 'solid',
+          ...(uncertain ? { uncertain } : {}),
         });
-        return outbox.pending().find((entry) => entry.id === item.id) as OutboxItem;
+        // Queued while online, so no reconnection will send it.
+        if (item.status === 'waiting' && clients.has(outbox) && !navigatorOffline())
+          schedule(backoff(1));
+        // Another tab's sender may already have delivered it.
+        return outbox.pending().find((entry) => entry.id === item.id) ?? item;
       });
     },
     registerDelegate(tag, delegate) {
@@ -1311,11 +1576,14 @@ export function createOutbox(options: {
     replay(storage, opts) {
       const raw = underlying.get(storage) ?? storage;
       clients.set(outbox, raw);
+      session = opts?.signal;
       return exclusive(() => replay(raw, opts));
     },
-    retry(id) {
-      return exclusive(async () => {
-        const storage = client();
+    async retry(id) {
+      // Mark at once, without waiting for the sender: only failed records change here, which no
+      // pass touches, and a running pass then sends them.
+      await local(async () => {
+        client();
         for (const record of [...records]) {
           if (record.item.status !== 'failed' || (id !== undefined && record.item.id !== id))
             continue;
@@ -1325,8 +1593,8 @@ export function createOutbox(options: {
           delete record.item.error;
           await save(record);
         }
-        await replay(storage);
       });
+      await exclusive(() => replay(client(), {}, true));
     },
     async discard(id) {
       await ready;
@@ -1370,98 +1638,110 @@ export function createOutbox(options: {
         const { body, keepalive, createOptions: stored, deleteOptions } = storedOptions(record);
         assertGuardPolicy(outbox, request, guard);
         if (guard) delegateFor(outbox, guard.tag);
-        if (strategy === 'mine') {
-          const head = await storage.head(request.url, { revalidate: true });
-          if (!head.etag)
-            throw new Error('[solid-offline] cannot overwrite without a current ETag');
-          const delivery = describeRequest(
-            {
-              op: item.op === 'delete' ? ('delete' as const) : ('write' as const),
-              url: request.url,
-            },
-            storage,
-          );
-          assertGuardPolicy(outbox, storedRequest(record, storage), guard);
-          assertGuardPolicy(outbox, delivery, guard);
-          if (guard) {
-            await deliverGuarded(
-              outbox,
-              guard,
+        // A conflict whose storage never answers stays a conflict; the sending lock is let go.
+        await bounded(item.size, undefined, async (signal) => {
+          if (strategy === 'mine') {
+            const head = await storage.head(request.url, { revalidate: true, signal });
+            if (!head.etag)
+              throw new Error('[solid-offline] cannot overwrite without a current ETag');
+            const delivery = describeRequest(
               {
-                op: item.op === 'delete' ? 'delete' : 'write',
-                url: delivery.url,
-                container: item.container,
-                name: item.name,
+                op: item.op === 'delete' ? ('delete' as const) : ('write' as const),
+                url: request.url,
+              },
+              storage,
+            );
+            assertGuardPolicy(outbox, storedRequest(record, storage), guard);
+            assertGuardPolicy(outbox, delivery, guard);
+            if (guard) {
+              await deliverGuarded(
+                outbox,
+                guard,
+                {
+                  op: item.op === 'delete' ? 'delete' : 'write',
+                  url: delivery.url,
+                  container: item.container,
+                  name: item.name,
+                  contentType:
+                    item.contentType ?? stored?.contentType ?? 'application/octet-stream',
+                  body,
+                  ifMatch: head.etag,
+                  keepalive,
+                  deleteOptions,
+                  purpose: 'resolve-mine',
+                },
+                storage,
+                signal,
+              );
+            } else if (item.op === 'delete') {
+              await storage.delete(delivery.url, { ...deleteOptions, ifMatch: head.etag, signal });
+            } else {
+              await storage.write(delivery.url, body ?? new Uint8Array(), {
                 contentType: item.contentType ?? stored?.contentType ?? 'application/octet-stream',
-                body,
                 ifMatch: head.etag,
                 keepalive,
-                deleteOptions,
-                purpose: 'resolve-mine',
-              },
-              storage,
-            );
-          } else if (item.op === 'delete') {
-            await storage.delete(delivery.url, { ...deleteOptions, ifMatch: head.etag });
-          } else {
-            await storage.write(delivery.url, body ?? new Uint8Array(), {
-              contentType: item.contentType ?? stored?.contentType ?? 'application/octet-stream',
-              ifMatch: head.etag,
+                signal,
+              });
+            }
+          } else if (strategy === 'both') {
+            if (item.op === 'delete')
+              throw new Error('[solid-offline] keep both is unavailable for deletes');
+            const container = request.container ?? (await storage.parentOf(request.url));
+            if (!container) throw new Error('[solid-offline] conflict has no parent container');
+            const original =
+              item.name ??
+              decodeURIComponent(new URL(item.url).pathname.split('/').pop() as string);
+            const dot = original.lastIndexOf('.');
+            const stem = dot > 0 ? original.slice(0, dot) : original;
+            const ext = dot > 0 ? original.slice(dot) : '';
+            const name = `${stem}${record.conflict?.kind === 'rdf' ? ' (copy)' : `-conflict-${now()}`}${ext}`;
+            // StorageClient.create's named Solid PUT uses If-None-Match: *. The copy is named,
+            // so an exact target (mutually exclusive with a name) is not carried over.
+            const { exactUrl: _exact, ...copyOptions } = stored ?? {};
+            // A create queued with only `createOptions.contentType` has no item content type;
+            // an undefined item value must not erase the stored one.
+            const contentType = item.contentType ?? copyOptions.contentType;
+            const createOptions = {
+              ...copyOptions,
               keepalive,
-            });
-          }
-        } else if (strategy === 'both') {
-          if (item.op === 'delete')
-            throw new Error('[solid-offline] keep both is unavailable for deletes');
-          const container = request.container ?? (await storage.parentOf(request.url));
-          if (!container) throw new Error('[solid-offline] conflict has no parent container');
-          const original =
-            item.name ?? decodeURIComponent(new URL(item.url).pathname.split('/').pop() as string);
-          const dot = original.lastIndexOf('.');
-          const stem = dot > 0 ? original.slice(0, dot) : original;
-          const ext = dot > 0 ? original.slice(dot) : '';
-          const name = `${stem}${record.conflict?.kind === 'rdf' ? ' (copy)' : `-conflict-${now()}`}${ext}`;
-          // StorageClient.create's named Solid PUT uses If-None-Match: *. The copy is named,
-          // so an exact target (mutually exclusive with a name) is not carried over.
-          const { exactUrl: _exact, ...copyOptions } = stored ?? {};
-          // A create queued with only `createOptions.contentType` has no item content type;
-          // an undefined item value must not erase the stored one.
-          const contentType = item.contentType ?? copyOptions.contentType;
-          const createOptions = {
-            ...copyOptions,
-            keepalive,
-            name,
-            contentType,
-          };
-          const delivery = describeRequest(
-            {
-              op: 'create' as const,
-              url: container,
-              container,
-              createOptions,
-            },
-            storage,
-          );
-          assertGuardPolicy(outbox, storedRequest(record, storage), guard);
-          assertGuardPolicy(outbox, delivery, guard);
-          if (guard) {
-            await deliverGuarded(
-              outbox,
-              guard,
+              name,
+              contentType,
+            };
+            const delivery = describeRequest(
               {
-                ...delivery,
-                contentType,
-                body,
+                op: 'create' as const,
+                url: container,
+                container,
                 createOptions,
-                keepalive,
-                purpose: 'resolve-both',
               },
               storage,
             );
-          } else await storage.create(delivery.container as string, body, createOptions);
-        } else {
-          throw new Error('[solid-offline] invalid conflict strategy');
-        }
+            assertGuardPolicy(outbox, storedRequest(record, storage), guard);
+            assertGuardPolicy(outbox, delivery, guard);
+            if (guard) {
+              await deliverGuarded(
+                outbox,
+                guard,
+                {
+                  ...delivery,
+                  contentType,
+                  body,
+                  createOptions,
+                  keepalive,
+                  purpose: 'resolve-both',
+                },
+                storage,
+                signal,
+              );
+            } else
+              await storage.create(delivery.container as string, body, {
+                ...createOptions,
+                signal,
+              });
+          } else {
+            throw new Error('[solid-offline] invalid conflict strategy');
+          }
+        });
         await drop(record);
       });
     },
@@ -1480,6 +1760,7 @@ export function createOutbox(options: {
     },
     close() {
       closed = true;
+      clearTimeout(timer);
       controller.abort();
       delegates.clear();
       policies.clear();
@@ -1491,11 +1772,17 @@ export function createOutbox(options: {
       listeners.conflict.clear();
     },
   };
-  sessions.set(outbox, { delegates, policies, signal: controller.signal });
+  sessions.set(outbox, {
+    delegates,
+    policies,
+    signal: controller.signal,
+    automatic,
+    bounded,
+  });
   quarantines.set(outbox, {
     list: () => quarantine().map(({ entry }) => entry),
     discard: (id) =>
-      exclusive(async () => {
+      local(async () => {
         const found = quarantine().find(({ entry }) => entry.id === id);
         if (!found) throw new Error('[solid-offline] quarantined record not found');
         await drop(found.record);
@@ -1537,6 +1824,7 @@ export function withOutbox(client: StorageClient, outbox: Outbox): QueueingStora
     send: (
       body: Uint8Array | null,
       request: OutboxOperation,
+      signal?: AbortSignal,
     ) => Promise<WriteResult> | Promise<void>,
     signal?: AbortSignal,
     queue = true,
@@ -1555,9 +1843,17 @@ export function withOutbox(client: StorageClient, outbox: Outbox): QueueingStora
     assertGuardPolicy(outbox, request, guard);
     const body = await bytes(operation.body);
     assertGuardPolicy(outbox, describeRequest(operation, raw), guard);
-    const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
-    if (!offline || !queue) {
-      try {
+    // An earlier change to this resource is still on its way: send this one after it.
+    const behind =
+      sessions.get(outbox)?.automatic === true &&
+      outbox
+        .pending()
+        .some(
+          (item) => item.url === operation.url && ['waiting', 'replaying'].includes(item.status),
+        );
+    let uncertain = false;
+    if (!queue || (!navigatorOffline() && !behind)) {
+      const deliver = async (signal?: AbortSignal) => {
         const result = guard
           ? await deliverGuarded(
               outbox,
@@ -1578,14 +1874,22 @@ export function withOutbox(client: StorageClient, outbox: Outbox): QueueingStora
               raw,
               signal,
             )
-          : await send(body, operation);
+          : await send(body, operation, signal);
         return result ?? { url: operation.url, etag: null, created: false };
+      };
+      const bounded = queue ? sessions.get(outbox)?.bounded : undefined;
+      try {
+        // A change that can be queued never waits for good on a storage that does not answer.
+        return await (bounded ? bounded(body?.byteLength ?? 0, signal, deliver) : deliver(signal));
       } catch (error) {
-        if (!queue || signal?.aborted || !networkFailure(error)) throw error;
+        if (!queue || signal?.aborted || !unansweredFailure(error)) throw error;
+        uncertain = true;
       }
     }
     signal?.throwIfAborted();
-    await outbox.enqueue({ ...operation, body, guard });
+    const queued = { ...operation, body, guard };
+    if (uncertain) unanswered.add(queued);
+    await outbox.enqueue(queued);
     return { url: operation.url, etag: null, created: false, queued: true };
   }
 
@@ -1606,7 +1910,8 @@ export function withOutbox(client: StorageClient, outbox: Outbox): QueueingStora
           keepalive: opts.keepalive,
           guard,
         },
-        (copy, request) => raw.write(request.url, copy ?? new Uint8Array(), writeOpts),
+        (copy, request, signal) =>
+          raw.write(request.url, copy ?? new Uint8Array(), { ...writeOpts, signal }),
         opts.signal,
         opts.offline === 'queue',
       );
@@ -1631,7 +1936,7 @@ export function withOutbox(client: StorageClient, outbox: Outbox): QueueingStora
           keepalive: opts.keepalive,
           guard,
         },
-        (_copy, request) => raw.writeRdf(request.url, quads, rdfOpts),
+        (_copy, request, signal) => raw.writeRdf(request.url, quads, { ...rdfOpts, signal }),
         opts.signal,
         opts.offline === 'queue',
       );
@@ -1669,7 +1974,7 @@ export function withOutbox(client: StorageClient, outbox: Outbox): QueueingStora
           keepalive: opts.keepalive,
           guard,
         },
-        (copy, request) =>
+        (copy, request, signal) =>
           raw.create(request.container as string, copy, { ...request.createOptions, signal }),
         signal,
         opts.offline === 'queue',
@@ -1690,7 +1995,7 @@ export function withOutbox(client: StorageClient, outbox: Outbox): QueueingStora
           keepalive: opts.keepalive,
           guard,
         },
-        (_copy, request) => raw.delete(request.url, deleteOpts),
+        (_copy, request, signal) => raw.delete(request.url, { ...deleteOpts, signal }),
         opts.signal,
         opts.offline === 'queue',
       );

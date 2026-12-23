@@ -1274,6 +1274,15 @@ declare function createOutbox(options: {
     idb?: IDBFactory;
     now?: () => number;
     namespace?: string;
+    /**
+     * Treat 408, 429 and 5xx (except 501 and 507) as temporary: the change stays waiting, the pass
+     * stops, and a timer sends again after Retry-After or a backoff. The timer also covers network
+     * failures and changes queued while online. Off by default: such a change is then failed until
+     * `retry`, for applications that schedule their own passes.
+     */
+    automaticRetry?: boolean;
+    /** Milliseconds one send may take, given its body size. Default: 60 s plus 1 s per 32 KB. */
+    sendTimeout?: (size: number) => number;
 }): Outbox;
 /**
  * Stored records withheld from `pending()`/`conflicts()` because they are invalid. A
