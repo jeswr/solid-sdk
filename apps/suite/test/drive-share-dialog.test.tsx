@@ -231,11 +231,9 @@ it("locks inherited people and explains inherited general access", async () => {
   expect(
     (screen.getByRole("combobox", { name: `Role for ${BOB}` }) as HTMLButtonElement).disabled,
   ).toBe(true);
-  expect(
-    screen
-      .getByRole("link", { name: "Inherited from https://example.org/.acl" })
-      .getAttribute("href"),
-  ).toBe("https://example.org/.acl");
+  // The place is named, never the address of its rules.
+  expect(within(row(BOB)).getByText("Inherited from your storage")).toBeTruthy();
+  expect(screen.queryByText(/Inherited from .*\.acl/)).toBeNull();
   expect(
     screen.getByText(/General access is inherited from https:\/\/example.org\/drive\/.acl/),
   ).toBeTruthy();

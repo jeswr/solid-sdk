@@ -115,7 +115,8 @@ test("shares a folder as Editor and persists the row after reopening", async ({ 
 test("removes access copied from the folder's default once the file has its own sharing", async ({
   page,
 }) => {
-  const Seeded = "https://bob.demo.pod/profile/card#me";
+  // Listed by his profile's name.
+  const Seeded = "Bob Meadow";
   const Carol = "https://carol.example.org/profile#me";
   await resetDemo(page);
   await page.goto("/drive");

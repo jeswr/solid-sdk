@@ -128,6 +128,11 @@ export interface PeoplePickerProps {
   /** Accessible input label when the picker selects groups or other named recipients. */
   label?: string;
   addLabel?: string;
+  /** False when the host's own button also takes the typed entry; Enter still adds it here. */
+  addButton?: boolean;
+  placeholder?: string;
+  /** Replaces the hint under the field, e.g. when it also finds groups. */
+  help?: string;
   contacts: { people: readonly SharingPerson[]; state: SharingState; onRetry?: () => void };
   value: readonly SharingPerson[];
   onChange: (people: SharingPerson[]) => void;
@@ -139,6 +144,9 @@ export interface PeoplePickerProps {
 export function PeoplePicker({
   label,
   addLabel,
+  addButton = true,
+  placeholder,
+  help,
   contacts,
   value,
   onChange,
@@ -263,6 +271,7 @@ export function PeoplePicker({
           className="su-input"
           role="combobox"
           autoComplete="off"
+          placeholder={placeholder}
           value={query}
           disabled={offline}
           aria-autocomplete="list"
@@ -306,12 +315,14 @@ export function PeoplePicker({
             }
           }}
         />
-        <Button disabled={offline} onClick={addEntry}>
-          {addLabel ?? t("sharing.addPerson")}
-        </Button>
+        {addButton && (
+          <Button disabled={offline} onClick={addEntry}>
+            {addLabel ?? t("sharing.addPerson")}
+          </Button>
+        )}
       </div>
       <p className="su-muted" id={`${id}-help`}>
-        {offline ? t("sharing.reconnect") : t("sharing.lookup")}
+        {offline ? t("sharing.reconnect") : (help ?? t("sharing.lookup"))}
       </p>
       {error && (
         <p className="su-error" role="alert" id={`${id}-error`}>

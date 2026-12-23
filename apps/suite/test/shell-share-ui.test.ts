@@ -182,7 +182,9 @@ it("keeps owner and inherited rows read-only and gates roles, expiry and general
   expect(screen.getByRole("link", { name: "Inherited from My storage" }).getAttribute("href")).toBe(
     "https://example.org/storage/",
   );
-  expect((screen.getByRole("radio", { name: "1 day" }) as HTMLButtonElement).disabled).toBe(true);
+  // End dates this storage can't enforce are explained in one line, not offered.
+  expect(screen.queryByRole("radio", { name: "1 day" })).toBeNull();
+  expect(screen.getByText("Not available on this storage")).toBeTruthy();
   expect(screen.queryByText("What is this for?")).toBeNull();
   expect(screen.queryByText("Notify people")).toBeNull();
   fireEvent.keyDown(screen.getByRole("combobox", { name: "New person's role" }), {

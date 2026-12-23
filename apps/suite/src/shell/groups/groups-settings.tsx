@@ -10,9 +10,8 @@ import {
 } from "@jeswr/suite-groups";
 import { Button, Input, Label, PeoplePicker, type SharingPerson } from "@jeswr/suite-ui";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ContactsModel } from "@/apps/contacts/lib/model/book";
-import { discoverContacts } from "@/apps/contacts/lib/model/discovery";
 import { useAccounts } from "../session/accounts-provider";
+import { loadSharingContacts } from "../share/contacts";
 import { useNeedsConnection } from "../sync/requires-online";
 import { type GroupsSession, groupDirectory } from "./client";
 import { familySpaces } from "./family-spaces";
@@ -95,29 +94,15 @@ function GroupsPanel({ session }: { session: GroupsSession }) {
       .catch((error) => {
         if (live) setMessage(error.message);
       });
-    void (async () => {
-      const model = new ContactsModel(session.fetch, session.storageUrl);
-      const found = await discoverContacts(
-        model,
-        new URL("settings/privateTypeIndex.ttl", session.storageUrl).href,
-      );
-      const people: SharingPerson[] = found.flat
-        .filter((item) => item.data.webId)
-        .map((item) => ({ webId: item.data.webId as string, displayName: item.data.name }));
-      for (const bookUrl of new Set([model.bookUrl, ...found.books])) {
-        const book = await model.loadAddressBook(bookUrl);
-        const index = await model.loadPeople(book);
-        for (const person of index.data) {
-          const contact = await model.loadContact(person.id);
-          if (contact.data.webId)
-            people.push({ webId: contact.data.webId, displayName: contact.data.name });
-        }
-      }
-      if (live) setContacts([...new Map(people.map((person) => [person.webId, person])).values()]);
-    })().catch(() => {
-      if (live)
-        setContactError("Contacts could not be loaded. You can still add members by WebID.");
-    });
+    void loadSharingContacts(session).then(
+      ({ people }) => {
+        if (live) setContacts(people);
+      },
+      () => {
+        if (live)
+          setContactError("Contacts could not be loaded. You can still add members by WebID.");
+      },
+    );
     return () => {
       live = false;
     };

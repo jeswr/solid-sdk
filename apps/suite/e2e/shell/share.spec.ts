@@ -32,7 +32,8 @@ test("add a contact as Editor, change role, remove and Undo", async ({ page }, i
   await dialog.getByRole("combobox", { name: "New person's role" }).click();
   await page.getByRole("option", { name: "Editor", exact: true }).click();
   await dialog.getByRole("button", { name: "Add", exact: true }).click();
-  const person = dialog.getByRole("listitem", { name: "https://example.org/sage#me", exact: true });
+  // Someone added from Contacts is listed by name.
+  const person = dialog.getByRole("listitem", { name: "Sage Brook", exact: true });
   await expect(person.getByRole("combobox")).toContainText("Editor");
   await audit(page, "added-editor", info.project.name);
   await person.getByRole("combobox").click();
@@ -49,13 +50,13 @@ test("add a contact as Editor, change role, remove and Undo", async ({ page }, i
   await expect(page.getByRole("button", { name: "Open share dialog" })).toBeFocused();
 });
 
-test("unsupported link option explains why and duration is disabled", async ({ page }, info) => {
+test("unsupported link option and end dates explain why", async ({ page }, info) => {
   await page.goto("/dev/components/share-dialog");
   await page.getByLabel("Link sharing", { exact: true }).uncheck();
   await page.getByLabel("Expiring access", { exact: true }).uncheck();
   await page.getByRole("button", { name: "Open share dialog" }).click();
   const dialog = page.getByRole("dialog");
-  await expect(dialog.getByRole("radio", { name: "1 day", exact: true })).toBeDisabled();
+  await expect(dialog.getByRole("radio", { name: "1 day", exact: true })).toHaveCount(0);
   await expect(dialog.getByText("Not available on this storage", { exact: true })).toBeVisible();
   await dialog.getByRole("combobox", { name: "General access", exact: true }).click();
   const link = page.getByRole("option", { name: "Anyone with the link", exact: true });
