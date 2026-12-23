@@ -34,6 +34,7 @@ describe("shapes", () => {
     ["unknown rule", "sh:not [ sh:datatype xsd:string ]", /can't take/],
     ["literal node kind", "sh:nodeKind sh:Literal", /not a link/],
     ["empty", "sh:in ()", /empty sh:in/],
+    ["repeated", "sh:datatype xsd:string ; sh:or ( [ sh:datatype xsd:date ] )", /a datatype twice/],
   ])("refuses %s alternatives instead of dropping them", (_, rules, message) => {
     expect(() => convert(rules)).toThrow(message);
   });
@@ -55,6 +56,41 @@ describe("shapes", () => {
     );
   });
 
+  it("reads a bounded whole number as an integer", () => {
+    const pattern = String.raw`sh:pattern "^[+-]?([0-9]+(\\.0*)?|\\.0+)$" ; sh:minInclusive 0`;
+    const numbers = "sh:or ( [ sh:datatype xsd:decimal ] [ sh:datatype xsd:integer ] )";
+    const made = convert(`${numbers} ; ${pattern}`);
+    expect(made).toMatch(/sh:datatype xsd:integer;/);
+    expect(made).toContain("sh:minInclusive 0");
+    expect(made).not.toContain("sh:pattern");
+    expect(convert(numbers)).toMatch(/sh:datatype xsd:decimal/);
+    expect(() => convert(pattern)).toThrow(/no datatypes/);
+    expect(() => convert(`sh:or ( [ sh:datatype xsd:string ] ) ; ${pattern}`)).toThrow(/on string/);
+  });
+
+  it("reads older addresses of a property and a class", () => {
+    const older = { [`${X}A`]: ["https://example.org/old#A"] };
+    const fields = { [`${X}A`]: { [`${X}p`]: { name: "p", also: ["https://example.org/old#p"] } } };
+    const made = toCodegenShapes(shape("sh:maxCount 1"), fields, "", older);
+    expect(made).toMatch(
+      /sh:alternativePath \(<https:\/\/example.org\/x#p> <https:\/\/example.org\/old#p>\)/,
+    );
+    expect(made).toMatch(
+      /sh:targetClass <https:\/\/example.org\/x#A>, <https:\/\/example.org\/old#A>/,
+    );
+    expect(() => toCodegenShapes(shape("sh:maxCount 1"), {}, "", { [`${X}B`]: [X] })).toThrow(
+      /doesn't have/,
+    );
+  });
+
+  it("doesn't check the class of something kept in its own file, when told so", () => {
+    const fields = { [`${X}A`]: { [`${X}p`]: { name: "p", separate: true as const } } };
+    expect(convert("sh:class x:B")).toContain("sh:class <https://example.org/x#B>");
+    expect(convert("sh:class x:B", fields)).toContain("sh:nodeKind sh:IRI");
+    expect(convert("sh:class x:B", fields)).not.toContain("sh:class");
+    expect(() => convert("sh:maxCount 1", fields)).toThrow(/has no class/);
+  });
+
   it("refuses shapes that Concord says are incomplete", () => {
     const text = `# Note: x:p values must be in x:Short. The shapes don't check that.\n${shape("sh:maxCount 1")}`;
     expect(() => toCodegenShapes(text, {}, "")).toThrow(/incomplete.*x:Short/);
@@ -64,6 +100,10 @@ describe("shapes", () => {
     { name: "p", link: "http" },
     { name: "p", links: "https" },
     { links: "http" },
+    { name: "p", separate: false },
+    { name: "p", also: [] },
+    { name: "p", also: "https://example.org/old#p" },
+    { name: "p", also: ["sdo:name"] },
   ])("refuses the misspelt binding %j", (bound) => {
     const fields = { [`${X}A`]: { [`${X}p`]: bound } } as unknown as Bindings;
     expect(() => convert("sh:nodeKind sh:IRI", fields)).toThrow(/The binding of/);
@@ -118,6 +158,24 @@ describe("release", () => {
     await pull(dir, release("1.1.0", "sh:maxCount 3"));
     expect(readFileSync(file("shapes.ttl"), "utf8")).toMatch(/sh:name "title";[^\]]*sh:maxCount 3/);
     check(dir);
+  });
+
+  it("keeps older types through a pull, and refuses a misspelt entry", async () => {
+    const old = "https://example.org/old#A";
+    const config = (value: object) => writeFileSync(file("concord.json"), JSON.stringify(value));
+    config({ olderTypes: { [`${X}A`]: [old] }, fields: {} });
+    await pull(dir, release("1.0.0"));
+    await pull(dir, release("1.1.0", "sh:maxCount 3"));
+    expect(JSON.parse(readFileSync(file("concord.json"), "utf8")).olderTypes).toEqual({
+      [`${X}A`]: [old],
+    });
+    expect(readFileSync(file("shapes.ttl"), "utf8")).toContain(`<${old}>`);
+    check(dir);
+
+    config({ ...JSON.parse(readFileSync(file("concord.json"), "utf8")), olderType: {} });
+    expect(() => check(dir)).toThrow(/unknown entry: olderType/);
+    config({ olderTypes: { [`${X}A`]: [] } });
+    await expect(pull(dir, release("1.2.0"))).rejects.toThrow(/should be addresses/);
   });
 
   it("refuses other files under a pinned version, another ontology, or a release that doesn't fit", async () => {

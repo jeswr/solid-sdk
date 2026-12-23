@@ -47,7 +47,6 @@ import {
   ImagePlus,
   Play,
   Plus,
-  Presentation,
   Printer,
   Redo2,
   Share2,
@@ -589,9 +588,6 @@ export function SlidesWorkspace() {
       app="slides"
       sidebar={
         <div className="sld-sidebar">
-          <Presentation size={28} aria-hidden="true" />
-          <strong>Slides</strong>
-          <p>Make room for your ideas.</p>
           <Button onClick={create}>
             <Plus size={16} />
             New presentation
@@ -605,7 +601,6 @@ export function SlidesWorkspace() {
           </p>
         </div>
       }
-      context={<span>Slides</span>}
     >
       <div className="sld-page">
         <div className="sld-save-line" role="status" aria-live="polite">

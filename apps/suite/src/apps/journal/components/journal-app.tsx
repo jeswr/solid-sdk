@@ -1,7 +1,7 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 "use client";
 import { Button, ErrorState, LoadingSkeleton } from "@jeswr/suite-ui";
-import { BookOpen, LockKeyhole } from "lucide-react";
+import { LockKeyhole } from "lucide-react";
 import type { ReactNode } from "react";
 import { PodSessionProvider, usePodSessionState } from "@/lib/session/pod-session";
 import { AppFrame, AppSessionGuard } from "@/shell/app-frame";
@@ -63,9 +63,6 @@ function SessionGate({ children }: { children: ReactNode }) {
         app="journal"
         sidebar={
           <div className="jn-sidebar">
-            <BookOpen size={28} aria-hidden="true" />
-            <strong>Journal</strong>
-            <p>A little space for your everyday.</p>
             <p className="jn-private">
               <LockKeyhole size={16} aria-hidden="true" />
               Only you can see this

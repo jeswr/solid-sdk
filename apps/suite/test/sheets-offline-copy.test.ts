@@ -202,7 +202,7 @@ describe("opening a workbook without a connection", () => {
     await settle();
     expect((await loadOfflineCopy(WEBID, book.container))?.workbook.snapshot).toEqual(edited);
     await editor.unmount();
-    pendingSaves.drop(book.container);
+    pendingSaves.drop(book.container, WEBID);
   });
 
   it("falls back to the stored copy offline, view only, and reloads on reconnect", async () => {
@@ -221,7 +221,7 @@ describe("opening a workbook without a connection", () => {
     expect(state.workbook?.snapshot).toEqual(book.snapshot);
     // There is no writer: edits can't be queued against a stale revision.
     expect(state.scheduleSave(() => snapshot("Ignored"))).toBeUndefined();
-    expect(pendingSaves.get(book.container)).toBeUndefined();
+    expect(pendingSaves.get(book.container, WEBID)).toBeUndefined();
     await expect(state.restore(snapshot("Restored"))).rejects.toThrow("Write access required");
     open.mockRestore();
     online(true);
@@ -240,7 +240,7 @@ describe("opening a workbook without a connection", () => {
     await settle();
     expect(opens).not.toHaveBeenCalled();
     await editor.unmount();
-    pendingSaves.drop(book.container);
+    pendingSaves.drop(book.container, WEBID);
   });
 
   it("reloads at once when the connection returned while the copy was being read", async () => {
@@ -272,7 +272,7 @@ describe("opening a workbook without a connection", () => {
     expect(state.readOnly).toBe(false);
     expect(state.workbook?.snapshot).toEqual(book.snapshot);
     await editor.unmount();
-    pendingSaves.drop(book.container);
+    pendingSaves.drop(book.container, WEBID);
   });
 
   it("shows edits still queued from an earlier visit over the stored cells", async () => {
@@ -292,9 +292,9 @@ describe("opening a workbook without a connection", () => {
     expect(state.offlineCopy).toEqual(SAVED);
     expect(state.workbook?.snapshot).toEqual(queued);
     expect(state.readOnly).toBe(true);
-    expect(pendingSaves.get(book.container)).toBe(entry);
+    expect(pendingSaves.get(book.container, WEBID)).toBe(entry);
     await editor.unmount();
-    pendingSaves.drop(book.container);
+    pendingSaves.drop(book.container, WEBID);
   });
 
   it("keeps the load error when there is no copy, a connection, or a definite answer", async () => {

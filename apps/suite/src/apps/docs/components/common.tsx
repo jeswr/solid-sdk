@@ -29,10 +29,6 @@ export function Hint({ text, children }: { text: string | undefined; children: R
 export function DocsSidebar({ filter = "all" }: { filter?: string }) {
   return (
     <div className="docs-sidebar">
-      <h2>
-        <AppIcon app="docs" size={32} decorative />
-        Docs
-      </h2>
       <Button asChild>
         <Link href="/docs/new">＋ New document</Link>
       </Button>
@@ -49,11 +45,6 @@ export function DocsSidebar({ filter = "all" }: { filter?: string }) {
         <Link href="/shared?app=docs">Shared with me</Link>
         <Link href="/drive/trash">Trash</Link>
       </nav>
-      <p className="docs-sidebar-note">
-        Your words.
-        <br />
-        Your space.
-      </p>
     </div>
   );
 }

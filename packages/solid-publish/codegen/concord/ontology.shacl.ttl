@@ -1,0 +1,145 @@
+@prefix dcterms: <http://purl.org/dc/terms/> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix pub: <https://jeswr.org/ns/publish#> .
+@prefix pubsh: <https://jeswr.org/ns/publish/shapes#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix schema: <https://schema.org/> .
+@prefix sh: <http://www.w3.org/ns/shacl#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+#################################################################
+### Ontology
+#################################################################
+
+<https://jeswr.org/ns/publish/shapes> a owl:Ontology ;
+    rdfs:label "SHACL shapes derived from Website publishing"@en ;
+    dcterms:source <https://jeswr.org/ns/publish/0.1.0> .
+
+#################################################################
+### Shapes
+#################################################################
+
+pubsh:WebPageShape a sh:NodeShape ;
+    sh:codeIdentifier "WebPage" ;
+    sh:name "Web page"@en ;
+    sh:property [ sh:codeIdentifier "abstract" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:minCount 1 ;
+            sh:path schema:abstract ] ,
+        [ sh:codeIdentifier "creativeWorkStatus" ;
+            sh:datatype xsd:string ;
+            sh:in ( "draft" "published" ) ;
+            sh:maxCount 1 ;
+            sh:minCount 1 ;
+            sh:path schema:creativeWorkStatus ] ,
+        [ sh:codeIdentifier "dateModified" ;
+            sh:maxCount 1 ;
+            sh:minCount 1 ;
+            sh:or ( [ sh:datatype xsd:dateTime ] [ sh:datatype xsd:dateTimeStamp ] ) ;
+            sh:path schema:dateModified ] ,
+        [ sh:codeIdentifier "datePublished" ;
+            sh:maxCount 1 ;
+            sh:or ( [ sh:datatype xsd:dateTime ] [ sh:datatype xsd:dateTimeStamp ] ) ;
+            sh:path schema:datePublished ] ,
+        [ sh:codeIdentifier "genre" ;
+            sh:datatype xsd:string ;
+            sh:in ( "page" "post" ) ;
+            sh:maxCount 1 ;
+            sh:minCount 1 ;
+            sh:path schema:genre ] ,
+        [ sh:codeIdentifier "headline" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:minCount 1 ;
+            sh:path schema:headline ;
+            sh:pattern "^([\\s\\S]*\\S[\\s\\S]*)$" ] ,
+        [ sh:codeIdentifier "image" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path schema:image ] ,
+        [ sh:codeIdentifier "keywords" ;
+            sh:datatype xsd:string ;
+            sh:path schema:keywords ] ,
+        [ sh:codeIdentifier "position" ;
+            sh:maxCount 1 ;
+            sh:minCount 1 ;
+            sh:minInclusive 0 ;
+            sh:or (
+                    [ sh:datatype xsd:decimal ]
+                    [ sh:datatype xsd:integer ]
+                    [ sh:datatype xsd:nonPositiveInteger ]
+                    [ sh:datatype xsd:negativeInteger ]
+                    [ sh:datatype xsd:long ]
+                    [ sh:datatype xsd:int ]
+                    [ sh:datatype xsd:short ]
+                    [ sh:datatype xsd:byte ]
+                    [ sh:datatype xsd:nonNegativeInteger ]
+                    [ sh:datatype xsd:unsignedLong ]
+                    [ sh:datatype xsd:unsignedInt ]
+                    [ sh:datatype xsd:unsignedShort ]
+                    [ sh:datatype xsd:unsignedByte ]
+                    [ sh:datatype xsd:positiveInteger ]
+                ) ;
+            sh:path schema:position ;
+            sh:pattern "^[+-]?([0-9]+(\\.0*)?|\\.0+)$" ] ,
+        [ sh:codeIdentifier "slug" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:minCount 1 ;
+            sh:path pub:slug ;
+            sh:pattern "^([\\s\\S]*\\S[\\s\\S]*)$" ] ,
+        [ sh:codeIdentifier "text" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:minCount 1 ;
+            sh:path schema:text ] ;
+    sh:targetClass schema:WebPage .
+
+pubsh:WebSiteShape a sh:NodeShape ;
+    sh:codeIdentifier "WebSite" ;
+    sh:name "Web site"@en ;
+    sh:property [ sh:codeIdentifier "author" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:minCount 1 ;
+            sh:path schema:author ;
+            sh:pattern "^([\\s\\S]*\\S[\\s\\S]*)$" ] ,
+        [ sh:codeIdentifier "created" ;
+            sh:maxCount 1 ;
+            sh:minCount 1 ;
+            sh:or ( [ sh:datatype xsd:dateTime ] [ sh:datatype xsd:dateTimeStamp ] ) ;
+            sh:path dcterms:created ] ,
+        [ sh:codeIdentifier "description" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:minCount 1 ;
+            sh:path schema:description ] ,
+        [ sh:codeIdentifier "inLanguage" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:minCount 1 ;
+            sh:path schema:inLanguage ;
+            sh:pattern "^([\\s\\S]*\\S[\\s\\S]*)$" ] ,
+        [ sh:codeIdentifier "modified" ;
+            sh:maxCount 1 ;
+            sh:minCount 1 ;
+            sh:or ( [ sh:datatype xsd:dateTime ] [ sh:datatype xsd:dateTimeStamp ] ) ;
+            sh:path dcterms:modified ] ,
+        [ sh:codeIdentifier "name" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:minCount 1 ;
+            sh:path schema:name ;
+            sh:pattern "^([\\s\\S]*\\S[\\s\\S]*)$" ] ,
+        [ sh:codeIdentifier "theme" ;
+            sh:datatype xsd:string ;
+            sh:in ( "paper" "journal" "garden" ) ;
+            sh:maxCount 1 ;
+            sh:minCount 1 ;
+            sh:path pub:theme ] ,
+        [ sh:codeIdentifier "url" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path schema:url ] ;
+    sh:targetClass schema:WebSite .

@@ -128,7 +128,7 @@ export function ChatEmpty() {
   const inShell = useAppShell();
   return (
     <div className="chat-state">
-      {!inShell && <AppHeading>Chat</AppHeading>}
+      <AppHeading {...(inShell ? { className: "sr-only" } : {})}>Chat</AppHeading>
       <h2 className="sr-only">Conversations</h2>
       <EmptyState
         title="No conversations yet"

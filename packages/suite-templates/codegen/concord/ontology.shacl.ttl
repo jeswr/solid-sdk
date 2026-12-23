@@ -1,0 +1,72 @@
+@prefix dcterms: <http://purl.org/dc/terms/> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix sdo: <http://schema.org/> .
+@prefix sh: <http://www.w3.org/ns/shacl#> .
+@prefix templates: <https://jeswr.org/ns/templates#> .
+@prefix templatessh: <https://jeswr.org/ns/templates/shapes#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+#################################################################
+### Ontology
+#################################################################
+
+<https://jeswr.org/ns/templates/shapes> a owl:Ontology ;
+    rdfs:label "SHACL shapes derived from Templates"@en ;
+    dcterms:source <https://jeswr.org/ns/templates/0.1.0> .
+
+#################################################################
+### Shapes
+#################################################################
+
+templatessh:TemplateShape a sh:NodeShape ;
+    sh:codeIdentifier "Template" ;
+    sh:name "Template"@en ;
+    sh:property [ sh:codeIdentifier "about" ;
+            sh:datatype xsd:string ;
+            sh:in ( "docs" "sheets" "notes" "tasks" ) ;
+            sh:maxCount 1 ;
+            sh:minCount 1 ;
+            sh:path sdo:about ] ,
+        [ sh:codeIdentifier "created" ;
+            sh:maxCount 1 ;
+            sh:or ( [ sh:datatype xsd:dateTime ] [ sh:datatype xsd:dateTimeStamp ] ) ;
+            sh:path dcterms:created ] ,
+        [ sh:codeIdentifier "creator" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path dcterms:creator ] ,
+        [ sh:codeIdentifier "description" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path sdo:description ] ,
+        [ sh:codeIdentifier "genre" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:minCount 1 ;
+            sh:path sdo:genre ;
+            sh:pattern "^([\\s\\S]*\\S[\\s\\S]*)$" ] ,
+        [ sh:codeIdentifier "image" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path sdo:image ] ,
+        [ sh:codeIdentifier "modified" ;
+            sh:maxCount 1 ;
+            sh:or ( [ sh:datatype xsd:dateTime ] [ sh:datatype xsd:dateTimeStamp ] ) ;
+            sh:path dcterms:modified ] ,
+        [ sh:codeIdentifier "name" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:minCount 1 ;
+            sh:path sdo:name ;
+            sh:pattern "^([\\s\\S]*\\S[\\s\\S]*)$" ] ,
+        [ sh:codeIdentifier "text" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path sdo:text ] ,
+        [ sh:codeIdentifier "url" ;
+            sh:maxCount 1 ;
+            sh:minCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path sdo:url ] ;
+    sh:targetClass templates:Template .

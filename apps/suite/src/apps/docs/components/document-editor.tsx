@@ -4,8 +4,6 @@
 "use client";
 import {
   AppIcon,
-  Avatar,
-  AvatarFallback,
   Button,
   Dialog,
   DialogContent,
@@ -24,12 +22,12 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ChipEditorTools, suiteChipExtension } from "@/components/chips";
-import { SuiteFrame } from "@/components/interim-shell/suite-frame";
 import { OpenSharedLink, sharedLinkGrant } from "@/components/open-shared-link";
 import { SaveTemplateDialog } from "@/components/templates/save-template-dialog";
 import { TemplatePicker } from "@/components/templates/template-picker";
 import { encodeRef } from "@/lib/refs";
 import type { PodSession } from "@/lib/session/pod-session";
+import { AppFrame } from "@/shell/app-frame";
 import { setDocumentTitle } from "../../../shell/lib/document-title";
 import { RequestAccess } from "../../../shell/share/request-access";
 import { accessRequestProps } from "../../../shell/share/request-props";
@@ -118,7 +116,7 @@ export function DocumentEditor({
       error instanceof Error &&
       (("status" in error && error.status === 404) || error.message === "not-found");
     return (
-      <SuiteFrame app="docs" sidebar={<DocsSidebar />} context="Docs">
+      <AppFrame app="docs" flush sidebar={<DocsSidebar />}>
         <DocsError
           title={
             missing
@@ -146,14 +144,14 @@ export function DocumentEditor({
             <Link href="/docs">Go to Documents</Link>
           </Button>
         </DocsError>
-      </SuiteFrame>
+      </AppFrame>
     );
   }
   if (!runtime || runtime.switchingLog)
     return (
-      <SuiteFrame app="docs" sidebar={<DocsSidebar />} context="Opening document…">
+      <AppFrame app="docs" editor sidebar={null} context="Opening document…">
         <DocumentSkeleton message="Syncing…" />
-      </SuiteFrame>
+      </AppFrame>
     );
   if (runtime.accessConflict) return <AccessConflict key={runtime.doc.guid} runtime={runtime} />;
   return <HydratedEditor key={runtime.doc.guid} runtime={runtime} historyRoute={historyRoute} />;
@@ -172,7 +170,7 @@ function AccessConflict({ runtime }: { runtime: DocumentPersistence }) {
     }
   };
   return (
-    <SuiteFrame app="docs" sidebar={<DocsSidebar />} context="Unsynced changes">
+    <AppFrame app="docs" flush sidebar={<DocsSidebar />}>
       <DocsError title="Your changes haven’t synced">
         <p>
           You now have view-only access. Save your changes to “{runtime.title}” in a new document on
@@ -187,7 +185,7 @@ function AccessConflict({ runtime }: { runtime: DocumentPersistence }) {
           View original
         </Button>
       </DocsError>
-    </SuiteFrame>
+    </AppFrame>
   );
 }
 function HydratedEditor({
@@ -608,9 +606,10 @@ function HydratedEditor({
         />
       )}
 
-      <SuiteFrame
+      <AppFrame
         app="docs"
-        sidebar={<DocsSidebar />}
+        editor
+        sidebar={null}
         context={
           <div className="docs-title-context">
             <Link ref={topRef} href="/docs" className="docs-back" aria-label="Back to documents">
@@ -681,18 +680,6 @@ function HydratedEditor({
               </Button>
             )}
             {sharing.button}
-            <div
-              className="docs-account"
-              role="img"
-              aria-label={`Account: ${runtime.session.displayName}`}
-              title={`${runtime.session.displayName} · ${runtime.session.webId}`}
-            >
-              <Avatar>
-                <AvatarFallback>
-                  {runtime.session.displayName.slice(0, 1).toUpperCase()}
-                </AvatarFallback>
-              </Avatar>
-            </div>
           </>
         }
       >
@@ -1019,7 +1006,7 @@ function HydratedEditor({
             })
           }
         />
-      </SuiteFrame>
+      </AppFrame>
     </div>
   );
 }

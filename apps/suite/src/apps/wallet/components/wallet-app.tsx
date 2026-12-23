@@ -1,7 +1,7 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 "use client";
 import { ErrorState, LoadingSkeleton, Toaster } from "@jeswr/suite-ui";
-import { LockKeyhole, WalletCards } from "lucide-react";
+import { LockKeyhole } from "lucide-react";
 import Link from "next/link";
 import { PodSessionProvider, usePodSessionState } from "@/lib/session/pod-session";
 import { AppFrame, AppSessionGuard } from "@/shell/app-frame";
@@ -15,8 +15,6 @@ function SessionWallet() {
       app="wallet"
       sidebar={
         <div className="wallet-sidebar">
-          <WalletCards aria-hidden="true" size={28} />
-          <strong>Wallet</strong>
           <nav aria-label="Wallet">
             <Link href="/wallet" aria-current="page">
               All documents
@@ -25,7 +23,6 @@ function SessionWallet() {
           <p>
             <LockKeyhole size={16} aria-hidden="true" /> Private storage required
           </p>
-          <p>Keep your important documents together in your pod.</p>
         </div>
       }
     >

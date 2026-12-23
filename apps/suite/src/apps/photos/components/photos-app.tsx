@@ -19,9 +19,9 @@ import {
 import { Album, FolderInput, HardDrive, Heart, Images, Trash2, Upload } from "lucide-react";
 import Link from "next/link";
 import { createContext, type ReactNode, useContext, useEffect, useRef, useState } from "react";
-import { SuiteFrame } from "@/components/interim-shell/suite-frame";
 import { useRoutePathname } from "@/lib/route-params";
 import { PodSessionProvider, usePodSessionState } from "@/lib/session/pod-session";
+import { AppFrame, AppSessionGuard } from "@/shell/app-frame";
 import { REMOVE_LOCATION_HELP } from "../lib/model/location-copy";
 import { PhotosProvider, usePhotos } from "../state/photos-context";
 
@@ -96,12 +96,11 @@ function Chrome({ children }: { children: ReactNode }) {
   ];
   return (
     <UploadContext value={request}>
-      <SuiteFrame
+      <AppFrame
         app="photos"
-        context={<span className="pho-context">Your library</span>}
+        flush
         sidebar={
           <div className="pho-sidebar">
-            <div className="pho-brand">Photos</div>
             {uploadMenu("pho-upload-desktop")}
             <nav aria-label="Photos">
               <ul>
@@ -196,7 +195,7 @@ function Chrome({ children }: { children: ReactNode }) {
             )}
           </div>
         )}
-      </SuiteFrame>
+      </AppFrame>
     </UploadContext>
   );
 }
@@ -227,9 +226,11 @@ function SessionGate({ children }: { children: ReactNode }) {
 }
 export function PhotosApp({ children }: { children: ReactNode }) {
   return (
-    <PodSessionProvider>
-      <SessionGate>{children}</SessionGate>
-      <Toaster position="bottom-center" />
-    </PodSessionProvider>
+    <AppSessionGuard>
+      <PodSessionProvider>
+        <SessionGate>{children}</SessionGate>
+        <Toaster position="bottom-center" />
+      </PodSessionProvider>
+    </AppSessionGuard>
   );
 }

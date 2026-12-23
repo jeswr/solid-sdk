@@ -13,7 +13,7 @@ import { SlidesWorkspace } from "./slides-workspace";
 
 function Opening({ error = false, retry }: { error?: boolean; retry?: () => void }) {
   return (
-    <AppFrame app="slides" sidebar={<p className="sld-sidebar-title">Slides</p>}>
+    <AppFrame app="slides" sidebar={<div />}>
       <div className="sld-page">
         <AppHeading>Slides</AppHeading>
         {error ? (

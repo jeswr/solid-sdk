@@ -1,7 +1,7 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 "use client";
 import { Button, ErrorState, LoadingSkeleton } from "@jeswr/suite-ui";
-import { BarChart3, RefreshCw } from "lucide-react";
+import { RefreshCw } from "lucide-react";
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { useRoutePathname } from "@/lib/route-params";
@@ -36,9 +36,6 @@ function Frame({ children }: { children: ReactNode }) {
       app="insights"
       sidebar={
         <aside className="ins-sidebar">
-          <BarChart3 size={28} aria-hidden="true" />
-          <strong>Insights</strong>
-          <p>Your everyday patterns, together.</p>
           <p className="ins-muted">
             Your data is analysed in this browser. Insights reads your records without changing
             them.

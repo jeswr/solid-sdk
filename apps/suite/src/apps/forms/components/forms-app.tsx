@@ -21,12 +21,6 @@ function SessionGate({ children }: { children: ReactNode }) {
       app="forms"
       sidebar={
         <div className="fm-sidebar">
-          <strong>Forms</strong>
-          <p>
-            Thoughtful questions.
-            <br />
-            Answers you own.
-          </p>
           <a href="/forms">All forms</a>
         </div>
       }

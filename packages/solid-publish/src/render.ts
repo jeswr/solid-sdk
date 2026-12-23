@@ -1,9 +1,12 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex (GPT-6.1 Sol)
-import { marked } from "marked";
+import { Marked } from "marked";
 import sanitizeHtml from "sanitize-html";
 import type { PageData, SiteData } from "./model.js";
 import { assertSlug } from "./slugs.js";
+
+// A private parser: extensions registered on marked's shared one must not change this output.
+const marked = new Marked();
 
 export type RenderSite = SiteData & { publicUrl: string };
 export const CSP =

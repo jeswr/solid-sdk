@@ -81,7 +81,7 @@ async function showTasks(page: Page, show: boolean) {
   if (narrow) await page.getByRole("button", { name: "Open navigation", exact: true }).click();
   const navigation = narrow
     ? page.getByRole("dialog", { name: "Navigation", exact: true })
-    : page.getByRole("complementary", { name: "Calendar navigation", exact: true });
+    : page.getByRole("navigation", { name: "Calendar navigation", exact: true });
   const toggle = navigation.getByRole("checkbox", {
     name: "Show tasks with due dates",
     exact: true,

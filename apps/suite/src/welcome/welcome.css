@@ -266,9 +266,4 @@ a.welcome-app-card:hover {
   .walkthrough-dock {
     bottom: calc(76px + env(safe-area-inset-bottom));
   }
-  .suite-topbar:has(.suite-feedback-link) {
-    flex-wrap: wrap;
-    height: auto;
-    min-height: var(--topbar-h);
-  }
 }

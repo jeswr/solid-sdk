@@ -57,7 +57,7 @@ function SearchPage() {
     return () => controller.abort();
   }, [query, scope, source, attempt]);
   return (
-    <SuiteShell app={scope ?? "home"} pageTitle="Search">
+    <SuiteShell app={scope ?? "home"} sidebar={null} pageTitle="Search">
       {!query ? (
         <EmptyState
           title="Search your suite"

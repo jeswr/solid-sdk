@@ -396,9 +396,13 @@
   }
 }
 @media print {
-  @page {
+  /* Named: a plain @page would set every app's paper, as styles stay loaded between apps. */
+  @page suite-slides {
     size: landscape;
     margin: 0;
+  }
+  body:has(.sld-print-deck) {
+    page: suite-slides;
   }
   body:has(.sld-print-deck) * {
     visibility: hidden;

@@ -109,10 +109,6 @@ export function NotesSidebar() {
   ];
   return (
     <div className="notes-sidebar">
-      <h2>
-        <StickyNote size={26} aria-hidden="true" />
-        Notes
-      </h2>
       <nav aria-label="Notes folders">
         {destinations.map(({ href, label, icon: Icon }) => (
           <Link

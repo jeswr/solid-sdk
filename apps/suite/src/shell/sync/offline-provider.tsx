@@ -28,6 +28,7 @@ import {
   probeReachable,
   probeTarget,
 } from "../lib/connectivity";
+import { pageDocumentTitle } from "../lib/document-title";
 import {
   type ConflictChoice,
   createLocalOutbox,
@@ -343,7 +344,7 @@ function OfflineEffects({ pageTitle, outbox }: { pageTitle?: string; outbox: Out
     const record = () => {
       // Account changes invalidate writes synchronously, before React cleans up this effect.
       if (!isActiveAccount(accountId)) return;
-      const title = pageTitle ?? document.title;
+      const title = pageDocumentTitle() ?? pageTitle ?? document.title;
       if (title === recordedTitle) return;
       recordedTitle = title;
       try {
@@ -360,8 +361,8 @@ function OfflineEffects({ pageTitle, outbox }: { pageTitle?: string; outbox: Out
     };
     const timer = window.setTimeout(record, 0);
     const observer = new MutationObserver(record);
-    if (!pageTitle)
-      observer.observe(document.head, { childList: true, subtree: true, characterData: true });
+    // A page can also name itself once its content loads.
+    observer.observe(document.head, { childList: true, subtree: true, characterData: true });
     rememberPage(pathname);
     return () => {
       window.clearTimeout(timer);

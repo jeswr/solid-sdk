@@ -98,10 +98,8 @@ function Workspace() {
   return (
     <AppFrame
       app="recipes"
-      context={<span>{recipes.length} recipes</span>}
       sidebar={
         <nav className="recipes-nav" aria-label="Recipes views">
-          <p className="recipes-eyebrow">Made for your table</p>
           <Button
             variant={tab === "box" ? "secondary" : "ghost"}
             onClick={() => chooseTab("box")}

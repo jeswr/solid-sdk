@@ -221,3 +221,34 @@ it("stays quiet when registration succeeded or is unavailable for an external We
   }
   expect(fixtures.warning).not.toHaveBeenCalled();
 });
+
+it("holds the draft lock after closing until the last save settles", async () => {
+  const held = new Set<string>();
+  const request = vi.fn(async (name: string, _options: unknown, run: (lock: object) => unknown) => {
+    held.add(name);
+    await run({ name });
+    held.delete(name);
+  });
+  Object.defineProperty(navigator, "locks", {
+    configurable: true,
+    value: { request, query: async () => ({ held: [...held].map((name) => ({ name })) }) },
+  });
+  const repo = repository();
+  const saving = Promise.withResolvers<import("@jeswr/solid-slides").StoredDeck>();
+  vi.mocked(repo.create).mockReturnValue(saving.promise);
+  fixtures.connect.mockResolvedValue(repo);
+  const view = await mount(node());
+  await act(async () => {
+    current.store.add(newDeck("Leaving"));
+  });
+  await view.unmount();
+  expect(repo.create).toHaveBeenCalledOnce();
+  expect(held.size).toBe(1);
+  saving.resolve({
+    url: "https://pod.example/slides/new.ttl",
+    etag: '"1"',
+    deck: newDeck("Leaving"),
+  });
+  await vi.waitFor(() => expect(held.size).toBe(0));
+  Reflect.deleteProperty(navigator, "locks");
+});

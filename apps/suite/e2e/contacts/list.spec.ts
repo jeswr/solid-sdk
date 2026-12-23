@@ -171,7 +171,7 @@ test("the sidebar New contact uses a visible suite button in both themes", async
   if (narrow) await page.getByRole("button", { name: "Open navigation", exact: true }).click();
   const sidebar = narrow
     ? page.getByRole("dialog", { name: "Navigation", exact: true })
-    : page.getByRole("complementary", { name: "Contacts navigation", exact: true });
+    : page.getByRole("navigation", { name: "Contacts navigation", exact: true });
   const create = sidebar.getByRole("link", { name: "New contact", exact: true });
   await expect(create).toBeVisible();
   await expect(create).toHaveAttribute("data-variant", "outline");

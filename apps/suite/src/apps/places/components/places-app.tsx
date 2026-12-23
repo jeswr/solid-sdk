@@ -48,14 +48,8 @@ function Connected({ controller, session }: { controller: PlacesController; sess
   return (
     <AppFrame
       app="places"
-      context={<span>Places · Private timeline</span>}
       sidebar={
         <div className="pl-sidebar">
-          <div className="pl-brand">
-            <MapPin aria-hidden="true" />
-            <strong>Places</strong>
-          </div>
-          <p className="pl-muted">A little history of being here.</p>
           <nav aria-label="Places views">
             {nav.map(({ id, label, Icon }) => (
               <Button

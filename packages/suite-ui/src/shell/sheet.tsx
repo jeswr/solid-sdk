@@ -16,6 +16,7 @@ export function ShellSheet({
   title,
   children,
   restoreFocus,
+  bare = false,
 }: {
   id: string;
   open: boolean;
@@ -24,6 +25,8 @@ export function ShellSheet({
   title: string;
   children: ReactNode;
   restoreFocus: () => void;
+  /** The content brings its own heading and close button; the title is announced only. */
+  bare?: boolean;
 }) {
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
@@ -38,19 +41,23 @@ export function ShellSheet({
             restoreFocus();
           }}
         >
-          <div className="suite-sheet-heading">
-            <Dialog.Title>{title}</Dialog.Title>
-            <Dialog.Close asChild>
-              <IconButton
-                variant="ghost"
-                data-slot="shell-sheet-close"
-                className="suite-shell-icon-button"
-                label={`Close ${title.toLowerCase()}`}
-              >
-                <X size={20} strokeWidth={1.75} aria-hidden="true" />
-              </IconButton>
-            </Dialog.Close>
-          </div>
+          {bare ? (
+            <Dialog.Title className="suite-visually-hidden">{title}</Dialog.Title>
+          ) : (
+            <div className="suite-sheet-heading">
+              <Dialog.Title>{title}</Dialog.Title>
+              <Dialog.Close asChild>
+                <IconButton
+                  variant="ghost"
+                  data-slot="shell-sheet-close"
+                  className="suite-shell-icon-button"
+                  label={`Close ${title.toLowerCase()}`}
+                >
+                  <X size={20} strokeWidth={1.75} aria-hidden="true" />
+                </IconButton>
+              </Dialog.Close>
+            </div>
+          )}
           {children}
         </Dialog.Content>
       </Dialog.Portal>
