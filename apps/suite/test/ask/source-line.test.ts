@@ -147,3 +147,19 @@ it("writes an item out for a model, one line for each thing it holds", () => {
     "When: Fri 8 Jan\nDone: no",
   );
 });
+
+it("shows the time that the answer is about, when an item happens more than once", () => {
+  const meant = { start: "2026-12-22T17:30:00Z", end: "2026-12-22T18:15:00Z" };
+  const lesson = item("event", { start: "2026-12-29T17:30:00Z", occurrences: [meant] });
+  expect(sourceLine(lesson, clock, meant)).toBe("Tue 22 Dec, 17:30");
+  expect(sourceLine(item("place", { location: "Merewick" }), clock, meant)).toBe(
+    "Tue 22 Dec, 17:30 · Merewick",
+  );
+});
+it("shows the first row of a sheet, or its first line when it has no headings", () => {
+  expect(sourceLine(item("sheet", { text: "Costs\nTram, Amount: 12" }), clock)).toBe(
+    "Tram, Amount: 12",
+  );
+  expect(sourceLine(item("sheet", { text: "Costs\nTram" }), clock)).toBe("Costs");
+  expect(sourceLine(item("sheet"), clock)).toBe("");
+});

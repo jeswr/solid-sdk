@@ -1,8 +1,8 @@
 // AUTHORED-BY Claude Opus 5.6
 /** Turns items into plain sentences. Text from the pod is always quoted, clipped and cleaned. */
-import { daySpan, daysBetween, longDay, onDay } from "./calendar.js";
+import { daySpan, daysBetween, longDay, type Moment, onDay } from "./calendar.js";
 import { type Corpus, type Entry, fact, type Span } from "./corpus.js";
-import type { PodAnswer, PodItem } from "./items.js";
+import type { PodAnswer, PodItem, PodOccurrence } from "./items.js";
 
 /** One line without control or direction-changing characters, cut at a word. */
 export function clean(text: string, limit = 280): string {
@@ -145,14 +145,24 @@ export function result(
   text: string,
   entries: readonly Entry[],
   understood?: string,
+  meant: readonly { entry: Entry; span: Span }[] = [],
 ): PodAnswer {
+  const times: Record<string, PodOccurrence> = {};
+  for (const { entry, span } of meant)
+    if (entry.item.occurrences)
+      times[entry.item.url] ??= {
+        start: written(span.start),
+        ...(span.end ? { end: written(span.end) } : {}),
+      };
   return {
     kind,
     text,
     sources: [...new Set(entries.map(({ item }) => item))].slice(0, 100),
+    ...(Object.keys(times).length ? { times } : {}),
     ...(understood ? { understood } : {}),
   };
 }
+const written = ({ day, time, at }: Moment) => (time ? new Date(at).toISOString() : day);
 /** Up to `limit` descriptions, then how many more there are. */
 export function listed(parts: readonly string[], limit = 4): string {
   const shown = parts.length > limit + 1 ? parts.slice(0, limit) : parts;

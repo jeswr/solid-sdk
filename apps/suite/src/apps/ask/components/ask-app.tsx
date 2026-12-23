@@ -17,6 +17,10 @@ import {
   LoadingSkeleton,
   Switch,
   Textarea,
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
 } from "@jeswr/suite-ui";
 import { ArrowUp } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -151,7 +155,7 @@ export function AskWorkspace({
             value={question}
             maxLength={2000}
             enterKeyHint="search"
-            placeholder="Ask about your plans, people, messages or money"
+            placeholder="Ask about plans or people"
             onChange={(event) => setQuestion(event.target.value)}
             onKeyDown={(event) => {
               if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
@@ -160,14 +164,21 @@ export function AskWorkspace({
               }
             }}
           />
-          <Button
-            type="submit"
-            size="icon"
-            aria-label="Ask"
-            disabled={!question.trim() || status === "answering"}
-          >
-            <ArrowUp size={18} aria-hidden="true" />
-          </Button>
+          <TooltipProvider>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  type="submit"
+                  size="icon"
+                  aria-label="Ask"
+                  disabled={!question.trim() || status === "answering"}
+                >
+                  <ArrowUp size={18} aria-hidden="true" />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>Ask</TooltipContent>
+            </Tooltip>
+          </TooltipProvider>
         </form>
         {hasModel && !controller.demo && (
           <div className="ask-mode">
@@ -247,6 +258,7 @@ export function AskWorkspace({
             <AskAnswer
               state={state}
               clock={controller.clock()}
+              repeated={question.trim() === state.question}
               onAsk={choose}
               onScope={(app) => ask(state.question, app)}
             />

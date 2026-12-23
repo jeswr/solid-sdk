@@ -1,83 +1,112 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
-// AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 import AxeBuilder from "@axe-core/playwright";
-import { expect, test } from "@playwright/test";
+import { expect, type Page, test } from "@playwright/test";
 import { seedDemoSession } from "./demo-session";
 
-test.beforeEach(({ page }) => seedDemoSession(page));
-test("asks the demo pod, follows citations and handles scoped empty retrieval accessibly", async ({
-  page,
-}) => {
-  const calls: string[] = [];
-  page.on("request", (request) => {
-    if (new URL(request.url()).pathname === "/api/ask") calls.push(request.url());
-  });
-  await page.goto("/ask");
-  const question = page.getByRole("textbox", { name: "Your question", exact: true });
-  await expect(question).toBeVisible({ timeout: 45000 });
-  // No model is configured: there is no AI switch, only the extract-only notice.
-  await expect(
-    page.getByText("Answers are extracts from your pod. Nothing leaves your browser.", {
-      exact: true,
-    }),
-  ).toBeVisible();
-  await expect(page.getByRole("switch")).toHaveCount(0);
-  await question.fill("When does my passport expire?");
-  await question.press("Enter");
-  const answer = page.getByRole("region", { name: "Answer", exact: true });
-  await expect(answer).toContainText("18 September 2028");
-  const citation = answer.getByRole("link", { name: /Source \d+: Passport renewal/ });
-  await expect(citation).toHaveAttribute("href", /^\/notes\/n\//);
-  await page.getByText("Which data was used", { exact: true }).click();
-  await expect(page.getByText("Nothing left your browser.", { exact: false })).toBeVisible();
-  await expect(
-    page.getByRole("link", { name: /Open raw resource\s*: Passport renewal/ }),
-  ).toHaveAttribute("href", /ask-sample-passport\.ttl#it$/);
-  await expect(
-    page
-      .getByRole("group", { name: "Search scope" })
-      .getByRole("button", { name: "Notes", exact: true }),
-  ).toBeVisible();
-  await page
-    .getByRole("group", { name: "Search scope" })
-    .getByRole("button", { name: "Notes", exact: true })
-    .click();
-  // Changing the scope re-asks the question that is on screen.
-  await expect(answer).toContainText("18 September 2028");
-  await expect(
-    page
-      .getByRole("region", { name: /^Sources/ })
-      .getByText("Notes", { exact: true })
-      .first(),
-  ).toBeVisible();
-  await question.fill("What did I agree with Dana about the garden?");
-  await question.press("Enter");
-  await expect(answer).toContainText("lavender");
-  await question.fill("unicorn astrophysics");
-  await question.press("Enter");
-  await expect(
-    page.getByRole("heading", { name: "Nothing in your pod matches; try other words" }),
-  ).toBeVisible();
-  await page
-    .getByRole("group", { name: "Search scope" })
-    .getByRole("button", { name: "All apps" })
-    .click();
-  await question.fill("passport");
-  await question.press("Enter");
-  await expect(answer).toContainText("2028");
+// Ask answers from the story that the demo pod tells, so it needs all of it.
+test.use({ storageState: { cookies: [], origins: [] } });
+test.beforeEach(({ page }) => seedDemoSession(page, { story: true }));
+
+const box = (page: Page) => page.getByRole("textbox", { name: "Your question", exact: true });
+const answer = (page: Page) => page.getByRole("region", { name: "Answer", exact: true });
+async function ask(page: Page, question: string) {
+  await box(page).fill(question);
+  await box(page).press("Enter");
+  await expect(answer(page).getByText(question, { exact: true })).toBeVisible({ timeout: 45_000 });
+}
+async function accessible(page: Page) {
   const audit = await new AxeBuilder({ page })
     .withTags(["wcag2a", "wcag2aa", "wcag21aa"])
     .analyze();
   expect(audit.violations).toEqual([]);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-  expect(calls).toEqual([]);
-  const destination = await citation.getAttribute("href");
-  expect(destination).toBeTruthy();
-  await citation.click();
+}
+
+test("answers from the pod in a sentence, with sources that open in their apps", async ({
+  page,
+}) => {
+  const asked: string[] = [];
+  page.on("request", (request) => {
+    const { pathname, search } = new URL(request.url());
+    if (pathname === "/api/ask" || /lisbon/i.test(search)) asked.push(request.url());
+  });
+  await page.goto("/ask");
+  await expect(box(page)).toBeVisible({ timeout: 45_000 });
+  await expect(
+    page.getByText("Your question stays on this device.", { exact: false }),
+  ).toBeVisible();
+  // No model is set up, so there is nothing to switch on.
+  await expect(page.getByRole("switch")).toHaveCount(0);
+
+  await ask(page, "When do we fly to Lisbon?");
+  await expect(answer(page)).toContainText(/You fly to Lisbon on Friday 8 January.* at 09:30/);
+  await expect(answer(page)).toContainText("EX4Q8R");
+  await expect(answer(page)).toContainText("Understood as:");
+  await accessible(page);
+
+  await ask(page, "What is Dana's email address?");
+  await expect(answer(page)).toContainText("dana.finch@example.org");
+  await ask(page, "Where are we staying in Lisbon?");
+  await expect(answer(page)).toContainText("Casa da Aurora");
+  await ask(page, "When does my passport expire?");
+  await expect(answer(page)).toContainText("14 August 2028");
+
+  await ask(page, "What do I need to pack for Lisbon?");
+  const source = page.getByRole("link", { name: /Packing for Lisbon/ });
+  await expect(source).toHaveAttribute("href", /^\/notes\/n\//);
+  await source.click();
   await expect(page.getByRole("textbox", { name: "Note title", exact: true })).toHaveValue(
-    "Passport renewal",
+    "Packing for Lisbon",
   );
-  await expect(page).toHaveURL(
-    new RegExp((destination as string).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")),
+  // Back brings the question and its answer again, and no server was told about either.
+  await page.goBack();
+  await expect(box(page)).toHaveValue("What do I need to pack for Lisbon?", { timeout: 45_000 });
+  await expect(page.getByRole("link", { name: /Packing for Lisbon/ })).toBeVisible({
+    timeout: 45_000,
+  });
+  expect(asked).toEqual([]);
+});
+
+test("offers questions about this pod, narrows by app, and says when nothing matches", async ({
+  page,
+}) => {
+  await page.goto("/ask");
+  const examples = page.getByRole("region", { name: "Questions to try" }).getByRole("button");
+  await expect(examples.first()).toBeVisible({ timeout: 45_000 });
+  const example = (await examples.first().textContent()) as string;
+  await examples.first().click();
+  await expect(answer(page).getByText(example, { exact: true })).toBeVisible();
+  await expect(answer(page)).not.toContainText("Nothing in your pod");
+
+  await ask(page, "Lisbon");
+  const scopes = page.getByRole("group", { name: "Answer from" });
+  await scopes.getByRole("button", { name: "Notes", exact: true }).click();
+  await expect(scopes.getByRole("button", { name: "Notes", exact: true })).toHaveAttribute(
+    "aria-pressed",
+    "true",
   );
+  await expect(page.locator(".ask-source-app").first()).toHaveText("Notes");
+  await expect(page.locator(".ask-source-app", { hasText: "Trips" })).toHaveCount(0);
+
+  await ask(page, "unicorn astrophysics");
+  await expect(answer(page)).toContainText("Nothing in your pod");
+  await expect(page.locator(".ask-source")).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "Ask your agent instead" })).toHaveAttribute(
+    "href",
+    "/agent/chat?q=unicorn%20astrophysics",
+  );
+  await accessible(page);
+});
+
+test("fits a phone, with the question box in reach under a long answer", async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 740 });
+  await page.goto("/ask");
+  await expect(box(page)).toBeInViewport({ timeout: 45_000 });
+  await ask(page, "Lisbon");
+  await expect(answer(page)).toContainText("Coming up");
+  await page.getByRole("button", { name: /^Show all/ }).click();
+  await page.getByText("How this works", { exact: true }).click();
+  await expect(box(page)).toBeInViewport();
+  await accessible(page);
 });

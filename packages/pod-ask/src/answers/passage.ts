@@ -43,6 +43,9 @@ export const prose = (lines: readonly string[]): string =>
     .join(" ");
 
 const isRow = (line: string) => /^[^:]{1,80}, [^:,]{1,60}: /u.test(line);
+/** "Maya, Paid: 13.5, Left: 245" as "Maya: Paid 13.5, Left 245". */
+const rowOf = (line: string) =>
+  line.replace(/, ([^:,]{1,60}): /u, ": $1 ").replace(/, ([^:,]{1,60}): /gu, ", $1 ");
 /** One row of a table, with the name of the table that it is in. */
 function bestRow(entry: Entry, terms: readonly string[], corpus: Corpus) {
   let heading = "";
@@ -89,20 +92,26 @@ export function bestPassage(entry: Entry, terms: readonly string[], corpus: Corp
   return text;
 }
 
+/** A sentence that ends in a quotation has a full stop, inside the quotation or after it. */
+const ended = (text: string) => (/[^.!?…]”$/u.test(text) ? `${text}.` : text);
+
 export function excerptOf(entry: Entry, terms: readonly string[], corpus: Corpus): string {
   const { item } = entry;
   const title = quote(titleOf(item));
   if (item.kind === "sheet") {
     const row = bestRow(entry, terms, corpus);
     if (row)
-      return `${title} says${row.heading ? `, under ${quote(row.heading, 80)}` : ""}: ${quote(row.line, LIMIT)}`;
+      return ended(
+        `${title} says${row.heading ? `, under ${quote(row.heading, 80)}` : ""}: ${quote(rowOf(row.line), LIMIT)}`,
+      );
   }
   if ((item.kind === "email" || item.kind === "chat") && item.from)
     return wrote(entry, terms, corpus);
   const line = bestPassage(entry, terms, corpus);
   if (!line) return `${title} is the closest match.`;
-  if (item.kind === "contact") return `${clean(item.title, 100)}: ${quote(line, LIMIT + 60)}`;
-  return `${title} says: ${quote(line, LIMIT + 60)}`;
+  if (item.kind === "contact")
+    return ended(`${clean(item.title, 100)}: ${quote(line, LIMIT + 60)}`);
+  return ended(`${title} says: ${quote(line, LIMIT + 60)}`);
 }
 
 /** "Bob Meadow wrote in Lisbon weekend yesterday: “…”" */
@@ -116,5 +125,7 @@ export function wrote(entry: Entry, terms: readonly string[], corpus: Corpus): s
         ? ` in ${quote(item.group, 80)}`
         : "";
   const when = entry.date ? ` ${onDay(entry.date.day, corpus.calendar.today)}` : "";
-  return `${author} wrote${place}${when}: ${quote(bestPassage(entry, terms, corpus) || titleOf(item), 320)}`;
+  return ended(
+    `${author} wrote${place}${when}: ${quote(bestPassage(entry, terms, corpus) || titleOf(item), 320)}`,
+  );
 }

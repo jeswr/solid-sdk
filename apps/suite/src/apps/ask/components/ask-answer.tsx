@@ -1,6 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
-import type { PodItem } from "@jeswr/pod-ask";
+import type { PodAnswer, PodItem } from "@jeswr/pod-ask";
 import { AppGlyph, Button, suiteApps } from "@jeswr/suite-ui";
 import { Bot, CornerDownRight, SearchX } from "lucide-react";
 import Link from "next/link";
@@ -14,9 +14,19 @@ export const appOf = (slug: string) => suiteApps.find((app) => app.slug === slug
 const appName = (slug: string) => appOf(slug)?.name ?? slug;
 const FEW = 5;
 
-function Source({ item, clock, number }: { item: PodItem; clock: Clock; number?: number }) {
+function Source({
+  item,
+  clock,
+  number,
+  times,
+}: {
+  item: PodItem;
+  clock: Clock;
+  number?: number;
+  times: PodAnswer["times"];
+}) {
   const app = appOf(item.app);
-  const line = sourceLine(item, clock);
+  const line = sourceLine(item, clock, times?.[item.url]);
   return (
     <li>
       <Link className="ask-source" href={item.href ?? driveHref(item.url)} prefetch={false}>
@@ -38,9 +48,11 @@ function Sources({
   items,
   clock,
   numbered,
+  times,
 }: {
   items: readonly PodItem[];
   clock: Clock;
+  times: PodAnswer["times"];
   numbered: boolean;
 }) {
   const [all, setAll] = useState(false);
@@ -57,6 +69,7 @@ function Sources({
             key={item.url}
             item={item}
             clock={clock}
+            times={times}
             {...(numbered ? { number: index + 1 } : {})}
           />
         ))}
@@ -132,11 +145,14 @@ function Written({ state }: { state: AskState }) {
 export function AskAnswer({
   state,
   clock,
+  repeated,
   onAsk,
   onScope,
 }: {
   state: AskState;
   clock: Clock;
+  /** The question box still says what was asked, so only a screen reader needs it again. */
+  repeated: boolean;
   onAsk: (question: string) => void;
   onScope: (app?: string) => void;
 }) {
@@ -153,7 +169,7 @@ export function AskAnswer({
   return (
     <>
       <section className="ask-answer" aria-label="Answer">
-        <p className="ask-asked">{question}</p>
+        <p className={repeated ? "ask-asked ask-sr" : "ask-asked"}>{question}</p>
         {byModel ? (
           <Written state={state} />
         ) : (
@@ -189,6 +205,7 @@ export function AskAnswer({
           key={`${question}\n${scope ?? ""}`}
           items={sources}
           clock={clock}
+          times={answer.times}
           numbered={byModel}
         />
       )}
