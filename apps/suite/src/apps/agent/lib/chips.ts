@@ -3,8 +3,8 @@
  * Pod items named in the agent's messages. The one place in the agent that knows how such a name
  * is written and which page of the suite opens it.
  */
-import { type ChipRef, chipHref, chipText, textChips } from "@jeswr/suite-sdk/chips/core";
-import { isOwnPodIri } from "@jeswr/suite-sdk/pod-scoped-fetch";
+import { isWithinPodScope } from "@jeswr/guarded-fetch";
+import { type ChipRef, chipHref, chipIri, chipText, textChips } from "@jeswr/suite-sdk/chips/core";
 import { suitePageFor } from "../../../lib/pod-links";
 import { encodeRef } from "../../../lib/refs";
 
@@ -34,7 +34,7 @@ export const plainText = (text: string) =>
  * message can never carry a link out of the app.
  */
 export function pageFor(ref: ChipRef, storage: string): string | undefined {
-  if (!isOwnPodIri(ref.iri, storage)) return undefined;
+  if (!chipIri(ref.iri) || !isWithinPodScope(storage, ref.iri)) return undefined;
   const href = suitePageFor(ref, storage) ?? chipHref(ref, encodeRef);
   return /^\/(?!\/)/.test(href) ? href : undefined;
 }
