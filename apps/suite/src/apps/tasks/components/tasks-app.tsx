@@ -92,7 +92,8 @@ function TasksChrome({ children }: { children: ReactNode }) {
   const taskRef = params.get("task");
   let taskUrl: string | undefined;
   try {
-    if (taskRef !== null) taskUrl = decodeRef(taskRef);
+    // Links from other apps and from search name the task itself (`…#it`); the list holds documents.
+    if (taskRef !== null) taskUrl = decodeRef(taskRef).split("#")[0];
   } catch {
     /* Show not found inside details. */
   }

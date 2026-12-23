@@ -2,7 +2,9 @@
 // AUTHORED-BY Claude Opus 5.5
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
+import { seedDemoSession } from "./demo-session";
 
+test.beforeEach(({ page }) => seedDemoSession(page));
 test("asks the demo pod, follows citations and handles scoped empty retrieval accessibly", async ({
   page,
 }) => {
@@ -29,7 +31,7 @@ test("asks the demo pod, follows citations and handles scoped empty retrieval ac
   await page.getByText("Which data was used", { exact: true }).click();
   await expect(page.getByText("Nothing left your browser.", { exact: false })).toBeVisible();
   await expect(
-    page.getByRole("link", { name: /Open raw resource: Passport renewal/ }),
+    page.getByRole("link", { name: /Open raw resource\s*: Passport renewal/ }),
   ).toHaveAttribute("href", /ask-sample-passport\.ttl#it$/);
   await expect(
     page
@@ -48,7 +50,7 @@ test("asks the demo pod, follows citations and handles scoped empty retrieval ac
       .getByText("Notes", { exact: true })
       .first(),
   ).toBeVisible();
-  await question.fill("What did I agree with Rowan about the garden?");
+  await question.fill("What did I agree with Dana about the garden?");
   await question.press("Enter");
   await expect(answer).toContainText("lavender");
   await question.fill("unicorn astrophysics");

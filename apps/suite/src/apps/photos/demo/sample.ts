@@ -1,4 +1,6 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
+import { addDays, storyDates } from "../../../lib/demo-pod/story/facts";
 import type { PodSession } from "../../../lib/session/pod-session";
 import { changeMembers, coverAlbum, createAlbum, saveAlbum } from "../lib/data/albums";
 import { preferenceStore, setFavourites } from "../lib/data/favourites";
@@ -51,9 +53,17 @@ async function seed(session: PodSession) {
   ];
   const refs: string[] = [];
   const now = Date.now();
+  const { ghent } = storyDates(now);
+  // The Ghent photos were taken on the trip: one each day, between the trains there and back. The rest are spread out up to today.
+  const takenAt = (index: number) =>
+    index % 4 === 2
+      ? Date.parse(
+          `${addDays(ghent.start, (index - 2) / 4)}T${["15:20", "12:20", "10:20"][(index - 2) / 4]}:00Z`,
+        )
+      : now - index * 3.5 * 86_400_000;
   for (let index = 0; index < names.length; index++) {
     const scene = scenes[index % scenes.length] as readonly [string, string];
-    const date = new Date(now - index * 3.5 * 86_400_000).toISOString();
+    const date = new Date(takenAt(index)).toISOString();
     const video = index === names.length - 1;
     const encoder: ImageEncoder = {
       dimensions: async () => ({
@@ -92,7 +102,12 @@ async function seed(session: PodSession) {
         result.url,
         {
           ...loaded.photo,
-          keywords: index % 2 ? ["garden", "weekend"] : ["travel", "water"],
+          keywords:
+            index % 4 === 2
+              ? ["ghent", "travel"]
+              : index % 2
+                ? ["garden", "weekend"]
+                : ["water", "weekend"],
           exif: {
             ...loaded.photo.exif,
             dateTimeOriginal: date,
@@ -107,7 +122,7 @@ async function seed(session: PodSession) {
                   focalLengthMm: 23,
                 }
               : {}),
-            ...(index === 2 ? { location: { lat: 51.0543, long: 3.7174 } } : {}),
+            ...(index % 4 === 2 ? { location: { lat: 51.0543, long: 3.7174 } } : {}),
           },
         },
         { etag: loaded.etag },

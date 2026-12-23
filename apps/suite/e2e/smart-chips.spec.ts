@@ -1,6 +1,8 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 import { expect, test } from "@playwright/test";
+import { seedDemoSession } from "./demo-session";
 
+test.beforeEach(({ page }) => seedDemoSession(page));
 test("demo Docs inserts a contact and a file chip, persists and opens the file", async ({
   page,
 }) => {

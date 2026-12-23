@@ -42,10 +42,10 @@ it("opens the real in-browser pod and persists a fictional week through the prod
   await controller.open();
   expect(controller.getSnapshot().error).toBeNull();
   expect(controller.getSnapshot().status).toBe("ready");
-  expect(controller.getSnapshot().snapshot.places).toHaveLength(4);
-  expect(controller.getSnapshot().snapshot.visits).toHaveLength(15);
+  expect(controller.getSnapshot().snapshot.places).toHaveLength(8);
+  expect(controller.getSnapshot().snapshot.visits).toHaveLength(19);
   expect(controller.getSnapshot().snapshot.journeys).toHaveLength(7);
   const again = placesController(repo, true, vi.fn());
   await again.open();
-  expect(again.getSnapshot().snapshot.visits).toHaveLength(15);
+  expect(again.getSnapshot().snapshot.visits).toHaveLength(19);
 });

@@ -7,7 +7,7 @@ import { buildDemoSeed, DEMO_ROOT, DEMO_WEBID } from "../src/lib/demo-pod/seed";
 import type { PodSession } from "../src/lib/session/pod-session";
 
 describe("Trips demo data through real storage and type index clients", () => {
-  it("opens, seeds once, persists all four generated reservations and registers trips", async () => {
+  it("opens, seeds once, persists all six generated reservations and registers trips", async () => {
     const pod = createDemoPod({
       root: DEMO_ROOT,
       seed: await buildDemoSeed(Date.now(), { calendar: false }),
@@ -23,7 +23,7 @@ describe("Trips demo data through real storage and type index clients", () => {
     };
     const first = await openTrips(session);
     expect(first.snapshot.trips).toHaveLength(2);
-    expect(first.snapshot.reservations).toHaveLength(4);
+    expect(first.snapshot.reservations).toHaveLength(6);
     expect(first.snapshot.trips.some((trip) => trip.name === "A long weekend in Lisbon")).toBe(
       true,
     );

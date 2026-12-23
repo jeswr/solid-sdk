@@ -19,6 +19,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
+import { demoPublicFetch } from "@/lib/demo-pod/constants";
 import type { PodSession } from "@/lib/session/pod-session";
 import { ChatClient, classifyChatError, type JoinedRoom, type Message } from "../lib/client";
 import { ChatModelError, type ReadPreferences } from "../lib/model";
@@ -47,6 +48,7 @@ export type ChatSession = PodSession extends infer S
   : never;
 /** Extension sessions provide a credential-free fetch for other people's public profiles. */
 function publicFetchOf(session: ChatSession): typeof globalThis.fetch {
+  if (session.mode === "demo") return demoPublicFetch(session);
   return session.mode === "extension" ? session.publicFetch : globalThis.fetch;
 }
 /** `notifyAgents`: in-browser demo pods have no reachable inboxes, so invitations are links. */
@@ -81,7 +83,7 @@ interface ChatContextValue {
 }
 const Context = createContext<ChatContextValue | null>(null);
 export function ChatProvider({ session, children }: { session: ChatSession; children: ReactNode }) {
-  const publicFetch = publicFetchOf(session);
+  const publicFetch = useMemo(() => publicFetchOf(session), [session]);
   const notify = canNotify(session);
   const client = useMemo(
     () =>

@@ -62,6 +62,8 @@ import { hasOpenItems, SendToTasksDialog } from "./send-to-tasks";
 import { ShareNote } from "./share-note";
 import { NoteVersionHistory, restoredTitle } from "./version-history";
 
+const ago = new Intl.RelativeTimeFormat("en");
+
 export function NoteDialog({ note }: { note: StoredNote }) {
   const {
     store,
@@ -295,10 +297,10 @@ export function NoteDialog({ note }: { note: StoredNote }) {
     !Number.isFinite(age) || age < 1
       ? "just now"
       : age < 60
-        ? `${age} minutes ago`
+        ? ago.format(-age, "minute")
         : age < 1440
-          ? `${Math.floor(age / 60)} hours ago`
-          : `${Math.floor(age / 1440)} days ago`;
+          ? ago.format(-Math.floor(age / 60), "hour")
+          : ago.format(-Math.floor(age / 1440), "day");
   const actions = editor
     ? [
         {

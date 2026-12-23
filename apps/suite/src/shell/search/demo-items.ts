@@ -6,6 +6,7 @@
 import { type ChipRef, chipHref } from "@jeswr/suite-sdk/chips/core";
 import type { AppSlug } from "@jeswr/suite-ui";
 import { DEMO_ROOT, DEMO_WEBID } from "../../lib/demo-pod/seed";
+import { suitePageFor } from "../../lib/pod-links";
 import { encodeRef } from "../../lib/refs";
 import type { LocalSearchItem } from "./local-source";
 
@@ -46,7 +47,7 @@ export function demoSearchItems(seed: readonly SeedEntry[]): LocalSearchItem[] {
                 } as Record<string, AppSlug>
               )[entry.search.kind] ??
               "drive") as AppSlug,
-            href: chipHref(entry.search, encodeRef),
+            href: suitePageFor(entry.search, DEMO_ROOT) ?? chipHref(entry.search, encodeRef),
             owner: DEMO_WEBID,
           },
         ]

@@ -25,8 +25,12 @@ import { parseDocumentHtml } from "../src/apps/docs/lib/editor/parse-html";
 import { documentStatistics } from "../src/apps/docs/lib/outline";
 import { notesExtensions } from "../src/apps/notes/editor/extensions";
 import { ChipText, ChipTextarea, chipHref, suiteChipExtension } from "../src/components/chips";
+import { SessionContext } from "../src/lib/session/shell-pod-session";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
 
 const source = vi.hoisted(() => ({
   search: async () => ({
@@ -50,6 +54,40 @@ vi.mock("../src/shell/search/search-context", () => ({
 const ref = { iri: "https://pod.example/report.pdf", label: "Report", kind: "file" as const };
 
 describe("shared suite chip adapters", () => {
+  it("asks the demo, not the web, about the demo's people, and keeps their link", async () => {
+    const web = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(async () => new Response(null, { status: 404 }));
+    const carol = "https://carol.demo.pod/profile/card#me";
+    const demo = vi.fn(
+      async () =>
+        new Response(
+          `<${carol}> a <http://xmlns.com/foaf/0.1/Person>; <http://xmlns.com/foaf/0.1/name> "Carol Wilder" .`,
+          { headers: { "content-type": "text/turtle" } },
+        ),
+    );
+    const session = {
+      mode: "demo",
+      webId: "https://alice.demo.pod/profile/card#me",
+      storageUrl: "https://alice.demo.pod/",
+      fetch: demo,
+    };
+    render(
+      <SessionContext value={{ status: "ready", session } as never}>
+        <ChipText text={chipText({ iri: carol, kind: "person", label: "Carol Wilder" })} />
+      </SessionContext>,
+    );
+    const link = screen.getByRole("link", { name: "Carol Wilder" });
+    // Focus looks the person up; a failed lookup turned the link into the profile's address.
+    fireEvent.focus(link);
+    await waitFor(() => expect(demo).toHaveBeenCalled());
+    await waitFor(() => expect(document.body.textContent).not.toContain("Private or unavailable"));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(screen.getAllByRole("link", { name: /Carol Wilder/ })[0]?.getAttribute("href")).toBe(
+      "/contacts?q=Carol+Wilder",
+    );
+    expect(web).not.toHaveBeenCalled();
+  });
   it("routes real resource identifiers to each suite application", () => {
     for (const [kind, path] of [
       ["doc", "/docs/d/"],

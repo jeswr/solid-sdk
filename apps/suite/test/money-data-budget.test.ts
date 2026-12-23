@@ -635,11 +635,15 @@ it("resumes partial demo budgets using the reserved month and never overwrites a
   await expect(ensureSample(session, new Date("2026-11-11T12:00:00Z"))).rejects.toMatchObject({
     status: 500,
   });
-  expect((await loadBudgetHistory(session)).map((file) => file.month)).toEqual(["2026-10"]);
+  expect((await loadBudgetHistory(session)).map((file) => file.month)).toEqual([
+    "2026-08",
+    "2026-09",
+    "2026-10",
+  ]);
   await ensureSample(session, new Date("2026-12-02T12:00:00Z"));
-  const files = await loadBudgetHistory(session);
+  const files = (await loadBudgetHistory(session)).slice(-2);
   expect(files.map((file) => file.month)).toEqual(["2026-10", "2026-11"]);
-  expect(files.every((file) => file.assignments.length === 2)).toBe(true);
+  expect(files.every((file) => file.assignments.length === 8)).toBe(true);
   const groceries = must(
     files[1]?.assignments.find((row) => row.categoryId.endsWith("#groceries")),
   );
@@ -651,8 +655,35 @@ it("resumes partial demo budgets using the reserved month and never overwrites a
   );
   await ensureSample(session, new Date("2026-12-03T12:00:00Z"));
   expect(
-    (await loadBudgetHistory(session))[1]?.assignments.find(
-      (row) => row.categoryId === groceries.categoryId,
-    )?.amount.minor,
+    (await loadBudgetHistory(session))
+      .at(-1)
+      ?.assignments.find((row) => row.categoryId === groceries.categoryId)?.amount.minor,
   ).toBe(30000);
+});
+
+it.each([
+  "2026-12-23",
+  "2026-12-31",
+  "2027-03-01",
+  "2026-06-15",
+])("gives the demo a budget that adds up on %s", async (day) => {
+  const { ensureSample } = await import("../src/apps/money/demo/sample");
+  const { pod, client } = setup();
+  const session = {
+    ...client,
+    fetch: pod.fetch,
+    mode: "demo" as const,
+    webId: `${root}profile#me`,
+    displayName: "Example",
+    subscribe: pod.subscribe,
+    reset: async () => {},
+  };
+  await ensureSample(session, new Date(`${day}T12:00:00Z`));
+  const { current } = await loadBudget(client, day.slice(0, 7));
+  const budget = must(current.currencies[0]);
+  expect(budget.availableToBudget).toBeGreaterThan(0);
+  // Spending in an earlier month that had no budget used to leave every envelope overspent.
+  expect(
+    budget.envelopes.filter(({ available }) => available < 0).map((e) => e.categoryId),
+  ).toEqual([]);
 });

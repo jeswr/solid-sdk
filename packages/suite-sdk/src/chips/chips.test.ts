@@ -233,6 +233,16 @@ describe("live resolution", () => {
       await resolveChip(file.iri, { fetch: other, label: "Stored", kind: "file" }),
     ).toMatchObject({ label: "Stored", kind: "file", icon: "file" });
   });
+  it("keeps the link's own kind when the resource has a type that no app claims", async () => {
+    const event = "https://pod.example/launch.ttl#it";
+    const fetch = async () => ttl(`<${event}> a <https://pod.example/ns#Appointment>.`);
+    // It used to become a file, so links to events showed a document's icon.
+    expect(await resolveChip(event, { fetch, kind: "event" })).toMatchObject({
+      kind: "event",
+      icon: "event",
+    });
+    expect(await resolveChip(event, { fetch })).toMatchObject({ kind: "file" });
+  });
   it("uses independent fallback predicates, default label/kind and safe owner IRIs", async () => {
     const fetch = vi.fn(async () =>
       ttl(

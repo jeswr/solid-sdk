@@ -1,7 +1,9 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
+import { seedDemoSession } from "./demo-session";
 
+test.beforeEach(({ page }) => seedDemoSession(page));
 test("demo invitation, reply change, edit and cancellation are accessible and persist", async ({
   page,
 }) => {
