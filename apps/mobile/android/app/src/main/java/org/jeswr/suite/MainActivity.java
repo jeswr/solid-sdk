@@ -1,10 +1,12 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY GPT-5.6 Codex
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 package org.jeswr.suite;
 
 import android.content.Intent;
 import android.content.pm.ApplicationInfo;
+import android.content.res.Configuration;
 import android.os.Bundle;
 import android.view.Gravity;
 import android.webkit.WebView;
@@ -47,6 +49,21 @@ public class MainActivity extends BridgeActivity {
         super.onCreate(savedInstanceState);
     }
 
+    /**
+     * A WebView is white until its page paints, which flashes between a dark splash and a dark page.
+     * Give it the window's own colour; uiMode changes reach this activity without recreating it.
+     */
+    private void paintBackground() {
+        if (bridge == null || bridge.getWebView() == null) return;
+        bridge.getWebView().setBackgroundColor(getColor(R.color.suite_background));
+    }
+
+    @Override
+    public void onConfigurationChanged(Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        paintBackground();
+    }
+
     @Override
     protected void load() {
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)
@@ -69,6 +86,7 @@ public class MainActivity extends BridgeActivity {
             WebView.setWebContentsDebuggingEnabled(false);
         }
         WebView webView = bridge.getWebView();
+        paintBackground();
         if (usesProxyInjection()) {
             // addDocumentStartJavaScript threw and Capacitor fell back to the proxy: fail closed.
             webView.stopLoading();
