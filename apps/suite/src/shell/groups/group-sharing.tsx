@@ -5,12 +5,30 @@
 import { type RoleGrant, readGrants, removeGrant } from "@jeswr/pod-access/roles";
 import type { SharedGroup } from "@jeswr/suite-groups";
 import { Button, type SharingPerson, toast } from "@jeswr/suite-ui";
-import { type Ref, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
+import {
+  createContext,
+  type Ref,
+  useContext,
+  useEffect,
+  useImperativeHandle,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { bounded, SAVE_WRITE_TIMEOUT_MS, ShareTimeoutError } from "../share/bounded";
 import { useShareNames, useShareSession } from "../share/share-people";
 import { useNeedsConnection } from "../sync/requires-online";
 import { type GroupsSession, groupDirectory } from "./client";
 
+/**
+ * For an app that keeps its own files in step with a group's access: called with the group before
+ * its removal is sent. The returned function is called once the removal has settled, also when it
+ * failed or timed out, or the dialog has closed meanwhile: what applies then has to be read.
+ * A context, because the sharing dialog renders the groups by itself.
+ */
+export const GroupRemovalContext = createContext<((group: string) => () => void) | undefined>(
+  undefined,
+);
 /** Roles a group can hold. */
 export type GroupRole = "viewer" | "editor";
 /** The dialog's one Add button shares with the groups that were picked through this. */
@@ -51,6 +69,7 @@ export function GroupSharing({
   ref?: Ref<GroupSharingHandle>;
 }) {
   const connection = useNeedsConnection();
+  const onRemoval = useContext(GroupRemovalContext);
   const [groups, setGroups] = useState<SharedGroup[]>([]);
   const [grants, setGrants] = useState<RoleGrant[]>([]);
   /** The groups with access to every target. */
@@ -139,17 +158,19 @@ export function GroupSharing({
   useEffect(() => onChoices?.(choices, shared), [onChoices, choices, shared]);
   // The dialog checks its own state before calling; `disabled` may be one render behind here.
   useImperativeHandle(ref, () => ({
-    share: (ids, role) => save((signal) => share(signal, ids, role), true),
+    share: (ids, role) => save((signal) => share(signal, ids, role)),
   }));
-  async function save(write: (signal: AbortSignal) => Promise<void>, widening: boolean) {
+  /** `removing` is the group that `write` takes access from. */
+  async function save(write: (signal: AbortSignal) => Promise<void>, removing?: string) {
     if (writing.current || !ready || connection.disabled) return false;
     writing.current = true;
     setSaving(true);
     setMessage("");
     const release = hold?.();
-    const cancel = widening ? closing.current.signal : undefined;
+    const cancel = removing ? undefined : closing.current.signal;
+    const settled = removing ? onRemoval?.(removing) : undefined;
     try {
-      await bounded(write, SAVE_WRITE_TIMEOUT_MS, "Group sharing write", cancel);
+      await bounded(write, SAVE_WRITE_TIMEOUT_MS, "Group sharing write", cancel).finally(settled);
       onSaved?.();
       return true;
     } catch (error) {
@@ -228,7 +249,7 @@ export function GroupSharing({
             <Button
               variant="ghost"
               disabled={disabled || saving || grant.inherited || connection.disabled}
-              onClick={() => void save((signal) => remove(signal, groupId), false)}
+              onClick={() => void save((signal) => remove(signal, groupId), groupId)}
             >
               Remove group access
             </Button>

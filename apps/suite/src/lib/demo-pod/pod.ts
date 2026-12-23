@@ -34,6 +34,7 @@ import {
   TermWrapper,
 } from "@rdfjs/wrapper";
 import { DataFactory, Parser, Store, Writer } from "n3";
+import { assetOf, assetStream, storedSize } from "./assets";
 
 const LDP = "http://www.w3.org/ns/ldp#";
 const POSIX = "http://www.w3.org/ns/posix/stat#";
@@ -353,7 +354,7 @@ export function createDemoPod(options: DemoPodOptions): DemoPod {
     const self = new ListedResource(container, dataset, DataFactory);
     const describe = (url: string, modified: number, resource: DemoResource | undefined) => {
       const subject = new ListedResource(url, dataset, DataFactory);
-      const size = resource?.body.byteLength;
+      const size = resource && storedSize(resource.body);
       if (resource === undefined) {
         subject.types.add(`${LDP}Container`);
         subject.types.add(`${LDP}BasicContainer`);
@@ -434,10 +435,12 @@ export function createDemoPod(options: DemoPodOptions): DemoPod {
         "content-type": resource.contentType,
         etag: resource.etag,
         "last-modified": new Date(resource.modified).toUTCString(),
-        "content-length": String(resource.body.byteLength),
+        "content-length": String(storedSize(resource.body)),
         link: linkHeader(url),
         "wac-allow": 'user="read write append control",public=""',
       };
+      const asset = assetOf(resource.body);
+      if (asset) return respond(200, headers, head ? undefined : assetStream(asset));
       return respond(200, headers, head ? undefined : new Uint8Array(resource.body));
     }
     if (containers.has(url)) {

@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
+// AUTHORED-BY Claude Opus 5.6
 import { describe, expect, it, vi } from "vitest";
 import {
   alignDailyPoints,
@@ -75,7 +76,10 @@ describe("analysis regression coverage", () => {
   it("keeps only the highest-ranked lag per unordered pair before limiting findings", () => {
     const trend = (id: string, sign = 1): Series => ({
       ...sequence(id),
-      points: sequence(id).points.map((point, i) => ({ ...point, value: sign * i })),
+      points: sequence(id).points.map((point, i) => ({
+        ...point,
+        value: sign * (i + 10 * Math.sin(i / 3)),
+      })),
     });
     const input = [trend("Steps"), trend("Sleep", -1), trend("Music")];
     const result = insights(input, { timeZone: "UTC", limit: 6 });
@@ -100,7 +104,10 @@ describe("analysis regression coverage", () => {
   it("leaves room for weaker pairs when a strong autocorrelated pair leads every lag", () => {
     const trend = (id: string, noise = 0): Series => ({
       ...sequence(id),
-      points: sequence(id).points.map((point, i) => ({ ...point, value: i + (i % 2) * noise })),
+      points: sequence(id).points.map((point, i) => ({
+        ...point,
+        value: i + 10 * Math.sin(i / 3) + (i % 2) * noise,
+      })),
     });
     const result = insights([trend("Steps"), trend("Sleep"), trend("Music", 30)], {
       timeZone: "UTC",

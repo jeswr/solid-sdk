@@ -122,8 +122,13 @@ describe("toFhirRecords", () => {
     expect(result.records.conditions).toEqual([
       { id: "cond-1", name: "Asthma", onset: "2020-05-01" },
     ]);
-    expect(result.skipped).toEqual({ sleep: 1, unpairedBloodPressure: 5, undatedRecords: 2 });
-    expect(result.counts).toEqual({ observations: 4, medications: 3, conditions: 1 });
+    expect(result.skipped).toEqual({
+      sleep: 1,
+      unpairedBloodPressure: 5,
+      undatedRecords: 2,
+      unnamedDoses: 0,
+    });
+    expect(result.counts).toEqual({ observations: 4, medications: 3, doses: 0, conditions: 1 });
   });
 });
 
@@ -194,6 +199,8 @@ describe("exportRange", () => {
   it("reads today's date in the chosen zone", () => {
     expect(civilToday(at("2026-10-31T20:15:00Z"), "Pacific/Auckland")).toBe("2026-11-01");
     expect(civilToday(at("2026-11-01T02:00:00Z"), "America/New_York")).toBe("2026-10-31");
+    // The Export page used to crash unless it was opened on a whole second.
+    expect(civilToday(at("2026-11-01T02:00:00.123Z"), "America/New_York")).toBe("2026-10-31");
   });
 });
 
@@ -231,7 +238,7 @@ describe("exportHealth", () => {
         reading("steps", 700, "2026-09-20T08:00:00Z"),
       ],
     });
-    expect(exported.counts).toEqual({ observations: 2, medications: 1, conditions: 0 });
+    expect(exported.counts).toEqual({ observations: 2, medications: 1, doses: 0, conditions: 0 });
     const bundle = JSON.parse(exported.json);
     expect(bundle.resourceType).toBe("Bundle");
     expect(

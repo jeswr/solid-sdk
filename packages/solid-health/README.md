@@ -34,7 +34,7 @@ and pinned in `codegen/concord.json` through
 class and property comes from the health sector and its core, OWL-Time, QUDT, schema.org, Dublin Core
 or RDF Schema, and the ontology says only which of them this package's files need, and in what form.
 To change the model, change it in Concord, pull the release, then run
-`pnpm run codegen --update-lock`. Never edit `codegen/concord/` or `codegen/shapes.ttl`.
+`pnpm run codegen --update-lock`. Never edit `codegen/concord/`, `codegen/ontology.ttl` or `codegen/shapes.ttl`.
 
 It is for writing readings imported from devices and apps, and is stricter than
 `solid-federation-vocab/sectors/health/health.shacl.ttl`, which it does not replace:

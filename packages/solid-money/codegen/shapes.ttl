@@ -1,4 +1,4 @@
-# Made by @jeswr/concord-models from https://jeswr.org/ns/profiles/money 0.1.0 and concord.json. Do not edit.
+# Made by @jeswr/concord-models from https://jeswr.org/ns/profiles/money 1.0.0 and concord.json. Do not edit.
 @prefix sh: <http://www.w3.org/ns/shacl#>.
 @prefix xsd: <http://www.w3.org/2001/XMLSchema#>.
 @prefix schema: <http://schema.org/>.
@@ -69,8 +69,8 @@
   sh:name "description";
   sh:maxCount 1;
   sh:path <https://schema.org/description>;
-  sh:datatype xsd:string;
-  sh:severity sh:Info
+  sh:severity sh:Info;
+  sh:datatype xsd:string
 ].
 <https://jeswr.org/ns/profiles/money/shapes#FinancialAccountShape> a sh:NodeShape;
     sh:targetClass <https://jeswr.org/ns/sectors/finance#FinancialAccount>;
@@ -132,8 +132,8 @@
   sh:name "description";
   sh:maxCount 1;
   sh:path <https://schema.org/description>;
-  sh:datatype xsd:string;
-  sh:severity sh:Info
+  sh:severity sh:Info;
+  sh:datatype xsd:string
 ].
 <https://jeswr.org/ns/profiles/money/shapes#TransactionShape> a sh:NodeShape;
     sh:targetClass <https://jeswr.org/ns/sectors/finance#Transaction>;
@@ -177,8 +177,8 @@
   sh:name "description";
   sh:maxCount 1;
   sh:path <https://schema.org/description>;
-  sh:datatype xsd:string;
-  sh:severity sh:Info
+  sh:severity sh:Info;
+  sh:datatype xsd:string
 ].
 <https://jeswr.org/ns/profiles/money/shapes#TransferShape> a sh:NodeShape;
     sh:targetClass <https://jeswr.org/ns/sectors/finance#Transfer>;
@@ -222,6 +222,6 @@
   sh:name "description";
   sh:maxCount 1;
   sh:path <https://schema.org/description>;
-  sh:datatype xsd:string;
-  sh:severity sh:Info
+  sh:severity sh:Info;
+  sh:datatype xsd:string
 ].

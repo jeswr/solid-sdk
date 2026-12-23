@@ -28,10 +28,10 @@
   },
   "release": {
     "ontology": "https://jeswr.org/ns/profiles/tasks",
-    "version": "0.1.0",
+    "version": "1.0.0",
     "sha256": {
-      "ontology.ttl": "a8d5a13c3f34986c70bb1d42695dc30ee17dec9239971f11a7e8f905d874be06",
-      "ontology.shacl.ttl": "3d97684b5969772c60f30280f0784391b3f56b9990384734cabd5da93a3bb67c"
+      "ontology.ttl": "a32ad4f7f9edd1e2ab42f4bdb9317238872529db68ba84bedfbf42ff9dda0905",
+      "ontology.shacl.ttl": "6f6a93e30225a731c4730b0920408557b953d668ac48a51767525f647029fc8b"
     }
   }
 }

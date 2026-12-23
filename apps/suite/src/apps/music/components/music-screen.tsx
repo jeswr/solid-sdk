@@ -1,39 +1,52 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6 (redesign: collection headers, one Add menu, smart playlists)
 "use client";
 import {
-  Badge,
   Button,
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-  DialogTrigger,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
   EmptyState,
-  FilterChips,
   IconButton,
 } from "@jeswr/suite-ui";
-import { ArrowRight, Disc3, FileUp, Heart, ListMusic, Music2, Trash2, X } from "lucide-react";
+import { ArrowRight, MoreHorizontal, Music2, Sparkles } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useMemo, useRef, useState } from "react";
 import { decodeRef } from "@/lib/refs";
+import { AppHeading } from "@/shell/app-frame";
+import { playlistSongs, type SmartList, smartLists } from "../lib/collections";
 import { computeTopArtists, mostPlayedTracks, recentlyPlayed } from "../lib/data/history";
-import { type MusicTrack, search } from "../lib/data/library";
-import { SOLID_SUITE_AGENT } from "../lib/data/playback";
+import { type Library, type MusicTrack, matcher, search } from "../lib/data/library";
 import type { MusicPlaylist } from "../lib/data/playlists";
-import { SCROBBLE_AGENTS } from "../lib/data/scrobbles";
-import { formatDuration } from "../lib/library";
+import type { LibraryAlbum } from "../lib/library";
 import type { ArtistPeriod } from "../lib/model";
-import { albumHref, artistHref, playlistHref } from "../lib/navigation";
-import { useMusic } from "../state/music-context";
-import { AddFromDrive, AddMusicFiles } from "./add-files";
-import { Artwork } from "./artwork";
+import { artistHref, playlistHref } from "../lib/navigation";
+import { smartId } from "../lib/smart/saved";
+import { counted, facts, playingTime, songs } from "../lib/words";
+import { type MusicSnapshot, useMusic } from "../state/music-context";
+import { usePlayer } from "../state/player-context";
+import { AddMusicFiles } from "./add-files";
+import { Artwork, PlaylistArtwork } from "./artwork";
+import {
+  AlbumCards,
+  ArtistCards,
+  artistImage,
+  coversOf,
+  type Listed,
+  PlaylistCards,
+} from "./cards";
+import { useDeletePlaylist } from "./deleting";
+import { HistoryView } from "./history-view";
 import { MusicSurface } from "./music-states";
 import { PlayCollection } from "./player";
-import { AddSongs, CreatePlaylist, EditPlaylistDetails } from "./playlist-dialogs";
-import { Like, PlaylistTracks, TrackList, TrackName } from "./track-list";
+import { AddSongs, AddToPlaylist, CreatePlaylist, EditPlaylistDetails } from "./playlist-dialogs";
+import { Segmented } from "./segmented";
+import { SmartPlaylistDialog } from "./smart-playlist-dialog";
+import { EditAlbum, RemoveTracks, RenameArtist } from "./track-dialogs";
+import { PlaylistTracks, TrackList } from "./track-list";
 
 export type MusicView =
   | "home"
@@ -48,8 +61,8 @@ export type MusicView =
   | "playlist"
   | "search";
 const titles: Record<MusicView, string> = {
-  home: "Your music",
-  tracks: "Tracks",
+  home: "Music",
+  tracks: "Songs",
   albums: "Albums",
   artists: "Artists",
   playlists: "Playlists",
@@ -60,6 +73,9 @@ const titles: Record<MusicView, string> = {
   playlist: "Playlist",
   search: "Search",
 };
+const total = (tracks: readonly MusicTrack[]) =>
+  playingTime(tracks.reduce((sum, track) => sum + (track.durationSeconds ?? 0), 0));
+
 function Empty({ title, body, action }: { title: string; body: string; action?: ReactNode }) {
   return (
     <EmptyState
@@ -69,136 +85,110 @@ function Empty({ title, body, action }: { title: string; body: string; action?: 
       primaryAction={
         action ?? (
           <Button asChild>
-            <Link href="/music/tracks">Explore tracks</Link>
+            <Link href="/music/tracks">Browse songs</Link>
           </Button>
         )
       }
     />
   );
 }
-function AlbumCards({ ids }: { ids?: readonly string[] }) {
-  const snapshot = useMusic().snapshot;
-  const albums = snapshot?.library.albums.filter((album) => !ids || ids.includes(album.id)) ?? [];
-  if (!albums.length)
-    return (
-      <Empty
-        title="No albums yet"
-        body="Albums appear here when songs are added to your library."
-        action={<AddMusicFiles />}
-      />
-    );
+function SectionHead({ id, title, more }: { id: string; title: string; more?: ReactNode }) {
   return (
-    <ul className="mus-card-grid" aria-label="Albums">
-      {albums.map((album) => (
-        <li key={album.id}>
-          <Link className="mus-card" href={albumHref(album.id)}>
-            <Artwork
-              identity={album.id}
-              name={album.title}
-              image={
-                snapshot?.library.models.albums.find((node) => node.value === album.id)?.imageUrl
-              }
-            />
-            <strong>{album.title}</strong>
-            <span className="mus-muted">{album.artist}</span>
-            <span className="mus-card-meta">
-              {album.tracks.length} songs · {formatDuration(album.durationSeconds)}
-            </span>
-          </Link>
-        </li>
-      ))}
-    </ul>
+    <div className="mus-section-head">
+      <h2 id={id}>{title}</h2>
+      {more}
+    </div>
   );
 }
-function Home() {
-  const snapshot = useMusic().snapshot;
-  const [period, setPeriod] = useState<ArtistPeriod>("1M");
-  if (!snapshot) return null;
-  const byId = new Map(snapshot.library.tracks.map((track) => [track.id, track]));
-  const seenAlbums = new Set<string>();
-  const recent = recentlyPlayed(snapshot.history, snapshot.history.length)
-    .map((play) => byId.get(play.trackIri))
-    .filter((track): track is MusicTrack => {
-      if (!track || seenAlbums.has(track.albumId)) return false;
-      seenAlbums.add(track.albumId);
-      return true;
-    })
-    .slice(0, 10);
-  const top = computeTopArtists(
-    snapshot.history,
-    snapshot.library.models.tracks,
-    period,
-    new Date(),
-  ).slice(0, 5);
-  const liked = snapshot.library.tracks.filter((track) => track.loved).slice(0, 5);
+
+const PERIODS = [
+  { id: "1W", label: "Week", name: "Past week" },
+  { id: "1M", label: "Month", name: "Past month" },
+  { id: "1Y", label: "Year", name: "Past year" },
+] as const satisfies readonly { id: ArtistPeriod; label: string; name: string }[];
+
+function Home({ snapshot }: { snapshot: MusicSnapshot }) {
+  const { library, history } = snapshot;
+  const { storage } = useMusic();
+  const [period, setPeriod] = useState<(typeof PERIODS)[number]["id"]>("1M");
+  const albums = new Map(library.albums.map((album) => [album.id, album]));
+  const byId = new Map(library.tracks.map((track) => [track.id, track]));
+  const recent = new Map<string, LibraryAlbum>();
+  for (const play of recentlyPlayed(history, history.length)) {
+    const album = albums.get(byId.get(play.trackIri)?.albumId ?? "");
+    if (album) recent.set(album.id, album);
+    if (recent.size === 6) break;
+  }
+  const top = computeTopArtists(history, library.models.tracks, period, new Date()).slice(0, 5);
+  const liked = library.tracks.filter((track) => track.loved).slice(0, 5);
+  const lists = [
+    ...listPlaylistCards(snapshot),
+    ...smartLists(snapshot, storage).filter((list) => list.tracks.length),
+  ].slice(0, 6);
   return (
     <>
       <section className="mus-section" aria-labelledby="mus-recent-title">
-        <div className="mus-section-head">
-          <h2 id="mus-recent-title">Recently played</h2>
-          <Link href="/music/history">
-            View history <ArrowRight size={15} aria-hidden="true" />
-          </Link>
-        </div>
-        {recent.length ? (
-          <ul className="mus-recent" aria-label="Recently played">
-            {recent.map((track) => (
-              <li key={track.id}>
-                <Link className="mus-card" href={albumHref(track.albumId)}>
-                  <Artwork
-                    identity={track.albumId}
-                    name={track.albumTitle}
-                    image={
-                      snapshot.library.models.albums.find((node) => node.value === track.albumId)
-                        ?.imageUrl
-                    }
-                  />
-                  <strong>{track.albumTitle}</strong>
-                  <span>Last played: {track.title}</span>
-                  <span>{track.artist}</span>
-                </Link>
-              </li>
-            ))}
-          </ul>
+        <SectionHead
+          id="mus-recent-title"
+          title="Recently played"
+          more={
+            <Link href="/music/history">
+              History <ArrowRight size={15} aria-hidden="true" />
+            </Link>
+          }
+        />
+        {recent.size ? (
+          <AlbumCards albums={[...recent.values()]} label="Recently played" shelf />
         ) : (
-          <Empty
-            title="No recently played songs yet"
-            body="Recently played songs will appear here as your history grows."
-          />
+          <Empty title="Nothing played yet" body="Albums you listen to will appear here." />
         )}
       </section>
+      <section className="mus-section" aria-labelledby="mus-lists-title">
+        <SectionHead
+          id="mus-lists-title"
+          title="Playlists"
+          more={
+            <Link href="/music/playlists">
+              All playlists <ArrowRight size={15} aria-hidden="true" />
+            </Link>
+          }
+        />
+        <PlaylistCards
+          shelf
+          playlists={lists.map((list) => ({ ...list, detail: songs(list.tracks.length) }))}
+        />
+      </section>
       <div className="mus-home-columns">
-        <section className="mus-panel" aria-labelledby="mus-top-title">
-          <div className="mus-section-head">
-            <h2 id="mus-top-title">Your top artists</h2>
-          </div>
-          <FilterChips
-            label="Listening period"
-            options={["Today", "1W", "1M", "1Y"].map((id) => ({ id, label: id }))}
-            value={[period]}
-            onChange={(values) => setPeriod((values.at(-1) ?? "1M") as ArtistPeriod)}
-            resultCount={top.length}
+        <section aria-labelledby="mus-top-title">
+          <SectionHead
+            id="mus-top-title"
+            title="Your top artists"
+            more={
+              <Segmented
+                label="Listening period"
+                options={PERIODS}
+                value={period}
+                onChange={setPeriod}
+              />
+            }
           />
           {top.length ? (
             <ol className="mus-ranking" aria-label="Your top artists">
               {top.map((artist, i) => {
-                const group = snapshot.library.artists.find((group) => group.key === artist.key);
-                const id = group?.id;
+                const group = library.artists.find((group) => group.key === artist.key);
                 const name = group?.name ?? artist.name;
                 return (
                   <li key={artist.key}>
                     <span className="mus-rank mus-number">{i + 1}</span>
                     <Artwork
+                      className="mus-round"
                       name={name}
-                      image={
-                        snapshot.library.models.artists.find((node) => node.value === artist.key)
-                          ?.imageUrl
-                      }
+                      identity={group?.id ?? artist.key}
+                      image={artistImage(library, artist.key)}
                     />
-                    {id ? <Link href={artistHref(id)}>{name}</Link> : <span>{name}</span>}
+                    {group ? <Link href={artistHref(group.id)}>{name}</Link> : <span>{name}</span>}
                     <span className="mus-play-count mus-number">
-                      {artist.plays}
-                      <small>plays</small>
+                      {counted(artist.plays, "play")}
                     </span>
                   </li>
                 );
@@ -219,255 +209,530 @@ function Home() {
                     <Link href="/music/import">Import history</Link>
                   </Button>
                 ) : (
-                  <Button onClick={() => setPeriod("1Y")}>Show last year</Button>
+                  <Button onClick={() => setPeriod("1Y")}>Show past year</Button>
                 )
               }
             />
           )}
         </section>
-        <section className="mus-panel" aria-labelledby="mus-liked-title">
-          <div className="mus-section-head">
-            <h2 id="mus-liked-title">
-              <Heart size={19} aria-hidden="true" />
-              Liked songs
-            </h2>
-            <Link href="/music/liked">See all</Link>
-          </div>
+        <section aria-labelledby="mus-liked-title">
+          <SectionHead
+            id="mus-liked-title"
+            title="Liked songs"
+            more={
+              <Link href="/music/liked">
+                See all <ArrowRight size={15} aria-hidden="true" />
+              </Link>
+            }
+          />
           {liked.length ? (
-            <ul className="mus-liked-preview">
-              {liked.map((track) => (
-                <li key={track.id}>
-                  <TrackName track={track} />
-                  <span className="mus-number mus-muted">
-                    {formatDuration(track.durationSeconds)}
-                  </span>
-                  <Like track={track} />
-                </li>
-              ))}
-            </ul>
+            <TrackList tracks={liked} label="Liked songs" sortable={false} variant="compact" />
           ) : (
-            <Empty title="No liked songs yet" body="Tap the heart beside a song to save it here." />
+            <Empty title="No liked songs yet" body="Use the heart beside a song to keep it here." />
           )}
         </section>
       </div>
     </>
   );
 }
-function DeletePlaylist({ playlist }: { playlist: MusicPlaylist }) {
-  const music = useMusic();
+
+function listPlaylistCards(snapshot: MusicSnapshot): (Listed & { playlist: MusicPlaylist })[] {
+  return snapshot.playlists.map((playlist) => ({
+    id: playlist.id,
+    name: playlist.name,
+    detail: songs(playlist.tracks.length),
+    tracks: playlistSongs(snapshot, playlist.tracks),
+    playlist,
+  }));
+}
+function NewSmartPlaylist() {
+  const { storage, snapshot } = useMusic();
   const router = useRouter();
   const [open, setOpen] = useState(false);
-  const [busy, setBusy] = useState(false);
-  return (
-    <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger asChild>
-        <Button variant="outline">
-          <Trash2 size={16} aria-hidden="true" />
-          Delete playlist
-        </Button>
-      </DialogTrigger>
-      <DialogContent className="mus-dialog">
-        <DialogHeader>
-          <DialogTitle>Delete {playlist.name}?</DialogTitle>
-          <DialogDescription>
-            The playlist will be removed from your pod. Your songs stay in your library.
-          </DialogDescription>
-        </DialogHeader>
-        <DialogFooter>
-          <Button variant="outline" disabled={busy} onClick={() => setOpen(false)}>
-            Cancel
-          </Button>
-          <Button
-            variant="destructive"
-            disabled={busy}
-            onClick={async () => {
-              setBusy(true);
-              const ok = await music.remove(playlist);
-              setBusy(false);
-              if (ok) {
-                setOpen(false);
-                router.push("/music/playlists");
-              }
-            }}
-          >
-            Delete playlist
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
-  );
-}
-const SOURCES: Record<string, string> = {
-  [SOLID_SUITE_AGENT]: "Solid Suite",
-  "https://open.spotify.com/": "Spotify",
-  [SCROBBLE_AGENTS.lastfm]: "Last.fm",
-  [SCROBBLE_AGENTS.listenbrainz]: "ListenBrainz",
-};
-const playSource = (agent: string | undefined) => (agent && SOURCES[agent]) || "Music";
-const HISTORY_PAGE = 300;
-function HistoryView() {
-  const music = useMusic();
-  const snapshot = music.snapshot;
-  // Imported history can hold tens of thousands of plays; render them in pages.
-  const [shown, setShown] = useState(HISTORY_PAGE);
-  const [olderDismissed, setOlderDismissed] = useState(false);
-  const olderButton = useRef<HTMLButtonElement>(null);
-  // "Show more" moves focus to the first newly shown play, since the button can disappear.
-  const focusFrom = useRef<number | null>(null);
-  const timeline = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (focusFrom.current === null) return;
-    timeline.current
-      ?.querySelector<HTMLElement>(`[data-play-index="${focusFrom.current}"]`)
-      ?.focus();
-    focusFrom.current = null;
-  });
-  if (!snapshot) return null;
-  const groups = new Map<string, typeof snapshot.history>();
-  const order = new Map<string, number>();
-  for (const play of snapshot.history.slice(0, shown)) {
-    order.set(play.iri, order.size);
-    const key = play.startTime.toISOString().slice(0, 10);
-    const group = groups.get(key) ?? [];
-    group.push(play);
-    groups.set(key, group);
-  }
-  const tracks = new Map(snapshot.library.tracks.map((track) => [track.id, track]));
+  const trigger = useRef<HTMLButtonElement>(null);
   return (
     <>
-      {groups.size ? (
-        <div className="mus-timeline" ref={timeline}>
-          {[...groups].map(([date, plays]) => (
-            <section key={date}>
-              <h2>
-                {new Date(`${date}T12:00:00Z`).toLocaleDateString("en", {
-                  weekday: "long",
-                  day: "numeric",
-                  month: "long",
-                  year: "numeric",
-                  timeZone: "UTC",
-                })}
-              </h2>
-              <ul>
-                {plays.map((play) => {
-                  const track = tracks.get(play.trackIri);
-                  return (
-                    <li key={play.iri} data-play-index={order.get(play.iri)} tabIndex={-1}>
-                      <time className="mus-number" dateTime={play.startTime.toISOString()}>
-                        {play.startTime.toLocaleTimeString("en-GB", {
-                          hour: "2-digit",
-                          minute: "2-digit",
-                          timeZone: "UTC",
-                        })}
-                      </time>
-                      {track ? (
-                        <TrackName track={track} />
-                      ) : play.title ? (
-                        <span className="mus-track-name">
-                          <strong>{play.title}</strong>
-                          {play.artist && <span className="mus-muted">{play.artist}</span>}
-                        </span>
-                      ) : (
-                        <span>Unavailable song</span>
-                      )}
-                      <Badge variant="secondary">{playSource(play.agent)}</Badge>
-                    </li>
-                  );
-                })}
-              </ul>
-            </section>
-          ))}
-        </div>
+      <Button
+        ref={trigger}
+        variant="outline"
+        disabled={!snapshot?.smart}
+        onClick={() => setOpen(true)}
+      >
+        <Sparkles size={16} aria-hidden="true" />
+        New smart playlist
+      </Button>
+      {open && (
+        <SmartPlaylistDialog
+          open
+          onOpenChange={setOpen}
+          returnFocus={() => trigger.current}
+          onSaved={(key) => router.push(playlistHref(smartId(storage, key)))}
+        />
+      )}
+    </>
+  );
+}
+function Playlists({ snapshot }: { snapshot: MusicSnapshot }) {
+  const { storage } = useMusic();
+  const own = listPlaylistCards(snapshot);
+  return (
+    <>
+      {own.length ? (
+        <PlaylistCards playlists={own} label="Your playlists" />
       ) : (
-        <Empty
-          title="No listening history yet"
-          body="Keep your listening history here, grouped by day, with imports from Last.fm or ListenBrainz."
-          action={
+        <EmptyState
+          title="No playlists yet"
+          body="Bring songs together in your own order."
+          primaryAction={<CreatePlaylist />}
+        />
+      )}
+      {/* They would all be empty until there are songs to choose from. */}
+      {snapshot.library.tracks.length > 0 && (
+        <section className="mus-section mus-section-next" aria-labelledby="mus-smart-title">
+          <SectionHead id="mus-smart-title" title="Smart playlists" more={<NewSmartPlaylist />} />
+          <p className="mus-muted mus-section-note">
+            These fill themselves from your library and what you play.
+          </p>
+          <PlaylistCards
+            label="Smart playlists"
+            playlists={smartLists(snapshot, storage).map((list) => ({
+              ...list,
+              detail: songs(list.tracks.length),
+            }))}
+          />
+        </section>
+      )}
+    </>
+  );
+}
+
+function Songs({ library }: { library: Library }) {
+  const [files, setFiles] = useState<"all" | "files">("all");
+  const playable = useMemo(
+    () => library.tracks.filter((track) => track.contentUrl),
+    [library.tracks],
+  );
+  const shown = files === "files" ? playable : library.tracks;
+  // Only a library that has both kinds needs to choose between them.
+  const tools = (
+    <>
+      <PlayCollection tracks={shown} total={playable.length ? 0 : shown.length} />
+      {(playable.length < library.tracks.length || files === "files") && (
+        <Segmented
+          label="Songs to show"
+          options={[
+            { id: "all", label: "All songs" },
+            { id: "files", label: "Your files" },
+          ]}
+          value={files}
+          onChange={setFiles}
+        />
+      )}
+    </>
+  );
+  return shown.length ? (
+    <TrackList tracks={shown}>{tools}</TrackList>
+  ) : (
+    <>
+      <div className="mus-list-head">{tools}</div>
+      <EmptyState
+        variant="filtered-empty"
+        title="No music files in your library"
+        body="These songs have no audio files yet. Add your own files to play them here."
+        primaryAction={<Button onClick={() => setFiles("all")}>Show all songs</Button>}
+        secondaryAction={<AddMusicFiles />}
+      />
+    </>
+  );
+}
+
+function SearchResults({ snapshot, query }: { snapshot: MusicSnapshot; query: string }) {
+  const { storage } = useMusic();
+  const { library } = snapshot;
+  if (!query.trim())
+    return (
+      <EmptyState
+        title="Search your music"
+        body="Find songs, albums, artists and playlists by name."
+        primaryAction={
+          <Button asChild>
+            <Link href="/music/tracks">Browse songs</Link>
+          </Button>
+        }
+      />
+    );
+  const matches = matcher(query);
+  const artists = library.artists.filter((artist) => matches(artist.name));
+  const albums = library.albums.filter((album) => matches(`${album.title} ${album.artist}`));
+  const lists = [
+    ...listPlaylistCards(snapshot),
+    ...smartLists(snapshot, storage).map((list) => ({
+      ...list,
+      detail: songs(list.tracks.length),
+    })),
+  ].filter((list) => matches(list.name));
+  const tracks = search(library, query);
+  const found = artists.length + albums.length + lists.length + tracks.length;
+  return (
+    <>
+      <p className={found ? "mus-muted mus-section-note" : "mus-sr-only"} role="status">
+        {counted(found, "result")} for “{query}”
+      </p>
+      {artists.length > 0 && (
+        <section className="mus-section" aria-labelledby="mus-found-artists">
+          <SectionHead id="mus-found-artists" title="Artists" />
+          <ArtistCards library={library} artists={artists} />
+        </section>
+      )}
+      {albums.length > 0 && (
+        <section className="mus-section" aria-labelledby="mus-found-albums">
+          <SectionHead id="mus-found-albums" title="Albums" />
+          <AlbumCards albums={albums} />
+        </section>
+      )}
+      {lists.length > 0 && (
+        <section className="mus-section" aria-labelledby="mus-found-lists">
+          <SectionHead id="mus-found-lists" title="Playlists" />
+          <PlaylistCards playlists={lists} />
+        </section>
+      )}
+      {tracks.length > 0 && (
+        <section className="mus-section" aria-labelledby="mus-found-songs">
+          <SectionHead id="mus-found-songs" title="Songs" />
+          <TrackList tracks={tracks} label="Search results" sortable={false} />
+        </section>
+      )}
+      {!found && (
+        <EmptyState
+          variant="no-results"
+          query={query}
+          primaryAction={
             <Button asChild>
-              <Link href="/music/import">Import history</Link>
+              <Link href="/music/tracks">Browse all songs</Link>
             </Button>
           }
         />
       )}
-      {snapshot.history.length > shown && (
-        <div className="mus-load-older">
-          <Button
-            variant="outline"
-            onClick={() => {
-              focusFrom.current = shown;
-              setShown((value) => value + HISTORY_PAGE);
-            }}
-          >
-            Show more plays
-          </Button>
-          <p className="mus-muted">
-            Showing {shown.toLocaleString("en")} of {snapshot.history.length.toLocaleString("en")}{" "}
-            plays
-          </p>
-        </div>
-      )}
-      {music.olderError && !olderDismissed && (
-        <div className="mus-read-notice" role="alert">
-          <p>Couldn’t read older listening history. Your loaded plays are still available.</p>
-          <Button
-            variant="outline"
-            onClick={() => void music.older().then(() => olderButton.current?.focus())}
-          >
-            Retry
-          </Button>
-          <IconButton
-            label="Dismiss older history notice"
-            variant="ghost"
-            onClick={() => {
-              setOlderDismissed(true);
-              olderButton.current?.focus();
-            }}
-          >
-            <X size={18} aria-hidden="true" />
-          </IconButton>
-        </div>
-      )}
-      {music.olderLoading && (
-        <p role="status" aria-label="Loading older history">
-          Loading older history…
-        </p>
-      )}
-      <div className="mus-load-older">
-        <Button
-          ref={olderButton}
-          variant="outline"
-          disabled={music.olderLoading}
-          onClick={() => {
-            setOlderDismissed(false);
-            void music.older();
-          }}
-        >
-          {music.olderLoading ? "Loading older history…" : "Load older history"}
-        </Button>
-        <p className="mus-muted">Times shown in UTC</p>
-      </div>
     </>
   );
 }
-function Content({ view, id, query }: { view: MusicView; id?: string | undefined; query: string }) {
-  const addSongs = useRef<HTMLButtonElement>(null);
-  const music = useMusic();
-  const snapshot = music.snapshot;
-  const [importing, setImporting] = useState(false);
-  const [yourFiles, setYourFiles] = useState(false);
+
+type MenuDialog = "add" | "edit" | "remove";
+/** The one menu of an album, artist or playlist page, and the dialogs behind it. */
+function CollectionMenu({
+  name,
+  tracks,
+  edit,
+  remove,
+  dialogs,
+}: {
+  name: string;
+  tracks: readonly MusicTrack[];
+  edit?: string | undefined;
+  /** Songs and their files can't be brought back, so deleting them asks first, in a dialog. */
+  remove?: "ask" | (() => void) | undefined;
+  dialogs: (
+    open: MenuDialog,
+    props: {
+      open: true;
+      onOpenChange: (open: boolean) => void;
+      returnFocus: () => HTMLElement | null;
+    },
+  ) => ReactNode;
+}) {
+  const player = usePlayer();
+  const [open, setOpen] = useState<MenuDialog>();
+  const trigger = useRef<HTMLButtonElement>(null);
+  const choose = (dialog: MenuDialog) => () => setTimeout(() => setOpen(dialog), 0);
+  const playable = tracks.some((track) => track.contentUrl);
+  const props = {
+    open: true as const,
+    onOpenChange: (next: boolean) => {
+      if (!next) setOpen(undefined);
+    },
+    returnFocus: () => trigger.current,
+  };
+  return (
+    <>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <IconButton ref={trigger} label={`More actions for ${name}`} variant="ghost">
+            <MoreHorizontal size={20} aria-hidden="true" />
+          </IconButton>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="start">
+          <DropdownMenuItem disabled={!playable} onSelect={() => player.enqueue(tracks, true)}>
+            Play next
+          </DropdownMenuItem>
+          <DropdownMenuItem disabled={!playable} onSelect={() => player.enqueue(tracks, false)}>
+            Add to queue
+          </DropdownMenuItem>
+          <DropdownMenuItem disabled={!tracks.length} onSelect={choose("add")}>
+            Add to playlist…
+          </DropdownMenuItem>
+          {(edit || remove) && <DropdownMenuSeparator />}
+          {edit && <DropdownMenuItem onSelect={choose("edit")}>{edit}</DropdownMenuItem>}
+          {remove && (
+            <DropdownMenuItem onSelect={remove === "ask" ? choose("remove") : remove}>
+              Delete
+            </DropdownMenuItem>
+          )}
+        </DropdownMenuContent>
+      </DropdownMenu>
+      {open === "add" ? (
+        <AddToPlaylist trackIds={tracks.map((track) => track.id)} {...props} />
+      ) : open ? (
+        dialogs(open, props)
+      ) : null}
+    </>
+  );
+}
+
+/** An album, artist or playlist: its picture, its facts and what can be done with it. */
+interface Detail {
+  title: string;
+  picture: ReactNode;
+  about?: ReactNode;
+  line: string;
+  actions: ReactNode;
+  content: ReactNode;
+}
+function albumDetail(snapshot: MusicSnapshot, album: LibraryAlbum): Detail {
+  const tracks = album.tracks as MusicTrack[];
+  const described = snapshot.library.models.albums.some((node) => node.value === album.id);
+  const artist = snapshot.library.artists.find((artist) => artist.name === album.artist);
+  return {
+    title: album.title,
+    picture: <Artwork identity={album.id} name={album.title} image={album.imageUrl} />,
+    about: artist ? <Link href={artistHref(artist.id)}>{album.artist}</Link> : album.artist,
+    line: facts("Album", album.year, songs(tracks.length), total(tracks)),
+    actions: (
+      <PlayCollection tracks={tracks}>
+        <CollectionMenu
+          name={album.title}
+          tracks={tracks}
+          edit={described ? "Edit album…" : undefined}
+          remove={tracks.length ? "ask" : undefined}
+          dialogs={(open, props) =>
+            open === "edit" ? (
+              <EditAlbum album={album} {...props} />
+            ) : (
+              <RemoveAlbum album={album} {...props} />
+            )
+          }
+        />
+      </PlayCollection>
+    ),
+    content: (
+      <TrackList
+        tracks={tracks}
+        sortable={false}
+        variant="album"
+        label={`Songs on ${album.title}`}
+      />
+    ),
+  };
+}
+function RemoveAlbum({
+  album,
+  ...props
+}: { album: LibraryAlbum } & Omit<Parameters<typeof RemoveTracks>[0], "tracks">) {
+  const router = useRouter();
+  return (
+    <RemoveTracks
+      tracks={album.tracks as MusicTrack[]}
+      name={album.title}
+      onRemoved={() => router.push("/music/albums")}
+      {...props}
+    />
+  );
+}
+function artistDetail(snapshot: MusicSnapshot, artist: Library["artists"][number]): Detail {
+  const { library, history } = snapshot;
+  const albums = library.albums
+    .filter((album) => artist.albumIds.includes(album.id))
+    .sort((a, b) => (b.year ?? 0) - (a.year ?? 0));
+  const top = mostPlayedTracks(library, history, "1Y", new Date())
+    .filter((entry) => entry.track.artistIds.includes(artist.id))
+    .slice(0, 5)
+    .map((entry) => entry.track);
+  const described = library.models.artists.some((node) => node.value === artist.id);
+  return {
+    title: artist.name,
+    picture: (
+      <Artwork
+        className="mus-round"
+        identity={artist.id}
+        name={artist.name}
+        image={artistImage(library, artist.id)}
+      />
+    ),
+    line: facts(
+      "Artist",
+      counted(albums.length, "album"),
+      songs(artist.tracks.length),
+      total(artist.tracks),
+    ),
+    actions: (
+      <PlayCollection tracks={artist.tracks}>
+        <CollectionMenu
+          name={artist.name}
+          tracks={artist.tracks}
+          edit={described ? "Rename artist…" : undefined}
+          dialogs={(_open, props) => <RenameArtist artist={artist} {...props} />}
+        />
+      </PlayCollection>
+    ),
+    content: (
+      <>
+        {top.length > 0 && (
+          <section className="mus-section" aria-labelledby="mus-artist-top">
+            <SectionHead id="mus-artist-top" title="Most played" />
+            <TrackList tracks={top} sortable={false} label="Most played songs" />
+          </section>
+        )}
+        <section className="mus-section" aria-labelledby="mus-artist-albums">
+          <SectionHead id="mus-artist-albums" title="Albums" />
+          <AlbumCards albums={albums} by="year" />
+        </section>
+        <section className="mus-section" aria-labelledby="mus-artist-songs">
+          <TrackList tracks={artist.tracks} label="All songs">
+            <h2 id="mus-artist-songs">All songs</h2>
+          </TrackList>
+        </section>
+      </>
+    ),
+  };
+}
+function PlaylistMenu({
+  playlist,
+  tracks,
+}: {
+  playlist: MusicPlaylist;
+  tracks: readonly MusicTrack[];
+}) {
+  const remove = useDeletePlaylist();
+  return (
+    <CollectionMenu
+      name={playlist.name}
+      tracks={tracks}
+      edit="Edit details…"
+      remove={() => void remove.playlist(playlist)}
+      dialogs={(_open, props) => <EditPlaylistDetails playlist={playlist} {...props} />}
+    />
+  );
+}
+function PlaylistContent({ playlist }: { playlist: MusicPlaylist }) {
+  const { snapshot } = useMusic();
+  const add = useRef<HTMLButtonElement>(null);
+  return (
+    <>
+      <PlaylistTracks playlist={playlist} emptyFocus={add} />
+      {playlist.tracks.length ? (
+        <div className="mus-list-end">
+          <AddSongs playlist={playlist} triggerRef={add} />
+        </div>
+      ) : (
+        <EmptyState
+          title="This playlist is empty"
+          body="Choose its first songs from your library."
+          primaryAction={
+            snapshot?.library.tracks.length ? (
+              <AddSongs playlist={playlist} triggerRef={add} />
+            ) : (
+              <AddMusicFiles />
+            )
+          }
+        />
+      )}
+    </>
+  );
+}
+function playlistDetail(snapshot: MusicSnapshot, playlist: MusicPlaylist): Detail {
+  const tracks = playlistSongs(snapshot, playlist.tracks);
+  return {
+    title: playlist.name,
+    picture: <PlaylistArtwork id={playlist.id} covers={coversOf(tracks)} />,
+    about: playlist.description || undefined,
+    line: facts("Playlist", songs(playlist.tracks.length), total(tracks)),
+    actions: (
+      <PlayCollection tracks={tracks} total={playlist.tracks.length}>
+        <PlaylistMenu playlist={playlist} tracks={tracks} />
+      </PlayCollection>
+    ),
+    content: <PlaylistContent key={playlist.id} playlist={playlist} />,
+  };
+}
+function SmartMenu({ list: { name, tracks, saved } }: { list: SmartList }) {
+  const remove = useDeletePlaylist();
+  return (
+    <CollectionMenu
+      name={name}
+      tracks={tracks}
+      edit={saved && "Edit conditions…"}
+      remove={saved && (() => void remove.smart(saved))}
+      dialogs={(_open, props) => saved && <SmartPlaylistDialog playlist={saved} {...props} />}
+    />
+  );
+}
+function smartDetail(list: SmartList): Detail {
+  const { tracks } = list;
+  return {
+    title: list.name,
+    picture: <PlaylistArtwork id={list.id} covers={coversOf(tracks)} />,
+    about: list.description || undefined,
+    line: facts("Smart playlist", songs(tracks.length), total(tracks)),
+    actions: (
+      <PlayCollection tracks={tracks}>
+        <SmartMenu list={list} />
+      </PlayCollection>
+    ),
+    content: tracks.length ? (
+      <TrackList tracks={tracks} sortable={false} label="Playlist songs" />
+    ) : (
+      <Empty
+        title="No songs fit yet"
+        body="Songs appear here as your library and listening grow."
+      />
+    ),
+  };
+}
+function detailOf(
+  view: MusicView,
+  id: string | undefined,
+  snapshot: MusicSnapshot,
+  storage: string,
+): Detail | undefined {
+  if (view === "album") {
+    const album = snapshot.library.albums.find((album) => album.id === id);
+    return album && albumDetail(snapshot, album);
+  }
+  if (view === "artist") {
+    const artist = snapshot.library.artists.find((artist) => artist.id === id);
+    return artist && artistDetail(snapshot, artist);
+  }
+  if (view === "playlist") {
+    const playlist = snapshot.playlists.find((playlist) => playlist.id === id);
+    if (playlist) return playlistDetail(snapshot, playlist);
+    const smart = smartLists(snapshot, storage).find((list) => list.id === id);
+    return smart && smartDetail(smart);
+  }
+  return undefined;
+}
+
+const FIRST_RUN: Partial<Record<MusicView, readonly [string, string]>> = {
+  home: ["No music yet", "Add your songs to play them here and see what you listen to."],
+  tracks: ["No songs yet", "Add your music files to start your library."],
+  albums: ["No albums yet", "Albums appear here as you add music."],
+  artists: ["No artists yet", "Artists appear here as you add music."],
+  liked: ["No liked songs yet", "Add songs, then use the heart beside one to keep it here."],
+  search: ["No music to search yet", "Add music to find songs by title, artist or album."],
+};
+function Content({ view, query }: { view: MusicView; query: string }) {
+  const { snapshot } = useMusic();
   if (!snapshot) return null;
   const { library } = snapshot;
-  const firstRun = {
-    home: ["No music yet", "Collect your songs here and see what you’ve been listening to."],
-    tracks: ["No tracks yet", "Add your music files to build a library that stays with you."],
-    albums: ["No albums yet", "Find your albums here as you add music to your library."],
-    artists: ["No artists yet", "Find your artists here as you add music to your library."],
-    liked: [
-      "No liked songs yet",
-      "Add songs, then use the heart beside a song to keep your favourites here.",
-    ],
-    search: ["No music to search yet", "Add music to find songs by title, artist or album."],
-  };
+  const first = FIRST_RUN[view];
   const hasCollection =
     view === "albums"
       ? library.albums.length
@@ -476,265 +741,47 @@ function Content({ view, id, query }: { view: MusicView; id?: string | undefined
         : view === "home"
           ? snapshot.history.length
           : false;
-  if (!library.tracks.length && !hasCollection && view in firstRun) {
-    const [title, body] = firstRun[view as keyof typeof firstRun] as [string, string];
-    return <Empty title={title} body={body} action={<AddMusicFiles />} />;
-  }
-  if (view === "home") return <Home />;
-  if (view === "tracks")
-    return (
-      <>
-        <div className="mus-library-note">
-          <span>
-            <Music2 size={18} aria-hidden="true" />A collection that stays with you.
-          </span>
-          <Button
-            variant="outline"
-            disabled={importing || music.saving}
-            onClick={async () => {
-              setImporting(true);
-              await music.importFixture();
-              setImporting(false);
-            }}
-          >
-            {importing ? "Importing…" : "Import Spotify sample"}
-          </Button>
-        </div>
-        <div className="mus-file-actions">
-          <AddMusicFiles />
-          <AddFromDrive />
-        </div>
-        <FilterChips
-          resultCount={
-            yourFiles
-              ? library.tracks.filter((track) => track.contentUrl).length
-              : library.tracks.length
-          }
-          label="Library files"
-          options={[
-            { id: "all", label: "All tracks" },
-            { id: "files", label: "Your files" },
-          ]}
-          value={[yourFiles ? "files" : "all"]}
-          onChange={(values) => setYourFiles(values.at(-1) === "files")}
-        />
-        <PlayCollection
-          tracks={yourFiles ? library.tracks.filter((track) => track.contentUrl) : library.tracks}
-        />
-        {yourFiles && !library.tracks.some((track) => track.contentUrl) ? (
-          <EmptyState
-            variant="filtered-empty"
-            title="No music files in your library"
-            body="Your library has songs without audio files; add your own files to play them here."
-            primaryAction={<Button onClick={() => setYourFiles(false)}>Show all tracks</Button>}
-          />
-        ) : (
-          <TrackList
-            tracks={yourFiles ? library.tracks.filter((track) => track.contentUrl) : library.tracks}
-          />
-        )}
-      </>
-    );
-  if (view === "liked")
-    return library.tracks.some((track) => track.loved) ? (
-      <>
-        <PlayCollection tracks={library.tracks.filter((track) => track.loved)} />
-        <TrackList tracks={library.tracks.filter((track) => track.loved)} label="Liked songs" />
-      </>
-    ) : (
-      <Empty
-        title="No liked songs yet"
-        body="Use the heart beside a song to keep your favourites here."
-      />
-    );
-  if (view === "search") {
-    const results = search(library, query);
-    return (
-      <>
-        <p className="mus-muted" role="status">
-          {results.length} {results.length === 1 ? "song" : "songs"} found for “{query}”
-        </p>
-        {results.length ? (
-          <TrackList tracks={results} label="Search results" />
-        ) : (
-          <EmptyState
-            variant="no-results"
-            query={query}
-            primaryAction={
-              <Button asChild>
-                <Link href="/music/tracks">Browse all tracks</Link>
-              </Button>
-            }
-          />
-        )}
-      </>
-    );
-  }
-  if (view === "albums") return <AlbumCards />;
-  if (view === "artists")
-    return library.artists.length ? (
-      <ul className="mus-card-grid mus-artist-grid" aria-label="Artists">
-        {library.artists.map((artist) => (
-          <li key={artist.id}>
-            <Link className="mus-card" href={artistHref(artist.id)}>
-              <Artwork
-                identity={artist.id}
-                name={artist.name}
-                image={library.models.artists.find((node) => node.value === artist.id)?.imageUrl}
-              />
-              <strong>{artist.name}</strong>
-              <span className="mus-muted">
-                {artist.albumIds.length} albums · {artist.tracks.length} songs
-              </span>
-            </Link>
-          </li>
-        ))}
-      </ul>
-    ) : (
-      <Empty
-        title="No artists yet"
-        body="Your artists appear as you build your library."
-        action={<AddMusicFiles />}
-      />
-    );
-  if (view === "playlists")
-    return snapshot.playlists.length ? (
-      <ul className="mus-card-grid" aria-label="Playlists">
-        {snapshot.playlists.map((playlist) => (
-          <li key={playlist.id}>
-            <Link href={playlistHref(playlist.id)} className="mus-card">
-              <span className="mus-playlist-cover">
-                <ListMusic size={44} strokeWidth={1.25} aria-hidden="true" />
-              </span>
-              <strong>{playlist.name}</strong>
-              <span className="mus-muted">{playlist.tracks.length} songs</span>
-              <span className="mus-card-meta">{playlist.description}</span>
-            </Link>
-          </li>
-        ))}
-      </ul>
-    ) : (
-      <EmptyState
-        title="No playlists yet"
-        body="Bring songs together in your own playlists."
-        primaryAction={<CreatePlaylist />}
-      />
-    );
-  if (view === "history") return <HistoryView />;
-  if (view === "album") {
-    const album = library.albums.find((a) => a.id === id);
-    if (album)
-      return (
-        <>
-          <div className="mus-detail-header">
-            <Artwork
-              identity={album.id}
-              name={album.title}
-              image={library.models.albums.find((node) => node.value === id)?.imageUrl}
-            />
-            <div>
-              <p className="mus-eyebrow">Album</p>
-              <p className="mus-detail-credit">{album.artist}</p>
-              <p className="mus-muted">
-                {album.tracks.length} songs · {formatDuration(album.durationSeconds)}
-              </p>
-            </div>
-          </div>
-          <PlayCollection tracks={album.tracks as MusicTrack[]} />
-          <TrackList
-            tracks={album.tracks as MusicTrack[]}
-            sortable={false}
-            label={`${album.title} songs`}
-          />
-        </>
-      );
-  }
-  if (view === "artist") {
-    const artist = library.artists.find((a) => a.id === id);
-    if (artist) {
-      const top = mostPlayedTracks(library, snapshot.history, "1Y", new Date())
-        .filter((entry) => entry.track.artistIds.includes(artist.id))
-        .slice(0, 5);
-      return (
-        <>
-          <div className="mus-detail-header">
-            <Artwork
-              name={artist.name}
-              image={library.models.artists.find((node) => node.value === id)?.imageUrl}
-            />
-            <div>
-              <p className="mus-eyebrow">Artist</p>
-              <p className="mus-detail-credit">{artist.albumIds.length} albums</p>
-              <p className="mus-muted">{artist.tracks.length} songs in your library</p>
-            </div>
-          </div>
-          <PlayCollection tracks={artist.tracks} />
-          <section className="mus-section">
-            <h2>Albums</h2>
-            <AlbumCards ids={artist.albumIds} />
-          </section>
-          <section className="mus-section">
-            <h2>Top tracks this year</h2>
-            {top.length ? (
-              <TrackList tracks={top.map((entry) => entry.track)} sortable={false} />
-            ) : (
-              <Empty
-                title="No plays this year"
-                body="Your most played tracks by this artist will appear here."
-              />
-            )}
-          </section>
-        </>
+  if (!library.tracks.length && !hasCollection && first)
+    return <Empty title={first[0]} body={first[1]} action={<AddMusicFiles />} />;
+  switch (view) {
+    case "home":
+      return <Home snapshot={snapshot} />;
+    case "tracks":
+      return <Songs library={library} />;
+    case "albums":
+      return <AlbumCards albums={library.albums} />;
+    case "artists":
+      return <ArtistCards library={library} />;
+    case "playlists":
+      return <Playlists snapshot={snapshot} />;
+    case "history":
+      return <HistoryView />;
+    case "search":
+      return <SearchResults snapshot={snapshot} query={query} />;
+    case "liked": {
+      const liked = library.tracks.filter((track) => track.loved);
+      return liked.length ? (
+        <TrackList tracks={liked} label="Liked songs">
+          <PlayCollection tracks={liked} />
+        </TrackList>
+      ) : (
+        <Empty title="No liked songs yet" body="Use the heart beside a song to keep it here." />
       );
     }
+    default:
+      return <Unavailable hasSongs={library.tracks.length > 0} />;
   }
-  if (view === "playlist") {
-    const playlist = snapshot.playlists.find((p) => p.id === id);
-    if (playlist)
-      return (
-        <>
-          <div className="mus-detail-header">
-            <span className="mus-playlist-cover">
-              <ListMusic size={48} strokeWidth={1.25} aria-hidden="true" />
-            </span>
-            <div className="mus-playlist-fields">
-              {playlist.description && <p>{playlist.description}</p>}
-              <p className="mus-muted">{playlist.tracks.length} songs · Saved to your pod</p>
-            </div>
-          </div>
-          <div className="mus-playlist-toolbar">
-            <AddSongs playlist={playlist} triggerRef={addSongs} />
-            <EditPlaylistDetails playlist={playlist} />
-            <DeletePlaylist playlist={playlist} />
-          </div>
-          <PlayCollection
-            total={playlist.tracks.length}
-            tracks={playlist.tracks.flatMap((id) => {
-              const track = library.tracks.find((t) => t.id === id);
-              return track ? [track] : [];
-            })}
-          />
-          <PlaylistTracks playlist={playlist} emptyFocus={addSongs} />
-          {!playlist.tracks.length && (
-            <EmptyState
-              title="Find your playlist’s first song"
-              body="Choose songs from your library to start this collection."
-              primaryAction={
-                library.tracks.length ? <AddSongs playlist={playlist} /> : <AddMusicFiles />
-              }
-            />
-          )}
-        </>
-      );
-  }
+}
+function Unavailable({ hasSongs }: { hasSongs: boolean }) {
+  const music = useMusic();
   return (
     <EmptyState
       title="This item is unavailable"
       body="It may have moved or been removed from your library."
       primaryAction={
-        library.tracks.length ? (
+        hasSongs ? (
           <Button asChild>
-            <Link href="/music/tracks">Browse tracks</Link>
+            <Link href="/music/tracks">Browse songs</Link>
           </Button>
         ) : (
           <AddMusicFiles />
@@ -757,6 +804,21 @@ function Content({ view, id, query }: { view: MusicView; id?: string | undefined
     />
   );
 }
+
+function pageLine(view: MusicView, snapshot: MusicSnapshot | undefined): string | undefined {
+  if (!snapshot) return undefined;
+  const { library } = snapshot;
+  if (view === "tracks" && library.tracks.length)
+    return facts(songs(library.tracks.length), total(library.tracks));
+  if (view === "albums" && library.albums.length) return counted(library.albums.length, "album");
+  if (view === "artists" && library.artists.length)
+    return counted(library.artists.length, "artist");
+  if (view === "liked") {
+    const liked = library.tracks.filter((track) => track.loved);
+    return liked.length ? facts(songs(liked.length), total(liked)) : undefined;
+  }
+  return undefined;
+}
 export function MusicScreen({
   view,
   reference,
@@ -767,21 +829,16 @@ export function MusicScreen({
   query?: string;
 }) {
   const music = useMusic();
-  let id: string | undefined;
-  try {
-    if (reference) id = decodeRef(reference);
-  } catch {
-    /* Render an unavailable item without following the reference. */
-  }
-  const snapshot = music.snapshot;
-  const title =
-    view === "album"
-      ? snapshot?.library.albums.find((album) => album.id === id)?.title
-      : view === "artist"
-        ? snapshot?.library.artists.find((artist) => artist.id === id)?.name
-        : view === "playlist"
-          ? snapshot?.playlists.find((playlist) => playlist.id === id)?.name
-          : undefined;
+  const { snapshot, storage } = music;
+  const detail = useMemo(() => {
+    if (!snapshot || !reference) return undefined;
+    try {
+      return detailOf(view, decodeRef(reference), snapshot, storage);
+    } catch {
+      // Render an unavailable item without following the reference.
+      return undefined;
+    }
+  }, [view, reference, snapshot, storage]);
   const hasData = Boolean(
     snapshot &&
       (view === "history"
@@ -793,42 +850,43 @@ export function MusicScreen({
             : view === "artists"
               ? snapshot.library.artists.length
               : ["album", "artist", "playlist"].includes(view)
-                ? title
+                ? detail
                 : view === "home"
                   ? snapshot.library.tracks.length || snapshot.history.length
                   : snapshot.library.tracks.length),
   );
+  const line = pageLine(view, snapshot);
   return (
     <>
-      <header className="mus-page-header">
-        <div>
-          <p className="mus-eyebrow">
-            {view === "home" ? "A little closer to what you love" : "Your library"}
-          </p>
-          <h1 tabIndex={-1}>{title ?? titles[view]}</h1>
-          {view === "home" && <p className="mus-muted">Good music. All yours.</p>}
-        </div>
-        {view === "playlists" && <CreatePlaylist />}
-        {view === "history" && (
-          <Button asChild variant="outline">
-            <Link href="/music/import">
-              <FileUp size={16} aria-hidden="true" />
-              Import history
-            </Link>
-          </Button>
-        )}
-        {view === "liked" && (
-          <span className="mus-header-icon">
-            <Heart size={28} aria-hidden="true" />
-          </span>
-        )}
-        {view === "albums" && <Disc3 className="mus-header-icon" size={28} aria-hidden="true" />}
-      </header>
+      {detail ? (
+        <header className="mus-hero">
+          <div className="mus-hero-picture">{detail.picture}</div>
+          <div className="mus-hero-text">
+            <AppHeading tabIndex={-1}>{detail.title}</AppHeading>
+            {detail.about && <p className="mus-hero-about">{detail.about}</p>}
+            <p className="mus-muted">{detail.line}</p>
+            {detail.actions}
+          </div>
+        </header>
+      ) : (
+        <header className="mus-page-header">
+          <div>
+            <AppHeading tabIndex={-1}>{titles[view]}</AppHeading>
+            {line && <p className="mus-muted">{line}</p>}
+          </div>
+          {view === "playlists" && <CreatePlaylist />}
+          {view === "history" && (
+            <Button asChild variant="outline">
+              <Link href="/music/import">Import history</Link>
+            </Button>
+          )}
+        </header>
+      )}
       <MusicSurface
         area={view === "history" ? "history" : view === "home" ? "all" : "library"}
         hasData={hasData}
       >
-        <Content view={view} id={id} query={query} />
+        {detail ? detail.content : <Content view={view} query={query} />}
       </MusicSurface>
     </>
   );

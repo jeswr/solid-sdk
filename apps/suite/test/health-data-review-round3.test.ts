@@ -100,16 +100,18 @@ it("confirms equivalent RDF while rejecting changed or extended GPX indexes", as
   });
   await importGpx(store, "same", xml);
   const fields = new RecordDetails(`${store.base}${path}#it`, original.document, DataFactory);
+  const name = fields.name;
+  expect(name).toBe("Riverside run");
   fields.name = "Changed elsewhere";
   let saved = await store.read(path);
   await store.write(path, original.document, { etag: saved.etag as string });
   await expect(importGpx(store, "same", xml)).rejects.toMatchObject({ cause: { status: 412 } });
-  fields.name = undefined;
+  fields.name = name;
   fields.note = "An extra statement";
   saved = await store.read(path);
   await store.write(path, original.document, { etag: saved.etag as string });
   await expect(importGpx(store, "same", xml)).rejects.toMatchObject({ cause: { status: 412 } });
-  await expect(importGpx(store, "same", xml.replace('lat="51.', 'lat="52.'))).rejects.toMatchObject(
+  await expect(importGpx(store, "same", xml.replace('lat="52.', 'lat="53.'))).rejects.toMatchObject(
     { status: 412 },
   );
 });

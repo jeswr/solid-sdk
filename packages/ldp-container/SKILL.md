@@ -41,7 +41,7 @@ keeps invalid dates throwing `RangeError`. Callers enforce HTTP(S)/pod-scope pol
 a complete successful listing before replacing a cached graph; the builder does no I/O.
 
 Generation uses a Concord release pinned in `codegen/concord.json` plus `codegen.config.json`. Change
-the model in Concord and pull the release; never edit `codegen/concord/` or `codegen/shapes.ttl`. All fields are sets,
+the model in Concord and pull the release; never edit `codegen/concord/`, `codegen/ontology.ttl` or `codegen/shapes.ttl`. All fields are sets,
 and text sanitization is disabled to preserve literal contents. `rdf:type` is a reserved
 structural predicate: its explicit property shape fails admission, so use the generated
 wrapper's built-in `.types` set. README documents the exact rejection for the generator follow-up.

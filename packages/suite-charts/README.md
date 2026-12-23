@@ -75,7 +75,8 @@ interface LineChartProps extends ChartBase {
 The first point determines numeric (`number`) or time (`Date` / ISO string) mode.
 Mixed modes, including mismatched event x values, throw `TypeError`. Date objects
 and ISO strings may be combined. For timestamp numbers displayed as time, wrap them
-in `Date`. The default time formatting uses UTC. `formatX` receives a numeric x or
+in `Date`. The default time formatting uses UTC, and the axis says so unless every x is
+a whole day. Marks on a line with many points stay hidden until pointed at or focused. `formatX` receives a numeric x or
 an epoch millisecond value. There is exactly one y axis and one unit. Bands are
 recessive; events have dashed vertical markers. Pointer movement snaps a vertical
 crosshair to the nearest observed x or event. Points are sorted by x within their series.
@@ -119,6 +120,8 @@ interface ScatterChartProps extends ChartBase {
   xUnit?: string;
   yUnit?: string;
   trend?: boolean; // default false
+  formatX?: (v: number) => string; // axis, tooltip and table; units follow it
+  formatY?: (v: number) => string;
 }
 ```
 

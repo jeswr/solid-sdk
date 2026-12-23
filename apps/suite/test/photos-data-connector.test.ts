@@ -2,7 +2,7 @@
 import { googlePhotosAdapter } from "@jeswr/pod-connectors/adapters/google-photos";
 import { demoImport, TEST_POD_ROOT } from "@jeswr/pod-connectors/testing";
 import { describe, expect, it } from "vitest";
-import { listLibrary, saveKeywords } from "../src/apps/photos/lib/data/library";
+import { listLibrary, savePhotoChanges } from "../src/apps/photos/lib/data/library";
 import { photoDataStorage } from "../src/apps/photos/lib/data/storage";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 
@@ -76,7 +76,9 @@ describe("Google Photos read-only source", () => {
     expect(imported).toHaveLength(3);
     for (const photo of imported) {
       expect(photo).toMatchObject({ url: DOCUMENT, readOnly: true });
-      await expect(saveKeywords(s.io, photo, ["unchanged"])).rejects.toThrow("read-only");
+      await expect(savePhotoChanges(s.io, photo, { keywords: ["unchanged"] })).rejects.toThrow(
+        "read-only",
+      );
     }
     expect(imported[2]?.exif).toMatchObject({ pixelWidth: 4032, pixelHeight: 3024 });
     expect(

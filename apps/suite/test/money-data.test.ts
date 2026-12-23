@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 
 import { NS } from "@jeswr/suite-vocab";
 import { DataFactory } from "n3";
@@ -601,8 +602,8 @@ describe("Money data against the demo pod", () => {
       ensureSample(session, new Date(today)),
       ensureSample(session, new Date(today)),
     ]);
-    expect(await accounts.listAccounts(client, today)).toHaveLength(2);
-    expect((await categories.loadCategories(client)).categories).toHaveLength(12);
+    expect(await accounts.listAccounts(client, today)).toHaveLength(3);
+    expect((await categories.loadCategories(client)).categories).toHaveLength(19);
     expect((await ledger.allTransactions(client)).length).toBeGreaterThan(65);
     const count = pod.snapshot().etagSeq;
     await ensureSample({ ...session });
@@ -610,7 +611,7 @@ describe("Money data against the demo pod", () => {
     const fresh = setup();
     await provision(fresh.client);
     await ensureSample(fresh.session);
-    expect(await accounts.listAccounts(fresh.client, today)).toHaveLength(2);
+    expect(await accounts.listAccounts(fresh.client, today)).toHaveLength(3);
     const non = setup();
     await ensureSample({ ...non.session, mode: "live" } as unknown as PodSession);
     expect(non.pod.has(moneyRoot(non.client))).toBe(false);

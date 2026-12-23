@@ -6,7 +6,9 @@ import { NS } from "@jeswr/suite-vocab";
 import { DataFactory } from "n3";
 import { describe, expect, it } from "vitest";
 import { ensureSample, sampleGpx } from "../src/apps/health/demo/sample";
-import { loadDashboard } from "../src/apps/health/lib/data/dashboard";
+import { sampleRuns } from "../src/apps/health/demo/story";
+import { buildDashboard, dashboardRange } from "../src/apps/health/lib/data/dashboard";
+import { scheduledDoses } from "../src/apps/health/lib/data/doses";
 import { importHealth, PartialImportError, writeSamples } from "../src/apps/health/lib/data/import";
 import {
   addMeasurement,
@@ -21,7 +23,6 @@ import {
 } from "../src/apps/health/lib/data/metrics";
 import {
   type ClinicalRecord,
-  dueMedications,
   isRecordDate,
   loadRecords,
   nextDose,
@@ -95,6 +96,13 @@ const DRAFT: RecordDraft = {
   time: "08:00",
   timeZone: "UTC",
 };
+/** A day's doses that are already due, in the medication's own zone. */
+const dueBy = (record: ClinicalRecord, start: string, now: Date) =>
+  scheduledDoses(record, [], new Date(start), new Date(now.getTime() + 1000), now).map(
+    ({ scheduledAt }) => scheduledAt.toISOString(),
+  );
+const loadDashboard = async (store: ReturnType<typeof createHealthDataStore>, now: Date) =>
+  buildDashboard(await loadMeasurements(store, dashboardRange(now)), now);
 const EMPTY_WORKOUT: WorkoutSummary = {
   iri: `${ROOT}health/workouts/summary.ttl#it`,
   name: undefined,
@@ -139,8 +147,9 @@ describe("Health metric data over an in-memory pod", () => {
     expect(weight.min).toBe(weight.max);
     expect((await loadMetric(store, "steps", RANGE, "week")).buckets[0]).toMatchObject({
       key: "2026-10-26",
+      // One day with steps: a week of a total averages its days.
       value: 300,
-      count: 2,
+      count: 1,
     });
     expect((await loadMetric(store, "sleep", RANGE)).average).toBeNull();
     expect(summarizeMetric([], "weight", "day")).toMatchObject({
@@ -157,7 +166,7 @@ describe("Health metric data over an in-memory pod", () => {
     );
     expect(ties.entries.map((item) => item.value)).toEqual([2, 1]);
   });
-  it("uses calendar ranges and reads only the two dashboard month documents", async () => {
+  it("uses calendar ranges and reads only the months the dashboard covers", async () => {
     const reads: string[] = [];
     const { store } = fixture(async (input, init, fetch) => {
       if (!init?.method) reads.push(String(input));
@@ -178,11 +187,14 @@ describe("Health metric data over an in-memory pod", () => {
     reads.length = 0;
     const dashboard = await loadDashboard(store, NOW);
     expect(reads).toEqual([
+      `${ROOT}health/observations/2026-09.ttl`,
       `${ROOT}health/observations/2026-10.ttl`,
       `${ROOT}health/observations/2026-11.ttl`,
     ]);
     expect(dashboard[3]).toMatchObject({ latest: { value: 72 }, change: -10 });
-    expect(dashboard[4]?.secondary?.value).toBe(80);
+    expect(dashboard[4]?.pressure).toEqual([
+      { at: new Date("2026-11-01T08:00:00Z"), systolic: 120, diastolic: 80 },
+    ]);
     expect(dashboard[4]?.observations.filter((entry) => entry.kind === "diastolic")).toHaveLength(
       2,
     );
@@ -190,7 +202,7 @@ describe("Health metric data over an in-memory pod", () => {
     expect(dashboard[0]?.change).toBeNull();
     expect((await loadMeasurements(store, RANGE)).length).toBe(5);
     expect(metricRange("7d", NOW).start.toISOString()).toBe("2026-10-26T00:00:00.000Z");
-    expect(metricRange("30d", NOW).start.toISOString()).toBe("2026-10-03T00:00:00.000Z");
+    expect(metricRange("30d", NOW).start.toISOString()).toBe("2026-10-02T23:00:00.000Z");
     expect(metricRange("1y", NOW).start.toISOString()).toBe("2025-11-02T00:00:00.000Z");
     const empty = await loadDashboard(fixture().store, NOW);
     expect(empty.every((card) => !card.latest)).toBe(true);
@@ -412,25 +424,16 @@ describe("clinical records and reminders", () => {
       new Date(now as string),
     );
     const record = (await loadRecords(store, "medications"))[0] as ClinicalRecord;
-    expect(
-      dueMedications([record], new Date(now as string)).map(({ at }) => at.toISOString()),
-    ).toEqual([new Date(due as string).toISOString()]);
-    expect(
-      dueMedications(
-        [
-          {
-            ...record,
-            date: "",
-            reminders: [
-              new Date(due as string),
-              new Date(Date.parse(due as string) - 86400000),
-              new Date(Date.parse(due as string) + 86400000),
-            ],
-          },
-        ],
-        new Date(now as string),
-      ).map(({ at }) => at.toISOString()),
-    ).toEqual([new Date(due as string).toISOString()]);
+    const start = new Date(Date.parse(now as string) - 20 * 3600000).toISOString();
+    expect(dueBy(record, start, new Date(now as string))).toEqual([
+      new Date(due as string).toISOString(),
+    ]);
+    const reminders = [0, -86400000, 86400000].map(
+      (offset) => new Date(Date.parse(due as string) + offset),
+    );
+    expect(dueBy({ ...record, date: "", reminders }, start, new Date(now as string))).toEqual([
+      new Date(due as string).toISOString(),
+    ]);
   });
   it("does not invent a clinical reference for an existing incomplete record", async () => {
     const { store } = fixture();
@@ -594,7 +597,9 @@ describe("clinical records and reminders", () => {
     const daily = loaded[1] as ClinicalRecord;
     expect(daily).toMatchObject(DRAFT);
     expect(daily.reminders).toHaveLength(90);
-    expect(dueMedications(loaded, NOW)).toHaveLength(2);
+    expect(loaded.map((record) => dueBy(record, "2026-11-01T00:00:00Z", NOW).length)).toEqual([
+      1, 1,
+    ]);
     expect(nextDose(daily, NOW)?.toISOString()).toBe("2026-11-02T08:00:00.000Z");
     await saveRecord(
       store,
@@ -631,7 +636,6 @@ describe("clinical records and reminders", () => {
       ),
     ).rejects.toThrow("Enter a name");
     expect(scheduleFor("prn", { ...DRAFT, frequency: "none" }).kind).toBe("as-needed");
-    expect(dueMedications([], NOW)).toEqual([]);
   });
   it("reads model-only records with missing optional fields and timestamp-only reminders", async () => {
     const { store } = fixture();
@@ -679,12 +683,13 @@ describe("clinical records and reminders", () => {
       timeZone: "UTC",
     });
     expect(legacy.reminders).toHaveLength(2);
-    expect(dueMedications([legacy], NOW)).toHaveLength(1);
+    expect(dueBy(legacy, "2026-11-01T00:00:00Z", NOW)).toHaveLength(1);
     expect(nextDose(legacy, NOW)?.toISOString()).toBe("2026-11-02T08:00:00.000Z");
     expect(nextDose({ ...legacy, reminders: [] }, NOW)).toBeNull();
     expect(
-      dueMedications(
-        [{ ...legacy, reminders: [new Date("2026-10-31Z"), new Date("2026-11-03Z")] }],
+      dueBy(
+        { ...legacy, reminders: [new Date("2026-10-31Z"), new Date("2026-11-03Z")] },
+        "2026-11-01T00:00:00Z",
         NOW,
       ),
     ).toEqual([]);
@@ -765,7 +770,7 @@ describe("GPX workouts", () => {
     expect(await listWorkouts(store, fetch)).toEqual([]);
     const xml = sampleGpx(new Date("2026-10-30Z"));
     const route = previewGpx(xml);
-    expect(route.points).toHaveLength(14);
+    expect(route.points).toHaveLength(91);
     expect(route.distance).toBeGreaterThan(500);
     expect(route.elevationGain).toBeGreaterThan(0);
     await importGpx(store, "run1", xml);
@@ -774,7 +779,7 @@ describe("GPX workouts", () => {
     expect(workouts[0]?.start?.toISOString()).toBe("2026-11-01T00:00:00.000Z");
     expect(
       (await loadWorkout(store, workouts[0] as WorkoutSummary, fetch)).route?.points,
-    ).toHaveLength(14);
+    ).toHaveLength(xml.match(/<trkpt /g)?.length ?? 0);
     expect(await loadWorkout(store, EMPTY_WORKOUT, fetch)).toEqual({
       workout: EMPTY_WORKOUT,
       route: null,
@@ -841,11 +846,11 @@ it("seeds realistic demo data once through the data writers and leaves existing 
         end: new Date("2026-12-01Z"),
       })
     ).entries,
-  ).toHaveLength(60);
-  expect(await loadRecords(store, "medications")).toHaveLength(2);
-  expect(await loadRecords(store, "conditions")).toHaveLength(1);
-  expect(await loadRecords(store, "immunisations")).toHaveLength(2);
-  expect(await listWorkouts(store, fetch)).toHaveLength(3);
+  ).toHaveLength(62);
+  expect(await loadRecords(store, "medications")).toHaveLength(4);
+  expect(await loadRecords(store, "conditions")).toHaveLength(2);
+  expect(await loadRecords(store, "immunisations")).toHaveLength(3);
+  expect(await listWorkouts(store, fetch)).toHaveLength(sampleRuns(NOW).length);
   const broken: PodSession = { ...session, fetch: async () => new Response(null, { status: 500 }) };
   await expect(ensureSample(broken, NOW)).rejects.toThrow("Couldn't check");
   await expect(ensureSample(broken, NOW)).rejects.toThrow();

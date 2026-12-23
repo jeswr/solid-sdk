@@ -1,14 +1,16 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import { type Category, type CategoryNode, categoryTree } from "@jeswr/solid-money";
 import { Button, EditableText, EmptyState, IconButton, Input } from "@jeswr/suite-ui";
-import { ChevronDown, ChevronRight, Plus } from "lucide-react";
+import { ChevronDown, ChevronRight, FolderInput, Plus, Trash2 } from "lucide-react";
 import { useRef, useState } from "react";
 import { deleteCategory, reparent, saveCategories, usesCategory } from "../lib/data/categories";
 import { storeOf } from "../lib/data/container";
 import { useMoney } from "../state/money-context";
+import { CategoryIcon, categoryLook } from "./category-look";
 import { Modal, MoneySelect } from "./money-forms";
 export function CategoriesScreen() {
   const money = useMoney();
@@ -142,6 +144,7 @@ export function CategoriesScreen() {
           ) : (
             <span className="mon-tree-spacer" aria-hidden="true" />
           )}
+          <CategoryIcon look={categoryLook(node.id, money.categories)} />
           <div className="mon-tree-name" data-rename>
             <EditableText
               label={`Rename ${node.label}`}
@@ -151,33 +154,30 @@ export function CategoriesScreen() {
                 void save(money.categories.map((c) => (c.id === node.id ? { ...c, label } : c)))
               }
             />
-            <span>{count(node.id)} transactions</span>
+            <span>{count(node.id) === 1 ? "1 transaction" : `${count(node.id)} transactions`}</span>
           </div>
           <div className="mon-tree-actions">
-            <Button
+            <IconButton
               variant="ghost"
-              size="sm"
-              aria-label={`Add child to ${node.label}`}
+              label={`Add child to ${node.label}`}
               onClick={() => open({ kind: "add", parent: node.id })}
             >
-              Add child
-            </Button>
-            <Button
-              variant="outline"
-              size="sm"
-              aria-label={`Move ${node.label}`}
+              <Plus size={16} aria-hidden="true" />
+            </IconButton>
+            <IconButton
+              variant="ghost"
+              label={`Move ${node.label}`}
               onClick={() => open({ kind: "move", id: node.id, parent: node.parent })}
             >
-              Move to…
-            </Button>
-            <Button
+              <FolderInput size={16} aria-hidden="true" />
+            </IconButton>
+            <IconButton
               variant="ghost"
-              size="sm"
-              aria-label={`Delete ${node.label}`}
+              label={`Delete ${node.label}`}
               onClick={() => open({ kind: "delete", id: node.id })}
             >
-              Delete
-            </Button>
+              <Trash2 size={16} aria-hidden="true" />
+            </IconButton>
           </div>
         </div>
         {node.children.length > 0 && (
@@ -191,12 +191,8 @@ export function CategoriesScreen() {
   return (
     <>
       <header className="mon-heading">
-        <div>
-          <p className="mon-eyebrow">Make it your own</p>
-          <h1>Categories</h1>
-          <p className="mon-subtitle">Organise spending into a tree that works for you.</p>
-        </div>
-        <Button onClick={() => open({ kind: "add" })}>
+        <h1>Categories</h1>
+        <Button variant="outline" onClick={() => open({ kind: "add" })}>
           <Plus size={16} aria-hidden="true" />
           Add category
         </Button>
@@ -211,9 +207,7 @@ export function CategoriesScreen() {
           />
         ) : (
           <>
-            <p className="mon-hint mon-tree-hint">
-              Use arrow keys to explore. Rename a category or move it to a new parent.
-            </p>
+            <p className="mon-hint mon-tree-hint">Tap a name to change it.</p>
             <div ref={tree} role="tree" aria-label="Categories" className="mon-tree">
               {render(roots, 1)}
             </div>

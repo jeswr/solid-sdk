@@ -1,11 +1,11 @@
 // AUTHORED-BY Codex GPT-6
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { scenes } from "../src/apps/photos/demo/images";
 import { browserEncoder } from "../src/apps/photos/lib/browser/encoder";
 import { getOrientationTransform } from "../src/apps/photos/lib/library/orientation";
 import { readExif, thumbnailPlan } from "../src/apps/photos/lib/model";
 import { animatedPng } from "./photos/animated-png";
 import { tiffFixture } from "./photos/fixtures";
+import { scenes } from "./photos-scenes";
 
 afterEach(() => vi.unstubAllGlobals());
 function jpeg(orientation: number) {
@@ -109,13 +109,14 @@ describe("Photos browser encoder contracts", () => {
       expect([...bytes.slice(0, 8)]).toEqual([255, 216, 255, 224, 0, 4, 1, 2]);
     }
   });
-  it("decodes raw pixels, applies each requested orientation once and emits a bounded metadata-free WebP", async () => {
+  it("leaves the file's own orientation to the browser, applies only later turns and emits a bounded WebP", async () => {
     const close = vi.fn();
-    const decode = vi.fn(async (_blob: Blob, _options: ImageBitmapOptions) => ({
-      width: 400,
-      height: 200,
-      close,
-    }));
+    // A browser hands over pixels that it has already turned by the file's own orientation.
+    // Applying that again used to lay portrait phone photos on their side.
+    const decode = vi.fn(async (blob: Blob, _options: ImageBitmapOptions) => {
+      const sideways = ((await readExif(await blob.arrayBuffer())).orientation ?? 1) >= 5;
+      return { width: sideways ? 200 : 400, height: sideways ? 400 : 200, close };
+    });
     vi.stubGlobal("createImageBitmap", decode);
     const context = { scale: vi.fn(), transform: vi.fn(), drawImage: vi.fn() };
     const encode = vi.fn(async () => new Blob(["encoded pixels"], { type: "image/webp" }));
@@ -137,20 +138,25 @@ describe("Photos browser encoder contracts", () => {
         convertToBlob = encode;
       },
     );
-    const original = new Blob(["raw pixels"], { type: "image/jpeg" });
-    expect(await browserEncoder.dimensions(original)).toEqual({ width: 400, height: 200 });
     for (let orientation = 1; orientation <= 8; orientation++) {
+      const original = jpeg(orientation);
+      expect(await browserEncoder.dimensions(original)).toEqual({ width: 400, height: 200 });
       const plan = thumbnailPlan(400, 200, orientation);
       expect((await browserEncoder.thumbnail(original, plan)).type).toBe("image/webp");
       expect(context.transform).toHaveBeenLastCalledWith(
-        ...getOrientationTransform(400, 200, orientation).matrix,
+        ...getOrientationTransform(plan.width, plan.height, 1).matrix,
       );
       expect(canvasSizes.at(-1)).toEqual([plan.width, plan.height]);
     }
-    expect(decode.mock.calls.every((call) => call[0] === original)).toBe(true);
-    expect(decode).toHaveBeenCalledWith(original, { imageOrientation: "none" });
+    const upright = jpeg(1);
+    await browserEncoder.thumbnail(upright, thumbnailPlan(400, 200, 6));
+    expect(context.transform).toHaveBeenLastCalledWith(
+      ...getOrientationTransform(400, 200, 6).matrix,
+    );
+    expect(canvasSizes.at(-1)).toEqual([200, 400]);
+    expect(decode).toHaveBeenLastCalledWith(upright, { imageOrientation: "from-image" });
     expect(encode).toHaveBeenLastCalledWith({ type: "image/webp", quality: 0.8 });
-    expect(close).toHaveBeenCalledTimes(9);
+    expect(close).toHaveBeenCalledTimes(17);
   });
   it("fails clearly when a browser cannot safely strip a format", async () => {
     await expect(

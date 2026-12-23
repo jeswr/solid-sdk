@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+import { RdfFetchError } from "@jeswr/fetch-rdf";
 import { createPodScopedFetch } from "@jeswr/guarded-fetch";
 import {
   DataFactory,
@@ -76,14 +77,20 @@ export async function editPlaylist(
     etag,
   };
 }
+/** What a deletion took out of a document, so that it can be put back exactly. */
+export interface DeletedPlaylist {
+  readonly playlist: MusicPlaylist;
+  readonly statements: Store;
+}
 export async function deletePlaylist(
   fetch: typeof globalThis.fetch,
   storage: string,
   current: MusicPlaylist,
-): Promise<void> {
+): Promise<DeletedPlaylist> {
   const url = documentUrl(storage, current.id);
   const scoped = createPodScopedFetch(storage, { fetch, maxRedirects: 0 });
   const doc = await loadMusic(scoped, url);
+  const statements = new Store([...doc.dataset]);
   const entries = new Playlist(current.id, doc.dataset).objects(`${S}itemListElement`);
   doc.dataset.removeQuads(
     doc.dataset.getQuads(DataFactory.namedNode(current.id), null, null, null),
@@ -100,13 +107,39 @@ export async function deletePlaylist(
     )
       doc.dataset.removeQuads(doc.dataset.getQuads(term, null, null, null));
   }
+  statements.removeQuads([...doc.dataset]);
+  const deleted = { playlist: current, statements };
   if (doc.dataset.size) {
     await saveMusic(fetch, storage, url, doc.dataset, { ifMatch: requireEtag(current.etag) });
-    return;
+    return deleted;
   }
   const response = await scoped(url, {
     method: "DELETE",
     headers: { "If-Match": requireEtag(current.etag) },
   });
   if (!response.ok) throw new MusicWriteError(response.status, response.headers.get("etag"));
+  return deleted;
+}
+/** Undo a deletion. Whatever has been saved in that document since then stays. */
+export async function restorePlaylist(
+  fetch: typeof globalThis.fetch,
+  storage: string,
+  { playlist, statements }: DeletedPlaylist,
+): Promise<MusicPlaylist> {
+  const url = documentUrl(storage, playlist.id);
+  const scoped = createPodScopedFetch(storage, { fetch, maxRedirects: 0 });
+  const doc = await loadMusic(scoped, url).catch((error: unknown) => {
+    if (error instanceof RdfFetchError && (error.status === 404 || error.status === 410))
+      return undefined;
+    throw error;
+  });
+  const dataset = new Store([...(doc?.dataset ?? []), ...statements]);
+  const etag = await saveMusic(
+    fetch,
+    storage,
+    url,
+    dataset,
+    doc ? { ifMatch: requireEtag(doc.etag) } : { ifNoneMatch: "*" },
+  );
+  return { ...playlist, etag };
 }

@@ -28,12 +28,12 @@ it("seeds a realistic idempotent sample with different period leaders", async ()
   const library = await loadLibrary(pod.fetch, root);
   expect(library.tracks).toHaveLength(40);
   expect(library.tracks.find((track) => track.title === "Morning Glass")?.contentUrl).toBe(
-    `${musicRoot(root)}files/sample-chime.wav`,
+    `${musicRoot(root)}files/song-1.wav`,
   );
   expect(library.albums).toHaveLength(8);
   expect(library.artists).toHaveLength(6);
   expect(library.tracks.filter((track) => track.loved)).toHaveLength(8);
-  expect(listPlaylists(library)).toHaveLength(2);
+  expect(listPlaylists(library)).toHaveLength(4);
   const history = await loadHistory(pod.fetch, root, now, 14);
   expect(history).toHaveLength(300);
   const leaders = ["Today", "1W", "1M", "1Y"].map(
@@ -156,7 +156,7 @@ it.each([
     listPlaylists(library)
       .map((p) => p.tracks.length)
       .sort((a, b) => a - b),
-  ).toEqual([6, 8]);
+  ).toEqual([6, 8, 9, 12]);
   expect(await loadHistory(pod.fetch, root, now, 14)).toHaveLength(300);
   const playlist = listPlaylists(library)[0] as MusicPlaylist;
   await editPlaylist(pod.fetch, root, playlist, { kind: "remove", position: 0 });

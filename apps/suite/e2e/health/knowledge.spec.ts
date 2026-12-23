@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY Claude Opus 5.6
 import { mkdir } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { exampleHealthKnowledge } from "@jeswr/pkg-health/testing";
@@ -12,9 +13,9 @@ test.use({ locale: "en-GB" });
 test.beforeEach(async ({ page }) => {
   await resetHealthDemo(page);
   await signInDemo(page);
-  await ready(page, "/health/knowledge", "What your assistant knows");
+  await ready(page, "/health/knowledge", "Assistant knowledge");
   await expect(page.getByRole("status", { name: "Knowledge data source" })).toContainText(
-    "Fictional sample",
+    "Changes last for this visit.",
     { timeout: 30000 },
   );
 });
@@ -180,9 +181,9 @@ test("a local fictional file changes source, reprojects another owner, and disab
     const removed = await pod.fetch(`${pod.root}settings/legacy-plan.ttl`, { method: "DELETE" });
     if (!removed.ok) throw new Error("Demo pod kept the fixture legacy plan");
   });
-  await ready(page, "/health/knowledge", "What your assistant knows");
+  await ready(page, "/health/knowledge", "Assistant knowledge");
   await expect(page.getByRole("status", { name: "Knowledge data source" })).toContainText(
-    "Fictional sample",
+    "Changes last for this visit.",
     { timeout: 30000 },
   );
   // Each override records its call before it throws: storage code usually catches a failed
@@ -226,6 +227,7 @@ test("a local fictional file changes source, reprojects another owner, and disab
   page.on("pageerror", (error) => {
     writes.push(`${error.name}: ${error.message}`);
   });
+  await page.getByRole("button", { name: "Open a file", exact: true }).click();
   await page.getByLabel("Choose a knowledge graph file", { exact: true }).setInputFiles(fixture);
   await expect(page.getByRole("status", { name: "Knowledge data source" })).toContainText(
     "Local file",
@@ -314,3 +316,19 @@ for (const [label, medication] of [
     }
   });
 }
+
+test("the five views stay on one row that scrolls on a phone, and a badge isn't repeated", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  const tabs = page.getByRole("tablist", { name: "Assistant knowledge views" }).getByRole("tab");
+  await expect(tabs).toHaveCount(5);
+  const tops = await tabs.evaluateAll((nodes) =>
+    nodes.map((node) => Math.round(node.getBoundingClientRect().top)),
+  );
+  expect(new Set(tops).size).toBe(1);
+  await accessible(page);
+  const review = page.getByRole("region", { name: "Needs your review" }).getByRole("listitem");
+  await expect(review.first()).toBeVisible();
+  for (const text of await review.allInnerTexts()) expect(text).not.toMatch(/might\s+might/i);
+});

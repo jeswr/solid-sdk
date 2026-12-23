@@ -11,7 +11,7 @@
 
 <https://jeswr.org/ns/profiles/container-listing/shapes> a owl:Ontology ;
     rdfs:label "SHACL shapes derived from Folder listings"@en ;
-    dcterms:source <https://jeswr.org/ns/profiles/container-listing/0.1.0> .
+    dcterms:source <https://jeswr.org/ns/profiles/container-listing/1.0.0> .
 
 #################################################################
 ### Shapes

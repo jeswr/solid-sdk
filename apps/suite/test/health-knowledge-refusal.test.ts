@@ -32,8 +32,8 @@ beforeEach(() => {
 });
 
 const opening = (host: Element) =>
-  host.querySelector('[aria-label="Opening fictional knowledge sample"]') !== null ||
-  host.textContent?.includes("Opening fictional knowledge sample");
+  host.querySelector('[aria-label="Opening assistant knowledge"]') !== null ||
+  host.textContent?.includes("Opening assistant knowledge");
 
 // The real fictional sample is built once per test; it is slow under a full coverage run.
 const SLOW = 120_000;
@@ -60,10 +60,11 @@ it(
       },
       { timeout: SLOW, interval: 100 },
     );
-    // K13: the sample lives only in this browser and is named as fictional.
+    // K13: the page claims no more for the sample than that changes to it don't last.
     const header = view.host.querySelector(".hlt-page-header")?.textContent ?? "";
-    expect(header).toContain("A fictional sample");
-    expect(header).toContain("Only in this browser");
+    expect(header).toContain("Assistant knowledge");
+    expect(header).toContain("Changes last for this visit.");
+    expect(header).not.toMatch(/fictional|sample/i);
     expect(header).not.toContain("Private to you");
   },
   SLOW + 10_000,

@@ -35,8 +35,8 @@ async function add(page: Page, dialog: Locator, webId: string, role = "Viewer") 
   await page.getByRole("option", { name: role, exact: true }).click();
   await dialog.getByRole("button", { name: "Add", exact: true }).click();
 }
-const person = (dialog: Locator, webId: string) =>
-  dialog.getByRole("listitem", { name: webId, exact: true });
+const person = (dialog: Locator, name: string | RegExp) =>
+  dialog.getByRole("listitem", { name, exact: true });
 async function choose(page: Page, select: Locator, option: string) {
   await select.click();
   await page.getByRole("option", { name: option, exact: true }).click();

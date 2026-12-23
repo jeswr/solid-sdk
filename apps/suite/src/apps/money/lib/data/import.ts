@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 
 import { monthKey, putTransaction } from "@jeswr/solid-money";
 import {
@@ -16,6 +17,7 @@ import {
 import { conditionalHeaders, importStatement, MoneyIoError } from "../model";
 import { parseMoney } from "../reports";
 import { type MoneyClient, storeOf } from "./container";
+import { titleOf } from "./figures";
 import { allTransactions, categorised, transactionKey } from "./ledger";
 export function detectFormat(name: string, text: string): "csv" | "ofx" {
   if (/\.pdf$/i.test(name) || text.startsWith("%PDF"))
@@ -99,11 +101,14 @@ export async function previewImport(
         row.currency === currency &&
         months.has(row.postingTime.slice(0, 7)),
     )
-    .map((row) => ({
-      date: row.postingTime.slice(0, 10),
-      amount: row.amount,
-      description: row.description,
-    }));
+    // A note is kept under the statement's text, so the first line alone is the same payment.
+    .flatMap((row) =>
+      [row.description, titleOf(row)].map((description) => ({
+        date: row.postingTime.slice(0, 10),
+        amount: row.amount,
+        description,
+      })),
+    );
   const duplicates = new Set(detectDuplicates(incoming, existing).duplicates);
   return categoriseTransactions(incoming, rules).map((row, index) => ({
     row,

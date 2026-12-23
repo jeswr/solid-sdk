@@ -85,5 +85,5 @@ it("does not rerun the analysis while the window form is edited", async () => {
   // Typing re-renders the view; the entries, window and clock are unchanged.
   for (const value of ["3", "4", "5"]) await type("#hlt-pattern-min", value);
   expect(calls).toEqual(before);
-  expect(view.host.textContent).toContain("Diary patterns");
+  expect(view.host.textContent).toContain("Patterns");
 });
