@@ -15,7 +15,11 @@ describe("Android secure store guardrails", () => {
     expect(java("SuiteSecureStorePlugin")).toContain("bridge.getServerUrl()");
     expect(java("SuiteSecureStorePlugin")).toContain("SecureStoreValidation.namespace(origin)");
     expect(java("MainActivity")).toContain("WebViewFeature.WEB_MESSAGE_LISTENER");
-    expect(java("SuiteWebViewClient")).toContain("onPageCommitVisible");
+    // First drawing is too late: the new page may already be reading its sign-in (sst-5rq8).
+    expect(java("SuiteWebViewClient")).not.toContain("void onPageCommitVisible(");
+    expect(java("SuiteWebViewClient")).toMatch(
+      /void onPageStarted\([^)]*\) \{[\s\S]*?\.mainFrameNavigation\(\);[\s\S]*?super\.onPageStarted\(/,
+    );
     expect(java("SuiteWebViewClient")).toContain(".mainFrameNavigation()");
   });
 
@@ -41,14 +45,30 @@ describe("Android secure store guardrails", () => {
     expect(handler).toContain("extends MessageHandler");
     expect(handler).toContain("super(bridge, webView, null)");
     expect(handler).toContain('"get".equals(message.getString("methodName"))');
+    // The listener is the shell's own: main frame only, exact origin rules, old document cancelled
+    // before the new one becomes the reply target or its message is dispatched.
+    const listener = handler.slice(handler.indexOf("WebViewCompat.addWebMessageListener("));
+    expect(listener).toMatch(
+      /^WebViewCompat\.addWebMessageListener\(webView, "androidBridge", bridge\.getAllowedOriginRules\(\),\s+\(view, message, sourceOrigin, isMainFrame, replyProxy\) -> \{\s+if \(!isMainFrame\) return;/,
+    );
+    expect(listener.indexOf("replyProxy != document")).toBeLessThan(
+      listener.indexOf("store.mainFrameDocument()"),
+    );
+    expect(listener.indexOf("store.mainFrameDocument()")).toBeLessThan(
+      listener.indexOf("document = replyProxy;"),
+    );
+    expect(listener.indexOf("document = replyProxy;")).toBeLessThan(
+      listener.indexOf("postMessage(json);"),
+    );
+    expect(handler).not.toContain("evaluateJavascript");
     const admit = handler.indexOf(
       '.admitRead(message.getString("callbackId"), options.opt("key"))',
     );
     expect(admit).toBeGreaterThan(handler.indexOf("if (handle == null) return"));
     expect(admit).toBeLessThan(handler.indexOf("super.postMessage(json)"));
 
-    // The superclass owns frame/origin checks and WebMessage replies. Pin the installed source
-    // contract: admission relies on its synchronous virtual call, before taskHandler dispatch.
+    // The shell replaces the superclass's listener and reply. Pin the installed source they stand
+    // in for, so an upgrade that changes the bridge's name, checks or reply shape is noticed.
     const capacitor = readFileSync(
       new URL(
         "../node_modules/@capacitor/android/capacitor/src/main/java/com/getcapacitor/MessageHandler.java",
@@ -61,6 +81,10 @@ describe("Android secure store guardrails", () => {
       'WebViewCompat.addWebMessageListener(webView, "androidBridge", bridge.getAllowedOriginRules(), capListener)',
     );
     expect(capacitor).toContain('String callbackId = postData.getString("callbackId")');
+    const reply = (source: string) =>
+      [...source.matchAll(/(?:data|reply)\.put\("(\w+)"/g)].map(([, name]) => name);
+    expect(new Set(reply(handler))).toEqual(new Set(reply(capacitor)));
+    expect(capacitor).toContain("javaScriptReplyProxy.postMessage(data.toString())");
   });
 
   test("consumes admission FIFO tickets and cancels stale reads before storage work", () => {
@@ -86,7 +110,7 @@ describe("Android secure store guardrails", () => {
     expect(operations).toContain(
       'if (!ticket.key.equals(key)) throw new SecureStoreException("cancelled")',
     );
-    expect(operations).toContain("synchronized void navigation() { cancel(); }");
+    expect(plugin).toContain("void mainFrameDocument() { operations.document(); }");
     expect(operations).toContain("generation++");
     const read = operations.slice(operations.indexOf("void get(StoreLoader store,"));
     expect(read).toContain("serial.execute(");
