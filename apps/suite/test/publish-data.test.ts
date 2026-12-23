@@ -46,7 +46,7 @@ describe("Publish session and demo seeding", () => {
     expect(sites).toHaveLength(1);
     const site = sites[0];
     if (!site) throw new Error("No sample site");
-    expect(site.data.author).toBe("Rowan Fern");
+    expect(site.data.author).toBe("Alice Wilder");
     expect(site.data.publicUrl).toBeDefined();
     const { items: pages } = await repo.listPages(site);
     expect(pages.filter((p) => p.data.kind === "post")).toHaveLength(3);

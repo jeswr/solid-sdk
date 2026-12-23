@@ -29,6 +29,7 @@ interface StoryTask {
 }
 interface StoryProject {
   title: string;
+  colour: string;
   created: number;
   people: Person[];
   sections: string[];
@@ -50,6 +51,7 @@ export async function seedTasks(story: StoryContext): Promise<void> {
   const projects: StoryProject[] = [
     {
       title: "Harbour Map",
+      colour: COLOURS.blue,
       created: 40,
       people: [bob, sam],
       sections: ["Design", "Build", "Launch"],
@@ -140,6 +142,7 @@ export async function seedTasks(story: StoryContext): Promise<void> {
     },
     {
       title: "Lisbon weekend",
+      colour: COLOURS.orange,
       created: 9,
       people: [maya, bob],
       sections: [],
@@ -177,6 +180,7 @@ export async function seedTasks(story: StoryContext): Promise<void> {
     },
     {
       title: "Little Lantern open day",
+      colour: COLOURS.green,
       created: 16,
       people: [dana, alex],
       sections: ["Before the day", "On the day"],
@@ -231,6 +235,7 @@ export async function seedTasks(story: StoryContext): Promise<void> {
     story.setClock(daysAgo(now, project.created));
     let stored = await store.createProject(project.title);
     stored = await store.updateProject(stored, (tracker) => {
+      tracker.color = project.colour;
       tracker.setGroupMembers([session.webId, ...project.people.map(({ webId }) => webId)]);
       for (const [position, name] of project.sections.entries())
         tracker.defineCategory("Section", name, position);

@@ -16,11 +16,7 @@ import { createAccount } from "../lib/data/accounts";
 import { saveBudgetAssignments } from "../lib/data/budget";
 import { saveCategories } from "../lib/data/categories";
 import { provision, storeOf } from "../lib/data/container";
-import {
-  allTransactions,
-  createTransfer,
-  transactionKey,
-} from "../lib/data/ledger";
+import { allTransactions, createTransfer, transactionKey } from "../lib/data/ledger";
 import { MoneyIoError } from "../lib/model";
 
 const flights = new WeakMap<typeof globalThis.fetch, Promise<void>>();
@@ -165,10 +161,18 @@ async function seed(session: PodSession, now: Date) {
       session,
       month.toISOString().slice(0, 7),
       [
-        { categoryId: category("Rent") as string, amount: parseMoney("GBP", "1100") },
-        { categoryId: category("Groceries") as string, amount: parseMoney("GBP", "250") },
-        { categoryId: category("Travel") as string, amount: parseMoney("GBP", "450") },
-      ],
+        ["Rent", "1100"],
+        ["Utilities", "90"],
+        ["Phone", "18"],
+        ["Groceries", "280"],
+        ["Eating out", "150"],
+        ["Transport", "85"],
+        ["Travel", "480"],
+        ["Fun", "60"],
+      ].map(([label, amount]) => ({
+        categoryId: category(label as string) as string,
+        amount: parseMoney("GBP", amount as string),
+      })),
       [],
     );
   }

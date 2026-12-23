@@ -35,7 +35,7 @@ import { AskController } from "../state/controller";
 
 const suggestions = [
   "When does my passport expire?",
-  "What did I agree with Rowan about the garden?",
+  "What did I agree with Dana about the garden?",
 ];
 // Model errors and copy below apply only when an AnswerModel is configured (none is today).
 const errors = {

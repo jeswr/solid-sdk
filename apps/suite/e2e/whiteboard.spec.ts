@@ -10,7 +10,9 @@ test.beforeEach(async ({ page }) => {
 });
 test("demo boards, drawing, undo, exports and persistence are accessible", async ({ page }) => {
   await page.goto("/whiteboard");
-  await expect(page.getByRole("article", { name: "Autumn workshop", exact: true })).toBeVisible();
+  await expect(
+    page.getByRole("article", { name: "Harbour Map sketch", exact: true }),
+  ).toBeVisible();
   expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
   await page.getByRole("button", { name: "New board", exact: true }).click();
   await page.getByLabel("Board name", { exact: true }).fill("Fictional launch plan");
@@ -47,8 +49,8 @@ test("demo boards, drawing, undo, exports and persistence are accessible", async
 test("board duplicate, rename, delete with undo and mobile canvas", async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 900 });
   await page.goto("/whiteboard");
-  await page.getByRole("button", { name: "Duplicate Community garden", exact: true }).click();
-  await page.getByRole("button", { name: "Rename Community garden — copy", exact: true }).click();
+  await page.getByRole("button", { name: "Duplicate Garden beds", exact: true }).click();
+  await page.getByRole("button", { name: "Rename Garden beds — copy", exact: true }).click();
   await page.getByLabel("Board name", { exact: true }).fill("Garden copy");
   await page.getByRole("button", { name: "Save name", exact: true }).click();
   await page.getByRole("button", { name: "Delete Garden copy", exact: true }).click();
@@ -61,7 +63,7 @@ for (const width of [375, 768, 1280]) {
   test(`keyboard canvas and dark theme at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
     await page.goto("/whiteboard");
-    await page.getByRole("button", { name: "Open Autumn workshop", exact: true }).click();
+    await page.getByRole("button", { name: "Open Harbour Map sketch", exact: true }).click();
     const canvas = page.getByRole("application", { name: "Whiteboard canvas" });
     await canvas.focus();
     await page.keyboard.press("r");

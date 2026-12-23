@@ -19,7 +19,7 @@ import { seedDocs } from "./docs";
 import { ALICE, REPLACED, storyDates } from "./facts";
 import { seedMail } from "./mail";
 import { seedNotes } from "./notes";
-import SAMPLES from "./samples";
+import { seedSamples } from "./samples";
 import { seedSheets } from "./sheets";
 import { seedTasks } from "./tasks";
 
@@ -63,10 +63,7 @@ export async function buildDemoStory(now: number): Promise<DemoPodSnapshot> {
     },
   };
   // Samples first: other items link to the places they create.
-  for (const sample of Object.values(SAMPLES)) {
-    story.setClock(now);
-    await sample(session, new Date(now));
-  }
+  await seedSamples(session, new Date(now));
   const folder = `${DEMO_ROOT}places/places/`;
   for (const [url, { body, contentType }] of pod.snapshot().resources) {
     if (!url.startsWith(folder) || url.endsWith(".acl")) continue;

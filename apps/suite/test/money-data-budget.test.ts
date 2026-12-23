@@ -639,7 +639,7 @@ it("resumes partial demo budgets using the reserved month and never overwrites a
   await ensureSample(session, new Date("2026-12-02T12:00:00Z"));
   const files = await loadBudgetHistory(session);
   expect(files.map((file) => file.month)).toEqual(["2026-10", "2026-11"]);
-  expect(files.every((file) => file.assignments.length === 3)).toBe(true);
+  expect(files.every((file) => file.assignments.length === 8)).toBe(true);
   const groceries = must(
     files[1]?.assignments.find((row) => row.categoryId.endsWith("#groceries")),
   );

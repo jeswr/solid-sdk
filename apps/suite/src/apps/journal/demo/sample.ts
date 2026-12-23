@@ -4,7 +4,12 @@ import type { EntryData, JournalStore } from "@jeswr/solid-journal";
 import { dayFrom, storyDates } from "@/lib/demo-pod/story/facts";
 import type { PodSession } from "@/lib/session/pod-session";
 
-type Story = readonly [title: string, text: string, mood: NonNullable<EntryData["mood"]>, tag: string];
+type Story = readonly [
+  title: string,
+  text: string,
+  mood: NonNullable<EntryData["mood"]>,
+  tag: string,
+];
 /** The last few weeks, by days ago. */
 const RECENT: Record<number, Story> = {
   0: [
@@ -15,7 +20,7 @@ const RECENT: Record<number, Story> = {
   ],
   1: [
     "The map finally looks like a map",
-    "Bob fixed the tiles and suddenly the harbour was just **there**, boats and all. Bram went quiet on the call and then said \"oh, that's lovely\".",
+    'Bob fixed the tiles and suddenly the harbour was just **there**, boats and all. Bram went quiet on the call and then said "oh, that\'s lovely".',
     "great",
     "work",
   ],
@@ -148,6 +153,9 @@ export function sampleEntries(now = new Date()): EntryData[] {
     const created = new Date(now);
     created.setDate(created.getDate() - day);
     created.setHours(18, 30, 0, 0);
+    // Opened before half past six, today's entry was written a little while ago instead.
+    if (created > now)
+      created.setTime(Math.max(created.setHours(0, 0, 0, 0), now.getTime() - 30 * 60_000));
     const date = dayFrom(now.getTime(), -day);
     const away = GHENT[(Date.parse(date) - Date.parse(ghent.start)) / 86_400_000];
     const story = away ?? RECENT[day] ?? OLDER[day];

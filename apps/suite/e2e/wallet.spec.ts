@@ -24,7 +24,7 @@ test.beforeEach(async ({ page }) => {
   await page.unroute("**/__wallet-reset");
   await page.goto("/wallet");
   await expect(page.getByRole("heading", { name: "Your wallet", exact: true })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Rowan's passport", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Alice's passport", exact: true })).toBeVisible();
 });
 for (const width of [375, 768, 1280])
   test(`adds, edits, previews, searches and undoes deletion at ${width}px`, async ({ page }) => {
@@ -98,7 +98,7 @@ test("re-verifies the signed fictional credential and imports the exact JSON-LD 
   await page.getByRole("button", { name: "Woodland first aid credential", exact: true }).click();
   await expect(page.getByRole("heading", { name: /^Verified by / })).toBeVisible();
   await expect(page.getByRole("region", { name: "Credential verification" })).toContainText(
-    "Rowan Meadow",
+    "Alice Wilder",
   );
   // Demo verification checks a real signature; it is never replaced with a flag.
   await page.keyboard.press("Escape");

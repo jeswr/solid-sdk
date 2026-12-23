@@ -50,13 +50,13 @@ export async function ensureAskSample(session: PodSession): Promise<void> {
     ],
     [
       "garden",
-      "Garden agreement with Rowan",
-      "Rowan and I agreed to plant the garden's north border with lavender on Saturday 14 November. Rowan will bring the plants & I will prepare the soil.",
+      "Garden agreement with Dana",
+      "Dana and I agreed to plant the garden's north border with lavender before the open day. Dana will bring the plants & I will prepare the soil.",
     ],
     [
       "trip",
-      "Autumn travel checklist",
-      "For the autumn trip, check the passport expiry date before booking. The train booking reference is FICTION-42.",
+      "Travel checklist",
+      "Check the passport expiry date before booking a trip. The booking reference for the train to Ghent was RAIL88.",
     ],
   ] as const) {
     const url = new URL(`notes/ask-sample-${slug}.ttl`, session.storageUrl).href;

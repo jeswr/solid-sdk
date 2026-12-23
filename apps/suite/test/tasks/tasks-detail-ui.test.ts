@@ -674,6 +674,14 @@ describe("persistent detail route ownership", () => {
     expect(router.replace).not.toHaveBeenCalled();
   });
 
+  it("opens a task that search or another app links to by its subject", async () => {
+    const { parent } = await setup();
+    // Those links end in "#it". The pane used to say that the item isn't here any more.
+    route = { pathname: "/tasks/inbox", query: `task=${encodeRef(`${parent.url}#it`)}` };
+    await mount(h(TasksApp, null, "List"));
+    expect(document.querySelector(".tsk-detail")?.textContent).toContain("Confirmed description");
+  });
+
   it.each([false, true])("updates the selected URL after a move (retry: %s)", async (retrying) => {
     const { pod, parent, target, failures, inbox } = await setup();
     await mount(h(TasksApp, null, "List"));

@@ -103,7 +103,9 @@ export async function resolveChip(
     cache.set(iri, entry);
   }
   const metadata = await entry.value;
-  const kind = metadata.kind ?? options.kind ?? "link";
+  // "file" also stands for a type that no app claims; the link's own kind says more than that.
+  const known = metadata.kind === "file" ? undefined : metadata.kind;
+  const kind = known ?? options.kind ?? metadata.kind ?? "link";
   return {
     ...metadata,
     label: metadata.label ?? options.label ?? iri,

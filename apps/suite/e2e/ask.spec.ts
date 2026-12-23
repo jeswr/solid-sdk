@@ -48,7 +48,7 @@ test("asks the demo pod, follows citations and handles scoped empty retrieval ac
       .getByText("Notes", { exact: true })
       .first(),
   ).toBeVisible();
-  await question.fill("What did I agree with Rowan about the garden?");
+  await question.fill("What did I agree with Dana about the garden?");
   await question.press("Enter");
   await expect(answer).toContainText("lavender");
   await question.fill("unicorn astrophysics");
