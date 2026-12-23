@@ -134,16 +134,14 @@ it("reports a failure on the second bulk trash photo and offers Undo for every s
   });
   expect(s.state.photos.map((photo) => photo.ref)).toEqual([second.ref]);
   expect(s.state.trash).toHaveLength(2);
-  expect(messages.error).toHaveBeenCalledWith(
-    "1 photo couldn't be moved to trash. Please try again.",
-  );
+  expect(messages.error).toHaveBeenCalledWith("1 photo couldn't be deleted. Please try again.");
   expect(toast).toHaveBeenCalledWith(
-    "Moved 2 of 3 photos to trash",
+    "Deleted 2 of 3 photos",
     expect.objectContaining({ action: expect.objectContaining({ label: "Undo" }) }),
   );
   const options = vi
     .mocked(toast)
-    .mock.calls.find(([message]) => message === "Moved 2 of 3 photos to trash")?.[1];
+    .mock.calls.find(([message]) => message === "Deleted 2 of 3 photos")?.[1];
   const undo = options?.action;
   if (!undo || typeof undo !== "object" || !("onClick" in undo)) throw new Error("Missing Undo");
   await act(async () => {

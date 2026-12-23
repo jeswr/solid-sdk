@@ -11,10 +11,13 @@ export function VideoPlayer({
   photo,
   autoPlay = false,
   onEnded,
+  onUnplayable,
 }: {
   photo: LibraryPhoto;
   autoPlay?: boolean;
   onEnded?: () => void;
+  /** It can't be shown, or not without asking. */
+  onUnplayable?: () => void;
 }) {
   const media = useVideoUrl(photo.contentUrl);
   const poster = usePhotoUrl(photo.thumbnailUrl);
@@ -36,6 +39,16 @@ export function VideoPlayer({
       node?.pause();
     };
   }, [media.url, loaded, failed]);
+  // A slideshow that starts on a video already on the screen starts the video too.
+  useEffect(() => {
+    if (autoPlay && media.url) void video.current?.play()?.catch(() => {});
+  }, [autoPlay, media.url]);
+  const unplayable = Boolean(failed || media.error || media.tooLarge);
+  const report = useRef(onUnplayable);
+  report.current = onUnplayable;
+  useEffect(() => {
+    if (unplayable) report.current?.();
+  }, [unplayable]);
   return (
     <div className="pho-viewer">
       <figure className="pho-video-stage" aria-label="Video viewer">

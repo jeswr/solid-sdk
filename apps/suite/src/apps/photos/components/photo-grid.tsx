@@ -26,7 +26,7 @@ import { photoOpened, returnTo } from "../lib/browser/last-viewed";
 import type { StoredAlbum } from "../lib/data/albums";
 import { changeMembers, coverAlbum, orderAlbum } from "../lib/data/albums";
 import type { LibraryPhoto } from "../lib/data/library";
-import { dateLabels, dayOf } from "../lib/library/dates";
+import { dayOf } from "../lib/library/dates";
 import {
   DAY_HEADER,
   type FlowDay,
@@ -40,6 +40,7 @@ import { getOrientationTransform } from "../lib/library/orientation";
 import { usePhotos } from "../state/photos-context";
 import { DateScrubber } from "./date-scrubber";
 import { PhotoImage } from "./photo-image";
+import { useDateLabels } from "./use-date-labels";
 import { useViewport } from "./use-viewport";
 import { mediaLabel, VideoBadge } from "./video-badge";
 
@@ -79,6 +80,7 @@ export function PhotoGrid({
   density = "comfortable",
   onOpen,
   favourites,
+  landing,
 }: {
   photos: LibraryPhoto[];
   from: string;
@@ -92,6 +94,8 @@ export function PhotoGrid({
   /** Show a photo here instead of going to its page. */
   onOpen?: (ref: string) => void;
   favourites?: readonly string[];
+  /** Moves the focus to this photo, e.g. after the one before it was deleted. */
+  landing?: { readonly ref: string | undefined } | undefined;
 }) {
   const state = usePhotos();
   const root = useRef<HTMLDivElement>(null);
@@ -105,7 +109,7 @@ export function PhotoGrid({
   const drag = useRef<string | null>(null);
   useEffect(() => () => clearTimeout(longPress.current), []);
 
-  const labels = useMemo(() => dateLabels(), []);
+  const labels = useDateLabels();
   const hearts = useMemo(
     () => new Set(favourites ?? state.favourites),
     [favourites, state.favourites],
@@ -154,6 +158,14 @@ export function PhotoGrid({
     const index = visit && places.get(visit.ref);
     if (!visit || index === undefined || !scroller.current) return;
     scroller.current.scrollTop = visit.scrollTop;
+    if (visit.memory === visit.ref) {
+      // Opened from "On this day" and closed there: back to that link, not to the photo's own day.
+      const memory = document.querySelector<HTMLElement>(
+        `a[data-memory="${CSS.escape(visit.ref)}"]`,
+      );
+      memory?.focus({ preventScroll: true });
+      if (memory) return;
+    }
     const box = boxes[index] as FlowTile;
     const rect = root.current?.getBoundingClientRect().top ?? 0;
     const top = rect - scroller.current.getBoundingClientRect().top + box.top;
@@ -161,6 +173,15 @@ export function PhotoGrid({
     claim.current = visit.ref;
     setFocused(visit.ref);
   }, [flow]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: only another landing moves the focus
+  useEffect(() => {
+    const ref = landing?.ref;
+    const index = places.get(ref ?? "");
+    if (!ref || index === undefined) return;
+    claim.current = ref;
+    setFocused(ref);
+    scrollTo(index, "nearest");
+  }, [landing]);
   useEffect(() => {
     if (!claim.current) return;
     const node = root.current?.querySelector<HTMLElement>(

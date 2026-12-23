@@ -260,7 +260,7 @@ test("upload, keyboard lightbox, undo, albums, reorder, cover, favourites and tr
   );
   await lightbox.getByRole("button", { name: "Reset zoom", exact: true }).click();
   await capture(page, info, "lightbox");
-  await lightbox.getByRole("button", { name: "Move to trash", exact: true }).click();
+  await lightbox.getByRole("button", { name: "Delete", exact: true }).click();
   // The next photo takes its place, and the move can be undone from there.
   await expect(page.getByRole("dialog", { name: "Upload 1.png", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Undo", exact: true }).click();
@@ -343,9 +343,11 @@ test("upload, keyboard lightbox, undo, albums, reorder, cover, favourites and tr
   await page.getByRole("link", { name: /^Open Upload 1\.png/ }).click();
   await page
     .getByRole("dialog", { name: "Upload 1.png", exact: true })
-    .getByRole("button", { name: "Move to trash", exact: true })
+    .getByRole("button", { name: "Delete", exact: true })
     .click();
-  await page.getByRole("button", { name: "Close photo", exact: true }).click();
+  // It was the only favourite, so the viewer closes by itself.
+  await expect(page.getByRole("button", { name: "Close photo", exact: true })).toHaveCount(0);
+  await saved(page);
   await navigate(page, "Trash");
   await page.reload();
   const trashCard = page.locator(".pho-trash-card").first();
@@ -462,17 +464,22 @@ test("search, selection, direct lightbox reload and album deletion keep original
   await expect(page.getByText("Three days by the water", { exact: true })).toBeVisible();
   await capture(page, info, "album-long-name");
   await choose("Delete album");
-  const confirm = page.getByRole("dialog", { name: `Delete “${longName}”?`, exact: true });
-  await confirm.getByRole("button", { name: "Cancel", exact: true }).click();
-  await expect(options).toBeFocused();
-  await choose("Delete album");
-  await confirm.getByRole("button", { name: "Delete album", exact: true }).click();
+  // Nobody else can open it, so it goes at once and can be brought back.
+  await expect(page.getByRole("heading", { level: 1, name: "Albums", exact: true })).toBeVisible();
+  await expect(page.getByRole("link", { name: longName })).toHaveCount(0);
+  await page
+    .getByRole("listitem")
+    .filter({ hasText: `Deleted “${longName}”` })
+    .getByRole("button", { name: "Undo", exact: true })
+    .click();
+  await expect(page.getByRole("link", { name: longName })).toBeVisible();
+  await saved(page);
   await navigate(page, "Photos");
   await holds(page, 30);
 });
 
 // AUTHORED-BY Claude Opus 5.5
-test("storage lists the largest photos and moving one to trash moves its space", async ({
+test("storage lists the largest photos and deleting one moves its space to the trash", async ({
   page,
 }, info) => {
   await page.goto("/photos");
@@ -498,14 +505,14 @@ test("storage lists the largest photos and moving one to trash moves its space",
   const name = (await first.locator(".pho-storage-name > span").first().textContent()) ?? "";
   const secondName =
     (await rows.nth(1).locator(".pho-storage-name > span").first().textContent()) ?? "";
-  await first.getByRole("button", { name: `Move ${name} to trash`, exact: true }).focus();
+  await first.getByRole("button", { name: `Delete ${name}`, exact: true }).focus();
   await page.keyboard.press("Enter");
   await saved(page);
   await expect(rows).toHaveCount(25);
   await expect(rows.first().locator(".pho-storage-name > span").first()).toHaveText(secondName);
   // Keyboard focus stays in the list on the row that took the trashed row's place.
   await expect(
-    page.getByRole("button", { name: `Move ${secondName} to trash`, exact: true }),
+    page.getByRole("button", { name: `Delete ${secondName}`, exact: true }),
   ).toBeFocused();
   await expect(summary.getByText(/· 1 item · Review trash$/)).toBeVisible();
   await summary.getByRole("link", { name: "Review trash", exact: true }).click();
@@ -524,7 +531,7 @@ test("storage still shows trash space when every photo is in the trash", async (
     await expect(rows).toHaveCount(Math.min(25, left));
     await rows
       .first()
-      .getByRole("button", { name: /^Move .* to trash$/ })
+      .getByRole("button", { name: /^Delete / })
       .click();
     await saved(page);
   }
@@ -726,6 +733,39 @@ test("sharing an album opens its photos too, and removing the person closes them
   await expect(dialog.getByRole("listitem", { name: CAROL, exact: true })).toHaveCount(0);
 });
 
+test("deleting a shared album asks first and closes its photos to the person", async ({ page }) => {
+  await page.goto(`/photos/a/${encodeRef(`${ALICE}photos/albums/ghent-trip.ttl`)}`);
+  await opens(page).first().click();
+  const photo = page.url().replace(/\?.*$/, "");
+  await page.getByRole("button", { name: "Close photo", exact: true }).click();
+  await page.getByRole("button", { name: "Share album", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: /^Share/ });
+  await dialog.getByRole("combobox", { name: "Add people", exact: true }).fill(CAROL);
+  await dialog.getByRole("button", { name: "Add person", exact: true }).click();
+  await dialog.getByRole("button", { name: "Add", exact: true }).click();
+  await expect(dialog.getByRole("listitem", { name: CAROL, exact: true })).toBeVisible();
+  await dialog.getByRole("button", { name: "Done", exact: true }).click();
+  await expect(page.locator(".pho-save-status")).not.toContainText("Updating who can open");
+  const options = page.getByRole("button", { name: "Album options", exact: true });
+  const remove = async () => {
+    await options.click();
+    await page.getByRole("menuitem", { name: "Delete album", exact: true }).click();
+  };
+  await remove();
+  const confirm = page.getByRole("dialog", { name: /^Delete “/ });
+  await expect(confirm).toContainText("Shared with 1 person");
+  await confirm.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(options).toBeFocused();
+  await remove();
+  await confirm.getByRole("button", { name: "Delete album", exact: true }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Albums", exact: true })).toBeVisible();
+  await expect(page.locator(".pho-save-status")).not.toContainText("Updating who can open");
+  await page.goto(photo);
+  await page.getByRole("button", { name: "Share", exact: true }).click();
+  await expect(dialog.getByText("Alice Wilder (you)")).toBeVisible();
+  await expect(dialog.getByRole("listitem", { name: CAROL, exact: true })).toHaveCount(0);
+});
+
 test("someone who opens a shared album sees its photos, what is missing, and can keep copies", async ({
   page,
 }, info) => {
@@ -779,7 +819,7 @@ test("someone who opens a shared album sees its photos, what is missing, and can
   await capture(page, info, "recipient-album");
   await page.getByRole("link", { name: /^Open Blanket/ }).click();
   const viewer = page.getByRole("dialog", { name: "Blanket", exact: true });
-  await expect(viewer.getByRole("button", { name: "Move to trash", exact: true })).toHaveCount(0);
+  await expect(viewer.getByRole("button", { name: "Delete", exact: true })).toHaveCount(0);
   await viewer.getByRole("button", { name: "Save to my photos", exact: true }).click();
   await viewer.getByRole("button", { name: "Close photo", exact: true }).click();
   await expect(page.getByText("1 of 1 uploaded")).toBeVisible();

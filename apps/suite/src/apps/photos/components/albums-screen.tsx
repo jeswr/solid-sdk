@@ -7,6 +7,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
 import { encodeRef } from "@/lib/refs";
+import { AppHeading } from "@/shell/app-frame";
 import type { StoredAlbum } from "../lib/data/albums";
 import { albumPhotos, countItems, dateRange, recentAlbums } from "../lib/data/collections";
 import type { LibraryPhoto } from "../lib/data/library";
@@ -55,7 +56,7 @@ export function AlbumsScreen() {
     <div className="pho-page">
       <header className="pho-page-header">
         <div className="pho-header-text">
-          <h1>Albums</h1>
+          <AppHeading>Albums</AppHeading>
         </div>
         <Button onClick={() => setCreate(true)}>
           <Plus size={18} />

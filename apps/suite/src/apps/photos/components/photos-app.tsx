@@ -39,7 +39,7 @@ import {
 } from "react";
 import { useRoutePathname } from "@/lib/route-params";
 import { PodSessionProvider, usePodSessionState } from "@/lib/session/pod-session";
-import { AppFrame, AppSessionGuard } from "@/shell/app-frame";
+import { AppFrame, AppHeading, AppSessionGuard } from "@/shell/app-frame";
 import { REMOVE_LOCATION_HELP } from "../lib/model/location-copy";
 import { PhotosProvider, usePhotos } from "../state/photos-context";
 import { AlbumDialog } from "./album-dialogs";
@@ -76,14 +76,20 @@ function Chrome({ children }: { children: ReactNode }) {
   const request = () => picker.current?.click();
   // biome-ignore lint/correctness/useExhaustiveDependencies: request only reads a ref
   const uploading = useMemo(() => ({ request, stripLocation: strip }), [strip]);
-  const uploadMenu = (className: string) => (
+  const uploadMenu = (className: string, floating = false) => (
     <div className={className}>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <Button>
-            <Upload size={18} aria-hidden="true" />
-            Upload
-          </Button>
+          {floating ? (
+            <Button aria-label="Upload" title="Upload">
+              <Plus size={24} aria-hidden="true" />
+            </Button>
+          ) : (
+            <Button>
+              <Upload size={18} aria-hidden="true" />
+              Upload
+            </Button>
+          )}
         </DropdownMenuTrigger>
         <DropdownMenuContent>
           <DropdownMenuItem onSelect={request}>Upload files</DropdownMenuItem>
@@ -166,7 +172,7 @@ function Chrome({ children }: { children: ReactNode }) {
           action: "/photos/search",
           scopeLabel: "in Photos",
         }}
-        actions={uploadMenu("pho-upload-mobile")}
+        actions={uploadMenu("pho-upload-mobile", true)}
       >
         <input
           ref={picker}
@@ -257,19 +263,26 @@ function SessionGate({ children }: { children: ReactNode }) {
   if (session.status === "signed-out")
     return (
       <div className="pho-page">
-        <h1>Photos</h1>
+        <AppHeading>Photos</AppHeading>
         <p role="status">Sign in to open your Photos</p>
       </div>
     );
   if (session.status === "error")
     return (
       <div className="pho-page">
-        <h1>Photos</h1>
+        <AppHeading>Photos</AppHeading>
         <ErrorState error="unreachable" actions={{ retry: () => location.reload() }} />
       </div>
     );
   return (
-    <PhotosProvider session={session.session}>
+    <PhotosProvider
+      key={JSON.stringify([
+        session.session.mode,
+        session.session.webId,
+        session.session.storageUrl,
+      ])}
+      session={session.session}
+    >
       <Chrome>{children}</Chrome>
     </PhotosProvider>
   );

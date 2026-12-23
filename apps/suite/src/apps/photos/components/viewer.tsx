@@ -4,7 +4,8 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle, IconButton } fro
 import { ChevronLeft, ChevronRight, Info, Pause, Play, X } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { LibraryPhoto } from "../lib/data/library";
-import { dateLabels, takenAt } from "../lib/library/dates";
+import { takenAt } from "../lib/library/dates";
+import { useDateLabels } from "./use-date-labels";
 import { VideoPlayer } from "./video-player";
 import { PhotoSlide, type StageControls, ZoomStage } from "./zoom-stage";
 
@@ -37,8 +38,22 @@ export function Viewer({
 }) {
   const found = photos.findIndex(({ ref }) => ref === photo.ref);
   // A photo that has just left the collection, e.g. a favourite, stays until the person moves on.
-  const list = useMemo(() => (found < 0 ? [photo] : photos), [found, photo, photos]);
-  const index = Math.max(0, found);
+  // The photos around it are the ones that were there, so the person can go on from its place.
+  const last = useRef<readonly LibraryPhoto[]>([]);
+  if (found >= 0) last.current = photos;
+  const list = useMemo(
+    () =>
+      found >= 0
+        ? photos
+        : last.current.some(({ ref }) => ref === photo.ref)
+          ? last.current
+          : [photo],
+    [found, photo, photos],
+  );
+  const index = Math.max(
+    0,
+    list.findIndex(({ ref }) => ref === photo.ref),
+  );
   const previous = list[index - 1];
   const next = list[index + 1];
   const [showInfo, setShowInfo] = useState(false);
@@ -62,12 +77,13 @@ export function Viewer({
     if (!target || list.length < 2) setPlaying(false);
     else onNavigate(target);
   }, [next, list, onNavigate]);
-  // The next photo waits until this one could be seen. A video goes on by itself at its end.
+  // The next photo waits until this one could be seen, or couldn't be loaded. A video goes on by
+  // itself at its end, and is only ready here when it can't play.
   useEffect(() => {
-    if (!playing || busy || video || ready !== photo.ref) return;
+    if (!playing || busy || ready !== photo.ref) return;
     const timer = setTimeout(advance, SLIDE_MS);
     return () => clearTimeout(timer);
-  }, [playing, busy, video, ready, photo.ref, advance]);
+  }, [playing, busy, ready, photo.ref, advance]);
 
   // The controls leave a moment after the last movement, unless one of them is being used.
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -88,7 +104,7 @@ export function Viewer({
     return () => clearTimeout(timer.current);
   }, [wake]);
 
-  const labels = useMemo(() => dateLabels(), []);
+  const labels = useDateLabels();
   const taken = takenAt(photo);
   return (
     <Dialog
@@ -170,6 +186,7 @@ export function Viewer({
                   photo={item}
                   autoPlay={playing}
                   {...(playing ? { onEnded: advance } : {})}
+                  onUnplayable={() => setReady(item.ref)}
                 />
               ) : (
                 <PhotoSlide

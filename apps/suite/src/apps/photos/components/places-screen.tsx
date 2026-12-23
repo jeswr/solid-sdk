@@ -7,6 +7,7 @@ import { ArrowUpRight, MapPin } from "lucide-react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useMemo, useState } from "react";
+import { AppHeading } from "@/shell/app-frame";
 import { collectionPhotos, countItems, dateRange } from "../lib/data/collections";
 import type { LibraryPhoto } from "../lib/data/library";
 import type { PhotoPlace } from "../lib/geo/places";
@@ -67,7 +68,7 @@ export function PlacesScreen() {
     <div className="pho-page">
       <header className="pho-page-header">
         <div className="pho-header-text">
-          <h1>Places</h1>
+          <AppHeading>Places</AppHeading>
         </div>
       </header>
       <LibraryState>

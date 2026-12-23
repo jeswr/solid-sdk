@@ -1,18 +1,34 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 "use client";
-import { Button, formatBytes, Input, Textarea } from "@jeswr/suite-ui";
+import { Button, formatBytes, Input, Textarea, toast } from "@jeswr/suite-ui";
 import { ArrowUpRight, Calendar, Camera, FileImage, MapPin, Pencil, X } from "lucide-react";
 import Link from "next/link";
-import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
+import {
+  type ReactNode,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { encodeRef } from "@/lib/refs";
 import type { LibraryPhoto } from "../lib/data/library";
 import { toOpenStreetMapUrl } from "../lib/geo/coordinates";
-import { dateLabels, takenAt } from "../lib/library/dates";
+import { takenAt } from "../lib/library/dates";
+import {
+  captionDraft,
+  captionKey,
+  saveCaption,
+  subscribeCaptions,
+  typeCaption,
+} from "../state/caption-drafts";
 import { usePhotos } from "../state/photos-context";
 import { usePlaceNames } from "../state/places";
 import { usePhotoUrl } from "./photo-image";
 import { placeHref } from "./place-href";
+import { useDateLabels } from "./use-date-labels";
 import { videoDuration } from "./video-badge";
 
 function shutter(seconds: number) {
@@ -42,7 +58,7 @@ export function PhotoFacts({ photo, date }: { photo: LibraryPhoto; date?: ReactN
   const place = places.get(photo.ref);
   const mine = photos.some(({ ref }) => ref === photo.ref);
   const file = usePhotoUrl(photo.kind === "video" ? undefined : photo.contentUrl);
-  const labels = useMemo(() => dateLabels(), []);
+  const labels = useDateLabels();
   const taken = takenAt(photo);
   const swapped = (exif.orientation ?? 1) >= 5;
   const [width, height] = swapped
@@ -108,47 +124,59 @@ export function PhotoFacts({ photo, date }: { photo: LibraryPhoto; date?: ReactN
 }
 /** The caption saves itself when the person leaves it, closes the viewer or moves on. */
 function Caption({ photo }: { photo: LibraryPhoto }) {
-  const { editPhoto } = usePhotos();
-  const [text, setText] = useState(photo.description ?? "");
-  const saved = useRef(photo.description ?? "");
-  const latest = useRef({ text, photo, editPhoto });
-  latest.current = { text, photo, editPhoto };
-  const save = useRef(() => {
-    const { text: current, photo: item, editPhoto: edit } = latest.current;
-    const next = current.trim();
-    if (next === saved.current) return;
-    const before = saved.current;
-    saved.current = next;
-    void edit(item, { description: next }).then((ok) => {
-      if (!ok) saved.current = before;
-    });
-  });
+  const { session, editPhoto } = usePhotos();
+  const key = captionKey(session.webId, photo.ref);
+  const read = () => captionDraft(key);
+  const draft = useSyncExternalStore(subscribeCaptions, read, read);
+  const shown = useRef(true);
+  const save = async () => {
+    const ok = await saveCaption(key, photo.description ?? "", (description) =>
+      editPhoto(photo, { description }),
+    );
+    if (!ok && !shown.current)
+      toast.error(`The caption of “${photo.name}” isn't saved. It is still in its information.`);
+  };
+  const latest = useRef(save);
+  latest.current = save;
   useEffect(() => {
-    const flush = save.current;
-    return flush;
+    shown.current = true;
+    return () => {
+      shown.current = false;
+      void latest.current();
+    };
   }, []);
   return (
-    <Textarea
-      className="pho-caption"
-      aria-label="Caption"
-      placeholder="Add a caption"
-      rows={2}
-      maxLength={2000}
-      value={text}
-      onChange={(event) => setText(event.target.value)}
-      onBlur={() => save.current()}
-      onKeyDown={(event) => {
-        if (event.key === "Enter" && !event.shiftKey) {
-          event.preventDefault();
-          event.currentTarget.blur();
-        }
-      }}
-    />
+    <>
+      <Textarea
+        className="pho-caption"
+        aria-label="Caption"
+        placeholder="Add a caption"
+        rows={2}
+        maxLength={2000}
+        value={draft?.text ?? photo.description ?? ""}
+        onChange={(event) => typeCaption(key, event.target.value)}
+        onBlur={() => void save()}
+        onKeyDown={(event) => {
+          if (event.key === "Enter" && !event.shiftKey) {
+            event.preventDefault();
+            event.currentTarget.blur();
+          }
+        }}
+      />
+      {draft?.state === "failed" && (
+        <div role="alert" className="pho-unsaved">
+          <p>Couldn't save the caption. It is still here.</p>
+          <Button size="sm" variant="outline" onClick={() => void save()}>
+            Try again
+          </Button>
+        </div>
+      )}
+    </>
   );
 }
 function DateTaken({ photo }: { photo: LibraryPhoto }) {
   const { editPhoto } = usePhotos();
-  const labels = useMemo(() => dateLabels(), []);
+  const labels = useDateLabels();
   const taken = takenAt(photo);
   const [value, setValue] = useState<string>();
   if (value === undefined)
@@ -205,7 +233,11 @@ function Keywords({ photo, editable }: { photo: LibraryPhoto; editable: boolean 
   );
   const add = () => {
     const words = value.split(",").flatMap((word) => word.trim() || []);
-    if (words.length) void editPhoto(photo, { keywords: [...photo.keywords, ...words] });
+    if (words.length)
+      void editPhoto(photo, { keywords: [...photo.keywords, ...words] }).then((ok) => {
+        // What couldn't be saved is offered again, unless another keyword is being typed.
+        if (!ok) setValue((typed) => typed || value);
+      });
     setValue("");
   };
   return (

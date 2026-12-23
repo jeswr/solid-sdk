@@ -8,10 +8,12 @@ interface Visit {
   readonly from: string;
   readonly scrollTop: number;
   ref: string;
+  /** The photo whose "On this day" link was used, if one was. */
+  readonly memory?: string;
 }
 let visit: Visit | undefined;
-export function photoOpened(from: string, ref: string, scrollTop: number) {
-  visit = { from, ref, scrollTop };
+export function photoOpened(from: string, ref: string, scrollTop: number, memory = false) {
+  visit = { from, ref, scrollTop, ...(memory ? { memory: ref } : {}) };
 }
 /** The viewer moved to another photo. */
 export function photoShown(ref: string) {

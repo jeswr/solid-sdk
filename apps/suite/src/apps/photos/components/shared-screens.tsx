@@ -6,6 +6,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { OpenWithAccount } from "@/components/open-with-account";
+import { AppHeading } from "@/shell/app-frame";
 import type { SessionResourceGrant } from "@/shell/session/types";
 import { countItems, dateRange } from "../lib/data/collections";
 import type { LibraryPhoto } from "../lib/data/library";
@@ -154,10 +155,11 @@ function useSaveCopies(source: SharedPhotos["source"] | undefined) {
   const { upload } = usePhotos();
   const { stripLocation } = useUploadChoice();
   const [saving, setSaving] = useState(false);
-  const save = async (photos: readonly LibraryPhoto[]) => {
-    if (!source || saving) return;
+  /** Resolves with the photos that were not copied. */
+  const save = async (photos: readonly LibraryPhoto[]): Promise<string[]> => {
+    if (!source || saving) return photos.map(({ ref }) => ref);
     setSaving(true);
-    let failed = 0;
+    const failed: string[] = [];
     for (const photo of photos)
       try {
         const response = await source.fetch(photo.contentUrl);
@@ -165,13 +167,16 @@ function useSaveCopies(source: SharedPhotos["source"] | undefined) {
         if (!response.ok || !/^(?:image|video)\//.test(blob.type)) throw new Error("Unavailable");
         upload([new File([blob], fileName(photo), { type: blob.type })], stripLocation);
       } catch {
-        failed += 1;
+        failed.push(photo.ref);
       }
     setSaving(false);
-    if (failed) {
+    if (failed.length) {
       const { toast } = await import("@jeswr/suite-ui");
-      toast.error(`${failed === 1 ? "1 photo" : `${failed} photos`} couldn't be copied.`);
+      toast.error(
+        `${failed.length === 1 ? "1 photo" : `${failed.length} photos`} couldn't be copied.`,
+      );
     }
+    return failed;
   };
   return { save, saving };
 }
@@ -213,7 +218,7 @@ function SharedAlbum({ url, album }: { url: string; album: SharedPhotos }) {
     <div className="pho-page" data-selecting={selecting} ref={grid}>
       <header className="pho-page-header">
         <div className="pho-header-text">
-          <h1>{album.title}</h1>
+          <AppHeading>{album.title}</AppHeading>
           {album.description && <p className="pho-description">{album.description}</p>}
           <p className="pho-meta">
             {[countItems(photos), dateRange(photos), `Shared from ${new URL(url).host}`]
@@ -255,7 +260,11 @@ function SharedAlbum({ url, album }: { url: string; album: SharedPhotos }) {
               label: "Save to my photos",
               icon: <FolderDown size={18} />,
               disabled: saving,
-              onSelect: () => void save(chosen).then(clear),
+              onSelect: () =>
+                void save(chosen).then((failed) => {
+                  if (failed.length) setSelected(new Set(failed));
+                  else clear();
+                }),
             },
           ]}
         />

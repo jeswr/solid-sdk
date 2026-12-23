@@ -6,6 +6,7 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useMemo } from "react";
 import { encodeRef } from "@/lib/refs";
+import { AppHeading } from "@/shell/app-frame";
 import { recentAlbums } from "../lib/data/collections";
 import { searchPhotos, searchSuggestions } from "../lib/data/search";
 import { usePhotos } from "../state/photos-context";
@@ -31,7 +32,7 @@ export function SearchScreen() {
       <div className="pho-page">
         <header className="pho-page-header">
           <div className="pho-header-text">
-            <h1>Search</h1>
+            <AppHeading>Search</AppHeading>
           </div>
         </header>
         <LibraryState>

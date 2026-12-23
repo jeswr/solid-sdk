@@ -7,10 +7,10 @@ import type {
   SharingState,
 } from "../../../../shell/share/types";
 import { ShareError } from "../../../../shell/share/types";
+import { isOriginalExtension } from "../model/upload";
 
-/** Upload's item, original and thumbnail names (see model/upload.ts and purgePhoto's check). */
+/** The name that an upload gives a photo's document (see model/upload.ts). */
 const ITEM = /^([a-zA-Z0-9][a-zA-Z0-9_-]*)\.ttl$/;
-const ORIGINAL = /^(jpg|png|webp|tif|heic|avif|mp4|mov|webm)$/;
 
 /**
  * The files that a viewer needs to see a photo in this library: its document, original and
@@ -30,11 +30,35 @@ export function photoFiles(
   return [
     item,
     ...(photo.contentUrl.startsWith(original) &&
-    ORIGINAL.test(photo.contentUrl.slice(original.length))
+    isOriginalExtension(photo.contentUrl.slice(original.length))
       ? [photo.contentUrl]
       : []),
     ...(photo.thumbnailUrl === `${root}thumbs/${id}.webp` ? [photo.thumbnailUrl] : []),
   ];
+}
+
+/**
+ * The same files, found by their names among everything in the library's folders. It needs no
+ * photo's document, so it also finds the files of a photo in the trash or one that can't be read.
+ */
+export function libraryFiles(root: string, urls: readonly string[]) {
+  const stored = new Set(urls);
+  const originals = new Map<string, string[]>();
+  for (const url of urls) {
+    if (!url.startsWith(`${root}originals/`)) continue;
+    const name = url.slice(`${root}originals/`.length);
+    const dot = name.lastIndexOf(".");
+    if (dot > 0 && isOriginalExtension(name.slice(dot + 1)))
+      originals.set(name.slice(0, dot), [...(originals.get(name.slice(0, dot)) ?? []), url]);
+  }
+  return (item: string): string[] => {
+    const id = item.startsWith(`${root}items/`) && ITEM.exec(item.slice(`${root}items/`.length));
+    if (!id) return [];
+    const name = id[1] as string;
+    return [item, ...(originals.get(name) ?? []), `${root}thumbs/${name}.webp`].filter((url) =>
+      stored.has(url),
+    );
+  };
 }
 
 /** A change of who can view some photos, to repeat on each of their files. */
@@ -42,28 +66,21 @@ export type AccessChange =
   | { readonly type: "person"; readonly webId: string; readonly view: boolean }
   | { readonly type: "link"; readonly view: boolean };
 
-/** The changes that give the files everyone who can already open the album. */
-export function existingAccess(state: SharingState): AccessChange[] {
-  return [
-    ...state.people
-      .filter(({ role }) => role !== "owner")
-      .map(({ webId }) => ({ type: "person" as const, webId, view: true })),
-    ...(state.general.mode === "link" ? [{ type: "link" as const, view: true }] : []),
-  ];
-}
-function hasAccess(state: SharingState, change: AccessChange): boolean {
+/** Someone who may now view the photos. */
+export type NewShare = { type: "person"; webId: string } | { type: "link" };
+function hasAccess(state: SharingState, change: NewShare): boolean {
   return change.type === "link"
     ? state.general.mode === "link"
     : state.people.some(({ webId }) => webId === change.webId);
 }
 /**
- * Repeats a change on each file, several at a time. A file that already matches is left alone,
+ * Repeats a new share on each file, several at a time. A file that already matches is left alone,
  * so a wider role given to it on purpose is never narrowed. Returns the files that could not be
  * changed; the others keep what they were given, and repeating the call finishes the rest.
  */
-export async function changeAccess(
+export async function giveAccess(
   files: readonly string[],
-  changes: readonly AccessChange[],
+  changes: readonly NewShare[],
   adapter: () => SharingAdapter,
   progress: (done: number) => void = () => {},
   concurrency = 6,
@@ -80,16 +97,9 @@ export async function changeAccess(
           const access = adapter();
           const state = await access.load(file, new AbortController().signal);
           for (const change of changes) {
-            if (hasAccess(state, change) === change.view) continue;
-            const options = change.view ? {} : { narrowOnly: true };
-            if (change.type === "person")
-              await access.setPerson(file, change.webId, change.view ? "viewer" : null, options);
-            else
-              await access.setGeneral(
-                file,
-                change.view ? { mode: "link", role: "viewer" } : { mode: "restricted" },
-                options,
-              );
+            if (hasAccess(state, change)) continue;
+            if (change.type === "person") await access.setPerson(file, change.webId, "viewer");
+            else await access.setGeneral(file, { mode: "link", role: "viewer" });
           }
         } catch {
           failed.push(file);
@@ -102,8 +112,8 @@ export async function changeAccess(
 }
 
 /**
- * Shares an album or a photo to view. The dialog waits only for the album's or the photo's own
- * document; `onChange` then repeats the change on the photos' files, however many there are.
+ * Shares an album or a photo to view. `follow` makes the change to the album's or the photo's own
+ * document and sees to the photos' files, however many there are.
  */
 export class PhotoSharingAdapter implements SharingAdapter {
   readonly supportsCommenter = false;
@@ -113,7 +123,7 @@ export class PhotoSharingAdapter implements SharingAdapter {
     private readonly access: SharingAdapter,
     /** What to call people whose access rules only hold an address. */
     private readonly names: () => Promise<ReadonlyMap<string, string>>,
-    private readonly onChange: (change: AccessChange) => void,
+    private readonly follow: (change: AccessChange, write: () => Promise<void>) => Promise<void>,
   ) {}
   private check(url: string) {
     if (url !== this.target) throw new ShareError("unsupported");
@@ -137,15 +147,17 @@ export class PhotoSharingAdapter implements SharingAdapter {
   ) {
     this.check(url);
     if (role !== null && role !== "viewer") throw new ShareError("unsupported");
-    await this.access.setPerson(url, webId, role, options);
-    this.onChange({ type: "person", webId, view: role !== null });
+    await this.follow({ type: "person", webId, view: role !== null }, () =>
+      this.access.setPerson(url, webId, role, options),
+    );
   }
   async setGeneral(url: string, general: SharingState["general"], options?: ShareWriteOptions) {
     this.check(url);
     if (general.mode === "link" && general.role !== "viewer") throw new ShareError("unsupported");
     if (general.mode !== "link" && general.mode !== "restricted")
       throw new ShareError("unsupported");
-    await this.access.setGeneral(url, general, options);
-    this.onChange({ type: "link", view: general.mode === "link" });
+    await this.follow({ type: "link", view: general.mode === "link" }, () =>
+      this.access.setGeneral(url, general, options),
+    );
   }
 }

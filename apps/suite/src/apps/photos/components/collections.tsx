@@ -13,6 +13,7 @@ import {
   IconButton,
   ToggleGroup,
   ToggleGroupItem,
+  toast,
 } from "@jeswr/suite-ui";
 import {
   Album,
@@ -31,9 +32,11 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { decodeRef, encodeRef } from "@/lib/refs";
 import { useRoutePathname } from "@/lib/route-params";
+import { AppHeading } from "@/shell/app-frame";
+import { sharedWith } from "../lib/data/access";
 import { changeMembers, type StoredAlbum } from "../lib/data/albums";
 import { collectionPhotos, countItems, dateRange } from "../lib/data/collections";
 import type { LibraryPhoto } from "../lib/data/library";
@@ -45,7 +48,7 @@ import { OnThisDay } from "./on-this-day";
 import { type Density, PhotoGrid, photoHref } from "./photo-grid";
 import { useRequestUpload } from "./photos-app";
 import { type SelectionAction, SelectionBar, useSelection } from "./selection";
-import { SharePhotos, type ShareTarget, useSharedCount } from "./share-photos";
+import { SharePhotos, type ShareTarget, sharedText, useSharedCount } from "./share-photos";
 import { SharedAlbumScreen } from "./shared-screens";
 
 const DENSITY = "photos-density";
@@ -133,6 +136,25 @@ export function PhotoCollection({
   const marked = new Set(state.favourites);
   const unmark = chosen.length > 0 && refs.every((ref) => marked.has(ref));
   const only = chosen.length === 1 ? chosen[0] : undefined;
+  /** The photo that takes the focus once the actions have gone. */
+  const [landing, setLanding] = useState<{ ref: string | undefined }>();
+  const heading = useRef<HTMLHeadingElement>(null);
+  const shown = useRef(photos);
+  shown.current = photos;
+  const first = photos.findIndex((photo) => selected.has(photo.ref));
+  const around = [
+    ...photos.slice(Math.max(0, first)),
+    ...photos.slice(0, Math.max(0, first)).reverse(),
+  ];
+  const finish = (ok: boolean) => {
+    if (!ok) return;
+    const left = new Set(shown.current.map(({ ref }) => ref));
+    setLanding({ ref: around.find(({ ref }) => left.has(ref))?.ref });
+    clear();
+  };
+  useEffect(() => {
+    if (landing && !landing.ref) heading.current?.focus();
+  }, [landing]);
   const bulk: SelectionAction[] = [
     ...(only && !only.readOnly
       ? [
@@ -155,7 +177,7 @@ export function PhotoCollection({
       label: unmark ? "Remove favourite" : "Favourite",
       icon: unmark ? <HeartOff size={18} /> : <Heart size={18} />,
       onSelect: () => {
-        void state.favourite(refs, !unmark).then((ok) => ok && clear());
+        void state.favourite(refs, !unmark).then(finish);
       },
     },
     ...(album
@@ -171,18 +193,18 @@ export function PhotoCollection({
                   (value) => changeMembers(value, refs, false),
                   "Removed from album",
                 )
-                .then((ok) => ok && clear());
+                .then(finish);
             },
           },
         ]
       : []),
     {
       id: "trash",
-      label: "Move to trash",
+      label: "Delete",
       icon: <Trash2 size={18} />,
       disabled: chosen.some((photo) => photo.readOnly),
       onSelect: () => {
-        void state.moveToTrash(chosen).then((ok) => ok && clear());
+        void state.moveToTrash(chosen).then(finish);
       },
     },
   ];
@@ -190,7 +212,9 @@ export function PhotoCollection({
     <div className="pho-page" data-selecting={selecting}>
       <header className="pho-page-header">
         <div className="pho-header-text">
-          <h1>{title}</h1>
+          <AppHeading ref={heading} tabIndex={-1}>
+            {title}
+          </AppHeading>
           {meta}
         </div>
         <div className="pho-header-actions">
@@ -224,6 +248,7 @@ export function PhotoCollection({
             onSelection={setSelected}
             album={album}
             density={density}
+            landing={landing}
           />
         ) : (
           empty
@@ -298,7 +323,7 @@ function AlbumRoute({ pathname }: { pathname: string }) {
   const album = state.albums.find((item) => item.url === url);
   if (album) return <AlbumPage album={album} from={pathname} />;
   if (url && isSharedLink(url, "albums", state.session.storageUrl))
-    return <SharedAlbumScreen url={url} />;
+    return <SharedAlbumScreen key={url} url={url} />;
   return (
     <div className="pho-page">
       <LibraryState>
@@ -330,6 +355,31 @@ function AlbumPage({ album, from }: { album: StoredAlbum; from: string }) {
   const range = dateRange(photos);
   const shared = useSharedCount(album.url, dialog === "share");
   const first = photos[0];
+  /** Who loses access when a shared album goes, which can't be undone; a private one just goes. */
+  const [losing, setLosing] = useState<string>();
+  async function remove(undo: boolean) {
+    const ok = await state.removeAlbum(album);
+    if (ok) {
+      toast(`Deleted “${album.name}”`, {
+        duration: 10_000,
+        ...(undo
+          ? { action: { label: "Undo", onClick: () => void state.restoreAlbum(album) } }
+          : {}),
+      });
+      router.push("/photos/albums");
+    }
+    return ok;
+  }
+  async function askOrDelete() {
+    try {
+      const text = sharedText(await sharedWith(state.session, album.url));
+      setLosing(text);
+      if (text) setDialog("delete");
+      else await remove(true);
+    } catch {
+      toast.error("Couldn't check who this album is shared with, so it wasn't deleted. Try again.");
+    }
+  }
   return (
     <>
       <PhotoCollection
@@ -374,7 +424,7 @@ function AlbumPage({ album, from }: { album: StoredAlbum; from: string }) {
                 <DropdownMenuItem onSelect={() => setDialog("details")}>
                   Edit name and description
                 </DropdownMenuItem>
-                <DropdownMenuItem onSelect={() => setDialog("delete")}>
+                <DropdownMenuItem onSelect={() => void askOrDelete()}>
                   Delete album
                 </DropdownMenuItem>
                 {photos.length > 1 && (
@@ -408,13 +458,9 @@ function AlbumPage({ album, from }: { album: StoredAlbum; from: string }) {
         open={dialog === "delete"}
         onClose={close}
         title={`Delete “${album.name}”?`}
-        description="Your photos stay in your library."
+        description={`${losing}. They lose the album and its photos, unless a photo is also in another album you share with them. Your photos stay in your library.`}
         action="Delete album"
-        onConfirm={async () => {
-          const ok = await state.removeAlbum(album);
-          if (ok) router.push("/photos/albums");
-          return ok;
-        }}
+        onConfirm={() => remove(false)}
       />
     </>
   );

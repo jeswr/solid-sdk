@@ -113,7 +113,7 @@ it("gives incomplete trash moves their own Resume action and excludes them from 
   state.usePhotos.mockReturnValue({ ...snapshot, resume, restore, trash: [recovery] });
   const view = await mount(h(TrashScreen));
   const card = view.host.querySelector(".pho-trash-card") as HTMLElement;
-  expect(card.textContent).toContain("Partly moved");
+  expect(card.textContent).toContain("Partly deleted");
   expect(card.textContent).not.toContain("Restore");
   expect(card.textContent).not.toContain("Delete forever");
   expect(getByRole(view.host, "button", { name: "Empty trash" }).hasAttribute("disabled")).toBe(

@@ -12,12 +12,12 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
 import type { PodSession } from "@/lib/session/pod-session";
-import { groupDirectory } from "../../../shell/groups/client";
 import { browserEncoder, LocationStripError } from "../lib/browser/encoder";
-import { mediaCache } from "../lib/browser/media-cache";
-import { shareAddedPhotos } from "../lib/data/album-groups";
+import { clearMediaCaches, mediaCache } from "../lib/browser/media-cache";
+import { sharedWith } from "../lib/data/access";
 import {
   changeMembers,
   createAlbum,
@@ -26,7 +26,6 @@ import {
   type StoredAlbum,
 } from "../lib/data/albums";
 import { preferenceStore, setFavourites } from "../lib/data/favourites";
-import { extendGroups, removeGroup } from "../lib/data/group-access";
 import {
   changePhoto,
   createPhotoWriter,
@@ -34,7 +33,6 @@ import {
   listLibrary,
   type PhotoChanges,
 } from "../lib/data/library";
-import { type AccessChange, changeAccess, photoFiles } from "../lib/data/photo-access";
 import {
   destinationConfirmer,
   destinationGuard,
@@ -63,6 +61,7 @@ import { type UploadResult, uploadFiles } from "../lib/data/upload";
 import { quarterTurn } from "../lib/library/turn";
 import { type CaptureMetadata, PrivateDestinationError, thumbnailPlan } from "../lib/model";
 import { VideoLocationError } from "../lib/model/mp4";
+import { accessRunner } from "./access-runner";
 
 interface Snapshot {
   photos: LibraryPhoto[];
@@ -83,22 +82,9 @@ const empty: Snapshot = {
 };
 const Context = createContext<ReturnType<typeof usePhotosState> | null>(null);
 
-function accessFailed(sharing: boolean, retry: () => Promise<void>) {
-  toast.error(
-    sharing
-      ? "Some photos couldn't be shared. People with access may not see all of them yet."
-      : "Some photos are still open to people you removed.",
-    {
-      duration: Number.POSITIVE_INFINITY,
-      action: {
-        label: "Try again",
-        onClick: () => {
-          void retry();
-        },
-      },
-    },
-  );
-}
+const deletedMessage = (photos: readonly Pick<LibraryPhoto, "name">[]) =>
+  photos.length === 1 ? `Deleted “${photos[0]?.name}”` : `Deleted ${photos.length} photos`;
+
 function usePhotosState(session: PodSession) {
   // One upload per file: reuse a recent positive owner-only result instead of re-walking all
   // three containers for every file (Photos N12).
@@ -129,8 +115,12 @@ function usePhotosState(session: PodSession) {
   const [status, setStatus] = useState<"loading" | "ready" | "empty" | "error">("loading");
   const [saving, setSaving] = useState(false);
   const [announcement, announce] = useState("");
-  /** Photo files still being given the access that their album or photo already has. */
-  const [accessProgress, setAccessProgress] = useState<{ done: number; total: number }>();
+  /** Changes to who can open photos; they go on when this page closes. */
+  const access = useMemo(() => accessRunner(session), [session]);
+  useEffect(() => access.attach({ session, io }), [access, session, io]);
+  const accessProgress = useSyncExternalStore(access.subscribe, access.progress, access.progress);
+  /** Whether the library was read at least once. */
+  const loaded = useRef(false);
   const baseline = useRef(empty);
   const pending = useRef<{ id: number; patch: Patch }[]>([]);
   /** Takeout imports in progress; they refresh the library once, at their end. */
@@ -151,6 +141,7 @@ function usePhotosState(session: PodSession) {
     if (alive.current)
       setSnapshot(pending.current.reduce((value, item) => item.patch(value), baseline.current));
   }, []);
+  const refreshAgain = useRef<() => Promise<void>>(async () => {});
   const refresh = useCallback(async () => {
     if (pending.current.length) return;
     const request = ++generation.current;
@@ -170,16 +161,25 @@ function usePhotosState(session: PodSession) {
         warnings: library.failures.length + albums.failures.length + trash.failures.length,
         albumFailures: albums.failures,
       };
+      loaded.current = true;
       redraw();
       setStatus(library.items.length ? "ready" : "empty");
     } catch {
-      if (alive.current && request === generation.current) {
+      if (!alive.current || request !== generation.current) return;
+      // What was read before is still worth showing, and a photo may be open.
+      if (loaded.current)
+        toast.error("Couldn't refresh your photos. You're seeing them as they were.", {
+          id: "photos-refresh",
+          action: { label: "Try again", onClick: () => void refreshAgain.current() },
+        });
+      else {
         baseline.current = empty;
         redraw();
         setStatus("error");
       }
     }
   }, [io, preferences, redraw]);
+  refreshAgain.current = refresh;
   useEffect(() => {
     alive.current = true;
     let timer: ReturnType<typeof setTimeout>;
@@ -209,7 +209,8 @@ function usePhotosState(session: PodSession) {
       ++generation.current;
       clearTimeout(timer);
       unsubscribe();
-      mediaCache(session).clear();
+      // Other people's pictures too: none outlives the visit, nor the account's sign-out.
+      clearMediaCaches();
     };
   }, [session, io, refresh]);
   const run = useCallback(
@@ -248,120 +249,6 @@ function usePhotosState(session: PodSession) {
     },
     [redraw, refresh],
   );
-  const accessQueue = useRef<Promise<unknown>>(Promise.resolve());
-  /** Runs one long change of access at a time and shows how far it is. */
-  const trackAccess = useCallback(
-    <T,>(total: number, work: (progress: (done: number) => void) => Promise<T>): Promise<T> => {
-      const next = accessQueue.current.then(async () => {
-        const show = (value?: { done: number; total: number }) => {
-          if (alive.current) setAccessProgress(value);
-        };
-        show({ done: 0, total });
-        try {
-          return await work((done) => show({ done, total }));
-        } finally {
-          show();
-        }
-      });
-      accessQueue.current = next.catch(() => {});
-      return next;
-    },
-    [],
-  );
-  /**
-   * Repeats a change of access on the files of some photos, after the album or photo itself was
-   * changed. It runs on when the dialog closes; what fails is offered again.
-   */
-  const changePhotoAccess = useCallback(
-    async (files: readonly string[], changes: readonly AccessChange[]) => {
-      if (!files.length || !changes.length) return;
-      const failed = await trackAccess(files.length, async (progress) => {
-        const { VerifiedWacSharingAdapter } = await import(
-          "../../../shell/share/verified-wac-adapter"
-        );
-        return changeAccess(files, changes, () => new VerifiedWacSharingAdapter(session), progress);
-      }).catch(() => [...files]);
-      if (failed.length && alive.current)
-        accessFailed(
-          changes.some(({ view }) => view),
-          () => changePhotoAccess(failed, changes),
-        );
-    },
-    [session, trackAccess],
-  );
-  /** The same for a group that was added to, or removed from, an album or photo. */
-  const changeGroupAccess = useCallback(
-    async (target: string, files: readonly string[], removed: ReadonlyMap<string, Set<string>>) => {
-      const added = await trackAccess(files.length, (progress) =>
-        extendGroups(session, io.root, target, files, progress),
-      ).then(
-        () => true,
-        () => false,
-      );
-      if (!added && alive.current)
-        accessFailed(true, () => changeGroupAccess(target, files, new Map()));
-      for (const [group, keep] of removed) {
-        const open = files.filter((file) => !keep.has(file));
-        const failed = await trackAccess(open.length, (progress) =>
-          removeGroup(session, group, open, progress),
-        );
-        if (failed.length && alive.current)
-          accessFailed(false, () => changeGroupAccess(target, failed, new Map([[group, keep]])));
-      }
-    },
-    [session, io, trackAccess],
-  );
-  useEffect(() => {
-    if (!accessProgress) return;
-    // Leaving now would share or unshare only some of the photos.
-    const warn = (event: BeforeUnloadEvent) => event.preventDefault();
-    window.addEventListener("beforeunload", warn);
-    return () => window.removeEventListener("beforeunload", warn);
-  }, [accessProgress]);
-  /** The people who can already open an album can also open the photos added to it. */
-  const shareWithAlbumPeople = useCallback(
-    async (album: string, refs: readonly string[]) => {
-      const [{ WacSharingAdapter }, { existingAccess }] = await Promise.all([
-        import("../../../shell/share/wac-adapter"),
-        import("../lib/data/photo-access"),
-      ]);
-      let changes: AccessChange[];
-      try {
-        const access = await new WacSharingAdapter(session).load(
-          album,
-          new AbortController().signal,
-        );
-        changes = existingAccess(access);
-      } catch {
-        return; // An album without its own access rules is not shared.
-      }
-      const added = new Set(refs);
-      const files = baseline.current.photos
-        .filter(({ ref }) => added.has(ref))
-        .flatMap((photo) => photoFiles(io.root, photo.url, photo));
-      await changePhotoAccess(files, changes);
-    },
-    [session, io, changePhotoAccess],
-  );
-  /** Groups the album is shared with get Viewer access to the photos added to it. */
-  const shareWithAlbumGroups = useCallback(
-    async (album: string, refs: string[]) => {
-      let directory: Awaited<ReturnType<typeof groupDirectory>>;
-      try {
-        directory = await groupDirectory(session);
-      } catch {
-        return; // Group sharing is WAC-only; elsewhere no group can hold the album.
-      }
-      try {
-        await shareAddedPhotos(directory, io, album, refs);
-      } catch {
-        toast.warning(
-          "Photos added. Groups sharing this album may not see them yet; add them again to retry.",
-        );
-      }
-    },
-    [session, io],
-  );
   const editAlbum = useCallback(
     (url: string, transform: (album: StoredAlbum) => StoredAlbum, message = "Album saved") => {
       const patch: Patch = (state) => ({
@@ -372,15 +259,27 @@ function usePhotosState(session: PodSession) {
         // Only refs THIS edit's transform added: members someone else (e.g. a group Editor)
         // wrote to the album in the meantime must never be extended to the album's groups.
         let added: string[] = [];
-        const saved = await writeAlbum.edit(url, (fresh) => {
-          const changed = transform(fresh);
-          added = changed.members.filter((member) => !fresh.members.includes(member));
-          return changed;
-        });
-        if (added.length) {
-          await shareWithAlbumGroups(url, added);
-          void shareWithAlbumPeople(url, added);
+        // Photos taken out are closed to the album's people. Who they are is read first: if it
+        // can't be, the photos stay in the album rather than open to people it no longer shows.
+        const shown = baseline.current.albums.find((album) => album.url === url);
+        const kept = new Set(shown && transform(shown).members);
+        const leaving = shown?.members.filter((member) => !kept.has(member)) ?? [];
+        const who = leaving.length ? await sharedWith(session, url) : [];
+        const closing = who.length
+          ? access.prepare({ op: "close", target: url, refs: leaving, who })
+          : undefined;
+        let saved: StoredAlbum;
+        try {
+          saved = await writeAlbum.edit(url, (fresh) => {
+            const changed = transform(fresh);
+            added = changed.members.filter((member) => !fresh.members.includes(member));
+            return changed;
+          });
+        } finally {
+          void closing?.run();
         }
+        // The people and groups who can open the album can open the photos added to it.
+        if (added.length) void access.add({ op: "open", target: url, refs: added });
         announce(message);
         return (state) => ({
           ...state,
@@ -388,7 +287,7 @@ function usePhotosState(session: PodSession) {
         });
       });
     },
-    [writeAlbum, run, shareWithAlbumGroups, shareWithAlbumPeople],
+    [writeAlbum, run, access, session],
   );
   /** Resolves with the new album's address, or undefined when it wasn't saved. */
   const newAlbum = useCallback(
@@ -420,11 +319,33 @@ function usePhotosState(session: PodSession) {
         albums: s.albums.filter((value) => value.url !== album.url),
       });
       return run(patch, async () => {
-        await writeAlbum.remove(album);
+        const who = await sharedWith(session, album.url);
+        const closing = who.length
+          ? access.prepare({ op: "close", target: album.url, refs: album.members, who })
+          : undefined;
+        try {
+          await writeAlbum.remove(album);
+        } finally {
+          void closing?.run();
+        }
         return patch;
       });
     },
-    [writeAlbum, run],
+    [writeAlbum, run, access, session],
+  );
+  /** Undoes the deletion of an album. Who it was shared with is not brought back. */
+  const restoreAlbum = useCallback(
+    (album: StoredAlbum) => {
+      const { url, etag: _, ...rest } = album;
+      const patch =
+        (etag: string | null): Patch =>
+        (s) => ({ ...s, albums: [...s.albums, { ...album, etag }] });
+      return run(patch(null), async () => {
+        await io.ensureContainers(["", "albums/"]);
+        return patch((await io.saveAlbum(url, rest, { create: true })).etag);
+      });
+    },
+    [io, run],
   );
   const favourite = useCallback(
     (refs: string[], enabled: boolean) => {
@@ -449,15 +370,23 @@ function usePhotosState(session: PodSession) {
         trash: s.trash.filter((item) => !urls.includes(item.url)),
       });
       return run(patch, async () => {
-        for (const url of urls) {
-          const outcome = await restorePhoto(io, url);
-          if (!outcome.ok) throw outcome.error;
+        // A photo comes back only once its files are private again, so none is shared unsaid.
+        await access.idle();
+        const refs: string[] = [];
+        try {
+          for (const url of urls) {
+            const outcome = await restorePhoto(io, url);
+            if (!outcome.ok) throw outcome.error;
+            refs.push(`${outcome.value}#it`);
+          }
+        } finally {
+          if (refs.length) void access.add({ op: "unseal", refs });
         }
         announce(`${urls.length} photo${urls.length === 1 ? "" : "s"} restored`);
         return patch;
       });
     },
-    [io, run],
+    [io, run, access],
   );
   const moveToTrash = useCallback(
     (photos: LibraryPhoto[]) => {
@@ -471,6 +400,10 @@ function usePhotosState(session: PodSession) {
         const urls: string[] = [];
         const moved = new Set<string>();
         const failures: unknown[] = [];
+        const sealing = access.prepare({
+          op: "seal",
+          refs: photos.filter(({ readOnly }) => !readOnly).map(({ ref }) => ref),
+        });
         for (const photo of photos) {
           if (photo.readOnly) {
             failures.push(new Error("Imported photos are read-only"));
@@ -506,10 +439,13 @@ function usePhotosState(session: PodSession) {
           urls.push(outcome.value);
           moved.add(photo.ref);
         }
+        // Nobody else may open a deleted photo. One that wasn't moved is left as it was.
+        if (urls.length) void sealing.run();
+        else sealing.cancel();
         complete = failures.length === 0;
         if (failures.length)
           toast.error(
-            `${failures.length} photo${failures.length === 1 ? "" : "s"} couldn't be moved to trash. ${
+            `${failures.length} photo${failures.length === 1 ? "" : "s"} couldn't be deleted. ${
               failures.some((error) => statusOf(error) === 412)
                 ? "An item changed elsewhere. Your photos have been refreshed."
                 : "Please try again."
@@ -517,9 +453,7 @@ function usePhotosState(session: PodSession) {
           );
         if (urls.length)
           toast(
-            complete
-              ? "Moved to trash"
-              : `Moved ${urls.length} of ${photos.length} photos to trash`,
+            complete ? deletedMessage(photos) : `Deleted ${urls.length} of ${photos.length} photos`,
             {
               duration: 10000,
               action: {
@@ -531,7 +465,7 @@ function usePhotosState(session: PodSession) {
         return (s) => ({ ...s, photos: s.photos.filter((photo) => !moved.has(photo.ref)) });
       }).then((ok) => ok && complete);
     },
-    [io, run, session.webId, restore],
+    [io, run, access, session.webId, restore],
   );
   const purge = useCallback(
     (urls?: string[]) => {
@@ -542,6 +476,9 @@ function usePhotosState(session: PodSession) {
         ),
       });
       return run(patch, async () => {
+        const gone = baseline.current.trash
+          .filter((item) => !urls || urls.includes(item.url))
+          .map(({ record }) => `${record.originalUrl}#it`);
         if (!urls) {
           const result = await emptyTrash(io);
           if (result.failures.length) throw result.failures[0]?.error;
@@ -550,30 +487,41 @@ function usePhotosState(session: PodSession) {
             const result = await purgePhoto(io, url);
             if (!result.ok) throw result.error;
           }
+        access.dropSealed(gone);
         announce("Photos permanently deleted");
         return patch;
       });
     },
-    [io, run],
+    [io, run, access],
   );
   const resume = useCallback(
     (urls: string[]) =>
       run(
         (s) => s,
         async () => {
-          for (const url of urls) {
-            const outcome = await resumeTrash(io, url);
-            if (!outcome.ok) throw outcome.error;
+          const moved = baseline.current.trash.filter((item) => urls.includes(item.url));
+          const sealing = access.prepare({
+            op: "seal",
+            refs: moved.map(({ record }) => `${record.originalUrl}#it`),
+          });
+          try {
+            for (const url of urls) {
+              const outcome = await resumeTrash(io, url);
+              if (!outcome.ok) throw outcome.error;
+            }
+          } finally {
+            void sealing.run();
           }
-          announce("Move to trash completed");
-          toast("Moved to trash", {
+          const message = deletedMessage(moved.map(({ photo }) => photo));
+          announce(message);
+          toast(message, {
             duration: 10000,
             action: { label: "Undo", onClick: () => restore(urls) },
           });
           return (s) => s;
         },
       ),
-    [io, run, restore],
+    [io, run, access, restore],
   );
   /** Save a caption, keywords or details; the photo's own file never changes. */
   const editPhoto = useCallback(
@@ -807,7 +755,7 @@ function usePhotosState(session: PodSession) {
     // can be cancelled; active files finish and remain visible in the library.
     const item = uploads.find((value) => value.id === id);
     if (item?.status === "uploading") {
-      toast("This photo is already saving. You can move it to trash after upload.");
+      toast("This photo is already saving. You can delete it after the upload.");
       return;
     }
     cancelled.current.add(id);
@@ -836,6 +784,7 @@ function usePhotosState(session: PodSession) {
     newAlbum,
     editAlbum,
     removeAlbum,
+    restoreAlbum,
     favourite,
     moveToTrash,
     restore,
@@ -843,8 +792,7 @@ function usePhotosState(session: PodSession) {
     purge,
     editPhoto,
     rotate,
-    changePhotoAccess,
-    changeGroupAccess,
+    access,
     accessProgress,
     uploads,
     upload,

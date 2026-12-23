@@ -21,7 +21,12 @@ import { scenes } from "./photos-scenes";
 /** These tests exercise storage, not owner-only policy: every destination passes. */
 const ownerOnly = async () => true;
 
-const messages = vi.hoisted(() => ({ error: vi.fn(), warning: vi.fn(), success: vi.fn() }));
+const messages = vi.hoisted(() => ({
+  error: vi.fn(),
+  warning: vi.fn(),
+  success: vi.fn(),
+  dismiss: vi.fn(),
+}));
 vi.mock("@jeswr/suite-ui", () => ({ toast: Object.assign(vi.fn(), messages) }));
 const NOW = "2026-11-01T12:00:00Z";
 const bob = "https://bob.example.org/#me";
@@ -120,13 +125,13 @@ it("lets Family members read a photo added to the Family album after setup", asy
   });
   await act(async () => {
     expect(await photos.editAlbum(album, (value) => changeMembers(value, [ref], true))).toBe(true);
+    await photos.access.idle();
   });
   // The member can now read the photo's document, original and thumbnail through the group.
   for (const url of backing)
     expect(await groupGrant(pod.fetch, url)).toEqual([
       expect.objectContaining({ agent: { type: "group", id: group.id }, role: "viewer" }),
     ]);
-  expect(messages.warning).not.toHaveBeenCalled();
   expect(messages.error).not.toHaveBeenCalled();
 });
 
@@ -179,8 +184,12 @@ it("warns, keeping the album edit, when the album's groups cannot be extended", 
   });
   await act(async () => {
     expect(await photos.editAlbum(album, (value) => changeMembers(value, [ref], true))).toBe(true);
+    await photos.access.idle();
   });
-  expect(messages.warning).toHaveBeenCalledWith(expect.stringContaining("may not see them yet"));
+  expect(messages.error).toHaveBeenCalledWith(
+    expect.stringContaining("may not see all of them yet"),
+    expect.anything(),
+  );
 });
 
 it("never extends a member someone else added to the album between load and save", async () => {
@@ -208,6 +217,7 @@ it("never extends a member someone else added to the album between load and save
     expect(await photos.editAlbum(album, (value) => changeMembers(value, [chosen], true))).toBe(
       true,
     );
+    await photos.access.idle();
   });
   const files = (ref: string) => {
     const id = (ref.split("/").at(-1) as string).replace(".ttl#it", "");

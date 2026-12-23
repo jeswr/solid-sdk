@@ -98,7 +98,7 @@ export function LightboxScreen() {
       <OwnPhoto photo={photo} photos={collection} from={from} play={search.get("play") === "1"} />
     );
   if (ref && isSharedLink(ref, "items", state.session.storageUrl))
-    return <SharedPhotoScreen url={documentOf(ref)} />;
+    return <SharedPhotoScreen key={documentOf(ref)} url={documentOf(ref)} />;
   return (
     <div className="pho-page">
       <LibraryState>
@@ -181,15 +181,14 @@ function OwnPhoto({
           )}
           {!photo.readOnly && (
             <IconButton
-              label="Move to trash"
+              label="Delete"
               variant="ghost"
               onClick={() => {
                 const at = photos.findIndex(({ ref }) => ref === photo.ref);
                 const beside = photos[at + 1] ?? photos[at - 1];
-                void state.moveToTrash([photo]).then((ok) => {
-                  if (ok && !beside) close();
-                });
+                void state.moveToTrash([photo]);
                 if (beside) navigate(beside);
+                else close();
               }}
             >
               <Trash2 size={20} />

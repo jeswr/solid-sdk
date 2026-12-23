@@ -48,8 +48,9 @@ export function PhotoSlide({
   const ready = useRef(onReady);
   ready.current = onReady;
   useEffect(() => {
-    if (active && settled && full.url) ready.current?.();
-  }, [active, settled, full.url]);
+    // A photo that can't be loaded is as ready as it gets: a slideshow goes on after it.
+    if (active && settled && (full.url || failed)) ready.current?.();
+  }, [active, settled, full.url, failed]);
   const style: CSSProperties = {
     transform: `translate(${view.x}px, ${view.y}px) scale(${view.zoom})`,
   };

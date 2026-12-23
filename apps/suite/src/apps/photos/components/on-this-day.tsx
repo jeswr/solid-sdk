@@ -7,6 +7,7 @@ import type { LibraryPhoto } from "../lib/data/library";
 import { onThisDay } from "../lib/library/dates";
 import { photoHref } from "./photo-grid";
 import { PhotoImage } from "./photo-image";
+import { scrollerOf } from "./use-viewport";
 
 /** Photos taken on today's date in earlier years. */
 export function OnThisDay({ photos }: { photos: readonly LibraryPhoto[] }) {
@@ -24,7 +25,10 @@ export function OnThisDay({ photos }: { photos: readonly LibraryPhoto[] }) {
               <Link
                 href={photoHref(cover.ref, "/photos")}
                 aria-label={`${when}: ${cover.name}${items.length > 1 ? ` and ${items.length - 1} more` : ""}`}
-                onClick={() => photoOpened("/photos", cover.ref, 0)}
+                data-memory={cover.ref}
+                onClick={(event) =>
+                  photoOpened("/photos", cover.ref, scrollerOf(event.currentTarget).scrollTop, true)
+                }
               >
                 <PhotoImage
                   url={

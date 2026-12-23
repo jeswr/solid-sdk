@@ -1,19 +1,17 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import type { SharingPerson } from "@jeswr/suite-ui";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { encodeRef } from "@/lib/refs";
 import type { PodSession } from "@/lib/session/pod-session";
-import {
-  ShareDialog,
-  type SharingState,
-  WacSharingAdapter,
-  wacShareCapabilities,
-} from "@/shell/share";
+import { ShareDialog, wacShareCapabilities } from "@/shell/share";
+import { ShareError } from "@/shell/share/types";
 import { VerifiedWacSharingAdapter } from "@/shell/share/verified-wac-adapter";
+import { has, type Principal, sharedWith, union } from "../lib/data/access";
+import { sharingAlbums } from "../lib/data/access-jobs";
 import type { StoredAlbum } from "../lib/data/albums";
 import type { LibraryPhoto } from "../lib/data/library";
-import { type AccessChange, PhotoSharingAdapter, photoFiles } from "../lib/data/photo-access";
+import { type AccessChange, PhotoSharingAdapter } from "../lib/data/photo-access";
 import { usePhotos } from "../state/photos-context";
 
 export type ShareTarget =
@@ -62,22 +60,22 @@ export function useSharedCount(url: string, changing: boolean): string | undefin
   const [text, setText] = useState<string>();
   useEffect(() => {
     if (changing) return;
-    const controller = new AbortController();
+    let live = true;
     setText(undefined);
-    new WacSharingAdapter(session).load(url, controller.signal).then(
-      (state) => !controller.signal.aborted && setText(sharedText(state)),
-      () => {
-        /* An album without its own access rules is private. */
-      },
+    sharedWith(session, url).then(
+      (who) => live && setText(sharedText(who)),
+      () => live && setText("Couldn't check who can open this"),
     );
-    return () => controller.abort();
+    return () => {
+      live = false;
+    };
   }, [session, url, changing]);
   return text;
 }
-export function sharedText(state: SharingState): string | undefined {
-  if (state.general.mode === "link") return "Anyone with the link";
-  const people = state.people.filter(({ role }) => role !== "owner").length;
-  const groups = state.groups?.length ?? 0;
+export function sharedText(who: readonly Principal[]): string | undefined {
+  if (who.some(({ type }) => type === "public")) return "Anyone with the link";
+  const groups = who.filter(({ type }) => type === "group").length;
+  const people = who.length - groups;
   const parts = [
     people && `${people} ${people === 1 ? "person" : "people"}`,
     groups && `${groups} group${groups === 1 ? "" : "s"}`,
@@ -94,55 +92,150 @@ export function SharePhotos({
 }) {
   return target ? <Dialog target={target} onClose={onClose} /> : null;
 }
+/** A reason not to report that access was removed; the dialog shows it as it is. */
+class NotRemovedError extends ShareError {
+  constructor(message: string) {
+    super("unsupported");
+    this.message = message;
+  }
+}
+/** How long the dialog waits for the photos' files before it says that they are still going. */
+const FILES_WAIT_MS = 10_000;
+
+const asPrincipal = (change: AccessChange): Principal =>
+  change.type === "link" ? { type: "public" } : { type: "webid", id: change.webId };
+
+/**
+ * A photo in a shared album can't be closed by itself: the album would still show it. Refuses
+ * before anything changes, and names the album.
+ */
+export async function refuseIfInSharedAlbum(
+  context: Parameters<typeof sharingAlbums>[0],
+  ref: string,
+  who: Principal,
+): Promise<void> {
+  let through: string[];
+  try {
+    const albums = await sharingAlbums(context, (members) => members.includes(ref), [who]);
+    through = albums.filter((album) => has(album.who, who)).map(({ name }) => `“${name}”`);
+  } catch {
+    throw new NotRemovedError(
+      "Photos couldn't check which shared albums this is in, so nothing was changed. Try again.",
+    );
+  }
+  if (!through.length) return;
+  const names = new Intl.ListFormat(undefined).format(through);
+  throw new NotRemovedError(
+    who.type === "public"
+      ? `Anyone with the link to ${names} can open this photo too. Stop sharing the album by link, or take the photo out of it.`
+      : `They can still open this photo in ${names}, which is shared with them. Remove them from the album, or take the photo out of it.`,
+  );
+}
 function Dialog({ target, onClose }: { target: ShareTarget; onClose: () => void }) {
-  const state = usePhotos();
-  const { session, io, changePhotoAccess, changeGroupAccess } = state;
+  const { session, io, access } = usePhotos();
   const { contacts, names } = useContacts(session);
   const album = target.kind === "album" ? target.album : undefined;
   const url = target.kind === "album" ? target.album.url : target.photo.url;
-  const latest = useRef({ photos: state.photos, albums: state.albums });
-  latest.current = { photos: state.photos, albums: state.albums };
-  /** The files behind what is shared, as they are now. */
-  const filesOf = useMemo(
-    () => () => {
-      const { photos, albums } = latest.current;
-      const members = new Set(albums.find((item) => item.url === url)?.members);
-      return photos
-        .filter((photo) => members.has(photo.ref) || photo.url === url)
-        .flatMap((photo) => photoFiles(io.root, photo.url, photo));
-    },
-    [io, url],
+  const refs = useRef<readonly string[]>([]);
+  refs.current = target.kind === "album" ? target.album.members : [target.photo.ref];
+  const single = target.kind === "photo";
+  const adapter = useMemo(
+    () =>
+      new PhotoSharingAdapter(
+        url,
+        new VerifiedWacSharingAdapter(session),
+        names,
+        async (change, write) => {
+          const who = asPrincipal(change);
+          if (change.view) {
+            const opening = access.prepare({
+              op: "open",
+              target: url,
+              refs: refs.current,
+              who: [who],
+            });
+            await write().finally(() => void opening.run());
+            return;
+          }
+          if (single) await refuseIfInSharedAlbum({ session, io }, refs.current[0] as string, who);
+          const closing = access.prepare({
+            op: "close",
+            target: url,
+            refs: refs.current,
+            who: [who],
+          });
+          // Also after a failure: the write may have gone through although its answer was lost.
+          await write().catch((error: unknown) => {
+            void closing.run();
+            throw error;
+          });
+          const result = await Promise.race([
+            closing.run(),
+            new Promise<"going">((resolve) => setTimeout(resolve, FILES_WAIT_MS, "going")),
+          ]);
+          if (result === "going")
+            throw new NotRemovedError(
+              "The album is closed to them, and its photos are still being closed. You can close this window: Photos tells you if something fails.",
+            );
+          if (!result || result.failed)
+            throw new NotRemovedError(
+              `They can't open ${single ? "this photo's details" : "the album"} any more, but ${
+                single ? "the photo itself" : "some of its photos"
+              } may still be open to them. Use “Try again” in the message on the page.`,
+            );
+        },
+      ),
+    [session, url, single, io, access, names],
   );
-  const adapter = useMemo(() => {
-    const access = new VerifiedWacSharingAdapter(session);
-    return new PhotoSharingAdapter(url, access, names, (change) => {
-      void (async () => {
-        const files = filesOf();
-        const keep = change.view
-          ? new Set<string>()
-          : await stillShared(session, url, change, latest.current, io.root);
-        // The photo's own document was changed by the dialog.
-        await changePhotoAccess(
-          files.filter((file) => file !== url && !keep.has(file)),
-          [change],
-        );
-      })();
-    });
-  }, [session, url, filesOf, changePhotoAccess, io, names]);
   const count = album
     ? new Set(album.members).size - album.members.filter((ref) => !ref.startsWith(io.root)).length
     : 1;
   const elsewhere = album ? album.members.length - count : 0;
-  /** The groups with access when the dialog opened or last saved, to see which one was removed. */
-  const groups = useRef<Promise<ReadonlySet<string>>>(undefined);
+  /**
+   * The groups with access before a change, kept as an unfinished change of their photos: the
+   * dialog removes a group by itself, and says so only afterwards. Until they are known, groups
+   * can't be changed here.
+   */
+  const [groups, setGroups] = useState<"reading" | "known" | "unknown">("reading");
+  const closing = useRef<ReturnType<typeof access.prepare>>(undefined);
+  const before = useRef<Principal[]>([]);
+  const live = useRef(true);
+  const watchGroups = useCallback(async () => {
+    try {
+      const held = (await sharedWith(session, url)).filter(({ type }) => type === "group");
+      if (!live.current) return;
+      // One that was just removed stays in the list: its photos are only checked once more.
+      before.current = union(before.current, held);
+      closing.current?.cancel();
+      closing.current = before.current.length
+        ? access.prepare(
+            { op: "close", target: url, refs: refs.current, who: before.current },
+            true,
+          )
+        : undefined;
+      setGroups("known");
+    } catch {
+      if (live.current) setGroups("unknown");
+    }
+  }, [session, url, access]);
   useEffect(() => {
-    groups.current ??= groupsOf(session, url);
-  }, [session, url]);
+    live.current = true;
+    void watchGroups();
+    return () => {
+      live.current = false;
+      // The page went away with the dialog open: a removal may have been under way.
+      void closing.current?.run();
+      closing.current = undefined;
+    };
+  }, [watchGroups]);
   return (
     <ShareDialog
       open
       onOpenChange={(open) => {
-        if (!open) onClose();
+        if (open) return;
+        closing.current?.cancel();
+        closing.current = undefined;
+        onClose();
       }}
       url={url}
       name={target.kind === "album" ? target.album.name : target.photo.name}
@@ -158,24 +251,15 @@ function Dialog({ target, onClose }: { target: ShareTarget; onClose: () => void 
         ).href
       }
       {...(contacts ? { contacts } : {})}
-      groupSession={session}
+      groupSession={groups === "known" ? session : undefined}
       onSaved={({ change }) => {
         if (change !== "group") return;
-        const files = filesOf().filter((file) => file !== url);
-        const before = groups.current;
-        const after = groupsOf(session, url);
-        groups.current = after;
-        void (async () => {
-          const held = await after;
-          const removed = new Map<string, Set<string>>();
-          for (const id of (await before) ?? [])
-            if (!held.has(id))
-              removed.set(
-                id,
-                await stillShared(session, url, { type: "group", id }, latest.current, io.root),
-              );
-          await changeGroupAccess(url, files, removed);
-        })();
+        if (closing.current) void closing.current.run();
+        else if (before.current.length)
+          void access.add({ op: "close", target: url, refs: refs.current, who: before.current });
+        closing.current = undefined;
+        void access.add({ op: "open", target: url, refs: refs.current, groups: true });
+        void watchGroups();
       }}
       notice={
         <ul className="pho-share-notice">
@@ -193,7 +277,8 @@ function Dialog({ target, onClose }: { target: ShareTarget; onClose: () => void 
                 </li>
               )}
               <li>
-                Removing a photo from the album doesn't stop people who have it from opening it.
+                Take a photo out of the album, or delete it, to close it to them. They may have kept
+                a copy.
               </li>
             </>
           ) : (
@@ -203,6 +288,12 @@ function Dialog({ target, onClose }: { target: ShareTarget; onClose: () => void 
               size, with any location it holds.
             </li>
           )}
+          {groups === "unknown" && (
+            <li>
+              Photos couldn't check which groups can open this, so groups can't be changed now.
+              Close this window and open it again to retry.
+            </li>
+          )}
           <li>
             Send people the link: they aren't told. It opens in Solid Suite. Groups get a message.
           </li>
@@ -210,46 +301,4 @@ function Dialog({ target, onClose }: { target: ShareTarget; onClose: () => void 
       }
     />
   );
-}
-async function groupsOf(session: PodSession, url: string): Promise<ReadonlySet<string>> {
-  try {
-    const state = await new WacSharingAdapter(session).load(url, new AbortController().signal);
-    return new Set(state.groups);
-  } catch {
-    return new Set();
-  }
-}
-/** Files that the same person can still open through another album. */
-async function stillShared(
-  session: PodSession,
-  url: string,
-  change: AccessChange | { type: "group"; id: string },
-  { photos, albums }: { photos: readonly LibraryPhoto[]; albums: readonly StoredAlbum[] },
-  root: string,
-): Promise<Set<string>> {
-  const removed = new Set(albums.find((album) => album.url === url)?.members);
-  const keep = new Set<string>();
-  for (const album of albums) {
-    if (album.url === url || !album.members.some((ref) => removed.has(ref))) continue;
-    try {
-      const state = await new WacSharingAdapter(session).load(
-        album.url,
-        new AbortController().signal,
-      );
-      const shared =
-        change.type === "link"
-          ? state.general.mode === "link"
-          : change.type === "group"
-            ? state.groups?.includes(change.id)
-            : state.people.some(({ webId }) => webId === change.webId);
-      if (!shared) continue;
-    } catch {
-      continue; // An album without its own access rules is not shared.
-    }
-    const members = new Set(album.members);
-    for (const photo of photos)
-      if (members.has(photo.ref))
-        for (const file of photoFiles(root, photo.url, photo)) keep.add(file);
-  }
-  return keep;
 }

@@ -1,9 +1,13 @@
 // AUTHORED-BY Claude Opus 5.6
 import { describe, expect, it, vi } from "vitest";
-import { createMediaCache } from "../src/apps/photos/lib/browser/media-cache";
 import {
-  changeAccess,
-  existingAccess,
+  clearMediaCaches,
+  createMediaCache,
+  mediaCache,
+} from "../src/apps/photos/lib/browser/media-cache";
+import {
+  giveAccess,
+  libraryFiles,
   PhotoSharingAdapter,
   photoFiles,
 } from "../src/apps/photos/lib/data/photo-access";
@@ -26,6 +30,18 @@ describe("the files that a share opens", () => {
         thumbnailUrl: `${ROOT}thumbs/one.webp`,
       }),
     ).toEqual([ITEM, `${ROOT}originals/one.webm`, `${ROOT}thumbs/one.webp`]);
+  });
+  it("are found by name, also for a photo whose document can't be read", () => {
+    const files = libraryFiles(ROOT, [
+      ITEM,
+      `${ROOT}originals/one.mov`,
+      `${ROOT}originals/one.svg`,
+      `${ROOT}originals/one-more.jpg`,
+      `${ROOT}thumbs/one.webp`,
+    ]);
+    expect(files(ITEM)).toEqual([ITEM, `${ROOT}originals/one.mov`, `${ROOT}thumbs/one.webp`]);
+    expect(files(`${ROOT}items/gone.ttl`)).toEqual([]);
+    expect(files(`${ROOT}albums/one.ttl`)).toEqual([]);
   });
   it("never include a file that the document only claims", () => {
     expect(
@@ -67,9 +83,9 @@ describe("repeating a share on the photos", () => {
       a: { people: [person(CAROL, "editor")], general: { mode: "restricted" } },
     } as never);
     const progress = vi.fn();
-    const failed = await changeAccess(
+    const failed = await giveAccess(
       ["a", "b"],
-      [{ type: "person", webId: CAROL, view: true }],
+      [{ type: "person", webId: CAROL }],
       () => adapter,
       progress,
     );
@@ -79,37 +95,33 @@ describe("repeating a share on the photos", () => {
   });
   it("reports what failed and finishes the rest", async () => {
     const { adapter, writes } = access({}, new Set(["b"]));
-    expect(
-      await changeAccess(["a", "b", "c"], [{ type: "link", view: true }], () => adapter),
-    ).toEqual(["b"]);
+    expect(await giveAccess(["a", "b", "c"], [{ type: "link" }], () => adapter)).toEqual(["b"]);
     expect(writes).toEqual(["a link", "c link"]);
   });
-  it("copies the album's people and link, but not its owner", () => {
-    expect(
-      existingAccess({
-        people: [person("https://me.example/#me", "owner"), person(CAROL, "editor")],
-        general: { mode: "link", role: "viewer" },
-      } as never),
-    ).toEqual([
-      { type: "person", webId: CAROL, view: true },
-      { type: "link", view: true },
-    ]);
-  });
-  it("changes the photos only after the album itself was changed", async () => {
+  it("hands over the change to an album's own rules, and nothing wider than viewing", async () => {
     const { adapter, writes } = access({});
-    const onChange = vi.fn();
-    const sharing = new PhotoSharingAdapter(ALBUM, adapter, async () => new Map(), onChange);
+    const changes: unknown[] = [];
+    const sharing = new PhotoSharingAdapter(
+      ALBUM,
+      adapter,
+      async () => new Map(),
+      async (change, write) => {
+        changes.push(change, writes.length);
+        await write();
+      },
+    );
     await sharing.setPerson(ALBUM, CAROL, "viewer");
-    expect(writes).toHaveLength(1);
-    expect(onChange).toHaveBeenCalledWith({ type: "person", webId: CAROL, view: true });
-    onChange.mockClear();
-    adapter.setPerson = async () => {
-      throw new Error("refused");
-    };
-    await expect(sharing.setPerson(ALBUM, CAROL, null)).rejects.toThrow("refused");
+    await sharing.setGeneral(ALBUM, { mode: "restricted" });
+    expect(changes).toEqual([
+      { type: "person", webId: CAROL, view: true },
+      0,
+      { type: "link", view: false },
+      1,
+    ]);
+    expect(writes).toHaveLength(2);
     await expect(sharing.setPerson(ALBUM, CAROL, "editor")).rejects.toThrow();
     await expect(sharing.setGeneral(ITEM, { mode: "restricted" })).rejects.toThrow();
-    expect(onChange).not.toHaveBeenCalled();
+    expect(changes).toHaveLength(4);
   });
 });
 
@@ -234,6 +246,39 @@ describe("pictures kept during a visit", () => {
     expect(revoke).toHaveBeenCalled();
     cache.clear();
     expect(cache.peek(a as string)).toBeUndefined();
+  });
+});
+
+describe("a picture from someone else", () => {
+  it.each([
+    ["image/svg+xml", false],
+    ["text/html", false],
+    ["image/jpeg; charset=binary", true],
+    ["image/heic", true],
+  ])("of type %s gets an address: %s", async (type, shown) => {
+    const create = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:one");
+    create.mockClear();
+    vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+    const source = {
+      fetch: async () => new Response("<svg/>", { headers: { "content-type": type } }),
+      storageUrl: ROOT,
+    };
+    const { ready } = mediaCache(source).use(`${ROOT}originals/one.jpg`);
+    await (shown
+      ? expect(ready).resolves.toMatchObject({ src: "blob:one" })
+      : expect(ready).rejects.toThrow());
+    expect(create).toHaveBeenCalledTimes(shown ? 1 : 0);
+  });
+  it("is freed with everything else when Photos closes", async () => {
+    vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:shared");
+    const revoke = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+    const source = {
+      fetch: async () => new Response("x", { headers: { "content-type": "image/png" } }),
+      storageUrl: ROOT,
+    };
+    await mediaCache(source).use(`${ROOT}originals/one.png`).ready;
+    clearMediaCaches();
+    expect(revoke).toHaveBeenCalledWith("blob:shared");
   });
 });
 

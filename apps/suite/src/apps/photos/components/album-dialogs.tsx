@@ -323,7 +323,7 @@ export function PickPhotosDialog({
           {others.length ? (
             <PhotoGrid
               photos={others}
-              from="/photos"
+              from="picker"
               selecting
               selected={picked}
               onSelection={setPicked}
