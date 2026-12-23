@@ -193,7 +193,12 @@ describe("Tasks sharing pending marker: narrowing and retries", () => {
     expect((await f.load()).pendingAccess).toBe(true);
     expect(await role(f, f.folder, bob)).toBeUndefined();
     expect((await delayed.commit?.())?.ok).toBe(true);
-    expect((await f.load()).pendingAccess).toBe(false);
+    const settled = await f.load();
+    expect(settled.pendingAccess).toBe(false);
+    // The folder follows only when the owner asks: loading never widens access.
+    expect(settled.behind?.people).toEqual([bob]);
+    expect(await role(f, f.folder, bob)).toBeUndefined();
+    await f.adapter.matchAccess(f.project.url, [bob]);
     expect((await role(f, f.folder, bob))?.modes).toContain(`${_ACL}Write`);
   });
 

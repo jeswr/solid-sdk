@@ -337,6 +337,9 @@ function SharingContent({
     const name = own ? session.session.displayName : profileName(person.webId);
     return name && name !== shortWebId(person.webId) ? { ...person, name } : person;
   };
+  const behind = (state?.people ?? [])
+    .filter((person) => state?.behind?.people.includes(person.webId))
+    .map(named);
   const readOnly = !online || state?.readOnly || !state?.canManage;
   const disabled = !!readOnly || !!saving || blocked;
   const grants = sharingGrantPolicy(state);
@@ -529,6 +532,25 @@ function SharingContent({
         </div>
       </div>
       {(error || warning) && <p role="alert">{error || warning}</p>}
+      {state?.behind && adapter.matchAccess && (
+        <div className={styles.section} data-share-row="behind">
+          <p role="status">
+            {behind.map((person) => person.name ?? shortWebId(person.webId)).join(", ")}{" "}
+            {behind.length === 1 ? "has" : "have"} less access to {state.behind.resource} than shown
+            here. It may have been changed in another app.
+          </p>
+          <Button
+            variant="outline"
+            disabled={grantsDisabled}
+            onClick={() => {
+              const people = behind.map((person) => person.webId);
+              void act("behind", async () => adapter.matchAccess?.(url, people));
+            }}
+          >
+            Give the access shown
+          </Button>
+        </div>
+      )}
       {state?.pendingAccess && (
         <p className="text-sm text-muted-foreground" role="status">
           Updating access…
