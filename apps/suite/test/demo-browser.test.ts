@@ -512,3 +512,79 @@ it.each([
   expect(deletionIntents()).toBe(6);
   doc.destroy();
 });
+
+/** Every record the browser holds for the demo pod, by key. */
+async function records(): Promise<Map<string, unknown>> {
+  const db = await new Promise<IDBDatabase>((resolve) => {
+    const request = indexedDB.open("solid-suite-demo", 1);
+    request.onsuccess = () => resolve(request.result);
+  });
+  const store = db.transaction("pods").objectStore("pods");
+  const [keys, values] = await Promise.all(
+    [store.getAllKeys(), store.getAll()].map(
+      (request) =>
+        new Promise<unknown[]>((resolve) => {
+          request.onsuccess = () => resolve(request.result);
+        }),
+    ),
+  );
+  db.close();
+  return new Map((keys as unknown[]).map((key, i) => [JSON.stringify(key), values?.[i]]));
+}
+
+it("saves only what an edit changed, not the whole pod", async () => {
+  storage();
+  const pod = await (await tab()).getDemoPod();
+  const url = `${DEMO_ROOT}drive/small`;
+  const put = vi.spyOn(IDBObjectStore.prototype, "put");
+  const read = vi.spyOn(IDBObjectStore.prototype, "getAll");
+  await pod.fetch(url, { method: "PUT", body: "1" });
+  await pod.fetch(url, { method: "PUT", body: "2" });
+  await pod.fetch(url, { method: "HEAD", headers: { "if-match": "*" } });
+  // Neither a write nor a conditional read loads the saved pod back.
+  expect(read).not.toHaveBeenCalled();
+  const written = put.mock.calls.map(
+    ([value]) => value as { resources: [string, unknown][]; containers: [string, unknown][] },
+  );
+  expect(written.map((entry) => entry.resources.map(([changed]) => changed))).toEqual([
+    [url],
+    [url],
+  ]);
+  expect(written[1]?.containers.map(([changed]) => changed)).toEqual([`${DEMO_ROOT}drive/`]);
+});
+
+it("folds a long log of edits into a new snapshot that other tabs still reconcile with", async () => {
+  storage();
+  const { MAX_LOG_ENTRIES } = await import("../src/lib/demo-pod/storage");
+  const pod = await (await tab()).getDemoPod();
+  const stale = await (await tab()).getDemoPod();
+  const url = (index: number) => `${DEMO_ROOT}drive/log-${index}`;
+  for (let index = 0; index < MAX_LOG_ENTRIES; index++)
+    await pod.fetch(url(index), { method: "PUT", body: String(index) });
+  await pod.fetch(url(0), { method: "DELETE" });
+  // The deletion was the commit over the limit: one snapshot and its marker remain.
+  expect((await records()).size).toBe(2);
+  expect((await stale.fetch(url(1), { method: "PUT", body: "late" })).status).toBe(205);
+  expect((await records()).size).toBe(3);
+  const reloaded = await (await tab()).getDemoPod();
+  expect(reloaded.has(url(0))).toBe(false);
+  expect(await (await reloaded.fetch(url(1))).text()).toBe("late");
+  expect(reloaded.has(url(MAX_LOG_ENTRIES - 1))).toBe(true);
+}, 30_000);
+
+it("replays a deleted folder and starts again after another tab resets the pod", async () => {
+  storage();
+  const module = await tab();
+  const pod = await module.getDemoPod();
+  const other = await (await tab()).getDemoPod();
+  const folder = `${DEMO_ROOT}drive/temporary/`;
+  await pod.fetch(folder, { method: "PUT" });
+  await pod.fetch(folder, { method: "DELETE" });
+  expect((await (await tab()).getDemoPod()).has(folder)).toBe(false);
+  await module.resetDemoPod();
+  expect((await records()).size).toBe(0);
+  expect((await other.fetch(`${DEMO_ROOT}drive/new`, { method: "PUT", body: "n" })).status).toBe(
+    201,
+  );
+  expect((await (await tab()).getDemoPod()).has(`${DEMO_ROOT}drive/new`)).toBe(true);
+});
