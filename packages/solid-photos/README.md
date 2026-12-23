@@ -53,8 +53,17 @@ preserves explicit durations on photographs and imported images.
 
 ## Generated core and facade
 
-`codegen/photos.ontology.ttl`, `codegen/photos.shapes.ttl` and
-`codegen/codegen.config.json` are the inputs. `@jeswr/federation-codegen` generates
+The model is a release of the Photo library ontology made in
+[Concord](https://github.com/standards-concord/standards-concord), copied into `codegen/concord/`
+and pinned in `codegen/concord.json` through
+[`@jeswr/concord-models`](../../tools/concord-models/README.md). It is an application profile: every
+class and property comes from schema.org, the Exif and WGS84 position vocabularies, Dublin Core or
+PROV, and the ontology says only which of them this package's files need, and in what form. All of
+its rules are advice (`severity` in `codegen/concord.json`), so a photo with a bad value is still
+read, without that value. To change the model, change it in Concord, pull the release, then run
+`pnpm run codegen --update-lock`. Never edit `codegen/concord/` or `codegen/shapes.ttl`.
+
+From the release and `codegen/codegen.config.json`, `@jeswr/federation-codegen` generates
 all six committed artifacts in `src/generated/`; `@jeswr/model-runtime` supplies
 all named-node field access, datatype/cardinality guards, builds and parses.
 Builds copy generated JS/declarations into `dist/generated/`. Never edit generated
@@ -62,11 +71,25 @@ artifacts or commit `dist/`. Biome excludes `!!src/generated`.
 
 The media-sector profile was inspected first. It describes music, playback and
 licensing, with no photographs, EXIF, WGS84 capture points, schema.org galleries or
-PROV trash records. The input header lists every omitted sector shape and field;
-the package profile preserves the existing photo wire contract without changing
-sector conformance or minting replacement data IRIs. The omitted CreativeWork and
-Track shapes use `media:durationSeconds` with `xsd:decimal`. The photos profile
-projects `schema:duration` independently on Photograph, ImageObject and VideoObject.
+PROV trash records. This profile keeps the photo data the app already writes, and
+compared with `solid-federation-vocab/sectors/media/media.shacl.ttl`:
+
+- Every sector class is left out, with its properties: CreativeWork, MusicRecording,
+  MusicComposition, PodcastEpisode, Track, Artist, MusicGroup, Album, Playlist,
+  PlaybackEvent and its time of play, ListeningHistory, ListeningActivity, MediaAccount
+  and UsageLicense. None is an older or newer address of a class used here, and no
+  sector rule is relaxed for the data it is about.
+- `schema:duration` (`xsd:duration`) is used on Photograph, ImageObject and VideoObject.
+  The sector's `media:durationSeconds` (`xsd:decimal`) is not another address for it.
+- Every field is optional and holds one value, except keywords and an album's older
+  `schema:hasPart` members. Text and numbers have exactly the datatype the app writes.
+- `schema:geo` and `schema:itemListElement` are left out: they link to blank nodes, and
+  an album has many members. `src/views.ts` reads those links; the points and list items
+  they lead to are generated.
+- `schema:ImageObject` is for reading photographs imported by the Pod Manager. An edit
+  keeps the type. New stills are `schema:Photograph` and videos are `schema:VideoObject`.
+- `prov:Entity` stands for the record of a photo in the trash.
+
 Each class has its own generated projection, so accessor edits preserve its type.
 
 The facades retain EXIF normalization, paired-coordinate policy, ISO strings,

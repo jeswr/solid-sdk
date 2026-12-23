@@ -10,75 +10,75 @@
 @prefix vcard: <http://www.w3.org/2006/vcard/ns#>.
 @prefix wf: <http://www.w3.org/2005/01/wf/flow#>.
 
-shapes:182b25b7db3b748efda08052443880b76fd058a8ccd74f156517419c505f3230-Task-description sh:datatype <http://www.w3.org/2001/XMLSchema#string>;
+<https://jeswr.org/ns/profiles/tasks/shapes#TaskShape> a sh:NodeShape;
+    sh:property shapes:11cd7e3d54b432ae44fa2c85cc459577051d27de90d340bb554dfeb92416cdce-Task-isReplacedBy, shapes:1fde4335a4f121b0ce249b4b1195022e18ab4728adfa25145ca55f5c4090f0a0-Task-priority, shapes:32399ff507acf8fb85b3c81e7904c30602cc7268ee8124e91d98cecce4607f99-Task-tracker, shapes:38a776c60127ffe9b5ae486eee551f5502752345a7f665e83e5c91a1d5af312d-Task-creator, shapes:4ad25d5d994c45847f3046e56f1866d52cb278264568883a6c4dffcf7e29b8ad-Task-created, shapes:6f58c5e436d9ae5e0bfc8070427100f61fac9a03276c26aca3da025529b2e9a3-Task-description, shapes:7cbee1b4ded7f9ca33391e91e14fc33b04189bce8f9ef8eaf972b35ea011f328-Task-title, shapes:8b8e9e8628957d960833c7f933aa8e8c4c35e7a9a2e9e05ab5d6674ee11bd4ea-Task-endedAtTime, shapes:a386f88d25494d2913b2d3968be9c8152407065a99606d33ea73095351ef73ad-Task-assignee, shapes:c3d6f1ef1f74ffcf30de47a1881812154e4609a07e68ce5ec47cf5465fe0ad04-Task-isPartOf, shapes:d10c3e0bd09fc16f5e0f3b558e92034cd84975e2de9c3ab98e937360fa1de05d-Task-description, shapes:d269f076ae1caebca439f1cf43c014e7b4fd99b5c37f667b2caceb31bb3b6721-Task-relation, shapes:d79bd43b5711453ecb02fffde23377f1208e9d96b6489ad4315a8843df820338-Task-requires, shapes:db5b8c05dd24318ff27f2b9c8c724009f307e50ae32ff4faddaf6efd3cc8b01b-Task-dateDue, shapes:dc55746c1b877bd98ae89404726f0fae289ba94b68c59d6674a33cf4849c8e7f-Task-modified, shapes:e2fec044b09c27c50435cc25964be79d7e6d4c79695f97d69f3cbbfffb7a3a50-Task-position, shapes:fd9ff26bff1fd2123fb7d88bc9d2514e2b22a55a16fb265f4f5be83e0a86a773-Task-wasDerivedFrom;
+    sh:targetClass wf:Task.
+shapes:11cd7e3d54b432ae44fa2c85cc459577051d27de90d340bb554dfeb92416cdce-Task-isReplacedBy sh:maxCount 1;
+    sh:name "duplicateOf";
+    sh:nodeKind sh:IRI;
+    sh:path dct:isReplacedBy.
+shapes:1fde4335a4f121b0ce249b4b1195022e18ab4728adfa25145ca55f5c4090f0a0-Task-priority sh:datatype <http://www.w3.org/2001/XMLSchema#string>;
     sh:maxCount 1;
-    sh:name "descriptionDct";
-    sh:path dct:description.
-shapes:3657bb014285fa76e1bdde93186bc3d1b1a91fea8b5b03f84b1b0a1f91688e4b-Task-assignee sh:maxCount 1;
-    sh:name "assignee";
-    sh:nodeKind sh:IRI;
-    sh:path wf:assignee;
-    sh:pattern "^https?://".
-shapes:4bfd1beb83288cc44503c3e8175de8b14f21907b3715b6409ba87534fe33ae44-Task-requires sh:name "blockedBy";
-    sh:nodeKind sh:IRI;
-    sh:path dct:requires.
-shapes:4f332cb29530dea93a8437b442bcbe57c227cdc8cce191ea675495a9f767307f-Task-tracker sh:maxCount 1;
+    sh:name "priority";
+    sh:path schema:priority.
+shapes:32399ff507acf8fb85b3c81e7904c30602cc7268ee8124e91d98cecce4607f99-Task-tracker sh:maxCount 1;
     sh:name "project";
     sh:nodeKind sh:IRI;
     sh:path wf:tracker.
-shapes:5607f2d2835d37203fa7028301f9b6900bd9a306244944f733ad32cf7694849e-Task-dateDue sh:datatype <http://www.w3.org/2001/XMLSchema#dateTime>;
-    sh:maxCount 1;
-    sh:name "dueDate";
-    sh:path wf:dateDue.
-shapes:6ba30f827537dbd12d65c9602465ff2c1884598bce57f4a6cc56775dad30f524-Task-created sh:datatype <http://www.w3.org/2001/XMLSchema#dateTime>;
-    sh:maxCount 1;
-    sh:name "created";
-    sh:path dct:created.
-shapes:6dfff1b46b85a779cfbb03eba0197014f2e8c9f5f40b80c52984e2b6df6de5dc-Task-creator sh:maxCount 1;
+shapes:38a776c60127ffe9b5ae486eee551f5502752345a7f665e83e5c91a1d5af312d-Task-creator sh:maxCount 1;
     sh:name "creator";
     sh:nodeKind sh:IRI;
     sh:path dct:creator;
     sh:pattern "^https?://".
-shapes:7513995f0f858c596c9539079a8b82828bdd754cb1322021a12df01e0ba2e833-Task-description sh:datatype <http://www.w3.org/2001/XMLSchema#string>;
+shapes:4ad25d5d994c45847f3046e56f1866d52cb278264568883a6c4dffcf7e29b8ad-Task-created sh:datatype <http://www.w3.org/2001/XMLSchema#dateTime>;
     sh:maxCount 1;
-    sh:name "description";
-    sh:path wf:description.
-shapes:87e1ab0541d80bfbf1ee6c658e9e55522b9fc541272f6955e42784770d276fce-Task-priority sh:datatype <http://www.w3.org/2001/XMLSchema#string>;
+    sh:name "created";
+    sh:path dct:created.
+shapes:6f58c5e436d9ae5e0bfc8070427100f61fac9a03276c26aca3da025529b2e9a3-Task-description sh:datatype <http://www.w3.org/2001/XMLSchema#string>;
     sh:maxCount 1;
-    sh:name "priority";
-    sh:path schema:priority.
-shapes:a03e1a0b229ff952be9e08287e6a5e3f570931e7ec28a0e12dadf8b8347b755c-Task-isReplacedBy sh:maxCount 1;
-    sh:name "duplicateOf";
-    sh:nodeKind sh:IRI;
-    sh:path dct:isReplacedBy.
-shapes:a3e88eadb299d130e1a803a5c002b31b541304ac278ee1ba4dba7fc65190866a-Task-modified sh:datatype <http://www.w3.org/2001/XMLSchema#dateTime>;
-    sh:maxCount 1;
-    sh:name "modified";
-    sh:path dct:modified.
-shapes:abeffd52eea5912795c8d93bde31cc0d23add8bf6bc94993312eb9533bbfbc09-Task-title sh:datatype <http://www.w3.org/2001/XMLSchema#string>;
+    sh:name "descriptionDct";
+    sh:path dct:description.
+shapes:7cbee1b4ded7f9ca33391e91e14fc33b04189bce8f9ef8eaf972b35ea011f328-Task-title sh:datatype <http://www.w3.org/2001/XMLSchema#string>;
     sh:maxCount 1;
     sh:minCount 1;
     sh:name "title";
     sh:path dct:title.
-shapes:b9e25233c4906fc56811a8c05ef62696bb9bbed9f010bb5c5c9f095e620fd10a-Task-wasDerivedFrom sh:maxCount 1;
-    sh:name "clonedFrom";
-    sh:nodeKind sh:IRI;
-    sh:path prov:wasDerivedFrom.
-shapes:c0859307bcc1de1fef2946d2a840f5971a2b76080508196866bf5fd5d17e6c3a-Task-relation sh:name "relatesTo";
-    sh:nodeKind sh:IRI;
-    sh:path dct:relation.
-shapes:c12743a9bf94b7366b457fea238744e5bf5210290ca5b0710ca9aaa651a4e924-Task-isPartOf sh:maxCount 1;
-    sh:name "parent";
-    sh:nodeKind sh:IRI;
-    sh:path dct:isPartOf.
-shapes:c57d525a1c50bdb88de112586b1e6dd46f64a7c017c03942897f1374c66fd913-TaskShape a sh:NodeShape;
-    sh:property shapes:182b25b7db3b748efda08052443880b76fd058a8ccd74f156517419c505f3230-Task-description, shapes:3657bb014285fa76e1bdde93186bc3d1b1a91fea8b5b03f84b1b0a1f91688e4b-Task-assignee, shapes:4bfd1beb83288cc44503c3e8175de8b14f21907b3715b6409ba87534fe33ae44-Task-requires, shapes:4f332cb29530dea93a8437b442bcbe57c227cdc8cce191ea675495a9f767307f-Task-tracker, shapes:5607f2d2835d37203fa7028301f9b6900bd9a306244944f733ad32cf7694849e-Task-dateDue, shapes:6ba30f827537dbd12d65c9602465ff2c1884598bce57f4a6cc56775dad30f524-Task-created, shapes:6dfff1b46b85a779cfbb03eba0197014f2e8c9f5f40b80c52984e2b6df6de5dc-Task-creator, shapes:7513995f0f858c596c9539079a8b82828bdd754cb1322021a12df01e0ba2e833-Task-description, shapes:87e1ab0541d80bfbf1ee6c658e9e55522b9fc541272f6955e42784770d276fce-Task-priority, shapes:a03e1a0b229ff952be9e08287e6a5e3f570931e7ec28a0e12dadf8b8347b755c-Task-isReplacedBy, shapes:a3e88eadb299d130e1a803a5c002b31b541304ac278ee1ba4dba7fc65190866a-Task-modified, shapes:abeffd52eea5912795c8d93bde31cc0d23add8bf6bc94993312eb9533bbfbc09-Task-title, shapes:b9e25233c4906fc56811a8c05ef62696bb9bbed9f010bb5c5c9f095e620fd10a-Task-wasDerivedFrom, shapes:c0859307bcc1de1fef2946d2a840f5971a2b76080508196866bf5fd5d17e6c3a-Task-relation, shapes:c12743a9bf94b7366b457fea238744e5bf5210290ca5b0710ca9aaa651a4e924-Task-isPartOf, shapes:d68e626ce14073ad3452a85af628dbeed456c34329cccf4f4ddcd35f80c43f8e-Task-endedAtTime, shapes:fbb97072bab8505a9d2859d15994d32cb8fd058a3fdbadf7220d6ba5839706d6-Task-position;
-    sh:targetClass wf:Task.
-shapes:d68e626ce14073ad3452a85af628dbeed456c34329cccf4f4ddcd35f80c43f8e-Task-endedAtTime sh:datatype <http://www.w3.org/2001/XMLSchema#dateTime>;
+shapes:8b8e9e8628957d960833c7f933aa8e8c4c35e7a9a2e9e05ab5d6674ee11bd4ea-Task-endedAtTime sh:datatype <http://www.w3.org/2001/XMLSchema#dateTime>;
     sh:maxCount 1;
     sh:name "endedAt";
     sh:path prov:endedAtTime.
-shapes:fbb97072bab8505a9d2859d15994d32cb8fd058a3fdbadf7220d6ba5839706d6-Task-position sh:datatype <http://www.w3.org/2001/XMLSchema#double>;
+shapes:a386f88d25494d2913b2d3968be9c8152407065a99606d33ea73095351ef73ad-Task-assignee sh:maxCount 1;
+    sh:name "assignee";
+    sh:nodeKind sh:IRI;
+    sh:path wf:assignee;
+    sh:pattern "^https?://".
+shapes:c3d6f1ef1f74ffcf30de47a1881812154e4609a07e68ce5ec47cf5465fe0ad04-Task-isPartOf sh:maxCount 1;
+    sh:name "parent";
+    sh:nodeKind sh:IRI;
+    sh:path dct:isPartOf.
+shapes:d10c3e0bd09fc16f5e0f3b558e92034cd84975e2de9c3ab98e937360fa1de05d-Task-description sh:datatype <http://www.w3.org/2001/XMLSchema#string>;
+    sh:maxCount 1;
+    sh:name "description";
+    sh:path wf:description.
+shapes:d269f076ae1caebca439f1cf43c014e7b4fd99b5c37f667b2caceb31bb3b6721-Task-relation sh:name "relatesTo";
+    sh:nodeKind sh:IRI;
+    sh:path dct:relation.
+shapes:d79bd43b5711453ecb02fffde23377f1208e9d96b6489ad4315a8843df820338-Task-requires sh:name "blockedBy";
+    sh:nodeKind sh:IRI;
+    sh:path dct:requires.
+shapes:db5b8c05dd24318ff27f2b9c8c724009f307e50ae32ff4faddaf6efd3cc8b01b-Task-dateDue sh:datatype <http://www.w3.org/2001/XMLSchema#dateTime>;
+    sh:maxCount 1;
+    sh:name "dueDate";
+    sh:path wf:dateDue.
+shapes:dc55746c1b877bd98ae89404726f0fae289ba94b68c59d6674a33cf4849c8e7f-Task-modified sh:datatype <http://www.w3.org/2001/XMLSchema#dateTime>;
+    sh:maxCount 1;
+    sh:name "modified";
+    sh:path dct:modified.
+shapes:e2fec044b09c27c50435cc25964be79d7e6d4c79695f97d69f3cbbfffb7a3a50-Task-position sh:datatype <http://www.w3.org/2001/XMLSchema#double>;
     sh:maxCount 1;
     sh:name "rank";
     sh:path schema:position.
+shapes:fd9ff26bff1fd2123fb7d88bc9d2514e2b22a55a16fb265f4f5be83e0a86a773-Task-wasDerivedFrom sh:maxCount 1;
+    sh:name "clonedFrom";
+    sh:nodeKind sh:IRI;
+    sh:path prov:wasDerivedFrom.

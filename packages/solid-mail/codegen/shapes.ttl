@@ -1,0 +1,140 @@
+# Made by @jeswr/concord-models from https://jeswr.org/ns/profiles/mail 0.1.0 and concord.json. Do not edit.
+@prefix sh: <http://www.w3.org/ns/shacl#>.
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#>.
+@prefix schema: <http://schema.org/>.
+
+<https://jeswr.org/ns/profiles/mail/shapes#CollectionShape> a sh:NodeShape;
+    sh:targetClass schema:Collection;
+    sh:property [
+  sh:name "modified";
+  sh:path <http://purl.org/dc/terms/modified>;
+  sh:maxCount 1;
+  sh:datatype xsd:dateTime
+], [
+  sh:name "title";
+  sh:path <http://purl.org/dc/terms/title>;
+  sh:maxCount 1;
+  sh:datatype xsd:string
+], [
+  sh:name "messageIris";
+  sh:nodeKind sh:IRI;
+  sh:path schema:hasPart
+].
+<https://jeswr.org/ns/profiles/mail/shapes#ConversationShape> a sh:NodeShape;
+    sh:targetClass schema:Conversation;
+    sh:property [
+  sh:name "created";
+  sh:path <http://purl.org/dc/terms/created>;
+  sh:maxCount 1;
+  sh:datatype xsd:dateTime
+], [
+  sh:name "modified";
+  sh:path <http://purl.org/dc/terms/modified>;
+  sh:maxCount 1;
+  sh:datatype xsd:dateTime
+], [
+  sh:name "title";
+  sh:path <http://purl.org/dc/terms/title>;
+  sh:maxCount 1;
+  sh:datatype xsd:string
+], [
+  sh:name "messageIris";
+  sh:nodeKind sh:IRI;
+  sh:path schema:hasPart
+].
+<https://jeswr.org/ns/profiles/mail/shapes#EmailMessageShape> a sh:NodeShape;
+    sh:targetClass schema:EmailMessage;
+    sh:property [
+  sh:name "folderIris";
+  sh:nodeKind sh:IRI;
+  sh:path <http://rdfs.org/sioc/ns#has_container>
+], [
+  sh:name "bodyHtml";
+  sh:path schema:articleBody;
+  sh:maxCount 1;
+  sh:datatype xsd:string
+], [
+  sh:name "bcc";
+  sh:nodeKind sh:IRI;
+  sh:path schema:bccRecipient
+], [
+  sh:name "cc";
+  sh:nodeKind sh:IRI;
+  sh:path schema:ccRecipient
+], [
+  sh:name "dateRead";
+  sh:path schema:dateRead;
+  sh:maxCount 1;
+  sh:datatype xsd:dateTime
+], [
+  sh:name "dateReceived";
+  sh:path schema:dateReceived;
+  sh:maxCount 1;
+  sh:datatype xsd:dateTime
+], [
+  sh:name "dateSent";
+  sh:path schema:dateSent;
+  sh:maxCount 1;
+  sh:datatype xsd:dateTime
+], [
+  sh:name "encoding";
+  sh:nodeKind sh:IRI;
+  sh:path schema:encoding;
+  sh:maxCount 1
+], [
+  sh:name "subjectLine";
+  sh:path schema:headline;
+  sh:maxCount 1;
+  sh:datatype xsd:string
+], [
+  sh:name "identifier";
+  sh:path schema:identifier;
+  sh:maxCount 1;
+  sh:datatype xsd:string
+], [
+  sh:name "partOfThread";
+  sh:nodeKind sh:IRI;
+  sh:path schema:isPartOf;
+  sh:maxCount 1
+], [
+  sh:name "attachments";
+  sh:nodeKind sh:IRI;
+  sh:path schema:messageAttachment
+], [
+  sh:name "inReplyTo";
+  sh:nodeKind sh:IRI;
+  sh:path schema:replyToUrl;
+  sh:maxCount 1
+], [
+  sh:name "sender";
+  sh:nodeKind sh:IRI;
+  sh:path schema:sender;
+  sh:maxCount 1
+], [
+  sh:name "body";
+  sh:path schema:text;
+  sh:maxCount 1;
+  sh:datatype xsd:string
+], [
+  sh:name "to";
+  sh:nodeKind sh:IRI;
+  sh:path schema:toRecipient
+].
+<https://jeswr.org/ns/profiles/mail/shapes#MediaObjectShape> a sh:NodeShape;
+    sh:targetClass schema:MediaObject;
+    sh:property [
+  sh:name "size";
+  sh:path schema:contentSize;
+  sh:maxCount 1;
+  sh:datatype xsd:integer
+], [
+  sh:name "contentType";
+  sh:path schema:encodingFormat;
+  sh:maxCount 1;
+  sh:datatype xsd:string
+], [
+  sh:name "name";
+  sh:path schema:name;
+  sh:maxCount 1;
+  sh:datatype xsd:string
+].
