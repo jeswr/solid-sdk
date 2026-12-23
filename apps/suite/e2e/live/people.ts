@@ -178,7 +178,13 @@ export const test = base.extend<{ page: Page }, { me: SignedIn }>({
     const problems = pageErrors;
     problems.length = 0;
     page.on("response", (response) => {
-      if ([401, 403].includes(response.status()) && response.url().startsWith(me.person.storage))
+      // On an ACP pod the privacy check asks, as a stranger, for a name that does not exist.
+      const probe = response.url().slice(me.person.storage.length).match(/^[0-9a-f-]{36}$/);
+      if (
+        [401, 403].includes(response.status()) &&
+        response.url().startsWith(me.person.storage) &&
+        !(probe && response.request().method() === "HEAD")
+      )
         problems.push(`${response.status()} ${response.request().method()} ${response.url()}`);
     });
     await use(page);

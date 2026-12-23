@@ -1,5 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
-import { ownerPolicy, writeWac } from "@jeswr/pod-access";
+import { checkOwnerOnly, ownerPolicy, writeAcp, writeWac } from "@jeswr/pod-access";
 import { type StorageClient, StorageError } from "@jeswr/storage-client";
 import { PreferencesError } from "./value.js";
 
@@ -15,11 +15,8 @@ export async function ensureOwnerOnly(
   }
   active();
   const feature = storage.features.accessControl;
-  if (
-    storage.protocol !== "solid" ||
-    feature.state !== "available" ||
-    feature.detail.model !== "wac"
-  )
+  const model = feature.state === "available" ? feature.detail.model : "none";
+  if (storage.protocol !== "solid" || (model !== "wac" && model !== "acp"))
     throw new PreferencesError("unsupported-access");
   const links = (await storage.head(container, { signal })).links.get("acl");
   active();
@@ -42,7 +39,14 @@ export async function ensureOwnerOnly(
   active();
   const parent = new URL(".", url).href;
   const name = decodeURIComponent(parsed.pathname.slice(parsed.pathname.lastIndexOf("/") + 1));
-  const body = await writeWac(policy, container, url);
+  // An ACP rule here cannot close what a rule above gives, so ask before adding one.
+  if (
+    model === "acp" &&
+    !(await checkOwnerOnly({ storage, url: container, ownerWebId: webId, signal })).private
+  )
+    throw new PreferencesError("unsupported-access");
+  active();
+  const body = await (model === "acp" ? writeAcp : writeWac)(policy, container, url);
   active();
   await storage.create(parent, body, {
     name,

@@ -51,15 +51,15 @@ async function verifyOwnerOnly(
   owner: string,
 ): Promise<boolean> {
   if (session.mode === "demo") return verifyPrivateDemoAccess(session, target, owner);
-  if (owner !== session.webId) return false;
+  if (owner !== session.webId || !URL.canParse(target)) return false;
   try {
     const root = normalizePodBase(session.storageUrl);
     const url = assertWithinPodScope(root, target);
     const { search, hash } = new URL(url);
     if (search || hash) return false;
     const storage = await storageOf(session);
-    const ownerOnly = async (at: string) =>
-      (await checkOwnerOnlyAuto({ storage, url: at, ownerWebId: owner })).private;
+    const ownerOnly = async (at: string, forNewMember = false) =>
+      (await checkOwnerOnlyAuto({ storage, url: at, ownerWebId: owner, forNewMember })).private;
     if (await exists(storage, url)) return await ownerOnly(url);
     if (
       !url.endsWith("/") &&
@@ -70,7 +70,8 @@ async function verifyOwnerOnly(
     let parent = new URL(url.endsWith("/") ? "../" : "./", url).href;
     while (parent !== root && !(await exists(storage, parent)))
       parent = new URL("../", parent).href;
-    return await ownerOnly(parent);
+    // Servers commonly publish the root's own listing, which nothing made in it inherits.
+    return await ownerOnly(parent, parent === root);
   } catch {
     return false;
   }

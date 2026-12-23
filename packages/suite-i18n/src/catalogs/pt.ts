@@ -312,6 +312,11 @@ export const pt = {
     close: "Fechar",
   },
   signin: {
+    storage: {
+      title: "Escolha onde guardar os seus dados",
+      description:
+        "A sua conta tem mais do que um armazenamento. O Solid Suite guarda os seus documentos, ficheiros e outros dados no que escolher. Para usar outro mais tarde, termine a sessão e inicie-a novamente.",
+    },
     errors: {
       "invalid-url": "Não encontrámos um serviço de início de sessão nesse endereço",
       unavailable: "O início de sessão não está disponível aqui. Tente novamente.",
@@ -329,6 +334,8 @@ export const pt = {
         "Demasiadas tentativas de desbloqueio. Desbloqueie o dispositivo com o código e tente novamente.",
       "storage-full":
         "Este dispositivo guarda demasiados inícios de sessão. Termine sessão nesta conta e volte a iniciar sessão.",
+      "no-storage":
+        "Esta conta não indica onde está o seu pod. Peça ao seu fornecedor de pods para adicionar o armazenamento ao seu perfil e tente novamente.",
       "invalid-identity":
         "Esta conta precisa de um WebID e de um armazenamento de pod para usar o Solid Suite.",
       failed: "Não foi possível iniciar sessão. Tente novamente.",

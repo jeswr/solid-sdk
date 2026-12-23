@@ -32,6 +32,22 @@
   color: var(--destructive);
   overflow-wrap: anywhere;
 }
+.shell-storage-choices {
+  display: grid;
+  gap: var(--space-2, 0.5rem);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.shell-storage-choices button {
+  width: 100%;
+  height: auto;
+  min-height: 2.75rem;
+  justify-content: flex-start;
+  overflow-wrap: anywhere;
+  text-align: start;
+  white-space: normal;
+}
 .shell-public-actions {
   display: grid;
   gap: var(--space-3);

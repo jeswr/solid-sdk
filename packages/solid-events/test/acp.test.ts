@@ -259,8 +259,13 @@ it.each([
     );
   }
 });
+it("takes an ACP pod for a Community Solid Server when the host names no dialect", async () => {
+  const pod = await acpPod();
+  const created = await pod.open(undefined).create(named(), guests, "supper");
+  expect(created.url).toContain(location);
+  expect((await pod.modes(document)).resource).toEqual(expect.arrayContaining(namedModes("read")));
+});
 it.each([
-  "missing",
   "invalid",
   "unknown",
   "ess",
@@ -289,13 +294,7 @@ it.each([
     vi.clearAllMocks();
   }
   const repo = pod.open(
-    variant === "missing"
-      ? undefined
-      : variant === "invalid"
-        ? ("other" as AcpDialect)
-        : variant === "ess"
-          ? "ess"
-          : "css",
+    variant === "invalid" ? ("other" as AcpDialect) : variant === "ess" ? "ess" : "css",
   );
   await expect(repo.create(named(), guests, "another")).rejects.toThrow();
   await expect(repo.update(existing, existing)).rejects.toThrow();

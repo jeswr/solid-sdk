@@ -71,22 +71,10 @@ export async function checkEventRoot(
     url: root,
     ownerWebId: session.webId,
     acpDialect,
+    // A default CSS pod lets anyone list the root itself, which is not passed on.
+    forNewMember: true,
   });
   if (verdict.private) return;
-  // A default CSS pod can allow public Read on the root alone.
-  if (
-    verdict.reasons.every(
-      (r) => r.reason === "non-owner" && r.modes.every((mode) => mode === "read"),
-    )
-  ) {
-    const { members } = await readAccessModes(root, {
-      model: "acp",
-      implementation: acpDialect,
-      fetch: session.fetch,
-      root,
-    });
-    if (members.every(({ agent }) => agent.type === "webid" && agent.id === session.webId)) return;
-  }
   throw new Error("Cannot verify the pod's ACP rules for events");
 }
 

@@ -1,5 +1,5 @@
 // AUTHORED-BY Codex GPT-6
-import { readWac } from "@jeswr/pod-access";
+import { checkOwnerOnly, readWac } from "@jeswr/pod-access";
 import { StorageError } from "@jeswr/storage-client";
 import { createMemoryStorage } from "@jeswr/storage-client/memory";
 import { describe, expect, it } from "vitest";
@@ -33,6 +33,21 @@ describe("pod source, Type Index and public artifacts", () => {
     });
     const repo = await openPublishRepository(pod.fetch, root, owner, { protocol: "solid" });
     expect((await repo.listSites()).items).toEqual([]);
+  });
+  it("publishes on an ACP pod: the pages are public, their sources stay the owner's", async () => {
+    // Publish only knew WAC, so it refused every pod on a server set up with ACP.
+    const pod = await podFixture(owner, "acp");
+    const repo = await openPublishRepository(pod.fetch, root, owner, { protocol: "solid" });
+    const site = await repo.createSite("field", siteData);
+    const page = await repo.createPage(site, "first", pageData);
+    await repo.publish(site, page, pageData, true);
+    const access = (url: string) =>
+      checkOwnerOnly({ storage: pod.storage, url, ownerWebId: owner, acpDialect: "css" });
+    expect(await access(page.url)).toEqual({ private: true });
+    expect(await access(`${repo.publicUrl(site)}index.html`)).toMatchObject({ private: false });
+    expect((await repo.listSites()).items).toHaveLength(1);
+    const discovered = await openPublishRepository(pod.fetch, root, owner);
+    expect((await discovered.listSites()).items).toHaveLength(1);
   });
   it("saves on a server that sends no version with a write, unless another writer got in", async () => {
     // Community Solid Server's PUT has no ETag, so no site could be created there at all.

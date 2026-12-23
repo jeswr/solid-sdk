@@ -60,13 +60,13 @@ const origin = process.env.SUITE_CSS_ORIGIN ?? `http://localhost:${port}/`;
 
 /**
  * The server's own default configuration, with its access control changed to ACP
- * (SUITE_CSS_ACCESS=acp) and each pod on its own hostname (SUITE_CSS_PODS=subdomain).
+ * (SUITE_CSS_ACCESS=acp or acp-open) and each pod on its own hostname (SUITE_CSS_PODS=subdomain).
  */
 const scratch = mkdtempSync(join(tmpdir(), "suite-css-"));
 process.once("exit", () => rmSync(scratch, { recursive: true, force: true }));
 function configuration() {
   const swaps = {
-    ...(process.env.SUITE_CSS_ACCESS === "acp" && {
+    ...(process.env.SUITE_CSS_ACCESS?.startsWith("acp") && {
       "css:config/ldp/authorization/webacl.json": "css:config/ldp/authorization/acp.json",
       "css:config/util/auxiliary/acl.json": "css:config/util/auxiliary/acr.json",
     }),
@@ -136,8 +136,29 @@ async function seedAccount(name) {
   });
 }
 
+/**
+ * A stock CSS root with ACP gives everyone Read, Write and Control over every pod below it, and
+ * the suite refuses to keep anything private there. Close it as an operator has to: the root
+ * stays listed and passes nothing on. SUITE_CSS_ACCESS=acp-open leaves it as it comes.
+ */
+async function closeAcpRoot() {
+  const url = new URL(".acr", origin);
+  const stock = await (await fetch(url)).text();
+  const closed = stock
+    .replace(/;\s*acp:memberAccessControl <#publicReadAccess>/, "")
+    .replace("acl:Read, acl:Write, acl:Control", "acl:Read");
+  assert(!/member|Write|Control;/.test(closed.replace(/^#.*$|acp:\w+Control\w*/gm, "")));
+  const response = await fetch(url, {
+    method: "PUT",
+    headers: { "Content-Type": "text/turtle" },
+    body: closed,
+  });
+  assert(response.ok, `Closing the ACP root returned ${response.status}`);
+}
+
 try {
   await app.start();
+  if (process.env.SUITE_CSS_ACCESS === "acp") await closeAcpRoot();
   await seedAccount("alice");
   await seedAccount("bob");
   console.log("CSS ready: alice and bob have password logins and pods.");

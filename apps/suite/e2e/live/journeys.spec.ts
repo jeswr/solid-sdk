@@ -34,7 +34,12 @@ test("sign up, first run, make something, sign out and come back to it", async (
   await test.step("sign up", async () => {
     await page.goto(`/signup?provider=${encodeURIComponent(`${POD_ORIGIN}/`)}`);
     await page.getByRole("textbox", { name: "Username", exact: true }).fill(username);
-    await expect(page.getByText(`${username} is available.`)).toBeVisible();
+    // A server that hides what a stranger may not read cannot say whether a name is free.
+    await expect(
+      page
+        .getByText(`${username} is available.`)
+        .or(page.getByText(`We can't tell whether ${username} is free`)),
+    ).toBeVisible();
     await page.getByLabel("Password", { exact: true }).fill(person.password);
     await page.getByRole("checkbox").check();
     await page.getByRole("button", { name: "Create my account", exact: true }).click();

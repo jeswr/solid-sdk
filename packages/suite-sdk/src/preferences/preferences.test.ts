@@ -1,6 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 import { Blob } from "node:buffer";
-import { ownerPolicy, policiesEqual, readWac, scopePolicy } from "@jeswr/pod-access";
+import { ownerPolicy, policiesEqual, readWac, scopePolicy, writeAcp } from "@jeswr/pod-access";
 import { type StorageClient, StorageError } from "@jeswr/storage-client";
 import { createMemoryStorage } from "@jeswr/storage-client/memory";
 import { IDBFactory, IDBObjectStore } from "fake-indexeddb";
@@ -29,6 +29,7 @@ import { encode, PreferencesError, validateKey } from "./value.js";
 const rootUrl = "https://pod.example/";
 const webId = `${rootUrl}card#me`;
 const keyType = (key: string) => `https://jeswr.org/ns/suite/preferences/${key}`;
+const PIM_STORAGE = "http://www.w3.org/ns/pim/space#Storage";
 const suiteType = "https://jeswr.org/ns/suite/preferences";
 const number: PreferencesSchema<number> = {
   parse(value) {
@@ -477,6 +478,47 @@ test("no IndexedDB/BroadcastChannel degrades to memory and supports explicit rep
   expect(() => store.flush()).toThrow(PreferencesError);
 });
 
+test("ACP provisioning adds an owner-only rule, unless a rule above lets others in", async () => {
+  for (const shared of [false, true]) {
+    const { storage } = await fixture();
+    storage.features.accessControl = {
+      state: "available",
+      evidence: "test",
+      detail: { model: "acp" },
+    };
+    const container = (await storage.create(rootUrl, null, { name: "private", kind: "container" }))
+      .url;
+    const above = ownerPolicy(webId, true);
+    if (shared)
+      above.grants.push({
+        ...ownerPolicy(webId).grants[0]!,
+        who: [[{ kind: "public" }]],
+        appliesTo: "both",
+      });
+    await storage.create(rootUrl, await writeAcp(above, rootUrl, `${rootUrl}.acr`), {
+      name: ".acr",
+      contentType: "text/turtle",
+    });
+    const head = storage.head;
+    vi.spyOn(storage, "head").mockImplementation(async (url, ...rest) => ({
+      ...(await head(url, ...rest)),
+      allow: null,
+      links: new Map([
+        ["acl", [{ target: `${url}.acr`, params: {} }]],
+        ...(url === rootUrl ? [["type", [{ target: PIM_STORAGE, params: {} }]] as const] : []),
+      ]),
+    }));
+    const provision = ensureOwnerOnly(storage, container, webId, new AbortController().signal);
+    if (shared) {
+      await expect(provision).rejects.toMatchObject({ code: "unsupported-access" });
+      await expect(storage.head(`${container}.acr`)).rejects.toMatchObject({ code: "not-found" });
+    } else {
+      await provision;
+      expect(await (await storage.read(`${container}.acr`)).text()).toContain(webId);
+    }
+  }
+});
+
 test("WAC provisioning creates an owner-only ACL once, updates with its ETag, and fails closed", async () => {
   const f = await fixture();
   const storage = f.storage;
@@ -496,7 +538,7 @@ test("WAC provisioning creates an owner-only ACL once, updates with its ETag, an
   storage.features.accessControl = {
     state: "available",
     evidence: "test",
-    detail: { model: "acp" },
+    detail: { model: "odrl-grants" },
   };
   await expect(ensureOwnerOnly(storage, container, webId, signal)).rejects.toMatchObject({
     code: "unsupported-access",

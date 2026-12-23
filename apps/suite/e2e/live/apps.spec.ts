@@ -358,7 +358,8 @@ test("Publish makes a site that anyone can read", async ({ page, browser }) => {
   await page.getByRole("button", { name: "Publish publicly", exact: true }).click();
   const link = page.getByRole("link", { name: /index\.html/ }).first();
   // Publishing writes the draft, the page, the index and their access, one after another.
-  await expect(link).toBeVisible({ timeout: 25_000 });
+  // On ACP each check also reads the rules of every folder above.
+  await expect(link).toBeVisible({ timeout: 45_000 });
   const visitor = await browser.newContext({ ignoreHTTPSErrors: true });
   const visit = await visitor.newPage();
   await visit.goto((await link.getAttribute("href")) as string);

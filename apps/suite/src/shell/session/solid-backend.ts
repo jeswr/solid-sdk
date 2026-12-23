@@ -40,6 +40,7 @@ import {
 import { Agent } from "@solid/object";
 import { DataFactory } from "n3";
 import { CLIENT_ID_URL } from "@/lib/urls";
+import { ACCOUNTS_KEY, parseAccounts } from "../lib/accounts-store";
 import { openSolidLoginPopup, type SolidLoginPopup } from "./solid-popup";
 import {
   type NativeUnlockState,
@@ -210,6 +211,26 @@ function originOf(url: string): string | undefined {
   try {
     const { origin } = new URL(url);
     return origin === "null" ? undefined : origin;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The storages a verified identity offers. Storage roots are containers; an entry that is not one
+ * (an LWS storage's identifier) only counts when no container stands beside it.
+ */
+function storageRoots(identity: Identity): string[] {
+  const containers = identity.storages.filter((storage) => storage.endsWith("/"));
+  return [...new Set(containers.length ? containers : identity.storages)];
+}
+
+/** The storage this device already uses for a WebID's Solid account, if it lists one. */
+function rememberedStorage(webId: string): string | undefined {
+  try {
+    return parseAccounts(localStorage.getItem(ACCOUNTS_KEY)).accounts.find(
+      (account) => account.id === accountId(webId),
+    )?.storageUrl;
   } catch {
     return undefined;
   }
@@ -714,16 +735,51 @@ export class SolidBackend implements SessionBackend {
   }
 
   /**
-   * Accept a verified identity as a shell account. Never invent a pod from the issuer or WebID
-   * path, or silently choose among several pods: such an identity is signed out again (only
+   * The storage to use for a verified identity: its only one, else the one this device already
+   * uses for the account, else the one the person picks now. Nothing when none of these gives
+   * an answer; the suite never picks among several pods itself.
+   */
+  async #selectStorage(
+    identity: Identity,
+    signal?: AbortSignal,
+    choose?: SignInOptions["chooseStorage"],
+  ): Promise<string | undefined> {
+    const { webId } = identity;
+    const storages = storageRoots(identity);
+    if (!webId || storages.length < 2) return storages[0];
+    const used = rememberedStorage(webId);
+    if (used !== undefined && storages.includes(used)) return used;
+    if (!choose || !signal) return undefined;
+    // Signing in is done: its window must not cover the question.
+    this.#popup?.close();
+    this.#popup = undefined;
+    const picked = await choose({ webId, storages }, signal).catch(() => undefined);
+    if (picked !== undefined && storages.includes(picked) && !signal.aborted) return picked;
+    if (this.#holds(identity)) await this.#manager?.remove(webId).catch(() => undefined);
+    throw new SignInError("cancelled");
+  }
+
+  /**
+   * Accept a verified identity as a shell account on the storage selected for it. Never invent a
+   * pod from the issuer or WebID path: an identity without a storage is signed out again (only
    * this grant) and refused. `epoch` is the WebID's epoch when the work began.
    */
-  async #accept(identity: Identity, epoch: number): Promise<SuiteAccount> {
+  async #accept(
+    identity: Identity,
+    epoch: number,
+    storageUrl: string | undefined,
+  ): Promise<SuiteAccount> {
     const webId = identity.webId;
-    const storageUrl = identity.storages[0];
-    if (!webId || !storageUrl || identity.storages.length !== 1) {
-      if (webId && this.#holds(identity)) await this.#manager?.remove(webId).catch(() => undefined);
-      throw new SignInError("invalid-identity");
+    if (!webId || !storageUrl) {
+      // An account listed here whose storage left its profile keeps its grant: it shows as
+      // ended, and signing in again asks which of the others to use.
+      const undecided =
+        webId && storageRoots(identity).length > 1 && rememberedStorage(webId) !== undefined;
+      if (webId && !undecided && this.#holds(identity))
+        await this.#manager?.remove(webId).catch(() => undefined);
+      throw new SignInError(
+        webId && !storageRoots(identity).length ? "no-storage" : "invalid-identity",
+      );
     }
     const account: SuiteAccount = {
       id: accountId(webId),
@@ -745,7 +801,11 @@ export class SolidBackend implements SessionBackend {
    * restore without UI, or nothing. Start-up restore runs once per page, so this retries it for
    * the one account being signed in before any authorization window opens.
    */
-  async #revive(webId: string, signal: AbortSignal): Promise<SuiteAccount | undefined> {
+  async #revive(
+    webId: string,
+    signal: AbortSignal,
+    choose: SignInOptions["chooseStorage"],
+  ): Promise<SuiteAccount | undefined> {
     const manager = this.#accounts();
     const epoch = this.#epoch(webId);
     const discarded = pendingDiscards();
@@ -797,8 +857,10 @@ export class SolidBackend implements SessionBackend {
       }
     }
     if (!identity || signal.aborted) return undefined;
+    // Declining to pick a storage cancels the sign-in instead of starting a new login.
+    const storageUrl = await this.#selectStorage(identity, signal, choose);
     try {
-      return await this.#accept(identity, epoch);
+      return await this.#accept(identity, epoch, storageUrl);
     } catch {
       return undefined;
     }
@@ -823,7 +885,11 @@ export class SolidBackend implements SessionBackend {
               this.#removeDiscarded({ ...identity, webId });
               return null;
             }
-            return this.#accept(identity, epochs.get(webId ?? "") ?? 0).catch(() => null);
+            return this.#selectStorage(identity)
+              .then((storageUrl) =>
+                this.#accept(identity, epochs.get(webId ?? "") ?? 0, storageUrl),
+              )
+              .catch(() => null);
           }),
         );
         return accounts.filter((account) => account !== null);
@@ -861,6 +927,7 @@ export class SolidBackend implements SessionBackend {
       throw new SignInError("invalid-url");
     if (options.signal?.aborted) throw new SignInError("cancelled");
     if (this.#attempt) throw new SignInError("in-progress");
+    const choose = options.chooseStorage;
     const attempt = new AbortController();
     const onAbort = () => {
       attempt.abort(options.signal?.reason);
@@ -927,7 +994,7 @@ export class SolidBackend implements SessionBackend {
         if (live && this.#holds(live.identity)) return live.account;
         refused(target.webId);
         // A remembered session that did not restore at start-up (offline, say) may still renew.
-        const revived = await this.#revive(target.webId, attempt.signal);
+        const revived = await this.#revive(target.webId, attempt.signal, choose);
         if (revived) return revived;
         attempt.signal.throwIfAborted();
         refused(target.webId);
@@ -936,7 +1003,7 @@ export class SolidBackend implements SessionBackend {
         // without single-account restore, while another account is live, still needs one.
         if (await this.#unlock(target.webId, attempt.signal)) {
           attempt.signal.throwIfAborted();
-          const unlocked = await this.#revive(target.webId, attempt.signal);
+          const unlocked = await this.#revive(target.webId, attempt.signal, choose);
           if (unlocked) return unlocked;
           refused(target.webId);
         }
@@ -960,7 +1027,9 @@ export class SolidBackend implements SessionBackend {
       // the user refused during this attempt, that refusal still wins: the sign-in reports it
       // instead of surfacing a session over the grant the user just declined to unlock.
       if (target.kind === "issuer" && identity.webId) refused(identity.webId);
-      return await this.#accept(identity, this.#epoch(identity.webId ?? ""));
+      const epoch = this.#epoch(identity.webId ?? "");
+      const storageUrl = await this.#selectStorage(identity, attempt.signal, choose);
+      return await this.#accept(identity, epoch, storageUrl);
     } catch (error) {
       throw signInFailure(error);
     } finally {

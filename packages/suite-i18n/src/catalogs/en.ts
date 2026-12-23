@@ -307,6 +307,11 @@ export const en = {
     close: "Close",
   },
   signin: {
+    storage: {
+      title: "Choose where to keep your data",
+      description:
+        "Your account has more than one storage. Solid Suite keeps your documents, files and other data in the one you choose. To use another later, sign out and sign in again.",
+    },
     errors: {
       "invalid-url": "We couldn't find a sign-in service at that address",
       unavailable: "Sign-in isn't available here. Please try again.",
@@ -325,6 +330,8 @@ export const en = {
         "Too many unlock attempts. Unlock your device with its passcode, then try again.",
       "storage-full":
         "This device holds too many saved sign-ins. Sign out of this account, then sign in again.",
+      "no-storage":
+        "This account doesn't say where its pod is. Ask your pod provider to add your storage to your profile, then try again.",
       "invalid-identity": "This account needs a WebID and one pod storage to use Solid Suite.",
       failed: "We couldn't sign you in. Please try again.",
     },
