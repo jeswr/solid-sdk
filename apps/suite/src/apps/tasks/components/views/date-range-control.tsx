@@ -73,7 +73,7 @@ export function DateRangeControl({
   return (
     <div className="tsk-date-range">
       <label>
-        Date range
+        <span className="tsk-sr-only">Date range</span>
         <select
           value={custom ? "custom" : selected}
           onChange={(event) => {

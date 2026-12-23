@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import { visibleSharedItems } from "@jeswr/suite-sdk/shared";
 import {
@@ -172,7 +173,7 @@ function ProjectRow({
       depth={depth}
       subprojects={children}
     >
-      {disclosure !== undefined && <span className="tsk-project-disclosure">{disclosure}</span>}
+      {disclosure && <span className="tsk-project-disclosure">{disclosure}</span>}
       <ProjectDot colour={project.tracker.color} />
       {renaming ? (
         <div className="tsk-inline-edit" ref={renameRoot}>
@@ -192,9 +193,11 @@ function ProjectRow({
       ) : (
         <Link href={href} aria-current={path === href ? "page" : undefined}>
           <span>{name}</span>
-          <span role="img" className="tsk-count" aria-label={`${count} open tasks`}>
-            {count}
-          </span>
+          {count > 0 && (
+            <span role="img" className="tsk-count" aria-label={`${count} open tasks`}>
+              {count}
+            </span>
+          )}
         </Link>
       )}
       <ProjectColourPicker
@@ -514,7 +517,7 @@ export function TasksSidebar() {
       <Link href={href} aria-current={path === href ? "page" : undefined}>
         {icon}
         <span>{title}</span>
-        {count !== undefined && (
+        {Boolean(count) && (
           <span
             role="img"
             className="tsk-count"
@@ -624,9 +627,11 @@ export function TasksSidebar() {
                       <Link href={href} aria-current={path === href ? "page" : undefined}>
                         <LabelDot colour={labelColour(name, tasks.projects)} />
                         <span>@{categories[0]?.name}</span>
-                        <span role="img" className="tsk-count" aria-label={`${count} open tasks`}>
-                          {count}
-                        </span>
+                        {count > 0 && (
+                          <span role="img" className="tsk-count" aria-label={`${count} open tasks`}>
+                            {count}
+                          </span>
+                        )}
                       </Link>
                       <LabelColourPicker name={categories[0]?.name ?? name} menu />
                     </li>

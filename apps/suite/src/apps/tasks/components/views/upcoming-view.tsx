@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import { Button, IconButton } from "@jeswr/suite-ui";
 import { CalendarRange, ChevronLeft, ChevronRight } from "lucide-react";
@@ -56,7 +57,7 @@ function DayCell({
         {/* The space keeps the date and count separate words in the cell's text (not laid out). */}
         <span className="tsk-day-count" aria-hidden="true">
           <span className="tsk-day-dot" data-empty={!count || undefined} />
-          {count}
+          {count > 0 && count}
         </span>
       </button>
     </div>
@@ -108,61 +109,59 @@ export function UpcomingView() {
       emptyTitle=""
       emptyIcon={<CalendarRange aria-hidden="true" />}
       toolbar={
-        <>
-          <DateRangeControl kind="upcoming" now={now} range={range} onChange={change} />
-          <nav className="tsk-week" aria-label="Upcoming week">
-            <div className="tsk-week-controls">
-              <IconButton label="Previous week" variant="ghost" onClick={() => shift(-1)}>
-                <ChevronLeft size={18} aria-hidden="true" />
-              </IconButton>
-              <span>
-                {shortDayLabel(start)} – {shortDayLabel(dateFromDayKey(range.to))}
-              </span>
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                onClick={() => {
-                  change(presetRange("next7", now, weekStart));
-                  setSelected(undefined);
-                }}
-              >
-                Today
-              </Button>
-              <IconButton label="Next week" variant="ghost" onClick={() => shift(1)}>
-                <ChevronRight size={18} aria-hidden="true" />
-              </IconButton>
+        <nav className="tsk-week" aria-label="Upcoming week">
+          <div className="tsk-week-controls">
+            <IconButton label="Previous week" variant="ghost" onClick={() => shift(-1)}>
+              <ChevronLeft size={18} aria-hidden="true" />
+            </IconButton>
+            <IconButton label="Next week" variant="ghost" onClick={() => shift(1)}>
+              <ChevronRight size={18} aria-hidden="true" />
+            </IconButton>
+            <span>
+              {shortDayLabel(start)} – {shortDayLabel(dateFromDayKey(range.to))}
+            </span>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => {
+                change(presetRange("next7", now, weekStart));
+                setSelected(undefined);
+              }}
+            >
+              Today
+            </Button>
+            <DateRangeControl kind="upcoming" now={now} range={range} onChange={change} />
+          </div>
+          {!grouped && (
+            <div className="tsk-week-strip" ref={stripRoot}>
+              {strip.map((day) => (
+                <DayCell
+                  key={day.dayKey}
+                  dayKey={day.dayKey}
+                  className="tsk-day-cell"
+                  data-day-key={day.dayKey}
+                  today={day.isToday}
+                  weekday={day.date.toLocaleDateString("en-GB", { weekday: "short" })}
+                  count={day.count}
+                  aria-current={day.isToday ? "date" : undefined}
+                  aria-pressed={selected === day.dayKey}
+                  aria-label={dayCellName(day.date, day.dayOfMonth, day.count)}
+                  onClick={() => {
+                    setSelected(day.dayKey);
+                    const heading = root.current?.querySelector<HTMLElement>(
+                      `h2[data-day-key="${day.dayKey}"]`,
+                    );
+                    heading?.scrollIntoView?.({ block: "start", behavior: "instant" });
+                    heading?.focus({ preventScroll: true });
+                  }}
+                >
+                  <strong>{day.dayOfMonth}</strong>
+                </DayCell>
+              ))}
             </div>
-            {!grouped && (
-              <div className="tsk-week-strip" ref={stripRoot}>
-                {strip.map((day) => (
-                  <DayCell
-                    key={day.dayKey}
-                    dayKey={day.dayKey}
-                    className="tsk-day-cell"
-                    data-day-key={day.dayKey}
-                    today={day.isToday}
-                    weekday={day.date.toLocaleDateString("en-GB", { weekday: "short" })}
-                    count={day.count}
-                    aria-current={day.isToday ? "date" : undefined}
-                    aria-pressed={selected === day.dayKey}
-                    aria-label={dayCellName(day.date, day.dayOfMonth, day.count)}
-                    onClick={() => {
-                      setSelected(day.dayKey);
-                      const heading = root.current?.querySelector<HTMLElement>(
-                        `h2[data-day-key="${day.dayKey}"]`,
-                      );
-                      heading?.scrollIntoView?.({ block: "start", behavior: "instant" });
-                      heading?.focus({ preventScroll: true });
-                    }}
-                  >
-                    <strong>{day.dayOfMonth}</strong>
-                  </DayCell>
-                ))}
-              </div>
-            )}
-          </nav>
-        </>
+          )}
+        </nav>
       }
     >
       <GroupedTasks rows={rows}>

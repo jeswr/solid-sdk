@@ -243,7 +243,7 @@ test("scenario 2: overdue count, Reschedule all, and all-day-first Today orderin
   const today = page.getByRole("region", { name: "Today", exact: true });
   await expect(today.locator(".tsk-task-title")).toHaveText(["Yesterday all day", "Today at five"]);
   await expect(
-    page.locator("[data-sonner-toast]").filter({ hasText: "Rescheduled 1 tasks" }),
+    page.locator("[data-sonner-toast]").filter({ hasText: "Moved to Mon 2 Nov" }),
   ).toBeVisible();
   await expect.poll(async () => (await readTask(page, overdueUrl)).allDay).toBe("2026-11-02");
   await accessible(page);
