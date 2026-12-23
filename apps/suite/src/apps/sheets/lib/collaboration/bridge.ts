@@ -49,6 +49,9 @@ function sameCell(grid: ICellData | null | undefined, log: ICellData | null | un
 const historyMutation = "sheets.mutation.collaborative-history";
 // Cut/paste, drag-move and insert/delete-cells-with-shift emit move-range (Univer 1.2).
 const MOVE_RANGE = "sheet.mutation.move-range";
+// Number formats have mutations of their own, although each is stored in its cell's style.
+const SET_FORMAT = "sheet.mutation.set.numfmt";
+const REMOVE_FORMAT = "sheet.mutation.remove.numfmt";
 const structure =
   /^sheet\.mutation\.(insert-row|insert-col|remove-rows|remove-col|move-rows|move-columns)$/;
 // Univer 1.2 sort writes reorder-range; single/bulk replace writes set-range-values.
@@ -58,6 +61,8 @@ const collaborative = (id: string) =>
   structure.test(id) ||
   id === "sheet.mutation.set-range-values" ||
   id === "sheet.mutation.reorder-range" ||
+  id === SET_FORMAT ||
+  id === REMOVE_FORMAT ||
   id === MOVE_RANGE;
 type StackItem = Y.UndoManager["undoStack"][number];
 type HistoryToken = { undo: StackItem | undefined; redo: StackItem | undefined };
@@ -70,6 +75,10 @@ interface MutationParams {
   sourceRange: MutationParams["range"];
   targetRange: MutationParams["range"];
   cellValue: Record<string, Record<string, ICellData | null>>;
+  /** The cells a number format is set on, by format. */
+  values: Record<string, { ranges: MutationParams["range"][] }>;
+  /** The cells a number format is removed from. */
+  ranges: MutationParams["range"][];
   from?: { subUnitId: string; value: Record<string, Record<string, unknown>> };
   to?: { subUnitId: string; value: Record<string, Record<string, unknown>> };
 }
@@ -268,6 +277,18 @@ export class CollaborationBridge {
     const state = sheetStates(this.doc).get(params.subUnitId);
     const position = this.positions.get(params.subUnitId) as Axes;
     if (!state) return;
+    if (id === SET_FORMAT || id === REMOVE_FORMAT) {
+      const snapshot = this.read() as unknown as IWorkbookData;
+      const ranges =
+        id === SET_FORMAT
+          ? Object.values(params.values).flatMap((value) => value.ranges)
+          : params.ranges;
+      for (const { startRow, endRow, startColumn, endColumn } of ranges)
+        for (let r = startRow; r <= endRow; r++)
+          for (let c = startColumn; c <= endColumn; c++)
+            this.captureCell(snapshot, params.subUnitId, r, c);
+      return;
+    }
     if (id === "sheet.mutation.set-range-values" || id === "sheet.mutation.reorder-range") {
       const snapshot = this.read() as unknown as IWorkbookData;
       const captureCell = (r: number, c: number) =>

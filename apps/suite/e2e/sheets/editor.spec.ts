@@ -28,8 +28,7 @@ test("inserts a labelled cell link, edits it with Ctrl+K and persists the target
     .toBe("https://example.org/\r\n");
   const canvas = page
     .getByTestId("univer-container")
-    .locator('canvas[data-u-comp="render-canvas"]')
-    .first();
+    .locator('canvas[id^="univer-sheet-main-canvas"]');
   await canvas.click({ position: { x: 80, y: 32 } });
   await page.keyboard.press("Control+k");
   await expect(page.getByPlaceholder("Enter label", { exact: true })).toHaveValue(
@@ -104,7 +103,10 @@ test("creates formulas and formatting, adds a sheet and chart, exports CSV/XLSX 
   await page.getByLabel("Data range (A1)").fill("A1:A4");
   await page.getByLabel("Chart title", { exact: true }).fill("Totals");
   await page.getByLabel("Chart type").selectOption("line");
-  await page.getByRole("button", { name: "Insert", exact: true }).click();
+  await page
+    .getByRole("region", { name: "Charts", exact: true })
+    .getByRole("button", { name: "Insert", exact: true })
+    .click();
   await expect(page.getByRole("img", { name: /^Totals/ })).toBeVisible();
   await expect(page.getByText("Saved to your pod", { exact: true })).toBeVisible();
   await accessible(page, info, "editor-with-chart");
@@ -262,8 +264,8 @@ test("formats, freezes and totals the selection from the menus, and keeps them",
   // The menu gives the keyboard back to the cells: the arrow and the total need no click.
   await page.keyboard.press("ArrowDown");
   await page.keyboard.press("ArrowDown");
+  // It proposes the numbers above, as a spreadsheet user expects.
   await chooseFrom(page, "Insert", "Sum");
-  await page.keyboard.type("A1:A2");
   await page.keyboard.press("Enter");
   await expect
     .poll(() => page.evaluate(() => window.__sheetsEngine?.exportCsv()))
@@ -273,4 +275,55 @@ test("formats, freezes and totals the selection from the menus, and keeps them",
   await waitForEngine(page);
   expect(await first()).toEqual(["0.00%", 1]);
   expect(await page.evaluate(() => window.__sheetsEngine?.exportCsv())).toMatch(/0\.75\r\n$/);
+});
+
+test("every command in the menus does something", async ({ page }) => {
+  await page.goto("/sheets/new");
+  await waitForEngine(page);
+  const canvas = page.locator('canvas[id^="univer-sheet-main-canvas"]');
+  const at = { position: { x: 80, y: 32 } };
+  const book = () =>
+    page.evaluate(() => {
+      const snapshot = window.__sheetsEngine?.snapshot() as unknown as Record<string, unknown>;
+      return JSON.stringify([snapshot.sheetOrder, snapshot.styles, snapshot.sheets]);
+    });
+  await canvas.click(at);
+  await page.keyboard.type("1.5");
+  await page.keyboard.press("Enter");
+  // Univer drops some commands without a word when their parameters are missing.
+  for (const [menu, ...labels] of [
+    ["Format", "Bold", "Italic", "Underline", "Strikethrough", "Number", "Currency (£)"],
+    ["Format", "More decimal places", "Fewer decimal places", "Wrap text", "Let text overflow"],
+    ["Format", "Align right", "Align centre", "Align left"],
+    ["Edit", "Clear formatting"],
+    ["View", "Freeze first row", "Unfreeze", "Freeze first column", "Show or hide gridlines"],
+    ["Insert", "Row above", "Row below", "Column left", "Column right", "New sheet"],
+  ] as const) {
+    for (const label of labels) {
+      await canvas.click(at);
+      const before = await book();
+      await chooseFrom(page, menu, label);
+      await expect.poll(book, { message: `${menu}, ${label}` }).not.toBe(before);
+      if (menu === "Insert" && label !== "New sheet") {
+        const inserted = await book();
+        await chooseFrom(page, "Edit", "Undo");
+        await expect.poll(book, { message: `Undo ${label}` }).not.toBe(inserted);
+      }
+    }
+  }
+  const sidebar = page.locator('[data-u-comp="sidebar"][aria-expanded="true"]');
+  for (const [menu, label] of [
+    ["Format", "More number formats…"],
+    ["Format", "Conditional formatting…"],
+    ["Insert", "More functions…"],
+    ["Data", "Data validation…"],
+  ] as const) {
+    await chooseFrom(page, menu, label);
+    await expect(sidebar, label).toBeVisible();
+    await sidebar.getByRole("button", { name: "Close sidebar", exact: true }).click();
+    await expect(sidebar).toHaveCount(0);
+  }
+  await chooseFrom(page, "Edit", "Find and replace");
+  // The keyboard goes to the search box, not back to the menu's button.
+  await expect(page.locator("input:focus")).toBeVisible();
 });

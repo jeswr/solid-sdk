@@ -232,6 +232,10 @@
   display: flex;
   align-items: center;
 }
+/* The total of the selected cells: Univer's grey is too faint to read. */
+.sht-editor [data-u-comp="status-bar-statistic-picker"] {
+  color: var(--foreground);
+}
 .sht-menubar button {
   font-weight: 400;
 }
@@ -342,6 +346,10 @@
     min-width: 0;
     max-width: 100%;
   }
+  /* Menu, Insert, Comment does the same, and the name of the spreadsheet needs the room. */
+  .sht-comment-buttons > span:first-of-type {
+    display: none;
+  }
   .sht-list {
     padding: var(--space-4);
   }
@@ -417,18 +425,22 @@
   .sht-save {
     line-height: 1.2;
   }
-  :is(.ish-frame, .suite-shell)[data-app="sheets"] :is(.ish-topbar, .suite-topbar) {
+  :is(.ish-frame, .suite-shell)[data-app="sheets"]:has(.sht-editor)
+    :is(.ish-topbar, .suite-topbar) {
     gap: var(--space-1);
     padding-inline: var(--space-2);
   }
-  :is(.ish-frame, .suite-shell)[data-app="sheets"] :is(.ish-spacer, .suite-topbar-search) {
+  :is(.ish-frame, .suite-shell)[data-app="sheets"]:has(.sht-editor)
+    :is(.ish-spacer, .suite-topbar-search) {
     display: none;
   }
-  :is(.ish-frame, .suite-shell)[data-app="sheets"] :is(.ish-context, .suite-topbar-context) {
+  :is(.ish-frame, .suite-shell)[data-app="sheets"]:has(.sht-editor)
+    :is(.ish-context, .suite-topbar-context) {
     flex: 1 1 6rem;
     min-width: 0;
   }
-  :is(.ish-frame, .suite-shell)[data-app="sheets"] :is(.ish-actions, .suite-topbar-actions) {
+  :is(.ish-frame, .suite-shell)[data-app="sheets"]:has(.sht-editor)
+    :is(.ish-actions, .suite-topbar-actions) {
     flex: none;
   }
 }

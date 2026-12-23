@@ -90,6 +90,15 @@ export async function waitForEngine(page: Page, editable = true) {
 export async function accessible(page: Page, info: TestInfo, surface: string) {
   // Univer's canvas, ribbon and sheet bar are third-party DOM we cannot fix here (main's
   // spec excluded them too). The app's own chrome, menus, dialogs and states are scanned.
+  // A dialog halfway through fading in has colours that nobody reads.
+  await page.evaluate(() =>
+    Promise.all(
+      document
+        .getAnimations()
+        .filter((animation) => animation.effect?.getComputedTiming().endTime !== Infinity)
+        .map((animation) => animation.finished.catch(() => undefined)),
+    ),
+  );
   const { violations } = await new AxeBuilder({ page })
     .exclude('[data-testid="univer-container"]')
     .analyze();
@@ -106,8 +115,9 @@ export async function accessible(page: Page, info: TestInfo, surface: string) {
 
 /** Open one of the editor's menus: its own button on a wide screen, a section of one on a phone. */
 export async function openMenu(page: Page, menu: string) {
+  const menus = page.getByRole("navigation", { name: "Spreadsheet menus" });
   const all = page.getByRole("button", { name: "Menu", exact: true });
-  const own = page.getByRole("button", { name: menu, exact: true });
+  const own = menus.getByRole("button", { name: menu, exact: true });
   await all.or(own).first().waitFor();
   if (await all.isVisible()) {
     await all.click();

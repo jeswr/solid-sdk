@@ -7,6 +7,15 @@ The service in `lib/workbook/index.ts` stores guarded snapshots and derived CSV/
 projections on the active pod.
 The demo session uses the same service against the browser's persistent demo pod.
 
+The editor has one header (back, name, save state, comments, charts, Share), one row of menus
+(File, Edit, View, Insert, Format, Data) and Univer's toolbar in its one-row form. Below
+1024 px the menus fold into one Menu button and the toolbar is hidden; every toolbar action is
+also in a menu. `components/sheet-data-menus.tsx` lists the entries and
+`lib/engine/commands.ts` maps each to a Univer command. An entry runs after its menu has
+closed and focus is back in the grid, so the command sees the person's selection. Charts and
+comments open in one side panel each, never both; on a phone the panel covers the grid.
+`lib/engine/theme.ts` gives Univer the suite's colours.
+
 The Data menu sorts the selected range or whole sheet A–Z / Z–A by a column, with
 an optional header row. It also creates/removes a range filter and clears its criteria.
 The column header filter controls offer values and conditions. Filter resources round-trip
@@ -24,7 +33,7 @@ The initial comments-loading lock blocks sort and replacement; find and filter r
 available.
 
 Edit → Insert or edit link and Ctrl/Cmd+K in the grid open the cell link editor.
-The ribbon and a linked cell's popup also offer link editing and removal. Links display
+The toolbar and a linked cell's popup also offer link editing and removal. Links display
 their label inside the cell and remain clickable in view-only workbooks. Editing and
 removal are blocked while comments load or Write access is unavailable, including native
 commands issued from an already-open popup.
@@ -71,17 +80,33 @@ and keeps every pod root private can still admit a non-workbook path or refuse a
 The answer is kept for the session's service and reused by the log, history and grants. The
 server's access control still decides what a grant can read. Public workbooks open anonymously. For a private workbook (401 or 403),
 a Solid account can choose "Open with your account" (sst-imb.57.1). The prompt names
-`index.ttl` and `workbook.json`. The click grants the session those two addresses and
-reopens the workbook view-only. Switching accounts requires fresh consent. If the
-account is denied, Sheets revokes both grants and asks the reader to contact the owner.
-Any other failed account read (missing workbook, network error) also revokes both grants.
+the workbook's address. The click grants the session that one folder and reopens the workbook.
+Switching accounts, or reloading the page, requires fresh consent. If the
+account is denied, Sheets revokes the grant and asks the reader to contact the owner.
+Any other failed account read (missing workbook, network error) also revokes it.
 If another feature already holds a grant covering the workbook, pod-auth returns that grant;
 the Solid session counts its holders (sst-3f71), so this revoke lets go of Sheets' handles only
 and the other feature's grant stays until it lets go too.
 Cross-origin links, credentials in URLs, ambiguous paths and redirects are refused with an
-explanation. Reads stay within the validated workbook;
-mutations remain restricted to the user's own Sheets container. Shared views never acquire a
-writer or consume another account's pending edits.
+explanation.
+
+With the account, a person who may write gets the full editor. Every request stays inside the
+validated workbook folder, refuses redirects and is capped at 64 MiB. A `WAC-Allow` answer that
+proves there is no Write opens the workbook view-only; without an answer the first refused save
+decides. Edits go through the same `collab/<id>/` log as the owner's and through the same
+guarded save, so both people's changes merge. An editor of someone else's workbook:
+
+- never captures or prunes versions. Capture must prove that the versions are not readable more
+  widely than the workbook, and that needs the access documents, which an editor cannot read.
+  The owner's own saves capture versions. The history can be browsed and copied, not restored.
+- never folds the collaboration log or removes any of it, and never deletes the workbook.
+- cannot manage sharing, and nothing is written to either person's Type Index.
+
+When Write is withdrawn while editing, the grid locks and the unsaved edits stay on screen with
+"Save my copy", which writes a new workbook in the person's own storage, and a download.
+"Make a copy" does the same for any shared workbook. Anonymous views never acquire a
+writer or consume another account's pending edits. The demo session cannot grant access to
+another person's storage, so its shared workbook stays view-only.
 
 An explicit lack of Write in either authoritative resource's `WAC-Allow` header opens
 the editor with “View only”. A save rejected with 403 switches the mounted engine to
@@ -91,7 +116,7 @@ Existing local edits remain available to download or copy after write access is 
 Reopening view-only preserves their pending queue and unload warning across repeated navigation.
 Reopening after Write is restored unlocks those edits and resumes saves when online.
 
-At phone widths the compact engine hides the ribbon, leaving the File menu, a single-line
+At phone widths the compact engine hides the toolbar, leaving the Menu button, a single-line
 formula bar and horizontally scrolling sheet tabs with a fixed add button. The header
 truncates long titles and save messages to leave room for Share.
 
@@ -102,7 +127,8 @@ audit the rendered list, editor and dialog DOM at 375, 768 and 1280 px in light 
 themes, failing on serious or critical axe violations. Automated DOM audits do not certify
 canvas cell navigation. CSV export provides a text representation of the active sheet's values.
 
-The list searches spreadsheet names without changing stored data. First-run, empty search,
+The list sorts by last change or name and searches names from the top bar (`?q=`), without
+changing stored data. "Shared with me" opens the suite's shared page filtered to Sheets. First-run, empty search,
 load-error and missing-workbook views use the suite's shared state components. Retry repeats
 the failed read; clearing search restores the list. Offline and view-only notices explain
 when a connection or Write access is needed. The Playwright flows live in `e2e/sheets/`,

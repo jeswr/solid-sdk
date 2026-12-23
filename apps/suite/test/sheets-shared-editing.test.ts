@@ -486,7 +486,8 @@ describe("editing a spreadsheet in someone else's pod", () => {
     expect(values).toHaveBeenCalled();
     // The sheet they were on can also be gone, and files can carry no extras at all.
     const { data: _data, ...sheets } = { data: 0, left: { id: "left", name: "Left" } };
-    bob.engine.adopt?.({ ...base, resources: undefined, sheetOrder: ["left"], sheets }, '"9"');
+    const { resources: _resources, ...bare } = base;
+    bob.engine.adopt?.({ ...bare, sheetOrder: ["left"], sheets }, '"9"');
     expect(bob.engine.activeSheet().name).toBe("Left");
   });
 

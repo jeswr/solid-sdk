@@ -36,7 +36,8 @@ const COMMANDS = {
   numberFormats: ["sheet.operation.open.numfmt.panel"],
   clearFormatting: ["sheet.command.clear-selection-format"],
   conditionalFormatting: ["sheet.operation.open.conditional.formatting.panel", { value: 2 }],
-  dataValidation: ["data-validation.operation.open-validation-panel"],
+  // Univer ignores this one unless it is given an object, even an empty one.
+  dataValidation: ["data-validation.operation.open-validation-panel", {}],
 } as const satisfies Record<string, readonly [string, object?]>;
 
 export type SheetAction = keyof typeof COMMANDS;

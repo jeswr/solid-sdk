@@ -48,7 +48,7 @@ export function seedSheets(doc: Y.Doc, snapshot: Snapshot) {
     const state: SheetState = new Y.Map();
     const saved = (
       snapshot.collaboration as unknown as { sheets?: Record<string, Axes> } | undefined
-    )?.sheets[id];
+    )?.sheets?.[id];
     const rowIds =
       saved?.rowIds ?? Array.from({ length: sheet.rowCount ?? 1000 }, () => crypto.randomUUID());
     const colIds =

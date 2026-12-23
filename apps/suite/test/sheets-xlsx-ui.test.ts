@@ -367,6 +367,7 @@ it("exposes the Data and Edit menus on the mounted Sheets editor", async () => {
   );
   if (!find) throw new Error("Missing find menu");
   await click(find);
-  expect(engine.findReplace).toHaveBeenCalledOnce();
+  // It runs once the menu has closed, so the search box keeps the keyboard.
+  await vi.waitFor(() => expect(engine.findReplace).toHaveBeenCalledOnce());
   await ui.unmount();
 });

@@ -471,7 +471,6 @@ export function CellComments({
               <Button
                 type="button"
                 variant="ghost"
-                size="sm"
                 disabled={busy}
                 onClick={() => {
                   setComposer(undefined);
@@ -571,9 +570,9 @@ export function CellComments({
               );
             })}
           </ul>
-          {loaded && threads.length === 0 && (
+          {loaded && threads.length === 0 && !composer && (
             <p className="sht-panel-empty">
-              No comments yet. Select a cell and use the comment button above to add one.
+              No comments yet. To add one, select a cell, then choose Comment in the Insert menu.
             </p>
           )}
         </section>

@@ -52,6 +52,7 @@ import {
 } from "../lib/contract";
 import { fileDelimiter, importTitle } from "../lib/csv/import";
 import { loadEngine } from "../lib/engine";
+import { nameButtons } from "../lib/engine/names";
 import { pendingSaves } from "../lib/pending-saves";
 import { csvImportFailure } from "../lib/univer-spike/csv";
 import { LIMITS, XlsxImportError } from "../lib/xlsx/common";
@@ -162,6 +163,7 @@ function Grid({
   onStored: (revision: string) => void;
 }) {
   const host = useRef<HTMLDivElement>(null);
+  useEffect(() => (host.current ? nameButtons(host.current).dispose : undefined), []);
   const service = useWorkbookService();
   const latestSnapshot = useRef({ snapshot, revision });
   latestSnapshot.current = { snapshot, revision };
@@ -753,6 +755,7 @@ export function SheetEditor({ container }: { container: string }) {
       label: "Link",
       disabled: locked,
       keys: "Ctrl+K",
+      inGrid: true,
       run: () => engine.current?.editLink?.(),
     },
   ];

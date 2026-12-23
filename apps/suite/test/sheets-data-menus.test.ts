@@ -136,9 +136,11 @@ it("wires sorting, filter create/clear/remove and find to the engine", async () 
   });
   await key(button("Edit"), "ArrowDown");
   await click(item("Insert or edit link"));
+  await closed();
   expect(f.engine.editLink).toHaveBeenCalledOnce();
   await key(button("Edit"), "ArrowDown");
   await click(item("Find and replace"));
+  await closed();
   expect(f.engine.findReplace).toHaveBeenCalledOnce();
   await act(() => {
     f.values();
@@ -400,6 +402,8 @@ it("keeps every menu behind one button on a phone, a section at a time", async (
   expect(document.activeElement).toBe(item("Edit"));
   await click(item("Edit"));
   await click(item("Find and replace"));
+  // Once the menu is gone, so the search box keeps the keyboard.
+  await closed();
   expect(f.engine.findReplace).toHaveBeenCalledOnce();
   await ui.unmount();
 });
