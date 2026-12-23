@@ -5,6 +5,17 @@ import { domainStore, type HomeSession } from "../src/apps/home/state/use-domain
 import { DEMO_ROOT, DEMO_WEBID } from "../src/lib/demo-pod/constants";
 import { openSession, repeatedReads } from "./open-session";
 
+const usage = vi.hoisted(() => ({ hold: undefined as Promise<void> | undefined }));
+vi.mock("../src/apps/home/state/storage-usage", async (original) => {
+  const { storageUsage } = await original<typeof import("../src/apps/home/state/storage-usage")>();
+  return {
+    storageUsage: async (...args: Parameters<typeof storageUsage>) => {
+      await usage.hold;
+      return storageUsage(...args);
+    },
+  };
+});
+
 // Node has a navigator that never says it is online.
 vi.stubGlobal("navigator", { onLine: true });
 
@@ -30,24 +41,16 @@ it("shows the cards in few round trips, then the storage total, reading nothing 
 it("refreshes the cards without waiting for a storage count that is still running", async () => {
   const { visit } = await openSession();
   const { session } = visit();
-  // The count asks for every resource with HEAD; the cards don't.
   let release = () => {};
-  const held = new Promise<void>((resolve) => {
+  usage.hold = new Promise<void>((resolve) => {
     release = resolve;
   });
-  let holding = true;
-  const store = domainStore({
-    ...session,
-    fetch: async (input, init) => {
-      if (holding && init?.method === "HEAD") await held;
-      return session.fetch(input, init);
-    },
-  } as HomeSession);
+  const store = domainStore(session as HomeSession);
   const first = store.refresh();
   await vi.waitFor(() => expect(store.getSnapshot().status).toBe("ready"), { interval: 1 });
   const url = `${DEMO_ROOT}drive/late.txt`;
   await session.fetch(url, { method: "PUT", body: "late" });
-  holding = false;
+  usage.hold = undefined;
   await store.refresh();
   const { used, updated } = store.getSnapshot();
   expect(updated).toBe(1);

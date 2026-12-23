@@ -120,7 +120,7 @@ is `registered`, `skipped` (shared folder), or `failed` with a user-facing `mess
 `cause`; `await store.retryRegistration()` re-verifies a previously shared folder and tries again.
 `initialise({ deferRegistration: true })` resolves without waiting for the index: `store.registration`
 is updated later, and `await store.registered` waits for it. `initialise({ load: true })` also returns
-the user's trips, read beside the folder checks and handed over only once those have passed.
+the user's trips, read beside the folder checks and handed over only once those have finished.
 The tolerant open for a WebID outside the storage is `tripsTypeIndex` (this package's local
 read-only shim); `@jeswr/pod-type-index` has no shared tolerant constructor yet.
 

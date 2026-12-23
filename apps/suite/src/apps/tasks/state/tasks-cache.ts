@@ -144,6 +144,8 @@ export class TasksCache {
   private reads = new Map<string, Promise<void>>();
   private dirtyReads = new Set<string>();
   private projectRead = 0;
+  /** Removing a shared project drops any read of the projects under way: read them again. */
+  private projectReadDropped = false;
   private taskReadGenerations = new Map<string, number>();
   private projectFailures = new Map<string, unknown>();
   /** Keep the original URL reserved across failures and repeated completion actions. */
@@ -186,15 +188,14 @@ export class TasksCache {
         .filter((project) => isSharedTrackerUrl(project.url))
         .map((project) => [project.url, project.title]),
     );
-    const removed = [...this.sharedProjects.keys()].filter((url) => !next.has(url));
-    for (const url of removed) this.forgetSharedProject(url);
+    for (const url of this.sharedProjects.keys()) if (!next.has(url)) this.forgetSharedProject(url);
     for (const url of next.keys()) this.removedSharedProjects.delete(url);
     this.sharedProjects = next;
     await this.start();
     if (this.baseline.status === "error") return;
     // Opening reads the list it was given meanwhile; every render hands over an equal one.
-    // Removing one drops whatever read was under way, so that read has to be made again.
-    if (!removed.length && [...next.keys()].every((url) => this.sharedRead.has(url))) return;
+    if (!this.projectReadDropped && [...next.keys()].every((url) => this.sharedRead.has(url)))
+      return;
     await this.refreshProjects().catch((error: unknown) => {
       this.onFailure(error, () => {
         void this.setSharedProjects(projects);
@@ -211,6 +212,7 @@ export class TasksCache {
     this.sharedRead.delete(url);
     this.projectFailures.delete(url);
     ++this.projectRead;
+    this.projectReadDropped = true;
     this.taskReadGenerations.set(url, (this.taskReadGenerations.get(url) ?? 0) + 1);
     const tasks = { ...this.baseline.tasks };
     delete tasks[url];
@@ -385,6 +387,7 @@ export class TasksCache {
   ): Promise<void> {
     const epoch = this.epoch;
     const generation = ++this.projectRead;
+    this.projectReadDropped = false;
     const inScope = (url: string) => !collection || new URL("./", url).href === collection;
     const { projects, failures } =
       listed ??

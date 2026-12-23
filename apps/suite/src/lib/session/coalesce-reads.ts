@@ -16,7 +16,8 @@ export const JOIN_WINDOW_MS = 25;
 
 interface Flight {
   started: number;
-  response: Promise<Response>;
+  /** Let go once every caller has its copy: it would hold on to the whole body. */
+  response: Promise<Response> | undefined;
   /** Callers still waiting; the request is aborted when all of them have given up. */
   waiting: number;
   joined: number;
@@ -50,13 +51,13 @@ export function coalesceReads(fetch: typeof globalThis.fetch): typeof globalThis
     return new Promise((resolve, reject) => {
       let settled = false;
       const leave = () => {
-        // The listener outlives the headers, so that deadlines still end a stalled body.
+        // The listener outlives the headers, so that a stalled body ends with its last caller.
         settled = true;
         reject(signal?.reason);
         if (--flight.waiting === 0) flight.controller.abort(signal?.reason);
       };
       signal?.addEventListener("abort", leave, { once: true });
-      flight.response.then(
+      flight.response?.then(
         (response) => {
           if (settled) return;
           settled = true;
@@ -99,6 +100,7 @@ export function coalesceReads(fetch: typeof globalThis.fetch): typeof globalThis
       controller,
       response: fetch(input, { ...init, signal: controller.signal }).finally(() => {
         if (flights.get(key) === flight) flights.delete(key);
+        flight.response = undefined;
       }),
     };
     flights.set(key, flight);

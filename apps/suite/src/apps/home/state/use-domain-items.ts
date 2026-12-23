@@ -221,7 +221,12 @@ function createDomainStore(session: HomeSession) {
           onIndex: (url, locations, via) => freshIndexes.set(url, { locations, via }),
         });
         // Usage is a separate, complete walk; it runs alongside discovery.
-        const usage = storageUsage(fetch, session.storageUrl);
+        // A newer refresh counts afresh, so this count stops asking.
+        const usage = storageUsage(
+          (input, init) =>
+            current === round ? fetch(input, init) : Promise.reject(new Error("Superseded")),
+          session.storageUrl,
+        );
         // Independent budgets keep a large domain from starving every other domain.
         const scanned = [...DOMAINS, UNCATEGORISED];
         const documentCache: NonNullable<DiscoveryOptions["documentCache"]> = new Map();
@@ -350,6 +355,7 @@ function createDomainStore(session: HomeSession) {
           views: new Map([...snapshot.views].filter(([item]) => items.includes(item))),
           counts: countItems(items),
           refreshing: false,
+          measuring: false,
           failures: [{ url, error }],
         });
       } finally {

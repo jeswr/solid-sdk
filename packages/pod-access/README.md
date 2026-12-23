@@ -83,7 +83,7 @@ To check many items at once, such as everything in a listing, pass each call the
 `sweep: createOwnerOnlySweep()`. The checks then read each shared ancestor and access document
 once, and give the verdicts of a single walk at the time of the first read. Make a new sweep for
 each listing and use it with one storage only. Never keep one for a later check, and never use
-one before a write: that check must see the policy as it is now. A failed read is not shared.
+one before a write: that check must see the policy as it is now. A failed read is not kept: a later check asks again.
 
 Use `createOwnerOnlyDestinationVerifier({ podRoot, ownerWebId, openStorage, signal?, acpDialect? })`
 when a Solid document's parent containers may need provisioning. The factory returns

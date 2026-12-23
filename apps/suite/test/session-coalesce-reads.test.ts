@@ -1,4 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
+import { setFlagsFromString } from "node:v8";
+import { runInNewContext } from "node:vm";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { coalesceReads, JOIN_WINDOW_MS } from "../src/lib/session/coalesce-reads";
 
@@ -143,4 +145,24 @@ it("still ends the body of a lone read when its caller aborts after the headers"
   await read;
   controller.abort();
   expect(calls[0]?.init.signal?.aborted).toBe(true);
+});
+
+it("lets go of a joined body while its callers' signal lives on", async () => {
+  setFlagsFromString("--expose-gc");
+  const collect = runInNewContext("gc") as () => void;
+  let original: WeakRef<Response> | undefined;
+  const fetch = coalesceReads(async () => {
+    const response = new Response("x".repeat(1_000_000));
+    original = new WeakRef(response);
+    return response;
+  });
+  const { signal } = new AbortController();
+  const read = async () => (await (await fetch(URL_A, { signal })).text()).length;
+  expect(await Promise.all([read(), read()])).toEqual([1_000_000, 1_000_000]);
+  // The signal's listeners used to reach the unread original, which buffers the whole body.
+  await vi.waitFor(() => {
+    collect();
+    expect(original?.deref() === undefined).toBe(true);
+  });
+  expect(signal.aborted).toBe(false);
 });

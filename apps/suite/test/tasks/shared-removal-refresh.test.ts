@@ -5,7 +5,10 @@ import { createTracker } from "../../src/apps/tasks/lib/model/tracker";
 import { now } from "./pod";
 import { frameCache } from "./tasks-frame-fixtures";
 
-it("shows what a refresh found when a shared project is removed while it runs", async () => {
+it.each([
+  ["from the menu, which forgets it first", true],
+  ["in another tab", false],
+])("shows what a refresh found when a shared project is removed %s", async (_, menu) => {
   const { cache, store, pod } = await frameCache();
   const shared = async (name: string) => {
     const url = `https://foreign.test/tasks/projects/${name}.ttl`;
@@ -19,6 +22,7 @@ it("shows what a refresh found when a shared project is removed while it runs", 
   const added = await store.createProject("From another tab");
   const refresh = cache.refreshProjects();
   // The removal overtakes the refresh, whose result used to be dropped and never read again.
+  if (menu) cache.forgetSharedProject(removed.url);
   await cache.setSharedProjects([kept]);
   await refresh;
   await vi.waitFor(() =>
