@@ -13,6 +13,7 @@ import {
 } from "../lib/model";
 import { asDate, validateEvent } from "../lib/model/validation";
 import { EventQuickAddError, parseEventQuickAdd } from "../lib/quickadd";
+import { isEntryDocument } from "./add-to-calendar";
 import type { EventWrite } from "./repository";
 import type { CalendarInfo } from "./view";
 
@@ -251,19 +252,26 @@ export async function applySeriesPlan({
   await removeReplacement(mutations, replacement);
   // A document split off a stored series keeps the series' Place or IRI location (sst-j7vy).
   const retained = source.url ? { retainFrom: source.url } : {};
-  const create = async (event: CalendarEvent, compound: boolean) => {
-    const url = new URL(`${newId()}.ttl`, target.container).href;
-    await mutations.create(url, { ...event, uid: newId(), ...retained }, compound);
-    if (compound) {
-      replacement.current = { url, etag: null };
-      replacement.current.etag = await mutations.resolve(url, null);
-    }
-  };
   const moving =
     source.url &&
     plan.original &&
     plan.original.inCalendar !== source.data.inCalendar &&
     mode === "all";
+  // An event added from another app keeps its name and source when it moves to another calendar,
+  // so that adding it again there finds it instead of making a second.
+  const added = moving && isEntryDocument(source.url);
+  const createUrl = () =>
+    new URL(added ? (source.url.split("/").at(-1) as string) : `${newId()}.ttl`, target.container)
+      .href;
+  const newUid = () => (added ? source.data.uid : newId());
+  const create = async (event: CalendarEvent, compound: boolean) => {
+    const url = createUrl();
+    await mutations.create(url, { ...event, uid: newUid(), ...retained }, compound);
+    if (compound) {
+      replacement.current = { url, etag: null };
+      replacement.current.etag = await mutations.resolve(url, null);
+    }
+  };
   const compound = Boolean(plan.created || moving);
   // Compound operations require confirmed prerequisites; ordinary edits can stay queued offline.
   const etag = source.url ? await mutations.resolve(source.url, source.etag, compound) : "";
@@ -283,8 +291,8 @@ export async function applySeriesPlan({
       const handled = await mutations.compound(
         {
           kind: "create",
-          url: new URL(`${newId()}.ttl`, target.container).href,
-          data: { ...createdData, uid: newId(), ...retained },
+          url: createUrl(),
+          data: { ...createdData, uid: newUid(), ...retained },
         },
         plan.original && !moving
           ? { kind: "update", url: source.url, data: plan.original, etag }
