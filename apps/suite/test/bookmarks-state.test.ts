@@ -378,4 +378,26 @@ describe("optimistic bookmark library", () => {
     expect(repo.update).not.toHaveBeenCalled();
     expect(store.getSnapshot().items).toHaveLength(1);
   });
+  it("renames, merges and deletes a tag on every bookmark that has it", async () => {
+    const { repo, store } = setup();
+    await store.load();
+    expect(await store.retag("old", " New ")).toBe(true);
+    expect(store.getSnapshot().items[0]?.data.tags).toEqual(["New"]);
+    await store.tag([store.getSnapshot().items[0]?.id as string], "b");
+    await store.retag("New", "b");
+    expect(store.getSnapshot().items[0]?.data.tags).toEqual(["b"]);
+    await store.retag("b", null);
+    expect(store.getSnapshot().items[0]?.data.tags).toEqual([]);
+    vi.mocked(repo.update).mockClear();
+    for (const to of ["", "none"]) expect(await store.retag("none", to)).toBe(true);
+    expect(await store.retag("missing", "other")).toBe(true);
+    expect(repo.update).not.toHaveBeenCalled();
+  });
+  it("reports a save that failed so the typed words can come back", async () => {
+    const { repo, store, failure } = setup();
+    await store.load();
+    vi.mocked(repo.create).mockRejectedValueOnce(new Error("offline"));
+    expect(await store.add([{ id: "new", data: { url: "https://example.org/new" } }])).toBe(false);
+    expect(failure).toHaveBeenCalledOnce();
+  });
 });

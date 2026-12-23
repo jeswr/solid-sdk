@@ -36,14 +36,14 @@ const items = [
   },
   { id: "c", data: { url: "https://example.com/third" } },
 ];
-const base = { view: "all" as const, tag: null, search: "", sort: "newest" as const };
+const base = { view: "all" as const, tags: [], search: "", sort: "newest" as const };
 describe("bookmark presentation", () => {
   it.each([
     ["https://example.com", "https://example.com/"],
     ["HTTPS://EXAMPLE.org/", "https://example.org/"],
     ["https://de.wikipedia.org/wiki/Äpfel", "https://de.wikipedia.org/wiki/%C3%84pfel"],
   ])("canonicalises typed bookmark URLs: %s", (input, url) => {
-    expect(bookmarkDraft({ url: input, title: "", description: "", notes: "", tags: "" }).url).toBe(
+    expect(bookmarkDraft({ url: input, title: "", description: "", notes: "", tags: [] }).url).toBe(
       url,
     );
   });
@@ -57,7 +57,7 @@ describe("bookmark presentation", () => {
     "h\tttps://example.org/",
     "https:example.org",
   ])("rejects encoded or control-character schemes: %s", (url) => {
-    expect(() => bookmarkDraft({ url, title: "", description: "", notes: "", tags: "" })).toThrow(
+    expect(() => bookmarkDraft({ url, title: "", description: "", notes: "", tags: [] })).toThrow(
       "http",
     );
   });
@@ -77,7 +77,7 @@ describe("bookmark presentation", () => {
         title: " ",
         description: " x ",
         notes: " n ",
-        tags: "one, two\none, ,",
+        tags: [" two", "one", "one ", " "],
       }),
     ).toMatchObject({
       url: "https://example.org/a",
@@ -92,11 +92,11 @@ describe("bookmark presentation", () => {
         title: " Custom ",
         description: "",
         notes: "",
-        tags: "",
+        tags: [],
       }).title,
     ).toBe("Custom");
     for (const url of ["", "example.org", "file:///x", "javascript:alert(1)", "data:text/html,x"])
-      expect(() => bookmarkDraft({ url, title: "", description: "", notes: "", tags: "" })).toThrow(
+      expect(() => bookmarkDraft({ url, title: "", description: "", notes: "", tags: [] })).toThrow(
         "http",
       );
   });
@@ -107,14 +107,14 @@ describe("bookmark presentation", () => {
       title: "",
       description: "",
       notes: "",
-      tags: "",
+      tags: [],
     });
     const draft = bookmarkEditorFields(opening);
     expect(bookmarkEditPatch(draft, opening)).toEqual({});
     expect(bookmarkEditPatch({ ...draft, title: " New title " }, opening)).toEqual({
       title: "New title",
     });
-    expect(bookmarkEditPatch({ ...draft, notes: "", tags: "one" }, opening)).toEqual({
+    expect(bookmarkEditPatch({ ...draft, notes: "", tags: ["one"] }, opening)).toEqual({
       notes: "",
       tags: ["one"],
     });
@@ -133,9 +133,11 @@ describe("bookmark presentation", () => {
         true,
       );
     expect(
-      visibleBookmarks(items, { ...base, tag: "design", search: "story" }).map((item) => item.id),
+      visibleBookmarks(items, { ...base, tags: ["design"], search: "story" }).map(
+        (item) => item.id,
+      ),
     ).toEqual(["b"]);
-    expect(visibleBookmarks(items, { ...base, tag: "missing" })).toEqual([]);
+    expect(visibleBookmarks(items, { ...base, tags: ["missing"] })).toEqual([]);
     expect(visibleBookmarks(items, { ...base, search: "not present" })).toEqual([]);
   });
   it("sorts deterministically by date and fallback title without mutating inputs", () => {

@@ -16,7 +16,8 @@ import type { BookmarkItem } from "../lib/library";
 type Change =
   | { kind: "add"; items: BookmarkItem[]; importing?: boolean }
   | { kind: "edit"; ids: string[]; patch: BookmarkPatch; opening: BookmarkData | undefined }
-  | { kind: "tag"; ids: string[]; tag: string }
+  /** Add `tag`, and drop `from` when a tag is renamed, merged or deleted. */
+  | { kind: "tag"; ids: string[]; tag: string | null; from?: string }
   | { kind: "remove"; ids: string[] };
 export interface LibrarySnapshot {
   items: BookmarkItem[];
@@ -75,7 +76,14 @@ export function createLibraryStore(
   ): BookmarkPatch =>
     change.kind === "edit"
       ? change.patch
-      : { tags: [...new Set([...(data.tags ?? []), change.tag])].sort() };
+      : {
+          tags: [
+            ...new Set([
+              ...(data.tags ?? []).filter((tag) => tag !== change.from),
+              ...(change.tag ? [change.tag] : []),
+            ]),
+          ].sort(),
+        };
   const publish = () => {
     if (disposed) return;
     const items = new Map<string, BookmarkData>(
@@ -138,7 +146,8 @@ export function createLibraryStore(
     pending.splice(pending.indexOf(change), 1);
     publish();
   };
-  const schedule = (change: Change): Promise<void> => {
+  /** Resolves to false when part of the change could not be saved, so typed text can come back. */
+  const schedule = (change: Change): Promise<boolean> => {
     // Runs on after `dispose`: the session still sends briefly, and only as this account.
     const run = async () => {
       let failure: unknown;
@@ -171,13 +180,14 @@ export function createLibraryStore(
       }
       finishPending(change);
       if (failure && !disposed) onFailure(failure);
+      return !failure;
     };
     const task = queue.then(run);
-    queue = task.catch(onFailure);
+    queue = task.then(() => {}, onFailure);
     return task;
   };
-  const enqueue = (change: Change): Promise<void> => {
-    if (disposed) return Promise.resolve();
+  const enqueue = (change: Change): Promise<boolean> => {
+    if (disposed) return Promise.resolve(false);
     if (change.kind === "edit" || change.kind === "tag") {
       const edit = change;
       change.ids = change.ids.filter((id) => {
@@ -191,7 +201,7 @@ export function createLibraryStore(
           )
         );
       });
-      if (!change.ids.length) return Promise.resolve();
+      if (!change.ids.length) return Promise.resolve(true);
     }
     if (change.kind === "add" && change.importing)
       for (const item of change.items) remainingImports.set(item.id, item);
@@ -211,14 +221,23 @@ export function createLibraryStore(
     importBookmarks: (items: BookmarkItem[]) => enqueue({ kind: "add", items, importing: true }),
     retryImport: () => {
       if (pending.some((change) => change.kind === "add" && change.importing))
-        return Promise.resolve();
+        return Promise.resolve(true);
       return enqueue({ kind: "add", items: [...remainingImports.values()], importing: true });
     },
     edit: (ids: string[], patch: BookmarkPatch, opening?: BookmarkData) =>
       enqueue({ kind: "edit", ids, patch, opening }),
     tag: (ids: string[], raw: string) => {
       const tag = raw.trim();
-      return tag ? enqueue({ kind: "tag", ids, tag }) : Promise.resolve();
+      return tag ? enqueue({ kind: "tag", ids, tag }) : Promise.resolve(true);
+    },
+    /** Rename a tag everywhere; a name already in use merges the two, and null deletes it. */
+    retag: (from: string, to: string | null) => {
+      const tag = to?.trim() ?? null;
+      if (tag === "" || tag === from) return Promise.resolve(true);
+      const ids = snapshot.items
+        .filter((item) => item.data.tags?.includes(from))
+        .map((item) => item.id);
+      return enqueue({ kind: "tag", ids, tag, from });
     },
     remove(ids: string[], onCommit: () => void) {
       if (disposed) return () => {};
