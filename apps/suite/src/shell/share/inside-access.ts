@@ -8,6 +8,7 @@ import {
   removeCopiedGrants,
 } from "@jeswr/pod-access/roles";
 
+export type { AgentRef };
 export interface InsideSession {
   fetch: typeof globalThis.fetch;
   webId: string;

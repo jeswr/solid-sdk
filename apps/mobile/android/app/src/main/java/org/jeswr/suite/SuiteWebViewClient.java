@@ -1,9 +1,11 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY GPT-5.6 Codex
+// AUTHORED-BY Claude Opus 5.6
 package org.jeswr.suite;
 
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
+import android.graphics.Bitmap;
 import android.net.Uri;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
@@ -118,13 +120,18 @@ public class SuiteWebViewClient extends BridgeWebViewClient {
         return response;
     }
 
+    /**
+     * Cancels the outgoing page's secure-store reads and unlock prompt. Never do this from
+     * onPageCommitVisible: that is the new page's first drawing, when it may already be reading its
+     * own saved sign-in (sst-5rq8). SuiteMessageHandler covers a page that speaks before this runs.
+     */
     @Override
-    public void onPageCommitVisible(WebView view, String url) {
+    public void onPageStarted(WebView view, String url, Bitmap favicon) {
         PluginHandle handle = bridge.getPlugin("SuiteSecureStore");
         if (handle != null && handle.getInstance() instanceof SuiteSecureStorePlugin) {
             ((SuiteSecureStorePlugin) handle.getInstance()).mainFrameNavigation();
         }
-        super.onPageCommitVisible(view, url);
+        super.onPageStarted(view, url, favicon);
     }
 
     /**
