@@ -1,12 +1,13 @@
 // AUTHORED-BY Codex
+// AUTHORED-BY Claude Opus 5.6
 "use client";
-import { Button, IconButton, Input, toast } from "@jeswr/suite-ui";
+import { Button, IconButton, Input } from "@jeswr/suite-ui";
 import type { Editor } from "@tiptap/react";
 import { ChevronDown, ChevronUp, X } from "lucide-react";
-import { type Ref, useEffect, useId, useState } from "react";
+import { type Ref, useEffect, useState } from "react";
 import { findKey } from "../editor/find-plugin";
 import { focusDocument } from "../editor/focus";
-import { findText, replaceAll, replaceOne } from "../lib/find";
+import { findMatches, nextMatch, replaceMatches } from "../lib/find";
 export function FindBar({
   editor,
   revision,
@@ -18,18 +19,17 @@ export function FindBar({
   close: () => void;
   inputRef?: Ref<HTMLInputElement>;
 }) {
-  const [query, setQuery] = useState("");
+  // Finding starts from the selected words, as people expect of Ctrl+F.
+  const [query, setQuery] = useState(() => {
+    const { from, to, $from, $to } = editor.state.selection;
+    return $from.sameParent($to) ? editor.state.doc.textBetween(from, to).slice(0, 200) : "";
+  });
   const [replacement, setReplacement] = useState("");
   const [matchCase, setMatchCase] = useState(false);
   // A fresh object also reveals the current result when navigation wraps to itself.
   const [active, setActive] = useState({ index: 0 });
-  const id = useId();
-  let matches: ReturnType<typeof findText> = [];
-  try {
-    matches = findText(editor.getJSON(), query, { caseSensitive: matchCase });
-  } catch {
-    /* Bounded searches can be empty. */
-  }
+  const [replaced, setReplaced] = useState<number>();
+  const matches = findMatches(editor.state.doc, query, matchCase);
   const selected = Math.min(active.index, Math.max(0, matches.length - 1));
   const match = matches[selected];
   const from = match?.from;
@@ -58,22 +58,24 @@ export function FindBar({
     [editor],
   );
   const navigate = (direction: number) => {
+    setReplaced(undefined);
     const index = (selected + direction + matches.length) % matches.length;
     if (matches[index]) setActive({ index });
   };
   const replace = (all: boolean) => {
-    if (!editor.isEditable || !matches.length) return;
-    try {
-      const result = all
-        ? replaceAll(editor.getJSON(), query, replacement, { caseSensitive: matchCase })
-        : replaceOne(editor.getJSON(), query, replacement, selected, { caseSensitive: matchCase });
-      const tr = editor.state.tr;
-      for (const match of [...result.changeSet.matches].reverse())
-        tr.insertText(replacement, match.from, match.to);
-      editor.view.dispatch(tr);
-    } catch {
-      toast.error("This replacement is too large. Try a smaller selection.");
-    }
+    if (!editor.isEditable || !match) return;
+    editor.view.dispatch(
+      replaceMatches(editor.state.tr, all ? matches : [match], replacement).scrollIntoView(),
+    );
+    if (all) setReplaced(matches.length);
+    // Carry on after the new text, which may itself contain the search text.
+    else
+      setActive({
+        index: nextMatch(
+          findMatches(editor.state.doc, query, matchCase),
+          match.from + replacement.length,
+        ),
+      });
   };
   return (
     <section
@@ -87,20 +89,31 @@ export function FindBar({
         }
       }}
     >
-      <label htmlFor={`${id}-find`}>Find</label>
       <Input
         ref={inputRef}
-        id={`${id}-find`}
+        aria-label="Find"
+        placeholder="Find"
         autoFocus
         value={query}
         maxLength={512}
+        onFocus={(event) => event.target.select()}
         onChange={(event) => {
           setQuery(event.target.value);
           setActive({ index: 0 });
+          setReplaced(undefined);
+        }}
+        onKeyDown={(event) => {
+          if (event.key !== "Enter") return;
+          event.preventDefault();
+          navigate(event.shiftKey ? -1 : 1);
         }}
       />
       <span role="status" className="docs-find-count">
-        {matches.length ? `${selected + 1} of ${matches.length}` : "0 of 0"}
+        {replaced !== undefined
+          ? `Replaced ${replaced}`
+          : matches.length
+            ? `${selected + 1} of ${matches.length}`
+            : "0 of 0"}
       </span>
       <IconButton label="Previous match" variant="ghost" onClick={() => navigate(-1)}>
         <ChevronUp aria-hidden="true" />
@@ -118,9 +131,9 @@ export function FindBar({
       </label>
       {editor.isEditable && (
         <>
-          <label htmlFor={`${id}-replace`}>Replace</label>
           <Input
-            id={`${id}-replace`}
+            aria-label="Replace"
+            placeholder="Replace with"
             value={replacement}
             onChange={(event) => setReplacement(event.target.value)}
           />
