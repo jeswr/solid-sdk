@@ -17,6 +17,8 @@ export * from "./core/file-import.js";
 export * from "./core/health.js";
 /** API import runner and reports. */
 export * from "./core/import-runner.js";
+/** Opt-in two-way sync contracts, host ports and runner. */
+export type { StoredRecordOptions } from "./core/import-session.js";
 /** Fetch-backed Pod writer factory. */
 export * from "./core/pod-writer.js";
 export {
@@ -24,7 +26,7 @@ export {
   createSessionPrivateDestinationVerifier,
 } from "./core/private-destination.js";
 /** Remove what a demo run wrote, and nothing else. */
-export { removeSampleData, type SampleRemoval } from "./core/sample-data.js";
+export { removeSampleData, type SampleDocument, type SampleRemoval } from "./core/sample-data.js";
 export * from "./core/scheduler.js";
 export * from "./core/state.js";
 export * from "./core/state-store.js";
@@ -34,7 +36,8 @@ export {
   createWacImportStorage,
   type StoragePodWriterOptions,
 } from "./core/storage-pod-writer.js";
-/** Opt-in two-way sync contracts, host ports and runner. */
+/** What a replacement would drop, for the host's question. */
+export type { ReplacementChoice, ReplacementLoss } from "./core/stored-records.js";
 export * from "./core/sync/index.js";
 export * from "./core/types.js";
 export * from "./detect/index.js";

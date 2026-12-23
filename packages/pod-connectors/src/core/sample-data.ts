@@ -1,33 +1,46 @@
 // AUTHORED-BY Claude Opus 5.6
-import { DEMO_CONNECTOR } from "@jeswr/suite-vocab";
-import { DataFactory } from "n3";
+import { SampleRefusedError } from "./errors.js";
 import { isStrongEtag } from "./pod-writer-policy.js";
-import { Provenance } from "./provenance.js";
+import { solelySample } from "./stored-records.js";
 import type { PodWriter } from "./types.js";
+
+/** One document a demo run wrote, and the version it left behind. */
+export interface SampleDocument {
+  readonly url: string;
+  /** The ETag of that version. Without one the document counts as changed. */
+  readonly etag?: string | undefined;
+}
 
 export interface SampleRemoval {
   /** Documents that are gone, including any that were already missing. */
   readonly removed: readonly string[];
   /** Documents left alone, because they hold anything that is not solely sample data. */
   readonly kept: readonly string[];
+  /**
+   * Documents left alone because they are not the version the demo run wrote, although every item
+   * is still marked as sample data: a person may have edited one. Each carries its current version;
+   * ask, then pass these back to remove them.
+   */
+  readonly changed: readonly SampleDocument[];
 }
 
 /**
- * Remove the documents that demo runs of one connector wrote. `urls` is the host's record of
+ * Remove the documents that demo runs of one connector wrote. `documents` is the host's record of
  * them and is not trusted: a document goes only when it is inside this connector's container,
- * every item in it is attributed to {@link DEMO_CONNECTOR} and to nobody else, and it is still
- * the exact version that was checked (If-Match). Anything else is reported as kept.
+ * every item in it is attributed to `DEMO_CONNECTOR` and to nobody else, and it is still the
+ * exact version on record (checked, then sent as If-Match). Anything else is left alone.
  */
 export async function removeSampleData(
   writer: Pick<PodWriter, "read" | "remove" | "resolve">,
-  urls: readonly string[],
+  documents: readonly SampleDocument[],
   signal?: AbortSignal,
 ): Promise<SampleRemoval> {
   const ledger = writer.resolve(LEDGER);
   const root = ledger.slice(0, -LEDGER.length);
   const removed: string[] = [];
   const kept: string[] = [];
-  for (const url of new Set(urls)) {
+  const changed: SampleDocument[] = [];
+  for (const [url, version] of new Map(documents.map(({ url, etag }) => [url, etag]))) {
     signal?.throwIfAborted();
     const slug = url.slice(root.length);
     if (!url.startsWith(root) || !slug || /[?#]/.test(slug) || url === ledger) {
@@ -48,6 +61,10 @@ export async function removeSampleData(
       kept.push(url);
       continue;
     }
+    if (stored.etag !== version) {
+      changed.push({ url, etag: stored.etag });
+      continue;
+    }
     signal?.throwIfAborted();
     try {
       await writer.remove(slug, { ifMatch: stored.etag });
@@ -58,29 +75,57 @@ export async function removeSampleData(
       kept.push(url);
     }
   }
-  return { removed, kept };
+  return { removed, kept, changed };
 }
 
 const LEDGER = "_provenance.ttl";
 
-type StoredDataset = NonNullable<Awaited<ReturnType<PodWriter["read"]>>>["dataset"];
-
-function solelySample(url: string, root: string, dataset: StoredDataset): boolean {
-  const subjects = new Set<string>();
-  const linked = new Set<string>();
-  for (const { subject, object } of dataset) {
-    if (subject.termType === "NamedNode") subjects.add(subject.value);
-    if (object.termType === "NamedNode") linked.add(object.value);
-  }
-  for (const subject of subjects) {
-    if (subject === url || subject === DEMO_CONNECTOR.iri) continue;
-    if (!subject.startsWith(root)) {
-      // The runner marks only its own items; something they link to is part of the sample.
-      if (linked.has(subject)) continue;
-      return false;
+/**
+ * Run a demo import against the pod without changing it, and refuse if any document it would
+ * write or delete holds something that is not sample data. The demo run that follows checks each
+ * document again, but only this finds the last one before the first is written.
+ */
+export function rehearsalWriter(
+  adapterId: string,
+  writer: PodWriter,
+): { readonly writer: PodWriter; readonly refusal: () => SampleRefusedError | undefined } {
+  const ledger = writer.resolve(LEDGER);
+  const root = ledger.slice(0, -LEDGER.length);
+  const overlay = new Map<string, Awaited<ReturnType<PodWriter["read"]>>>();
+  let refused: SampleRefusedError | undefined;
+  let version = 0;
+  const check = async (slug: string) => {
+    const url = writer.resolve(slug);
+    if (overlay.has(url) || url === ledger) return url;
+    const stored = await writer.read(slug);
+    if (stored && !solelySample(url, root, stored.dataset)) {
+      refused ??= new SampleRefusedError(adapterId);
+      throw refused;
     }
-    const { attributedTo } = new Provenance(subject, dataset, DataFactory);
-    if (attributedTo.size !== 1 || !attributedTo.has(DEMO_CONNECTOR.iri)) return false;
-  }
-  return true;
+    return url;
+  };
+  return {
+    refusal: () => refused,
+    writer: {
+      webId: writer.webId,
+      resolve: (slug) => writer.resolve(slug),
+      verifyPrivateDestination: async () => true,
+      confirmPrivateWrite: async () => true,
+      async read(slug) {
+        const url = writer.resolve(slug);
+        return overlay.has(url) ? overlay.get(url) : writer.read(slug);
+      },
+      async write({ slug, dataset, category, forClass }) {
+        const url = await check(slug);
+        overlay.set(url, { dataset, etag: `"rehearsal-${++version}"` });
+        return { url, category, forClass };
+      },
+      // Binary files are never sample items; the demo run itself only creates them.
+      writeBinary: async ({ slug }) => ({ url: writer.resolve(slug), created: false }),
+      async remove(slug) {
+        overlay.set(await check(slug), undefined);
+      },
+      registerType: async () => ({ indexUrl: ledger }),
+    },
+  };
 }

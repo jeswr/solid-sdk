@@ -151,6 +151,17 @@ export interface NormalisedDoc {
    * exactly as stored.
    */
   readonly carriedForward?: readonly string[];
+  /**
+   * Absolute IRIs of stored records that this document restates under another IRI or in another
+   * document (a review now keyed by its diary entry, an activity whose type changed). They go
+   * without counting as lost records.
+   */
+  readonly superseded?: readonly string[];
+  /**
+   * The source recomputes this list on every run (this month's top artists), so records leaving
+   * it are not lost data and a replacement needs no question.
+   */
+  readonly recomputed?: boolean;
 }
 
 /**
@@ -528,8 +539,8 @@ export interface PodWriter {
     conditions?: WriteConditions,
     guard?: MutationGuard,
   ): Promise<WrittenDoc>;
-  /** Notify the host after the runner accepts a payload write. */
-  onWriteAccepted?(url: string, doc: NormalisedDoc): void;
+  /** Notify the host after the runner accepts a payload write, with the version it created. */
+  onWriteAccepted?(url: string, doc: NormalisedDoc, etag?: string | null): void;
   /**
    * Optional binary port with the same container confinement as `write`. `"create"` sends
    * `If-None-Match: *` and reports a 412 as an existing resource; `"replace"` reads the

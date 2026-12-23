@@ -25,7 +25,7 @@
 import { abortablePodWriter, unlessAborted } from "./abort.js";
 import { IntegrationSyncError, PrivateDestinationError } from "./errors.js";
 import type { ImportReport } from "./import-runner.js";
-import { createImportSession } from "./import-session.js";
+import { createImportSession, type StoredRecordOptions } from "./import-session.js";
 import type {
   BinaryDoc,
   ConnectorStateOptions,
@@ -126,7 +126,7 @@ export interface FileImportOutcome extends Pick<ImportOutcome, "skipped" | "curs
   readonly warnings?: readonly string[];
 }
 
-export interface RunFileImportOptions extends ConnectorStateOptions {
+export interface RunFileImportOptions extends ConnectorStateOptions, StoredRecordOptions {
   adapter: FileImportAdapter;
   cursor?: string;
   file: ImportFile;
