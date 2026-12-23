@@ -210,12 +210,8 @@
   height: 36px;
   border-radius: var(--radius-md);
   font-weight: 650;
-  color: oklch(0.4 0.09 var(--bkm-hue));
-  background: oklch(0.92 0.045 var(--bkm-hue));
-}
-.dark .bkm-tile {
-  color: oklch(0.88 0.07 var(--bkm-hue));
-  background: oklch(0.33 0.05 var(--bkm-hue));
+  color: var(--bkm-tile);
+  background: var(--bkm-tile-soft);
 }
 .bkm-check {
   position: absolute;

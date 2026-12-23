@@ -51,7 +51,12 @@ export function BookmarkRow({
         <div
           className="bkm-tile"
           aria-hidden="true"
-          style={{ "--bkm-hue": site.hue } as CSSProperties}
+          style={
+            {
+              "--bkm-tile": `var(--app-${site.colour})`,
+              "--bkm-tile-soft": `var(--app-${site.colour}-soft)`,
+            } as CSSProperties
+          }
         >
           {site.letter}
         </div>

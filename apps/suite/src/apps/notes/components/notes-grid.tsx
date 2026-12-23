@@ -3,7 +3,7 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
 "use client";
-import { Button, Skeleton } from "@jeswr/suite-ui";
+import { Button, IconButton, Skeleton } from "@jeswr/suite-ui";
 import { Plus } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { bulkFailureMessage, bulkNeedsConnection } from "../lib/bulk";
@@ -359,9 +359,9 @@ export function NotesGrid({
           ))
       )}
       {(view === "active" || view === "label") && (
-        <Button className="notes-fab" size="icon" aria-label="New note" onClick={focusCapture}>
+        <IconButton className="notes-fab" label="New note" onClick={focusCapture}>
           <Plus size={24} aria-hidden="true" />
-        </Button>
+        </IconButton>
       )}
       {emptying && (
         <ConfirmDialog

@@ -67,14 +67,29 @@ export function findSaved(items: readonly BookmarkItem[], url: string): Bookmark
   return items.find((item) => linkKey(item.data.url) === wanted);
 }
 
-/** One letter and hue for a site, the same every time, made without asking the site for an icon. */
-export function siteTile(url: string): { letter: string; hue: number } {
+/** Twelve of the suite's app colours, about 30 degrees apart so no two look like the same site. */
+const TILE_COLOURS = [
+  "events",
+  "ask",
+  "bookmarks",
+  "notes",
+  "wallet",
+  "tasks",
+  "insights",
+  "publish",
+  "drive",
+  "docs",
+  "media",
+  "music",
+] as const;
+
+/** One letter and colour for a site, the same every time, made without asking the site for an icon. */
+export function siteTile(url: string): { letter: string; colour: string } {
   const site = siteName(url);
   let hash = 7;
   for (const character of site) hash = (hash * 31 + (character.codePointAt(0) as number)) % 9973;
-  // Twelve evenly spaced hues stay apart; close ones would look like the same site.
   return {
     letter: (site.match(/[\p{L}\p{N}]/u)?.[0] ?? "?").toLocaleUpperCase("en-GB"),
-    hue: (hash % 12) * 30,
+    colour: TILE_COLOURS[hash % TILE_COLOURS.length] as string,
   };
 }

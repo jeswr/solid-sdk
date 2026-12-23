@@ -7,6 +7,8 @@ import {
   LIMITS,
   parseScene,
   rectangle,
+  SCENE_BACKGROUNDS,
+  SCENE_NOTE_FILL,
   type Scene,
   serializeScene,
   text,
@@ -184,7 +186,7 @@ it("styles the chosen shape with swatches, and the next shape with the same choi
   fireEvent.click(within(fills).getByRole("button", { name: "Yellow" }));
   fireEvent.click(screen.getByRole("button", { name: "Dashed line" }));
   fireEvent.click(screen.getByRole("button", { name: "By hand" }));
-  const look = { backgroundColor: "#ffec99", strokeStyle: "dashed", roughness: 1 };
+  const look = { backgroundColor: SCENE_NOTE_FILL, strokeStyle: "dashed", roughness: 1 };
   expect(live()[0]).toMatchObject(look);
   key("Escape");
   key("d");
@@ -277,7 +279,7 @@ const move = (x: number, y?: number) => fireEvent.pointerMove(canvas(), at(x, y)
 const lift = (x: number, y?: number, more?: object) =>
   fireEvent.pointerUp(canvas(), at(x, y, more));
 const wait = (ms: number) => act(() => new Promise((resolve) => setTimeout(resolve, ms)));
-const filled = { backgroundColor: "#ffffff" };
+const filled = { backgroundColor: SCENE_BACKGROUNDS[0].hex };
 
 it("adds a second sticky note, and a third", () => {
   // Every note shared one object, which a board file refuses: only the first appeared.

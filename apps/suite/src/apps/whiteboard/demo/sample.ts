@@ -8,8 +8,12 @@ import {
   type Scene,
   setLabel,
 } from "@jeswr/excalidraw-scene";
+import { FILLS, NOTE_FILL, WHITE } from "../lib/palette";
 import type { WhiteboardRepository } from "../lib/repository";
 import { applyText } from "../state/history";
+
+const fill = (name: (typeof FILLS)[number]["name"]): string =>
+  (FILLS.find((colour) => colour.name === name) as { hex: string }).hex;
 
 /** Fictional projects; this runs only for the demo session. */
 export function sampleScenes(): { title: string; scene: Scene }[] {
@@ -19,10 +23,10 @@ export function sampleScenes(): { title: string; scene: Scene }[] {
   const write = (scene: Scene, id: string, y: number, value: string, fontSize: number) =>
     applyText(scene, { id, point: [0, y], value, style: { fontSize } });
   let project = emptyScene();
-  project.appState.viewBackgroundColor = "#ffffff";
+  project.appState.viewBackgroundColor = WHITE;
   project.elements = [
-    card("next", 0, 120, 200, 120, "#ffec99"),
-    card("quay", 300, 120, 200, 120, "#a5d8ff"),
+    card("next", 0, 120, 200, 120, NOTE_FILL),
+    card("quay", 300, 120, 200, 120, fill("Blue")),
     arrow(
       200,
       180,
@@ -40,10 +44,10 @@ export function sampleScenes(): { title: string; scene: Scene }[] {
   project = attachArrow(project, "then", "startBinding", "next");
   project = followArrows(attachArrow(project, "then", "endBinding", "quay"), ["then"]);
   let garden = emptyScene();
-  garden.appState.viewBackgroundColor = "#ffffff";
+  garden.appState.viewBackgroundColor = WHITE;
   garden.elements = [
-    card("flowers", 0, 80, 210, 150, "#b2f2bb"),
-    card("beds", 260, 80, 210, 150, "#ffec99"),
+    card("flowers", 0, 80, 210, 150, fill("Green")),
+    card("beds", 260, 80, 210, 150, NOTE_FILL),
   ];
   garden = write(garden, "title", 0, "Little Lantern garden", 30);
   garden = setLabel(garden, "flowers", "Wildflower patch\nBees welcome", {

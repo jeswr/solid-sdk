@@ -80,7 +80,7 @@ import { PASTED_TEXT, pickShapes, shapesFromText, shapesToText } from "../lib/cl
 import { fillPictures } from "../lib/drafts";
 import { downloadBoard, scenePng } from "../lib/export";
 import { readImage } from "../lib/images";
-import { INK, NOTE_FILL } from "../lib/palette";
+import { CANVAS_VARIABLES, INK, NOTE_FILL, WHITE } from "../lib/palette";
 import { type CanvasPreferences, readPreferences, writePreferences } from "../lib/preferences";
 import type { Board, BoardAccess } from "../lib/repository";
 import { measureRow } from "../lib/text-metrics";
@@ -1235,7 +1235,7 @@ export function BoardEditor({
   );
   const background = isColour(scene.appState.viewBackgroundColor)
     ? scene.appState.viewBackgroundColor
-    : "#ffffff";
+    : WHITE;
   const header = (
     <EditorHeader
       title={board.title}
@@ -1255,6 +1255,7 @@ export function BoardEditor({
     // biome-ignore lint/a11y/noStaticElementInteractions: shortcuts work from the canvas and the controls over it.
     <div
       className="wb-editor"
+      style={CANVAS_VARIABLES}
       data-undo-scope="native"
       onKeyDown={keys}
       onKeyUp={(event) => event.key === " " && setPanning(false)}

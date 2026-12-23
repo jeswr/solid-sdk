@@ -53,6 +53,7 @@ import {
   missingPictures,
   purgeDraftOwner,
 } from "../lib/drafts";
+import { WHITE } from "../lib/palette";
 import {
   type Board,
   type BoardAccess,
@@ -705,7 +706,7 @@ function Boards({ session }: { session: PodSession }) {
             onSave={(title) => {
               // Light in either theme, so every line colour can be seen and copies look the same.
               const scene = emptyScene();
-              scene.appState.viewBackgroundColor = "#ffffff";
+              scene.appState.viewBackgroundColor = WHITE;
               create(title, scene, true);
             }}
             onClose={() => setNaming(false)}

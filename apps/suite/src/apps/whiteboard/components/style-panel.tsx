@@ -34,7 +34,7 @@ import {
   Ungroup,
 } from "lucide-react";
 import { type ReactNode, useState } from "react";
-import { FILLS, STROKES } from "../lib/palette";
+import { BLACK, FILLS, STROKES } from "../lib/palette";
 import type { DrawStyle, StyleKey } from "../state/style";
 import { usePhone } from "./use-phone";
 
@@ -61,8 +61,7 @@ interface PanelProps {
   onStyle: (style: Partial<DrawStyle>) => void;
   actions: PanelActions;
 }
-const hexOf = (colour: string) =>
-  /^#[0-9a-f]{6}$/i.test(colour) ? colour.toLowerCase() : "#000000";
+const hexOf = (colour: string) => (/^#[0-9a-f]{6}$/i.test(colour) ? colour.toLowerCase() : BLACK);
 
 function Swatches({
   label,

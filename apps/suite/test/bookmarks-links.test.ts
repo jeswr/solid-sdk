@@ -57,8 +57,8 @@ describe("links", () => {
     expect(siteTile("https://www.example.org/a")).toEqual(siteTile("http://example.org/b"));
     expect(siteTile("https://example.org/").letter).toBe("E");
     expect(siteTile("https://[::]/").letter).toBe("?");
-    expect(siteTile("https://bracken.example/").hue).not.toBe(
-      siteTile("https://willow.example/").hue,
+    expect(siteTile("https://bracken.example/").colour).not.toBe(
+      siteTile("https://willow.example/").colour,
     );
   });
 });

@@ -10,6 +10,8 @@ import {
   LIMITS,
   labelOf,
   rectangle,
+  SCENE_BLACK,
+  SCENE_PALETTE,
   type Scene,
   type SceneElement,
   setLabel,
@@ -35,6 +37,7 @@ import {
 import { pickShapes, shapesFromText, shapesToText } from "../src/apps/whiteboard/lib/clipboard";
 import { BoardDrafts, fillPictures, PICTURE_ROOM } from "../src/apps/whiteboard/lib/drafts";
 import { IMAGE_BYTES, readImage } from "../src/apps/whiteboard/lib/images";
+import { INK } from "../src/apps/whiteboard/lib/palette";
 import {
   DEFAULT_PREFERENCES,
   readPreferences,
@@ -54,6 +57,8 @@ import {
   styleOf,
   stylesFor,
 } from "../src/apps/whiteboard/state/style";
+
+const CORAL = SCENE_PALETTE[4].hex;
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -263,11 +268,11 @@ describe("text on the canvas", () => {
     expect(applyText(older, entry)).toBe(older);
   });
   it("labels a shape, with the look asked for or the shape's own", () => {
-    const s = scene(rectangle(0, 0, 100, 60, { id: "a", strokeColor: "#ff0000" }));
+    const s = scene(rectangle(0, 0, 100, 60, { id: "a", strokeColor: CORAL }));
     const entry = { id: "l", point: [0, 0] as const, containerId: "a", value: "Hi" };
-    expect(labelOf(applyText(s, entry), "a")).toMatchObject({ id: "l", strokeColor: "#ff0000" });
-    const styled = applyText(s, { ...entry, style: { strokeColor: "#000000" } });
-    expect(labelOf(styled, "a")?.strokeColor).toBe("#000000");
+    expect(labelOf(applyText(s, entry), "a")).toMatchObject({ id: "l", strokeColor: CORAL });
+    const styled = applyText(s, { ...entry, style: { strokeColor: SCENE_BLACK } });
+    expect(labelOf(styled, "a")?.strokeColor).toBe(SCENE_BLACK);
   });
   it("wraps text whose width was set by hand", () => {
     const s = scene(text(0, 0, "x", { id: "t", autoResize: false, width: 60, fontSize: 10 }));
@@ -308,7 +313,7 @@ describe("styles", () => {
     expect(kindOf(rectangle(0, 0, 1, 1))).toBe("rectangle");
     expect(kindOf(text(0, 0, "x"))).toBe("text");
     expect(elementStyle(DEFAULT_DRAW_STYLE, "freedraw")).toEqual({
-      strokeColor: "#202124",
+      strokeColor: INK,
       strokeWidth: 2,
       opacity: 100,
     });
@@ -350,9 +355,9 @@ describe("styles", () => {
       freedraw(0, 0, [[0, 0]], { id: "p" }),
     );
     s = setLabel(setLabel(s, "a", "Hi", { labelId: "al" }), "n", "Note", { labelId: "nl" });
-    const red = restyle(s, ["a", "n", "p"], { strokeColor: "#e03131", textAlign: "right" });
-    for (const id of ["a", "al", "nl", "p"]) expect(get(red, id).strokeColor).toBe("#e03131");
-    expect(get(red, "n").strokeColor).toBe("#202124");
+    const red = restyle(s, ["a", "n", "p"], { strokeColor: CORAL, textAlign: "right" });
+    for (const id of ["a", "al", "nl", "p"]) expect(get(red, id).strokeColor).toBe(CORAL);
+    expect(get(red, "n").strokeColor).toBe(INK);
     expect(get(red, "al").textAlign).toBe("center");
     const free = scene(text(0, 0, "x", { id: "t" }));
     expect(get(restyle(free, ["t"], { textAlign: "right" }), "t").textAlign).toBe("right");
