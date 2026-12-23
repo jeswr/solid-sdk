@@ -334,6 +334,7 @@ export function PreviewBody({
         reload={reload}
         onEditingChange={setTextEditing}
         resourceChanged={!textType}
+        loading={loaded.status === "loading"}
         fallback={
           loaded.status === "loading" ? (
             <Skeleton className="drv-preview-skeleton" aria-label="Loading preview" />

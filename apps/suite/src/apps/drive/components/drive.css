@@ -660,7 +660,11 @@ tr:focus .drv-star {
 .drv-col-app {
   color: var(--foreground-muted);
 }
-.drv-kept .alert-description,
+.drv-kept {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
 .drv-kept a {
   color: inherit;
 }

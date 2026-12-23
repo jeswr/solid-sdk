@@ -8,6 +8,7 @@ import { seedDemoSession } from "../demo-session";
 test.beforeEach(({ page }) => seedDemoSession(page, { story: true }));
 
 const phone = (page: Page) => (page.viewportSize()?.width ?? 0) < 768;
+const desktop = (page: Page) => (page.viewportSize()?.width ?? 0) >= 1024;
 const row = (page: Page, name: string): Locator =>
   page.locator("tr[data-url]").filter({ has: page.getByText(name, { exact: true }) });
 const myDrive = (page: Page) =>
@@ -79,7 +80,7 @@ test("a phone's preview fills the screen", async ({ page }) => {
 });
 
 test("a box selects files, and they paste into another folder", async ({ page }) => {
-  test.skip(phone(page), "Drawing a box and right-clicking need a mouse.");
+  test.skip(!desktop(page), "Needs a mouse, and the sidebar beside the list.");
   await openFolder(page, "Receipts");
   const area = await listing(page).boundingBox();
   const first = await page.locator("tr[data-url]").nth(0).boundingBox();
@@ -116,7 +117,7 @@ test("a box selects files, and they paste into another folder", async ({ page })
 });
 
 test("a rename can be undone, and a taken name is kept beside the other", async ({ page }) => {
-  test.skip(phone(page), "Dragging needs a mouse.");
+  test.skip(!desktop(page), "Needs a mouse, and the sidebar beside the list.");
   await page.goto("/drive/my");
   await row(page, "notes.md").click();
   await page.keyboard.press("F2");

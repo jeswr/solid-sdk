@@ -63,6 +63,7 @@ export function TextPreview({
   reload,
   onEditingChange,
   resourceChanged = false,
+  loading = false,
 }: {
   item: DriveItem;
   value: PreviewText | undefined;
@@ -70,6 +71,8 @@ export function TextPreview({
   reload: () => void;
   onEditingChange?: (editing: boolean) => void;
   resourceChanged?: boolean;
+  /** The file is being read again: what was last read stays, so focus and place do too. */
+  loading?: boolean;
 }) {
   const { client, session, invalidate, keepVersionAgainst } = useDrive();
   const { registerPreviewGuard } = useDriveUi();
@@ -83,7 +86,10 @@ export function TextPreview({
   // Ignore the pre-save GET while keeping the write receipt. A subsequent read
   // supersedes it, including equivalent reads carrying the saved ETag.
   const refreshed = saved && (!value || value === savedAgainst.current) ? saved : value;
-  const current = local ?? refreshed;
+  const lastRead = useRef(value);
+  if (value) lastRead.current = value;
+  // A save against text read earlier is still refused by its validator if the file changed.
+  const current = local ?? refreshed ?? (loading ? lastRead.current : undefined);
   const [draft, setDraft] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string>();

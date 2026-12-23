@@ -91,10 +91,10 @@ export function KeptBanner({ keeper }: { keeper: AppSlug | "suite" }) {
         {keeper === "suite" ? (
           "Your apps keep their settings here. You can look around, but not change anything."
         ) : (
-          <>
+          <p>
             {appName(keeper)} looks after these files. Open them here, or{" "}
             <Link href={appHref(keeper)}>go to {appName(keeper)}</Link> to change them.
-          </>
+          </p>
         )}
       </AlertDescription>
     </Alert>
