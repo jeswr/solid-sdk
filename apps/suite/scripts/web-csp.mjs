@@ -37,5 +37,14 @@ export async function writeWebCsp(directory) {
   console.log(`Web script policy: ${pages.length} pages`);
 }
 
+/** Fails when a prerendered page would be served without its script policy. */
+export async function checkWebCsp(directory) {
+  const pages = (await filesUnder(directory)).filter((path) => path.endsWith(".html"));
+  if (!pages.length) throw new Error("No prerendered pages");
+  for (const path of pages)
+    if (!(await readFile(path, "utf8")).includes(MARKER))
+      throw new Error(`Page without a script policy: ${path}`);
+}
+
 if (process.argv[1] === new URL(import.meta.url).pathname)
   await writeWebCsp(process.argv[2] ?? ".next/server/app");
