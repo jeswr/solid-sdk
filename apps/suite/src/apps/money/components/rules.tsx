@@ -42,7 +42,6 @@ export function RulesScreen() {
   const money = useMoney();
   const valueId = useId();
   const [draft, setDraft] = useState<Draft>();
-  const [deleting, setDeleting] = useState<SavedRule>();
   const [error, setError] = useState<{ field: "value" | "category"; text: string }>();
   const [announcement, setAnnouncement] = useState("");
   const [resetting, setResetting] = useState(false);
@@ -73,6 +72,21 @@ export function RulesScreen() {
         }
       },
     );
+  /** Transactions the rule already filed keep their category, so putting it back undoes it all. */
+  const remove = async (rule: SavedRule) => {
+    const at = money.rules.findIndex((value) => value.id === rule.id);
+    if (!(await change((rules) => rules.filter((value) => value.id !== rule.id)))) return;
+    toast.success("Deleted the rule", {
+      duration: 8000,
+      action: {
+        label: "Undo",
+        onClick: () =>
+          void change((rules) =>
+            rules.some((value) => value.id === rule.id) ? rules : rules.toSpliced(at, 0, rule),
+          ),
+      },
+    });
+  };
   const move = (rule: SavedRule, by: -1 | 1) => {
     const from = money.rules.findIndex((value) => value.id === rule.id);
     const to = from + by;
@@ -117,7 +131,6 @@ export function RulesScreen() {
     <>
       <header className="mon-heading">
         <div>
-          <p className="mon-eyebrow">Make it your own</p>
           <h1>Rules</h1>
           <p className="mon-subtitle">
             File imported transactions automatically. The first rule that matches wins.
@@ -232,7 +245,7 @@ export function RulesScreen() {
                   <IconButton
                     label={`Delete: ${describe(rule)}`}
                     variant="ghost"
-                    onClick={() => setDeleting(rule)}
+                    onClick={() => void remove(rule)}
                   >
                     <Trash2 size={16} aria-hidden="true" />
                   </IconButton>
@@ -327,30 +340,6 @@ export function RulesScreen() {
             </Button>
           </form>
         )}
-      </Modal>
-      <Modal
-        open={Boolean(deleting)}
-        onOpenChange={(open) => {
-          if (!open) setDeleting(undefined);
-        }}
-        title="Delete rule?"
-        description={deleting ? describe(deleting) : ""}
-      >
-        <div className="mon-form">
-          <p>Transactions already filed by this rule keep their category.</p>
-          <Button
-            variant="destructive"
-            disabled={money.saving}
-            onClick={async () => {
-              const rule = deleting;
-              if (!rule) return;
-              if (await change((rules) => rules.filter((value) => value.id !== rule.id)))
-                setDeleting(undefined);
-            }}
-          >
-            Delete rule
-          </Button>
-        </div>
       </Modal>
       <Modal
         open={resetting}

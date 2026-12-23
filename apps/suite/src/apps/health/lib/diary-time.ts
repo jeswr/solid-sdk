@@ -1,14 +1,20 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 import type { Range } from "./model";
 import { bucketKey } from "./stats/buckets";
 
 export function diaryDay(at: Date): string {
   return bucketKey(at.getTime(), {
     period: "day",
-    timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    timeZone: localZone(),
   });
 }
-function shift(day: Date, days: number) {
+/** The browser's own time zone. */
+export function localZone(): string {
+  return Intl.DateTimeFormat().resolvedOptions().timeZone;
+}
+/** Local midnight, `days` after the day of `day`. */
+export function shift(day: Date, days: number) {
   const result = new Date(day);
   result.setDate(result.getDate() + days);
   result.setHours(0, 0, 0, 0);

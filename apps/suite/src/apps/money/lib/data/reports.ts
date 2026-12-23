@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 import type { Category, Transaction } from "@jeswr/solid-money";
 import {
   comparePeriods,
@@ -162,6 +163,25 @@ export function reportRows(
     });
 }
 
+/** How many of the rows `reportRows` skipped would have counted: non-transfers in the period. */
+export function skippedIn(
+  skipped: readonly string[],
+  transactions: readonly Transaction[],
+  period: Period,
+): number {
+  const ids = new Set(skipped);
+  return transactions.filter((row) => {
+    const date = row.postingTime.slice(0, 10);
+    return (
+      ids.has(row.id) &&
+      !row.debitAccount &&
+      !row.creditAccount &&
+      date >= period.start &&
+      date <= period.end
+    );
+  }).length;
+}
+
 export interface ReportChange {
   amount: string;
   previous: string;
@@ -232,7 +252,6 @@ export function buildReport(
 ): MoneyReport {
   const { current, previous } = presetPeriods(preset, today);
   const skipped: string[] = [];
-  const byId = new Map(transactions.map((row) => [row.id, row]));
   const rows = reportRows(transactions, categories, currency, options.rollUp, skipped);
   const comparison = comparePeriods(rows, previous, current, { currency });
   const labels = new Map(categories.map((category) => [category.id, category.label]));
@@ -249,14 +268,7 @@ export function buildReport(
     income: changeOf(comparison.income),
     expense: changeOf(comparison.expense),
     net: changeOf(comparison.net),
-    // Only rows that would have counted: non-transfers dated inside the period.
-    skipped: skipped.filter((id) => {
-      const row = byId.get(id) as Transaction;
-      const date = row.postingTime.slice(0, 10);
-      return (
-        !row.debitAccount && !row.creditAccount && date >= current.start && date <= current.end
-      );
-    }).length,
+    skipped: skippedIn(skipped, transactions, current),
     categories: spending
       .map((row) => ({
         id: row.categoryId,

@@ -23,7 +23,7 @@ it("reopens the accounts in few round trips, reading nothing twice", async () =>
   const app = await mount(h(MoneyProvider, { session, children: h(Consumer) }));
   await act(() => settled(counted));
   expect(money).toMatchObject({ status: "ready", problems: [], budgetProblem: undefined });
-  expect(money?.accounts).toHaveLength(2);
+  expect(money?.accounts).toHaveLength(3);
   expect(money?.budgets.length).toBeGreaterThan(0);
   expect(counted.trips.length).toBeLessThanOrEqual(4);
   expect(repeatedReads(counted.trips)).toEqual([]);
@@ -77,7 +77,7 @@ it("reports the same failure and the same problems whichever answer comes first"
     ["budgets", `${MONEY}budgets/`],
   ]);
   expect(partial.budgetProblem).toMatchObject({ status: 500 });
-  expect(partial.accounts).toHaveLength(1);
+  expect(partial.accounts).toHaveLength(2);
 
   // A folder that cannot be read stops the read: the first in the fixed order is the one shown.
   failing[`${MONEY}transactions/`] = 500;

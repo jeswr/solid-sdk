@@ -1,46 +1,111 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 "use client";
-import { Button, EmptyState, ErrorState, LoadingSkeleton, ProvenanceBadge } from "@jeswr/suite-ui";
+import { Button, EmptyState, ErrorState, LoadingSkeleton } from "@jeswr/suite-ui";
+import { Upload } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useState } from "react";
 import { decodeRef, encodeRef } from "@/lib/refs";
+import {
+  metresOf,
+  paceOf,
+  paceText,
+  secondsOf,
+  splits,
+  type WeekTotal,
+  weeklyTotals,
+} from "../lib/data/workout-stats";
 import { listWorkouts, loadWorkout } from "../lib/data/workouts";
+import { shift } from "../lib/diary-time";
+import { durationText, momentLabel, spanLabel } from "../lib/format";
 import type { WorkoutSummary } from "../lib/model";
 import { useHealth, useHealthResource } from "../state/health-context";
 import { useSvgWidth } from "./charts";
 
 const noWorkouts = (items: WorkoutSummary[]) => items.length === 0;
-function workoutName(item: WorkoutSummary) {
+const number = (value: number) => value.toLocaleString(undefined, { maximumFractionDigits: 1 });
+const kilometres = (metres: number) => `${number(metres / 1000)} km`;
+const workoutName = (item: WorkoutSummary) => item.name ?? item.activity ?? "Workout";
+function distance(item: WorkoutSummary) {
+  const metres = metresOf(item);
+  return metres === null ? (item.distance ?? "Not recorded") : kilometres(metres);
+}
+function duration(item: WorkoutSummary) {
+  const seconds = secondsOf(item);
+  return seconds === null ? "Not recorded" : durationText(seconds);
+}
+function pace(item: WorkoutSummary) {
+  const value = paceOf(metresOf(item), secondsOf(item));
+  return value === null ? null : paceText(value);
+}
+function WeeklyDistance({ weeks, now }: { weeks: WeekTotal[]; now: Date }) {
+  const latest = weeks.at(-1) as WeekTotal;
+  const top = Math.max(...weeks.map(({ metres }) => metres)) || 1;
+  const span = (week: string) => {
+    const start = new Date(`${week}T12:00:00`);
+    return spanLabel(start, shift(start, 6), now);
+  };
   return (
-    item.name ??
-    `${item.activity ?? "Workout"}${item.start ? ` · ${item.start.toLocaleDateString("en-GB", { dateStyle: "medium" })}` : ""}`
+    <section className="hlt-panel hlt-weekly" aria-labelledby="hlt-weekly">
+      <div>
+        <h2 id="hlt-weekly">This week</h2>
+        <p className="hlt-big-number">{kilometres(latest.metres)}</p>
+        <p className="hlt-muted">
+          {latest.count
+            ? `${latest.count} ${latest.count === 1 ? "workout" : "workouts"}, ${durationText(latest.seconds)}`
+            : "No workouts yet"}
+        </p>
+      </div>
+      <div
+        className="hlt-bars"
+        role="img"
+        aria-label={`Distance each week: ${weeks.map(({ week, metres }) => `${span(week)} ${kilometres(metres)}`).join(", ")}.`}
+      >
+        <div className="hlt-bars-plot">
+          {weeks.map(({ week, metres }, index) => (
+            <span key={week} className="hlt-bars-column">
+              {metres > 0 && (
+                <span
+                  className="hlt-bar"
+                  data-partial={index === weeks.length - 1 || undefined}
+                  style={{ height: `${Math.max(2, (metres / top) * 82)}%` }}
+                />
+              )}
+              <span className="hlt-pressure-value" style={{ bottom: `${(metres / top) * 82}%` }}>
+                {metres > 0 ? number(metres / 1000) : ""}
+              </span>
+            </span>
+          ))}
+        </div>
+        <div className="hlt-bars-days">
+          {weeks.map(({ week }, index) => (
+            <span key={week} data-today={index === weeks.length - 1 || undefined}>
+              {index === weeks.length - 1
+                ? "Now"
+                : new Date(`${week}T12:00:00`).toLocaleDateString(undefined, {
+                    day: "numeric",
+                    month: "short",
+                  })}
+            </span>
+          ))}
+        </div>
+      </div>
+    </section>
   );
 }
-const number = (value: number) => value.toLocaleString("en", { maximumFractionDigits: 1 });
-function duration(item: WorkoutSummary) {
-  return item.start && item.end
-    ? `${number(Math.max(0, item.end.getTime() - item.start.getTime()) / 60000)} min`
-    : "Not recorded";
-}
-function distance(item: WorkoutSummary) {
-  return typeof item.distance === "number"
-    ? `${number(item.distance / 1000)} km`
-    : (item.distance ?? "Not recorded");
-}
 export function WorkoutsView() {
-  const { store, session, invalidate } = useHealth();
+  const { store, session, invalidate, clock } = useHealth();
   const loader = useCallback(() => listWorkouts(store, session.fetch), [store, session]);
   const state = useHealthResource(loader, noWorkouts);
   return (
-    <div className="hlt-page">
+    <div className="hlt-page hlt-narrow">
       <header className="hlt-page-header">
-        <div>
-          <p className="hlt-eyebrow">MOVEMENT & ACTIVITY</p>
-          <h1>Workouts</h1>
-          <p className="hlt-muted">Your routes and activities, kept together.</p>
-        </div>
+        <h1>Workouts</h1>
         <Button variant="outline" asChild>
-          <Link href="/health/import">Import GPX</Link>
+          <Link href="/health/import">
+            <Upload size={16} aria-hidden="true" />
+            Import GPX
+          </Link>
         </Button>
       </header>
       {state.status === "loading" ? (
@@ -50,7 +115,7 @@ export function WorkoutsView() {
       ) : state.status === "empty" ? (
         <EmptyState
           title="No workouts yet"
-          body="Import a GPX file to add your first route."
+          body="Import a GPX file from a watch or running app to see its route, pace and climb."
           primaryAction={
             <Button asChild>
               <Link href="/health/import">Import GPX</Link>
@@ -58,44 +123,88 @@ export function WorkoutsView() {
           }
         />
       ) : (
-        <div className="hlt-workout-list">
-          {state.data.map((item) => (
-            <article className="hlt-panel hlt-workout-row" key={item.iri}>
-              <div>
-                <Link href={`/health/w/${encodeRef(item.iri)}`}>
-                  <h2>{workoutName(item)}</h2>
-                </Link>
-                <p className="hlt-muted">{item.activity ?? "Activity"}</p>
-              </div>
-              <dl>
+        <>
+          <WeeklyDistance weeks={weeklyTotals(state.data, clock)} now={clock} />
+          <ul className="hlt-workouts" aria-label="Workouts">
+            {state.data.map((item) => (
+              <li key={item.iri} className="hlt-workout">
+                <span className="hlt-workout-route">
+                  {item.segments && <RouteDrawing segments={item.segments} thumbnail />}
+                </span>
                 <div>
-                  <dt>Duration</dt>
-                  <dd>{duration(item)}</dd>
+                  <h2>
+                    <Link className="hlt-stretched" href={`/health/w/${encodeRef(item.iri)}`}>
+                      {workoutName(item)}
+                    </Link>
+                  </h2>
+                  <p className="hlt-muted hlt-small">
+                    {[
+                      item.start ? momentLabel(item.start, clock) : "",
+                      item.name && item.activity ? item.activity : "",
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </p>
+                  <p className="hlt-workout-figures">
+                    <strong>{distance(item)}</strong>
+                    <span>{duration(item)}</span>
+                    {pace(item) && <span>{pace(item)}</span>}
+                    {item.elevationGain !== null && (
+                      <span>{Math.round(item.elevationGain)} m climb</span>
+                    )}
+                  </p>
+                  {item.routeError && (
+                    <p className="hlt-muted hlt-small">The route couldn't be loaded.</p>
+                  )}
                 </div>
-                <div>
-                  <dt>Distance</dt>
-                  <dd>{distance(item)}</dd>
-                </div>
-                <div>
-                  <dt>Elevation gain</dt>
-                  <dd>
-                    {item.elevationGain === null
-                      ? "Not recorded"
-                      : `${number(item.elevationGain)} m`}
-                  </dd>
-                </div>
-              </dl>
-              <ProvenanceBadge source={item.source ?? "Unknown source"} />
-            </article>
-          ))}
-        </div>
+              </li>
+            ))}
+          </ul>
+        </>
       )}
     </div>
   );
 }
+function Splits({ segments }: { segments: Parameters<typeof splits>[0] }) {
+  const rows = splits(segments);
+  if (!rows) return null;
+  const paces = rows.map(({ metres, seconds }) => seconds / (metres / 1000));
+  const slowest = Math.max(...paces);
+  return (
+    <section className="hlt-panel" aria-labelledby="hlt-splits">
+      <h2 id="hlt-splits">Pace by kilometre</h2>
+      <table className="hlt-splits">
+        <thead>
+          <tr>
+            <th scope="col">Km</th>
+            <th scope="col">Pace</th>
+            <th scope="col">Climb</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((row, index) => (
+            <tr key={String(index)}>
+              <th scope="row">{row.metres === 1000 ? index + 1 : number(row.metres / 1000)}</th>
+              <td>
+                <span
+                  className="hlt-split-bar"
+                  // The quicker the kilometre, the shorter its bar.
+                  style={{ width: `${((paces[index] as number) / slowest) * 100}%` }}
+                >
+                  {paceText(paces[index] as number)}
+                </span>
+              </td>
+              <td>{Math.round(row.climb)} m</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </section>
+  );
+}
 const notEmpty = () => false;
 export function WorkoutView({ reference }: { reference: string }) {
-  const { store, session, invalidate } = useHealth();
+  const { store, session, invalidate, clock } = useHealth();
   const [table, setTable] = useState(false);
   const loader = useCallback(async () => {
     const iri = decodeRef(reference);
@@ -104,8 +213,12 @@ export function WorkoutView({ reference }: { reference: string }) {
     return loadWorkout(store, workout, session.fetch);
   }, [reference, store, session]);
   const state = useHealthResource(loader, notEmpty);
+  const loaded = state.status === "ready" || state.status === "empty" ? state.data : null;
+  const climb = loaded?.route?.profile.some((point) => point.elevation !== null)
+    ? `${Math.round(loaded.route.elevationGain)} m`
+    : "Not recorded";
   return (
-    <div className="hlt-page">
+    <div className="hlt-page hlt-narrow">
       <Link href="/health/workouts" className="hlt-back">
         ← Workouts
       </Link>
@@ -119,7 +232,7 @@ export function WorkoutView({ reference }: { reference: string }) {
           <h1>Couldn't open this workout</h1>
           <ErrorState error="unreachable" actions={{ retry: invalidate }} />
         </>
-      ) : !state.data ? (
+      ) : !loaded ? (
         <>
           <h1>Workout not found</h1>
           <EmptyState
@@ -130,63 +243,47 @@ export function WorkoutView({ reference }: { reference: string }) {
         </>
       ) : (
         <>
-          <header className="hlt-page-header">
-            <div>
-              <p className="hlt-eyebrow">WORKOUT DETAILS</p>
-              <h1>{workoutName(state.data.workout)}</h1>
-              {state.data.workout.start && (
-                <p className="hlt-muted">
-                  Started at{" "}
-                  {state.data.workout.start.toLocaleTimeString("en-GB", {
-                    hour: "2-digit",
-                    minute: "2-digit",
-                    timeZone: "UTC",
-                  })}{" "}
-                  UTC
-                </p>
-              )}
-            </div>
-            <ProvenanceBadge source={state.data.workout.source ?? "Unknown source"} />
+          <header>
+            <h1>{workoutName(loaded.workout)}</h1>
+            <p className="hlt-muted">
+              {[
+                loaded.workout.start ? momentLabel(loaded.workout.start, clock) : "",
+                loaded.workout.source ? `from ${loaded.workout.source}` : "",
+              ]
+                .filter(Boolean)
+                .join(" · ")}
+            </p>
           </header>
-          <div className="hlt-stats">
-            <div className="hlt-stat">
-              <span>Duration</span>
-              <strong>{duration(state.data.workout)}</strong>
-            </div>
-            <div className="hlt-stat">
-              <span>Distance</span>
-              <strong>{distance(state.data.workout)}</strong>
-            </div>
-            <div className="hlt-stat">
-              <span>Elevation gain</span>
-              <strong>
-                {state.data.route?.profile.some((point) => point.elevation !== null)
-                  ? `${number(state.data.route.elevationGain)} m`
-                  : "Not recorded"}
-              </strong>
-            </div>
-          </div>
-          {state.data.route ? (
+          <dl className="hlt-stats hlt-workout-stats">
+            {[
+              ["Distance", distance(loaded.workout)],
+              ["Time", duration(loaded.workout)],
+              ["Average pace", pace(loaded.workout) ?? "Not recorded"],
+              ["Climb", climb],
+            ].map(([name, value]) => (
+              <div className="hlt-stat" key={name}>
+                <dt>{name}</dt>
+                <dd>{value}</dd>
+              </div>
+            ))}
+          </dl>
+          {loaded.route ? (
             <>
-              <section className="hlt-panel">
-                <div className="hlt-section-heading">
-                  <h2>Route</h2>
-                  <span className="hlt-muted">Track only · no map service</span>
-                </div>
-                <RouteDrawing segments={state.data.route.segments} />
-                <p className="hlt-muted hlt-small">North is up. Route gaps remain separate.</p>
+              <section className="hlt-panel" aria-labelledby="hlt-route">
+                <h2 id="hlt-route">Route</h2>
+                <RouteDrawing segments={loaded.route.segments} />
               </section>
-              <section className="hlt-panel">
+              <Splits segments={loaded.route.segments} />
+              <section className="hlt-panel" aria-labelledby="hlt-elevation">
                 <div className="hlt-section-heading">
-                  <h2>Elevation profile</h2>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    aria-pressed={table}
+                  <h2 id="hlt-elevation">Elevation</h2>
+                  <button
+                    type="button"
+                    className="hlt-text-button"
                     onClick={() => setTable(!table)}
                   >
                     {table ? "Show as chart" : "Show as table"}
-                  </Button>
+                  </button>
                 </div>
                 {table ? (
                   <div className="hlt-table-scroll">
@@ -199,9 +296,13 @@ export function WorkoutView({ reference }: { reference: string }) {
                         </tr>
                       </thead>
                       <tbody>
-                        {state.data.route.profile.map((point, index) => (
+                        {loaded.route.profile.map((point, index) => (
                           <tr key={String(index)}>
-                            <td>{number(point.distance / 1000)}</td>
+                            <td>
+                              {(point.distance / 1000).toLocaleString(undefined, {
+                                maximumFractionDigits: 2,
+                              })}
+                            </td>
                             <td>
                               {point.elevation === null ? "Not recorded" : number(point.elevation)}
                             </td>
@@ -211,24 +312,18 @@ export function WorkoutView({ reference }: { reference: string }) {
                     </table>
                   </div>
                 ) : (
-                  <ElevationDrawing profile={state.data.route.profile} />
+                  <ElevationDrawing profile={loaded.route.profile} />
                 )}
-                <p className="hlt-muted hlt-small">
-                  Latest elevation:{" "}
-                  {state.data.route.profile.at(-1)?.elevation === null
-                    ? "Not recorded"
-                    : `${number(state.data.route.profile.at(-1)?.elevation ?? 0)} m`}
-                </p>
               </section>
             </>
-          ) : state.data.routeError ? (
+          ) : loaded.routeError ? (
             <ErrorState error="unreachable" actions={{ retry: invalidate }}>
-              <p>{state.data.routeError}</p>
+              <p>{loaded.routeError}</p>
             </ErrorState>
           ) : (
             <EmptyState
               title="No route attached"
-              body="This activity contains a summary without a recorded route."
+              body="This workout has a summary without a recorded route."
               primaryAction={<Link href="/health/import">Import a GPX route</Link>}
             />
           )}
@@ -237,7 +332,8 @@ export function WorkoutView({ reference }: { reference: string }) {
     </div>
   );
 }
-export function RouteDrawing({ segments }: { segments: { lat: number; long: number }[][] }) {
+type Track = readonly (readonly { lat: number; long: number }[])[];
+export function RouteDrawing({ segments, thumbnail }: { segments: Track; thumbnail?: boolean }) {
   let minLat = Infinity,
     maxLat = -Infinity,
     minLong = Infinity,
@@ -259,33 +355,65 @@ export function RouteDrawing({ segments }: { segments: { lat: number; long: numb
   // space, centered with padding, without stretching their geographic proportions.
   const fit = Math.min(width > 0 ? 560 / width : Infinity, height > 0 ? 190 / height : Infinity);
   const scale = Number.isFinite(fit) ? fit : 1;
+  const project = (point: { lat: number; long: number }) => ({
+    x: (640 - width * scale) / 2 + (point.long - minLong) * longitudeScale * scale,
+    y: (240 - height * scale) / 2 + (maxLat - point.lat) * scale,
+  });
   return (
     <svg
-      className="hlt-route"
+      className={thumbnail ? "hlt-route-thumbnail" : "hlt-route"}
       viewBox="0 0 640 240"
-      role="img"
-      aria-label={`Workout route with ${count} points in ${segments.length} segments. North is up.`}
+      role={thumbnail ? "presentation" : "img"}
+      aria-label={
+        thumbnail
+          ? undefined
+          : `Workout route with ${count} points in ${segments.length} segments. North is up.`
+      }
     >
-      <text x="600" y="25">
-        N ↑
-      </text>
+      {!thumbnail && (
+        <text x="600" y="25">
+          N ↑
+        </text>
+      )}
       {segments.map((segment, index) => (
         <polyline
           key={String(index)}
           points={segment
-            .map(
-              (point) =>
-                `${(640 - width * scale) / 2 + (point.long - minLong) * longitudeScale * scale},${(240 - height * scale) / 2 + (maxLat - point.lat) * scale}`,
-            )
+            .map((point) => {
+              const { x, y } = project(point);
+              return `${x},${y}`;
+            })
             .join(" ")}
           fill="none"
-          stroke="var(--primary)"
-          strokeWidth="2"
+          stroke="var(--app-health)"
+          strokeWidth={thumbnail ? 2 : 3}
+          strokeLinejoin="round"
           vectorEffect="non-scaling-stroke"
         />
       ))}
-      {count === 1 && <circle cx="320" cy="120" r="4" fill="var(--primary)" />}
+      {count === 1 && <circle cx="320" cy="120" r="4" fill="var(--app-health)" />}
+      {!thumbnail && count > 1 && <Ends segments={segments} project={project} />}
     </svg>
+  );
+}
+/** An open circle where the track starts and a filled one where it ends. */
+function Ends({
+  segments,
+  project,
+}: {
+  segments: Track;
+  project(point: { lat: number; long: number }): { x: number; y: number };
+}) {
+  const points = segments.flat();
+  const [first, last] = [points[0], points.at(-1)];
+  if (!first || !last) return null;
+  const start = project(first);
+  const end = project(last);
+  return (
+    <g className="hlt-route-ends">
+      <circle cx={end.x} cy={end.y} r="5" />
+      <circle cx={start.x} cy={start.y} r="8" data-start />
+    </g>
   );
 }
 export function ElevationDrawing({
@@ -330,13 +458,13 @@ export function ElevationDrawing({
         {min}
       </text>
       <line x1="60" x2={width - 40} y1="195" y2="195" className="hlt-chart-grid" />
-      <polygon points={`60,195 ${coords} ${width - 40},195`} fill="var(--primary-soft)" />
-      <polyline points={coords} fill="none" stroke="var(--primary)" strokeWidth="1.75" />
+      <polygon points={`60,195 ${coords} ${width - 40},195`} fill="var(--app-health-soft)" />
+      <polyline points={coords} fill="none" stroke="var(--app-health)" strokeWidth="1.75" />
       <text x="60" y="225" textAnchor="middle">
         0 km
       </text>
       <text x={width - 40} y="225" textAnchor="end">
-        {number(distance / 1000)} km
+        {kilometres(distance)}
       </text>
     </svg>
   );

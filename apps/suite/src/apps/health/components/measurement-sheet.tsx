@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import { zodResolver } from "@hookform/resolvers/zod";
 import {
@@ -222,8 +223,8 @@ export function MeasurementSheet({
             name="at"
             render={({ field }) => (
               <DateTimeField
-                label="Date and time"
-                locale="en-GB"
+                label={selected === "sleep" ? "When you woke up" : "Date and time"}
+                locale={navigator.language}
                 value={field.value ? { kind: "dateTime", dateTime: field.value } : null}
                 onChange={(value) => field.onChange(measurementTime(value))}
               />

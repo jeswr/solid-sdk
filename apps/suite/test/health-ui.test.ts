@@ -3,10 +3,11 @@ import { createRequire } from "node:module";
 import type AxeBuilder from "@axe-core/playwright";
 import { expect, it, vi } from "vitest";
 import { BucketTable, type ChartSeries, TrendChart } from "../src/apps/health/components/charts";
-import { relativeTime, trendText } from "../src/apps/health/components/dashboard";
-import { recordSchema } from "../src/apps/health/components/records-view";
+import { trendText } from "../src/apps/health/components/dashboard";
+import { recordSchema } from "../src/apps/health/components/record-sheet";
 import { ElevationDrawing, RouteDrawing } from "../src/apps/health/components/workouts-view";
 import { fingerprintAppleRecord } from "../src/apps/health/lib/browser/chunks";
+import { dayLabel, momentLabel } from "../src/apps/health/lib/format";
 import { act, h, key, mount } from "./drive-ui-dom";
 
 vi.mock("@/lib/refs", async () => import("../src/lib/refs"));
@@ -36,8 +37,8 @@ it("exposes aggregate values consistently and supports one tab stop with arrow-k
   );
   const chart = view.host.querySelector("svg");
   expect(chart?.getAttribute("role")).toBe("group");
-  expect(chart?.getAttribute("aria-label")).toContain(
-    "Latest plotted Weight, 2026-11-01: average of 2 readings: 80.2 kg.",
+  expect(chart?.getAttribute("aria-label")).toMatch(
+    /Latest: Weight, Sun,? (1 Nov|Nov 1): average of 2 readings: 80\.2 kg\./,
   );
   expect(view.host.querySelectorAll('circle[tabindex="0"]')).toHaveLength(1);
   const points = view.host.querySelectorAll<SVGCircleElement>('circle[role="button"]');
@@ -119,17 +120,16 @@ it("keeps historical dates in the record form while enforcing the medication sch
   );
 });
 
-it("uses daily dates for aggregates, UTC calendar days, and plain copy for rounded-flat trends", () => {
+it("names days in the reader's calendar and keeps small changes plain", () => {
   const now = new Date("2026-11-01T12:00:00Z");
-  expect(relativeTime(new Date("2026-11-01Z"), now, true)).toBe("Today");
-  expect(relativeTime(new Date("2026-11-01T08:00:00Z"), now)).toBe("Today at 08:00");
-  expect(relativeTime(new Date("2026-10-31T23:55:00Z"), now, true)).toBe("yesterday");
-  expect(trendText(0)).toBe("Same as previous week");
-  expect(trendText(0.4)).toBe("Same as previous week");
-  expect(trendText(-0.4)).toBe("Same as previous week");
-  expect(trendText(4.1)).toBe("Up 4% vs previous week");
-  expect(trendText(-4.1)).toBe("Down 4% vs previous week");
-  expect(trendText(null)).toBe("More readings will reveal a trend");
+  expect(dayLabel(new Date("2026-11-01Z"), now)).toBe("Today");
+  expect(momentLabel(new Date("2026-11-01T08:00:00Z"), now)).toMatch(/^Today, 0?8:00/);
+  expect(dayLabel(new Date("2026-10-31T23:55:00Z"), now)).toBe("Yesterday");
+  for (const change of [0, 0.4, -1.9])
+    expect(trendText(change)).toBe("About the same as the week before");
+  expect(trendText(4.1)).toBe("4% higher than the week before");
+  expect(trendText(-4.1)).toBe("4% lower than the week before");
+  expect(trendText(null)).toBe("Not enough readings to compare weeks yet");
 });
 
 it("fits tiny routes with padding and equal geographic scale, including vertical, horizontal and single-point tracks", async () => {

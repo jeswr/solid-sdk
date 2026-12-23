@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import { toast } from "@jeswr/suite-ui";
 import {
@@ -161,21 +162,22 @@ export function DiaryProvider({ children }: { children: ReactNode }) {
       setEdits((current) =>
         current.map((edit) => (edit.generation === token ? { ...edit, entry: saved } : edit)),
       );
+      const revert = existing ? () => persist(existing, id, saved, false) : () => remove(saved);
       const toastId = toast.success(
         existing && undo ? "Diary entry updated" : "Diary entry saved",
-        existing && undo
+        undo
           ? {
               duration: 8000,
               action: {
                 label: "Undo",
                 onClick: undoable(() => {
-                  void persist(existing, id, saved, false).catch(() => {});
+                  void revert().catch(() => {});
                 }),
               },
             }
           : undefined,
       );
-      if (existing && undo) undoToasts.current.add(toastId);
+      if (undo) undoToasts.current.add(toastId);
     } catch (error) {
       setEdits((current) => current.filter((edit) => edit.generation !== token));
       throw error;
