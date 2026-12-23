@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import { isEmergencySymptomType, SYMPTOM_TYPES, type SymptomType } from "@jeswr/solid-health-diary";
 import {
@@ -12,6 +13,7 @@ import {
   SheetTitle,
   Textarea,
 } from "@jeswr/suite-ui";
+import { RotateCw } from "lucide-react";
 import { useRef, useState } from "react";
 import {
   type DiaryDraft,
@@ -30,10 +32,15 @@ export function DiarySheet({
   kind,
   entry,
   onClose,
+  onDelete,
+  onRepeat,
 }: {
   kind: DiaryDraft["kind"];
   entry?: DiaryEntry;
   onClose(): void;
+  onDelete?(): void;
+  /** Log the same meal again now. */
+  onRepeat?(): void;
 }) {
   const { save } = useDiaryActions();
   const mode = useDiaryMode();
@@ -53,7 +60,9 @@ export function DiarySheet({
   const side = useSheetSide();
   const [id] = useState(() => crypto.randomUUID());
   const trigger = useRef<HTMLElement | null>(null);
-  const [at, setAt] = useState(entry?.at.toISOString() ?? new Date().toISOString());
+  const [at, setAt] = useState(
+    entry?.at.toISOString() ?? new Date(Math.floor(Date.now() / 60000) * 60000).toISOString(),
+  );
   const [foods, setFoods] = useState(entry?.kind === "meal" ? entry.foods.join("\n") : "");
   const [ingredientEdits, setIngredientEdits] = useState<Record<string, string>>({});
   const names = foods
@@ -73,6 +82,7 @@ export function DiarySheet({
   const ingredients = items.map(
     (item, index) => ingredientEdits[item.id ?? `new-${index}`] ?? item.ingredientsText ?? "",
   );
+  const [openIngredients] = useState(ingredients.some(Boolean));
   const [tags, setTags] = useState(entry?.kind === "meal" ? entry.tags.join(", ") : "");
   const [type, setType] = useState<SymptomType>(
     entry?.kind === "symptom" ? entry.symptomType : "bloating",
@@ -117,9 +127,15 @@ export function DiarySheet({
         }}
       >
         <SheetTitle>{title}</SheetTitle>
-        <SheetDescription>
-          Save to your private Health diary. Times are shown in your local time zone.
+        <SheetDescription className="sr-only">
+          {entry ? "Change or delete this diary entry." : "Add an entry to your diary."}
         </SheetDescription>
+        {onRepeat && (
+          <Button variant="outline" className="hlt-start" onClick={onRepeat} disabled={saving}>
+            <RotateCw size={16} aria-hidden="true" />
+            Log this meal again now
+          </Button>
+        )}
         <form
           className="hlt-form"
           noValidate
@@ -236,7 +252,8 @@ export function DiarySheet({
           <Input
             id="hlt-diary-at"
             type="datetime-local"
-            step="0.001"
+            // Whole minutes, unless the entry already carries a finer time that must survive.
+            step={new Date(at || 0).getTime() % 60000 ? "0.001" : "60"}
             value={
               at
                 ? new Date(new Date(at).getTime() - new Date(at).getTimezoneOffset() * 60000)
@@ -254,7 +271,7 @@ export function DiarySheet({
           </p>
           {kind === "meal" ? (
             <>
-              <label htmlFor="hlt-diary-foods">Foods (one per line)</label>
+              <label htmlFor="hlt-diary-foods">What you ate (one per line)</label>
               <Textarea
                 id="hlt-diary-foods"
                 value={foods}
@@ -264,29 +281,31 @@ export function DiarySheet({
               <p id="hlt-diary-foods-error" role="alert">
                 {errors.foods}
               </p>
-              {items.map((item, index) => (
-                <div key={item.id ?? `new-${index}`}>
-                  <label htmlFor={`hlt-diary-ingredients-${index}`}>
-                    {items.length === 1
-                      ? "Ingredients (optional)"
-                      : `Ingredients for ${item.name} (optional)`}
-                  </label>
-                  <Textarea
-                    id={`hlt-diary-ingredients-${index}`}
-                    value={ingredients[index]}
-                    onChange={(event) =>
-                      setIngredientEdits((current) => ({
-                        ...current,
-                        [item.id ?? `new-${index}`]: event.target.value,
-                      }))
-                    }
-                    {...errorProps("ingredients")}
-                  />
-                </div>
-              ))}
-              <p id="hlt-diary-ingredients-error" role="alert">
-                {errors.ingredients}
-              </p>
+              <details className="hlt-more-fields" open={!!errors.ingredients || openIngredients}>
+                <summary>Ingredients (optional)</summary>
+                {!items.length && <p className="hlt-muted hlt-small">Enter what you ate first.</p>}
+                {items.map((item, index) => (
+                  <div key={item.id ?? `new-${index}`}>
+                    <label htmlFor={`hlt-diary-ingredients-${index}`}>
+                      Ingredients in {item.name}
+                    </label>
+                    <Textarea
+                      id={`hlt-diary-ingredients-${index}`}
+                      value={ingredients[index]}
+                      onChange={(event) =>
+                        setIngredientEdits((current) => ({
+                          ...current,
+                          [item.id ?? `new-${index}`]: event.target.value,
+                        }))
+                      }
+                      {...errorProps("ingredients")}
+                    />
+                  </div>
+                ))}
+                <p id="hlt-diary-ingredients-error" role="alert">
+                  {errors.ingredients}
+                </p>
+              </details>
               {tracking && (
                 <fieldset>
                   <legend>Food intolerance exposure</legend>
@@ -314,9 +333,10 @@ export function DiarySheet({
                   </p>
                 </fieldset>
               )}
-              <label htmlFor="hlt-diary-tags">Tags (comma separated, optional)</label>
+              <label htmlFor="hlt-diary-tags">Tags (optional)</label>
               <Input
                 id="hlt-diary-tags"
+                placeholder="lunch, eaten out"
                 value={tags}
                 onChange={(event) => setTags(event.target.value)}
                 {...errorProps("tags")}
@@ -327,7 +347,7 @@ export function DiarySheet({
             </>
           ) : (
             <>
-              <label htmlFor="hlt-diary-type">Symptom type</label>
+              <label htmlFor="hlt-diary-type">Symptom</label>
               <select
                 id="hlt-diary-type"
                 value={type}
@@ -345,7 +365,7 @@ export function DiarySheet({
                   medical help now. Logging a symptom does not request help.
                 </p>
               )}
-              <label htmlFor="hlt-diary-severity">Severity (0 = none, 10 = worst)</label>
+              <label htmlFor="hlt-diary-severity">How bad (0 is none, 10 is worst)</label>
               <select
                 id="hlt-diary-severity"
                 value={severity}
@@ -362,7 +382,7 @@ export function DiarySheet({
               <p id="hlt-diary-severity-error" role="alert">
                 {errors.severity}
               </p>
-              <label htmlFor="hlt-diary-duration">Duration in minutes (optional)</label>
+              <label htmlFor="hlt-diary-duration">How long, in minutes (optional)</label>
               <Input
                 id="hlt-diary-duration"
                 type="number"
@@ -395,6 +415,17 @@ export function DiarySheet({
               <p role="alert">{failure}</p>
             ))}
           <div className="hlt-form-actions">
+            {onDelete && (
+              <Button
+                type="button"
+                variant="ghost"
+                className="hlt-form-delete"
+                onClick={onDelete}
+                disabled={saving}
+              >
+                Delete
+              </Button>
+            )}
             <Button type="button" variant="outline" onClick={onClose} disabled={saving}>
               Cancel
             </Button>

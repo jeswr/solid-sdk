@@ -3,7 +3,7 @@
 import { NS } from "@jeswr/suite-vocab";
 import { LiteralAs, LiteralFrom, OptionalAs, OptionalFrom } from "@rdfjs/wrapper";
 import { DataFactory } from "n3";
-import { instantToWallClock, wallClockToInstant } from "../../../calendar/lib/tz";
+import { wallClockToInstant } from "../../../calendar/lib/tz";
 import { generateDueDoses, type MedicationSchedule } from "../medication";
 import {
   addRecord,
@@ -40,11 +40,13 @@ export interface ClinicalRecord {
   frequency: "daily" | "weekly" | "none";
   time: string;
   timeZone: string;
+  /** The last day of a medication that has a known end; empty while it goes on. */
+  endDate?: string;
   reminders: Date[];
 }
 export type RecordDraft = Pick<
   ClinicalRecord,
-  "name" | "note" | "dose" | "date" | "frequency" | "time" | "timeZone"
+  "name" | "note" | "dose" | "date" | "endDate" | "frequency" | "time" | "timeZone"
 >;
 /** Gregorian record dates are independent of the medication scheduler's horizon. */
 export function isRecordDate(date: string): boolean {
@@ -53,7 +55,11 @@ export function isRecordDate(date: string): boolean {
   return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === date;
 }
 export function scheduleFor(id: string, input: RecordDraft): MedicationSchedule {
-  const base = { id, startDate: input.date };
+  const base = {
+    id,
+    startDate: input.date,
+    ...(input.endDate ? { endDate: input.endDate } : {}),
+  };
   if (input.frequency === "none") return { ...base, kind: "as-needed" };
   if (input.frequency === "weekly")
     return { ...base, kind: "interval", everyDays: 7, times: [input.time] };
@@ -82,6 +88,7 @@ export async function loadRecords(
       note: fields.note ?? "",
       dose: fields.text("text") ?? "",
       date: fields.text("startDate") ?? "",
+      endDate: fields.text("endDate") ?? "",
       frequency: frequency === "P1D" ? "daily" : frequency === "P1W" ? "weekly" : "none",
       time: fields.text("startTime") ?? "08:00",
       timeZone: fields.text("scheduleTimezone") ?? "UTC",
@@ -106,6 +113,8 @@ export async function saveRecord(
     throw new TypeError("Invalid record ID");
   if (!input.name.trim()) throw new TypeError("Enter a name");
   if (!isRecordDate(input.date)) throw new TypeError("Choose a valid date");
+  if (input.endDate && (!isRecordDate(input.endDate) || input.endDate < input.date))
+    throw new TypeError("Choose an end date on or after the start date");
   const iri = subject ?? `${store.base}${kind}/${id}.ttl#it`;
   const path = iri.split("#")[0] as string;
   const start = new Date(now);
@@ -151,31 +160,22 @@ export async function saveRecord(
     scheduleTimezone: input.timeZone,
   }))
     fields.setText(key, value);
+  // Only a medication ends; the other kinds leave an end date they didn't write alone.
+  if (kind === "medications" && (input.endDate || fields.text("endDate")))
+    fields.setText("endDate", input.endDate ?? "");
   await store.initialize();
   await store.write(path, document, condition);
   return iri;
 }
-/** Recur from the schedule, so reminders remain correct beyond the saved 90-day horizon. */
-export function dueMedications(records: readonly ClinicalRecord[], now: Date) {
-  return records
-    .flatMap((record) => {
-      const date = instantToWallClock(
-        Math.floor(now.getTime() / 1000) * 1000,
-        record.timeZone,
-      ).wallTime.slice(0, 10);
-      const start = new Date(wallClockToInstant(`${date}T00:00:00`, record.timeZone));
-      if (!record.date)
-        return record.reminders
-          .filter((at) => at >= start && at <= now)
-          .map((at) => ({ record, at }));
-      return generateDueDoses(
-        scheduleFor(record.iri, record),
-        { start: start.getTime(), end: Math.floor(now.getTime() / 1000) * 1000 + 1000 },
-        record.timeZone,
-      ).map((dose) => ({ record, at: new Date(dose.scheduledAt) }));
-    })
-    .sort((a, b) => a.at.getTime() - b.at.getTime());
+/** Only a document Health made holds a single record, so only that can be deleted whole. */
+export function canDelete(store: Pick<HealthStore, "base">, record: ClinicalRecord): boolean {
+  return record.iri === `${store.base}${record.kind}/${record.id}.ttl#it` && record.etag !== null;
 }
+export async function deleteRecord(store: HealthStore, record: ClinicalRecord): Promise<void> {
+  if (!canDelete(store, record)) throw new TypeError("This record can't be deleted here");
+  await store.remove(record.iri.split("#")[0] as string, record.etag as string);
+}
+/** Recur from the schedule, so reminders remain correct beyond the saved 90-day horizon. */
 export function nextDose(record: ClinicalRecord, now: Date): Date | null {
   if (!record.date) return record.reminders.find((at) => at >= now) ?? null;
   const start = Math.max(

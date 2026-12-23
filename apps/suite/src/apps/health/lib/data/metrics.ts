@@ -2,6 +2,7 @@
 // AUTHORED-BY Claude Opus 5.6
 import { RdfFetchError } from "@jeswr/fetch-rdf";
 import { mapConcurrent } from "@/lib/parallel";
+import { localZone, shift } from "../diary-time";
 import {
   type createHealthStore,
   METRICS,
@@ -33,9 +34,9 @@ export function displayValue(kind: MetricKind, value: number): number {
   return kind === "sleep" ? convertUnit(value, "s", "h", "duration") : value;
 }
 export function formatMetric(kind: MetricKind, value: number): string {
-  return new Intl.NumberFormat("en", { maximumFractionDigits: kind === "steps" ? 0 : 1 }).format(
-    displayValue(kind, value),
-  );
+  return new Intl.NumberFormat(undefined, {
+    maximumFractionDigits: kind === "steps" ? 0 : 1,
+  }).format(displayValue(kind, value));
 }
 export function canonicalValue(kind: MetricKind, value: number, unit: string): number {
   if (kind === "weight") return convertUnit(value, unit, "kg", "mass");
@@ -45,25 +46,42 @@ export function canonicalValue(kind: MetricKind, value: number, unit: string): n
   if (unit !== METRICS[kind].unitCode) throw new TypeError("Choose a supported unit");
   return value;
 }
+/** Whole days in the browser's time zone, ending with the day of `now`. */
 export function metricRange(range: "7d" | "30d" | "1y", now: Date): Range {
-  const end = new Date(now);
-  end.setUTCHours(24, 0, 0, 0);
-  const start = new Date(end);
-  start.setUTCDate(start.getUTCDate() - (range === "7d" ? 7 : range === "30d" ? 30 : 365));
-  return { start, end };
+  const days = range === "7d" ? 7 : range === "30d" ? 30 : 365;
+  return { start: shift(now, 1 - days), end: shift(now, 1) };
 }
-export function summarizeMetric(entries: Measurement[], kind: MetricKind, period: "day" | "week") {
+/**
+ * Days and weeks are the reader's own: a late walk belongs to the day it was taken. A week of a
+ * daily total is the average of its days, so a week that is still going reads like the others.
+ */
+export function summarizeMetric(
+  entries: readonly Measurement[],
+  kind: MetricKind,
+  period: "day" | "week",
+  timeZone = localZone(),
+) {
   const sorted = [...entries].sort(
     (a, b) => a.at.getTime() - b.at.getTime() || a.iri.localeCompare(b.iri),
   );
-  const buckets = aggregateObservations(
-    sorted.map((entry) => ({
-      timestamp: entry.at.getTime(),
-      value: displayValue(kind, entry.value),
-    })),
-    { period, timeZone: "UTC" },
-    METRICS[kind].sum ? "sum" : "mean",
+  const sum = METRICS[kind].sum;
+  const samples = sorted.map((entry) => ({
+    timestamp: entry.at.getTime(),
+    value: displayValue(kind, entry.value),
+  }));
+  const days = aggregateObservations(
+    samples,
+    { period: sum ? "day" : period, timeZone },
+    sum ? "sum" : "mean",
   );
+  const buckets =
+    sum && period === "week"
+      ? aggregateObservations(
+          days.map(({ key, value }) => ({ timestamp: Date.parse(`${key}T12:00:00Z`), value })),
+          { period, timeZone: "UTC" },
+          "mean",
+        )
+      : days;
   const values = buckets.map((bucket) => bucket.value);
   return {
     entries: sorted.reverse(),

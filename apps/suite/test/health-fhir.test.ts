@@ -218,6 +218,43 @@ describe("health FHIR R4 collection export", () => {
     assertFhirBundle(bundle);
   });
 
+  it("emits a taken dose as completed and a skipped one as not done", () => {
+    const given = (administrations: unknown) => build({ ...records(), administrations });
+    const taken = { id: "dose-1", name: "Fictional Example Medicine", effective: at, taken: true };
+    const bundle = given([taken, { ...taken, id: "dose-2", taken: false }]);
+    expect(bundle.entry?.map(({ resource }) => resource)).toEqual([
+      {
+        resourceType: "MedicationAdministration",
+        id: "dose-1",
+        status: "completed",
+        medicationCodeableConcept: { text: "Fictional Example Medicine" },
+        subject: { display: "Patient not supplied" },
+        effectiveDateTime: at,
+      },
+      expect.objectContaining({ id: "dose-2", status: "not-done" }),
+    ]);
+    const checked = JSON.parse(JSON.stringify(bundle));
+    expect(() => assertFhirBundle(checked)).not.toThrow();
+    for (const change of [
+      { status: "in-progress" },
+      { effectiveDateTime: "2026-10-01" },
+      { medicationCodeableConcept: { text: " " } },
+      { note: "extra" },
+    ]) {
+      const altered = structuredClone(checked);
+      Object.assign(altered.entry[0].resource, change);
+      expect(() => assertFhirBundle(altered)).toThrow(FhirExportError);
+    }
+    for (const wrong of [
+      { taken: "yes" },
+      { name: "" },
+      { effective: "2026-10-01" },
+      { id: "not an id" },
+    ])
+      expectCode(() => given([{ ...taken, ...wrong }]), "INVALID_INPUT");
+    expectCode(() => given("none"), "INVALID_INPUT");
+  });
+
   it("does not invent a Patient reference when no reference is supplied", () => {
     const bundle = buildFhirBundle(
       records({ observations: [observation], medications: [medication], conditions: [condition] }),

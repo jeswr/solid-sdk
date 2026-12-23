@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import { TRIGGER_SLUGS, type TriggerSlug } from "@jeswr/solid-health-diary";
 import { Button } from "@jeswr/suite-ui";
@@ -14,8 +15,8 @@ export function DiaryModeSettings() {
   const query = useSearchParams();
   const disabled = mode.loading || mode.saving || mode.readError;
   return (
-    <section className="hlt-diary-window" aria-label="Food intolerance settings">
-      <label>
+    <section className="hlt-diary-mode" aria-label="Food intolerance settings">
+      <label className="hlt-check">
         <input
           type="checkbox"
           checked={mode.enabled}
@@ -38,7 +39,7 @@ export function DiaryModeSettings() {
       </label>
       {mode.enabled && (
         <>
-          <label htmlFor="hlt-diary-trigger">Trigger class</label>
+          <label htmlFor="hlt-diary-trigger">What to track</label>
           <select
             id="hlt-diary-trigger"
             value={mode.trigger}

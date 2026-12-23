@@ -1,14 +1,32 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 "use client";
-import { Button, EmptyState, ErrorState, LoadingSkeleton, ProvenanceBadge } from "@jeswr/suite-ui";
+import { Button, EmptyState, ErrorState, LoadingSkeleton } from "@jeswr/suite-ui";
+import { Plus } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
-import { CATALOGUE, formatMetric } from "../lib/data/metrics";
-import type { MetricKind } from "../lib/model";
+import { average } from "../lib/data/dashboard";
+import { CATALOGUE } from "../lib/data/metrics";
+import { diaryDay } from "../lib/diary-time";
+import {
+  chartValueText,
+  isTotal,
+  momentLabel,
+  readingText,
+  unitText,
+  valueText,
+} from "../lib/format";
+import type { Measurement, MetricKind } from "../lib/model";
 import { useHealth, useMetric } from "../state/health-context";
 import { BucketTable, TrendChart } from "./charts";
 import { useMeasurement } from "./health-app";
 
+const RANGES = [
+  ["7d", "Week"],
+  ["30d", "Month"],
+  ["1y", "Year"],
+] as const;
+const PAGE = 20;
 export function MetricView({ metric }: { metric: string }) {
   const card = CATALOGUE.find((item) => item.id === metric);
   if (!card)
@@ -24,175 +42,202 @@ export function MetricView({ metric }: { metric: string }) {
     );
   return <MetricContent key={metric} card={card} />;
 }
+interface Entry {
+  key: string;
+  text: string;
+  at: Date;
+  note: string | undefined;
+  source: string;
+}
+/** Both halves of a blood pressure reading make one entry. */
+function entriesOf(
+  kind: MetricKind,
+  first: readonly Measurement[],
+  second: readonly Measurement[],
+): Entry[] {
+  const common = ({ iri, at, note, source }: Measurement) => ({ key: iri, at, note, source });
+  if (kind !== "systolic")
+    return first.map((entry) => ({ ...common(entry), text: readingText(kind, entry.value) }));
+  const lower = [...second];
+  const pairs = first.map((entry) => {
+    const index = lower.findIndex((other) => other.at.getTime() === entry.at.getTime());
+    const match = index === -1 ? undefined : lower.splice(index, 1)[0];
+    return {
+      ...common(entry),
+      text: `${valueText("systolic", entry.value)} / ${match ? valueText("diastolic", match.value) : "—"} mmHg`,
+    };
+  });
+  const rest = lower.map((entry) => ({
+    ...common(entry),
+    text: `— / ${valueText("diastolic", entry.value)} mmHg`,
+  }));
+  return [...pairs, ...rest].sort((a, b) => b.at.getTime() - a.at.getTime());
+}
 function MetricContent({ card }: { card: (typeof CATALOGUE)[number] }) {
   const [range, setRange] = useState<"7d" | "30d" | "1y">("30d");
   const [table, setTable] = useState(false);
-  const primary = useMetric(card.kinds[0], range);
+  const [shown, setShown] = useState(PAGE);
+  const kind: MetricKind = card.kinds[0];
+  const primary = useMetric(kind, range);
   // A null secondary metric keeps hook order fixed without duplicate shard reads.
   const secondary = useMetric(card.kinds[1] ?? null, range);
   const { invalidate } = useHealth();
   const add = useMeasurement();
-  const ready = primary.status === "ready" || primary.status === "empty";
-  const series = ready
-    ? [
-        {
-          label: card.id === "blood-pressure" ? "Systolic" : card.label,
-          aggregation: card.aggregation,
-          buckets: primary.data.buckets,
-        },
-        ...(card.id === "blood-pressure" &&
-        (secondary.status === "ready" || secondary.status === "empty")
-          ? [{ label: "Diastolic", aggregation: card.aggregation, buckets: secondary.data.buckets }]
-          : []),
-      ]
-    : [];
+  const pressure = card.id === "blood-pressure";
+  const weekly = range === "1y";
+  const now = new Date();
+  const primaryData =
+    primary.status === "ready" || primary.status === "empty" ? primary.data : null;
+  const secondaryData =
+    pressure && (secondary.status === "ready" || secondary.status === "empty")
+      ? secondary.data
+      : null;
+  const series = [
+    {
+      label: pressure ? "Systolic" : card.label,
+      aggregation: card.aggregation,
+      buckets: primaryData?.buckets ?? [],
+    },
+    ...(pressure
+      ? [
+          {
+            label: "Diastolic",
+            aggregation: card.aggregation,
+            buckets: secondaryData?.buckets ?? [],
+          },
+        ]
+      : []),
+  ];
+  const format = (value: number) => chartValueText(kind, value);
+  // Steps are still being counted today, so an unfinished day is no low point.
+  const partial = card.id === "steps" && !weekly && series[0]?.buckets.length !== 1;
+  const settled = series.map(({ buckets }) =>
+    buckets
+      .filter((bucket) => !partial || bucket.key !== diaryDay(now))
+      .map((bucket) => bucket.value),
+  );
+  const both = (pick: (values: number[]) => number | null) => {
+    const texts = settled.map((values) => {
+      const value = values.length ? pick(values) : null;
+      return value === null ? "—" : pressure ? String(Math.round(value)) : format(value);
+    });
+    return pressure ? `${texts.join(" / ")} mmHg` : (texts[0] as string);
+  };
+  const entries = entriesOf(kind, primaryData?.entries ?? [], secondaryData?.entries ?? []);
+  const latest = entries[0];
+  const sources = new Set(entries.map(({ source }) => source));
   return (
     <div className="hlt-page">
       <Link href="/health" className="hlt-back">
         ← Summary
       </Link>
       <header className="hlt-page-header">
-        <div>
-          <p className="hlt-eyebrow">METRIC HISTORY</p>
-          <h1>{card.label}</h1>
-          <p className="hlt-muted">
-            {card.id === "steps" || card.id === "sleep" ? "Daily totals" : "Daily averages"}
-            {range === "1y" ? " grouped by week" : ""} · {card.unit}
-          </p>
-        </div>
-        <Button variant="outline" onClick={() => add(card.id)}>
-          Add measurement
+        <h1>{card.label}</h1>
+        <Button onClick={() => add(card.id)}>
+          <Plus size={16} aria-hidden="true" />
+          Add {card.label.toLowerCase()}
         </Button>
       </header>
       <div className="hlt-chart-toolbar">
         <fieldset className="hlt-ranges" aria-label="Time range">
-          {(["7d", "30d", "1y"] as const).map((value) => (
+          {RANGES.map(([value, label]) => (
             <Button
               key={value}
               size="sm"
               variant={range === value ? "secondary" : "ghost"}
               aria-pressed={range === value}
-              onClick={() => setRange(value)}
+              onClick={() => {
+                setRange(value);
+                setShown(PAGE);
+              }}
             >
-              {value.toUpperCase()}
+              {label}
             </Button>
           ))}
         </fieldset>
-        <Button variant="outline" size="sm" aria-pressed={table} onClick={() => setTable(!table)}>
+        <button type="button" className="hlt-text-button" onClick={() => setTable(!table)}>
           {table ? "Show as chart" : "Show as table"}
-        </Button>
+        </button>
       </div>
       {primary.status === "loading" || secondary.status === "loading" ? (
         <LoadingSkeleton preset="detail" label="Loading metric history" />
       ) : primary.status === "error" || secondary.status === "error" ? (
         <ErrorState error="unreachable" actions={{ retry: invalidate }} />
-      ) : primary.status === "empty" && secondary.status === "empty" ? (
+      ) : !latest ? (
         <EmptyState
           title="No readings in this range"
-          body="Choose another range or add a measurement."
-          primaryAction={<Button onClick={() => add(card.id)}>Add measurement</Button>}
+          body="Choose a longer range or add a reading."
+          primaryAction={
+            <Button onClick={() => add(card.id)}>Add {card.label.toLowerCase()}</Button>
+          }
         />
       ) : (
         <>
           <section className="hlt-panel" aria-label={`${card.label} trend`}>
             <p className="hlt-latest">
-              {card.id === "blood-pressure" ? (
-                <>
-                  Latest readings:{" "}
-                  <strong>
-                    Systolic{" "}
-                    {primary.data.latest
-                      ? formatMetric("systolic", primary.data.latest.value)
-                      : "—"}{" "}
-                    mmHg
-                  </strong>{" "}
-                  ·{" "}
-                  <strong>
-                    Diastolic{" "}
-                    {secondary.data.latest
-                      ? formatMetric("diastolic", secondary.data.latest.value)
-                      : "—"}{" "}
-                    mmHg
-                  </strong>
-                </>
-              ) : (
-                <>
-                  Latest reading:{" "}
-                  <strong>
-                    {primary.data.latest
-                      ? formatMetric(card.kinds[0], primary.data.latest.value)
-                      : "—"}{" "}
-                    {card.unit}
-                  </strong>
-                </>
-              )}
+              {isTotal(kind) ? "Most recent entry" : "Latest"}: <strong>{latest.text}</strong>{" "}
+              <span className="hlt-muted">{momentLabel(latest.at, now)}</span>
             </p>
             {table ? (
-              <BucketTable series={series} unit={card.unit} />
+              <BucketTable
+                series={series}
+                unit={unitText(kind)}
+                weekly={weekly}
+                format={(value) => format(value).replace(` ${unitText(kind)}`, "")}
+              />
             ) : (
               <TrendChart
                 series={series}
                 unit={card.unit}
-                label={`${card.label} over ${range}. ${range === "1y" ? "Weekly" : "Daily"} ${card.aggregation === "sum" ? "totals" : "averages"} in ${card.unit}.`}
+                format={format}
+                weekly={weekly}
+                label={`${card.label}, ${weekly ? "each week's average over the last year" : `each day over the last ${range === "7d" ? "7" : "30"} days`}.`}
               />
             )}
           </section>
-          <div className="hlt-stats">
-            {[
-              ["Average", primary.data.average, secondary.data.average],
-              ["Minimum", primary.data.min, secondary.data.min],
-              ["Maximum", primary.data.max, secondary.data.max],
-            ].map(([name, value, second]) => (
-              <div className="hlt-stat" key={String(name)}>
-                <span className="hlt-muted">
-                  {name}
-                  {card.id === "blood-pressure" ? " · systolic / diastolic" : ""}
-                </span>
-                <strong>
-                  {typeof value === "number"
-                    ? value.toLocaleString("en", { maximumFractionDigits: 1 })
-                    : "—"}
-                  {card.id === "blood-pressure"
-                    ? ` / ${typeof second === "number" ? second.toLocaleString("en", { maximumFractionDigits: 1 }) : "—"}`
-                    : ""}{" "}
-                  <small>{card.unit}</small>
-                </strong>
+          <dl className="hlt-stats">
+            {(
+              [
+                [isTotal(kind) ? "Daily average" : "Average", average],
+                [weekly ? "Lowest week" : "Lowest", (values: number[]) => Math.min(...values)],
+                [weekly ? "Highest week" : "Highest", (values: number[]) => Math.max(...values)],
+              ] as const
+            ).map(([name, pick]) => (
+              <div className="hlt-stat" key={name}>
+                <dt>{name}</dt>
+                <dd>{both(pick)}</dd>
               </div>
             ))}
-          </div>
+          </dl>
           <section>
             <div className="hlt-section-heading">
               <h2>Entries</h2>
-              <span className="hlt-muted">Newest first</span>
+              {sources.size === 1 && (
+                <span className="hlt-muted">Source: {[...sources][0] || "not recorded"}</span>
+              )}
             </div>
-            <p className="hlt-muted hlt-small">
-              Measurements are append-only in this version. Add a new reading to record a change.
-            </p>
             <div className="hlt-entry-list">
-              {[
-                ...primary.data.entries,
-                ...(card.id === "blood-pressure" ? secondary.data.entries : []),
-              ]
-                .sort((a, b) => b.at.getTime() - a.at.getTime())
-                .map((entry) => (
-                  <article key={entry.iri} className="hlt-entry">
-                    <div>
-                      <strong>
-                        {formatMetric(entry.kind as MetricKind, entry.value)} {card.unit}
-                        {card.id === "blood-pressure" ? ` · ${entry.kind}` : ""}
-                      </strong>
-                      <p className="hlt-muted hlt-small">
-                        {entry.at.toLocaleString("en-GB", {
-                          dateStyle: "medium",
-                          timeStyle: "short",
-                        })}
-                      </p>
-                      {entry.note && <p>{entry.note}</p>}
-                    </div>
-                    <ProvenanceBadge source={entry.source} />
-                  </article>
-                ))}
+              {entries.slice(0, shown).map((entry) => (
+                <article key={entry.key} className="hlt-entry">
+                  <div>
+                    <strong>{entry.text}</strong>
+                    {entry.note && <p>{entry.note}</p>}
+                  </div>
+                  <p className="hlt-muted hlt-small">
+                    {momentLabel(entry.at, now)}
+                    {sources.size > 1 && ` · ${entry.source || "Source not recorded"}`}
+                  </p>
+                </article>
+              ))}
             </div>
+            {entries.length > shown && (
+              <Button variant="outline" className="hlt-more" onClick={() => setShown(shown + 50)}>
+                Show more
+              </Button>
+            )}
+            <p className="hlt-muted hlt-small">
+              Saved readings can't be changed yet. Add a new one to record a correction.
+            </p>
           </section>
         </>
       )}

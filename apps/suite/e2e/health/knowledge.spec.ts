@@ -226,6 +226,7 @@ test("a local fictional file changes source, reprojects another owner, and disab
   page.on("pageerror", (error) => {
     writes.push(`${error.name}: ${error.message}`);
   });
+  await page.getByRole("button", { name: "Open a file", exact: true }).click();
   await page.getByLabel("Choose a knowledge graph file", { exact: true }).setInputFiles(fixture);
   await expect(page.getByRole("status", { name: "Knowledge data source" })).toContainText(
     "Local file",

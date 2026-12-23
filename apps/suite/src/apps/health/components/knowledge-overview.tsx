@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import type { HealthGraphView } from "@jeswr/pkg-health";
 import { StatTile } from "@jeswr/suite-charts";
@@ -23,7 +24,7 @@ export function KnowledgeOverview({
 }) {
   const stats = useMemo(() => knowledgeStats(view), [view]);
   const review = useMemo(() => needsReview(view), [view]);
-  const systems = useMemo(() => bodySystemGroups(view), [view]);
+  const systems = useMemo(() => bodySystemGroups(view).filter(({ count }) => count > 0), [view]);
   const sources = useMemo(() => sourceCounts(view), [view]);
   const shownReview = usePaged(review);
   const shownSources = usePaged(sources);
@@ -33,19 +34,19 @@ export function KnowledgeOverview({
         <StatTile
           label="Current conditions"
           value={stats.conditions}
-          footnote="Definitely · Current claims, not counting any with an unread later update"
+          footnote="Stated as certain and current"
         />
         <StatTile
           label="Current medications"
           value={stats.medications}
-          footnote="Definitely · Current claims, not counting any with an unread later update"
+          footnote="Stated as certain and current"
         />
-        <StatTile label="Tracked results" value={stats.results} footnote="Numeric result series" />
         <StatTile
-          label="Sources"
-          value={stats.sources}
-          footnote="Referenced conversations and documents"
+          label="Tracked results"
+          value={stats.results}
+          footnote="Results with numbers over time"
         />
+        <StatTile label="Sources" value={stats.sources} footnote="Conversations and documents" />
       </div>
       <section
         className="hlt-panel hlt-knowledge-stack"
@@ -53,7 +54,7 @@ export function KnowledgeOverview({
       >
         <div>
           <h2 id="hlt-knowledge-review-title">Needs your review</h2>
-          <p className="hlt-muted">Uncertain or conflicting claims you may want to check.</p>
+          <p className="hlt-muted">Uncertain or conflicting facts you may want to check.</p>
         </div>
         {review.length ? (
           <ul className="hlt-knowledge-list">
@@ -66,20 +67,22 @@ export function KnowledgeOverview({
                 <span className="hlt-knowledge-badge">{beliefLabel(f.belief)}</span>
                 <span className="hlt-muted">
                   {uncertaintyNote(f) ||
-                    (f.validity === "Contradicted" ? "Conflicting claim" : f.hedge || "Uncertain")}
+                    (f.validity === "Contradicted"
+                      ? "Conflicts with another fact"
+                      : f.hedge || "Uncertain")}
                 </span>
               </li>
             ))}
           </ul>
         ) : (
-          <p>No uncertain or conflicting claims to review.</p>
+          <p>Nothing to review.</p>
         )}
-        <ShowMore remaining={shownReview.remaining} noun="claims" onMore={shownReview.more} />
+        <ShowMore remaining={shownReview.remaining} noun="facts" onMore={shownReview.more} />
       </section>
       <section className="hlt-knowledge-stack" aria-labelledby="hlt-knowledge-systems-title">
         <div>
           <h2 id="hlt-knowledge-systems-title">Browse by body system</h2>
-          <p className="hlt-muted">Grouped by keyword, for browsing only</p>
+          <p className="hlt-muted">Grouped by the words used, for browsing only</p>
         </div>
         <div className="hlt-knowledge-grid">
           {systems.map((group) => (

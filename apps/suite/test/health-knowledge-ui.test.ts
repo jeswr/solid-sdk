@@ -240,7 +240,7 @@ it("opens a fictional local file for a different owner without requests, and exp
   session.mode = "solid";
   const fetch = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("No requests allowed"));
   const view = await mount(h(KnowledgeView));
-  expect(view.host.textContent).toContain("Your pod knowledge is coming");
+  expect(view.host.textContent).toContain("Nothing to show yet");
   await fill("hlt-knowledge-owner", "https://example.org/people/robin#me");
   const input = document.getElementById("hlt-knowledge-file") as HTMLInputElement;
   const trig = await readFile(
