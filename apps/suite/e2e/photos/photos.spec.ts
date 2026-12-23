@@ -3,7 +3,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, type TestInfo, test } from "@playwright/test";
-import { scenes } from "../../src/apps/photos/demo/images";
+import { scenes } from "../../test/photos-scenes";
 import { seedDemoSession } from "../demo-session";
 
 // AUTHORED-BY Codex GPT-6.1-Sol

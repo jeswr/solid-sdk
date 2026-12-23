@@ -2,7 +2,6 @@
 
 import { toast } from "@jeswr/suite-ui";
 import { expect, it, vi } from "vitest";
-import { scenes } from "../src/apps/photos/demo/images";
 import { browserEncoder } from "../src/apps/photos/lib/browser/encoder";
 import { photoDataStorage } from "../src/apps/photos/lib/data/storage";
 import { uploadFiles } from "../src/apps/photos/lib/data/upload";
@@ -11,6 +10,7 @@ import { createDemoPod } from "../src/lib/demo-pod/pod";
 import type { PodSession } from "../src/lib/session/pod-session";
 import { act, deferred, h, mount } from "./drive-ui-dom";
 import { animatedPng } from "./photos/animated-png";
+import { scenes } from "./photos-scenes";
 
 /** These tests exercise storage, not owner-only policy: every destination passes. */
 const ownerOnly = async () => true;

@@ -1,11 +1,11 @@
 // AUTHORED-BY Codex GPT-6
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { scenes } from "../src/apps/photos/demo/images";
 import { browserEncoder } from "../src/apps/photos/lib/browser/encoder";
 import { getOrientationTransform } from "../src/apps/photos/lib/library/orientation";
 import { readExif, thumbnailPlan } from "../src/apps/photos/lib/model";
 import { animatedPng } from "./photos/animated-png";
 import { tiffFixture } from "./photos/fixtures";
+import { scenes } from "./photos-scenes";
 
 afterEach(() => vi.unstubAllGlobals());
 function jpeg(orientation: number) {

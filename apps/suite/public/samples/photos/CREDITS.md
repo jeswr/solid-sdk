@@ -35,3 +35,5 @@ embedded metadata was removed; dates, places and captions in the demo are fictio
 | seal.jpg | [Seal at Dover Harbour](https://www.flickr.com/photos/martin_thomas/6160552600) | Martin Thomas |
 | turbines.jpg | [rotterdam-harbour-oct2006-005.jpg](https://www.flickr.com/photos/marcsamsom/2214376197/) | Marc Samsom |
 | gulls.jpg | [Harbor Seagulls](https://www.flickr.com/photos/mac_prichard/2728273845) | pdx3525 |
+
+`harbour-evening.webm` is a slow pan made from `turbines.jpg`, under the same licence and credit.

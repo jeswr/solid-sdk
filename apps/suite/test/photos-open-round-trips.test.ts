@@ -20,7 +20,7 @@ it("reopens the library in few round trips, reading nothing twice", async () => 
   const app = await mount(h(PhotosProvider, { session, children: h(Consumer) }));
   await act(() => settled(counted));
   expect(photos?.status).toBe("ready");
-  expect(photos?.photos).toHaveLength(13);
+  expect(photos?.photos).toHaveLength(30);
   expect(photos?.albums.length).toBeGreaterThan(0);
   expect(counted.trips.length).toBeLessThanOrEqual(4);
   expect(repeatedReads(counted.trips)).toEqual([]);
@@ -37,7 +37,7 @@ it("shows the user's own folder failure before one in the imported photos", asyn
   hooks.intercept = (_method, url) =>
     url.startsWith(`${DEMO_ROOT}integrations/`) ? new Response(null, { status: 500 }) : undefined;
   const { items, failures } = await listLibrary(io);
-  expect(items).toHaveLength(13);
+  expect(items).toHaveLength(30);
   expect(failures).toEqual([
     expect.objectContaining({ error: expect.objectContaining({ status: 500 }) }),
   ]);

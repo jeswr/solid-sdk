@@ -3,7 +3,6 @@
 import { buildPhoto } from "@jeswr/solid-photos";
 import { DataFactory, Store } from "n3";
 import { describe, expect, it } from "vitest";
-import { scenes } from "../src/apps/photos/demo/images";
 import { browserEncoder, LocationStripError } from "../src/apps/photos/lib/browser/encoder";
 import { createAlbum, createAlbumWriter } from "../src/apps/photos/lib/data/albums";
 import { createKeywordWriter, listLibrary } from "../src/apps/photos/lib/data/library";
@@ -20,6 +19,7 @@ import { uploadFiles } from "../src/apps/photos/lib/data/upload";
 import { buildTrash, type ImageEncoder, RestoreReceipt } from "../src/apps/photos/lib/model";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import { animatedPng } from "./photos/animated-png";
+import { scenes } from "./photos-scenes";
 
 /** These tests exercise storage, not owner-only policy: every destination passes. */
 const ownerOnly = async () => true;

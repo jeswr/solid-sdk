@@ -6,7 +6,6 @@ import { createPodClient } from "@jeswr/storage-client";
 import { GroupDirectory } from "@jeswr/suite-groups";
 import { toast } from "@jeswr/suite-ui";
 import { expect, it, vi } from "vitest";
-import { scenes } from "../src/apps/photos/demo/images";
 import { photoResources, shareAddedPhotos } from "../src/apps/photos/lib/data/album-groups";
 import { changeMembers, createAlbumWriter } from "../src/apps/photos/lib/data/albums";
 import { photoDataStorage } from "../src/apps/photos/lib/data/storage";
@@ -17,6 +16,7 @@ import { buildDemoSeed, DEMO_ROOT, DEMO_WEBID } from "../src/lib/demo-pod/seed";
 import type { PodSession } from "../src/lib/session/pod-session";
 import { familySpaces } from "../src/shell/groups/family-spaces";
 import { act, h, mount } from "./drive-ui-dom";
+import { scenes } from "./photos-scenes";
 
 /** These tests exercise storage, not owner-only policy: every destination passes. */
 const ownerOnly = async () => true;

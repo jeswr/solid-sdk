@@ -244,3 +244,14 @@ export const SAMPLE_PHOTOS = [
   },
 ] as const satisfies readonly SamplePhoto[];
 export type SampleSlug = (typeof SAMPLE_PHOTOS)[number]["slug"];
+
+/** A slow pan over "Turbines at sunset", so the demo has a real video to play. */
+export const SAMPLE_CLIP = {
+  slug: "harbour-evening",
+  title: "Evening at the harbour",
+  width: 854,
+  height: 480,
+  durationSeconds: 8,
+  size: 35297,
+  thumbnailSize: 4604,
+} as const;

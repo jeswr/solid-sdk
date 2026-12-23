@@ -14,7 +14,6 @@ import {
 } from "react";
 import type { PodSession } from "@/lib/session/pod-session";
 import { groupDirectory } from "../../../shell/groups/client";
-import { ensureSample } from "../demo/sample";
 import { browserEncoder, LocationStripError } from "../lib/browser/encoder";
 import { shareAddedPhotos } from "../lib/data/album-groups";
 import {
@@ -156,7 +155,12 @@ function usePhotosState(session: PodSession) {
     alive.current = true;
     let timer: ReturnType<typeof setTimeout>;
     let live = true;
-    void ensureSample(session).then(
+    // The sample library is downloaded only for the demo.
+    const ready =
+      session.mode === "demo"
+        ? import("../demo/sample").then(({ ensureSample }) => ensureSample(session))
+        : Promise.resolve();
+    void ready.then(
       () => {
         if (live) return refresh();
       },
