@@ -23,6 +23,8 @@ import { createSolidDriveClient } from "../src/apps/drive/lib/client/client";
 import { listTrash } from "../src/apps/drive/lib/operations/operations";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import { buildDemoSeed, DEMO_NAME, DEMO_ROOT, DEMO_WEBID } from "../src/lib/demo-pod/seed";
+import { settleCopies } from "../src/lib/session/device-databases";
+import { closeOpenCopies } from "../src/lib/session/open-copies";
 import type { PodSession } from "../src/lib/session/pod-session";
 
 const { IDBFactory, IDBKeyRange: KeyRange } = createRequire(
@@ -571,4 +573,52 @@ it("surfaces identity validation failures instead of exporting a stale offline c
     fetch: session.fetch,
   }).appendUpdate(new Uint8Array([255]));
   await expect(rowExportJson(stored.url, session)).rejects.toThrow();
+});
+
+/** What signing out does with the copies on this device. */
+async function signOut() {
+  await closeOpenCopies(DEMO_WEBID);
+  return settleCopies([{ webId: DEMO_WEBID, storageUrl: DEMO_ROOT }], { remove: true });
+}
+const databases = async () => (await indexedDB.databases()).map(({ name }) => name);
+const nothing = { documents: 0, spreadsheets: 0, queued: 0 };
+
+it("leaves no copy of a saved document or of one that was only opened", async () => {
+  const { client, create } = await fixture();
+  const written = await create("Budget");
+  const url = written.stored?.url as string;
+  expect(await signOut()).toEqual(nothing);
+  expect(await databases()).toEqual([]);
+
+  // Another visit on this device, reading only.
+  await client().open(url);
+  expect(await databases()).not.toEqual([]);
+  expect(await signOut()).toEqual(nothing);
+  expect(await databases()).toEqual([]);
+});
+
+it("knows a document that was only opened is saved even when the page closed on it", async () => {
+  const { client, create } = await fixture();
+  const url = (await create("Budget")).stored?.url as string;
+  await signOut();
+  const reader = client();
+  await reader.open(url);
+  // Counted without closing it first, as after a page that went away.
+  await vi.waitFor(async () =>
+    expect(
+      await settleCopies([{ webId: DEMO_WEBID, storageUrl: DEMO_ROOT }], { remove: false }),
+    ).toEqual(nothing),
+  );
+});
+
+it("keeps and counts a document whose edit never reached the pod", async () => {
+  const { pod, session, create } = await fixture();
+  const runtime = await create("Budget");
+  vi.spyOn(session, "fetch").mockImplementation(async (input, init) =>
+    init?.method === "PUT" ? new Response(null, { status: 503 }) : pod.fetch(input, init),
+  );
+  edit(runtime, "Budget, revised");
+  await runtime.flush().catch(() => {});
+  expect(await signOut()).toMatchObject({ documents: 1 });
+  expect(await databases()).not.toEqual([]);
 });

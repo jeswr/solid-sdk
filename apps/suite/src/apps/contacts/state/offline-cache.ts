@@ -74,11 +74,3 @@ export class ContactsReadCache extends OfflineReadCache {
     super(storage, key, { ...options, maxBodyBytes: MAX_RDF_BYTES });
   }
 }
-
-/** Remove every saved Contacts copy of one account, whichever storage it was read from. */
-export function clearContactsCachesFor(
-  webId: string,
-  storage?: Pick<Storage, "key" | "length" | "removeItem">,
-) {
-  removeSavedEntries(`${CONTACTS_CACHE_PREFIX}${webId}\u0000`, storage);
-}

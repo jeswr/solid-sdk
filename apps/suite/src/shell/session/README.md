@@ -104,6 +104,24 @@ a new approval. The notice names the side panel's "Revoke", which ends the bindi
 `beforeSignOut` handlers run while the account's session is still live, through a fetch
 confined to that account's storage origin.
 
+`src/lib/session/device-storage.ts` and `device-databases.ts` list every per-account
+`localStorage`, `sessionStorage` and IndexedDB name, and what signing out does with it: delete
+it, keep it as unsaved work (counted in the sign-out notice, which offers Discard), or keep it
+as a setting. Sign-out, "Sign out of all accounts", accounts that ended elsewhere and Settings >
+Offline > "Clear saved copies" all follow that list. `test/device-storage.test.ts` fails when the
+source builds a storage name from an account that is not listed. Docs and Sheets copies are
+deleted when everything in them reached the pod; one that cannot be read to tell counts as
+unsaved. Sign-out closes open documents first (`open-copies.ts`).
+
+## Several tabs
+
+Tabs share the stored account list (`suite.accounts.v1`), and each keeps its own active account.
+A tab writes its own accounts plus those another tab added, so neither tab's sign-in is lost, and
+it lists the added ones after a reload. An account that leaves the stored list signed out
+elsewhere: the tab drops it, cleans up after it, says so, and never writes it back. "Sign out of
+all accounts" covers this tab's accounts, the stored list and every stored sign-in the backend
+remembers (`SessionBackend.storedAccounts`).
+
 <!-- AUTHORED-BY Claude Opus 5.5 -->
 ## Native refresh token and unlock (MOB-P4 S12)
 
