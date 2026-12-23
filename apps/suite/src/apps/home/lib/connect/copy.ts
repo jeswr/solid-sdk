@@ -2,12 +2,15 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
-import { IntegrationError } from "@jeswr/pod-connectors";
+import { IntegrationError, IntegrationSyncError } from "@jeswr/pod-connectors";
 
 /** Refusals by Money and Bookmarks to save where other people could read, written for people. */
 const PRIVACY_REFUSALS: readonly string[] = ["PrivateContainerError", "BookmarkPrivacyError"];
 export function connectorErrorCopy(error: unknown, service: string): string {
   if (error instanceof Error && PRIVACY_REFUSALS.includes(error.name)) return error.message;
+  // Only the service's own answers carry a status; a pod's refusal never does.
+  if (error instanceof IntegrationSyncError && error.status === 401)
+    return `${service} didn't accept the sign-in or access key. It may be incomplete, or it may have ended. Try again with a new one.`;
   if (
     error instanceof IntegrationError &&
     !/(?:https?:|urn:|[/\\]|RDF|container|Type Index)/i.test(error.message)

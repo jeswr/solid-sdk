@@ -64,6 +64,8 @@ export const netflixFileAdapter: FileImportAdapter = {
     }
 
     ctx.progress({ label: "Saving to your pod…", done: 1, total: 1 });
+    // Never empty an earlier import: a file with nothing in it is the wrong file.
+    if (!store.size) return;
     await ctx.write({
       slug: "media/viewing-history.ttl",
       category: "media",

@@ -177,7 +177,9 @@ function Checked({
         </dl>
       )}
       {chosenByHand && (
-        <p>If the file isn't from {entry?.name}, nothing is added and we'll say so.</p>
+        <p>
+          Choose this only if you're sure. A file from another service won't be added correctly.
+        </p>
       )}
       <div className="hm-connect-actions">
         {other ? (

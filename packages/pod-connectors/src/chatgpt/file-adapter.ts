@@ -82,6 +82,8 @@ export const chatgptFileAdapter: FileImportAdapter = {
     }
 
     ctx.progress({ label: "Saving to your pod…", done: 1, total: 1 });
+    // Never empty an earlier import: a file with nothing in it is the wrong file.
+    if (!store.size) return;
     await ctx.write({
       slug: "documents/chatgpt-conversations.ttl",
       category: "documents",
@@ -145,7 +147,8 @@ export function parseChatgptExport(
 
 /** The existing export parser, shared by buffered callers and streaming input. */
 function flattenConversation(raw: unknown, idx: number): FlatConversation | undefined {
-  if (!isObject(raw)) return undefined;
+  // Some other list of things, not conversations.
+  if (!isObject(raw) || !("title" in raw || "mapping" in raw)) return undefined;
   const title = asString(raw.title)?.trim() || "Untitled conversation";
   const id = asString(raw.id) ?? asString(raw.conversation_id);
   return {
