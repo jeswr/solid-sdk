@@ -493,31 +493,38 @@
   }
 }
 /* Up to two actions share the phone header's one line. A button with an icon drops its words,
-   which stay in its accessible name. Editors, and rows of three or more, keep the second line. */
+   which stay in its accessible name. Editors, rows of three or more, and two actions beside the
+   offline button keep the second line. */
 @media (min-width: 360px) and (max-width: 767px) {
-  .suite-topbar:has(.suite-topbar-actions > *):not(
-    :has([data-only], .suite-topbar-actions > :nth-child(3 of :not(template)))
+  .suite-topbar:not(:has([data-only], .suite-topbar-actions > :nth-child(3 of :not(template)))):not(
+    :has(.suite-topbar-actions > :nth-child(2 of :not(template))):has(.suite-topbar-offline > *)
   ) {
     flex-wrap: nowrap;
   }
-  .suite-topbar:not(:has([data-only], .suite-topbar-actions > :nth-child(3 of :not(template))))
+  .suite-topbar:not(:has([data-only], .suite-topbar-actions > :nth-child(3 of :not(template)))):not(
+      :has(.suite-topbar-actions > :nth-child(2 of :not(template))):has(.suite-topbar-offline > *)
+    )
     > .suite-topbar-actions {
     order: 0;
     flex: none;
     padding-block: 0;
     overflow: visible;
   }
-  .suite-topbar:not(:has([data-only], .suite-topbar-actions > :nth-child(3 of :not(template))))
+  .suite-topbar:not(:has([data-only], .suite-topbar-actions > :nth-child(3 of :not(template)))):not(
+      :has(.suite-topbar-actions > :nth-child(2 of :not(template))):has(.suite-topbar-offline > *)
+    )
     .suite-topbar-actions
     [data-slot="button"]:has(> svg) {
-    width: 40px;
-    height: 40px;
+    width: 44px;
+    height: 44px;
     padding: 0;
     gap: 0;
     font-size: 0;
-    border-radius: var(--radius-full, 999px);
+    border-radius: var(--radius-full);
   }
-  .suite-topbar:not(:has([data-only], .suite-topbar-actions > :nth-child(3 of :not(template))))
+  .suite-topbar:not(:has([data-only], .suite-topbar-actions > :nth-child(3 of :not(template)))):not(
+      :has(.suite-topbar-actions > :nth-child(2 of :not(template))):has(.suite-topbar-offline > *)
+    )
     .suite-topbar-actions
     [data-slot="button"]
     > svg {

@@ -63,6 +63,16 @@ describe("domain discovery", () => {
       typeIndex: [{ forClass, container }],
     });
     expect(mislabelled.failures.map((failure) => failure.url)).toEqual([film]);
+    // A listed resource that can't be read at all is still a failure.
+    const unreadable = await discoverDomainItems("media", {
+      storage: STORAGE,
+      fetch: fixtureFetch({
+        [container]: `<> a ldp:BasicContainer; ldp:contains <${container}film>.`,
+        [`${container}film`]: 500,
+      }),
+      typeIndex: [{ forClass, container }],
+    });
+    expect(unreadable.failures.map((failure) => failure.url)).toEqual([`${container}film`]);
     // A registration that points straight at the file is a broken promise worth reporting.
     const registered = await discoverDomainItems("media", {
       ...options,
