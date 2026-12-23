@@ -131,7 +131,9 @@ test("Mail saves nothing while anyone can read its folder", async ({ browser }) 
   await page.goto("/mail/import");
   await page.getByLabel("Mailbox file", { exact: true }).setInputFiles(mailbox);
   await button(page, "Import mailbox").click();
-  await expect(page.getByText(/your Mail folder, so nothing was saved/)).toBeVisible();
+  await expect(
+    page.getByRole("main").getByText(/your Mail folder, so nothing was saved/),
+  ).toBeVisible();
   await button(page, "Make private").click();
   await expect(page.getByText("Your Mail folder is private now")).toBeVisible();
   expect(await strangerGets(folder)).toBe(401);

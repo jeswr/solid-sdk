@@ -48,11 +48,17 @@ interface State {
   inspected?: boolean;
   /** What the person has been told this session, so that saving again doesn't repeat it. */
   told?: string;
+  /** The notice on screen, and the one about to replace it. */
+  notice?: string;
+  raising?: ReturnType<typeof setTimeout> | undefined;
 }
 /** Per session transport: a new sign-in starts with nothing checked. */
 const sessions = new WeakMap<typeof globalThis.fetch, Map<string, State>>();
 
 const access = () => import("./folder-access");
+/** Long enough for an app to show its own message about a save that was refused. */
+const RAISE_MS = 250;
+
 const notices = () => import("./folder-notices");
 
 /** The answer to a request to create a container that says it cannot be created like that. */
@@ -159,13 +165,16 @@ export function appFolder(owner: ContainerOwner, app: FolderApp, at?: string) {
     const refused = refuses(value);
     if (!refused && (state.told === question || kept?.load().has(question))) return;
     state.told = question;
-    const id = `app-folder:${app}`;
     const keep = (label: string) => ({ label, onClick: () => kept?.save(new Set([question])) });
     // A refused save already says what happened.
     if (value.state === "unknown" && refused) return;
     const loaded = await notices().catch(() => undefined);
     if (!loaded) return;
     const { toast } = loaded;
+    // A new notice goes in front of the app's own messages; an updated one would stay behind them.
+    if (state.notice) toast.dismiss(state.notice);
+    const id = `app-folder:${app}:${crypto.randomUUID()}`;
+    state.notice = id;
     if (value.state === "unknown") {
       toast.warning(
         `We couldn't check who can read your ${name} folder. What you save is kept there.`,
@@ -192,6 +201,7 @@ export function appFolder(owner: ContainerOwner, app: FolderApp, at?: string) {
       .then((checks) => checks.makePrivate(owner, url))
       .catch((): Audience => ({ state: "unknown" }));
     state.access = { value, at: Date.now() };
+    clearTimeout(state.raising);
     const { toast } = await notices();
     if (value.state === "private")
       toast.success(
@@ -219,8 +229,14 @@ export function appFolder(owner: ContainerOwner, app: FolderApp, at?: string) {
       const value = await check(send, true);
       if (value instanceof Response) return value;
       if (!value || value.state === "private") return undefined;
-      await notify(value);
-      if (!refuses(value)) return undefined;
+      if (!refuses(value)) {
+        await notify(value);
+        return undefined;
+      }
+      clearTimeout(state.raising);
+      state.raising = setTimeout(() => {
+        if (state.access?.value === value) void notify(value);
+      }, RAISE_MS);
       throw new PrivateContainerError(
         name,
         value.state === "wider"

@@ -202,6 +202,9 @@ describe("an app's first save in a pod whose new folders are public", () => {
       PrivateContainerError,
     );
     refuse = false;
+    await vi.waitFor(() =>
+      expect(warning.mock.calls[0]?.[0]).toMatch(/so Notes won't save anything there/),
+    );
     // A new visit: the folder exists now, but this browser knows it was never sealed.
     const session = { ...pod.session, fetch: asServer(pod) };
     await notes(session).create({ title: "Two" });
@@ -218,6 +221,9 @@ describe("a folder that others can already read", () => {
       "Anyone on the web can read your Mail folder, so nothing was saved. Make it private, then try again.",
     );
     expect((await pod.saved()).urls).toEqual([]);
+    // After Mail's own message, which would otherwise cover the button.
+    expect(warning).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(warning).toHaveBeenCalledOnce());
     const [message, options] = warning.mock.calls[0] ?? [];
     expect(message).toMatch(/^Anyone on the web can read your Mail folder, so Mail won't save/);
     expect(options?.cancel).toBeUndefined();
