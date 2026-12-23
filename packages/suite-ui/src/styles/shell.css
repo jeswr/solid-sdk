@@ -3,6 +3,7 @@
   --suite-sidebar-size: 0px;
   --suite-details-size: 0px;
   --suite-topbar-size: var(--topbar-h);
+  position: relative;
   display: grid;
   height: 100dvh;
   overflow: hidden;
@@ -255,6 +256,13 @@
   inset-inline: 0;
   background: var(--primary);
 }
+/* The regions that scroll are positioned, so a visually hidden (absolute) label inside one scrolls
+   with it. Otherwise the label sits far down the page itself, which then scrolls into nothing. */
+.suite-main,
+.suite-sidebar-nav,
+.suite-details-slot {
+  position: relative;
+}
 .suite-main {
   grid-area: main;
   overflow: auto;
@@ -494,8 +502,9 @@
 }
 /* Up to two actions share the phone header's one line. A button with an icon drops its words,
    which stay in its accessible name. Editors, rows of three or more, and two actions beside the
-   offline button keep the second line. */
-@media (min-width: 360px) and (max-width: 767px) {
+   offline button keep the second line, as does every action below 375px, where the app's name
+   would be cut. */
+@media (min-width: 375px) and (max-width: 767px) {
   .suite-topbar:not(:has([data-only], .suite-topbar-actions > :nth-child(3 of :not(template)))):not(
     :has(.suite-topbar-actions > :nth-child(2 of :not(template))):has(.suite-topbar-offline > *)
   ) {
@@ -507,6 +516,7 @@
     > .suite-topbar-actions {
     order: 0;
     flex: none;
+    gap: var(--space-1);
     padding-block: 0;
     overflow: visible;
   }

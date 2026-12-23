@@ -416,9 +416,6 @@
   overflow-wrap: anywhere;
 }
 .su-switch {
-  width: var(--space-10);
-  height: var(--space-6);
-  min-height: var(--space-6);
   padding: calc(var(--space-1) / 2);
   background: var(--surface-3);
   border-radius: var(--radius-full);
@@ -435,7 +432,7 @@
   background: var(--foreground-muted);
 }
 .su-switch[data-state="checked"] .su-switch-thumb {
-  margin-left: auto;
+  margin-inline-start: auto;
   background: var(--primary-foreground);
 }
 .su-consequence {
@@ -506,7 +503,6 @@
   .su-chip,
   .su-input,
   .su-checkbox,
-  .su-switch,
   .su-permission-trigger {
     min-height: 44px;
   }

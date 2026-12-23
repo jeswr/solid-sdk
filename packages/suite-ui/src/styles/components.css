@@ -69,9 +69,23 @@
 [data-slot][aria-invalid="true"] {
   border-color: var(--destructive);
 }
-[data-slot="switch"] {
+/* A 40x24 track, whatever minimum size a page gives its buttons; the space a finger or pointer
+   can hit around it is 44x44. */
+button[role="switch"]:is([data-slot="switch"], .su-switch) {
+  position: relative;
+  flex: none;
+  width: 40px;
+  height: 24px;
+  min-width: 40px;
   min-height: 24px;
+}
+button[role="switch"][data-slot="switch"] {
   padding: 1px;
+}
+button[role="switch"]:is([data-slot="switch"], .su-switch)::after {
+  content: "";
+  position: absolute;
+  inset: -11px -3px;
 }
 [data-slot="slider"] {
   min-height: 24px;
@@ -1350,7 +1364,6 @@
 @media (pointer: coarse) {
   [data-slot="checkbox"],
   [data-slot="radio-group-item"],
-  [data-slot="switch"],
   [data-slot="slider-thumb"],
   [data-slot="resizable-handle"] {
     min-width: 44px;
