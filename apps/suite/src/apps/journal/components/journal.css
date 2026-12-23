@@ -317,7 +317,9 @@
   inset: 0;
   width: 100vw;
   max-width: none;
+  max-inline-size: none;
   height: 100dvh;
+  max-height: none;
   translate: none;
   display: flex;
   padding: 0;
@@ -782,6 +784,9 @@
   }
   .jn-sheet {
     padding: var(--space-3) var(--space-4) var(--space-8);
+  }
+  .jn-sheet .jn-title {
+    font-size: 24px;
   }
   .jn-moods {
     justify-content: space-between;

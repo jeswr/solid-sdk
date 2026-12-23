@@ -3,6 +3,8 @@
 import { X } from "lucide-react";
 import { useId, useRef, useState } from "react";
 
+/** Suggestions open below the field, which may sit at the bottom of what is on screen. */
+const reveal = (list: HTMLElement | null) => list?.scrollIntoView?.({ block: "nearest" });
 const same = (a: string, b: string) =>
   a.localeCompare(b, undefined, { sensitivity: "accent" }) === 0;
 
@@ -31,7 +33,11 @@ export function TagField({
   const [announcement, setAnnouncement] = useState("");
   const wanted = query.trim().toLocaleLowerCase();
   const matches = suggestions
-    .filter((tag) => !value.includes(tag) && tag.toLocaleLowerCase().includes(wanted))
+    .filter((tag) => {
+      const name = tag.toLocaleLowerCase();
+      // A tag typed in full needs no suggestion, which would only cover the buttons below.
+      return !value.includes(tag) && name !== wanted && name.includes(wanted);
+    })
     .sort(
       (a, b) =>
         Number(b.toLocaleLowerCase().startsWith(wanted)) -
@@ -54,6 +60,7 @@ export function TagField({
     }
     setQuery("");
     setActive(-1);
+    setOpen(false);
   };
   const remove = (tag: string) => {
     onChange(value.filter((item) => item !== tag));
@@ -140,7 +147,7 @@ export function TagField({
       </div>
       {showing && (
         // Over the content below, so closing the list never moves a button from under the pointer.
-        <div className="suite-tag-options absolute inset-x-0 top-full z-10">
+        <div ref={reveal} className="suite-tag-options absolute inset-x-0 top-full z-10">
           <div
             id={`${id}-options`}
             role="listbox"

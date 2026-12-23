@@ -34,12 +34,11 @@ import {
   X,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { type AppShortcut, AppShortcuts } from "@/apps/bookmarks/components/app-shortcuts";
 import { Highlight } from "@/apps/bookmarks/components/highlight";
-import { useUrlQuery } from "@/apps/bookmarks/components/use-url-query";
+import { type AddressMode, useUrlQuery } from "@/apps/bookmarks/components/use-url-query";
 import { matchExcerpt, searchTerms } from "@/apps/bookmarks/lib/highlight";
 import { AppFrame, AppHeading } from "@/shell/app-frame";
-import { isShortcutLayerTarget } from "@/shell/lib/shortcuts";
-import { useShortcut } from "@/shell/shortcuts/provider";
 import { useConnectionState } from "@/shell/sync/connection-state";
 import type { JournalDraft } from "../lib/drafts";
 import {
@@ -178,7 +177,7 @@ export function JournalPage() {
     return () => observer.disconnect();
   }, []);
 
-  const go = (next: { view?: View; entry?: string | null }, mode: "push" | "replace" | "back") => {
+  const go = (next: { view?: View; entry?: string | null }, mode: AddressMode) => {
     const query = new URLSearchParams(params);
     if (next.view === "timeline") query.delete("view");
     else if (next.view) query.set("view", next.view);
@@ -244,23 +243,10 @@ export function JournalPage() {
     if (fresh?.id === id) setFresh(undefined);
     setDiscarding(undefined);
   };
-  const ready = () => !isShortcutLayerTarget(document.activeElement);
-  useShortcut({
-    id: "journal.new",
-    keys: "c",
-    label: "New entry",
-    group: "Journal",
-    when: ready,
-    run: newEntry,
-  });
-  useShortcut({
-    id: "journal.search",
-    keys: "/",
-    label: "Search your journal",
-    group: "Journal",
-    when: ready,
-    run: () => search.current?.focus(),
-  });
+  const shortcuts: AppShortcut[] = [
+    ["c", "New entry", newEntry],
+    ["/", "Search your journal", () => search.current?.focus()],
+  ];
 
   const groups = Map.groupBy(filtered.slice(0, limit), (entry) => dayKey(entry.created, timeZone));
   const tags = entryTags(entries);
@@ -342,6 +328,7 @@ export function JournalPage() {
   ];
   return (
     <AppFrame app="journal" sidebar={sidebar}>
+      <AppShortcuts group="Journal" shortcuts={shortcuts} />
       <div className="jn-page">
         <header className="jn-header">
           <div>

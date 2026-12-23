@@ -223,7 +223,7 @@ export function Editor({
                 ? "This browser can't keep a draft. Save before you leave."
                 : kept
                   ? photos.length
-                    ? "Words kept as a draft. Photos are added when you save."
+                    ? "Draft kept without photos"
                     : "Draft kept in this browser"
                   : ""}
             </p>

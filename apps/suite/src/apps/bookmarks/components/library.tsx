@@ -40,8 +40,6 @@ import {
 import { useEffect, useMemo, useRef, useState } from "react";
 import { saveNatively } from "@/lib/native/save-file";
 import { AppFrame, AppHeading } from "@/shell/app-frame";
-import { isShortcutLayerTarget } from "@/shell/lib/shortcuts";
-import { type Shortcut, useShortcut } from "@/shell/shortcuts/provider";
 import { useConnectionState } from "@/shell/sync/connection-state";
 import { searchTerms } from "../lib/highlight";
 import {
@@ -62,31 +60,17 @@ import {
 } from "../lib/view-state";
 import { useBookmarkSnapshot, useBookmarks } from "../state/bookmarks-context";
 import { BOOKMARK_UNDO_MS } from "../state/library-store";
+import { type AppShortcut, AppShortcuts } from "./app-shortcuts";
 import { BookmarkRow, type RowActions } from "./bookmark-row";
 import { Editor } from "./editor";
 import { ImportDialog } from "./import-dialog";
 import { QuickAdd } from "./quick-add";
 import { TagField } from "./tag-field";
 import { TagManager } from "./tag-manager";
-import { useUrlQuery } from "./use-url-query";
+import { type AddressMode, useUrlQuery } from "./use-url-query";
 
 const PAGE = 100;
 const plural = (count: number) => `${count} ${count === 1 ? "bookmark" : "bookmarks"}`;
-const appShortcut = (
-  id: string,
-  keys: string,
-  label: string,
-  run: () => void,
-  ready = true,
-): Shortcut => ({
-  id: `bookmarks.${id}`,
-  keys,
-  label,
-  group: "Bookmarks",
-  run,
-  when: () => ready && !isShortcutLayerTarget(document.activeElement),
-});
-
 export function Library() {
   const store = useBookmarks();
   const snapshot = useBookmarkSnapshot();
@@ -133,7 +117,7 @@ export function Library() {
     { key: "archived", label: "Read", count: snapshot.items.length - unread },
   ];
 
-  const filter = (patch: Partial<LibraryFilters>, mode: "push" | "replace" = "push") => {
+  const filter = (patch: Partial<LibraryFilters>, mode: AddressMode = "push") => {
     const next = { ...filters, ...patch };
     const count = visibleBookmarks(snapshot.items, { ...next, sort }).length;
     if (count !== matching.length) {
@@ -160,7 +144,12 @@ export function Library() {
   const remove = (ids: string[]) => {
     if (!store) return;
     const toastId = crypto.randomUUID();
-    const undo = store.remove(ids, () => toast.dismiss(toastId));
+    const undo = store.remove(
+      ids,
+      () => toast.dismiss(toastId),
+      // The toasts stay open under the pointer, so Undo has to keep working there too.
+      () => document.querySelector("[data-sonner-toaster]:hover") !== null,
+    );
     stopSelecting();
     toast(ids.length === 1 ? "Bookmark deleted" : `${ids.length} bookmarks deleted`, {
       id: toastId,
@@ -240,19 +229,20 @@ export function Library() {
     if (at >= 0) focusRow(at + by);
     else focusRow(cursor.current < 0 ? 0 : cursor.current);
   };
-  useShortcut(appShortcut("search", "/", "Search bookmarks", () => searchInput.current?.focus()));
-  useShortcut(appShortcut("add", "a", "Save a link", () => linkInput.current?.focus()));
-  useShortcut(appShortcut("next", "j", "Next bookmark", () => step(1)));
-  useShortcut(appShortcut("previous", "k", "Previous bookmark", () => step(-1)));
-  useShortcut(
-    appShortcut("open", "o", "Open bookmark", () => {
-      const item = current();
-      if (item) window.open(item.data.url, "_blank", "noopener,noreferrer");
-    }),
-  );
-  useShortcut(
-    appShortcut(
-      "edit",
+  const shortcuts: AppShortcut[] = [
+    ["/", "Search bookmarks", () => searchInput.current?.focus()],
+    ["a", "Save a link", () => linkInput.current?.focus()],
+    ["j", "Next bookmark", () => step(1)],
+    ["k", "Previous bookmark", () => step(-1)],
+    [
+      "o",
+      "Open bookmark",
+      () => {
+        const item = current();
+        if (item) window.open(item.data.url, "_blank", "noopener,noreferrer");
+      },
+    ],
+    [
       "e",
       "Edit bookmark",
       () => {
@@ -260,11 +250,8 @@ export function Library() {
         if (item) edit(item);
       },
       editable,
-    ),
-  );
-  useShortcut(
-    appShortcut(
-      "read",
+    ],
+    [
       "m",
       "Mark as read or unread",
       () => {
@@ -272,14 +259,16 @@ export function Library() {
         if (item) setRead([item.id], !item.data.archived);
       },
       editable,
-    ),
-  );
-  useShortcut(
-    appShortcut("select", "x", "Select bookmark", () => {
-      const item = current();
-      if (item) actions.select(item.id, !selection.includes(item.id));
-    }),
-  );
+    ],
+    [
+      "x",
+      "Select bookmark",
+      () => {
+        const item = current();
+        if (item) actions.select(item.id, !selection.includes(item.id));
+      },
+    ],
+  ];
 
   const sidebar = (
     <div className="bkm-sidebar">
@@ -327,6 +316,7 @@ export function Library() {
   );
   return (
     <AppFrame app="bookmarks" sidebar={sidebar}>
+      <AppShortcuts group="Bookmarks" shortcuts={shortcuts} />
       <div className="bkm-page">
         <header className="bkm-heading">
           <AppHeading>{views.find((entry) => entry.key === view)?.label}</AppHeading>
@@ -447,7 +437,7 @@ export function Library() {
               aria-label="Search bookmarks"
               placeholder="Search titles, notes and tags"
               value={search}
-              onChange={(event) => filter({ search: event.target.value }, "replace")}
+              onChange={(event) => filter({ search: event.target.value }, "type")}
               onKeyDown={(event) => {
                 if (event.key === "ArrowDown" || event.key === "Enter") {
                   event.preventDefault();
@@ -669,7 +659,7 @@ export function Library() {
               <Button type="button" variant="outline" onClick={() => setDialog(undefined)}>
                 Cancel
               </Button>
-              <Button type="submit" disabled={!editable || !bulkTags.length}>
+              <Button type="submit" disabled={!editable}>
                 Add tags
               </Button>
             </DialogFooter>

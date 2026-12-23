@@ -239,6 +239,27 @@ describe("optimistic bookmark library", () => {
       vi.useRealTimers();
     }
   });
+  it("keeps the undo window open while Undo is under the pointer", async () => {
+    vi.useFakeTimers();
+    try {
+      const { store, repo, first } = setup();
+      await store.load();
+      let hovered = true;
+      const undo = store.remove([first.url], vi.fn(), () => hovered);
+      await vi.advanceTimersByTimeAsync(BOOKMARK_UNDO_MS * 3);
+      expect(repo.remove).not.toHaveBeenCalled();
+      undo();
+      expect(store.getSnapshot().items).toHaveLength(1);
+      store.remove([first.url], vi.fn(), () => hovered);
+      await vi.advanceTimersByTimeAsync(BOOKMARK_UNDO_MS);
+      hovered = false;
+      await vi.advanceTimersByTimeAsync(1500);
+      await store.settled();
+      expect(repo.remove).toHaveBeenCalledExactlyOnceWith(first);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
   it("carries out a removal still inside its undo window when Bookmarks closes, once", async () => {
     vi.useFakeTimers();
     try {

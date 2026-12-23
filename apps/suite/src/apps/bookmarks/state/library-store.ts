@@ -239,17 +239,26 @@ export function createLibraryStore(
         .map((item) => item.id);
       return enqueue({ kind: "tag", ids, tag, from });
     },
-    remove(ids: string[], onCommit: () => void) {
+    /** Deletes after the undo window, which stays open while `held`, as when Undo is hovered. */
+    remove(ids: string[], onCommit: () => void, held: () => boolean = () => false) {
       if (disposed) return () => {};
       const change: Change = { kind: "remove", ids };
       addPending(change);
+      let timer: ReturnType<typeof setTimeout>;
       const commit = () => {
         deleteTimers.delete(timer);
         void schedule(change);
         onCommit();
       };
-      const timer = setTimeout(commit, BOOKMARK_UNDO_MS);
-      deleteTimers.set(timer, commit);
+      const wait = (ms: number) => {
+        timer = setTimeout(() => {
+          if (!held()) return commit();
+          deleteTimers.delete(timer);
+          wait(1500);
+        }, ms);
+        deleteTimers.set(timer, commit);
+      };
+      wait(BOOKMARK_UNDO_MS);
       return () => {
         if (!deleteTimers.delete(timer)) return;
         clearTimeout(timer);

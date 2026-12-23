@@ -273,7 +273,7 @@ test("responsive light and dark views, empty search, keyboard controls and offli
       ).toEqual([]);
       await option(page, "menuitemradio", "List");
     }
-  await page.getByRole("textbox", { name: "Search bookmarks" }).fill("no such bookmark");
+  await page.getByRole("searchbox", { name: "Search bookmarks" }).fill("no such bookmark");
   await expect(page.getByText("No bookmarks match")).toBeVisible();
   await page.getByRole("button", { name: "Clear filters", exact: true }).click();
   await context.setOffline(true);
