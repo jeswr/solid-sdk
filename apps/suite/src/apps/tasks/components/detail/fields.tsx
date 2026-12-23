@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import {
   Button,
@@ -24,8 +25,8 @@ import {
   parseDateTime,
   RecurrenceEditor,
 } from "@jeswr/suite-ui/date-time";
-import { Flag, Repeat2, X } from "lucide-react";
-import { useEffect, useId, useRef, useState } from "react";
+import { Bell, CalendarDays, Flag, Folder, Plus, Repeat2, Tag, User, X } from "lucide-react";
+import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { fromEditorRule, recurrenceAnchor, toEditorRule } from "../../lib/detail/recurrence-map";
 import { isIssuesProject } from "../../lib/issues/model";
 import { humanise } from "../../lib/model/recurrence";
@@ -104,6 +105,26 @@ function CommitDateField({
         disabled={disabled}
       />
     </form>
+  );
+}
+
+function Property({
+  icon,
+  label,
+  children,
+}: {
+  icon: ReactNode;
+  label: string;
+  children: ReactNode;
+}) {
+  return (
+    <div className="tsk-detail-property">
+      <span>
+        {icon}
+        {label}
+      </span>
+      <div className="tsk-detail-stack">{children}</div>
+    </div>
   );
 }
 
@@ -280,9 +301,11 @@ function LabelsField({
           value={name}
           onChange={(event) => setName(event.target.value)}
         />
-        <Button size="sm" variant="ghost" type="submit" disabled={!name.trim() || busy}>
-          Create label
-        </Button>
+        {name.trim() && (
+          <Button size="sm" variant="ghost" type="submit" disabled={busy}>
+            Create label
+          </Button>
+        )}
       </form>
     </div>
   );
@@ -309,71 +332,68 @@ function AssigneeField({
   const members = project.tracker.groupMembers;
   if (!members.some((member) => member !== tasks.webId)) return null;
   return (
-    <div className="tsk-detail-property">
-      <span>Assignee</span>
-      <div>
-        <PeoplePicker
-          contacts={{ people: members.map((webId) => ({ webId })), state: { kind: "ready" } }}
-          value={view.assignee ? [{ webId: view.assignee }] : []}
-          query={query}
-          onQueryChange={setQuery}
-          useProfile={useMemberProfile}
-          onChange={(people) => {
-            const assignee = people.at(-1)?.webId;
-            if (assignee && !members.includes(assignee)) {
-              setError("Choose a project member.");
-              return;
-            }
-            setError("");
-            const previous = view.assignee;
-            void tasks
-              .updateTask(stored, (task) => {
-                task.assignee = assignee;
-              })
-              .then(async (saved) => {
-                // Re-picking the current assignee is not a new assignment.
-                if (!saved || !tasks.groupSession || !assignee || assignee === previous) return;
-                // A manager tells only people the access rules grant now: `#members` is
-                // writable by every Editor. Others cannot read the rules and rely on it.
-                const granted =
-                  tasks.sharingAvailable && canAnnounce(tasks.groupSession)
-                    ? await tasks.shareAdapter(project).granted(assignee)
-                    : undefined;
-                const delivered =
-                  granted !== false &&
-                  (await announceAssignment(tasks.groupSession, {
-                    assignee,
-                    task: saved.task.id,
-                    tracker: project.tracker.id,
-                    title: saved.task.title ?? view.title,
-                  }));
-                setUndelivered(delivered ? undefined : assignee);
-              });
-          }}
-        />
-        {view.assignee &&
-          view.assignee !== tasks.webId &&
-          (!canAnnounce(tasks.groupSession) || undelivered === view.assignee) && (
-            <p className="su-muted">
-              {nameOf(view.assignee)} will see this when they open the project
-            </p>
-          )}
-        {error && <p role="alert">{error}</p>}
-        {members.includes(tasks.webId) && (
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => {
-              void tasks.updateTask(stored, (task) => {
-                task.assignee = tasks.webId;
-              });
-            }}
-          >
-            Assign to me
-          </Button>
+    <Property icon={<User size={16} aria-hidden="true" />} label="Assignee">
+      <PeoplePicker
+        contacts={{ people: members.map((webId) => ({ webId })), state: { kind: "ready" } }}
+        value={view.assignee ? [{ webId: view.assignee }] : []}
+        query={query}
+        onQueryChange={setQuery}
+        useProfile={useMemberProfile}
+        onChange={(people) => {
+          const assignee = people.at(-1)?.webId;
+          if (assignee && !members.includes(assignee)) {
+            setError("Choose a project member.");
+            return;
+          }
+          setError("");
+          const previous = view.assignee;
+          void tasks
+            .updateTask(stored, (task) => {
+              task.assignee = assignee;
+            })
+            .then(async (saved) => {
+              // Re-picking the current assignee is not a new assignment.
+              if (!saved || !tasks.groupSession || !assignee || assignee === previous) return;
+              // A manager tells only people the access rules grant now: `#members` is
+              // writable by every Editor. Others cannot read the rules and rely on it.
+              const granted =
+                tasks.sharingAvailable && canAnnounce(tasks.groupSession)
+                  ? await tasks.shareAdapter(project).granted(assignee)
+                  : undefined;
+              const delivered =
+                granted !== false &&
+                (await announceAssignment(tasks.groupSession, {
+                  assignee,
+                  task: saved.task.id,
+                  tracker: project.tracker.id,
+                  title: saved.task.title ?? view.title,
+                }));
+              setUndelivered(delivered ? undefined : assignee);
+            });
+        }}
+      />
+      {view.assignee &&
+        view.assignee !== tasks.webId &&
+        (!canAnnounce(tasks.groupSession) || undelivered === view.assignee) && (
+          <p className="su-muted">
+            {nameOf(view.assignee)} will see this when they open the project
+          </p>
         )}
-      </div>
-    </div>
+      {error && <p role="alert">{error}</p>}
+      {members.includes(tasks.webId) && (
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={() => {
+            void tasks.updateTask(stored, (task) => {
+              task.assignee = tasks.webId;
+            });
+          }}
+        >
+          Assign to me
+        </Button>
+      )}
+    </Property>
   );
 }
 
@@ -437,15 +457,13 @@ export function TaskProperties({
   };
   return (
     <div className="tsk-detail-properties">
-      <div className="tsk-detail-property">
-        <span>Due</span>
-        <div className="tsk-detail-stack">
-          <CommitDateField label="Due date" value={due} onCommit={updateDue} />
+      <Property icon={<CalendarDays size={16} aria-hidden="true" />} label="Due">
+        <CommitDateField label="Due date" value={due} onCommit={updateDue} />
+        {view.due && (
           <div className="tsk-detail-inline">
             <Switch
               id={allDayId}
               checked={Boolean(view.allDay)}
-              disabled={!view.due}
               onCheckedChange={(checked) => {
                 if (!view.due) return;
                 updateDue(
@@ -489,19 +507,68 @@ export function TaskProperties({
               </PopoverContent>
             </Popover>
           </div>
-          {rule && <span className="tsk-chip">{humanise(rule, anchor)}</span>}
+        )}
+        {rule && <span className="tsk-chip">{humanise(rule, anchor)}</span>}
+      </Property>
+      <Property icon={<Flag size={16} aria-hidden="true" />} label="Priority">
+        <ToggleGroup
+          className="tsk-detail-priority"
+          type="single"
+          aria-label="Priority"
+          value={String(view.priority)}
+          onValueChange={(value) => {
+            if (value)
+              void tasks.updateTask(stored, (task) => {
+                task.priority = priorityValue(Number(value) as PriorityLevel);
+              });
+          }}
+        >
+          {([1, 2, 3, 4] as const).map((level) => (
+            <ToggleGroupItem key={level} value={String(level)} aria-label={`P${level}`}>
+              <Flag size={14} data-priority={level} aria-hidden="true" />P{level}
+            </ToggleGroupItem>
+          ))}
+        </ToggleGroup>
+      </Property>
+      <Property icon={<Folder size={16} aria-hidden="true" />} label="Project">
+        <div className="tsk-detail-pair">
+          <ProjectFields stored={stored} project={project} view={view} onMove={onMove} />
         </div>
-      </div>
-      <div className="tsk-detail-property">
-        <span>Reminder</span>
-        <div className="tsk-detail-stack">
+      </Property>
+      <Property icon={<Tag size={16} aria-hidden="true" />} label="Labels">
+        <LabelsField stored={stored} project={project} view={view} />
+      </Property>
+      <Property icon={<Bell size={16} aria-hidden="true" />} label="Reminder">
+        {reminders.length > 0 && (
+          <ul className="tsk-detail-reminders">
+            {reminders.map((reminder, index) => (
+              <li key={reminder.id ?? index}>
+                <span>{reminderName(reminder)}</span>
+                <IconButton
+                  variant="ghost"
+                  label={`Remove reminder ${reminderName(reminder)}`}
+                  onClick={() => {
+                    const id = reminder.id;
+                    void tasks.updateTask(stored, (task) => {
+                      task.reminders = task.reminders.filter((entry) => entry.id !== id);
+                    });
+                  }}
+                >
+                  <X size={14} aria-hidden="true" />
+                </IconButton>
+              </li>
+            ))}
+          </ul>
+        )}
+        {view.due ? (
           <Popover>
             <PopoverTrigger asChild>
-              <Button size="sm" variant="outline" disabled={!view.due}>
+              <Button size="sm" variant="ghost" disabled={!view.due}>
+                <Plus size={16} aria-hidden="true" />
                 Add reminder
               </Button>
             </PopoverTrigger>
-            <PopoverContent className="tsk-detail-popover" align="end">
+            <PopoverContent className="tsk-detail-popover" align="start">
               <div className="tsk-detail-stack">
                 <Button
                   variant="ghost"
@@ -537,60 +604,11 @@ export function TaskProperties({
               </div>
             </PopoverContent>
           </Popover>
-          {!view.due && <p className="tsk-detail-muted">Set a due date to add reminders.</p>}
-          <ul className="tsk-detail-reminders">
-            {reminders.map((reminder, index) => (
-              <li key={reminder.id ?? index}>
-                <span>{reminderName(reminder)}</span>
-                <IconButton
-                  variant="ghost"
-                  label={`Remove reminder ${reminderName(reminder)}`}
-                  onClick={() => {
-                    const id = reminder.id;
-                    void tasks.updateTask(stored, (task) => {
-                      task.reminders = task.reminders.filter((entry) => entry.id !== id);
-                    });
-                  }}
-                >
-                  <X size={14} aria-hidden="true" />
-                </IconButton>
-              </li>
-            ))}
-          </ul>
-        </div>
-      </div>
-      <div className="tsk-detail-property">
-        <span>Priority</span>
-        <ToggleGroup
-          className="tsk-detail-priority"
-          type="single"
-          aria-label="Priority"
-          value={String(view.priority)}
-          onValueChange={(value) => {
-            if (value)
-              void tasks.updateTask(stored, (task) => {
-                task.priority = priorityValue(Number(value) as PriorityLevel);
-              });
-          }}
-        >
-          {([1, 2, 3, 4] as const).map((level) => (
-            <ToggleGroupItem key={level} value={String(level)} aria-label={`P${level}`}>
-              <Flag size={14} data-priority={level} aria-hidden="true" />P{level}
-            </ToggleGroupItem>
-          ))}
-        </ToggleGroup>
-      </div>
-      <div className="tsk-detail-property">
-        <span>Labels</span>
-        <LabelsField stored={stored} project={project} view={view} />
-      </div>
+        ) : (
+          <p className="tsk-detail-muted">Set a due date to add reminders.</p>
+        )}
+      </Property>
       <AssigneeField stored={stored} project={project} view={view} />
-      <div className="tsk-detail-property">
-        <span>Project / Section</span>
-        <div className="tsk-detail-stack">
-          <ProjectFields stored={stored} project={project} view={view} onMove={onMove} />
-        </div>
-      </div>
     </div>
   );
 }

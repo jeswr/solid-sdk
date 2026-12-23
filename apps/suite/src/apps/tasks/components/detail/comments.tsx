@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import { Button, Textarea, toast } from "@jeswr/suite-ui";
 import { type FormEvent, useCallback, useEffect, useId, useRef, useState } from "react";
@@ -14,23 +15,31 @@ import {
 import { classifyError } from "../../lib/model/errors";
 import type { StoredProject, StoredTask } from "../../lib/model/store";
 import { useMemberNames } from "../../lib/views/use-member-names";
+import { draftKey, readDraft, writeDraft } from "../../state/session-draft";
 import { useTasks } from "../../state/tasks-context";
 import "./comments.css";
 
 function CommentForm({
   label,
+  draft,
   initial = "",
   submit,
   cancel,
 }: {
   label: string;
+  /** Where unsent text is kept for a reload. */
+  draft?: string;
   initial?: string;
   submit: (text: string) => Promise<boolean>;
   cancel?: () => void;
 }) {
   const id = useId();
   const input = useRef<HTMLTextAreaElement>(null);
-  const [text, setText] = useState(initial);
+  const [text, setValue] = useState(() => (draft && readDraft(draft).text) || initial);
+  const setText = (next: string) => {
+    setValue(next);
+    if (draft) writeDraft(draft, { text: next });
+  };
   const [busy, setBusy] = useState(false);
   const pending = useRef(false);
   useEffect(() => {
@@ -75,11 +84,14 @@ function CommentForm({
         }
       }}
     >
-      <label htmlFor={id}>{label}</label>
+      <label htmlFor={id} className={cancel ? undefined : "tsk-sr-only"}>
+        {label}
+      </label>
       <Textarea
         id={id}
         ref={input}
-        rows={3}
+        rows={cancel ? 3 : 2}
+        placeholder={cancel ? undefined : "Write a comment"}
         value={text}
         disabled={busy}
         onChange={(event) => setText(event.target.value)}
@@ -114,9 +126,9 @@ export function TaskComments({ stored, project }: { stored: StoredTask; project:
         <p role="status">Comments aren't available for this task.</p>
       </section>
     );
-  return <TaskCommentsPane store={store} />;
+  return <TaskCommentsPane store={store} taskUrl={stored.url} />;
 }
-function TaskCommentsPane({ store }: { store: TaskCommentStore }) {
+function TaskCommentsPane({ store, taskUrl }: { store: TaskCommentStore; taskUrl: string }) {
   const tasks = useTasks();
   const id = useId();
   const [threads, setThreads] = useState<TaskCommentThread[]>([]);
@@ -297,7 +309,9 @@ function TaskCommentsPane({ store }: { store: TaskCommentStore }) {
           </Button>
         </div>
       )}
-      {!loading && !error && visibleThreads.length === 0 && <p>No comments yet</p>}
+      {!loading && !error && visibleThreads.length === 0 && (
+        <p className="tsk-detail-muted">No comments yet</p>
+      )}
       <ol>
         {visibleThreads.map(({ root, replies, orphaned }) => (
           <li key={root.url}>
@@ -339,7 +353,11 @@ function TaskCommentsPane({ store }: { store: TaskCommentStore }) {
         ))}
       </ol>
       {!loading && writable !== false && (
-        <CommentForm label="Comment" submit={(text) => act(() => store.create(text))} />
+        <CommentForm
+          label="Comment"
+          draft={draftKey(tasks.webId, `${taskUrl} comment`)}
+          submit={(text) => act(() => store.create(text))}
+        />
       )}
     </section>
   );

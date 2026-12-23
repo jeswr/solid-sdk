@@ -46,7 +46,7 @@
   min-height: 44px;
 }
 .tsk-detail-description {
-  margin-block: var(--space-4);
+  margin-block: var(--space-3);
 }
 .tsk-detail-description textarea {
   resize: vertical;
@@ -55,7 +55,7 @@
   color: var(--primary);
 }
 .tsk-attachments {
-  margin-block: var(--space-6);
+  margin-block: var(--space-4);
 }
 .tsk-attachments h3 {
   font-size: var(--text-base);
@@ -81,11 +81,56 @@
   color: var(--destructive);
 }
 .tsk-detail-description-text {
-  white-space: pre-wrap;
+  display: grid;
+  gap: var(--space-2);
   overflow-wrap: anywhere;
+  line-height: 1.5;
+}
+.tsk-description-plain {
+  white-space: pre-wrap;
+}
+.tsk-detail-description-text :is(p, h3, h4, h5, h6, ul, ol, pre, blockquote) {
+  margin: 0;
+}
+.tsk-detail-description-text :is(h3, h4, h5, h6) {
+  font-size: var(--text-base);
+  font-weight: 600;
+}
+.tsk-detail-description-text :is(ul, ol) {
+  padding-inline-start: 1.4em;
+}
+.tsk-detail-description-text ul {
+  list-style: disc;
+}
+.tsk-detail-description-text ol {
+  list-style: decimal;
+}
+.tsk-detail-description-text a {
+  text-decoration: underline;
+}
+.tsk-detail-description-text :is(code, pre) {
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  font-family: var(--font-mono, monospace);
+  font-size: 0.92em;
+}
+.tsk-detail-description-text code {
+  padding: 1px 4px;
+}
+.tsk-detail-description-text pre {
+  padding: var(--space-2);
+  overflow-x: auto;
+}
+.tsk-detail-description-text pre code {
+  padding: 0;
+}
+.tsk-detail-description-text blockquote {
+  border-inline-start: 3px solid var(--border-strong);
+  padding-inline-start: var(--space-3);
+  color: var(--foreground-muted);
 }
 .tsk-detail-subtasks {
-  margin-block: var(--space-6);
+  margin-block: var(--space-4);
 }
 .tsk-detail-subtasks h3 {
   display: flex;
@@ -110,26 +155,59 @@
   flex: 1;
   overflow-wrap: anywhere;
 }
+.tsk-detail:focus-visible {
+  outline: none;
+}
 .tsk-detail-properties {
   display: grid;
-  gap: 12px;
-  border-top: 1px solid var(--border);
-  padding-top: var(--space-4);
+  gap: 6px;
+  margin-block: var(--space-3);
+  border-block: 1px solid var(--border);
+  padding-block: var(--space-3);
 }
 .tsk-detail-property {
   display: grid;
-  grid-template-columns: 96px minmax(0, 1fr);
+  grid-template-columns: 104px minmax(0, 1fr);
   gap: var(--space-2);
   align-items: start;
-  justify-items: start;
 }
-.tsk-detail-property > :last-child {
+.tsk-detail-property > span {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  color: var(--foreground-muted);
+  font-size: var(--text-sm);
+}
+.tsk-detail-property > span > svg {
+  flex: none;
+}
+.tsk-detail-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-2);
+}
+.tsk-detail-pair > button {
   width: 100%;
   min-width: 0;
 }
-.tsk-detail-property > span {
-  padding-top: var(--space-2);
-  color: var(--foreground-muted);
+/* The label beside it is part of the target, so the switch keeps its shape on touch screens. */
+.tsk-detail [data-slot="switch"] {
+  position: relative;
+  flex: none;
+  min-width: 0;
+  min-height: 24px;
+}
+.tsk-detail [data-slot="switch"]::after {
+  position: absolute;
+  inset: -10px -6px;
+  content: "";
+}
+.tsk-detail-inline > label {
+  display: inline-flex;
+  align-items: center;
+  min-height: 36px;
+  font-size: var(--text-sm);
 }
 .tsk-detail-stack {
   display: flex;
@@ -140,6 +218,11 @@
 .tsk-detail-stack > button,
 .tsk-detail-stack > .tsk-chip {
   align-self: flex-start;
+}
+.tsk-detail-property > .tsk-detail-stack {
+  gap: 4px;
+  justify-content: center;
+  min-height: 36px;
 }
 .tsk-detail-inline {
   flex-wrap: wrap;
@@ -169,6 +252,16 @@
 .tsk-detail-date input {
   min-width: 0;
   width: 100%;
+}
+.tsk-detail .tsk-detail-label-create > input {
+  min-height: 32px;
+  padding: 4px 8px;
+  border-color: transparent;
+  background: transparent;
+  font-size: var(--text-sm);
+}
+.tsk-detail .tsk-detail-label-create > input:is(:hover, :focus) {
+  border-color: var(--input);
 }
 .tsk-detail-date .suite-date-field > label,
 .tsk-detail-date .suite-date-note {
@@ -239,11 +332,15 @@
 }
 @container task-detail (max-width: 420px) {
   .tsk-detail-property {
-    grid-template-columns: minmax(0, 1fr);
+    grid-template-columns: 92px minmax(0, 1fr);
     gap: 4px;
   }
-  .tsk-detail-property > span {
-    padding-top: 0;
+}
+@media (pointer: coarse) {
+  .tsk-detail-property > span,
+  .tsk-detail-inline > label,
+  .tsk-detail .tsk-detail-label-create > input {
+    min-height: 44px;
   }
 }
 @media (max-width: 767px) {

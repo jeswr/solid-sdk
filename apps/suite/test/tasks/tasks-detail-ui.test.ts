@@ -5,7 +5,7 @@ import type { StoredTask } from "../../src/apps/tasks/lib/model/store";
 import type { TasksCache } from "../../src/apps/tasks/state/tasks-cache";
 import { decodeRef, encodeRef } from "../../src/lib/refs";
 import { act, click, deferred, h, key, mount } from "../drive-ui-dom";
-import { webId } from "./pod";
+import { storage, webId } from "./pod";
 import { frameCache } from "./tasks-frame-fixtures";
 
 let cache: TasksCache;
@@ -34,7 +34,7 @@ vi.mock("next/navigation", () => ({
 vi.mock("@/lib/refs", async () => import("../../src/lib/refs"));
 vi.mock("@/lib/session/pod-session", () => ({
   PodSessionProvider: ({ children }: { children: ReactNode }) => children,
-  usePodSessionState: () => ({ status: "ready", session: { webId } }),
+  usePodSessionState: () => ({ status: "ready", session: { webId, storageUrl: storage } }),
 }));
 vi.mock("@/components/interim-shell/suite-frame", () => ({
   SuiteFrame: ({
@@ -146,6 +146,7 @@ async function setup() {
   return { ...result, target, parent };
 }
 beforeEach(() => {
+  sessionStorage.clear();
   for (const name of [
     "HTMLFormElement",
     "HTMLTextAreaElement",
@@ -521,8 +522,7 @@ describe("detail edits", () => {
         (button) => button.textContent === "Add reminder",
       );
     // Without a due date there is nothing to save, so nothing is offered.
-    expect(addButton()?.disabled).toBe(true);
-    expect(addButton()?.getAttribute("data-variant")).toBe("outline");
+    expect(addButton()).toBeUndefined();
     await act(() =>
       cache.updateTask(parent, (task) => {
         task.dueDate = new Date("2026-11-10T17:00:00Z");
@@ -642,6 +642,117 @@ describe("detail edits", () => {
     await act(() => gate.resolve(new Response(null, { status: 503 })));
     await act(() => vi.waitFor(() => expect(failures).toHaveBeenCalledOnce()));
     expect(field.value).toBe("Parent");
+  });
+});
+
+describe("detail layout and drafts", () => {
+  it("puts the date, priority, project, labels and reminder above the description, comments last", async () => {
+    const { parent } = await setup();
+    const { host } = await mount(h(Detail, { url: parent.url }));
+    const names = [...host.querySelectorAll(".tsk-detail-property > span")].map((label) =>
+      label.textContent?.trim(),
+    );
+    expect(names).toEqual(["Due", "Priority", "Project", "Labels", "Reminder"]);
+    const order = [
+      ".tsk-detail-title",
+      ".tsk-detail-properties",
+      ".tsk-detail-description",
+      ".tsk-detail-subtasks",
+      ".tsk-attachments",
+      ".tsk-comments",
+    ].map((selector) => host.querySelector(selector) as Element);
+    for (const [index, element] of order.slice(1).entries())
+      expect(
+        (order[index] as Element).compareDocumentPosition(element) &
+          window.Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+    // All day, Repeat and Add reminder need a date, so they wait for one.
+    expect(host.querySelector('[role="switch"]')).toBeNull();
+    expect(host.textContent).toContain("Set a due date to add reminders.");
+  });
+
+  it("shows the description as formatted text with working links and mentions until it is edited", async () => {
+    const { parent } = await setup();
+    const link = "https://alice.example/notes/plan.ttl";
+    await cache.updateTask(parent, (task) => {
+      task.description = `**Bold** and https://a.example/x\n\n- one\n- two\n\nAsk @[Plan](${link} "chip:note")`;
+    });
+    const { host } = await mount(h(Detail, { url: parent.url }));
+    const text = host.querySelector(".tsk-detail-description-text") as Element;
+    expect(text.querySelector("strong")?.textContent).toBe("Bold");
+    expect(text.querySelectorAll("li")).toHaveLength(2);
+    const address = text.querySelector<HTMLAnchorElement>('a[href="https://a.example/x"]');
+    expect(address?.target).toBe("_blank");
+    expect(address?.rel).toContain("noopener");
+    expect(text.textContent).toContain("Plan");
+    expect(text.textContent).not.toContain("chip:note");
+    await click(
+      [...host.querySelectorAll("button")].find(
+        (button) => button.textContent === "Edit description",
+      ) as Element,
+    );
+    await act(() => vi.waitFor(() => expect(document.activeElement).toBe(textarea("Description"))));
+    expect(textarea("Description").value).toContain("**Bold**");
+    expect(host.querySelector(".tsk-detail-description-text")).toBeNull();
+  });
+
+  it.each([
+    ["the pane closing", "Task title"],
+    ["the pane closing", "Description"],
+    ["the page being left", "Description"],
+  ])("saves what was typed on %s (%s), without a blur", async (how, label) => {
+    const { parent, store } = await setup();
+    const mounted = await mount(h(Detail, { url: parent.url }));
+    await type(textarea(label), "Typed just now");
+    if (how === "the pane closing") await mounted.unmount();
+    else await act(() => void window.dispatchEvent(new Event("pagehide")));
+    await act(() => vi.waitFor(() => expect(cache.getSnapshot().saving).toEqual([])));
+    const { task } = await store.readTask(parent.url);
+    expect(label === "Task title" ? task.title : task.description).toBe("Typed just now");
+    expect(sessionStorage.length).toBe(0);
+  });
+
+  it("recovers text left over from a reload, and saves it", async () => {
+    const { parent, store } = await setup();
+    sessionStorage.setItem(
+      `suite.tasks.draft.v1:${webId}:${parent.url} description`,
+      JSON.stringify({ text: "Before the reload" }),
+    );
+    await mount(h(Detail, { url: parent.url }));
+    expect(textarea("Description").value).toBe("Before the reload");
+    await act(() => vi.waitFor(() => expect(cache.getSnapshot().saving).toEqual([])));
+    expect((await store.readTask(parent.url)).task.description).toBe("Before the reload");
+    expect(sessionStorage.length).toBe(0);
+  });
+
+  it("keeps an unsent comment for the next time the task opens, and drops it once sent", async () => {
+    const { parent } = await setup();
+    const comment = () =>
+      document.querySelector<HTMLTextAreaElement>(".tsk-comments textarea") as HTMLTextAreaElement;
+    const ready = () => act(() => vi.waitFor(() => expect(comment()).toBeTruthy()));
+    const first = await mount(h(Detail, { url: parent.url }));
+    await ready();
+    await type(comment(), "Half a comment");
+    await first.unmount();
+    await mount(h(Detail, { url: parent.url }));
+    await ready();
+    expect(comment().value).toBe("Half a comment");
+    await act(() =>
+      comment().form?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })),
+    );
+    await act(() => vi.waitFor(() => expect(comment().value).toBe("")));
+    expect(sessionStorage.length).toBe(0);
+  });
+
+  it("does not raise a phone's keyboard when a task opens", async () => {
+    const { parent } = await setup();
+    const original = window.matchMedia;
+    vi.spyOn(window, "matchMedia").mockImplementation((query) => ({
+      ...original(query),
+      matches: query.includes("coarse"),
+    }));
+    const { host } = await mount(h(Detail, { url: parent.url }));
+    expect(document.activeElement).toBe(host.querySelector(".tsk-detail"));
   });
 });
 
