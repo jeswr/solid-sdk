@@ -26,6 +26,9 @@ export const SessionContext = createContext<SessionState>({
   connectExtension: async () => {},
 });
 
+/** How long a closed app's session keeps sending what the app was still saving. */
+export const CLOSING_GRACE_MS = 30_000;
+
 const publicFetch: typeof fetch = (input, init) =>
   globalThis.fetch(input, { ...init, credentials: "omit" });
 
@@ -76,12 +79,14 @@ export function ShellPodSessionProvider({
     }
   }, []);
   const mounted = useRef(true);
+  const closedAt = useRef(0);
   // Restore liveness before descendants start passive reads during Strict Mode's
   // effect replay. Cleanup still fences requests after a real unmount.
   useLayoutEffect(() => {
     mounted.current = true;
     return () => {
       mounted.current = false;
+      closedAt.current = Date.now();
     };
   }, []);
   const binding = useRef({ account, version: 0 });
@@ -93,38 +98,43 @@ export function ShellPodSessionProvider({
   const session = useMemo<PodSession | undefined>(() => {
     if (!account) return undefined;
     const version = binding.current.version;
-    // Keepalive contract: `init.keepalive === true` means "this request may outlive the app's
-    // provider". It exists for teardown flushes (a pending delete or save sent as the app
-    // unmounts, say on a move to another app), but nothing enforces that: any caller may set it,
-    // and some do on ordinary saves (Docs marks every small PUT, Whiteboard every debounced
-    // save), so for those requests the mount fence below does not apply. Only the mount fence
-    // is lifted: the account fence (binding version, ready status, the active account and the
-    // live isActiveAccount check at this session version) still runs before and after the send,
-    // and credentials come from this account's own fetch, so a keepalive request never goes out
-    // as, or is accepted for, another account. After unmount the native cache is gone, so
-    // keepalive requests go straight to the network. Callers that must not run after unmount
-    // fence themselves (a stopped flag, say) rather than relying on this one.
-    const usable = (keepalive = false) =>
-      (mounted.current || keepalive) &&
+    // An app that closes (a move to another app, now that apps switch without a page load) may
+    // still finish its work: for CLOSING_GRACE_MS its session keeps sending, so a save that has
+    // to read before it writes completes. After that only `init.keepalive === true` requests go
+    // out, so a forgotten poll stops. Only the mount fence is relaxed. The account fence (binding
+    // version, ready status, the active account and the live isActiveAccount check at this
+    // session version) still runs before and after every send, and credentials come from this
+    // account's own fetch, so no request goes out as, or is accepted for, another account.
+    // Subscriptions, grants and `active` end with the app. After unmount the native cache is
+    // gone, so requests go straight to the network. Work that must not run after unmount fences
+    // itself (a stopped flag, say).
+    const usable = (sending = false) =>
+      (mounted.current || sending) &&
       binding.current.version === version &&
       latest.current.status === "ready" &&
       latest.current.active === account &&
       // The rendered state can lag a switch or sign-out that React has not committed yet, while
       // AccountsProvider.fetch picks credentials from live state: check the live account too.
       latest.current.isActiveAccount(account.id, accounts.sessionVersion);
+    // Decided when a request starts: an answer still in flight when the app closes, or slower
+    // than the grace, is not dropped after the pod already accepted the request.
+    const maySend = (init?: RequestInit) =>
+      mounted.current ||
+      init?.keepalive === true ||
+      Date.now() - closedAt.current < CLOSING_GRACE_MS;
     const sendAsAccount = accountFetch(latest, account);
     const authenticatedFetch: typeof globalThis.fetch = async (input, init) => {
-      const keepalive = init?.keepalive === true;
-      if (!usable(keepalive)) throw new Error("Sign in to continue");
+      const sending = maySend(init);
+      if (!usable(sending)) throw new Error("Sign in to continue");
       const response = await sendAsAccount(input, init);
-      if (!usable(keepalive)) throw new Error("Sign in to continue");
+      if (!usable(sending)) throw new Error("Sign in to continue");
       return response;
     };
     const fetch: typeof globalThis.fetch = async (input, init) => {
-      const keepalive = init?.keepalive === true;
-      if (!usable(keepalive)) throw new Error("Sign in to continue");
+      const sending = maySend(init);
+      if (!usable(sending)) throw new Error("Sign in to continue");
       const response = await (nativeCache.current?.cache.fetch ?? authenticatedFetch)(input, init);
-      if (!usable(keepalive)) throw new Error("Sign in to continue");
+      if (!usable(sending)) throw new Error("Sign in to continue");
       return response;
     };
     const subscribe = (listener: (url: string) => void) => {

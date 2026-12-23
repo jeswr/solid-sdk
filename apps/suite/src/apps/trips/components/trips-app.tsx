@@ -198,15 +198,6 @@ function Workspace() {
   }
   const sidebar = (
     <div className="tr-sidebar">
-      <div className="tr-brand">
-        <Plane size={24} aria-hidden="true" />
-        <strong>Trips</strong>
-      </div>
-      <p>
-        All your plans.
-        <br />
-        One place to land.
-      </p>
       <nav aria-label="Trips views">
         {(["upcoming", "past", "archive"] as const).map((value) => (
           <Button
@@ -239,7 +230,6 @@ function Workspace() {
           New trip
         </Button>
       }
-      context={<span>Your travel, together</span>}
     >
       <div className="tr-page">
         <div className="tr-toolbar">
@@ -437,7 +427,7 @@ function Workspace() {
 }
 function Opening({ failed = false, retry }: { failed?: boolean; retry?: () => void }) {
   return (
-    <AppFrame app="trips" sidebar={<p>Trips</p>}>
+    <AppFrame app="trips" sidebar={<div />}>
       <div className="tr-page">
         <AppHeading>Your trips</AppHeading>
         {failed ? (

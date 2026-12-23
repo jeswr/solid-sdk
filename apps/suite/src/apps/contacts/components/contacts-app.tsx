@@ -7,8 +7,8 @@ import { Download, History, Merge, Plus, Star, Tag, Trash2, Users, X } from "luc
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { type ReactNode, useEffect, useRef, useState } from "react";
-import { SuiteFrame } from "@/components/interim-shell/suite-frame";
 import { PodSessionProvider } from "@/lib/session/pod-session";
+import { AppFrame, AppSessionGuard } from "@/shell/app-frame";
 import {
   ContactsProvider,
   useAddressBook,
@@ -336,10 +336,10 @@ function ContactsChrome({ children }: { children: ReactNode }) {
   const detail = ref ? <ContactDetail contactRef={ref} onClose={close} /> : undefined;
   const basePath = ref || formRoute ? (returnPath.current.split("?")[0] as string) : pathname;
   return (
-    <SuiteFrame
+    <AppFrame
       app="contacts"
+      flush
       sidebar={<Sidebar />}
-      context={<span>Contacts</span>}
       search={{
         placeholder: "Search Contacts",
         action: basePath,
@@ -439,18 +439,20 @@ function ContactsChrome({ children }: { children: ReactNode }) {
         )}
         {!listRoute && !ref && children}
       </div>
-    </SuiteFrame>
+    </AppFrame>
   );
 }
 export function ContactsApp({ children }: { children: ReactNode }) {
   return (
-    <PodSessionProvider>
-      <ContactsProvider>
-        <UsageProvider>
-          <ContactsChrome>{children}</ContactsChrome>
-        </UsageProvider>
-      </ContactsProvider>
-      <Toaster position="bottom-center" />
-    </PodSessionProvider>
+    <AppSessionGuard>
+      <PodSessionProvider>
+        <ContactsProvider>
+          <UsageProvider>
+            <ContactsChrome>{children}</ContactsChrome>
+          </UsageProvider>
+        </ContactsProvider>
+        <Toaster position="bottom-center" />
+      </PodSessionProvider>
+    </AppSessionGuard>
   );
 }

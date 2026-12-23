@@ -348,10 +348,6 @@ function Library() {
   };
   const sidebar = (
     <div className="bkm-sidebar">
-      <div className="bkm-brand">
-        <Bookmark size={22} aria-hidden="true" />
-        <strong>Bookmarks</strong>
-      </div>
       <nav aria-label="Bookmark views">
         {views.map(({ key, label, count }) => (
           <Button
@@ -386,18 +382,12 @@ function Library() {
           <p className="bkm-muted">Your tags will appear here.</p>
         )}
       </nav>
-      <p className="bkm-sidebar-foot">
-        Good things, kept for later.
-        <br />
-        Your bookmarks live in your pod.
-      </p>
     </div>
   );
   return (
     <AppFrame
       app="bookmarks"
       sidebar={sidebar}
-      context={<span>Bookmarks</span>}
       actions={
         <Button size="sm" disabled={!editable} onClick={() => setEditor("new")}>
           <Plus size={16} aria-hidden="true" />

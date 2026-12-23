@@ -216,7 +216,9 @@ export async function signIn(page: Page, name: AccountName, options: SignInOptio
   // Wait for that navigation once, within the test budget, before asserting the result.
   await page.waitForURL(/\/home\/?$/);
   await expect(page).toHaveURL(/\/home\/?$/);
-  await page.getByRole("heading", { level: 1, name: "Home", exact: true }).waitFor();
+  await page
+    .getByRole("heading", { level: 1, name: /^Good (morning|afternoon|evening)/ })
+    .waitFor();
   await expect(
     page
       .getByRole("button", { name: `Account: ${account.name}`, exact: true })

@@ -336,7 +336,7 @@ test('the suite opens Drive on the extension account: list, binary upload, previ
   // --- Drive lists the seeded pod through window.solid.fetch ------------------------------
   await page.waitForURL(`${SUITE}/drive/**`);
   await expect(
-    page.getByRole('heading', { level: 2, name: 'My Drive', exact: true }),
+    page.getByRole('heading', { level: 1, name: 'My Drive', exact: true }),
   ).toBeVisible();
   const grid = page.getByRole('grid', { name: 'My Drive', exact: true });
   await expect(grid).toBeVisible();

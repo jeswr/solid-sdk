@@ -14,7 +14,7 @@ import { daemonDouble } from "./daemon-double";
 import { setupAgentKey } from "./helpers";
 
 // The settings screen repeats the status pill; the navigation copy is the one under test.
-const nav = (page: Page) => page.getByRole("complementary", { name: "Agent navigation" });
+const nav = (page: Page) => page.getByRole("navigation", { name: "Agent navigation" });
 
 test("settings and status menu stop every queued action; Resume confirms, signs, and returns focus", async ({
   page,

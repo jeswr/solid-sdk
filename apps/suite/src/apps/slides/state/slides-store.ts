@@ -461,12 +461,12 @@ export class SlidesStore {
     }
   }
   /** Saves what is pending and carries out confirmed deletions instead of dropping them. */
-  dispose() {
+  async dispose() {
     clearTimeout(this.timer);
-    void this.flush(true, false);
-    for (const [url, removed] of this.trash) {
+    const deletions = [...this.trash].map(([url, removed]) => {
       clearTimeout(removed.timer);
-      void this.deleteAfterUndo(url, removed);
-    }
+      return this.deleteAfterUndo(url, removed);
+    });
+    await Promise.allSettled([this.flush(true, false), ...deletions]);
   }
 }

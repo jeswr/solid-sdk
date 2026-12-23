@@ -38,14 +38,6 @@ function EventsWorkspace() {
       app="events"
       sidebar={
         <div className="ev-sidebar">
-          <div className="ev-brand">
-            <CalendarDays aria-hidden="true" />
-            <strong>Events</strong>
-          </div>
-          <Button onClick={() => setCreating(true)}>
-            <Plus size={17} aria-hidden="true" />
-            Create invitation
-          </Button>
           <nav aria-label="Event collections">
             {filters.map((name) => (
               <Button

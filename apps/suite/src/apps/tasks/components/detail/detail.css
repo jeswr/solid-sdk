@@ -233,7 +233,7 @@
 .tsk-detail-back {
   display: none;
 }
-.ish-details-sheet:has(.tsk-detail) {
+:is(.ish-details-sheet, .suite-sheet-right):has(.tsk-detail) {
   width: 560px;
   max-width: 100vw;
 }
@@ -247,7 +247,7 @@
   }
 }
 @media (max-width: 767px) {
-  .ish-details-sheet:has(.tsk-detail) {
+  :is(.ish-details-sheet, .suite-sheet-right):has(.tsk-detail) {
     inset: 0;
     height: 100dvh;
     max-height: 100dvh;

@@ -21,7 +21,7 @@ async function sidebar(page: Page) {
     await page.getByRole("button", { name: "Open navigation", exact: true }).click();
     return page.getByRole("dialog", { name: "Navigation", exact: true });
   }
-  return page.getByRole("complementary", { name: "Calendar navigation", exact: true });
+  return page.getByRole("navigation", { name: "Calendar navigation", exact: true });
 }
 function phoneMonth(page: Page) {
   return (page.viewportSize()?.width ?? 1280) < 640;

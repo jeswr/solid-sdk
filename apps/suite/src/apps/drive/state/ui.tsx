@@ -248,7 +248,9 @@ export function DriveUiProvider({ children }: { children: ReactNode }) {
           : null;
     } else {
       restoreDetailsFocus.current = captureDriveFocusRemoval(
-        document.querySelector(".ish-details, .ish-details-sheet"),
+        document.querySelector(
+          ".ish-details, .ish-details-sheet, .suite-details-slot, .suite-sheet-right",
+        ),
       );
     }
     detailsVisible.current = open;

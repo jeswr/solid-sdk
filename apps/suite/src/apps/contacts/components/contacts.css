@@ -278,16 +278,54 @@
   white-space: pre-wrap;
 }
 @media (min-width: 1024px) {
-  :where(.ish-frame[data-app="contacts"][data-has-details]) .con-table tr {
+  :where(
+      :is(
+        .ish-frame[data-app="contacts"][data-has-details],
+        .suite-shell[data-app="contacts"][data-details-open="true"]
+      )
+    )
+    .con-table
+    tr {
     /* biome-ignore lint/complexity/noImportantStyles: Overrides DataTable inline widths for the responsive Contacts layout. */
     grid-template-columns: minmax(180px, 1fr) 48px !important;
   }
-  :where(.ish-frame[data-app="contacts"][data-has-details]) .con-table tr > :nth-child(3),
-  :where(.ish-frame[data-app="contacts"][data-has-details]) .con-table tr > :nth-child(4),
-  :where(.ish-frame[data-app="contacts"][data-has-details]) .con-table tr > :nth-child(5) {
+  :where(
+      :is(
+        .ish-frame[data-app="contacts"][data-has-details],
+        .suite-shell[data-app="contacts"][data-details-open="true"]
+      )
+    )
+    .con-table
+    tr
+    > :nth-child(3),
+  :where(
+      :is(
+        .ish-frame[data-app="contacts"][data-has-details],
+        .suite-shell[data-app="contacts"][data-details-open="true"]
+      )
+    )
+    .con-table
+    tr
+    > :nth-child(4),
+  :where(
+      :is(
+        .ish-frame[data-app="contacts"][data-has-details],
+        .suite-shell[data-app="contacts"][data-details-open="true"]
+      )
+    )
+    .con-table
+    tr
+    > :nth-child(5) {
     display: none;
   }
-  :where(.ish-frame[data-app="contacts"][data-has-details]) .con-table table {
+  :where(
+      :is(
+        .ish-frame[data-app="contacts"][data-has-details],
+        .suite-shell[data-app="contacts"][data-details-open="true"]
+      )
+    )
+    .con-table
+    table {
     /* biome-ignore lint/complexity/noImportantStyles: Overrides DataTable inline widths for the responsive Contacts layout. */
     min-width: 0 !important;
   }

@@ -33,11 +33,11 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useTheme } from "next-themes";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { SuiteFrame } from "@/components/interim-shell/suite-frame";
 import { OpenWithAccount } from "@/components/open-with-account";
 import { SaveTemplateDialog } from "@/components/templates/save-template-dialog";
 import { TemplatePicker } from "@/components/templates/template-picker";
 import { usePodSessionState } from "@/lib/session/pod-session";
+import { AppFrame } from "@/shell/app-frame";
 import { useConnectionState } from "../../../shell/sync/connection-state";
 import { useNeedsConnection } from "../../../shell/sync/requires-online";
 import { useWorkbook } from "../hooks/use-workbook";
@@ -60,7 +60,7 @@ import { useWorkbookService } from "../state/service";
 import { WorkbookComments } from "./cell-comments";
 import { ShareWorkbook } from "./share-workbook";
 import { DataMenus } from "./sheet-data-menus";
-import { SheetsSidebar, workbookHref } from "./sheets-sidebar";
+import { workbookHref } from "./sheets-sidebar";
 import {
   SheetNotFound,
   SheetsAccessNotice,
@@ -592,9 +592,10 @@ export function SheetEditor({ container }: { container: string }) {
       </SheetsLoadError>
     );
   return (
-    <SuiteFrame
+    <AppFrame
       app="sheets"
-      sidebar={<SheetsSidebar />}
+      editor
+      sidebar={null}
       context={
         <div className="sht-context" data-undo-scope="native">
           <Link className="sht-back" href="/sheets" aria-label="Back to spreadsheets">
@@ -828,7 +829,7 @@ export function SheetEditor({ container }: { container: string }) {
             close={() => setDialog(undefined)}
             prepare={async () => {
               await state.flush();
-              const pending = pendingSaves.get(container);
+              const pending = pendingSaves.get(container, service.webId);
               if (pending && pending.status !== "saved") throw new Error("Save changes first");
             }}
             restore={reloadGrid}
@@ -944,7 +945,7 @@ export function SheetEditor({ container }: { container: string }) {
                 void action(async () => {
                   await state.flush();
                   await service.remove(container);
-                  pendingSaves.drop(container);
+                  pendingSaves.drop(container, service.webId);
                   router.push("/sheets");
                 });
               }}
@@ -1033,6 +1034,6 @@ export function SheetEditor({ container }: { container: string }) {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-    </SuiteFrame>
+    </AppFrame>
   );
 }

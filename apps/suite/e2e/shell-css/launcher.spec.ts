@@ -7,7 +7,9 @@ for (const keyboardOnly of [false, true]) {
     page,
   }) => {
     await page.goto("/home");
-    await page.getByRole("heading", { level: 1, name: "Home", exact: true }).waitFor();
+    await page
+      .getByRole("heading", { level: 1, name: /^Good (morning|afternoon|evening)/ })
+      .waitFor();
     const trigger = page
       .getByRole("button", {
         name: (page.viewportSize()?.width ?? 1280) < 768 ? "More apps" : "Apps",
@@ -33,7 +35,7 @@ for (const keyboardOnly of [false, true]) {
     await page.keyboard.press("Enter");
     await expect(page).toHaveURL(/\/drive(?:\/my)?\/?$/);
     await expect(launcher).toBeHidden();
-    await page.getByRole("heading", { level: 1, name: "Drive", exact: true }).waitFor();
+    await page.getByRole("heading", { level: 1, name: "My Drive", exact: true }).waitFor();
     await accessible(page);
   });
 }
@@ -42,7 +44,9 @@ test("scenario 4: Cmd/Ctrl+K then Open app opens the launcher with the current a
   page,
 }) => {
   await page.goto("/home");
-  await page.getByRole("heading", { level: 1, name: "Home", exact: true }).waitFor();
+  await page
+    .getByRole("heading", { level: 1, name: /^Good (morning|afternoon|evening)/ })
+    .waitFor();
   // A document load finishes before the DPoP-bound refresh restores the interactive shell.
   await expect(page.getByRole("button", { name: "Toggle sidebar", exact: true })).toBeVisible();
   // Cmd/Ctrl+K opens the command palette; its "Open app…" command opens the launcher (§3).
@@ -64,6 +68,6 @@ test("scenario 4: Cmd/Ctrl+K then Open app opens the launcher with the current a
   await expect(launcher.getByRole("link", { name: "Drive", exact: true })).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(/\/drive(?:\/my)?\/?$/);
-  await page.getByRole("heading", { level: 1, name: "Drive", exact: true }).waitFor();
+  await page.getByRole("heading", { level: 1, name: "My Drive", exact: true }).waitFor();
   await accessible(page);
 });

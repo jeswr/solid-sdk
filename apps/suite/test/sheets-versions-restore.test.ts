@@ -5,7 +5,7 @@ import type { WorkbookService } from "../src/apps/sheets/lib/contract";
 import { WorkbookConflictError, WorkbookPartialSaveError } from "../src/apps/sheets/lib/contract";
 import { pendingSaves } from "../src/apps/sheets/lib/pending-saves";
 import { act, h, mount } from "./drive-ui-dom";
-import { harness, snapshot } from "./sheets-workbook-helpers";
+import { harness, snapshot, WEBID } from "./sheets-workbook-helpers";
 
 const context = vi.hoisted(() => ({ service: null as WorkbookService | null }));
 vi.mock("../src/apps/sheets/state/service", () => ({ useWorkbookService: () => context.service }));
@@ -19,7 +19,7 @@ function Editor({ container }: { container: string }) {
 }
 const containers = new Set<string>();
 afterEach(() => {
-  for (const container of containers) pendingSaves.drop(container);
+  for (const container of containers) pendingSaves.drop(container, WEBID);
   containers.clear();
   vi.restoreAllMocks();
 });
@@ -83,10 +83,10 @@ it("blocks restore while offline without replacing pending changes", async () =>
     state.scheduleSave(() => current);
     await expect(state.restore(f.book.snapshot)).rejects.toThrow("online");
   });
-  expect(pendingSaves.get(f.book.container)?.dirty).toBe(true);
-  expect(pendingSaves.get(f.book.container)?.workbook.snapshot).toEqual(current);
+  expect(pendingSaves.get(f.book.container, WEBID)?.dirty).toBe(true);
+  expect(pendingSaves.get(f.book.container, WEBID)?.workbook.snapshot).toEqual(current);
   await f.ui.unmount();
-  pendingSaves.drop(f.book.container);
+  pendingSaves.drop(f.book.container, WEBID);
 });
 
 it("blocks restore for a viewer", async () => {
@@ -119,7 +119,7 @@ it("blocks restore when capturing the current state fails and does not leave the
   });
   // The failure is surfaced to the caller; nothing stays queued for autosave.
   expect(state.status).toBe("saved");
-  expect(pendingSaves.get(f.book.container)?.dirty).toBe(false);
+  expect(pendingSaves.get(f.book.container, WEBID)?.dirty).toBe(false);
   expect(state.workbook?.snapshot).toEqual(current);
   expect(loaded).not.toHaveBeenCalled();
   expect((await f.storage.loadSnapshot(f.book.container)).value).toEqual(current);
@@ -155,7 +155,7 @@ it("drops a restore that hits a conflict instead of queueing it behind the confl
     await expect(state.restore(snapshot("Historical"))).rejects.toThrow("restore");
   });
   expect(state.status).toBe("saved");
-  expect(pendingSaves.get(f.book.container)?.dirty).toBe(false);
+  expect(pendingSaves.get(f.book.container, WEBID)?.dirty).toBe(false);
   await act(() => state.retry(true));
   expect(save).toHaveBeenCalledTimes(1);
   await act(async () => {
@@ -179,7 +179,7 @@ it("treats a partial save of the restored workbook as published so the caller re
     await state.restore(historical, loaded);
   });
   expect(state.status).toBe("saved");
-  expect(pendingSaves.get(f.book.container)?.dirty).toBe(false);
+  expect(pendingSaves.get(f.book.container, WEBID)?.dirty).toBe(false);
   expect(loaded).toHaveBeenCalled();
   await f.ui.unmount();
 });

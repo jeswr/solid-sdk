@@ -4,7 +4,9 @@ import { accessible, expect, tabTo, test } from "./fixtures";
 
 test("scenario 12: /, ?, [ and g d work in the authenticated shell", async ({ page }) => {
   await page.goto("/home");
-  await page.getByRole("heading", { level: 1, name: "Home", exact: true }).waitFor();
+  await page
+    .getByRole("heading", { level: 1, name: /^Good (morning|afternoon|evening)/ })
+    .waitFor();
   await expect(page.getByRole("button", { name: "Toggle sidebar", exact: true })).toBeVisible();
   await page.keyboard.press("/");
   const search = page.getByRole("combobox", { name: "Search", exact: true });
@@ -38,6 +40,6 @@ test("scenario 12: /, ?, [ and g d work in the authenticated shell", async ({ pa
   await page.keyboard.press("g");
   await page.keyboard.press("d");
   await expect(page).toHaveURL(/\/drive(?:\/my)?\/?$/);
-  await page.getByRole("heading", { level: 1, name: "Drive", exact: true }).waitFor();
+  await page.getByRole("heading", { level: 1, name: "My Drive", exact: true }).waitFor();
   await accessible(page);
 });

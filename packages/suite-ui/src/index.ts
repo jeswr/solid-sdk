@@ -123,6 +123,11 @@ export {
 } from "./navigation/apps.js";
 export { BottomTabBar } from "./navigation/bottom-tab-bar.js";
 export {
+  NavigationLink,
+  type NavigationLinkProps,
+  NavigationLinkProvider,
+} from "./navigation/navigation-link.js";
+export {
   type NavigationError,
   type RailPreferences,
   type RailPreferencesBinding,

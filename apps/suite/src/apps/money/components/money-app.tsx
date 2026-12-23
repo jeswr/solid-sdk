@@ -17,10 +17,10 @@ import {
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { useState } from "react";
-import { SuiteFrame } from "@/components/interim-shell/suite-frame";
 import { encodeRef } from "@/lib/refs";
 import { useRoutePathname } from "@/lib/route-params";
 import { PodSessionProvider, usePodSessionState } from "@/lib/session/pod-session";
+import { AppFrame, AppSessionGuard } from "@/shell/app-frame";
 import { MoneyProvider, useMoney } from "../state/money-context";
 import { AccountDialog } from "./money-forms";
 import { MoneyContent, MoneyLoading } from "./money-states";
@@ -40,18 +40,17 @@ function Chrome({ children }: { children: ReactNode }) {
     { href: "/money/import", label: "Import", Icon: ArrowDownToLine },
   ];
   return (
-    <SuiteFrame
+    <AppFrame
       app="money"
-      context={<span>Money</span>}
+      flush
       search={{ placeholder: "Search in Money", action: "/money/search", scopeLabel: "in Money" }}
       actions={
         <span className="mon-save" role="status">
-          {money.saving ? "Saving…" : "Saved to your pod"}
+          {money.saving ? "Saving…" : ""}
         </span>
       }
       sidebar={
         <nav className="mon-sidebar" aria-label="Money">
-          <p className="mon-brand">Money</p>
           <Button onClick={() => setAdd(true)}>
             <Plus size={16} aria-hidden="true" />
             Add account
@@ -92,7 +91,7 @@ function Chrome({ children }: { children: ReactNode }) {
         <MoneyContent>{children}</MoneyContent>
       </div>
       <AccountDialog open={add} onOpenChange={setAdd} />
-    </SuiteFrame>
+    </AppFrame>
   );
 }
 function Gate({ children }: { children: ReactNode }) {
@@ -129,9 +128,11 @@ function Gate({ children }: { children: ReactNode }) {
 }
 export function MoneyApp({ children }: { children: ReactNode }) {
   return (
-    <PodSessionProvider>
-      <Gate>{children}</Gate>
-      <Toaster position="bottom-center" />
-    </PodSessionProvider>
+    <AppSessionGuard>
+      <PodSessionProvider>
+        <Gate>{children}</Gate>
+        <Toaster position="bottom-center" />
+      </PodSessionProvider>
+    </AppSessionGuard>
   );
 }

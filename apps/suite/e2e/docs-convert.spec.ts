@@ -156,10 +156,10 @@ test("Print / Save as PDF offers help and the print stylesheet hides the shell",
   await page.keyboard.press("Escape");
   await page.emulateMedia({ media: "print" });
   for (const selector of [
-    ".ish-rail",
-    ".ish-sidebar",
-    ".ish-topbar",
-    ".ish-tabbar",
+    ".suite-rail",
+    ".suite-sidebar-slot",
+    ".suite-topbar",
+    ".suite-tabbar-slot",
     ".docs-toolbar",
   ])
     await expect(page.locator(selector).first()).toBeHidden();

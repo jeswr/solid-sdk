@@ -14,6 +14,8 @@ export interface DetailsPaneProps {
   actions?: ReactNode;
   children?: ReactNode;
   onClose?: (() => void) | undefined;
+  /** The content brings its own heading and close button; `title` still names the region. */
+  bare?: boolean;
 }
 
 export function DetailsPane({
@@ -24,8 +26,15 @@ export function DetailsPane({
   actions,
   children,
   onClose,
+  bare = false,
 }: DetailsPaneProps) {
   const titleId = useId();
+  if (bare)
+    return (
+      <aside className="suite-details-pane" data-bare="" aria-label={title}>
+        {children}
+      </aside>
+    );
   return (
     <aside className="suite-details-pane" aria-labelledby={titleId}>
       <div className="suite-details-heading">

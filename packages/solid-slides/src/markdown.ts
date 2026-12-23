@@ -1,9 +1,12 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.5
-import { marked } from "marked";
+import { Marked } from "marked";
 import sanitizeHtml from "sanitize-html";
 import { type Deck, newDeck, newSlide, normaliseLineEndings, type Slide } from "./deck.js";
 import { buildDeck, parseDeck } from "./model.js";
+
+// A private parser: extensions registered on marked's shared one must not change this output.
+const marked = new Marked();
 
 /** An inert preview: no images, inline styles or executable URLs. */
 export function renderSlideMarkdown(text: string): string {

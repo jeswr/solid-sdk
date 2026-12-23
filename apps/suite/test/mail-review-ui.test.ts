@@ -410,7 +410,7 @@ it.each([
 it.each([
   false,
   true,
-])("uses the frame heading level on full threads, medium dates, compact labels and a bounded body's original download (shell: %s)", async (inShell) => {
+])("gives full threads the page's one h1, medium dates, compact labels and a bounded body's original download (shell: %s)", async (inShell) => {
   conversation.messages[0]!.labels = [folders[0]!.iri];
   conversation.messages[0]!.truncated = true;
   conversation.messages[0]!.originalUrl = "https://mail.example/original.eml";
@@ -421,8 +421,9 @@ it.each([
       h(ThreadView, { iri: conversation.iri }),
     ),
   );
-  expect(view.host.querySelector(inShell ? "h2" : "h1")?.textContent).toBe(conversation.subject);
-  if (inShell) expect(view.host.querySelector("h1")).toBeNull();
+  expect([...view.host.querySelectorAll("h1")].map((el) => el.textContent)).toEqual([
+    conversation.subject,
+  ]);
   expect(view.host.querySelector("time")?.textContent).toBe(
     new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(
       conversation.messages[0]!.date,
@@ -489,18 +490,20 @@ it("uses envelope empty states with equal Button sizes and no skipped heading le
   await view.unmount();
 });
 
-it("keeps split-view thread and empty headings below the shell page heading", async () => {
+it("keeps split-view thread and empty headings below the folder's h1", async () => {
   mocks.params.set("t", encodeRef(conversation.iri));
   const view = await mount(
     h(AccountsContext, { value: shellTestAccounts() }, h(FolderPage, { folderKey: "inbox" })),
   );
-  expect(view.host.querySelector("h2")?.textContent).toBe("Inbox");
-  expect(view.host.querySelector(".mail-thread h3")?.textContent).toBe(conversation.subject);
+  expect([...view.host.querySelectorAll("h1")].map((el) => el.textContent)).toEqual(["Inbox"]);
+  expect(view.host.querySelector(".mail-thread h2")?.textContent).toBe(conversation.subject);
   mocks.params.delete("t");
   await view.render(
     h(AccountsContext, { value: shellTestAccounts() }, h(FolderPage, { folderKey: "inbox" })),
   );
-  expect(view.host.querySelector(".mail-empty h3")?.textContent).toBe("Choose a conversation");
+  expect(
+    [...view.host.querySelectorAll(".mail-empty :is(h2, h3)")].map((el) => el.textContent),
+  ).toContain("Choose a conversation");
   await view.unmount();
 });
 

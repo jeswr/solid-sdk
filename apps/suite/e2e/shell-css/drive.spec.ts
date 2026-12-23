@@ -9,8 +9,7 @@ test("Drive keeps its search route and details state in the authenticated shell"
   const entry = response?.request().redirectedFrom();
   expect(entry?.url()).toBe(new URL("/drive", page.url()).href);
   expect((await entry?.response())?.status()).toBe(307);
-  await expect(page.getByRole("heading", { level: 1, name: "Drive", exact: true })).toBeVisible();
-  await expect(page.getByRole("heading", { level: 2, name: "My Drive", exact: true })).toBeVisible({
+  await expect(page.getByRole("heading", { level: 1, name: "My Drive", exact: true })).toBeVisible({
     timeout: 30_000,
   });
   // A shell/app heading can render before discovery finishes. Require a real listing.

@@ -19,8 +19,8 @@ import {
   suiteApps,
   visibleNavigationApps,
 } from "@jeswr/suite-ui";
-import { useRouter } from "next/navigation";
 import { type MouseEvent, useRef, useState } from "react";
+import { useShellNavigate } from "@/shell/shell-link";
 import { useShortcutSettings } from "../shortcuts/provider";
 
 export interface PaletteCreateAction {
@@ -80,7 +80,7 @@ export function CommandPalette({
   apps = suiteApps,
   showBacklog = process.env.NEXT_PUBLIC_SHOW_BACKLOG_APPS === "1",
 }: CommandPaletteProps) {
-  const router = useRouter();
+  const navigate = useShellNavigate();
   // Single-key hints are noise (and wrong) once the user has turned those keys off.
   const { characterKeys } = useShortcutSettings();
   const [query, setQuery] = useState("");
@@ -146,7 +146,7 @@ export function CommandPalette({
                 <CommandItem
                   key={item.id}
                   value={`Go to ${item.label}`}
-                  onSelect={() => select(() => router.push(item.href))}
+                  onSelect={() => select(() => navigate(item.href))}
                   asChild
                 >
                   <a
@@ -213,7 +213,7 @@ export function CommandPalette({
                   <CommandItem
                     key={item.id}
                     value={`Recent ${item.title}`}
-                    onSelect={() => select(() => router.push(item.href))}
+                    onSelect={() => select(() => navigate(item.href))}
                     asChild
                   >
                     <a
