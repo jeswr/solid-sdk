@@ -47,6 +47,21 @@ interface Settings {
   family?: string;
   notices: string[];
   spaces: Record<string, string[]>;
+  /** Resources `extend` gave a group access to, by `JSON.stringify([group, collection])`. */
+  extended: Record<string, string[]>;
+}
+/** A group's access to one resource that followed a collection. */
+export interface FollowedAccess {
+  group: string;
+  url: string;
+}
+/** What `retract` did with the access that followed a collection. */
+export interface Retraction {
+  removed: FollowedAccess[];
+  /** Still in another collection the group can open, so its access was left. */
+  kept: FollowedAccess[];
+  /** Could not be read or saved: access may be left. Calling `retract` again retries these. */
+  failed: FollowedAccess[];
 }
 export interface FamilySpace {
   key: string;
@@ -113,6 +128,8 @@ export const GROUP_TARGET =
 export const NOTICE_LIMIT = 2000;
 /** The private settings document is read with this byte cap (C-24); larger settings fail closed. */
 export const SETTINGS_MAX_BYTES = 4 * 1024 * 1024;
+/** Resources recorded as following collections; access past this is given but not recorded. */
+export const FOLLOWED_LIMIT = 10_000;
 /** Unverified documents read for the owner's preview, per folder. */
 export const PREVIEW_LIMIT = 500;
 export const SETTINGS_UNSAFE = "Group settings must be owner-only before they can be used";
@@ -188,10 +205,17 @@ function parseSettings(text: string): Settings {
     Object.values(data.spaces).some(
       (v) => !Array.isArray(v) || !v.every((u) => typeof u === "string"),
     ) ||
+    ("extended" in data &&
+      (!data.extended ||
+        typeof data.extended !== "object" ||
+        Object.values(data.extended).some(
+          (v) => !Array.isArray(v) || !v.every((u) => typeof u === "string"),
+        ))) ||
     ("family" in data && typeof data.family !== "string")
   )
     throw new Error("Group settings are unreadable");
-  return data as Settings;
+  // Absent in settings written before it was recorded.
+  return { extended: {}, ...data } as Settings;
 }
 /** Stored space URLs by the group they are for (keys are `JSON.stringify([group, space])`). */
 function settingsSpaces(spaces: Settings["spaces"]): SettingsSpaces[] {
@@ -219,6 +243,14 @@ function spaceGroup(key: string): string | null {
     return typeof group === "string" && typeof space === "string" ? group : null;
   } catch {
     return null;
+  }
+}
+/** Drop records of access that no longer follows its collection. */
+function unfollow(data: Settings, match: (key: string, url: string) => boolean) {
+  for (const [key, urls] of Object.entries(data.extended)) {
+    const left = urls.filter((url) => !match(key, url));
+    if (left.length) data.extended[key] = left;
+    else delete data.extended[key];
   }
 }
 function etag(value: string | null) {
@@ -644,7 +676,7 @@ export class GroupDirectory {
       return { data, etag: etag(read.etag) };
     } catch (error) {
       if (!missing(error)) throw error;
-      return { data: { notices: [], spaces: {} }, etag: null };
+      return { data: { notices: [], spaces: {}, extended: {} }, etag: null };
     }
   }
   private async updateSettings(change: (settings: Settings) => void) {
@@ -840,6 +872,8 @@ export class GroupDirectory {
       await this.updateSettings((data) => {
         if (data.family === id) delete data.family;
         data.notices = data.notices.filter((key) => receipt(key)[0] !== id);
+        for (const key of Object.keys(data.extended))
+          if (receipt(key)[0] === id) delete data.extended[key];
       });
     });
   }
@@ -892,6 +926,14 @@ export class GroupDirectory {
     if (!target) throw new Error("Choose a resource to share");
     for (const url of resources) this.target(url);
     if (!(await this.list()).some((group) => group.id === id)) throw new Error("Group not found");
+    // Access given here is the owner's own choice: it no longer follows a collection.
+    await this.serial(async () => {
+      const { extended } = (await this.settings()).data;
+      const follows = (key: string, url: string) =>
+        receipt(key)[0] === id && resources.includes(url);
+      if (Object.entries(extended).some(([key, urls]) => urls.some((url) => follows(key, url))))
+        await this.updateSettings((data) => unfollow(data, follows));
+    });
     for (const url of resources) {
       signal?.throwIfAborted();
       check(
@@ -910,7 +952,8 @@ export class GroupDirectory {
    * album, say) gets Viewer access to `resources` (an added photo's document and binaries).
    * Returns the groups granted. It sends no notification; sharing the collection already did.
    * `within` is the application space (e.g. the Photos library) that must contain the source
-   * and every resource, so a collection never extends access outside its own space.
+   * and every resource, so a collection never extends access outside its own space. The access
+   * given is recorded for `retract`; access a group already had is the owner's and is not.
    */
   async extend(
     source: string,
@@ -927,13 +970,33 @@ export class GroupDirectory {
     };
     inside(source);
     const targets = [...new Set(resources)].map(inside);
-    const held = new Set(
-      (await readGrants(source, this.options(source))).grants.flatMap((grant) =>
-        grant.agent.type === "group" ? [grant.agent.id] : [],
-      ),
-    );
+    const held = new Set(await this.holders(source));
     if (!held.size || !targets.length) return [];
     const granted = (await this.list()).map((group) => group.id).filter((group) => held.has(group));
+    const already = new Map<string, string[]>();
+    for (const url of targets) already.set(url, await this.holders(url));
+    await this.serial(async () => {
+      const recorded = Object.entries((await this.settings()).data.extended);
+      const follows = (id: string, url: string) =>
+        recorded.some(([key, urls]) => receipt(key)[0] === id && urls.includes(url));
+      const added = granted.flatMap((id) => {
+        const key = JSON.stringify([id, source]);
+        const before = recorded.find(([other]) => other === key)?.[1] ?? [];
+        return targets
+          .filter(
+            (url) => !before.includes(url) && (!already.get(url)?.includes(id) || follows(id, url)),
+          )
+          .map((url) => ({ key, url }));
+      });
+      const room = FOLLOWED_LIMIT - recorded.reduce((sum, [, urls]) => sum + urls.length, 0);
+      const kept = added.slice(0, Math.max(0, room));
+      // Recorded before it is given, so a grant is never left without its record.
+      if (kept.length)
+        await this.updateSettings((data) => {
+          for (const { key, url } of kept)
+            data.extended[key] = [...(data.extended[key] ?? []), url];
+        });
+    });
     for (const id of granted)
       for (const url of targets)
         check(
@@ -944,6 +1007,84 @@ export class GroupDirectory {
           ),
         );
     return granted;
+  }
+  /** The groups with access to `url`, inherited access included. */
+  async holders(url: string): Promise<string[]> {
+    return (await readGrants(url, this.options(url))).grants.flatMap((grant) =>
+      grant.agent.type === "group" ? [grant.agent.id] : [],
+    );
+  }
+  /**
+   * Take back access `extend` gave because of `source`: for resources that left the collection
+   * (`resource` picks them; all by default), a deleted collection, or a `group` that no longer has
+   * access to it. A resource in another collection the group can open keeps its access; `holds`
+   * says whether that collection still contains it. Access the owner gave or changed is left.
+   */
+  retract(
+    source: string,
+    {
+      group,
+      resource = () => true,
+      holds = () => true,
+    }: {
+      group?: string;
+      resource?: (url: string) => boolean;
+      holds?: (collection: string, url: string) => boolean;
+    } = {},
+  ): Promise<Retraction> {
+    return this.serial(async () => {
+      const result: Retraction = { removed: [], kept: [], failed: [] };
+      const recorded = Object.entries((await this.settings()).data.extended).map(([key, urls]) => ({
+        key,
+        group: receipt(key)[0],
+        collection: receipt(key)[1],
+        urls,
+      }));
+      const readers = new Map<string, Promise<string[]>>();
+      const settled = new Set<string>();
+      for (const entry of recorded) {
+        const id = entry.group;
+        if (typeof id !== "string" || entry.collection !== source) continue;
+        if (group !== undefined && id !== group) continue;
+        for (const url of entry.urls.filter(resource)) {
+          try {
+            let elsewhere = false;
+            for (const other of recorded) {
+              const { collection } = other;
+              if (typeof collection !== "string" || collection === source || other.group !== id)
+                continue;
+              if (!other.urls.includes(url) || !holds(collection, url)) continue;
+              const read =
+                readers.get(collection) ??
+                this.exists(collection).then((there) => (there ? this.holders(collection) : []));
+              readers.set(collection, read);
+              elsewhere ||= (await read).includes(id);
+            }
+            if (elsewhere) result.kept.push({ group: id, url });
+            else if (await this.takeBack(id, url)) result.removed.push({ group: id, url });
+            settled.add(JSON.stringify([entry.key, url]));
+          } catch {
+            result.failed.push({ group: id, url });
+          }
+        }
+      }
+      if (settled.size)
+        await this.updateSettings((data) =>
+          unfollow(data, (key, url) => settled.has(JSON.stringify([key, url]))),
+        );
+      return result;
+    });
+  }
+  /** Remove the Viewer access `extend` gave; false when it is gone or the owner changed it. */
+  private async takeBack(id: string, url: string): Promise<boolean> {
+    this.target(url);
+    if (!(await this.exists(url))) return false;
+    const own = (await readGrants(url, this.options(url))).grants.find(
+      (grant) => grant.agent.type === "group" && grant.agent.id === id && !grant.inherited,
+    );
+    if (own?.role !== "viewer") return false;
+    check(await removeGrant([url], { type: "group", id }, this.options(url)));
+    return true;
   }
   async setupFamily(id: string, spaces: readonly FamilySpace[]) {
     if (spaces.some((space) => space.role !== "viewer" && space.role !== "editor"))

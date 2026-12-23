@@ -4,7 +4,7 @@
 
 import { parseRdf } from "@jeswr/fetch-rdf";
 import { type EffectivePolicy, type Grant, readWac, writeWac } from "@jeswr/pod-access";
-import { readGrants, sealDataset } from "@jeswr/pod-access/roles";
+import { addGrant, readGrants, sealDataset } from "@jeswr/pod-access/roles";
 import { StorageError } from "@jeswr/storage-client";
 import { createMemoryStorage } from "@jeswr/storage-client/memory";
 import { NamedNodeAs, NamedNodeFrom, SetFrom, TermWrapper } from "@rdfjs/wrapper";
@@ -551,6 +551,172 @@ describe("collection contents follow the collection's groups (review round 2)", 
         within: `${root}photos`,
       }),
     ).rejects.toThrow("application folder");
+  });
+});
+
+describe("access that followed a collection is taken back with it", () => {
+  async function albums() {
+    const env = await pod();
+    const { directory, storage, fetch } = env;
+    const family = await directory.create("Family", [bob]);
+    const team = await directory.create("Team", [mallory]);
+    const space = await storage.create(root, null, { name: "photos", kind: "container" });
+    const add = async (name: string) =>
+      (await storage.create(space.url, name, { name: `${name}.ttl`, contentType: "text/turtle" }))
+        .url;
+    const [album, second, photo, other] = [
+      await add("album"),
+      await add("second"),
+      await add("photo"),
+      await add("other"),
+    ] as [string, string, string, string];
+    const follow = (source: string, ...urls: string[]) =>
+      directory.extend(source, urls, { within: space.url });
+    const roles = async (url: string) =>
+      Object.fromEntries(
+        (await readGrants(url, { fetch, root, model: "wac" })).grants.flatMap((grant) =>
+          grant.agent.type === "group" ? [[grant.agent.id, grant.role]] : [],
+        ),
+      );
+    const records = async () => JSON.parse(await (await storage.read(settings)).text()).extended;
+    return { ...env, family, team, album, second, photo, other, follow, roles, records };
+  }
+  it("removes it from the chosen resources, and from all when the collection goes", async () => {
+    const { directory, storage, family, team, album, photo, other, follow, roles, records } =
+      await albums();
+    expect(await directory.retract(album)).toEqual({ removed: [], kept: [], failed: [] });
+    for (const group of [family, team]) await directory.share(group.id, album, "viewer");
+    await follow(album, photo, other);
+    // Added again (a retry): recorded once.
+    await follow(album, photo);
+    expect(await records()).toEqual({
+      [JSON.stringify([family.id, album])]: [photo, other],
+      [JSON.stringify([team.id, album])]: [photo, other],
+    });
+    const chosen = await directory.retract(album, { resource: (url) => url === photo });
+    expect(chosen.removed.map(({ url }) => url)).toEqual([photo, photo]);
+    expect(await roles(photo)).toEqual({});
+    expect(Object.keys(await roles(other))).toHaveLength(2);
+    // One group taken off the collection.
+    expect((await directory.retract(album, { group: team.id })).removed).toEqual([
+      { group: team.id, url: other },
+    ]);
+    expect(await roles(other)).toEqual({ [family.id]: "viewer" });
+    await storage.delete(album, { ifMatch: (await storage.head(album)).etag as string });
+    expect((await directory.retract(album)).removed).toEqual([{ group: family.id, url: other }]);
+    expect(await roles(other)).toEqual({});
+    expect(await records()).toEqual({});
+  });
+  it("leaves access the owner gave, before or after, or changed", async () => {
+    const { directory, family, album, photo, other, second, follow, roles } = await albums();
+    await directory.share(family.id, album, "viewer");
+    await directory.share(family.id, photo, "viewer");
+    await follow(album, photo, other, second);
+    await directory.share(family.id, other, "viewer");
+    await directory.share(family.id, second, "editor");
+    expect(await directory.retract(album)).toEqual({ removed: [], kept: [], failed: [] });
+    for (const url of [photo, other]) expect(await roles(url)).toEqual({ [family.id]: "viewer" });
+    expect(await roles(second)).toEqual({ [family.id]: "editor" });
+  });
+  it("keeps it while another collection the group can open holds the resource", async () => {
+    const { directory, storage, family, album, second, photo, other, follow, roles } =
+      await albums();
+    for (const url of [album, second]) await directory.share(family.id, url, "viewer");
+    await follow(album, photo, other);
+    await follow(second, photo, other);
+    const from = await directory.retract(album, {
+      // The app knows the second collection no longer lists `other`.
+      holds: (collection, url) => collection === second && url === photo,
+    });
+    expect(from).toEqual({
+      removed: [{ group: family.id, url: other }],
+      kept: [{ group: family.id, url: photo }],
+      failed: [],
+    });
+    expect(await roles(photo)).toEqual({ [family.id]: "viewer" });
+    await follow(album, photo);
+    // A collection that is gone holds nothing.
+    await storage.delete(second, { ifMatch: (await storage.head(second)).etag as string });
+    expect((await directory.retract(album)).removed).toEqual([{ group: family.id, url: photo }]);
+  });
+  it("leaves alone what the owner raised, and forgets resources that are gone", async () => {
+    const { directory, storage, fetch, family, album, photo, other, follow, roles, records } =
+      await albums();
+    await directory.share(family.id, album, "viewer");
+    await follow(album, photo, other);
+    await addGrant(
+      [photo],
+      { agent: { type: "group", id: family.id }, role: "editor", inherited: false, source: "" },
+      { fetch, root, model: "wac", webId: owner },
+    );
+    await storage.delete(other, { ifMatch: (await storage.head(other)).etag as string });
+    expect(await directory.retract(album)).toEqual({ removed: [], kept: [], failed: [] });
+    expect(await roles(photo)).toEqual({ [family.id]: "editor" });
+    expect(await records()).toEqual({});
+  });
+  it("reports what could not be changed and retries it next time", async () => {
+    const hooks: { beforePut?: (url: string) => Promise<void> } = {};
+    const { directory, storage, family, album, photo } = await (async () => {
+      const env = await pod(hooks);
+      const group = await env.directory.create("Family", [bob]);
+      const space = await env.storage.create(root, null, { name: "photos", kind: "container" });
+      const make = async (name: string) =>
+        (await env.storage.create(space.url, name, { name, contentType: "text/turtle" })).url;
+      const made = { family: group, album: await make("a.ttl"), photo: await make("p.ttl") };
+      await env.directory.share(group.id, made.album, "viewer");
+      await env.directory.extend(made.album, [made.photo], { within: space.url });
+      return { ...env, ...made };
+    })();
+    hooks.beforePut = async (url) => {
+      if (url.startsWith(photo)) throw new Error("offline");
+    };
+    expect(await directory.retract(album)).toEqual({
+      removed: [],
+      kept: [],
+      failed: [{ group: family.id, url: photo }],
+    });
+    delete hooks.beforePut;
+    expect((await directory.retract(album)).removed).toHaveLength(1);
+    expect(await storage.head(photo)).toBeTruthy();
+  });
+  it("drops a deleted group's records, and ignores records that name nothing", async () => {
+    const { directory, storage, family, team, album, photo, follow, records } = await albums();
+    for (const group of [family, team]) await directory.share(group.id, album, "viewer");
+    await follow(album, photo);
+    await directory.delete(await directory.grants(family.id));
+    expect(Object.keys(await records())).toEqual([JSON.stringify([team.id, album])]);
+    const read = await storage.read(settings);
+    const data = JSON.parse(await read.text());
+    data.extended = {
+      ...data.extended,
+      nonsense: [photo],
+      [JSON.stringify([team.id])]: [photo],
+      [JSON.stringify([1, album])]: [photo],
+      [JSON.stringify([team.id, `${root}photos/gone.ttl`])]: ["https://elsewhere.example/x"],
+    };
+    await storage.write(settings, JSON.stringify(data), {
+      contentType: "application/json",
+      ifMatch: read.etag as string,
+    });
+    expect((await directory.retract(album)).removed).toEqual([{ group: team.id, url: photo }]);
+    // Never a target outside this pod.
+    expect((await directory.retract(`${root}photos/gone.ttl`)).failed).toHaveLength(1);
+  });
+  it.each([
+    null,
+    "x",
+    { a: "b" },
+    { a: [1] },
+  ])("refuses unreadable records (%j)", async (extended) => {
+    const { directory, storage, family, album } = await albums();
+    await directory.share(family.id, album, "viewer");
+    const read = await storage.read(settings);
+    const data = { ...JSON.parse(await read.text()), extended };
+    await storage.write(settings, JSON.stringify(data), {
+      contentType: "application/json",
+      ifMatch: read.etag as string,
+    });
+    await expect(directory.retract(album)).rejects.toThrow("unreadable");
   });
 });
 
