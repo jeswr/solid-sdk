@@ -6,7 +6,7 @@ import { isomorphic } from "rdf-isomorphic";
 import { missingLabels } from "../lib/compose/planning";
 import { projectMoveData } from "../lib/detail/task-data";
 import { isIssuesProject } from "../lib/issues/model";
-import { ModelError, ProjectMembersSyncError } from "../lib/model/errors";
+import { ModelError, ProjectFolderError, ProjectMembersSyncError } from "../lib/model/errors";
 import type { TaskMove } from "../lib/model/move";
 import { DataFactory, isSharedTrackerUrl, NS, requireProjectFolder } from "../lib/model/rdf";
 import type { ProjectCreation, StoredProject, StoredTask, TaskStore } from "../lib/model/store";
@@ -326,7 +326,10 @@ export class TasksCache {
   }
   private async bootstrap() {
     try {
-      await this.store.bootstrapInbox();
+      await this.store.bootstrapInbox().catch((error: unknown) => {
+        // The Inbox is listed with the repair it needs; every other project still works.
+        if (!(error instanceof ProjectFolderError)) throw error;
+      });
       await this.refreshProjects();
       this.resumeArchives();
     } catch (error) {
@@ -369,6 +372,10 @@ export class TasksCache {
       });
     // A tracker opened from a link or an address is someone else's: it is listed, never owned.
     const opened = (this.store as { isOpenedTracker?: (url: string) => boolean }).isOpenedTracker;
+    // A project whose tracker names another task folder stays listed, so it can still be shared,
+    // repaired or deleted. Its tasks are not read, and `project()` refuses every other change.
+    for (const error of failures.values())
+      if (error instanceof ProjectFolderError) projects.push(error.project);
     const ownProjects = new Set(
       projects.map((project) => project.url).filter((url) => !opened?.call(this.store, url)),
     );
@@ -615,6 +622,31 @@ export class TasksCache {
     const project = this.baseline.projects.find((item) => item.url === url);
     if (!project) throw new ModelError(404, url);
     return project;
+  }
+  /** Archiving, promoting and deleting never use the folder a tracker names. */
+  private familyProject(url: string): StoredProject {
+    const failure = this.projectFailures.get(url);
+    if (!(failure instanceof ProjectFolderError)) return this.project(url);
+    return this.baseline.projects.find((item) => item.url === url) ?? failure.project;
+  }
+  /** Whether this project's task folder can be put back with `repairProject`. */
+  canRepairProject(url: string): boolean {
+    return this.isOwnProject(url) && this.store.canRepairProjectFolder(url);
+  }
+  /** Point a project back at its own task folder, then load its tasks from there. */
+  repairProject(project: StoredProject): Promise<StoredProject | undefined> {
+    return this.mutate(
+      (state) => state,
+      async () => {
+        const result = await this.store.repairProjectFolder(project.url);
+        await this.refreshProjects();
+        return { result, commit: (state) => state };
+      },
+      () => {
+        void this.repairProject(project);
+      },
+      [project.url],
+    );
   }
   private task(projectUrl: string, url: string): StoredTask {
     const task = this.baseline.tasks[projectUrl]?.items.find((item) => item.url === url);
@@ -2318,7 +2350,10 @@ export class TasksCache {
   private nestingTree(state: TasksSnapshot) {
     return projectHierarchy(
       state.projects.filter((project) => project.url !== this.inboxUrl),
-      [...this.projectFailures.keys()],
+      // A changed task folder leaves the tracker, and so its parent link, readable.
+      [...this.projectFailures]
+        .filter(([, error]) => !(error instanceof ProjectFolderError))
+        .map(([url]) => url),
     );
   }
   setProjectParent(project: StoredProject, parentUrl: string | undefined) {
@@ -2505,10 +2540,11 @@ export class TasksCache {
     const refreshFamily = async () => {
       await this.refreshProjects(true, collection);
       for (const [url, error] of this.projectFailures)
-        if (new URL("./", url).href === collection) throw error;
+        if (new URL("./", url).href === collection && !(error instanceof ProjectFolderError))
+          throw error;
     };
     const confirmation = (): ProjectFamilyConfirmation => ({
-      project: this.project(project.url),
+      project: this.familyProject(project.url),
       kind,
       children,
       projects: plan.map((node) => node.project),
@@ -2541,7 +2577,7 @@ export class TasksCache {
           // Re-read every parent link in this collection, fail closed on incomplete reads,
           // and compare only the portion not already settled by us.
           await refreshFamily();
-          const root = this.project(project.url);
+          const root = this.familyProject(project.url);
           plan = planFor(this.baseline);
           if (scopeChanged())
             return {
@@ -2550,7 +2586,7 @@ export class TasksCache {
             };
           const confirmed: StoredProject[] = [];
           for (const item of [...plan.map((node) => node.project), root]) {
-            const current = this.project(item.url);
+            const current = this.familyProject(item.url);
             if (item.url !== project.url && children === "promote") {
               confirmed.push(
                 await this.store.updateProject(current, (tracker) => {

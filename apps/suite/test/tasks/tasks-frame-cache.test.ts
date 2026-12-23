@@ -1,6 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 import { describe, expect, it, vi } from "vitest";
-import { ModelError } from "../../src/apps/tasks/lib/model/errors";
+import { ModelError, ProjectFolderError } from "../../src/apps/tasks/lib/model/errors";
 import { NS, node, serialize } from "../../src/apps/tasks/lib/model/rdf";
 import { frameCache } from "./tasks-frame-fixtures";
 
@@ -8,7 +8,7 @@ describe("Tasks refresh isolation and project creation retry", () => {
   it.each([
     "tracker",
     "projects",
-  ])("reloads a changed stateStore after a %s notification", async (notification) => {
+  ])("stops showing tasks when the task folder changes after a %s notification, until it is repaired", async (notification) => {
     const { cache, store, pod, inbox } = await frameCache();
     await cache.createTask(inbox, { title: "Old container" });
     const container = `${store.projects}replacement/`;
@@ -16,13 +16,18 @@ describe("Tasks refresh isolation and project creation retry", () => {
     const refreshed = await store.updateProject(inbox, (tracker) => {
       tracker.stateStore = container;
     });
-    await store.createTask(refreshed, { title: "New container", state: "open" }, "new");
+    pod.requests.length = 0;
     await cache.invalidate(notification === "tracker" ? inbox.url : store.projects);
     expect(cache.getSnapshot().projects[0]?.tracker.stateStore).toBe(container);
-    expect(cache.getSnapshot().views.map((task) => task.title)).toEqual(["New container"]);
-    // A callback holding the previous tracker must also resolve its current container.
+    expect(cache.getSnapshot().views).toEqual([]);
+    // A callback holding the previous tracker must also see the change.
     await cache.loadTasks(inbox, true);
-    expect(cache.getSnapshot().views.map((task) => task.title)).toEqual(["New container"]);
+    expect(cache.getSnapshot().views).toEqual([]);
+    expect(cache.getSnapshot().tasks[inbox.url]?.error).toBeInstanceOf(ProjectFolderError);
+    expect(pod.requests.some((request) => request.url.startsWith(container))).toBe(false);
+    await cache.repairProject(refreshed);
+    await cache.loadTasks(inbox, true);
+    expect(cache.getSnapshot().views.map((task) => task.title)).toEqual(["Old container"]);
   });
 
   it.each([
@@ -43,19 +48,16 @@ describe("Tasks refresh isolation and project creation retry", () => {
     const reading = cache.loadTasks(inbox, true);
     const container = `${store.projects}replacement/`;
     await pod.emptyContainer(container);
-    const refreshed = await store.updateProject(inbox, (tracker) => {
+    await store.updateProject(inbox, (tracker) => {
       tracker.stateStore = container;
     });
-    await store.createTask(refreshed, { title: "New container", state: "open" }, "new");
     await cache.refreshProjects();
     expect(cache.getSnapshot().views).toEqual([]);
     if (outcome === "success") resolve([task]);
     else reject(new ModelError(403, inbox.tracker.stateStore as string));
     await reading;
-    await vi.waitFor(() =>
-      expect(cache.getSnapshot().views.map((task) => task.title)).toEqual(["New container"]),
-    );
-    expect(cache.getSnapshot().tasks[inbox.url]?.status).toBe("ready");
+    expect(cache.getSnapshot().views).toEqual([]);
+    expect(cache.getSnapshot().tasks[inbox.url]?.error).toBeInstanceOf(ProjectFolderError);
   });
 
   it.each([

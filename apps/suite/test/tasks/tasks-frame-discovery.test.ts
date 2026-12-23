@@ -31,11 +31,12 @@ describe("registered project container isolation", () => {
       const project = createTracker(
         url,
         index === 0 ? "Recovered" : "Healthy",
-        container,
+        `${container}project/`,
         [webId],
         now,
       );
       pod.seed(url, await serialize(project.dataset));
+      await pod.emptyContainer(`${container}project/`);
     }
     // Non-Turtle members of a registered container are not project candidates.
     pod.seed(`${containers[1]}notes.txt`, "not a tracker");

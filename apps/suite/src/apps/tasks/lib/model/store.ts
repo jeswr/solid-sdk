@@ -3,8 +3,10 @@
 import { Authorization } from "@solid/object";
 import { isDirectChild } from "../../../docs/lib/model/layout";
 import { projectMoveData } from "../detail/task-data";
+import { inside } from "../issues/discovery";
+import { isIssuesProject } from "../issues/model";
 import { TaskCommentStore } from "./comments";
-import { InboxAclRecoveryError, ModelError } from "./errors";
+import { InboxAclRecoveryError, ModelError, ProjectFolderError } from "./errors";
 import { RdfIO, type Resource, requireEtag } from "./io";
 import { TaskMove } from "./move";
 import {
@@ -12,6 +14,7 @@ import {
   documentUrl,
   NS,
   node,
+  projectFolder,
   requireProjectFolder,
   requireTitle,
   Store,
@@ -67,6 +70,7 @@ export interface StoreOptions {
 /** Hook-free port of Pod Manager's one-resource-per-item productivity store. */
 export class TaskStore {
   comments(project: StoredProject, task: StoredTask): TaskCommentStore {
+    this.taskFolder(project);
     return new TaskCommentStore(project, task, this.options.webId, this.options.fetch);
   }
   readonly projects: string;
@@ -87,11 +91,62 @@ export class TaskStore {
     this.now = options.now ?? (() => new Date());
     this.uuid = options.uuid ?? (() => crypto.randomUUID());
   }
-  async readProject(url: string): Promise<StoredProject> {
+  /**
+   * The folder this project's tasks live in. A tracker can be written by everyone who may edit
+   * the project, so its `wf:stateStore` is only ever accepted when it is the folder named after
+   * the tracker. An Issues container must be a strict child of its tracker's own directory, away
+   * from Tasks data.
+   */
+  protected taskFolder(project: StoredProject): string {
+    const container = project.tracker.stateStore;
+    if (!isIssuesProject(project)) {
+      try {
+        return requireProjectFolder(project.url, container);
+      } catch (cause) {
+        throw new ProjectFolderError(project, cause);
+      }
+    }
+    const directory = new URL("./", project.url).href;
+    if (
+      !container?.endsWith("/") ||
+      container === directory ||
+      !inside(container, directory) ||
+      inside(container, this.projects) ||
+      inside(this.projects, container)
+    )
+      throw new ModelError(400, container ?? project.url);
+    return container;
+  }
+  private async trackerAt(url: string): Promise<StoredProject> {
     const resource = await this.io.read(documentUrl(url));
     const tracker = new TaskTracker(`${resource.url}#this`, resource.dataset, DataFactory);
     if (!tracker.isTracker) throw new TypeError("Expected a wf:Tracker.");
     return { ...resource, tracker };
+  }
+  /** Fails with `ProjectFolderError`, which carries the project, when its task folder is not its own. */
+  async readProject(url: string): Promise<StoredProject> {
+    const project = await this.trackerAt(url);
+    // Issues trackers may have no `wf:stateStore`; IssuesTaskStore resolves and checks theirs.
+    if (!isIssuesProject(project)) this.taskFolder(project);
+    return project;
+  }
+  /** Whether `repairProjectFolder` applies: only the app's own projects folder fixes the location. */
+  canRepairProjectFolder(url: string): boolean {
+    try {
+      requireProjectFolder(url, projectFolder(url), this.projects);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  /** Point the tracker back at its own task folder, over the revision just read. */
+  async repairProjectFolder(url: string): Promise<StoredProject> {
+    const folder = requireProjectFolder(url, projectFolder(url), this.projects);
+    const project = await this.trackerAt(url);
+    if (project.tracker.stateStore === folder) return project;
+    return this.updateProject(project, (tracker) => {
+      tracker.stateStore = folder;
+    });
   }
   async listProjects(
     onError?: (url: string, error: unknown) => void,
@@ -125,10 +180,14 @@ export class TaskStore {
         const resource = strict ? await this.io.read(url) : await this.readListedResource(url);
         if (!resource) continue;
         const tracker = new TaskTracker(`${resource.url}#this`, resource.dataset, DataFactory);
-        if (tracker.isTracker) projects.push({ ...resource, tracker });
+        if (!tracker.isTracker) continue;
+        const project = { ...resource, tracker };
+        if (!isIssuesProject(project)) this.taskFolder(project);
+        projects.push(project);
       } catch (error) {
-        if (!onError) throw error;
-        onError(url, error);
+        if (onError) onError(url, error);
+        // One project that needs repair must not stop work in the others.
+        else if (strict || !(error instanceof ProjectFolderError)) throw error;
       }
     }
     return projects.sort((a, b) => (a.tracker.position ?? 0) - (b.tracker.position ?? 0));
@@ -174,8 +233,7 @@ export class TaskStore {
             continue;
           }
           const project = await this.readProject(url);
-          const stateStore = project.tracker.stateStore;
-          if (!stateStore) throw new TypeError("Inbox has no stateStore.");
+          const stateStore = this.taskFolder(project);
           await this.protectTasks(stateStore);
           // The tracker coordinates adoption and cleanup; existing LDP containers
           // cannot be replaced with PUT on Community Solid Server.
@@ -330,7 +388,8 @@ export class TaskStore {
     const tracker = new TaskTracker(marker.value, resource.dataset, DataFactory);
     const resources = [...marker.iris(cleanupResources)].map((url) => {
       // A malformed marker must never authorize deleting an unrelated resource.
-      if (url !== tracker.stateStore) throw new ModelError(412, resource.url, resource.etag);
+      if (url !== projectFolder(resource.url) || url !== tracker.stateStore)
+        throw new ModelError(412, resource.url, resource.etag);
       return { url, etag: requireEtag(node(url, resource.dataset).text(cleanupEtag) ?? null) };
     });
     const cleanup = { resource, resources, title, inbox };
@@ -463,8 +522,7 @@ export class TaskStore {
     /** Capture the exact payload before a possibly ambiguous write, for ownership checks. */
     onReserved?: (resource: Resource) => void,
   ): Promise<StoredTask> {
-    const container = project.tracker.stateStore;
-    if (!container?.endsWith("/")) throw new TypeError("Expected a stateStore container.");
+    const container = this.taskFolder(project);
     if (!/^[a-zA-Z0-9-]+$/.test(id)) throw new TypeError("Invalid task identifier.");
     const url = `${container}${id}.ttl`;
     const now = this.now();
@@ -496,8 +554,8 @@ export class TaskStore {
     target: StoredProject,
     id = this.uuid(),
   ): TaskMove {
-    const container = target.tracker.stateStore;
-    if (!container?.endsWith("/")) throw new TypeError("Expected a stateStore container.");
+    this.taskFolder(source);
+    const container = this.taskFolder(target);
     if (!/^[a-zA-Z0-9-]+$/.test(id)) throw new TypeError("Invalid task identifier.");
     const url = `${container}${id}.ttl`;
     const now = this.now();
@@ -576,18 +634,22 @@ export class TaskStore {
   }
   /** Each resource keeps its own read validator; a conflict stops further removal. */
   async deleteSection(project: StoredProject, id: string): Promise<StoredProject> {
+    const folder = this.taskFolder(project);
     if (!project.tracker.sections.some((section) => section.id === id))
       throw new TypeError("Unknown section.");
-    for (const item of await this.listTasks(project.tracker.stateStore as string)) {
+    for (const item of await this.listTasks(folder)) {
       if (item.task.types.has(id)) {
         await this.updateTask(item, (task) => task.types.delete(id));
       }
     }
     return this.updateProject(project, (tracker) => tracker.removeSection(id));
   }
-  /** Reserve the tracker before removing anything; the persisted marker permits recovery after a restart. */
+  /**
+   * Reserve the tracker before removing anything; the persisted marker permits recovery after a
+   * restart. Only the project's own folder is removed, whatever folder its tracker names.
+   */
   async deleteProject(project: StoredProject): Promise<void> {
-    const container = requireProjectFolder(project.url, project.tracker.stateStore, this.projects);
+    const container = requireProjectFolder(project.url, projectFolder(project.url), this.projects);
     const current = await this.io.optional(project.url);
     if (!current) {
       await this.removeAcl(container);
@@ -597,9 +659,6 @@ export class TaskStore {
     const pending = node(project.tracker.id, current.dataset).text(deletionState) === "pending";
     if (!pending && current.etag !== project.etag)
       throw new ModelError(412, project.url, current.etag);
-    const tracker = new TaskTracker(project.tracker.id, current.dataset, DataFactory);
-    if (tracker.stateStore !== container) throw new ModelError(412, project.url, current.etag);
-    requireProjectFolder(project.url, tracker.stateStore, this.projects);
     const dataset = new Store([...current.dataset]);
     const marker = node(project.tracker.id, dataset);
     marker.setText(deletionState, "pending");
