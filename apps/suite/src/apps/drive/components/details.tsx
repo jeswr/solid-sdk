@@ -7,29 +7,55 @@
  * "Show technical details", its content type and address.
  */
 
-import { Button, IconButton } from "@jeswr/suite-ui";
+import { Avatar, AvatarFallback, Button, IconButton } from "@jeswr/suite-ui";
 import { OnlineGate } from "@jeswr/suite-ui/sync";
 import { Copy, X } from "lucide-react";
 import Link from "next/link";
 import { type MouseEventHandler, useId, useState } from "react";
+import { useDisplayNames } from "@/lib/profile/use-display-names";
 import { encodeRef } from "@/lib/refs";
 import { useOnline } from "@/shell/lib/use-online";
 import { useDisplayPreferences } from "@/shell/settings/display";
 import { type DriveItem, parentOf } from "../lib/client/client";
+import { isOwnStorage } from "../lib/client/ownership";
+import { isWorkbookLike } from "../lib/client/workbook";
 import { formatFileSize } from "../lib/files";
 import { breadcrumbs } from "../lib/files/breadcrumbs";
-import { formatModified, formatSize, friendlyType } from "../lib/view/view";
-import { useAccessLabel } from "../state/access";
+import type { SharingRole } from "../lib/sharing/types";
+import { formatModified, formatSize, friendlyType, initials } from "../lib/view/view";
+import { useItemAccess } from "../state/access";
 import { useDrive } from "../state/drive-context";
+import { type FolderContents, useFolderContents } from "../state/folder-contents";
 import { useItemOwner } from "../state/ownership";
 import { useLiveItems } from "../state/resource";
-import { useDriveUi } from "../state/ui";
+import { useDriveRules } from "../state/rules";
+import { useDriveActions, useDriveUi } from "../state/ui";
 import { ItemIcon } from "./item-icon";
 import { ProtectionBanner } from "./protection-banner";
 import { VersionHistory } from "./version-history";
 
+const ROLE_LABELS: Record<SharingRole, string> = {
+  owner: "Owner",
+  editor: "Editor",
+  commenter: "Commenter",
+  viewer: "Viewer",
+};
+/** People named before "and N more"; Share lists everyone. */
+const PEOPLE_SHOWN = 6;
+
+const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
+function contentsLabel({ files, folders, partial }: FolderContents): string {
+  if (files === 0 && folders === 0) return "Empty";
+  const label = [
+    ...(files > 0 ? [count(files, "file", "files")] : []),
+    ...(folders > 0 ? [count(folders, "folder", "folders")] : []),
+  ].join(", ");
+  return partial ? `More than ${label}` : label;
+}
+
 function Location({ url }: { url: string }) {
-  const { driveRoot } = useDrive();
+  const { driveRoot, session } = useDrive();
   const { mayLeavePreview } = useDriveUi();
   const guardNavigation: MouseEventHandler<HTMLAnchorElement> = (event) => {
     if (!mayLeavePreview()) event.preventDefault();
@@ -37,15 +63,21 @@ function Location({ url }: { url: string }) {
   const parent = parentOf(url);
   if (!parent || !driveRoot) return <>—</>;
   let trail: { label: string; url: string }[] = [];
+  let top = { label: "My Drive", href: "/drive/my" };
   try {
     trail = breadcrumbs(parent, driveRoot);
   } catch {
-    return <>{parent}</>;
+    try {
+      trail = breadcrumbs(parent, session.storageUrl);
+      top = { label: "All files", href: `/drive/f/${encodeRef(session.storageUrl)}` };
+    } catch {
+      return <>{parent}</>;
+    }
   }
   return (
     <span className="drv-details-location">
-      <Link href="/drive/my" onClick={guardNavigation}>
-        My Drive
+      <Link href={top.href} onClick={guardNavigation}>
+        {top.label}
       </Link>
       {trail.map((segment) => (
         <span key={segment.url}>
@@ -69,7 +101,9 @@ export function DetailsPane({
   /** Pixels the fixed upload/download docks cover at the bottom of the viewport. */
   clearance?: number;
 }) {
-  const { detailsItems: selectedItems, openDialog } = useDriveUi();
+  const { detailsItems: selectedItems } = useDriveUi();
+  const { share } = useDriveActions();
+  const rules = useDriveRules();
   const detailsItems = useLiveItems(items ?? selectedItems);
   const accessId = useId();
   const factsId = useId();
@@ -80,7 +114,21 @@ export function DetailsPane({
   const online = useOnline();
   const item = detailsItems[0];
   const owner = useItemOwner(detailsItems.length === 1 ? item?.url : undefined);
-  const access = useAccessLabel(detailsItems.length === 1 ? detailsItems[0]?.url : undefined);
+  const { session } = useDrive();
+  const access = useItemAccess(detailsItems.length === 1 ? item?.url : undefined);
+  const people = access.people.slice(0, PEOPLE_SHOWN);
+  const personName = useDisplayNames(
+    people.map((person) => person.webId),
+    session,
+  );
+  const contents = useFolderContents(
+    detailsItems.length === 1 &&
+      item?.kind === "folder" &&
+      !isWorkbookLike(item) &&
+      isOwnStorage(item.url, session.storageUrl)
+      ? item.url
+      : undefined,
+  );
   // Room to scroll the pane's last controls above the docks instead of under them.
   const style = clearance
     ? { paddingBlockEnd: `calc(var(--space-4) + ${clearance}px)` }
@@ -127,13 +175,33 @@ export function DetailsPane({
       <section aria-labelledby={accessId}>
         <h3 id={accessId}>Who has access</h3>
         <p className="drv-access-line" role="status" aria-live="polite">
-          {access}
+          {access.label}
         </p>
-        <OnlineGate online={online}>
-          <Button variant="outline" size="sm" onClick={() => openDialog({ kind: "share", item })}>
-            Share
-          </Button>
-        </OnlineGate>
+        {people.length > 0 ? (
+          <ul className="drv-access-people" aria-label="People with access">
+            {people.map((person) => (
+              <li key={person.webId}>
+                <Avatar size="sm" aria-hidden="true">
+                  <AvatarFallback>{initials(personName(person.webId))}</AvatarFallback>
+                </Avatar>
+                <span title={person.webId}>{personName(person.webId)}</span>
+                <span className="drv-access-role">{ROLE_LABELS[person.role]}</span>
+              </li>
+            ))}
+            {access.people.length > people.length ? (
+              <li className="drv-access-role">and {access.people.length - people.length} more</li>
+            ) : null}
+          </ul>
+        ) : null}
+        {rules.canShare(item) ? (
+          <OnlineGate online={online}>
+            <Button variant="outline" size="sm" onClick={() => share(item)}>
+              Share
+            </Button>
+          </OnlineGate>
+        ) : (
+          <p className="drv-access-line">{rules.whyNotShare(item)}</p>
+        )}
       </section>
       <section aria-labelledby={factsId}>
         <h3 id={factsId}>Details</h3>
@@ -147,6 +215,23 @@ export function DetailsPane({
               <dt>Size</dt>
               <dd>{formatSize(item)}</dd>
             </div>
+          ) : null}
+          {contents ? (
+            <>
+              <div>
+                <dt>Contains</dt>
+                <dd>{contentsLabel(contents)}</dd>
+              </div>
+              {contents.files > 0 ? (
+                <div>
+                  <dt>Size</dt>
+                  <dd>
+                    {contents.partial ? "More than " : ""}
+                    {formatFileSize(Math.round(contents.bytes))}
+                  </dd>
+                </div>
+              ) : null}
+            </>
           ) : null}
           <div>
             <dt>Location</dt>

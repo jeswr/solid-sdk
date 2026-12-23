@@ -4,7 +4,12 @@ import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { MusicQueueError } from "../src/apps/music/lib/queue/errors";
 import type { PlayQueue, QueueAction } from "../src/apps/music/lib/queue/queue";
-import { createPlayQueue, reducePlayQueue } from "../src/apps/music/lib/queue/queue";
+import {
+  atQueueEnd,
+  createPlayQueue,
+  reducePlayQueue,
+  withoutEntries,
+} from "../src/apps/music/lib/queue/queue";
 
 const tracks = ["a", "b", "c", "d", "e"].map((id) => ({
   id,
@@ -130,6 +135,39 @@ describe("navigation and repeat", () => {
         .currentId,
     ).toBe("e");
   });
+});
+
+// Comparing every entry with every other took 19 seconds here, with the page frozen.
+it("handles a whole library of songs at once", () => {
+  const many = Array.from({ length: 10_000 }, (_, i) => ({ id: `entry-${i}` }));
+  const started = performance.now();
+  let queue: PlayQueue = createPlayQueue(many);
+  queue = reducePlayQueue(queue, { type: "shuffle", enabled: true, seed: 9 });
+  for (let i = 0; i < 10; i++) queue = reducePlayQueue(queue, { type: "skip" });
+  queue = reducePlayQueue(queue, {
+    type: "add-to-end",
+    entries: many.map(({ id }) => ({ id: `more-${id}` })),
+  });
+  queue = reducePlayQueue(queue, { type: "shuffle", enabled: false, seed: 0 });
+  expect(performance.now() - started).toBeLessThan(1_500);
+  expect(ids(queue).slice(0, 3)).toEqual(["entry-0", "entry-1", "entry-2"]);
+});
+
+it("knows when nothing follows", () => {
+  const last = { ...initial(), currentId: "e" };
+  expect(atQueueEnd(initial())).toBe(false);
+  expect(atQueueEnd(last)).toBe(true);
+  expect(atQueueEnd({ ...last, repeat: "one" })).toBe(true);
+  expect(atQueueEnd({ ...last, repeat: "all" })).toBe(false);
+});
+
+it("takes several entries out and settles on the next one left", () => {
+  const without = (currentId: string, ...gone: string[]) =>
+    withoutEntries({ ...initial(), currentId }, new Set(gone)).currentId;
+  expect(without("b", "b", "c")).toBe("d");
+  expect(without("d", "d", "e")).toBe("c");
+  expect(without("a", "d", "e")).toBe("a");
+  expect(without("a", "a", "b", "c", "d", "e")).toBeNull();
 });
 
 describe("seeded Fisher-Yates shuffle", () => {

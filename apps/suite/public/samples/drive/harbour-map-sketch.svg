@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 600" font-family="Helvetica, Arial, sans-serif"><title>Harbour map sketch</title>
+<rect width="960" height="600" fill="#f3ead7"/>
+<path d="M0 490C240 350 300 230 520 240s250-120 440-150v510H0z" fill="#cfe6ec"/>
+<g fill="none" stroke="#b7d6de" stroke-width="3"><path d="M90 540q40-18 80 0t80 0"/><path d="M620 470q40-18 80 0t80 0"/><path d="M420 520q30-14 60 0t60 0"/><path d="M760 330q30-14 60 0t60 0"/></g>
+<g stroke="#fff" stroke-width="22" stroke-linecap="round"><path d="M40 250 430 30"/><path d="M280 170 880 20"/><path d="M190 10 330 250"/></g>
+<g fill="#e3d3b4"><rect x="70" y="60" width="90" height="60" rx="6"/><rect x="250" y="40" width="70" height="46" rx="6"/><rect x="420" y="120" width="110" height="60" rx="6"/><rect x="600" y="110" width="80" height="50" rx="6"/><rect x="60" y="300" width="80" height="60" rx="6"/></g>
+<g fill="#7fa66f"><circle cx="370" cy="100" r="16"/><circle cx="392" cy="116" r="12"/><circle cx="740" cy="84" r="16"/><circle cx="190" cy="330" r="18"/><circle cx="214" cy="346" r="12"/></g>
+<g fill="#b8a583"><path d="m400 262 18-12 110 170-18 12z"/><path d="m640 230 20-10 90 190-20 10z"/></g>
+<path d="M530 430c60 120 220 90 400-60" fill="none" stroke="#0b6175" stroke-width="4" stroke-dasharray="14 10"/>
+<path d="m690 508 46-6-8 18h-30z" fill="#0b6175"/><path d="M710 500v-34l22 30z" fill="#fff"/>
+<g fill="#e2694b"><circle cx="300" cy="215" r="20"/><circle cx="500" cy="395" r="20"/><circle cx="600" cy="200" r="20"/><circle cx="738" cy="392" r="20"/><circle cx="880" cy="120" r="20"/></g>
+<g fill="#fff" font-size="20" font-weight="700" text-anchor="middle"><text x="300" y="222">1</text><text x="500" y="402">2</text><text x="600" y="207">3</text><text x="738" y="399">4</text><text x="880" y="127">5</text></g>
+<g fill="#16212b" font-size="19"><text x="330" y="205">Harbour office</text><text x="380" y="450">West pier</text><text x="630" y="190">Fish market</text><text x="765" y="420">East pier</text><text x="800" y="170">Lighthouse</text></g>
+<text x="34" y="566" fill="#0b6175" font-size="30" font-weight="700">Harbour Map, sketch 3</text>
+</svg>

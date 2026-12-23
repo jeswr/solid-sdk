@@ -4,6 +4,8 @@ import { Button, EmptyState } from "@jeswr/suite-ui";
 import { FileUp, History, LockKeyhole } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useId, useRef, useState } from "react";
+import { formatDay } from "@/lib/dates";
+import { AppHeading } from "@/shell/app-frame";
 import {
   planScrobbleImport,
   readScrobbleFiles,
@@ -11,18 +13,13 @@ import {
   saveErrorMessage,
   scrobbleErrorMessage,
 } from "../lib/data/scrobbles";
+import { localDay } from "../lib/words";
 import { useMusic } from "../state/music-context";
 import { MusicSurface } from "./music-states";
 
 const count = (value: number, noun: string) =>
-  `${value.toLocaleString("en")} ${noun}${value === 1 ? "" : "s"}`;
-const day = (date: Date) =>
-  date.toLocaleDateString("en-GB", {
-    day: "numeric",
-    month: "short",
-    year: "numeric",
-    timeZone: "UTC",
-  });
+  `${value.toLocaleString()} ${noun}${value === 1 ? "" : "s"}`;
+const day = (date: Date) => formatDay(localDay(date));
 /** Let the browser paint the busy state before synchronous parsing starts. */
 const nextFrame = () =>
   new Promise<void>((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0)));
@@ -174,16 +171,16 @@ function Importer() {
           <dl>
             <div>
               <dt>Songs in your library</dt>
-              <dd>{phase.plan.matched.toLocaleString("en")}</dd>
+              <dd>{phase.plan.matched.toLocaleString()}</dd>
             </div>
             <div>
               <dt>Kept by name</dt>
-              <dd>{phase.plan.unmatched.toLocaleString("en")}</dd>
+              <dd>{phase.plan.unmatched.toLocaleString()}</dd>
             </div>
             {phase.plan.skipped.length > 0 && (
               <div>
                 <dt>Rows skipped</dt>
-                <dd>{phase.plan.skipped.length.toLocaleString("en")}</dd>
+                <dd>{phase.plan.skipped.length.toLocaleString()}</dd>
               </div>
             )}
           </dl>
@@ -274,8 +271,7 @@ export function ScrobbleImport() {
     <>
       <header className="mus-page-header">
         <div>
-          <p className="mus-eyebrow">Your library</p>
-          <h1 tabIndex={-1}>Import listening history</h1>
+          <AppHeading tabIndex={-1}>Import listening history</AppHeading>
         </div>
       </header>
       <MusicSurface area="all" hasData={!!music.snapshot && !music.snapshot.libraryError}>

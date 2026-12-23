@@ -12,15 +12,22 @@
 
 import { Button, IconButton, toast } from "@jeswr/suite-ui";
 import { Info } from "lucide-react";
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { AppFrame, AppHeading } from "@/shell/app-frame";
 import { AppSession } from "@/shell/app-session";
 import { useCreateIntent } from "@/shell/create-intent";
 import { useOnline } from "@/shell/lib/use-online";
-import { measureUsage, purgeExpired, trashFolderOf } from "../lib/operations/operations";
+import {
+  purgeExpired,
+  surveyTree,
+  type TreeSurvey,
+  trashFolderOf,
+} from "../lib/operations/operations";
 import { DriveFocusBoundary } from "../state/app-focus";
 import { DriveProvider, DriveRootDiscoveryError, useDrive } from "../state/drive-context";
+import { PHONE, useMedia } from "../state/media";
 import { claimPurge } from "../state/purge-marker";
+import { DriveSurvey } from "../state/survey";
 import { DriveUiProvider, errorMessage, reportFailure, useDriveUi } from "../state/ui";
 import { dropHistory } from "../state/versions";
 import { DetailsPane } from "./details";
@@ -65,13 +72,15 @@ function useDocksClearance() {
 function DriveChrome({ children }: { children: ReactNode }) {
   const { session, client, driveRoot, rootError, retryRoot, changes, invalidate } = useDrive();
   const ui = useDriveUi();
-  const [usage, setUsage] = useState<number>();
+  const [survey, setSurvey] = useState<TreeSurvey>();
   const [usageFailed, setUsageFailed] = useState(false);
+  const surveyed = useMemo(() => ({ survey, failed: usageFailed }), [survey, usageFailed]);
   const [usageAttempt, setUsageAttempt] = useState(0);
   const [newOpen, setNewOpen] = useState(false);
   const { setDetailsOpen, requestUpload, openDialog, currentFolder } = ui;
   const [docksClearance, docksRef] = useDocksClearance();
   const online = useOnline();
+  const phone = useMedia(PHONE);
 
   // Once per session: purge trash older than 30 days (04-drive §4.9).
   useEffect(() => {
@@ -106,10 +115,10 @@ function DriveChrome({ children }: { children: ReactNode }) {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const measure = () => {
       const request = ++generation;
-      void measureUsage(client, driveRoot).then(
-        (bytes) => {
+      void surveyTree(client, driveRoot).then(
+        (found) => {
           if (!live || request !== generation) return;
-          setUsage(bytes);
+          setSurvey(found);
           setUsageFailed(false);
         },
         () => {
@@ -123,7 +132,7 @@ function DriveChrome({ children }: { children: ReactNode }) {
       clearTimeout(timer);
       timer = setTimeout(measure, 200);
     });
-    setUsage(undefined);
+    setSurvey(undefined);
     setUsageFailed(false);
     measure();
     return () => {
@@ -179,7 +188,8 @@ function DriveChrome({ children }: { children: ReactNode }) {
       app="drive"
       sidebar={
         <DriveSidebar
-          usage={usage}
+          usage={survey?.bytes}
+          usagePartial={survey?.partial === true}
           usageFailed={usageFailed}
           onRetryUsage={() => setUsageAttempt((attempt) => attempt + 1)}
           newMenuOpen={newOpen}
@@ -188,14 +198,17 @@ function DriveChrome({ children }: { children: ReactNode }) {
       }
       search={{ placeholder: "Search in Drive", action: "/drive/search", scopeLabel: "in Drive" }}
       actions={
-        <IconButton
-          label={ui.detailsOpen ? "Hide details" : "Show details"}
-          variant="ghost"
-          aria-pressed={ui.detailsOpen}
-          onClick={() => setDetailsOpen((open) => !open)}
-        >
-          <Info aria-hidden="true" size={20} />
-        </IconButton>
+        // A phone's app bar would give this a row of its own; there it sits beside the heading.
+        phone ? undefined : (
+          <IconButton
+            label={ui.detailsOpen ? "Hide details" : "Show details"}
+            variant="ghost"
+            aria-pressed={ui.detailsOpen}
+            onClick={() => setDetailsOpen((open) => !open)}
+          >
+            <Info aria-hidden="true" size={20} />
+          </IconButton>
+        )
       }
       details={
         ui.detailsOpen ? (
@@ -218,7 +231,7 @@ function DriveChrome({ children }: { children: ReactNode }) {
           <OfflineItems scope={session} />
         </div>
       ) : (
-        children
+        <DriveSurvey value={surveyed}>{children}</DriveSurvey>
       )}
       <div className="drv-fab-slot">
         <NewMenu fab />

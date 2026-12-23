@@ -1,10 +1,12 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import { createPodScopedFetch } from "@jeswr/guarded-fetch";
 import { ImageOff } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { usePhotos } from "../state/photos-context";
+import { mediaCache } from "../lib/browser/media-cache";
+import { useMediaSource } from "./media-source";
 
 /**
  * Videos larger than this are not buffered for playback unless the person asks (sst-cs81 F5):
@@ -35,8 +37,46 @@ async function readCapped(response: Response, limit: number | undefined) {
   return new Blob(chunks, { type });
 }
 
-export function usePhotoUrl(url: string | undefined, media: "image" | "video" = "image") {
-  const { session } = usePhotos();
+interface LoadedPhoto {
+  url?: string;
+  size?: number;
+  /** The file's own EXIF orientation, already applied by the browser. */
+  orientation?: number;
+  error?: boolean;
+}
+/** A picture from the pod, shown at once when it was already downloaded in this visit. */
+export function usePhotoUrl(url: string | undefined) {
+  const source = useMediaSource();
+  const cache = mediaCache(source);
+  const [state, setState] = useState<LoadedPhoto & { key: string }>();
+  const [attempt, setAttempt] = useState(0);
+  const key = `${attempt}:${url}`;
+  useEffect(() => {
+    // Model values are already http(s)-only; never fetch anything else for an <img>.
+    if (!url || !/^https?:\/\//i.test(url)) return;
+    let live = true;
+    const use = cache.use(url);
+    use.ready.then(
+      ({ src, ...loaded }) => live && setState({ key, url: src, ...loaded }),
+      () => live && setState({ key, error: true }),
+    );
+    return () => {
+      live = false;
+      use.release();
+    };
+  }, [url, cache, key]);
+  const ready = url ? cache.peek(url) : undefined;
+  const loaded: LoadedPhoto =
+    state?.key === key
+      ? state
+      : ready
+        ? { url: ready.src, size: ready.size, orientation: ready.orientation }
+        : {};
+  return { ...loaded, retry: () => setAttempt((value) => value + 1) };
+}
+/** A video from the pod. It is read whole, so it is kept only while it is on the screen. */
+export function useVideoUrl(url: string | undefined) {
+  const source = useMediaSource();
   const [state, setState] = useState<{
     key: string;
     url?: string;
@@ -47,15 +87,15 @@ export function usePhotoUrl(url: string | undefined, media: "image" | "video" = 
   }>();
   const [attempt, setAttempt] = useState(0);
   const [unlimited, setUnlimited] = useState(false);
-  const key = `${media}:${attempt}:${unlimited}:${url}`;
+  const key = `${attempt}:${unlimited}:${url}`;
   useEffect(() => {
-    // Model values are already http(s)-only; never fetch anything else for an <img>.
+    // Model values are already http(s)-only; never fetch anything else for a <video>.
     if (!url || !/^https?:\/\//i.test(url)) return;
     let live = true;
     let objectUrl: string | undefined;
     const controller = new AbortController();
-    const fetch = createPodScopedFetch(session.storageUrl, { fetch: session.fetch });
-    const limit = media === "video" && !unlimited ? VIDEO_PLAYBACK_LIMIT : undefined;
+    const fetch = createPodScopedFetch(source.storageUrl, { fetch: source.fetch });
+    const limit = unlimited ? undefined : VIDEO_PLAYBACK_LIMIT;
     void fetch(url, { signal: controller.signal })
       .then(async (response) => {
         if (!response.ok) throw new Error("Media unavailable");
@@ -70,7 +110,7 @@ export function usePhotoUrl(url: string | undefined, media: "image" | "video" = 
           if (live) setState({ key, tooLarge: true });
           return;
         }
-        if (!blob.type.startsWith(`${media}/`)) throw new Error("Unexpected media type");
+        if (!blob.type.startsWith("video/")) throw new Error("Unexpected media type");
         if (!live) return;
         objectUrl = URL.createObjectURL(blob);
         setState({ key, url: objectUrl, size: blob.size });
@@ -83,7 +123,7 @@ export function usePhotoUrl(url: string | undefined, media: "image" | "video" = 
       controller.abort();
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [url, session, key, media, unlimited]);
+  }, [url, source, key, unlimited]);
   return {
     ...(state?.key === key ? state : {}),
     retry: () => setAttempt((value) => value + 1),
@@ -93,7 +133,8 @@ export function usePhotoUrl(url: string | undefined, media: "image" | "video" = 
 }
 export function PhotoImage({ url, name }: { url: string | undefined; name: string }) {
   const frame = useRef<HTMLSpanElement>(null);
-  const [near, setNear] = useState(false);
+  const source = useMediaSource();
+  const [near, setNear] = useState(() => Boolean(url && mediaCache(source).peek(url)));
   useEffect(() => {
     const node = frame.current;
     if (!node) return;
@@ -115,6 +156,7 @@ export function PhotoImage({ url, name }: { url: string | undefined; name: strin
   }, []);
   const image = usePhotoUrl(near ? url : undefined);
   const [broken, setBroken] = useState<string>();
+  const missing = !url || Boolean(image.error || broken);
   return (
     <span className="pho-image" ref={frame}>
       {image.url && broken !== image.url ? (
@@ -122,7 +164,7 @@ export function PhotoImage({ url, name }: { url: string | undefined; name: strin
         <img
           src={image.url}
           alt={name}
-          loading="lazy"
+          decoding="async"
           draggable={false}
           onError={() => setBroken(image.url)}
         />
@@ -130,11 +172,10 @@ export function PhotoImage({ url, name }: { url: string | undefined; name: strin
         <span
           role="img"
           className="pho-image-placeholder"
-          aria-label={
-            !url || image.error || broken ? `${name}: preview unavailable` : `Loading ${name}`
-          }
+          data-missing={missing}
+          aria-label={missing ? `${name}: preview unavailable` : `Loading ${name}`}
         >
-          <ImageOff size={24} aria-hidden="true" />
+          {missing && <ImageOff size={24} aria-hidden="true" />}
         </span>
       )}
     </span>

@@ -1,7 +1,6 @@
 // AUTHORED-BY Claude Sonnet 5.5
 // AUTHORED-BY Claude Opus 5.5
 import { describe, expect, it, vi } from "vitest";
-import { scenes } from "../src/apps/photos/demo/images";
 import { createAlbum } from "../src/apps/photos/lib/data/albums";
 import { preferenceStore, setFavourites } from "../src/apps/photos/lib/data/favourites";
 import { photoDataStorage } from "../src/apps/photos/lib/data/storage";
@@ -13,6 +12,7 @@ import {
   PrivateWriteUnconfirmedError,
 } from "../src/apps/photos/lib/model";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
+import { scenes } from "./photos-scenes";
 
 /** These tests exercise storage, not owner-only policy: every destination passes. */
 const ownerOnly = async () => true;

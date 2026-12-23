@@ -19,7 +19,7 @@ Do not modify the generator/runtime to work around admission gaps. The
 README lists vocabulary choices, narrowings and unsupported constructs.
 
 `mediaRepository(storage, index)` owns shared pod I/O. It caches best-effort registration
-and LWS hints once per session, uses returned URLs and observed ETags, reads at most twelve
+and LWS hints once per session, uses returned URLs and observed ETags, reads at most 32
 resources concurrently (the container first, then up to four registered sources side by side),
 starts Solid registration without waiting for it, and reports partial results with skipped URLs and fixed reasons.
 Only an unreadable primary container fails a normal load. For duplicate checking use

@@ -3,9 +3,9 @@
 // capture date and time and a Takeout caption stay with the photo, and the option's help text
 // says so rather than implying a wider promise.
 import { expect, it } from "vitest";
-import { scenes } from "../src/apps/photos/demo/images";
 import { type ImageEncoder, preparePhoto } from "../src/apps/photos/lib/model";
 import { REMOVE_LOCATION_HELP } from "../src/apps/photos/lib/model/location-copy";
+import { scenes } from "./photos-scenes";
 
 const encoder: ImageEncoder = {
   dimensions: async () => ({ width: 4, height: 4 }),
