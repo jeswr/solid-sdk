@@ -114,7 +114,7 @@ function MemoryHeading({
       </span>
       <div>
         <Heading>{memoryTitle(stored)}</Heading>
-        <p className="agent-muted">Saved to your agent's memory</p>
+        <p className="agent-muted">For your agent's memory</p>
       </div>
     </div>
   );
@@ -314,7 +314,7 @@ export function MemoryInlineCard({
         <Brain size={18} aria-hidden="true" />
         <div>
           <h3>{title}</h3>
-          <p>Saved to your agent's memory</p>
+          <p>For your agent's memory</p>
         </div>
       </header>
       {stored.memory ? (
@@ -340,12 +340,8 @@ export function MemoryInlineCard({
           {label}
         </p>
         {state === "remembered" ? (
-          <Link
-            className="agent-proposal-link"
-            href="/agent/memory"
-            aria-label="See everything your agent remembers"
-          >
-            Memory
+          <Link className="agent-proposal-link" href="/agent/memory">
+            See what it remembers
           </Link>
         ) : (
           state === "pending" &&

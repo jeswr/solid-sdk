@@ -53,7 +53,7 @@ test("ask, draft, change, approve, remember, stop and resume", async ({ page }, 
 
   await say(page, "/remember I like to bring cake to a meeting");
   await answer(page).getByRole("button", { name: "Approve", exact: true }).click();
-  await expect(answer(page)).toContainText("Remembered: I like to bring cake to a meeting.", {
+  await expect(answer(page)).toContainText("Remembered: “I like to bring cake to a meeting”.", {
     timeout: 15_000,
   });
   await say(page, "Can you reply to Dana?");

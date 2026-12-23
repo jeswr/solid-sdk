@@ -199,7 +199,7 @@ export function proposalSentence(
       const { title, detail } = rememberSentence(
         proposal.renderedPreview.replace(/^Remember:\s*/i, ""),
       );
-      return { title, detail: join(detail || "Saved to your agent's memory", cost) };
+      return { title, detail: join(detail || "For your agent's memory", cost) };
     }
     case "book":
       return {

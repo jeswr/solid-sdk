@@ -5,6 +5,10 @@
   color: var(--foreground);
   height: 100%;
 }
+/* A dialog is as tall as what it says, not as tall as the page. */
+.agent-app[role="alertdialog"] {
+  height: auto;
+}
 .agent-app .agent-page {
   display: flex;
   flex-direction: column;

@@ -170,9 +170,7 @@ test("a daemon reply that refers to a proposal renders its ProposalCard", async 
   ).toBe(true);
   const reply = page.getByRole("listitem").filter({ hasText: "Here is the message I would send." });
   const card = reply.getByRole("article");
-  await expect(
-    card.getByRole("heading", { name: "Remember that you prefer afternoon meetings" }),
-  ).toBeVisible();
+  await expect(card.getByRole("heading", { name: "Send an email to Dana Finch" })).toBeVisible();
   await expect(card.getByRole("status")).toHaveText("Awaiting your approval");
   await expect(card.getByRole("button", { name: "Approve", exact: true })).toBeEnabled();
   await expect(card.getByRole("link", { name: /^Details/ })).toHaveAttribute(

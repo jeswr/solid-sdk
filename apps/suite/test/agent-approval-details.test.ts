@@ -351,7 +351,7 @@ describe("the sentence for a request", () => {
       request("Remember", "Remember: I prefer afternoon meetings, and my mornings are mine."),
       {
         title: "Remember that you prefer afternoon meetings, and your mornings are yours",
-        detail: "Saved to your agent's memory",
+        detail: "For your agent's memory",
       },
     ],
     [
@@ -359,7 +359,7 @@ describe("the sentence for a request", () => {
       request("Remember", "Remember: I am vegetarian and I'm away in May (see i. below)"),
       {
         title: "Remember that you are vegetarian and you're away in May (see i. below)",
-        detail: "Saved to your agent's memory",
+        detail: "For your agent's memory",
       },
     ],
     [

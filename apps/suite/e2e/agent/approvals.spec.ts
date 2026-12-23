@@ -8,6 +8,7 @@ import { evaluateIntent } from "@jeswr/agent-mandate/verify";
 import type { ActionProposal } from "@jeswr/agent-model";
 import { expect, type Locator, type Page, type TestInfo, test } from "@playwright/test";
 import { loadVerifiedMandate, proposalIntent } from "../../src/apps/agent/lib/mandates";
+import { readMemoryRequests } from "../../src/apps/agent/lib/memory";
 import {
   loadedRecords,
   readApprovals,
@@ -188,7 +189,9 @@ test("2: live queue proposal verifies, sends and appears in Activity", async ({ 
 });
 test("2 keyboard: review and approve without a pointer", async ({ page }, info) => {
   await open(page);
-  const links = page.getByRole("list", { name: "Approval requests" }).getByRole("link");
+  const links = page
+    .getByRole("list", { name: "Approval requests" })
+    .getByRole("link", { name: /^Details: / });
   await expect(links).toHaveCount(2);
   // The one the permissions rule out is kept apart, but the arrow keys still reach it.
   const never = page.getByRole("list", { name: "Requests that aren't allowed" }).getByRole("link");
@@ -370,17 +373,26 @@ test("prohibitions stay disabled, and bulk approval requires matching kinds and 
   const { daemon, proposal: template } = await proposalOnPod(page);
   const first = await daemon.propose("bulk-first", about(template, "Bulk first"));
   const second = await daemon.propose("bulk-second", about(template, "Bulk second"));
+  const other = about(template, "Bulk other");
+  await daemon.propose("bulk-other", {
+    ...other,
+    intent: { ...other.intent, action: "https://jeswr.org/ns/agent#BookAppointment" },
+  });
   await expect(request(page, "Bulk second")).toBeVisible();
+  await expect(request(page, "Bulk other")).toBeVisible();
   await expect(page.getByRole("checkbox")).toHaveCount(0);
   await page.getByRole("button", { name: "Select several", exact: true }).click();
   // What can't be approved can't be selected either.
   await expect(page.getByRole("checkbox", { name: /Merewick Courier/ })).toHaveCount(0);
+  // Each memory is its own words, so it is read and approved by itself.
+  await expect(page.getByRole("checkbox", { name: /Remember that/ })).toHaveCount(0);
+  await expect(page.getByText(/Things to remember are approved one at a time/)).toBeVisible();
   const pick = (name: RegExp) => page.getByRole("checkbox", { name });
   await pick(/^Select .*Bulk first/).check();
-  await pick(/^Select Remember that you prefer afternoon meetings/).check();
+  await pick(/^Select .*Bulk other/).check();
   await expect(page.getByText(/^These differ in what they do or who they are for/)).toBeVisible();
   await expect(page.getByRole("button", { name: "Approve all", exact: true })).toBeDisabled();
-  await pick(/^Select Remember that you prefer afternoon meetings/).uncheck();
+  await pick(/^Select .*Bulk other/).uncheck();
   await pick(/^Select .*Bulk second/).check();
   await expect(page.getByRole("button", { name: "Approve all", exact: true })).toBeEnabled();
   await accessible(page, info, "bulk-selected");
@@ -539,12 +551,19 @@ test("chat and remember requests preserve their stored text and canonical kind",
   const prepared = page.getByRole("region", { name: "What your agent prepared" });
   expect(await prepared.locator(".agent-plaintext").textContent()).toBe(preview);
   await expect(prepared.locator("b")).toHaveCount(0);
-  await open(page, "approvals/remember-preference");
+  await open(page);
+  await page
+    .getByRole("link", { name: "Details: Remember that you prefer afternoon meetings" })
+    .click();
   await expect(
     page.getByRole("heading", { name: "Remember that you prefer afternoon meetings", exact: true }),
   ).toBeVisible();
-  await expect(page.locator(".lucide-brain")).toBeVisible();
-  await expect(prepared).toHaveText("Remember: I prefer afternoon meetings.");
+  await expect(page.getByRole("region", { name: "What your agent will remember" })).toHaveText(
+    "I prefer afternoon meetings",
+  );
+  await expect(
+    page.locator("main .lucide-brain, [role=dialog] .lucide-brain").last(),
+  ).toBeVisible();
   await accessible(page, info, "remember-preview");
 });
 
@@ -609,9 +628,15 @@ test("expired requests leave an empty queue and move to Earlier as lapsed", asyn
   for (const proposal of loadedRecords(await readProposals(daemon.client))) {
     await daemon.write({ ...proposal, validUntil: new Date(Date.now() - 1).toISOString() });
   }
+  // Something to remember doesn't lapse, so it still waits when the messages no longer do.
+  const waiting = page.getByRole("list", { name: "Approval requests" }).getByRole("listitem");
+  await expect(waiting).toHaveCount(1);
+  await expect(waiting).toContainText("Remember that you prefer afternoon meetings");
+  for (const { id, etag } of loadedRecords(await readMemoryRequests(daemon.client, DEMO_WEBID)))
+    await daemon.client.remove(id, etag);
   await expect(page.getByText("Nothing waiting for you", { exact: true })).toBeVisible();
   const earlier = page.getByRole("list", { name: "Earlier requests" });
-  await expect(earlier.getByText("Lapsed without an answer", { exact: true })).toHaveCount(3);
+  await expect(earlier.getByText("Lapsed without an answer", { exact: true })).toHaveCount(2);
   await expect(earlier.getByText("Done", { exact: true })).toHaveCount(1);
   await accessible(page, info, "expired-approvals");
 });

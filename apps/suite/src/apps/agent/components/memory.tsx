@@ -212,7 +212,7 @@ export function MemoryScreen() {
                       Forget
                     </Button>
                   </div>
-                  <MemoryFile stored={row} />
+                  {!row.memory && <MemoryFile stored={row} />}
                 </li>
               );
             })}
