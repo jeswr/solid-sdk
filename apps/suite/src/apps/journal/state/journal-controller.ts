@@ -14,6 +14,8 @@ type Edit = {
   photos?: Blob[];
   existing?: JournalEntry;
   overwrite?: boolean;
+  /** Called once the pod has this edit or the person discards it: its draft can go. */
+  settled?: (() => void) | undefined;
 };
 type FailedEdit = Omit<Edit, "overwrite"> & { conflict: boolean; privacyMessage?: string };
 export interface JournalSnapshot {
@@ -105,12 +107,13 @@ export class JournalController {
       });
     }
   }
-  save(data: EntryData, existing?: JournalEntry, photos: Blob[] = []): void {
+  save(data: EntryData, existing?: JournalEntry, photos: Blob[] = [], settled?: () => void): void {
     this.enqueue({
       id: ++this.generation,
       key: existing?.url ?? `draft:${crypto.randomUUID()}`,
       data,
       photos,
+      settled,
       ...(existing ? { existing } : {}),
     });
   }
@@ -160,14 +163,17 @@ export class JournalController {
           }
           this.baseline.delete(edit.key);
           this.baseline.set(result.url, result);
+          edit.settled?.();
           const currentUrl = current?.url;
-          if (currentUrl)
+          if (currentUrl) {
+            const replaced = (failed: FailedEdit) =>
+              !failed.conflict && failed.existing?.url === currentUrl;
+            for (const failed of this.snapshot.failed) if (replaced(failed)) failed.settled?.();
             this.snapshot = {
               ...this.snapshot,
-              failed: this.snapshot.failed.filter(
-                (failed) => failed.conflict || failed.existing?.url !== currentUrl,
-              ),
+              failed: this.snapshot.failed.filter((failed) => !replaced(failed)),
             };
+          }
           // Optimistic entries have no validator (and new ones have a draft URL).
           // They follow our completed write, including its server-assigned URL.
           for (const later of this.edits)
@@ -196,6 +202,7 @@ export class JournalController {
               key: edit.key,
               data: edit.data,
               photos: edit.photos ?? [],
+              settled: edit.settled,
               ...(current ? { existing: current } : {}),
               ...(error instanceof JournalPrivacyError ? { privacyMessage: error.message } : {}),
               conflict:
@@ -225,13 +232,17 @@ export class JournalController {
   overwriteFailed(id: number): void {
     const edit = this.snapshot.failed.find((edit) => edit.id === id && edit.conflict);
     if (!edit) return;
-    this.discardFailed(id);
+    this.drop(id);
     // A conflicted create has no observed resource to overwrite. A new input identity
     // explicitly starts a fresh create instead of resuming its interrupted URL.
     const data = edit.key.startsWith("draft:") && edit.data ? { ...edit.data } : edit.data;
     this.enqueue({ ...edit, data, id: ++this.generation, overwrite: true });
   }
   discardFailed(id: number): void {
+    this.snapshot.failed.find((edit) => edit.id === id)?.settled?.();
+    this.drop(id);
+  }
+  private drop(id: number): void {
     this.publish({ failed: this.snapshot.failed.filter((edit) => edit.id !== id) });
   }
   async makePrivate(): Promise<void> {

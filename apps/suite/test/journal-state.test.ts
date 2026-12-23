@@ -502,3 +502,52 @@ it("retains delete conflicts until explicit overwrite uses the refreshed validat
   expect(vi.mocked(store.remove).mock.calls[1]?.[0]).toEqual(changed);
   expect(controller.getSnapshot().entries).toEqual([]);
 });
+
+it("reports an edit settled when saved, discarded or replaced, never on failure alone", async () => {
+  const { store, controller } = fixture();
+  const settled = vi.fn();
+  controller.save(data, undefined, [], settled);
+  expect(settled).not.toHaveBeenCalled();
+  await controller.settled();
+  expect(settled).toHaveBeenCalledOnce();
+
+  const discarded = vi.fn();
+  vi.mocked(store.save).mockRejectedValueOnce(new Error("offline"));
+  controller.save(data, undefined, [], discarded);
+  await controller.settled();
+  expect(discarded).not.toHaveBeenCalled();
+  controller.discardFailed(controller.getSnapshot().failed[0]?.id as number);
+  expect(discarded).toHaveBeenCalledOnce();
+
+  const replaced = vi.fn();
+  vi.mocked(store.save).mockRejectedValueOnce(new Error("offline"));
+  controller.save(data, original, [], replaced);
+  await controller.settled();
+  controller.save({ ...data, text: "Newer" }, original);
+  await controller.settled();
+  expect(replaced).toHaveBeenCalledOnce();
+
+  // A replaced edit that nobody waits for goes just as quietly.
+  vi.mocked(store.save).mockRejectedValueOnce(new Error("offline"));
+  controller.save(data, original);
+  await controller.settled();
+  // An unrelated failed entry stays.
+  vi.mocked(store.save).mockRejectedValueOnce(new Error("offline"));
+  controller.save({ ...data, text: "Another entry" });
+  await controller.settled();
+  controller.save({ ...data, text: "Newest" }, original);
+  await controller.settled();
+  expect(controller.getSnapshot().failed).toMatchObject([{ data: { text: "Another entry" } }]);
+  controller.discardFailed(controller.getSnapshot().failed[0]?.id as number);
+
+  const overwritten = vi.fn();
+  vi.mocked(store.save).mockRejectedValueOnce(
+    Object.assign(new Error("changed"), { code: "precondition-failed" }),
+  );
+  controller.save(data, undefined, [], overwritten);
+  await controller.settled();
+  controller.overwriteFailed(controller.getSnapshot().failed[0]?.id as number);
+  expect(overwritten).not.toHaveBeenCalled();
+  await controller.settled();
+  expect(overwritten).toHaveBeenCalledOnce();
+});

@@ -16,11 +16,13 @@ import { warnRegistrationFailed } from "@/lib/registration-notice";
 import type { PodSession } from "@/lib/session/pod-session";
 import { ensureSample } from "../demo/sample";
 import { openJournalData } from "../lib/data/store";
+import { createJournalDrafts, type JournalDrafts } from "../lib/drafts";
 import { JournalController } from "./journal-controller";
 
 interface JournalContextValue {
   controller: JournalController;
   store: JournalStore;
+  drafts: JournalDrafts;
 }
 const Context = createContext<JournalContextValue | null>(null);
 export function JournalProvider({
@@ -61,12 +63,17 @@ export function JournalProvider({
       const controller = new JournalController(journal, () =>
         toast.error("Couldn't save your journal. Your words are kept here for retry."),
       );
-      setValue({ controller, store: journal });
+      const drafts = createJournalDrafts(
+        () => localStorage,
+        session,
+        () => session.active?.() !== false,
+      );
+      setValue({ controller, store: journal, drafts });
       // Registering only helps other apps find the journal, so it never holds up the entries.
       void journal.register().then(
         () => {
           // Show the warning registration may have left on the store.
-          if (live && journal.registrationWarning) setValue({ controller, store: journal });
+          if (live && journal.registrationWarning) setValue({ controller, store: journal, drafts });
         },
         () => {
           if (live) warnRegistrationFailed("Journal entries");
@@ -122,6 +129,10 @@ export function JournalProvider({
       privacyMessage,
     )
   );
+}
+export function useDrafts() {
+  const { drafts } = useJournal();
+  return useSyncExternalStore(drafts.subscribe, drafts.getSnapshot, drafts.getSnapshot);
 }
 export function useJournal() {
   const context = useContext(Context);

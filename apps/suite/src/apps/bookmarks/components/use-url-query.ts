@@ -5,9 +5,10 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 /**
  * The address's query string as state. A change shows at once and reaches the address without a
- * page load: "push" adds a step for Back, and "replace" (typing) waits for a pause.
+ * page load: "push" adds a step for Back, "replace" (typing) waits for a pause, and "back" undoes
+ * a push of this page, whose earlier address was `next`.
  */
-export function useUrlQuery(): [string, (next: string, mode: "push" | "replace") => void] {
+export function useUrlQuery(): [string, (next: string, mode: "push" | "replace" | "back") => void] {
   const params = useSearchParams();
   const address = params?.toString() ?? "";
   const [query, setQuery] = useState(address);
@@ -31,9 +32,13 @@ export function useUrlQuery(): [string, (next: string, mode: "push" | "replace")
       clearTimeout(timer.current);
     };
   }, []);
-  const update = useCallback((next: string, mode: "push" | "replace") => {
+  const update = useCallback((next: string, mode: "push" | "replace" | "back") => {
     setQuery(next);
     clearTimeout(timer.current);
+    if (mode === "back") {
+      history.back();
+      return;
+    }
     const write = () => {
       if (next === new URLSearchParams(location.search).toString()) return;
       written.current.push(next);

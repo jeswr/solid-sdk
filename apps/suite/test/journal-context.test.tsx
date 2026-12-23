@@ -9,7 +9,7 @@ import { renderToString } from "react-dom/server";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ensureSample } from "../src/apps/journal/demo/sample";
 import { openJournalData } from "../src/apps/journal/lib/data/store";
-import { JournalProvider, useJournal } from "../src/apps/journal/state/journal-context";
+import { JournalProvider, useDrafts, useJournal } from "../src/apps/journal/state/journal-context";
 import type { PodSession } from "../src/lib/session/pod-session";
 
 vi.mock("../src/apps/journal/demo/sample", () => ({ ensureSample: vi.fn(async () => {}) }));
@@ -336,4 +336,42 @@ it("lists a real account's journal once, reporting skipped entries", async () =>
   );
   expect(host.textContent).toBe("0 entries");
   expect(store.list).toHaveBeenCalledExactlyOnceWith({ onPrivacySkip: expect.any(Function) });
+});
+
+it("keeps drafts for the open account and refuses them once it is signed out", async () => {
+  localStorage.clear();
+  let active = true;
+  Object.assign(session, { active: () => active });
+  function DraftProbe() {
+    const { drafts } = useJournal();
+    const kept = useDrafts();
+    const put = () =>
+      drafts.put({
+        id: "one",
+        updated: kept.length,
+        created: "2026-12-23T18:00:00.000Z",
+        title: "",
+        text: "Words",
+        tags: [],
+        location: "",
+        weather: "",
+        images: [],
+      });
+    return (
+      <button type="button" onClick={put}>
+        {kept.map((draft) => `${draft.text} ${draft.updated}`)}
+      </button>
+    );
+  }
+  try {
+    await render(<DraftProbe />);
+    await act(async () => host.querySelector("button")?.click());
+    expect(host.textContent).toBe("Words 0");
+    active = false;
+    await act(async () => host.querySelector("button")?.click());
+    expect(host.textContent).toBe("Words 0");
+  } finally {
+    Reflect.deleteProperty(session, "active");
+    localStorage.clear();
+  }
 });
