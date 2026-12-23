@@ -380,7 +380,8 @@ The owning app supplies parsed typed data through `typedView={<TypedView ... />}
 preview never parses or displays raw data files. Unsupported types and failed media keep a
 local download action. Image zoom (100–400%) supports +/−, arrow-key panning and pointer drag.
 Text/Markdown offers rendered/raw views for blobs up to 1 MiB; larger files keep the download action. Markdown HTML is ignored, unsafe link schemes are
-removed, and remote image requests are suppressed. Object URLs are revoked on replacement
+removed, and remote image requests are suppressed. The download link never carries an active
+type, and SVG is shown from a `data:` URL (see "Blob URLs"). Object URLs are revoked on replacement
 and unmount. Supply blobs already read through the SDK; this package makes no network reads.
 The host owns preview navigation, metadata retrieval, headings and the enclosing dialog.
 
@@ -543,6 +544,22 @@ callback, and exposes a hover/focus card with owner and an Open link. Unreadable
 keep their stored label and link directly to the IRI with a lock icon. `ChipPicker` supplies
 a debounced combobox/listbox with arrows, Enter, Escape, composition handling and cancelled
 search fencing. Import the existing components stylesheet; both components use suite tokens.
+
+<!-- AUTHORED-BY Claude Opus 5.6 -->
+### Blob URLs
+
+A blob: URL opened on its own is a page of the app's origin. `@jeswr/suite-ui/blob-url` has no
+React dependency and decides the published type, so a server's or sender's type never does:
+
+| Use | Function | Publishes |
+| --- | --- | --- |
+| `download` link | `downloadBlobUrl(blob)` | known passive types as they are; everything else, HTML and SVG included, as `application/octet-stream` |
+| `<img>`, any image | `await imageBlobUrl(blob)` | pixel formats as they are; SVG and others as a `data:` URL |
+| `<img>`, pixels only | `rasterBlobUrl(blob)` | pixel formats; throws otherwise |
+| `<audio>`, `<video>` | `mediaBlobUrl(blob)` | audio and video types; throws otherwise |
+| PDF viewer | `pdfBlobUrl(blob)` | always `application/pdf` |
+
+A refused type throws `BlobTypeError`. Untyped bytes stay untyped. The caller revokes the URL.
 
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
 Import chip UI from `@jeswr/suite-ui/chips`: `Chip`, `ChipPicker`, `ChipTextarea`,

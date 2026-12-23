@@ -56,6 +56,10 @@
       "import": "./dist/sign-in/index.js"
     },
     "./styles/sign-in.css": "./dist/styles/sign-in.css",
+    "./blob-url": {
+      "types": "./dist/blob-url.d.ts",
+      "import": "./dist/blob-url.js"
+    },
     "./chips": {
       "types": "./dist/chips.d.ts",
       "import": "./dist/chips.js"
