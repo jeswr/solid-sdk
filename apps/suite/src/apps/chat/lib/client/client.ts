@@ -236,6 +236,8 @@ function roomResult(url: string, room: NonNullable<ReturnType<typeof readRoom>>)
     isDirect: room.members.length === 2 && (room.name === "" || room.name.startsWith("dm:")),
   };
 }
+/** People asked for their name in one session: a room can't point Chat at endless addresses. */
+export const MAX_PROFILES = 500;
 function slug(name: string): string {
   return (
     name
@@ -1245,7 +1247,8 @@ export class ChatClient {
   }
   profile(webId: string): Promise<string> {
     let pending = this.profiles.get(webId);
-    if (!pending && !this.mayAsk(webId)) return Promise.resolve(personLabel(webId));
+    if (!pending && (this.profiles.size >= MAX_PROFILES || !this.mayAsk(webId)))
+      return Promise.resolve(personLabel(webId));
     if (!pending) {
       pending = loadProfileName(this.fetch, this.publicFetch, this.storageUrl, webId).catch(() =>
         personLabel(webId),

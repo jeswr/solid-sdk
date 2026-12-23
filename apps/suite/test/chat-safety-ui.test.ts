@@ -2,6 +2,7 @@
 import { beforeEach, expect, it, vi } from "vitest";
 import { ChatClient, type Message, type Room } from "../src/apps/chat/lib/client";
 import type { ChatSession } from "../src/apps/chat/state/chat-context";
+import { ChatLocalState } from "../src/apps/chat/state/local-state";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import { encodeRef } from "../src/lib/refs";
 import { act, click, h, key, mount } from "./drive-ui-dom";
@@ -117,6 +118,19 @@ it("hides a blocked person's messages, shows one on request, and unblocks from t
   await vi.waitFor(() => expect(dialog().textContent).toContain("You haven't blocked anyone"));
   expect(await me.blockedPeople()).toEqual([]);
   await vi.waitFor(() => expect(host.textContent).toContain("Something rude"));
+});
+
+it("still knows by name whom you blocked, without asking them, until you unblock them", async () => {
+  const local = new ChatLocalState(ME);
+  await me.saveBlocked(BOB, true);
+  local.setBlockedName(BOB, "Bob Fennick");
+  const asked = vi.spyOn(ChatClient.prototype, "profile");
+  const { host } = await mount(h(ChatApp, { children: null }));
+  await vi.waitFor(() => button(host, "Blocked people (1)"));
+  await click(button(host, "Blocked people (1)"));
+  await click(button(dialog(), "Unblock Bob Fennick"));
+  expect(asked).not.toHaveBeenCalledWith(BOB);
+  await vi.waitFor(() => expect(local.blockedName(BOB)).toBeUndefined());
 });
 
 it("leaves a direct conversation with a blocked person out of the list, and says so inside it", async () => {

@@ -59,13 +59,14 @@ export function useHiddenRoom(): (room: JoinedRoom) => boolean {
 }
 /** Block or unblock. Blocking also stops using the account in their direct conversations. */
 function useSetBlocked() {
-  const { blocked, client, remote } = useChat();
+  const { blocked, client, local, remote } = useChat();
   return useCallback(
-    (webId: string, block: boolean) => {
+    (webId: string, block: boolean, name?: string) => {
+      local.setBlockedName(webId, block ? name : undefined);
       if (block) for (const room of remote.directWith(webId)) client.grants.close(room);
       return blocked.set(webId, block);
     },
-    [blocked, client, remote],
+    [blocked, client, local, remote],
   );
 }
 /** Focus goes back to what asked, or to the page when that is gone. */
@@ -107,7 +108,7 @@ function BlockDialog({ question }: { question: Extract<SafetyQuestion, { kind: "
           <AlertDialogCancel>Cancel</AlertDialogCancel>
           <AlertDialogAction
             onClick={() => {
-              void setBlocked(webId, true).then(
+              void setBlocked(webId, true, name).then(
                 () =>
                   toast(`${name} is blocked`, {
                     action: {
@@ -155,7 +156,7 @@ export function UnblockButton({ webId, name }: { webId: string; name: string }) 
 }
 
 function BlockedPeopleDialog({ question }: { question: SafetyQuestion }) {
-  const { client, blocked, askSafety } = useChat();
+  const { client, blocked, local, askSafety } = useChat();
   const list = useRef<HTMLDivElement>(null);
   const count = useRef(blocked.people.length);
   // The button pressed goes with its row: the keyboard stays in the list.
@@ -176,7 +177,10 @@ function BlockedPeopleDialog({ question }: { question: SafetyQuestion }) {
           {blocked.people.length ? (
             <ul className="chat-blocked-people">
               {blocked.people.map(({ webId }) => {
-                const name = nameWithoutAsking(client, webId);
+                const name =
+                  client.knownName(webId) ??
+                  local.blockedName(webId) ??
+                  nameWithoutAsking(client, webId);
                 const host = roomHost(webId);
                 return (
                   <li key={webId}>
@@ -246,7 +250,9 @@ function ReportDialog({ question }: { question: Extract<SafetyQuestion, { kind: 
   };
   const block = async () => {
     if (!alsoBlock || !author) return;
-    await setBlocked(author, true).catch(() => toast.error("Couldn't save the block. Try again."));
+    await setBlocked(author, true, name).catch(() =>
+      toast.error("Couldn't save the block. Try again."),
+    );
   };
   return (
     <Dialog open onOpenChange={(open) => !open && !busy && close()}>

@@ -162,9 +162,11 @@ function MemberAvatar({ webId }: { webId: string }) {
 /** The person in a direct message, as the way to what can be done with them. */
 function DirectAvatar({ webId, children }: { webId: string; children: ReactNode }) {
   const { displayName } = useProfile(webId);
+  const name = displayName || personLabel(webId);
   return (
-    <PersonMenu webId={webId} name={displayName || personLabel(webId)} direct>
+    <PersonMenu webId={webId} name={name} direct>
       {children}
+      <span className="sr-only">{name}</span>
     </PersonMenu>
   );
 }

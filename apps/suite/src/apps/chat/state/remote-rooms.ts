@@ -87,7 +87,8 @@ export class RemoteRooms {
         ? room.members.find((member) => member !== this.client.webId)
         : undefined;
       const name = partner ? await this.client.profile(partner) : room.name;
-      if (this.entries.get(url) === entry)
+      // Not after leaving, which forgets the name.
+      if (this.entries.get(url) === entry && this.client.grants.isOpen(url))
         this.local.setKnownRoom(url, { name, ...(partner && { partner }) });
     } catch (error) {
       entry.error = error;

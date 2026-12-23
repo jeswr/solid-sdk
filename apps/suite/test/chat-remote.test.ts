@@ -3,6 +3,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 import {
   ChatClient,
   isClosedRoom,
+  MAX_PROFILES,
   MAX_REMOTE_BYTES,
   MAX_REMOTE_LIST,
   MAX_REMOTE_NAME,
@@ -100,6 +101,10 @@ it("reads and writes an opened room, both sides seeing it, and stops the moment 
   // The reader first, so a cut list still has them.
   expect(opened.members).toEqual([BOB_ID, ALICE_ID]);
   expect(await bob.joinedRooms()).toEqual([opened]);
+  expect((await bob.latestMessage(room.url))?.content).toBe("Hello Bob");
+  bob.setBlocked(new Set([ALICE_ID]));
+  expect(await bob.latestMessage(room.url)).toBeUndefined();
+  bob.setBlocked(new Set());
   const reply = await bob.send(room.url, "Hello Alice");
   const page = await bob.messages(room.url);
   expect(page.messages.map(({ content }) => content)).toEqual(["Hello Bob", "Hello Alice"]);
@@ -209,21 +214,29 @@ it("leaves out messages that name a place outside the room, and counts them", as
   // An older kind of room, where one document holds everybody's messages.
   hosts["https://alice.example"] = async (input) => {
     const url = String(input);
-    const note = (id: string, text: string) =>
+    const note = (id: string, text: string, dated = true) =>
       `<${id}> a <https://www.w3.org/ns/activitystreams#Note>;
-         <https://www.w3.org/ns/activitystreams#content> "${text}"; <http://xmlns.com/foaf/0.1/maker> <${ALICE_ID}>;
-         <http://purl.org/dc/terms/created> "${day}T00:00:01Z"^^<http://www.w3.org/2001/XMLSchema#dateTime>.`;
+         <https://www.w3.org/ns/activitystreams#content> "${text}"; <http://xmlns.com/foaf/0.1/maker> <${ALICE_ID}>${
+           dated
+             ? `; <http://purl.org/dc/terms/created> "${day}T00:00:01Z"^^<http://www.w3.org/2001/XMLSchema#dateTime>`
+             : ""
+}.`;
     const body = url.endsWith("/index.ttl")
       ? `<#it> a <http://www.w3.org/ns/pim/meeting#LongChat>.`
       : url === path
-        ? note(`${path}#here`, "Here") + note(`${BOB}chat/rooms/mine/x.ttl#there`, "There")
+        ? note(`${path}#here`, "Here") +
+          note(`${path}#b`, "Undated", false) +
+          note(`${path}#a`, "Undated too", false) +
+          note(`${BOB}chat/rooms/mine/x.ttl#there`, "There")
         : undefined;
     return body
       ? new Response(body, { headers: { "content-type": "text/turtle", etag: '"1"' } })
       : new Response(null, { status: 404 });
   };
   const page = await bob.messages(ROOM);
-  expect(page.messages.map(({ content }) => content)).toEqual(["Here"]);
+  expect(page.messages.map(({ content }) => content)).toEqual(["Undated too", "Undated", "Here"]);
+  // A room that does not name the reader is still shown as it says.
+  expect((await bob.room(ROOM)).members).not.toContain(BOB_ID);
   expect(page.dropped).toBe(1);
 });
 
@@ -385,6 +398,16 @@ it("asks no private or local address for a person's name", async () => {
   );
   await local.profile("http://localhost:3000/alice/card#me");
   expect(net.log).toEqual(["GET http://localhost:3000/alice/card#me"]);
+});
+
+it("asks at most so many people for their name", async () => {
+  await Promise.all(
+    Array.from({ length: MAX_PROFILES + 5 }, (_, index) =>
+      bob.profile(`https://p${index}.example/#me`),
+    ),
+  );
+  expect(new Set(net.log).size).toBe(MAX_PROFILES);
+  expect(await bob.profile("https://late.example/#me")).toBe("late.example");
 });
 
 it("says why it stayed away in words of its own", () => {

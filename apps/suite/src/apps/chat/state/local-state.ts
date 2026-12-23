@@ -50,7 +50,7 @@ export async function settleRoomDismissal(client: ChatClient, room: string): Pro
   const rooms = [...new Set([...store.load(), ...items])].filter((key) => key !== room);
   window.dispatchEvent(new CustomEvent(DISMISSALS_CHANGED, { detail: { webId, rooms } }));
 }
-type Kind = "outbox" | "draft" | "access" | "room" | "blocked";
+type Kind = "outbox" | "draft" | "access" | "room" | "blocked" | "blocked-name";
 const keyFor = (kind: Kind, webId: string, room: string) =>
   `${PREFIX}${kind}:${JSON.stringify([webId, room])}`;
 
@@ -227,6 +227,22 @@ export class ChatLocalState {
   }
   setBlocked(storage: string, people: readonly string[]): void {
     this.write("blocked", storage, people);
+  }
+  /** What someone was called when blocked here: their server is not asked for it again. */
+  blockedName(person: string): string | undefined {
+    const value = this.read("blocked-name", person);
+    return typeof value === "string" ? value : undefined;
+  }
+  setBlockedName(person: string, name: string | undefined): void {
+    if (name !== undefined) {
+      this.write("blocked-name", person, name);
+      return;
+    }
+    try {
+      localStorage.removeItem(keyFor("blocked-name", this.webId, person));
+    } catch {
+      /* Best effort. */
+    }
   }
   subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener);

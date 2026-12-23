@@ -31,7 +31,7 @@ export function readBlocked(url: string, dataset: DatasetCore, owner: string): B
       if (webId !== owner)
         found.set(webId, { webId, since: readDate(dataset, id, `${NS.AS}published`) });
   }
-  return [...found.values()].sort((a, b) => (a.webId < b.webId ? -1 : 1));
+  return [...found.values()].sort((a, b) => a.webId.localeCompare(b.webId));
 }
 /** Copy-on-write; blocking someone twice keeps the first record. */
 export function addBlock(

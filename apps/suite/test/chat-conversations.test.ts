@@ -240,6 +240,14 @@ it("offers contacts with an account, by name and without asking for their profil
   expect(profile.mock.calls.flat()).not.toContain("https://dana.example/#me");
 });
 
+/** The button named by the text it shows a screen reader, leaving out what is hidden from one. */
+const personButton = (root: Element, selector: string, person: string) =>
+  [...root.querySelectorAll(selector)].find((button) => {
+    const read = button.cloneNode(true) as Element;
+    for (const hidden of read.querySelectorAll('[aria-hidden="true"]')) hidden.remove();
+    return !button.hasAttribute("aria-hidden") && read.textContent === person;
+  });
+
 it("offers Message and Contacts on a person, from their name in a room", async () => {
   const room = await client.createRoom({ name: "Garden", members: [BOB, CAROL] });
   await new ChatClient(pod.fetch, ROOT, BOB).send(room.url, "Hello");
@@ -253,8 +261,8 @@ it("offers Message and Contacts on a person, from their name in a room", async (
   });
   const view = await mount(h(ChatApp, { children: h(RoomView, { url: room.url }) }));
   const name = (person: string) =>
-    view.host.querySelector(`.chat-message-meta button[aria-label="${person}"]`) as HTMLElement;
-  await vi.waitFor(() => expect(name("Bob Fennick")).not.toBeNull());
+    personButton(view.host, ".chat-message-meta button", person) as HTMLElement;
+  await vi.waitFor(() => expect(name("Bob Fennick")).toBeDefined());
   const menu = async (person: string) => {
     await key(name(person), "Enter");
     await vi.waitFor(() =>
@@ -286,7 +294,7 @@ it("offers Message and Contacts on a person, from their name in a room", async (
   await key(document.querySelector('[role="menu"]') as Element, "Escape");
   await vi.waitFor(() => expect(document.activeElement).toBe(avatar.closest("article")));
   // One's own name has nothing to offer.
-  expect(name("Alice")).toBeNull();
+  expect(name("Alice")).toBeUndefined();
 });
 
 it("heads a direct message with the person and a room with its members, each with a way back", async () => {
@@ -296,9 +304,7 @@ it("heads a direct message with the person and a room with its members, each wit
   expect(header().querySelector('a[href="/chat"]')?.getAttribute("aria-label")).toBe(
     "Back to conversations",
   );
-  await vi.waitFor(() =>
-    expect(header().querySelector('button[aria-label="Bob Fennick"]')).not.toBeNull(),
-  );
+  await vi.waitFor(() => expect(personButton(header(), "button", "Bob Fennick")).toBeDefined());
   expect(header().querySelector(".chat-members")).toBeNull();
   const options = async () => {
     await key(header().querySelector('[aria-label="Conversation options"]') as Element, "Enter");

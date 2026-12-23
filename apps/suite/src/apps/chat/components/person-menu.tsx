@@ -73,7 +73,7 @@ export function PersonMenu({
           ref={trigger}
           type="button"
           className={className}
-          {...(decorative ? { tabIndex: -1, "aria-hidden": true } : { "aria-label": name })}
+          {...(decorative ? { tabIndex: -1, "aria-hidden": true } : {})}
         >
           {children}
         </button>

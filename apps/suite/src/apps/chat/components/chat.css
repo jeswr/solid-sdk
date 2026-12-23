@@ -797,6 +797,9 @@
   gap: var(--space-3);
   min-width: 0;
 }
+.chat-dialog [data-slot="alert-dialog-description"] p + p {
+  margin-top: var(--space-2);
+}
 .chat-dialog [data-slot="dialog-footer"] {
   margin-top: var(--space-4);
 }
