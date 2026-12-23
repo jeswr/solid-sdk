@@ -75,8 +75,8 @@ export async function downloadDocument(
   const count = leftOut.size;
   if (!count) return `Downloaded ${name}`;
   return count === 1
-    ? `Downloaded ${name} without 1 image from another site. To include it, load it in the document, then download it again.`
-    : `Downloaded ${name} without ${count} images from other sites. To include them, load them in the document, then download it again.`;
+    ? `Downloaded ${name} without 1 image from another site. To include it, open the document, load the image, then download from there.`
+    : `Downloaded ${name} without ${count} images from other sites. To include them, open the document, load the images, then download from there.`;
 }
 
 /** Use the editor's incarnation validation before reading cached or pending content. */

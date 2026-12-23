@@ -74,7 +74,18 @@ export function writeDrafts(
   try {
     const active = storage.getItem(OWNER_KEY);
     // A save that finishes after its account left still clears the draft it saved.
-    if (!owner || (boards.length && active !== null && active !== owner)) return "fenced";
+    if (!owner) return "fenced";
+    if (boards.length && active !== null && active !== owner) {
+      const raw = storage.getItem(key(owner, root));
+      const kept = raw ? JSON.parse(raw) : undefined;
+      const unsaved = new Set(boards.map(({ id }) => id));
+      if (Array.isArray(kept?.boards)) {
+        const left = kept.boards.filter(({ id }: Board) => unsaved.has(id));
+        if (left.length < kept.boards.length)
+          storage.setItem(key(owner, root), JSON.stringify({ ...kept, boards: left }));
+      }
+      return "fenced";
+    }
     if (!boards.length) storage.removeItem(key(owner, root));
     else
       storage.setItem(

@@ -61,7 +61,7 @@ it("leaves images on other sites out of a Word file unless they were loaded in t
   };
   const resource = "https://pod.test/docs/d/index.ttl";
   expect(await downloadDocument(json, "Plan", "docx", session, resource)).toBe(
-    "Downloaded Plan.docx without 2 images from other sites. To include them, load them in the document, then download it again.",
+    "Downloaded Plan.docx without 2 images from other sites. To include them, open the document, load the images, then download from there.",
   );
   expect(own).toHaveBeenCalledOnce();
   expect(other).not.toHaveBeenCalled();

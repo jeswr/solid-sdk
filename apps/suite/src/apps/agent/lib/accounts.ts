@@ -291,12 +291,12 @@ export async function persistAccountPatch(
     // What stays off is stored first, so a failure part-way can't turn anything else on.
     const kept = applyPatch(before.settings, patch);
     const off = SWITCHES.filter((name) => !kept.restrictions[name]);
-    const disconnected = kept.bindingState === "disabled";
+    const disconnected = kept.bindingState === "disabled" || kept.bindingState === "none";
     if (disconnected || off.length > 0)
       await sign(
         before.settings,
         {
-          ...(disconnected ? { bindingState: "disabled" } : {}),
+          ...(disconnected ? { bindingState: kept.bindingState } : {}),
           ...(off.length > 0
             ? { restrictions: Object.fromEntries(off.map((name) => [name, false])) }
             : {}),
