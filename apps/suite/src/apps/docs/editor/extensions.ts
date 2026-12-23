@@ -20,6 +20,7 @@ import { CommentDecorations, CommentMark } from "../lib/editor/comment-decoratio
 import { normaliseDestination, normaliseImageDestination } from "../lib/editor/destination";
 import { normaliseHtmlLists } from "../lib/editor/html-lists";
 import { editorShortcut, validLink } from "../lib/editor/logic";
+import { normalisePastedHtml } from "../lib/editor/paste-html";
 import { Suggestions } from "../lib/editor/suggestions";
 import { normaliseTableSpan } from "../lib/editor/table-spans";
 import { Autoformat } from "./autoformat";
@@ -86,6 +87,7 @@ const PasteDestinations = Extension.create({
             // keeps pasted images inert until the editor's node view handles them.
             const fragment = document.createElement("template");
             fragment.innerHTML = html;
+            normalisePastedHtml(fragment.content);
             normaliseHtmlLists(fragment.content);
             for (const element of fragment.content.querySelectorAll("ins, del")) {
               if (element.getAttributeNames().some((key) => key.startsWith("data-suggestion-")))

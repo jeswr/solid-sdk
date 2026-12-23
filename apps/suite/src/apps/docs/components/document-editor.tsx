@@ -14,6 +14,7 @@ import {
   toast,
 } from "@jeswr/suite-ui";
 import { useCapabilities } from "@jeswr/suite-ui/sync";
+import type { Slice } from "@tiptap/pm/model";
 import { useEditor } from "@tiptap/react";
 import { BubbleMenu } from "@tiptap/react/menus";
 import { ySyncPluginKey } from "@tiptap/y-tiptap";
@@ -39,6 +40,7 @@ import { editorExtensions } from "../editor/extensions";
 import { focusDocument } from "../editor/focus";
 import { imageTransfer, type RichImageTransfer } from "../editor/image-transfer";
 import { convertImport, uploadImportImage } from "../editor/import-document";
+import { pasteMarkdown } from "../editor/paste-text";
 import type { DocumentPersistence } from "../editor/persistence";
 import { printDocument } from "../editor/print-document";
 import { useDialogFocus } from "../hooks/use-dialog-focus";
@@ -301,6 +303,9 @@ function HydratedEditor({
           userEdited.current = true;
           return false;
         },
+        clipboardTextParser: (text, _context, plain, view) =>
+          // ProseMirror falls back to its own plain text handling when this returns nothing.
+          pasteMarkdown(text, plain, view) as Slice,
         handlePaste: (_view, event) => {
           userEdited.current = true;
           if (!handlers.current.transfer(event.clipboardData)) return false;
