@@ -41,25 +41,27 @@ test("settings and status menu stop every queued action; Resume confirms, signs,
     expect(transmission?.externalId).toBeUndefined();
   }
 
+  // The sample data holds a signed Resume of its own from the day before.
+  const signedResumes = async () =>
+    loadedRecords(await readControl(daemon.client, verifier))
+      .filter((c) => c.kind === "Resume" && c.verification === "verified")
+      .map((c) => c.id)
+      .sort();
+  const earlier = await signedResumes();
   const resume = page.getByRole("button", { name: "Resume", exact: true });
   await resume.click();
   dialog = page.getByRole("alertdialog");
   await expect(dialog.getByRole("button", { name: "Resume", exact: true })).toBeDisabled();
   await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
   await expect(resume).toBeFocused();
-  expect(
-    loadedRecords(await readControl(daemon.client, verifier)).filter(
-      (c) => c.kind === "Resume" && c.verification === "verified",
-    ),
-  ).toHaveLength(0);
+  // Cancelling signs nothing.
+  expect(await signedResumes()).toEqual(earlier);
   await resume.click();
   await dialog.getByRole("textbox", { name: "Type RESUME to confirm", exact: true }).fill("RESUME");
   await dialog.getByRole("button", { name: "Resume", exact: true }).click();
   await expect(stop).toBeFocused();
   await expect(page.getByText(/^Your agent is running\./)).toBeVisible();
-  expect(loadedRecords(await readControl(daemon.client, verifier))).toEqual(
-    expect.arrayContaining([expect.objectContaining({ kind: "Resume", verification: "verified" })]),
-  );
+  expect(await signedResumes()).toHaveLength(earlier.length + 1);
   await showSidebar(page);
   await page.getByRole("button", { name: "Agent status: Running", exact: true }).click();
   await page.getByRole("menuitem", { name: "Stop the agent", exact: true }).click();
