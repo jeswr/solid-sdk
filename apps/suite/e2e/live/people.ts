@@ -141,8 +141,14 @@ export async function settled(page: Page) {
   await expect
     .poll(
       async () => {
-        await page.evaluate(() => new Promise((done) => setTimeout(done)));
-        quiet = pending.get(page)?.size ? 0 : quiet + 1;
+        const answered = await page
+          .evaluate(() => new Promise<void>((done) => setTimeout(done)))
+          .then(
+            () => true,
+            // The page was replaced while it was asked: look again.
+            () => false,
+          );
+        quiet = answered && !pending.get(page)?.size ? quiet + 1 : 0;
         return quiet;
       },
       { intervals: [100], timeout: 20_000, message: "the page never stopped using the pod" },

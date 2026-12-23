@@ -75,8 +75,24 @@ describe("discoveryScopedFetch", () => {
     const { fetch, transport } = setup();
     await fetch("https://host.example/.well-known/solid", { redirect: "follow" });
     expect(transport).toHaveBeenCalledExactlyOnceWith("https://host.example/.well-known/solid", {
+      method: "GET",
       redirect: "manual",
     });
+  });
+
+  it("lets only one address outside the folder through, however often it is read", async () => {
+    const { fetch, transport } = setup();
+    await fetch("https://host.example/.well-known/solid");
+    await fetch("https://host.example/.well-known/solid");
+    await expect(fetch("https://host.example/bob/diary")).rejects.toThrow(/escapes/);
+    expect(transport).toHaveBeenCalledTimes(2);
+  });
+
+  it("never sends a relative address, which a browser would resolve against its own page", async () => {
+    const { fetch, transport } = setup();
+    await fetch("/bob/diary").catch(() => {});
+    await fetch("../bob/diary").catch(() => {});
+    expect(transport).not.toHaveBeenCalled();
   });
 
   it.each([

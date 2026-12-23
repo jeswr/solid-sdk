@@ -40,9 +40,9 @@ export function isExactChildUrl(parent: string, url: string): boolean {
  *
  * A server that keeps each pod under a path (`https://host/alice/`) describes its storage at the
  * origin (`https://host/.well-known/solid`), which a pod-scoped fetch refuses. Until `confine` is
- * called, a GET that leaves the folder but not the origin goes through without following
- * redirects. Call `confine` as soon as discovery settles: every later request, whatever its
- * method, must be inside the folder.
+ * called, GETs of one absolute URL outside the folder but on its origin go through, without
+ * following redirects; the first such URL asked for is the only one. Call `confine` as soon as
+ * discovery settles: every later request, whatever its method, must be inside the folder.
  */
 export function discoveryScopedFetch(
   root: string,
@@ -51,15 +51,26 @@ export function discoveryScopedFetch(
   const scopedFetch = createPodScopedFetch(root, { fetch: transport });
   const { origin } = new URL(root);
   let discovering = true;
+  let description: string | undefined;
+  /** The checked address of a read that only discovery may make. */
+  const outside = (
+    input: string | URL | Request,
+    method: string | undefined,
+  ): string | undefined => {
+    if (!discovering || typeof input !== "string" || !URL.canParse(input)) return undefined;
+    if ((method ?? "GET") !== "GET" || isWithinPodScope(root, input)) return undefined;
+    if (!isWithinPodScope(`${origin}/`, input)) return undefined;
+    const url = new URL(input).href;
+    description ??= url;
+    return url === description ? url : undefined;
+  };
   return {
-    fetch: (input, init) =>
-      discovering &&
-      typeof input === "string" &&
-      (init?.method ?? "GET") === "GET" &&
-      isWithinPodScope(`${origin}/`, input) &&
-      !isWithinPodScope(root, input)
-        ? transport(input, { ...init, redirect: "manual" })
-        : scopedFetch(input, init),
+    fetch: (input, init) => {
+      const url = outside(input, init?.method);
+      return url === undefined
+        ? scopedFetch(input, init)
+        : transport(url, { ...init, method: "GET", redirect: "manual" });
+    },
     confine: () => {
       discovering = false;
     },

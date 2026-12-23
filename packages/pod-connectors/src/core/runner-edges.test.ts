@@ -1,5 +1,7 @@
 // AUTHORED-BY Claude Fable 5.2
 /** Refusal, limit and bookkeeping paths of the import runners, session and Pod writers. */
+import * as storageClient from "@jeswr/storage-client";
+import { createMemoryStorage } from "@jeswr/storage-client/memory";
 import { DataFactory, Store } from "n3";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { PrivateDestinationError } from "./errors.js";
@@ -26,6 +28,8 @@ import type {
   WrittenDoc,
 } from "./types.js";
 import { CLASSES, MusicRecording } from "./vocab.js";
+
+vi.mock("@jeswr/storage-client", { spy: true });
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -310,6 +314,23 @@ describe("session private-destination checks", () => {
     );
     expect(await verify(target)).toBe(true);
     expect(outside).toEqual([`GET ${description}`]);
+  });
+
+  it.each([
+    "finds the storage",
+    "fails",
+  ])("stays in the pod's folder once discovery %s", async (end) => {
+    const discover = vi.spyOn(storageClient, "createPodClient");
+    let discovery: typeof globalThis.fetch | undefined;
+    discover.mockImplementationOnce(async (options) => {
+      discovery = options.fetch;
+      if (end === "fails") throw new Error("no description");
+      return { storage: createMemoryStorage({ root: TEST_POD_ROOT }) } as storageClient.PodClient;
+    });
+    const { verify } = checks(() => undefined);
+    await refusedOrFalse(verify);
+    const origin = new URL("/.well-known/solid", TEST_POD_ROOT).href;
+    await expect(discovery?.(origin)).rejects.toThrow(/escapes/);
   });
 
   it("does not treat an unreachable storage root as a legacy WAC pod", async () => {
