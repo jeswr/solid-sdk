@@ -19,8 +19,12 @@ export const PROTECTED_AGENT_CONTAINERS = [
   AGENT_ACCOUNTS_CONTAINER,
 ] as const;
 
+/** Where the Suite's Health app keeps its files; health_query's facts live in agent memory. */
+export const HEALTH_CONTAINER = "health/";
+
 /** Protected areas whose own auxiliary associations each mutation rediscovers. */
 export const INDEPENDENTLY_GOVERNED_AGENT_CONTAINERS = [
   ...PROTECTED_AGENT_CONTAINERS,
   AGENT_HEALTH_CONTAINER,
+  HEALTH_CONTAINER,
 ] as const;

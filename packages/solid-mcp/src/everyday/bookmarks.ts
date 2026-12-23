@@ -37,7 +37,7 @@ function describe({ id, data }: Saved): z.output<typeof bookmarkShape> {
     title: line(data.title) || line(data.url),
     notes: block([data.description, data.notes].filter(Boolean).join("\n"), 500),
     tags: tags.length ? tags : undefined,
-    saved: data.created?.toISOString(),
+    saved: Number.isFinite(+(data.created ?? Number.NaN)) ? data.created?.toISOString() : undefined,
     archived: data.archived || undefined,
   };
 }
@@ -108,7 +108,7 @@ export function bookmarkTools(pod: PodPort, readOnly: boolean): PodTool[] {
             const more = Math.max(0, found.length - limit);
             return jsonResult({
               bookmarks: found.slice(0, limit).map(describe),
-              truncated: more > 0 || reader.incomplete,
+              truncated: more > 0 || reader.partial,
               hint: hintOf(
                 more > 0 &&
                   `${more} more are not shown. Narrow with query or tag, or raise limit (up to 100).`,
@@ -144,10 +144,11 @@ export function bookmarkTools(pod: PodPort, readOnly: boolean): PodTool[] {
         outputSchema: z.object({
           bookmark: bookmarkShape,
           alreadySaved: z.boolean(),
+          hint: hintField,
         }),
         async handler({ url: address, title, notes, tags, allowShared }) {
           const target = webAddress(address);
-          const existing = await withAppReader(pod, async (reader) => {
+          const { existing, unchecked } = await withAppReader(pod, async (reader) => {
             const saved = await readBookmarks(pod, reader);
             const same = saved.find(({ data }) => {
               try {
@@ -156,11 +157,8 @@ export function bookmarkTools(pod: PodPort, readOnly: boolean): PodTool[] {
                 return false;
               }
             });
-            if (!same && reader.incomplete)
-              throw new EverydayToolError(
-                "The pod took too long to check whether this link is already saved, so nothing was saved. Try again.",
-              );
-            return same;
+            // A second copy does little harm, and refusing would leave no way to save the link.
+            return { existing: same, unchecked: reader.partial && reader.hints() };
           });
           if (existing) return jsonResult({ bookmark: describe(existing), alreadySaved: true });
           const url = new URL(`${FOLDER}${crypto.randomUUID()}.ttl`, pod.root).href;
@@ -173,12 +171,18 @@ export function bookmarkTools(pod: PodPort, readOnly: boolean): PodTool[] {
           };
           await createDocument(pod, url, buildBookmark(url, data), {
             place: "the Bookmarks app",
+            app: "Bookmarks",
             listTool: "bookmarks_list",
             allowShared,
           });
           return jsonResult({
             bookmark: describe({ id: itemId(pod, url), data }),
             alreadySaved: false,
+            hint: hintOf(
+              unchecked &&
+                "Not every saved link was checked first, so this one may already be saved.",
+              ...(unchecked || []),
+            ),
           });
         },
       },

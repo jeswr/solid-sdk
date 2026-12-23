@@ -87,17 +87,20 @@ function Abilities() {
       <h3>What it can and can't do</h3>
       <ul>
         <li>
-          It can read your calendar, tasks, contacts, notes, saved links and most other files in
-          your pod. What it reads is sent to the company that runs the assistant.
+          It can read your calendar, tasks, contacts, notes and saved links, and files kept by your
+          other apps, including Money. What it reads is sent to the company that runs the assistant.
         </li>
         <li>
-          It can read your profile, address, health details and the facts it remembers about you
-          only where your pod's rules allow it.
+          It can read your profile, and facts assistants have saved about you, only where your pod's
+          rules allow it. Health facts also need an assistant server that allows changes, so each
+          read can be recorded.
         </li>
         <li>
           It can add or change things only if your assistant server allows changes. The page where
-          you choose Allow says whether it does.
+          you choose Allow says whether it does. What it saves goes where other people can see it,
+          if you share that place.
         </li>
+        <li>It can't open the files your Health app keeps.</li>
         <li>It can't delete your files, change who can see them, or invite anyone.</li>
       </ul>
     </div>
@@ -253,9 +256,10 @@ export function PersonalDataReads({
     <section aria-labelledby="personal-data-reads">
       <h2 id="personal-data-reads">Sensitive data reads</h2>
       <p>
-        Each time a connected assistant reads sensitive personal data, such as health, biometric or
-        financial details, your pod records it and it's listed here. Other reads, such as your
-        calendar, name or address, aren't recorded yet. The data itself is never shown.
+        When a connected assistant reads a sensitive fact that assistants have saved about you, such
+        as a health or financial detail, your pod records it and it's listed here. Files it reads,
+        such as your calendar, notes and Money, aren't recorded, and neither are your name or
+        address. The data itself is never shown.
       </p>
       {!online ? (
         <EmptyState

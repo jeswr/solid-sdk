@@ -20,12 +20,17 @@ text in the pod, which other people may have written.
   existing file.
 - **New items stay private.** The everyday tools prove that a place is readable only by the owner
   before saving and again afterwards. They refuse a shared place unless the call says
-  `allowShared`, and always refuse one whose rules cannot be read (including ACP pods).
+  `allowShared`, and always refuse one whose rules cannot be read (including ACP pods). Changing a
+  task's title or notes gets the same check.
 - **Personal data** (`private/pkg/`, `agent/memory/` including health, `agent/context/`,
   `agent/accounts/` and the owner's profile) is reachable only through the purpose-limited tools,
   under the owner's policy, with an audit entry for sensitive reads. The generic and everyday tools
   refuse these places and leave them out of lists and searches, and the everyday tools do not return
   the owner's own contact card.
+- **Health app files** (`health/`, and wherever the owner's Type Indexes register health classes)
+  are closed to every tool, for reading, listing, searching and writing. `health_query` answers only
+  from facts saved in assistant memory. If a Type Index in the pod cannot be read, generic access
+  stops until it can.
 - **Bounds.** Reading, parsing, recurrence and output all have limits, so a hostile file cannot hold
   a call open.
 
@@ -36,7 +41,12 @@ text in the pod, which other people may have written.
   change, if other people can write to the pod.
 - `allowShared` is set by the model. The instructions allow it only when the person agreed, but the
   server cannot check that they did.
+- `pod_write` does not check who can read the place it writes to. An assistant can copy text it read
+  into a folder that other people can see.
+- Other apps' files are readable, Money's included. A health file that sits outside `health/` and is
+  not registered under a health class cannot be recognised.
 - Access checks and writes are separate requests. Someone who controls the access rules can change
   them in between; the check after saving narrows that gap but does not close it.
 - Everything a tool returns goes to the assistant's provider. Contacts, notes and calendar entries
-  can themselves hold sensitive details, and reading them is not audited.
+  and Money files can themselves hold sensitive details, and reading them is not audited: only
+  sensitive facts in assistant memory are.

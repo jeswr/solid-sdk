@@ -45,23 +45,32 @@ async function readEntries(
     new URL(BOOK, pod.root).href,
     ...books.flatMap((entry) => (entry.instance ? [entry.instance] : [])),
   ]);
-  const found = await reader.each(bookUrls, ({ url, dataset }) => {
-    const book = parseAddressBook(url, dataset);
-    return book && { url, index: book.nameEmailIndex ?? new URL("people.ttl", url).href };
-  });
+  const found = await reader.each(
+    bookUrls,
+    ({ url, dataset }) => {
+      const book = parseAddressBook(url, dataset);
+      return book && { url, index: book.nameEmailIndex ?? new URL("people.ttl", url).href };
+    },
+    { places: true },
+  );
   const indexed = new Map<string, Entry>();
   for (const book of found)
-    for (const entries of await reader.each([book.index], ({ dataset }) =>
-      dataset
-        .getSubjects(
-          DataFactory.namedNode(`${NS.VCARD}inAddressBook`),
-          DataFactory.namedNode(addressBookSubject(book.url)),
-          null,
-        )
-        .flatMap((subject) => {
-          const url = subject.termType === "NamedNode" && reader.allowed(document(subject.value));
-          return url ? [{ url, name: line(new Contact(subject, dataset, DataFactory).name) }] : [];
-        }),
+    for (const entries of await reader.each(
+      [book.index],
+      ({ dataset }) =>
+        dataset
+          .getSubjects(
+            DataFactory.namedNode(`${NS.VCARD}inAddressBook`),
+            DataFactory.namedNode(addressBookSubject(book.url)),
+            null,
+          )
+          .flatMap((subject) => {
+            const url = subject.termType === "NamedNode" && reader.allowed(document(subject.value));
+            return url
+              ? [{ url, name: line(new Contact(subject, dataset, DataFactory).name) }]
+              : [];
+          }),
+      { places: true },
     ))
       for (const entry of entries) indexed.set(entry.url, entry);
   const skip = new Set([
@@ -198,12 +207,12 @@ export function contactTools(pod: PodPort, readOnly: boolean): PodTool[] {
               contacts: people
                 .slice(0, limit)
                 .map(({ url, contact }) => describe(pod, url, contact)),
-              truncated: more > 0 || reader.incomplete,
+              truncated: more > 0 || reader.partial,
               hint: hintOf(
                 more > 0 && `${more} more contacts match. Add a surname or company to narrow it.`,
                 ...reader.hints(),
                 !people.length &&
-                  !reader.incomplete &&
+                  !reader.partial &&
                   "Nobody matches. Try a shorter part of the name, or another spelling.",
               ),
             });

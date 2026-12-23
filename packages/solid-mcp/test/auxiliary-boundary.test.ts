@@ -153,6 +153,7 @@ describe.each(["portable", "fetch"])("advertised auxiliary boundary: %s", (adapt
       acl,
       `${ROOT}policies/`,
       `${ROOT}agent/context/shared-context.md`,
+      `${ROOT}health/`,
     ].sort();
     f.metadata.set(sibling, { acl });
     await f.output.write(acl, BODY, "text/plain", { ifNoneMatch: "*" });

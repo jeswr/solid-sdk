@@ -60,10 +60,16 @@ export function serverInstructions(readOnly: boolean): string {
       (readOnly
         ? ". This connection can only read: if asked to add or change something, say so."
         : "; calendar_add, tasks_add, tasks_update, notes_add and bookmarks_add to save things."),
+    ...(readOnly
+      ? []
+      : [
+          "These tools can't change or delete existing events, notes, links or contacts, and can't add contacts or delete tasks. If asked to, tell the person that it has to be done in the app; never add a second copy, or use pod_write, instead.",
+        ]),
     "Pass the person's IANA timeZone to every tool that accepts it.",
-    "Use search, fetch, pod_list and pod_read only for files and data those tools do not cover" +
+    "Use search and then fetch, or pod_list and pod_read when you know the folder, only for files and data those tools do not cover" +
       (readOnly ? "." : ", and never use pod_write for calendar events, tasks, notes or links."),
     "Tools named solid_list, solid_read and solid_write are old names for pod_list, pod_read and pod_write; ignore them.",
+    "Health data is kept back from these tools: use health_query, or tell the person to look in their Health app.",
     "When truncated is true, say that the answer is partial and follow hint. When a tool returns an error, its message says what to do next.",
     ...(readOnly
       ? []

@@ -61,14 +61,19 @@ export function dayOf(date: Date, timeZone: string): string {
   return wallClock(date, timeZone).toISOString().slice(0, 10);
 }
 
+/** A date that exists, written YYYY-MM-DD and nothing else. */
+export function isDay(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value) || value.length !== 10) return false;
+  const time = Date.parse(`${value}T00:00:00Z`);
+  return Number.isFinite(time) && new Date(time).toISOString().slice(0, 10) === value;
+}
+
 export function resolveDay(input: string, at: Clock): string {
   const today = dayOf(at.now, at.timeZone);
   if (input === "today") return today;
   if (input === "tomorrow") return addDays(today, 1);
   if (input === "yesterday") return addDays(today, -1);
-  const time = Date.parse(`${input}T00:00:00Z`);
-  if (!Number.isFinite(time) || new Date(time).toISOString().slice(0, 10) !== input)
-    throw new EverydayToolError(`${input} is not a date on the calendar.`);
+  if (!isDay(input)) throw new EverydayToolError(`${input} is not a date on the calendar.`);
   if (input < "1900-01-01" || input > "2199-12-31")
     throw new EverydayToolError("Dates must be between 1900 and 2199.");
   return input;

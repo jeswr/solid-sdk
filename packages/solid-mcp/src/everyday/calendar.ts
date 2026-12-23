@@ -23,6 +23,8 @@ import {
   hintOf,
   jsonResult,
   limitField,
+  MOST_NAMES,
+  namesOf,
   quoted,
   truncatedField,
 } from "./result.js";
@@ -45,13 +47,15 @@ import {
   whenText,
   ZONE_ASSUMED,
 } from "./time.js";
-import { ALLOW_SHARED, createDocument } from "./writer.js";
+import { ALLOW_SHARED, createDocument, maybeUnreadable, unreadablePlace } from "./writer.js";
 
 const FOLDER = "calendar/";
 const DEFAULT_CALENDAR = "calendar/personal.ttl";
 /** A longer list of occurrences would not fit an answer anyway. */
 const MAX_OCCURRENCES = 5000;
 const MAX_RANGE_DAYS = 366;
+/** Working through a repeating event can't be interrupted, so bound it: 68 years of days. */
+const EXPANSION = { maxDates: 25_000 };
 
 export interface CalendarPlace {
   url: string;
@@ -71,12 +75,16 @@ export async function readCalendars(pod: PodPort, reader: AppReader): Promise<Ca
     if (entry.container) for (const url of await reader.files(entry.container)) urls.add(url);
   }
   for (const url of usual) if (url.endsWith(".ttl")) urls.add(url);
-  const calendars = await reader.each(urls, ({ url, dataset }) => {
-    const calendar = parseCalendar(url, dataset);
-    return calendar
-      ? { url, name: line(calendar.title), events: `${url.replace(/\.ttl$/, "")}/` }
-      : undefined;
-  });
+  const calendars = await reader.each(
+    urls,
+    ({ url, dataset }) => {
+      const calendar = parseCalendar(url, dataset);
+      return calendar
+        ? { url, name: line(calendar.title), events: `${url.replace(/\.ttl$/, "")}/` }
+        : undefined;
+    },
+    { places: true },
+  );
   return calendars.sort((a, b) => a.name.localeCompare(b.name, "en"));
 }
 
@@ -102,26 +110,13 @@ function repeatText(rule: RecurrenceRule, timeZone: string): string {
   const unit = { DAILY: "day", WEEKLY: "week", MONTHLY: "month", YEARLY: "year" }[rule.frequency];
   const every = (rule.interval ?? 1) === 1 ? `every ${unit}` : `every ${rule.interval} ${unit}s`;
   const days = rule.byDay?.length
-    ? ` on ${rule.byDay.map((day) => SHORT_DAY[day]).join(", ")}`
+    ? ` on ${[...new Set(rule.byDay)].map((day) => SHORT_DAY[day]).join(", ")}`
     : "";
   const until =
     rule.until === undefined
       ? ""
       : ` until ${dayText(typeof rule.until === "string" ? rule.until : dayOf(rule.until, timeZone))}`;
   return `${every}${days}${rule.count === undefined ? "" : `, ${rule.count} times`}${until}`;
-}
-
-const LONGEST_MONTH = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
-/** Such a rule never happens, and looking for its first date would take a very long time. */
-function neverHappens(rule: RecurrenceRule): boolean {
-  const { byMonth, byMonthDay } = rule;
-  return Boolean(
-    byMonth?.length &&
-      byMonthDay?.length &&
-      !byMonth.some((month) =>
-        byMonthDay.some((day) => day <= (LONGEST_MONTH[month - 1] as number)),
-      ),
-  );
 }
 
 /** Occurrences touching the civil days `from` to `to` (both included) in the zone. */
@@ -135,7 +130,6 @@ function occurrences(
     const started =
       typeof event.start === "string" ? event.start : event.start.toISOString().slice(0, 10);
     if (started < "1900-01-01") throw new Error("series starts too long ago to expand");
-    if (neverHappens(event.recurrence)) return [];
   }
   // An all-day event belongs to its dates, not to an instant, so its range is not shifted by zone.
   return typeof event.start === "string"
@@ -144,12 +138,14 @@ function occurrences(
         new Date(`${from}T00:00:00Z`),
         new Date(`${addDays(to, 1)}T00:00:00Z`),
         timeZone,
+        EXPANSION,
       )
     : expandEvent(
         event,
         startOfDay(from, timeZone),
         startOfDay(addDays(to, 1), timeZone),
         timeZone,
+        EXPANSION,
       );
 }
 
@@ -185,12 +181,13 @@ function describe(event: CalendarEvent, id: string, calendar: string, timeZone: 
   };
 }
 
-/** Expanded events for a range, in date order with all-day events first each day. */
+/** Expanded events for a range that hold every word, by date with all-day events first each day. */
 export async function readEvents(
   pod: PodPort,
   reader: AppReader,
   calendars: readonly CalendarPlace[],
   range: { from: string; to: string; timeZone: string },
+  query: readonly string[] = [],
 ): Promise<EventItem[]> {
   const files = await Promise.all(calendars.map((calendar) => reader.files(calendar.events)));
   const owner = new Map(
@@ -201,13 +198,20 @@ export async function readEvents(
   const found: { sort: string; item: EventItem }[] = [];
   const events = await reader.each(owner.keys(), ({ url, dataset }) => {
     const event = parseEvent(url, dataset);
-    return event && { url, event };
+    if (!event) return undefined;
+    // The whole text counts, not only the part an answer shows.
+    const text = query.length
+      ? fold([event.name, event.location, event.description].join(" "))
+      : "";
+    return query.every((word) => text.includes(word)) ? { url, event } : undefined;
   });
   for (const { url, event } of events) {
     // Expanding a long series takes real time that nothing can interrupt, so look between events.
     await new Promise((resolve) => setImmediate(resolve));
     if (!reader.active || found.length >= MAX_OCCURRENCES) {
-      reader.incomplete = true;
+      reader.stop(
+        `More than ${MAX_OCCURRENCES} events fall in that range, so some are missing. Ask for fewer days.`,
+      );
       break;
     }
     try {
@@ -237,10 +241,15 @@ function findCalendar(
   return calendars.find((calendar) => fold(calendar.name) === wanted);
 }
 
-function unknownCalendar(calendars: readonly CalendarPlace[], name: string): EverydayToolError {
+function unknownCalendar(
+  calendars: readonly CalendarPlace[],
+  name: string,
+  closed: string | undefined,
+): EverydayToolError {
+  if (closed) return maybeUnreadable(`The calendar ${quoted(name)}`, closed, "Calendar");
   return new EverydayToolError(
     calendars.length
-      ? `There is no calendar called ${quoted(name)}. The calendars are: ${calendars.map((calendar) => quoted(calendar.name)).join(", ")}.`
+      ? `There is no calendar called ${quoted(name)}. The calendars are: ${namesOf(calendars.map((calendar) => calendar.name))}.`
       : `There is no calendar called ${quoted(name)}, because this pod has no calendars yet. Leave calendar out to use a new one called "Personal".`,
   );
 }
@@ -272,6 +281,14 @@ const addInput = z.object({
   allowShared: z.boolean().optional().describe(ALLOW_SHARED),
 });
 
+/** Days from a Saturday or Sunday to the Monday; none from any other day. */
+function daysToWeekday(day: string): number {
+  return { 6: 2, 0: 1 }[new Date(`${day}T00:00:00Z`).getUTCDay()] ?? 0;
+}
+
+const startDay = (event: CalendarEvent, at: Clock) =>
+  typeof event.start === "string" ? event.start : dayOf(event.start, at.timeZone);
+
 /** Turn the request into the event the Calendar app would have saved. */
 export function newEvent(input: z.output<typeof addInput>, at: Clock): CalendarEvent {
   if (input.startTime || !/^\d/.test(input.date))
@@ -279,8 +296,11 @@ export function newEvent(input: z.output<typeof addInput>, at: Clock): CalendarE
       at,
       input.startTime ? "a time needs one to be right" : `it decides which day ${input.date} is`,
     );
-  const first = resolveDay(input.date, at);
-  const last = input.endDate ? resolveDay(input.endDate, at) : first;
+  const asked = resolveDay(input.date, at);
+  // The first date has to be one the event repeats on, or it would never happen that day.
+  const wait = input.repeat === "weekdays" ? daysToWeekday(asked) : 0;
+  const first = addDays(asked, wait);
+  const last = input.endDate ? addDays(resolveDay(input.endDate, at), wait) : first;
   if (last < first) throw new EverydayToolError("The event would end before it starts.");
   if (!input.startTime && input.endTime)
     throw new EverydayToolError("Give a startTime as well, or leave endTime out for all day.");
@@ -288,7 +308,11 @@ export function newEvent(input: z.output<typeof addInput>, at: Clock): CalendarE
     throw new EverydayToolError("repeatUntil needs repeat: daily, weekly and so on.");
   const until = input.repeatUntil && resolveDay(input.repeatUntil, at);
   if (until && until < first)
-    throw new EverydayToolError("repeatUntil is before the first day of the event.");
+    throw new EverydayToolError(
+      until < asked
+        ? "repeatUntil is before the first day of the event."
+        : "There is no weekday between date and repeatUntil.",
+    );
   const recurrence = input.repeat && {
     ...(REPEATS[input.repeat] as RecurrenceRule),
     ...(until ? { until } : {}),
@@ -366,21 +390,19 @@ export function calendarTools(
           if (to < from) throw new EverydayToolError("to is before from. Swap them.");
           if (addDays(from, MAX_RANGE_DAYS) <= to)
             throw new EverydayToolError("Ask for at most 366 days at a time.");
-          const query = words(input.query ?? "");
           return withAppReader(pod, async (reader) => {
             const calendars = await readCalendars(pod, reader);
             const only = input.calendar && findCalendar(calendars, input.calendar);
-            if (input.calendar && !only) throw unknownCalendar(calendars, input.calendar);
-            const all = await readEvents(pod, reader, only ? [only] : calendars, {
-              from,
-              to,
-              timeZone: at.timeZone,
-            });
+            if (input.calendar && !only)
+              throw unknownCalendar(calendars, input.calendar, reader.closed);
+            const events = await readEvents(
+              pod,
+              reader,
+              only ? [only] : calendars,
+              { from, to, timeZone: at.timeZone },
+              words(input.query ?? ""),
+            );
             reader.requireSomeAccess();
-            const events = all.filter((event) => {
-              const text = fold(`${event.title} ${event.location ?? ""} ${event.notes ?? ""}`);
-              return query.every((word) => text.includes(word));
-            });
             const shown = events.slice(0, input.limit);
             const more = events.length - shown.length;
             return jsonResult({
@@ -388,15 +410,15 @@ export function calendarTools(
               to,
               timeZone: at.timeZone,
               events: shown,
-              calendars: calendars.map((calendar) => calendar.name),
-              truncated: more > 0 || reader.incomplete,
+              calendars: calendars.slice(0, MOST_NAMES).map((calendar) => calendar.name),
+              truncated: more > 0 || reader.partial,
               hint: hintOf(
                 more > 0 &&
                   `${more} more events are not shown. Ask for fewer days, or raise limit (up to 200).`,
                 ...reader.hints(),
                 !at.known && ZONE_ASSUMED,
                 calendars.length === 0 &&
-                  !reader.incomplete &&
+                  !reader.partial &&
                   "This pod has no calendars yet. calendar_add creates one.",
               ),
             });
@@ -424,30 +446,34 @@ export function calendarTools(
           if (input.timeZone) validZone(input.timeZone);
           const at = clock(input.timeZone, defaultZone);
           const event = newEvent(input, at);
-          const calendars = await withAppReader(pod, async (reader) => {
+          const { calendars, closed } = await withAppReader(pod, async (reader) => {
             const found = await readCalendars(pod, reader);
-            reader.requireSomeAccess();
+            reader.requireSomeAccess(unreadablePlace("The calendars", "Calendar").message);
             // A partial list could make a second calendar, or say that one does not exist.
             if (reader.incomplete)
               throw new EverydayToolError(
                 "The pod took too long to list its calendars, so nothing was saved. Try again.",
               );
-            return found;
+            return { calendars: found, closed: reader.closed };
           });
           let target: CalendarPlace | undefined;
           if (input.calendar) {
             target = findCalendar(calendars, input.calendar);
-            if (!target) throw unknownCalendar(calendars, input.calendar);
-          } else
+            if (!target) throw unknownCalendar(calendars, input.calendar, closed);
+          } else {
             target =
               calendars.find((calendar) => itemId(pod, calendar.url) === DEFAULT_CALENDAR) ??
-              findCalendar(calendars, "Personal") ??
-              calendars[0];
+              findCalendar(calendars, "Personal");
+            // The usual calendar may be the one that failed: don't quietly use another instead.
+            if (!target && closed) throw unreadablePlace(closed, "Calendar");
+            target ??= calendars[0];
+          }
           const created = !target;
           if (!target) {
             const url = new URL(DEFAULT_CALENDAR, pod.root).href;
             await createDocument(pod, url, buildCalendar(url, { title: "Personal" }), {
-              place: "the new calendar",
+              place: "the Personal calendar",
+              app: "Calendar",
               listTool: "calendar_list",
               allowShared: input.allowShared,
             });
@@ -460,6 +486,7 @@ export function calendarTools(
             buildEvent(url, { ...event, inCalendar: `${target.url}#it` }),
             {
               place: `the calendar ${quoted(target.name)}`,
+              app: "Calendar",
               listTool: "calendar_list",
               allowShared: input.allowShared,
             },
@@ -471,10 +498,10 @@ export function calendarTools(
               created && 'This pod had no calendar, so one called "Personal" was created.',
               !input.calendar &&
                 calendars.length > 1 &&
-                `Other calendars: ${calendars
-                  .filter((calendar) => calendar !== target)
-                  .map((calendar) => quoted(calendar.name))
-                  .join(", ")}.`,
+                `Other calendars: ${namesOf(calendars.filter((calendar) => calendar !== target).map((calendar) => calendar.name))}.`,
+              input.repeat === "weekdays" &&
+                daysToWeekday(resolveDay(input.date, at)) > 0 &&
+                `${dayText(resolveDay(input.date, at))} is at a weekend, so the first one is on ${dayText(startDay(event, at))}.`,
             ),
           });
         },

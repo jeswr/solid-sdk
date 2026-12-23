@@ -73,7 +73,7 @@ function dayOverview(pod: PodPort, readOnly: boolean, defaultZone: string | unde
             events: events.slice(0, MOST),
             tasksDue: due.slice(0, MOST),
             overdue: overdue.slice(0, MOST),
-            truncated: cutShort || reader.incomplete,
+            truncated: cutShort || reader.partial,
             hint: hintOf(
               cutShort &&
                 `Only the first ${MOST} of each are shown. Use calendar_list or tasks_list for the rest.`,

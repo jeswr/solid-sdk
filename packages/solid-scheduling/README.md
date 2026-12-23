@@ -161,7 +161,8 @@ The Suite Calendar model (see [Suite Calendar](#suite-calendar)): `buildCalendar
 `./events` (no network, no storage access): the Suite's whole event model, shared by the
 Calendar app and the assistant server. `buildCalendar`/`parseCalendar`,
 `buildEvent`/`parseEvent`, `serializeDataset`/`deserializeDataset`, the validators,
-`expandEvent(event, from, to, timeZone)` for repeating events, `wallClock`/`fromWallClock`
+`expandEvent(event, from, to, timeZone, { maxDates }?)` for repeating events (pass `maxDates` for
+events other people may have written: it throws a `RangeError` past that many candidate dates), `wallClock`/`fromWallClock`
 for daylight-saving-safe conversion, and `computeFireTimes`. Its rules are described in
 [the app's model README](../../apps/suite/src/apps/calendar/lib/model/README.md).
 

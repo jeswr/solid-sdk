@@ -189,7 +189,9 @@ assistant adds appears in the Tasks app.
   tools never change a Type Index: an app registers a folder when it next opens.
 - **Results.** `structuredContent` that matches the tool's `outputSchema`, and the same JSON as
   text. Ids are paths inside the pod. Every list is bounded and carries `truncated`, with a `hint`
-  that says how to narrow or continue. Files that could not be read are counted in `hint`.
+  that says how to narrow or continue. `truncated` is true
+  whenever anything could not be read or time ran out, and `hint` names the cause: how many files,
+  a whole folder, too many items, or too little time. Large folders are read newest-changed first.
 - **Dates.** A day is `YYYY-MM-DD`, `today`, `tomorrow` or `yesterday`; times carry an offset and a
   sentence such as `Thu 24 Dec 2026, 15:30`. A tool uses the call's IANA `timeZone`, else the
   server's `timeZone` option (the CLI passes its computer's own; set `TZ` to change it), else UTC,
@@ -197,10 +199,15 @@ assistant adds appears in the Tasks app.
 - **Adding** always creates (`If-None-Match: *`). The server first proves from the WAC rules that
   the place is readable only by the owner, checks again afterwards, and takes the item back if that
   changed. A shared place is refused unless the call passes `allowShared: true`; a place whose rules
-  cannot be read, including any ACP pod, is always refused.
-- **Changing** a task uses `If-Match`. After one conflict the change is applied to the newer
+  cannot be read, including any ACP pod, is always refused. An existing Inbox or calendar that can't
+  be read is reported as such, never as a reason to write over it.
+- **Changing** a task uses `If-Match`. New words (a title or notes) in a task that others can read
+  need `allowShared: true`, as adding does. Moving a timed task to another day keeps its time;
+  `dueTime: "none"` removes it. After one conflict the change is applied to the newer
   version; after a second, nothing is saved. As in the Suite, a changed task keeps the access it has.
-- **Limits.** One call reads at most 2,000 resources in 5 seconds; `searchLimits` overrides both.
+- **Limits.** One call reads at most 2,000 resources in 5 seconds; `searchLimits` overrides both. A
+  repeating event stops the search for its dates after 25,000, and the answer says it is incomplete.
+  `bookmarks_add` still saves when the folder is too large to check for a copy, and says so.
 - **Not offered:** deleting or moving anything, changing an event, note or contact, completing a
   repeating task, reminders, invitations, and items in other people's pods.
 
@@ -377,7 +384,12 @@ the write; the write can succeed even if that receipt is denied.
 
 Generic access reserves the personal-data subtree `private/pkg/`, derived from
 `NanopubStore`'s storage layout, and the owner-only agent containers
-`agent/context/`, `agent/memory/` (including `health/`) and `agent/accounts/`.
+`agent/context/`, `agent/memory/` (including `health/`) and `agent/accounts/`. It also reserves
+the Health app's `health/` folder, and every place that either of the owner's Type Indexes registers for a health
+class (the suite's health terms, FHIR, or `schema:MedicalCondition`), wherever that is. Those answer
+`HEALTH_DATA_DENIED`, which names `health_query`; no tool returns those files. An in-pod Type Index
+that can't be read makes generic access refuse, since its registrations are unknown. Other apps'
+files, including Money's `money/`, stay readable.
 The agent prefixes share one layout definition with the shared-context path.
 Generic writes and deletes of an ACL, ACR or `.meta` resource that governs a protected
 area (the pod root's, an ancestor's, or the area's own, in `/.acl` and slashless `.acl`

@@ -23,7 +23,9 @@ register,token,revoke,jwks}`, `/.well-known/oauth-authorization-server/auth`, an
 upstream Solid-OIDC login precedes explicit approval of the MCP client. Consent (`src/consent.ts`)
 lists in plain words what the assistant will and won't be able to do, naming changes only when
 writes are on, and always shows the host it returns to; the exact redirect URI and other request
-values are under Technical details. Dynamically registered names carry an
+values are under Technical details. An address that doesn't work on the sign-in form brings the form
+back with one plain message, whatever the cause, so the page can't be used to probe other servers;
+the attempt keeps its original deadline. Dynamically registered names carry an
 "unverified (self-declared)" label; metadata-document clients are identified by their client_id
 URL host, with their self-declared name shown separately. The shared `consentDisplay` helper
 escapes and isolates each untrusted value with `<bdi>`, strips Unicode control/format characters from names,

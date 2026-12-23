@@ -117,6 +117,10 @@ it("says what an assistant can and can't do", async () => {
   expect(host.textContent).toContain("only if your assistant server allows changes");
   expect(host.textContent).toContain("It can't delete your files, change who can see them");
   expect(host.textContent).toContain("sent to the company that runs the assistant");
+  // Everyday reads reach other apps' files; only the Health app's own files are kept back.
+  expect(host.textContent).toContain("files kept by your other apps, including Money");
+  expect(host.textContent).toContain("It can't open the files your Health app keeps");
+  expect(host.textContent).toContain("goes where other people can see it, if you share that place");
   expect(host.querySelectorAll("input")).toHaveLength(1);
 });
 it("warns in the demo and when the server is only on this network", async () => {
@@ -155,6 +159,11 @@ it("renders loading, whitelisted metadata with labels and a count, empty, and er
     h(PersonalDataReads, { session: account, source: audit, serverUrl: URL }),
   );
   expect(view.host.textContent).toContain("Loading sensitive data reads");
+  // Only remembered facts are audited, so the page must not suggest that files are.
+  expect(view.host.textContent).toContain("a sensitive fact that assistants have saved about you");
+  expect(view.host.textContent).toContain(
+    "Files it reads, such as your calendar, notes and Money, aren't recorded",
+  );
   await act(() =>
     pending.resolve([
       row,
