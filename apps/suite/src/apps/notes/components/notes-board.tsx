@@ -120,7 +120,7 @@ export function NotesBoard({
         window.getSelection()?.removeAllRanges();
       }
       if (event.clientY < EDGE) scroller.scrollTop -= 16;
-      else if (event.clientY > innerHeight - EDGE) scroller.scrollTop += 16;
+      else if (event.clientY > window.innerHeight - EDGE) scroller.scrollTop += 16;
       card.style.transform = `translate(${dx}px, ${dy + scroller.scrollTop - top}px)`;
       const over = ([...element.children] as HTMLElement[]).find((item) => {
         if (item === card) return false;

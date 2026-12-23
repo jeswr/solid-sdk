@@ -139,3 +139,74 @@ test("Notes capture, checklist, labels, archive, trash, search and persistence a
   ).toBeVisible();
   expect(errors).toEqual([]);
 });
+
+test("cards pack without gaps, are reordered by menu and key, and moves can be undone", async ({
+  page,
+}) => {
+  await page.goto("/notes");
+  await capture(page, "Short", "One line");
+  await capture(page, "Long", "One\nTwo\nThree\nFour\nFive\nSix");
+  await capture(page, "Newest", "Two\nlines");
+  const titles = page.locator(".notes-card h3");
+  await expect(titles).toHaveText(["Newest", "Long", "Short"]);
+  await page.locator(".notes-card-body").first().focus();
+  await page.keyboard.press("Shift+J");
+  await expect(titles).toHaveText(["Long", "Newest", "Short"]);
+  await expect(card(page, "Newest").getByRole("button", { name: "Newest" })).toBeFocused();
+  await card(page, "Short").hover();
+  await card(page, "Short").getByRole("button", { name: "More note actions", exact: true }).click();
+  await page.getByRole("button", { name: "Move earlier", exact: true }).click();
+  await expect(titles).toHaveText(["Long", "Short", "Newest"]);
+  await page.keyboard.press("Escape");
+  await page.reload();
+  await expect(titles).toHaveText(["Long", "Short", "Newest"]);
+  // No card overlaps another, and none starts above the one before it.
+  const boxes = await page.locator(".notes-card").evaluateAll((cards) =>
+    cards.map((element) => {
+      const { top, bottom, left, right } = element.getBoundingClientRect();
+      return { top, bottom, left, right };
+    }),
+  );
+  for (const [index, a] of boxes.entries())
+    for (const b of boxes.slice(index + 1)) {
+      expect(b.top).toBeGreaterThanOrEqual(a.top);
+      expect(a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top).toBe(
+        true,
+      );
+    }
+  await card(page, "Long").hover();
+  await card(page, "Long").getByRole("button", { name: "Archive note", exact: true }).click();
+  await expect(card(page, "Long")).toHaveCount(0);
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(titles).toHaveText(["Long", "Short", "Newest"]);
+});
+
+test.describe("on a touch screen", () => {
+  test.use({ hasTouch: true, isMobile: true, viewport: { width: 375, height: 812 } });
+  test("press and hold selects, a tap opens, and quick add is in reach", async ({ page }) => {
+    await page.goto("/notes");
+    await page.getByRole("button", { name: "New note", exact: true }).tap();
+    await page.getByRole("textbox", { name: "Note title", exact: true }).fill("Hold me");
+    await page.getByRole("textbox", { name: "Note text", exact: true }).fill("Then let go");
+    await page.getByRole("button", { name: "Close", exact: true }).tap();
+    await expect(card(page, "Hold me")).toHaveAttribute("aria-busy", "false");
+    // The tick stays out of the way of the title until notes are being selected.
+    const tick = page.locator(".notes-card-select").first();
+    await expect(tick).toHaveCSS("opacity", "0");
+    const body = card(page, "Hold me").getByRole("button", { name: "Hold me" });
+    const box = await body.boundingBox();
+    if (!box) throw new Error("The card has no box");
+    const cdp = await page.context().newCDPSession(page);
+    const point = { x: box.x + 20, y: box.y + 20 };
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [point] });
+    await expect(page.getByRole("heading", { name: "1 selected", exact: true })).toBeVisible();
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await expect(page.getByRole("dialog", { name: "Edit note", exact: true })).toHaveCount(0);
+    await expect(tick).toHaveCSS("opacity", "1");
+    await body.tap();
+    await expect(page.getByRole("heading", { name: "Notes", exact: true })).toBeVisible();
+    await body.tap();
+    await expect(page.getByRole("dialog", { name: "Edit note", exact: true })).toBeVisible();
+    await audit(page, "touch-editor");
+  });
+});

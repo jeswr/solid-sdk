@@ -146,8 +146,11 @@ describe("reordering cards", () => {
     await pointer(window, "pointermove", 250, 190);
     expect(card("Alpha").dataset.dragging).toBe("true");
     expect(card("Gamma").dataset.drop).toBe("after");
-    await pointer(window, "pointerup", 250, 190);
-    await click(body);
+    // A browser sends the click in the same breath as the release.
+    await act(() => {
+      window.dispatchEvent(new MouseEvent("pointerup", { clientX: 250, clientY: 190 }));
+      body.click();
+    });
     expect(store().openNote).not.toHaveBeenCalled();
     expect(card("Gamma").dataset.drop).toBeUndefined();
     await redraw();
