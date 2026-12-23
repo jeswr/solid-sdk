@@ -299,6 +299,24 @@ describe.each(["solid", "lws"] as const)("list and get (%s)", (protocol) => {
     });
   });
 
+  it.each([
+    [429, "rate-limited"],
+    [503, "server"],
+  ] as const)("a member answered with %i fails the page instead of hiding the item", async (status, code) => {
+    const h = await harness(protocol);
+    must(await h.store.put(putInput()));
+    let busy = true;
+    const throttled = await h.reopen({
+      storage: intercept(h.storage, (call) => {
+        if (busy && call.method === "read")
+          throw new StorageError(code, { url: "x:", method: "GET", status, retryable: true });
+      }),
+    });
+    expect((await throttled.list()).ok).toBe(false);
+    busy = false;
+    expect(must(await throttled.list()).items).toHaveLength(1);
+  });
+
   it("refuses an oversized description without keeping any of it", async () => {
     const h = await harness(protocol);
     must(await h.store.put(putInput()));
