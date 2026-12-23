@@ -23,7 +23,13 @@ pnpm run codegen --update-lock
 ```
 
 `fields` maps a class, then a property, to the name the app uses. A property left out keeps the name
-Concord gives it. `{ "name": "images", "links": "http" }` also limits links to `http:` and `https:`.
+Concord gives it. A field can say more, as `{ "name": "images", … }`:
+
+- `"links": "http"` limits links to `http:` and `https:`.
+- `"separate": true`: the linked thing is in a file of its own, so its class is not checked here.
+- `"also": ["http://schema.org/name"]`: older addresses of the property, read but never written.
+
+`olderTypes`, beside `fields`, does the same for classes: `{ "https://schema.org/Place": ["http://schema.org/Place"] }`.
 
 What changes between Concord's shapes and the generator's:
 

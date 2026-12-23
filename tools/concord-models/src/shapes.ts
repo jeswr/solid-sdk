@@ -19,7 +19,13 @@ export interface FieldBinding {
   name: string;
   /** `http`: links are http: or https: only, so they are safe to follow or show. */
   links?: "http";
+  /** The linked thing is described in a file of its own, so its class can't be checked here. */
+  separate?: true;
+  /** Older addresses of this property: read, never written. */
+  also?: string[];
 }
+/** Class IRI, then its older addresses: read, never written. */
+export type OlderTypes = Record<string, string[]>;
 /** Class IRI, then property IRI. Properties left out keep the name Concord gives them. */
 export type Bindings = Record<string, Record<string, string | FieldBinding>>;
 
@@ -79,21 +85,33 @@ const KEPT = new Set([
  */
 const NOT_BLANK = "^([\\s\\S]*\\S[\\s\\S]*)$";
 
+const isAddresses = (value: unknown): value is string[] =>
+  Array.isArray(value) && value.length > 0 && value.every((iri) => URL.canParse(iri));
+
 /** A misspelt binding would quietly lose what it asks for. */
 function fieldOf(bound: string | FieldBinding | undefined, where: string): Partial<FieldBinding> {
   if (bound === undefined) return {};
   if (typeof bound === "string") return { name: bound };
-  const { name, links, ...others } = bound;
+  const { name, links, separate, also, ...others } = bound;
   if (
     typeof name !== "string" ||
     Object.keys(others).length ||
-    ![undefined, "http"].includes(links)
+    ![undefined, "http"].includes(links) ||
+    ![undefined, true].includes(separate) ||
+    (also !== undefined && !isAddresses(also))
   )
-    throw new Error(`The binding of ${where} should be a name, or { "name": …, "links": "http" }`);
+    throw new Error(
+      `The binding of ${where} should be a name, or a name with "links": "http", "separate": true or "also": [addresses]`,
+    );
   return bound;
 }
 
-export function toCodegenShapes(turtle: string, bindings: Bindings, header: string): string {
+export function toCodegenShapes(
+  turtle: string,
+  bindings: Bindings,
+  header: string,
+  olderTypes: OlderTypes = {},
+): string {
   // Concord says so in a comment when SHACL can't check all the ontology asks for.
   const note = /^# Note: .*/m.exec(turtle)?.[0];
   if (note) throw new Error(`The release's shapes are incomplete. ${note.slice(2)}`);
@@ -110,6 +128,10 @@ export function toCodegenShapes(turtle: string, bindings: Bindings, header: stri
   const unused = new Set(
     Object.entries(bindings).flatMap(([c, fields]) => Object.keys(fields).map((p) => `${c} ${p}`)),
   );
+  for (const [type, also] of Object.entries(olderTypes)) {
+    if (!isAddresses(also)) throw new Error(`The older types of ${type} should be addresses`);
+    unused.add(type);
+  }
 
   const read = new Set<string>();
   const property = (shape: Term, targetClass: string) => {
@@ -129,6 +151,18 @@ export function toCodegenShapes(turtle: string, bindings: Bindings, header: stri
     say("name", literal(name));
     for (const { predicate, object } of of(shape)) {
       const rule = local(predicate);
+      if (rule === "path" && field.also) {
+        const all = writer.list([path, ...field.also.map((iri) => namedNode(iri))]);
+        const alternatives = writer.blank([
+          {
+            predicate: namedNode(`${SH}alternativePath`),
+            object: all as unknown as Quad_Object,
+          },
+        ]);
+        say("path", alternatives as unknown as Quad_Object);
+        continue;
+      }
+      if (rule === "class" && field.separate) continue;
       if (rule === "codeIdentifier" || rule === "name" || rule === "description") continue;
       if (rule === "or") {
         const types = (lists[object.value] ?? []).map((alternative) => {
@@ -158,6 +192,10 @@ export function toCodegenShapes(turtle: string, bindings: Bindings, header: stri
       } else {
         throw new Error(`${where} uses ${predicate.value}, which the code generator can't take`);
       }
+    }
+    if (field.separate) {
+      if (!one(shape, "class")) throw new Error(`${where} is bound as separate but has no class`);
+      if (!one(shape, "nodeKind")) say("nodeKind", namedNode(`${SH}IRI`));
     }
     if (field.links) {
       if (!out.some((q) => q.predicate.value === `${SH}nodeKind`))
@@ -195,6 +233,9 @@ export function toCodegenShapes(turtle: string, bindings: Bindings, header: stri
     properties.sort((a, b) => (a.path < b.path ? -1 : 1));
     writer.addQuad(shape as NamedNode, namedNode(RDF_TYPE), namedNode(`${SH}NodeShape`));
     writer.addQuad(shape as NamedNode, namedNode(`${SH}targetClass`), target);
+    for (const type of olderTypes[target.value] ?? [])
+      writer.addQuad(shape as NamedNode, namedNode(`${SH}targetClass`), namedNode(type));
+    unused.delete(target.value);
     for (const { node } of properties)
       writer.addQuad(shape as NamedNode, namedNode(`${SH}property`), node as Quad_Object);
   }
@@ -203,9 +244,7 @@ export function toCodegenShapes(turtle: string, bindings: Bindings, header: stri
       if (!read.has(subject.value))
         throw new Error(`${subject.value} has sh:${name} but is not part of a sh:NodeShape`);
   if (unused.size)
-    throw new Error(
-      `concord.json names fields the release doesn't have: ${[...unused].join("; ")}`,
-    );
+    throw new Error(`concord.json names terms the release doesn't have: ${[...unused].join("; ")}`);
 
   let out = "";
   writer.end((error, result) => {

@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DataFactory, Parser, Store } from "n3";
-import { type Bindings, toCodegenShapes } from "./shapes.ts";
+import { type Bindings, type OlderTypes, toCodegenShapes } from "./shapes.ts";
 
 const OWL = "http://www.w3.org/2002/07/owl#";
 const RDF_TYPE = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
@@ -19,6 +19,8 @@ interface Pin {
 }
 interface Concord {
   release: Pin;
+  /** Class IRI, then its older addresses. */
+  olderTypes?: OlderTypes;
   fields: Bindings;
 }
 
@@ -62,7 +64,7 @@ function assertTogether(ontology: string, shapes: string): void {
 
 /** The shapes file the generator should read. Fails if a copied file is not the one pinned. */
 export function shapesFor(dir: string): string {
-  const { release, fields = {} } = readConfig(dir);
+  const { release, fields = {}, olderTypes } = readConfig(dir);
   if (!release) throw new Error("No release yet: run `concord-models pull <source>`");
   const texts = FILES.map((file) => {
     const text = readFileSync(join(paths(dir).release, file), "utf8");
@@ -81,6 +83,7 @@ export function shapesFor(dir: string): string {
     texts[1] ?? "",
     fields,
     `# Made by @jeswr/concord-models from ${release.ontology} ${release.version} and concord.json. Do not edit.\n`,
+    olderTypes,
   );
 }
 
@@ -94,6 +97,10 @@ export function check(dir: string): void {
   if (!existsSync(shapes) || readFileSync(shapes, "utf8") !== shapesFor(dir))
     throw new Error("codegen/shapes.ttl is out of date: run `concord-models sync`");
 }
+
+/** JSON as this repository's formatter writes it, so a pull leaves nothing to reformat. */
+const formatted = (value: object) =>
+  `${JSON.stringify(value, null, 2).replace(/\[\s+("[^"]*")\s+\]/g, "[$1]")}\n`;
 
 /** Take a release, replacing the one pinned now, and make the shapes from it. */
 export async function pull(dir: string, source: Source): Promise<Pin> {
@@ -115,14 +122,11 @@ export async function pull(dir: string, source: Source): Promise<Pin> {
     throw new Error(`${pin.ontology} ${pin.version} is already pinned with different files`);
   assertTogether(ontology, shapes);
   // Before anything is written, so a release the bindings don't fit leaves the package as it was.
-  toCodegenShapes(shapes, before.fields ?? {}, "");
+  toCodegenShapes(shapes, before.fields ?? {}, "", before.olderTypes);
   mkdirSync(release, { recursive: true });
   writeFileSync(join(release, FILES[0]), ontology);
   writeFileSync(join(release, FILES[1]), shapes);
-  writeFileSync(
-    config,
-    `${JSON.stringify({ release: pin, fields: before.fields ?? {} }, null, 2)}\n`,
-  );
+  writeFileSync(config, formatted({ ...before, release: pin, fields: before.fields ?? {} }));
   sync(dir);
   return pin;
 }

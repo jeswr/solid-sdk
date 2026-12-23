@@ -55,6 +55,29 @@ describe("shapes", () => {
     );
   });
 
+  it("reads older addresses of a property and a class", () => {
+    const older = { [`${X}A`]: ["https://example.org/old#A"] };
+    const fields = { [`${X}A`]: { [`${X}p`]: { name: "p", also: ["https://example.org/old#p"] } } };
+    const made = toCodegenShapes(shape("sh:maxCount 1"), fields, "", older);
+    expect(made).toMatch(
+      /sh:alternativePath \(<https:\/\/example.org\/x#p> <https:\/\/example.org\/old#p>\)/,
+    );
+    expect(made).toMatch(
+      /sh:targetClass <https:\/\/example.org\/x#A>, <https:\/\/example.org\/old#A>/,
+    );
+    expect(() => toCodegenShapes(shape("sh:maxCount 1"), {}, "", { [`${X}B`]: [X] })).toThrow(
+      /doesn't have/,
+    );
+  });
+
+  it("doesn't check the class of something kept in its own file, when told so", () => {
+    const fields = { [`${X}A`]: { [`${X}p`]: { name: "p", separate: true as const } } };
+    expect(convert("sh:class x:B")).toContain("sh:class <https://example.org/x#B>");
+    expect(convert("sh:class x:B", fields)).toContain("sh:nodeKind sh:IRI");
+    expect(convert("sh:class x:B", fields)).not.toContain("sh:class");
+    expect(() => convert("sh:maxCount 1", fields)).toThrow(/has no class/);
+  });
+
   it("refuses shapes that Concord says are incomplete", () => {
     const text = `# Note: x:p values must be in x:Short. The shapes don't check that.\n${shape("sh:maxCount 1")}`;
     expect(() => toCodegenShapes(text, {}, "")).toThrow(/incomplete.*x:Short/);
