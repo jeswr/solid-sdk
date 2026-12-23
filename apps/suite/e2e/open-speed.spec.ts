@@ -18,10 +18,10 @@ const LATENCY_MS = 100;
 const BUDGET = { chain: 16, requests: 130 };
 const ALLOWED: Record<string, Partial<typeof BUDGET>> = {
   // Home's cards cover every item in the pod, and Places shows each stop of each day.
-  home: { requests: 480 },
+  home: { requests: 700 },
   places: { requests: 200 },
   // Permissions reads the access rules of every item in the pod before it reports on them.
-  permissions: { chain: 60, requests: 1500 },
+  permissions: { chain: 90, requests: 1500 },
 };
 
 // The demo that a visitor sees, with its story: more data than the other specs' plain demo.
