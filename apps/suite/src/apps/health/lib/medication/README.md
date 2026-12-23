@@ -46,9 +46,10 @@ percentages. Generation checks every slot on eligible dates in the conservative
 local-date envelope of the window (UTC endpoints expanded by ±14 hours, the
 calendar core's supported offset range). This includes slots and sometimes
 adjacent dates outside the instant window, so midnight rollbacks cannot hide a
-briefly visited date between the endpoints. A DST gap, overlap,
-or skipped local date rejects the entire call; nothing is shifted, duplicated,
-or omitted to invent a dosing policy. Unsupported zones/times use the stable
+briefly visited date between the endpoints. A clock change
+never drops or repeats a dose: a time that happens twice is its first occurrence,
+and a time (or whole date) that is skipped is the first moment after the gap. Times
+that land on the same instant are one dose. Unsupported zones/times use the stable
 `invalid-zoned-time` code. All invalid input raises `MedicationError` with a
 stable `code` and a message that excludes caller data. Unexpected fields, sparse
 arrays and duplicate slots/outcomes are rejected.

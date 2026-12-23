@@ -51,6 +51,8 @@ function metadataKey(item: DriveItem): string {
     item.contentType,
     item.size,
     item.modified?.getTime(),
+    // A document's title arrives after its row.
+    ...(item.app ? [item.name] : []),
   ]);
 }
 
@@ -95,8 +97,17 @@ function useLiveResources(initial: readonly DriveItem[], activationId?: string) 
         next.set(item.url, previous);
         continue;
       }
-      const complete = (value: DriveItem, status: "ready" | "error") => {
+      const complete = (found: DriveItem, status: "ready" | "error") => {
         if (!live) return;
+        // The storage knows a document's file name; the listing read its title.
+        const value: DriveItem = item.app
+          ? {
+              ...found,
+              app: item.app,
+              name: item.name,
+              ...(item.excerpt ? { excerpt: item.excerpt } : {}),
+            }
+          : found;
         if (status === "ready") {
           const items = hydrated.get(client) ?? new Map<string, DriveItem>();
           items.set(value.url, value);

@@ -12,7 +12,7 @@ import { act, h, mount } from "./drive-ui-dom";
 
 const mocks = vi.hoisted(() => ({
   /** The session's real check, replaced by a counter. */
-  guard: vi.fn(async (_container: string) => true),
+  guard: vi.fn(async (_container: string, _options?: { created?: boolean }) => true),
   guards: vi.fn(),
   uploads: vi.fn(),
 }));
@@ -74,6 +74,8 @@ it("checks each destination container once for a run of per-file uploads", async
   expect(mocks.guards).toHaveBeenCalledWith(session);
   expect(VERIFIED_DESTINATION_TTL_MS).toBe(30_000);
   // Three files, three containers: nine questions, three walks.
-  expect(mocks.guard).toHaveBeenCalledTimes(3);
-  expect(new Set(mocks.guard.mock.calls.map(([container]) => container)).size).toBe(3);
+  // The demo sample also asks about the folders that it creates; those are not uploads.
+  const walks = mocks.guard.mock.calls.filter(([, options]) => !options?.created);
+  expect(walks).toHaveLength(3);
+  expect(new Set(walks.map(([container]) => container)).size).toBe(3);
 });

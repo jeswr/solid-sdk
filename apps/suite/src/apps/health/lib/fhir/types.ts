@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 
 export const MAX_FHIR_RECORDS = 100_000;
 /** R4 string and markdown primitives: 1024 * 1024 Unicode characters. */
@@ -64,10 +65,19 @@ export interface ConditionInput {
   readonly onset: string;
 }
 
+/** One occasion a medication was taken, or due and left out. */
+export interface AdministrationInput {
+  readonly id: string;
+  readonly name: string;
+  readonly effective: string;
+  readonly taken: boolean;
+}
+
 export interface HealthRecords {
   readonly observations: readonly ObservationInput[];
   readonly medications: readonly MedicationInput[];
   readonly conditions: readonly ConditionInput[];
+  readonly administrations?: readonly AdministrationInput[];
 }
 
 export interface FhirExportOptions {
@@ -123,6 +133,14 @@ export interface MedicationStatementResource extends ResourceBase {
   dosage: [{ text: string }];
 }
 
+export interface MedicationAdministrationResource extends ResourceBase {
+  resourceType: "MedicationAdministration";
+  status: "completed" | "not-done";
+  medicationCodeableConcept: { text: string };
+  subject: Subject;
+  effectiveDateTime: string;
+}
+
 export interface ConditionResource extends ResourceBase {
   resourceType: "Condition";
   code: { text: string };
@@ -130,7 +148,11 @@ export interface ConditionResource extends ResourceBase {
   onsetDateTime: string;
 }
 
-export type FhirResource = ObservationResource | MedicationStatementResource | ConditionResource;
+export type FhirResource =
+  | ObservationResource
+  | MedicationStatementResource
+  | MedicationAdministrationResource
+  | ConditionResource;
 
 export interface FhirBundle {
   resourceType: "Bundle";

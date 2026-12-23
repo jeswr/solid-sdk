@@ -1,5 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DataFactory, Parser, Store } from "n3";
@@ -12,6 +12,7 @@ const PREFIXES = `@prefix sh: <http://www.w3.org/ns/shacl#> . @prefix x: <https:
 const shape = (rules: string) =>
   `${PREFIXES} x:S a sh:NodeShape ; sh:targetClass x:A ; sh:property [ sh:path x:p ; sh:codeIdentifier "p" ; ${rules} ] .`;
 const X = "https://example.org/x#";
+const RDFS = "http://www.w3.org/2000/01/rdf-schema#";
 const nodeShapes = (turtle: string) => {
   const store = new Store(new Parser().parse(turtle));
   const target = DataFactory.namedNode("http://www.w3.org/ns/shacl#targetClass");
@@ -337,6 +338,67 @@ describe("release", () => {
     await pull(dir, source);
     check(dir);
     expect(nodeShapes(readFileSync(file("shapes.ttl"), "utf8")).targets).toContain(`${X}B`);
+  });
+
+  it("keeps a profile's rule classes from the generator, and their advice in the shapes", async () => {
+    const holder = (name: string, extra = "") =>
+      `x:A-${name} a owl:Class ; <${RDFS}subClassOf> x:A , [ a owl:Restriction ; owl:onProperty x:p ; owl:allValuesFrom [ owl:unionOf ( x:A x:B ) ] ] ; sh:targetClass x:A ${extra} .`;
+    const rules = "sh:datatype xsd:string ; sh:maxCount 1 ; sh:severity sh:Warning";
+    // x:C has a sh:targetClass too, but it has a shape, so it is a class like any other.
+    const profile = async (ending: string) =>
+      (await release("1.0.0", rules)(ending)) +
+      (ending === ".ttl"
+        ? ` x:A a owl:Class . x:C a owl:Class ; sh:targetClass x:A ; <${RDFS}subClassOf> [ a owl:Restriction ; owl:onProperty x:p ; owl:maxCardinality 2 ] . [] a owl:AllDisjointClasses ; owl:members ( x:A x:C ) . ${holder("rules")} ${holder("should", "; sh:severity sh:Warning")}`
+        : " x:CShape a sh:NodeShape ; sh:targetClass x:C .");
+    await pull(dir, profile);
+    const text = readFileSync(file("ontology.ttl"), "utf8");
+    const made = new Store(new Parser().parse(text));
+    const subjects = made.getSubjects(null, null, null).filter((s) => s.termType === "NamedNode");
+    expect(subjects.map((s) => s.value).sort()).toEqual([X.slice(0, -1), `${X}A`, `${X}C`]);
+    // The rules went with their classes, and x:C kept its own.
+    expect(made.countQuads(null, `${RDFS}subClassOf`, null, null)).toBe(1);
+    expect(made.countQuads(null, "http://www.w3.org/2002/07/owl#maxCardinality", null, null)).toBe(
+      1,
+    );
+    expect(text).not.toContain("allValuesFrom");
+    expect(text).toMatch(/a owl:AllDisjointClasses;\s+owl:members \(\S+#A> \S+#C>\)/);
+    expect(readFileSync(file("shapes.ttl"), "utf8")).toContain("sh:severity sh:Warning");
+    expect(readFileSync(file("concord/ontology.ttl"), "utf8")).toContain("x:A-rules");
+    check(dir);
+
+    writeFileSync(file("ontology.ttl"), text.replace("x#C", "x#D"));
+    expect(() => check(dir)).toThrow(/ontology.ttl is out of date/);
+    rmSync(file("ontology.ttl"));
+    expect(() => check(dir)).toThrow(/ontology.ttl is out of date/);
+    sync(dir);
+    check(dir);
+
+    // Nor is a class of the ontology's own taken for a rule class, though it has a sh:targetClass and no shape.
+    const own = async (name: string, more: string) => {
+      writeFileSync(file("concord.json"), JSON.stringify({ fields: {} }));
+      await pull(
+        dir,
+        async (ending) =>
+          (await release("1.0.0", rules)(ending)) +
+          (ending === ".ttl"
+            ? ` x:A a owl:Class . ${holder("rules")} ${holder(name)} x:q a owl:ObjectProperty ${more} .`
+            : ""),
+      );
+      return readFileSync(file("ontology.ttl"), "utf8");
+    };
+    expect(await own("kind", "")).toContain("#A-kind>");
+    expect(await own("may", `; <${RDFS}range> x:A-may`)).toMatch(/#A-may> a owl:Class/);
+    expect(await own("may", "")).not.toContain("A-may");
+
+    // A rule class is no record, so it can't be given a shape. Without any, the release's own file will do.
+    writeFileSync(file("concord.json"), JSON.stringify({ fields: { [`${X}A-rules`]: {} } }));
+    await expect(pull(dir, profile)).rejects.toThrow(/doesn't declare/);
+    writeFileSync(file("concord.json"), JSON.stringify({ fields: {} }));
+    await pull(dir, release("1.1.0"));
+    expect(existsSync(file("ontology.ttl"))).toBe(false);
+    check(dir);
+    writeFileSync(file("ontology.ttl"), text);
+    expect(() => check(dir)).toThrow(/ontology.ttl is out of date/);
   });
 
   it("refuses other files under a pinned version, another ontology, or a release that doesn't fit", async () => {

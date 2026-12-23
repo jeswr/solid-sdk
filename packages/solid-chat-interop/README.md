@@ -63,7 +63,7 @@ and pinned in `codegen/concord.json` through
 class and property comes from ActivityStreams, Dublin Core, schema.org, PROV or the Workflow
 vocabulary, and the ontology says only which of them this package's files need, and in what form. To
 change the model, change it in Concord, pull the release, then run `pnpm run codegen --update-lock`.
-Never edit `codegen/concord/` or `codegen/shapes.ttl`.
+Never edit `codegen/concord/`, `codegen/ontology.ttl` or `codegen/shapes.ttl`.
 
 The committed `src/generated/` contains the manifest, fixed JS
 shim, declarations, normalized SHACL and input/output hashes. Never edit these files.

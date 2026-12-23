@@ -86,9 +86,9 @@ it("keeps technical details closed by default and opens them with the Advanced s
 it("shows the owner's Account ID under Owner with Show Account IDs, unless technical details do", async () => {
   mocks.display = { technicalDetails: false, accountIds: true };
   const view = await mount(details());
-  expect(fact(view.host, "Owner")).toBe(`Me${session.webId}`);
+  expect(fact(view.host, "Owner")).toBe(`You${session.webId}`);
   await click(button(view.host, "Show technical details") as Element);
-  expect(fact(view.host, "Owner")).toBe("Me");
+  expect(fact(view.host, "Owner")).toBe("You");
 });
 
 it("disables Share while offline with the reconnect reason", async () => {

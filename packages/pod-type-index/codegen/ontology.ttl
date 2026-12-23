@@ -1,0 +1,50 @@
+# Made by @jeswr/concord-models from https://jeswr.org/ns/profiles/type-index 1.0.0, without its rule classes. Do not edit.
+@prefix owl: <http://www.w3.org/2002/07/owl#>.
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#>.
+
+<https://jeswr.org/ns/profiles/type-index> a owl:Ontology;
+    owl:versionIRI <https://jeswr.org/ns/profiles/type-index/1.0.0>;
+    owl:versionInfo "1.0.0";
+    owl:priorVersion <https://jeswr.org/ns/profiles/type-index/0.1.0>;
+    owl:incompatibleWith <https://jeswr.org/ns/profiles/type-index/0.1.0>;
+    <http://purl.org/dc/terms/title> "Type indexes"@en;
+    <http://purl.org/dc/terms/description> "The lists in a Solid pod that say where each kind of thing is kept, and how to find those lists from a person’s profile. The terms come from the Solid terms vocabulary, the Workspace vocabulary and FOAF. This says which of them a file that follows this profile has, and in what form."@en;
+    <http://purl.org/dc/terms/created> "2026-12-23"^^<http://www.w3.org/2001/XMLSchema#date>;
+    <http://purl.org/dc/terms/bibliographicCitation> "Type indexes. Version 1.0.0. https://jeswr.org/ns/profiles/type-index";
+    <http://purl.org/dc/terms/issued> "2026-12-23"^^<http://www.w3.org/2001/XMLSchema#date>;
+    <http://purl.org/dc/terms/license> <https://creativecommons.org/licenses/by/4.0/>;
+    <http://purl.org/dc/terms/modified> "2026-12-23"^^<http://www.w3.org/2001/XMLSchema#date>;
+    <http://purl.org/dc/terms/type> <http://www.w3.org/ns/dx/prof/Profile>;
+    <http://purl.org/vocab/vann/preferredNamespacePrefix> "typeindex";
+    <http://purl.org/vocab/vann/preferredNamespaceUri> "https://jeswr.org/ns/profiles/type-index#"^^<http://www.w3.org/2001/XMLSchema#anyURI>.
+<http://purl.org/dc/terms/title> a owl:AnnotationProperty.
+<http://purl.org/dc/terms/description> a owl:AnnotationProperty.
+<http://purl.org/dc/terms/created> a owl:AnnotationProperty.
+<http://purl.org/dc/terms/bibliographicCitation> a owl:AnnotationProperty.
+<http://purl.org/dc/terms/issued> a owl:AnnotationProperty.
+<http://purl.org/dc/terms/license> a owl:AnnotationProperty.
+<http://purl.org/dc/terms/modified> a owl:AnnotationProperty.
+<http://purl.org/dc/terms/type> a owl:AnnotationProperty.
+<http://purl.org/vocab/vann/preferredNamespacePrefix> a owl:AnnotationProperty.
+<http://purl.org/vocab/vann/preferredNamespaceUri> a owl:AnnotationProperty.
+<http://www.w3.org/ns/solid/terms#TypeIndex> a owl:Class;
+    rdfs:label "Type index"@en.
+<http://www.w3.org/ns/solid/terms#TypeRegistration> a owl:Class;
+    rdfs:label "Type registration"@en.
+<http://xmlns.com/foaf/0.1/Agent> a owl:Class;
+    rdfs:label "Agent"@en.
+<http://www.w3.org/ns/pim/space#preferencesFile> a owl:ObjectProperty;
+    rdfs:label "preferences file"@en.
+<http://www.w3.org/ns/solid/terms#privateTypeIndex> a owl:ObjectProperty;
+    rdfs:label "private type index"@en.
+<http://www.w3.org/ns/solid/terms#publicTypeIndex> a owl:ObjectProperty;
+    rdfs:label "public type index"@en.
+<http://www.w3.org/ns/shacl#targetClass> a owl:AnnotationProperty.
+<http://www.w3.org/ns/solid/terms#forClass> a owl:ObjectProperty;
+    rdfs:label "for class"@en.
+<http://www.w3.org/ns/solid/terms#instance> a owl:ObjectProperty;
+    rdfs:label "instance"@en.
+<http://www.w3.org/ns/solid/terms#instanceContainer> a owl:ObjectProperty;
+    rdfs:label "instance container"@en.
+<http://purl.org/dc/terms/creator> a owl:AnnotationProperty.
+<http://www.w3.org/2004/02/skos/core#definition> a owl:AnnotationProperty.

@@ -32,10 +32,10 @@
   },
   "release": {
     "ontology": "https://jeswr.org/ns/profiles/environment",
-    "version": "0.1.0",
+    "version": "1.0.0",
     "sha256": {
-      "ontology.ttl": "adf0ffa5b00d8a4fcfc428f9a4a47f57632289a0d0a9716481228b308497d67d",
-      "ontology.shacl.ttl": "f3797e6cf844c884f8a33e9ec7953f47b329eaa424524db87ecf7e5b3cef7fb0"
+      "ontology.ttl": "15945864468820f8e01c27f1d4bb56b18e6d800da256a19d480845a361882c71",
+      "ontology.shacl.ttl": "30fdf739c3ed07751603429c5ae33833882872ba22ad8c0e214afa97cb90089c"
     }
   }
 }

@@ -201,7 +201,8 @@ domain policy SHACL cannot express (bead sst-ild.7.6; design of record
 - Packages with a `codegen/concord.json` (such as `packages/solid-journal`) take their ontology and shapes from releases made in
   [Concord](https://github.com/standards-concord/standards-concord), pinned by version and
   hash through `@jeswr/concord-models` (`tools/concord-models/README.md`). Change such a
-  model in Concord and pull the release; never edit `codegen/concord/` or `codegen/shapes.ttl`.
+  model in Concord and pull the release; never edit `codegen/concord/`,
+  `codegen/ontology.ttl` or `codegen/shapes.ttl`.
 - Every generated project carries a `codegen` script and a byte-for-byte drift test;
   `pnpm run check:codegen` (part of `lint:root`) enforces both. Never edit
   `src/generated/` by hand.

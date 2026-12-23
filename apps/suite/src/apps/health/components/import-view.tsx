@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import { Button, EmptyState, LoadingSkeleton } from "@jeswr/suite-ui";
 import { FileCode2, Footprints, LockKeyhole } from "lucide-react";
@@ -8,6 +9,8 @@ import { encodeRef } from "@/lib/refs";
 import { fileChunks, fingerprintAppleRecord } from "../lib/browser/chunks";
 import { type ImportProgress, importHealth, PartialImportError } from "../lib/data/import";
 import { importGpx, PartialGpxImportError, previewGpx } from "../lib/data/workouts";
+import { diaryDay } from "../lib/diary-time";
+import { dateText } from "../lib/format";
 import { useHealth } from "../state/health-context";
 
 const LABELS: Record<string, string> = {
@@ -23,7 +26,6 @@ export function ImportView() {
     <div className="hlt-page">
       <header className="hlt-page-header">
         <div>
-          <p className="hlt-eyebrow">BRING YOUR HISTORY</p>
           <h1>Import</h1>
           <p className="hlt-muted">Add readings and routes from files on your device.</p>
         </div>
@@ -128,7 +130,7 @@ function AppleImport() {
           <p className="hlt-import-total">{preview.samplesRead} measurements</p>
           <p className="hlt-muted hlt-small">
             {preview.start
-              ? `${preview.start.slice(0, 10)} – ${preview.end?.slice(0, 10)} (UTC)`
+              ? `${dateText(diaryDay(new Date(preview.start)))} to ${dateText(diaryDay(new Date(preview.end ?? preview.start)))}`
               : "No supported measurements found"}
           </p>
           <dl>

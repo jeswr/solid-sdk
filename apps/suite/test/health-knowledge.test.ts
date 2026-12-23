@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.6
 
 import type { HealthGraphView } from "@jeswr/pkg-health";
 import { projectHealthFacts } from "@jeswr/pkg-health";
@@ -11,9 +12,11 @@ import {
   formatKnowledgeDate,
   knowledgeStats,
   needsReview,
+  reviewNote,
   sourceCounts,
   timelineCoordinate,
 } from "../src/apps/health/lib/knowledge/view-model";
+import { formatDay } from "../src/lib/dates";
 
 let view: HealthGraphView;
 beforeAll(async () => {
@@ -46,6 +49,17 @@ describe("health knowledge presentation", () => {
     };
     expect(needsReview({ ...view, facts: [...view.facts, hedged] })[0]?.id).toBe("hedged");
     expect(view.facts).toHaveLength(77);
+  });
+  it("explains a fact in review without repeating its badge", () => {
+    const fact = view.facts.find(({ belief, hedge }) => belief === "might" && hedge === "might");
+    if (!fact) throw new Error("Missing hedged fixture");
+    const plain = { ...fact, validity: "Current" as const };
+    expect(reviewNote(plain)).toBe("");
+    expect(reviewNote({ ...plain, hedge: "I think" })).toBe("I think");
+    const { hedge: _, ...unhedged } = plain;
+    expect(reviewNote(unhedged)).toBe("");
+    expect(reviewNote({ ...plain, validity: "Contradicted" })).toBe("Conflicts with another fact");
+    expect(reviewNote({ ...plain, provenanceUnavailable: true })).toContain("source details");
   });
   it("groups each fact once and takes three distinct labels per body system", () => {
     const groups = bodySystemGroups(view);
@@ -88,12 +102,12 @@ describe("health knowledge presentation", () => {
     expect(timelineCoordinate("unknown")).toBeUndefined();
     expect(timelineCoordinate()).toBeUndefined();
   });
-  it("formats UTC dates in en-GB words without inventing partial precision", () => {
-    expect(formatKnowledgeDate("2025-03-03")).toBe("3 Mar 2025");
+  it("formats days in the reader's own way without inventing partial precision", () => {
+    expect(formatKnowledgeDate("2025-03-03")).toBe(formatDay("2025-03-03"));
     // The recorded calendar day, not the day that instant falls on in UTC (K11).
-    expect(formatKnowledgeDate("2025-03-03T23:30:00-03:00")).toBe("3 Mar 2025");
+    expect(formatKnowledgeDate("2025-03-03T23:30:00-03:00")).toBe(formatDay("2025-03-03"));
     expect(formatKnowledgeDate("2025-03-03T25:99:00Z")).toBe("2025-03-03T25:99:00Z");
-    expect(formatKnowledgeDate("2025-07-03T00:30:00")).toBe("3 Jul 2025");
+    expect(formatKnowledgeDate("2025-07-03T00:30:00")).toBe(formatDay("2025-07-03"));
     expect(formatKnowledgeDate("2025-03")).toBe("Mar 2025");
     expect(formatKnowledgeDate("2025")).toBe("2025");
     expect(formatKnowledgeDate("2025-02-30")).toBe("2025-02-30");

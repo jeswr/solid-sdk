@@ -4,6 +4,7 @@ import { Button } from "@jeswr/suite-ui";
 import { FolderInput, Images, LockKeyhole } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useId, useRef, useState } from "react";
+import { AppHeading } from "@/shell/app-frame";
 import { planTakeout, type TakeoutPlan } from "../lib/data/takeout";
 import type { TakeoutImportResult } from "../lib/data/takeout-import";
 import { REMOVE_LOCATION_HELP } from "../lib/model/location-copy";
@@ -132,7 +133,7 @@ export function TakeoutImport() {
     <div className="pho-page pho-takeout">
       <header className="pho-page-header">
         <div className="pho-header-text">
-          <h1>Import from Google Takeout</h1>
+          <AppHeading>Import from Google Takeout</AppHeading>
           <p>Bring your Google Photos library into your pod, with dates, places and albums.</p>
         </div>
       </header>

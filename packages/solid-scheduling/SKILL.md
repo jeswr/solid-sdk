@@ -10,7 +10,7 @@ Tasks (`sched:Task`), calendars (`sched:Calendar`), recurrence rules and reminde
 the federation scheduling sector; the package mints no IRIs. Task and calendar
 build/parse run on a model generated from `codegen/` (codegen Phase S, bead sst-ild.7.5):
 `src/task.ts` and `src/calendar.ts` are facades over `src/generated/model.js`. Never edit
-`src/generated/`, `codegen/concord/` or `codegen/shapes.ttl`: the model is a release made in
+`src/generated/`, `codegen/concord/`, `codegen/ontology.ttl` or `codegen/shapes.ttl`: the model is a release made in
 Concord. Change it there, run `pnpm run concord pull <release>` (or edit the `fields` in
 `codegen/concord.json` and run `pnpm run concord sync`), then `pnpm run codegen --update-lock`. The drift test (`test/codegen.test.ts`) and
 the divergence pins (`test/compatibility.test.ts`, README "Exact divergences") must pass.
