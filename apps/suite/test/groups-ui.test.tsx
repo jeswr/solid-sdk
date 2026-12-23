@@ -900,3 +900,43 @@ it("shares as Editor and reports members who could not be notified", async () =>
     { signal: expect.any(AbortSignal) },
   );
 });
+
+it("offers a group again while it has access to only part of the item", async () => {
+  setup();
+  const family = `${root}groups/family.ttl#this`;
+  const other = "https://other.example/groups/a.ttl#this";
+  const targets = [`${root}tracker.ttl`, `${root}tasks/`];
+  const held = new Set([targets[0]]);
+  vi.mocked(readGrants).mockImplementation(async (url) => ({
+    url,
+    version: "test" as never,
+    grants: (held.has(url) ? [family, other] : []).map((id) => ({
+      agent: { type: "group" as const, id },
+      role: "viewer" as const,
+      inherited: false,
+      source: url,
+    })),
+  }));
+  const onChoices = vi.fn();
+  const view = render(
+    <GroupSharing
+      session={session}
+      url={targets[0] as string}
+      targets={targets}
+      onChoices={onChoices}
+    />,
+  );
+  const named = { webId: family, displayName: "Family · 1 members" };
+  await waitFor(() => expect(onChoices).toHaveBeenLastCalledWith([named], [{ webId: other }]));
+  view.unmount();
+  held.add(targets[1]);
+  render(
+    <GroupSharing
+      session={session}
+      url={targets[0] as string}
+      targets={targets}
+      onChoices={onChoices}
+    />,
+  );
+  await waitFor(() => expect(onChoices).toHaveBeenLastCalledWith([], [named, { webId: other }]));
+});

@@ -168,7 +168,7 @@ it("asks before going back would lose unsaved work", async () => {
   // The history then reports the move, which the browser's own question must let through.
   const confirm = vi.fn(() => false);
   vi.stubGlobal("confirm", confirm);
-  window.dispatchEvent(new PopStateEvent("popstate"));
+  window.dispatchEvent(new Event("popstate"));
   expect(confirm).not.toHaveBeenCalled();
   release();
   await view.unmount();

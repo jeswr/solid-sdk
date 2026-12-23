@@ -42,13 +42,19 @@ export function GroupSharing({
    */
   hold?(): () => void;
   targets?: string[] | undefined;
-  /** Told which groups can be added: none until the list and its grants have loaded. */
-  onChoices?(groups: SharingPerson[]): void;
+  /**
+   * Told which groups can be added, including those that an unfinished save left with access to
+   * only part of the item, and which already have access to all of it. Both are empty until the
+   * list and its grants have loaded.
+   */
+  onChoices?(groups: SharingPerson[], shared: SharingPerson[]): void;
   ref?: Ref<GroupSharingHandle>;
 }) {
   const connection = useNeedsConnection();
   const [groups, setGroups] = useState<SharedGroup[]>([]);
   const [grants, setGrants] = useState<RoleGrant[]>([]);
+  /** The groups with access to every target. */
+  const [complete, setComplete] = useState<ReadonlySet<string>>(new Set());
   const [message, setMessage] = useState("");
   const [ready, setReady] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -74,6 +80,9 @@ export function GroupSharing({
       // A group stays listed while ANY backing resource still holds it, so a partly failed
       // removal never hides access that remains on another target.
       const held = new Map<string, RoleGrant>();
+      // Adding a group writes `targets`, so those are what it takes to have access.
+      const wanted = new Set(targets);
+      const counts = new Map<string, number>();
       for (const target of new Set([url, ...targets])) {
         const snapshot = await readGrants(target, {
           fetch: session.fetch,
@@ -81,18 +90,24 @@ export function GroupSharing({
           model: "wac",
           kind: target.endsWith("/") ? "folder" : "resource",
         });
+        const here = new Set<string>();
         for (const grant of snapshot.grants) {
           if (grant.agent.type !== "group") continue;
+          here.add(grant.agent.id);
           const prior = held.get(grant.agent.id);
           held.set(
             grant.agent.id,
             prior ? { ...prior, inherited: prior.inherited || grant.inherited } : grant,
           );
         }
+        if (wanted.has(target)) for (const id of here) counts.set(id, (counts.get(id) ?? 0) + 1);
       }
       if (live) {
         setGroups(groups);
         setGrants([...held.values()]);
+        setComplete(
+          new Set([...counts].flatMap(([id, count]) => (count === wanted.size ? id : []))),
+        );
         setReady(true);
       }
     })().catch((error) => {
@@ -102,24 +117,26 @@ export function GroupSharing({
       live = false;
     };
   }, [session, url, targetKey, revision]);
-  const choices = useMemo(
-    () =>
-      ready
-        ? groups
-            .filter(
-              (group) =>
-                !grants.some(
-                  (grant) => grant.agent.type === "group" && grant.agent.id === group.id,
-                ),
-            )
-            .map((group) => ({
-              webId: group.id,
-              displayName: `${group.name} · ${group.members.length} members`,
-            }))
-        : [],
-    [ready, groups, grants],
-  );
-  useEffect(() => onChoices?.(choices), [onChoices, choices]);
+  const [choices, shared] = useMemo(() => {
+    if (!ready) return [[], []];
+    const named = groups.map((group) => ({
+      webId: group.id,
+      displayName: `${group.name} · ${group.members.length} members`,
+    }));
+    return [
+      named.filter((group) => !complete.has(group.webId)),
+      [
+        ...named.filter((group) => complete.has(group.webId)),
+        // Someone else's group: it can't be added here, and is no person either.
+        ...grants.flatMap(({ agent }) =>
+          agent.type === "group" && !groups.some((group) => group.id === agent.id)
+            ? [{ webId: agent.id }]
+            : [],
+        ),
+      ],
+    ];
+  }, [ready, groups, grants, complete]);
+  useEffect(() => onChoices?.(choices, shared), [onChoices, choices, shared]);
   // The dialog checks its own state before calling; `disabled` may be one render behind here.
   useImperativeHandle(ref, () => ({
     share: (ids, role) => save((signal) => share(signal, ids, role), true),

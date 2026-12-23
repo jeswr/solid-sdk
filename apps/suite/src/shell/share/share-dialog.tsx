@@ -35,9 +35,8 @@ import {
   Toaster,
   TooltipProvider,
   toast,
-  validatePersonEntry,
 } from "@jeswr/suite-ui";
-import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useDateFormat } from "@/lib/use-date-format";
 import type { GroupsSession } from "../groups/client";
 import { GroupSharing, type GroupSharingHandle } from "../groups/group-sharing";
@@ -55,6 +54,7 @@ import { inheritedFrom } from "./inherited";
 import { RequestAccess } from "./request-access";
 import styles from "./share.module.css";
 import { useShareContacts, useShareNames, useShareSession } from "./share-people";
+import { addressOf, typedRecipient } from "./typed-recipient";
 import {
   type ShareCapabilities,
   ShareError,
@@ -223,6 +223,10 @@ function SharingContent({
   const selfWebId = suppliedSelf ?? session?.webId;
   const contacts = useShareContacts(session, suppliedContacts);
   const [groups, setGroups] = useState<SharingPerson[]>([]);
+  // Every group seen while the dialog is open. A picked group leaves `groups` while the list
+  // reloads or once it has access, and must still never be shared with as a person.
+  const [groupIds, setGroupIds] = useState<ReadonlySet<string>>(new Set());
+  const [sharedGroups, setSharedGroups] = useState<readonly SharingPerson[]>([]);
   const groupSharing = useRef<GroupSharingHandle>(null);
   const { accountIds } = useDisplayPreferences();
   const header = useRef<HTMLDivElement>(null);
@@ -237,6 +241,8 @@ function SharingContent({
   const [selected, setSelected] = useState<SharingPerson[]>([]);
   const [role, setRole] = useState<ShareRole>("viewer");
   const [notify, setNotify] = useState(caps.notifyAgents);
+  /** Who a typed name turned out to be: shown for a check before anything is shared. */
+  const [found, setFound] = useState("");
   const [message, setMessage] = useState("");
   const [purpose, setPurpose] = useState("");
   const [duration, setDuration] = useState<SharingDuration>("until-revoked");
@@ -352,7 +358,20 @@ function SharingContent({
     ),
     ...groups,
   ];
-  const isGroup = (person: SharingPerson) => groups.some((group) => group.webId === person.webId);
+  const isGroup = (person: SharingPerson) => groupIds.has(addressOf(person.webId));
+  const onGroups = useCallback((choices: SharingPerson[], shared: SharingPerson[]) => {
+    setGroups(choices);
+    setSharedGroups(shared);
+    setGroupIds(
+      (before) =>
+        new Set([...before, ...[...choices, ...shared].map((group) => addressOf(group.webId))]),
+    );
+    // What a partly failed save did share is done; the rest stays picked for another try.
+    setSelected((before) =>
+      before.filter((person) => !shared.some((group) => group.webId === person.webId)),
+    );
+  }, []);
+  const toCheck = query.trim() ? undefined : selected.find((person) => person.webId === found);
   const wanted = query.trim().toLowerCase();
   const unaddressed = wanted
     ? contacts.unaddressed.find((name) => name.toLowerCase().includes(wanted))
@@ -491,22 +510,32 @@ function SharingContent({
   }
   async function add() {
     if (sharingGrantPolicy(current.current).disabled) return;
-    // An address still in the box counts: people press Add straight after typing it.
+    // An address still in the box counts: people press Add straight after typing it. A name does
+    // not: names repeat and can be imitated, so its address is shown for a second press.
     let picked = selected;
+    setFound("");
     if (query.trim()) {
-      const named = recipients.filter((person) => person.displayName?.toLowerCase() === wanted);
-      const entry =
-        named.length === 1 && named[0]
-          ? ({ valid: true, person: named[0] } as const)
-          : validatePersonEntry(query, recipients);
-      if (!entry.valid) {
-        setError(entry.message);
+      const entry = typedRecipient(query, recipients, {
+        shared: [
+          ...people.map(({ webId, name }) => ({ webId, displayName: name })),
+          ...contacts.people.filter((person) => !recipients.includes(person)),
+          ...sharedGroups,
+        ],
+        unaddressed: contacts.unaddressed,
+      });
+      if ("error" in entry) {
+        setError(entry.error);
         return;
       }
       if (!selected.some((person) => person.webId === entry.person.webId))
         picked = [...selected, entry.person];
       setSelected(picked);
       setQuery("");
+      if (!entry.typed) {
+        setError("");
+        setFound(entry.person.webId);
+        return;
+      }
     }
     const pickedGroups = picked.filter(isGroup);
     const pickedPeople = picked.filter((person) => !isGroup(person));
@@ -530,7 +559,7 @@ function SharingContent({
     // Groups are written by their own library, after the people: one save at a time.
     if (pickedGroups.length && added.length === pickedPeople.length && active() && !guard.busy())
       await groupSharing.current?.share(
-        pickedGroups.map((group) => group.webId),
+        pickedGroups.map((group) => addressOf(group.webId)),
         newRole === "editor" ? "editor" : "viewer",
       );
     async function addPeople() {
@@ -633,6 +662,12 @@ function SharingContent({
                 onQueryChange={setQuery}
                 useProfile={useProfile}
               />
+              {toCheck && (
+                <p role="status" className="text-sm">
+                  Check that this is the right {toCheck.displayName ?? "person"}, then press Add
+                  again to share.
+                </p>
+              )}
               {unaddressed && (
                 <p role="status" className="text-sm text-muted-foreground">
                   {unaddressed} has no account ID in Contacts yet. Add one there to share by name.
@@ -867,7 +902,7 @@ function SharingContent({
               targets={groupTargets}
               disabled={disabled}
               ref={groupSharing}
-              onChoices={setGroups}
+              onChoices={onGroups}
               hold={guard.acquire}
               onSaved={() => {
                 saved.current?.({ url, change: "group" });

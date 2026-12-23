@@ -6,6 +6,7 @@ import type { SharingPerson } from "@jeswr/suite-ui";
 import { type Ref, useEffect, useImperativeHandle } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -28,7 +29,8 @@ const BOB = "https://bob.example/profile/card#me";
 const DANA = "https://dana.example/profile/card#me";
 const NAMELESS = "https://nameless.example/profile/card#me";
 const TEAM = `${ROOT}groups/team.ttl#this`;
-const { order, share, books } = vi.hoisted(() => ({
+const { order, share, books, groupChoices } = vi.hoisted(() => ({
+  groupChoices: { report: (_choices: SharingPerson[], _shared: SharingPerson[]) => {} },
   order: [] as string[],
   share: vi.fn(),
   books: { opened: 0, broken: false },
@@ -39,13 +41,13 @@ vi.mock("../src/shell/groups/group-sharing", () => ({
     onChoices,
     ref,
   }: {
-    onChoices(groups: SharingPerson[]): void;
+    onChoices(groups: SharingPerson[], shared: SharingPerson[]): void;
     ref: Ref<GroupSharingHandle>;
   }) {
-    useEffect(
-      () => onChoices([{ webId: TEAM, displayName: "Garden team · 3 members" }]),
-      [onChoices],
-    );
+    useEffect(() => {
+      groupChoices.report = onChoices;
+      onChoices([{ webId: TEAM, displayName: "Garden team · 3 members" }], []);
+    }, [onChoices]);
     useImperativeHandle(ref, () => ({ share }));
     return null;
   },
@@ -218,6 +220,79 @@ it("explains text that is neither a contact nor an address", async () => {
   fireEvent.change(await box(), { target: { value: "someone" } });
   add();
   expect((await screen.findByRole("alert")).textContent).toMatch(/account ID/);
+  expect(setPerson).not.toHaveBeenCalled();
+});
+
+const EVIL = "https://bob-meadow.evil.example/#me";
+async function type(value: string) {
+  const input = await box();
+  fireEvent.change(input, { target: { value } });
+  add();
+}
+const chips = () => screen.getByRole("list", { name: /selected/i }).textContent;
+
+it("never shares with a namesake of someone who has access", async () => {
+  const { open, setPerson } = show({ contacts: [{ webId: EVIL, displayName: "Bob Meadow" }] });
+  open();
+  await screen.findByRole("listitem", { name: "Bob Meadow" });
+  await type("bob  meadow");
+  expect((await screen.findByRole("alert")).textContent).toMatch(
+    /More than one person matches .*Pick one from the list/,
+  );
+  expect(setPerson).not.toHaveBeenCalled();
+  // Picking shows the address, and then Add shares with exactly that one.
+  await pick("bob", /evil\.example/);
+  add();
+  await waitFor(() => expect(order).toEqual([EVIL]));
+});
+
+it("shows the address a typed name leads to, and shares only at the next press", async () => {
+  const { open, setPerson } = show({
+    contacts: [{ webId: DANA, displayName: "Dana Finch", emails: ["dana@example.org"] }],
+  });
+  open();
+  for (const typed of ["dana finch", "Dana@example.org"]) {
+    await type(typed);
+    expect(await screen.findByText(/Check that this is the right Dana Finch/)).toBeTruthy();
+    expect(chips()).toContain(DANA);
+    expect(setPerson).not.toHaveBeenCalled();
+  }
+  add();
+  await waitFor(() => expect(order).toEqual([DANA]));
+  expect(screen.queryByText(/Check that this is the right/)).toBeNull();
+});
+
+it("says that someone typed by name or address has access already", async () => {
+  const { open, setPerson } = show({ contacts: [{ webId: BOB, displayName: "Bob Meadow" }] });
+  open();
+  for (const typed of ["Bob Meadow", BOB, BOB.replace("bob.example", "BOB.example")]) {
+    await type(typed);
+    expect((await screen.findByRole("alert")).textContent).toBe("Bob Meadow already has access.");
+    fireEvent.change(await box(), { target: { value: "" } });
+  }
+  expect(setPerson).not.toHaveBeenCalled();
+});
+
+it("keeps a picked group a group through every retry, and drops it once it has access", async () => {
+  const { open, setPerson } = show();
+  open();
+  await pick("garden", /Garden team/);
+  share.mockImplementation(async () => {
+    // As after any save: the list empties while it loads again.
+    act(() => groupChoices.report([], []));
+    return false;
+  });
+  add();
+  await waitFor(() => expect(share).toHaveBeenCalledTimes(1));
+  add();
+  await waitFor(() => expect(share).toHaveBeenCalledTimes(2));
+  expect(share).toHaveBeenLastCalledWith([TEAM], "viewer");
+  expect(chips()).toContain("Garden team");
+  act(() => groupChoices.report([], [{ webId: TEAM, displayName: "Garden team · 3 members" }]));
+  expect(screen.queryByRole("list", { name: /selected/i })).toBeNull();
+  // Its address, typed, is still a group's.
+  await type(TEAM);
+  expect((await screen.findByRole("alert")).textContent).toContain("already has access");
   expect(setPerson).not.toHaveBeenCalled();
 });
 
