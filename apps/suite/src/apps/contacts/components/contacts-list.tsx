@@ -362,10 +362,12 @@ export function ContactsList({
               </Button>
             )}
             {(items.length > 0 || query) && (
-              <Button size="sm" className="con-only-drawer" asChild>
+              <Button size="sm" className="con-only-drawer con-new-contact" asChild>
                 <Link href="/contacts/new">
                   <Plus size={16} aria-hidden="true" />
-                  New<span className="sr-only"> contact</span>
+                  <span className="con-new-label">
+                    New<span className="sr-only"> contact</span>
+                  </span>
                 </Link>
               </Button>
             )}

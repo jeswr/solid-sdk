@@ -7,7 +7,6 @@ import { DataFactory, Store } from "n3";
 import { describe, expect, it, vi } from "vitest";
 import { Attachment } from "../../src/apps/mail/lib/model/attachment.js";
 import {
-  archiveMessage,
   folderCounts,
   pageThreads,
   setMembership,
@@ -331,14 +330,13 @@ it("counts both membership directions, keeps stable ordering and validates mutat
   setMembership(mb, a.value, inbox.value, true);
   setMembership(mb, a.value, inbox.value, true);
   expect(inbox.has(a.value)).toBe(true);
-  archiveMessage(mb, a.value, inbox.value, archive.value);
+  setMembership(mb, a.value, archive.value, true);
+  setMembership(mb, a.value, inbox.value, false);
   expect(inbox.has(a.value)).toBe(false);
   expect(archive.has(a.value)).toBe(true);
   expect(a.folderIris.has(archive.value)).toBe(true);
   expect(() => setMembership(mb, "absent", inbox.value, true)).toThrow();
   expect(() => setMembership(mb, a.value, "absent", true)).toThrow();
-  expect(() => archiveMessage(mb, a.value, "absent", archive.value)).toThrow();
-  expect(() => archiveMessage(mb, a.value, inbox.value, "absent")).toThrow();
 });
 
 it("validates MIME dates and preserves Takeout flags and case-sensitive labels", async () => {

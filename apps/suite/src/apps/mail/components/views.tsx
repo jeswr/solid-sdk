@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import { ErrorState, LoadingSkeleton } from "@jeswr/suite-ui";
 import Link from "next/link";
@@ -10,6 +11,7 @@ import { AppHeading } from "@/shell/app-frame";
 import { folderIriFromKey } from "../lib/client";
 import { useFolders, useMail, useMailSearch, useThreads } from "../state/mail-context";
 import { MailAsync, MailEmptyState, MissingFolder } from "./async";
+import { ComposeButton } from "./compose-button";
 import { NoMail, ThreadList } from "./thread-list";
 import { ThreadView } from "./thread-view";
 
@@ -41,6 +43,7 @@ function FolderContent({ folderKey }: { folderKey: string }) {
                       <ThreadList
                         rows={page.items}
                         title={folder.title}
+                        folder={folderKey}
                         next={page.next}
                         loadMore={threads.loadMore}
                         refresh={threads.retry}
@@ -62,11 +65,12 @@ function FolderContent({ folderKey }: { folderKey: string }) {
                 ) : (
                   <MailEmptyState
                     title="Choose a conversation"
-                    body="Open a thread to read your mail."
+                    body="Open one from the list to read it here."
                   />
                 )}
               </div>
             </div>
+            <ComposeButton />
           </div>
         );
       }}

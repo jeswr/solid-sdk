@@ -52,6 +52,10 @@ const MAX_TEXT = 1024 * 1024;
 const MAX_RECIPIENTS = 100;
 const EMAIL = /^[^\s@<>()",;:\\[\]]+@[^\s@<>()",;:\\[\]]+\.[^\s@<>()",;:\\[\]]+$/;
 
+/** Whether a draft can hold this address; one still being typed can't be stored. */
+export function isDraftAddress(value: string): boolean {
+  return value.length <= 254 && EMAIL.test(value);
+}
 /** Validates and normalises draft fields; a draft may be incomplete but never malformed. */
 export function draftFields(input: DraftInput): DraftInput {
   const list = (values: readonly string[]) => {
@@ -59,8 +63,7 @@ export function draftFields(input: DraftInput): DraftInput {
       throw new TypeError("Too many recipients");
     return [...new Set(values.map((value) => String(value).trim()).filter(Boolean))].map(
       (value) => {
-        if (value.length > 254 || !EMAIL.test(value))
-          throw new TypeError(`Not an email address: ${value}`);
+        if (!isDraftAddress(value)) throw new TypeError(`Not an email address: ${value}`);
         return value;
       },
     );

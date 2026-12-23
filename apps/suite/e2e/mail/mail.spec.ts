@@ -98,13 +98,9 @@ test("imports, reads with the keyboard, stars, archives and searches a mailbox",
   await expect(rows.first()).toBeFocused();
   if ((page.viewportSize()?.width ?? 1280) < 1024)
     await page.getByRole("button", { name: "Toggle sidebar", exact: true }).click();
-  const compose = page
-    .getByRole("link", { name: "Compose", exact: true })
-    .filter({ visible: true });
-  await expect(compose).toHaveAttribute("href", "/mail/compose");
-  await expect(compose).toHaveAccessibleDescription(
-    "Drafts save to your pod. Sending needs a connected mail account.",
-  );
+  await expect(
+    page.getByRole("link", { name: "Compose", exact: true }).filter({ visible: true }),
+  ).toHaveAttribute("href", "/mail/compose");
   if ((page.viewportSize()?.width ?? 1280) < 1024)
     await closeWithEscape(page, page.getByRole("dialog", { name: "Mail navigation", exact: true }));
   const iri = await rows.first().getAttribute("data-thread");
@@ -216,8 +212,11 @@ test("composes, saves, edits and discards a draft in the pod", async ({ page }, 
   await expect(page.getByLabel("Message", { exact: true })).toHaveValue(
     "Can you water on Thursday?",
   );
-  page.once("dialog", (dialog) => void dialog.accept());
   await page.getByRole("button", { name: "Discard", exact: true }).click();
+  await page
+    .getByRole("alertdialog", { name: "Discard this draft?", exact: true })
+    .getByRole("button", { name: "Discard", exact: true })
+    .click();
   await expect(page.getByRole("heading", { name: "Drafts", level: 2 })).toBeVisible();
   await expect(page.getByRole("link", { name: /Allotment rota/ })).toHaveCount(0);
   await page.goto("/mail/compose?draft=not-a-ref");
@@ -232,7 +231,6 @@ test("closes narrow Mail navigation after navigating and lets Escape close it af
   const toggle = page.getByRole("button", { name: "Toggle sidebar", exact: true });
   const drawer = page.getByRole("dialog", { name: "Mail navigation", exact: true });
   await toggle.click();
-  // An empty mailbox lists only Inbox, so leave it through the drawer's Import link.
   await drawer.getByRole("link", { name: "Import mail", exact: true }).click();
   await expect(page).toHaveURL(/\/mail\/import$/);
   await expect(drawer).toBeHidden();
@@ -258,11 +256,6 @@ test("demo Send files a composed message in Sent with a not-delivered note and r
   await expect(page.getByRole("heading", { name: "New message", level: 2 })).toBeVisible();
   const send = page.getByRole("button", { name: "Send", exact: true });
   await expect(send).toBeDisabled();
-  await expect(
-    page.getByText("Demo pod: Send files the message in Sent. Nothing leaves your browser.", {
-      exact: true,
-    }),
-  ).toBeVisible();
   await page.getByLabel("To", { exact: true }).fill("Bob Example <bob@example.org>");
   await expect(send).toBeEnabled();
   await page.getByLabel("Subject", { exact: true }).fill("Demo garden invitation");

@@ -2,6 +2,7 @@
 export * from "./client";
 export * from "./correspondents";
 export * from "./errors";
+export * from "./handoff";
 export * from "./keys";
 export * from "./owner";
 export * from "./reply";

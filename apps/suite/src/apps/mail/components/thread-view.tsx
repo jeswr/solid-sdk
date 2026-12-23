@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import {
   Badge,
@@ -13,17 +14,21 @@ import {
   SelectValue,
   toast,
 } from "@jeswr/suite-ui";
-import { Archive, ArrowLeft, MailOpen, Star, X } from "lucide-react";
+import { ArrowLeft, MailOpen, Star, X } from "lucide-react";
 import Link from "next/link";
-import { useTheme } from "next-themes";
+import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { encodeRef } from "@/lib/refs";
 import { AppHeading } from "@/shell/app-frame";
-import { type MessageView, mailErrorMessage } from "../lib/client";
+import { type MessageView, mailErrorMessage, placesOf } from "../lib/client";
+import type { Place } from "../lib/model";
 import { useFolders, useMail, useMailActions, useThread } from "../state/mail-context";
 import { MailAsync } from "./async";
 import { MailAttachment } from "./attachment";
-import { ReplyActions } from "./reply-actions";
+import { ConfirmDeleteForever, FilingButtons } from "./filing";
+import { MessageHtml } from "./message-html";
+import { ReplyActions, replyHref } from "./reply-actions";
+import { ThreadShortcuts } from "./thread-shortcuts";
 
 /**
  * The raw .eml lives in the (access-controlled, cross-origin) pod, where a plain link would
@@ -66,6 +71,16 @@ function OriginalDownload({ url }: { url: string }) {
   );
 }
 
+/** `Name <address>` as its two parts; a bare address has only the second. */
+function person(value: string): { name: string; address?: string } {
+  const match = /^(.*?)\s*<([^<>]+)>$/.exec(value);
+  if (!match) return { name: value };
+  return { name: match[1] || (match[2] as string), address: match[2] as string };
+}
+const names = (people: readonly string[]) => people.map((value) => person(value).name).join(", ");
+const fullDate = (date: Date) =>
+  new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(date);
+
 function MessageCard({
   message,
   last,
@@ -76,16 +91,14 @@ function MessageCard({
   expandAll: boolean | undefined;
 }) {
   const { session } = useMail();
-  const { resolvedTheme } = useTheme();
-  const colorScheme = resolvedTheme === "dark" ? "dark" : "light";
   const [open, setOpen] = useState(last || !message.read);
   useEffect(() => {
     if (expandAll !== undefined) setOpen(expandAll);
   }, [expandAll]);
   const visible = open;
-  const sender = /^(.*?)\s*<([^<>]+)>$/.exec(message.from);
-  const name = sender ? sender[1]?.trim() : message.from;
-  const initials = (name || message.from)
+  const sender = person(message.from);
+  const mine = sender.name === "me";
+  const initials = sender.name
     .split(/[\s@.]+/)
     .slice(0, 2)
     .map((s) => s[0])
@@ -103,17 +116,16 @@ function MessageCard({
           {initials}
         </span>
         <span className="mail-message-person">
-          <span>
-            {name && <strong>{name}</strong>}
-            {sender && (
-              <span className="mail-sender-address mail-muted">
-                {name ? ` <${sender[2]}>` : sender[2]}
-              </span>
+          <span className="mail-message-line">
+            <strong>{sender.name}</strong>
+            {visible && !mine && sender.address && (
+              <span className="mail-sender-address mail-muted">{`<${sender.address}>`}</span>
             )}
           </span>
-          <span className="mail-muted">
-            To: {message.to.join(", ") || "Undisclosed recipients"}
-            {message.cc.length > 0 && ` · Cc: ${message.cc.join(", ")}`}
+          <span className="mail-message-line mail-muted">
+            {visible
+              ? `to ${names([...message.to, ...message.cc]) || "undisclosed recipients"}`
+              : message.text.replace(/\s+/g, " ").trim().slice(0, 140)}
           </span>
         </span>
         <time
@@ -121,25 +133,13 @@ function MessageCard({
           dateTime={message.date.toISOString()}
           title={message.date.toLocaleString()}
         >
-          {new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(
-            message.date,
-          )}
+          {fullDate(message.date)}
         </time>
       </button>
       {visible && (
         <div className="mail-message-content">
           {message.html !== undefined ? (
-            <>
-              <p className="mail-muted">Remote images hidden</p>
-              {/* Empty sandbox deliberately forbids scripts AND same-origin access. Content cannot be measured safely, so the reader scrolls within a fixed-height frame. */}
-              <iframe
-                title={`Message from ${message.from}`}
-                className="mail-html"
-                sandbox=""
-                referrerPolicy="no-referrer"
-                srcDoc={`<!doctype html><html lang="en"><head><title>Mail message</title><meta name="color-scheme" content="${colorScheme}"><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'none'; style-src 'none'; form-action 'none'; base-uri 'none'"></head><body>${message.html}</body></html>`}
-              />
-            </>
+            <MessageHtml html={message.html} title={`Message from ${message.from}`} />
           ) : (
             <>
               <div className="mail-message-text">
@@ -191,7 +191,24 @@ function MessageCard({
           {!message.draft && (
             <ReplyActions
               iri={message.iri}
-              others={[message.from, ...message.to, ...message.cc].filter((p) => p !== "me").length}
+              others={replyTargets(message)}
+              sender={mine ? undefined : sender}
+              details={
+                <dl className="mail-details">
+                  <dt>From</dt>
+                  <dd>{message.from}</dd>
+                  <dt>To</dt>
+                  <dd>{message.to.join(", ") || "Undisclosed recipients"}</dd>
+                  {message.cc.length > 0 && (
+                    <>
+                      <dt>Cc</dt>
+                      <dd>{message.cc.join(", ")}</dd>
+                    </>
+                  )}
+                  <dt>Date</dt>
+                  <dd>{message.date.toLocaleString()}</dd>
+                </dl>
+              }
             />
           )}
         </div>
@@ -199,6 +216,11 @@ function MessageCard({
     </article>
   );
 }
+/** Everyone but the reader, which decides whether Reply all differs from Reply. */
+const replyTargets = (message: MessageView) =>
+  [message.from, ...message.to, ...message.cc].filter((value) => person(value).name !== "me")
+    .length;
+const PLACE_KEYS = ["trash", "spam", "inbox", "archive"] as const;
 /** Shown on a label that only an unsent draft carries: it cannot be changed from the thread. */
 const DRAFT_LABEL_NOTE = "Applies when the draft is sent";
 export function ThreadView({
@@ -214,6 +236,8 @@ export function ThreadView({
   const folders = useFolders();
   const { client, invalidate } = useMail();
   const actions = useMailActions();
+  const router = useRouter();
+  const [deleting, setDeleting] = useState(false);
   const opened = useRef<string | undefined>(undefined);
   const [expandAll, setExpandAll] = useState<boolean | undefined>(undefined);
   const unread = state.data?.messages.filter((m) => !m.read).map((m) => m.iri);
@@ -236,6 +260,15 @@ export function ThreadView({
           // Only a sent message's labels can change here: one another app put on an unsent
           // draft shows, but applies (and can be removed) once the message is sent.
           const sentLabels = new Set(sent.flatMap((m) => m.labels));
+          const places = new Set(sent.flatMap((m) => placesOf(m.labels)));
+          const from = PLACE_KEYS.find((place) => places.has(place)) ?? "";
+          const conversation = [{ iri, subject: thread.subject }];
+          // The conversation leaves the open folder, so the reader goes back to its list.
+          const move = (place: Place) => {
+            void actions.move(conversation, place);
+            router.push(back);
+          };
+          const latest = sent.at(-1);
           const label = async (folderIri: string, on: boolean) => {
             try {
               for (const id of iris) await client.label(id, folderIri, on);
@@ -252,13 +285,13 @@ export function ThreadView({
                   <ArrowLeft size={18} className="suite-rtl-mirror" aria-hidden="true" />
                   Back
                 </Link>
-                <IconButton
-                  label="Archive thread"
-                  variant="ghost"
-                  onClick={() => void actions.archive(iris, iri)}
-                >
-                  <Archive size={18} aria-hidden="true" />
-                </IconButton>
+                {sent.length > 0 && (
+                  <FilingButtons
+                    from={from}
+                    onMove={move}
+                    onDeleteForever={() => setDeleting(true)}
+                  />
+                )}
                 <IconButton
                   label="Mark unread"
                   variant="ghost"
@@ -275,6 +308,31 @@ export function ThreadView({
                   <Star size={18} fill={starred ? "currentColor" : "none"} aria-hidden="true" />
                 </IconButton>
               </div>
+              {latest && (
+                <ThreadShortcuts
+                  answer={(mode) => router.push(replyHref(latest.iri, mode))}
+                  star={() => void actions.star(iris, !starred, iri)}
+                  unread={() => void actions.markRead(iris, false, iri)}
+                  close={() => router.push(back)}
+                  {...(from === "trash" || from === "spam"
+                    ? { remove: () => setDeleting(true) }
+                    : {
+                        archive: () => move("archive"),
+                        spam: () => move("spam"),
+                        remove: () => move("trash"),
+                      })}
+                />
+              )}
+              {deleting && (
+                <ConfirmDeleteForever
+                  count={1}
+                  onClose={() => setDeleting(false)}
+                  onConfirm={() => {
+                    void actions.deleteForever(conversation);
+                    router.push(back);
+                  }}
+                />
+              )}
               <AppHeading level={headingLevel}>{thread.subject}</AppHeading>
               <div className="mail-chips">
                 {labels.map((iri) => {
@@ -323,14 +381,16 @@ export function ThreadView({
                   </Select>
                 )}
               </div>
-              <Button
-                className="mail-expand"
-                variant="ghost"
-                size="sm"
-                onClick={() => setExpandAll(!expandAll)}
-              >
-                {expandAll ? "Collapse messages" : "Expand all"}
-              </Button>
+              {thread.messages.length > 1 && (
+                <Button
+                  className="mail-expand"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setExpandAll(!expandAll)}
+                >
+                  {expandAll ? "Collapse messages" : "Expand all"}
+                </Button>
+              )}
               {thread.messages.map((m, i) => (
                 <MessageCard
                   key={m.iri}

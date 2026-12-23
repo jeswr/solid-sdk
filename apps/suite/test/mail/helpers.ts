@@ -9,6 +9,11 @@ import { MailboxDataset } from "../../src/apps/mail/lib/model/mailbox.js";
 
 export { DataFactory };
 
+/** Files these messages in Archive alone, for `MailClient.file`. */
+export function inArchive(iris: string[]) {
+  return iris.map((iri) => ({ iri, places: ["archive" as const] }));
+}
+
 /** An empty mailbox over a fresh n3 Store. */
 export function emptyMailbox(): MailboxDataset {
   return new MailboxDataset(new Store(), DataFactory);

@@ -2,18 +2,19 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY Claude Opus 5.6
 
 import { RdfFetchError } from "@jeswr/fetch-rdf";
 import { createPodScopedFetch } from "@jeswr/guarded-fetch";
 import { normaliseAddress } from "../address";
 import { sanitizeMessageHtml } from "../mime";
 import {
-  archive,
   attachmentStore,
   attachToDraft,
   createDraft,
   type Draft,
   type DraftInput,
+  deleteForever,
   detachFromDraft,
   discardDraft,
   documentOf,
@@ -29,6 +30,7 @@ import {
   type Message,
   mailDocument,
   mailRoot,
+  type Place,
   persistImportedMail,
   readDraft,
   readOwnerAddresses,
@@ -37,6 +39,7 @@ import {
   type SentDemoDraft,
   sendDemoDraft,
   setLabel,
+  setPlaces,
   setRead,
   setStarred,
   snapshotPresent,
@@ -55,6 +58,7 @@ import type {
   ImportOptions,
   ImportResult,
   MessageView,
+  Placement,
   ThreadPage,
   ThreadRow,
   ThreadView,
@@ -123,21 +127,26 @@ function quotedBody(text: string): { quoted: QuotedText; truncated: boolean } {
     };
   }
 }
+/** The people of a conversation: who wrote, or who it went to when only the reader wrote. */
+function people(newest: readonly Message[], owner: Own) {
+  const names = (iris: (message: Message) => Iterable<string>) => [
+    ...new Set(newest.flatMap((m) => [...iris(m)].map((iri) => displayAddress(m, iri, owner)))),
+  ];
+  const participants = names((m) => (m.sender ? [m.sender] : []));
+  return participants.length && participants.every((name) => name === "me")
+    ? { participants, recipients: names((m) => [...m.to, ...m.cc]) }
+    : { participants };
+}
+/** Mail in Trash and Spam is left out of search and suggestions, as it is out of every other folder. */
+const putAway = (message: Message) =>
+  [...message.folderIris].some((folder) => ["trash", "spam"].includes(folderKey(folder)));
 function row(iri: string, messages: Message[], owner: Own): ThreadRow {
   const newest = [...messages].sort(newestFirst);
   const latest = newest[0];
   return {
     iri,
     subject: latest?.subjectLine ?? "(No subject)",
-    participants: [
-      ...new Set(
-        newest.flatMap((m) =>
-          [m.sender, ...m.to, ...m.cc]
-            .filter((s): s is string => s !== undefined)
-            .map((iri) => displayAddress(m, iri, owner)),
-        ),
-      ),
-    ],
+    ...people(newest, owner),
     snippet: (latest?.body ?? "").replace(/\s+/g, " ").trim().slice(0, 140),
     latest: latest?.dateSent ?? new Date(0),
     count: messages.length,
@@ -272,19 +281,23 @@ export class MailClient {
         key,
         title: folder.title ?? key,
         system: !key.startsWith("label:"),
+        stored: true,
         total,
         unread: unreadThreads,
       };
     });
-    if (!folders.some((f) => f.key === "inbox"))
-      folders.push({
-        iri: folderIriFromKey(root, "inbox"),
-        key: "inbox",
-        title: "Inbox",
-        system: true,
-        total: 0,
-        unread: 0,
-      });
+    // Always the same list, so a folder can be opened, or mail moved to it, before it is stored.
+    for (const key of SYSTEM_KEYS)
+      if (!folders.some((f) => f.key === key))
+        folders.push({
+          iri: folderIriFromKey(root, key),
+          key,
+          title: `${key[0]?.toUpperCase()}${key.slice(1)}`,
+          system: true,
+          stored: false,
+          total: 0,
+          unread: 0,
+        });
     return folders.sort((a, b) => {
       const rank = (f: FolderView) =>
         f.system ? (SYSTEM_KEYS as readonly string[]).indexOf(f.key) : SYSTEM_KEYS.length;
@@ -365,17 +378,22 @@ export class MailClient {
   async star(iri: string, on: boolean): Promise<void> {
     await setStarred(this.store, this.rootOf(iri), iri, on);
   }
-  archive(iris: string[]): Promise<BatchResult> {
-    return this.batch(iris, async (iri) => {
-      const root = this.rootOf(iri);
-      try {
-        await archive(this.store, root, iri);
-      } catch (error) {
-        if (!(error instanceof MailError) || error.code !== "conflict") throw error;
-        // Reconcile both sides after a partial write using fresh documents and validators.
-        await archive(this.store, root, iri);
-      }
-    });
+  /** Files each message in exactly the given places; one that fails doesn't stop the rest. */
+  file(placement: Placement): Promise<BatchResult> {
+    const places = new Map(placement.map((item) => [item.iri, item.places]));
+    return this.batch([...places.keys()], (iri) =>
+      setPlaces(this.store, this.rootOf(iri), iri, places.get(iri) as Place[]),
+    );
+  }
+  /** Deletes messages in Trash or Spam from the pod. This can't be undone. */
+  deleteForever(iris: string[]): Promise<BatchResult> {
+    return this.batch(iris, (iri) => deleteForever(this.store, this.rootOf(iri), iri, this.remove));
+  }
+  /** Every message kept in Trash or Spam, for emptying it. */
+  async messagesIn(account: string, place: "trash" | "spam"): Promise<string[]> {
+    const iri = folderIriFromKey(this.root(account), place);
+    const folder = await this.store.load(documentOf(iri), true);
+    return [...(folder.mailbox.findFolder(iri)?.messageIris ?? [])];
   }
   async label(iri: string, folderIri: string, on: boolean): Promise<void> {
     const root = this.rootOf(iri);
@@ -401,6 +419,10 @@ export class MailClient {
   /** Files in Sent inside the demo pod; never delivers mail to a recipient. */
   async sendDemo(draftIri: string, etag: string | null): Promise<SentDemoDraft> {
     if (this.mode !== "demo") throw new MailError("forbidden", 403);
+    return this.fileInSent(draftIri, etag);
+  }
+  /** Files a draft in Sent once the person says their email app sent it. Delivers nothing. */
+  async fileInSent(draftIri: string, etag: string | null): Promise<SentDemoDraft> {
     return sendDemoDraft(this.store, this.rootOf(draftIri), { iri: draftIri, etag }, new Date());
   }
   /** Deletes a pod resource; already gone is the goal state. */
@@ -530,7 +552,8 @@ export class MailClient {
       const loaded = await Promise.all(
         urls.slice(start, start + 6).map((url) => this.store.load(url, true)),
       );
-      for (const document of loaded) messages.push(...document.mailbox.messages);
+      for (const document of loaded)
+        messages.push(...[...document.mailbox.messages].filter((message) => !putAway(message)));
     }
     return messages.sort(newestFirst);
   }
@@ -538,13 +561,7 @@ export class MailClient {
   async newestMessages(account: string, cap: number): Promise<Message[]> {
     const folders = await this.folders(account);
     const snapshot = await this.store.snapshot(
-      folders
-        .map((f) => documentOf(f.iri))
-        .filter(
-          (url) =>
-            !/system(?::|%3A)inbox\.ttl$/i.test(url) ||
-            folders.some((f) => f.key === "inbox" && f.total > 0),
-        ),
+      folders.filter((f) => f.stored).map((f) => documentOf(f.iri)),
     );
     const iris = [...snapshot.folders].flatMap((f) => [...f.messageIris].map(documentOf));
     // A few reads at a time; a member whose document is gone is skipped, not fatal to search.
@@ -554,16 +571,18 @@ export class MailClient {
     const ast = parseQuery(query);
     if (!Number.isSafeInteger(limit) || limit < 1) throw new TypeError("Invalid search limit");
     const messages = await this.newestMessages(account, 5000);
-    const matches = messages.filter((m) =>
-      evaluateQuery(ast, {
-        from: m.sender ? searchAddress(m, m.sender) : "",
-        to: [...m.to, ...m.cc].map((iri) => searchAddress(m, iri)),
-        subject: m.subjectLine ?? "",
-        snippet: (m.body ?? "").replace(/\s+/g, " ").slice(0, 140),
-        hasAttachment: m.attachments.size > 0,
-        unread: !m.isRead,
-        dateSent: m.dateSent?.getTime() ?? 0,
-      }),
+    const matches = messages.filter(
+      (m) =>
+        !putAway(m) &&
+        evaluateQuery(ast, {
+          from: m.sender ? searchAddress(m, m.sender) : "",
+          to: [...m.to, ...m.cc].map((iri) => searchAddress(m, iri)),
+          subject: m.subjectLine ?? "",
+          snippet: (m.body ?? "").replace(/\s+/g, " ").slice(0, 140),
+          hasAttachment: m.attachments.size > 0,
+          unread: !m.isRead,
+          dateSent: m.dateSent?.getTime() ?? 0,
+        }),
     );
     const own = await this.own(this.root(account));
     const rows = new Map<string, ThreadRow>();

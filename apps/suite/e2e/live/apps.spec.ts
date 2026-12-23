@@ -198,6 +198,55 @@ test("Mail keeps an imported mailbox", async ({ page }) => {
   await expect(main(page).getByText("Spare seedlings").first()).toBeVisible();
   await reload(page);
   await expect(main(page).getByText("Spare seedlings").first()).toBeVisible();
+
+  // Deleting moves it to Trash, on the server too; from there it can come back or go for good.
+  const row = page.locator("tr[data-thread]").filter({ hasText: "Spare seedlings" });
+  const saved = () =>
+    expect(page.getByRole("status", { name: "Mail save status", exact: true })).toHaveText("");
+  await row.getByRole("checkbox").check();
+  await button(page, "Delete").click();
+  await expect(row).toHaveCount(0);
+  await saved();
+  await reload(page, "/mail/trash");
+  await expect(row).toHaveCount(1);
+  await row.getByRole("checkbox").check();
+  await button(page, "Move to Inbox").click();
+  await saved();
+  await reload(page, "/mail/inbox");
+  await expect(row).toHaveCount(1);
+  await row.getByRole("checkbox").check();
+  await button(page, "Delete").click();
+  await saved();
+  await reload(page, "/mail/trash");
+  await expect(row).toHaveCount(1);
+  await button(page, "Empty Trash").click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Empty Trash" }).click();
+  await expect(page.getByText("Trash emptied", { exact: true })).toBeVisible();
+  await reload(page, "/mail/trash");
+  await expect(page.getByRole("heading", { name: "Nothing in Trash" })).toBeVisible();
+});
+
+test("Mail keeps a draft as it is typed, and files it once the email app has sent it", async ({
+  page,
+}) => {
+  await page.goto("/mail/compose");
+  await page.getByLabel("To", { exact: true }).fill("hazel@example.org");
+  await page.getByLabel("Subject", { exact: true }).fill("Yes to seedlings");
+  await page.getByLabel("Message", { exact: true }).fill("Two trays");
+  await expect(page).toHaveURL(/\/mail\/compose\?draft=/);
+  await page.getByLabel("Message", { exact: true }).fill("Two trays, please.");
+  await expect(page.getByText("Saved.", { exact: true })).toBeVisible();
+  await reload(page);
+  await expect(page.getByLabel("Message", { exact: true })).toHaveValue("Two trays, please.");
+  await button(page, "Send").click();
+  await expect(page.getByRole("link", { name: "Open email app", exact: true })).toHaveAttribute(
+    "href",
+    /^mailto:hazel%40example\.org\?subject=Yes%20to%20seedlings&body=Two%20trays/,
+  );
+  await button(page, "Mark as sent").click();
+  await expect(page).toHaveURL(/\/mail\/sent$/);
+  await reload(page);
+  await expect(main(page).getByText("Yes to seedlings").first()).toBeVisible();
 });
 
 test("Chat keeps a room and its messages", async ({ page }) => {

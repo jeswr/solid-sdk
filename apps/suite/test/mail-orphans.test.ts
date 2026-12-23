@@ -10,7 +10,7 @@ import {
   pageThreads,
 } from "../src/apps/mail/lib/model";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
-import { accessorOwner, countFolderAccess, emptyMailbox } from "./mail/helpers";
+import { accessorOwner, countFolderAccess, emptyMailbox, inArchive } from "./mail/helpers";
 
 const root = "https://mail.example/mail/personal/";
 const folder = `${root}folders/system%3Ainbox.ttl#it`;
@@ -108,7 +108,7 @@ describe("mail rows without loaded threads", () => {
     expect((await client.threads("personal", label)).items[0]?.iri).toBe(iri);
     expect((await client.threads("personal", folder)).total).toBe(0);
     await client.label(iri, folder, true);
-    expect(await client.archive([iri])).toEqual({ done: [iri], failed: [] });
+    expect(await client.file(inArchive([iri]))).toEqual({ done: [iri], failed: [] });
     expect((await client.threads("personal", folder)).total).toBe(0);
     expect(
       (await client.threads("personal", folderIriFromKey(root, "archive"))).items[0]?.iri,

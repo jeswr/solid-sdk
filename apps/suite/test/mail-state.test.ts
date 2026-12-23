@@ -19,6 +19,7 @@ import { AccountsContext } from "../src/shell/session/accounts-context";
 import type { AccountsContextValue } from "../src/shell/session/accounts-provider";
 import { act, deferred, h, mount } from "./drive-ui-dom";
 import { mailboxChunks } from "./fixtures/mail-mbox";
+import { inArchive } from "./mail/helpers";
 
 const notices = vi.hoisted(() => ({ error: vi.fn(), toast: vi.fn(), dismiss: vi.fn() }));
 vi.mock("@jeswr/suite-ui", () => ({
@@ -226,9 +227,9 @@ it("keeps a newer star intention visible when an earlier conditional write fails
 it("archives optimistically and Undo restores real Inbox membership", async () => {
   const { view, writer } = await setup();
   const row = threads.data!.items[0]!;
-  let done = Promise.resolve<boolean[]>([]);
+  let done = Promise.resolve(true);
   await act(() => {
-    done = actions.forRows([row], "archive");
+    done = actions.move([row], "archive");
   });
   expect(threads.data?.items).toEqual([]);
   await act(async () => {
@@ -248,13 +249,10 @@ it("archives optimistically and Undo restores real Inbox membership", async () =
 });
 
 it.each([
-  ["reader", "archive"],
-  ["reader", "message"],
-  ["reader", "inbox"],
-  ["list", "archive"],
-  ["list", "message"],
-  ["list", "inbox"],
-])("%s retains Undo after repeated conflicts on the %s document, including partial writes", async (entry, failing) => {
+  "archive",
+  "message",
+  "inbox",
+])("retains Undo after repeated conflicts on the %s document, including partial writes", async (failing) => {
   const { view, writer } = await setup();
   const row = threads.data!.items[0]!;
   const message = (await writer.thread(row.iri)).messages[0]!;
@@ -272,8 +270,7 @@ it.each([
       doc.url === failureUrl ? Promise.reject(new MailError("conflict", 412)) : save(doc, dataset),
     );
   await act(async () => {
-    if (entry === "reader") await actions.archive([message.iri], row.iri);
-    else await actions.forRows([row], "archive");
+    await actions.move([row], "archive");
   });
   expect(notices.error).toHaveBeenCalledOnce();
   expect((await writer.thread(row.iri)).messages[0]?.labels).toEqual([
@@ -285,7 +282,7 @@ it.each([
     string,
     { action: { onClick: () => void } },
   ];
-  expect(text).toBe("Archive incomplete");
+  expect(text).toBe("Some mail couldn't be moved");
   failure.mockRestore();
   await act(() => options.action.onClick());
   await settle(() => !context.patches.some((patch) => patch.confirmedAt === undefined));
@@ -314,15 +311,12 @@ it("keeps existing rows visible while loading another page", async () => {
   vi.restoreAllMocks();
 });
 
-it.each([
-  "reader",
-  "list",
-] as const)("%s Archive Undo preserves every original membership in a mixed thread", async (entry) => {
+it("Archive Undo preserves every original membership in a mixed thread", async () => {
   const { view, writer } = await setup(4);
   const row = threads.data!.items[0]!;
   const ids = (await writer.thread(row.iri)).messages.map((message) => message.iri);
   const inbox = folderIriFromKey(writer.root("imported"), "inbox");
-  await writer.archive([ids[0]!, ids[1]!]);
+  await writer.file(inArchive([ids[0]!, ids[1]!]));
   await writer.label(ids[0]!, inbox, true); // Already in Archive AND Inbox.
   await writer.label(ids[2]!, inbox, false); // Never in either system folder.
   const before = (await writer.thread(row.iri)).messages.map((message) =>
@@ -330,8 +324,7 @@ it.each([
   );
   notices.toast.mockClear();
   await act(async () => {
-    if (entry === "reader") await actions.archive(ids, row.iri);
-    else await actions.forRows([row], "archive");
+    await actions.move([row], "archive");
   });
   const [, options] = notices.toast.mock.calls.at(-1)! as [
     string,
@@ -345,19 +338,15 @@ it.each([
   await view.unmount();
 });
 
-it.each([
-  "reader",
-  "list",
-] as const)("%s suppresses Undo and archive writes for already archived mail", async (entry) => {
+it("suppresses Undo and archive writes for already archived mail", async () => {
   const { view, writer } = await setup();
   const row = threads.data!.items[0]!;
   const ids = (await writer.thread(row.iri)).messages.map((message) => message.iri);
-  await writer.archive(ids);
-  const archive = vi.spyOn(context.client, "archive");
+  await writer.file(inArchive(ids));
+  const archive = vi.spyOn(context.client, "file");
   notices.toast.mockClear();
   await act(async () => {
-    if (entry === "reader") await actions.archive(ids, row.iri);
-    else await actions.forRows([row], "archive");
+    await actions.move([row], "archive");
   });
   expect(archive).not.toHaveBeenCalled();
   expect(notices.toast).not.toHaveBeenCalled();

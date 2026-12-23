@@ -1226,3 +1226,24 @@
 .dark .con-form-sheet .con-form > .con-form-actions {
   background: var(--surface-3);
 }
+/* Phones: the suite's one floating button for a new item. */
+@media (max-width: 767px) {
+  .con-new-contact[data-slot] {
+    position: fixed;
+    right: var(--space-4);
+    bottom: calc(64px + var(--space-4));
+    z-index: 10;
+    width: 56px;
+    height: 56px;
+    padding: 0;
+    border-radius: var(--radius-full);
+    box-shadow: var(--shadow-2);
+  }
+  .con-new-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}
