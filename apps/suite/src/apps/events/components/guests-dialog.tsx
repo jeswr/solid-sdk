@@ -82,7 +82,15 @@ export function GuestsDialog({
   }
   return (
     <Dialog open onOpenChange={(open) => !open && !busy && onClose()}>
-      <DialogContent className="ev-dialog">
+      <DialogContent
+        className="ev-dialog"
+        onOpenAutoFocus={(focus) => {
+          // Focusing the picker opens its suggestions, which would cover the current guests.
+          if (!invitees.length) return;
+          focus.preventDefault();
+          (focus.currentTarget as HTMLElement).focus();
+        }}
+      >
         <DialogHeader>
           <DialogTitle>Invite people</DialogTitle>
           <DialogDescription>

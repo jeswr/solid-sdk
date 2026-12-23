@@ -73,8 +73,8 @@ function samples(now: Date): Sample[] {
       event: {
         name: "Harbour Map launch drinks",
         description: "The map is live, so the first round is on the studio.",
-        startDate: at(launch, "17:30"),
-        endDate: at(launch, "20:00"),
+        startDate: at(addDays(launch, 1), "17:30"),
+        endDate: at(addDays(launch, 1), "20:00"),
         location: "The Blue Door",
         address: "Harbour steps, Merewick",
         visibility: "invitees",

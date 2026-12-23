@@ -32,7 +32,7 @@ function PublicInvitation() {
           <Link href={`/signin?next=${encodeURIComponent(`/events/view?${query}`)}`}>Sign in</Link>
         )}
       </header>
-      <main>
+      <main id="main-content" tabIndex={-1}>
         {!url ? (
           <EmptyState
             headingLevel={2}

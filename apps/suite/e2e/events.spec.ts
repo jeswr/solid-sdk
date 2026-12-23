@@ -18,8 +18,19 @@ const list = (page: Page, name: string) =>
     .getByRole("navigation", { name: "Event lists" })
     .getByRole("link", { name: new RegExp(`^${name}`) })
     .filter({ visible: true });
-const accessible = async (page: Page) =>
+const accessible = async (page: Page) => {
+  // Colours are only true once a dialog, message or theme has finished fading.
+  await page.waitForFunction(() =>
+    document
+      .getAnimations()
+      .every(
+        ({ effect, playState }) =>
+          playState !== "running" ||
+          effect?.getComputedTiming().iterations === Number.POSITIVE_INFINITY,
+      ),
+  );
   expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+};
 
 test.describe("organising and being invited", () => {
   test.beforeEach(({ page }) => seedDemoSession(page));
@@ -82,6 +93,15 @@ test.describe("organising and being invited", () => {
     await expect(page.getByRole("region", { name: "Replies" })).toContainText("No answer yet");
     await page.getByRole("button", { name: "Invite people", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "Invite people" });
+    // The suggestions open below the field, not over it, and leave what follows where it was.
+    const remove = dialog.getByRole("button", { name: "Remove Bob Meadow" });
+    const before = await remove.boundingBox();
+    await dialog.getByRole("combobox").click();
+    const suggestions = await dialog.getByRole("listbox").boundingBox();
+    const field = await dialog.getByRole("combobox").boundingBox();
+    if (!suggestions || !field) throw new Error("The picker is not shown");
+    expect(suggestions.y).toBeGreaterThanOrEqual(field.y + field.height);
+    expect(await remove.boundingBox()).toEqual(before);
     await dialog.getByRole("combobox").fill("https://carol.demo.pod/profile/card#me");
     await dialog.getByRole("combobox").press("Enter");
     await dialog.getByRole("button", { name: "Invite 1 person", exact: true }).click();
