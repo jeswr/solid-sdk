@@ -2584,3 +2584,53 @@ describe('ProfileStore runtime API and adversarial isolation', () => {
     expect(storage.has('solid:session')).toBe(false);
   });
 });
+
+describe('saving and signing in by provider belong to the extension’s own windows', () => {
+  const root = `chrome-extension://${EXTENSION_ID}`;
+  const page = 'https://attacker.example';
+  const messages = [
+    { type: 'SOLID_SAVE_DRAFT', tabId: 1 },
+    { type: 'SOLID_SAVE_CHECK', kind: 'bookmark', profileId: '1', url: `${page}/` },
+    {
+      type: 'SOLID_SAVE_COMMIT',
+      profileId: '1',
+      item: { kind: 'bookmark', url: `${page}/`, title: 'x', description: '', note: '', tags: '' },
+    },
+    { type: 'SOLID_SAVE_UNDO', undoId: 'x' },
+    { type: 'SOLID_SIGN_IN', address: 'attacker.example' },
+    { type: 'SOLID_PROFILE_ADD', address: 'attacker.example' },
+  ];
+  it.each([
+    ['a web page', { origin: page, url: `${page}/` }],
+    // A content script speaks with the extension's id but the page's origin and address.
+    ['a content script', { id: EXTENSION_ID, origin: page, url: `${page}/` }],
+    [
+      'a page naming the popup in its address',
+      { id: EXTENSION_ID, origin: page, url: `${page}/?${root}/popup/popup.html` },
+    ],
+    [
+      'another extension',
+      {
+        id: 'z'.repeat(32),
+        origin: `chrome-extension://${'z'.repeat(32)}`,
+        url: `chrome-extension://${'z'.repeat(32)}/popup/popup.html`,
+      },
+    ],
+    ['nobody', {}],
+  ])('refuses every request from %s, with no request sent and nothing stored', async (_n, from) => {
+    await seedSession();
+    await loadWorker();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    fetchCalls.length = 0;
+    const before = JSON.stringify([...storage]);
+    for (const message of messages) {
+      const reply = await sendMessage(message, from);
+      expect(reply.error, message.type).toBeTruthy();
+      expect(reply.ok, message.type).toBeUndefined();
+      // Nothing about the account comes back either.
+      expect(JSON.stringify(reply)).not.toContain('alice');
+    }
+    expect(fetchCalls).toEqual([]);
+    expect(JSON.stringify([...storage])).toBe(before);
+  });
+});

@@ -239,6 +239,7 @@ describe('settings messages (real service-worker listener)', () => {
     expect(await send({ type: 'SOLID_SETTINGS_GET' }, settingsPage)).toEqual({
       ok: true,
       clientIdMode: 'dcr',
+      saveDefaults: SAVE_DEFAULTS,
     });
     expect(storage.has(KEY)).toBe(false);
     expect(await setMode('document')).toEqual({
@@ -250,6 +251,7 @@ describe('settings messages (real service-worker listener)', () => {
     expect(await send({ type: 'SOLID_SETTINGS_GET' }, settingsPage)).toEqual({
       ok: true,
       clientIdMode: 'document',
+      saveDefaults: SAVE_DEFAULTS,
     });
     expect(await setMode('dcr')).toEqual({
       ok: true,

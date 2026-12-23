@@ -1,24 +1,17 @@
 // @vitest-environment jsdom
 // AUTHORED-BY Claude Opus 4.8
 /**
- * Popup silent-session-restore wiring (roborev finding: the `auto-restore` markup trap).
+ * The popup shows what the service worker already knows. It asks for the state on open, so a
+ * returning person lands signed in without signing in again, with the page they are on ready
+ * to save; anyone else sees the sign-in form.
  *
- * The popup OWNS the restore flow: on open it shows "Restoring…" and asks the service
- * worker for state (SOLID_GET_STATE) via refresh(); a returning user with a live SW
- * session lands signed-in with NO re-auth. The `<jeswr-login-panel>`'s OWN
- * auto-restore-on-connect is deliberately DISABLED — set via the `.autoRestore = false`
- * PROPERTY in popup.ts, not the ambiguous `auto-restore="false"` markup attribute — so the
- * panel does not independently run controller.restore() and race the popup's explicit view
- * control. These tests assert BOTH halves on the real DOM (jsdom + the real custom element):
- *   (1) silent restore still works (returning user → #signed-in, no login prompt);
- *   (2) the panel's autoRestore property is actually false (popup-driven, unambiguous);
- *   (3) no active session → #signed-out (the login surface), restore fell back correctly.
- *
- * popup.ts is a side-effecting module that wires everything at import time, so each test
- * resets the module registry + DOM + a fresh chrome stub, then imports it once.
+ * popup.ts wires everything at import time, so each test resets the module registry, the DOM
+ * and a fresh chrome stub, then imports it once.
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+let sent: unknown[] = [];
 
 interface PopupChromeOptions {
   /** The SOLID_GET_STATE reply (the SW's restored-session decision). */
@@ -31,10 +24,11 @@ function mountPopupDom(): void {
     <div id="pin-nudge" hidden></div>
     <button id="pin-nudge-dismiss" type="button"></button>
     <section id="signed-out" hidden>
-      <jeswr-login-panel id="login-panel"></jeswr-login-panel>
+      <div id="login-form"></div>
     </section>
     <section id="busy" hidden></section>
     <section id="signed-in" hidden>
+      <section id="save"></section>
       <jeswr-account-menu id="account-menu"></jeswr-account-menu>
       <a id="shortcut-profile" href="#"></a>
     </section>
@@ -47,11 +41,13 @@ function installPopupChrome({ state }: PopupChromeOptions): void {
     runtime: {
       lastError: undefined as { message?: string } | undefined,
       sendMessage: (message: { type?: string }, callback: (response: unknown) => void) => {
+        sent.push(message);
         if (message?.type === 'SOLID_GET_STATE') callback(state);
         else callback({ ok: true });
       },
       onMessage: { addListener: () => {} },
     },
+    tabs: { query: () => Promise.resolve([{ id: 7 }]) },
     storage: {
       local: {
         get: () => Promise.resolve({}),
@@ -73,6 +69,7 @@ const visible = (id: string): boolean =>
   !(document.getElementById(id) as HTMLElement | null)?.hidden;
 
 beforeEach(() => {
+  sent = [];
   mountPopupDom();
 });
 
@@ -82,7 +79,7 @@ afterEach(() => {
   document.body.innerHTML = '';
 });
 
-describe('popup silent session restore (panel autoRestore disabled; popup owns restore)', () => {
+describe('popup session restore', () => {
   it('a returning user with a live SW session lands SIGNED-IN with no re-auth', async () => {
     installPopupChrome({
       state: {
@@ -103,23 +100,8 @@ describe('popup silent session restore (panel autoRestore disabled; popup owns r
     expect(document.getElementById('account-menu')?.getAttribute('webid')).toBe(
       'https://alice.pod.example/profile/card#me',
     );
-  });
-
-  it('the panel.autoRestore PROPERTY is false (unambiguous popup-driven restore; no markup trap)', async () => {
-    installPopupChrome({
-      state: { webId: null, isActive: false, name: null, photoUrl: null, recentAccounts: [] },
-    });
-    await loadPopup();
-
-    const panel = document.getElementById('login-panel') as HTMLElement & { autoRestore: boolean };
-    // The PROPERTY is the source of truth — explicitly false (popup.ts sets it), not relying
-    // on hand-authored ambiguous `auto-restore="false"` markup that reads like the Lit
-    // boolean-attribute trap.
-    expect(panel.autoRestore).toBe(false);
-    // The panel REFLECTS the property back to the attribute as "false" (its custom converter's
-    // toAttribute) — confirming the disable came from the property, and the reflected value is
-    // the converter's explicit disabling token (never a bare/present attribute reading "true").
-    expect(panel.getAttribute('auto-restore')).toBe('false');
+    // Opening the popup is the request to read the page behind it, and only that tab.
+    expect(sent).toContainEqual({ type: 'SOLID_SAVE_DRAFT', tabId: 7 });
   });
 
   it('no active SW session → falls back to the SIGNED-OUT login surface', async () => {
@@ -129,6 +111,9 @@ describe('popup silent session restore (panel autoRestore disabled; popup owns r
     await loadPopup();
 
     expect(visible('signed-out')).toBe(true);
+    expect(document.querySelector('#login-form form')).not.toBeNull();
+    // Nothing reads the page until someone is signed in.
+    expect(JSON.stringify(sent)).not.toContain('SOLID_SAVE');
     expect(visible('signed-in')).toBe(false);
     expect(visible('busy')).toBe(false);
   });

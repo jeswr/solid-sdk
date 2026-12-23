@@ -135,7 +135,7 @@ export class SaveWorker {
     const defaults = await this.deps.defaults();
     const stored: StoredDraft | undefined =
       'draftId' in message
-        ? (await this.session<StoredDraft>(DRAFTS))[String(message.draftId)]
+        ? own(await this.session<StoredDraft>(DRAFTS), message.draftId)
         : Number.isInteger(message.tabId)
           ? await this.tabDraft(message.tabId, defaults)
           : undefined;
@@ -236,7 +236,7 @@ export class SaveWorker {
   }
 
   private async undo(undoId: string): Promise<SaveUndoResponse> {
-    const receipt = (await this.session<Receipt>(RECEIPTS))[String(undoId)];
+    const receipt = own(await this.session<Receipt>(RECEIPTS), undoId);
     if (!receipt) return { error: 'This save can no longer be undone here.' };
     const done = await this.deps.withPod(receipt.profileId, async (pod) => {
       await undoSave(pod, receipt.url, receipt.etag);
@@ -297,7 +297,7 @@ export class SaveWorker {
     chrome.runtime.onInstalled.addListener(create);
     create();
     chrome.contextMenus?.onClicked.addListener((info, tab) => {
-      if (typeof info.menuItemId !== 'string' || !(info.menuItemId in MENUS)) return;
+      if (typeof info.menuItemId !== 'string' || !Object.hasOwn(MENUS, info.menuItemId)) return;
       void this.open(
         info.menuItemId === 'solid-save-link'
           ? { link: info.linkUrl ?? '' }
@@ -313,6 +313,11 @@ export class SaveWorker {
       if (command === SAVE_COMMAND) void this.open({ tabId: tab?.id }).catch(() => {});
     });
   }
+}
+
+/** An entry by an id from a message, never an inherited name such as `constructor`. */
+function own<T>(entries: Record<string, T>, id: unknown): T | undefined {
+  return typeof id === 'string' && Object.hasOwn(entries, id) ? entries[id] : undefined;
 }
 
 /** The newest entries. Ids are UUIDs, so object order is insertion order. */
