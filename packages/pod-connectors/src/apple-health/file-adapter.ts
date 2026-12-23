@@ -52,20 +52,34 @@ const WORKOUT_ATTRIBUTES: ReadonlySet<string> = new Set([
   "totalDistanceUnit",
 ]);
 
+/**
+ * Years of measurements make export.xml far larger than the shared 64 MiB limit. It is
+ * scanned as a stream that keeps only `<Workout>` attributes (each tag and the number of
+ * workouts are capped), so this bounds time, not memory.
+ */
+export const MAX_APPLE_HEALTH_BYTES = 2 * 1024 * 1024 * 1024;
+
 export const appleHealthFileAdapter: FileImportAdapter = {
   vocabMap,
   metadata,
+  streaming: true,
   accept: ".xml,text/xml,application/xml",
   fileHint:
     "Apple Health → profile → Export All Health Data. Unzip the export.zip and select apple_health_export/export.xml (we read your workouts).",
 
   async importFile(file: ImportFile, ctx: FileImportContext): Promise<void> {
+    if (file.size > MAX_APPLE_HEALTH_BYTES)
+      throw new Error("That Apple Health export is larger than the 2 GB import limit.");
     ctx.progress({ label: "Reading your workouts…", done: 0, total: 1 });
 
     const doc = ctx.resolve("health/workouts.ttl");
     const store = new Store();
     let count = 0;
-    for await (const token of xmlTags(fileText(file), ctx.skip, "Workout")) {
+    for await (const token of xmlTags(
+      fileText(file, MAX_APPLE_HEALTH_BYTES),
+      ctx.skip,
+      "Workout",
+    )) {
       if (count >= ctx.maxRows) break;
       if (!/^<Workout(?:\s|\/?>)/.test(token)) continue;
       const w = parseAttrs(token.slice(8, -1), WORKOUT_ATTRIBUTES);

@@ -2,10 +2,10 @@
 /** Apple Health export edges: sparse workout attributes, duration units, dates and caps. */
 import { describe, expect, it } from "vitest";
 import { things } from "../../test/things.js";
-import type { FileImportAdapter } from "../core/file-import.js";
+import { type FileImportAdapter, type ImportFile, MAX_FILE_BYTES } from "../core/file-import.js";
 import { fileImport, memoryFile, TEST_POD_ROOT } from "../core/testing.js";
 import { CLASSES, ExerciseAction } from "../core/vocab.js";
-import { appleHealthFileAdapter, parseAppleDate } from "./file-adapter.js";
+import { appleHealthFileAdapter, MAX_APPLE_HEALTH_BYTES, parseAppleDate } from "./file-adapter.js";
 
 const DOC = `${TEST_POD_ROOT}integrations/apple-health/health/workouts.ttl`;
 const xml = (body: string) => memoryFile("export.xml", `<HealthData>${body}</HealthData>`);
@@ -84,3 +84,33 @@ describe("apple-health file import", () => {
     ).toEqual(["Running|-|-"]);
   });
 });
+
+// AUTHORED-BY Claude Opus 5.6
+it("reads an Apple Health file above the shared limit, and refuses one above its own", async () => {
+  const workout =
+    '<Workout workoutActivityType="HKWorkoutActivityTypeYoga" duration="20" startDate="2026-06-01 07:00:00 +0100"/>';
+  const filler = new TextEncoder().encode("<Record/>".repeat(116_508)); // about 1 MiB
+  let sent = 0;
+  const file: ImportFile = {
+    name: "export.xml",
+    type: "",
+    size: MAX_FILE_BYTES + 1,
+    text: () => Promise.reject(new Error("must stream")),
+    stream: () =>
+      new ReadableStream({
+        pull(controller) {
+          sent += filler.length;
+          controller.enqueue(filler);
+          if (sent > MAX_FILE_BYTES) {
+            controller.enqueue(new TextEncoder().encode(workout));
+            controller.close();
+          }
+        },
+      }),
+  };
+  const { report } = await fileImport(appleHealthFileAdapter, file);
+  expect(report.written).toHaveLength(1);
+  await expect(
+    fileImport(appleHealthFileAdapter, { ...file, size: MAX_APPLE_HEALTH_BYTES + 1 }),
+  ).rejects.toThrow("2 GB");
+}, 60_000);

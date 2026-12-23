@@ -15,13 +15,13 @@ test("Netflix imports both CSV rows into Home Media without duplicates after re-
   const hrefs: string[] = [];
   for (let run = 0; run < 2; run++) {
     await page.goto("/connect/netflix");
-    await page.getByRole("button", { name: "Continue", exact: true }).click();
-    await page.getByLabel(/Export file/).setInputFiles(fixture);
+    await page.getByLabel(/Drop your Netflix file here/).setInputFiles(fixture);
     await expect(
       page.getByRole("heading", { name: "Added 2 items to Media", exact: true }),
     ).toBeVisible();
-    await page.getByRole("link", { name: "See in Media", exact: true }).click();
-    await expect(page).toHaveURL("/home/media");
+    await page.getByRole("link", { name: "Open Media", exact: true }).click();
+    await expect(page).toHaveURL("/media");
+    await page.goto("/home/media");
     for (const [index, title] of titles.entries()) {
       const card = page.getByRole("listitem", { name: title, exact: true });
       await expect(card).toHaveCount(1);

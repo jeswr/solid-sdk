@@ -1,5 +1,6 @@
 /* AUTHORED-BY Codex GPT-6 */
 /* AUTHORED-BY Claude Opus 5.5 */
+/* AUTHORED-BY Claude Opus 5.6 */
 .hm-connect {
   color: var(--foreground);
 }
@@ -11,6 +12,10 @@
   max-width: 1600px;
   margin-inline: auto;
   width: 100%;
+}
+/* An empty announcement region must stay in the page, but not take up a row. */
+.hm-connect-page > [role="status"]:empty {
+  position: absolute;
 }
 .hm-connect-description,
 .hm-connect-about p,
@@ -50,19 +55,44 @@
   min-width: 0;
 }
 .hm-connect-card {
-  display: flex;
-  flex-direction: column;
+  position: relative;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
   gap: var(--space-3);
+  align-content: start;
 }
-.hm-connect-card h2 {
+.hm-connect-card-text {
+  display: grid;
+  gap: var(--space-1);
+  align-content: start;
+}
+.hm-connect-card h3,
+.hm-connect-card p {
   margin: 0;
 }
-.hm-connect-card-heading,
+.hm-connect-card p {
+  font-size: var(--text-sm);
+}
+.hm-connect-places {
+  color: var(--foreground-muted);
+}
+.hm-connect-section {
+  display: grid;
+  gap: var(--space-4);
+}
+.hm-connect-section h2 {
+  margin: 0;
+}
 .hm-connect-flow-header {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: var(--space-3);
 }
+.hm-connect-flow-header p {
+  margin: var(--space-1) 0 0;
+  color: var(--foreground-muted);
+}
+/* The kind of data, on a colour of its own. Lightness is fixed, so contrast holds for any hue. */
 .hm-connect-logo {
   display: inline-grid;
   place-items: center;
@@ -70,32 +100,13 @@
   width: 44px;
   height: 44px;
   border-radius: var(--radius-md);
-  background: var(--primary-soft);
-  color: var(--primary-soft-foreground);
-  font-weight: 600;
+  background: oklch(0.93 0.045 var(--connect-hue));
+  color: oklch(0.42 0.12 var(--connect-hue));
 }
-.hm-connect-tags {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-  margin: 0;
-  padding: 0;
-  list-style: none;
+.dark .hm-connect-logo {
+  background: oklch(0.33 0.06 var(--connect-hue));
+  color: oklch(0.88 0.08 var(--connect-hue));
 }
-.hm-connect-tags li,
-.hm-connect-badge {
-  border-radius: var(--radius-full);
-  background: var(--surface-2);
-  padding: var(--space-1) var(--space-3);
-  font-size: var(--text-xs);
-}
-.hm-connect-badge {
-  display: inline-flex;
-}
-.hm-connect-flow-header .hm-connect-badge {
-  margin-top: var(--space-2);
-}
-.hm-connect-badge[data-status="demo"],
 .hm-connect-incomplete,
 .hm-connect-offline {
   color: var(--warning-foreground);
@@ -113,14 +124,58 @@
   font-size: var(--text-sm);
 }
 .hm-connect-dot {
+  flex: none;
   width: 8px;
   height: 8px;
   border-radius: 50%;
   background: var(--success);
 }
 .hm-connect-card-action {
-  margin-top: auto;
-  padding-top: var(--space-2);
+  grid-column: 2;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-4);
+  align-self: end;
+}
+.hm-connect-card-link,
+.hm-connect-open {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: 32px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--primary-soft-foreground);
+  font: inherit;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  text-decoration: none;
+}
+/* The whole card opens the service; other links in it stay on top. */
+a.hm-connect-card-link::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: var(--radius-lg);
+}
+a.hm-connect-card-link:focus-visible {
+  outline: none;
+}
+a.hm-connect-card-link:focus-visible::after {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+.hm-connect-card:hover {
+  border-color: var(--foreground-muted);
+}
+.hm-connect-card-link:disabled {
+  color: var(--foreground-muted);
+}
+.hm-connect-open {
+  position: relative;
+  z-index: 1;
 }
 .hm-connect-button {
   display: inline-flex;
@@ -158,37 +213,6 @@
   gap: var(--space-5);
   min-width: 0;
 }
-.hm-connect-stepper {
-  margin: 0 0 var(--space-6);
-  padding: 0;
-  list-style: none;
-  display: flex;
-  gap: var(--space-3);
-  font-size: var(--text-sm);
-}
-.hm-connect-stepper li {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-  color: var(--foreground-muted);
-}
-.hm-connect-stepper li > span {
-  display: grid;
-  place-items: center;
-  width: 32px;
-  height: 32px;
-  border-radius: 50%;
-  background: var(--surface-2);
-}
-.hm-connect-stepper [aria-current="step"] {
-  color: var(--foreground);
-  font-weight: 600;
-}
-.hm-connect-stepper [aria-current="step"] > span {
-  background: var(--primary);
-  color: var(--primary-foreground);
-}
 .hm-connect-result {
   display: grid;
   gap: var(--space-4);
@@ -222,30 +246,58 @@
   height: 20px;
   accent-color: var(--primary);
 }
-.hm-connect-bank {
+.hm-connect-part {
   display: grid;
-  gap: var(--space-2);
-  border: 0;
+  gap: var(--space-3);
+  width: 100%;
   margin: 0;
   padding: 0;
-  max-width: 32rem;
+  border: 0;
 }
-.hm-connect-bank legend {
-  margin-bottom: var(--space-2);
+.hm-connect-part legend {
+  margin-bottom: var(--space-1);
+  font-weight: 600;
 }
-.hm-connect-bank select,
-.hm-connect-bank input {
+.hm-connect-part p,
+.hm-connect-field p,
+.hm-connect-result > p {
+  margin: 0;
+}
+.hm-connect-field {
+  display: grid;
+  gap: var(--space-2);
+  width: 100%;
+  max-width: 28rem;
+  justify-items: start;
+}
+.hm-connect-field select,
+.hm-connect-field input {
   min-height: 44px;
   width: 100%;
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-strong);
   border-radius: var(--radius-md);
   background: var(--surface);
   color: var(--foreground);
   padding: var(--space-2) var(--space-3);
   font: inherit;
 }
-.hm-connect-bank-hint {
-  color: var(--foreground-muted);
+.hm-connect-check {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: 44px;
+}
+.hm-connect-check input {
+  width: 20px;
+  height: 20px;
+  accent-color: var(--primary);
+}
+.hm-connect-problem {
+  color: var(--destructive);
+  font-size: var(--text-sm);
+}
+.hm-connect-problem:empty {
+  display: none;
 }
 .hm-connect-actions {
   display: flex;
@@ -260,26 +312,36 @@
 .hm-connect-about h2 {
   margin: 0;
 }
-.hm-connect-about ul {
-  list-style: disc;
-  padding-inline-start: var(--space-5);
+.hm-connect-about h2 {
+  font-size: var(--text-base);
+}
+.hm-connect-about p {
   margin: 0;
-  display: grid;
-  gap: var(--space-2);
 }
 .hm-connect-drop {
   display: grid;
-  gap: var(--space-3);
+  gap: var(--space-2);
   place-items: center;
   width: 100%;
-  min-height: 140px;
-  padding: var(--space-4);
+  padding: var(--space-6) var(--space-4);
   border: 2px dashed var(--border);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  text-align: center;
   cursor: pointer;
 }
-/* The bank choice is incomplete: a dropped file is ignored, like the disabled picker. */
+.hm-connect-drop:hover,
+.hm-connect-drop[data-dragging] {
+  border-color: var(--primary);
+  background: var(--primary-soft);
+}
 .hm-connect-drop[aria-disabled="true"] {
+  border-color: var(--border);
+  background: var(--surface);
+  color: var(--foreground-muted);
+  cursor: not-allowed;
+}
+.hm-connect-drop[aria-disabled="true"] .hm-connect-button {
   opacity: 0.5;
   cursor: not-allowed;
 }
@@ -287,10 +349,81 @@
   outline: 2px solid var(--ring);
   outline-offset: 2px;
 }
-.hm-connect-file {
+.hm-connect-drop-title {
+  font-weight: 600;
+}
+.hm-connect-drop-hint {
+  color: var(--foreground-muted);
+  font-size: var(--text-sm);
+}
+.hm-connect-recognised {
+  padding: var(--space-5);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+}
+.hm-connect-flow .hm-connect-recognised {
+  padding: 0;
+  border: 0;
+}
+.hm-connect-filename {
+  color: var(--foreground-muted);
+  overflow-wrap: anywhere;
+}
+.hm-connect-facts {
+  display: grid;
+  gap: var(--space-1) var(--space-4);
+  margin: 0;
+}
+.hm-connect-facts dt {
+  font-weight: 600;
+}
+.hm-connect-facts dd {
+  margin: 0 0 var(--space-2);
+  color: var(--foreground-muted);
+}
+.hm-connect-guide,
+.hm-connect-waiting,
+.hm-connect-sample {
+  display: grid;
+  gap: var(--space-3);
+  justify-items: start;
+}
+.hm-connect-waiting,
+.hm-connect-waiting .hm-connect-grid {
   width: 100%;
-  min-height: 44px;
-  font: inherit;
+}
+.hm-connect-guide p,
+.hm-connect-sample p,
+.hm-connect-sample h2 {
+  margin: 0;
+}
+.hm-connect-guide ol,
+.hm-connect-steps {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding-inline-start: var(--space-5);
+  list-style: decimal;
+}
+.hm-connect-guide details {
+  width: 100%;
+}
+.hm-connect-flow {
+  display: grid;
+  gap: var(--space-4);
+}
+.hm-connect-flow > details,
+.hm-connect-sample {
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--border);
+}
+.hm-connect-sample[hidden] {
+  display: none;
+}
+.hm-connect-quiet {
+  background: none;
+  color: var(--foreground);
 }
 .hm-connect summary,
 .hm-connect-back,
@@ -315,6 +448,20 @@
 .hm-connect .suite-small {
   min-height: 40px;
 }
+/* An unselected chip is an outline; a selected one is filled. */
+.hm-connect .suite-chip {
+  padding-inline: var(--space-4);
+  border-radius: 999px;
+}
+.hm-connect .suite-chip[aria-pressed="false"] {
+  background: transparent;
+  border-color: var(--border);
+  color: var(--foreground-muted);
+}
+.hm-connect .suite-chip[aria-pressed="true"] {
+  background: var(--primary);
+  color: var(--primary-foreground);
+}
 @media (min-width: 768px) {
   .hm-connect-grid {
     grid-template-columns: repeat(2, minmax(280px, 1fr));
@@ -332,6 +479,61 @@
 }
 @media (max-width: 767px) {
   .hm-connect-page {
+    padding: var(--space-4);
+    gap: var(--space-5);
+  }
+  /* A list rather than a stack of cards: one row for each service. */
+  .hm-connect-grid {
+    gap: 0;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    background: var(--surface);
+    overflow: hidden;
+  }
+  .hm-connect-card {
+    padding: var(--space-3) var(--space-4);
+    border: 0;
+    border-radius: 0;
+    background: none;
+  }
+  .hm-connect-card + .hm-connect-card {
+    border-top: 1px solid var(--border);
+  }
+  .hm-connect-card .hm-connect-places {
+    display: none;
+  }
+  /* The arrow says enough on a row; screen readers still get the words. */
+  .hm-connect-card:not([data-connected]) {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: center;
+  }
+  .hm-connect-card:not([data-connected]) .hm-connect-card-action {
+    grid-column: 3;
+    align-self: center;
+  }
+  .hm-connect-card:not([data-connected]) .hm-connect-action-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  a.hm-connect-card-link:focus-visible::after {
+    border-radius: 0;
+    outline-offset: -2px;
+  }
+  /* One row to swipe through, instead of a screen of chips before the first service. */
+  .hm-connect .suite-chip-row {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    padding: 3px;
+  }
+  .hm-connect .suite-chip-row > * {
+    flex-shrink: 0;
+  }
+  .hm-connect-flow,
+  .hm-connect-about {
     padding: var(--space-4);
   }
 }

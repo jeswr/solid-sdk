@@ -107,6 +107,8 @@ export const uberFileAdapter: FileImportAdapter = {
     }
 
     ctx.progress({ label: "Saving to your pod…", done: 1, total: 1 });
+    // Never empty an earlier import: a file with nothing in it is the wrong file.
+    if (!trips.size) return;
     await ctx.write({
       slug: "mobility/uber-trips.ttl",
       category: "mobility",

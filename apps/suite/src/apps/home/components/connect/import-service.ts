@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 import {
   createFetchPodWriter,
   createSessionPrivateDestinationChecks,
@@ -45,26 +46,28 @@ export interface SavedImportHooks<Auth> {
   readonly usable?: (auth: Auth) => boolean;
 }
 
+/** What a run reports. Runs that write through another app's importer supply `added`. */
+export type SavedImportReport = Pick<ImportReport, "cursor" | "skipped"> &
+  (Pick<ImportReport, "written" | "state"> | { readonly added: number });
+export const addedCount = (report: SavedImportReport): number =>
+  "added" in report ? report.added : (report.state?.counts.items ?? report.written.length);
+
 /** Read the current checkpoint only after acquiring the reservation, and persist
  * every outcome before releasing it. update must read durable state, not React state.
  * authorize (source sign-in) runs first, outside the reservation: it has no deadline,
  * so an unfinished sign-in never blocks another tab's import of this connector, and an
  * abandoned sign-in never marks a service as incompletely synced. A sign-in that is no
  * longer usable once the reservation is held (it expired while waiting) records nothing. */
-export async function runSavedImport<Auth = undefined>(
+export async function runSavedImport<Report extends SavedImportReport, Auth = undefined>(
   storage: string,
   id: string,
   mode: ConnectionMode,
   signal: AbortSignal,
   update: (action: ConnectionAction) => ConnectorConnection,
-  run: (
-    cursor: string | undefined,
-    connection: ConnectorConnection,
-    auth: Auth,
-  ) => Promise<ImportReport>,
+  run: (cursor: string | undefined, connection: ConnectorConnection, auth: Auth) => Promise<Report>,
   authorize?: () => Promise<Auth>,
   hooks: SavedImportHooks<Auth> = {},
-): Promise<ImportReport> {
+): Promise<Report> {
   signal.throwIfAborted();
   const auth = authorize ? await authorize() : (undefined as Auth);
   signal.throwIfAborted();
@@ -82,7 +85,7 @@ export async function runSavedImport<Auth = undefined>(
         update({
           type: "success",
           at: new Date().toISOString(),
-          added: result.state?.counts.items ?? result.written.length,
+          added: addedCount(result),
           skipped: result.skipped ?? 0,
           cursor: result.cursor,
         });

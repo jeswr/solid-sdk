@@ -5,6 +5,8 @@ export {
   createOwnerOnlyDestinationChecks,
   createOwnerOnlyDestinationVerifier,
 } from "@jeswr/pod-access";
+/** Recognise a dropped export file, and open one file of a dropped ZIP. */
+export { openArchiveMember } from "./core/archive-member.js";
 /** Shared source-run limits and typed partial-run budget failures. */
 export { DEFAULT_RUN_LIMITS, RunBudgetExceededError, type RunLimits } from "./core/budget.js";
 export * from "./core/connections-store.js";
@@ -21,6 +23,8 @@ export {
   createSessionPrivateDestinationChecks,
   createSessionPrivateDestinationVerifier,
 } from "./core/private-destination.js";
+/** Remove what a demo run wrote, and nothing else. */
+export { removeSampleData, type SampleRemoval } from "./core/sample-data.js";
 export * from "./core/scheduler.js";
 export * from "./core/state.js";
 export * from "./core/state-store.js";
@@ -33,6 +37,9 @@ export {
 /** Opt-in two-way sync contracts, host ports and runner. */
 export * from "./core/sync/index.js";
 export * from "./core/types.js";
+export * from "./detect/index.js";
+/** How to get each export file from its service. */
+export * from "./export-guides.js";
 /** File adapter registry. */
 export * from "./file-adapters.js";
 /** Catalog and host-injected configuration. */
