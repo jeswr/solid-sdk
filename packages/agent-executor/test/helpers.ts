@@ -86,6 +86,7 @@ export function harness(bindingId = "gmail") {
     mandates: { load: vi.fn(async () => state.mandate) },
     policy: solidOdrlEngine,
     controls: stores.controls,
+    accountRecord: stores.accountRecord,
     clock: stores.clock,
     tokens: {
       send: vi.fn(async () => ({ access: "send" as const, accessToken: "synthetic-send-only" })),

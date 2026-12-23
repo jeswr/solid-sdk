@@ -29,6 +29,7 @@ import { createGraphTeamsReader } from "@jeswr/agent-channels/graph-teams";
 import { parseMatrixMessage } from "@jeswr/agent-channels/matrix";
 import { RecordingTokenProvider } from "@jeswr/agent-channels/testing";
 import {
+  AccountRecordError,
   type ApprovalContext,
   composeApprovalPreview,
   createExecutor,
@@ -160,7 +161,7 @@ function harness() {
       draft: true,
       send: true,
     })),
-    appliedControls: vi.fn(async (): Promise<string[]> => []),
+    appliedControls: vi.fn(async (_accounts?: unknown): Promise<string[]> => []),
     status: vi.fn(async () => "running" as const),
     runOutboxOnce: vi.fn(async () => ({})),
     onControlOrMandateChange: vi.fn(async () => ({})),
@@ -480,6 +481,10 @@ it("does not use an account whose settings can't be read, and says so in the log
   await createDaemon({ ...h.options, log }).once();
   expect(h.ingest.list).not.toHaveBeenCalled();
   expect(log).toHaveBeenCalledWith("Account settings unavailable; the account is not used");
+  const unmapped = new AccountRecordError('No account record for direct account "fixture"');
+  h.executor.accountAccess.mockRejectedValue(unmapped);
+  await createDaemon({ ...h.options, log }).once();
+  expect(log).toHaveBeenLastCalledWith(expect.stringContaining(unmapped.message));
 });
 it.each([
   ["triage", 0],
@@ -514,6 +519,7 @@ it("names the account settings it has read in its heartbeat", async () => {
   ]);
   await createDaemon(h.options).once();
   expect(heartbeat.mock.calls[0]?.[2]).toEqual(["https://example.org/pod/agent/control/1.trig"]);
+  expect(h.executor.appliedControls).toHaveBeenCalledWith([{ id: "fixture", binding: "direct" }]);
   heartbeat.mockClear();
   h.executor.appliedControls.mockRejectedValueOnce(new Error("fixture"));
   await createDaemon(h.options).once();
@@ -1157,6 +1163,7 @@ it("executes and audits daemon proposal evidence using the same signed approval"
     proposals: stores.proposals,
     approvals: { findVerified: approvalChecks },
     controls: stores.controls,
+    accountRecord: stores.accountRecord,
     clock: stores.clock,
     transmissions: stores.transmissions,
     audit: stores.audit,

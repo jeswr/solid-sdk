@@ -160,38 +160,32 @@ describe("account settings at a point in time", () => {
     expect(Date.parse(STANDING_EXPIRY)).toBeGreaterThan(now);
   });
   it("gives a disconnected account no access, whatever its switches say", () => {
-    const scope = { id: "work", binding: accountBinding(open), record: open };
-    expect(accountAccess(scope, [], now)).toEqual(open.restrictions);
-    expect(accountAccess(scope, [off(-1000)], now)).toEqual({
+    expect(accountAccess(open, [], now)).toEqual(open.restrictions);
+    expect(accountAccess(open, [off(-1000)], now)).toEqual({
       read: false,
       triage: false,
       draft: false,
       send: false,
     });
     // "Not set up" is the inventory's observation; the owner's own statement is a decision.
-    const unset = { ...scope, record: { ...open, bindingState: "none" as const } };
+    const unset = { ...open, bindingState: "none" as const };
     expect(accountAccess(unset, [], now)).toEqual(open.restrictions);
     expect(accountAccess(unset, [signed("none", -1000, { bindingState: "none" })], now).send).toBe(
       false,
     );
-    // Another account's statement doesn't touch a mapped one.
-    expect(accountAccess(scope, [{ ...off(-1000), target: "urn:other" }], now)).toEqual(
+    // Another account's statement doesn't touch this one.
+    expect(accountAccess(open, [{ ...off(-1000), target: "urn:other" }], now)).toEqual(
       open.restrictions,
     );
   });
-  it("applies a limit on any account of the binding when the account has no record", () => {
-    const scope = { id: "work", binding: "gmail" };
-    const other = { ...off(-1000), target: "urn:other", binding: "gmail" };
-    expect(accountAccess(scope, [], now).send).toBe(true);
-    expect(accountAccess(scope, [other], now).send).toBe(false);
-    expect(accountAccess(scope, [{ ...other, binding: "matrix" }], now).send).toBe(true);
-    expect(accountAccess(scope, [{ ...other, binding: "matrix", target: "work" }], now).send).toBe(
-      false,
-    );
-    expect(
-      accountAccess(scope, [other, { ...on(-500), target: "urn:third", binding: "gmail" }], now)
-        .send,
-    ).toBe(false);
+  it("names the channel binding of accounts the registry stores under a provider name", () => {
+    for (const [channel, provider, binding] of [
+      ["telegram", "telegram_bot", "telegram"],
+      ["social", "atproto", "bluesky"],
+      ["chat", "matrix_bridge", "matrix"],
+      ["discord", "discord", "discord"],
+    ] as const)
+      expect(accountBinding({ channel, provider })).toBe(binding);
   });
   it("names the newest statement for each account", () => {
     const other = { ...on(-9000), target: "urn:other" };

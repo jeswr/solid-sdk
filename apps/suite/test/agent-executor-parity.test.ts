@@ -219,6 +219,11 @@ async function parity(slug: string) {
     mandates: { load: async () => mandate },
     policy: solidOdrlEngine,
     controls,
+    // The host maps its one account to the owner's record, as `awp` hosts do.
+    accountRecord: async () => ({
+      ...(await stores.accountRecord({ id: "gmail" }, binding.id)),
+      id: client.paths.resolveSlug("accounts", "gmail"),
+    }),
     clock: stores.clock,
     tokens: { send: async () => ({ access: "send" as const, accessToken: "synthetic-send-only" }) },
     bindings: { [binding.id]: binding },

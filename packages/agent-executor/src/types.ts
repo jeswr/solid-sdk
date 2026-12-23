@@ -208,10 +208,10 @@ export interface ExecutorOptions {
   /**
    * The owner's account record for a host account: its IRI is the target of the owner's
    * SetBindingState controls and its settings are their starting point. Reject when the record
-   * can't be read. Without a record (no lookup, or undefined) a limit on any account of the same
-   * binding applies.
+   * can't be read. An account with no record, or whose record is for another kind of account
+   * than `binding`, is not used at all.
    */
-  readonly accountRecord?: (account: AccountRef) => Promise<Account | undefined>;
+  readonly accountRecord: (account: AccountRef, binding: string) => Promise<Account | undefined>;
   readonly clock: Clock;
   readonly tokens: TokenProvider;
   readonly bindings: Readonly<Record<string, SendBinding>>;

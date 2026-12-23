@@ -251,6 +251,7 @@ export async function seedWalkthrough(options: {
           agentWebId: agent,
           proposals: stores.proposals,
           controls: stores.controls,
+          accountRecord: stores.accountRecord,
           clock: stores.clock,
           transmissions: stores.transmissions,
           audit: stores.audit,
