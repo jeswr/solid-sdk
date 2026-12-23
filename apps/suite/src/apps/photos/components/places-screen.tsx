@@ -53,7 +53,11 @@ export function PlacesScreen() {
           <EmptyState
             icon={<MapPin size={24} />}
             title="No photos here"
-            primaryAction={<Link href="/photos/places">Go to Places</Link>}
+            primaryAction={
+              <Button asChild>
+                <Link href="/photos/places">Go to Places</Link>
+              </Button>
+            }
           />
         }
       />
@@ -74,7 +78,11 @@ export function PlacesScreen() {
             icon={<MapPin size={24} />}
             title="No places yet"
             body="Photos that keep their location are grouped here. Uploads remove it unless you turn that off in the Upload menu."
-            primaryAction={<Link href="/photos">Go to Photos</Link>}
+            primaryAction={
+              <Button asChild>
+                <Link href="/photos">Go to Photos</Link>
+              </Button>
+            }
           />
         ) : (
           <ul className="pho-albums">

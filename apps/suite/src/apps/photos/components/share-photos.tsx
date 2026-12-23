@@ -1,7 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import type { SharingPerson } from "@jeswr/suite-ui";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { encodeRef } from "@/lib/refs";
 import type { PodSession } from "@/lib/session/pod-session";
 import {
@@ -82,6 +82,17 @@ function Dialog({ target, onClose }: { target: ShareTarget; onClose: () => void 
   const state = usePhotos();
   const { session, io, changePhotoAccess, changeGroupAccess } = state;
   const contacts = useContacts(session, true);
+  /** Names from this person's own address book; nobody else's server is asked for them. */
+  const profileOf = useCallback(
+    (webId: string) => {
+      const displayName =
+        webId === session.webId
+          ? session.displayName
+          : contacts?.find((person) => person.webId === webId)?.displayName;
+      return { loading: false, ...(displayName ? { displayName } : {}) };
+    },
+    [session, contacts],
+  );
   const album = target.kind === "album" ? target.album : undefined;
   const url = target.kind === "album" ? target.album.url : target.photo.url;
   const latest = useRef({ photos: state.photos, albums: state.albums });
@@ -142,6 +153,7 @@ function Dialog({ target, onClose }: { target: ShareTarget; onClose: () => void 
         ).href
       }
       {...(contacts ? { contacts } : {})}
+      useProfile={profileOf}
       groupSession={session}
       onSaved={({ change }) => {
         if (change !== "group") return;

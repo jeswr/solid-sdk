@@ -3,6 +3,7 @@
 "use client";
 import { createPodScopedFetch } from "@jeswr/guarded-fetch";
 import {
+  Button,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
@@ -105,7 +106,11 @@ export function LightboxScreen() {
           icon={<ImageOff size={24} />}
           title="Photo not found"
           body="It may be in the trash, or deleted."
-          primaryAction={<Link href={from}>Go to Photos</Link>}
+          primaryAction={
+            <Button asChild>
+              <Link href={from}>Go to Photos</Link>
+            </Button>
+          }
         />
       </LibraryState>
     </div>
@@ -196,7 +201,7 @@ function OwnPhoto({
                 <MoreHorizontal size={20} />
               </IconButton>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="dark">
+            <DropdownMenuContent align="end" className="pho-viewer-menu dark">
               <DropdownMenuItem onSelect={() => setDialog("add")}>
                 <Plus size={16} aria-hidden="true" /> Add to album
               </DropdownMenuItem>

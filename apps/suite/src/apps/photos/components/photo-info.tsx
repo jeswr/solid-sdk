@@ -1,10 +1,10 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 "use client";
-import { Button, formatBytes, Input, TagInput, Textarea } from "@jeswr/suite-ui";
-import { ArrowUpRight, Calendar, Camera, FileImage, MapPin, Pencil } from "lucide-react";
+import { Button, formatBytes, Input, Textarea } from "@jeswr/suite-ui";
+import { ArrowUpRight, Calendar, Camera, FileImage, MapPin, Pencil, X } from "lucide-react";
 import Link from "next/link";
-import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
 import { encodeRef } from "@/lib/refs";
 import type { LibraryPhoto } from "../lib/data/library";
 import { toOpenStreetMapUrl } from "../lib/geo/coordinates";
@@ -195,17 +195,78 @@ function DateTaken({ photo }: { photo: LibraryPhoto }) {
     </form>
   );
 }
+function Keywords({ photo, editable }: { photo: LibraryPhoto; editable: boolean }) {
+  const { photos, editPhoto } = usePhotos();
+  const id = useId();
+  const [value, setValue] = useState("");
+  const used = useMemo(
+    () => [...new Set(photos.flatMap(({ keywords }) => keywords))].sort(),
+    [photos],
+  );
+  const add = () => {
+    const words = value.split(",").flatMap((word) => word.trim() || []);
+    if (words.length) void editPhoto(photo, { keywords: [...photo.keywords, ...words] });
+    setValue("");
+  };
+  return (
+    <>
+      {photo.keywords.length > 0 && (
+        <ul className="pho-chips pho-keywords">
+          {photo.keywords.map((keyword) => (
+            <li key={keyword}>
+              {keyword}
+              {editable && (
+                <button
+                  type="button"
+                  aria-label={`Remove ${keyword}`}
+                  onClick={() => {
+                    void editPhoto(photo, {
+                      keywords: photo.keywords.filter((item) => item !== keyword),
+                    });
+                  }}
+                >
+                  <X size={14} aria-hidden="true" />
+                </button>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      {editable && (
+        <form
+          className="pho-add-keyword"
+          onSubmit={(event) => {
+            event.preventDefault();
+            add();
+          }}
+        >
+          <Input
+            aria-label="New keyword"
+            placeholder="Add a keyword"
+            list={id}
+            value={value}
+            enterKeyHint="done"
+            onChange={(event) => setValue(event.target.value)}
+          />
+          <datalist id={id}>
+            {used
+              .filter((word) => !photo.keywords.includes(word))
+              .map((word) => (
+                <option key={word} value={word} />
+              ))}
+          </datalist>
+          {value.trim() && (
+            <Button type="submit" variant="outline">
+              Add
+            </Button>
+          )}
+        </form>
+      )}
+    </>
+  );
+}
 export function PhotoInfo({ photo }: { photo: LibraryPhoto }) {
   const state = usePhotos();
-  const [tag, setTag] = useState("");
-  const options = useMemo(
-    () =>
-      [...new Set(state.photos.flatMap(({ keywords }) => keywords))].map((value) => ({
-        id: value,
-        label: value,
-      })),
-    [state.photos],
-  );
   const albums = state.albums.filter((album) => album.members.includes(photo.ref));
   const editable = !photo.readOnly;
   return (
@@ -226,37 +287,8 @@ export function PhotoInfo({ photo }: { photo: LibraryPhoto }) {
       )}
       {(editable || photo.keywords.length > 0) && (
         <section aria-label="Keywords">
-          <TagInput
-            label="Keywords"
-            value={photo.keywords}
-            options={options}
-            disabled={!editable}
-            onChange={(keywords) => {
-              void state.editPhoto(photo, { keywords });
-            }}
-          />
-          {editable && (
-            <form
-              className="pho-add-keyword"
-              onSubmit={(event) => {
-                event.preventDefault();
-                const keyword = tag.trim();
-                if (!keyword) return;
-                void state.editPhoto(photo, { keywords: [...photo.keywords, keyword] });
-                setTag("");
-              }}
-            >
-              <Input
-                aria-label="New keyword"
-                placeholder="New keyword"
-                value={tag}
-                onChange={(event) => setTag(event.target.value)}
-              />
-              <Button type="submit" variant="outline" disabled={!tag.trim()}>
-                Add
-              </Button>
-            </form>
-          )}
+          <h3>Keywords</h3>
+          <Keywords photo={photo} editable={editable} />
         </section>
       )}
       {photo.source === "google-photos" && (

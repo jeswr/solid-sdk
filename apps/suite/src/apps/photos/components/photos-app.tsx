@@ -214,6 +214,7 @@ function Chrome({ children }: { children: ReactNode }) {
         {photos.uploads.length > 0 && (
           <div className="pho-dock">
             <UploadDock
+              inline
               items={photos.uploads}
               canPause={false}
               onPause={() => {}}

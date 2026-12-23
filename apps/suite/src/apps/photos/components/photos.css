@@ -184,7 +184,7 @@
   padding: 0 var(--space-2);
   display: flex;
   align-items: center;
-  background: var(--background);
+  background: var(--pho-surface, var(--background));
   font-size: var(--text-lg);
   font-weight: 600;
   letter-spacing: -0.01em;
@@ -298,10 +298,13 @@
   opacity: 0;
   cursor: pointer;
 }
-.pho-select input {
+.pho-select :is(input, input[type]) {
   appearance: none;
   width: 22px;
   height: 22px;
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
   margin: 0;
   border-radius: var(--radius-full);
   border: 2px solid #fff;
@@ -311,11 +314,11 @@
   place-items: center;
   cursor: pointer;
 }
-.pho-select input:checked {
+.pho-select :is(input, input[type]):checked {
   background: var(--primary);
   border-color: var(--primary-foreground);
 }
-.pho-select input:checked::before {
+.pho-select :is(input, input[type]):checked::before {
   content: "";
   width: 5px;
   height: 10px;
@@ -385,9 +388,17 @@
 }
 .pho-tile-menu {
   position: absolute;
-  top: var(--space-1);
-  right: var(--space-1);
+  top: 0;
+  right: 0;
   opacity: 0;
+}
+.pho-tile-menu button {
+  border: 0;
+  background: none;
+  color: #fff;
+}
+.pho-tile-menu svg {
+  filter: drop-shadow(0 0 2px rgb(0 0 0 / 80%)) drop-shadow(0 0 1px rgb(0 0 0 / 80%));
 }
 .pho-tile:hover .pho-tile-menu,
 .pho-tile:focus-within .pho-tile-menu,
@@ -679,6 +690,28 @@
   font-size: var(--text-sm);
   text-decoration: none;
 }
+.pho-keywords li {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+  padding: 0 var(--space-3);
+  border-radius: var(--radius-full);
+  background: var(--surface-2);
+}
+.pho-keywords li:has(button) {
+  padding-right: 0;
+}
+.pho-keywords button {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border: 0;
+  border-radius: var(--radius-full);
+  background: none;
+  color: var(--foreground-muted);
+  cursor: pointer;
+}
 .pho-chips a:hover {
   background: var(--surface-2);
 }
@@ -726,11 +759,22 @@
   white-space: nowrap;
 }
 
-.pho-dock-actions {
+.pho-dock {
   position: fixed;
   right: var(--space-4);
-  bottom: 76px;
-  z-index: 51;
+  bottom: var(--space-4);
+  z-index: 30;
+  width: min(360px, calc(100% - var(--space-8)));
+  max-height: calc(100dvh - var(--space-16));
+  overflow-y: auto;
+  display: grid;
+  justify-items: end;
+  gap: var(--space-2);
+  border-radius: var(--radius-lg);
+}
+.pho-dock-actions {
+  position: sticky;
+  bottom: 0;
   display: flex;
   gap: var(--space-2);
 }
@@ -739,6 +783,9 @@
   padding-left: var(--space-4);
   display: grid;
   gap: var(--space-1);
+}
+.pho-picker {
+  --pho-surface: var(--popover);
 }
 .pho-shared-private {
   max-width: 560px;
@@ -769,6 +816,17 @@
 }
 .pho-lightbox[data-info="true"] {
   grid-template-columns: minmax(0, 1fr) 360px;
+}
+/* These names are worked out where the page's own theme is set, so the dark parts repeat them. */
+:is(.pho-lightbox, .pho-viewer-menu).dark {
+  --popover: var(--surface);
+  --popover-foreground: var(--foreground);
+  --muted: var(--surface-2);
+  --muted-foreground: var(--foreground-muted);
+  --accent: var(--primary-soft);
+  --accent-foreground: var(--primary-soft-foreground);
+  --secondary: var(--surface-2);
+  --secondary-foreground: var(--foreground);
 }
 .pho-stage-area {
   position: relative;
@@ -861,6 +919,7 @@
 }
 .pho-bar-title {
   min-width: 0;
+  margin-right: auto;
 }
 .pho-bar h1 {
   margin: 0;
@@ -879,7 +938,6 @@
   white-space: nowrap;
 }
 .pho-position {
-  margin-left: auto;
   white-space: nowrap;
   font-size: var(--text-sm);
   color: rgb(255 255 255 / 80%);
@@ -888,9 +946,6 @@
 .pho-bar-actions {
   display: flex;
   gap: var(--space-1);
-}
-.pho-bar-title:last-of-type:not(:has(~ .pho-position)) + .pho-bar-actions {
-  margin-left: auto;
 }
 .pho-previous,
 .pho-next {
@@ -1069,7 +1124,7 @@ form.pho-date {
   .pho-page h1 {
     font-size: var(--text-xl);
   }
-  .pho-page-header .pho-header-actions button > span:not([class]),
+  .pho-select-photos > span,
   .pho-selection button > span:not([class]) {
     /* The icon and the button's name say it; the word would push the others off the row. */
     display: none;
@@ -1254,6 +1309,24 @@ form.pho-date {
   }
   .pho-upload-mobile {
     display: block;
+    position: fixed;
+    right: var(--space-4);
+    bottom: calc(72px + env(safe-area-inset-bottom));
+    z-index: 40;
+  }
+  .pho-dock {
+    bottom: calc(72px + env(safe-area-inset-bottom));
+  }
+  :root:has(.pho-dock) .pho-upload-mobile {
+    display: none;
+  }
+  .pho-upload-mobile > button {
+    border-radius: var(--radius-full);
+    box-shadow: var(--shadow-2);
+  }
+  .pho-page {
+    /* The last photos can be scrolled clear of the upload button. */
+    padding-bottom: 88px;
   }
 }
 

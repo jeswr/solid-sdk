@@ -198,7 +198,12 @@ export function PhotoCollection({
           {photos.length > 0 && !album && (
             <>
               <DensityControl density={density} onChange={setDensity} />
-              <Button variant="outline" aria-label="Select photos" onClick={start}>
+              <Button
+                variant="outline"
+                aria-label="Select photos"
+                className="pho-select-photos"
+                onClick={start}
+              >
                 <CheckCircle2 size={18} />
                 <span>Select</span>
               </Button>
@@ -272,7 +277,11 @@ function Favourites() {
           icon={<Heart size={24} />}
           title="No favourites yet"
           body="Select the heart on a photo or video to keep it here."
-          primaryAction={<Link href="/photos">Go to Photos</Link>}
+          primaryAction={
+            <Button asChild>
+              <Link href="/photos">Go to Photos</Link>
+            </Button>
+          }
         />
       }
     />
@@ -297,7 +306,11 @@ function AlbumRoute({ pathname }: { pathname: string }) {
           icon={<Album size={24} />}
           title="Album not found"
           body="It may have been deleted."
-          primaryAction={<Link href="/photos/albums">Go to Albums</Link>}
+          primaryAction={
+            <Button asChild>
+              <Link href="/photos/albums">Go to Albums</Link>
+            </Button>
+          }
         />
       </LibraryState>
     </div>

@@ -103,6 +103,11 @@ export function Viewer({
         showCloseButton={false}
         data-hidden={hidden}
         data-info={showInfo}
+        onOpenAutoFocus={(event) => {
+          // The photo comes first: focus on a button would open its tooltip over it.
+          event.preventDefault();
+          content.current?.focus();
+        }}
         onCloseAutoFocus={(event) => event.preventDefault()}
         onPointerMove={(event) => {
           if (event.pointerType === "mouse") wake();

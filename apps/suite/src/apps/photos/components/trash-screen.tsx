@@ -97,7 +97,11 @@ export function TrashScreen() {
             icon={<Trash2 size={24} />}
             title="Trash is empty"
             body="Photos and videos that you move to trash appear here."
-            primaryAction={<Link href="/photos">Go to Photos</Link>}
+            primaryAction={
+              <Button asChild>
+                <Link href="/photos">Go to Photos</Link>
+              </Button>
+            }
           />
         ) : (
           <ul className="pho-trash">

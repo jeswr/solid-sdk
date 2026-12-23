@@ -1,7 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 import { createPodScopedFetch } from "@jeswr/guarded-fetch";
-import { orientation } from "exifr";
 import type { PodSession } from "@/lib/session/pod-session";
+import { fileOrientation } from "./file-orientation";
 
 /**
  * The pictures already downloaded in this visit, as object URLs. Scrolling back or paging
@@ -24,14 +24,6 @@ export interface LoadedImage {
   readonly orientation: number;
 }
 type Media = Pick<PodSession, "fetch" | "storageUrl">;
-
-async function fileOrientation(blob: Blob): Promise<number | undefined> {
-  try {
-    return await orientation(await blob.slice(0, 256 * 1024).arrayBuffer());
-  } catch {
-    return undefined; // No metadata, or none that can be read: the browser finds none either.
-  }
-}
 
 export function createMediaCache({ fetch, storageUrl }: Media, limit = LIMIT) {
   const scoped = createPodScopedFetch(storageUrl, { fetch });
@@ -62,13 +54,12 @@ export function createMediaCache({ fetch, storageUrl }: Media, limit = LIMIT) {
         if (!response.ok) throw new Error("Media unavailable");
         const blob = await response.blob();
         if (!blob.type.startsWith("image/")) throw new Error("Unexpected media type");
-        // Thumbnails are WebP files that Photos made upright.
-        const turned = blob.type === "image/webp" ? undefined : await fileOrientation(blob);
+        const orientation = await fileOrientation(blob);
         abort.signal.throwIfAborted();
         const loaded = {
           src: URL.createObjectURL(blob),
           size: blob.size,
-          orientation: turned ?? 1,
+          orientation,
         };
         entry.loaded = loaded;
         bytes += loaded.size;
