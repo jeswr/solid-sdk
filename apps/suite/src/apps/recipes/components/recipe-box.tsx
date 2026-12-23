@@ -1,8 +1,8 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import { DAYS, type RecipeRecord } from "@jeswr/solid-recipe";
-import { Button, EmptyState, IconButton, Input } from "@jeswr/suite-ui";
-import { ChefHat, Clock, Heart, Users } from "lucide-react";
+import { Button, EmptyState, IconButton } from "@jeswr/suite-ui";
+import { ChefHat, Clock, Heart, Plus, Users, X } from "lucide-react";
 import { AppHeading } from "@/shell/app-frame";
 import { facet, filterRecipes, isoDay, totalTime, weekDays } from "../lib/recipes";
 import { HOME, type RecipesRoute, SORTS } from "../lib/route";
@@ -85,6 +85,11 @@ export function RecipeBox({
     <>
       <header className="recipes-header">
         <AppHeading>Recipes</AppHeading>
+        {/* For a window too narrow for the sidebar, or with it closed. */}
+        <Button className="recipes-new suite-in-sidebar" disabled={offline} onClick={onAdd}>
+          <Plus aria-hidden="true" />
+          New recipe
+        </Button>
       </header>
       {tonight && !filtered && (
         <div className="recipes-today">
@@ -101,39 +106,41 @@ export function RecipeBox({
           </Button>
         </div>
       )}
-      <search className="recipes-filters">
-        <Input
-          type="search"
-          aria-label="Search recipes"
-          placeholder="Name, ingredient or tag"
-          value={query}
-          onChange={(event) => filter({ query: event.target.value })}
-        />
-        <div>
+      {/* biome-ignore lint/a11y/useSemanticElements: these filter at once; there is no form to submit */}
+      <div role="group" aria-label="Filters" className="recipes-filters">
+        {query && (
           <Button
-            variant={favourites ? "secondary" : "outline"}
-            aria-pressed={favourites}
-            onClick={() => filter({ favourites: !favourites })}
+            variant="secondary"
+            aria-label={`Clear the search for ${query}`}
+            onClick={() => filter({ query: "" })}
           >
-            <Heart aria-hidden="true" fill={favourites ? "currentColor" : "none"} />
-            Favourites
+            <span>“{query}”</span>
+            <X aria-hidden="true" />
           </Button>
-          {menu("category", "Category", "All categories", facet(recipes, "category"))}
-          {menu("cuisine", "Cuisine", "All cuisines", facet(recipes, "cuisine"))}
-          {menu("tag", "Tag", "All tags", facet(recipes, "keywords"))}
-          <select
-            aria-label="Sort by"
-            value={route.sort}
-            onChange={(event) => filter({ sort: event.target.value as RecipesRoute["sort"] })}
-          >
-            {Object.entries(SORTS).map(([value, label]) => (
-              <option key={value} value={value}>
-                {label}
-              </option>
-            ))}
-          </select>
-        </div>
-      </search>
+        )}
+        <Button
+          variant={favourites ? "secondary" : "outline"}
+          aria-pressed={favourites}
+          onClick={() => filter({ favourites: !favourites })}
+        >
+          <Heart aria-hidden="true" fill={favourites ? "currentColor" : "none"} />
+          Favourites
+        </Button>
+        {menu("category", "Category", "All categories", facet(recipes, "category"))}
+        {menu("cuisine", "Cuisine", "All cuisines", facet(recipes, "cuisine"))}
+        {menu("tag", "Tag", "All tags", facet(recipes, "keywords"))}
+        <select
+          aria-label="Sort by"
+          value={route.sort}
+          onChange={(event) => filter({ sort: event.target.value as RecipesRoute["sort"] })}
+        >
+          {Object.entries(SORTS).map(([value, label]) => (
+            <option key={value} value={value}>
+              {label}
+            </option>
+          ))}
+        </select>
+      </div>
       {filtered && (
         <p className="recipes-muted recipes-found" role="status">
           {shown.length === 1 ? "1 recipe" : `${shown.length} recipes`}

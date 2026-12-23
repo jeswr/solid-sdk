@@ -18,16 +18,15 @@ import {
 import {
   ArrowRightLeft,
   ChefHat,
-  Ellipsis,
   GripVertical,
+  MoreHorizontal,
   Plus,
   Replace,
-  ShoppingBasket,
   Trash2,
 } from "lucide-react";
 import { useState } from "react";
 import { AppHeading } from "@/shell/app-frame";
-import { isoDay, longDay, shortDay, totalTime, weekDays } from "../lib/recipes";
+import { dayAndMonth, isoDay, longDay, totalTime, weekDays, weekdayName } from "../lib/recipes";
 import type { RecipesRoute } from "../lib/route";
 import { subjectOf } from "../lib/shopping";
 import { useRecipes } from "../state/recipes-context";
@@ -71,29 +70,20 @@ export function MealPlan({
       action: { label: "Undo", onClick: () => actions.arrange(week, before) },
     });
   };
-  const planned = DAYS.some((day) => plan?.data[day]);
   return (
     <>
       <header className="recipes-header">
         <AppHeading>Meal plan</AppHeading>
-        <Button
-          variant="outline"
-          disabled={!planned}
-          onClick={() => go({ view: "shopping", recipe: undefined })}
-        >
-          <ShoppingBasket aria-hidden="true" />
-          Shopping list
-        </Button>
       </header>
       <WeekNav days={days} onWeek={(monday) => go({ week: monday })} />
       {!recipes.length ? (
         <EmptyState
           headingLevel={2}
-          title="Add a recipe first"
-          body="Then choose which day to cook it."
+          title="No recipes to plan yet"
+          body="Write one down, then choose which day to cook it."
           primaryAction={
             <Button disabled={offline} onClick={onAdd}>
-              Add a recipe
+              New recipe
             </Button>
           }
         />
@@ -122,6 +112,7 @@ export function MealPlan({
               <li
                 key={day}
                 className="recipes-day"
+                data-open={!subject || undefined}
                 aria-current={date === today ? "date" : undefined}
                 data-past={date < today || undefined}
                 data-over={over === index || undefined}
@@ -146,8 +137,7 @@ export function MealPlan({
                 }}
               >
                 <h3>
-                  <span>{shortDay(date).split(" ")[0]}</span>{" "}
-                  <span>{shortDay(date).split(" ").slice(1).join(" ")}</span>
+                  <span>{weekdayName(date, "short")}</span> <span>{dayAndMonth(date)}</span>
                   {date === today && <small>Today</small>}
                 </h3>
                 {subject ? (
@@ -183,7 +173,7 @@ export function MealPlan({
                           label={`Change ${longDay(date)}`}
                           disabled={offline}
                         >
-                          <Ellipsis aria-hidden="true" />
+                          <MoreHorizontal aria-hidden="true" />
                         </IconButton>
                       </DropdownMenuTrigger>
                       <DropdownMenuContent align="end">
@@ -226,7 +216,7 @@ export function MealPlan({
                         <DropdownMenuSeparator />
                         <DropdownMenuItem onSelect={remove}>
                           <Trash2 aria-hidden="true" />
-                          Remove from {longDay(date).split(" ")[0]}
+                          Take off {weekdayName(date, "long")}
                         </DropdownMenuItem>
                       </DropdownMenuContent>
                     </DropdownMenu>

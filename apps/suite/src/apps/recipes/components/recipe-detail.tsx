@@ -11,14 +11,6 @@ import {
   type UnitSystem,
 } from "@jeswr/solid-recipe";
 import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
   Button,
   Checkbox,
   DropdownMenu,
@@ -35,9 +27,9 @@ import {
   CalendarPlus,
   ChefHat,
   Copy,
-  Ellipsis,
   Heart,
   ImageDown,
+  MoreHorizontal,
   Pencil,
   Printer,
   ShoppingBasket,
@@ -87,7 +79,6 @@ export function RecipeDetail({
   const [units, setUnits] = useDevice(session.webId, "units", parseUnits);
   const [kitchen, changeKitchen] = useKitchen();
   const [planning, setPlanning] = useState(false);
-  const [deleting, setDeleting] = useState(false);
   const [copying, setCopying] = useState(false);
   const { ticked } = progressOf(kitchen, url);
   const planned = url.startsWith("local:") ? [] : plannedDays(plans, recipeSubject(url));
@@ -149,7 +140,7 @@ export function RecipeDetail({
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <IconButton variant="outline" label="More actions">
-                <Ellipsis aria-hidden="true" />
+                <MoreHorizontal aria-hidden="true" />
               </IconButton>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
@@ -171,13 +162,9 @@ export function RecipeDetail({
                 </DropdownMenuItem>
               )}
               <DropdownMenuSeparator />
-              <DropdownMenuItem
-                variant="destructive"
-                disabled={disabled}
-                onSelect={() => setDeleting(true)}
-              >
+              <DropdownMenuItem variant="destructive" disabled={disabled} onSelect={onDelete}>
                 <Trash2 aria-hidden="true" />
-                Delete…
+                Delete
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
@@ -328,24 +315,6 @@ export function RecipeDetail({
         />
       )}
       {planning && <PlanDialog record={record} onClose={() => setPlanning(false)} />}
-      <AlertDialog open={deleting} onOpenChange={setDeleting}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Delete “{recipe.name}”?</AlertDialogTitle>
-            <AlertDialogDescription>
-              {planned.length > 0 &&
-                `It is in your meal plan for ${listDays(planned)}. ${planned.length === 1 ? "That day" : "Those days"} will be left open. `}
-              This can't be undone.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Keep recipe</AlertDialogCancel>
-            <AlertDialogAction variant="destructive" onClick={onDelete}>
-              Delete recipe
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
     </article>
   );
 }

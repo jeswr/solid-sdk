@@ -14,7 +14,8 @@ import {
   Textarea,
 } from "@jeswr/suite-ui";
 import { ExternalLink, FileUp } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
 
 const MAX_PAGE = 5_000_000;
 /** Read one page the person asked for. No cookies, no referrer, no redirects to follow. */
@@ -65,6 +66,10 @@ export function ImportDialog({
   const [source, setSource] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const pasted = !!source.trim();
+  useEffect(() => {
+    if (pasted) return warnBeforeLeaving();
+  }, [pasted]);
   /** A site that would not let us read it: the link is kept as the recipe's source. */
   const [refused, setRefused] = useState<string>();
   const read = (text: string, page?: string) => {
@@ -192,7 +197,7 @@ export function ImportDialog({
               <FileUp aria-hidden="true" />
               Open a file
             </label>
-            <Button type="submit" disabled={busy || !source.trim()}>
+            <Button type="submit" disabled={busy || !pasted}>
               Review recipe
             </Button>
           </div>

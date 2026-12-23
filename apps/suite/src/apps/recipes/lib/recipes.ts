@@ -10,6 +10,7 @@ import {
   type RecipeRecord,
   validateRecipe,
 } from "@jeswr/solid-recipe";
+import { formatDays } from "@/lib/dates";
 
 export type RecipeSort = "newest" | "name" | "quickest" | "rating";
 export interface RecipeFilter {
@@ -41,7 +42,7 @@ export function filterRecipes(
   recipes: readonly RecipeRecord[],
   { query, category, cuisine, tag, favourites, sort }: RecipeFilter,
 ): RecipeRecord[] {
-  const terms = query.toLocaleLowerCase("en-GB").trim().split(/\s+/).filter(Boolean);
+  const terms = query.toLowerCase().trim().split(/\s+/).filter(Boolean);
   return recipes
     .filter(
       ({ data }) =>
@@ -60,7 +61,7 @@ export function filterRecipes(
             ...data.ingredients,
           ]
             .join(" ")
-            .toLocaleLowerCase("en-GB")
+            .toLowerCase()
             .includes(term),
         ),
     )
@@ -89,26 +90,27 @@ export function weekDays(day: string, offset = 0): string[] {
     new Date(start.getTime() + index * DAY_MS).toISOString().slice(0, 10),
   );
 }
-const say = (day: string, options: Intl.DateTimeFormatOptions) =>
-  new Date(`${day}T00:00:00Z`).toLocaleDateString("en-GB", { ...options, timeZone: "UTC" });
+// Days are written the reader's own way; the examples are British. Tests name a locale.
+const say = (day: string, options: Intl.DateTimeFormatOptions, locale?: string) =>
+  new Date(`${day}T00:00:00Z`)
+    .toLocaleDateString(locale, { ...options, timeZone: "UTC" })
+    // "Fri, 8 Jan" reads better in a line of text without its comma.
+    .replace(/^(\p{L}+), (?=\d)/u, "$1 ");
 /** "Fri 8 Jan" */
-export const shortDay = (day: string) =>
-  say(day, { weekday: "short", day: "numeric", month: "short" }).replace(",", "");
+export const shortDay = (day: string, locale?: string) =>
+  say(day, { weekday: "short", day: "numeric", month: "short" }, locale);
 /** "Friday 8 January" */
-export const longDay = (day: string) =>
-  say(day, { weekday: "long", day: "numeric", month: "long" }).replace(",", "");
-/** "21 to 27 December 2026", "28 December 2026 to 3 January 2027" */
-export function weekLabel(days: readonly string[]): string {
-  const [first, last] = [days[0] as string, days[6] as string];
-  const sameYear = first.slice(0, 4) === last.slice(0, 4);
-  const sameMonth = first.slice(0, 7) === last.slice(0, 7);
-  const start = say(first, {
-    day: "numeric",
-    ...(sameMonth ? {} : { month: "long" as const }),
-    ...(sameYear ? {} : { year: "numeric" as const }),
-  });
-  return `${start} to ${say(last, { day: "numeric", month: "long", year: "numeric" })}`;
-}
+export const longDay = (day: string, locale?: string) =>
+  say(day, { weekday: "long", day: "numeric", month: "long" }, locale);
+/** "Friday", or "Fri" */
+export const weekdayName = (day: string, weekday: "long" | "short", locale?: string) =>
+  say(day, { weekday }, locale);
+/** "8 Jan" */
+export const dayAndMonth = (day: string, locale?: string) =>
+  say(day, { day: "numeric", month: "short" }, locale);
+/** "21–27 Dec 2026" */
+export const weekLabel = (days: readonly string[], locale?: string) =>
+  formatDays(days[0] as string, days[6] as string, locale);
 /** The days a recipe is planned for, in date order, from every week's plan. */
 export function plannedDays(plans: readonly PlanRecord[], subject: string): string[] {
   return plans
@@ -120,8 +122,8 @@ export function plannedDays(plans: readonly PlanRecord[], subject: string): stri
     .sort();
 }
 /** "Mon 21 Dec, Thu 24 Dec and 2 more days" */
-export function listDays(days: readonly string[]): string {
-  const shown = days.slice(0, 3).map(shortDay);
+export function listDays(days: readonly string[], locale?: string): string {
+  const shown = days.slice(0, 3).map((day) => shortDay(day, locale));
   const more = days.length - shown.length;
   if (more) shown.push(`${more} more ${more === 1 ? "day" : "days"}`);
   return shown.length > 1

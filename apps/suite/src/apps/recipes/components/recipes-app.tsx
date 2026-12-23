@@ -2,14 +2,17 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 "use client";
-import type { RecipeData, RecipeRecord } from "@jeswr/solid-recipe";
+import { type RecipeData, type RecipeRecord, recipeSubject } from "@jeswr/solid-recipe";
 import { Button, EmptyState, ErrorState, LoadingSkeleton, toast } from "@jeswr/suite-ui";
-import { BookOpen, CalendarDays, Plus, ShoppingBasket, Upload } from "lucide-react";
+import { BookOpen, CalendarDays, ShoppingBasket, Upload } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { CreateButton } from "@/components/create-button";
 import { PodSessionProvider, usePodSessionState } from "@/lib/session/pod-session";
 import { AppFrame, AppSessionGuard } from "@/shell/app-frame";
 import { useConnectionState } from "@/shell/sync/connection-state";
+import { listDays, plannedDays } from "../lib/recipes";
 import type { RecipesRoute } from "../lib/route";
+import type { RemovedRecipe } from "../state/recipe-state";
 import { RecipesProvider, useRecipes } from "../state/recipes-context";
 import { ImportDialog } from "./import-dialog";
 import { MealPlan } from "./meal-plan";
@@ -85,14 +88,44 @@ function usePagePosition(route: RecipesRoute, ready: boolean) {
   }, [page, ready]);
 }
 
+/** Says that a recipe was deleted, and puts it back when asked. */
+function useUndo(actions: ReturnType<typeof useRecipes>["actions"]) {
+  const open = useRef(new Set<string | number>());
+  // The picture goes when the person leaves Recipes, so the offer goes too.
+  useEffect(() => {
+    const offers = open.current;
+    return () => offers.forEach((id) => void toast.dismiss(id));
+  }, []);
+  return ({ url, data: { name } }: RecipeRecord, days: readonly string[]) => {
+    const offer = (removed: RemovedRecipe) => {
+      const id = toast.success(`Deleted '${name}'`, {
+        ...(days.length > 0 && { description: `It was planned for ${listDays(days)}.` }),
+        action: {
+          label: "Undo",
+          onClick: () =>
+            removed.restore(
+              () => toast.success(`'${name}' is back`),
+              () => offer(removed),
+            ),
+        },
+        onAutoClose: removed.forget,
+        onDismiss: removed.forget,
+      });
+      open.current.add(id);
+    };
+    actions.remove(url, offer);
+  };
+}
+
 function Workspace() {
-  const { recipes, skipped, status, pending, actions } = useRecipes();
+  const { recipes, plans, skipped, status, pending, actions } = useRecipes();
   const offline = useConnectionState() !== "online";
   const [route, go] = useRecipesRoute();
   const [editing, setEditing] = useState<Editing>();
   const [saving, setSaving] = useState(false);
   const [importing, setImporting] = useState(false);
   const openedCooking = useRef(false);
+  const remove = useUndo(actions);
   useAlarms();
   usePagePosition(route, status === "ready");
   const record = recipes.find((item) => item.url === route.recipe);
@@ -180,8 +213,7 @@ function Workspace() {
             );
           }}
           onDelete={() => {
-            const { name } = record.data;
-            actions.remove(record.url, () => toast.success(`Deleted ${name}`));
+            remove(record, plannedDays(plans, recipeSubject(record.url)));
             go({ recipe: undefined, factor: 1 }, { replace: true });
           }}
           onLeaveCooking={leaveCooking}
@@ -200,18 +232,29 @@ function Workspace() {
   return (
     <AppFrame
       app="recipes"
-      sidebar={views("recipes-nav", "Recipes views")}
+      sidebar={
+        <div className="recipes-sidebar">
+          <CreateButton label="New recipe" place="sidebar" onClick={add} disabled={locked} />
+          {views("recipes-nav", "Recipes views")}
+        </div>
+      }
+      search={{
+        placeholder: "Search recipes",
+        action: "/recipes",
+        scopeLabel: "in Recipes",
+        query: route.query,
+        onSubmit: (query) => go({ view: "box", recipe: undefined, cook: false, factor: 1, query }),
+      }}
       actions={
-        <>
-          <Button variant="outline" onClick={() => setImporting(true)} disabled={locked}>
-            <Upload aria-hidden="true" />
-            Import
-          </Button>
-          <Button onClick={add} disabled={locked}>
-            <Plus aria-hidden="true" />
-            New recipe
-          </Button>
-        </>
+        <Button
+          variant="outline"
+          className="recipes-import-button"
+          onClick={() => setImporting(true)}
+          disabled={locked}
+        >
+          <Upload aria-hidden="true" />
+          <span>Import</span>
+        </Button>
       }
     >
       <div className="recipes-app">
@@ -237,6 +280,10 @@ function Workspace() {
           {pending > 0 ? "Saving" : ""}
         </p>
       </div>
+      {/* Not over an open recipe or the amounts to buy. */}
+      {!route.recipe && route.view !== "shopping" && !editing && !importing && (
+        <CreateButton label="New recipe" place="phone" onClick={add} disabled={locked} />
+      )}
       {editing && (
         <RecipeForm
           title={editing.title}

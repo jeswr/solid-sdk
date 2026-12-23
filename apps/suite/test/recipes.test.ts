@@ -2,16 +2,19 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 import {
+  type PlanRecord,
   type RecipeData,
+  RecipePrivacyError,
   type RecipeRecord,
   type RecipeStore,
   recipeStore,
 } from "@jeswr/solid-recipe";
-import { StorageError } from "@jeswr/storage-client";
+import { StorageError, type StorageErrorCode } from "@jeswr/storage-client";
 import { createMemoryStorage } from "@jeswr/storage-client/memory";
 import { describe, expect, it, vi } from "vitest";
 import { ensureSample, SAMPLE_RECIPES } from "../src/apps/recipes/demo/sample";
 import {
+  dayAndMonth,
   facet,
   filterRecipes,
   isoDay,
@@ -24,9 +27,10 @@ import {
   shortDay,
   totalTime,
   weekDays,
+  weekdayName,
   weekLabel,
 } from "../src/apps/recipes/lib/recipes";
-import { createRecipeState } from "../src/apps/recipes/state/recipe-state";
+import { createRecipeState, type RemovedRecipe } from "../src/apps/recipes/state/recipe-state";
 import type { PodSession } from "../src/lib/session/pod-session";
 
 vi.mock("@jeswr/pod-access", async (original) => ({
@@ -66,7 +70,7 @@ function setup() {
     create: vi.fn(async (value) => ({ ...record, url: `${record.url}new`, data: value })),
     update: vi.fn(async (original, value) => ({ ...original, data: value, etag: '"2"' })),
     savePlan: vi.fn(async (value) => ({ url: `${record.url}plan`, etag: '"1"', data: value })),
-    remove: vi.fn(async () => {}),
+    remove: vi.fn(async () => undefined),
     ownsPicture: (url) => url.startsWith("https://pod.example/recipes/pictures/"),
     addPicture: vi.fn(async () => PICTURE),
     readPicture: vi.fn(async () => new Blob()),
@@ -153,17 +157,23 @@ describe("recipe view helpers", () => {
   });
   it("says dates the way people do", () => {
     expect(isoDay(new Date(2026, 11, 23, 23, 59))).toBe("2026-12-23");
-    expect(shortDay("2027-01-08")).toBe("Fri 8 Jan");
-    expect(longDay("2027-01-08")).toBe("Friday 8 January");
-    expect(weekLabel(weekDays("2026-12-23"))).toBe("21 to 27 December 2026");
-    expect(weekLabel(weekDays("2026-12-01"))).toBe("30 November to 6 December 2026");
-    expect(weekLabel(weekDays("2026-12-31"))).toBe("28 December 2026 to 3 January 2027");
-    expect(listDays([])).toBe("");
-    expect(listDays(["2026-12-21"])).toBe("Mon 21 Dec");
-    expect(listDays(["2026-12-21", "2026-12-24"])).toBe("Mon 21 Dec and Thu 24 Dec");
+    const gb = "en-GB";
+    expect(shortDay("2027-01-08", gb)).toBe("Fri 8 Jan");
+    expect(longDay("2027-01-08", gb)).toBe("Friday 8 January");
+    // Other readers get their own order, with the comma it needs.
+    expect(longDay("2027-01-08", "en-US")).toBe("Friday, January 8");
+    expect(weekdayName("2027-01-08", "long", gb)).toBe("Friday");
+    expect(dayAndMonth("2027-01-08", gb)).toBe("8 Jan");
+    // Versions of the browser differ in the spaces round the dash.
+    const spaced = (text: string) => text.replace(/\s*–\s*/g, "–").replace(/\s/g, " ");
+    expect(spaced(weekLabel(weekDays("2026-12-23"), gb))).toBe("21–27 Dec 2026");
+    expect(spaced(weekLabel(weekDays("2026-12-31"), gb))).toBe("28 Dec 2026–3 Jan 2027");
+    expect(listDays([], gb)).toBe("");
+    expect(listDays(["2026-12-21"], gb)).toBe("Mon 21 Dec");
+    expect(listDays(["2026-12-21", "2026-12-24"], gb)).toBe("Mon 21 Dec and Thu 24 Dec");
     const four = ["2026-12-21", "2026-12-22", "2026-12-23", "2026-12-24"];
-    expect(listDays(four)).toBe("Mon 21 Dec, Tue 22 Dec, Wed 23 Dec and 1 more day");
-    expect(listDays([...four, "2026-12-25"])).toContain("and 2 more days");
+    expect(listDays(four, gb)).toBe("Mon 21 Dec, Tue 22 Dec, Wed 23 Dec and 1 more day");
+    expect(listDays([...four, "2026-12-25"], gb)).toContain("and 2 more days");
   });
   it("finds every day a recipe is planned for, across weeks", () => {
     const subject = `${record.url}#it`;
@@ -497,16 +507,41 @@ describe("recipe pictures and deletion", () => {
     const onSaved = vi.fn();
     state.remove(pictured.url, onSaved);
     await settled(state);
+    onSaved.mock.calls[0]?.[0].forget();
     expect(store.removePicture).toHaveBeenCalledExactlyOnceWith(old);
-    expect(onSaved).toHaveBeenCalledOnce();
   });
-  it("removes a new picture when its recipe could not be saved", async () => {
+  const failure = (code: StorageErrorCode, status: number | null, method = "PUT") =>
+    new StorageError(code, { method, status, url: record.url });
+  it.each([
+    ["the pod says no", failure("forbidden", 403)],
+    ["the pod has no room", failure("payload-too-large", 413, "POST")],
+    ["the recipe changed before it was sent", failure("precondition-failed", null)],
+    ["the folder is not private", new RecipePrivacyError()],
+  ])("removes a new picture when its recipe was refused: %s", async (_, error) => {
     const { state, store, errors } = setup();
     await state.refresh();
-    vi.mocked(store.create).mockRejectedValueOnce(new Error("offline"));
+    vi.mocked(store.create).mockRejectedValueOnce(error);
     state.save(data, { picture: new Blob(["x"]) });
     await settled(state);
     expect(store.removePicture).toHaveBeenCalledExactlyOnceWith(PICTURE);
+    expect(errors).toHaveBeenCalledOnce();
+  });
+  // The picture used to be deleted after any failure, so a recipe that had been saved while the
+  // answer got lost was left pointing at nothing.
+  it.each([
+    ["the answer was lost", failure("network", null)],
+    ["the pod broke", failure("server", 502)],
+    ["the pod gave up waiting", failure("bad-request", 408)],
+    ["the browser may have sent it twice", failure("precondition-failed", 412)],
+    ["a check after saving failed", failure("forbidden", 403, "HEAD")],
+    ["anything else", new Error("offline")],
+  ])("keeps a new picture when the recipe may have been saved: %s", async (_, error) => {
+    const { state, store, errors } = setup();
+    await state.refresh();
+    vi.mocked(store.update).mockRejectedValueOnce(error);
+    state.save(data, { opened: record, picture: new Blob(["x"]) });
+    await settled(state);
+    expect(store.removePicture).not.toHaveBeenCalled();
     expect(errors).toHaveBeenCalledOnce();
   });
   it("deletes a recipe, clears it from every plan and leaves the other days", async () => {
@@ -539,6 +574,92 @@ describe("recipe pictures and deletion", () => {
       { name: "2026-12-28", tuesday: "https://pod.example/recipes/b#it" },
       { name: "2027-01-04", sunday: subject },
     ]);
+  });
+  it("puts a deleted recipe back into the days that are still open, with its picture", async () => {
+    const { state, store, errors } = setup();
+    const subject = `${pictured.url}#it`;
+    const week = {
+      url: "https://pod.example/recipes/week",
+      etag: '"1"',
+      data: { name: "2026-12-21", monday: subject, sunday: subject },
+    };
+    const other = { ...week, url: `${week.url}2`, data: { name: "2026-12-28", monday: subject } };
+    vi.mocked(store.list).mockResolvedValueOnce({
+      recipes: [pictured],
+      plans: [week, other],
+      skipped: [],
+    });
+    vi.mocked(store.savePlan).mockImplementation(async (value, previous) => ({
+      ...(previous as PlanRecord),
+      data: value,
+    }));
+    const kept = { url: pictured.url, body: "<#it> a <#recipe> ." };
+    vi.mocked(store.remove).mockResolvedValueOnce(kept);
+    await state.refresh();
+    let removed: RemovedRecipe | undefined;
+    state.remove(pictured.url, (value) => {
+      removed = value;
+    });
+    await settled(state);
+    // The picture waits for as long as there is a way back.
+    expect(store.removePicture).not.toHaveBeenCalled();
+    state.arrange("2026-12-21", { sunday: "https://pod.example/recipes/b#it" });
+    state.arrange("2026-12-28", { monday: "https://pod.example/recipes/b#it" });
+    await settled(state);
+    const [onSaved, onFailed] = [vi.fn(), vi.fn()];
+    vi.mocked(store.create).mockRejectedValueOnce(new Error("offline"));
+    removed?.restore(onSaved, onFailed);
+    expect(state.getSnapshot().recipes.map(({ data: { name } }) => name)).toEqual(["Soup"]);
+    await settled(state);
+    expect(onFailed).toHaveBeenCalledOnce();
+    expect(errors).toHaveBeenCalledOnce();
+    expect(state.getSnapshot().recipes).toEqual([]);
+    // It may have been put back after all, so the picture is left alone.
+    removed?.forget();
+    vi.mocked(store.create).mockResolvedValueOnce(pictured);
+    removed?.restore(onSaved, onFailed);
+    await settled(state);
+    expect(store.create).toHaveBeenLastCalledWith(pictured.data, "a", kept);
+    expect(onSaved).toHaveBeenCalledOnce();
+    expect(store.removePicture).not.toHaveBeenCalled();
+    expect(state.getSnapshot().recipes).toEqual([pictured]);
+    const plans = () => state.getSnapshot().plans.map((plan) => plan.data);
+    expect(plans()).toEqual([
+      { name: "2026-12-21", monday: subject, sunday: "https://pod.example/recipes/b#it" },
+      { name: "2026-12-28", monday: "https://pod.example/recipes/b#it" },
+    ]);
+    // A plan that can't be saved is no reason to say the recipe is lost.
+    state.remove(pictured.url, (value) => {
+      removed = value;
+    });
+    await settled(state);
+    vi.mocked(store.savePlan).mockRejectedValueOnce(new Error("offline"));
+    vi.mocked(store.create).mockResolvedValueOnce(pictured);
+    removed?.restore();
+    await settled(state);
+    expect(state.getSnapshot().recipes).toEqual([pictured]);
+    expect(plans()[0]).toEqual({ name: "2026-12-21", sunday: "https://pod.example/recipes/b#it" });
+  });
+  it("deletes the picture once there is no way back, or when Recipes closes", async () => {
+    const { state, store } = setup();
+    const second = { ...pictured, url: `${record.url}2`, data: { ...data, image: PICTURE } };
+    vi.mocked(store.list).mockResolvedValueOnce({
+      recipes: [pictured, second],
+      plans: [],
+      skipped: [],
+    });
+    await state.refresh();
+    state.remove(pictured.url, ({ forget }) => {
+      forget();
+      forget();
+    });
+    await settled(state);
+    expect(store.removePicture).toHaveBeenCalledExactlyOnceWith(old);
+    state.remove(second.url, () => {});
+    await settled(state);
+    expect(store.removePicture).toHaveBeenCalledOnce();
+    state.dispose();
+    expect(store.removePicture).toHaveBeenLastCalledWith(PICTURE);
   });
   it("brings a recipe back when the pod refuses to delete it", async () => {
     const { state, store, errors } = setup();

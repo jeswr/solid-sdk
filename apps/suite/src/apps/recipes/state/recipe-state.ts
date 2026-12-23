@@ -5,9 +5,11 @@
 import {
   DAYS,
   type Day,
+  type DeletedRecipe,
   type PlanRecord,
   type RecipeData,
   type RecipeListing,
+  RecipePrivacyError,
   type RecipeRecord,
   type RecipeStore,
   recipeSubject,
@@ -38,6 +40,26 @@ export interface SaveOptions {
   picture?: Blob | undefined;
   onSaved?: ((record: RecipeRecord) => void) | undefined;
   onFailed?: (() => void) | undefined;
+}
+
+/** A recipe that was just deleted. One of the two is called when the person's chance to undo ends. */
+export interface RemovedRecipe {
+  /** Put it back, and into the days of the meal plan that are still open. Can be tried again. */
+  restore(onSaved?: () => void, onFailed?: () => void): void;
+  /** Delete its picture too. */
+  forget(): void;
+}
+/**
+ * Whether the pod surely didn't save. A lost answer, a server error or a failed check afterwards
+ * says nothing, and neither does 412: a browser that sent a request twice hears that the second
+ * was refused. The store's own version check, before anything is sent, has no status.
+ */
+function refused(error: unknown): boolean {
+  if (error instanceof RecipePrivacyError) return true;
+  if (!(error instanceof StorageError) || !["PUT", "POST"].includes(error.method)) return false;
+  const { code, status } = error;
+  if (status === null) return code === "precondition-failed";
+  return status >= 400 && status < 500 && status !== 408 && status !== 412;
 }
 
 /** A week with some days changed. A cleared day is left out, not kept as an empty value. */
@@ -154,6 +176,50 @@ export function createRecipeState(store: RecipeStore, onError: (error: unknown) 
       },
     });
   }
+  /** Pictures of deleted recipes that can still be put back. */
+  const forgetting = new Set<() => void>();
+  function putBack(
+    original: RecipeRecord,
+    deleted: DeletedRecipe | undefined,
+    planned: readonly { week: string; days: Day[] }[],
+    onSaved?: () => void,
+    onFailed?: () => void,
+  ) {
+    enqueue({
+      onSaved,
+      onFailed,
+      apply: (value) => ({
+        ...value,
+        recipes: [
+          ...value.recipes,
+          { url: `local:${original.url}`, etag: "", data: original.data },
+        ],
+      }),
+      async run(value) {
+        const name = decodeURIComponent(new URL(original.url).pathname.split("/").pop() as string);
+        const result = await store.create(original.data, name, deleted);
+        const subject = recipeSubject(result.url);
+        const plans: PlanRecord[] = [];
+        for (const plan of value.plans) {
+          const open = planned
+            .find(({ week }) => week === plan.data.name)
+            ?.days.filter((day) => !plan.data[day]);
+          // A day that can't be planned again shows as open, like any other.
+          plans.push(
+            open?.length
+              ? await store
+                  .savePlan(
+                    changeDays(plan.data, Object.fromEntries(open.map((day) => [day, subject]))),
+                    plan,
+                  )
+                  .catch(() => plan)
+              : plan,
+          );
+        }
+        return { recipes: [...value.recipes, result], plans };
+      },
+    });
+  }
   return {
     subscribe(listener: () => void) {
       listeners.add(listener);
@@ -198,8 +264,9 @@ export function createRecipeState(store: RecipeStore, onError: (error: unknown) 
               ? await store.update(original, { ...edited(original.data), image })
               : await store.create({ ...data, image });
           } catch (error) {
-            // Nothing points at the new picture, so it should not stay behind.
-            if (picture) await tidyPicture(image, value.recipes);
+            // Nothing points at the new picture if the recipe was refused. If it may have been
+            // saved, a spare picture does no harm and a missing one would.
+            if (picture && refused(error)) await tidyPicture(image, value.recipes);
             throw error;
           }
           const recipes = original
@@ -217,8 +284,11 @@ export function createRecipeState(store: RecipeStore, onError: (error: unknown) 
     rate(url: string, rating: number | undefined) {
       touch(url, { rating });
     },
-    /** Delete a recipe, take it out of every meal plan and remove its picture. */
-    remove(url: string, onSaved?: () => void) {
+    /**
+     * Delete a recipe and take it out of every meal plan. Its picture waits until the person can
+     * no longer undo, or leaves Recipes.
+     */
+    remove(url: string, onSaved?: (removed: RemovedRecipe) => void) {
       const without = (value: Content) => value.recipes.filter((item) => item.url !== url);
       const cleared = (plan: PlanRecord): PlanRecord["data"] | undefined => {
         const days = DAYS.filter((day) => plan.data[day] === recipeSubject(url));
@@ -226,26 +296,49 @@ export function createRecipeState(store: RecipeStore, onError: (error: unknown) 
           ? changeDays(plan.data, Object.fromEntries(days.map((day) => [day, undefined])))
           : undefined;
       };
+      const planned: { week: string; days: Day[] }[] = [];
+      let original: RecipeRecord;
+      let deleted: DeletedRecipe | undefined;
       enqueue({
-        onSaved,
+        onSaved() {
+          const { image } = original.data;
+          const forget = () => {
+            if (forgetting.delete(forget)) void tidyPicture(image, confirmed.recipes);
+          };
+          forgetting.add(forget);
+          const removed: RemovedRecipe = {
+            forget,
+            restore(...done) {
+              // From here on the picture stays: a restore that seems to fail may have worked.
+              forgetting.delete(forget);
+              putBack(original, deleted, planned, ...done);
+            },
+          };
+          if (onSaved) onSaved(removed);
+          else forget();
+        },
         apply: (value) => ({
           ...value,
           recipes: without(value),
           plans: value.plans.map((plan) => ({ ...plan, data: cleared(plan) ?? plan.data })),
         }),
         async run(value) {
-          const original = value.recipes.find((item) => item.url === url);
-          if (!original) throw new Error("Recipe no longer exists");
-          await store.remove(original);
+          const found = value.recipes.find((item) => item.url === url);
+          if (!found) throw new Error("Recipe no longer exists");
+          original = found;
+          deleted = await store.remove(original);
           const plans: PlanRecord[] = [];
           for (const plan of value.plans) {
             const changes = cleared(plan);
+            if (changes)
+              planned.push({
+                week: plan.data.name,
+                days: DAYS.filter((day) => plan.data[day] === recipeSubject(url)),
+              });
             // The recipe is gone whatever happens here; a plan that can't be saved shows a gap.
             plans.push(changes ? await store.savePlan(changes, plan).catch(() => plan) : plan);
           }
-          const recipes = without(value);
-          await tidyPicture(original.data.image, recipes);
-          return { recipes, plans };
+          return { recipes: without(value), plans };
         },
       });
     },
@@ -271,6 +364,7 @@ export function createRecipeState(store: RecipeStore, onError: (error: unknown) 
       });
     },
     dispose() {
+      for (const forget of [...forgetting]) forget();
       alive = false;
       generation++;
       listeners.clear();

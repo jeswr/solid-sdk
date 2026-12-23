@@ -26,6 +26,14 @@ test.afterEach(() => expect(elsewhere).toEqual([]));
 
 const saved = (page: Page) => expect(page.getByText("Saving", { exact: true })).toHaveCount(0);
 const wide = (page: Page) => (page.viewportSize()?.width ?? 0) >= 1024;
+/** The header's search box, which phones keep behind a button. */
+async function search(page: Page, words: string) {
+  if ((page.viewportSize()?.width ?? 0) < 768)
+    await page.getByRole("button", { name: "Search recipes" }).click();
+  const box = page.getByRole("searchbox", { name: "Search recipes" });
+  await box.fill(words);
+  await box.press("Enter");
+}
 async function open(page: Page, address = "/recipes") {
   await page.goto(address);
   await expect(page.locator(".recipes-app h1")).toBeVisible();
@@ -64,12 +72,14 @@ async function addRecipe(page: Page, name: string, ingredients: string, method =
 test("finds, filters and sorts recipes, and keeps it all in the address", async ({ page }) => {
   await open(page);
   await expect(page.locator(".recipes-card img").first()).toBeVisible();
-  await page.getByLabel("Search recipes").fill("butter bean");
+  await search(page, "butter bean");
   await expect(page.getByRole("status").filter({ hasText: "1 recipe" })).toBeVisible();
   await page.getByRole("link", { name: STEW }).last().click();
   await expect(page.getByRole("heading", { level: 1, name: STEW })).toBeVisible();
   await page.goBack();
-  await expect(page.getByLabel("Search recipes")).toHaveValue("butter bean");
+  await expect(
+    page.getByRole("button", { name: "Clear the search for butter bean" }),
+  ).toBeVisible();
   await page.getByRole("button", { name: "Clear filters" }).click();
   await page.getByLabel("Sort by").selectOption({ label: "Name" });
   await page.reload();
@@ -158,6 +168,7 @@ test("plans a week, moves a meal and undoes it", async ({ page }) => {
 test("adds up the shopping for a week and sends it to Tasks once", async ({ page }) => {
   await open(page);
   await addRecipe(page, "Carrot soup", "200 g carrots\n1 onion");
+  await page.getByRole("link", { name: "All recipes" }).click();
   await addRecipe(page, "Carrot cake", "300 g carrots\n2 eggs");
   await page.getByRole("link", { name: "All recipes" }).click();
   await view(page, "Meal plan");
@@ -177,6 +188,18 @@ test("adds up the shopping for a week and sends it to Tasks once", async ({ page
   await page.reload();
   await expect(carrots).toBeChecked();
   await expect(page.getByText("2 items to get")).toBeVisible();
+  await page.getByRole("button", { name: "Untick all" }).click();
+  await expect(carrots).not.toBeChecked();
+  await page.getByRole("button", { name: "Undo" }).click();
+  await expect(carrots).toBeChecked();
+  // The list comes first on a phone, with the meals behind a button.
+  const meals = page.getByRole("button", { name: "Meals: 2 of 2" });
+  const soup = page.getByRole("checkbox", { name: /Carrot soup/ });
+  if (await meals.isVisible()) {
+    await expect(soup).toBeHidden();
+    await meals.click();
+  }
+  await expect(soup).toBeChecked();
   await checkPage(page);
   await page.getByRole("button", { name: "Send to Tasks" }).click();
   await expect(page.getByText("Added 2 items to Shopping in Tasks.")).toBeVisible({
@@ -213,14 +236,22 @@ test("writes a recipe with a photo, warns before losing changes, copies and dele
   await expect(
     page.getByRole("heading", { level: 1, name: "Grandad's fudge (copy)" }),
   ).toBeVisible();
-  await page.getByRole("button", { name: "More actions" }).click();
-  await page.getByRole("menuitem", { name: "Delete…" }).click();
-  await page.getByRole("button", { name: "Delete recipe" }).click();
+  const copy = page.getByRole("link", { name: "Grandad's fudge (copy)" });
+  const remove = async () => {
+    await page.getByRole("button", { name: "More actions" }).click();
+    await page.getByRole("menuitem", { name: "Delete", exact: true }).click();
+    await expect(copy).toHaveCount(0);
+    await expect(page.getByText("Deleted 'Grandad's fudge (copy)'")).toBeVisible();
+  };
+  await remove();
+  await page.getByRole("button", { name: "Undo" }).click();
+  await expect(page.getByText("'Grandad's fudge (copy)' is back")).toBeVisible();
+  await copy.click();
+  await remove();
   await saved(page);
-  await expect(page.getByRole("link", { name: "Grandad's fudge (copy)" })).toHaveCount(0);
   // The two shared a picture, which must outlive the copy.
   await page.reload();
-  await page.getByRole("link", { name: "Grandad's fudge" }).click();
+  await page.getByRole("link", { name: "Grandad's fudge", exact: true }).click();
   await expect(page.locator(".recipes-hero img")).toBeVisible();
 });
 

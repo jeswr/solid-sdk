@@ -105,7 +105,7 @@ describe("page source", () => {
       "½ ½ ½ &unknown;   café",
     );
   });
-  // Each of these took seconds to minutes at this size: the work grew with the square of it.
+  // Most of these took seconds to minutes at this size: the work grew with the square of it.
   it.each([
     ["lone < before one >", () => htmlToText(`${"< ".repeat(2_400_000)}>`)],
     ["unfinished tags", () => htmlToText("<a".repeat(2_400_000))],
@@ -134,7 +134,7 @@ describe("page source", () => {
   ])("reads a hostile page in a moment: %s", (_, work) => {
     const start = performance.now();
     work();
-    expect(performance.now() - start).toBeLessThan(2500);
+    expect(performance.now() - start).toBeLessThan(2000);
   });
   it("falls back to the words on a page without structured data", () => {
     expect(

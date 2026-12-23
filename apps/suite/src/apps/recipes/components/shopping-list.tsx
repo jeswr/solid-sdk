@@ -2,7 +2,7 @@
 "use client";
 import { AISLES, type RecipeRecord, shoppingLine } from "@jeswr/solid-recipe";
 import { Button, Checkbox, EmptyState, Label, toast } from "@jeswr/suite-ui";
-import { ArrowLeft, CopyIcon, ListTodo } from "lucide-react";
+import { ArrowLeft, ChevronDown, CopyIcon, ListTodo } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { encodeRef } from "@/lib/refs";
@@ -65,6 +65,7 @@ export function ShoppingList({
   const scope = only ? only.url : week;
   const [memory, setMemory] = useDevice(session.webId, "shopping", parseShopping);
   const [sending, setSending] = useState(false);
+  const [choosing, setChoosing] = useState(false);
   const list = memory[scope] ?? EMPTY_LIST;
   const change = (next: (list: ListMemory) => ListMemory) =>
     setMemory((current) => changeList(current, scope, next));
@@ -80,7 +81,24 @@ export function ShoppingList({
   const items = itemsFor(meals);
   const ticked = new Set(list.ticked);
   const left = items.filter((item) => !ticked.has(item.key));
-  const several = meals.filter((meal) => meal.included).length > 1;
+  const chosen = meals.filter((meal) => meal.included).length;
+  const several = chosen > 1;
+  // A phone shows the list first, and the meals behind a button. Nothing chosen: show the meals.
+  const showMeals = !!only || choosing || !chosen;
+  const untick = () => {
+    const before = list.ticked;
+    change((current) => ({ ...current, ticked: [] }));
+    toast(`Unticked ${count(items.length - left.length)}`, {
+      action: {
+        label: "Undo",
+        onClick: () =>
+          change((current) => ({
+            ...current,
+            ticked: [...new Set([...before, ...current.ticked])],
+          })),
+      },
+    });
+  };
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(listText(left));
@@ -140,7 +158,7 @@ export function ShoppingList({
           <div className="recipes-actions recipes-no-print">
             <Button variant="outline" disabled={!left.length} onClick={() => void copy()}>
               <CopyIcon aria-hidden="true" />
-              Copy
+              <span className="recipes-wide">Copy</span>
             </Button>
             <Button disabled={offline || sending || !left.length} onClick={() => void send()}>
               <ListTodo aria-hidden="true" />
@@ -159,10 +177,26 @@ export function ShoppingList({
         />
       ) : (
         <div className="recipes-shopping">
-          <section aria-labelledby="shopping-meals" className="recipes-shopping-meals">
-            <h2 id="shopping-meals" tabIndex={-1}>
-              {only ? "For" : "Meals"}
-            </h2>
+          {!only && (
+            <Button
+              variant="outline"
+              className="recipes-choose-meals recipes-no-print"
+              aria-expanded={showMeals}
+              aria-controls="shopping-meals"
+              disabled={!chosen}
+              onClick={() => setChoosing((open) => !open)}
+            >
+              {`Meals: ${chosen} of ${meals.length}`}
+              <ChevronDown aria-hidden="true" />
+            </Button>
+          )}
+          <section
+            id="shopping-meals"
+            aria-labelledby="shopping-meals-heading"
+            className="recipes-shopping-meals"
+            data-shown={showMeals || undefined}
+          >
+            <h2 id="shopping-meals-heading">{only ? "For" : "Meals"}</h2>
             <ul>
               {meals.map(({ key, day, recipe, factor, included }) => (
                 <li key={key} data-off={!included || undefined}>
@@ -207,31 +241,15 @@ export function ShoppingList({
           <section aria-label="Things to buy">
             {!items.length ? (
               <p className="recipes-muted">
-                {several || meals.some((meal) => meal.included)
-                  ? "These recipes have no ingredients yet."
+                {chosen
+                  ? `${several ? "These recipes have" : "This recipe has"} no ingredients yet.`
                   : "Tick a meal to add its ingredients."}
               </p>
             ) : (
               <p className="recipes-muted recipes-no-print" role="status">
                 {left.length ? `${count(left.length)} to get` : "You have everything"}
-                {!only && (
-                  <Button
-                    variant="link"
-                    className="recipes-choose-meals"
-                    onClick={() => {
-                      const heading = document.getElementById("shopping-meals");
-                      heading?.scrollIntoView({ block: "start" });
-                      heading?.focus({ preventScroll: true });
-                    }}
-                  >
-                    Choose meals
-                  </Button>
-                )}
                 {left.length < items.length && (
-                  <Button
-                    variant="link"
-                    onClick={() => change((current) => ({ ...current, ticked: [] }))}
-                  >
+                  <Button variant="link" onClick={untick}>
                     Untick all
                   </Button>
                 )}

@@ -4,18 +4,20 @@
 import "./drive-ui-dom";
 
 import type { RecipeData, RecipeRecord, RecipeStore } from "@jeswr/solid-recipe";
+import { toast } from "@jeswr/suite-ui";
 import { type ReactNode, useSyncExternalStore } from "react";
 import { renderToString } from "react-dom/server";
 import { beforeEach, expect, it, vi } from "vitest";
 import { RecipeForm } from "../src/apps/recipes/components/recipe-form";
 import { RecipesApp } from "../src/apps/recipes/components/recipes-app";
-import { recipeFromForm } from "../src/apps/recipes/lib/recipes";
+import { recipeFromForm, shortDay } from "../src/apps/recipes/lib/recipes";
 import { HOME, type RecipesRoute, routeHref } from "../src/apps/recipes/lib/route";
 import { useDevice } from "../src/apps/recipes/state/device";
 import { createPictures, type RecipePictures } from "../src/apps/recipes/state/pictures";
 import { createRecipeState, type RecipeState } from "../src/apps/recipes/state/recipe-state";
 import { act, click, h, mount } from "./drive-ui-dom";
 
+const frame: { search?: { onSubmit?: (query: string) => void } } = {};
 let currentState: RecipeState;
 let currentPictures: RecipePictures;
 const session = { webId: "https://pod.example/profile#me", storageUrl: "https://pod.example/" };
@@ -59,7 +61,10 @@ vi.mock("@/lib/session/pod-session", () => ({
 }));
 vi.mock("@/shell/app-frame", () => ({
   AppSessionGuard: ({ children }: { children: ReactNode }) => children,
-  AppFrame: ({ children }: { children: ReactNode }) => h("main", { children }),
+  AppFrame: ({ children, search }: { children: ReactNode; search: typeof frame.search }) => {
+    frame.search = search;
+    return h("main", { children });
+  },
   AppHeading: ({ children }: { children: ReactNode }) => h("h1", { children }),
 }));
 vi.mock("@/shell/sync/connection-state", () => ({ useConnectionState: () => "online" }));
@@ -223,28 +228,72 @@ it("starts and stops several timers from the words of a step", async () => {
   expect(timers()).toBe(1);
 });
 
-it("asks before deleting and names the planned days", async () => {
+it("deletes at once, names the planned days, and puts the recipe back", async () => {
   const store = setup();
+  store.create.mockImplementation(async (next: RecipeData) => ({ ...record, data: next }));
   await currentState.refresh();
   currentState.arrange("2026-12-21", { thursday: `${record.url}#it` });
   await vi.waitFor(() => expect(currentState.getSnapshot().pending).toBe(0));
   visit({ recipe: record.url });
+  const shown = vi.spyOn(toast, "success");
   const view = await mount(h(RecipesApp));
-  expect(view.host.textContent).toContain("In your meal plan: Thu 24 Dec");
+  const planned = shortDay("2026-12-24");
+  expect(view.host.textContent).toContain(`In your meal plan: ${planned}`);
   await act(async () => {
     labelled(view.host, "More actions").dispatchEvent(
       new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
     );
   });
   const item = [...document.querySelectorAll("[role=menuitem]")].find(
-    (entry) => entry.textContent === "Delete…",
+    (entry) => entry.textContent === "Delete",
   );
   await click(item as Element);
-  expect(document.querySelector("[role=alertdialog]")?.textContent).toContain("Thu 24 Dec");
-  expect(store.remove).not.toHaveBeenCalled();
-  await click(button(document.body, "Delete recipe"));
   await vi.waitFor(() => expect(store.remove).toHaveBeenCalledOnce());
   expect(window.location.search).toBe("");
+  await vi.waitFor(() =>
+    expect(shown).toHaveBeenCalledWith(
+      "Deleted 'Test soup'",
+      expect.objectContaining({ description: `It was planned for ${planned}.` }),
+    ),
+  );
+  expect(currentState.getSnapshot().recipes).toEqual([]);
+  const [, { action }] = shown.mock.lastCall as unknown as [
+    string,
+    { action: { onClick: () => void } },
+  ];
+  await act(async () => action.onClick());
+  await vi.waitFor(() => expect(currentState.getSnapshot().pending).toBe(0));
+  expect(button(view.host, "Test soup")).toBeTruthy();
+  expect(currentState.getSnapshot().plans[0]?.data.thursday).toBe(`${record.url}#it`);
+});
+
+// The box had a second search field of its own, under the one in the header.
+it("filters the box from the header's search, and clears it from the page", async () => {
+  setup([record, { ...record, url: `${record.url}2`, data: { ...data, name: "Toast" } }]);
+  await currentState.refresh();
+  visit({ view: "plan" });
+  const view = await mount(h(RecipesApp));
+  await act(async () => frame.search?.onSubmit?.("toa"));
+  expect(view.host.querySelector("input[type=search]")).toBeNull();
+  expect(view.host.textContent).not.toContain("Test soup");
+  expect(button(view.host, "Toast")).toBeTruthy();
+  await click(labelled(view.host, "Clear the search for toa"));
+  expect(button(view.host, "Test soup")).toBeTruthy();
+});
+
+// The floating button covered the pages where there is something else to press.
+it("offers a new recipe on phones only over the box and the meal plan", async () => {
+  setup();
+  await currentState.refresh();
+  const view = await mount(h(RecipesApp));
+  const floating = () => view.host.querySelector(".create-button-phone");
+  expect(floating()).toBeTruthy();
+  await click(floating() as Element);
+  expect(floating()).toBeNull();
+  await view.unmount();
+  visit({ recipe: record.url, cook: true });
+  const cooking = await mount(h(RecipesApp));
+  expect(cooking.host.querySelector(".create-button-phone")).toBeNull();
 });
 
 it("shows a quiet skipped-file notice while keeping valid recipes available", async () => {

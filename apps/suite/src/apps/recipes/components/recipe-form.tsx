@@ -24,6 +24,7 @@ import {
 } from "@jeswr/suite-ui";
 import { Camera, ChevronDown, ImagePlus, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
 import { ownTotal, recipeFromForm } from "../lib/recipes";
 import { useRecipes } from "../state/recipes-context";
 import { StarInput } from "./bits";
@@ -79,10 +80,7 @@ export function RecipeForm({
     if (error) alert.current?.focus();
   }, [error]);
   useEffect(() => {
-    if (!dirty) return;
-    const warn = (event: BeforeUnloadEvent) => event.preventDefault();
-    addEventListener("beforeunload", warn);
-    return () => removeEventListener("beforeunload", warn);
+    if (dirty) return warnBeforeLeaving();
   }, [dirty]);
   const close = () => (dirty && !saving ? setLeaving(true) : onClose());
   const choose = async (file: File | undefined) => {

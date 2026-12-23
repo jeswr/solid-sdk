@@ -69,11 +69,15 @@
   outline-offset: 2px;
 }
 
-/* Navigation: the sidebar on desktop, tabs in the page below it. */
+/* Navigation: the sidebar on desktop, tabs in the page below it. The shell marks the current
+   link in the sidebar. */
+.recipes-sidebar {
+  display: grid;
+  gap: var(--space-3);
+}
 .recipes-nav {
   display: grid;
   gap: var(--space-1);
-  padding: var(--space-2);
 }
 .recipes-nav a,
 .recipes-tabs a {
@@ -92,7 +96,6 @@
 .recipes-tabs a:hover {
   background: var(--surface-2);
 }
-.recipes-nav a[aria-current],
 .recipes-tabs a[aria-current] {
   background: var(--primary-soft);
   color: var(--primary-soft-foreground);
@@ -178,16 +181,10 @@
   gap: var(--space-2);
   margin-bottom: var(--space-5);
 }
-.recipes-filters > input {
-  flex: 1 1 14rem;
-}
-.recipes-filters > div {
-  display: flex;
-  gap: var(--space-2);
-  min-width: 0;
-}
-.recipes-filters > div > * {
-  flex: none;
+.recipes-filters > button > span {
+  max-width: 14rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .recipes-found {
   margin-bottom: var(--space-3);
@@ -323,18 +320,31 @@
   border-radius: var(--radius-lg);
 }
 @media (max-width: 767px) {
-  .recipes-filters > input {
-    flex-basis: 100%;
-  }
   /* One row that scrolls sideways, to the edges of the screen. */
-  .recipes-filters > div {
+  .recipes-filters {
+    flex-wrap: nowrap;
     margin-inline: calc(-1 * var(--space-4));
     padding: 2px var(--space-4);
     overflow-x: auto;
     scrollbar-width: none;
   }
-  .recipes-filters {
-    max-width: 100%;
+  .recipes-filters > * {
+    flex: none;
+  }
+  /* The last row can be scrolled clear of the floating button. */
+  .recipes-app {
+    padding-bottom: calc(56px + var(--space-6));
+  }
+  /* The floating button makes a new one. */
+  .recipes-new {
+    display: none;
+  }
+  .recipes-import-button > span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
   }
   .recipes-grid {
     gap: var(--space-3);
@@ -673,6 +683,11 @@
   min-height: 77px;
   padding: var(--space-3) var(--space-4);
 }
+/* A day with nothing planned needs less room. */
+.recipes-day[data-open] {
+  min-height: 60px;
+  padding-block: var(--space-2);
+}
 .recipes-day + .recipes-day {
   border-top: 1px solid var(--border);
 }
@@ -786,10 +801,6 @@
 .recipes-choose-meals {
   display: none;
 }
-#shopping-meals {
-  outline: none;
-  scroll-margin-top: var(--space-4);
-}
 .recipes-shopping {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 19rem);
@@ -858,10 +869,20 @@
 @media (max-width: 900px) {
   .recipes-choose-meals {
     display: inline-flex;
+    justify-self: start;
+  }
+  .recipes-choose-meals[aria-expanded="true"] svg {
+    rotate: 180deg;
+  }
+  .recipes-shopping-meals:not([data-shown]) {
+    display: none;
   }
   .recipes-shopping {
     grid-template-columns: minmax(0, 1fr);
-    gap: var(--space-5);
+    gap: var(--space-4);
+  }
+  .recipes-shopping-meals {
+    order: 0;
   }
   .recipes-shopping-meals h2 {
     margin-bottom: 0;
@@ -872,6 +893,20 @@
     flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
+  }
+}
+
+/* The heading and what to do with the list share a row. */
+@media (max-width: 480px) {
+  .recipes-header:has(.recipes-wide) {
+    flex-wrap: nowrap;
+  }
+  .recipes-wide {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
   }
 }
 
@@ -1294,6 +1329,7 @@
   .recipes-shopping-meals,
   .recipes-day > button,
   .recipes-grip,
+  .recipes-app ~ .create-button-phone[data-slot],
   .recipes-no-print {
     display: none;
   }
