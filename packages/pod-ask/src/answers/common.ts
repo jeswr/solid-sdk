@@ -1,0 +1,71 @@
+// AUTHORED-BY Claude Opus 5.6
+import type { Moment } from "../calendar.js";
+import type { Corpus, Entry, Span } from "../corpus.js";
+import type { PodAnswer, PodItemKind } from "../items.js";
+import type { Period } from "../period.js";
+import { isOver } from "../phrases.js";
+import type { Reading } from "../reading.js";
+
+export interface Context {
+  readonly corpus: Corpus;
+  readonly reading: Reading;
+}
+export type Answerer = (context: Context) => PodAnswer | undefined;
+
+export const about = ({ topic, mentions }: Reading): string => {
+  const names = mentions
+    .filter(({ said }) => !topic.toLowerCase().includes(said.toLowerCase()))
+    .map(({ said }) => said);
+  const subject = [topic, ...names].filter(Boolean).join(" ");
+  return subject ? ` about “${subject}”` : "";
+};
+export const during = (period: Period | undefined): string => (period ? `, ${period.label}` : "");
+
+export function inPeriod(moment: Moment | undefined, period: Period): boolean {
+  if (!moment) return false;
+  if ((period.from && moment.day < period.from) || (period.to && moment.day > period.to))
+    return false;
+  return (
+    !moment.time ||
+    ((!period.fromTime || moment.time >= period.fromTime) &&
+      (!period.toTime || moment.time <= period.toTime))
+  );
+}
+export function overlaps(span: Span, period: Period): boolean {
+  if (period.from && span.lastDay < period.from) return false;
+  if (period.to && span.start.day > period.to) return false;
+  const { fromTime, toTime } = period;
+  if (!fromTime || !toTime || !span.start.time || span.start.day !== period.from) return true;
+  const end = span.end?.day === span.start.day ? span.end.time : undefined;
+  return span.start.time <= toTime && (end ? end > fromTime : span.start.time >= fromTime);
+}
+
+/** The occurrence a question means: the coming one, or the one just gone. */
+export function occurrence(
+  entry: Entry,
+  corpus: Corpus,
+  past: boolean,
+  period?: Period,
+): Span | undefined {
+  const spans = period ? entry.spans.filter((span) => overlaps(span, period)) : entry.spans;
+  const { now, today } = corpus.calendar;
+  const begun = (span: Span) =>
+    span.start.time ? span.start.at <= now.at : span.start.day <= today;
+  return past
+    ? (spans.findLast(begun) ?? spans[0])
+    : (spans.find((span) => !isOver(span, corpus)) ?? spans.at(-1));
+}
+
+/** Every entry that has all the words, with how well it has them. Nothing here is a guess. */
+export function having(
+  corpus: Corpus,
+  terms: readonly string[],
+  kinds?: readonly PodItemKind[],
+): { entry: Entry; score: number }[] {
+  return corpus.entries
+    .filter(({ item }) => !kinds || kinds.includes(item.kind))
+    .flatMap((entry) => {
+      const { all, score } = corpus.relevance(entry, terms);
+      return all ? [{ entry, score }] : [];
+    });
+}
