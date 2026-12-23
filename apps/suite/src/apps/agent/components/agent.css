@@ -513,8 +513,8 @@
 .agent-app .agent-request-preview > section[data-clamped] {
   max-height: 280px;
   overflow: hidden;
-  -webkit-mask-image: linear-gradient(#000 70%, transparent);
-  mask-image: linear-gradient(#000 70%, transparent);
+  -webkit-mask-image: linear-gradient(var(--foreground) 70%, transparent);
+  mask-image: linear-gradient(var(--foreground) 70%, transparent);
 }
 .agent-app .agent-request-preview dl > div {
   display: flex;
@@ -1159,7 +1159,21 @@
     border-top: 1px solid var(--border);
     background: var(--surface);
   }
+  /* Sheets sit on a lighter surface in the dark. */
+  .dark .agent-app .agent-request-actions[data-sticky],
+  .dark .agent-app.agent-detail-sheet .agent-message-actions {
+    background: var(--surface-3);
+  }
   .agent-app .agent-shortcuts {
     display: none;
+  }
+  .agent-app .agent-account-head {
+    flex-wrap: wrap;
+  }
+  .agent-app .agent-account-head > div {
+    flex-basis: 60%;
+  }
+  .agent-app .agent-account-head > button {
+    flex-basis: 100%;
   }
 }
