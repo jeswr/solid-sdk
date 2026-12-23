@@ -29,7 +29,7 @@ export class EventDeletionError extends Error {
 export class EventChangedError extends Error {
   constructor(cause?: unknown) {
     super(
-      "This event was changed or deleted somewhere else after you opened it, so this wasn't saved. Open it again to see the latest version.",
+      "This event was changed or deleted after you opened it, so this wasn't saved. Open it again to see the latest version.",
       { cause },
     );
     this.name = "EventChangedError";
@@ -87,6 +87,10 @@ export class EventsController {
   private successors = new Map<string, Invitation>();
   /** What was sent for an event without an answer that it was saved. The pod may hold any of it. */
   private unanswered = new Map<string, EventData[]>();
+  /** How many versions of each event were saved here. */
+  private versions = new Map<string, number>();
+  /** How many there were when saving these details failed. */
+  private failedAt = new WeakMap<EventData, number>();
   /** Guest lists from before a deletion that stopped half way: the pod may have lost them. */
   private kept = new Map<string, readonly InviteeData[]>();
   private listeners = new Set<() => void>();
@@ -215,6 +219,9 @@ export class EventsController {
     { added, removed }: GuestListChanges,
   ): Promise<Invitation> {
     const { url } = existing;
+    const versions = () => this.versions.get(url) ?? 0;
+    // "Try again" on an old message would undo what was saved after it.
+    if ((this.failedAt.get(data) ?? versions()) !== versions()) throw new EventChangedError();
     let from: string | null = null;
     let found = false;
     const attempt = () =>
@@ -225,16 +232,16 @@ export class EventsController {
           this.unkeep(url, webId);
         }
         if (added.length) await this.repository.addInvitees(current, added);
-        if (!found) return this.repository.update(current, data);
-        const published = current.publication === "published";
-        // Published by an earlier attempt, and wanted as a draft since.
+        // Published by an earlier attempt, perhaps before any guest was let in.
+        const published = current.publication === "published" && existing.publication === "draft";
+        if (!found && !published) return this.repository.update(current, data);
+        // Wanted as a draft since.
         if (published && data.publication === "draft")
           current = await this.repository.unshare(current);
         const saved = sameEvent(current, data)
           ? current
           : await this.repository.update(current, data);
-        // It was marked published, but the answer was lost before the guests were let in.
-        return published && existing.publication === "draft" && data.publication === "published"
+        return published && data.publication === "published"
           ? this.repository.reshare(saved)
           : saved;
       });
@@ -242,6 +249,7 @@ export class EventsController {
     try {
       result = await attempt();
     } catch (error) {
+      this.failedAt.set(data, versions());
       const sent = [...(this.unanswered.get(url) ?? []), data];
       this.unanswered.set(url, sent);
       // The others say what was saved and what wasn't.
@@ -249,8 +257,10 @@ export class EventsController {
       const stored = await this.repository.read(url).catch(() => undefined);
       if (!stored || !sent.some((one) => sameEvent(stored, one))) throw error;
       this.succeed(this.latest(existing).etag, stored);
+      this.failedAt.set(data, versions());
       found = true;
       result = await attempt();
+      this.failedAt.delete(data);
     }
     this.unanswered.delete(url);
     this.succeed(from, result);
@@ -259,6 +269,7 @@ export class EventsController {
   private succeed(from: string | null, result: Invitation) {
     this.confirmed.set(result.url, result);
     if (from === result.etag) return;
+    this.versions.set(result.url, (this.versions.get(result.url) ?? 0) + 1);
     // The newest version has no successor, even if an older one was the same.
     this.successors.delete(`${result.url} ${result.etag}`);
     this.successors.set(`${result.url} ${from}`, result);

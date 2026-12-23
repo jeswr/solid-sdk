@@ -199,10 +199,12 @@ it("takes a form's changes as saved when the storage has them already", async ()
   await controller.open();
   const saved = { ...place, etag: '"2"', data: { ...place.data, notes: "From the desk" } };
   repo.load.mockResolvedValue({ ...initial(), places: [saved] });
-  await controller.refresh();
+  repo.savePlace.mockRejectedValueOnce(new Error("connection reset"));
+  expect(await controller.save(place, { notes: "From the desk" }, { form: true })).toBe(false);
+  await vi.waitFor(() => expect(controller.getSnapshot().snapshot.places).toEqual([saved]));
   expect(await controller.save(place, { notes: "From the desk" }, { form: true })).toBe(true);
-  expect(repo.savePlace).not.toHaveBeenCalled();
-  expect(failed).not.toHaveBeenCalled();
+  expect(repo.savePlace).toHaveBeenCalledOnce();
+  expect(failed).toHaveBeenCalledOnce();
   expect(controller.getSnapshot().snapshot.places).toEqual([saved]);
 });
 it("reads the places again when the storage holds another version", async () => {

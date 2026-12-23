@@ -22,7 +22,7 @@ import { readTimeline } from "../lib/import-worker";
 
 /** What the edit form shows. A star given elsewhere does not stop its changes. */
 const FORM_FIELDS = ["name", "category", "address", "notes", "latitude", "longitude"] as const;
-const holds = (place: { data: PlaceData }, patch: Partial<PlaceData>) =>
+const holds = (place: { data: PlaceData }, patch: PlacePatch) =>
   Object.entries(patch).every(([key, value]) => place.data[key as keyof PlaceData] === value);
 /** The storage could not be asked, which says nothing about the places or who may see them. */
 const unreachable = (error: unknown) =>
@@ -173,6 +173,7 @@ export function placesController(
     ++generation;
     publish({ snapshot: visible(), saving: state.saving + 1 });
     let changed = false;
+    let unanswered = false;
     const task = queue.then(async () => {
       if (!alive) return;
       const known = confirmed.places.find((item) => item.url === place.url);
@@ -196,6 +197,8 @@ export function placesController(
         () => alive,
         (error) => {
           changed = error instanceof PlacesChangedError;
+          // It may have been saved although the answer was lost, which only the storage can tell.
+          unanswered = form && !changed;
           if (alive)
             failed(
               error instanceof PlacesPrivacyError
@@ -215,7 +218,7 @@ export function placesController(
         edits.delete(id);
         publish({ snapshot: visible(), saving: Math.max(0, state.saving - 1) });
         // `refresh` waits for saves, so the last one shows the places an overtaken opening left.
-        if (alive && (changed || state.status === "loading") && opening === undefined)
+        if (alive && (changed || unanswered || state.status === "loading") && opening === undefined)
           void refresh();
       });
   }

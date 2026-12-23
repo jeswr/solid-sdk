@@ -577,6 +577,33 @@ it("lets the guests in when the answer to publishing was lost, or closes it agai
   expect(pod.stored).toMatchObject({ name: "Dinner", publication: "draft" });
   expect(changed.repository.reshare).not.toHaveBeenCalled();
 });
+// The event was marked published and invitations went out, but nobody could open it.
+it("lets the guests in on a later try when that failed after publishing", async () => {
+  const { repository, controller } = fixture();
+  const draft = { ...event, publication: "draft" as const };
+  const pod = forgetful(repository, 1);
+  pod.stored = draft;
+  await controller.refresh();
+  repository.reshare.mockRejectedValueOnce(new Error("offline"));
+  const published = { ...event, modified: at(1) };
+  await expect(controller.submit(published, nobody, draft)).rejects.toThrow("offline");
+  await expect(
+    controller.submit({ ...published, modified: at(2) }, nobody, draft),
+  ).resolves.toMatchObject({ publication: "published" });
+  expect(repository.reshare).toHaveBeenCalledTimes(2);
+});
+// "Try again" on an old message put a cancelled event back on.
+it("doesn't save old details again over what was saved after they failed", async () => {
+  const { repository, controller } = fixture();
+  const pod = forgetful(repository, 0);
+  await controller.refresh();
+  const dinner = { ...event, name: "Dinner", modified: at(1) };
+  repository.update.mockRejectedValueOnce(new Error("offline"));
+  await expect(controller.submit(dinner, nobody, event)).rejects.toThrow("offline");
+  await controller.submit({ ...event, location: "New hall", modified: at(2) }, nobody, event);
+  await expect(controller.submit(dinner, nobody, event)).rejects.toBeInstanceOf(EventChangedError);
+  expect(pod.stored).toMatchObject({ name: "Supper", location: "New hall" });
+});
 it("doesn't take an event for saved when the failure says what is wrong with it", async () => {
   const { repository, controller } = fixture();
   await controller.refresh();

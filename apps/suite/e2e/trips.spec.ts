@@ -149,6 +149,22 @@ test("a new trip starts from the one button for this width, and unsaved work is 
   await saved(page);
 });
 
+// The form learnt that something was typed a moment too late, and closed without asking.
+test("Escape straight after a key press still asks", async ({ page }) => {
+  await open(page);
+  await choose(page, "Add bookings", "Enter the details");
+  const form = page.getByRole("dialog", { name: "Add a booking", exact: true });
+  await form.getByLabel("Flight number", { exact: true }).evaluate(async (input) => {
+    const value = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value");
+    value?.set?.call(input, "EX 1");
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    // As soon as the page has drawn it, before it does anything else.
+    await Promise.resolve();
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  });
+  await expect(page.getByRole("alertdialog", { name: "Discard this booking?" })).toBeVisible();
+});
+
 // Escape, a click outside and the close button used to throw away what was typed.
 test("closing a form asks before it throws work away, and not otherwise", async ({ page }) => {
   await open(page);
