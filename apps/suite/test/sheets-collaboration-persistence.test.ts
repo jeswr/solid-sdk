@@ -900,3 +900,36 @@ it("closes an open workbook at sign-out, deletes its saved copy and keeps an uns
     vi.unstubAllGlobals();
   }
 });
+
+it("keeps saving to the pod after another tab clears the copy on this device", async () => {
+  const { IDBFactory, IDBKeyRange } = createRequire(
+    `${process.cwd()}/../../packages/solid-offline/package.json`,
+  )("fake-indexeddb") as {
+    IDBFactory: new () => IDBFactory;
+    IDBKeyRange: typeof globalThis.IDBKeyRange;
+  };
+  vi.stubGlobal("indexedDB", new IDBFactory());
+  vi.stubGlobal("IDBKeyRange", IDBKeyRange);
+  try {
+    const h = await harness();
+    const book = await h.service.create({ title: "Budget", snapshot });
+    const open = async () =>
+      (await h.service.collaborate?.(
+        book.container,
+        book.snapshot,
+        false,
+      )) as WorkbookCollaboration;
+    const runtime = await open();
+    expect(await settleCopies(undefined, { remove: true })).not.toHaveProperty("failed");
+    expect(await indexedDB.databases()).toEqual([]);
+    expect(() => edit(runtime, "After clearing")).not.toThrow();
+    await runtime.flush();
+    expect(runtime.localMirrorUnavailable).toBe(true);
+    await runtime.destroy();
+    const again = await open();
+    expect(JSON.stringify(sheetStates(again.doc).toJSON())).toContain("After clearing");
+    await again.destroy();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});

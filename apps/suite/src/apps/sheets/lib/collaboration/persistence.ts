@@ -445,6 +445,7 @@ export class WorkbookCollaboration {
     try {
       await prepareLocalMirror(workbookMirrorName(this.webId, workbook), name);
       this.mirror = await openLocalMirror(name, this.doc);
+      this.followRemoval(this.mirror, await this.mirror._db);
     } catch (error) {
       if (!(error instanceof LocalMirrorError)) throw error;
       this.mirror = undefined;
@@ -456,6 +457,19 @@ export class WorkbookCollaboration {
       await this.persistFullState();
     }
     await this.flush();
+  }
+
+  /**
+   * Another tab may delete the copy (Clear saved copies, a sign-out), which closes it here.
+   * Writing to it would then throw inside the edit, before the edit reaches the pod.
+   */
+  private followRemoval(mirror: IndexeddbPersistence, database: IDBDatabase) {
+    database.addEventListener("versionchange", () => {
+      if (this.mirror !== mirror) return;
+      this.mirror = undefined;
+      this.localMirrorUnavailable = true;
+      void mirror.destroy().catch(() => {});
+    });
   }
 
   checkpoint() {
