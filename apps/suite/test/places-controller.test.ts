@@ -364,3 +364,36 @@ it("opens Places when a registration warning has no listener", async () => {
   await controller.open();
   expect(controller.getSnapshot()).toMatchObject({ status: "ready", error: null });
 });
+it("opens on first use although every write it makes is announced back as a change", async () => {
+  // The demo pod and a notifying server both do this. A reload started before the folders were
+  // ready failed and replaced the opened places with "Can't reach your storage".
+  const { controller, repo } = setup(true);
+  let ready = false;
+  const announce = () => void controller.refresh();
+  repo.initialize.mockImplementation(async () => {
+    announce();
+    await Promise.resolve();
+    announce();
+    ready = true;
+    return {};
+  });
+  repo.importTimeline.mockImplementation(async () => announce());
+  repo.load.mockImplementation(async () => {
+    if (!ready) throw new Error("Open private Places storage first");
+    return initial();
+  });
+  await controller.open();
+  expect(controller.getSnapshot()).toMatchObject({ status: "ready", error: null });
+  expect(repo.load).toHaveBeenCalledTimes(1);
+});
+it("reloads once after opening when something changed during its own read", async () => {
+  const { controller, repo } = setup();
+  repo.load.mockImplementationOnce(async () => {
+    void controller.refresh();
+    void controller.refresh();
+    return { ...initial(), places: [] };
+  });
+  await controller.open();
+  await vi.waitFor(() => expect(controller.getSnapshot().snapshot.places).toHaveLength(1));
+  expect(repo.load).toHaveBeenCalledTimes(2);
+});

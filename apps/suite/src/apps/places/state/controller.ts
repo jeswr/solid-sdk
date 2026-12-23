@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 import {
   type PlaceData,
   PlacesPrivacyError,
@@ -69,14 +70,21 @@ export function placesController(
     }
     return { ...confirmed, places: [...byUrl.values()] };
   };
+  // Opening writes folders, and an import writes many records; each write is announced back to
+  // `refresh`. A reload started by those would run before Places is ready, fail, and replace the
+  // open's own result with an error. So while opening, a change is only noted.
+  let opening: number | undefined;
+  let changedWhileOpening = false;
   async function open() {
     const current = ++generation;
+    opening = current;
     publish({ status: "loading", error: null });
     try {
       // Type Index registration is best-effort: surface its warning, but open Places regardless.
       const opened = await repository.initialize();
       if (opened?.registrationWarning) warn(opened.registrationWarning);
       if (demo) await repository.importTimeline(sampleWeek());
+      changedWhileOpening = false;
       const data = await repository.load();
       if (alive && current === generation) {
         confirmed = data;
@@ -90,9 +98,18 @@ export function placesController(
           error:
             "We could not confirm private access to your places. Check your connection and storage permissions, then try again.",
         });
+    } finally {
+      if (opening === current) {
+        opening = undefined;
+        if (alive && changedWhileOpening && state.status === "ready") void refresh();
+      }
     }
   }
   async function refresh() {
+    if (opening !== undefined) {
+      changedWhileOpening = true;
+      return;
+    }
     if (state.saving) return;
     const current = ++generation;
     try {
