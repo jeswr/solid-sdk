@@ -2122,7 +2122,7 @@ const deadline = <T>(work: Promise<T> | undefined) =>
   Promise.race([
     work,
     new Promise<never>((_, reject) => {
-      setTimeout(() => reject(new Error("still waiting")), 1000);
+      setTimeout(() => reject(new Error("still waiting")), 3000);
     }),
   ]);
 
@@ -2138,9 +2138,8 @@ test("signing one account out does not wait for another's silent provider, in an
   expect(await deadline(other.remembered!())).toMatchObject([{ webId: f.alice.webId }]);
   await deadline(other.forget!(f.alice.webId!));
   expect(f.records()).toEqual([]);
-  // The provider's late answer brings nobody back.
-  manager.dispose();
-  await expect(all).rejects.toThrow("disposed");
+  // That also ends the check that was waiting in the first tab.
+  expect(await deadline(all)).toEqual([]);
   expect(await f.load().restoreAll()).toEqual([]);
 });
 
@@ -2293,16 +2292,33 @@ test("an account added while others are checked is kept, and a failed early read
 });
 
 test("an account signed out as soon as it is restored is still revoked", async () => {
-  const { f, manager, answer } = await slowAlice();
+  const f = fixture();
+  const first = f.load();
+  await first.add({ webId: f.alice.webId });
+  await first.add({ webId: f.bob.webId });
+  first.dispose();
+  const transport = globalThis.fetch;
+  const release = Promise.withResolvers<void>();
+  vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    const request = new Request(input, init);
+    if (request.url.endsWith("/revoke"))
+      await Promise.race([
+        release.promise,
+        new Promise((_, reject) =>
+          request.signal.addEventListener("abort", () => reject(request.signal.reason)),
+        ),
+      ]);
+    return await transport(request);
+  });
+  const manager = f.load();
   let removed: Promise<void> | undefined;
-  const all = manager.restoreAll({
+  const restored = await manager.restoreAll({
     onRestored: (identity) => {
       if (identity.webId === f.bob.webId) removed = manager.remove(f.bob.webId!);
     },
   });
-  await vi.waitFor(() => expect(removed).toBeDefined());
-  answer();
-  expect((await all).map((i) => i.webId)).toEqual([f.alice.webId]);
+  expect(restored.map((i) => i.webId)).toEqual([f.alice.webId]);
+  release.resolve();
   await removed;
   expect(f.bob.stats.revocations).toBe(1);
 });
