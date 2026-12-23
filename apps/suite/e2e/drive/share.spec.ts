@@ -86,6 +86,28 @@ test("shares a file as Editor, persists across reload, enables link access and r
   await dialog.getByRole("button", { name: "Done" }).click();
 });
 
+test("the first click on Add shares with an address that was just typed", async ({ page }) => {
+  await resetDemo(page);
+  await page.goto("/drive");
+  const row = page
+    .locator("tr[data-url]")
+    .filter({ has: page.getByText("notes.md", { exact: true }) });
+  await row.focus();
+  await row.press("Space");
+  await page
+    .getByRole("toolbar", { name: "Selection actions" })
+    .getByRole("button", { name: "Share", exact: true })
+    .click();
+  const dialog = page.getByRole("dialog", { name: "Share notes.md" });
+  await dialog.getByRole("combobox", { name: "Add people", exact: true }).pressSequentially(BOB);
+  const button = dialog.getByRole("button", { name: "Add", exact: true });
+  const at = await button.boundingBox();
+  if (!at) throw new Error("Add is not on screen");
+  // One press where the button is: `click()` would wait for it, and try again if it moved.
+  await page.mouse.click(at.x + at.width / 2, at.y + at.height / 2, { delay: 60 });
+  await expect(person(dialog, BOB).getByRole("combobox")).toContainText("Viewer");
+});
+
 test("shares a folder as Editor and persists the row after reopening", async ({ page }) => {
   await resetDemo(page);
   await page.goto("/drive");
