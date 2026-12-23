@@ -87,7 +87,7 @@ the user that exact URL (and its `exposure`) before the first `put`. `put` still
 - No library: the storage root is probed first, with `{ forNewMember: true }` as the probe's third argument: a new
   container inherits its parent's access, so the probe may answer for what one would inherit instead of for the
   root's own listing, which many servers make public. Pass it on to `checkOwnerOnly`; a probe that ignores it
-  refuses under a publicly listed root. Only a `private` root, or an `unknown` one for which `allowUnknownExposureFor(root)` returns exactly `true`, allows creation:
+  refuses under a publicly listed root. A listed root that passes nothing on is `unknown`, not `exposed`. Only a `private` root, or an `unknown` one for which `allowUnknownExposureFor(root)` returns exactly `true`, allows creation:
   `{ url, created: true, exposure: <probe of the new library>, probed: url }`. An `exposed` root (the override is
   not even asked), an unknown root the caller has not allowed, a missing probe, a throwing probe or a nonsense
   answer create nothing: `{ url: null, created: false, exposure, probed: <root> }` (a failed probe reads as

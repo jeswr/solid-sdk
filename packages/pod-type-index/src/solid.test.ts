@@ -505,6 +505,15 @@ describe("Solid discovery and bootstrap adversarial cases", () => {
       await index.register(CLASS, LOCATION, { index: "public" });
       expect(await index.find(CLASS)).toEqual([LOCATION.container]);
     });
+
+    it("creates no preferences there either, beside an index that already exists", async () => {
+      const { index, storage, create } = await listed(OWNER, { settings: null });
+      const existing = `${ROOT}settings/privateTypeIndex.ttl`;
+      await put(storage, existing, `<> a solid:TypeIndex. ${reg()}`);
+      create.mockClear();
+      await expect(index.register(CLASS, LOCATION)).rejects.toMatchObject({ code: "forbidden" });
+      expect(create).not.toHaveBeenCalled();
+    });
   });
 
   it.each([

@@ -97,7 +97,7 @@ including ACL/ACR/metadata suffixes and targets advertised in inspected Link hea
 Discovery retains support for legacy untyped indexes. Bootstrap requires reported root Write and Control access; when the root reports no
 `allow` (a publicly listed one, to a session that signs only after a 401), the root's own access document may report
 them instead. A private document is then created only in a folder that does report them, which shows that anonymous
-readers are refused there; otherwise registration fails with `forbidden` and may leave an empty `settings/`.
+readers are refused there (not that no other agent has access: use `checkOwnerOnly` for that); otherwise registration fails with `forbidden` and may leave an empty `settings/`.
 Only a confirmed 404 permits creation. `storage.create` uses a decoded `name` when it reproduces
 the target URL and `exactUrl` when encoding the name would change a link. Both use a Solid PUT
 with `If-None-Match: *`. Edits require a strong observed ETag and `writeRdf` with `ifMatch`;

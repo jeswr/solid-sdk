@@ -945,7 +945,7 @@ describe("what a new member of a container would inherit (forNewMember)", () => 
 
   test("a resource governed by such a container's rules is not private either", async () => {
     const { options } = await fixture("wac", {
-      [ROOT]: `${wac(ROOT, Public, "acl:Control")} ${inherited}`,
+      [ROOT]: `${wac(ROOT, Public, "acl:Read, acl:Control")} ${inherited}`,
     });
     expect(await checkOwnerOnly(options)).toMatchObject({
       private: false,
@@ -994,7 +994,8 @@ describe("what a new member of a container would inherit (forNewMember)", () => 
     });
 
     test("CSS: unknown, because a new resource there has no rules this check could judge", async () => {
-      const { options } = await fixture("acp", {}, "css", ROOT);
+      const passedOn = `${acp(ROOT, "css")} <> acp:memberAccessControl <#control>.`;
+      const { options } = await fixture("acp", { [ROOT]: passedOn }, "css", ROOT);
       expect(await checkOwnerOnly(options)).toEqual({ private: true });
       expect(await checkOwnerOnly({ ...options, forNewMember: true })).toEqual(refusal("unknown"));
     });

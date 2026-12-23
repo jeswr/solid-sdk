@@ -888,7 +888,7 @@ describe("pod-media-store against a real Community Solid Server", () => {
     expect((await fetchOf(keeper.descriptionUrl, { method: "HEAD" })).status).toBe(200);
     expect((await fetchOf(keeper.binaryUrl, { method: "HEAD" })).status).toBe(200);
     ok(await store.remove(keeper.descriptionUrl));
-  });
+  }, 30_000);
 
   it("puts a body above 16 MiB through the real authenticated fetch", async () => {
     const bytes = pngBytes(100, 20 * MiB);

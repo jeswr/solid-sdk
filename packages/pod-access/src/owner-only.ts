@@ -303,17 +303,16 @@ async function inspect(
       )
         return done(refused("unknown"));
       for (const grant of parsed.grants) {
-        if (
-          !grant.modes.size ||
-          // Control over a container alone still counts: its holder can rewrite what is passed on.
-          ((current !== url || forNewMember) &&
-            grant.appliesTo === "resource" &&
-            !grant.modes.has("control")) ||
-          (current === url && !container && grant.appliesTo === "members")
-        )
+        // Of a rule for a container alone, only Control reaches what is made inside: its holder
+        // can rewrite what is passed on, but does not hold the rule's other modes there.
+        const above = (current !== url || forNewMember) && grant.appliesTo === "resource";
+        const modes = above
+          ? new Set([...grant.modes].filter((m) => m === "control"))
+          : grant.modes;
+        if (!modes.size || (current === url && !container && grant.appliesTo === "members"))
           continue;
-        if (!(audience?.own && current === url && grant.appliesTo === "members"))
-          audience?.grants.push(grant);
+        if (!(audience?.own && (above || (current === url && grant.appliesTo === "members"))))
+          audience?.grants.push({ ...grant, modes });
         // Exclusions and denials cannot make a potentially non-owner grant private here.
         // Requiring the exact supplied identity is the only accepted owner restriction.
         for (const clause of grant.who.length ? grant.who : [[]]) {
@@ -322,7 +321,7 @@ async function inspect(
           const subject = subjectKind(clause);
           reasons.push({
             subject,
-            modes: [...grant.modes],
+            modes: [...modes],
             reason: subject === "unknown" ? "unknown" : "non-owner",
           });
         }
