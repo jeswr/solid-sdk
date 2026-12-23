@@ -222,7 +222,7 @@ it("keeps Enter for a new line on a touch keyboard", async () => {
 it("keeps a sent picture's element when the message reaches the pod", async () => {
   await put("beds.png", "image/png");
   const item: Message = {
-    id: `${ROOM}2026/11/01.ttl#abc`,
+    id: `${ROOM}2026/11/01.ttl#picture`,
     content: file("beds.png"),
     author: ME,
     published: new Date().toISOString(),
@@ -258,11 +258,11 @@ it("keeps a sent picture's element when the message reaches the pod", async () =
   const image = () => view.host.querySelector(".chat-image img");
   await vi.waitFor(() => expect(image()).not.toBeNull());
   const sent = image();
-  const landed = { ...item, id: `${ROOM}members/abc/2026/11/01.ttl#abc` };
+  const landed = { ...item, id: `${ROOM}members/abc/2026/11/01.ttl#picture` };
   await view.render(timeline([landed], []));
   expect(image()).toBe(sent);
   // The same author and fragment twice (two days of a room) still shows both messages.
-  await view.render(timeline([landed, { ...item, id: `${ROOM}2026/10/01.ttl#abc` }], []));
+  await view.render(timeline([landed, { ...item, id: `${ROOM}2026/10/01.ttl#picture` }], []));
   expect(view.host.querySelectorAll("article")).toHaveLength(2);
 });
 

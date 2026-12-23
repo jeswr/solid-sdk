@@ -335,7 +335,8 @@
   height: 100%;
   min-height: 0;
   min-width: 0;
-  overflow: hidden;
+  /* Not hidden: focusing something near the edge would scroll the header away. */
+  overflow: clip;
   background: var(--surface);
 }
 .chat-room-header {
@@ -535,6 +536,11 @@
 .chat-reaction-picker[data-wide] {
   grid-template-columns: repeat(8, 1fr);
 }
+@media (max-width: 767px) {
+  .chat-reaction-picker[data-wide] {
+    grid-template-columns: repeat(6, 1fr);
+  }
+}
 .chat-reaction-picker [role="menuitem"] {
   justify-content: center;
   font-size: var(--text-lg);
@@ -652,6 +658,8 @@
   inset-inline: var(--space-6);
   inset-block-end: 2px;
   overflow: hidden;
+  /* The typeface joins "** *" into one shape, which hides how to write italics. */
+  font-variant-ligatures: none;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -755,6 +763,7 @@
 }
 .chat-details li > :first-child {
   flex: 1;
+  min-width: 0;
 }
 .chat-details a {
   display: inline;
@@ -809,6 +818,7 @@
 }
 /* Thread pane (/chat/r/[ref]/t/[msgRef]): beside the room, or in its place on narrow screens. */
 .chat-room-split {
+  container-type: inline-size;
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(18rem, 26rem);
   height: 100%;
@@ -821,9 +831,20 @@
   flex-direction: column;
   min-height: 0;
   min-width: 0;
-  overflow: hidden;
+  /* Not hidden: focusing something near the edge would scroll the header away. */
+  overflow: clip;
   border-inline-start: 1px solid var(--border);
   background: var(--surface);
+}
+/* With the details open too there may be no room for both: the thread takes the space. */
+@container (max-width: 40rem) {
+  .chat-room-split > .chat-room {
+    display: none;
+  }
+  .chat-room-split > .chat-thread {
+    grid-column: 1 / -1;
+    border-inline-start: 0;
+  }
 }
 .chat-thread-header {
   display: flex;

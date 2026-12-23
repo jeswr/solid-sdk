@@ -184,3 +184,18 @@ test("a room whose access was never confirmed offers Check access before Add peo
   await expect(dialog.getByRole("combobox", { name: "Add people", exact: true })).toBeEnabled();
   await expect(dialog.getByRole("button", { name: "Check access", exact: true })).toHaveCount(0);
 });
+
+test("the thread takes the room's place when the details leave no space for both", async ({
+  page,
+}) => {
+  test.skip((page.viewportSize()?.width ?? 0) < 1280, "Details cover the page on narrow screens");
+  await createRoom(page, "Thread room");
+  await send(page, "Lunch on Friday?");
+  const pane = await openThread(page, "Lunch on Friday?");
+  await expect(roomLog(page)).toBeVisible();
+  await page.getByRole("button", { name: "Toggle details pane", exact: true }).click();
+  await expect(roomLog(page)).toBeHidden();
+  await expect(pane).toBeVisible();
+  await page.getByRole("button", { name: "Close details", exact: true }).click();
+  await expect(roomLog(page)).toBeVisible();
+});
