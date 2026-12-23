@@ -5,6 +5,7 @@
 import {
   Badge,
   Button,
+  Checkbox,
   Dialog,
   DialogContent,
   DialogDescription,
@@ -21,7 +22,7 @@ import {
   TooltipTrigger,
   toast,
 } from "@jeswr/suite-ui";
-import { LayoutGrid, List, Plus, RefreshCw, Star } from "lucide-react";
+import { LayoutGrid, List, Plus, RefreshCw, Star, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -38,15 +39,17 @@ import { useDialogFocus } from "../hooks/use-dialog-focus";
 import { useDocsStore } from "../hooks/use-docs-store";
 import { useListView } from "../hooks/use-list-view";
 import { useStarred } from "../hooks/use-starred";
+import { listDocuments, SORTS } from "../lib/list";
 import type { DocumentEntry } from "../lib/model";
 import { ActionsMenu } from "./actions-menu";
 import { DocsError, DocsSidebar } from "./common";
 import { DeleteDialog } from "./delete-dialog";
+import { DocsSelect } from "./docs-select";
 import { DocumentGrid } from "./document-grid";
 import { DownloadMenu } from "./download-menu";
 import { ImportDialog } from "./import-dialog";
 import { ModifiedTime } from "./modified-time";
-import { trashDocumentWithUndo } from "./trash-actions";
+import { trashDocumentsWithUndo, trashDocumentWithUndo } from "./trash-actions";
 export function DocumentList({ session }: { session: PodSession }) {
   const listRef = useRef<HTMLDivElement>(null);
   const refreshRef = useRef<HTMLButtonElement>(null);
@@ -67,7 +70,9 @@ export function DocumentList({ session }: { session: PodSession }) {
   const filter = params.get("filter") ?? "all";
   const query = params.get("q") ?? "";
   const { starred, toggle } = useStarred();
-  const { view, choose: chooseView } = useListView();
+  const { view, choose: chooseView, sort, chooseSort } = useListView();
+  const [chosen, setChosen] = useState<readonly string[]>([]);
+  const [bulkDeleting, setBulkDeleting] = useState(false);
   const [entries, setEntries] = useState<DocumentEntry[] | null>(null);
   const [localDrafts, setLocalDrafts] = useState<{ webId: string; entries: LocalDraft[] } | null>(
     null,
@@ -111,13 +116,11 @@ export function DocumentList({ session }: { session: PodSession }) {
       ++loadGeneration.current;
     };
   }, [reload]);
-  const rows = entries
-    ?.filter(
-      (entry) =>
-        (filter !== "starred" || starred.includes(entry.url)) &&
-        entry.title.toLocaleLowerCase().includes(query.toLocaleLowerCase()),
-    )
-    .sort((a, b) => (b.modified ?? "").localeCompare(a.modified ?? ""));
+  const rows = entries && listDocuments(entries, { filter, query, sort, starred, now: Date.now() });
+  // A document that has left the view is no longer part of the selection.
+  const selected = (rows ?? []).filter((entry) => chosen.includes(entry.url));
+  const choose = (url: string, on: boolean) =>
+    setChosen((current) => (on ? [...current, url] : current.filter((item) => item !== url)));
   const act = async (task: () => Promise<void>) => {
     setBusy(true);
     try {
@@ -191,16 +194,6 @@ export function DocumentList({ session }: { session: PodSession }) {
       flush
       sidebar={<DocsSidebar filter={filter} />}
       search={{ placeholder: "Search documents", action: "/docs", scopeLabel: "Docs" }}
-      actions={
-        <IconButton
-          ref={refreshRef}
-          label="Refresh documents"
-          variant="ghost"
-          onClick={() => void reload()}
-        >
-          <RefreshCw aria-hidden="true" />
-        </IconButton>
-      }
     >
       <div className="docs-list" ref={listRef}>
         <div className="docs-list-heading">
@@ -233,6 +226,20 @@ export function DocumentList({ session }: { session: PodSession }) {
                 <LayoutGrid aria-hidden="true" />
               </IconButton>
             </div>
+            <DocsSelect
+              label="Sort by"
+              value={sort}
+              options={SORTS}
+              change={(value) => chooseSort(value as typeof sort)}
+            />
+            <IconButton
+              ref={refreshRef}
+              label="Refresh documents"
+              variant="ghost"
+              onClick={() => void reload()}
+            >
+              <RefreshCw aria-hidden="true" />
+            </IconButton>
             <TemplateLauncher app="docs" session={session} />
             <Button variant="outline" onClick={() => setImporting(true)}>
               Upload
@@ -271,6 +278,35 @@ export function DocumentList({ session }: { session: PodSession }) {
             }}
           />
         )}
+        {selected.length > 0 && (
+          <div className="docs-selection" role="toolbar" aria-label="Selected documents">
+            <span role="status">{selected.length} selected</span>
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => {
+                const star = selected.some((entry) => !starred.includes(entry.url));
+                for (const entry of selected)
+                  if (starred.includes(entry.url) !== star) toggle(entry.url);
+              }}
+            >
+              <Star aria-hidden="true" />
+              {selected.every((entry) => starred.includes(entry.url)) ? "Unstar" : "Star"}
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={selected.some((entry) => entry.readOnly)}
+              onClick={() => setBulkDeleting(true)}
+            >
+              <Trash2 aria-hidden="true" />
+              Move to trash
+            </Button>
+            <Button variant="ghost" size="sm" onClick={() => setChosen([])}>
+              Clear selection
+            </Button>
+          </div>
+        )}
         {error ? (
           <DocsError title="We couldn't load your documents">
             <Button onClick={() => void reload()}>Retry</Button>
@@ -294,18 +330,26 @@ export function DocumentList({ session }: { session: PodSession }) {
               decorative
             />
             <h2>
-              {query || filter === "starred"
-                ? "No documents match your filters"
-                : "No documents yet"}
+              {query
+                ? `No documents match “${query}”`
+                : filter === "starred"
+                  ? "No starred documents"
+                  : filter === "recent"
+                    ? "Nothing changed in the last 30 days"
+                    : "No documents yet"}
             </h2>
             <p>
-              {query || filter === "starred"
-                ? "Try another search or clear your filters."
-                : "Create a document or upload a .docx or Markdown file."}
+              {query
+                ? "Check the spelling, or search for part of the title."
+                : filter === "starred"
+                  ? "Star a document to keep it within easy reach."
+                  : filter === "recent"
+                    ? "Older documents are under All documents."
+                    : "Create a document, or upload a Word, Markdown, HTML or text file."}
             </p>
             <Button asChild>
-              <Link href={query || filter === "starred" ? "/docs" : "/docs/new"}>
-                {query || filter === "starred" ? "Clear filters" : "New document"}
+              <Link href={query || filter !== "all" ? "/docs" : "/docs/new"}>
+                {query ? "Clear search" : filter !== "all" ? "All documents" : "New document"}
               </Link>
             </Button>
           </div>
@@ -316,6 +360,15 @@ export function DocumentList({ session }: { session: PodSession }) {
             <caption className="sr-only">Your documents</caption>
             <thead>
               <tr>
+                <th scope="col" className="docs-pick">
+                  <Checkbox
+                    aria-label="Select all documents"
+                    checked={
+                      selected.length === rows.length || (selected.length ? "indeterminate" : false)
+                    }
+                    onCheckedChange={(on) => setChosen(on ? rows.map((entry) => entry.url) : [])}
+                  />
+                </th>
                 <th scope="col">Name</th>
                 <th scope="col" className="docs-owner">
                   Owner
@@ -330,7 +383,14 @@ export function DocumentList({ session }: { session: PodSession }) {
             </thead>
             <tbody>
               {rows.map((entry) => (
-                <tr key={entry.url}>
+                <tr key={entry.url} data-selected={chosen.includes(entry.url) || undefined}>
+                  <td className="docs-pick">
+                    <Checkbox
+                      aria-label={`Select ${entry.title || "Untitled document"}`}
+                      checked={chosen.includes(entry.url)}
+                      onCheckedChange={(on) => choose(entry.url, on === true)}
+                    />
+                  </td>
                   <td className="docs-name">
                     <Link href={`/docs/d/${encodeRef(entry.url)}`}>
                       <FileTypeIcon
@@ -397,6 +457,26 @@ export function DocumentList({ session }: { session: PodSession }) {
             </form>
           </DialogContent>
         </Dialog>
+        <DeleteDialog
+          open={bulkDeleting}
+          count={selected.length}
+          busy={busy}
+          focusFallback={() => refreshRef.current}
+          onOpenChange={setBulkDeleting}
+          onConfirm={() =>
+            void act(async () => {
+              const moved = await trashDocumentsWithUndo(
+                selected.map((entry) => entry.url),
+                session,
+                reload,
+              );
+              for (const url of moved) if (starred.includes(url)) toggle(url);
+              setBulkDeleting(false);
+              setChosen([]);
+              await reload();
+            })
+          }
+        />
         <DeleteDialog
           open={deleting !== null}
           busy={busy}

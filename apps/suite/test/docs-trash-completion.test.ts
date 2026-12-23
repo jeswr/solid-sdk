@@ -17,7 +17,9 @@ import { DEMO_ROOT } from "../src/lib/demo-pod/seed";
 import type { PodSession } from "../src/lib/session/pod-session";
 import { exclusiveLocks } from "./drive-locks";
 
-const toast = vi.hoisted(() => Object.assign(vi.fn(), { error: vi.fn(), success: vi.fn() }));
+const toast = vi.hoisted(() =>
+  Object.assign(vi.fn(), { error: vi.fn(), success: vi.fn(), loading: vi.fn(), dismiss: vi.fn() }),
+);
 vi.mock("@jeswr/suite-ui", () => ({ toast }));
 
 import { trashDocumentWithUndo } from "../src/apps/docs/components/trash-actions";

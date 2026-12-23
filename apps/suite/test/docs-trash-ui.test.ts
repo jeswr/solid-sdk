@@ -8,7 +8,12 @@ import type { PodSession } from "../src/lib/session/pod-session";
 const mocks = vi.hoisted(() => ({
   remove: vi.fn(),
   restore: vi.fn(),
-  toast: Object.assign(vi.fn(), { error: vi.fn(), success: vi.fn() }),
+  toast: Object.assign(vi.fn(), {
+    error: vi.fn(),
+    success: vi.fn(),
+    loading: vi.fn(),
+    dismiss: vi.fn(),
+  }),
 }));
 vi.mock("@jeswr/suite-ui", () => ({ toast: mocks.toast }));
 vi.mock("../src/apps/docs/editor/operations", () => ({
@@ -16,7 +21,10 @@ vi.mock("../src/apps/docs/editor/operations", () => ({
   restoreDocument: mocks.restore,
 }));
 
-import { trashDocumentWithUndo } from "../src/apps/docs/components/trash-actions";
+import {
+  trashDocumentsWithUndo,
+  trashDocumentWithUndo,
+} from "../src/apps/docs/components/trash-actions";
 
 const session = {} as PodSession;
 const entries: TrashEntry[] = ["plan.ttl", "plan/"].map((name) => ({
@@ -101,6 +109,49 @@ describe("Docs trash feedback", () => {
     await trashDocumentWithUndo("document", session, vi.fn());
     await mocks.toast.mock.calls[0]?.[1].action.onClick();
     expect(mocks.toast.success).not.toHaveBeenCalled();
+    expect(mocks.toast.error).toHaveBeenCalled();
+  });
+  it("moves several documents at once and brings them all back with one Undo", async () => {
+    mocks.remove.mockResolvedValue({ done: entries, failed: [] });
+    mocks.restore.mockResolvedValue({
+      done: entries.map((entry) => ({ entry, url: entry.original, renamed: false })),
+      failed: [],
+    });
+    mocks.toast.loading.mockReturnValue(7);
+    const refresh = vi.fn();
+    expect(await trashDocumentsWithUndo(["a", "b"], session, refresh)).toEqual(["a", "b"]);
+    expect(mocks.toast).toHaveBeenCalledExactlyOnceWith(
+      "Moved 2 documents to trash",
+      expect.objectContaining({ action: { label: "Undo", onClick: expect.any(Function) } }),
+    );
+    await mocks.toast.mock.calls[0]?.[1].action.onClick();
+    expect(mocks.restore).toHaveBeenCalledTimes(2);
+    expect(mocks.toast.loading).toHaveBeenCalledWith("Restoring 2 documents…");
+    expect(mocks.toast.dismiss).toHaveBeenCalledWith(7);
+    expect(mocks.toast.success).toHaveBeenCalledWith("Restored 2 documents");
+    expect(refresh).toHaveBeenCalledOnce();
+  });
+  it("offers Undo only for the documents that moved, and says when one could not", async () => {
+    mocks.remove
+      .mockResolvedValueOnce({ done: entries, failed: [] })
+      .mockRejectedValueOnce(new Error("offline"));
+    mocks.restore.mockRejectedValue(new Error("offline"));
+    const refresh = vi.fn();
+    expect(await trashDocumentsWithUndo(["a", "b", "c"], session, refresh)).toEqual(["a"]);
+    expect(mocks.remove).toHaveBeenCalledTimes(2);
+    expect(mocks.toast.error).toHaveBeenCalledWith(
+      "Couldn't move every document to trash. The others are unchanged.",
+    );
+    expect(mocks.toast.mock.calls[0]?.[0]).toBe("Moved to trash");
+    await mocks.toast.mock.calls[0]?.[1].action.onClick();
+    expect(mocks.toast.success).not.toHaveBeenCalled();
+    expect(mocks.toast.dismiss).toHaveBeenCalled();
+    expect(refresh).toHaveBeenCalledOnce();
+  });
+  it("offers nothing to undo when nothing moved", async () => {
+    mocks.remove.mockResolvedValue({ done: [], failed: [{ url: "a", error: new Error("no") }] });
+    expect(await trashDocumentsWithUndo(["a"], session, vi.fn())).toEqual([]);
+    expect(mocks.toast).not.toHaveBeenCalled();
     expect(mocks.toast.error).toHaveBeenCalled();
   });
 });
