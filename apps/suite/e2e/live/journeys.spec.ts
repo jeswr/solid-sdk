@@ -1,0 +1,155 @@
+// AUTHORED-BY Claude Opus 5.6
+// The whole life of an account on a real server, and two people working together.
+import { randomUUID } from "node:crypto";
+import { type Locator, type Page, test } from "@playwright/test";
+import { encodeRef } from "../../src/lib/refs";
+import { POD_ORIGIN } from "./origins";
+import { expect, logIn, newContext, type Person, type SignedIn, signedIn, signIn } from "./people";
+
+test("sign up, first run, make something, sign out and come back to it", async ({ browser }) => {
+  const context = await newContext(browser);
+  const page = await context.newPage();
+  const username = `fern-${randomUUID().slice(0, 8)}`;
+  const person: Person = {
+    name: "Fern Hollis",
+    email: `${username}@registration.invalid`,
+    password: `live-${randomUUID()}`,
+    storage: `${POD_ORIGIN}/${username}/`,
+    webId: `${POD_ORIGIN}/${username}/profile/card#me`,
+  };
+  await test.step("sign up", async () => {
+    await page.goto(`/signup?provider=${encodeURIComponent(`${POD_ORIGIN}/`)}`);
+    await page.getByRole("textbox", { name: "Username", exact: true }).fill(username);
+    await expect(page.getByText(`${username} is available.`)).toBeVisible();
+    await page.getByLabel("Password", { exact: true }).fill(person.password);
+    await page.getByRole("checkbox").check();
+    await page.getByRole("button", { name: "Create my account", exact: true }).click();
+    const start = page.getByRole("button", { name: "Sign in", exact: true });
+    await expect(start).toBeVisible();
+    await logIn(page, () => start.click(), person);
+    await page.waitForURL(/\/onboarding\/?$/);
+  });
+  await test.step("first run", async () => {
+    await expect(page.getByRole("heading", { level: 1, name: "This is your pod" })).toBeVisible();
+    await page.getByRole("button", { name: "Next", exact: true }).click();
+    const name = page.getByRole("textbox", { name: "Display name", exact: true });
+    await name.fill(person.name);
+    await name.press("Tab");
+    await expect(page.getByRole("status").filter({ hasText: "Name saved" })).toBeVisible();
+    await page.getByRole("radio", { name: "Dark", exact: true }).check();
+    await page.getByRole("button", { name: "Next", exact: true }).click();
+    await page.getByRole("button", { name: "Skip setup" }).click();
+    await page.waitForURL(/\/home\/?$/);
+    await expect(page.locator("html")).toHaveClass(/dark/);
+  });
+  const note = page.getByRole("main").getByText("Ring the nursery").first();
+  await test.step("make something", async () => {
+    await page.goto("/notes");
+    await page.getByRole("button", { name: "Create a note", exact: true }).click();
+    await page.getByRole("textbox", { name: "Note title", exact: true }).fill("Ring the nursery");
+    await page.getByRole("button", { name: "Close", exact: true }).click();
+    await expect(note).toBeVisible();
+  });
+  await test.step("sign out leaves nothing behind", async () => {
+    await page.goto("/settings/account");
+    await page.getByRole("main").getByRole("button", { name: "Sign out", exact: true }).click();
+    await page.waitForURL(/\/(signin|welcome)/);
+    await page.goto("/notes");
+    await expect(page.getByText("Ring the nursery")).toHaveCount(0);
+  });
+  await test.step("sign back in", async () => {
+    await signIn(page, person);
+    expect(new URL(page.url()).pathname).not.toMatch(/onboarding/);
+    await page.goto("/notes");
+    await expect(note).toBeVisible();
+    await expect(page.locator("html")).toHaveClass(/dark/);
+    await page.goto("/settings/account");
+    await expect(page.getByText(person.name).first()).toBeVisible();
+  });
+  await context.close();
+});
+
+test.describe("two people", () => {
+  let alice: SignedIn;
+  let bob: SignedIn;
+  test.beforeAll(async ({ browser }) => {
+    [alice, bob] = await Promise.all([signedIn(browser, "Alice"), signedIn(browser, "Bob")]);
+  });
+  test.afterAll(async () => {
+    await alice?.context.close();
+    await bob?.context.close();
+  });
+
+  /** Give Bob a role in an open share dialog and return the link it hands out. */
+  async function shareWithBob(page: Page, dialog: Locator, role: "Viewer" | "Editor") {
+    const picker = dialog.getByRole("combobox", { name: "Add people", exact: true });
+    await picker.fill(bob.person.webId);
+    await picker.press("Enter");
+    await dialog.getByRole("combobox", { name: "New person's role", exact: true }).click();
+    await page.getByRole("option", { name: role, exact: true }).click();
+    await dialog.getByRole("button", { name: "Add", exact: true }).click();
+    const row = dialog.getByRole("listitem").filter({ hasText: bob.person.name });
+    await expect(row.getByRole("combobox")).toContainText(role);
+  }
+
+  test("a document shared for editing carries both people's words", async () => {
+    const page = await alice.context.newPage();
+    await page.goto("/docs/new");
+    await page.getByRole("textbox", { name: "Document title", exact: true }).fill("Allotment rota");
+    await page.getByRole("textbox", { name: "Document body" }).fill("Alice: Mondays");
+    await expect(page.getByText(/^Saved/).first()).toBeVisible();
+    await page.getByRole("button", { name: "Share", exact: true }).click();
+    const dialog = page.getByRole("dialog");
+    await shareWithBob(page, dialog, "Editor");
+    await dialog.getByRole("button", { name: "Done", exact: true }).click();
+    const theirs = await bob.context.newPage();
+    await theirs.goto(page.url());
+    const body = theirs.getByRole("textbox", { name: "Document body" });
+    await expect(body).toContainText("Alice: Mondays");
+    await body.press("Control+End");
+    await body.pressSequentially(" Bob: Tuesdays");
+    await expect(theirs.getByText(/^Saved/).first()).toBeVisible();
+    await page.reload();
+    await expect(page.getByRole("textbox", { name: "Document body" })).toContainText(
+      "Bob: Tuesdays",
+    );
+    await theirs.close();
+    await page.close();
+  });
+
+  test("a file shared from Drive opens for that person, until it is taken back", async () => {
+    const page = await alice.context.newPage();
+    await page.goto("/drive/my");
+    await page.getByTestId("drive-upload-input").setInputFiles({
+      name: "gate-code.txt",
+      mimeType: "text/plain",
+      buffer: Buffer.from("The gate code is 4412"),
+    });
+    const row = page.locator("tr[data-url]").filter({ hasText: "gate-code.txt" });
+    await expect(row).toBeVisible();
+    const url = (await row.getAttribute("data-url")) as string;
+    const theirs = await bob.context.newPage();
+    const link = async () => {
+      await row.focus();
+      if ((await row.getAttribute("aria-selected")) !== "true") await row.press("Space");
+      await page
+        .getByRole("toolbar", { name: "Selection actions", exact: true })
+        .getByRole("button", { name: "Share", exact: true })
+        .click();
+      return page.getByRole("dialog", { name: "Share gate-code.txt", exact: true });
+    };
+    const dialog = await link();
+    await shareWithBob(page, dialog, "Viewer");
+
+    await theirs.goto(`/drive/p/${encodeRef(url)}`);
+    await expect(theirs.getByText("The gate code is 4412")).toBeVisible();
+    const person = dialog.getByRole("listitem").filter({ hasText: bob.person.name });
+    await person.getByRole("combobox").click();
+    await page.getByRole("option", { name: /Remove/ }).click();
+    await expect(person).toHaveCount(0);
+    await theirs.reload();
+    await expect(theirs.getByText("The gate code is 4412")).toHaveCount(0);
+    await theirs.close();
+    await page.close();
+  });
+});

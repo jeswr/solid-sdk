@@ -132,7 +132,7 @@ beforeEach(() => {
   }));
   folders = [
     {
-      iri: `${client.root("imported")}folders/system:inbox.ttl#it`,
+      iri: `${client.root("imported")}folders/system%3Ainbox.ttl#it`,
       key: "inbox",
       title: "Inbox",
       system: true,
@@ -515,7 +515,7 @@ it.each([
   const originalDemoSent = message.demoSent;
   const view = await mount(h(ThreadView, { iri: conversation.iri }));
   try {
-    message.labels = [`${client.root("imported")}folders/system:sent.ttl#it`];
+    message.labels = [`${client.root("imported")}folders/system%3Asent.ttl#it`];
     message.demoSent = true;
     await view.render(h(ThreadView, { iri: conversation.iri }));
     expect(view.host.textContent?.includes("Sent from the demo pod. Not delivered.")).toBe(

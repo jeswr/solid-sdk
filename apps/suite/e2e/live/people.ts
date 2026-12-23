@@ -2,7 +2,14 @@
 // People with real accounts and pods on the live harness's Solid server. Nothing here injects a
 // session: signing in always goes through the suite's own button and the server's login page.
 import { randomUUID } from "node:crypto";
-import { type Browser, type BrowserContext, test as base, expect, type Page } from "@playwright/test";
+import {
+  type Browser,
+  type BrowserContext,
+  test as base,
+  expect,
+  type Page,
+  type Request,
+} from "@playwright/test";
 import { POD_ORIGIN, SUITE_ORIGIN } from "./origins";
 
 export interface Person {
@@ -40,9 +47,14 @@ export async function createPerson(browser: Browser, label = "Robin"): Promise<P
       async ({ person, slug }) => {
         const call = async (url: string, body?: unknown) => {
           const response = await fetch(url, {
-            method: body ? "POST" : "GET",
-            headers: { accept: "application/json", "content-type": "application/json" },
-            ...(body ? { body: JSON.stringify(body) } : {}),
+            headers: { accept: "application/json" },
+            ...(body
+              ? {
+                  method: "POST",
+                  headers: { accept: "application/json", "content-type": "application/json" },
+                  body: JSON.stringify(body),
+                }
+              : {}),
           });
           if (!response.ok) throw new Error(`Account API ${response.status}`);
           return response.json();
@@ -99,6 +111,34 @@ export async function signedIn(browser: Browser, label?: string): Promise<Signed
   return { person, context };
 }
 
+const pending = new WeakMap<Page, Set<Request>>();
+const track = (page: Page) => {
+  const active = new Set<Request>();
+  pending.set(page, active);
+  page.on("request", (request) => {
+    if (request.url().startsWith(`${POD_ORIGIN}/`)) active.add(request);
+  });
+  for (const event of ["requestfinished", "requestfailed"] as const)
+    page.on(event as "requestfinished", (request) => active.delete(request));
+};
+
+/**
+ * Wait until the page has stopped talking to the pod. Apps show a change before it is saved, so a
+ * test that reloads straight away would be asking whether an unfinished save survives.
+ */
+export async function settled(page: Page) {
+  let quiet = 0;
+  await expect
+    .poll(
+      () => {
+        quiet = pending.get(page)?.size ? 0 : quiet + 1;
+        return quiet;
+      },
+      { intervals: [100], timeout: 20_000, message: "the page never stopped using the pod" },
+    )
+    .toBeGreaterThan(6);
+}
+
 /**
  * One signed-in person per worker, starting from an empty pod. Tests in a worker share that pod,
  * as one person's apps do, so each names what it creates. A page that throws, or that asks its own
@@ -115,6 +155,7 @@ export const test = base.extend<{ page: Page }, { me: SignedIn }>({
   ],
   page: async ({ me }, use) => {
     const page = await me.context.newPage();
+    track(page);
     const problems: string[] = [];
     page.on("pageerror", (error) => problems.push(`${error.name}: ${error.message}`));
     page.on("response", (response) => {

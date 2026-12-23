@@ -13,7 +13,7 @@ const reuseExistingServer = process.env.SUITE_E2E_REUSE_SERVER === "1";
 export default defineConfig({
   testDir: "./e2e",
   // Visual baselines and live-CSS scenarios have separate, opt-in configs and stay out of CI.
-  testIgnore: ["**/visual/**", "**/shell-css/**"],
+  testIgnore: ["**/visual/**", "**/shell-css/**", "**/live/**"],
   outputDir: "../../artifacts/playwright/DS-01",
   fullyParallel: true,
   workers: 2,

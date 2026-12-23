@@ -36,6 +36,22 @@ function isCreateConflict(error: unknown) {
   return error instanceof StorageError && error.code === "conflict" && error.status === 412;
 }
 
+/**
+ * The SHACL runtime admits only the members of its own form model, so a form read from a pod loses
+ * this app's `editVersion` before every call. Without this, no saved form can be filled in.
+ */
+function documentRuntime(runtime: FormRuntime): FormRuntime {
+  const model = ({ editVersion: _version, ...form }: FormModel): FormModel => form;
+  return {
+    compileForm: (shapes, shape) => runtime.compileForm(shapes, shape),
+    validate: (form, values) => runtime.validate(model(form), values),
+    build: (form, subject, values) => runtime.build(model(form), subject, values),
+    parse: (form, subject, data) => runtime.parse(model(form), subject, data),
+    serialize: (graph) => runtime.serialize(graph),
+    formToShapes: (form) => runtime.formToShapes(model(form)),
+  };
+}
+
 /** Prepared containers come from the host's shared storage/discovery layer. */
 export function createPodFormsStore(options: {
   /** The host's authenticated, signal-aware storage client. */
@@ -49,7 +65,8 @@ export function createPodFormsStore(options: {
   /** Pristine fetch, never session.fetch or an auth wrapper. */
   publicFetch: typeof fetch;
 }): FormsStore {
-  const { storage, runtime, ownerWebId, formsContainer, responsesContainer } = options;
+  const { storage, ownerWebId, formsContainer, responsesContainer } = options;
+  const runtime = documentRuntime(options.runtime);
   const allocated = new Map<string, Allocation>();
   const responses = new Map<string, Allocation>();
   const verifySolidDestination = createOwnerOnlyDestinationVerifier({
@@ -171,7 +188,7 @@ export function createPodFormsStore(options: {
       return { forms, skipped };
     },
     async saveForm(form) {
-      const { editVersion, ...model } = form;
+      const { editVersion } = form;
       let allocation: Allocation;
       if (editVersion) {
         if (editVersion.shape !== form.shape) throw new Error("Reload this form before editing");
@@ -181,7 +198,7 @@ export function createPodFormsStore(options: {
       } else {
         allocation = await allocate(allocated, form.shape, formsContainer, "form");
       }
-      const graph = runtime.formToShapes({ ...model, shape: allocation.shape });
+      const graph = runtime.formToShapes({ ...form, shape: allocation.shape });
       const body = await runtime.serialize(graph);
       let recovering = false;
       try {

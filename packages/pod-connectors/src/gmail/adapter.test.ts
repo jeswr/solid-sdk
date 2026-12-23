@@ -123,11 +123,11 @@ describe("Gmail full import", () => {
       "Lunch on Friday?",
     );
 
-    expect(members(pod, folder("system:inbox"))).toEqual([`${LUNCH_1}#it`]);
-    expect(members(pod, folder("system:sent"))).toEqual([`${LUNCH_2}#it`]);
+    expect(members(pod, folder("system%3Ainbox"))).toEqual([`${LUNCH_1}#it`]);
+    expect(members(pod, folder("system%3Asent"))).toEqual([`${LUNCH_2}#it`]);
     expect(members(pod, folder("Label_1"))).toEqual([`${RECEIPT}#it`]);
-    expect(members(pod, folder("system:starred"))).toEqual([`${RECEIPT}#it`]);
-    expect(members(pod, folder("system:archive"))).toEqual([`${RECEIPT}#it`]);
+    expect(members(pod, folder("system%3Astarred"))).toEqual([`${RECEIPT}#it`]);
+    expect(members(pod, folder("system%3Aarchive"))).toEqual([`${RECEIPT}#it`]);
     expect(
       new MailCollection(`${folder("Label_1")}#it`, pod.dataset(folder("Label_1")), DataFactory)
         .title,
@@ -411,8 +411,8 @@ describe("Gmail full resync", () => {
     expect(pod.urls().filter((url) => url.startsWith(`${ACCOUNT}messages/`))).toEqual([]);
     expect(pod.urls().filter((url) => url.startsWith(`${ACCOUNT}threads/`))).toEqual([]);
     expect(pod.get(folder("Label_1"))).toBeUndefined();
-    expect(members(pod, folder("system:inbox"))).toEqual([]);
-    expect(members(pod, folder("system:starred"))).toEqual([]);
+    expect(members(pod, folder("system%3Ainbox"))).toEqual([]);
+    expect(members(pod, folder("system%3Astarred"))).toEqual([]);
   });
 
   it("sweeps Gmail messages while ignoring non-message members and subcontainers", async () => {
@@ -484,7 +484,7 @@ describe("Gmail full resync", () => {
     ]).result;
     expect(pod.get(LUNCH_2)).toBeUndefined();
     expect(members(pod, THREAD_1)).toEqual([`${LUNCH_1}#it`]);
-    expect(members(pod, folder("system:sent"))).toEqual([]);
+    expect(members(pod, folder("system%3Asent"))).toEqual([]);
     expect(
       new MailCollection(`${folder("Label_1")}#it`, pod.dataset(folder("Label_1")), DataFactory)
         .title,
@@ -547,7 +547,7 @@ describe("Gmail full resync", () => {
     expect(pod.get(LUNCH_1)).toBeDefined();
     expect(pod.bytes(LUNCH_1.replace(/\.ttl$/, ".eml"))).toBeDefined();
     expect(members(pod, THREAD_1)).toEqual([`${LUNCH_1}#it`]);
-    expect(members(pod, folder("system:inbox"))).toEqual([`${LUNCH_1}#it`]);
+    expect(members(pod, folder("system%3Ainbox"))).toEqual([`${LUNCH_1}#it`]);
   });
 
   it("keeps two Gmail messages that share a Message-ID", async () => {
@@ -650,11 +650,11 @@ describe("Gmail history continuation", () => {
     expect(pod.bytes(LUNCH_2.replace(/\.ttl$/, ".eml"))).toBeUndefined();
     const Lunch3 = msg("gmail-m4");
     expect(members(pod, THREAD_1)).toEqual([`${LUNCH_1}#it`, `${Lunch3}#it`]);
-    expect(members(pod, folder("system:sent"))).toEqual([]);
-    expect(members(pod, folder("system:inbox"))).toEqual([`${Lunch3}#it`]);
-    expect(members(pod, folder("system:archive"))).toEqual([`${LUNCH_1}#it`, `${RECEIPT}#it`]);
+    expect(members(pod, folder("system%3Asent"))).toEqual([]);
+    expect(members(pod, folder("system%3Ainbox"))).toEqual([`${Lunch3}#it`]);
+    expect(members(pod, folder("system%3Aarchive"))).toEqual([`${LUNCH_1}#it`, `${RECEIPT}#it`]);
     expect(message(pod, LUNCH_1).dateRead?.toISOString()).toBe("2026-06-11T09:00:00.000Z");
-    expect([...message(pod, LUNCH_1).folderIris]).toEqual([`${folder("system:archive")}#it`]);
+    expect([...message(pod, LUNCH_1).folderIris]).toEqual([`${folder("system%3Aarchive")}#it`]);
   });
 
   it("removes a thread document when its last message is deleted", async () => {
@@ -675,7 +675,7 @@ describe("Gmail history continuation", () => {
     expect(pod.get(RECEIPT)).toBeUndefined();
     expect(pod.get(`${ACCOUNT}threads/gmail-t3.ttl`)).toBeUndefined();
     expect(pod.get(folder("Label_1"))).toBeUndefined();
-    expect(members(pod, folder("system:starred"))).toEqual([]);
+    expect(members(pod, folder("system%3Astarred"))).toEqual([]);
     expect(pod.urls().some((u) => u.includes("attachments"))).toBe(false);
   });
 
@@ -814,7 +814,7 @@ describe("Gmail deletion replay", () => {
       run([...history([], [relabelled, failNext]), failRoute], state).result,
     ).rejects.toMatchObject({ status: 500 });
     expect(members(pod, folder("Label_1"))).toEqual([`${RECEIPT}#it`]);
-    expect([...message(pod, RECEIPT).folderIris]).toEqual([`${folder("system:inbox")}#it`]);
+    expect([...message(pod, RECEIPT).folderIris]).toEqual([`${folder("system%3Ainbox")}#it`]);
     await run(history([receipt.id]), state).result;
     noMail(pod);
   });
@@ -853,8 +853,8 @@ describe("Gmail deletion replay", () => {
     for (const [method, target] of [
       ["DELETE", `${ACCOUNT}threads/gmail-t3.ttl`],
       ["DELETE", folder("Label_1")],
-      ["PUT", folder("system:archive")],
-      ["PUT", folder("system:starred")],
+      ["PUT", folder("system%3Aarchive")],
+      ["PUT", folder("system%3Astarred")],
       ["DELETE", attachment],
       ["DELETE", RECEIPT.replace(/\.ttl$/, ".eml")],
       ["DELETE", RECEIPT],
@@ -926,7 +926,7 @@ describe("Gmail capped full-sync convergence", () => {
     }
     expect(complete).toBe(true);
     expect(previous).toBe(messages.length);
-    expect(members(pod, folder("system:inbox"))).toHaveLength(messages.length);
+    expect(members(pod, folder("system%3Ainbox"))).toHaveLength(messages.length);
   });
 });
 
@@ -987,7 +987,7 @@ it("resumes Gmail across pages under an item cap, retains the initial history id
   expect(fetchedIds).toEqual(messages.map((m) => m.id));
   expect(tokens).toContain("second");
   expect(pod.urls().some((url) => url.endsWith("_full-sync.ttl"))).toBe(false);
-  expect(members(pod, folder("system:inbox"))).toHaveLength(messages.length);
+  expect(members(pod, folder("system%3Ainbox"))).toHaveLength(messages.length);
 });
 
 // Ports the delta-review duration probe, with assertions and a deterministic source clock.
@@ -1041,7 +1041,7 @@ it("completes a full sync across consecutive duration-capped runs", async () => 
       }
     }
     expect(complete).toBe(true);
-    expect(members(pod, folder("system:inbox"))).toHaveLength(messages.length);
+    expect(members(pod, folder("system%3Ainbox"))).toHaveLength(messages.length);
     expect(fetchedIds.filter((id) => id === messages[0]?.id)).toHaveLength(1);
     expect(pod.urls().some((url) => url.endsWith("_full-sync.ttl"))).toBe(false);
   } finally {
@@ -1199,7 +1199,7 @@ describe("Gmail finalisation keeps the journal until the cursor is reported", ()
       slowSource = false;
       let slowed = 0;
       transport(async (input, init) => {
-        if (init?.method === "PUT" && String(input) === folder("system:inbox")) {
+        if (init?.method === "PUT" && String(input) === folder("system%3Ainbox")) {
           slowed++;
           await vi.advanceTimersByTimeAsync(400);
         }
@@ -1210,7 +1210,7 @@ describe("Gmail finalisation keeps the journal until the cursor is reported", ()
       expect(report.cursor).toBe("1000");
       expect(report.state?.cursor).toBe("1000");
       expect(pod.get(journalUrl)).toBeUndefined();
-      expect(members(pod, folder("system:inbox"))).toHaveLength(messages.length);
+      expect(members(pod, folder("system%3Ainbox"))).toHaveLength(messages.length);
       // Only the payload in flight when run 1's deadline fired is fetched twice.
       expect(ids.length - new Set(ids).size).toBeLessThanOrEqual(1);
       expect(new Set(ids).size).toBe(messages.length);
@@ -1255,7 +1255,7 @@ describe("Gmail finalisation keeps the journal until the cursor is reported", ()
     expect(report.cursor).toBe("1000");
     expect(ids).toEqual(messages.map((m) => m.id));
     expect(pod.get(journalUrl)).toBeUndefined();
-    expect(members(pod, folder("system:inbox"))).toHaveLength(messages.length);
+    expect(members(pod, folder("system%3Ainbox"))).toHaveLength(messages.length);
   });
 
   it("reports the cursor even when clearing the journal fails afterwards", async () => {

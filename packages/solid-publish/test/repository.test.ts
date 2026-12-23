@@ -31,6 +31,31 @@ describe("pod source, Type Index and public artifacts", () => {
     const repo = await openPublishRepository(pod.fetch, root, owner, { protocol: "solid" });
     expect((await repo.listSites()).items).toEqual([]);
   });
+  it("saves on a server that sends no version with a write, unless another writer got in", async () => {
+    // Community Solid Server's PUT has no ETag, so no site could be created there at all.
+    const pod = await podFixture();
+    let interfere = false;
+    const repo = publishRepository(
+      pod.wrap({
+        write: async (url, body, options) => {
+          const saved = await pod.storage.write(url, body, options);
+          if (interfere)
+            await pod.storage.write(url, `${body} `, { ...options, ifMatch: saved.etag as string });
+          return { ...saved, etagSource: "follow-up" };
+        },
+      }),
+      pod.fetch,
+      owner,
+    );
+    const site = await repo.createSite("field", siteData);
+    expect((await repo.listSites()).items).toEqual([site]);
+    const page = await repo.createPage(site, "first", pageData);
+    const saved = await repo.savePage(site, page, { ...pageData, title: "Second thoughts" });
+    expect((await repo.listPages(site)).items).toEqual([saved]);
+    const renamed = await repo.saveSite(site, { ...siteData, name: "Renamed" });
+    interfere = true;
+    await expect(repo.saveSite(renamed, siteData)).rejects.toThrow(/confirm its own version/);
+  });
   it("keeps RDF owner-only, registers WebSite privately and publishes only rendered resources", async () => {
     const { storage, repo, site, page, calls } = await prepared();
     expect((await repo.listSites()).items.map((s) => s.url)).toEqual([site.url]);

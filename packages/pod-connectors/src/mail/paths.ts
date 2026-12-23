@@ -25,7 +25,12 @@ export function documentSlug(kind: "messages" | "threads" | "folders", id: strin
 
 /** Relative to an account root; the caller supplies the system key (usually lowercase). */
 export function systemFolderSlug(id: string): string {
-  return `folders/system:${pathId(id)}.ttl`;
+  return `folders/system%3A${pathId(id)}.ttl`;
+}
+
+/** Whether a folder's slug is a system folder's, in this spelling or the older literal colon. */
+export function isSystemFolderSlug(slug: string): boolean {
+  return /\/folders\/system(?::|%3A)/i.test(slug);
 }
 
 /** Relative layout only; attachmentSlug additionally validates the connector account. */
@@ -49,7 +54,11 @@ export function threadSlug(account: string, key: string): string {
   return `${accountRoot(account)}${documentSlug("threads", nonEmpty(key, "thread id"))}`;
 }
 
-/** System folders use the reserved literal `system:` prefix; custom label colons are escaped. */
+/**
+ * System folders use the reserved prefix `system%3A`; a custom label's colon is escaped with `~`.
+ * The colon is percent-encoded because Community Solid Server checks the DPoP proof against its own
+ * encoded spelling of the path, and so answers 401 to its owner for a URL with a literal colon.
+ */
 export function folderSlug(account: string, title: string): string {
   const system = (SYSTEM_FOLDERS as readonly string[]).includes(title);
   return system

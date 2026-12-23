@@ -123,7 +123,9 @@ export function WalletHome() {
       <div className="wallet-stat">
         <FileCheck2 aria-hidden="true" size={24} />
         <div>
-          <strong>{snapshot.items.length} documents</strong>
+          <strong>
+            {snapshot.items.length} {snapshot.items.length === 1 ? "document" : "documents"}
+          </strong>
           <p>Stored in your pod. Private access checked before saving.</p>
         </div>
       </div>

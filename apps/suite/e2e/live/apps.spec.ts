@@ -2,18 +2,22 @@
 // Every app, starting from an empty pod on a real server: create something through the screens,
 // reload, and find it again. The demo pod hides most of what a real server does differently, so
 // these are the tests that say an app works for a person with their own pod.
-import { expect, test } from "./people";
+
 import type { Page } from "@playwright/test";
+import { expect, settled, test } from "./people";
 
 const main = (page: Page) => page.getByRole("main");
 const button = (page: Page, name: string | RegExp) =>
-  main(page).getByRole("button", { name, exact: true }).first();
-/** Nothing half-saved: leave by a full reload, the way a person closes and reopens a tab. */
-const reload = (page: Page, path?: string) => (path ? page.goto(path) : page.reload());
+  page.getByRole("button", { name, exact: true }).first();
+/** Once the change is saved, load the page afresh so that it can only come from the pod. */
+async function reload(page: Page, path?: string) {
+  await settled(page);
+  await (path ? page.goto(path) : page.reload());
+}
 
 test("Tasks keeps a task in the Inbox", async ({ page }) => {
   await page.goto("/tasks/inbox");
-  await expect(page.getByRole("heading", { level: 1, name: "Inbox" })).toBeVisible();
+  await expect(page.getByText("Your Inbox is empty")).toBeVisible({ timeout: 20_000 });
   await page.keyboard.press("q");
   const input = page.getByPlaceholder(/^Add a task…/);
   await input.fill("Water the tomatoes");
@@ -26,7 +30,7 @@ test("Tasks keeps a task in the Inbox", async ({ page }) => {
 
 test("Notes keeps a note", async ({ page }) => {
   await page.goto("/notes");
-  await button(page, "New note").click();
+  await button(page, "Create a note").click();
   await page.getByRole("textbox", { name: "Note title", exact: true }).fill("Seed order");
   await page.getByRole("textbox", { name: "Note text", exact: true }).fill("Two packets of kale");
   await page.getByRole("button", { name: "Close", exact: true }).click();
@@ -48,7 +52,7 @@ test("Docs keeps a document", async ({ page }) => {
 
 test("Sheets keeps a spreadsheet", async ({ page }) => {
   await page.goto("/sheets/new");
-  const canvas = page.locator("canvas").first();
+  const canvas = page.locator('canvas[id^="univer-sheet-main-canvas"]');
   await canvas.click({ position: { x: 80, y: 32 } });
   await page.keyboard.type("Compost");
   await page.keyboard.press("Enter");
@@ -65,7 +69,7 @@ test("Slides keeps a presentation", async ({ page }) => {
   await dialog.getByRole("button", { name: "Create presentation", exact: true }).click();
   await page.getByLabel("Presentation name", { exact: true }).fill("Orchard update");
   await page.getByLabel("Presentation name", { exact: true }).press("Tab");
-  await expect(page.getByText(/^Saved/).first()).toBeVisible();
+  await expect(page.getByText("All changes saved", { exact: true })).toBeVisible();
   await reload(page, "/slides");
   await expect(button(page, "Open Orchard update")).toBeVisible();
 });
@@ -117,9 +121,14 @@ test("Photos keeps an uploaded photo", async ({ page }) => {
 
 test("Calendar keeps an event", async ({ page }) => {
   await page.goto("/calendar/month?d=2027-01-01");
-  await page.locator('.cal-month [data-day="2027-01-04"]').press("Enter");
-  const popover = page.getByRole("dialog", { name: "Create event", exact: true });
+  await page.getByRole("link", { name: "New event", exact: true }).click();
+  const popover = page.getByRole("dialog");
   await popover.getByLabel("Title", { exact: true }).fill("Plant sale");
+  await popover.getByRole("button", { name: "Create calendar", exact: true }).click();
+  const create = page.getByRole("dialog", { name: "Create calendar", exact: true });
+  await create.getByLabel("Name", { exact: true }).fill("Garden");
+  await create.getByRole("button", { name: "Create", exact: true }).click();
+  await expect(popover.getByRole("combobox", { name: "Calendar" })).toContainText("Garden");
   await popover.getByRole("button", { name: "Save", exact: true }).click();
   await expect(main(page).getByText("Plant sale").first()).toBeVisible();
   await reload(page);
@@ -127,7 +136,9 @@ test("Calendar keeps an event", async ({ page }) => {
 });
 
 test("Contacts keeps a contact", async ({ page }) => {
-  await page.goto("/contacts/new");
+  await page.goto("/contacts");
+  await button(page, "Create address book").click();
+  await page.getByRole("link", { name: "New contact", exact: true }).first().click();
   await page.getByRole("textbox", { name: "Full name", exact: true }).fill("Hazel Fenn");
   await page.getByRole("textbox", { name: "Email 1", exact: true }).fill("hazel@example.org");
   await page.getByRole("button", { name: "Save contact", exact: true }).click();
@@ -225,6 +236,8 @@ test("Trips keeps a trip and a booking", async ({ page }) => {
   await page.goto("/trips");
   await button(page, "New trip").click();
   await page.getByLabel("Trip name", { exact: true }).fill("Garden show");
+  await page.getByLabel("Start date", { exact: true }).fill("2027-05-25");
+  await page.getByLabel("End date", { exact: true }).fill("2027-05-28");
   await page.getByRole("button", { name: "Save trip", exact: true }).click();
   await expect(main(page).getByText("Garden show").first()).toBeVisible();
   await reload(page, "/trips");
@@ -237,6 +250,7 @@ test("Events keeps an invitation", async ({ page }) => {
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel("Event name", { exact: true }).fill("Apple day");
   await dialog.getByLabel("Starts", { exact: true }).fill("2027-10-10T11:00");
+  await dialog.getByLabel(/^Anyone with the link/).check();
   await dialog.getByRole("button", { name: "Save invitation", exact: true }).click();
   await expect(main(page).getByText("Apple day").first()).toBeVisible();
   await reload(page, "/events");
@@ -303,8 +317,7 @@ test("Publish makes a site that anyone can read", async ({ page, browser }) => {
   await button(page, "Create site").click();
   const create = page.getByRole("dialog");
   await create.getByLabel("Site name", { exact: true }).fill("Plot notes");
-  await create.getByLabel("Description", { exact: true }).fill("From the allotment.");
-  await create.getByLabel("Author name", { exact: true }).fill("Robin");
+  await create.getByLabel("Tagline", { exact: true }).fill("From the allotment.");
   await create.getByRole("button", { name: "Create site", exact: true }).click();
   await page.getByRole("button", { name: "New post", exact: true }).click();
   await page.getByLabel("Title", { exact: true }).fill("Mulch");

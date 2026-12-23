@@ -600,7 +600,7 @@ export function SlidesWorkspace() {
             From Markdown
           </Button>
           <p className="sld-muted">
-            {decks.length} presentations
+            {decks.length} {decks.length === 1 ? "presentation" : "presentations"}
             {session.mode === "demo" ? " · Fictional demo" : " · In your pod"}
           </p>
         </div>
@@ -616,7 +616,7 @@ export function SlidesWorkspace() {
               : pending
                 ? "Saving presentation…"
                 : "All changes saved"}
-          {(error || (pending && connection === "online")) && (
+          {(error || (pending > 0 && connection === "online")) && (
             <Button
               size="sm"
               variant="ghost"

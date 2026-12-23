@@ -21,7 +21,8 @@ export function folderKey(iri: string): string {
     !segment.endsWith(".ttl")
   )
     throw new TypeError("Invalid folder");
-  const slug = segment.slice(0, -4);
+  // Mail written before the colon was encoded keeps its literal one.
+  const slug = segment.slice(0, -4).replace(/^system%3A/i, "system:");
   if (slug.startsWith("system:") && SYSTEM_KEYS.some((key) => slug === `system:${key}`))
     return slug.slice(7);
   if (!/^[\w~.!'()*-]+$/.test(slug) || slug === "." || slug === "..")
@@ -29,8 +30,9 @@ export function folderKey(iri: string): string {
   return `label:${encodeURIComponent(slug)}`;
 }
 export function folderIriFromKey(root: string, key: string): string {
+  // Encoded: Community Solid Server answers 401 to a proof for a path with a literal colon.
   if (SYSTEM_KEYS.some((id) => id === key))
-    return new URL(`folders/system:${key}.ttl#it`, root).href;
+    return new URL(`folders/system%3A${key}.ttl#it`, root).href;
   if (!key.startsWith("label:")) throw new TypeError("Invalid folder key");
   const slug = decodeURIComponent(key.slice(6));
   const iri = new URL(`folders/${slug}.ttl#it`, root).href;

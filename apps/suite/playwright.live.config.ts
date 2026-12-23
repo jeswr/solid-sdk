@@ -1,10 +1,10 @@
 // AUTHORED-BY Claude Opus 5.6
 // The suite's production build against a real Solid server, over HTTPS (e2e/live/stack.mjs):
-//   pnpm build:live && pnpm test:live
+//   pnpm build:live && pnpm test:e2e:live
 // SUITE_LIVE_REUSE=1 uses a stack already running (node e2e/live/stack.mjs), to iterate on a test.
 import { defineConfig } from "@playwright/test";
-import base from "./playwright.config";
 import { BROWSER_ARGS, LIVE_PORT, SUITE_ORIGIN } from "./e2e/live/origins";
+import base from "./playwright.config";
 
 export default defineConfig({
   ...base,
@@ -13,11 +13,13 @@ export default defineConfig({
   outputDir: "../../artifacts/playwright/live",
   // Each worker is a different person with their own pod, so files never share data.
   workers: 3,
-  timeout: 90_000,
-  expect: { ...base.expect, timeout: 20_000 },
+  timeout: 60_000,
+  expect: { ...base.expect, timeout: 10_000 },
   projects: [{ name: "desktop", use: { viewport: { width: 1280, height: 900 } } }],
   use: {
     ...base.use,
+    actionTimeout: 10_000,
+    screenshot: "only-on-failure",
     baseURL: SUITE_ORIGIN,
     ignoreHTTPSErrors: true,
     launchOptions: { ...base.use?.launchOptions, args: BROWSER_ARGS },
