@@ -68,7 +68,9 @@ interface WalkSink {
   isCurrent?(entry: Entry): boolean;
   container(url: string, entries: readonly Entry[], complete: boolean): void | Promise<void>;
   resource(entry: Entry, dataset: DatasetCore): void | Promise<void>;
-  /** An RDF document that was not read: too large, refused, broken or over the limit. */
+  /** A document whose listing gave no type, and which turned out not to be RDF. */
+  file?(entry: Entry): void;
+  /** A document that was not read: too large, refused, broken or over the limit. */
   unread?(entry: Entry): void;
 }
 interface WalkOptions {
@@ -112,6 +114,11 @@ async function walkPod(
     requests++;
     return true;
   };
+  /** Not searched this time, so the answer is not complete. */
+  const skipped = (entry: Entry) => {
+    partial = true;
+    if (entry.kind !== "container") sink.unread?.(entry);
+  };
   const next = (count: number): QueueItem[] => {
     const group: QueueItem[] = [];
     while (group.length < count && queues.size)
@@ -136,13 +143,13 @@ async function walkPod(
     queued++;
   };
   /** Read one item; the result puts it in the index, in queue order. */
-  const read = async (item: QueueItem): Promise<(() => void | Promise<void>) | undefined> => {
+  const read = async (item: QueueItem): Promise<() => void | Promise<void>> => {
     if (item.kind !== "container") {
       if (!item.contentType) {
         if (!spend()) throw new Error("Search request budget reached");
         const metadata = await storage.head(item.url, { signal });
         signal.throwIfAborted();
-        if (!rdfContentType.test(metadata.contentType ?? "")) return undefined;
+        if (!rdfContentType.test(metadata.contentType ?? "")) return () => sink.file?.(item);
       }
       if (!spend()) throw new Error("Search request budget reached");
       const { dataset } = await fetchRdf(item.url, { fetch, signal, maxBytes: MAX_BYTES });
@@ -187,11 +194,9 @@ async function walkPod(
           continue;
         seen.add(entry.url);
         if (!folder && sink.isCurrent?.(entry)) continue;
-        if (!folder && (entry.size ?? 0) > MAX_BYTES) sink.unread?.(entry);
-        else if (item.depth >= maxDepth || queued >= maxRequests) {
-          partial = true;
-          if (!folder) sink.unread?.(entry);
-        } else enqueue(entry, item.depth + 1);
+        const large = !folder && (entry.size ?? 0) > MAX_BYTES;
+        if (large || item.depth >= maxDepth || queued >= maxRequests) skipped(entry);
+        else enqueue(entry, item.depth + 1);
       }
     };
   };
@@ -206,19 +211,15 @@ async function walkPod(
       // An unreadable/oversized subtree does not hide other saved copies.
       try {
         if (result.status === "rejected") throw result.reason;
-        await result.value?.();
+        await result.value();
       } catch (error) {
         signal.throwIfAborted();
         if (item === root) throw error;
-        if (item.kind === "container") partial = true;
-        else sink.unread?.(item);
+        skipped(item);
       }
     }
   }
-  for (const item of [...queues.values()].flat()) {
-    partial = true;
-    if (item.kind !== "container") sink.unread?.(item);
-  }
+  for (const item of [...queues.values()].flat()) skipped(item);
   return { partial };
 }
 
@@ -292,7 +293,8 @@ export function createPodSearchSource(
     isCurrent: (entry) => index.isCurrent(entry),
     container: (url, entries, complete) => index.list(url, entries, complete),
     resource: (entry, dataset) => index.describe(entry, dataset),
-    unread: (entry) => index.name(entry),
+    file: (entry) => index.name(entry),
+    unread: (entry) => index.unread(entry),
   };
   let discovered: Promise<StorageClient | undefined> | undefined;
   const storage = () => {
@@ -313,7 +315,8 @@ export function createPodSearchSource(
   let broken = false;
   const changes = new Set<string>();
 
-  const reread = async (pod: StorageClient, url: string): Promise<void> => {
+  /** False when it has to be tried again; until then the old entry stays. */
+  const reread = async (pod: StorageClient, url: string): Promise<boolean> => {
     try {
       const found = await pod.head(url, { signal });
       const entry: Entry = {
@@ -325,19 +328,23 @@ export function createPodSearchSource(
         types: [],
       };
       index.add(url);
-      if (
-        entry.kind === "container" ||
-        !rdfContentType.test(entry.contentType ?? "") ||
-        (entry.size ?? 0) > MAX_BYTES
-      )
-        return index.name(entry);
+      if (entry.kind === "container" || !rdfContentType.test(entry.contentType ?? "")) {
+        index.name(entry);
+        return true;
+      }
+      if ((entry.size ?? 0) > MAX_BYTES) {
+        index.unread(entry);
+        partial = true;
+        return true;
+      }
       const { dataset } = await fetchRdf(url, { fetch, signal, maxBytes: MAX_BYTES });
       index.describe(entry, dataset);
+      return true;
     } catch (error) {
       signal.throwIfAborted();
-      if (error instanceof StorageError && (error.status === 404 || error.status === 410))
-        index.remove(url);
-      // Anything else keeps the old entry until the pod is next checked.
+      const gone = error instanceof StorageError && (error.status === 404 || error.status === 410);
+      if (gone) index.remove(url);
+      return gone;
     }
   };
   const update = async (pod: StorageClient): Promise<void> => {
@@ -348,10 +355,13 @@ export function createPodSearchSource(
       ({ partial } = await walkPod(pod, sink, fetch, signal, SEARCH_WALK));
       builtAt = started;
     }
+    // Those that could not be read wait for the next search; new ones may arrive meanwhile.
+    const failed: string[] = [];
     for (const url of changes) {
       changes.delete(url);
-      await reread(pod, url);
+      if (!(await reread(pod, url))) failed.push(url);
     }
+    for (const url of failed) changes.add(url);
   };
 
   return {
@@ -395,7 +405,7 @@ export function createPodSearchSource(
         ...podSearchResponse({ source: "local", results: index.search(query) }, scope, account),
         ...(updating ? { indexing: true } : {}),
         // A pod that could not be reached leaves the index as it was, which may be empty.
-        ...(partial || failed ? { partial: true } : {}),
+        ...(partial || failed || changes.size ? { partial: true } : {}),
       };
     },
     changed(url) {

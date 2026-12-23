@@ -98,6 +98,7 @@ describe("the pod index", () => {
       "drive/.acl",
       "drive/a.csv.acl",
       "settings/prefs.ttl",
+      "groups/team.ttl",
       "mail/a/messages/1.ttl",
       "photos/originals/a.jpg",
     ])
@@ -172,5 +173,49 @@ describe("the pod index", () => {
     expect(index.search("seedl")).toMatchObject([
       { title: "Garden", snippet: "Water the seedlings on Friday", parent: `${root}notes/` },
     ]);
+  });
+
+  it("keeps an unread document's old entry, or its name, and has it read again", () => {
+    const index = new PodIndex(root);
+    const modified = new Date(1000);
+    const file = entry("drive/tulips.ttl", { modified });
+    index.unread(file);
+    expect(titles(index, "tulips")).toEqual(["tulips.ttl"]);
+    expect(index.isCurrent(file)).toBe(false);
+    index.describe(file, facts([`${file.url}#it`, `${NS.DCT}title`, "Tulips"]));
+    expect(index.isCurrent(file)).toBe(true);
+    index.unread(file);
+    expect(titles(index, "tulips")).toEqual(["Tulips"]);
+    expect(index.isCurrent(file)).toBe(false);
+  });
+
+  it("has a document listed without a type read, and lists it by name until then", () => {
+    const index = new PodIndex(root);
+    const file = entry("drive/plan", { modified: new Date(1000) });
+    index.list(`${root}drive/`, [file], true);
+    expect(titles(index, "plan")).toEqual(["plan"]);
+    expect(index.isCurrent(file)).toBe(false);
+    index.name(file);
+    index.list(`${root}drive/`, [file], true);
+    expect(index.isCurrent(file)).toBe(true);
+  });
+
+  it("dates mail by the conversation, never by when its file was written", () => {
+    const index = new PodIndex(root);
+    const modified = new Date("2026-12-23T09:00:00Z");
+    const [undated, dated] = ["a", "b"].map((id) =>
+      entry(`mail/me/threads/${id}.ttl`, { modified }),
+    ) as [Entry, Entry];
+    index.describe(undated, facts([`${undated.url}#it`, `${NS.DCT}title`, "Harbour map"]));
+    index.describe(
+      dated,
+      facts(
+        [`${dated.url}#it`, `${NS.DCT}title`, "Garden plan"],
+        [`${dated.url}#it`, `${NS.DCT}modified`, "2026-11-10T09:00:00Z"],
+      ),
+    );
+    expect(index.search("harbour")[0]?.modified).toBeUndefined();
+    expect(index.search("garden")[0]?.modified).toEqual(new Date("2026-11-10T09:00:00Z"));
+    expect(index.isCurrent(undated)).toBe(true);
   });
 });

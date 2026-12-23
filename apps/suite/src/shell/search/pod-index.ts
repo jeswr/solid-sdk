@@ -40,12 +40,13 @@ const MAX_ITEMS = 100;
 
 /**
  * Folders that hold an app's working data rather than something a person would look for: they are
- * neither read nor listed, which also leaves the requests for the rest.
+ * neither read nor listed, which also leaves the requests for the rest. Groups are kept in files
+ * too, but only Settings can show one.
  */
 const WORKING_DATA = [
   /(?:^|\/)\./u,
   /\.(?:acl|acr|meta)$/u,
-  /^(?:agent|apps|inbox|integrations|profile|settings)\//u,
+  /^(?:agent|apps|groups|inbox|integrations|profile|settings)\//u,
   /^private\/pkg\//u,
   /^chat\/rooms\/[^/]+\/members\//u,
   /^(?:pod-)?docs\/[^/]+\//u,
@@ -58,6 +59,8 @@ const WORKING_DATA = [
 ];
 /** In these apps' folders people browse real files; in the others the names are the app's own. */
 const FILE_APPS = new Set<string>(["drive", "music", "photos"]);
+/** Written when mail is imported, so the file's own date says nothing about the message. */
+const MAIL = /^mail\//u;
 const APP_FOLDERS = new Set<string>(suiteApps.map((app) => app.slug));
 
 interface Item {
@@ -132,7 +135,10 @@ export class PodIndex {
   readonly #root: string;
   readonly #text = new SearchIndex();
   readonly #items = new Map<string, IndexedItem>();
-  /** Each document or folder with an entry: what it put in the index and when it had changed. */
+  /**
+   * Each document or folder with an entry: what it put in the index and when it had changed. One
+   * without a date still has to be read.
+   */
   readonly #documents = new Map<string, { ids: string[]; modified: number | undefined }>();
   readonly #children = new Map<string, Set<string>>();
 
@@ -161,9 +167,18 @@ export class PodIndex {
     for (const entry of entries) {
       this.#child(container, entry.url);
       // A document is listed by what it describes, and by its name only when that is unknown.
-      if (entry.kind === "container" || !rdfContentType.test(entry.contentType ?? ""))
-        if (!this.isCurrent(entry)) this.name(entry);
+      if (this.isCurrent(entry)) continue;
+      if (entry.kind === "container") this.name(entry);
+      else if (entry.contentType === null) this.unread(entry);
+      else if (!rdfContentType.test(entry.contentType)) this.name(entry);
     }
+  }
+
+  /** Something that could not be read: keep what was known, or its name, until it can be. */
+  unread(entry: Entry): void {
+    if (!this.#documents.has(entry.url)) this.name(entry);
+    const known = this.#documents.get(entry.url);
+    if (known) known.modified = undefined;
   }
 
   /** List an entry by its file name. */
@@ -241,7 +256,8 @@ export class PodIndex {
       modified: entry.modified?.getTime(),
     });
     for (const [id, item] of items) {
-      const modified = item.modified ?? entry.modified;
+      const file = MAIL.test(entry.url.slice(this.#root.length)) ? null : entry.modified;
+      const modified = item.modified ?? file;
       this.#text.add({ id, title: item.title.toWellFormed(), body: item.body.toWellFormed() });
       this.#items.set(id, {
         ...item,

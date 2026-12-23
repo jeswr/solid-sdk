@@ -145,6 +145,70 @@ it("says so when the storage holds more than it may read, and reaches every app"
   expect((await search("699.ttl")).titles.length).toBeGreaterThan(0);
 }, 60_000);
 
+/** Moves the clock past the time after which a search checks the storage again. */
+function later() {
+  const now = Date.now();
+  vi.spyOn(Date, "now").mockReturnValue(now + SEARCH_MAX_AGE_MS + 5000);
+}
+
+it("works through a large storage over several checks, saying so until it is done", async () => {
+  await Promise.all(Array.from({ length: 700 }, (_, i) => put(`notes/${i}.ttl`, `Row ${i}`)));
+  const first = await search("row");
+  expect(first.partial).toBe(true);
+  expect(first.titles.length).toBeLessThan(700);
+  later();
+  request.mockClear();
+  const second = await search("row");
+  expect(second.partial).toBeUndefined();
+  expect(second.titles).toHaveLength(700);
+  // Only what was left out before.
+  expect(request.mock.calls.length).toBeLessThan(150);
+}, 60_000);
+
+it("tries a document again after a failure, and says the answer is partial until then", async () => {
+  await put("notes/a.ttl", "Tulips");
+  await put("notes/b.ttl", "Tulip bulbs");
+  const refuse = (path: string) =>
+    request.mockImplementation(async (input, init) =>
+      String(input).endsWith(path) ? new Response(null, { status: 503 }) : pod.fetch(input, init),
+    );
+  refuse("a.ttl");
+  expect(await search("tulip")).toMatchObject({ titles: ["Tulip bulbs"], partial: true });
+  request.mockImplementation((input, init) => pod.fetch(input, init));
+  later();
+  const found = await search("tulip");
+  expect(found.titles.sort()).toEqual(["Tulip bulbs", "Tulips"]);
+  expect(found.partial).toBeUndefined();
+  // A later failure keeps what was known.
+  await put("notes/b.ttl", "Tulip and crocus bulbs");
+  refuse("b.ttl");
+  later();
+  const kept = await search("tulip");
+  expect(kept.titles.sort()).toEqual(["Tulip bulbs", "Tulips"]);
+  expect(kept.partial).toBe(true);
+});
+
+it("looks again at a change that could not be read, without waiting for the next check", async () => {
+  await search("tulips");
+  await put("notes/a.ttl", "Tulips");
+  request.mockResolvedValueOnce(new Response(null, { status: 503 }));
+  source.changed(`${root}notes/a.ttl`);
+  expect(await search("tulips")).toMatchObject({ titles: [], partial: true });
+  const found = await search("tulips");
+  expect(found.titles).toEqual(["Tulips"]);
+  expect(found.partial).toBeUndefined();
+});
+
+it("says a document too large to read was not searched", async () => {
+  await put("notes/a.ttl", "Tulips");
+  await search("tulips");
+  await put("notes/a.ttl", `Tulips ${"x".repeat(300_000)}`);
+  source.changed(`${root}notes/a.ttl`);
+  expect(await search("tulips")).toMatchObject({ titles: ["Tulips"], partial: true });
+  later();
+  expect(await search("tulips")).toMatchObject({ titles: ["Tulips"], partial: true });
+});
+
 it("answers at once with what it has while the storage is slow", async () => {
   await put("notes/a.ttl", "Tulips");
   await put("tasks/b.ttl", "Tulip bulbs");
