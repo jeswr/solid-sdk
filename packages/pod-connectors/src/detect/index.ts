@@ -14,10 +14,11 @@ import { isConversationsFile } from "../chatgpt/file-adapter.js";
 import { archiveFiles, baseName, leadingBytes, leadingEntryBytes } from "../core/archive-member.js";
 import type { ImportFile } from "../core/file-import.js";
 import { InflationBudget, type ZipEntry } from "../google-takeout/zip-reader.js";
-import { isRedditExportFile } from "../reddit/file-adapter.js";
+import { isOtherRedditFile, isRedditExportFile } from "../reddit/file-adapter.js";
 import { isSpotifyHistoryFile } from "../spotify/file-adapter.js";
 import { isActivitiesCsv } from "../strava/file-adapter.js";
 import {
+  type Guess,
   type OtherApp,
   recogniseBytes,
   type Shape,
@@ -25,7 +26,7 @@ import {
   type UnknownReason,
 } from "./shapes.js";
 
-export { type OtherApp, SNIFF_BYTES, type UnknownReason } from "./shapes.js";
+export { type Guess, type OtherApp, SNIFF_BYTES, type UnknownReason } from "./shapes.js";
 
 /** Archive entries whose first bytes are looked at. */
 export const MAX_SNIFFED_ENTRIES = 24;
@@ -37,6 +38,17 @@ export interface ExportMatch {
   readonly adapterId: string;
   /** The entry of a dropped ZIP to open with `openArchiveMember`; absent for the file itself. */
   readonly member?: string;
+  /**
+   * Every file of this service in a dropped ZIP, when there is more than one, `member` first.
+   * A host imports them all, or tells the person which ones it leaves out.
+   */
+  readonly members?: readonly string[];
+  /** Files in the ZIP with the same plain columns that nothing ties to this service. */
+  readonly unsure?: readonly string[];
+  /** Files in the ZIP that were not looked at, because there are too many. */
+  readonly unchecked?: number;
+  /** Only the columns fit, and another list could have them: ask before importing. */
+  readonly guess?: Guess;
   /** Bank statements only: a layout the contents imply but the parser needs to be told. */
   readonly csvFormat?: "hsbc-uk";
 }
@@ -58,10 +70,23 @@ export async function detectExport(
   const bytes = await leadingBytes(file, SNIFF_BYTES);
   signal?.throwIfAborted();
   const shape = recogniseBytes(bytes, bytes.length >= file.size);
-  return "zip" in shape ? detectArchive(file, signal) : single(shape);
+  return "zip" in shape ? detectArchive(file, signal) : single(settle(shape, file.name));
 }
 
-function single(shape: Exclude<Shape, { zip: true }>): ExportDetection {
+/** A name a service gives its own files. It never identifies a file, it only settles a guess. */
+const OWN_NAME: Readonly<Record<Guess, (name: string) => boolean>> = {
+  "title-and-date": (name) => /^NetflixViewingHistory/i.test(baseName(name)),
+  "saved-links": (name) => /^saved_(?:posts|comments)\b/i.test(baseName(name)),
+  "community-list": (name) => /^subscribed_subreddits\b/i.test(baseName(name)),
+};
+type Found = Exclude<Shape, { zip: true }>;
+function settle(shape: Found, name: string): Found {
+  if (!("adapterId" in shape) || !shape.guess) return shape;
+  if (shape.adapterId === "reddit" && isOtherRedditFile(name)) return { reason: "unrecognised" };
+  return OWN_NAME[shape.guess](name) ? { adapterId: shape.adapterId } : shape;
+}
+
+function single(shape: Found): ExportDetection {
   if ("adapterId" in shape) return { kind: "recognised", match: shape };
   if ("app" in shape) return { kind: "elsewhere", app: shape.app };
   return { kind: "unknown", reason: shape.reason };
@@ -118,24 +143,41 @@ async function detectArchive(file: ImportFile, signal?: AbortSignal): Promise<Ex
       return { kind: "recognised", match: { adapterId } };
   }
 
-  const candidates = usable
-    .filter(({ name }) => READABLE.test(name))
+  const readable = usable.filter(({ name }) => READABLE.test(name));
+  const candidates = readable
     .sort(
       (a, b) =>
         Number(LIKELY.test(b.name)) - Number(LIKELY.test(a.name)) ||
         a.name.split("/").length - b.name.split("/").length ||
-        a.name.localeCompare(b.name, "en"),
+        a.name.localeCompare(b.name, "en", { numeric: true }),
     )
     .slice(0, MAX_SNIFFED_ENTRIES);
-  const matches = new Map<string, ExportMatch>();
+  const found = new Map<string, { name: string; shape: Extract<Shape, { adapterId: string }> }[]>();
   let elsewhere: OtherApp | undefined;
   for (const entry of candidates) {
-    const shape = await look(entry);
-    if (!shape || "zip" in shape || "reason" in shape) continue;
+    const { name } = entry;
+    const seen = await look(entry);
+    if (!seen || "zip" in seen) continue;
+    const shape = settle(seen, name);
     if ("app" in shape) elsewhere ??= shape.app;
     // A route inside a ZIP is read with the others, from the whole archive.
-    else if (shape.adapterId !== "activity-files" && !matches.has(shape.adapterId))
-      matches.set(shape.adapterId, { ...shape, member: entry.name });
+    else if ("adapterId" in shape && shape.adapterId !== "activity-files")
+      found.set(shape.adapterId, [...(found.get(shape.adapterId) ?? []), { name, shape }]);
+  }
+  const unchecked = readable.length - candidates.length;
+  const matches = new Map<string, ExportMatch>();
+  for (const [adapterId, files] of found) {
+    const certain = files.filter(({ shape }) => !shape.guess);
+    const chosen = certain.length ? certain : files;
+    const unsure = files.filter((one) => !chosen.includes(one)).map(({ name }) => name);
+    const [first] = chosen as [(typeof files)[number]];
+    matches.set(adapterId, {
+      ...first.shape,
+      member: first.name,
+      ...(chosen.length > 1 && { members: chosen.map(({ name }) => name) }),
+      ...(unsure.length && { unsure }),
+      ...(unchecked && { unchecked }),
+    });
   }
   if (usable.some(({ name }) => ACTIVITY.test(baseName(name))))
     matches.set("activity-files", { adapterId: "activity-files" });

@@ -130,7 +130,13 @@ describe("removing sample data", () => {
     await expect(run()).rejects.toBeInstanceOf(SampleRefusedError);
     expect(pod.get(FILE)).toBeDefined();
     const abort = new AbortController();
-    const stopping = { ...writer, read: async () => (abort.abort(new Error("stop")), undefined) };
+    const stopping = {
+      ...writer,
+      read: async () => {
+        abort.abort(new Error("stop"));
+        return undefined;
+      },
+    };
     await expect(
       runImport({
         ...{ adapter, podWriter: stopping, mode: "demo", refuseRealData: true },

@@ -34,7 +34,10 @@ const COMMUNITIES_SLUG = "social/communities.ttl";
 /** The files read from an export ZIP. */
 const FILES = new Set(["saved_posts.csv", "saved_comments.csv", "subscribed_subreddits.csv"]);
 /** Other files of the export with the same `id,permalink` columns, which are not saved items. */
-const NOT_SAVED = /^(?:hidden_posts|post_votes|comment_votes|posts|comments)\b/i;
+const NOT_SAVED =
+  /^(?:hidden_posts|post_votes|comment_votes|posts|comments|moderated_subreddits|approved_submitter_subreddits)\b/i;
+/** Reddit's own names for files with the same columns that list something else. */
+export const isOtherRedditFile = (name: string): boolean => NOT_SAVED.test(baseName(name));
 
 export const isRedditExportFile = (name: string): boolean =>
   /^(?:[^/]+\/)?[^/]+$/.test(name) && FILES.has(baseName(name));
@@ -128,7 +131,7 @@ export const redditFileAdapter: FileImportAdapter = {
 
 async function redditFiles(file: ImportFile): Promise<ImportFile[]> {
   if (!isZipSignature(await leadingBytes(file, 4))) {
-    if (NOT_SAVED.test(baseName(file.name)))
+    if (isOtherRedditFile(file.name))
       throw new Error("That Reddit file lists votes or other activity, not what you saved.");
     return [file];
   }

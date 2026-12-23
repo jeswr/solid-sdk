@@ -7,6 +7,8 @@ import {
   GOODREADS_CSV,
   NETFLIX_CSV,
   PLAIN_SAMPLES,
+  REDDIT_SAVED_POSTS,
+  REDDIT_SUBSCRIBED,
   STRAVA_CSV,
   zipOf,
 } from "../../test/export-samples.js";
@@ -28,6 +30,13 @@ import { jsonPaths, recogniseBytes } from "./shapes.js";
 const file = (name: string, content: string | Uint8Array) => streamedBytesFile(name, content, 4096);
 const detect = (content: string | Uint8Array, name = "download") =>
   detectExport(file(name, content));
+/** What these samples are when nothing but their columns speaks for them. */
+const GUESSES: Readonly<Record<string, string>> = {
+  "NetflixViewingHistory.csv": "title-and-date",
+  "saved_posts.csv": "saved-links",
+  "subscribed_subreddits.csv": "community-list",
+};
+const netflixGuess = { adapterId: "netflix", guess: "title-and-date" };
 const adapterOf = (found: ExportDetection) =>
   found.kind === "recognised" ? found.match.adapterId : found.kind;
 
@@ -51,9 +60,15 @@ describe("recognising a dropped export", () => {
   // The dropped name says nothing: people rename files, and phones invent names.
   it.each(PLAIN_SAMPLES)("recognises $label by its contents and can import it", async (sample) => {
     const found = await detect(sample.content, "untitled");
-    expect(found).toEqual({ kind: "recognised", match: { adapterId: sample.adapterId } });
+    const guess = GUESSES[sample.name];
+    expect(found).toEqual({
+      kind: "recognised",
+      match: { adapterId: sample.adapterId, ...(guess && { guess }) },
+    });
     const named = file(sample.name, sample.content);
-    const { report } = await importDetected(named, await detectExport(named));
+    const own = await detectExport(named);
+    expect(own).toEqual({ kind: "recognised", match: { adapterId: sample.adapterId } });
+    const { report } = await importDetected(named, own);
     expect(report.written.length).toBeGreaterThan(0);
   });
 
@@ -165,7 +180,7 @@ describe("recognising a dropped export", () => {
     expect(found).toEqual({
       kind: "choose",
       matches: [
-        { adapterId: "netflix", member: "again.csv" },
+        { ...netflixGuess, member: "again.csv", members: ["again.csv", "netflix.csv"] },
         { adapterId: "goodreads", member: "books.csv" },
       ],
     });
@@ -174,7 +189,7 @@ describe("recognising a dropped export", () => {
       await detect(zipOf({ "a.csv": NETFLIX_CSV, "b.gpx": "<gpx/>", "c.xml": "<gpx />" })),
     ).toEqual({
       kind: "choose",
-      matches: [{ adapterId: "netflix", member: "a.csv" }, { adapterId: "activity-files" }],
+      matches: [{ ...netflixGuess, member: "a.csv" }, { adapterId: "activity-files" }],
     });
   });
 
@@ -184,8 +199,65 @@ describe("recognising a dropped export", () => {
     files["zz/deep/NetflixViewingHistory.csv"] = NETFLIX_CSV;
     expect(await detect(zipOf(files))).toEqual({
       kind: "recognised",
-      match: { adapterId: "netflix", member: "zz/deep/NetflixViewingHistory.csv" },
+      // The person hears that some files were not looked at.
+      match: { adapterId: "netflix", member: "zz/deep/NetflixViewingHistory.csv", unchecked: 37 },
     });
+  });
+
+  it("names every file of one service, in number order", async () => {
+    const statement = "Date,Description,Amount\n2026-01-13,Tea,-1.00\n";
+    expect(
+      await detect(
+        zipOf({ "s/10.csv": statement, "s/2.csv": statement, "s/readme.txt": "Your statements" }),
+      ),
+    ).toEqual({
+      kind: "recognised",
+      match: {
+        adapterId: "bank-statements",
+        member: "s/2.csv",
+        members: ["s/2.csv", "s/10.csv"],
+      },
+    });
+  });
+
+  it("adds only the files a service named, and says which look alike", async () => {
+    expect(
+      await detect(
+        zipOf({
+          "NetflixViewingHistory (1).csv": NETFLIX_CSV,
+          "seen-at-the-cinema.csv": NETFLIX_CSV,
+        }),
+      ),
+    ).toEqual({
+      kind: "recognised",
+      match: {
+        adapterId: "netflix",
+        member: "NetflixViewingHistory (1).csv",
+        unsure: ["seen-at-the-cinema.csv"],
+      },
+    });
+  });
+
+  it("does not take Reddit's hidden posts, votes or moderated communities for saves", async () => {
+    for (const [name, content] of [
+      ["hidden_posts.csv", REDDIT_SAVED_POSTS],
+      ["post_votes (1).csv", REDDIT_SAVED_POSTS],
+      ["moderated_subreddits.csv", REDDIT_SUBSCRIBED],
+      ["approved_submitter_subreddits.csv", REDDIT_SUBSCRIBED],
+    ] as const)
+      expect(await detect(content, name), name).toEqual({
+        kind: "unknown",
+        reason: "unrecognised",
+      });
+  });
+
+  it("recognises a bank's file with another separator or a preamble", async () => {
+    for (const text of [
+      "Buchungstag;Verwendungszweck;Betrag\n13.01.2026;Tee;-1,00\n",
+      "Date\tDetails\tAmount\n2026-01-13\tTea\t-1.00\n",
+      "Account: Joint\nFrom 1 January\n\nDate,Details,Amount\n2026-01-13,Tea,-1.00\n",
+    ])
+      expect(adapterOf(await detect(text)), text).toBe("bank-statements");
   });
 
   it("looks inside a nested ZIP no further", async () => {
@@ -257,7 +329,7 @@ describe("the bounds of recognition", () => {
     zip.fill(0xff, 35, 60);
     expect(await detect(zip)).toEqual({
       kind: "recognised",
-      match: { adapterId: "netflix", member: "b.csv" },
+      match: { ...netflixGuess, member: "b.csv" },
     });
   });
 
@@ -281,7 +353,7 @@ describe("the bounds of recognition", () => {
 
   it("does not take a header cut off by the prefix for a whole one", () => {
     const bytes = strToU8("Title,Date");
-    expect(recogniseBytes(bytes, true)).toEqual({ adapterId: "netflix" });
+    expect(recogniseBytes(bytes, true)).toEqual(netflixGuess);
     expect(recogniseBytes(bytes, false)).toEqual({ reason: "unrecognised" });
     expect(recogniseBytes(strToU8("   "), false)).toEqual({ reason: "unrecognised" });
   });

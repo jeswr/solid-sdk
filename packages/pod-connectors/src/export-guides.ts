@@ -80,7 +80,7 @@ export const EXPORT_GUIDES: Readonly<Record<string, ExportGuide>> = {
     requestUrl: "https://www.netflix.com/viewingactivity",
     wait: "The file downloads straight away.",
     chooseFile: "Choose the CSV file that Netflix downloads.",
-    note: "Each profile has its own file. Adding another profile’s file replaces the one before it.",
+    note: "Each profile has its own file. You can add several, and they are listed together.",
     source: official("https://help.netflix.com/en/node/101917"),
   },
   "amazon-orders": {
@@ -94,7 +94,7 @@ export const EXPORT_GUIDES: Readonly<Record<string, ExportGuide>> = {
     requestUrl: "https://www.amazon.com/hz/privacy-central/data-requests/preview.html",
     wait: "Amazon prepares the files and emails you. This often takes a few days.",
     chooseFile: "Choose the ZIP that holds your orders, or the order history CSV inside it.",
-    note: "If you shop on another Amazon site, sign in there and look for the same request in your account.",
+    note: "If you shop on another Amazon site, sign in there and look for the same request in your account. You can add both files.",
     source: official(
       "https://www.amazon.com/gp/help/customer/display.html?nodeId=TP1zlemejtTn6pwYKS",
     ),
@@ -134,7 +134,7 @@ export const EXPORT_GUIDES: Readonly<Record<string, ExportGuide>> = {
     ],
     wait: "WhatsApp makes the file straight away.",
     chooseFile: "Choose the text file, or the ZIP if WhatsApp gives you one.",
-    note: "One chat is kept at a time. Adding another chat replaces the one before it.",
+    note: "Each file holds one chat. You can add several, and a newer file of the same chat adds only what is new. Keep the name WhatsApp gives the file, because it names the chat.",
     source: official("https://faq.whatsapp.com/1180414079177245"),
   },
   goodreads: {
@@ -326,7 +326,7 @@ export const EXPORT_GUIDES: Readonly<Record<string, ExportGuide>> = {
     requestUrl: "https://www.strava.com/account",
     wait: "Strava says that this may take a few hours.",
     chooseFile: "Choose the ZIP as it is. You do not need to unzip it.",
-    note: "The date, time, distance and type of each activity are added. For routes, add the GPX, FIT or TCX files on their own.",
+    note: "The date, time, distance and type of each activity are added, not the route. Adding the same activity as a GPX, FIT or TCX file as well would count it twice.",
     source: official("https://support.strava.com/hc/en-us/articles/216918437"),
   },
   reddit: {

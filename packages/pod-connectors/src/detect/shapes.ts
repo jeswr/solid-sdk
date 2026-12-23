@@ -4,6 +4,7 @@
  * out. A guess is only ever a suggestion for the person to confirm; the adapter still checks
  * the whole file. File names are not looked at here.
  */
+import { isPlainCsv } from "../bank-statements/plain-csv.js";
 import { bankDate, normaliseAmount } from "../bank-statements/values.js";
 import { isZipSignature } from "../core/archive-member.js";
 import { MAX_CSV_COLUMNS, parseCsvRows } from "../core/csv.js";
@@ -23,8 +24,14 @@ export type UnknownReason =
   | "document"
   | "unrecognised";
 
+/**
+ * Columns so plain that another kind of list could have them too: a title and a date (Netflix),
+ * an id and a link (Reddit's saves, hides or votes), one column of community names (Reddit).
+ */
+export type Guess = "title-and-date" | "saved-links" | "community-list";
+
 export type Shape =
-  | { readonly adapterId: string; readonly csvFormat?: "hsbc-uk" }
+  | { readonly adapterId: string; readonly csvFormat?: "hsbc-uk"; readonly guess?: Guess }
   | { readonly app: OtherApp }
   | { readonly reason: UnknownReason }
   | { readonly zip: true };
@@ -149,7 +156,7 @@ function firstRecord(text: string, complete: boolean): string | undefined {
 
 function csv(text: string, complete: boolean): Shape {
   const record = firstRecord(text, complete);
-  const cells = parseCsvRows(record ?? "", ",", MAX_CSV_COLUMNS)[0];
+  const cells = record === undefined ? undefined : parseCsvRows(record, ",", MAX_CSV_COLUMNS)[0];
   if (!cells) return { reason: "unrecognised" };
   const headers = cells.map((cell) => cell.trim().replace(/\s+/g, " ").toLowerCase());
   const has = (...names: string[]) => names.every((name) => headers.includes(name));
@@ -169,22 +176,15 @@ function csv(text: string, complete: boolean): Shape {
     any("trip or order status", "trip status", "dropoff address", "drop off address", "fare amount")
   )
     return { adapterId: "uber" };
-  if (headers.length === 2 && has("title", "date")) return { adapterId: "netflix" };
-  if (headers.length === 2 && has("id", "permalink")) return { adapterId: "reddit" };
-  if (headers.length === 1 && has("subreddit")) return { adapterId: "reddit" };
+  if (headers.length === 2 && has("title", "date"))
+    return { adapterId: "netflix", guess: "title-and-date" };
+  if (headers.length === 2 && has("id", "permalink"))
+    return { adapterId: "reddit", guess: "saved-links" };
+  if (headers.length === 1 && has("subreddit"))
+    return { adapterId: "reddit", guess: "community-list" };
   if (any("given name", "first name") && headers.some((header) => /^e-?mail/.test(header)))
     return { app: "contacts" };
-  if (
-    headers.some((header) =>
-      /^(?:transaction |posting |posted |value |started |completed )?date$/.test(header),
-    ) &&
-    headers.some((header) =>
-      /^(?:amount(?: \([a-z]{3}\))?|value|debit|credit|withdrawal|deposit|paid (?:in|out)|money (?:in|out))$/.test(
-        header,
-      ),
-    )
-  )
-    return { adapterId: "bank-statements" };
+  if (isPlainCsv(text)) return { adapterId: "bank-statements" };
   // HSBC UK statements have no header: a date, a description and an amount.
   const [date = "", , amount = ""] = cells;
   if (cells.length === 3 && bankDate(date, true) && normaliseAmount(amount))
