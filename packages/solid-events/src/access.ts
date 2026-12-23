@@ -190,8 +190,6 @@ export async function preflightAccess(
     const grants = await access.grants(target);
     requireOrganizer(grants, session.webId);
     const others = grants.filter((g) => g.agent !== session.webId);
-    if (event.publication === "draft" && others.length)
-      throw new Error("The draft is not owner-only");
     if (
       others.some(
         (g) => g.id === session.webId || g.modes.includes("write") || g.modes.includes("control"),
@@ -335,6 +333,25 @@ export async function publishAccess(
   }
 }
 
+const documentsOf = (eventUrl: string) => [eventUrl, new URL("rsvps/", eventUrl).href];
+const agentKey = (agent: AccessGrant["agent"]) => JSON.stringify(agent);
+
+/** Everyone but the organiser who has access of their own to the invitation or its replies. A
+ * draft should have none, but a publication that failed part way can leave some behind. */
+export async function othersWithAccess(
+  storage: StorageClient,
+  eventUrl: string,
+  owner: string,
+  acpDialect?: AcpDialect,
+): Promise<AccessGrant["agent"][]> {
+  const access = sharing(storage, acpDialect);
+  const grants = await Promise.all(documentsOf(eventUrl).map((url) => access.grants(url)));
+  return grants.flat().flatMap(({ agent }) => (agent === owner ? [] : [agent]));
+}
+
+/** Another tab changing the same access document makes a revocation fail; look again and retry. */
+const WITHDRAWAL_PASSES = 3;
+
 /** Take away every grant that `leaving` picks on both documents, then re-read them to confirm
  * that none is left. The organiser's own access is never picked or touched: a rule that also
  * holds anyone who stays is left alone, so the confirmation fails instead. */
@@ -348,30 +365,35 @@ async function withdraw(
   const access = sharing(storage, acpDialect);
   const acp = access.model() === "acp";
   const left = ({ agent }: AccessGrant) => agent !== owner && leaving(agent);
-  const targets = [eventUrl, new URL("rsvps/", eventUrl).href];
-  for (const url of targets) {
-    // If one document is unavailable, still withdraw access on the other.
-    const grants = await access.grants(url).catch(() => []);
-    const going = grants.filter(left);
-    const ids = new Set(grants.map(({ id }) => id));
-    const kept = new Set(grants.filter((grant) => !left(grant)).map(({ id }) => id));
-    // A string selects a rule by its id before an agent by its IRI, so an agent named like a
-    // rule could remove the organiser's. ACP policies name one agent and are revoked by id; a
-    // WAC rule can name several, and revoking by agent keeps the others in it.
-    const keys = acp
-      ? going.flatMap(({ id }) => (id && id !== owner && !kept.has(id) ? [id] : []))
-      : going.flatMap(({ agent }) => {
-          const key = typeof agent === "object" && "group" in agent ? agent.group : agent;
-          return typeof key === "string" && ids.has(key) ? [] : [key];
-        });
-    for (const key of new Map(keys.map((key) => [JSON.stringify(key), key])).values())
-      await access.revoke(url, key).catch(() => undefined);
+  const targets = documentsOf(eventUrl);
+  for (let pass = 0; pass < WITHDRAWAL_PASSES; pass++) {
+    for (const url of targets) {
+      // If one document is unavailable, still withdraw access on the other.
+      const grants = await access.grants(url).catch(() => []);
+      const going = grants.filter(left);
+      const ids = new Set(grants.map(({ id }) => id));
+      const kept = new Set(grants.filter((grant) => !left(grant)).map(({ id }) => id));
+      // A string selects a rule by its id before an agent by its IRI, so an agent named like a
+      // rule could remove the organiser's. ACP policies name one agent and are revoked by id; a
+      // WAC rule can name several, and revoking by agent keeps the others in it.
+      const keys = acp
+        ? going.flatMap(({ id }) => (id && id !== owner && !kept.has(id) ? [id] : []))
+        : going.flatMap(({ agent }) => {
+            const key = typeof agent === "object" && "group" in agent ? agent.group : agent;
+            return typeof key === "string" && ids.has(key) ? [] : [key];
+          });
+      for (const key of new Map(keys.map((key) => [JSON.stringify(key), key])).values())
+        await access.revoke(url, key).catch(() => undefined);
+    }
+    let remaining = false;
+    for (const url of targets) {
+      const grants = await access.grants(url);
+      if (acp) requireOrganizer(grants, owner);
+      if (grants.some(left)) remaining = true;
+    }
+    if (!remaining) return;
   }
-  for (const url of targets) {
-    const grants = await access.grants(url);
-    if (acp) requireOrganizer(grants, owner);
-    if (grants.some(left)) throw new Error("Couldn't confirm that access was withdrawn");
-  }
+  throw new Error("Couldn't confirm that access was withdrawn");
 }
 
 /** Leave both documents to the organiser alone: whoever an invitation was shared with, on the
@@ -403,6 +425,24 @@ export async function revokeGuests(
     (agent) => typeof agent === "string" && webIds.includes(agent),
     acpDialect,
   );
+}
+
+/** Withdraw those of `seen` who are not on the guest list of an invitation for named guests. Read
+ * who has access first and the list afterwards: someone being added is listed before being let in. */
+export async function revokeUnlisted(
+  storage: StorageClient,
+  eventUrl: string,
+  owner: string,
+  seen: readonly AccessGrant["agent"][],
+  list: readonly InviteeData[],
+  acpDialect?: AcpDialect,
+): Promise<void> {
+  const listed = new Set(list.map((guest) => guest.webId));
+  const unlisted = new Set(
+    seen.filter((agent) => typeof agent !== "string" || !listed.has(agent)).map(agentKey),
+  );
+  if (unlisted.size)
+    await withdraw(storage, eventUrl, owner, (agent) => unlisted.has(agentKey(agent)), acpDialect);
 }
 
 async function confirmParent(

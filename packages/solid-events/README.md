@@ -105,9 +105,9 @@ withdraws and confirms first, deletes the record, then withdraws once more in ca
 or `reshare` read the old list. Failures throw `InviteesError` with `operation`, `accessWithdrawn` and
 `listed`. When a removal's first withdrawal can't be confirmed, the person stays on the guest list
 (`listed: true`). When only the second can't, they are already off it (`listed: false`): removing them again
-withdraws their access without a record, and so does `unshare`. Drafts change records only, and both calls
-read the invitation again afterwards: if it was published meanwhile, a removed guest's access is withdrawn
-and a new guest's is granted. A link invitation keeps its public access: named guests there are a list, not an audience. Replies a
+withdraws their access without a record, and so do `reshare` and `unshare`. Adding to a draft changes records
+only, unless it was published meanwhile: then the new guest's access is granted. Removing withdraws access from
+a draft too, because a publication that failed part way can leave some. A link invitation keeps its public access: named guests there are a list, not an audience. Replies a
 removed guest sent are kept.
 
 `remove(invitation)` deletes a private draft or a cancelled invitation with its replies, guest list and Type
@@ -126,7 +126,8 @@ Visibility and the guest-list setting are fixed after creation. Saved drafts can
 confirmation. `unshare(invitation)` stops sharing a published invitation: judged from the stored
 invitation (`cache: "no-store"`, organiser-only, ETag must match), it revokes every grant on the invitation
 and its replies except the organiser's and confirms that none is left, then writes the invitation back as a private draft, which can be published
-again. On WAC and ACP alike that covers people who aren't on the guest list, groups, signed-in agents and the
+again. On a draft it withdraws whatever access a failed publication left; `isShared(invitation)` says whether
+there is any. On WAC and ACP alike that covers people who aren't on the guest list, groups, signed-in agents and the
 public, whoever granted it, because a draft is private. A rule that also covers the organiser is never deleted.
 The same withdrawal follows a failed publication or `reshare`. After the draft write it withdraws access once more, so a `reshare` that read the published
 state before that write cannot leave a shared draft. It throws `UnshareError` (`sharingWithdrawn`
@@ -141,7 +142,9 @@ separate guest Read grants and the organiser's access remain. Reopening replies 
 Publishing is a multi-resource operation and commits state before it widens access: the `published`
 state is written first, then the audience's grants. For a named audience, publishing and `reshare` then read
 the guest list again (`cache: "no-store"`): anyone who came off it meanwhile loses the access just given, and
-anyone new on it gets it. If that can't be done, the publication fails like any other. On failure the repository attempts to revoke
+anyone new on it gets it. Publishing or editing a draft first withdraws any access left on it, and saves nothing if that
+can't be confirmed (`UnshareError` with `drafted: true`). `reshare` first withdraws anyone who has access to an
+invitation for named guests without being on its list. If that can't be done, the publication fails like any other. On failure the repository attempts to revoke
 the grants and reads them back to confirm withdrawal. It builds the draft from the original
 PUT body and restores it conditionally using the publish response's strong ETag.
 If the response lacks one, the repository reads
@@ -158,8 +161,13 @@ fails after widening, the grants are revoked and it throws a `PublicationError` 
 invitation is left as stored). An `update()` that cancels or postpones a published invitation closes
 replies before its write and again after it, so a reshare overlapping the edit cannot leave reply Append
 open on the new status. If that edit's write then fails, replies stay closed (it fails safe) and it
-throws `RepliesClosedError`, telling the organiser that `reshare` reopens them. A failed creation may leave a recoverable private draft in the organiser's pod. It never grants a
-wider audience.
+throws `RepliesClosedError`, telling the organiser that `reshare` reopens them. Once the draft is restored, access is withdrawn again: another tab may have let a guest in while the invitation
+was published. `sharingWithdrawn` reports that last withdrawal.
+
+`create` writes the guest list before the invitation document, so a creation that fails part way shows no
+event rather than one without some of its guests. Repeating it with the same `id` starts over on what is there, or
+returns the saved draft if only the response was lost. A failed publication may leave a recoverable private
+draft in the organiser's pod.
 
 Documents are created at the location the server assigns: if a pod names a document differently from the
 requested name, it is rewritten so its subject IRI matches where it lives.
@@ -225,7 +233,8 @@ only to loaded replies. Invitation and reply writes are limited to 2 MiB and 64 
 matching their readers. Listings are capped at 2 MiB. Parser/transport safety-limit refusals return
 `listingLimited: true`, `total: null` and no replies, with a notice instead of an error state.
 Access denials and ordinary listing failures still reject. The organiser view also uses `publicEventFetch` outside demo.
-Invitation folders are isolated per read, and the app displays a notice when any fails. Queued
+Invitation folders are isolated per read: `list(onUnread)` names each folder it couldn't read, so that a caller can
+keep what it knew of it, and the app displays a notice when any fails. Queued
 organiser saves continue after React unmount; failures use the shared module-level toast.
 A module-level save-settlement signal refreshes remounted controllers for the same event base.
 Cancellation preserves owner grants, revokes only non-owner Append-only rules, and refuses mixed

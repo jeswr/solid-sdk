@@ -155,7 +155,8 @@ it("reports when it cannot confirm that sharing was withdrawn, and survives a fa
   const error = await repository.create(eventData(), [], "stuck").catch((e: unknown) => e);
   expect(error).toBeInstanceOf(PublicationError);
   expect(error).toMatchObject({ sharingWithdrawn: false, draftRestored: false });
-  expect((error as Error).message).toContain("Check its sharing settings");
+  expect((error as Error).message).toContain("some people may still be able to open it");
+  expect((error as Error).message).toContain("stop sharing it");
   expect((error as Error).message).toContain("couldn't be set back to a private draft");
   expect((error as Error).message).not.toContain("it is a private draft");
 });
@@ -164,7 +165,8 @@ it("asks to check sharing, without claiming a failed restore, when only the with
   breakAccessAt(storage, "/events/unsure/index.ttl", true);
   const error = await repository.create(eventData(), [], "unsure").catch((e: unknown) => e);
   expect(error).toMatchObject({ sharingWithdrawn: false, draftRestored: true });
-  expect((error as Error).message).toContain("Check its sharing settings");
+  expect((error as Error).message).toContain("some people may still be able to open it");
+  expect((error as Error).message).toContain("withdraw their access");
   expect((error as Error).message).not.toContain("set back");
 });
 it("tells the truth when sharing was withdrawn but the private draft could not be restored, and can share again", async () => {
@@ -297,7 +299,7 @@ it("says so when a failed reshare cannot confirm that sharing was withdrawn", as
     operation: "reshare",
   });
   expect((error as Error).message).toContain("couldn't confirm that sharing was withdrawn");
-  expect((error as Error).message).toContain("Check its sharing settings");
+  expect((error as Error).message).toContain("Try again, or stop sharing it");
   expect((error as Error).message).not.toMatch(/publish|draft/);
   expect(writes).toEqual([]);
   expect(await stateOf(storage, published.url)).toBe("published");
@@ -764,7 +766,11 @@ it("stops sharing only from the stored, published, organiser's invitation", asyn
   });
   expect(writes).toEqual([]);
   const draft = await repository.create({ ...eventData(), publication: "draft" }, [], "private");
-  await expect(repository.unshare(draft)).rejects.toThrow("isn't shared");
+  // A draft that nobody else can open is left as it is.
+  expect(await repository.isShared(draft)).toBe(false);
+  writes.length = 0;
+  expect(await repository.unshare(draft)).toEqual(draft);
+  expect(writes).toEqual([]);
 });
 it("refuses to unshare an invitation whose stored organiser is someone else", async () => {
   const { repository, storage } = harness();

@@ -92,6 +92,9 @@ const modesFor = (policy: EffectivePolicy, pick: (kind: string, webId?: string) 
 const publicModes = (policy: EffectivePolicy) =>
   modesFor(policy, (kind) => kind === "public" || kind === "authenticated");
 
+const unique = (calls: unknown[][]) => [
+  ...new Map(calls.map((call) => [JSON.stringify(call), call])).values(),
+];
 describe("sealing goes through pod-access", () => {
   it("seals a container it created and verifies it owner-only", async () => {
     const { storage, fetch, writes } = pod();
@@ -332,7 +335,8 @@ describe("revokeAccess", () => {
       { agent: CLEO, id: "#safe", modes: ["read"] },
     ]);
     await expect(revokeAccess(storage, eventUrl, OWNER, "css")).rejects.toThrow("confirm");
-    expect(access.revoke.mock.calls).toEqual([
+    // It looks again before giving up, and still never tries an ambiguous one.
+    expect(unique(access.revoke.mock.calls)).toEqual([
       [eventUrl, "#safe"],
       [replies, "#safe"],
     ]);
@@ -352,7 +356,7 @@ describe("revokeAccess", () => {
     await expect(revokeGuests(storage, eventUrl, OWNER, [CLEO, OWNER], "css")).rejects.toThrow(
       "confirm that access was withdrawn",
     );
-    expect(access.revoke.mock.calls).toEqual([
+    expect(unique(access.revoke.mock.calls)).toEqual([
       [eventUrl, "#own"],
       [replies, "#own"],
     ]);

@@ -3,7 +3,7 @@
 
 import { readContainerMembers } from "@jeswr/ldp-container";
 import { type AcpDialect, createAccessClient, ownerPolicy, writeAcp } from "@jeswr/pod-access";
-import type { StorageClient } from "@jeswr/storage-client";
+import { type StorageClient, StorageError } from "@jeswr/storage-client";
 import { beforeEach, expect, it, vi } from "vitest";
 import {
   appendRsvp,
@@ -113,7 +113,7 @@ it.each([
   expect(await pod.modes(replies)).toEqual({ [TAVI]: ["append", "read"] });
   expect((await pod.list()).sort()).toEqual([TAVI, undefined]);
 });
-it("changes no access while the invitation is a draft, and publishing then covers the new list", async () => {
+it("gives no access while the invitation is a draft, and publishing then covers the new list", async () => {
   const pod = await open("wac");
   const draft = await pod.repository.create(
     named({ publication: "draft" }),
@@ -299,19 +299,17 @@ it("never takes another agent's access away with a guest's on ACP", async () => 
   const event = await pod.repository.create(named(), [guest(CLEO), guest(TAVI)], "supper");
   const { revokeGuests } = await import("../src/access.js");
   const grants = pod.access.grants;
-  // The invitation can't be read the first time; the other document is still cleaned.
+  // The invitation's access can't be read; the other document is still cleaned.
   const readRdf = pod.storage.readRdf.bind(pod.storage);
   let fail = true;
   pod.storage.readRdf = async (at, ...rest) => {
-    if (fail && at === `${url}.acr`) {
-      fail = false;
-      throw new Error("offline");
-    }
+    if (fail && at === `${url}.acr`) throw new Error("offline");
     return readRdf(at, ...rest);
   };
   await expect(revokeGuests(pod.storage, event.url, OWNER, [CLEO, OWNER], "css")).rejects.toThrow(
-    "access was withdrawn",
+    "offline",
   );
+  fail = false;
   expect(await pod.modes(replies)).toEqual({ [TAVI]: ["append"] });
   await revokeGuests(pod.storage, event.url, OWNER, [CLEO], "css");
   expect(await pod.modes(url)).toEqual({ [TAVI]: ["read"] });
@@ -647,4 +645,253 @@ it("touches no access when nobody could be added to a draft", async () => {
     accessWithdrawn: true,
   });
   expect(grants.mock.calls.filter(([at]) => at === `${url}.acl`)).toEqual([]);
+});
+
+// Access left behind by a publication that failed part way. The event was a draft again, and
+// removing someone "withdrew nothing because it is a draft", so they could go on reading it.
+for (const model of ["wac", "acp"] as const) {
+  /** Publish a draft whose access can't be written after the first guest was let in. */
+  async function halfPublished() {
+    const pod = await open(model);
+    const draft = await pod.repository.create(
+      named({ publication: "draft", guestListVisible: true }),
+      [guest(CLEO), guest(TAVI)],
+      "supper",
+    );
+    const failing = refuse(pod.storage, `${url}${pod.suffix}`, 2);
+    const failure = await pod.repository
+      .update(draft, { ...draft, publication: "published" })
+      .catch((error: unknown) => error);
+    failing.on = false;
+    expect(failure).toMatchObject({ sharingWithdrawn: false, draftRestored: true });
+    const [event] = await pod.repository.list();
+    if (!event) throw new Error("The draft is gone");
+    expect(event.publication).toBe("draft");
+    expect(await pod.modes(url)).toEqual({ [CLEO]: ["read"] });
+    expect(await pod.repository.isShared(event)).toBe(true);
+    return { ...pod, event };
+  }
+  const nobody = async (pod: Awaited<ReturnType<typeof open>>) => {
+    for (const target of [url, replies]) {
+      expect(await pod.modes(target)).toEqual({});
+      expect(await ownerModes(pod, target)).toEqual(
+        expect.arrayContaining(["read", "write", "control"]),
+      );
+    }
+  };
+  it(`withdraws a guest's access when they are removed from a half-published draft on ${model}`, async () => {
+    const pod = await halfPublished();
+    await pod.repository.removeInvitee(pod.event, CLEO);
+    await nobody(pod);
+    expect(await pod.list()).toEqual([TAVI]);
+    const again = await pod.repository.update(pod.event, {
+      ...pod.event,
+      publication: "published",
+    });
+    expect(again.publication).toBe("published");
+    expect(await pod.modes(url)).toEqual({ [TAVI]: ["read"] });
+    expect(await pod.modes(replies)).toEqual({ [TAVI]: ["append", "read"] });
+  });
+  it(`stops sharing a half-published draft when asked, and when it is edited, on ${model}`, async () => {
+    const pod = await halfPublished();
+    expect(await pod.repository.unshare(pod.event)).toEqual(pod.event);
+    await nobody(pod);
+    expect(await pod.repository.isShared(pod.event)).toBe(false);
+    await pod.access.share(url, { agent: MARLOWE, modes: ["read"] }, {});
+    await pod.repository.update(pod.event, { ...pod.event, name: "Dinner" });
+    await nobody(pod);
+  });
+  it(`saves nothing to a draft it can't close to others on ${model}, and says so`, async () => {
+    const pod = await halfPublished();
+    const failing = refuse(pod.storage, `${url}${pod.suffix}`);
+    for (const change of [
+      () => pod.repository.update(pod.event, { ...pod.event, publication: "published" }),
+      () => pod.repository.unshare(pod.event),
+    ])
+      await expect(change()).rejects.toMatchObject({
+        name: "UnshareError",
+        sharingWithdrawn: false,
+        drafted: true,
+        message: expect.stringContaining("may still be able to open it"),
+      });
+    failing.on = false;
+    expect((await pod.repository.list())[0]).toEqual(pod.event);
+  });
+  it(`withdraws a guest whom another tab let in while publishing failed on ${model}`, async () => {
+    const pod = await open(model);
+    const draft = await pod.repository.create(
+      named({ publication: "draft" }),
+      [guest(CLEO)],
+      "supper",
+    );
+    const write = pod.storage.write.bind(pod.storage);
+    let added = false;
+    pod.storage.write = async (at, body, ...rest) => {
+      // The publication failed and Cleo's access is gone; the draft is about to be restored.
+      if (at === url && String(body).includes('"draft"') && !added) {
+        added = true;
+        const [published] = await pod.repository.list();
+        await pod.repository.addInvitees(published as never, [guest(TAVI)]);
+        expect(await pod.modes(url)).toEqual({ [TAVI]: ["read"] });
+      }
+      return write(at, body, ...rest);
+    };
+    const failing = refuse(pod.storage, `${url}${pod.suffix}`);
+    const writeRdf = pod.storage.writeRdf.bind(pod.storage);
+    pod.storage.writeRdf = async (...args) => {
+      try {
+        return await writeRdf(...args);
+      } finally {
+        if (failing.seen) failing.on = false;
+      }
+    };
+    await expect(
+      pod.repository.update(draft, { ...draft, publication: "published" }),
+    ).rejects.toMatchObject({ sharingWithdrawn: true, draftRestored: true });
+    expect(added).toBe(true);
+    await nobody(pod);
+  });
+}
+it("withdraws from someone off the list when a published invitation is shared again", async () => {
+  const pod = await open("wac");
+  const event = await pod.repository.create(named(), [guest(CLEO)], "supper");
+  await pod.access.share(url, { agent: MARLOWE, modes: ["read"] }, {});
+  const failing = refuse(pod.storage, `${url}.acl`);
+  await expect(pod.repository.reshare(event)).rejects.toMatchObject({
+    name: "PublicationError",
+    operation: "reshare",
+    sharingWithdrawn: false,
+  });
+  failing.on = false;
+  await pod.repository.reshare(event);
+  expect(await pod.modes(url)).toEqual({ [CLEO]: ["read"] });
+});
+it("tries a withdrawal again when another tab changed the access document meanwhile", async () => {
+  const pod = await open("wac");
+  const event = await pod.repository.create(named(), [guest(CLEO), guest(TAVI)], "supper");
+  const write = pod.storage.write.bind(pod.storage);
+  let ran = false;
+  pod.storage.write = async (at, ...rest) => {
+    if (at === `${url}.acl` && !ran) {
+      ran = true;
+      await pod.access.share(url, { agent: MARLOWE, modes: ["read"] }, {});
+    }
+    return write(at, ...rest);
+  };
+  await pod.repository.removeInvitee(event, CLEO);
+  expect(ran).toBe(true);
+  expect(await pod.modes(url)).toEqual({ [TAVI]: ["read"], [MARLOWE]: ["read"] });
+});
+it("leaves a draft alone that another tab published or changed meanwhile", async () => {
+  const pod = await open("wac");
+  const draft = await pod.repository.create(named({ publication: "draft" }), [], "supper");
+  await pod.access.share(url, { agent: CLEO, modes: ["read"] }, {});
+  const rename = async () => {
+    const { etag } = await pod.storage.head(url);
+    await pod.storage.write(
+      url,
+      await entities.Event.serialize(url, { ...draft, name: "Dinner" }),
+      { contentType: "text/turtle", ifMatch: etag as string },
+    );
+  };
+  // After its access was read, and before any is taken away.
+  const readRdf = pod.storage.readRdf.bind(pod.storage);
+  let ran = false;
+  pod.storage.readRdf = async (at, ...rest) => {
+    const result = await readRdf(at, ...rest);
+    if (at === `${url}.acl` && !ran) {
+      ran = true;
+      await rename();
+    }
+    return result;
+  };
+  await expect(pod.repository.unshare(draft)).rejects.toMatchObject({
+    code: "precondition-failed",
+  });
+  expect(await pod.modes(url)).toEqual({ [CLEO]: ["read"] });
+  // While it is being taken away.
+  ran = true;
+  const [current] = await pod.repository.list();
+  const writeRdf = pod.storage.writeRdf.bind(pod.storage);
+  pod.storage.writeRdf = async (...args) => {
+    const result = await writeRdf(...args);
+    await rename();
+    return result;
+  };
+  await expect(pod.repository.unshare(current as never)).rejects.toMatchObject({
+    code: "precondition-failed",
+  });
+});
+
+// The guest records used to be written after the event, so an Undo that failed part way brought
+// back an event without some of its guests, and nothing said so.
+it("shows no event until its whole guest list is saved, and starts over when repeated", async () => {
+  const pod = await open("wac");
+  const data = named({ publication: "draft" });
+  const create = pod.storage.create.bind(pod.storage);
+  let files = 0;
+  pod.storage.create = async (parent, ...rest) => {
+    if (parent.endsWith("invitees/") && ++files === 2) throw new Error("offline");
+    return create(parent, ...rest);
+  };
+  await expect(pod.repository.create(data, [guest(CLEO), guest(TAVI)], "supper")).rejects.toThrow(
+    "offline",
+  );
+  expect(await pod.repository.list()).toEqual([]);
+  const event = await pod.repository.create(data, [guest(CLEO), guest(TAVI)], "supper");
+  expect(event.url).toBe(url);
+  expect((await pod.list()).sort()).toEqual([CLEO, TAVI]);
+  // The answer to the last write was lost: asking again finds it done, and changes nothing.
+  expect(await pod.repository.create(data, [], "supper")).toEqual(event);
+  await expect(
+    pod.repository.create({ ...data, created: new Date() }, [], "supper"),
+  ).rejects.toThrow("already an event");
+  expect((await pod.list()).sort()).toEqual([CLEO, TAVI]);
+});
+it("says which invitations it couldn't read", async () => {
+  const pod = await open("wac");
+  await pod.repository.create(named(), [], "supper");
+  const other = await pod.repository.create(named(), [], "other");
+  const read = pod.storage.read.bind(pod.storage);
+  pod.storage.read = async (at, ...rest) => {
+    if (at === url) throw new StorageError("network", { url: at, method: "GET", status: 503 });
+    return read(at, ...rest);
+  };
+  const unread: string[] = [];
+  expect((await pod.repository.list((folder) => unread.push(folder))).map((e) => e.url)).toEqual([
+    other.url,
+  ]);
+  expect(unread).toEqual([new URL(".", url).href]);
+});
+
+it("shows no event when its guests can't be moved to the address the server chose for it", async () => {
+  const pod = await open("wac");
+  const create = pod.storage.create.bind(pod.storage);
+  pod.storage.create = async (parent, body, options) => {
+    if (options?.name !== "index.ttl") {
+      const made = await create(parent, body, options);
+      return { ...made, etag: null };
+    }
+    return create(parent, body, { ...options, name: "assigned.ttl" });
+  };
+  const write = pod.storage.write.bind(pod.storage);
+  let guests = 0;
+  pod.storage.write = async (at, ...rest) => {
+    if (at.includes("/invitees/guest-") && !at.endsWith(".acl") && ++guests === 2)
+      throw new Error("offline");
+    return write(at, ...rest);
+  };
+  const remove = vi.spyOn(pod.storage, "delete");
+  const save = () =>
+    pod.repository.create(named({ publication: "draft" }), [guest(CLEO), guest(TAVI)], "supper");
+  await expect(save()).rejects.toThrow("offline");
+  expect(await pod.repository.list()).toEqual([]);
+  expect((await save()).url).toBe(`${ROOT}events/supper/assigned.ttl`);
+  expect((await pod.list()).sort()).toEqual([CLEO, TAVI]);
+  // Not even tidying up can hide what went wrong.
+  guests = 0;
+  remove.mockRejectedValue(new Error("still offline"));
+  await expect(
+    pod.repository.create(named({ publication: "draft" }), [guest(CLEO), guest(TAVI)], "lunch"),
+  ).rejects.toThrow(/^offline$/);
 });
