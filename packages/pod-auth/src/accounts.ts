@@ -162,6 +162,8 @@ export function createAccountManager(options: PodAuthOptions): AccountManager {
   let tail: Promise<unknown> = Promise.resolve();
   let restores: Promise<unknown> = Promise.resolve();
   const ownedAuths = new Set<PodAuth>();
+  /** Cores signing their scope out, which nothing but `purge` or `dispose` may cut short. */
+  const ending = new Set<PodAuth>();
   const listeners = new Map<keyof Events, Set<(value: never) => void>>();
   const assertOpen = () => lifetime.signal.throwIfAborted();
   const emit = <E extends keyof Events>(event: E, value: Events[E]) => {
@@ -239,7 +241,7 @@ export function createAccountManager(options: PodAuthOptions): AccountManager {
   };
   const release = (entry: Entry) => {
     for (const stop of entry.stops) stop();
-    disposeCore(entry.auth);
+    if (!ending.has(entry.auth)) disposeCore(entry.auth);
   };
   const firstOf = (accounts: ReadonlyMap<string, Entry>) => accounts.keys().next().value ?? null;
   const requireEntry = (webId: string) => {
@@ -258,6 +260,7 @@ export function createAccountManager(options: PodAuthOptions): AccountManager {
         try {
           await core.logout({ scope: "session" });
         } finally {
+          ending.delete(core);
           disposeCore(core);
         }
         return scope;
@@ -297,7 +300,9 @@ export function createAccountManager(options: PodAuthOptions): AccountManager {
     const cores = new Map<string, PodAuth>();
     for (const scope of scopes) {
       if (live?.scope === scope) for (const stop of live.stops) stop();
-      cores.set(scope, live?.scope === scope ? live.auth : create(scope));
+      const core = live?.scope === scope ? live.auth : create(scope);
+      ending.add(core);
+      cores.set(scope, core);
     }
     emit("change", undefined);
     return cores;
@@ -305,12 +310,14 @@ export function createAccountManager(options: PodAuthOptions): AccountManager {
   const attach = (pointer: Pointer, auth: PodAuth, identity: Identity): Entry => {
     const entry: Entry = { ...pointer, auth, identity, stops: [] };
     const removeThisSession = () => {
-      // A delayed event from a replaced core must never remove its replacement.
-      void enqueue(async () =>
-        entries.get(entry.webId) === entry
-          ? await end(entry.webId, new Set([entry.scope]))
-          : new Map<string, PodAuth>(),
-      )
+      void enqueue(async () => {
+        // A delayed event from a replaced core must never remove its replacement.
+        if (entries.get(entry.webId) !== entry) return new Map<string, PodAuth>();
+        const cores = await end(entry.webId, new Set([entry.scope]));
+        // This session is over already: a restore that finds that out may dispose its core.
+        ending.delete(entry.auth);
+        return cores;
+      })
         .then(purge)
         .catch(() => undefined);
     };

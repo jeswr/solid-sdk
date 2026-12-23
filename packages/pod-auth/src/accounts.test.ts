@@ -2291,3 +2291,18 @@ test("an account added while others are checked is kept, and a failed early read
   expect(manager.active()?.webId).toBe(f.bob.webId);
   expect((await manager.fetchFor(f.bob.webId!)(f.bobRoot + "private")).status).toBe(200);
 });
+
+test("an account signed out as soon as it is restored is still revoked", async () => {
+  const { f, manager, answer } = await slowAlice();
+  let removed: Promise<void> | undefined;
+  const all = manager.restoreAll({
+    onRestored: (identity) => {
+      if (identity.webId === f.bob.webId) removed = manager.remove(f.bob.webId!);
+    },
+  });
+  await vi.waitFor(() => expect(removed).toBeDefined());
+  answer();
+  expect((await all).map((i) => i.webId)).toEqual([f.alice.webId]);
+  await removed;
+  expect(f.bob.stats.revocations).toBe(1);
+});
