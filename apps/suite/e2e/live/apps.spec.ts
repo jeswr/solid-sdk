@@ -284,6 +284,7 @@ test("Events keeps an invitation", async ({ page }) => {
   await dialog.getByRole("radio", { name: /Anyone with the link/ }).check();
   await dialog.getByRole("button", { name: "Save invitation", exact: true }).click();
   await expect(main(page).getByText("Apple day").first()).toBeVisible();
+  await expect(page.getByText("Saving invitation…")).toBeHidden({ timeout: 20_000 });
   await reload(page, "/events");
   await expect(main(page).getByText("Apple day").first()).toBeVisible();
 });
