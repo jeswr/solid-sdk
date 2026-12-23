@@ -2,10 +2,12 @@
 import { describe, expect, it } from "vitest";
 import { dateLabels, dayOf, localClock, onThisDay } from "../src/apps/photos/lib/library/dates";
 import {
+  DAY_HEADER,
   type FlowItem,
   type FlowTile,
   flowBoxes,
   layoutFlow,
+  SECTION_HEADER,
   sectionAt,
   verticalNeighbour,
 } from "../src/apps/photos/lib/library/flow";
@@ -109,6 +111,26 @@ describe("the timeline layout", () => {
       expect.objectContaining({ height: expect.any(Number) }),
     );
   });
+  it("shows a panorama that is wider than the page whole, without empty rows around it", () => {
+    const flow = layoutFlow(shots("2026-11-20", 1, 3.2), {
+      ...desktop,
+      width: 300,
+      rowHeight: 300,
+    });
+    const [tile] = flowBoxes(flow) as [FlowTile];
+    expect(tile.width).toBeCloseTo(300, 3);
+    expect(tile.top).toBe(SECTION_HEADER + DAY_HEADER);
+    expect(flow.height).toBeCloseTo(tile.top + tile.height + desktop.gap, 3);
+  });
+  it("takes no room for an empty album on a phone", () => {
+    const flow = layoutFlow([], { ...phone, grouped: false });
+    expect(flow.height).toBe(0);
+    expect(flowBoxes(flow)).toEqual([]);
+  });
+  it("stays where it is when the photo in focus is no longer there", () => {
+    const boxes = flowBoxes(layoutFlow(shots("2026-11-20", 3), phone));
+    expect(verticalNeighbour(boxes, 7, -1)).toBe(7);
+  });
   it("places 5,000 photos quickly enough to do while a window is resized", () => {
     const items = Array.from({ length: 5000 }, (_, index) => ({
       day: new Date(Date.UTC(2026, 11, 20) - Math.floor(index / 4) * 86_400_000)
@@ -158,6 +180,11 @@ describe("the dates of photos", () => {
     expect(labels.months("2026-09", "2026-07")).toBe("July – September");
     expect(labels.months("2025-10")).toBe("October 2025");
     expect(labels.range("2026-12-06", "2026-12-04")).toMatch(/^.*4.* – .*6.*2026$/);
+    expect(labels.range("2026-01-02", "2025-12-30")).toMatch(/^.*30.*2025 – .*2.*2026$/);
+    expect(labels.month("undated")).toBe("No date");
+    // A narrow day leaves out the weekday.
+    expect(labels.day("2026-12-04")).toMatch(/Fri/);
+    expect(labels.day("2026-12-04", true)).not.toMatch(/Fri/);
   });
 });
 
@@ -171,5 +198,9 @@ describe("turning a photo", () => {
       }
       expect(at).toBe(start);
     }
+  });
+  it("leaves a picture as the browser shows it when no turn leads from one to the other", () => {
+    expect(turnFrom(1, 2)).toBe(0);
+    expect(turnFrom(5, 6)).toBe(0);
   });
 });

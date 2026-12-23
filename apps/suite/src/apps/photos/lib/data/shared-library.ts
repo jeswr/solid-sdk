@@ -1,7 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 import { RedirectRefusedError, refuseRedirects } from "@jeswr/guarded-fetch";
 import type { PodSession } from "@/lib/session/pod-session";
-import { photoStorage } from "../model";
+import { type PhotoStorageOptions, photoStorage } from "../model";
 import type { LibraryPhoto } from "./library";
 import { collect, statusOf } from "./shared";
 import { documentOf, photosFolder } from "./shared-link";
@@ -34,6 +34,8 @@ export function inDemo(url: string, session: Pick<PodSession, "mode">) {
 export function opensAtOnce(url: string, session: Pick<PodSession, "mode" | "storageUrl">) {
   return inDemo(url, session) || new URL(url).origin === new URL(session.storageUrl).origin;
 }
+/** Nothing is ever written through a shared link: every destination check refuses. */
+export const READ_ONLY: PhotoStorageOptions = { verifyDestination: async () => false };
 export async function readSharedPhotos(
   url: string,
   kind: "albums" | "items",
@@ -43,10 +45,7 @@ export async function readSharedPhotos(
   const folder = photosFolder(url, kind);
   if (!folder) throw new SharedLinkError("missing");
   const http = refuseRedirects(transport);
-  // Nothing is ever written through a shared link: every destination check refuses.
-  const io = photoStorage(http, new URL("../", folder).href, {
-    verifyDestination: async () => false,
-  });
+  const io = photoStorage(http, new URL("../", folder).href, READ_ONLY);
   const source = { fetch: http, storageUrl: folder };
   const load = async (item: string): Promise<LibraryPhoto[]> => {
     const { photo, etag } = await io.loadPhoto(item);

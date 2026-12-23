@@ -3,20 +3,31 @@ import type { SharingPerson } from "@jeswr/suite-ui";
 import { ContactsModel } from "@/apps/contacts/lib/model/book";
 import { discoverContacts } from "@/apps/contacts/lib/model/discovery";
 import type { PodSession } from "@/lib/session/pod-session";
-import { collect } from "./shared";
+import { collect, statusOf } from "./shared";
+import { documentOf } from "./shared-link";
+
+/** Something that doesn't exist holds nobody. Any other failure stays one, so it is asked again. */
+async function ifThere<T>(reading: Promise<T>): Promise<T | undefined> {
+  try {
+    return await reading;
+  } catch (error) {
+    if (statusOf(error) === 404 || statusOf(error) === 410) return undefined;
+    throw error;
+  }
+}
 
 /** People from the address books who have a WebID, so that they can be given access. */
 export async function sharingContacts(session: PodSession): Promise<SharingPerson[]> {
   const model = new ContactsModel(session.fetch, session.storageUrl);
-  const found = await discoverContacts(
-    model,
-    new URL("settings/privateTypeIndex.ttl", session.storageUrl).href,
-  );
-  const people: { webId?: string | undefined; name: string }[] = found.flat.map(({ data }) => data);
-  for (const url of new Set([model.bookUrl, ...found.books])) {
-    const { data } = await model.loadPeople(await model.loadAddressBook(url));
+  const { flat, books } = (await ifThere(
+    discoverContacts(model, new URL("settings/privateTypeIndex.ttl", session.storageUrl).href),
+  )) ?? { flat: [], books: [] };
+  const people: { webId?: string | undefined; name: string }[] = flat.map(({ data }) => data);
+  for (const url of new Set([model.bookUrl, ...books.map(documentOf)])) {
+    const index = await ifThere(model.loadAddressBook(url).then((book) => model.loadPeople(book)));
+    if (!index) continue;
     const { items } = await collect(
-      data.map(({ id }) => id),
+      index.data.map(({ id }) => id),
       async (id) => [(await model.loadContact(id)).data],
     );
     people.push(...items);

@@ -5,7 +5,7 @@ import { groupDirectory } from "../../../../shell/groups/client";
 import type { PhotoStorage } from "../model";
 import { endAccess, has, type Principal, sharedWith, union } from "./access";
 import { shareAddedPhotos } from "./album-groups";
-import { listAlbums } from "./albums";
+import { listAlbums, type StoredAlbum } from "./albums";
 import { giveAccess, libraryFiles, type NewShare, photoFiles } from "./photo-access";
 import { children, collect, statusOf } from "./shared";
 
@@ -84,20 +84,19 @@ export async function sharingAlbums(
   who?: readonly Principal[],
 ): Promise<SharingAlbum[]> {
   const { items, failures } = await listAlbums(io);
-  const read = await collect(
-    items.filter(({ members }) => refs(members)).map(({ url }) => url),
-    async (url) => [{ url, who: await sharedWith(session, url) }],
+  const holding = new Map(
+    items.filter(({ members }) => refs(members)).map((album) => [album.url, album]),
   );
+  const read = await collect([...holding.keys()], async (url) => {
+    const { name, members } = holding.get(url) as StoredAlbum;
+    return [{ url, name, members: new Set(members), who: await sharedWith(session, url) }];
+  });
   if (read.failures[0]) throw read.failures[0].error;
   for (const { url, error } of failures) {
     const open = await sharedWith(session, url);
     if (who ? who.some((one) => has(open, one)) : open.length) throw error;
   }
-  const known = new Map(items.map((album) => [album.url, album]));
-  return read.items.flatMap(({ url, who: people }) => {
-    const album = known.get(url);
-    return album ? [{ url, name: album.name, members: new Set(album.members), who: people }] : [];
-  });
+  return read.items;
 }
 /** Each photo's files that exist, whether it is in the library, in the trash or unreadable. */
 async function storedFiles(io: PhotoStorage) {
@@ -333,7 +332,7 @@ async function seal(refs: readonly string[], context: JobContext): Promise<JobRe
   if (!open.length) return { ...DONE, failed };
   const albums = await sharingAlbums(context, (members) =>
     members.some((ref) => found.has(ref)),
-  ).catch(() => []);
+  ).catch(() => undefined);
   // Kept first, so that restoring the photo can give the same access back.
   for (const [ref, who] of found) {
     const before = context.sealed.get(ref) ?? [];
@@ -343,7 +342,11 @@ async function seal(refs: readonly string[], context: JobContext): Promise<JobRe
         .filter((one) => !before.some((entry) => has([entry.who], one)))
         .map((one) => ({
           who: one,
-          direct: !albums.some((album) => album.members.has(ref) && has(album.who, one)),
+          // Unknown counts as through an album: restoring the photo then looks at the albums again,
+          // rather than giving access back to someone who may have been removed from one.
+          direct:
+            albums !== undefined &&
+            !albums.some((album) => album.members.has(ref) && has(album.who, one)),
         })),
     ]);
   }

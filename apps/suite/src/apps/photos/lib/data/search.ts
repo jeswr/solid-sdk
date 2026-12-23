@@ -90,9 +90,10 @@ export function searchIndex(photos: readonly LibraryPhoto[], context: SearchCont
       .map(({ photo }) => photo);
   };
 }
+/** `text` begins with a space, so a term is never found at its very start. */
 function startsWord(text: string, term: string) {
   for (let at = text.indexOf(term); at >= 0; at = text.indexOf(term, at + 1))
-    if (!/[\p{L}\p{N}]/u.test(text[at - 1] ?? " ")) return true;
+    if (!/[\p{L}\p{N}]/u.test(text[at - 1] as string)) return true;
   return false;
 }
 export function searchPhotos(

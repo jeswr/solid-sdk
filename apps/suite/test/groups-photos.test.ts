@@ -1,11 +1,13 @@
 // AUTHORED-BY Claude Opus 5.5
 
-import { readGrants } from "@jeswr/pod-access/roles";
+import { addGrant, readGrants } from "@jeswr/pod-access/roles";
 import { createMemoryCache } from "@jeswr/storage-capabilities/cache";
 import { createPodClient } from "@jeswr/storage-client";
 import { GroupDirectory } from "@jeswr/suite-groups";
 import { toast } from "@jeswr/suite-ui";
 import { expect, it, vi } from "vitest";
+import { sharedWith } from "../src/apps/photos/lib/data/access";
+import { runJob } from "../src/apps/photos/lib/data/access-jobs";
 import { photoResources, shareAddedPhotos } from "../src/apps/photos/lib/data/album-groups";
 import { changeMembers, createAlbumWriter } from "../src/apps/photos/lib/data/albums";
 import { photoDataStorage } from "../src/apps/photos/lib/data/storage";
@@ -334,4 +336,43 @@ it("counts only the item's own original and thumbnail; one bad entry never block
     ]);
   for (const url of [secret.split("#")[0] as string, ...secretFiles])
     expect(await groupGrant(pod.fetch, url)).toEqual([]);
+});
+
+it("opens photos to an album's groups alone when only a group was added, and counts what it couldn't", async () => {
+  const { pod, session, storage, directory, io, upload } = await setup();
+  const group = await directory.create("Family Photos", [bob]);
+  await directory.setupFamily(group.id, familySpaces(session, ["photos"], "viewer"));
+  const state = JSON.parse(
+    await (await storage.read(`${DEMO_ROOT}settings/group-sharing/state.json`)).text(),
+  );
+  const [album] = state.spaces[JSON.stringify([group.id, "photos"])];
+  const refs = [await upload(), await upload()];
+  const [good, unreadable] = refs.map((ref) => ref.split("#")[0]) as [string, string];
+  await createAlbumWriter(io).edit(album, (value) => changeMembers(value, refs, true));
+  // Someone else can open the album too, but nothing was changed for them.
+  const dan = { type: "webid", id: "https://dan.example.org/#me" } as const;
+  await addGrant(
+    [album],
+    { agent: dan, role: "viewer", inherited: false, source: "" },
+    { fetch: pod.fetch, root: DEMO_ROOT, webId: DEMO_WEBID, model: "wac", kind: "resource" },
+  );
+  const watched: PodSession = {
+    ...session,
+    fetch: async (input, init) =>
+      String(input) === unreadable && (init?.method ?? "GET") === "GET"
+        ? new Response(null, { status: 500 })
+        : session.fetch(input, init),
+  };
+  const result = await runJob(
+    { id: "job", op: "open", target: album, refs, groups: true },
+    {
+      session: watched,
+      io: photoDataStorage(watched.fetch, DEMO_ROOT, { verifyDestination: ownerOnly }),
+      sealed: { get: () => undefined, set: () => {} },
+      progress: () => {},
+    },
+  );
+  expect(result.failed).toBe(1);
+  expect(await sharedWith(session, good)).toEqual([{ type: "group", id: group.id }]);
+  expect(await sharedWith(session, unreadable)).toEqual([]);
 });
