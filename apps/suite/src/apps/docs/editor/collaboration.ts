@@ -21,13 +21,26 @@ export type Services = Pick<YSolidOptions, "storage" | "fetch" | "live" | "mode"
   notifications?: Pick<NotificationsClient, "subscribe">;
 };
 
+/** The services of the storage that holds `document`, which may be another person's pod. */
 export async function documentServices(
   session: PodSession,
   caps: SuiteEnv["SUITE_TEST_CAPS"],
+  document = session.storageUrl,
 ): Promise<Services> {
+  const own = document.startsWith(session.storageUrl);
+  // Another pod's description chooses the addresses used below, such as where to subscribe. It
+  // must not aim the reader's own credentials at the reader's own storage.
+  const http: typeof fetch = own
+    ? session.fetch
+    : async (input, init) => {
+        const url = new URL(input instanceof Request ? input.url : input, document).href;
+        if (url.startsWith(session.storageUrl))
+          throw new TypeError("Another storage's services cannot use your own storage.");
+        return session.fetch(input, init);
+      };
   const { storage, features } = await createPodClient({
-    storage: session.storageUrl,
-    fetch: session.fetch,
+    storage: own ? session.storageUrl : document,
+    fetch: http,
     capabilities: await sessionCapabilitiesCache(session),
   });
   const available = deriveSuiteCaps(features);
@@ -35,9 +48,9 @@ export async function documentServices(
   return {
     storage,
     notifyAgents: caps.notifyAgents !== false && available.notifyAgents,
-    fetch: session.fetch,
+    fetch: http,
     mode: caps.realtimeCollab === false ? "log" : "auto",
-    ...(push && { notifications: createNotifications({ storage, fetch: session.fetch }) }),
+    ...(push && { notifications: createNotifications({ storage, fetch: http }) }),
   };
 }
 

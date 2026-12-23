@@ -611,8 +611,14 @@ function EventEditor({
       end: finish,
       recurrence: editorRecurrence(data.recurrence, begin, data.timeZone ?? localZone()),
     };
+    // Before validation, which would report the missing calendar as a malformed address.
+    if (!calendar)
+      throw new Error(
+        calendars.status === "ready" && !calendars.calendars.length
+          ? "Create a calendar to keep this event in, then save."
+          : "Choose a calendar.",
+      );
     validateEvent(result);
-    if (!calendar) throw new Error("Choose a calendar.");
     return result;
   }
   async function persist(action: "save" | "delete", mode: SeriesMode) {

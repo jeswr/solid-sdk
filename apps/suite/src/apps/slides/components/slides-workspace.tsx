@@ -596,7 +596,7 @@ export function SlidesWorkspace() {
             From Markdown
           </Button>
           <p className="sld-muted">
-            {decks.length} presentations
+            {decks.length} {decks.length === 1 ? "presentation" : "presentations"}
             {session.mode === "demo" ? " · Fictional demo" : " · In your pod"}
           </p>
         </div>

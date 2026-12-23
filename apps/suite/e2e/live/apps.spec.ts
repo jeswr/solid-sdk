@@ -1,0 +1,441 @@
+// AUTHORED-BY Claude Opus 5.6
+// Every app that keeps something of yours (Home, Ask, Insights and Agent do not), starting from an empty pod on a real server: create something through the screens,
+// reload, and find it again. The demo pod hides most of what a real server does differently, so
+// these are the tests that say an app works for a person with their own pod.
+
+import type { Page } from "@playwright/test";
+import { POD_ORIGIN } from "./origins";
+import { expect, settled, sheetCsv, test } from "./people";
+
+const main = (page: Page) => page.getByRole("main");
+const button = (page: Page, name: string | RegExp) =>
+  page.getByRole("button", { name, exact: true }).first();
+/** Once the change is saved, load the page afresh so that it can only come from the pod. */
+async function reload(page: Page, path?: string) {
+  await settled(page);
+  await (path ? page.goto(path) : page.reload());
+}
+
+test("Tasks keeps a task in the Inbox", async ({ page }) => {
+  await page.goto("/tasks/inbox");
+  await expect(page.getByText("Your Inbox is empty")).toBeVisible({ timeout: 20_000 });
+  await page.keyboard.press("q");
+  const input = page.getByPlaceholder(/^Add a task…/);
+  await input.fill("Water the tomatoes");
+  await input.press("Enter");
+  await input.press("Escape");
+  await expect(main(page).getByText("Water the tomatoes").first()).toBeVisible();
+  await reload(page);
+  await expect(main(page).getByText("Water the tomatoes").first()).toBeVisible();
+});
+
+test("Notes keeps a note", async ({ page }) => {
+  await page.goto("/notes");
+  await button(page, "Create a note").click();
+  await page.getByRole("textbox", { name: "Note title", exact: true }).fill("Seed order");
+  await page.getByRole("textbox", { name: "Note text", exact: true }).fill("Two packets of kale");
+  await page.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(main(page).getByText("Seed order").first()).toBeVisible();
+  await reload(page, "/notes");
+  await expect(main(page).getByText("Seed order").first()).toBeVisible();
+});
+
+test("Docs keeps a document", async ({ page }) => {
+  await page.goto("/docs/new");
+  await page.getByRole("textbox", { name: "Document title", exact: true }).fill("Trellis plan");
+  await page.getByRole("textbox", { name: "Document body" }).fill("Cedar posts, two metres apart");
+  await expect(page.getByText(/^Saved/).first()).toBeVisible();
+  await reload(page);
+  await expect(page.getByText("Cedar posts, two metres apart")).toBeVisible();
+  await page.goto("/docs");
+  await expect(main(page).getByText("Trellis plan").first()).toBeVisible();
+});
+
+test("Docs keeps two documents with the same name apart", async ({ page }) => {
+  for (const words of ["The first list", "The second list"]) {
+    await page.goto("/docs/new");
+    await page.getByRole("textbox", { name: "Document title", exact: true }).fill("Shopping");
+    await page.getByRole("textbox", { name: "Document body" }).fill(words);
+    await expect(page.getByText(/^Saved/).first()).toBeVisible();
+    await reload(page);
+    await expect(page.getByText(words)).toBeVisible();
+  }
+});
+
+test("Sheets keeps a spreadsheet", async ({ page }) => {
+  await page.goto("/sheets/new");
+  const canvas = page.locator('canvas[id^="univer-sheet-main-canvas"]');
+  await canvas.click({ position: { x: 80, y: 32 } });
+  await page.keyboard.type("Compost");
+  await page.keyboard.press("Enter");
+  await expect(page.getByText(/^Saved/).first()).toBeVisible();
+  await reload(page);
+  expect(await sheetCsv(page)).toBe("Compost");
+  await page.goto("/sheets");
+  await expect(main(page).getByText("Untitled spreadsheet").first()).toBeVisible();
+});
+
+test("Slides keeps a presentation", async ({ page }) => {
+  await page.goto("/slides");
+  await button(page, "From Markdown").click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("textbox").last().fill("# Orchard update\n\n---\n\n## What grew");
+  await dialog.getByRole("button", { name: "Create presentation", exact: true }).click();
+  await page.getByLabel("Presentation name", { exact: true }).fill("Orchard update");
+  await page.getByLabel("Presentation name", { exact: true }).press("Tab");
+  await expect(page.getByText("All changes saved", { exact: true })).toBeVisible();
+  await reload(page, "/slides");
+  await expect(button(page, "Open Orchard update")).toBeVisible();
+});
+
+test("Whiteboard keeps a board", async ({ page }) => {
+  await page.goto("/whiteboard");
+  await button(page, "New board").click();
+  await page.getByLabel("Board name", { exact: true }).fill("Bed layout");
+  await page.getByRole("button", { name: "Create board", exact: true }).click();
+  await page.getByRole("button", { name: "Rectangle (R)", exact: true }).click();
+  const shapes = page.locator(".wb-svg > g > *:not(.wb-selection)");
+  await expect(shapes).toHaveCount(0);
+  const canvas = (await page.locator(".wb-svg").boundingBox()) as { x: number; y: number };
+  await page.mouse.move(canvas.x + 200, canvas.y + 200);
+  await page.mouse.down();
+  await page.mouse.move(canvas.x + 360, canvas.y + 300, { steps: 4 });
+  await page.mouse.up();
+  await expect(shapes).toHaveCount(1);
+  await expect(page.getByText("Saved", { exact: true }).first()).toBeVisible();
+  await reload(page, "/whiteboard");
+  await button(page, "Open Bed layout").click();
+  await expect(shapes).toHaveCount(1);
+});
+
+test("Drive keeps an uploaded file", async ({ page }) => {
+  await page.goto("/drive");
+  await page.getByTestId("drive-upload-input").setInputFiles({
+    name: "soil-report.txt",
+    mimeType: "text/plain",
+    buffer: Buffer.from("pH 6.5"),
+  });
+  const file = page.getByRole("row", { name: /soil-report\.txt/ }).first();
+  await expect(file).toBeVisible();
+  await reload(page);
+  await expect(file).toBeVisible();
+});
+
+test("Photos keeps an uploaded photo", async ({ page }) => {
+  await page.goto("/photos");
+  await page.getByRole("button", { name: "Upload", exact: true }).first().waitFor();
+  const png = await page.evaluate(() => {
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 64;
+    const context = canvas.getContext("2d") as CanvasRenderingContext2D;
+    context.fillStyle = "seagreen";
+    context.fillRect(0, 0, 64, 64);
+    return canvas.toDataURL("image/png").split(",")[1] as string;
+  });
+  await page.getByLabel("Upload photos and videos", { exact: true }).setInputFiles({
+    name: "leaf.png",
+    mimeType: "image/png",
+    buffer: Buffer.from(png, "base64"),
+  });
+  // The picture itself: its placeholder, shown when it cannot be read, is an image to a screen reader.
+  const photo = main(page).locator("img").first();
+  await expect(photo).toBeVisible();
+  await reload(page, "/photos");
+  await expect(photo).toBeVisible();
+});
+
+test("Calendar keeps an event", async ({ page }) => {
+  await page.goto("/calendar/month?d=2027-01-01");
+  await page.getByRole("link", { name: "New event", exact: true }).click();
+  const popover = page.getByRole("dialog");
+  await popover.getByLabel("Title", { exact: true }).fill("Plant sale");
+  await popover.getByRole("button", { name: "Create calendar", exact: true }).click();
+  const create = page.getByRole("dialog", { name: "Create calendar", exact: true });
+  await create.getByLabel("Name", { exact: true }).fill("Garden");
+  await create.getByRole("button", { name: "Create", exact: true }).click();
+  await expect(popover.getByRole("combobox", { name: "Calendar" })).toContainText("Garden");
+  await popover.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(main(page).getByText("Plant sale").first()).toBeVisible();
+  await reload(page);
+  await expect(main(page).getByText("Plant sale").first()).toBeVisible();
+});
+
+test("Contacts keeps a contact", async ({ page }) => {
+  await page.goto("/contacts");
+  await button(page, "Create address book").click();
+  await page.getByRole("link", { name: "New contact", exact: true }).first().click();
+  await page.getByRole("textbox", { name: "Full name", exact: true }).fill("Hazel Fenn");
+  await page.getByRole("textbox", { name: "Email 1", exact: true }).fill("hazel@example.org");
+  await page.getByRole("button", { name: "Save contact", exact: true }).click();
+  await expect(page.getByText("Hazel Fenn").first()).toBeVisible();
+  await reload(page, "/contacts");
+  await expect(page.getByText("Hazel Fenn").first()).toBeVisible();
+});
+
+test("Mail keeps an imported mailbox", async ({ page }) => {
+  await page.goto("/mail/inbox");
+  await expect(page.getByRole("heading", { name: "Can't reach your storage" })).toHaveCount(0);
+  await page.goto("/mail/import");
+  await page.getByLabel("Mailbox file", { exact: true }).setInputFiles({
+    name: "post.mbox",
+    mimeType: "application/mbox",
+    buffer: Buffer.from(
+      [
+        "From hazel@example.org Tue Dec 01 09:00:00 2026",
+        "From: Hazel Fenn <hazel@example.org>",
+        "To: robin@example.com",
+        "Subject: Spare seedlings",
+        "Date: Tue, 1 Dec 2026 09:00:00 +0000",
+        "Message-ID: <seedlings@example.org>",
+        "",
+        "Would you like some?",
+        "",
+      ].join("\r\n"),
+    ),
+  });
+  await page.getByRole("button", { name: "Import mailbox", exact: true }).click();
+  await page.getByRole("link", { name: "Open Inbox", exact: true }).click();
+  await expect(main(page).getByText("Spare seedlings").first()).toBeVisible();
+  await reload(page);
+  await expect(main(page).getByText("Spare seedlings").first()).toBeVisible();
+});
+
+test("Chat keeps a room and its messages", async ({ page }) => {
+  await page.goto("/chat/new");
+  await page.getByRole("textbox", { name: "Room name", exact: true }).fill("Allotment");
+  await page.getByRole("button", { name: "Create room", exact: true }).click();
+  const composer = page.getByRole("textbox", { name: /^Message/ });
+  await composer.fill("Gate code changed");
+  await composer.press("Enter");
+  await expect(main(page).getByText("Gate code changed").first()).toBeVisible();
+  await expect(page.getByText(/^Sending/)).toHaveCount(0);
+  await reload(page);
+  await expect(main(page).getByText("Gate code changed").first()).toBeVisible();
+  // A second room may have the same name, and starts empty.
+  await page.goto("/chat/new");
+  await page.getByRole("textbox", { name: "Room name", exact: true }).fill("Allotment");
+  await page.getByRole("button", { name: "Create room", exact: true }).click();
+  await expect(composer).toBeVisible();
+  await expect(main(page).getByText("Gate code changed")).toHaveCount(0);
+});
+
+test("Bookmarks keeps a link", async ({ page }) => {
+  await page.goto("/bookmarks");
+  await button(page, "Add bookmark").click();
+  const editor = page.getByRole("dialog");
+  await editor.getByLabel("URL", { exact: true }).fill("https://example.org/pruning");
+  await editor.getByLabel("Title", { exact: true }).fill("Pruning guide");
+  await editor.getByRole("button", { name: "Save bookmark" }).click();
+  await expect(main(page).getByText("Pruning guide").first()).toBeVisible();
+  await reload(page);
+  await expect(main(page).getByText("Pruning guide").first()).toBeVisible();
+});
+
+test("Journal keeps an entry", async ({ page }) => {
+  await page.goto("/journal");
+  await button(page, "New entry").click();
+  const editor = page.getByRole("dialog");
+  await editor.getByLabel("Title (optional)").fill("First frost");
+  await editor.getByLabel("Your words").fill("The dahlias went overnight.");
+  await editor.getByRole("button", { name: "Save entry", exact: true }).click();
+  await expect(main(page).getByText("First frost").first()).toBeVisible();
+  await reload(page);
+  await expect(main(page).getByText("First frost").first()).toBeVisible();
+});
+
+test("Recipes keeps an imported recipe", async ({ page }) => {
+  await page.goto("/recipes");
+  await button(page, "Import").click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Page source or JSON-LD").fill(
+    JSON.stringify({
+      "@context": "https://schema.org",
+      "@type": "Recipe",
+      name: "Leek soup",
+      recipeIngredient: ["3 leeks", "1 potato"],
+      recipeInstructions: [{ "@type": "HowToStep", text: "Simmer until soft." }],
+    }),
+  );
+  await dialog.getByRole("button", { name: "Review recipe" }).click();
+  await page.getByRole("button", { name: "Save recipe" }).click();
+  await expect(main(page).getByText("Leek soup").first()).toBeVisible();
+  await reload(page, "/recipes");
+  await expect(main(page).getByText("Leek soup").first()).toBeVisible();
+});
+
+test("Trips keeps a trip", async ({ page }) => {
+  await page.goto("/trips");
+  await button(page, "New trip").click();
+  await page.getByLabel("Trip name", { exact: true }).fill("Garden show");
+  await page.getByLabel("Start date", { exact: true }).fill("2027-05-25");
+  await page.getByLabel("End date", { exact: true }).fill("2027-05-28");
+  await page.getByRole("button", { name: "Save trip", exact: true }).click();
+  await expect(main(page).getByText("Garden show").first()).toBeVisible();
+  await reload(page, "/trips");
+  await expect(main(page).getByText("Garden show").first()).toBeVisible();
+});
+
+test("Events keeps an invitation", async ({ page }) => {
+  await page.goto("/events");
+  await button(page, "New event").click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Event name", { exact: true }).fill("Apple day");
+  await dialog.getByLabel("Starts", { exact: true }).fill("2027-10-10T11:00");
+  await dialog.getByRole("radio", { name: /Anyone with the link/ }).check();
+  await dialog.getByRole("button", { name: "Save invitation", exact: true }).click();
+  await expect(main(page).getByText("Apple day").first()).toBeVisible();
+  await reload(page, "/events");
+  await expect(main(page).getByText("Apple day").first()).toBeVisible();
+});
+
+test("Media keeps an item on a shelf", async ({ page }) => {
+  await page.goto("/media");
+  await button(page, "Add item").click();
+  const editor = page.getByRole("dialog");
+  await editor.getByLabel("Title", { exact: true }).fill("The Hidden Orchard");
+  await editor.getByRole("button", { name: "Save item", exact: true }).click();
+  await expect(main(page).getByText("The Hidden Orchard").first()).toBeVisible();
+  await reload(page);
+  await expect(main(page).getByText("The Hidden Orchard").first()).toBeVisible();
+});
+
+test("Wallet keeps a document", async ({ page }) => {
+  await page.goto("/wallet");
+  await button(page, "Add document").click();
+  const add = page.getByRole("dialog");
+  await add.getByLabel("Name", { exact: true }).fill("Show ticket");
+  await add.getByLabel("Document kind").selectOption("ticket");
+  await add.getByRole("button", { name: "Save document", exact: true }).click();
+  await expect(button(page, "Show ticket")).toBeVisible();
+  await reload(page);
+  await expect(button(page, "Show ticket")).toBeVisible();
+});
+
+test("Money keeps an account", async ({ page }) => {
+  await page.goto("/money");
+  await main(page).getByRole("link", { name: "Import statement", exact: true }).first().click();
+  await page.getByRole("button", { name: "Create an account", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Account name", { exact: true }).fill("Seed fund");
+  await dialog.getByLabel("Opening balance", { exact: true }).fill("120");
+  await dialog.getByLabel("Opening date", { exact: true }).fill("2026-12-01");
+  await dialog.getByRole("button", { name: "Add account", exact: true }).click();
+  await expect(dialog).toBeHidden();
+  await reload(page, "/money");
+  await expect(page.getByText("Seed fund").first()).toBeVisible();
+});
+
+test("Forms keeps a form and the answers to it", async ({ page }) => {
+  await page.goto("/forms");
+  await button(page, "Create form").click();
+  await page.getByLabel("Form title", { exact: true }).fill("Swap day");
+  await page.getByRole("button", { name: "Add question", exact: true }).click();
+  await page.getByLabel("Question title", { exact: true }).fill("What will you bring?");
+  await page.getByRole("button", { name: "Save form", exact: true }).click();
+  await page.getByRole("button", { name: "Back to forms", exact: true }).click();
+  await reload(page);
+  await expect(main(page).getByText("Swap day").first()).toBeVisible();
+  await main(page).getByRole("link", { name: "Fill in form", exact: true }).first().click();
+  await page.getByLabel(/What will you bring\?/).fill("Garlic");
+  await page.getByRole("button", { name: "Save response to my pod", exact: true }).click();
+  await page.getByRole("link", { name: "Return to your forms", exact: true }).click();
+  await main(page).getByRole("button", { name: "Responses", exact: true }).first().click();
+  await expect(page.getByText("Garlic").first()).toBeVisible();
+});
+
+test("Publish makes a site that anyone can read", async ({ page, browser }) => {
+  await page.goto("/publish");
+  await button(page, "Create site").click();
+  const create = page.getByRole("dialog");
+  await create.getByLabel("Site name", { exact: true }).fill("Plot notes");
+  await create.getByLabel("Tagline", { exact: true }).fill("From the allotment.");
+  await create.getByRole("button", { name: "Create site", exact: true }).click();
+  await page.getByRole("button", { name: "New post", exact: true }).click();
+  await page.getByLabel("Title", { exact: true }).fill("Mulch");
+  await page.getByLabel("URL slug", { exact: true }).fill("mulch");
+  await page.getByLabel("Markdown", { exact: true }).fill("Bark lasts longest.");
+  await page.getByRole("button", { name: "Publish", exact: true }).click();
+  await page.getByRole("button", { name: "Publish publicly", exact: true }).click();
+  const link = page.getByRole("link", { name: /index\.html/ }).first();
+  // Publishing writes the draft, the page, the index and their access, one after another.
+  await expect(link).toBeVisible({ timeout: 25_000 });
+  const visitor = await browser.newContext({ ignoreHTTPSErrors: true });
+  const visit = await visitor.newPage();
+  await visit.goto((await link.getAttribute("href")) as string);
+  await expect(visit.getByText("Mulch").first()).toBeVisible();
+  await visitor.close();
+});
+
+test("Places keeps an imported visit", async ({ page }) => {
+  await page.goto("/places");
+  await button(page, /^Import/).click();
+  await page.getByLabel("Google Timeline JSON file").setInputFiles({
+    name: "Timeline.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(
+      JSON.stringify({
+        semanticSegments: [
+          {
+            startTime: "2026-12-01T09:00:00.000+00:00",
+            endTime: "2026-12-01T10:00:00.000+00:00",
+            visit: {
+              topCandidate: {
+                placeId: "orchard",
+                semanticType: "UNKNOWN",
+                placeLocation: { latLng: "51.5000°, -0.1000°" },
+              },
+            },
+          },
+        ],
+      }),
+    ),
+  });
+  await page.getByRole("button", { name: "Import into my private pod", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Imported", exact: true })).toBeVisible();
+  await reload(page, "/places");
+  await expect(page.getByText("1 visits", { exact: false }).first()).toBeVisible();
+});
+
+test("Music keeps a playlist", async ({ page }) => {
+  await page.goto("/music/playlists");
+  await button(page, "New playlist").click();
+  const create = page.getByRole("dialog");
+  await create.getByLabel("Name", { exact: true }).fill("Digging songs");
+  await create.getByRole("button", { name: "Create playlist", exact: true }).click();
+  await expect(page.getByText("Digging songs").first()).toBeVisible();
+  await reload(page, "/music/playlists");
+  await expect(page.getByText("Digging songs").first()).toBeVisible();
+});
+
+test("Health keeps a diary entry", async ({ page }) => {
+  await page.goto("/health/diary");
+  await button(page, "Log meal").click();
+  const sheet = page.getByRole("dialog");
+  await sheet.getByLabel("Foods (one per line)").fill("Leek soup");
+  await sheet.getByRole("button", { name: /^Save/ }).click();
+  await expect(main(page).getByText("Leek soup").first()).toBeVisible();
+  await reload(page);
+  await expect(main(page).getByText("Leek soup").first()).toBeVisible();
+});
+
+test("a save still on its way when you leave an app is finished", async ({ page }) => {
+  await page.goto("/notes");
+  // Not "Create a note": this person may already have one, and only an empty Notes offers that.
+  await page.getByRole("textbox", { name: "Take a note", exact: true }).click();
+  await page.getByRole("textbox", { name: "Note title", exact: true }).fill("Left in a hurry");
+  await settled(page);
+  // From here every write of a note takes two seconds to reach the pod.
+  await page.route(`${POD_ORIGIN}/**`, async (route) => {
+    if (route.request().method() === "PUT" && route.request().url().includes("/notes/"))
+      await new Promise((done) => setTimeout(done, 2_000));
+    await route.continue();
+  });
+  await page.getByRole("textbox", { name: "Note text", exact: true }).fill("Shut the cold frame");
+  await page.getByRole("button", { name: "Close", exact: true }).click();
+  await page.getByRole("link", { name: "Tasks", exact: true }).first().click();
+  await page.waitForURL(/\/tasks/);
+  await settled(page);
+  await page.unrouteAll({ behavior: "wait" });
+  await page.goto("/notes");
+  await expect(main(page).getByText("Shut the cold frame").first()).toBeVisible();
+});

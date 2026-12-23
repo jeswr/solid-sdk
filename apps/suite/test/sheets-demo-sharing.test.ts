@@ -107,8 +107,9 @@ it("persists people, roles and general access through the demo backend and copie
   expect(share.getAttribute("aria-disabled")).not.toBe("true");
   fireEvent.click(share);
   await screen.findByRole("heading", { name: "People with access" });
-  expect(screen.getByRole("listitem", { name: account.webId }).textContent).toContain("Owner");
-  expect(screen.queryByRole("combobox", { name: `Role for ${account.webId}` })).toBeNull();
+  // The owner is listed by name, not by Account ID.
+  expect(screen.getByRole("listitem", { name: account.name }).textContent).toContain("Owner");
+  expect(screen.queryByRole("combobox", { name: `Role for ${account.name}` })).toBeNull();
 
   const picker = screen.getByRole("combobox", { name: "Add people" });
   fireEvent.change(picker, { target: { value: PERSON } });

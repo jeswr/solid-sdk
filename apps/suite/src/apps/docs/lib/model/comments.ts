@@ -4,6 +4,7 @@ import { isDirectChild } from "@jeswr/solid-docs/layout";
 import { wacAllowOf } from "@jeswr/storage-client";
 import { Container } from "@solid/object";
 import { DataFactory, Store } from "n3";
+import { containerExists } from "@/lib/existing-container";
 import { ResourceWriteError } from "./errors";
 import { createRdfChild, deleteRdf, readRdf, writeRdf } from "./rdf-io";
 
@@ -165,7 +166,7 @@ export class DocumentCommentStore {
       await writeRdf(this.container, new Store(), { fetchImpl: this.http, createOnly: true }).catch(
         (failure: unknown) => {
           // Another client created it first.
-          if (!(failure instanceof ResourceWriteError && failure.status === 412)) throw failure;
+          if (!(failure instanceof ResourceWriteError && containerExists(failure))) throw failure;
         },
       );
       return create();

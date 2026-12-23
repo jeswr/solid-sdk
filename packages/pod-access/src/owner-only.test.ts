@@ -4,7 +4,12 @@ import type { LinkTarget, ReadResult, StorageClient } from "@jeswr/storage-clien
 import { StorageError } from "@jeswr/storage-client";
 import { createMemoryStorage } from "@jeswr/storage-client/memory";
 import { describe, expect, expectTypeOf, test, vi } from "vitest";
-import { checkOwnerOnly, type OwnerOnlyOptions, type OwnerOnlyResult } from "./index.js";
+import {
+  checkOwnerOnly,
+  checkOwnerOnlyAuto,
+  type OwnerOnlyOptions,
+  type OwnerOnlyResult,
+} from "./index.js";
 import { ACL, ACP } from "./rdf.js";
 
 const ROOT = "https://pod.example/alice/";
@@ -904,6 +909,21 @@ describe("what a new member of a container would inherit (forNewMember)", () => 
       reasons: [{ subject: "public", reason: "non-owner" }],
     });
     expect(await checkOwnerOnly({ ...options, forNewMember: true })).toEqual({ private: true });
+  });
+
+  test("checkOwnerOnlyAuto answers the same question", async () => {
+    const { options } = await fixture("wac", { [ROOT]: listed }, "css", ROOT);
+    expect((await checkOwnerOnlyAuto(options)).private).toBe(false);
+    expect((await checkOwnerOnlyAuto({ ...options, forNewMember: true })).private).toBe(true);
+    const passedOn = await fixture(
+      "wac",
+      { [ROOT]: `${listed} ${wac(ROOT, Public, "acl:Read", "acl:default")}` },
+      "css",
+      ROOT,
+    );
+    expect((await checkOwnerOnlyAuto({ ...passedOn.options, forNewMember: true })).private).toBe(
+      false,
+    );
   });
 
   test("public access that is passed on is still reported", async () => {
