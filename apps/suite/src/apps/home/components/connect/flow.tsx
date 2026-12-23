@@ -32,6 +32,7 @@ import {
 import type { DataCategory } from "../../lib/model/domains";
 import { useConnectors } from "../../state/connectors";
 import { useHomeSession } from "../home-app";
+import { domainHref } from "../home-sidebar";
 import {
   BANK_PROBLEM_ID,
   BANK_STATEMENTS_ID,
@@ -445,7 +446,7 @@ function ServiceFlow({ entry }: { entry: ConnectorEntry }) {
                       <ShellLink
                         key={domain.id}
                         className="hm-connect-button"
-                        href={domain.id === "personal" ? "/home" : `/home/${domain.id}`}
+                        href={domainHref(domain.id)}
                       >
                         See in {domain.label}
                       </ShellLink>
