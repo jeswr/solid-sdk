@@ -5,9 +5,9 @@ import {
   CalendarReadCache,
   calendarCacheKey,
   calendarCacheStorage,
-  clearCalendarCachesFor,
   deviceOffline,
 } from "../src/apps/calendar/state/offline-cache";
+import { clearCopiedKeys } from "../src/lib/session/device-storage";
 
 const ROOT = "https://pod.example/";
 const WEBID = `${ROOT}profile/card#me`;
@@ -180,7 +180,7 @@ it("removes every saved copy of one account and nobody else's", () => {
   storage.setItem(calendarCacheKey(WEBID, "https://other.example/"), "[]");
   storage.setItem(calendarCacheKey("https://else.example/#me", ROOT), "[]");
   storage.setItem("suite.tasks.cache.v1.x", "[]");
-  clearCalendarCachesFor(WEBID, storage);
+  clearCopiedKeys([WEBID], storage);
   expect([...storage.items.keys()].sort()).toEqual(
     [calendarCacheKey("https://else.example/#me", ROOT), "suite.tasks.cache.v1.x"].sort(),
   );
@@ -188,7 +188,7 @@ it("removes every saved copy of one account and nobody else's", () => {
   const browser = new MemoryStorage();
   vi.stubGlobal("localStorage", browser);
   browser.setItem(KEY, "[]");
-  clearCalendarCachesFor(WEBID);
+  clearCopiedKeys([WEBID]);
   expect(browser.getItem(KEY)).toBeNull();
   const blocked = {
     get length(): number {
@@ -197,7 +197,7 @@ it("removes every saved copy of one account and nobody else's", () => {
     key: () => null,
     removeItem: () => {},
   };
-  expect(() => clearCalendarCachesFor(WEBID, blocked)).not.toThrow();
+  expect(() => clearCopiedKeys([WEBID], blocked as unknown as Storage)).not.toThrow();
 });
 
 it("keeps no copy for the demo pod, or where storage is blocked", () => {

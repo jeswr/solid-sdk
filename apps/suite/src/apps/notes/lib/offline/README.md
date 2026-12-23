@@ -28,7 +28,7 @@ stored copy outside the account's pod are ignored. A status line says when the c
 saved, and Notes reloads the folders on reconnect. Version history needs a connection.
 
 The shell removes an account's copies when the last account with that WebID signs out
-(`keys.ts`, `clearNotesCachesFor`). Notes also drops copies of accounts that are no longer
+(`src/lib/session/device-storage.ts`). Notes also drops copies of accounts that are no longer
 signed in when it opens, once the account list has loaded.
 
 ## Notes created offline (`capture-queue.ts`)

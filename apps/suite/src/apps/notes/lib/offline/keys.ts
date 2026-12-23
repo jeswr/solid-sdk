@@ -38,14 +38,6 @@ function removeUnder(prefix: string, storage?: KeyStorage): void {
 }
 
 /**
- * Remove one account's device copies of its notes, whichever pod they were read from. The shell
- * calls this when the last account with this WebID signs out. Never throws.
- */
-export function clearNotesCachesFor(webId: string, storage?: KeyStorage): void {
-  removeUnder(`${NOTES_SNAPSHOT_PREFIX}${webId}\u0000`, storage);
-}
-
-/**
  * What this account did offline that still waits on this device, apart: `notes` it made, and
  * `changes`, the notes already in the pod with waiting moves or label changes. Never throws.
  */

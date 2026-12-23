@@ -1,0 +1,305 @@
+// AUTHORED-BY Claude Opus 5.6
+/**
+ * The per-account IndexedDB databases of `device-storage.ts`'s list: whole documents and
+ * workbooks, and the queue of changes made offline. A copy whose edits all reached the pod is
+ * deleted; one with edits that did not, or that cannot be read to tell, is kept and counted.
+ */
+import type { DeviceAccount } from "./device-storage";
+
+type Owner = Pick<DeviceAccount, "webId" | "storageUrl">;
+interface Named {
+  /** Undefined when the name does not say; `[legacy]` names say only where the document is. */
+  webId?: string;
+  /** The document's or workbook's address (or a draft's id): its databases go or stay together. */
+  item: string;
+}
+interface DatabaseEntry {
+  prefix: string;
+  holds: "document" | "spreadsheet" | "queue";
+  /** "copy": never holds an edit the pod lacks. "edits": may. */
+  as: "copy" | "edits";
+  read: (rest: string) => Named | undefined;
+}
+
+const list = (rest: string): string[] | undefined => {
+  try {
+    // An archived mirror is named after the one it came from.
+    const parts: unknown = JSON.parse(rest.replace(/(?::retired)+$/, ""));
+    return Array.isArray(parts) && parts.every((part) => typeof part === "string")
+      ? parts
+      : undefined;
+  } catch {
+    return undefined;
+  }
+};
+/** `[webId, item, …]` */
+const webIdFirst = (rest: string): Named | undefined => {
+  const [webId, item] = list(rest) ?? [];
+  return webId && item ? { webId, item } : undefined;
+};
+
+/** Every per-account database, except those a kept record explains (`KEPT_DATABASES`). */
+export const DEVICE_DATABASES: readonly DatabaseEntry[] = [
+  { prefix: "suite-sheets-offline:", holds: "spreadsheet", as: "copy", read: webIdFirst },
+  { prefix: "suite.sheets.offline:", holds: "spreadsheet", as: "copy", read: webIdFirst },
+  { prefix: "suite.sheets.workbook:", holds: "spreadsheet", as: "edits", read: webIdFirst },
+  { prefix: "suite.docs.root:", holds: "document", as: "edits", read: webIdFirst },
+  { prefix: "suite.docs.draft:", holds: "document", as: "edits", read: webIdFirst },
+  {
+    prefix: "suite.docs:",
+    holds: "document",
+    as: "edits",
+    // [document, instance, log, webId]; earlier builds left the WebID out.
+    read: (rest) => {
+      const [item, , , webId] = list(rest) ?? [];
+      return item ? { item, ...(webId ? { webId } : {}) } : undefined;
+    },
+  },
+  {
+    prefix: "solid-offline-outbox:",
+    holds: "queue",
+    as: "edits",
+    read: (rest) => {
+      // Namespaced queues are Chat's, which counts and discards its own.
+      if (rest.includes(":")) return undefined;
+      try {
+        const webId = decodeURIComponent(rest);
+        return { webId, item: webId };
+      } catch {
+        return undefined;
+      }
+    },
+  },
+];
+
+/** Databases named after an account that stay, and what for. */
+export const KEPT_DATABASES: Readonly<Record<string, string>> = {
+  "suite-notifications-": "which app notifications were read or dismissed",
+};
+
+export interface UnsavedCopies {
+  documents: number;
+  spreadsheets: number;
+  /** Changes in the offline queue. */
+  queued: number;
+}
+export interface CopiesResult extends UnsavedCopies {
+  /** The browser cannot list its databases, so no copy could be found or removed. */
+  unlisted?: true;
+  /** A copy could not be deleted, because another tab still holds it open, say. */
+  failed?: true;
+}
+
+type Factory = Pick<IDBFactory, "databases" | "deleteDatabase" | "open">;
+const browserFactory = (): Factory | undefined =>
+  typeof indexedDB === "undefined" ? undefined : indexedDB;
+
+const settled = <T>(request: IDBRequest<T>) =>
+  new Promise<T>((resolve, reject) => {
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+
+/** Open a database that exists; never creates one. */
+async function opened<T>(
+  factory: Factory,
+  name: string,
+  read: (db: IDBDatabase) => Promise<T>,
+): Promise<T> {
+  const request = factory.open(name);
+  request.onupgradeneeded = () => request.transaction?.abort();
+  const db = await settled(request);
+  // A deletion elsewhere must not wait for this look inside.
+  db.onversionchange = () => db.close();
+  try {
+    return await read(db);
+  } finally {
+    db.close();
+  }
+}
+
+const bytes = (value: unknown): Uint8Array | undefined =>
+  Object.prototype.toString.call(value) === "[object ArrayBuffer]"
+    ? new Uint8Array(value as ArrayBuffer)
+    : undefined;
+
+/**
+ * Whether a Docs or Sheets mirror holds an edit its pod is not known to have, and, for a draft
+ * that has since been saved as a document, that document's address.
+ */
+async function inspect(
+  factory: Factory,
+  name: string,
+): Promise<{ unsaved: boolean; promoted?: string }> {
+  try {
+    const { updates, pending, confirmed, promoted } = await opened(factory, name, async (db) => {
+      const stores = ["updates", "custom"].filter((store) => db.objectStoreNames.contains(store));
+      if (!stores.length) return { updates: [] };
+      const transaction = db.transaction(stores, "readonly");
+      const custom = stores.includes("custom") ? transaction.objectStore("custom") : undefined;
+      const [updates, pending, confirmed, promoted] = await Promise.all([
+        stores.includes("updates")
+          ? settled(transaction.objectStore("updates").getAll() as IDBRequest<Uint8Array[]>)
+          : [],
+        custom && settled(custom.get("pending")),
+        custom && settled(custom.get("confirmed")),
+        custom && settled(custom.get("promoted")),
+      ]);
+      return { updates, pending, confirmed, promoted };
+    });
+    const as = typeof promoted === "string" ? { promoted } : {};
+    if (pending) return { unsaved: true, ...as };
+    if (!updates.length) return { unsaved: false };
+    // Loaded only when there is a document to compare.
+    const { coversUpdates } = await import("@jeswr/y-solid/local");
+    const known = bytes(confirmed);
+    const saved =
+      coversUpdates(new Uint8Array([0, 0]), updates) ||
+      (known !== undefined && coversUpdates(known, updates));
+    return { unsaved: !saved, ...as };
+  } catch {
+    return { unsaved: true };
+  }
+}
+
+async function queuedChanges(factory: Factory, name: string): Promise<number> {
+  try {
+    return await opened(factory, name, async (db) =>
+      db.objectStoreNames.contains("items")
+        ? await settled(db.transaction("items", "readonly").objectStore("items").count())
+        : 0,
+    );
+  } catch {
+    return 1;
+  }
+}
+
+/** Resolves false when the database could not be deleted within `blockedMs`. */
+export function deleteDatabase(
+  name: string,
+  factory: Pick<IDBFactory, "deleteDatabase"> | undefined = browserFactory(),
+  blockedMs = 3000,
+): Promise<boolean> {
+  if (!factory) return Promise.resolve(true);
+  return new Promise((resolve) => {
+    const request = factory.deleteDatabase(name);
+    request.onsuccess = () => resolve(true);
+    request.onerror = () => resolve(false);
+    // Other connections are asked to close; only one that does not is a failure.
+    request.onblocked = () => void setTimeout(() => resolve(false), blockedMs);
+  });
+}
+
+/**
+ * Delete a queue that holds nothing. Under the queue's own Web Lock, which every write to it takes,
+ * so a change queued meanwhile is never lost; without Web Locks the empty database stays.
+ */
+async function deleteEmptyQueue(factory: Factory, name: string): Promise<boolean> {
+  const locks = globalThis.navigator?.locks;
+  if (!locks) return true;
+  return await locks.request(name, async () =>
+    (await queuedChanges(factory, name)) ? true : await deleteDatabase(name, factory),
+  );
+}
+
+const named = (name: string): { entry: DatabaseEntry; of: Named } | undefined => {
+  for (const entry of DEVICE_DATABASES)
+    if (name.startsWith(entry.prefix)) {
+      const of = entry.read(name.slice(entry.prefix.length));
+      return of && { entry, of };
+    }
+  // Docs once named a mirror by its document's address alone.
+  return /^https?:\/\//.test(name)
+    ? {
+        entry: { prefix: "", holds: "document", as: "edits", read: () => undefined },
+        of: { item: name },
+      }
+    : undefined;
+};
+const isOf = ({ webId, item }: Named, { webId: owner, storageUrl }: Owner): boolean =>
+  webId === undefined ? storageUrl !== "" && item.startsWith(storageUrl) : webId === owner;
+
+/**
+ * Go through the copies of `owners` (or, without owners, of every account): `remove` deletes
+ * those with nothing unsaved, and the rest are counted. `wanted` is asked again before each
+ * deletion, so an account that came back meanwhile keeps its copies.
+ */
+export async function settleCopies(
+  owners: readonly Owner[] | undefined,
+  {
+    remove,
+    queues = true,
+    wanted = () => false,
+    factory = browserFactory(),
+  }: {
+    remove: boolean;
+    /** Whether an empty offline queue goes too: not while its account is signed in. */
+    queues?: boolean;
+    wanted?: () => boolean;
+    factory?: Factory | undefined;
+  },
+): Promise<CopiesResult> {
+  const result: CopiesResult = { documents: 0, spreadsheets: 0, queued: 0 };
+  if (!factory) return result;
+  if (typeof factory.databases !== "function") return { ...result, unlisted: true };
+  let names: string[];
+  try {
+    names = (await factory.databases()).flatMap(({ name }) => (name ? [name] : []));
+  } catch {
+    return { ...result, unlisted: true };
+  }
+  const groups = new Map<string, { entry: DatabaseEntry; of: Named; names: string[] }>();
+  for (const name of names) {
+    const found = named(name);
+    if (!found || (owners && !owners.some((owner) => isOf(found.of, owner)))) continue;
+    // A document's databases link to one another, so they are judged as one.
+    const key =
+      found.entry.as === "copy"
+        ? name
+        : JSON.stringify([found.entry.holds, found.of.webId ?? "", found.of.item]);
+    const group = groups.get(key) ?? { ...found, names: [] };
+    group.names.push(name);
+    groups.set(key, group);
+  }
+  // A draft and the document it became are one piece of work.
+  const unsaved = { document: new Set<string>(), spreadsheet: new Set<string>() };
+  await Promise.all(
+    [...groups.values()].map(async ({ entry, of, names }) => {
+      if (entry.holds === "queue") {
+        const queued = await queuedChanges(factory, names[0] as string);
+        result.queued += queued;
+        if (queued) return;
+      } else if (entry.as === "edits") {
+        const found = await Promise.all(names.map((name) => inspect(factory, name)));
+        if (found.some((mirror) => mirror.unsaved)) {
+          const item = found.find(({ promoted }) => promoted)?.promoted ?? of.item;
+          unsaved[entry.holds].add(JSON.stringify([of.webId ?? "", item]));
+          return;
+        }
+      }
+      if (!remove || wanted() || (entry.holds === "queue" && !queues)) return;
+      const deleted = await Promise.all(
+        names.map((name) =>
+          entry.holds === "queue" ? deleteEmptyQueue(factory, name) : deleteDatabase(name, factory),
+        ),
+      );
+      if (deleted.includes(false)) result.failed = true;
+    }),
+  );
+  result.documents = unsaved.document.size;
+  result.spreadsheets = unsaved.spreadsheet.size;
+  return result;
+}
+
+/** Delete every copy and queued change of these accounts, unsaved ones included. */
+export async function discardCopies(
+  owners: readonly Owner[],
+  factory: Factory | undefined = browserFactory(),
+): Promise<boolean> {
+  if (typeof factory?.databases !== "function") return false;
+  const names = (await factory.databases()).flatMap(({ name }) => {
+    const found = name ? named(name) : undefined;
+    return name && found && owners.some((owner) => isOf(found.of, owner)) ? [name] : [];
+  });
+  return !(await Promise.all(names.map((name) => deleteDatabase(name, factory)))).includes(false);
+}
