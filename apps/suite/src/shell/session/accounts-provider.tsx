@@ -472,6 +472,9 @@ export function AccountsProvider({
     let signedOut = signedOutAccounts();
     /** Those that another tab signed out while this one was open. */
     const elsewhere = new Set<string>();
+    /** Those that this tab finished signing out as it opened, with the last check begun by then. */
+    const finished = new Map<string, number>();
+    let checks = 0;
     const without = (value: AccountsState, gone: readonly SuiteAccount[]) =>
       gone.reduce((state, { id }) => accountsReducer(state, { type: "remove", id }), value);
     remembered = without(remembered, signedOut);
@@ -592,7 +595,7 @@ export function AccountsProvider({
       recheckLater();
     };
     /** Take one live account from a backend, at start-up or whenever its check succeeds. */
-    const land = (backend: SessionBackend, account: SuiteAccount) => {
+    const land = (backend: SessionBackend, account: SuiteAccount, check: number) => {
       const { id } = account;
       // Two backends must never claim one account; the first restore keeps it.
       if (cancelled || sessions.current.has(id)) return;
@@ -602,9 +605,10 @@ export function AccountsProvider({
           barred.set(id, () => backend.discard?.(account));
           return;
         }
-        // Once the other tab's record is gone its sign-out is over, so this is a newer sign-in,
-        // made there. Letting go of it would end it in that tab too.
-        if (!elsewhere.has(id) || signedOutAccounts().some((item) => item.id === id)) {
+        // Once that sign-out is over, what a later check finds is a newer sign-in, made in another
+        // tab. Letting go of it would end it there too.
+        const over = elsewhere.has(id) || check > (finished.get(id) ?? checks);
+        if (!over || signedOutAccounts().some((item) => item.id === id)) {
           backend.discard?.(account);
           return;
         }
@@ -667,11 +671,12 @@ export function AccountsProvider({
     const restore = (backend: SessionBackend, again = false) => {
       const running = rounds.get(backend);
       if (running) return running;
+      const check = ++checks;
       const round = (async () => {
         let failed = false;
         if (backend.kind !== "demo" || suiteEnv().NEXT_PUBLIC_SUITE_DEMO)
           try {
-            const take = (account: SuiteAccount) => land(backend, account);
+            const take = (account: SuiteAccount) => land(backend, account, check);
             const accounts = backend.restoreAll
               ? await backend.restoreAll(take, { again })
               : [await backend.restore()].filter((account) => account !== null);
@@ -749,6 +754,7 @@ export function AccountsProvider({
         retiring.current.delete(account.id);
         try {
           finishSignOut(results);
+          finished.set(account.id, checks);
         } catch (error) {
           console.warn("Couldn't finish an earlier sign-out:", error);
           // It stays signed out here, and the next start tries again.

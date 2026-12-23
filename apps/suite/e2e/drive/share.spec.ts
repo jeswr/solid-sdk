@@ -108,6 +108,41 @@ test("the first click on Add shares with an address that was just typed", async 
   await expect(person(dialog, BOB).getByRole("combobox")).toContainText("Viewer");
 });
 
+test("a double-click on Add takes only the person whose name was typed", async ({ page }) => {
+  await resetDemo(page);
+  await page.goto("/drive");
+  const row = page
+    .locator("tr[data-url]")
+    .filter({ has: page.getByText("notes.md", { exact: true }) });
+  await row.focus();
+  await row.press("Space");
+  await page
+    .getByRole("toolbar", { name: "Selection actions" })
+    .getByRole("button", { name: "Share", exact: true })
+    .click();
+  const dialog = page.getByRole("dialog", { name: "Share notes.md" });
+  const box = dialog.getByRole("combobox", { name: "Add people", exact: true });
+  await box.click();
+  const name = (await dialog.getByRole("option").first().locator("strong").innerText()).trim();
+  for (const gap of [0, 700]) {
+    await box.pressSequentially(name);
+    const at = await dialog.getByRole("button", { name: "Add", exact: true }).boundingBox();
+    if (!at) throw new Error("Add is not on screen");
+    const press = () => page.mouse.click(at.x + at.width / 2, at.y + at.height / 2);
+    await press();
+    await page.waitForTimeout(gap);
+    await press();
+    // The role's own menu can be what the second click opens.
+    if (await page.getByRole("option", { name: "Viewer" }).isVisible())
+      await page.keyboard.press("Escape");
+    const chosen = dialog.getByRole("list", { name: /selected/i }).getByRole("listitem");
+    await expect(chosen).toHaveCount(1);
+    await expect(chosen).toContainText(name);
+    await expect(dialog.getByRole("option")).toHaveCount(0);
+    await chosen.getByRole("button", { name: /Remove/ }).click();
+  }
+});
+
 test("shares a folder as Editor and persists the row after reopening", async ({ page }) => {
   await resetDemo(page);
   await page.goto("/drive");

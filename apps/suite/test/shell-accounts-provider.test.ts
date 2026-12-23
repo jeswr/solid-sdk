@@ -2201,6 +2201,30 @@ describe("a recorded sign-out", () => {
     expect(accounts.accounts.map(({ id }) => id).sort()).toEqual([one.id, three.id].sort());
   });
 
+  it("does not end a newer sign-in after finishing an earlier sign-out as it opened", async () => {
+    const { solid } = recorded(one, three);
+    markSignedOut([one], true);
+    const landing: ((account: SuiteAccount) => void)[] = [];
+    solid.restoreAll.mockImplementation(async (onRestored) => {
+      if (onRestored) landing.push(onRestored);
+      return [];
+    });
+    const discard = vi.fn();
+    await start({ ...solid, unverified: ({ id }: SuiteAccount) => id === three.id, discard });
+    expect(solid.signOut).toHaveBeenCalledExactlyOnceWith(one);
+    expect(marked()).toEqual([]);
+    // What a check begun before then still finds is the session that ended.
+    await act(async () => landing[0]?.(one));
+    expect(discard).toHaveBeenCalledExactlyOnceWith(one);
+    expect(accounts.accounts.map(({ id }) => id)).toEqual([three.id]);
+    // The person signed in again in another tab; this one checks the account it still waits for.
+    await act(async () => void window.dispatchEvent(new Event("focus")));
+    expect(landing).toHaveLength(2);
+    await act(async () => landing[1]?.(one));
+    expect(discard).toHaveBeenCalledOnce();
+    expect(accounts.accounts.map(({ id }) => id).sort()).toEqual([one.id, three.id].sort());
+  });
+
   it("is heard while the shell is still opening", async () => {
     const { solid } = recorded(one, three);
     const answer = Promise.withResolvers<void>();

@@ -20,7 +20,11 @@ import type { GroupsSession } from "../src/shell/groups/client";
 import type { GroupSharingHandle } from "../src/shell/groups/group-sharing";
 import { inheritedFrom } from "../src/shell/share/inherited";
 import { MemorySharingAdapter } from "../src/shell/share/memory-adapter";
-import { ShareDialog, type ShareDialogProps } from "../src/shell/share/share-dialog";
+import {
+  READ_ADDRESS_MS,
+  ShareDialog,
+  type ShareDialogProps,
+} from "../src/shell/share/share-dialog";
 import type { SharingState } from "../src/shell/share/types";
 
 const ROOT = "https://alice.example/";
@@ -255,8 +259,11 @@ it("shows the address a typed name leads to, and shares only at the next press",
     await type(typed);
     expect(await screen.findByText(/Check that this is the right Dana Finch/)).toBeTruthy();
     expect(chips()).toContain(DANA);
+    // The second half of a double-click changes nothing.
+    add();
     expect(setPerson).not.toHaveBeenCalled();
   }
+  await new Promise((resolve) => setTimeout(resolve, READ_ADDRESS_MS));
   add();
   await waitFor(() => expect(order).toEqual([DANA]));
   expect(screen.queryByText(/Check that this is the right/)).toBeNull();
@@ -383,6 +390,16 @@ it("never saves a group's address as a person while groups are still loading", a
   await type(late);
   expect((await screen.findByRole("alert")).textContent).toContain("one of your groups");
   expect(setPerson).not.toHaveBeenCalled();
+  // Nor when Enter in the box made it a chip first.
+  fireEvent.click(screen.getByRole("button", { name: /^Remove/ }));
+  const input = await box();
+  fireEvent.change(input, { target: { value: late } });
+  fireEvent.keyDown(input, { key: "Enter" });
+  expect(chips()).toContain(late);
+  add();
+  expect((await screen.findByRole("alert")).textContent).toContain("one of your groups");
+  expect(setPerson).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: /^Remove/ }));
   act(() => groupChoices.report([{ webId: late, displayName: "Book team · 3 members" }], []));
   await type(late);
   add();

@@ -99,6 +99,8 @@ export interface ShareSaveEvent {
   url: string;
   change: "people" | "general" | "group" | "additional";
 }
+/** How long an address stays on screen before Add takes a press as "yes, that person". */
+export const READ_ADDRESS_MS = 500;
 /** The dialog's toasts render in its own region, inside the modal's focus trap. */
 const SHARE_TOASTER = "share-dialog";
 const emptyProfile = () => ({ loading: false });
@@ -243,6 +245,7 @@ function SharingContent({
   const [notify, setNotify] = useState(caps.notifyAgents);
   /** Who a typed name turned out to be: shown for a check before anything is shared. */
   const [found, setFound] = useState("");
+  const foundAt = useRef(0);
   const [message, setMessage] = useState("");
   const [purpose, setPurpose] = useState("");
   const [duration, setDuration] = useState<SharingDuration>("until-revoked");
@@ -359,7 +362,7 @@ function SharingContent({
     ...groups,
   ];
   const isGroup = (person: SharingPerson) => groupIds.has(addressOf(person.webId));
-  const groupsRoot = groupSession && new URL("groups/", groupSession.storageUrl).href;
+  const groupsRoot = groupSession?.storageUrl && new URL("groups/", groupSession.storageUrl).href;
   const onGroups = useCallback((choices: SharingPerson[], shared: SharingPerson[]) => {
     setGroups(choices);
     setSharedGroups(shared);
@@ -511,6 +514,8 @@ function SharingContent({
   }
   async function add() {
     if (sharingGrantPolicy(current.current).disabled) return;
+    // The second half of a double-click is no answer to an address that has only just appeared.
+    if (toCheck && performance.now() - foundAt.current < READ_ADDRESS_MS) return;
     // An address still in the box counts: people press Add straight after typing it. A name does
     // not: names repeat and can be imitated, so its address is shown for a second press.
     let picked = selected;
@@ -528,15 +533,6 @@ function SharingContent({
         setError(entry.error);
         return;
       }
-      // Groups are listed a moment after the dialog opens, or not at all when that fails.
-      if (
-        groupsRoot &&
-        addressOf(entry.person.webId).startsWith(groupsRoot) &&
-        !isGroup(entry.person)
-      ) {
-        setError("That is the address of one of your groups. Pick the group from the list.");
-        return;
-      }
       if (!selected.some((person) => person.webId === entry.person.webId))
         picked = [...selected, entry.person];
       setSelected(picked);
@@ -544,8 +540,18 @@ function SharingContent({
       if (!entry.typed) {
         setError("");
         setFound(entry.person.webId);
+        foundAt.current = performance.now();
         return;
       }
+    }
+    // Groups are listed a moment after the dialog opens, or not at all when that fails.
+    const unknownGroup = (person: SharingPerson) =>
+      groupsRoot && addressOf(person.webId).startsWith(groupsRoot) && !isGroup(person);
+    if (picked.some(unknownGroup)) {
+      setError(
+        "That is the address of one of your groups. Remove it, then pick the group from the list.",
+      );
+      return;
     }
     const pickedGroups = picked.filter(isGroup);
     const pickedPeople = picked.filter((person) => !isGroup(person));
@@ -738,9 +744,13 @@ function SharingContent({
               <RequiresOnline>
                 <Button
                   disabled={grantsDisabled || (!selected.length && !query.trim())}
-                  onClick={() => void add()}
-                  // Focus stays in the box, or its list would close and move this button away
-                  // from the pointer before the click.
+                  onClick={(event) => {
+                    // Closes the box's list, or it would now cover the place that was pressed.
+                    event.currentTarget.focus();
+                    void add();
+                  }}
+                  // Focus stays in the box until the click, or its list would close and move this
+                  // button away from the pointer first.
                   onMouseDown={(event) => event.preventDefault()}
                   // A held Enter is one press: the next one confirms an address just shown.
                   onKeyDown={(event) => {
