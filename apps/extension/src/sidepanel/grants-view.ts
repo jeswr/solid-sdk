@@ -2,6 +2,7 @@
 import type { ClassGrant } from '../background/core/class-grant';
 import type { OriginGrant } from '../background/core/origin-grant';
 import { accessModeLabel, dataClassCopy } from '../shared/data-labels';
+import { plainText } from '../shared/plain-text';
 import { PIM_STORAGE_CLASS } from '../shared/storage-class';
 import type { Confirmation, GrantsController, GrantsState } from './grants-controller';
 
@@ -168,7 +169,7 @@ export function mountGrantsView(root: HTMLElement, controller: GrantsController)
       element('strong', label),
       element(
         'p',
-        grant.purpose ? `Used to ${grant.purpose}` : `Used by ${parent.origin}`,
+        grant.purpose ? `Used to ${plainText(grant.purpose, 200)}` : `Used by ${parent.origin}`,
         'grants-feature',
       ),
       element('p', grant.modes.map(accessModeLabel).join(' · '), 'grants-modes'),
