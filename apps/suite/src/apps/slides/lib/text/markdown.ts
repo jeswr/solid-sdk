@@ -186,8 +186,8 @@ export function parseSlideMarkdown(markdown: string): { lead: string; blocks: So
     let node: TextNode;
     try {
       node = blockNode(token);
-    } catch (error) {
-      if (!(error instanceof Unsupported)) throw error;
+    } catch {
+      // Whatever the reason, keeping the block as written loses nothing.
       node = { type: "verbatim", attrs: { source: body } };
     }
     blocks.push({ node, raw: body, gap: space });
@@ -286,7 +286,9 @@ function writeInline(nodes: TextNode[], style: Style, depth = 0): string {
         return `[${label}](${target}${words})`;
       }
       // Delimiters must touch the text they mark: spaces and breaks move outside.
-      const [, start, middle, end] = /^((?:\s|<br>)*)(.*?)((?:\s|<br>)*)$/s.exec(inner) as string[];
+      const [, start, middle, end] = /^((?:\s|<br>)*)([\s\S]*?)((?:\s|<br>)*)$/.exec(
+        inner,
+      ) as string[];
       const [opening, closing] = (DELIMITERS[type] as Record<Style, [string, string]>)[style];
       return middle ? `${start}${opening}${middle}${closing}${end}` : inner;
     })
@@ -298,7 +300,7 @@ const isEmpty = (node: TextNode): boolean =>
   node.type !== "verbatim" &&
   node.type !== "text" &&
   node.type !== "codeBlock" &&
-  !(node.content ?? []).length;
+  !node.content?.length;
 /** Only what Markdown carries: the editor adds attributes of its own (a link's target, say). */
 const KEPT = ["href", "title", "level", "start", "language", "source"];
 function carried<T extends { attrs?: Record<string, unknown> }>({
@@ -384,11 +386,7 @@ function visibly(node: TextNode): TextNode {
           marks: /\s/.test(part) ? marks.filter((mark) => mark.type === "link") : marks,
         }))) {
       const last = pieces.at(-1);
-      if (
-        last?.text !== undefined &&
-        piece.text !== undefined &&
-        same(last.marks ?? [], piece.marks ?? [])
-      )
+      if (last?.text !== undefined && piece.text !== undefined && same(last.marks, piece.marks))
         pieces.splice(-1, 1, { ...last, text: last.text + piece.text });
       else pieces.push(piece);
     }

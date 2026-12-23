@@ -78,6 +78,42 @@ describe("slide text round trips", () => {
     // A block written once is remembered.
     expect(text.write(doc([edited]))).toBe("New line");
   });
+  it("keeps the text of blocks the editor already had when the same words come back", () => {
+    const text = new SlideText(schema);
+    const shownNow = doc(text.read("* one\n\n__two__\n\n\nthree"));
+    // An undo or a save reads the deck again; the editor keeps its own equal blocks.
+    const again = "* one\n\n__two__\n\n\nthree";
+    text.read(again);
+    text.settle(shownNow);
+    expect(text.write(shownNow)).toBe(again);
+    const edited = doc([
+      shownNow.child(0),
+      shownNow.child(1),
+      schema.node("paragraph", null, [schema.text("four")]),
+    ]);
+    expect(text.write(edited)).toBe("* one\n\n__two__\n\nfour");
+    // A document that doesn't hold what was read is left as it is.
+    text.read("other");
+    text.settle(shownNow);
+    expect(text.write(shownNow)).toBe(again);
+  });
+  it("keeps text whole where the parser would respell it", () => {
+    const markdown = "- a\n\n\n- ";
+    const text = new SlideText(schema);
+    expect(types(markdown)).toEqual(["verbatim"]);
+    expect(text.write(doc(text.read(markdown)))).toBe(markdown);
+  });
+  it("writes link addresses that hold spaces and brackets", () => {
+    const href = "https://a.example/a b<c>";
+    const written = writeSlideBlock({
+      type: "paragraph",
+      content: [
+        { type: "text", text: "x", marks: [{ type: "link", attrs: { href, title: null } }] },
+      ],
+    }) as string;
+    expect(written).toBe("[x](<https://a.example/a b%3Cc%3E>)");
+    expect(types(written)).toEqual(["paragraph"]);
+  });
   it("finds the blocks that changed between two versions", () => {
     const text = new SlideText(schema);
     const before = doc(text.read("a\n\nb\n\nc"));

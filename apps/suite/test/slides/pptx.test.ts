@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Fable 5.2
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 import { type Deck, newDeck, newSlide, type Slide } from "@jeswr/solid-slides";
 import { strFromU8, unzipSync } from "fflate";
 import { expect, it } from "vitest";
@@ -8,11 +9,11 @@ import {
   deckToPptx,
   imageSize,
   isPptxImageType,
-  markdownParagraphs,
   type PptxImage,
   pptxExportWarning,
   xmlText,
 } from "../../src/apps/slides/lib/pptx";
+import { markdownParagraphs, plainParagraphs, pptxFit } from "../../src/apps/slides/lib/pptx-text";
 import "../drive-ui-dom";
 
 const png = (width: number, height: number): PptxImage => ({
@@ -107,7 +108,7 @@ function open(bytes: Uint8Array) {
   const rels = (path: string) => {
     const at = path.lastIndexOf("/");
     const file = `${path.slice(0, at + 1)}_rels/${path.slice(at + 1)}.rels`;
-    return [...xml(file).querySelectorAll("Relationship")].map((rel) => ({
+    return [...xml(file).querySelectorAll("Relationship:not([TargetMode])")].map((rel) => ({
       id: rel.getAttribute("Id"),
       type: (rel.getAttribute("Type") as string).split("/").at(-1),
       target: new URL(rel.getAttribute("Target") as string, `https://x/${path}`).pathname.slice(1),
@@ -125,35 +126,6 @@ it("escapes markup and replaces characters XML cannot carry", () => {
   expect(xmlText("a\u0000b\u0008c\u001fd")).toBe("a�b�c�d");
   expect(xmlText("x\ud800y\udfffz￾￿")).toBe("x�y�z��");
   expect(xmlText("emoji 😀 é")).toBe("emoji 😀 é");
-});
-it("reduces Markdown to headings, bullets with levels and plain lines", () => {
-  expect(
-    markdownParagraphs(
-      "# Heading\r\n\r\n- One **bold** and __strong__\n  * Nested *em* _em_\n\t\t\t\t\t\t\t\t\t\t+ Deep\n1. First\n2) Second\n> Quote `code`\nSee [the site](https://x.example) ![alt](y.png)",
-    ),
-  ).toEqual([
-    { text: "Heading", bullet: false, level: 0, bold: true },
-    { text: "One bold and strong", bullet: true, level: 0, bold: false },
-    { text: "Nested em em", bullet: true, level: 1, bold: false },
-    { text: "Deep", bullet: true, level: 4, bold: false },
-    {
-      text: "First",
-      bullet: true,
-      level: 0,
-      bold: false,
-      numbered: { style: "arabicPeriod", start: 1 },
-    },
-    {
-      text: "Second",
-      bullet: true,
-      level: 0,
-      bold: false,
-      numbered: { style: "arabicParenR", start: 2 },
-    },
-    { text: "Quote code", bullet: false, level: 0, bold: false },
-    { text: "See the site alt", bullet: false, level: 0, bold: false },
-  ]);
-  expect(markdownParagraphs(" \n\n")).toEqual([]);
 });
 it("reads image sizes from PNG, GIF and JPEG headers and rejects anything else", () => {
   expect(imageSize(png(70000, 3))).toEqual({ width: 70000, height: 3 });
@@ -338,7 +310,9 @@ it("exports each layout, hidden slides, 4:3 decks and theme colours", () => {
   expect(file.text("ppt/slides/slide1.xml")).toContain('txBox="1"');
   expect(file.xml("ppt/slides/slide1.xml").documentElement.hasAttribute("show")).toBe(false);
   expect(file.xml("ppt/slides/slide2.xml").documentElement.getAttribute("show")).toBe("0");
-  expect(file.text("ppt/slides/slide2.xml")).toContain('algn="ctr"');
+  // A section slide swaps its paper and accent.
+  expect(file.text("ppt/slides/slide2.xml")).toContain('bg1="accent1" tx1="lt1"');
+  expect(file.text("ppt/slides/slide1.xml")).toContain("<a:masterClrMapping/>");
   expect(file.xml("ppt/slides/slide3.xml").getElementsByTagName("p:sp")).toHaveLength(0);
   expect(file.texts("ppt/notesSlides/notesSlide3.xml")).toEqual(["Blank notes", "3"]);
   // Untitled slides have no title shape; missing text leaves an empty paragraph.
@@ -346,9 +320,10 @@ it("exports each layout, hidden slides, 4:3 decks and theme colours", () => {
     expect(file.text(`ppt/slides/slide${n}.xml`)).not.toContain('type="title"');
     expect(file.texts(`ppt/slides/slide${n}.xml`)).toEqual([]);
   }
-  expect(file.xml("ppt/slides/slide6.xml").getElementsByTagName("p:sp")).toHaveLength(2);
+  // A mark of colour and two empty columns.
+  expect(file.xml("ppt/slides/slide6.xml").getElementsByTagName("p:sp")).toHaveLength(3);
   expect(file.texts("ppt/notesSlides/notesSlide6.xml")).toEqual(["", "6"]);
-  expect(file.text("ppt/theme/theme1.xml")).toContain('<a:lt1><a:srgbClr val="111827"/></a:lt1>');
+  expect(file.text("ppt/theme/theme1.xml")).toContain('<a:lt1><a:srgbClr val="101A2E"/></a:lt1>');
   expect(file.text("ppt/theme/theme2.xml")).toContain('<a:lt1><a:srgbClr val="FFFFFF"/></a:lt1>');
 });
 it("embeds a shared picture once and leaves out pictures it cannot use", () => {
@@ -398,7 +373,11 @@ it("embeds a shared picture once and leaves out pictures it cannot use", () => {
     ?.getElementsByTagName("a:ext")[0];
   expect(Number(ext?.getAttribute("cy")) / Number(ext?.getAttribute("cx"))).toBeCloseTo(2, 3);
   expect(
-    file.xml("ppt/slides/slide1.xml").getElementsByTagName("p:cNvPr")[2]?.getAttribute("descr"),
+    file
+      .xml("ppt/slides/slide1.xml")
+      .getElementsByTagName("p:pic")[0]
+      ?.getElementsByTagName("p:cNvPr")[0]
+      ?.getAttribute("descr"),
   ).toBe("");
 });
 it("exports a deck with no slides", () => {
@@ -441,55 +420,6 @@ it("collects each needed picture once and counts the ones it has to skip", async
   expect(result.skipped).toBe(3);
   expect(await collectPptxImages(deck([]), read)).toEqual({ images: new Map(), skipped: 0 });
 });
-it("keeps underscores and asterisks that are not emphasis (review L2)", () => {
-  const texts = (markdown: string) => markdownParagraphs(markdown).map(({ text }) => text);
-  expect(
-    texts(
-      "Call snake_case_name\n2 * 3 * 4 = 24\nA **strong** and __bold__ word\n*em* and _em_ and **_both_**\nfile_*name*",
-    ),
-  ).toEqual([
-    "Call snake_case_name",
-    "2 * 3 * 4 = 24",
-    "A strong and bold word",
-    "em and em and both",
-    "file_*name*",
-  ]);
-});
-it("numbers ordered items and continues a run (review L2)", () => {
-  const numbered = (markdown: string) =>
-    markdownParagraphs(markdown).map(({ text, level, numbered }) => ({ text, level, numbered }));
-  expect(numbered("3. Three\n4. Four\n   1. Nested\n5. Five\n- Bullet\n0. Zero")).toEqual([
-    { text: "Three", level: 0, numbered: { style: "arabicPeriod", start: 3 } },
-    { text: "Four", level: 0, numbered: { style: "arabicPeriod", start: 3 } },
-    { text: "Nested", level: 1, numbered: { style: "arabicPeriod", start: 1 } },
-    { text: "Five", level: 0, numbered: { style: "arabicPeriod", start: 3 } },
-    { text: "Bullet", level: 0, numbered: undefined },
-    { text: "Zero", level: 0, numbered: { style: "arabicPeriod", start: 1 } },
-  ]);
-  expect(markdownParagraphs("99999. Big")[0]?.numbered?.start).toBe(32767);
-  const file = open(
-    deckToPptx(deck([slide("a", 0, { body: "1. One\n2. Two\n\n4) Four\n- Dot" })])),
-  );
-  const xml = file.text("ppt/slides/slide1.xml");
-  expect(xml.match(/<a:buAutoNum type="arabicPeriod"\/>/g)).toHaveLength(2);
-  expect(xml).toContain('<a:buAutoNum type="arabicParenR" startAt="4"/>');
-  expect(xml).toContain('<a:buChar char="&#x2022;"/>');
-  expect(file.texts("ppt/slides/slide1.xml")).toEqual(["One", "Two", "Four", "Dot"]);
-});
-it("drops code fences and keeps the code inside verbatim (review L2)", () => {
-  expect(
-    markdownParagraphs(
-      "Before\n```ts\nconst a_b_c = 2 * 3 * 4;\n\n- not a bullet\n~~~\n````\nAfter **bold**\n~~~\n# kept\n~~~",
-    ),
-  ).toEqual([
-    { text: "Before", bullet: false, level: 0, bold: false },
-    { text: "const a_b_c = 2 * 3 * 4;", bullet: false, level: 0, bold: false },
-    { text: "- not a bullet", bullet: false, level: 0, bold: false },
-    { text: "~~~", bullet: false, level: 0, bold: false },
-    { text: "After bold", bullet: false, level: 0, bold: false },
-    { text: "# kept", bullet: false, level: 0, bold: false },
-  ]);
-});
 it("warns about skipped images and drawings the export leaves out (review L3)", () => {
   const board = "https://pod.example/whiteboard/board.ttl";
   const plain = deck([slide("a", 0)]);
@@ -511,4 +441,140 @@ it("warns about skipped images and drawings the export leaves out (review L3)", 
   ).toBe(
     "1 image couldn't be included. PowerPoint export supports PNG, JPEG and GIF images. 2 slides' drawings aren't included. Linked drawings aren't exported to PowerPoint.",
   );
+});
+it("reads slide text as headings, lists with levels, quotes and formatted runs", () => {
+  expect(
+    markdownParagraphs(
+      "# Heading\n\n- One **bold** [*site*](https://x.example)\n\n  More\n  - Nested ~~old~~ `a_b`\n\n> Said\\\n> twice\n\n---\n\ntwo * three snake_case",
+    ),
+  ).toEqual([
+    { level: 0, heading: 1, scale: 1.45, runs: [{ text: "Heading" }] },
+    {
+      level: 0,
+      scale: 1,
+      marker: "bullet",
+      runs: [
+        { text: "One " },
+        { text: "bold", bold: true },
+        { text: " " },
+        { text: "site", href: "https://x.example", italic: true },
+      ],
+    },
+    { level: 0, scale: 1, runs: [{ text: "More" }] },
+    {
+      level: 1,
+      scale: 1,
+      marker: "bullet",
+      runs: [
+        { text: "Nested " },
+        { text: "old", strike: true },
+        { text: " " },
+        { text: "a_b", code: true },
+      ],
+    },
+    {
+      level: 0,
+      scale: 1.2,
+      quote: true,
+      runs: [{ text: "Said" }, { text: "", lineBreak: true }, { text: "twice" }],
+    },
+    { level: 0, scale: 1, runs: [] },
+    { level: 0, scale: 1, runs: [{ text: "two * three snake_case" }] },
+  ]);
+  expect(markdownParagraphs(" \n\n")).toEqual([]);
+  expect(plainParagraphs("a\r\nb").map(({ runs }) => runs[0]?.text)).toEqual(["a", "b"]);
+});
+it("numbers ordered items from where the list starts, within PowerPoint's range", () => {
+  const markers = (markdown: string) => markdownParagraphs(markdown).map(({ marker }) => marker);
+  expect(markers("3. Three\n4. Four\n   1. Nested")).toEqual([
+    { start: 3 },
+    { start: 3 },
+    { start: 1 },
+  ]);
+  expect(markers("0. Zero")).toEqual([{ start: 1 }]);
+  expect(markers("99999. Big")).toEqual([{ start: 32767 }]);
+  const deep = Array.from({ length: 12 }, (_, level) => `${"  ".repeat(level)}- x`).join("\n");
+  expect(Math.max(...markdownParagraphs(deep).map(({ level }) => level))).toBe(8);
+});
+it("keeps code line by line, and the words of what the editor does not model", () => {
+  expect(markdownParagraphs("```ts\nconst a_b = 2 * 3;\n  - not a bullet\n```")).toEqual([
+    {
+      level: 0,
+      scale: 0.86,
+      code: true,
+      runs: [
+        { text: "const a_b = 2 * 3;", code: true },
+        { text: "", lineBreak: true },
+        { text: "  - not a bullet", code: true },
+      ],
+    },
+  ]);
+  expect(markdownParagraphs("```\n```")[0]?.runs).toEqual([{ text: "", code: true }]);
+  expect(markdownParagraphs("| a | **b** |\n|---|---|\n| 1 | <i>2</i> |")).toEqual([
+    { level: 0, scale: 1, runs: [{ text: "| a | b |" }] },
+    { level: 0, scale: 1, runs: [{ text: "| 1 | 2 |" }] },
+  ]);
+  expect(markdownParagraphs("- [x] Done\n  - ![alt](https://x.example/y.png)")).toEqual([
+    { level: 0, scale: 1, marker: "bullet", runs: [{ text: "Done" }] },
+    { level: 1, scale: 1, marker: "bullet", runs: [{ text: "alt" }] },
+  ]);
+});
+it("writes formatting, numbering, and one relationship for each link address", () => {
+  const link = "https://x.example/?a=1&b=<2>";
+  const body = `**b** *i* ~~s~~ \`c\` [one](${link.replace("<2>", "%3C2%3E")}) [again](${link.replace("<2>", "%3C2%3E")}) [mail](mailto:a@x.example)\n\n1. One\n2. Two\n\n### Small`;
+  const file = open(
+    deckToPptx(
+      deck([
+        slide("a", 0, { title: "T", body }),
+        slide("b", 1, { layout: "image", image, body }),
+        slide("c", 2, { body: "4. Four\n   - Nested\n\n```\nx\ny\n```" }),
+      ]),
+      new Map([[image, png(4, 4)]]),
+    ),
+  );
+  const xml = file.text("ppt/slides/slide1.xml");
+  file.xml("ppt/slides/slide1.xml");
+  expect(xml).toMatch(/ b="1" dirty="0">.{0,120}<a:t>b<\/a:t>/);
+  expect(xml).toMatch(/ i="1" dirty="0">.{0,120}<a:t>i<\/a:t>/);
+  expect(xml).toMatch(/ strike="sngStrike" dirty="0">.{0,120}<a:t>s<\/a:t>/);
+  expect(xml).toMatch(/sz="2064".{0,120}Courier New"\/><\/a:rPr><a:t>c<\/a:t>/);
+  expect(xml.match(/<a:buAutoNum type="arabicPeriod"\/>/g)).toHaveLength(2);
+  expect(file.text("ppt/slides/slide3.xml")).toContain('startAt="4"');
+  expect(file.text("ppt/slides/slide3.xml")).toContain(' lvl="1"');
+  expect(file.text("ppt/slides/slide3.xml")).toContain("<a:br/>");
+  const external = (n: number) =>
+    [
+      ...file
+        .xml(`ppt/slides/_rels/slide${n}.xml.rels`)
+        .querySelectorAll('Relationship[TargetMode="External"]'),
+    ].map((rel) => [rel.getAttribute("Id"), rel.getAttribute("Target")]);
+  expect(external(1)).toEqual([
+    ["rId3", "https://x.example/?a=1&b=%3C2%3E"],
+    ["rId4", "mailto:a@x.example"],
+  ]);
+  // The picture keeps rId3, which its shape names.
+  expect(external(2).map(([id]) => id)).toEqual(["rId4", "rId5"]);
+  expect(xml.match(/<a:hlinkClick r:id="rId3"\/>/g)).toHaveLength(2);
+});
+it("gives each theme its own colours, and the warm one its serif titles", () => {
+  const theme = (name: Deck["theme"]) =>
+    open(deckToPptx(deck([slide("a", 0, { body: "> Said" })], { theme: name }))).text(
+      "ppt/theme/theme1.xml",
+    );
+  expect(theme("warm")).toContain('<a:majorFont><a:latin typeface="Georgia"/>');
+  for (const name of ["light", "contrast"] as const)
+    expect(theme(name)).toContain('<a:majorFont><a:latin typeface="Arial"/>');
+});
+it("sets text smaller when it would run out of its box", () => {
+  const box = { w: 800, h: 300 };
+  expect(pptxFit(markdownParagraphs("- short"), box)).toBe(1);
+  const long = pptxFit(markdownParagraphs("- a line of words that goes on\n".repeat(12)), box);
+  expect(long).toBeLessThan(0.8);
+  expect(long).toBeGreaterThan(0.4);
+  expect(pptxFit(plainParagraphs("words ".repeat(5000)), box)).toBe(0.4);
+  // East Asian text is about twice as wide, and a line break starts a new row.
+  expect(pptxFit(plainParagraphs("\u6f22".repeat(400)), box)).toBeLessThan(
+    pptxFit(plainParagraphs("a".repeat(400)), box),
+  );
+  expect(pptxFit(markdownParagraphs(`\`\`\`\n${"x\n".repeat(30)}\`\`\``), box)).toBeLessThan(0.6);
 });

@@ -1,7 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 /** The editor's schema: exactly what a slide can show, nothing more. */
 import { renderSlideMarkdown } from "@jeswr/solid-slides";
-import { mergeAttributes, Node } from "@tiptap/react";
+import { type Extensions, mergeAttributes, Node } from "@tiptap/react";
 import { StarterKit } from "@tiptap/starter-kit";
 import { isSlideLink } from "./markdown";
 
@@ -54,7 +54,7 @@ export function slideTextExtensions() {
       code: {},
     }).extend({
       addExtensions() {
-        const extensions = this.parent?.() ?? [];
+        const extensions = this.parent?.() as Extensions;
         return extensions.map((extension) =>
           extension.name === "code" ? extension.extend({ excludes: "" }) : extension,
         );
