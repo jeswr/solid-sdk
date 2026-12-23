@@ -195,7 +195,7 @@ function NotificationRow({
 }
 
 function ComposeNotification({ actorWebId, onSent }: { actorWebId: string; onSent: () => void }) {
-  const { podFetch } = useSession();
+  const { profile, podFetch } = useSession();
   const [recipients, setRecipients] = useState<string[]>([]);
   const [summary, setSummary] = useState("");
   const [content, setContent] = useState("");
@@ -215,6 +215,7 @@ function ComposeNotification({ actorWebId, onSent }: { actorWebId: string; onSen
         {
           recipientWebId: recipient,
           actorWebId,
+          ownStorageRoots: profile?.storages ?? [],
           type: "Announce",
           summary: summary.trim() || undefined,
           content: content.trim() || undefined,

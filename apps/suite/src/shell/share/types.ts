@@ -63,7 +63,12 @@ export interface SharingAdapter {
    * AUTHORED-BY Claude Opus 5.6: for a folder whose access for `agent` was just removed or
    * reduced, take the copies of it off items inside that have their own access document.
    */
-  clearInside?(url: string, agent: AgentRef, opts?: InsideOptions): Promise<InsideAccess>;
+  clearInside?(folder: string, agent: AgentRef, opts?: InsideOptions): Promise<InsideAccess>;
+  /**
+   * AUTHORED-BY Claude Opus 5.6: the folder `clearInside` looks through when it isn't the shared
+   * item itself, e.g. a Tasks project's task folder.
+   */
+  readonly contents?: string;
   /** An adapter may narrow roles further, e.g. a document without a comments resource. */
   supportsCommenter?: boolean;
   supportsGeneralCommenter?: boolean;

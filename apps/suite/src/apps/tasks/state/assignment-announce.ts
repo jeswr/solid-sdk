@@ -17,10 +17,15 @@
  * The SDK client keeps its SSRF guards (HTTPS only, no redirects, bounded bodies and time) on
  * both legs.
  */
-import { assignmentAnnounce, createNotify, type Notify } from "@jeswr/pod-access/notify";
+import {
+  assignmentAnnounce,
+  type CreateNotifyOptions,
+  createNotify,
+  type Notify,
+} from "@jeswr/pod-access/notify";
 import type { PodSession } from "@/lib/session/types";
 
-export type AnnounceSession = Pick<PodSession, "webId" | "displayName" | "mode"> & {
+export type AnnounceSession = Pick<PodSession, "webId" | "displayName" | "mode" | "storageUrl"> & {
   readonly publicFetch?: typeof fetch;
 };
 
@@ -34,14 +39,18 @@ export function canAnnounce(
 export async function announceAssignment(
   session: AnnounceSession,
   assignment: { assignee: string | undefined; task: string; tracker: string; title: string },
-  notifier: (options: { webId: string; fetch: typeof fetch }) => Notify = createNotify,
+  notifier: (options: CreateNotifyOptions) => Notify = createNotify,
 ): Promise<boolean> {
   const { assignee } = assignment;
   const { publicFetch } = session;
   if (!assignee || assignee === session.webId || !publicFetch || !canAnnounce(session))
     return false;
   try {
-    const notify = notifier({ webId: session.webId, fetch: publicFetch });
+    const notify = notifier({
+      webId: session.webId,
+      fetch: publicFetch,
+      ownStorageRoots: [session.storageUrl],
+    });
     const result = await notify(assignee, {
       ...assignmentAnnounce(
         assignment.task,

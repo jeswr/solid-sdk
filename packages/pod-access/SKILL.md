@@ -56,8 +56,7 @@ an integer from 1 to 2^31-1, default 30 s; other values throw a `RangeError` at 
 reports (`observeEtag`) a validator equal to the supplied write ETag. `checkOwnerOnly` takes an optional
 `signal` (so do `checkOwnerOnlyAuto`, `detectAccessControl`). Rejected `openStorage` promises are never cached.
 For existing resources use `checkOwnerOnly`; `forNewMember: true` judges what one made in `url` would inherit.
-For the items of one listing, share reads with `sweep: createOwnerOnlySweep()`: a new one per listing, never
-kept for a later check and never used before a write.
+For one listing's items share `sweep: createOwnerOnlySweep()`: never kept for a later check or used before a write.
 
 Use [storage-capabilities](../storage-capabilities/SKILL.md) to inspect access-control models and request/grant
 service features. Availability describes server support, not caller permission.
@@ -146,8 +145,8 @@ not establish safe migration. Run its regression suite when changing the transla
 
 `createNotify({ webId, fetch, ownStorageRoots, clock?, recipientProtocol?, pinningFetch? })` returns
 `notify(agentWebId, activity)`; supply the pod-auth fetch and session `webId` (a different actor is
-refused). Always pass the sender's storage roots as `ownStorageRoots` with an authenticated fetch: a
-recipient's profile then cannot name an inbox inside the sender's own storage. Builders return actorless templates: `shareNotification`, `assignmentAnnounce`,
+refused). `ownStorageRoots` is required: the sender's storages, inside which no recipient's inbox is
+accepted. Builders return actorless templates: `shareNotification`, `assignmentAnnounce`,
 `mentionNotification`, `roomInvitation`, `issueAnnounce(issue, recipient, summary)` (Issues'
 recipient target and summary as an Announce draft). Preserve Tasks §5.7's assignment summary
 exactly. Delivery failures return structured values and never throw; never change permissions.

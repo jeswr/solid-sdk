@@ -523,7 +523,7 @@ import { assignmentAnnounce, createInboxManager, createNotify } from '@jeswr/pod
 const notify = createNotify({
   fetch: auth.fetch,
   webId: auth.webId,
-  // Refuses an inbox inside the sender's own storage, whatever the recipient's profile says.
+  // Required. Refuses an inbox inside the sender's own storage, whatever the recipient's profile says.
   ownStorageRoots: [storageRoot],
 });
 const result = await notify(assigneeWebId, {

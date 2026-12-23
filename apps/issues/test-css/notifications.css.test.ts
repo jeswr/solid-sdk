@@ -106,7 +106,7 @@ test("a write reaches the open board over WebSocketChannel2023, before the polli
 test("an LDN notification sent by one account is read back from the other's private inbox", async () => {
   const summary = `Live suite announcement ${randomUUID()}`;
   const issue = `${bob.podRoot}issues/${randomUUID()}.ttl`;
-  const notify = createNotify({ webId: bob.webId, fetch: bob.fetch, devLoopback: true });
+  const notify = createNotify({ webId: bob.webId, fetch: bob.fetch, devLoopback: true, ownStorageRoots: [] });
   const result = await notify(alice.webId, {
     type: "Announce",
     actor: bob.webId,

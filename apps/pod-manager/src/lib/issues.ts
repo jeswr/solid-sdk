@@ -464,6 +464,8 @@ export function issuesStore(opts: IssuesStoreOptions): ProductivityStore<Issue> 
 /** Session-scoped options for best-effort issue assignment announcements. */
 export interface IssueAssignmentOptions {
   actorWebId: string;
+  /** The session user's storages; no notice is posted into them for anyone else. */
+  ownStorageRoots: readonly string[];
   /** Session transport for guarded profile discovery and inbox delivery. */
   fetchImpl?: typeof fetch;
   /** The edit already succeeded; this hook only reports notification failures. */
@@ -529,6 +531,7 @@ export class IssueAssignmentAnnouncer {
       {
         recipientWebId: target,
         actorWebId: this.opts.actorWebId,
+        ownStorageRoots: this.opts.ownStorageRoots,
         ...issueAnnounce(`${url}#it`, target, summary),
       },
       this.opts.fetchImpl,

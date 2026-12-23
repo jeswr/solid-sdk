@@ -130,7 +130,11 @@ export async function afterCommentPosted(
   for (const person of new Set(comment.mentions)) {
     if (person === session.webId || session.active?.() === false) continue;
     try {
-      const notify = notifier({ webId: session.webId, fetch: session.publicFetch });
+      const notify = notifier({
+        webId: session.webId,
+        fetch: session.publicFetch,
+        ownStorageRoots: [session.storageUrl],
+      });
       const result = await notify(person, {
         ...mentionNotification(comment.url, document),
         actor: session.webId,

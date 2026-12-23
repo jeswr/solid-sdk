@@ -42,6 +42,7 @@ async function fixture() {
   const options = {
     fetch,
     webId: owner,
+    storageUrl: root,
     trackerUrl: project.url,
     folderUrl: folder,
     projectsContainer: store.projects,
