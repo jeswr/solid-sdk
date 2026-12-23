@@ -66,7 +66,7 @@ export function useWorkbook(container: string) {
           setStatus("saved");
           return;
         }
-        const pending = pendingSaves.get(container);
+        const pending = pendingSaves.get(container, service.webId);
         pending?.setReadOnly(opened.readOnly === true);
         const entry = pendingSaves.acquire(service, pending?.workbook ?? opened);
         writer.current = entry;
@@ -87,7 +87,7 @@ export function useWorkbook(container: string) {
       async (failure: unknown) => {
         if (!live) return;
         if (failure instanceof WorkbookNotFoundError && failure.reason === "missing" && own)
-          pendingSaves.drop(container);
+          pendingSaves.drop(container, service.webId);
         const unreachable =
           !(failure instanceof WorkbookNotFoundError) && !(failure instanceof WorkbookLinkError);
         const copy =
@@ -100,7 +100,7 @@ export function useWorkbook(container: string) {
           return;
         }
         // Edits held from an earlier visit stay queued; show them rather than older cells.
-        const held = pendingSaves.get(container)?.workbook.snapshot;
+        const held = pendingSaves.get(container, service.webId)?.workbook.snapshot;
         setWorkbook(held ? { ...copy.workbook, snapshot: held } : copy.workbook);
         setStatus("saved");
         setOfflineCopy(copy.saved);
@@ -144,7 +144,7 @@ export function useWorkbook(container: string) {
       return opened.snapshot;
     } catch (failure) {
       if (failure instanceof WorkbookNotFoundError) {
-        if (failure.reason === "missing" && own) pendingSaves.drop(container);
+        if (failure.reason === "missing" && own) pendingSaves.drop(container, service.webId);
         setError(failure);
       }
       throw failure;

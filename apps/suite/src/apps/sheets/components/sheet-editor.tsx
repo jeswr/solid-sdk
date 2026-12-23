@@ -829,7 +829,7 @@ export function SheetEditor({ container }: { container: string }) {
             close={() => setDialog(undefined)}
             prepare={async () => {
               await state.flush();
-              const pending = pendingSaves.get(container);
+              const pending = pendingSaves.get(container, service.webId);
               if (pending && pending.status !== "saved") throw new Error("Save changes first");
             }}
             restore={reloadGrid}
@@ -945,7 +945,7 @@ export function SheetEditor({ container }: { container: string }) {
                 void action(async () => {
                   await state.flush();
                   await service.remove(container);
-                  pendingSaves.drop(container);
+                  pendingSaves.drop(container, service.webId);
                   router.push("/sheets");
                 });
               }}

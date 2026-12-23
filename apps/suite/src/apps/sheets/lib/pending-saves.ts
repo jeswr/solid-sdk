@@ -12,7 +12,10 @@ import {
 
 /** Application-lifetime writers. Browser events and I/O enter through injected seams. */
 export function createPendingSaves() {
+  // By account and workbook: two accounts may share a pod, and neither sees or sends the
+  // other's unsaved edits.
   const entries = new Map<string, ReturnType<typeof createEntry>>();
+  const keyOf = (container: string, webId: string | undefined) => `${webId ?? ""} ${container}`;
   let disconnect: (() => void) | undefined;
   let online = true;
 
@@ -44,7 +47,7 @@ export function createPendingSaves() {
     };
     const releaseIdle = () => {
       if (!dropped && listeners.size === 0 && !queue.dirty) {
-        entries.delete(initial.container);
+        entries.delete(keyOf(initial.container, initialService.webId));
         prune();
       }
     };
@@ -100,8 +103,7 @@ export function createPendingSaves() {
     return {
       /** Reopened through a new session: the old one ends with the page that owned it. */
       bind(next: WorkbookService) {
-        // Another account never sends this one's edits: they stay with the account that made them.
-        if (next === service || next.webId !== service.webId) return;
+        if (next === service) return;
         service = next;
         if (queue.status === "error" && !opened.readOnly) void queue.retry().then(releaseIdle);
       },
@@ -204,17 +206,19 @@ export function createPendingSaves() {
   }
 
   return {
-    get: (container: string) => entries.get(container),
-    drop(container: string) {
-      entries.get(container)?.drop();
-      entries.delete(container);
+    get: (container: string, webId: string | undefined) => entries.get(keyOf(container, webId)),
+    drop(container: string, webId: string | undefined) {
+      const key = keyOf(container, webId);
+      entries.get(key)?.drop();
+      entries.delete(key);
       prune();
     },
     acquire(service: WorkbookService, opened: OpenedWorkbook) {
-      let entry = entries.get(opened.container);
+      const key = keyOf(opened.container, service.webId);
+      let entry = entries.get(key);
       if (!entry) {
         entry = createEntry(service, opened);
-        entries.set(opened.container, entry);
+        entries.set(key, entry);
       } else entry.bind(service);
       return entry;
     },

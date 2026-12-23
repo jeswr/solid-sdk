@@ -299,7 +299,7 @@ export function SheetsList() {
                 if (dialog)
                   void mutate(async () => {
                     await service.remove(dialog.row.container);
-                    pendingSaves.drop(dialog.row.container);
+                    pendingSaves.drop(dialog.row.container, service.webId);
                   });
               }}
             >

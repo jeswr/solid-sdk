@@ -13,7 +13,7 @@ import {
 import { pendingSaves } from "../src/apps/sheets/lib/pending-saves";
 import { createWorkbookService } from "../src/apps/sheets/lib/workbook";
 import { act, click, h, mount } from "./drive-ui-dom";
-import { harness } from "./sheets-workbook-helpers";
+import { harness, WEBID } from "./sheets-workbook-helpers";
 
 const mocks = vi.hoisted(() => ({
   service: null as WorkbookService | null,
@@ -337,7 +337,7 @@ it("never loads a snapshot of another instance into the mounted engine, and refu
     await vi.waitFor(() => expect(mocks.mount).toHaveBeenCalledTimes(1));
   });
   const engine = await mocks.mount.mock.results[0]?.value;
-  const entry = pendingSaves.get(book.container);
+  const entry = pendingSaves.get(book.container, WEBID);
   const restored = { ...book.snapshot, id: crypto.randomUUID() };
   await pod.service.save(book.container, restored, book.version, { force: true });
   // Unsaved local edits on this stale client: the save conflicts and the dialog tells the user.
@@ -366,7 +366,7 @@ it("keeps Keep mine for an ordinary conflict, but checks the stored id before fo
   await act(async () => {
     await vi.waitFor(() => expect(mocks.mount).toHaveBeenCalledTimes(1));
   });
-  const entry = pendingSaves.get(book.container);
+  const entry = pendingSaves.get(book.container, WEBID);
   const remote = { ...book.snapshot, styles: { remote: { bl: 1 } } };
   await pod.service.save(book.container, remote, book.version, { title: "Remote title" });
   await act(async () => {
@@ -423,7 +423,7 @@ it("does not report a published restore as failed when the queue goes offline ri
   pod.setHook(() => undefined);
   expect((await pod.service.open(book.container)).snapshot.id).toBe(restored.id);
   expect(entry.workbook.snapshot.id).toBe(restored.id);
-  pendingSaves.drop(book.container);
+  pendingSaves.drop(book.container, WEBID);
 });
 
 // AUTHORED-BY Claude Opus 5.5
@@ -685,7 +685,7 @@ it("remounts a viewer's grid when Write arrives, so the log is opened writable (
   expect(collaborate.mock.calls.map((call) => call[2])).toEqual([true]);
   // Write is restored on the mounted workbook: the grid remounts with a writable log.
   await act(async () => {
-    pendingSaves.get(book.container)?.setReadOnly(false);
+    pendingSaves.get(book.container, WEBID)?.setReadOnly(false);
   });
   await act(async () => {
     await vi.waitFor(() => expect(mocks.mount).toHaveBeenCalledTimes(2));
