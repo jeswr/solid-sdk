@@ -1,7 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 import { mkdir } from "node:fs/promises";
-import { audit, capture, card, expect, navigate, test } from "../fixtures/notes";
+import { audit, capture, card, expect, navigate, searchBox, test } from "../fixtures/notes";
 
 test("keyboard folder navigation saves an unfinished capture", async ({ page }) => {
   await page.goto("/notes");
@@ -14,7 +14,7 @@ test("keyboard folder navigation saves an unfinished capture", async ({ page }) 
     .getByRole("link", { name: "Archive", exact: true })
     .filter({ visible: true });
   if (!(await archive.count()))
-    await page.getByRole("button", { name: "Open navigation", exact: true }).press("Enter");
+    await page.getByRole("button", { name: "Toggle sidebar", exact: true }).press("Enter");
   await archive.press("Enter");
   await expect(page).toHaveURL(/\/notes\/archive$/);
   await navigate(page, "Notes");
@@ -122,8 +122,9 @@ test("Notes capture, checklist, labels, archive, trash, search and persistence a
   await card(page, "Trip plan").hover();
   await card(page, "Trip plan").getByRole("button", { name: "Restore note", exact: true }).click();
   await expect(page.getByRole("heading", { name: "No notes in Trash" })).toBeVisible();
-  await page.getByRole("searchbox", { name: "Search notes", exact: true }).fill("heliotrope");
-  await page.getByRole("searchbox", { name: "Search notes", exact: true }).press("Enter");
+  const search = await searchBox(page);
+  await search.fill("heliotrope");
+  await search.press("Enter");
   await expect(card(page, "Garden ideas")).toBeVisible();
   await expect(card(page, "Trip plan")).toHaveCount(0);
   await page.reload();
@@ -204,7 +205,7 @@ test.describe("on a touch screen", () => {
     await expect(page.getByRole("dialog", { name: "Edit note", exact: true })).toHaveCount(0);
     await expect(tick).toHaveCSS("opacity", "1");
     await body.tap();
-    await expect(page.getByRole("heading", { name: "Notes", exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Notes", exact: true, level: 1 })).toBeVisible();
     await body.tap();
     await expect(page.getByRole("dialog", { name: "Edit note", exact: true })).toBeVisible();
     await audit(page, "touch-editor");

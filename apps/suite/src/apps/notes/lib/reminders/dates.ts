@@ -35,7 +35,10 @@ const days = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const pad = (value: number) => String(value).padStart(2, "0");
 
-/** Stable English labels with local calendar dates and a 24-hour clock. */
+const YEAR_AFTER = 180 * 86_400_000;
+
+/** Stable English labels with local calendar dates and a 24-hour clock. The year shows once half a
+ * year or more away, where the day and month alone could mean either. */
 export function formatReminder(iso: string, now: Date): string {
   const date = new Date(iso);
   const tomorrow = new Date(now);
@@ -45,7 +48,7 @@ export function formatReminder(iso: string, now: Date): string {
       ? "Today"
       : date.toDateString() === tomorrow.toDateString()
         ? "Tomorrow"
-        : `${days[date.getDay()]} ${date.getDate()} ${months[date.getMonth()]}${date.getFullYear() === now.getFullYear() ? "" : ` ${date.getFullYear()}`}`;
+        : `${days[date.getDay()]} ${date.getDate()} ${months[date.getMonth()]}${Math.abs(date.getTime() - now.getTime()) < YEAR_AFTER ? "" : ` ${date.getFullYear()}`}`;
   return `${day}, ${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 

@@ -205,6 +205,20 @@ describe("reordering cards", () => {
     await redraw();
     expect(titles()).toEqual(["Pinned", "Alpha", "Beta", "Gamma"]);
   });
+  it("moves a selected card from the toolbar, for screens without card actions", async () => {
+    ui = await mount(tree());
+    const tick = (title: string) =>
+      click(card(title).querySelector('input[type="checkbox"]') as Element);
+    await tick("Alpha");
+    await click(button("Move later"));
+    await redraw();
+    await click(button("Move later"));
+    await redraw();
+    expect(titles()).toEqual(["Pinned", "Beta", "Gamma", "Alpha"]);
+    expect(document.body.textContent).toContain("1 selected");
+    await tick("Beta");
+    expect(button("Move later")).toBeUndefined();
+  });
   it("switches between grid and list", async () => {
     ui = await mount(tree());
     await click(button("List view"));

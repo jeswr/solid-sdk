@@ -113,7 +113,7 @@ export function NotesGrid({
       order: keepOrder(urls, value.order, new Set(notes.map((note) => note.url))),
     }));
   /** Swap a card with its neighbour in the same section, keeping focus on it. */
-  const moveBy = (url: string, step: 1 | -1) => {
+  const moveBy = (url: string, step: 1 | -1, focus = true) => {
     if (!canReorder) return;
     const urls = sections
       .map((section) => section.notes.map((note) => note.url))
@@ -121,7 +121,14 @@ export function NotesGrid({
     const from = urls?.indexOf(url) ?? -1;
     if (!urls || from + step < 0 || from + step >= urls.length) return;
     arrange(moveCard(urls, from, from + step));
-    requestAnimationFrame(() => focusCard(url));
+    // From the toolbar, focus stays on the button for the next step; the card is only shown.
+    requestAnimationFrame(() => {
+      if (focus) focusCard(url);
+      else
+        workspace.current
+          ?.querySelector(`[data-note-url="${CSS.escape(url)}"]`)
+          ?.scrollIntoView?.({ block: "nearest" });
+    });
   };
   const bulk = useNotesSelection(
     visible,
@@ -206,6 +213,7 @@ export function NotesGrid({
       {bulk.selected.length ? (
         <NotesSelectionToolbar
           state={bulk}
+          moveBy={canReorder ? (url, step) => moveBy(url, step, false) : undefined}
           onUnmountWithFocus={() => {
             refocusHeading.current = true;
           }}

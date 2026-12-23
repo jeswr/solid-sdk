@@ -10,6 +10,7 @@ import {
   type ReactNode,
   useCallback,
   useContext,
+  useDeferredValue,
   useEffect,
   useMemo,
   useRef,
@@ -444,6 +445,16 @@ export function NotesProvider({ session, children }: { session: PodSession; chil
       )}
     </Context>
   );
+}
+/**
+ * The list behind an open note. Every key typed in the note changes its draft, and with hundreds
+ * of cards redrawing them all first would hold up the typing, so there they follow when there is
+ * time.
+ */
+export function NotesBehind({ covered, children }: { covered: boolean; children: ReactNode }) {
+  const value = useNotesContext();
+  const later = useDeferredValue(value);
+  return <Context value={covered ? later : value}>{children}</Context>;
 }
 export function useNotesContext() {
   const value = useContext(Context);

@@ -162,7 +162,8 @@ to the CSS grid. The main list can be rearranged by dragging with a mouse, with 
 Shift+K, or with Move earlier and Move later in a card's menu. The order is a preference of this
 browser, like pins and colours (`order` in `suite.notes.prefs.*`); notes without a place, such as
 new ones, come first. A mouse shows the select tick on hover. On touch, press and hold selects;
-More list options, Select notes does the same without a gesture.
+More list options, Select notes does the same without a gesture. On a phone the actions for selected
+notes sit at the bottom, and the heading keeps its height, so the card under the finger stays put.
 
 The capture box continues `- `, `1. ` and `[ ] ` lists on Enter and saves the first two as lists.
 Checklists there and in the editor share one model of rows with levels (`lib/ui/task-tree.ts`):

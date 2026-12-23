@@ -15,13 +15,17 @@ export function useLongPress(onLongPress: () => void) {
   const cancel = () => clearTimeout(timer.current);
   useEffect(() => () => clearTimeout(timer.current), []);
   return {
-    /** Whether the click now arriving is only the end of a long press; asking clears it. */
-    consumeClick: () => {
-      const was = pressed.current;
-      pressed.current = false;
-      return was;
-    },
     handlers: {
+      /**
+       * Lifting the finger can end in a click, on whatever is under it by then (the select tick,
+       * which only just appeared). That click is the end of the press, so nothing may act on it.
+       */
+      onClickCapture: (event: MouseEvent) => {
+        if (!pressed.current) return;
+        pressed.current = false;
+        event.preventDefault();
+        event.stopPropagation();
+      },
       onPointerDown: (event: PointerEvent) => {
         cancel();
         pressed.current = false;
@@ -37,7 +41,13 @@ export function useLongPress(onLongPress: () => void) {
         if (Math.hypot(event.clientX - start.current.x, event.clientY - start.current.y) > SLOP)
           cancel();
       },
-      onPointerUp: cancel,
+      onPointerUp: () => {
+        cancel();
+        // Most browsers send no click after a long press; a later one is meant.
+        timer.current = setTimeout(() => {
+          pressed.current = false;
+        }, 300);
+      },
       onPointerCancel: cancel,
       onContextMenu: (event: MouseEvent) => {
         // The browser's own long-press menu would cover the selection.

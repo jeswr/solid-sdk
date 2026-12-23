@@ -182,9 +182,9 @@ test("moves, nests and folds checklist items by keyboard, and undoes a move", as
   const body = dialog.getByRole("textbox", { name: "Note body", exact: true });
   await body.getByText("Socks", { exact: true }).click();
   await page.keyboard.press("Alt+Shift+ArrowUp");
-  await expect(body.getByRole("listitem")).toHaveText(["Clothes", "Socks", "Tickets"]);
+  await expect(body.locator("li p")).toHaveText(["Clothes", "Socks", "Tickets"]);
   await page.keyboard.press("ControlOrMeta+]");
-  await expect(body.locator("li li")).toHaveText("Socks");
+  await expect(body.locator("li li p")).toHaveText("Socks");
   await page.keyboard.press("ControlOrMeta+z");
   await expect(body.locator("li li")).toHaveCount(0);
   // Ticked items fold into a count and come back on request.

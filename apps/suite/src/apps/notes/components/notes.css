@@ -3,7 +3,8 @@
    serves light and dark themes (the tokens flip with the theme). */
 [data-note-colour] {
   --note-tint: var(--surface);
-  --note-bg: color-mix(in oklch, var(--note-tint) 22%, var(--surface));
+  /* oklab keeps the tint's own hue; oklch would turn yellow teal on the dark surface. */
+  --note-bg: color-mix(in oklab, var(--note-tint) 22%, var(--surface));
   --note-fg: var(--foreground);
   background: var(--note-bg);
   color: var(--note-fg);
@@ -78,6 +79,13 @@
   min-height: 44px;
   overflow-wrap: anywhere;
 }
+.notes-sidebar :where(nav) > button {
+  font-weight: 400;
+}
+.notes-sidebar-heading svg {
+  width: 16px;
+  height: 16px;
+}
 .notes-sidebar :where(nav) > a[aria-current] {
   background: var(--accent);
   font-weight: 600;
@@ -98,6 +106,7 @@
   display: flex;
   align-items: baseline;
   gap: 20px;
+  min-height: 44px;
   margin-bottom: 24px;
 }
 .notes-page-heading h1 {
@@ -410,13 +419,38 @@
   outline: 2px solid var(--ring);
   outline-offset: 2px;
 }
-.notes-selection-heading,
 .notes-bulk-failure {
   margin-bottom: 24px;
 }
+/*
+ * As tall as the page heading it replaces: if the cards moved when the first note is selected, a
+ * finger still holding a card would end up on something else.
+ */
+.notes-selection-heading {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 4;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 20px;
+  min-height: 44px;
+  margin-bottom: 24px;
+  background: var(--background);
+}
 .notes-selection-heading h1 {
+  margin: 0;
   font-size: 24px;
-  margin-bottom: 12px;
+  font-weight: 600;
+  letter-spacing: -0.035em;
+}
+.notes-selection-heading > h1 + * {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.notes-selection-heading p {
+  flex-basis: 100%;
+  margin: 0;
 }
 .notes-bulk-picker form {
   display: flex;
@@ -912,8 +946,20 @@
   .notes-workspace {
     padding: 12px 12px 88px;
   }
-  .notes-page-heading {
+  .notes-page-heading,
+  .notes-selection-heading {
     margin-bottom: 12px;
+  }
+  /* In reach of the thumb, where the button for a new note was. */
+  .notes-selection-heading > h1 + * {
+    position: fixed;
+    inset-inline: 8px;
+    inset-block-end: calc(56px + env(safe-area-inset-bottom) + 8px);
+    padding: 8px;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    background: var(--card);
+    box-shadow: var(--shadow-3, var(--shadow-2));
   }
   .notes-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));

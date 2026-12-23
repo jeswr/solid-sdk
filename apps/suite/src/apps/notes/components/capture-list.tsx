@@ -10,6 +10,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { flushSync } from "react-dom";
 import type { ChecklistItem } from "../lib/capture";
 import { textToItems } from "../lib/ui/capture-text";
 import { blockEnd, moveRows, type RowStep, stepRows } from "../lib/ui/task-tree";
@@ -28,7 +29,7 @@ const toItems = (rows: readonly { item: ChecklistItem; depth: number }[]): Check
 /** The rows of a list being captured. Every move has a key: see the row's description. */
 export function CaptureList({
   items,
-  onChange,
+  onChange: change,
   disabled,
 }: {
   items: readonly ChecklistItem[];
@@ -40,13 +41,13 @@ export function CaptureList({
   const [moving, setMoving] = useState<number>();
   const field = (index: number) =>
     root.current?.querySelector<HTMLInputElement>(`[aria-label="List item ${index + 1}"]`);
-  /** Rows are drawn from the new list first, so the field may only exist in the next frame. */
-  const focus = (index: number, caret?: number) =>
-    requestAnimationFrame(() => {
-      const input = field(index);
-      input?.focus();
-      if (caret !== undefined) input?.setSelectionRange(caret, caret);
-    });
+  // Rows are drawn at once, so that the next key typed lands in the row that has the focus.
+  const onChange = (next: ChecklistItem[]) => flushSync(() => change(next));
+  const focus = (index: number, caret?: number) => {
+    const input = field(index);
+    input?.focus();
+    if (caret !== undefined) input?.setSelectionRange(caret, caret);
+  };
   const replace = (index: number, ...next: ChecklistItem[]) =>
     onChange([...items.slice(0, index), ...next, ...items.slice(index + 1)]);
   const remove = (index: number) => {
@@ -57,8 +58,9 @@ export function CaptureList({
   const step = (index: number, direction: RowStep) => {
     const next = stepRows(toRows(items), index, direction);
     if (!next) return;
+    const caret = field(index)?.selectionStart ?? undefined;
     onChange(toItems(next.rows));
-    focus(next.index, field(index)?.selectionStart ?? undefined);
+    focus(next.index, caret);
     const depth = next.rows[next.index]?.depth ?? 0;
     const name = items[index]?.text || `Item ${index + 1}`;
     setMessage(

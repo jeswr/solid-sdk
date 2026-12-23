@@ -13,7 +13,7 @@ import { ShortcutsProvider } from "@/shell/shortcuts/provider";
 import type { NoteFailure, StoredNote } from "../lib/model/store";
 import { noteSearchHref, parseNoteSearch } from "../lib/search-filters";
 import { noteLink } from "../lib/shared-note";
-import { NotesProvider, useNotesContext } from "../state/notes-context";
+import { NotesBehind, NotesProvider, useNotesContext } from "../state/notes-context";
 import { useNoteReminders } from "../state/reminders";
 import { NoteDialog } from "./note-dialog";
 import { NoteFailures } from "./note-failures";
@@ -75,23 +75,25 @@ function NotesRoutes() {
   }
   return (
     <>
-      <NotesGrid
-        view={
-          pathname === "/notes/reminders"
-            ? "reminders"
-            : pathname === "/notes/archive"
-              ? "archived"
-              : pathname === "/notes/trash"
-                ? "trashed"
-                : pathname === "/notes/search"
-                  ? "search"
-                  : label !== undefined
-                    ? "label"
-                    : "active"
-        }
-        {...(label === undefined ? {} : { label })}
-        filters={filters}
-      />
+      <NotesBehind covered={!!reference}>
+        <NotesGrid
+          view={
+            pathname === "/notes/reminders"
+              ? "reminders"
+              : pathname === "/notes/archive"
+                ? "archived"
+                : pathname === "/notes/trash"
+                  ? "trashed"
+                  : pathname === "/notes/search"
+                    ? "search"
+                    : label !== undefined
+                      ? "label"
+                      : "active"
+          }
+          {...(label === undefined ? {} : { label })}
+          filters={filters}
+        />
+      </NotesBehind>
       {reference && selected && !invalid && <NoteDialog key={reference} note={selected} />}
     </>
   );

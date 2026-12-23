@@ -17,6 +17,7 @@ vi.mock("next/navigation", () => ({
 }));
 vi.mock("../src/apps/notes/state/notes-context", () => ({
   useNotesContext: () => mocks.context,
+  NotesBehind: ({ children }: { children: unknown }) => children,
   NotesProvider: ({ children }: { children: ReactNode }) => children,
 }));
 vi.mock("../src/lib/session/pod-session", () => ({

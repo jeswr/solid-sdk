@@ -363,6 +363,7 @@ it("never auto-creates a capture that was in flight when its page closed, and wa
   await close(ui.host);
   expect(ui.host.querySelector("textarea")?.value).toBe("Maybe saved");
   await act(() => document.body.dispatchEvent(new Event("pointerdown", { bubbles: true })));
+  await act(() => document.body.dispatchEvent(new MouseEvent("click", { bubbles: true })));
   expect(ui.host.querySelector("textarea")?.value).toBe("Maybe saved");
   await act(() =>
     document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })),

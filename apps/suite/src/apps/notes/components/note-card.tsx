@@ -213,7 +213,6 @@ export function NoteCard({
   const card = useRef<HTMLElement>(null);
   const near = useNearViewport(card, busy);
   const open = (event: React.MouseEvent, opener: HTMLElement) => {
-    if (press.consumeClick()) return;
     if (selection && (selection.active || event.shiftKey)) selection.toggle(event.shiftKey);
     else openNote(note, opener);
   };

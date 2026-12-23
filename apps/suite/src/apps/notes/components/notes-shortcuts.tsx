@@ -58,10 +58,13 @@ export function NotesShortcuts({
     if (list.length) void state.run(action(list), list);
   };
   // Open menus and listboxes own their keys (typeahead): a letter typed there is not a shortcut.
+  // Every shortcut asks on every key, so where the focus is answers first: looking through the
+  // whole page is slow with hundreds of cards.
+  const owners =
+    '[role="dialog"], [role="alertdialog"], dialog[open], [role="menu"], [role="listbox"]';
   const available = () =>
-    !document.querySelector(
-      '[role="dialog"], [role="alertdialog"], dialog[open], [role="menu"], [role="listbox"]',
-    ) && !document.activeElement?.closest('[role="menu"], [role="menuitem"], [role="listbox"]');
+    !document.activeElement?.closest(`textarea, [role="menuitem"], ${owners}`) &&
+    !document.querySelector(owners);
   const moveFocus = (direction: number) => {
     const index = notes.findIndex((note) => note.url === focused);
     const next =

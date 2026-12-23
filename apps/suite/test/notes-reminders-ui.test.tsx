@@ -20,6 +20,7 @@ const mocks = vi.hoisted(() => ({
 }));
 vi.mock("../src/apps/notes/state/notes-context", () => ({
   useNotesContext: () => mocks.context,
+  NotesBehind: ({ children }: { children: unknown }) => children,
   NotesProvider: ({ children }: { children: ReactNode }) => children,
 }));
 vi.mock("next/navigation", () => ({

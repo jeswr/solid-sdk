@@ -5,6 +5,7 @@
 import { Button, IconButton, Input, toast } from "@jeswr/suite-ui";
 import { ImagePlus, ListTodo, Pin, PinOff, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { z } from "zod";
 import { validateImage } from "@/apps/docs/lib/editor/logic";
 import { useConnectionState } from "@/shell/sync/connection-state";
@@ -456,8 +457,16 @@ export function CaptureBar({ label }: { label?: string }) {
   );
   useEffect(() => {
     if (!expanded) return;
-    const outside = (event: PointerEvent) => {
-      if (!contains(event.target)) latestClose.current();
+    // Closing moves the cards up, so it waits for the click: a press that closed the box at once
+    // would pull the card away from under the pointer and open nothing. A press that began in
+    // the box, such as selecting its text, does not close it.
+    let pressedOutside = false;
+    const press = (event: PointerEvent) => {
+      pressedOutside = !contains(event.target);
+    };
+    const outside = (event: MouseEvent) => {
+      if (pressedOutside && !contains(event.target)) latestClose.current();
+      pressedOutside = false;
     };
     const key = (event: KeyboardEvent) => {
       if (event.key === "Escape" && !event.defaultPrevented) {
@@ -469,10 +478,12 @@ export function CaptureBar({ label }: { label?: string }) {
         )?.focus();
       }
     };
-    document.addEventListener("pointerdown", outside);
+    document.addEventListener("pointerdown", press);
+    document.addEventListener("click", outside);
     document.addEventListener("keydown", key);
     return () => {
-      document.removeEventListener("pointerdown", outside);
+      document.removeEventListener("pointerdown", press);
+      document.removeEventListener("click", outside);
       document.removeEventListener("keydown", key);
     };
   }, [expanded, contains]);
@@ -515,12 +526,10 @@ export function CaptureBar({ label }: { label?: string }) {
   const imageFiles = (data: DataTransfer) =>
     [...data.files].filter((file) => file.type.startsWith("image/"));
   const focusField = () =>
-    requestAnimationFrame(() =>
-      (
-        textInput.current ??
-        root.current?.querySelector<HTMLElement>('.notes-capture-list input:not([type="checkbox"])')
-      )?.focus(),
-    );
+    (
+      textInput.current ??
+      root.current?.querySelector<HTMLElement>('.notes-capture-list input:not([type="checkbox"])')
+    )?.focus();
   return (
     // biome-ignore lint/a11y/noStaticElementInteractions: pasting and dropping images also have a button
     <div
@@ -676,13 +685,10 @@ export function CaptureBar({ label }: { label?: string }) {
               variant="ghost"
               aria-pressed={!!items}
               onClick={() => {
-                if (items) {
-                  setBody(itemsToText(items));
-                  setItems(undefined);
-                } else {
-                  setItems(textToItems(body));
-                  setBody("");
-                }
+                flushSync(() => {
+                  setBody(items ? itemsToText(items) : "");
+                  setItems(items ? undefined : textToItems(body));
+                });
                 focusField();
               }}
             >
