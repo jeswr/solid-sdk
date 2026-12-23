@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import { useT } from "@jeswr/suite-i18n/react";
 import {
@@ -17,16 +18,17 @@ import {
 import { Search } from "lucide-react";
 import { type KeyboardEvent, useEffect, useId, useRef, useState } from "react";
 import {
+  emptySearchMessage,
   groupSearchResults,
   readRecentSearches,
   recentSearchesKey,
   recentSearchesKeyFor,
-  type SearchResponse,
   type SearchResult,
   type SearchSource,
-  searchHintKey,
+  searchCoverageNote,
   updateRecentSearches,
 } from "../lib/search-results";
+import { runSearch, type SearchOutcome } from "../lib/search-run";
 import { useOptionalAccounts } from "../session/accounts-context";
 import { useShortcut } from "../shortcuts/provider";
 import { SearchResultRow } from "./result-row";
@@ -35,7 +37,10 @@ import styles from "./search.module.css";
 export type { SearchResult, SearchSource } from "../lib/search-results";
 export interface GlobalSearchProps {
   source: SearchSource;
+  /** The app the box is in: its matches come first, until the person removes the limit. */
   scope?: { app: AppSlug; label: string };
+  /** What the page is already searching for, kept in the box. */
+  query?: string;
   onOpen: (result: SearchResult) => void;
   onSeeAll: (query: string, scope?: AppSlug) => void;
 }
@@ -43,6 +48,7 @@ export interface GlobalSearchProps {
 function SearchBox({
   source,
   scope,
+  query: pageQuery = "",
   onOpen,
   onSeeAll,
   scopeEnabled,
@@ -53,24 +59,30 @@ function SearchBox({
   setScopeEnabled: (enabled: boolean) => void;
   onClose?: () => void;
 }) {
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useState(pageQuery);
+  useEffect(() => setQuery(pageQuery), [pageQuery]);
   const [expanded, setExpanded] = useState(false);
   const [recent, setRecent] = useState<string[]>([]);
   // Recent searches belong to the signed-in account, never to the device (02 §5).
   const accountId = useOptionalAccounts()?.active?.id;
   const recentKey = recentSearchesKeyFor(accountId);
-  const [hintDismissed, setHintDismissed] = useState(true);
   const t = useT();
-  const [response, setResponse] = useState<SearchResponse | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const [outcome, setOutcome] = useState<SearchOutcome | null>(null);
   const [active, setActive] = useState(-1);
   const root = useRef<HTMLElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const id = useId();
   const term = query.trim();
   const app = scopeEnabled ? scope?.app : undefined;
-  const groups = groupSearchResults(response?.results ?? []);
+  const response = outcome?.kind === "results" ? outcome : undefined;
+  const found = response?.results ?? [];
+  const inApp = found.filter((result) => !app || result.app === app);
+  const elsewhere = found.filter((result) => !inApp.includes(result)).slice(0, 5);
+  const groups: { type: string; label: string; results: readonly SearchResult[] }[] = [
+    ...groupSearchResults(inApp),
+    ...(elsewhere.length ? [{ type: "other", label: "In other apps", results: elsewhere }] : []),
+  ];
+  const note = found.length && response ? searchCoverageNote(response) : undefined;
   const results = groups.flatMap((group) => group.results);
   const count = term ? results.length + 1 : recent.length;
   const open = expanded && (!!term || recent.length > 0);
@@ -79,42 +91,25 @@ function SearchBox({
       // The old device-wide list cannot be attributed to an account, so it is retired unread.
       if (recentKey !== recentSearchesKey) localStorage.removeItem(recentSearchesKey);
       setRecent(readRecentSearches(localStorage.getItem(recentKey)));
-      setHintDismissed(localStorage.getItem(searchHintKey) === "dismissed");
     } catch {
       setRecent([]);
-      setHintDismissed(false);
     }
   }, [recentKey]);
   useEffect(() => {
     const controller = new AbortController();
-    setResponse(null);
-    setFailed(false);
+    setOutcome(null);
     setActive(-1);
-    setLoading(!!term);
-    if (!term) return () => controller.abort();
-    const timer = setTimeout(() => {
-      void Promise.resolve()
-        .then(() =>
-          source.search(term, { ...(app ? { scope: app } : {}), signal: controller.signal }),
-        )
-        .then((value) => {
-          if (!controller.signal.aborted) {
-            setResponse(value);
-            setLoading(false);
-          }
-        })
-        .catch(() => {
-          if (!controller.signal.aborted) {
-            setFailed(true);
-            setLoading(false);
-          }
-        });
-    }, 250);
+    // The query a page put in the box is searched there only when someone comes to the box.
+    if (!term || !expanded) return;
+    const timer = setTimeout(
+      () => void runSearch(source, term, { signal: controller.signal }, setOutcome),
+      250,
+    );
     return () => {
       clearTimeout(timer);
       controller.abort();
     };
-  }, [source, term, app]);
+  }, [source, term, expanded]);
   useEffect(() => {
     if (active >= 0)
       document.getElementById(`${id}-option-${active}`)?.scrollIntoView({ block: "nearest" });
@@ -209,9 +204,7 @@ function SearchBox({
           >
             {scopeEnabled ? `in ${scope.label} ×` : "Everywhere"}
           </Button>
-        ) : (
-          <span className="text-xs text-muted-foreground">Everywhere</span>
-        )}
+        ) : null}
         <Input
           ref={input}
           id={`${id}-input`}
@@ -242,20 +235,23 @@ function SearchBox({
               {results.length} search suggestions
             </p>
           )}
-          {loading && (
+          {term && !outcome && (
             <p role="status" className="p-3">
               Searching…
             </p>
           )}
-          {failed && (
+          {outcome?.kind === "error" && (
             <p role="status" className="p-3">
               Search couldn't finish. Try another search.
             </p>
           )}
-          {!loading && !failed && term && results.length === 0 && (
+          {response && !found.length && (
             <p role="status" className="p-3">
-              No results for “{term}”
+              {emptySearchMessage(term, response)}
             </p>
+          )}
+          {!!elsewhere.length && !inApp.length && scope && (
+            <p className="p-3 pb-0">Nothing in {scope.label} matches.</p>
           )}
           <div
             id={`${id}-list`}
@@ -355,31 +351,9 @@ function SearchBox({
               Clear recent searches
             </Button>
           )}
-          {response?.source === "local" && (
+          {note && (
             <div className={styles.footer}>
-              <p>Searching your saved copies</p>
-              {!response.serverSearch && !hintDismissed && (
-                <>
-                  <p>
-                    Your storage doesn't offer search, so results come from items you've opened or
-                    synced.
-                  </p>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => {
-                      setHintDismissed(true);
-                      try {
-                        localStorage.setItem(searchHintKey, "dismissed");
-                      } catch {
-                        /* Dismiss for this visit. */
-                      }
-                    }}
-                  >
-                    Dismiss search hint
-                  </Button>
-                </>
-              )}
+              <p>{note}</p>
             </div>
           )}
         </div>

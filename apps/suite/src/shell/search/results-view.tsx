@@ -1,23 +1,44 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.6
 "use client";
-import { Button, EmptyState, ErrorState, Label, LoadingSkeleton, suiteApps } from "@jeswr/suite-ui";
+import {
+  type AppSlug,
+  Button,
+  EmptyState,
+  ErrorState,
+  Label,
+  LoadingSkeleton,
+  suiteApps,
+} from "@jeswr/suite-ui";
 import { useEffect, useId, useRef, useState } from "react";
 import {
   defaultSearchFilters,
   filterSearchResults,
   type SearchFilters,
 } from "../lib/search-filters";
-import { type SearchResult, searchGroups } from "../lib/search-results";
+import {
+  emptySearchMessage,
+  type SearchCoverage,
+  type SearchResult,
+  searchCoverageNote,
+  searchGroups,
+} from "../lib/search-results";
 import { SearchResultRow } from "./result-row";
 import styles from "./search.module.css";
 
-export interface SearchResultsViewProps {
+/** The height of a row, which the windowed list is laid out by; `.row` sets the same. */
+const ROW_HEIGHT = 64;
+
+export interface SearchResultsViewProps extends SearchCoverage {
   query: string;
   results: readonly SearchResult[];
   loading?: boolean;
   error?: "unreachable" | "forbidden" | "unknown";
   onRetry?: () => void;
   accountId?: string;
+  /** The app the page's address limits results to, and how to change that address. */
+  app?: AppSlug;
+  onAppChange?: (app: AppSlug | undefined) => void;
   onOpen?: (result: SearchResult) => void;
 }
 /** Page body only: the route owns its h1, query/source lifecycle and account boundary. */
@@ -28,15 +49,21 @@ export function SearchResultsView({
   error,
   onRetry,
   accountId,
+  app,
+  onAppChange,
+  indexing,
+  partial,
   onOpen,
 }: SearchResultsViewProps) {
   const [filters, setFilters] = useState<SearchFilters>(defaultSearchFilters);
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  useEffect(() => setFilters((current) => ({ ...current, app: app ?? "any" })), [app]);
   const [scrollTop, setScrollTop] = useState(0);
   const viewport = useRef<HTMLElement>(null);
   const id = useId();
   const filtered = filterSearchResults(results, filters, accountId ? { accountId } : {});
-  const start = Math.max(0, Math.min(Math.floor(scrollTop / 80) - 3, filtered.length - 1));
-  const visible = filtered.slice(start, start + 18);
+  const start = Math.max(0, Math.min(Math.floor(scrollTop / ROW_HEIGHT) - 3, filtered.length - 1));
+  const visible = filtered.slice(start, start + 22);
   // A new query or result set starts at the top; a stale offset would window past the new list.
   // biome-ignore lint/correctness/useExhaustiveDependencies: query/results identity is the trigger
   useEffect(() => {
@@ -45,17 +72,38 @@ export function SearchResultsView({
   }, [query, results]);
   const update = <K extends keyof SearchFilters>(key: K, value: SearchFilters[K]) => {
     setFilters((current) => ({ ...current, [key]: value }));
+    if (key === "app") onAppChange?.(value === "any" ? undefined : (value as AppSlug));
     setScrollTop(0);
     viewport.current?.scrollTo(0, 0);
   };
   const clear = () => {
     setFilters(defaultSearchFilters);
+    onAppChange?.(undefined);
     setScrollTop(0);
     viewport.current?.scrollTo(0, 0);
   };
+  const coverage = { ...(indexing ? { indexing } : {}), ...(partial ? { partial } : {}) };
+  const note = searchCoverageNote(coverage);
+  const active = Object.entries(filters).filter(
+    ([key, value]) => value !== defaultSearchFilters[key as keyof SearchFilters],
+  ).length;
   return (
     <div className={styles.results}>
-      <aside aria-label="Search filters" className="grid content-start gap-3">
+      <Button
+        variant="outline"
+        className={styles.filterToggle}
+        aria-expanded={filtersOpen}
+        aria-controls={`${id}-filters`}
+        onClick={() => setFiltersOpen((value) => !value)}
+      >
+        {active ? `Filters (${active})` : "Filters"}
+      </Button>
+      <aside
+        id={`${id}-filters`}
+        aria-label="Search filters"
+        className={styles.filters}
+        data-open={filtersOpen}
+      >
         <h2 className="font-semibold">Filter results</h2>
         <Label htmlFor={`${id}-type`}>Type</Label>
         <select
@@ -105,7 +153,7 @@ export function SearchResultsView({
           onChange={(event) => update("owner", event.target.value as SearchFilters["owner"])}
         >
           <option value="anyone">Anyone</option>
-          <option value="me">Me</option>
+          <option value="me">You</option>
         </select>
         <Button variant="outline" onClick={clear}>
           Clear filters
@@ -117,13 +165,18 @@ export function SearchResultsView({
           <ErrorState error={error} actions={onRetry ? { retry: onRetry } : {}} />
         ) : loading ? (
           <LoadingSkeleton preset="list" />
+        ) : !results.length ? (
+          <p role="status" className="py-4">
+            {emptySearchMessage(query, coverage)}
+          </p>
         ) : !filtered.length ? (
           <EmptyState variant="filtered-empty" query={query} onClearFilters={clear} />
         ) : (
           <>
             <p role="status" className="py-2 text-sm">
-              {filtered.length} results
+              {filtered.length === 1 ? "1 result" : `${filtered.length} results`}
             </p>
+            {note && <p className="pb-2 text-sm text-muted-foreground">{note}</p>}
             <section
               ref={viewport}
               aria-label="Scrollable search results"
@@ -135,8 +188,8 @@ export function SearchResultsView({
               <ul
                 aria-label="Matching items"
                 style={{
-                  paddingTop: start * 80,
-                  paddingBottom: Math.max(0, filtered.length - start - visible.length) * 80,
+                  paddingTop: start * ROW_HEIGHT,
+                  paddingBottom: Math.max(0, filtered.length - start - visible.length) * ROW_HEIGHT,
                 }}
               >
                 {visible.map((result, index) => (
@@ -144,10 +197,10 @@ export function SearchResultsView({
                     key={result.id}
                     aria-setsize={filtered.length}
                     aria-posinset={start + index + 1}
-                    className="h-20 border-b"
+                    className={styles.row}
                   >
                     <a
-                      className="block px-2"
+                      className="block px-2 no-underline"
                       href={result.href}
                       onClick={(event) => {
                         if (

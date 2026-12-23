@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.6
 // Reuse suite-ui's installed DOM tools, as the existing Drive UI tests do.
 import { createRequire } from "node:module";
 import { useState } from "react";
@@ -19,6 +20,7 @@ vi.mock("next/navigation", () => ({ useRouter: () => ({ push }) }));
 
 import { ShellSearchFixture } from "../src/app/dev/components/global-search/fixture";
 import type { SearchResponse, SearchResult, SearchSource } from "../src/shell/lib/search-results";
+import { AppSearch } from "../src/shell/search/app-search";
 import { CommandPalette } from "../src/shell/search/command-palette";
 import { GlobalSearch } from "../src/shell/search/global-search";
 import { SearchResultsView } from "../src/shell/search/results-view";
@@ -97,12 +99,13 @@ it("groups and caps local suggestions, changes scope while editing, and saves an
   expect(within(screen.getByRole("group", { name: "Files" })).getAllByRole("option")).toHaveLength(
     5,
   );
+  // This app's matches come first; the rest of the suite follows in one short group.
   expect(screen.queryByRole("group", { name: "Documents" })).toBeNull();
+  const elsewhere = screen.getByRole("group", { name: "In other apps" });
+  expect(within(elsewhere).getAllByRole("option")).toHaveLength(4);
   key("F", { ctrlKey: true, shiftKey: true });
   await waitFor(() => expect(screen.getByRole("group", { name: "Documents" })).toBeTruthy());
-  expect(screen.getByText("Searching your saved copies")).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Dismiss search hint" }));
-  expect(localStorage.getItem("suite.searchHint.v1")).toBe("dismissed");
+  expect(screen.queryByRole("group", { name: "In other apps" })).toBeNull();
   await accessible();
   key("ArrowDown");
   key("Enter");
@@ -139,7 +142,7 @@ it("aborts stale queries and ignores late completions even when a source ignores
       serverSearch: false,
     }),
   );
-  expect(screen.getByRole("option", { name: "Project plan" })).toBeTruthy();
+  expect(screen.getByRole("option", { name: /^Project plan/ })).toBeTruthy();
   await act(() =>
     pending[0]?.resolve({
       results: [items[0] as SearchResult],
@@ -147,7 +150,7 @@ it("aborts stale queries and ignores late completions even when a source ignores
       serverSearch: false,
     }),
   );
-  expect(screen.queryByRole("option", { name: "Project file 0" })).toBeNull();
+  expect(screen.queryByRole("option", { name: /^Project file 0/ })).toBeNull();
   await accessible();
 });
 
@@ -383,10 +386,10 @@ it("virtualizes large result sets and filters them without losing relevance orde
     }),
   );
   render(h(SearchResultsView, { query: "item", results: many }));
-  expect(screen.getAllByRole("listitem")).toHaveLength(18);
+  expect(screen.getAllByRole("listitem")).toHaveLength(22);
   const viewport = screen.getByRole("region", { name: "Scrollable search results" });
   fireEvent.scroll(viewport, { target: { scrollTop: 8000 } });
-  expect(screen.getAllByRole("listitem")[0]?.getAttribute("aria-posinset")).toBe("98");
+  expect(screen.getAllByRole("listitem")[0]?.getAttribute("aria-posinset")).toBe("123");
   fireEvent.change(screen.getByLabelText("Type"), { target: { value: "document" } });
   expect(screen.getByRole("status").textContent).toBe("100 results");
   expect(screen.getAllByRole("link")[0]?.textContent).toContain("Item 1");
@@ -423,4 +426,152 @@ it("announces errors and empty results, and lets ArrowUp select See all results"
   key("Enter");
   expect(onSeeAll).toHaveBeenCalledWith("missing", undefined);
   expect(screen.queryByRole("listbox")).toBeNull();
+});
+
+const answer = (results: SearchResult[], extra: Partial<SearchResponse> = {}): SearchSource => ({
+  search: async () => ({ results, source: "local", serverSearch: false, ...extra }),
+});
+
+it("says when nothing in this app matches, and when the answer may be incomplete", async () => {
+  const props = {
+    scope: { app: "drive", label: "Drive" } as const,
+    onOpen: vi.fn(),
+    onSeeAll: vi.fn(),
+  };
+  const plan = items[8] as SearchResult;
+  const view = render(h(GlobalSearch, { ...props, source: answer([plan], { partial: true }) }));
+  const input = screen.getByRole("combobox");
+  await act(() => input.focus());
+  fireEvent.change(input, { target: { value: "plan" } });
+  await waitFor(() => expect(screen.getByText("Nothing in Drive matches.")).toBeTruthy());
+  expect(screen.getByRole("group", { name: "In other apps" })).toBeTruthy();
+  expect(screen.getByText(/^Only part of your storage/)).toBeTruthy();
+  view.rerender(h(GlobalSearch, { ...props, source: answer([], { indexing: true }) }));
+  await waitFor(() =>
+    expect(screen.getByText(/yet. Your storage is still being indexed/)).toBeTruthy(),
+  );
+  expect(screen.queryByText("Nothing in Drive matches.")).toBeNull();
+});
+
+it("shows no scope chip without a scope, and keeps the page's query in the box", async () => {
+  const search = vi.fn(source.search);
+  render(
+    h(GlobalSearch, { source: { search }, query: "project", onOpen: vi.fn(), onSeeAll: vi.fn() }),
+  );
+  expect(screen.queryByRole("button")).toBeNull();
+  const input = screen.getByRole("combobox") as HTMLInputElement;
+  expect(input.value).toBe("project");
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  expect(search).not.toHaveBeenCalled();
+  await act(() => input.focus());
+  await waitFor(() => expect(search).toHaveBeenCalled());
+});
+
+it("offers the whole suite under an app's own search box", async () => {
+  const onSubmit = vi.fn();
+  render(
+    h(AppSearch, {
+      search: {
+        placeholder: "Search in Drive",
+        action: "/drive/search",
+        scopeLabel: "in Drive",
+        onSubmit,
+      },
+    }),
+  );
+  const input = screen.getByRole("searchbox", { name: "Search in Drive" });
+  await act(() => input.focus());
+  expect(screen.queryByRole("link")).toBeNull();
+  fireEvent.input(input, { target: { value: " tea & cake " } });
+  const link = screen.getByRole("link", { name: "Search all of Solid Suite for “tea & cake”" });
+  expect(link.getAttribute("href")).toBe("/search?q=tea+%26+cake");
+  await accessible();
+  key("ArrowDown");
+  expect(document.activeElement).toBe(link);
+  key("ArrowUp");
+  expect(document.activeElement).toBe(input);
+  key("Escape");
+  expect(screen.queryByRole("link")).toBeNull();
+  expect(document.activeElement).toBe(input);
+  fireEvent.input(input, { target: { value: "tea" } });
+  fireEvent.submit(input);
+  expect(onSubmit).toHaveBeenCalledWith("tea");
+  expect(screen.queryByRole("link")).toBeNull();
+});
+
+it("shows the address's app filter and clears every filter, and the address, at once", async () => {
+  const onAppChange = vi.fn();
+  const props = { query: "project", results: items, onAppChange };
+  const view = render(h(SearchResultsView, { ...props, app: "drive" }));
+  const app = screen.getByLabelText("App") as HTMLSelectElement;
+  expect(app.value).toBe("drive");
+  expect(screen.getByRole("status").textContent).toBe("8 results");
+  const toggle = screen.getByRole("button", { name: "Filters (1)" });
+  expect(toggle.getAttribute("aria-expanded")).toBe("false");
+  fireEvent.click(toggle);
+  expect(toggle.getAttribute("aria-expanded")).toBe("true");
+  fireEvent.change(screen.getByLabelText("Type"), { target: { value: "document" } });
+  fireEvent.click(screen.getAllByRole("button", { name: "Clear filters" })[0] as HTMLElement);
+  expect(onAppChange).toHaveBeenLastCalledWith(undefined);
+  view.rerender(h(SearchResultsView, props));
+  expect(app.value).toBe("any");
+  expect(screen.getByRole("status").textContent).toBe("12 results");
+  fireEvent.change(app, { target: { value: "docs" } });
+  expect(onAppChange).toHaveBeenLastCalledWith("docs");
+  expect(screen.getByRole("status").textContent).toBe("1 result");
+});
+
+it("words an empty results page by how much was searched", () => {
+  const view = render(h(SearchResultsView, { query: "tea", results: [], indexing: true }));
+  expect(screen.getByRole("status").textContent).toContain("still being indexed");
+  view.rerender(h(SearchResultsView, { query: "tea", results: [], partial: true }));
+  expect(screen.getByRole("status").textContent).toContain("in the part of your storage");
+  view.rerender(h(SearchResultsView, { query: "tea", results: [] }));
+  expect(screen.getByRole("status").textContent).toBe("No results for “tea”");
+});
+
+it("describes a row by its app, its folder or matching text, and a short date", () => {
+  const year = new Date().getFullYear();
+  const rows: SearchResult[] = [
+    { ...(items[0] as SearchResult), parent: "My Drive / Work", modified: new Date(year, 1, 3) },
+    { ...(items[8] as SearchResult), detail: "Launch in May", modified: new Date(year - 1, 1, 3) },
+  ];
+  render(h(SearchResultsView, { query: "project", results: rows }));
+  const [file, document] = screen.getAllByRole("link").map((link) => link.textContent);
+  expect(file).toContain("Drive · My Drive / Work");
+  expect(file).not.toContain(String(year));
+  expect(document).toContain("Docs · Launch in May");
+  expect(document).toContain(String(year - 1));
+});
+
+it("shows matching items in the palette, after its actions and with Recent and Create first", async () => {
+  const drive = {
+    ...(items[0] as SearchResult),
+    id: "drive-item",
+    title: "Drive times",
+    href: "/drive/x",
+  };
+  render(
+    h(CommandPalette, {
+      open: true,
+      onOpenChange: vi.fn(),
+      onSearch: vi.fn(),
+      source: answer([drive], { partial: true }),
+      createActions: [{ id: "create", label: "New document", run: vi.fn() }],
+      recent: [{ id: "recent", title: "Planning notes", href: "/docs", app: "docs" }],
+    }),
+  );
+  const input = screen.getByRole("combobox");
+  const groups = screen.getAllByRole("group").map((group) => group.getAttribute("aria-labelledby"));
+  expect(
+    groups.map((id) => document.getElementById(id as string)?.textContent).slice(0, 3),
+  ).toEqual(["Recent", "Create", "Go to"]);
+  fireEvent.change(input, { target: { value: "drive" } });
+  const item = await waitFor(() => screen.getByRole("option", { name: /^Drive times/ }));
+  await accessible();
+  expect(screen.getByText(/^Only part of your storage/)).toBeTruthy();
+  const app = screen.getByRole("option", { name: /^Drive/, selected: true });
+  expect(app).not.toBe(item);
+  fireEvent.click(item);
+  expect(push).toHaveBeenCalledWith("/drive/x");
 });

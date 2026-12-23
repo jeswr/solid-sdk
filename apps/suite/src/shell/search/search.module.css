@@ -44,6 +44,11 @@
   background: transparent;
   box-shadow: none;
 }
+/* The pill shows the focus; the field inside it would draw a second ring. */
+.root .field input:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
 .panel {
   position: absolute;
   top: 100%;
@@ -99,8 +104,86 @@
   grid-template-columns: 200px minmax(0, 1fr);
   gap: 24px;
 }
+.filters {
+  display: grid;
+  align-content: start;
+  gap: 12px;
+}
+.results .filterToggle {
+  display: none;
+}
+.row {
+  height: 64px;
+  overflow: hidden;
+  border-bottom: 1px solid var(--border);
+}
+/* One focus ring, on the field's own border. */
+.palette [data-slot="command-input-wrapper"] input:focus-visible {
+  outline: none;
+  border-color: var(--ring);
+  box-shadow: 0 0 0 1px var(--ring);
+}
+/* Links are inline by default (globals.css), which ran several items together on a line. */
+.palette a[data-slot="command-item"] {
+  display: flex;
+  width: 100%;
+  color: inherit;
+  text-decoration: none;
+}
+.appSearch form input:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+/* Offers the whole suite under an app's own search box. */
+.appSearch {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+}
+.everywhere {
+  position: absolute;
+  top: 100%;
+  inset-inline: 0;
+  z-index: 40;
+  width: min(560px, 100%);
+  margin-inline: auto;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--popover);
+  color: var(--popover-foreground);
+  box-shadow: var(--shadow-md);
+}
+.everywhere a {
+  display: flex;
+  align-items: center;
+  min-height: 40px;
+  padding-inline: 8px;
+  border-radius: 4px;
+  color: inherit;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+.everywhere a:is(:hover, :focus-visible) {
+  background: var(--accent);
+  color: var(--accent-foreground);
+}
 @media (max-width: 767px) {
   .results {
     grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+  .results .filterToggle {
+    display: inline-flex;
+    justify-self: start;
+  }
+  .filters[data-open="false"] {
+    display: none;
+  }
+  .everywhere {
+    position: static;
+    width: 100%;
+    margin-block-start: 8px;
+    box-shadow: none;
   }
 }

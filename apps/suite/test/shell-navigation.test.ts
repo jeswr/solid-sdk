@@ -19,7 +19,10 @@ vi.mock("../src/shell/session/session-guard", () => ({
 vi.mock("../src/shell/environment", () => ({ useSuiteEnvironment: () => ({}) }));
 vi.mock("../src/shell/account/account-menu", () => ({ AccountMenu: () => null }));
 vi.mock("../src/shell/notifications/notifications-bell", () => ({ NotificationsBell: () => null }));
-vi.mock("../src/shell/search/search-context", () => ({ useShellSearchSource: () => undefined }));
+vi.mock("../src/shell/search/search-context", () => ({
+  useShellSearchSource: () => undefined,
+  useOptionalShellSearchSource: () => null,
+}));
 vi.mock("../src/shell/search/global-search", () => ({ GlobalSearch: () => null }));
 vi.mock("../src/shell/sync/offline-provider", () => ({ useRecentTitle: () => {} }));
 vi.mock("../src/shell/sync/online", () => ({ useSyncSnapshot: () => ({}) }));

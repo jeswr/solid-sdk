@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import { useT } from "@jeswr/suite-i18n/react";
 import {
@@ -65,6 +66,8 @@ export interface SuiteShellProps {
   search?: ReactNode;
   /** Overrides the account's shared search source (ShellSearchProvider) for this page. */
   searchSource?: SearchSource;
+  /** What a results page is searching for, kept in the search box. */
+  searchQuery?: string;
   children: ReactNode;
 }
 
@@ -99,6 +102,9 @@ function useRailBinding(): RailPreferencesBinding {
   };
 }
 
+/** These keep no items of their own (Settings, Search and Notifications use Home's frame). */
+const suiteWideApps = new Set<AppSlug>(["home", "permissions", "ask", "agent", "insights"]);
+
 const desktopQuery = "(min-width: 1024px)";
 const subscribeDesktop = (listener: () => void) => {
   const media = window.matchMedia(desktopQuery);
@@ -126,6 +132,7 @@ function Frame({
   details,
   search,
   searchSource,
+  searchQuery,
   children,
 }: SuiteShellProps) {
   const t = useT();
@@ -287,7 +294,8 @@ function Frame({
               ) : (
                 <GlobalSearch
                   source={searchSource ?? shellSource}
-                  scope={{ app: slug, label: app.name }}
+                  {...(suiteWideApps.has(slug) ? {} : { scope: { app: slug, label: app.name } })}
+                  {...(searchQuery === undefined ? {} : { query: searchQuery })}
                   onOpen={(result) => navigate(result.href)}
                   onSeeAll={(query, scope) =>
                     navigate(

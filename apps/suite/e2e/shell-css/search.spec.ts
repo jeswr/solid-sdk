@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 import { randomUUID } from "node:crypto";
 import { NS } from "@jeswr/suite-vocab";
 import { DataFactory, Writer } from "n3";
@@ -96,7 +97,7 @@ const test = signedOutTest.extend<{ searchPod: SearchPod }>({
       const anonymous = await request.get(new URL(`${query}-alpha.txt`, root).href);
       expect([401, 403]).toContain(anonymous.status());
       await anonymous.dispose();
-      // Seed before sign-in: the shell's bounded, idle-time warmer starts with the account.
+      // Seed first: the index is built at the first search and does not see other clients' writes.
       await use({ query, files, document, task });
     } finally {
       // This harness owns a fresh in-memory CSS per run. Keep uniquely named resources
@@ -108,7 +109,8 @@ const test = signedOutTest.extend<{ searchPod: SearchPod }>({
 
 test.beforeAll(async ({ request }) => {
   await warmLiveRoutes(request);
-  expect((await request.get("/search?scope=drive")).status()).toBe(200);
+  expect((await request.get("/search")).status()).toBe(200);
+  expect((await request.get("/tasks")).status()).toBe(200);
 });
 
 for (const keyboardOnly of [false, true]) {
@@ -117,10 +119,9 @@ for (const keyboardOnly of [false, true]) {
     searchPod,
   }) => {
     await signIn(page, "alice", { keyboardOnly });
-    // Drive's own page supplies an app-specific searchbox. The shell's search route
-    // exposes GlobalSearch with the same real Drive scope, including on small screens.
-    await page.goto("/search?scope=drive");
-    await page.getByRole("heading", { level: 1, name: "Search", exact: true }).waitFor();
+    // Tasks has no search box of its own, so its page has the shell's, limited to Tasks first.
+    await page.goto("/tasks");
+    await page.getByRole("heading", { level: 1 }).first().waitFor();
 
     if (keyboardOnly) await page.keyboard.press("/");
     else if ((page.viewportSize()?.width ?? 1280) < 768)
@@ -133,23 +134,19 @@ for (const keyboardOnly of [false, true]) {
 
     const results = page.getByRole("listbox", { name: "Search results", exact: true });
     const files = results.getByRole("group", { name: "Files", exact: true });
-    // Warming is asynchronous and triggers a new visible query when complete; never sleep.
-    for (const file of searchPod.files)
-      await expect(files.getByRole("option").filter({ hasText: file.name })).toBeVisible({
-        timeout: 30_000,
-      });
-    await expect(files.getByRole("option")).toHaveCount(2);
-    await expect(results.getByRole("group", { name: "Documents", exact: true })).toHaveCount(0);
-    await expect(results.getByRole("group", { name: "Tasks", exact: true })).toHaveCount(0);
-    const scoped = page.getByRole("button", { name: "in Drive, remove scope", exact: true });
+    const documents = results.getByRole("group", { name: "Documents", exact: true });
+    const tasks = results.getByRole("group", { name: "Tasks", exact: true });
+    const elsewhere = results.getByRole("group", { name: "In other apps", exact: true });
+    // The index is built while results already show, and adds to them; never sleep.
+    await expect(tasks.getByRole("option")).toContainText([searchPod.task.title], {
+      timeout: 30_000,
+    });
+    await expect(tasks.getByRole("option")).toHaveAttribute("href", searchPod.task.href);
+    await expect(elsewhere.getByRole("option")).toHaveCount(3, { timeout: 30_000 });
+    await expect(files).toHaveCount(0);
+    await expect(documents).toHaveCount(0);
+    const scoped = page.getByRole("button", { name: "in Tasks, remove scope", exact: true });
     await expect(scoped).toBeVisible();
-    await expect(page.getByText("Searching your saved copies", { exact: true })).toBeVisible();
-    await expect(
-      page.getByText(
-        "Your storage doesn't offer search, so results come from items you've opened or synced.",
-        { exact: true },
-      ),
-    ).toBeVisible();
     await accessible(page);
 
     const toggleScope = async (target: typeof scoped) => {
@@ -161,28 +158,23 @@ for (const keyboardOnly of [false, true]) {
     };
     await toggleScope(scoped);
     const everywhere = page.getByRole("button", {
-      name: "Everywhere, search only in Drive",
+      name: "Everywhere, search only in Tasks",
       exact: true,
     });
     await expect(everywhere).toHaveText("Everywhere");
-    const documents = results.getByRole("group", { name: "Documents", exact: true });
-    const tasks = results.getByRole("group", { name: "Tasks", exact: true });
-    await expect(documents.getByRole("option")).toContainText([searchPod.document.title], {
-      timeout: 30_000,
-    });
-    await expect(documents.getByRole("option")).toHaveAttribute("href", searchPod.document.href);
-    await expect(tasks.getByRole("option")).toContainText([searchPod.task.title], {
-      timeout: 30_000,
-    });
-    await expect(tasks.getByRole("option")).toHaveAttribute("href", searchPod.task.href);
+    await expect(elsewhere).toHaveCount(0);
+    for (const file of searchPod.files)
+      await expect(files.getByRole("option").filter({ hasText: file.name })).toBeVisible();
     await expect(files.getByRole("option")).toHaveCount(2);
+    await expect(documents.getByRole("option")).toContainText([searchPod.document.title]);
+    await expect(documents.getByRole("option")).toHaveAttribute("href", searchPod.document.href);
+    await expect(tasks.getByRole("option")).toHaveCount(1);
     await accessible(page);
 
     await toggleScope(everywhere);
     await expect(scoped).toBeVisible();
-    await expect(documents).toHaveCount(0);
-    await expect(tasks).toHaveCount(0);
-    await expect(files.getByRole("option")).toHaveCount(2);
+    await expect(elsewhere.getByRole("option")).toHaveCount(3);
+    await toggleScope(scoped);
     const first = files.getByRole("option").first();
     const href = await first.getAttribute("href");
     const opened = searchPod.files.find((file) => file.href === href);
