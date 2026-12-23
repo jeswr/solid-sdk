@@ -25,7 +25,10 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@/lib/session/pod-session", () => ({
   usePodSessionState: () => ({ status: "ready", session: mocks.session }),
 }));
-vi.mock("next/navigation", () => ({ useRouter: () => ({ push: mocks.push }) }));
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push: mocks.push }),
+  useSearchParams: () => new URLSearchParams(),
+}));
 vi.mock("next-themes", () => ({ useTheme: () => ({ resolvedTheme: "light" }) }));
 vi.mock("@/components/interim-shell/suite-frame", () => ({
   SuiteFrame: ({

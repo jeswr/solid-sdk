@@ -103,6 +103,7 @@ const headless = await vi.hoisted(async () => {
 vi.mock("@univerjs/core", () => headless.core);
 vi.mock("@univerjs/sheets", () => headless.sheets);
 vi.mock("@univerjs/presets", () => ({
+  defaultTheme: { gray: {} },
   CommandType: headless.core.CommandType,
   LocaleType: headless.core.LocaleType,
   mergeLocales: headless.core.mergeLocales,
@@ -111,7 +112,10 @@ vi.mock("@univerjs/presets", () => ({
     return headless.current;
   },
 }));
-vi.mock("@univerjs/preset-sheets-core", () => ({ UniverSheetsCorePreset: () => ({}) }));
+vi.mock("@univerjs/preset-sheets-core", () => ({
+  UniverSheetsCorePreset: () => ({}),
+  ILayoutService: "layout",
+}));
 vi.mock("@univerjs/preset-sheets-data-validation", () => ({
   UniverSheetsDataValidationPreset: () => ({}),
 }));
@@ -1263,4 +1267,79 @@ it.each([
   } finally {
     f.engine.dispose();
   }
+});
+
+describe("the app's own menus", () => {
+  it("runs a menu command on the selection, and refuses while editing is locked", async () => {
+    const f = await mount();
+    f.sheet().setActiveRange(f.sheet().getRange("A2"));
+    expect(await f.engine.run?.("rowAbove")).toBe(true);
+    expect(f.engine.exportCsv()).toBe("Name,Score\r\n,\r\nZoe,3\r\nAmy,1\r\nBob,2\r\n");
+    // A new row is left selected, so the next command starts from a cell again.
+    f.sheet().setActiveRange(f.sheet().getRange("A2"));
+    expect(await f.engine.run?.("columnRight")).toBe(true);
+    expect(f.engine.exportCsv()).toBe("Name,,Score\r\n,,\r\nZoe,,3\r\nAmy,,1\r\nBob,,2\r\n");
+    f.engine.setReadOnly(true);
+    expect(await f.engine.run?.("rowAbove")).toBe(false);
+    expect(await f.engine.setNumberFormat?.("Percent")).toBe(false);
+    f.engine.setReadOnly(false);
+    f.engine.setCommentsLoading?.(true);
+    expect(await f.engine.run?.("rowAbove")).toBe(false);
+    expect(f.engine.exportCsv()).toContain("Name,,Score\r\n,,\r\nZoe");
+    f.engine.dispose();
+  });
+
+  it("formats every selected cell, clears the format, and zooms within limits", async () => {
+    const f = await mount();
+    const calls: [string, unknown][] = [];
+    for (const id of ["sheet.command.numfmt.set.numfmt", "sheet.command.set-zoom-ratio"])
+      f.commands.registerCommand({
+        id,
+        type: headless.core.CommandType.COMMAND,
+        handler: (_accessor: unknown, params: unknown) => calls.push([id, params]) > 0,
+      });
+    f.sheet().setActiveRange(f.sheet().getRange("B2:B3"));
+    expect(await f.engine.setNumberFormat?.("Percent")).toBe(true);
+    expect(await f.engine.setNumberFormat?.("Automatic")).toBe(true);
+    expect(calls).toEqual([
+      [
+        "sheet.command.numfmt.set.numfmt",
+        {
+          values: [
+            { row: 1, col: 1, pattern: "0.00%" },
+            { row: 2, col: 1, pattern: "0.00%" },
+          ],
+        },
+      ],
+      [
+        "sheet.command.numfmt.set.numfmt",
+        {
+          values: [
+            { row: 1, col: 1, pattern: undefined },
+            { row: 2, col: 1, pattern: undefined },
+          ],
+        },
+      ],
+    ]);
+    // A view-only reader can still zoom: it changes nothing but their own screen.
+    f.engine.setReadOnly(true);
+    calls.length = 0;
+    await f.engine.setZoom?.(0);
+    await f.engine.setZoom?.(1.5);
+    await f.engine.setZoom?.(99);
+    expect(calls.map(([, params]) => (params as { zoomRatio: number }).zoomRatio)).toEqual([
+      0.1, 1.5, 4,
+    ]);
+    f.engine.dispose();
+  });
+
+  it("hands the keyboard back to the cells", async () => {
+    const f = await mount();
+    const focus = vi.fn();
+    const injector = f.current.univer.__getInjector();
+    injector.add(["layout" as never, { useValue: { focus } } as never]);
+    f.engine.focus?.();
+    expect(focus).toHaveBeenCalledOnce();
+    f.engine.dispose();
+  });
 });

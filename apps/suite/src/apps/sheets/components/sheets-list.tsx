@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import {
   AlertDialog,
@@ -26,12 +27,13 @@ import {
   Input,
   toast,
 } from "@jeswr/suite-ui";
-import { MoreHorizontal, Plus, Table2 } from "lucide-react";
+import { ArrowDown, ArrowUp, MoreHorizontal, Plus, Table2 } from "lucide-react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { Suspense, useEffect, useRef, useState } from "react";
 import { TemplateLauncher } from "@/components/templates/template-picker";
 import { AppFrame } from "@/shell/app-frame";
+import { setDocumentTitle } from "../../../shell/lib/document-title";
 import { useConnectionState } from "../../../shell/sync/connection-state";
 import { useNeedsConnection } from "../../../shell/sync/requires-online";
 import type { WorkbookSummary } from "../lib/contract";
@@ -40,6 +42,7 @@ import { useWorkbookService } from "../state/service";
 import { ShareWorkbook } from "./share-workbook";
 import { SheetsSidebar, workbookHref } from "./sheets-sidebar";
 import { SheetsAccessNotice, SheetsEmpty, SheetsLoadError } from "./sheets-states";
+import { UploadSpreadsheet } from "./upload-spreadsheet";
 
 function relativeTime(date: Date) {
   const seconds = Math.round((date.getTime() - Date.now()) / 1000);
@@ -47,10 +50,61 @@ function relativeTime(date: Date) {
   if (Math.abs(seconds) < 60) return "Just now";
   if (Math.abs(seconds) < 3600) return formatter.format(Math.round(seconds / 60), "minute");
   if (Math.abs(seconds) < 86400) return formatter.format(Math.round(seconds / 3600), "hour");
-  return formatter.format(Math.round(seconds / 86400), "day");
+  if (Math.abs(seconds) < 30 * 86400) return formatter.format(Math.round(seconds / 86400), "day");
+  return date.toLocaleDateString(undefined, { dateStyle: "medium" });
 }
 
+type Sort = { by: "title" | "modified"; ascending: boolean };
+const compare: Record<Sort["by"], (a: WorkbookSummary, b: WorkbookSummary) => number> = {
+  title: (a, b) => a.title.localeCompare(b.title, undefined, { numeric: true }),
+  modified: (a, b) => a.modified.getTime() - b.modified.getTime(),
+};
+
+/** A column heading that sorts by its column, and turns the order round when it already does. */
+function SortHeading({
+  by,
+  sort,
+  onSort,
+  className,
+  children,
+}: {
+  by: Sort["by"];
+  sort: Sort;
+  onSort: (sort: Sort) => void;
+  className?: string;
+  children: string;
+}) {
+  const active = sort.by === by;
+  const Arrow = sort.ascending ? ArrowUp : ArrowDown;
+  return (
+    <th
+      scope="col"
+      className={className}
+      aria-sort={active ? (sort.ascending ? "ascending" : "descending") : undefined}
+    >
+      <button
+        type="button"
+        className="sht-sort"
+        // Names start from A, dates from the newest.
+        onClick={() => onSort({ by, ascending: active ? !sort.ascending : by === "title" })}
+      >
+        {children}
+        {active && <Arrow aria-hidden="true" size={14} />}
+      </button>
+    </th>
+  );
+}
+
+/** The search comes from the address, so the page can be exported statically. */
 export function SheetsList() {
+  return (
+    <Suspense>
+      <SpreadsheetList />
+    </Suspense>
+  );
+}
+
+function SpreadsheetList() {
   const offline = useConnectionState() === "offline";
   const sharingConnection = useNeedsConnection();
   const service = useWorkbookService();
@@ -64,11 +118,14 @@ export function SheetsList() {
   }>();
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
-  const [query, setQuery] = useState("");
-  const search = query.trim();
-  const visibleRows = rows?.filter((row) =>
-    row.title.toLocaleLowerCase().includes(search.toLocaleLowerCase()),
-  );
+  const search = (useSearchParams().get("q") ?? "").trim();
+  const [sort, setSort] = useState<Sort>({ by: "modified", ascending: false });
+  const visibleRows = rows
+    ?.filter((row) => row.title.toLocaleLowerCase().includes(search.toLocaleLowerCase()))
+    .sort((a, b) => (sort.ascending ? 1 : -1) * compare[sort.by](a, b));
+  useEffect(() => {
+    setDocumentTitle("Spreadsheets · Sheets · Solid Suite");
+  }, []);
   const trigger = useRef<HTMLElement | null>(null);
   // biome-ignore lint/correctness/useExhaustiveDependencies: attempt refreshes after mutations or retries
   useEffect(() => {
@@ -103,18 +160,23 @@ export function SheetsList() {
     }
   };
   return (
-    <AppFrame app="sheets" flush sidebar={<SheetsSidebar />}>
+    <AppFrame
+      app="sheets"
+      flush
+      sidebar={<SheetsSidebar />}
+      search={{ placeholder: "Search spreadsheets", action: "/sheets", scopeLabel: "Sheets" }}
+    >
       <section className="sht-list" aria-labelledby="sht-list-title">
-        <h1 id="sht-list-title">All spreadsheets</h1>
-        <TemplateLauncher app="sheets" />
-        <div className="sht-list-search">
-          <label htmlFor="sht-search">Search spreadsheets</label>
-          <Input
-            id="sht-search"
-            type="search"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-          />
+        <div className="sht-list-heading">
+          <h1 id="sht-list-title">All spreadsheets</h1>
+          <div className="sht-list-create">
+            <TemplateLauncher app="sheets" />
+            <UploadSpreadsheet />
+            <Button className="sht-list-new" onClick={() => router.push("/sheets/new")}>
+              <Plus aria-hidden="true" />
+              New spreadsheet
+            </Button>
+          </div>
         </div>
         <SheetsAccessNotice offline={offline} readOnly={false} />
         {failed ? (
@@ -131,19 +193,25 @@ export function SheetsList() {
             <span />
           </div>
         ) : visibleRows?.length === 0 ? (
-          <SheetsEmpty query={search} hasRows={rows.length > 0} onClear={() => setQuery("")} />
+          <SheetsEmpty
+            query={search}
+            hasRows={rows.length > 0}
+            onClear={() => router.push("/sheets")}
+          />
         ) : (
           <table className="sht-table">
             <caption className="sr-only">Your spreadsheets</caption>
             <thead>
               <tr>
-                <th scope="col">Name</th>
+                <SortHeading by="title" sort={sort} onSort={setSort}>
+                  Name
+                </SortHeading>
                 <th scope="col" className="sht-owner">
                   Owner
                 </th>
-                <th scope="col" className="sht-modified">
+                <SortHeading by="modified" sort={sort} onSort={setSort} className="sht-modified">
                   Last modified
-                </th>
+                </SortHeading>
                 <th scope="col">
                   <span className="sr-only">Actions</span>
                 </th>
@@ -163,7 +231,7 @@ export function SheetsList() {
                       </span>
                     </Link>
                   </td>
-                  <td className="sht-owner">me</td>
+                  <td className="sht-owner">You</td>
                   <td className="sht-modified">
                     <time dateTime={row.modified.toISOString()}>{relativeTime(row.modified)}</time>
                   </td>

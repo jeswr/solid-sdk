@@ -10,11 +10,14 @@ import {
 import { SheetsList } from "../src/apps/sheets/components/sheets-list";
 import type { WorkbookSummary } from "../src/apps/sheets/lib/contract";
 
-const state = vi.hoisted(() => ({ list: vi.fn(), offline: false }));
+const state = vi.hoisted(() => ({ list: vi.fn(), offline: false, query: "", push: vi.fn() }));
 vi.mock("../src/apps/sheets/state/service", () => ({
   useWorkbookService: () => state,
 }));
-vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push: state.push }),
+  useSearchParams: () => new URLSearchParams(state.query ? { q: state.query } : {}),
+}));
 vi.mock("@/components/interim-shell/suite-frame", () => ({
   SuiteFrame: ({ children }: { children: import("react").ReactNode }) => <main>{children}</main>,
 }));
@@ -40,23 +43,56 @@ const row: WorkbookSummary = {
 };
 beforeEach(() => {
   state.offline = false;
+  state.query = "";
+  state.push.mockReset();
   state.list.mockReset().mockResolvedValue([row]);
 });
 afterEach(cleanup);
 
-it("filters names without changing the underlying list and restores results on clear", async () => {
-  render(<SheetsList />);
+it("finds names from the address, ignoring case and spaces, and clears the search", async () => {
+  state.query = " bUdGeT ";
+  const { rerender } = render(<SheetsList />);
   await screen.findByRole("link", { name: /^Budget/ });
-  const search = screen.getByRole("searchbox", { name: "Search spreadsheets" });
-  fireEvent.change(search, { target: { value: " bUdGeT " } });
-  expect(screen.getByRole("link", { name: /^Budget/ })).toBeTruthy();
-  fireEvent.change(search, { target: { value: "Missing" } });
+  expect(document.title).toBe("Spreadsheets · Sheets · Solid Suite");
+  state.query = "Missing";
+  rerender(<SheetsList />);
   expect(screen.getByRole("heading", { name: "No results for 'Missing'" })).toBeTruthy();
   expect(screen.queryByRole("table")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
-  expect((search as HTMLInputElement).value).toBe("");
-  expect(screen.getByRole("link", { name: /^Budget/ })).toBeTruthy();
+  expect(state.push).toHaveBeenCalledWith("/sheets");
   expect(state.list).toHaveBeenCalledOnce();
+});
+
+it("shows the newest first, and sorts by name or date from the headings", async () => {
+  const day = 86_400_000;
+  const at = (title: string, age: number): WorkbookSummary => ({
+    ...row,
+    title,
+    container: `https://alice.demo.pod/sheets/${encodeURIComponent(title)}/`,
+    modified: new Date(Date.now() - age),
+  });
+  state.list.mockResolvedValue([
+    at("Week 10", 400 * day),
+    at("Week 9", 2 * day),
+    at("Accounts", 3 * day),
+  ]);
+  render(<SheetsList />);
+  await screen.findByRole("table");
+  const names = () =>
+    [...document.querySelectorAll(".sht-name > span")].map((name) => name.firstChild?.textContent);
+  expect(names()).toEqual(["Week 9", "Accounts", "Week 10"]);
+  // Long ago is a date, not hundreds of days.
+  expect(screen.queryByText(/400 days/)).toBeNull();
+  expect(screen.getAllByText("You")).toHaveLength(3);
+  fireEvent.click(screen.getByRole("button", { name: "Name" }));
+  expect(names()).toEqual(["Accounts", "Week 9", "Week 10"]);
+  expect(screen.getByRole("columnheader", { name: "Name" }).getAttribute("aria-sort")).toBe(
+    "ascending",
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Name" }));
+  expect(names()).toEqual(["Week 10", "Week 9", "Accounts"]);
+  fireEvent.click(screen.getByRole("button", { name: "Last modified" }));
+  expect(names()).toEqual(["Week 9", "Accounts", "Week 10"]);
 });
 
 it("recovers a failed list load with Retry", async () => {

@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import {
   AlertDialog,
@@ -17,18 +18,15 @@ import {
   DialogDescription,
   DialogHeader,
   DialogTitle,
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
   EditableText,
+  IconButton,
   Tooltip,
   TooltipContent,
   TooltipProvider,
   TooltipTrigger,
   toast,
 } from "@jeswr/suite-ui";
-import { ArrowLeft, ChevronDown, Table2 } from "lucide-react";
+import { ArrowLeft, BarChart3, Table2, UserPlus } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useTheme } from "next-themes";
@@ -38,8 +36,10 @@ import { SaveTemplateDialog } from "@/components/templates/save-template-dialog"
 import { TemplatePicker } from "@/components/templates/template-picker";
 import { usePodSessionState } from "@/lib/session/pod-session";
 import { AppFrame } from "@/shell/app-frame";
+import { setDocumentTitle } from "../../../shell/lib/document-title";
 import { useConnectionState } from "../../../shell/sync/connection-state";
 import { useNeedsConnection } from "../../../shell/sync/requires-online";
+import { useMedia } from "../hooks/use-media";
 import { useWorkbook } from "../hooks/use-workbook";
 import type { SaveStatus } from "../lib/autosave";
 import {
@@ -56,14 +56,16 @@ import { pendingSaves } from "../lib/pending-saves";
 import { csvImportFailure } from "../lib/univer-spike/csv";
 import { LIMITS, XlsxImportError } from "../lib/xlsx/common";
 import { useWorkbookService } from "../state/service";
-import { WorkbookComments } from "./cell-comments";
+import { type CommentActions, WorkbookComments } from "./cell-comments";
+import type { ChartActions } from "./chart-workspace";
 import { ShareWorkbook } from "./share-workbook";
-import { DataMenus } from "./sheet-data-menus";
+import { DataMenus, type MenuEntry } from "./sheet-data-menus";
 import { workbookHref } from "./sheets-sidebar";
 import {
   SheetNotFound,
   SheetsAccessNotice,
   SheetsLoadError,
+  type ViewOnlyReason,
   workbookLoadCategory,
 } from "./sheets-states";
 import "@univerjs/preset-sheets-sort/lib/index.css";
@@ -93,12 +95,15 @@ const statusText: Record<SaveStatus, string> = {
   saved: "Saved to your pod",
   saving: "Saving…",
   unsaved: "Unsaved changes",
-  offline: "Offline — changes will save when you reconnect",
+  offline: "Offline. Changes will save when you reconnect",
   conflict: "Unsaved changes",
   error: "Couldn't save",
 };
 
 export { SheetNotFound } from "./sheets-states";
+
+/** Too narrow for the menu bar, or for a panel beside the grid without being asked. */
+const NARROW = "(max-width: 1023px)";
 
 /** Whether a key would change a cell, rather than move around or reach the browser. */
 function editsCell({ key, ctrlKey, metaKey }: KeyboardEvent): boolean {
@@ -338,6 +343,7 @@ function Grid({
     <section
       className="sht-grid-region"
       data-undo-scope="native"
+      data-editable={ready && !preparing && !(readOnly || locked || held)}
       aria-label="Spreadsheet grid"
       aria-describedby="sht-grid-note"
     >
@@ -403,8 +409,30 @@ export function SheetEditor({ container }: { container: string }) {
   const input = useRef<HTMLInputElement>(null);
   const excelInput = useRef<HTMLInputElement>(null);
   const [dialog, setDialog] = useState<
-    "import" | "delete" | "share" | "template" | "fromTemplate" | "history" | "name-version"
+    | "import"
+    | "delete"
+    | "share"
+    | "template"
+    | "fromTemplate"
+    | "history"
+    | "name-version"
+    | "account"
   >();
+  // One side panel at a time: the grid keeps most of the window.
+  const [panel, setPanel] = useState<"comments" | "charts">();
+  const [commentTools, setCommentTools] = useState<HTMLElement | null>(null);
+  const comments = useRef<CommentActions>(null);
+  const charts = useRef<ChartActions>(null);
+  const chartsToggle = useRef<HTMLButtonElement>(null);
+  const narrow = useMedia(NARROW);
+  const phone = useMedia("(max-width: 639px)");
+  // Charts a workbook already has are shown when it opens, where there is room beside the grid.
+  const chartsOffered = useRef(false);
+  const offerCharts = useCallback((count: number) => {
+    if (count === 0 || chartsOffered.current) return;
+    chartsOffered.current = true;
+    if (!globalThis.matchMedia?.(NARROW).matches) setPanel((open) => open ?? "charts");
+  }, []);
   const [mode, setMode] = useState<"new-sheet" | "replace-active">("new-sheet");
   const [csvFile, setCsvFile] = useState<File>();
   const [importError, setImportError] = useState<string>();
@@ -429,6 +457,10 @@ export function SheetEditor({ container }: { container: string }) {
     }
   }, [returnConflictFocus, busy, state.status]);
   const title = state.metadata?.title ?? "Untitled spreadsheet";
+  const loadedTitle = state.metadata?.title;
+  useEffect(() => {
+    if (loadedTitle) setDocumentTitle(`${loadedTitle} · Sheets · Solid Suite`);
+  }, [loadedTitle]);
   const action = async (work: () => Promise<unknown>) => {
     setBusy(true);
     try {
@@ -652,6 +684,93 @@ export function SheetEditor({ container }: { container: string }) {
           )}
       </SheetsLoadError>
     );
+  const saveCopy = (name: string, leaving = false) =>
+    action(async () => {
+      if (!engine.current) return;
+      const copy = await service.create({ title: name, snapshot: engine.current.snapshot() });
+      if (leaving) state.discard();
+      router.push(workbookHref(copy.container));
+    });
+  const locked = state.readOnly || commentsLoading;
+  const file: MenuEntry[] = [
+    { label: "New spreadsheet", href: "/sheets/new" },
+    { label: "From template…", run: () => setDialog("fromTemplate") },
+    { label: "Make a copy", run: () => saveCopy(`${title} (copy)`) },
+    null,
+    { label: "Import CSV", run: () => setDialog("import"), disabled: locked },
+    {
+      label: "Import Excel sheets (.xlsx)",
+      run: () => excelInput.current?.click(),
+      disabled: locked,
+    },
+    { label: "Download as Excel (.xlsx)", run: downloadExcel },
+    { label: "Download current sheet as CSV", run: download },
+    { label: "Download all sheets as CSV (.zip)", run: downloadAllCsv },
+    null,
+    { label: "Version history", run: () => setDialog("history"), disabled: !history },
+    {
+      label: "Name current version",
+      run: () => setDialog("name-version"),
+      disabled: !history || state.readOnly || state.shared,
+    },
+    { label: "Save as template", run: () => setDialog("template"), disabled: !chartEngine },
+    null,
+    {
+      label: "Delete",
+      run: () => setDialog("delete"),
+      disabled: state.readOnly || state.shared,
+    },
+  ];
+  const view: MenuEntry[] = [
+    {
+      label: panel === "comments" ? "Hide comments" : "Show comments",
+      run: () => setPanel(panel === "comments" ? undefined : "comments"),
+      disabled: state.offlineCopy !== undefined,
+    },
+    {
+      label: panel === "charts" ? "Hide charts" : "Show charts",
+      run: () => setPanel(panel === "charts" ? undefined : "charts"),
+    },
+  ];
+  const insert: MenuEntry[] = [
+    {
+      label: "Chart",
+      after: true,
+      disabled: locked || viewingHistory,
+      run: () => {
+        setPanel("charts");
+        charts.current?.start();
+      },
+    },
+    {
+      label: "Comment",
+      after: true,
+      disabled: commentsLoading || state.offlineCopy !== undefined,
+      keys: "Ctrl+Alt+M",
+      run: () => comments.current?.start(),
+    },
+    {
+      label: "Link",
+      disabled: locked,
+      keys: "Ctrl+K",
+      run: () => engine.current?.editLink?.(),
+    },
+  ];
+  const viewOnly: ViewOnlyReason =
+    state.readOnly && state.isUnsaved()
+      ? "lost"
+      : !state.shared
+        ? "own"
+        : state.openWithAccount
+          ? "maybe-editor"
+          : "viewer";
+  const shareReason = sharingConnection.disabled
+    ? sharingConnection.reason
+    : state.shared
+      ? "Only the owner can change who has access"
+      : state.readOnly
+        ? "Your account can't change who has access"
+        : "Share this spreadsheet and all its sheets";
   return (
     <AppFrame
       app="sheets"
@@ -690,99 +809,51 @@ export function SheetEditor({ container }: { container: string }) {
       }
       actions={
         <div className="sht-actions">
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button ref={fileTrigger} variant="ghost" disabled={!state.workbook || busy}>
-                File
-                <ChevronDown size={14} aria-hidden="true" />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              <DropdownMenuItem asChild>
-                <Link href="/sheets/new">New spreadsheet</Link>
-              </DropdownMenuItem>
-              <DropdownMenuItem
-                disabled={state.readOnly || commentsLoading}
-                onSelect={() => setDialog("import")}
-              >
-                Import CSV
-              </DropdownMenuItem>
-              <DropdownMenuItem
-                disabled={state.readOnly || commentsLoading}
-                onSelect={() => excelInput.current?.click()}
-              >
-                Import Excel sheets (.xlsx)
-              </DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => setDialog("fromTemplate")}>
-                From template…
-              </DropdownMenuItem>
-              <DropdownMenuItem disabled={!engine.current} onSelect={() => setDialog("template")}>
-                Save as template
-              </DropdownMenuItem>
-              <DropdownMenuItem onSelect={download}>Download current sheet as CSV</DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => void downloadAllCsv()}>
-                Download all sheets as CSV (.zip)
-              </DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => void downloadExcel()}>
-                Download as Excel (.xlsx)
-              </DropdownMenuItem>
-              <DropdownMenuItem
-                onSelect={() =>
-                  void action(async () => {
-                    if (!engine.current) return;
-                    const copy = await service.create({
-                      title: `${title} (copy)`,
-                      snapshot: engine.current.snapshot(),
-                    });
-                    router.push(workbookHref(copy.container));
-                  })
-                }
-              >
-                Make a copy
-              </DropdownMenuItem>
-              <DropdownMenuItem disabled={!history} onSelect={() => setDialog("history")}>
-                Version history
-              </DropdownMenuItem>
-              <DropdownMenuItem
-                disabled={!history || state.readOnly || state.shared}
-                onSelect={() => setDialog("name-version")}
-              >
-                Name current version
-              </DropdownMenuItem>
-              <DropdownMenuItem
-                disabled={state.readOnly || state.shared}
-                onSelect={() => setDialog("delete")}
-              >
-                Delete
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
           <DataMenus
             engine={chartEngine}
-            locked={state.readOnly || commentsLoading || viewingHistory}
+            locked={locked || viewingHistory}
+            file={file}
+            view={view}
+            insert={insert}
+            compact={narrow}
+            fileDisabled={!state.workbook || busy}
+            fileTrigger={fileTrigger}
           />
+          <div className="sht-comment-slot" ref={setCommentTools} />
+          {!phone && (
+            <IconButton
+              ref={chartsToggle}
+              label={panel === "charts" ? "Hide charts" : "Show charts"}
+              variant="ghost"
+              aria-expanded={panel === "charts"}
+              onClick={() => setPanel(panel === "charts" ? undefined : "charts")}
+            >
+              <BarChart3 aria-hidden="true" />
+            </IconButton>
+          )}
           <TooltipProvider>
             <Tooltip>
               <TooltipTrigger asChild>
                 {/* biome-ignore lint/a11y/noNoninteractiveTabindex: focusable wrapper gives keyboard users the disabled control's tooltip */}
                 <span tabIndex={0}>
                   <Button
-                    disabled={!state.workbook || state.readOnly || sharingConnection.disabled}
+                    className="sht-share"
+                    disabled={
+                      !state.workbook ||
+                      state.readOnly ||
+                      state.shared ||
+                      sharingConnection.disabled
+                    }
                     variant="outline"
                     aria-haspopup="dialog"
                     onClick={() => setDialog("share")}
                   >
-                    Share
+                    <UserPlus aria-hidden="true" />
+                    <span>Share</span>
                   </Button>
                 </span>
               </TooltipTrigger>
-              <TooltipContent>
-                {sharingConnection.disabled
-                  ? sharingConnection.reason
-                  : state.readOnly
-                    ? "Ask the owner to change sharing"
-                    : "Share this spreadsheet and all its sheets"}
-              </TooltipContent>
+              <TooltipContent>{shareReason}</TooltipContent>
             </Tooltip>
           </TooltipProvider>
         </div>
@@ -839,14 +910,51 @@ export function SheetEditor({ container }: { container: string }) {
         <SheetsAccessNotice
           offline={offline}
           readOnly={state.readOnly}
+          reason={viewOnly}
           offlineCopy={state.offlineCopy}
-        />
+        >
+          {viewOnly !== "own" && (
+            <div className="sht-access-actions">
+              {viewOnly === "maybe-editor" && (
+                <Button size="sm" onClick={() => setDialog("account")}>
+                  Open with your account
+                </Button>
+              )}
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={busy || !chartEngine}
+                onClick={() =>
+                  void saveCopy(
+                    viewOnly === "lost" ? `${title} (my copy)` : `${title} (copy)`,
+                    viewOnly === "lost",
+                  )
+                }
+              >
+                {viewOnly === "lost" ? "Save my copy" : "Make a copy"}
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={busy || !chartEngine}
+                onClick={() => void downloadExcel()}
+              >
+                Download
+              </Button>
+            </div>
+          )}
+        </SheetsAccessNotice>
         <div className="sht-editor-content">
           {state.workbook && !state.offlineCopy && (
             <WorkbookComments
               container={container}
+              account={state.workbook.account === true}
               engine={chartEngine}
               onLoadingChange={setCommentsLoading}
+              toolbar={commentTools}
+              open={panel === "comments"}
+              onOpenChange={(open) => setPanel(open ? "comments" : undefined)}
+              actions={comments}
             />
           )}
           {state.workbook ? (
@@ -875,7 +983,14 @@ export function SheetEditor({ container }: { container: string }) {
                   key={chartRevision}
                   engine={chartEngine}
                   snapshot={state.workbook.snapshot}
-                  readOnly={state.readOnly || commentsLoading || viewingHistory}
+                  readOnly={locked || viewingHistory}
+                  open={panel === "charts"}
+                  onClose={() => {
+                    setPanel(undefined);
+                    chartsToggle.current?.focus();
+                  }}
+                  onCount={offerCharts}
+                  actions={charts}
                 />
               </Suspense>
             </>
@@ -910,6 +1025,24 @@ export function SheetEditor({ container }: { container: string }) {
       {dialog === "share" && (
         <ShareWorkbook container={container} title={title} onClose={() => setDialog(undefined)} />
       )}
+      <Dialog
+        open={dialog === "account" && state.openWithAccount !== undefined}
+        onOpenChange={(open) => {
+          if (!open) setDialog(undefined);
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Open with your account</DialogTitle>
+            <DialogDescription>
+              You can edit this spreadsheet if its owner made you an editor.
+            </DialogDescription>
+          </DialogHeader>
+          {state.openWithAccount && (
+            <OpenWithAccount url={container} kind="spreadsheet" open={state.openWithAccount} />
+          )}
+        </DialogContent>
+      </Dialog>
       <Dialog
         open={dialog === "import"}
         onOpenChange={(open) => {
@@ -1057,17 +1190,7 @@ export function SheetEditor({ container }: { container: string }) {
             <Button
               variant="outline"
               disabled={busy}
-              onClick={() =>
-                void action(async () => {
-                  if (!engine.current) return;
-                  const copy = await service.create({
-                    title: `${title} (my copy)`,
-                    snapshot: engine.current.snapshot(),
-                  });
-                  state.discard();
-                  router.push(workbookHref(copy.container));
-                })
-              }
+              onClick={() => void saveCopy(`${title} (my copy)`, true)}
             >
               Save mine as a copy
             </Button>

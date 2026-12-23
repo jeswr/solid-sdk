@@ -40,8 +40,9 @@ vi.mock("../src/apps/sheets/lib/engine", () => ({ loadEngine: async () => mocks.
 
 import { COMMENTS_WAIT_MS } from "../src/apps/sheets/components/cell-comments";
 import { SheetEditor } from "../src/apps/sheets/components/sheet-editor";
-import { SheetsSidebar, workbookHref } from "../src/apps/sheets/components/sheets-sidebar";
+import { UploadSpreadsheet } from "../src/apps/sheets/components/upload-spreadsheet";
 import { CellCommentStore, type CellThread } from "../src/apps/sheets/lib/comments/store";
+import { workbookHref } from "../src/apps/sheets/lib/routes";
 import { readXlsx } from "../src/apps/sheets/lib/xlsx";
 
 function button(label: string) {
@@ -52,7 +53,9 @@ function button(label: string) {
   return found;
 }
 async function choose(file?: File) {
-  const input = document.querySelector<HTMLInputElement>('input[aria-label="Import file"]');
+  const input = document.querySelector<HTMLInputElement>(
+    'input[aria-label="Spreadsheet file to upload"]',
+  );
   if (!input) throw new Error("Missing import input");
   Object.defineProperty(input, "files", { value: file ? [file] : [], configurable: true });
   await act(async () => {
@@ -234,11 +237,11 @@ it.each([
   "report.XLSX",
   "report.bin",
 ])("imports %s as Excel by extension or MIME and navigates", async (name) => {
-  const ui = await mount(h(SheetsSidebar));
+  const ui = await mount(h(UploadSpreadsheet));
   const bytes = fixture({ "xl/worksheets/data.xml": cellsXml('<c r="A1"><v>42</v></c>') });
   const service = mocks.service as WorkbookService;
   const create = vi.spyOn(service, "createFromXlsx");
-  await click(button("Import file"));
+  await click(button("Upload"));
   expect(document.querySelector("input")?.accept).toContain(".xlsx");
   await choose(
     new File([new Uint8Array(bytes)], name, {
@@ -266,7 +269,7 @@ it.each([
     vi.spyOn(mocks.service as WorkbookService, "createFromXlsx").mockRejectedValueOnce(
       new Error("offline"),
     );
-  const ui = await mount(h(SheetsSidebar));
+  const ui = await mount(h(UploadSpreadsheet));
   await choose(new File(["invalid"], name));
   await vi.waitFor(() => expect(mocks.toast.error).toHaveBeenCalledWith(message));
   expect(mocks.push).not.toHaveBeenCalled();
@@ -274,7 +277,7 @@ it.each([
 });
 
 it("keeps CSV import, empty selection and CSV failure behavior", async () => {
-  const ui = await mount(h(SheetsSidebar));
+  const ui = await mount(h(UploadSpreadsheet));
   await choose();
   expect(mocks.push).not.toHaveBeenCalled();
   await choose(new File(["Label\nvalue"], "original.csv", { type: "text/csv" }));
@@ -327,7 +330,7 @@ it.each([
   "too-large.xlsx",
   "too-large.bin",
 ])("refuses oversized Excel file %s before reading it", async (name) => {
-  const ui = await mount(h(SheetsSidebar));
+  const ui = await mount(h(UploadSpreadsheet));
   const file = new File(["tiny"], name, {
     type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
   });

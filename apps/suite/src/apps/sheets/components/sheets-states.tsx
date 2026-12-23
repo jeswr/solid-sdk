@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import { Button, EmptyState, ErrorState } from "@jeswr/suite-ui";
 import { Table2 } from "lucide-react";
@@ -97,19 +98,33 @@ export function SheetNotFound() {
   );
 }
 
+/** Why a spreadsheet can't be edited here, when the plain "view only" would not say enough. */
+export type ViewOnlyReason = "own" | "viewer" | "maybe-editor" | "lost";
+const VIEW_ONLY: Record<ViewOnlyReason, string> = {
+  own: "View only. Your account can read this spreadsheet but not change it.",
+  viewer: "View only. You can read, copy and download it. Ask its owner if you need to edit.",
+  "maybe-editor": "View only. If its owner made you an editor, open it with your account to edit.",
+  lost: "You can't edit this spreadsheet any more, so your latest changes aren't saved. They're still here: keep them in a copy of your own, or download them.",
+};
+
 export function SheetsAccessNotice({
   offline,
   readOnly,
+  reason = "own",
   offlineCopy,
+  children,
 }: {
   offline: boolean;
   readOnly: boolean;
+  reason?: ViewOnlyReason;
   /** When this device stored the copy on screen; set only while showing that copy. */
   offlineCopy?: Date | undefined;
+  /** What the person can do about it. */
+  children?: ReactNode;
 }) {
   if (!offline && !readOnly && !offlineCopy) return null;
   return (
-    <div className="sht-access-notice" role="status">
+    <div className="sht-access-notice" role={reason === "lost" ? "alert" : "status"}>
       {offlineCopy ? (
         <p>
           Offline copy. You're viewing the version saved on this device on{" "}
@@ -121,7 +136,8 @@ export function SheetsAccessNotice({
       ) : (
         <>
           {offline && <p>You're offline. Reconnect to load or share spreadsheets.</p>}
-          {readOnly && <p>View only. Download a copy or ask the owner for Write access to edit.</p>}
+          {readOnly && <p>{VIEW_ONLY[reason]}</p>}
+          {readOnly && children}
         </>
       )}
     </div>

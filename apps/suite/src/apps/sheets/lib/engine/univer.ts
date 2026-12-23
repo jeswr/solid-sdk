@@ -5,7 +5,7 @@
 import { CanceledError, ICommandService, IUndoRedoService, Rectangle } from "@univerjs/core";
 import { UniverSheetsConditionalFormattingPreset } from "@univerjs/preset-sheets-conditional-formatting";
 import UniverPresetSheetsConditionalFormattingEnUS from "@univerjs/preset-sheets-conditional-formatting/locales/en-US";
-import { UniverSheetsCorePreset } from "@univerjs/preset-sheets-core";
+import { ILayoutService, UniverSheetsCorePreset } from "@univerjs/preset-sheets-core";
 import UniverPresetSheetsCoreEnUS from "@univerjs/preset-sheets-core/locales/en-US";
 import { UniverSheetsDataValidationPreset } from "@univerjs/preset-sheets-data-validation";
 import UniverPresetSheetsDataValidationEnUS from "@univerjs/preset-sheets-data-validation/locales/en-US";
@@ -70,6 +70,7 @@ import { workbookToCsv } from "../univer-spike/workbook";
 import { LIMITS } from "../xlsx/common";
 import { renameSheetReferences } from "../xlsx/sheet-refs";
 import { NUMBER_FORMATS, sheetCommand } from "./commands";
+import { sheetsTheme } from "./theme";
 
 /**
  * `formula.*` mutations are background calculation traffic, except these, which
@@ -148,11 +149,13 @@ export const mountUniver: MountEngine = async (container, options) => {
       ),
     },
     darkMode: options.dark,
+    theme: sheetsTheme,
     presets: [
       UniverSheetsCorePreset({
         container,
         // Univer 1.2 renders the formula bar inside the header; compact hides only the ribbon.
         header: true,
+        ribbonType: "simple",
         toolbar: !options.compact,
         formulaBar: true,
         footer: {
@@ -750,6 +753,7 @@ export const mountUniver: MountEngine = async (container, options) => {
         ? { status: "sorted" }
         : { status: "blocked", reason: "Couldn't sort this range." };
     },
+    focus: () => injector.get(ILayoutService).focus(),
     async run(action) {
       if (readOnly || commentsLoading) return false;
       const [id, params] = sheetCommand(action);

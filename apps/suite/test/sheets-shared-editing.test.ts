@@ -52,6 +52,7 @@ const headless = await vi.hoisted(async () => {
 vi.mock("@univerjs/core", () => headless.core);
 vi.mock("@univerjs/sheets", () => headless.sheets);
 vi.mock("@univerjs/presets", () => ({
+  defaultTheme: { gray: {} },
   CommandType: headless.core.CommandType,
   LocaleType: headless.core.LocaleType,
   mergeLocales: headless.core.mergeLocales,
@@ -60,7 +61,10 @@ vi.mock("@univerjs/presets", () => ({
     return headless.current;
   },
 }));
-vi.mock("@univerjs/preset-sheets-core", () => ({ UniverSheetsCorePreset: () => ({}) }));
+vi.mock("@univerjs/preset-sheets-core", () => ({
+  UniverSheetsCorePreset: () => ({}),
+  ILayoutService: "layout",
+}));
 vi.mock("@univerjs/preset-sheets-data-validation", () => ({
   UniverSheetsDataValidationPreset: () => ({}),
 }));

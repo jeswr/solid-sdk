@@ -120,7 +120,10 @@ const mock = vi.hoisted(() => {
     mergeLocales: vi.fn((...values: object[]) => Object.assign({}, ...values)),
   };
 });
-vi.mock("@univerjs/preset-sheets-core", () => ({ UniverSheetsCorePreset: mock.preset }));
+vi.mock("@univerjs/preset-sheets-core", () => ({
+  UniverSheetsCorePreset: mock.preset,
+  ILayoutService: "layout",
+}));
 vi.mock("@univerjs/preset-sheets-core/locales/en-US", () => ({ default: { core: "Core" } }));
 vi.mock("@univerjs/preset-sheets-data-validation", () => ({
   UniverSheetsDataValidationPreset: mock.dataValidationPreset,
@@ -170,6 +173,7 @@ vi.mock("@univerjs/sheets", () => ({
   SheetsSelectionsService: "selections",
 }));
 vi.mock("@univerjs/presets", () => ({
+  defaultTheme: { gray: {} },
   CommandType: { MUTATION: 1 },
   createUniver: mock.create,
   LocaleType: { EN_US: "en-US" },

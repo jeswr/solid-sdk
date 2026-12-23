@@ -142,7 +142,7 @@ it("adds, replies, edits, resolves, reopens and deletes own comments through rea
   fireEvent.click(screen.getAllByRole("button", { name: "Delete" })[1] as HTMLElement);
   await waitFor(() => expect(screen.queryByText("Updated reply")).toBeNull());
   fireEvent.click(button("Delete"));
-  await screen.findByText("No comments yet");
+  await screen.findByText(/^No comments yet/);
   fireEvent.click(button("Close comments"));
   expect(document.activeElement).toBe(button("Comments (0 on this sheet)"));
   view.unmount();
@@ -244,7 +244,7 @@ it("allows append-only comments on view-only grids while disabling changes to ex
   fireEvent.click(button("Comments (1 on this sheet)"));
   expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Delete" })).toBeNull();
-  expect(button("Resolve").title).toContain("Write access");
+  expect(button("Resolve").title).toContain("Only people who can edit");
   await add("Append allowed");
   fireEvent.click(screen.getAllByRole("button", { name: "Reply" })[0] as HTMLElement);
   fireEvent.change(screen.getByLabelText("Reply text"), { target: { value: "Append reply" } });
@@ -261,8 +261,8 @@ it("keeps comments readable without Append, with foreign authors and deleted she
   await screen.findByText("Other reply");
   expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
   expect((button("Comment") as HTMLButtonElement).disabled).toBe(true);
-  expect(button("Comment").parentElement?.title).toContain("Append access");
-  expect(button("Reply").title).toContain("Append access");
+  expect(button("Comment").parentElement?.title).toContain("only people the owner lets comment");
+  expect(button("Reply").title).toContain("only people the owner lets comment");
   fireEvent.keyDown(window, { key: "m", ctrlKey: true, altKey: true });
   expect(screen.queryByRole("textbox")).toBeNull();
   expect(screen.getByText("Cell deleted")).toBeTruthy();
@@ -603,7 +603,9 @@ it("exposes the Append permission tooltip when its wrapper receives keyboard foc
   fireEvent.click(button("Comments (0 on this sheet)"));
   await screen.findByText("Root");
   await act(async () => button("Comment").parentElement?.focus());
-  expect((await screen.findByRole("tooltip")).textContent).toContain("Append access");
+  expect((await screen.findByRole("tooltip")).textContent).toContain(
+    "only people the owner lets comment",
+  );
 });
 
 it("moves an open draft with its cell and prevents sending after that cell is deleted", async () => {

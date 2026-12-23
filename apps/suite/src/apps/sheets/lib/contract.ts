@@ -269,6 +269,8 @@ export interface SheetEngine {
     ascending: boolean;
     header: boolean;
   }): SortResult;
+  /** Put the keyboard back in the cells, for example after a menu closes. */
+  focus?(): void;
   /** Run one of the app menus' commands on the selection; false when editing is locked. */
   run?(action: SheetAction): Promise<boolean>;
   /** Show the selected cells' numbers this way. */
