@@ -77,3 +77,18 @@ it("applies the same rule to search results, shortcuts and New actions", () => {
   expect(router.push).toHaveBeenCalledOnce();
   release();
 });
+
+it("closes the page without asking once everything is saved", () => {
+  let unsaved = true;
+  const release = warnBeforeLeaving(() => unsaved);
+  const close = () => {
+    const unload = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(unload);
+    return unload.defaultPrevented;
+  };
+  expect(close()).toBe(true);
+  unsaved = false;
+  expect(close()).toBe(false);
+  expect(leavingNeedsWarning()).toBe(false);
+  release();
+});

@@ -74,14 +74,19 @@ it("opens, publishes, unsubscribes and fences a superseded read", async () => {
   expect(controller.getSnapshot().snapshot.places).toHaveLength(1);
   expect(listener).not.toHaveBeenCalled();
 });
-it("seeds a realistic week only for demo sessions", async () => {
+it("seeds realistic weeks only for demo sessions that have no places yet", async () => {
   const { controller, repo } = setup(true);
   await controller.open();
+  // The dates are relative to today, so seeding a saved demo again would add to it every day.
+  expect(repo.importTimeline).not.toHaveBeenCalled();
+  repo.load.mockResolvedValueOnce({ places: [], visits: [], journeys: [] });
+  await controller.open();
   expect(repo.importTimeline).toHaveBeenCalledWith(sampleWeek());
+  expect(controller.getSnapshot().snapshot.places).toHaveLength(1);
   const real = setup();
   await real.controller.open();
   expect(real.repo.importTimeline).not.toHaveBeenCalled();
-  expect(sampleWeek().visits).toHaveLength(15);
+  expect(sampleWeek().visits).toHaveLength(19);
   expect(sampleWeek().journeys).toHaveLength(7);
 });
 it("hides stale data after failed privacy checks or refreshes and can retry", async () => {
@@ -363,4 +368,87 @@ it("opens Places when a registration warning has no listener", async () => {
   const controller = placesController(repo, false, vi.fn());
   await controller.open();
   expect(controller.getSnapshot()).toMatchObject({ status: "ready", error: null });
+});
+it("opens on first use although every write it makes is announced back as a change", async () => {
+  // The demo pod and a notifying server both do this. A reload started before the folders were
+  // ready failed and replaced the opened places with "Can't reach your storage".
+  const { controller, repo } = setup(true);
+  let ready = false;
+  const announce = () => void controller.refresh();
+  repo.initialize.mockImplementation(async () => {
+    announce();
+    await Promise.resolve();
+    announce();
+    ready = true;
+    return {};
+  });
+  repo.importTimeline.mockImplementation(async () => announce());
+  repo.load.mockImplementation(async () => {
+    if (!ready) throw new Error("Open private Places storage first");
+    return initial();
+  });
+  await controller.open();
+  expect(controller.getSnapshot()).toMatchObject({ status: "ready", error: null });
+  expect(repo.load).toHaveBeenCalledTimes(1);
+});
+it("reloads once after opening when something changed during its own read", async () => {
+  const { controller, repo } = setup();
+  repo.load.mockImplementationOnce(async () => {
+    void controller.refresh();
+    void controller.refresh();
+    return { ...initial(), places: [] };
+  });
+  await controller.open();
+  await vi.waitFor(() => expect(controller.getSnapshot().snapshot.places).toHaveLength(1));
+  expect(repo.load).toHaveBeenCalledTimes(2);
+});
+
+it("shows the places when a save overtakes the opening", async () => {
+  const { controller, repo } = setup();
+  await controller.open();
+  const slow = deferred<PlacesSnapshot>();
+  repo.load.mockReturnValueOnce(slow.promise);
+  const opening = controller.open();
+  await vi.waitFor(() => expect(repo.load).toHaveBeenCalledTimes(2));
+  await controller.save(place, { notes: "Bring a hat" });
+  slow.resolve(initial());
+  await opening;
+  await vi.waitFor(() => expect(controller.getSnapshot().status).toBe("ready"));
+});
+
+it("shows the places when a save is still going after the opening it overtook", async () => {
+  const { controller, repo } = setup();
+  await controller.open();
+  const [slowLoad, slowSave] = [deferred<PlacesSnapshot>(), deferred<void>()];
+  repo.load.mockReturnValueOnce(slowLoad.promise);
+  repo.savePlace.mockImplementationOnce(async (before, patch) => {
+    await slowSave.promise;
+    return { ...before, data: { ...before.data, ...patch }, etag: '"2"' };
+  });
+  const opening = controller.open();
+  await vi.waitFor(() => expect(repo.load).toHaveBeenCalledTimes(2));
+  const saving = controller.save(place, { notes: "Bring a hat" });
+  slowLoad.resolve(initial());
+  await opening;
+  expect(controller.getSnapshot().status).toBe("loading");
+  slowSave.resolve();
+  await saving;
+  await vi.waitFor(() => expect(controller.getSnapshot().status).toBe("ready"));
+});
+
+it("ends every sample visit before now, wherever the demo is opened", () => {
+  const zone = process.env.TZ;
+  try {
+    for (const name of ["Pacific/Auckland", "Pacific/Honolulu", "Europe/London"]) {
+      process.env.TZ = name;
+      for (let hour = 0; hour < 24 * 8; hour += 5) {
+        const now = Date.UTC(2026, 11, 20, hour);
+        for (const { data } of sampleWeek(now).visits)
+          expect(data.endTime.getTime(), name).toBeLessThanOrEqual(now);
+      }
+    }
+  } finally {
+    if (zone === undefined) delete process.env.TZ;
+    else process.env.TZ = zone;
+  }
 });

@@ -49,7 +49,7 @@ export function useAccessHistory(): HistoryBinding {
     entries: readonly HistoryEntry[];
     stale: boolean;
   }>();
-  const people = useRef(createPeopleNameResolver());
+  const people = useRef(createPeopleNameResolver(session));
   const [names, setNames] = useState<Record<string, string>>({});
   // Only the newest read may set state: an older one that lands late is dropped.
   const latest = useRef(0);
