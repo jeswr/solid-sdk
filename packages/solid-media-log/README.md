@@ -124,9 +124,13 @@ repeat counts are retained. Zero means
 unrated. `parseStoryGraphCsv` maps Read Status like the Goodreads shelves, rounds quarter-star ratings to the
 nearest half and takes the start date from the last of Dates Read. `parseMediaCsv(text, fileName)`
 recognises all of these and this package's own export by their columns (a watchlist by its file
-name), and `joinMediaImports` puts several files of one export together, dated and reviewed rows
-first. `serializeMediaCsv` writes every field; cells that begin like a formula get a leading
+name), and `joinMediaImports` puts several files of one export together. In one file or several, dated
+rows go first, then reviewed or rated ones, and a rating or review that only a duplicate has is
+kept on the log of the same date, or else on the latest. An unknown file throws
+`UnknownMediaExportError`. `serializeMediaCsv` writes every field; cells that begin like a formula get a leading
 apostrophe, which reading back removes.
+Entries read back from this export are listed in `own`: only one that is the same in every field is
+a duplicate (`mediaImportIndex().has(entry, true)`), so rereads and undated logs survive the trip.
 The pure parsers reuse pod-connectors' CSV tokenizer, accept quoted multiline text/BOM,
 cap input at 4 Mi characters and 5,000 rows, report invalid/duplicate rows and never fetch URLs.
 The browser additionally caps file bytes before reading, decodes UTF-8 strictly and falls back

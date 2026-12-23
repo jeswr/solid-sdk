@@ -15,6 +15,7 @@ import {
   parseStoryGraphCsv,
   serializeMediaCsv,
 } from "../src/imports.js";
+import type { MediaEntry } from "../src/model.js";
 
 const lb = "Name,Year,Watched Date,Rating,Review,Rewatch,Letterboxd URI\n";
 const gr =
@@ -415,4 +416,65 @@ it("exports everything an entry holds and reads it back unchanged", () => {
   expect({ format, issues }).toEqual({ format: "suite", issues: [] });
   expect(entries).toEqual([full, plain]);
   expect(parseMediaCsv("Title,Kind,Status\nA,opera,want").issues).toHaveLength(1);
+});
+it("reads back every log of its own export: a reread, an undated one, and one that differs in a field", () => {
+  const dune = { title: "Dune", kind: "book" as const, status: "finished" as const };
+  const logs = [
+    { ...dune, finished: "2024-05-01", rating: 5 },
+    { ...dune, status: "in-progress" as const, started: "2026-12-01", progress: 40 },
+    { title: "Zero", kind: "film" as const, status: "finished" as const },
+    { title: "Zero", kind: "film" as const, status: "finished" as const, finished: "2026-02-03" },
+  ];
+  const file = parseMediaCsv(serializeMediaCsv([...logs, logs[0] as (typeof logs)[0]]));
+  expect(file.entries).toEqual(logs);
+  expect(file.issues).toEqual([{ row: 6, message: "Duplicate item" }]);
+  // The same rule against a library, and when another service's file is read at the same time.
+  const shelf = mediaImportIndex([logs[0] as (typeof logs)[0]]);
+  expect(file.entries.map((entry) => shelf.has(entry, true))).toEqual([true, false, false, false]);
+  const pending = mediaImportIndex([{ ...dune, status: "want" }]);
+  expect(pending.completionTarget(file.entries[0] as MediaEntry, true)).toBeUndefined();
+  pending.add(file.entries[0] as MediaEntry, true);
+  expect(pending.completionTarget({ ...dune, finished: "2026-01-01" })).toBeTruthy();
+  const joined = joinMediaImports([
+    parseLetterboxdCsv("Name,Year,Rating\nZero,,4\nHeat,1995,4"),
+    file,
+    file,
+  ]);
+  expect(joined.entries.map(({ title }) => title)).toEqual([
+    "Dune",
+    "Dune",
+    "Zero",
+    "Zero",
+    "Heat",
+  ]);
+  expect(joined.own?.size).toBe(4);
+  expect(joined.own?.has(joined.entries[4] as MediaEntry)).toBe(false);
+});
+it("keeps a watched date, rating or review that only one row has, whatever the order", () => {
+  const diary = parseLetterboxdCsv(
+    "Name,Year,Watched Date\nHeat,1995,2024-03-01\nHeat,1995,2025-03-01\nAlien,1979,2025-04-01",
+  );
+  const reviews = parseLetterboxdCsv(
+    "Name,Year,Watched Date,Review\nHeat,1995,,Undated thoughts\nAlien,1979,2025-04-01,Still great",
+  );
+  const ratings = parseLetterboxdCsv("Name,Year,Rating\nAlien,1979,5\nHeat,1995,4");
+  for (const files of [
+    [diary, reviews, ratings],
+    [ratings, reviews, diary],
+  ]) {
+    const { entries } = joinMediaImports(files);
+    const facts = entries.map(({ title, finished, rating, review }) =>
+      [title, finished, rating, review].join("|"),
+    );
+    expect(facts.sort()).toEqual([
+      "Alien|2025-04-01|5|Still great",
+      "Heat|2024-03-01||",
+      "Heat|2025-03-01|4|Undated thoughts",
+    ]);
+  }
+  const one = parseLetterboxdCsv(
+    "Name,Year,Watched Date,Rating\nHeat,1995,,4\nHeat,1995,2025-03-01,",
+  );
+  expect(one.entries).toMatchObject([{ finished: "2025-03-01", rating: 4 }]);
+  expect(one.issues).toEqual([{ row: 2, message: "Duplicate item" }]);
 });
