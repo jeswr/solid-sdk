@@ -35,7 +35,7 @@ async function settled(page: Page) {
 async function seeded(page: Page) {
   await page.goto("/music/tracks");
   await page.waitForFunction(() => !!window.__suiteDemoPod);
-  await expect(page.getByRole("heading", { level: 1, name: "Tracks", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "Songs", exact: true })).toBeVisible();
   await settled(page);
   await expect(
     page.getByRole("button", { name: "Like Amber Sky", exact: true }).filter({ visible: true }),
@@ -88,7 +88,7 @@ async function emptyMusic(page: Page) {
 
 const empties = [
   ["/music", "Your music", "No music yet", "Add music files"],
-  ["/music/tracks", "Tracks", "No tracks yet", "Add music files"],
+  ["/music/tracks", "Songs", "No songs yet", "Add music files"],
   ["/music/albums", "Albums", "No albums yet", "Add music files"],
   ["/music/artists", "Artists", "No artists yet", "Add music files"],
   ["/music/liked", "Liked songs", "No liked songs yet", "Add music files"],
@@ -184,14 +184,14 @@ test("a required track document fails visibly and Retry reads the repaired docum
     "Couldn’t read your music library",
   );
   await expect(page.getByRole("button", { name: "Retry", exact: true })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "No tracks yet", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "No songs yet", exact: true })).toHaveCount(0);
   await accessible(page);
   await repairAndRetry(page, saved);
   await expect(page.locator('[role="alert"]:not(#__next-route-announcer__)')).toHaveCount(0);
   await expect(
     page.getByRole("button", { name: "Like Amber Sky", exact: true }).filter({ visible: true }),
   ).toBeVisible();
-  await expect(page.getByRole("heading", { level: 1, name: "Tracks", exact: true })).toBeFocused();
+  await expect(page.getByRole("heading", { level: 1, name: "Songs", exact: true })).toBeFocused();
   await accessible(page);
 });
 
@@ -206,7 +206,7 @@ test("a broken playlist leaves the other playlist visible, with dismiss and Retr
   await expect(notice).toContainText("1 item couldn’t be read");
   await expect(
     page
-      .getByRole("list", { name: "Playlists", exact: true })
+      .getByRole("list", { name: "Your playlists", exact: true })
       .getByRole("link")
       .filter({ hasText: "After hours" }),
   ).toBeVisible();
@@ -224,7 +224,7 @@ test("a broken playlist leaves the other playlist visible, with dismiss and Retr
   await expect(notice).toHaveCount(0);
   await expect(
     page
-      .getByRole("list", { name: "Playlists", exact: true })
+      .getByRole("list", { name: "Your playlists", exact: true })
       .getByRole("link")
       .filter({ hasText: "Slow mornings" }),
   ).toBeVisible();
@@ -270,7 +270,7 @@ test("search results are distinct from the first-run empty state", async ({ page
   await expect(
     page.getByRole("heading", { name: "No results for 'NothingMatchesThisSong'", exact: true }),
   ).toBeVisible();
-  await expect(page.getByRole("link", { name: "Browse all tracks", exact: true })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Browse all songs", exact: true })).toBeVisible();
   await expect(
     page.getByRole("heading", { name: "No music to search yet", exact: true }),
   ).toHaveCount(0);

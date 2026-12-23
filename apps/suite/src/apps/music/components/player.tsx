@@ -70,16 +70,13 @@ export function PlayTrack({ track }: { track: MusicTrack }) {
 }
 
 /** Whether what is playing came from this collection: Play then pauses it instead of restarting. */
-function usePlayingHere(tracks: readonly MusicTrack[]) {
+export function usePlayingHere(tracks: readonly MusicTrack[]) {
   const { current, queue } = usePlayer();
+  // The usual answer, without looking through the queue for every card on a page.
+  if (!current || !tracks.some((track) => track.id === current.id)) return false;
   const queued = new Set(queue.entries.map((entry) => entry.track.id));
   const playable = tracks.filter((track) => track.contentUrl);
-  return Boolean(
-    current &&
-      playable.some((track) => track.id === current.id) &&
-      playable.length === queued.size &&
-      playable.every((track) => queued.has(track.id)),
-  );
+  return playable.length === queued.size && playable.every((track) => queued.has(track.id));
 }
 export function PlayCollection({
   tracks,
@@ -224,24 +221,39 @@ function Seek() {
   const elapsed = useElapsed();
   // While a hand is on the slider it shows where the hand is; the song moves when it lets go.
   const [held, setHeld] = useState<number>();
+  const holding = useRef(false);
+  const release = () => {
+    holding.current = false;
+    setHeld(undefined);
+  };
   const duration = player.audio.duration || player.current?.durationSeconds || 0;
   const at = Math.min(held ?? elapsed, duration);
+  const slider = useRef<HTMLDivElement>(null);
+  const spoken = `${time(at)} of ${time(duration)}`;
+  // The shared slider has no way to pass words on to its handle, which is what is read out.
+  useEffect(() => {
+    slider.current?.querySelector("[role='slider']")?.setAttribute("aria-valuetext", spoken);
+  }, [spoken]);
   return (
-    <div className="mus-seek">
+    <div className="mus-seek" ref={slider}>
       <span>{time(at)}</span>
       <Slider
         aria-label="Seek"
-        aria-valuetext={`${time(at)} of ${time(duration)}`}
         value={[at]}
         min={0}
         max={Math.max(1, duration)}
         step={1}
         disabled={!duration || player.audio.loading}
-        onValueChange={([seconds]) => setHeld(seconds)}
-        onValueCommit={([seconds]) => {
-          setHeld(undefined);
-          player.seek(seconds ?? 0);
+        onPointerDown={() => {
+          holding.current = true;
         }}
+        onPointerUp={release}
+        onPointerCancel={release}
+        // The keyboard moves the song at once, so only a pointer has a place to show meanwhile.
+        onValueChange={([seconds]) => {
+          if (holding.current) setHeld(seconds);
+        }}
+        onValueCommit={([seconds]) => player.seek(seconds ?? 0)}
       />
       <span>{time(duration)}</span>
     </div>
@@ -578,6 +590,7 @@ function NowPlaying({ trigger }: { trigger: ReactNode }) {
   const [open, setOpen] = useState(false);
   const [panel, setPanel] = useState<Panel>("artwork");
   const close = () => setOpen(false);
+  const content = useRef<HTMLDivElement>(null);
   if (!current) return null;
   const toggle = (next: Panel) => setPanel((now) => (now === next ? "artwork" : next));
   return (
@@ -589,7 +602,17 @@ function NowPlaying({ trigger }: { trigger: ReactNode }) {
       }}
     >
       <SheetTrigger asChild>{trigger}</SheetTrigger>
-      <SheetContent side="bottom" className="mus-now" data-music-player="">
+      <SheetContent
+        ref={content}
+        side="bottom"
+        className="mus-now"
+        data-music-player=""
+        // Starting on the heart would show its tooltip over the picture.
+        onOpenAutoFocus={(event) => {
+          event.preventDefault();
+          content.current?.focus();
+        }}
+      >
         <SheetHeader>
           <SheetTitle>Now playing</SheetTitle>
           <SheetDescription className="mus-truncate">{current.albumTitle}</SheetDescription>
@@ -597,7 +620,7 @@ function NowPlaying({ trigger }: { trigger: ReactNode }) {
         <div className="mus-now-panel" data-panel={panel}>
           {panel === "artwork" ? (
             <CurrentArtwork />
-          ) : panel === "lyrics" ? (
+          ) : panel === "lyrics" && current.lyricsUrl ? (
             <LyricsText />
           ) : (
             <QueueList />
@@ -611,15 +634,16 @@ function NowPlaying({ trigger }: { trigger: ReactNode }) {
         <Transport size={28} />
         <PlayerMessage />
         <div className="mus-now-options">
-          <IconButton
-            label="Lyrics"
-            variant="ghost"
-            aria-pressed={panel === "lyrics"}
-            disabled={!current.lyricsUrl}
-            onClick={() => toggle("lyrics")}
-          >
-            <Mic2 size={20} aria-hidden="true" />
-          </IconButton>
+          {current.lyricsUrl && (
+            <IconButton
+              label="Lyrics"
+              variant="ghost"
+              aria-pressed={panel === "lyrics"}
+              onClick={() => toggle("lyrics")}
+            >
+              <Mic2 size={20} aria-hidden="true" />
+            </IconButton>
+          )}
           <Sleep />
           <IconButton
             label="Queue"
@@ -690,17 +714,19 @@ export function MusicPlayer() {
             <Seek />
           </div>
           <div className="mus-player-options">
-            <SidePanel
-              title="Lyrics"
-              description={current.title}
-              trigger={
-                <IconButton label="Lyrics" variant="ghost" disabled={!current.lyricsUrl}>
-                  <Mic2 size={18} aria-hidden="true" />
-                </IconButton>
-              }
-            >
-              <LyricsText />
-            </SidePanel>
+            {current.lyricsUrl && (
+              <SidePanel
+                title="Lyrics"
+                description={current.title}
+                trigger={
+                  <IconButton label="Lyrics" variant="ghost">
+                    <Mic2 size={18} aria-hidden="true" />
+                  </IconButton>
+                }
+              >
+                <LyricsText />
+              </SidePanel>
+            )}
             <SidePanel
               title="Play queue"
               description="Drag a song to move it, or use its menu."

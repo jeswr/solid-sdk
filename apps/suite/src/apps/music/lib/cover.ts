@@ -89,7 +89,7 @@ const PICTURES: readonly ((random: Random, palette: Palette) => string)[] = [
       })
       .join("");
   },
-  // Quarter circles in a grid of four.
+  // Quarter circles in a grid of four. The squares overlap by a hair, so no seam shows.
   (random, [ground, a, b, c]) =>
     [0, 1, 2, 3]
       .map((cell) => {
@@ -103,7 +103,7 @@ const PICTURES: readonly ((random: Random, palette: Palette) => string)[] = [
           `M${x + 100} ${y + 100}h-100a100 100 0 0 1 100-100Z`,
           `M${x} ${y + 100}v-100a100 100 0 0 1 100 100Z`,
         ][between(random, 0, 3)] as string;
-        return `<path d="M${x} ${y}h100v100h-100Z" fill="${back}"/>${path(corner, front)}`;
+        return `<path d="M${x} ${y}h101v101h-101Z" fill="${back}"/>${path(corner, front)}`;
       })
       .join(""),
   // Rising bars.

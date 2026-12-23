@@ -9,6 +9,11 @@ html[data-music-bar] {
 html[data-music-bar] .suite-shell {
   height: calc(100dvh - var(--music-bar-h));
 }
+/* The rail is as tall as the window by itself, which would hide its last buttons. */
+html[data-music-bar] .suite-shell .suite-rail {
+  min-height: 0;
+  height: 100%;
+}
 .mus-bar {
   position: fixed;
   inset-inline: 0;
@@ -88,6 +93,25 @@ html[data-music-bar] .suite-shell {
   display: flex;
   align-items: center;
   gap: var(--space-1);
+}
+/* Buttons and panels that float at the bottom of an app float above the bar instead. */
+html[data-music-bar]
+:is(
+  .docs-fab,
+  .drv-fab-slot,
+  .drv-docks,
+  .hlt-save-status,
+  .media-add,
+  .pho-dock,
+  .pho-save-status,
+  .pho-upload-mobile,
+  .pub-save-status,
+  .sht-fab-slot,
+  .su-upload-dock,
+  .tsk-bulk,
+  .walkthrough-dock
+) {
+  margin-block-end: var(--music-bar-h);
 }
 /* A toast belongs above the bar, not on it. */
 html[data-music-bar] [data-sonner-toaster][data-y-position="bottom"] {

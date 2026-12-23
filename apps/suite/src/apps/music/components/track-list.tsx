@@ -15,6 +15,7 @@ import Link from "next/link";
 import {
   type MouseEvent,
   memo,
+  type ReactNode,
   type RefObject,
   useEffect,
   useLayoutEffect,
@@ -153,14 +154,23 @@ function TrackMenu({
           </>
         )}
         <DropdownMenuItem asChild>
-          <Link href={albumHref(track.albumId)}>Go to album</Link>
+          <Link className="mus-menu-link" href={albumHref(track.albumId)}>
+            Go to album
+          </Link>
         </DropdownMenuItem>
         <DropdownMenuItem asChild>
-          <Link href={artistHref(track.artistId)}>Go to artist</Link>
+          <Link className="mus-menu-link" href={artistHref(track.artistId)}>
+            Go to artist
+          </Link>
         </DropdownMenuItem>
         {source && (
           <DropdownMenuItem asChild>
-            <a href={source.href} target="_blank" rel="noopener noreferrer">
+            <a
+              className="mus-menu-link"
+              href={source.href}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
               Open in {source.hostname === "open.spotify.com" ? "Spotify" : source.hostname}
             </a>
           </DropdownMenuItem>
@@ -183,6 +193,7 @@ const Row = memo(function Row({
   over,
   actions,
   reorder,
+  credited,
 }: {
   track: MusicTrack;
   index: number;
@@ -194,6 +205,8 @@ const Row = memo(function Row({
   over: boolean;
   actions: RowActions;
   reorder: boolean;
+  /** Whether to name the artist, which an album by one artist has already done. */
+  credited: boolean;
 }) {
   const tabIndex = focused ? 0 : -1;
   const playable = Boolean(track.contentUrl);
@@ -253,9 +266,11 @@ const Row = memo(function Row({
       <Artwork name={track.albumTitle} identity={track.albumId} image={track.imageUrl} />
       <span className="mus-track-name">
         <strong>{track.title}</strong>
-        <Link data-cell="artist" tabIndex={tabIndex} href={artistHref(track.artistId)}>
-          {track.artist}
-        </Link>
+        {credited && (
+          <Link data-cell="artist" tabIndex={tabIndex} href={artistHref(track.artistId)}>
+            {track.artist}
+          </Link>
+        )}
       </span>
       <Link
         className="mus-row-album"
@@ -362,6 +377,7 @@ function Rows({
   });
   const discs = numbered && new Set(tracks.map((track) => track.discNumber ?? 1)).size > 1;
   const reorder = Boolean(move);
+  const credited = variant !== "album" || new Set(tracks.map((track) => track.artistId)).size > 1;
   const active = Math.min(focused, Math.max(0, tracks.length - 1));
   const rowOf = (target: EventTarget) => {
     const row = (target as Element).closest<HTMLElement>("[data-row]");
@@ -391,6 +407,7 @@ function Rows({
         over={over === index}
         actions={actions}
         reorder={reorder}
+        credited={credited}
       />,
     );
   }
@@ -477,11 +494,14 @@ export function TrackList({
   label = "Songs",
   sortable = true,
   variant = "library",
+  children,
 }: {
   tracks: readonly MusicTrack[];
   label?: string;
   sortable?: boolean;
   variant?: Variant;
+  /** Shown on the line above the list, before the sort order. */
+  children?: ReactNode;
 }) {
   const music = useMusic();
   const [sort, setSort] = useState<keyof typeof SORTS>("title");
@@ -500,21 +520,26 @@ export function TrackList({
     );
   return (
     <div className="mus-track-list">
-      {sortable && (
-        <label className="mus-sort">
-          Sort by
-          <select
-            aria-label="Sort songs"
-            value={sort}
-            onChange={(event) => setSort(event.target.value as typeof sort)}
-          >
-            {Object.entries(SORTS).map(([value, name]) => (
-              <option key={value} value={value}>
-                {name}
-              </option>
-            ))}
-          </select>
-        </label>
+      {(sortable || children) && (
+        <div className="mus-list-head">
+          {children}
+          {sortable && (
+            <label className="mus-sort">
+              Sort by
+              <select
+                aria-label="Sort songs"
+                value={sort}
+                onChange={(event) => setSort(event.target.value as typeof sort)}
+              >
+                {Object.entries(SORTS).map(([value, name]) => (
+                  <option key={value} value={value}>
+                    {name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+        </div>
       )}
       <Rows
         key={sort}
@@ -556,9 +581,13 @@ export function PlaylistTracks({
   useEffect(() => {
     if (focusPosition === undefined) return;
     const frame = requestAnimationFrame(() => {
+      const row = list.current?.querySelector(`[data-row="${focusPosition}"]`);
+      const handle = row?.querySelector<HTMLButtonElement>("[data-mus-handle]");
+      // Phones have no handle; the menu that moved the song is there instead.
       const target =
-        list.current?.querySelector<HTMLButtonElement>(`[data-mus-handle="${focusPosition}"]`) ??
-        emptyFocus?.current;
+        handle && getComputedStyle(handle).display === "none"
+          ? row?.querySelector<HTMLButtonElement>(".mus-more")
+          : (handle ?? emptyFocus?.current);
       target?.focus();
       setFocusPosition(undefined);
     });
@@ -603,7 +632,10 @@ export function PlaylistTracks({
 export function TrackName({ track }: { track: MusicTrack }) {
   return (
     <span className="mus-track-heading">
-      <PlayTrack track={track} />
+      <span className="mus-cover-play">
+        <Artwork name={track.albumTitle} identity={track.albumId} image={track.imageUrl} />
+        <PlayTrack track={track} />
+      </span>
       <span className="mus-track-name">
         <strong>{track.title}</strong>
         <Link href={artistHref(track.artistId)}>{track.artist}</Link>

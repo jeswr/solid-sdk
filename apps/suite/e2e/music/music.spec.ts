@@ -81,14 +81,17 @@ test("home periods, library, likes, search, albums, artists and history", async 
     .evaluateAll((links) => links.map((link) => link.getAttribute("href")));
   expect(new Set(albums).size).toBe(albums.length);
   expect(albums.length).toBeGreaterThan(1);
-  const tones = await recent
-    .locator(".mus-artwork")
-    .evaluateAll((tiles) => tiles.map((tile) => getComputedStyle(tile).backgroundColor));
-  expect(new Set(tones).size).toBeGreaterThan(1);
+  // Every album without a picture of its own gets a drawn cover, and no two look the same.
+  const covers = await recent
+    .locator(".mus-artwork img")
+    .evaluateAll((images) => images.map((image) => image.getAttribute("src")));
+  expect(covers).toHaveLength(albums.length);
+  expect(new Set(covers).size).toBe(covers.length);
+  const periods = page.getByRole("group", { name: "Listening period" });
   const leaders: string[] = [];
-  for (const period of ["Today", "1W", "1M", "1Y"]) {
-    await page.getByRole("button", { name: period, exact: true }).click();
-    await expect(page.getByRole("button", { name: period, exact: true })).toHaveAttribute(
+  for (const period of ["Past week", "Past month", "Past year"]) {
+    await periods.getByRole("button", { name: period, exact: true }).click();
+    await expect(periods.getByRole("button", { name: period, exact: true })).toHaveAttribute(
       "aria-pressed",
       "true",
     );
@@ -101,9 +104,9 @@ test("home periods, library, likes, search, albums, artists and history", async 
         .innerText(),
     );
   }
-  expect(new Set(leaders).size).toBe(4);
+  expect(new Set(leaders).size).toBe(3);
   await capture(page, info, "home");
-  await ready(page, "/music/tracks", "Tracks");
+  await ready(page, "/music/tracks", "Songs");
   await expect(visibleLike(page, "Like Amber Sky")).toBeVisible();
   await capture(page, info, "tracks");
   await visibleLike(page, "Like Amber Sky").click();
@@ -113,10 +116,13 @@ test("home periods, library, likes, search, albums, artists and history", async 
   await expect(visibleLike(page, "Unlike Amber Sky")).toBeVisible();
   await capture(page, info, "liked");
   const search = page.getByRole("searchbox", { name: "Search in Music" });
+  // Phones keep the search box behind a button.
+  if (!(await search.isVisible()))
+    await page.getByRole("button", { name: "Search in Music", exact: true }).click();
   await search.fill("Morning Glass");
   await search.press("Enter");
   await expect(page.getByRole("heading", { level: 1, name: "Search", exact: true })).toBeVisible();
-  await expect(page.getByRole("status").filter({ hasText: "1 song found" })).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: "1 result" })).toBeVisible();
   await accessible(page);
   await ready(page, "/music/albums", "Albums");
   await capture(page, info, "albums");
@@ -164,7 +170,7 @@ test("create playlist, add three songs, reorder by keyboard and persist", async 
     page.getByRole("heading", { level: 1, name: "Sunday study", exact: true }),
   ).toBeVisible();
   await page
-    .locator(".mus-playlist-toolbar")
+    .locator(".mus-content")
     .getByRole("button", { name: "Add songs", exact: true })
     .click();
   const add = page.getByRole("dialog", { name: "Add songs", exact: true });
@@ -176,20 +182,24 @@ test("create playlist, add three songs, reorder by keyboard and persist", async 
   const list = page.getByRole("list", { name: "Playlist songs", exact: true });
   await expect(list.getByRole("listitem")).toHaveCount(3);
   await expect(page.locator(".mus-save")).toBeHidden();
-  const handle = page.getByRole("button", {
-    name: "Reorder Morning Glass, position 1",
-    exact: true,
-  });
-  await handle.focus();
-  await page.keyboard.press("Alt+ArrowDown");
+  const phone = (page.viewportSize()?.width ?? 0) < 640;
+  /** After a move the same song has the focus: on its handle, or on its menu on a phone. */
+  const moved = (title: string, position: number) =>
+    page.getByRole("button", {
+      name: phone ? `More actions for ${title}` : `Reorder ${title}, position ${position}`,
+      exact: true,
+    });
+  await moved("Morning Glass", 1).focus();
+  if (phone) {
+    await page.keyboard.press("Enter");
+    await page.getByRole("menuitem", { name: "Move down", exact: true }).press("Enter");
+  } else await page.keyboard.press("Alt+ArrowDown");
   await expect(list.locator(".mus-track-name strong")).toHaveText([
     "Blue Hour",
     "Morning Glass",
     "Wildflower",
   ]);
-  await expect(
-    page.getByRole("button", { name: "Reorder Morning Glass, position 2", exact: true }),
-  ).toBeFocused();
+  await expect(moved("Morning Glass", 2)).toBeFocused();
   await expect(page.locator(".mus-save")).toBeHidden();
   const url = page.url();
   await page.reload();
@@ -211,20 +221,18 @@ test("create playlist, add three songs, reorder by keyboard and persist", async 
     "Wildflower",
     "Morning Glass",
   ]);
-  await expect(
-    page.getByRole("button", { name: "Reorder Wildflower, position 2", exact: true }),
-  ).toBeFocused();
+  await expect(moved("Wildflower", 2)).toBeFocused();
   await expect(page.locator(".mus-save")).toBeHidden();
-  await expect(
-    page.getByRole("button", { name: "Reorder Wildflower, position 2", exact: true }),
-  ).toBeFocused();
+  await expect(moved("Wildflower", 2)).toBeFocused();
   await page.reload();
   await expect(list.locator(".mus-track-name strong")).toHaveText([
     "Blue Hour",
     "Wildflower",
     "Morning Glass",
   ]);
-  await page.getByRole("button", { name: "Edit details", exact: true }).click();
+  const more = page.locator(".mus-hero").getByRole("button", { name: /^More actions for / });
+  await more.click();
+  await page.getByRole("menuitem", { name: "Edit details…", exact: true }).click();
   const details = page.getByRole("dialog", { name: "Edit playlist details", exact: true });
   await details.getByRole("textbox", { name: "Name", exact: true }).fill("Sunday focus");
   await details
@@ -237,45 +245,27 @@ test("create playlist, add three songs, reorder by keyboard and persist", async 
   ).toBeVisible();
   await expect(page.getByText("A focused afternoon.", { exact: true })).toBeVisible();
   await expect(page.locator(".mus-content").getByRole("textbox")).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Edit details", exact: true })).toBeFocused();
+  await expect(more).toBeFocused();
   await accessible(page);
-  for (const [title, focus] of [
-    ["Morning Glass", "Reorder Wildflower, position 2"],
-    ["Blue Hour", "Reorder Wildflower, position 1"],
-    ["Wildflower", "Add songs"],
+  for (const [title, target] of [
+    ["Morning Glass", moved("Wildflower", 2)],
+    ["Blue Hour", moved("Wildflower", 1)],
+    [
+      "Wildflower",
+      page.locator(".mus-content").getByRole("button", { name: "Add songs", exact: true }),
+    ],
   ] as const) {
     await page.getByRole("button", { name: `More actions for ${title}`, exact: true }).focus();
     await page.keyboard.press("ArrowDown");
     await page.getByRole("menuitem", { name: "Remove from playlist", exact: true }).press("Enter");
-    const target =
-      focus === "Add songs"
-        ? page.locator(".mus-playlist-toolbar").getByRole("button", { name: focus, exact: true })
-        : page.getByRole("button", { name: focus, exact: true });
     await expect(target).toBeFocused();
     await expect(page.locator(".mus-save")).toBeHidden();
     await expect(target).toBeFocused();
   }
   await page.reload();
   await expect(
-    page.getByRole("heading", { name: "Find your playlist’s first song", exact: true }),
+    page.getByRole("heading", { name: "This playlist is empty", exact: true }),
   ).toBeVisible();
-  await accessible(page);
-});
-
-test("imports the offline Spotify fixture and finds its tracks", async ({ page }) => {
-  await ready(page, "/music/tracks", "Tracks");
-  await page.getByRole("button", { name: "Import Spotify sample", exact: true }).click();
-  await expect(
-    page.getByRole("button", { name: "Import Spotify sample", exact: true }),
-  ).toBeEnabled();
-  await page.getByRole("searchbox", { name: "Search in Music" }).fill("Blinding Lights");
-  await page.getByRole("searchbox", { name: "Search in Music" }).press("Enter");
-  await expect(
-    page
-      .locator(".mus-content")
-      .getByText("Blinding Lights", { exact: true })
-      .filter({ visible: true }),
-  ).not.toHaveCount(0);
   await accessible(page);
 });
 
@@ -385,8 +375,10 @@ function ownedWav() {
 test("upload owned WAV, play, pause, keep playback between routes and manage queue", async ({
   page,
 }, info) => {
-  await ready(page, "/music/tracks", "Tracks");
-  await page.getByRole("button", { name: "Add music files", exact: true }).click();
+  await ready(page, "/music/tracks", "Songs");
+  const phone = (page.viewportSize()?.width ?? 0) < 768;
+  await page.getByRole("button", { name: "Add", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Music files…", exact: true }).click();
   const upload = page.getByRole("dialog", { name: "Add music files", exact: true });
   await upload.getByLabel("Choose audio files and lyrics").setInputFiles([
     { name: "My chime.wav", mimeType: "audio/wav", buffer: ownedWav() },
@@ -398,42 +390,35 @@ test("upload owned WAV, play, pause, keep playback between routes and manage que
   ]);
   await expect(upload.getByRole("status")).toContainText("Added 1 song");
   await upload.getByRole("button", { name: "Close", exact: true }).click();
-  await page.getByRole("button", { name: "Your files", exact: true }).click();
-  const play = page
-    .getByRole("button", { name: "Play My chime", exact: true })
-    .filter({ visible: true });
-  await expect(play).toBeVisible();
-  await play.click();
   const player = page.getByRole("region", { name: "Music player", exact: true });
+  await expect(player).toHaveCount(0);
+  const row = page.locator(".mus-row", { hasText: "My chime" });
+  if (phone) await row.locator(".mus-track-name strong").click();
+  else await row.dblclick();
   await expect(player).toContainText("My chime");
-  const pause = player
+  await expect(row).toHaveAttribute("data-state", "playing");
+  await player
     .getByRole("button", { name: "Pause", exact: true })
-    .filter({ visible: true });
-  await expect(pause).toBeVisible();
-  await pause.click();
+    .filter({ visible: true })
+    .click();
   await expect(
     player.getByRole("button", { name: "Play", exact: true }).filter({ visible: true }),
   ).toBeVisible();
-  // Client navigation preserves the single media element and queue.
-  await player.getByRole("link", { name: "My chime", exact: true }).click();
+  await expect(row).toHaveAttribute("data-state", "paused");
+  // Moving between pages keeps the one media element and the queue.
+  await page.goto("/music/albums");
   await expect(player).toContainText("My chime");
   await expect(page.locator("audio")).toHaveCount(1);
-  const expand = player.getByRole("button", { name: "Expand player", exact: true });
-  if (await expand.isVisible()) await expand.click();
-  await page
-    .getByRole("button", { name: "Open queue", exact: true })
-    .filter({ visible: true })
-    .click();
-  const queue = page.getByRole("dialog", { name: "Play queue", exact: true });
-  await expect(queue).toContainText("My chime");
+  await player.getByRole("button", { name: "Expand player", exact: true }).click();
+  const now = page.getByRole("dialog", { name: "Now playing", exact: true });
+  await now.getByRole("button", { name: "Lyrics", exact: true }).click();
+  await expect(now.getByRole("button", { name: "Your own music", exact: true })).toBeVisible();
   await accessible(page);
-  await queue.getByRole("button", { name: "Clear queue", exact: true }).click();
-  await expect(queue).toContainText("Your queue is empty");
-  await queue.getByRole("button", { name: "Close", exact: true }).click();
-  if (await page.getByRole("dialog", { name: "Now playing", exact: true }).isVisible())
-    await page
-      .getByRole("dialog", { name: "Now playing", exact: true })
-      .getByRole("button", { name: "Close", exact: true })
-      .click();
+  await now.getByRole("button", { name: "Queue", exact: true }).click();
+  await expect(now.getByRole("list", { name: "Songs in the queue" })).toContainText("My chime");
+  await accessible(page);
+  await now.getByRole("button", { name: "Clear queue", exact: true }).click();
+  await expect(player).toHaveCount(0);
+  await expect(now).toHaveCount(0);
   await capture(page, info, "owned-audio");
 });

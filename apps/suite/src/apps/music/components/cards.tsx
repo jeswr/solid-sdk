@@ -10,6 +10,7 @@ import { albumHref, artistHref, playlistHref } from "../lib/navigation";
 import { counted, facts, songs } from "../lib/words";
 import { usePlayer } from "../state/player-context";
 import { Artwork, PlaylistArtwork } from "./artwork";
+import { usePlayingHere } from "./player";
 
 /** A picture, a name and a Play button that appears with the pointer or the keyboard. */
 function Card({
@@ -29,7 +30,8 @@ function Card({
 }) {
   const player = usePlayer();
   const playable = tracks.some((track) => track.contentUrl);
-  const here = Boolean(player.active && tracks.some((track) => track.id === player.current?.id));
+  const loaded = usePlayingHere(tracks);
+  const here = loaded && player.active;
   return (
     <li className="mus-card-item" data-round={round ? "" : undefined}>
       <Link className="mus-card" href={href}>
@@ -41,7 +43,7 @@ function Card({
         <IconButton
           className="mus-card-play"
           label={`${here ? "Pause" : "Play"} ${name}`}
-          onClick={() => (here ? player.toggle() : player.playTracks(tracks))}
+          onClick={() => (loaded ? player.toggle() : player.playTracks(tracks))}
         >
           {here ? (
             <Pause size={20} aria-hidden="true" fill="currentColor" />
@@ -57,14 +59,17 @@ export function AlbumCards({
   albums,
   label = "Albums",
   by = "artist",
+  shelf = false,
 }: {
   albums: readonly LibraryAlbum[];
   label?: string;
   /** An artist's own page does not need the artist's name on every album. */
   by?: "artist" | "year";
+  /** Only as many as fit on one line. */
+  shelf?: boolean;
 }) {
   return (
-    <ul className="mus-card-grid" aria-label={label}>
+    <ul className="mus-card-grid" aria-label={label} data-shelf={shelf ? "" : undefined}>
       {albums.map((album) => (
         <Card
           key={album.id}
@@ -132,12 +137,14 @@ export function coversOf(tracks: readonly MusicTrack[]) {
 export function PlaylistCards({
   playlists,
   label = "Playlists",
+  shelf = false,
 }: {
   playlists: readonly Listed[];
   label?: string;
+  shelf?: boolean;
 }) {
   return (
-    <ul className="mus-card-grid" aria-label={label}>
+    <ul className="mus-card-grid" aria-label={label} data-shelf={shelf ? "" : undefined}>
       {playlists.map((playlist) => (
         <Card
           key={playlist.id}

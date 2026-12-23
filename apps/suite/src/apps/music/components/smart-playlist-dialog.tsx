@@ -222,7 +222,7 @@ export function SmartPlaylistDialog({
               Add condition
             </Button>
           </fieldset>
-          <div className="mus-condition">
+          <div className="mus-condition mus-order">
             <span aria-hidden="true">Order</span>
             <Choice label="Order" value={order} options={SMART_ORDERS} onChange={setOrder} />
             <span aria-hidden="true">Length</span>

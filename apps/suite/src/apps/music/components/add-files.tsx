@@ -57,7 +57,7 @@ export function AddMenu() {
           </DropdownMenuItem>
           <DropdownMenuSeparator />
           <DropdownMenuItem asChild>
-            <Link href="/music/import">
+            <Link className="mus-menu-link" href="/music/import">
               <History size={16} aria-hidden="true" />
               Listening history
             </Link>

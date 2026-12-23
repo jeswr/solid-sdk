@@ -142,7 +142,7 @@ function Home({ snapshot }: { snapshot: MusicSnapshot }) {
           }
         />
         {recent.size ? (
-          <AlbumCards albums={[...recent.values()]} label="Recently played" />
+          <AlbumCards albums={[...recent.values()]} label="Recently played" shelf />
         ) : (
           <Empty title="Nothing played yet" body="Albums you listen to will appear here." />
         )}
@@ -158,6 +158,7 @@ function Home({ snapshot }: { snapshot: MusicSnapshot }) {
           }
         />
         <PlaylistCards
+          shelf
           playlists={lists.map((list) => ({ ...list, detail: songs(list.tracks.length) }))}
         />
       </section>
@@ -316,34 +317,35 @@ function Songs({ library }: { library: Library }) {
     [library.tracks],
   );
   const shown = files === "files" ? playable : library.tracks;
-  return (
+  // Only a library that has both kinds needs to choose between them.
+  const tools = (
     <>
-      <div className="mus-toolbar">
-        <PlayCollection tracks={shown} total={playable.length ? 0 : shown.length} />
-        {/* Only a library that has both kinds needs to choose between them. */}
-        {(playable.length < library.tracks.length || files === "files") && (
-          <Segmented
-            label="Songs to show"
-            options={[
-              { id: "all", label: "All songs" },
-              { id: "files", label: "Your files" },
-            ]}
-            value={files}
-            onChange={setFiles}
-          />
-        )}
-      </div>
-      {shown.length ? (
-        <TrackList tracks={shown} />
-      ) : (
-        <EmptyState
-          variant="filtered-empty"
-          title="No music files in your library"
-          body="These songs have no audio files yet. Add your own files to play them here."
-          primaryAction={<Button onClick={() => setFiles("all")}>Show all songs</Button>}
-          secondaryAction={<AddMusicFiles />}
+      <PlayCollection tracks={shown} total={playable.length ? 0 : shown.length} />
+      {(playable.length < library.tracks.length || files === "files") && (
+        <Segmented
+          label="Songs to show"
+          options={[
+            { id: "all", label: "All songs" },
+            { id: "files", label: "Your files" },
+          ]}
+          value={files}
+          onChange={setFiles}
         />
       )}
+    </>
+  );
+  return shown.length ? (
+    <TrackList tracks={shown}>{tools}</TrackList>
+  ) : (
+    <>
+      <div className="mus-list-head">{tools}</div>
+      <EmptyState
+        variant="filtered-empty"
+        title="No music files in your library"
+        body="These songs have no audio files yet. Add your own files to play them here."
+        primaryAction={<Button onClick={() => setFiles("all")}>Show all songs</Button>}
+        secondaryAction={<AddMusicFiles />}
+      />
     </>
   );
 }
@@ -591,8 +593,9 @@ function artistDetail(snapshot: MusicSnapshot, artist: Library["artists"][number
           <AlbumCards albums={albums} by="year" />
         </section>
         <section className="mus-section" aria-labelledby="mus-artist-songs">
-          <SectionHead id="mus-artist-songs" title="All songs" />
-          <TrackList tracks={artist.tracks} label="All songs" />
+          <TrackList tracks={artist.tracks} label="All songs">
+            <h2 id="mus-artist-songs">All songs</h2>
+          </TrackList>
         </section>
       </>
     ),
@@ -792,10 +795,9 @@ function Content({ view, query }: { view: MusicView; query: string }) {
     case "liked": {
       const liked = library.tracks.filter((track) => track.loved);
       return liked.length ? (
-        <>
+        <TrackList tracks={liked} label="Liked songs">
           <PlayCollection tracks={liked} />
-          <TrackList tracks={liked} label="Liked songs" />
-        </>
+        </TrackList>
       ) : (
         <Empty title="No liked songs yet" body="Use the heart beside a song to keep it here." />
       );
