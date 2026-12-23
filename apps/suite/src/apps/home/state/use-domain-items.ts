@@ -29,6 +29,7 @@ import {
   readTypeIndexes,
 } from "../lib/model/type-index";
 import { cardView } from "./presentation";
+import { onStorageChange } from "./storage-changes";
 import { storageUsage } from "./storage-usage";
 
 interface Snapshot {
@@ -361,7 +362,8 @@ function createDomainStore(session: HomeSession) {
       listeners.add(listener);
       if (listeners.size === 1) {
         // Demo subscribe is its liveUpdates capability. Future sessions can omit it via caps.
-        detach = session.caps?.liveUpdates === false ? undefined : session.subscribe(invalidate);
+        detach =
+          session.caps?.liveUpdates === false ? undefined : onStorageChange(session, invalidate);
         if (typeof window !== "undefined") {
           window.addEventListener("focus", focus);
           window.addEventListener("online", invalidate);

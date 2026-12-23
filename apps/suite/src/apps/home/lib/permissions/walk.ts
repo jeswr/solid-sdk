@@ -85,7 +85,7 @@ export function readWacPolicy(
 }
 class BudgetError extends Error {}
 /** Visits whose requests travel together, and the most requests one visit can send early. */
-const WARM_VISITS = 12;
+const WARM_VISITS = 24;
 const WARM_REQUESTS = 3;
 export interface LoadPermissionsOptions {
   fetch: typeof globalThis.fetch;
