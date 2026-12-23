@@ -1,21 +1,24 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.6
-import type { Account, ChannelCapability } from "@jeswr/agent-model";
+// First: Radix portals only mount when a document exists while they load.
+import "./drive-ui-dom";
+import type { ChannelCapability } from "@jeswr/agent-model";
 import { exampleRecords } from "@jeswr/agent-model/testing";
 import { afterEach, expect, it, vi } from "vitest";
 import { AccountsScreen } from "../src/apps/agent/components/accounts";
 import * as device from "../src/apps/agent/components/approval-key-setup-sheet";
+import * as accounts from "../src/apps/agent/lib/accounts";
 import { createAgentClient } from "../src/apps/agent/lib/client";
 import { collection } from "../src/apps/agent/lib/collections";
 import * as hooks from "../src/apps/agent/lib/hooks";
 import type { DisplayControl } from "../src/apps/agent/lib/readers";
-import { h, mount } from "./drive-ui-dom";
+import { act, h, mount } from "./drive-ui-dom";
 
 vi.mock("next/link", () => ({ default: "a" }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
 afterEach(() => vi.restoreAllMocks());
 
-const account: Account = {
+const account: accounts.AccountView = {
   ...exampleRecords.account,
   provider: "google",
   id: "https://pod.example/agent/accounts/mail.ttl",
@@ -46,7 +49,7 @@ const change: DisplayControl = {
   verification: "verified",
 };
 async function screen(
-  accounts = [account],
+  list = [account],
   descriptors = [descriptor],
   id?: string,
   receipts: { controls?: DisplayControl[]; applied?: string[]; demo?: boolean } = {},
@@ -69,7 +72,7 @@ async function screen(
   vi.spyOn(device, "useApprovalDevice").mockReturnValue({
     status: "checking",
     setup: vi.fn(),
-    requireKey: vi.fn(),
+    requireKey: vi.fn(async (run: () => void) => run()),
   });
   const row = <T extends { id: string }>(record: T) => ({
     record,
@@ -83,7 +86,7 @@ async function screen(
     applied: receipts.applied ?? [],
   };
   const data = [
-    accounts.map((record) => ({ record, url: record.id })),
+    list.map((record) => ({ record, url: record.id })),
     descriptors.map((record) => ({ record, url: record.id })),
     undefined,
     {
@@ -102,8 +105,19 @@ async function screen(
   return mount(h(AccountsScreen, id ? { id } : {}));
 }
 
+const button = (name: string, root: ParentNode = document) =>
+  [...root.querySelectorAll("button")].find((item) => item.textContent === name);
+
+/** Dialogs mount over several commits. */
+async function until(condition: () => boolean, timeoutMs = 5000) {
+  const deadline = performance.now() + timeoutMs;
+  while (!condition() && performance.now() < deadline)
+    await act(() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
+  expect(condition()).toBe(true);
+}
+
 it("groups cards by channel, renders local provider logos, state labels and safe conflict guidance", async () => {
-  const accounts = (["none", "setup-required", "connected", "error", "disabled"] as const).map(
+  const list = (["none", "setup-required", "connected", "error", "disabled"] as const).map(
     (bindingState, i) => ({
       ...account,
       id: `${account.id}-${i}`,
@@ -111,7 +125,7 @@ it("groups cards by channel, renders local provider logos, state labels and safe
       ...(i === 4 ? { channel: "matrix", provider: "matrix" } : {}),
     }),
   );
-  const view = await screen(accounts);
+  const view = await screen(list);
   expect([...view.host.querySelectorAll("h2")].map((heading) => heading.textContent)).toEqual([
     "Email",
     "Matrix",
@@ -190,6 +204,50 @@ it("shows a disconnected account as off and offers to reconnect it", async () =>
   const buttons = [...view.host.querySelectorAll("button")].map((button) => button.textContent);
   expect(buttons).toContain("Reconnect");
   expect(buttons).not.toContain("Disconnect");
+  await view.unmount();
+});
+
+it.each([
+  [200, false],
+  [20, true],
+])("says when a permission runs out in %s days, and offers to renew it: %s", async (days, offered) => {
+  const at = Date.now() + days * 86_400_000;
+  const patch = { bindingState: "connected" as const };
+  const persist = vi.spyOn(accounts, "persistAccountPatch").mockResolvedValue(account);
+  const view = await screen([{ ...account, lapse: { at, patch } }], [descriptor], "mail");
+  const date = new Date(at).toLocaleDateString(undefined, { dateStyle: "long" });
+  expect(view.host.textContent).toContain(`This account turns off on ${date} unless you renew it.`);
+  const renew = button("Renew for a year", view.host);
+  expect(!!renew).toBe(offered);
+  if (renew) {
+    await act(() => renew.click());
+    expect(persist.mock.calls[0]?.[3]).toEqual(patch);
+  }
+  await view.unmount();
+});
+
+it("names the switches that run out", async () => {
+  const lapse = { at: Date.now(), patch: { restrictions: { read: true, send: true } } };
+  const view = await screen([{ ...account, lapse }], [descriptor], "mail");
+  expect(view.host.textContent).toContain("Read and Send turn off on");
+  await view.unmount();
+});
+
+it("offers to replace a change dated in the future, and does so only when asked", async () => {
+  const persist = vi
+    .spyOn(accounts, "persistAccountPatch")
+    .mockRejectedValueOnce(new accounts.ClockAheadError(Date.now() + 86_400_000))
+    .mockResolvedValue(account);
+  const off = { ...account, bindingState: "disabled" as const };
+  const view = await screen([off], [descriptor], "mail");
+  await act(() => button("Reconnect", view.host)?.click());
+  await until(() => !!button("Replace it"));
+  expect(document.body.textContent).toContain("Everything else that is off for this account stays");
+  expect(persist).toHaveBeenCalledTimes(1);
+  await act(() => button("Replace it")?.click());
+  await until(() => persist.mock.calls.length === 2);
+  expect(persist.mock.calls[1]?.[3]).toEqual({ bindingState: "connected" });
+  expect(persist.mock.calls[1]?.[5]).toEqual({ replaceAhead: true });
   await view.unmount();
 });
 

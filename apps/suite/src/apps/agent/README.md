@@ -70,6 +70,10 @@ control. The screen and the agent apply the same rules (`foldBindingControls` wi
 agent-model): a limit stands until a later change permits it, and a permission counts for a year.
 Changes apply in signing order, so a new one is dated after every change already stored. If the last
 one is dated in the future, a limit still saves and a permission asks the owner to check the clocks.
+There they can replace that change: what is off now is signed again with today's date, the
+future-dated controls for that account are deleted, and then the permission is signed.
+The card gives the date when a permission runs out and an earlier limit would apply again. In the
+last 60 days it offers to renew, which signs the same permission for another year.
 The card says the agent's computer has received the latest change only when its heartbeat names that
 control. Until then it says the agent may still use the account as before.
 
