@@ -80,6 +80,8 @@
 
 /* AUTHORED-BY Codex GPT-6 */
 .hm-page {
+  /* Sections stand apart; what belongs together sits closer inside them. */
+  gap: var(--space-8);
   width: 100%;
   min-width: 0;
   position: relative;
@@ -164,7 +166,7 @@
   gap: var(--space-4);
   min-width: 0;
 }
-.hm-domain-content > h2 {
+.hm-domain-heading > :is(h1, h2) {
   display: flex;
   align-items: center;
   gap: var(--space-2);
@@ -438,4 +440,92 @@
 }
 .hm-search-more a {
   overflow-wrap: anywhere;
+}
+
+/* ---------------------------------------------------------------- today */
+.hm-today {
+  display: grid;
+  gap: var(--space-4);
+  min-width: 0;
+}
+.hm-today-card {
+  display: grid;
+  gap: var(--space-3);
+  align-content: start;
+  min-width: 0;
+  padding: var(--space-4) var(--space-5) var(--space-5);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+}
+.hm-today-card h2 {
+  margin: 0;
+  font-size: var(--text-base);
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.hm-today-card h3 {
+  color: var(--foreground-muted);
+  font-size: var(--text-xs);
+  font-weight: 600;
+}
+.hm-today-card ul,
+.hm-recent {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.hm-today-card li {
+  display: grid;
+  grid-template-columns: 5.5rem minmax(0, 1fr);
+  gap: var(--space-3);
+  align-items: baseline;
+  padding-block: var(--space-2);
+}
+.hm-today-when {
+  color: var(--foreground-muted);
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+}
+.hm-today-when.hm-warning {
+  color: color-mix(in oklab, var(--warning) 70%, var(--foreground));
+}
+.hm-today-what {
+  display: grid;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.hm-today-what > a {
+  /* A 24px target without spreading the rows. */
+  padding-block: 2px;
+  color: var(--foreground);
+  font-weight: 500;
+  text-decoration: none;
+}
+.hm-today-what > a:hover {
+  text-decoration: underline;
+}
+.hm-recent {
+  gap: var(--space-3);
+}
+.hm-recent li {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-width: 0;
+}
+@media (min-width: 768px) {
+  .hm-today {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .hm-recent {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (min-width: 1280px) {
+  .hm-recent {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
 }

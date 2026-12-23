@@ -302,6 +302,16 @@
   flex-wrap: wrap;
   gap: 12px;
 }
+/* Always shown on touch, so it sits in its own corner instead of over the title. */
+@media not all and (hover: hover) and (pointer: fine) and (min-width: 640px) {
+  .notes-card-select {
+    inset-block-start: 0;
+    inset-inline: auto 0;
+  }
+  .notes-card h3 {
+    padding-inline-end: 32px;
+  }
+}
 @media (hover: hover) and (pointer: fine) and (min-width: 640px) {
   .notes-card-select {
     opacity: 0;

@@ -169,18 +169,18 @@
   font-size: 0.75rem;
   overflow-wrap: anywhere;
 }
-.bkm-item h3 {
+.bkm-item h2 {
   margin: 6px 0;
   font-size: 1rem;
   line-height: 1.5;
   font-weight: 600;
   overflow-wrap: anywhere;
 }
-.bkm-item h3 a {
+.bkm-item h2 a {
   color: var(--foreground);
   text-decoration: none;
 }
-.bkm-item h3 a:hover {
+.bkm-item h2 a:hover {
   color: var(--app-bookmarks);
   text-decoration: underline;
 }

@@ -14,6 +14,7 @@ import {
   Textarea,
 } from "@jeswr/suite-ui";
 import { useId, useState } from "react";
+import { AppHeading } from "@/shell/app-frame";
 import type {
   FieldDescriptor,
   FormModel,
@@ -190,7 +191,7 @@ export function AnswerForm({
         if (checked.valid && !unsupported) onSubmit?.(submitted);
       }}
     >
-      <h2>{form.label ?? "Untitled form"}</h2>
+      <AppHeading level={preview ? 2 : 1}>{form.label ?? "Untitled form"}</AppHeading>
       <p className="fm-muted">{form.description}</p>
       {result && !result.valid && (
         <p role="alert" className="fm-validation">

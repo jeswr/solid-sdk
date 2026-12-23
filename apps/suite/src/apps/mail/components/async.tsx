@@ -2,6 +2,7 @@
 "use client";
 import { ErrorState, LoadingSkeleton, renderAsync } from "@jeswr/suite-ui";
 import { Mail } from "lucide-react";
+import Link from "next/link";
 import type { ReactNode } from "react";
 import { AppHeading } from "@/shell/app-frame";
 import { mailErrorMessage } from "../lib/client";
@@ -54,7 +55,7 @@ export function MissingFolder() {
     <div className="mail-page">
       <AppHeading>This folder doesn't exist</AppHeading>
       <ErrorState error="not-found" actions={{ goToParent: "/mail/inbox" }}>
-        <a href="/mail/inbox">Go to Inbox</a>
+        <Link href="/mail/inbox">Go to Inbox</Link>
       </ErrorState>
     </div>
   );

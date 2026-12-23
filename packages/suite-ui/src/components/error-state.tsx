@@ -67,7 +67,7 @@ export function ErrorState({
   loadingPreset = "list",
   body,
   children,
-  headingLevel = 3,
+  headingLevel = 2,
 }: ErrorStateProps) {
   const t = useT();
   const bodyId = useId();

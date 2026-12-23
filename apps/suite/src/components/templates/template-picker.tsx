@@ -9,6 +9,7 @@ import {
   type UserTemplate,
 } from "@jeswr/suite-templates";
 import { Button, TemplateGallery, type TemplateGalleryItem, toast } from "@jeswr/suite-ui";
+import { LayoutTemplate } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { type PodSession, usePodSessionState } from "@/lib/session/pod-session";
@@ -135,6 +136,7 @@ export function TemplateLauncher({
   return (
     <>
       <Button variant="outline" disabled={!session} onClick={() => setOpen(true)}>
+        <LayoutTemplate size={16} aria-hidden="true" />
         {label}
       </Button>
       {session && (

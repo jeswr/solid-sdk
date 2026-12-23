@@ -55,8 +55,12 @@ function Workspace() {
       app="publish"
       sidebar={
         <div className="pub-sidebar">
-          <nav aria-label="Publish navigation">
-            <Button variant={!site ? "secondary" : "ghost"} onClick={() => choose()}>
+          <nav aria-label="Sites">
+            <Button
+              variant={!site ? "secondary" : "ghost"}
+              aria-pressed={!site}
+              onClick={() => choose()}
+            >
               All sites
             </Button>
             {snapshot.sites.map((value) => (
@@ -141,11 +145,11 @@ function Workspace() {
                         <PenLine size={26} aria-hidden="true" />
                       </div>
                       <p className="pub-eyebrow">{value.data.theme} theme</p>
-                      <h3>
+                      <h2>
                         <Button variant="link" onClick={() => choose(value.url)}>
                           {value.data.name}
                         </Button>
-                      </h3>
+                      </h2>
                       <p>{value.data.description || "A new place for your words."}</p>
                       <div className="pub-card-footer">
                         <span>

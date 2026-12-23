@@ -892,6 +892,7 @@
   color: var(--foreground);
 }
 .cal-task-when {
+  margin-inline-end: 4px;
   color: var(--foreground-muted);
 }
 .cal-zone-line {
