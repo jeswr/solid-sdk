@@ -24,8 +24,8 @@ import { CalendarDays, ChevronLeft, ChevronRight, Plus, Printer, Settings, X } f
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { type ReactNode, Suspense, useCallback, useEffect, useRef, useState } from "react";
-import { SuiteFrame } from "@/components/interim-shell/suite-frame";
 import { PodSessionProvider } from "@/lib/session/pod-session";
+import { AppFrame, AppSessionGuard } from "@/shell/app-frame";
 import { CalendarProvider, useCalendarState, useCalendars } from "../state/calendar-context";
 import { editorHref } from "../state/editing";
 import { CalendarPrivacyError } from "../state/repository";
@@ -153,7 +153,6 @@ function Sidebar() {
   const { prefs, setPrefs } = useCalendarState();
   return (
     <div className="cal-sidebar">
-      <h2>Calendar</h2>
       <CreateCalendar />
       <Calendar
         mode="single"
@@ -301,21 +300,10 @@ function CalendarChrome({ children }: { children: ReactNode }) {
     return () => removeEventListener("keydown", onKey);
   }, [date, view, navigate, selected, closeEvent]);
   return (
-    <SuiteFrame
+    <AppFrame
       app="calendar"
+      flush
       sidebar={<Sidebar />}
-      context={
-        <div className="cal-top-context">
-          <CalendarDays size={20} aria-hidden="true" />
-          <h1>
-            {search
-              ? "Search events"
-              : settings
-                ? "Calendar settings"
-                : rangeTitle(view, date, weekStart)}
-          </h1>
-        </div>
-      }
       search={{
         placeholder: "Search in Calendar",
         scopeLabel: "in Calendar",
@@ -325,6 +313,7 @@ function CalendarChrome({ children }: { children: ReactNode }) {
       onDetailsClose={closeEvent}
       detailsReturnFocus={eventTrigger}
     >
+      {search && <h1 className="cal-page-title">Search events</h1>}
       {!search && !settings && (
         <div className="cal-toolbar" role="toolbar" aria-label="Calendar navigation">
           <Button variant="outline" onClick={() => navigate(dateKey(new Date()))}>
@@ -344,6 +333,7 @@ function CalendarChrome({ children }: { children: ReactNode }) {
           >
             <ChevronRight size={20} aria-hidden="true" />
           </IconButton>
+          <h1 className="cal-range">{rangeTitle(view, date, weekStart)}</h1>
           <Popover open={picker} onOpenChange={setPicker}>
             <PopoverTrigger asChild>
               <IconButton variant="ghost" label="Choose date">
@@ -415,23 +405,25 @@ function CalendarChrome({ children }: { children: ReactNode }) {
         </p>
       )}
       <CalendarDropArea>{children}</CalendarDropArea>
-    </SuiteFrame>
+    </AppFrame>
   );
 }
 export function CalendarApp({ children }: { children: ReactNode }) {
   return (
-    <PodSessionProvider>
-      <Suspense fallback={<LoadingSkeleton preset="grid" />}>
-        <CalendarProvider>
-          <CalendarEditingProvider>
-            <CalendarTransferProvider>
-              <CalendarChrome>{children}</CalendarChrome>
-              <CalendarReminders />
-            </CalendarTransferProvider>
-          </CalendarEditingProvider>
-        </CalendarProvider>
-      </Suspense>
-      <Toaster position="bottom-center" />
-    </PodSessionProvider>
+    <AppSessionGuard>
+      <PodSessionProvider>
+        <Suspense fallback={<LoadingSkeleton preset="grid" />}>
+          <CalendarProvider>
+            <CalendarEditingProvider>
+              <CalendarTransferProvider>
+                <CalendarChrome>{children}</CalendarChrome>
+                <CalendarReminders />
+              </CalendarTransferProvider>
+            </CalendarEditingProvider>
+          </CalendarProvider>
+        </Suspense>
+        <Toaster position="bottom-center" />
+      </PodSessionProvider>
+    </AppSessionGuard>
   );
 }

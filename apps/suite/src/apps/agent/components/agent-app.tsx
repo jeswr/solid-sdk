@@ -2,7 +2,7 @@
 "use client";
 import { ErrorState, LoadingSkeleton } from "@jeswr/suite-ui";
 import type { ReactNode } from "react";
-import { SuiteFrame } from "../../../components/interim-shell/suite-frame";
+import { AppFrame, AppSessionGuard } from "@/shell/app-frame";
 import { PodSessionProvider, usePodSessionState } from "../../../lib/session/pod-session";
 import { AgentWorkspaceProvider } from "../lib/hooks";
 import { ApprovalDeviceProvider } from "./approval-key-setup-sheet";
@@ -14,12 +14,7 @@ function SessionGate({ children }: { children: ReactNode }) {
   if (state.status === "error")
     return <ErrorState error="unreachable" actions={{ retry: () => location.reload() }} />;
   // Native builds start signed out until native sign-in lands.
-  if (state.status === "signed-out")
-    return (
-      <main id="main-content">
-        <p role="status">Sign in to open your agent</p>
-      </main>
-    );
+  if (state.status === "signed-out") return <p role="status">Sign in to open your agent</p>;
   return (
     <AgentWorkspaceProvider
       session={state.session}
@@ -32,9 +27,9 @@ function SessionGate({ children }: { children: ReactNode }) {
       }
     >
       <ApprovalDeviceProvider>
-        <SuiteFrame app="agent" sidebar={<AgentSidebar />} context="Agent">
+        <AppFrame app="agent" flush sidebar={<AgentSidebar />}>
           {children}
-        </SuiteFrame>
+        </AppFrame>
       </ApprovalDeviceProvider>
     </AgentWorkspaceProvider>
   );
@@ -42,9 +37,11 @@ function SessionGate({ children }: { children: ReactNode }) {
 export function AgentApp({ children }: { children: ReactNode }) {
   return (
     <div className="agent-app">
-      <PodSessionProvider>
-        <SessionGate>{children}</SessionGate>
-      </PodSessionProvider>
+      <AppSessionGuard>
+        <PodSessionProvider>
+          <SessionGate>{children}</SessionGate>
+        </PodSessionProvider>
+      </AppSessionGuard>
     </div>
   );
 }

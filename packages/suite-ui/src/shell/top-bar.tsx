@@ -24,6 +24,8 @@ export interface PaneToggle {
 export interface TopBarProps {
   appName: string;
   context?: ReactNode;
+  /** The context names the page by itself (an editor's title field), so the app name steps back. */
+  contextOnly?: boolean;
   search?: ReactNode;
   actions?: ReactNode;
   offlinePill?: ReactNode;
@@ -38,6 +40,7 @@ export interface TopBarProps {
 export function TopBar({
   appName,
   context,
+  contextOnly = false,
   search,
   actions,
   offlinePill,
@@ -87,11 +90,11 @@ export function TopBar({
           <Menu size={20} strokeWidth={1.75} aria-hidden="true" />
         </IconButton>
       )}
-      <div className="suite-topbar-context">
-        <span>{appName}</span>
+      <div className="suite-topbar-context" data-only={contextOnly ? "" : undefined}>
+        {!contextOnly && <span className="suite-topbar-app">{appName}</span>}
         {context && <div className="suite-context-extra">{context}</div>}
       </div>
-      <div className="suite-topbar-search">{search}</div>
+      {search !== null && <div className="suite-topbar-search">{search}</div>}
       {actions && <div className="suite-topbar-actions">{actions}</div>}
       {offlinePill && <div className="suite-topbar-offline">{offlinePill}</div>}
       {detailsToggle && (

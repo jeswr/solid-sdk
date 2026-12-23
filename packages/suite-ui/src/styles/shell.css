@@ -66,6 +66,18 @@
   line-height: var(--lh-lg);
   font-weight: 600;
 }
+/* Every app opens its sidebar the same way: icon and name. */
+.suite-sidebar-brand {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 40px;
+  padding-inline: var(--space-2);
+  margin-bottom: var(--space-2);
+  font-size: var(--text-lg);
+  line-height: var(--lh-lg);
+  font-weight: 600;
+}
 .suite-nav-section {
   margin-bottom: var(--space-2);
 }
@@ -104,7 +116,7 @@
   margin: 0;
   list-style: none;
 }
-.suite-sidebar-nav a {
+.suite-nav-section a {
   display: flex;
   align-items: center;
   gap: var(--space-2);
@@ -114,11 +126,11 @@
   color: var(--foreground);
   text-decoration: none;
 }
-.suite-sidebar-nav a:hover,
+.suite-nav-section a:hover,
 .suite-shell-icon-button:hover {
   background: var(--surface-2);
 }
-.suite-sidebar-nav a[aria-current="page"] {
+.suite-nav-section a[aria-current="page"] {
   background: var(--primary-soft);
   color: var(--primary-soft-foreground);
   font-weight: 500;
@@ -165,6 +177,19 @@
 .suite-context-extra {
   color: var(--foreground-muted);
 }
+/* The open sidebar already names the app. */
+.suite-shell[data-sidebar-open="true"] .suite-topbar-app {
+  display: none;
+}
+.suite-topbar-context[data-only] {
+  flex: 1;
+}
+.suite-topbar-context[data-only] .suite-context-extra {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  color: inherit;
+}
 .suite-topbar-search {
   display: flex;
   justify-content: center;
@@ -173,8 +198,9 @@
 }
 .suite-topbar-actions {
   display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-1);
+  align-items: center;
+  flex: none;
+  gap: var(--space-2);
 }
 .suite-topbar-offline {
   min-width: 0;
@@ -213,6 +239,9 @@
   padding: var(--space-5) var(--space-6) var(--space-6);
   scroll-padding-block: var(--space-4) var(--space-16);
 }
+.suite-main[data-flush] {
+  padding: 0;
+}
 .suite-main > h1 {
   margin: 0 0 var(--space-4);
   font-size: var(--text-xl);
@@ -232,6 +261,9 @@
   padding: var(--space-4);
   min-width: 0;
   overflow-wrap: anywhere;
+}
+.suite-details-pane[data-bare] {
+  padding: 0;
 }
 .suite-details-heading {
   display: flex;
@@ -386,11 +418,50 @@
   .suite-back {
     display: inline-flex;
   }
-  .suite-context-extra {
+  .suite-topbar-context {
+    flex: 1;
+  }
+  .suite-topbar-context:not([data-only]) .suite-context-extra {
     display: none;
+  }
+  .suite-topbar-search {
+    flex: none;
   }
   .suite-main {
     padding: var(--space-4);
+  }
+  .suite-main[data-flush] {
+    padding: 0;
+  }
+  /* Phones keep the header to one line: name, search, bell, account. An app's own actions get
+     the line below, which scrolls sideways instead of wrapping over the page. */
+  .suite-shell:has(.suite-topbar-actions > *) {
+    --suite-topbar-size: auto;
+  }
+  .suite-topbar:has(.suite-topbar-actions > *) {
+    flex-wrap: wrap;
+    row-gap: 0;
+  }
+  .suite-topbar:has(.suite-topbar-actions > *) > * {
+    min-height: var(--topbar-h-mobile);
+  }
+  .suite-topbar > .suite-topbar-context,
+  .suite-topbar > .suite-topbar-search,
+  .suite-topbar > .suite-topbar-offline {
+    display: flex;
+    align-items: center;
+  }
+  .suite-topbar > .suite-topbar-actions {
+    order: 1;
+    flex: 1 0 100%;
+    min-width: 0;
+    min-height: 0;
+    padding-block: 0 var(--space-2);
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .suite-topbar-actions > * {
+    flex: none;
   }
   .suite-main > h1 {
     font-size: var(--text-lg);
@@ -399,7 +470,7 @@
 }
 @media (pointer: coarse) {
   .suite-shell-icon-button,
-  .suite-sidebar-nav a,
+  .suite-nav-section a,
   .suite-nav-group {
     min-width: 44px;
     min-height: 44px;

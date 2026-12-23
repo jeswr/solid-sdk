@@ -15,11 +15,11 @@ import {
   useRef,
   useState,
 } from "react";
-import { SuiteFrame } from "@/components/interim-shell/suite-frame";
 import { TemplateLauncher } from "@/components/templates/template-picker";
 import { decodeRef, encodeRef } from "@/lib/refs";
 import { useRouteParams, useRoutePathname } from "@/lib/route-params";
 import { PodSessionProvider, usePodSessionState } from "@/lib/session/pod-session";
+import { AppFrame, AppSessionGuard } from "@/shell/app-frame";
 import { useCreateIntent } from "../../../shell/create-intent";
 import { useNeedsConnection } from "../../../shell/sync/requires-online";
 import { parseQuickAdd } from "../lib/compose/quick-add";
@@ -289,8 +289,9 @@ function TasksChrome({ children }: { children: ReactNode }) {
   const inbox = tasks.projects.find((project) => project.url === tasks.inboxUrl);
   return (
     <TasksDnd>
-      <SuiteFrame
+      <AppFrame
         app="tasks"
+        flush
         sidebar={<TasksSidebar />}
         context={<span className="tsk-context-title">{title}</span>}
         actions={
@@ -350,7 +351,7 @@ function TasksChrome({ children }: { children: ReactNode }) {
             children
           )}
         </div>
-      </SuiteFrame>
+      </AppFrame>
     </TasksDnd>
   );
 }
@@ -387,17 +388,19 @@ function SessionGate({ children }: { children: ReactNode }) {
 }
 export function TasksApp({ children }: { children: ReactNode }) {
   return (
-    <PodSessionProvider>
-      <Suspense
-        fallback={
-          <div className="tsk-boot" role="status">
-            Opening your Tasks…
-          </div>
-        }
-      >
-        <SessionGate>{children}</SessionGate>
-      </Suspense>
-      <Toaster className="toaster group tsk-toaster" position="bottom-center" />
-    </PodSessionProvider>
+    <AppSessionGuard>
+      <PodSessionProvider>
+        <Suspense
+          fallback={
+            <div className="tsk-boot" role="status">
+              Opening your Tasks…
+            </div>
+          }
+        >
+          <SessionGate>{children}</SessionGate>
+        </Suspense>
+        <Toaster className="toaster group tsk-toaster" position="bottom-center" />
+      </PodSessionProvider>
+    </AppSessionGuard>
   );
 }

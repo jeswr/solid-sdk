@@ -30,8 +30,8 @@ import { MoreHorizontal, Plus, Table2 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
-import { SuiteFrame } from "@/components/interim-shell/suite-frame";
 import { TemplateLauncher } from "@/components/templates/template-picker";
+import { AppFrame } from "@/shell/app-frame";
 import { useConnectionState } from "../../../shell/sync/connection-state";
 import { useNeedsConnection } from "../../../shell/sync/requires-online";
 import type { WorkbookSummary } from "../lib/contract";
@@ -103,7 +103,7 @@ export function SheetsList() {
     }
   };
   return (
-    <SuiteFrame app="sheets" sidebar={<SheetsSidebar />} context={<span>Sheets</span>}>
+    <AppFrame app="sheets" flush sidebar={<SheetsSidebar />}>
       <section className="sht-list" aria-labelledby="sht-list-title">
         <h1 id="sht-list-title">All spreadsheets</h1>
         <TemplateLauncher app="sheets" />
@@ -318,6 +318,6 @@ export function SheetsList() {
           <Plus aria-hidden="true" size={24} />
         </button>
       </div>
-    </SuiteFrame>
+    </AppFrame>
   );
 }

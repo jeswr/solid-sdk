@@ -159,6 +159,9 @@ export function AccountMenu() {
               {t("account.shortcuts")}
             </Button>
             <Button asChild variant="ghost" className="justify-start">
+              <a href="/feedback">{t("shell.feedback")}</a>
+            </Button>
+            <Button asChild variant="ghost" className="justify-start">
               <a
                 href={reportProblemUrl({
                   app: appForPath(pathname)?.name ?? "Home",

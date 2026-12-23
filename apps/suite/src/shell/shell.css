@@ -65,6 +65,11 @@
   gap: var(--space-6);
   text-align: center;
 }
+.shell-search-sheet {
+  display: grid;
+  gap: var(--space-3);
+  padding: var(--space-4);
+}
 .shell-search {
   display: flex;
   align-items: center;
@@ -140,4 +145,23 @@
 .shell-offline-recent time {
   color: var(--foreground-muted);
   font-size: var(--text-sm);
+}
+
+/* AUTHORED-BY Claude Opus 5.6 */
+@media print {
+  .suite-rail-slot,
+  .suite-sidebar-slot,
+  .suite-topbar,
+  .suite-tabbar-slot,
+  .suite-details-slot {
+    display: none;
+  }
+  .suite-shell {
+    display: block;
+    height: auto;
+    overflow: visible;
+  }
+  .suite-main {
+    overflow: visible;
+  }
 }

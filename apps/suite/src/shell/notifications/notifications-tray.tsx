@@ -47,7 +47,7 @@ export function NotificationsTray({
   return (
     <div className={styles.tray}>
       <header className={styles.header}>
-        <h2>{t("notifications.title")}</h2>
+        {page ? <h1>{t("notifications.title")}</h1> : <h2>{t("notifications.title")}</h2>}
         <Button
           variant="ghost"
           size="sm"

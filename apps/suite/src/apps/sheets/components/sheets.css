@@ -212,12 +212,12 @@
 .sht-import-options legend {
   padding-bottom: var(--space-3);
 }
-.ish-frame[data-app="sheets"] .ish-main:has(.sht-editor) {
+:is(.ish-frame, .suite-shell)[data-app="sheets"] :is(.ish-main, .suite-main):has(.sht-editor) {
   overflow: hidden;
 }
 @media (max-width: 639px) {
-  .ish-frame[data-app="sheets"],
-  .ish-frame[data-app="sheets"] .ish-main {
+  :is(.ish-frame, .suite-shell)[data-app="sheets"],
+  :is(.ish-frame, .suite-shell)[data-app="sheets"] :is(.ish-main, .suite-main) {
     min-width: 0;
     max-width: 100%;
   }
@@ -281,20 +281,20 @@
   .sht-save {
     line-height: 1.2;
   }
-  .ish-frame[data-app="sheets"] .ish-topbar {
+  :is(.ish-frame, .suite-shell)[data-app="sheets"] :is(.ish-topbar, .suite-topbar) {
     gap: var(--space-1);
     padding-inline: var(--space-2);
   }
-  .ish-frame[data-app="sheets"] .ish-spacer {
+  :is(.ish-frame, .suite-shell)[data-app="sheets"] :is(.ish-spacer, .suite-topbar-search) {
     display: none;
   }
   /* Keep the back link, title and save status readable; File, Data, Edit, Share and
      feedback scroll horizontally instead of overlapping the title. */
-  .ish-frame[data-app="sheets"] .ish-context {
+  :is(.ish-frame, .suite-shell)[data-app="sheets"] :is(.ish-context, .suite-topbar-context) {
     flex: 1 0 7rem;
     min-width: 7rem;
   }
-  .ish-frame[data-app="sheets"] .ish-actions {
+  :is(.ish-frame, .suite-shell)[data-app="sheets"] :is(.ish-actions, .suite-topbar-actions) {
     flex: 0 1 auto;
     min-width: 0;
     overflow-x: auto;

@@ -44,7 +44,7 @@ export function OutlinePane({
         const first = entries.find((entry) => entry.isIntersecting);
         if (first) setActive(first.target.id);
       },
-      { root: editor.view.dom.closest(".ish-main"), rootMargin: "-10% 0px -60% 0px" },
+      { root: editor.view.dom.closest("#main-content"), rootMargin: "-10% 0px -60% 0px" },
     );
     elements.forEach((element) => {
       observer.observe(element);

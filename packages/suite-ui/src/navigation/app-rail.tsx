@@ -35,6 +35,10 @@ export function AppRail({
     .map((slug) => visible.find((app) => app.slug === slug))
     .filter((app) => app !== undefined)
     .slice(0, 6);
+  // An app that isn't pinned joins the rail while it is open, so the rail always shows where you are.
+  const open = pinned.some((app) => app.slug === currentApp)
+    ? undefined
+    : visible.find((app) => app.slug === currentApp);
   return (
     <nav className="suite-rail" aria-label={t("navigation.apps")}>
       <AppLauncher
@@ -55,7 +59,7 @@ export function AppRail({
           <span />
         </div>
       ) : (
-        pinned.map((app) => (
+        (open ? [...pinned, open] : pinned).map((app) => (
           <TooltipProvider key={app.slug}>
             <Tooltip>
               <TooltipTrigger asChild>

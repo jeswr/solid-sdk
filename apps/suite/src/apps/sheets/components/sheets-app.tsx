@@ -4,6 +4,7 @@
 import { Toaster } from "@jeswr/suite-ui";
 import type { ReactNode } from "react";
 import { PodSessionProvider, usePodSessionState } from "@/lib/session/pod-session";
+import { AppSessionGuard } from "@/shell/app-frame";
 import { WorkbookServiceProvider } from "../state/service";
 
 function SessionGate({ children }: { children: ReactNode }) {
@@ -33,9 +34,11 @@ function SessionGate({ children }: { children: ReactNode }) {
 }
 export function SheetsApp({ children }: { children: ReactNode }) {
   return (
-    <PodSessionProvider>
-      <SessionGate>{children}</SessionGate>
-      <Toaster position="bottom-center" />
-    </PodSessionProvider>
+    <AppSessionGuard>
+      <PodSessionProvider>
+        <SessionGate>{children}</SessionGate>
+        <Toaster position="bottom-center" />
+      </PodSessionProvider>
+    </AppSessionGuard>
   );
 }

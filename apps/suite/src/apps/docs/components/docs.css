@@ -259,13 +259,13 @@
 .docs-editor-shell .ish-main {
   grid-column: 2;
 }
-.docs-editor-shell .ish-context {
+.docs-editor-shell :is(.ish-context, .suite-topbar-context) {
   flex: 1;
 }
-.docs-editor-shell .ish-spacer {
+.docs-editor-shell :is(.ish-spacer, .suite-topbar-search) {
   display: none;
 }
-.docs-editor-shell .ish-actions {
+.docs-editor-shell :is(.ish-actions, .suite-topbar-actions) {
   gap: 6px;
 }
 .docs-title-context {
@@ -509,7 +509,7 @@
   background: var(--primary-soft);
   color: var(--primary-soft-foreground);
 }
-.ish-frame[data-app="docs"] .ish-main:focus-visible {
+:is(.ish-frame, .suite-shell)[data-app="docs"] :is(.ish-main, .suite-main):focus-visible {
   outline: 2px solid var(--ring);
   outline-offset: -2px;
 }
@@ -1031,7 +1031,7 @@
   [data-sonner-toaster] {
     display: none;
   }
-  .docs-editor-shell .ish-main {
+  .docs-editor-shell :is(.ish-main, .suite-main) {
     overflow: visible;
     height: auto;
     padding: 0;

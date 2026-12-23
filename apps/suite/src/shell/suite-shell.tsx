@@ -4,6 +4,7 @@
 "use client";
 import { useT } from "@jeswr/suite-i18n/react";
 import {
+  AppIcon,
   AppRail,
   type AppSlug,
   BottomTabBar,
@@ -50,6 +51,12 @@ export interface SuiteShellProps {
   pageTitle: string;
   sidebar?: ShellFrameProps["sidebar"];
   context?: ReactNode;
+  /** The context replaces the app name (an editor's title field). */
+  contextOnly?: boolean;
+  /** Who renders the page's h1; see ShellFrame. */
+  heading?: ShellFrameProps["heading"];
+  /** Let the page lay out its own edges. */
+  flush?: boolean;
   actions?: ReactNode;
   details?: ShellFrameProps["details"];
   /** App-specific search UI and routing, when supplied by an existing app. */
@@ -110,6 +117,9 @@ function Frame({
   pageTitle,
   sidebar,
   context,
+  contextOnly = false,
+  heading = "frame",
+  flush = false,
   actions,
   details,
   search,
@@ -211,6 +221,9 @@ function Frame({
     <RailPreferencesProvider value={railBinding}>
       <ShellFrame
         skipLink={false}
+        app={slug}
+        heading={heading}
+        flush={flush}
         characterShortcuts={characterKeys}
         pageTitle={pageTitle}
         preferences={desktop ? preferences : { ...preferences, sidebarOpen: drawerOpen }}
@@ -237,35 +250,40 @@ function Frame({
                 label: t("shell.sections", { name: app.name }),
                 sections: app.sidebar?.({ pathname }) ?? [],
               }
-            : sidebar
+            : sidebar && {
+                ...sidebar,
+                brand: (
+                  <>
+                    <AppIcon app={slug} size={32} decorative />
+                    {app.name}
+                  </>
+                ),
+              }
         }
         {...(details ? { details } : {})}
         topBar={{
           appName: app.name,
           context,
-          actions: (
-            <>
-              {actions}
-              <a className="suite-feedback-link" href="/feedback">
-                {t("shell.feedback")}
-              </a>
-            </>
-          ),
+          contextOnly,
+          actions,
           account: <div className="shell-mobile-account">{account}</div>,
           bell: <NotificationsBell mobile />,
           offlinePill: <OfflinePill snapshot={sync} onOpen={() => setSyncOpen(true)} />,
-          search: search ?? (
-            <GlobalSearch
-              source={searchSource ?? shellSource}
-              scope={{ app: slug, label: app.name }}
-              onOpen={(result) => router.push(result.href)}
-              onSeeAll={(query, scope) =>
-                router.push(
-                  `/search?q=${encodeURIComponent(query)}${scope ? `&scope=${scope}` : ""}`,
-                )
-              }
-            />
-          ),
+          search:
+            search !== undefined ? (
+              search
+            ) : (
+              <GlobalSearch
+                source={searchSource ?? shellSource}
+                scope={{ app: slug, label: app.name }}
+                onOpen={(result) => router.push(result.href)}
+                onSeeAll={(query, scope) =>
+                  router.push(
+                    `/search?q=${encodeURIComponent(query)}${scope ? `&scope=${scope}` : ""}`,
+                  )
+                }
+              />
+            ),
         }}
       >
         {children}

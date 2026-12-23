@@ -55,7 +55,7 @@ function SessionGate() {
       <Boards key={`${state.session.webId}:${state.session.storageUrl}`} session={state.session} />
     );
   return (
-    <AppFrame app="whiteboard" sidebar={<p>Space to think</p>}>
+    <AppFrame app="whiteboard" sidebar={<div />}>
       <div className="wb-page">
         <AppHeading>Whiteboard</AppHeading>
         {state.status === "loading" ? (
@@ -366,8 +366,6 @@ function Boards({ session }: { session: PodSession }) {
   const board = boards.find((b) => b.id === selected);
   const sidebar = (
     <div className="wb-sidebar">
-      <strong>Whiteboard</strong>
-      <p>Space to think, sketch and connect.</p>
       <Button variant="outline" onClick={() => setSelected(null)}>
         All boards
       </Button>
@@ -430,7 +428,7 @@ function Boards({ session }: { session: PodSession }) {
       </div>
     );
   return (
-    <AppFrame app="whiteboard" sidebar={sidebar} context={<span>Whiteboard</span>}>
+    <AppFrame app="whiteboard" sidebar={sidebar}>
       <div className="wb-root">
         {connection !== "online" && (
           <p className="wb-offline" role="status">
