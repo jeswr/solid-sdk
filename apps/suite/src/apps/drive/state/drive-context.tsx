@@ -245,9 +245,13 @@ export function DriveProvider({
     let live = true;
     const check = async () => {
       try {
-        const unresolved = await client.recheckDeletions?.();
+        // Usually nothing was waiting: listings are current, so leave them alone.
+        let waited = false;
+        const unresolved = await client.recheckDeletions?.(() => {
+          waited = true;
+        });
         if (!live) return;
-        invalidate(session.storageUrl);
+        if (waited) invalidate(session.storageUrl);
         if (unresolved?.length)
           toast.error("Still deleting on the server", {
             action: { label: "Retry", onClick: () => void check() },

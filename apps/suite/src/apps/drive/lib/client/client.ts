@@ -260,8 +260,11 @@ export interface DriveClient {
         };
     },
   ): Promise<void>;
-  /** Re-read durable deletion guards on load or Retry without sending DELETE. */
-  recheckDeletions?(): Promise<readonly string[]>;
+  /**
+   * Re-read durable deletion guards on load or Retry without sending DELETE. `onRecheck` hears
+   * each item that was waiting, whether or not its deletion has finished.
+   */
+  recheckDeletions?(onRecheck?: (url: string) => void): Promise<readonly string[]>;
 }
 
 export type DriveErrorKind =
@@ -3280,7 +3283,7 @@ export function createSolidDriveClient(options: {
         scopes.get(this),
       );
     },
-    recheckDeletions: () => deletion.recheck(storageUrl),
+    recheckDeletions: (onRecheck) => deletion.recheck(storageUrl, onRecheck),
   };
   return client;
 }
