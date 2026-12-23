@@ -86,7 +86,7 @@ describe("streaming text readers", () => {
       stream: () =>
         new ReadableStream<Uint8Array>({
           start(controller) {
-            controller.enqueue(new Uint8Array([0x61, 0xe6]));
+            controller.enqueue(new Uint8Array([0x61, 0xe6, 0x97]));
             controller.close();
           },
         }),

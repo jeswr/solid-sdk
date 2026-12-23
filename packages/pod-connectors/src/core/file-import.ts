@@ -15,7 +15,7 @@
  * overwrite, type-index registration, the WrittenDoc/category report — is
  * identical to the OAuth runner.
  *
- * Security: the uploaded file is fully untrusted. We only decode UTF-8 input
+ * Security: the uploaded file is fully untrusted. We only decode text
  * (the parser never `eval`s, never builds a URL to fetch with the user's auth);
  * parsed values become inert RDF literals. We cap the file size and the number
  * of rows so a hostile or accidental multi-GB export can't exhaust memory or

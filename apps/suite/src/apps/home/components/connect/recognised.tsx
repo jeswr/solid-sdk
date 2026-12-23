@@ -7,6 +7,7 @@ import {
   type Guess,
   type OtherApp,
   type UnknownReason,
+  type UnreadFile,
 } from "@jeswr/pod-connectors";
 import Link from "next/link";
 import { type Ref, useId, useState } from "react";
@@ -31,9 +32,9 @@ const ELSEWHERE: Readonly<Record<OtherApp, { what: string; href: string; label: 
 const PROBLEMS: Readonly<Record<UnknownReason, string>> = {
   empty: "This file is empty. Download it from the service again, then add the new one.",
   "archive-damaged":
-    "This ZIP file is damaged, or it didn't finish downloading. Download it again, then add the new one.",
+    "This ZIP file, or a file in it, is damaged, or it didn't finish downloading. Download it again, then add the new one.",
   "archive-locked":
-    "This ZIP file has a password. Open it on your device first, then add the files inside it.",
+    "This ZIP file, or a file in it, has a password. Open it on your device first, then add the files inside it.",
   "archive-unrecognised": "We didn't find anything we know in this ZIP file.",
   compressed:
     "This kind of compressed file can't be opened here. Open it on your device first, then add the files inside it.",
@@ -68,8 +69,16 @@ const fileList = (names: readonly string[]) => {
   return listCopy(more ? [...shown, `${more} more`] : shown);
 };
 /** Whether a match says anything that a person has to see before it is added. */
-export const needsAnswer = ({ guess, unsure, unchecked }: ExportMatch) =>
-  !!guess || !!unsure?.length || !!unchecked;
+export const needsAnswer = ({ guess, unsure, unchecked, unread }: ExportMatch) =>
+  !!guess || !!unsure?.length || !!unchecked || !!unread?.length;
+
+/** Why a file inside a ZIP will not open, and what to do about it. */
+const UNREAD: Readonly<Record<UnreadFile["reason"], (one: boolean) => string>> = {
+  locked: (one) =>
+    `${one ? "It has" : "They have"} a password. To add ${one ? "it" : "them"}, open the ZIP on your device first and add ${one ? "that file" : "those files one at a time"}.`,
+  damaged: (one) =>
+    `${one ? "It is" : "They are"} damaged. To add ${one ? "it" : "them"}, download the ZIP again.`,
+};
 
 /** Where a service's data goes, for one sentence. */
 export function placesFor(id: string): string {
@@ -202,18 +211,28 @@ function Checked({
               <dd>{fileList(match.members)}</dd>
             </>
           )}
+          {(match.unsure || match.unread) && <dt>Files that are left out</dt>}
           {match.unsure && (
-            <>
-              <dt>Files that are left out</dt>
-              <dd>
-                {fileList(match.unsure)}. We can't tell what{" "}
-                {match.unsure.length === 1 ? "this list is" : "these lists are"}. If{" "}
-                {match.unsure.length === 1 ? "it came" : "they came"} from {entry.name} too, take{" "}
-                {match.unsure.length === 1 ? "it" : "them"} out of the ZIP and add{" "}
-                {match.unsure.length === 1 ? "it on its own" : "them one at a time"}.
-              </dd>
-            </>
+            <dd>
+              {fileList(match.unsure)}. We can't tell what{" "}
+              {match.unsure.length === 1 ? "this list is" : "these lists are"}. If{" "}
+              {match.unsure.length === 1 ? "it came" : "they came"} from {entry.name} too, take{" "}
+              {match.unsure.length === 1 ? "it" : "them"} out of the ZIP and add{" "}
+              {match.unsure.length === 1 ? "it on its own" : "them one at a time"}.
+            </dd>
           )}
+          {(["locked", "damaged"] as const).map((reason) => {
+            const names = (match.unread ?? [])
+              .filter((file) => file.reason === reason)
+              .map(({ name }) => name);
+            return (
+              names.length > 0 && (
+                <dd key={reason}>
+                  {fileList(names)}. {UNREAD[reason](names.length === 1)}
+                </dd>
+              )
+            );
+          })}
           {match.unchecked && (
             <>
               <dt>Files we didn't look at</dt>

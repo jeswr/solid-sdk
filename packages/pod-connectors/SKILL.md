@@ -489,6 +489,8 @@ Telegram `social/telegram/<chat key>.ttl`, StoryGraph and Open Library one each)
 partial export must replace only what it covers, never earlier imports.
 A host that serves people sets `onReplace` and `isUntouchedSample` on every real run and `refuseRealData: true` on
 every demo run (README, "A second file, and sample data"): without them a run can drop stored records unasked.
+`onReplace` also asks about edited sample data (`loss.sample`), which needs its own wording. Show `unread` files of a
+ZIP and `report.warnings` (such as an assumed date order) to the person.
 
 Before adding a file adapter, read [references/file-adapters.md](references/file-adapters.md)
 (detection, export guide, sample, and wrong-file and sample-data rules).

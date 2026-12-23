@@ -9,8 +9,9 @@ export interface ConnectorConnection {
   added: number;
   skipped: number;
   mode: ConnectionMode;
-  /** Live/file resources and demo resources are disjoint. Optional for v1 records. */
+  /** Files with the person's own data. */
   resourceUrls: string[];
+  /** Files with sample data, on its own or beside the person's. Optional for v1 records. */
   demoResourceUrls?: string[] | undefined;
   /** The version of each sample file as it was written. One without a version counts as changed. */
   demoVersions?: Record<string, string> | undefined;
@@ -18,7 +19,8 @@ export interface ConnectorConnection {
 export type Connections = Readonly<Record<string, ConnectorConnection>>;
 export type ConnectionAction =
   | { type: "start"; at: string; mode: ConnectionMode }
-  | { type: "written"; url: string; etag?: string | undefined }
+  /** `sample`: a real import left examples beside the person's own data, because they said so. */
+  | { type: "written"; url: string; etag?: string | undefined; sample?: true }
   /** Versions a pod did not give when it saved the files. */
   | { type: "sample-versions"; versions: Readonly<Record<string, string>> }
   | { type: "success"; at: string; added: number; skipped: number; cursor?: string | undefined }
@@ -73,7 +75,7 @@ export function connectionReducer(
           ? current.resourceUrls.filter((url) => url !== action.url)
           : [...new Set([...current.resourceUrls, action.url])],
       demoResourceUrls:
-        current.mode === "demo"
+        current.mode === "demo" || action.sample
           ? [...new Set([...demoResources(current), action.url])]
           : demoResources(current).filter((url) => url !== action.url),
       demoVersions: {

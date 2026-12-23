@@ -6,6 +6,7 @@ import {
   createSourceAuth,
   type ExportMatch,
   fileAdapterById,
+  holdsSampleData,
   type ImportProgress,
   type ImportReport,
   type IntegrationAdapter,
@@ -182,9 +183,12 @@ export function useImport(
     let token: TokenSet | undefined;
     // Google Takeout parts only ever add to each other, so there is nothing to ask.
     let keeping = entry.id === "google-takeout";
+    /** The answer about invented examples, which holds for every file of this import. */
+    let examples: ReplacementChoice | undefined;
     /** Stored records are dropped only after the person has seen which ones and said so. */
     const onReplace = async (loss: ReplacementLoss): Promise<ReplacementChoice> => {
-      if (keeping) return "keep";
+      if (loss.sample && examples) return examples;
+      if (!loss.sample && keeping) return "keep";
       signal.throwIfAborted();
       try {
         const choice = await new Promise<ReplacementChoice>((resolve, reject) => {
@@ -192,7 +196,8 @@ export function useImport(
           signal.addEventListener("abort", () => reject(signal.reason), { once: true });
           setQuestion(loss);
         });
-        keeping = choice === "keep";
+        if (loss.sample) examples = choice;
+        else keeping = choice === "keep";
         return choice;
       } finally {
         reply.current = null;
@@ -206,7 +211,9 @@ export function useImport(
     };
     const podWriter = createImportWriter(session, entry.id, signal, (url, doc, etag) => {
       if (doc.slug === "_provenance.ttl") return;
-      update(entry.id, { type: "written", url, etag });
+      // Examples that stay beside real data can still be removed afterwards.
+      const sample = mode !== "demo" && holdsSampleData(podWriter, url, doc.dataset);
+      update(entry.id, { type: "written", url, etag, ...(sample && { sample }) });
       if (mode === "demo" && !etag) versionless.set(url, doc.slug);
       const domain = domainForWrittenDocument(doc);
       if (domain) domainsByResource.set(url, domain);

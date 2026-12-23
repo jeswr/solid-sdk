@@ -1,7 +1,8 @@
 // AUTHORED-BY Claude Opus 5.6
+import type { DatasetCore } from "@rdfjs/types";
 import { SampleRefusedError } from "./errors.js";
 import { isStrongEtag } from "./pod-writer-policy.js";
-import { solelySample } from "./stored-records.js";
+import { solelySample, splitSample } from "./stored-records.js";
 import type { PodWriter } from "./types.js";
 
 /** One document a demo run wrote, and the version it left behind. */
@@ -9,29 +10,35 @@ export interface SampleDocument {
   readonly url: string;
   /** The ETag of that version. Without one the document counts as changed. */
   readonly etag?: string | undefined;
+  /** In a `changed` result: the document holds real records too, and those will stay. */
+  readonly mixed?: true;
 }
 
 export interface SampleRemoval {
-  /** Documents that are gone, including any that were already missing. */
+  /**
+   * Documents without sample data now: deleted, already missing, or, where they hold real records
+   * too, written back without the sample items.
+   */
   readonly removed: readonly string[];
-  /** Documents left alone, because they hold anything that is not solely sample data. */
+  /** Documents left alone: they hold no sample data, or cannot be changed safely. */
   readonly kept: readonly string[];
   /**
-   * Documents left alone because they are not the version the demo run wrote, although every item
-   * is still marked as sample data: a person may have edited one. Each carries its current version;
-   * ask, then pass these back to remove them.
+   * Documents left alone because they are not the version the demo run wrote, although items in
+   * them are still marked as sample data: a person may have edited one. Each carries its current version;
+   * ask, then pass these back to remove the sample items in them.
    */
   readonly changed: readonly SampleDocument[];
 }
 
 /**
- * Remove the documents that demo runs of one connector wrote. `documents` is the host's record of
- * them and is not trusted: a document goes only when it is inside this connector's container,
- * every item in it is attributed to `DEMO_CONNECTOR` and to nobody else, and it is still the
- * exact version on record (checked, then sent as If-Match). Anything else is left alone.
+ * Remove what demo runs of one connector wrote. `documents` is the host's record of it and is not
+ * trusted: a document changes only when it is inside this connector's container and still the
+ * exact version on record (checked, then sent as If-Match). It is deleted when every item in it is
+ * attributed to `DEMO_CONNECTOR` and to nobody else. When it holds anything more, only those items
+ * go and the rest is written back, for a writer that can write. Anything else is left alone.
  */
 export async function removeSampleData(
-  writer: Pick<PodWriter, "read" | "remove" | "resolve">,
+  writer: Pick<PodWriter, "read" | "remove" | "resolve"> & Partial<Pick<PodWriter, "write">>,
   documents: readonly SampleDocument[],
   signal?: AbortSignal,
 ): Promise<SampleRemoval> {
@@ -57,17 +64,22 @@ export async function removeSampleData(
       removed.push(url);
       continue;
     }
-    if (!isStrongEtag(stored.etag) || !solelySample(url, root, stored.dataset)) {
+    const whole = solelySample(url, root, stored.dataset);
+    const { items, rest } = splitSample(url, root, stored.dataset);
+    if (!isStrongEtag(stored.etag) || (!whole && (!items.size || !writer.write))) {
       kept.push(url);
       continue;
     }
     if (stored.etag !== version) {
-      changed.push({ url, etag: stored.etag });
+      changed.push({ url, etag: stored.etag, ...(!whole && { mixed: true as const }) });
       continue;
     }
     signal?.throwIfAborted();
     try {
-      await writer.remove(slug, { ifMatch: stored.etag });
+      const conditions = { ifMatch: stored.etag };
+      if (whole) await writer.remove(slug, conditions);
+      // The same readers see less than before, so there is no destination to check again.
+      else await writer.write?.({ ...REST, slug, dataset: rest }, conditions);
       removed.push(url);
     } catch (error) {
       // Changed since it was read: it is somebody's data now.
@@ -79,6 +91,18 @@ export async function removeSampleData(
 }
 
 const LEDGER = "_provenance.ttl";
+/** The document keeps its place in the Type Index, so its class is never looked at. */
+const REST = { category: "", forClass: "", skipRegistration: true } as const;
+
+/** Whether a document that a run wrote holds sample items, on their own or beside real ones. */
+export function holdsSampleData(
+  writer: Pick<PodWriter, "resolve">,
+  url: string,
+  dataset: DatasetCore,
+): boolean {
+  const root = writer.resolve(LEDGER).slice(0, -LEDGER.length);
+  return splitSample(url, root, dataset).items.size > 0;
+}
 
 /**
  * Run a demo import against the pod without changing it, and refuse if any document it would

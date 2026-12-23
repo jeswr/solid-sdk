@@ -26,7 +26,9 @@ import {
   type ReplacementChoice,
   type ReplacementLoss,
   replacementLoss,
+  sampleQuestion,
   solelySample,
+  splitSample,
   storedDetails,
 } from "./stored-records.js";
 import type {
@@ -59,6 +61,10 @@ export interface StoredRecordOptions {
    * new copy beside them and settles the rest of the run; `"replace"` drops them from this
    * document only; a rejection stops the run before the write. With this set the run also never
    * deletes a document that holds records, and keeps details no new record supplies.
+   *
+   * Also asked, with `loss.sample` set, before a real run reads a document that holds only sample
+   * data which `isUntouchedSample` does not know: once for the whole run. Sample items never
+   * count as records that would go.
    */
   readonly onReplace?: (loss: ReplacementLoss) => Promise<ReplacementChoice>;
   /**
@@ -183,6 +189,24 @@ export function createImportSession(
     });
     options.signal?.throwIfAborted();
   }
+  /** One answer about examples that somebody may have edited, for the whole run. */
+  let sampleChoice: Promise<ReplacementChoice> | undefined;
+  /** What a real run starts from: never sample data that nobody was asked about. */
+  async function withoutSample(
+    url: string,
+    dataset: DatasetCore,
+    etag: string | null,
+  ): Promise<DatasetCore> {
+    if (attribution || !solelySample(url, connectorRoot, dataset)) return dataset;
+    const { items } = splitSample(url, connectorRoot, dataset);
+    if (!items.size) return dataset;
+    if (options.isUntouchedSample?.(url, etag)) return copyDataset();
+    if (!options.onReplace) return dataset;
+    sampleChoice ??= options.onReplace(sampleQuestion(url, dataset, items));
+    const choice = await sampleChoice;
+    options.signal?.throwIfAborted();
+    return choice === "replace" ? copyDataset() : dataset;
+  }
   const changes = new Map<string, "created" | "updated" | "unchanged">();
   const changesCount = { created: 0, updated: 0, unchanged: 0 };
   const tracking = options.trackChanges === true || options.onRunCounts !== undefined;
@@ -212,13 +236,8 @@ export function createImportSession(
   ) {
     let stored = await writer.read(slug);
     const url = writer.resolve(slug);
-    if (
-      stored &&
-      !attribution &&
-      options.isUntouchedSample?.(url, stored.etag) &&
-      solelySample(url, connectorRoot, stored.dataset)
-    )
-      stored = { ...stored, dataset: copyDataset() };
+    if (stored)
+      stored = { ...stored, dataset: await withoutSample(url, stored.dataset, stored.etag) };
     if (stored) inspect?.(stored.dataset);
     const existing = stored
       ? { ...stored, dataset: canonicalizeJeswrDataset(stored.dataset) }
@@ -311,8 +330,13 @@ export function createImportSession(
     // Only adapter-supplied subjects replace existing descriptions; provenance adds the URL.
     let dataset = doc.writeMode === "merge" ? mergeItems(previous?.dataset, incoming) : incoming;
     refuseRealData(url, previous?.dataset);
-    if (options.onReplace && previous && !attribution && !doc.recomputed)
-      dataset = await protect(doc, url, previous.dataset, dataset);
+    if (options.onReplace && previous && !attribution) {
+      const { rest, sample } = splitSample(url, connectorRoot, previous.dataset);
+      if (!doc.recomputed) dataset = await protect(doc, url, rest, dataset);
+      // Examples that are still here were kept on purpose, or were mixed in before; they are the
+      // person's to remove, and no reason to ask whether real records may go.
+      if (sample.size) dataset = keepStored(sample, dataset, doc.superseded);
+    }
     const fallback = safeIri(input.sourceUrl) ?? source;
     const document = new Provenance(url, dataset, DataFactory);
     document.derivedFrom.add(fallback);

@@ -423,9 +423,63 @@ describe("sample data", () => {
     await put(changed, (text) => `${text}\n<${changed}#mine> a <https://schema.org/Note> .\n`);
     await click(button(host, "Sync again"));
     await click(button(host, "Remove sample data"));
-    await removal(host, /kept, because/);
-    expect((await session.fetch(changed)).status).toBe(200);
+    await removal(host, /Everything that isn't an example stays/);
     for (const url of urls.slice(1)) expect((await session.fetch(url)).status).toBe(404);
+    await click(button(host, "Remove the examples"));
+    await removal(host, "Sample data removed.");
+    const left = await session.fetch(changed);
+    expect(left.status).toBe(200);
+    const text = await left.text();
+    expect(text).toContain("#mine");
+    expect(text).not.toContain("wasAttributedTo");
+  });
+  /** A real import into a pod whose example was edited, up to the question about the examples. */
+  async function besideEdited() {
+    const { host, urls } = await withSample("strava");
+    const [edited] = urls as [string];
+    await put(edited, (text) => text.replace(/name "[^"]+"/, 'name "My own words"'));
+    await click(button(host, "Add another file"));
+    await choose(host, file("activities.csv", STRAVA_CSV));
+    await headingBecomes(host, "Remove the invented examples first?");
+    expect(document.activeElement?.textContent).toBe(heading(host));
+    const answers = [...host.querySelectorAll(".hm-connect-result .hm-connect-actions button")];
+    expect(answers.map(({ textContent }) => textContent)).toEqual([
+      "Remove the examples",
+      "Keep the examples",
+      "Cancel",
+    ]);
+    return { host, edited, text: async () => (await session.fetch(edited)).text() };
+  }
+  it("goes before real data is added when the person says so", async () => {
+    const { host, text } = await besideEdited();
+    expect(await text()).toContain("My own words");
+    await click(button(host, "Remove the examples"));
+    await headingBecomes(host, /^Added/);
+    expect(await text()).not.toContain("My own words");
+    expect(
+      demoResources(connection("strava") as NonNullable<ReturnType<typeof connection>>),
+    ).toEqual([]);
+  });
+  it("can be kept beside real data, and removed later without it", async () => {
+    // The two used to be mixed without a word, and the examples could then never be removed.
+    const { host, edited, text } = await besideEdited();
+    await click(button(host, "Keep the examples"));
+    await headingBecomes(host, /^Added/);
+    const mixed = await text();
+    expect(mixed).toContain("My own words");
+    expect(connection("strava")).toMatchObject({
+      resourceUrls: expect.arrayContaining([edited]),
+      demoResourceUrls: expect.arrayContaining([edited]),
+    });
+    await click(button(host, "Add another file"));
+    await click(button(host, "Remove sample data"));
+    await removal(host, /Everything that isn't an example stays/);
+    await click(button(host, "Remove the examples"));
+    await removal(host, "Sample data removed.");
+    const left = await text();
+    expect(left).not.toContain("My own words");
+    expect(left).toContain("strava.com/activities");
+    expect(connection("strava")?.demoResourceUrls).toEqual([]);
   });
   it("asks before it removes a sample that the person has edited", async () => {
     // An edit to an example used to vanish with it.
@@ -618,6 +672,32 @@ describe("a ZIP with several files", () => {
     expect(text.join()).toContain("A second profile");
     expect(text.join()).toContain("Paper Lanterns");
   });
+  it("names the files inside that are damaged or have a password", async () => {
+    // They used to be left out without a word.
+    const zip = zipOf({
+      "NetflixViewingHistory.csv": NETFLIX_CSV,
+      "kids/NetflixViewingHistory.csv": NETFLIX_CSV,
+      "old/NetflixViewingHistory.csv": NETFLIX_CSV,
+    });
+    const view = new DataView(zip.buffer, zip.byteOffset, zip.byteLength);
+    const headers = [...zip.keys()].filter(
+      (at) => at + 4 <= zip.length && view.getUint32(at, true) === 0x02014b50,
+    );
+    const [, locked, damaged] = headers as [number, number, number];
+    // The second says it is encrypted, and the third no longer matches its checksum.
+    for (const at of [locked + 8, view.getUint32(locked + 42, true) + 6])
+      view.setUint16(at, view.getUint16(at, true) | 1, true);
+    const local = view.getUint32(damaged + 42, true);
+    for (const at of [damaged + 16, local + 14])
+      view.setUint32(at, (view.getUint32(at, true) ^ 1) >>> 0, true);
+    const { host } = await mount(h(ConnectFlow, { service: "netflix" }));
+    await choose(host, file("netflix.zip", zip));
+    await headingBecomes(host, /^This looks like/);
+    const facts = host.querySelector(".hm-connect-facts");
+    expect(facts?.textContent).toContain("Files that are left out");
+    expect(facts?.textContent).toContain("It has a password.");
+    expect(facts?.textContent).toContain("It is damaged.");
+  });
   it("says that it did not look at every file", async () => {
     const files: Record<string, string> = { "NetflixViewingHistory.csv": NETFLIX_CSV };
     for (let i = 0; i < 30; i++) files[`other/${i}.txt`] = "note";
@@ -699,6 +779,31 @@ describe("a statement from a bank we don't know", () => {
     await set(host.querySelectorAll<HTMLSelectElement>('select[id$="-account"]')[1] ?? null, "new");
     await click(host.querySelector('input[type="radio"]') as Element);
     await settles(["New account", "Same as a.csv", "New account"]);
+  });
+
+  it("lets two accounts in one file go together", async () => {
+    // Only another file's account could be picked, so one account read as two stayed two.
+    const before = (await allTransactions(session)).length;
+    const { host } = await mount(h(ConnectFlow, { service: "bank-statements" }));
+    await choose(
+      host,
+      file(
+        "s.csv",
+        "Account,Date,Description,Amount,Currency\n111,2026-01-13,Tea,-1,GBP\n222,2026-01-13,Tea,-1,GBP\n",
+      ),
+    );
+    await ready(host);
+    const second = host.querySelectorAll<HTMLSelectElement>('select[id$="-account"]')[1];
+    const same = [...(second?.options ?? [])].find(({ textContent }) =>
+      textContent?.startsWith("Same as"),
+    );
+    await set(second ?? null, same?.value ?? "missing");
+    await click(button(host, "Add 2 transactions"));
+    await headingBecomes(host, "Added 2 items to Money");
+    const rows = await allTransactions(session);
+    expect(rows).toHaveLength(before + 2);
+    const tea = rows.filter(({ description }) => description === "Tea");
+    expect(new Set(tea.map(({ account }) => account)).size).toBe(1);
   });
 
   const ready = (host: HTMLElement) =>

@@ -52,14 +52,19 @@ export function AddSampleData({
 
 const files = (count: number) => (count === 1 ? "1 file" : `${count} files`);
 function removalCopy({ removed, kept, changed }: SampleRemoval): string {
+  const own = changed.some(({ mixed }) => mixed) ? " Everything that isn't an example stays." : "";
   if (changed.length)
     return `${files(changed.length)} of sample data ${changed.length === 1 ? "is" : "are"} not as we added ${
       changed.length === 1 ? "it" : "them"
-    }, so your own changes may be in there. Remove ${changed.length === 1 ? "it" : "them"} too?`;
+    }, so your own changes may be in there. ${
+      own
+        ? `Remove the examples in ${changed.length === 1 ? "it" : "them"} too?${own}`
+        : `Remove ${changed.length === 1 ? "it" : "them"} too?`
+    }`;
   if (!kept.length) return "Sample data removed.";
   const reason = `${files(kept.length)} ${kept.length === 1 ? "was" : "were"} kept, because ${
-    kept.length === 1 ? "it holds" : "they hold"
-  } something else too.`;
+    kept.length === 1 ? "it" : "they"
+  } may hold something else too.`;
   return removed.length ? `Sample data removed. ${reason}` : reason;
 }
 
@@ -149,7 +154,9 @@ export function RemoveSampleData({
                 disabled={disabled || busy}
                 onClick={() => void remove(changed)}
               >
-                Remove with the changes
+                {changed.some(({ mixed }) => mixed)
+                  ? "Remove the examples"
+                  : "Remove with the changes"}
               </button>
             </>
           ) : (

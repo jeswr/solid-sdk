@@ -1931,7 +1931,11 @@ bank statements, Letterboxd, Pocket, StoryGraph and Telegram prefer the native
 `File.stream()` byte reader. Text-only
 `ImportFile` implementations remain compatible. CSV rows (including quoted
 newlines), XML start tags, OFX transactions, multiline chat messages and selected
-JSON array members are parsed incrementally. UTF-8 decoding spans chunks; readers
+JSON array members are parsed incrementally. Text is read as UTF-8, or as what a byte order mark
+says (UTF-16 included). A file whose first 64 KiB after its first accent are mostly not UTF-8 is
+read in the encoding that its OFX or XML header names, else as windows-1252, and a few damaged
+bytes in a UTF-8 file become U+FFFD (`src/core/text-encoding.ts`; detection uses the same rule).
+Decoding spans chunks; readers
 are released or cancelled when parsing ends or fails. The 64 MiB limit is also
 checked against actual bytes read. Existing deterministic documents and the
 100,000-record cap are preserved: RDF snapshots remain in memory up to that cap.
@@ -1974,7 +1978,11 @@ class. Financial lines are `fin:TransactionRecord`, viewing events are
 `media:CreativeWork`, and WhatsApp messages are `social:Note`. Amazon order, Netflix
 viewing and WhatsApp message dates naming a day that does not exist (30 February, month 13)
 are stored without a date, never rolled into the next month; WhatsApp clock values are not
-checked. Uber journey types
+checked. Whether 03/04/2026 is 3 April or 4 March is decided once for a Netflix or WhatsApp file:
+by any date that fits only one order, else by the same records in an earlier import. When neither
+settles it, Netflix is read month first and WhatsApp day first, and `report.warnings` says so with
+one of the file's own dates. A later file that does settle it corrects the records it contains.
+Uber journey types
 and all existing category/Type Index registration classes are preserved. See
 root `QUESTIONS.md` for conservative mappings where the spec leaves terms open.
 Sector mappings also carry the required shape properties: creative works have
@@ -2118,6 +2126,10 @@ take three options, and a host that serves people should set all of them:
   number of records, a few names and their date range. `"keep"` adds the new copy beside them and
   settles the rest of the run; `"replace"` drops them from that document; a rejection stops the
   run before the write. While it is set, the run never deletes a document that holds data.
+  With `loss.sample` the question is another one: the document holds only sample data, in a version
+  that somebody may have edited. `"replace"` starts without the examples, `"keep"` puts the real
+  records beside them, and the answer holds for the whole run but not for the person's own records.
+  Sample items never count among the records that would go.
 - `isUntouchedSample(url, etag)` says that a stored document is exactly what the host's own demo
   run wrote, so that a real import starts from an empty document instead of mixing with examples.
 - `refuseRealData: true`, for demo runs: a rehearsal checks every document that the run would
@@ -2148,7 +2160,11 @@ The result is one of:
 When a match names a `member`, pass `openArchiveMember(file, member)` to the adapter instead of
 the ZIP. `members` lists every file of that service when there are several: add them all, or name
 the ones left out. `unsure` names files with the same plain columns that nothing ties to the
-service, and `unchecked` counts readable files beyond the 24 that were looked at.
+service, and `unchecked` counts readable files beyond the 24 that were looked at. `unread` names
+data files that would not open, each with a `reason`: `locked` (a password) or `damaged`. Show them:
+they may hold what the person is looking for. When nothing else is known in the ZIP, the result is
+`unknown` with `archive-locked` or `archive-damaged`. Member names that are not UTF-8 are read in
+the ZIP format's code page 437.
 
 `guess` means that only the columns fit, and another list could have them: a title and a date
 (Netflix), an id and a permalink (Reddit's saved, hidden and voted posts), or one `subreddit`
@@ -2163,10 +2179,13 @@ Services move their menus: recheck a guide against its source before editing it.
 
 `removeSampleData(writer, documents, signal?)` deletes demo imports and returns
 `{ removed, kept, changed }`. `documents` are `{ url, etag }` as the demo run left them. It only
-touches documents in the connector's own folder whose every subject is attributed solely to
-`DEMO_CONNECTOR`, and deletes with `If-Match`. Anything shared with real data or without a strong
-ETag is `kept`. A sample in another version than the recorded one is `changed`: somebody may have
-edited it, so ask, then pass `changed` back to delete exactly that version.
+touches documents in the connector's own folder, and only with `If-Match`. A document whose every
+subject is attributed solely to `DEMO_CONNECTOR` is deleted. One that holds real records too is
+written back without its sample items, and counts as `removed`. A document without sample items or
+without a strong ETag is `kept`. A sample in another version than the recorded one is `changed`
+(`mixed` when it holds real records too): somebody may have edited it, so ask, then pass `changed`
+back to change exactly that version. `holdsSampleData(writer, url, dataset)` tells a host whether a
+document it just wrote still has sample items, so that it can go on offering to remove them.
 
 `parseBankCsv(text, limit, options, onSkip)` reports each row it leaves out, for hosts that put
 statements in their own ledger; `day` is the bank's own calendar day. `pocketLinks(file, hooks)`
@@ -2174,7 +2193,9 @@ yields Pocket's links likewise.
 
 `readPlainCsv(text, answers?)` from `./bank-statements/plain-csv` reads any other bank's CSV for a
 host that shows the rows before saving them. It finds the header below a preamble, accepts `,`,
-`;`, tab and `|`, and column names in seven languages. The date order and the decimal mark are
+`;`, tab and `|`, and column names in seven languages. Only a column that names the person's own
+account (`Auftragskonto`, `IBAN Auftragskonto`, `Account number`) splits a file into accounts; a bare
+`IBAN` or `Kontonummer` is usually the payee's and is ignored. The date order and the decimal mark are
 decided once from the whole column. A column that fits both readings comes back in `questions` with
 examples and no `rows`; pass the person's choice in `answers`. A column that holds both throws
 `PlainCsvError`. DR/CR, brackets, trailing signs and a debit/credit column set the sign, `flip`

@@ -7,7 +7,8 @@ import { ADAPTERS } from "../registry.js";
 import { SampleRefusedError } from "./errors.js";
 import { runImport } from "./import-runner.js";
 import { Provenance } from "./provenance.js";
-import { removeSampleData, type SampleDocument } from "./sample-data.js";
+import { holdsSampleData, removeSampleData, type SampleDocument } from "./sample-data.js";
+import { splitSample } from "./stored-records.js";
 import {
   createMemoryPod,
   createStorageMemoryPod,
@@ -246,7 +247,7 @@ describe("removing sample data", () => {
         new PodThing("https://a.example/note", d, DataFactory).name = "Mine";
       },
     ],
-  ])("keeps a document holding %s", async (_name, add) => {
+  ])("keeps a document holding %s, for a writer that cannot write the rest back", async (_name, add) => {
     const writer = stored((dataset) => {
       attribute(dataset, ITEM, DEMO_CONNECTOR.iri);
       add(dataset);
@@ -330,21 +331,73 @@ describe("removing sample data", () => {
     expect(writer.remove).not.toHaveBeenCalled();
   });
 
-  it("keeps a real import that followed the sample", async () => {
+  it("takes only the sample items out of a document that holds real ones too", async () => {
+    // Such a document used to be kept whole, so its invented items could never be removed.
     const { pod, report } = await demoImport(githubAdapter);
     const writer = testPodWriter(pod, "github");
     const { url } = report.written[0] as { url: string };
     const slug = url.slice(ROOT.length);
     const before = await writer.read(slug);
     const dataset = new Store([...(before?.dataset ?? [])]);
+    const [invented] = [...splitSample(url, ROOT, dataset).items];
     attribute(dataset, `${url}#mine`);
-    await writer.write({
-      slug,
-      dataset,
-      category: "work-education",
-      forClass: "https://schema.org/SoftwareSourceCode",
-    });
-    expect((await removeSampleData(writer, [v1(url)])).kept).toEqual([url]);
-    expect(pod.get(url)).toBeDefined();
+    attribute(dataset, `${url}#both`, DEMO_CONNECTOR.iri, "https://a.example/me");
+    new Provenance(`${url}#mine`, dataset, DataFactory).derivedFrom.add("https://a.example/linked");
+    new PodThing("https://a.example/linked", dataset, DataFactory).name = "Mine";
+    await writer.write({ slug, dataset, category: "work-education", forClass: SOFTWARE });
+    expect(holdsSampleData(writer, url, pod.dataset(url))).toBe(true);
+    // Somebody may have edited the examples, so the first answer is a question.
+    const first = await removeSampleData(writer, [v1(url)]);
+    expect(first).toMatchObject({ removed: [], kept: [], changed: [{ url, mixed: true }] });
+    expect(pod.dataset(url).size).toBe(dataset.size);
+    expect((await removeSampleData(writer, first.changed)).removed).toEqual([url]);
+    const after = pod.dataset(url);
+    expect(after.match(DataFactory.namedNode(invented as string)).size).toBe(0);
+    expect(new Provenance(`${url}#mine`, after, DataFactory).name).toBe("Item");
+    expect(new Provenance(`${url}#both`, after, DataFactory).attributedTo.size).toBe(2);
+    expect(new PodThing("https://a.example/linked", after, DataFactory).name).toBe("Mine");
+    // Still attributed to in part, so its name is still needed.
+    expect(new Provenance(DEMO_CONNECTOR.iri, after, DataFactory).name).toBe(DEMO_CONNECTOR.label);
+    expect(new Provenance(url, after, DataFactory).generatedBy.size).toBeGreaterThan(0);
+    expect(holdsSampleData(writer, url, after)).toBe(false);
+    // Nothing invented is left, so there is nothing to change.
+    expect(await removeSampleData(writer, [v1(url)])).toMatchObject({ removed: [], kept: [url] });
   });
+});
+
+it("takes a document apart by who made each item, and what only sample items mention", () => {
+  const dataset = new Store();
+  const [mine, detail] = [DataFactory.blankNode("mine"), DataFactory.blankNode("detail")];
+  const link = (subject: string, object: Parameters<Store["addQuad"]>[2]) =>
+    dataset.addQuad(
+      DataFactory.namedNode(subject),
+      DataFactory.namedNode(`${SCHEMA}about`),
+      object,
+    );
+  attribute(dataset, ITEM, DEMO_CONNECTOR.iri);
+  attribute(dataset, `${FILE}#two`);
+  link(ITEM, detail);
+  link(ITEM, DataFactory.namedNode("https://a.example/shared"));
+  link(ITEM, DataFactory.namedNode(`${FILE}#two`));
+  link(`${FILE}#two`, DataFactory.namedNode("https://a.example/shared"));
+  link(`${FILE}#two`, mine);
+  for (const [node, text] of [
+    [detail, "Invented detail"],
+    [mine, "My detail"],
+    [DataFactory.namedNode("https://a.example/shared"), "Shared"],
+  ] as const)
+    dataset.addQuad(node, DataFactory.namedNode(`${SCHEMA}name`), DataFactory.literal(text));
+  // Neither the document itself nor a thing of another site is one of the items.
+  for (const one of [FILE, "https://a.example/shared"])
+    new Provenance(one, dataset, DataFactory).attributedTo.add(DEMO_CONNECTOR.iri);
+  const { items, sample, rest } = splitSample(FILE, ROOT, dataset);
+  expect([...items]).toEqual([ITEM]);
+  const words = (store: Store) =>
+    store
+      .getObjects(null, DataFactory.namedNode(`${SCHEMA}name`), null)
+      .map(({ value }) => value)
+      .sort();
+  expect(words(sample)).toEqual(["Invented detail", "Item"]);
+  expect(words(rest)).toEqual(["Item", "My detail", "Shared"]);
+  expect(sample.size + rest.size).toBe(dataset.size);
 });

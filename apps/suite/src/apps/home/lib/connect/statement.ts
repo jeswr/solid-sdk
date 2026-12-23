@@ -4,7 +4,7 @@
  * Money's own importer writes, through that importer. This module only turns a bank's file into
  * the plain statement Money reads, and splits a file that covers several accounts.
  */
-import { IntegrationSyncError } from "@jeswr/pod-connectors";
+import { type ImportFile, IntegrationSyncError } from "@jeswr/pod-connectors";
 import type { BankCsvFormat } from "@jeswr/pod-connectors/adapters/bank-statements";
 import { isKnownBankCsv, parseBankCsv } from "@jeswr/pod-connectors/bank-statements/csv";
 import {
@@ -14,6 +14,7 @@ import {
   type PlainCsvQuestions,
   readPlainCsv,
 } from "@jeswr/pod-connectors/bank-statements/plain-csv";
+import { fileText } from "@jeswr/pod-connectors/core/file-stream";
 import { minorUnits, parseMoney } from "@/apps/money/lib/budget/money";
 import { type AccountSummary, createAccount, listAccounts } from "@/apps/money/lib/data/accounts";
 import { loadCategories } from "@/apps/money/lib/data/categories";
@@ -113,13 +114,15 @@ function part(
 
 /** Read a chosen file; rejects with a sentence a person can act on. */
 export async function readStatement(
-  file: { readonly size: number; text(): Promise<string> },
+  file: ImportFile,
   csvFormat?: BankCsvFormat,
   answers?: StatementAnswers,
 ): Promise<Statement> {
   if (file.size > MAX_STATEMENT_BYTES)
     throw refuse("This statement is larger than 10 MB. Download a shorter date range.");
-  const text = await file.text();
+  // Banks still write windows-1252 and UTF-16; read as UTF-8 their names would lose every accent.
+  let text = "";
+  for await (const chunk of fileText(file, MAX_STATEMENT_BYTES)) text += chunk;
   const result = /<OFX[>\s]/i.test(text) ? readOfx(text) : readCsv(text, csvFormat, answers);
   if (!result.parts.length && !result.unanswered)
     throw refuse(
@@ -344,6 +347,56 @@ export interface StatementTarget {
         readonly name: string;
         readonly openingBalance: string;
       };
+}
+
+/**
+ * One part for everything of one file that goes to one account. Imported one by one, the second
+ * part would find the first already there, and a payment that looks like one in it would be lost.
+ */
+export function joinTargets(
+  placed: readonly { readonly file: number; readonly target: StatementTarget }[],
+): StatementTarget[] {
+  const groups = new Map<string, StatementTarget[]>();
+  for (const { file, target } of placed) {
+    const { account } = target;
+    const to = account.kind === "existing" ? account.id : account.key;
+    const key = JSON.stringify([file, account.kind, to]);
+    groups.set(key, [...(groups.get(key) ?? []), target]);
+  }
+  return [...groups.values()].map((targets) => {
+    const [first] = targets as [StatementTarget];
+    return targets.length > 1
+      ? { ...first, part: joinParts(targets.map(({ part }) => part)) }
+      : first;
+  });
+}
+/** Only a CSV has several parts, and each is our own text with one line for each row. */
+function joinParts(parts: readonly StatementPart[]): StatementPart {
+  const [first] = parts as [StatementPart];
+  const referenced = parts.some(({ references }) => references);
+  const lines = parts.flatMap(({ text, references }) =>
+    text
+      .trimEnd()
+      .split("\n")
+      .slice(1)
+      .map((line) => (referenced && !references ? `${line},""` : line)),
+  );
+  const byRow = (field: "references" | "earlierDays") =>
+    parts.some((part) => part[field]) && {
+      [field]: parts.flatMap((part) => part[field] ?? Array<undefined>(part.rows).fill(undefined)),
+    };
+  return {
+    ...first,
+    rows: parts.reduce((sum, { rows }) => sum + rows, 0),
+    from: parts.map(({ from }) => from).sort()[0] as string,
+    to: parts
+      .map(({ to }) => to)
+      .sort()
+      .at(-1) as string,
+    text: `Date,Description,Amount${referenced ? ",Reference" : ""}\n${lines.join("\n")}\n`,
+    ...byRow("references"),
+    ...byRow("earlierDays"),
+  };
 }
 
 /** Why a new account cannot be made yet, or undefined when it can. */

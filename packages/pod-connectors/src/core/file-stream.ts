@@ -3,10 +3,12 @@
 import { ChunkSlices } from "./chunk-slices.js";
 import { MAX_CSV_HEADER_CHARS, parseCsv, parseCsvRows } from "./csv.js";
 import { type ImportFile, MAX_FILE_BYTES } from "./file-import.js";
+import { ExportTextDecoder } from "./text-encoding.js";
 
 /**
- * Prefer File.stream(); text-only host implementations remain compatible. Pass a larger
- * `maxBytes` only for a scan that keeps no more than its own bounded records.
+ * A file's text, in the encoding it has (see `text-encoding.ts`). Prefer File.stream(); text-only
+ * host implementations remain compatible, and decode for themselves. Pass a larger `maxBytes`
+ * only for a scan that keeps no more than its own bounded records.
  */
 export async function* fileText(
   file: ImportFile,
@@ -19,7 +21,7 @@ export async function* fileText(
     return;
   }
   const reader = file.stream().getReader();
-  const decoder = new TextDecoder();
+  const decoder = new ExportTextDecoder();
   let bytes = 0;
   let ended = false;
   try {
@@ -31,9 +33,10 @@ export async function* fileText(
       }
       bytes += next.value.byteLength;
       if (bytes > maxBytes) throw sizeError(maxBytes);
-      yield decoder.decode(next.value, { stream: true });
+      const text = decoder.push(next.value);
+      if (text) yield text;
     }
-    const tail = decoder.decode();
+    const tail = decoder.finish();
     if (tail) yield tail;
   } finally {
     try {

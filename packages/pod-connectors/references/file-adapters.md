@@ -24,5 +24,6 @@ it is the only code that deletes imports for a person.
 - A shape whose columns another list could have carries a `guess` in `src/detect/shapes.ts`, with
   the service's own file name in `OWN_NAME` to settle it. Plain does not mean wrong: ask.
 - One reading per column. Never decide a date order or a decimal mark row by row; see
-  `bank-statements/plain-csv.ts`. Refuse a date that does not exist, never roll it over.
-- Say what was left out: `skip()` for rows, `members`, `unsure` and `unchecked` for files.
+  `bank-statements/plain-csv.ts`, and `core/date-order.ts` for a file import that cannot ask: whole
+  file, then stored records, then a documented default with a `warnings` entry. Refuse a date that does not exist, never roll it over.
+- Say what was left out: `skip()` for rows, `members`, `unsure`, `unread` and `unchecked` for files.

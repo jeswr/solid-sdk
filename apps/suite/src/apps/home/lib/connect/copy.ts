@@ -53,6 +53,7 @@ const lossDay = new Intl.DateTimeFormat("en-GB", {
 });
 /** The question before stored items are replaced. It names what would go, and how much. */
 export function replacementCopy(loss: ReplacementLoss, service: string) {
+  if (loss.sample) return sampleCopy(loss, service);
   const one = loss.items === 1;
   const items = `${loss.items.toLocaleString("en-GB")} ${one ? "item" : "items"}`;
   const rest = loss.items - loss.names.length;
@@ -78,6 +79,22 @@ export function replacementCopy(loss: ReplacementLoss, service: string) {
     ],
     keep: one ? "Keep it" : "Keep them",
     remove: `Remove ${items}`,
+  };
+}
+/** Examples that somebody may have edited, before the person's own data arrives beside them. */
+function sampleCopy({ names }: ReplacementLoss, service: string) {
+  const examples = names.map((name) => `“${name}”`);
+  return {
+    heading: "Remove the invented examples first?",
+    details: [
+      `Your pod has sample data for ${service} in it${
+        examples.length ? `, such as ${listCopy(examples)}` : ""
+      }. None of it is about you.`,
+      "If you changed any of the examples, your changes go with them.",
+      "If you keep them, they will be mixed in with your own data. You can still remove them afterwards.",
+    ],
+    keep: "Keep the examples",
+    remove: "Remove the examples",
   };
 }
 export function addedCopy(count: number, domain: string): string {

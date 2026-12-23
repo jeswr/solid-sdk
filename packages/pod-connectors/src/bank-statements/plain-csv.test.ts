@@ -283,6 +283,74 @@ describe("the columns of a bank CSV", () => {
   });
 });
 
+describe("whose account a column names", () => {
+  const accounts = (text: string) => read(text).rows.map(({ account }) => account);
+  it.each([
+    [
+      "DKB",
+      "Buchungstag;Wertstellung;Buchungstext;Auftraggeber / Begünstigter;Verwendungszweck;Kontonummer;BLZ;Betrag (EUR)\n13.01.2026;13.01.2026;Lastschrift;Stadtwerke;Strom;DE001;100;-1,00\n14.01.2026;14.01.2026;Lastschrift;Vermieter;Miete;DE002;200;-2,00\n",
+      ["Stadtwerke", "Vermieter"],
+    ],
+    [
+      "Sparkasse",
+      "Auftragskonto;Buchungstag;Valutadatum;Buchungstext;Verwendungszweck;Beguenstigter/Zahlungspflichtiger;Kontonummer;BLZ;Betrag;Waehrung;Info\nDE9;13.01.26;13.01.26;FOLGELASTSCHRIFT;Strom;Stadtwerke;DE001;100;-1,00;EUR;x\nDE9;14.01.26;14.01.26;FOLGELASTSCHRIFT;Miete;Vermieter;DE002;200;-2,00;EUR;x\n",
+      ["Stadtwerke", "Vermieter"],
+    ],
+    [
+      "N26",
+      "Date,Payee,Account number,Transaction type,Amount (EUR)\n2026-01-13,Power,DE001,Transfer,-1.00\n2026-01-14,Rent,DE002,Transfer,-2.00\n",
+      ["Power", "Rent"],
+    ],
+    [
+      "a list of IBANs",
+      "Date,Partner Name,Reference,IBAN,Amount\n2026-01-13,Power,A,DE001,-1.00\n2026-01-14,Rent,B,DE002,-2.00\n",
+      ["Power", "Rent"],
+    ],
+  ])("is not the payee's: %s is one account", (_name, text, descriptions) => {
+    // Every payee used to become an account of its own.
+    expect(accounts(text)).toEqual([undefined, undefined]);
+    expect(read(text).rows.map(({ description }) => description)).toEqual(descriptions);
+  });
+  it.each([
+    "Auftragskonto;Buchungstag;Kontonummer;Betrag",
+    "IBAN Auftragskonto;Buchungstag;Kontonummer;Betrag",
+    "Account number;Date;IBAN;Amount",
+  ])("is the person's own when the heading says so: %s", (header) => {
+    expect(accounts(`${header}\nA;13.01.2026;X;1,00\nB;13.01.2026;X;1,00\n`)).toEqual(["A", "B"]);
+  });
+  it("is the person's own beside a column for the other side's", () => {
+    const text =
+      "Datum,Naam / Omschrijving,Rekening,Tegenrekening,Af Bij,Bedrag (EUR)\n20260113,Thee,A,X,Af,1.00\n20260114,Loon,B,Y,Bij,2.00\n";
+    expect(accounts(text)).toEqual(["A", "B"]);
+    expect(read(text).rows.map(({ description }) => description)).toEqual(["Thee", "Loon"]);
+  });
+  it("reads the currency under either German spelling", () => {
+    for (const name of ["Währung", "Waehrung"])
+      expect(read(`Buchungstag;Betrag;${name}\n13.01.2026;1,00;CHF\n`).rows[0]?.currency).toBe(
+        "CHF",
+      );
+  });
+});
+
+describe("a CSV made to be slow", () => {
+  /** Far above what it takes, far below the minutes it used to take. */
+  const quick = (run: () => unknown) => {
+    const from = performance.now();
+    run();
+    expect(performance.now() - from).toBeLessThan(2_000);
+  };
+  it("is read in time that grows with its size only", () => {
+    const spaces = " ".repeat(60_000);
+    quick(() => isPlainCsv(`Date,a${spaces}b\n`));
+    quick(() => isPlainCsv(`Date,${"a ".repeat(30_000)}!\n`));
+    quick(() => isPlainCsv(`Date,${"a".repeat(60_000)}!\n`));
+    quick(() => expect(dates([`13/01/2026${spaces}x`]).skipped).toBe(1));
+    quick(() => expect(dates(["T, ".repeat(20_000)]).skipped).toBe(1));
+    quick(() => expect(amounts([`1${spaces}2x`]).skipped).toBe(1));
+    expect(isPlainCsv(`Date,  Amount${spaces}(GBP) \n`)).toBe(true);
+  });
+});
+
 describe("known bank layouts", () => {
   it("are told apart from every other CSV, near misses included", () => {
     for (const text of [REVOLUT, MONZO, STARLING]) expect(isKnownBankCsv(text)).toBe(true);

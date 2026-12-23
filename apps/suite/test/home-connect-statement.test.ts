@@ -2,6 +2,7 @@
 import { describe, expect, it } from "vitest";
 import {
   importStatementParts,
+  joinTargets,
   MAX_STATEMENT_BYTES,
   newAccountProblem,
   readStatement,
@@ -52,7 +53,7 @@ function client() {
     mode: "demo" as const,
   };
 }
-const file = (text: string) => new File([text], "statement");
+const file = (text: string | Uint8Array) => new File([text as BlobPart], "statement");
 const newAccount = (part: StatementPart, change: Partial<{ currency: string; key: string }> = {}) =>
   ({
     part,
@@ -148,10 +149,33 @@ describe("reading a bank statement", () => {
   it("refuses a file larger than Money keeps, without reading it", async () => {
     await expect(
       readStatement({
+        name: "statement.csv",
+        type: "text/csv",
         size: MAX_STATEMENT_BYTES + 1,
         text: () => Promise.reject(new Error("read")),
       }),
     ).rejects.toThrow("larger than 10 MB");
+  });
+  it("keeps the accents of a file that is not in UTF-8", async () => {
+    // These were read as UTF-8, so every accent was lost and "Währung" was not found.
+    const text =
+      "Datum;Verwendungszweck;Betrag;Währung\n13.01.2026;Café Müller;-3,20;EUR\n14.01.2026;Miete;-5,00;EUR\n";
+    const latin = Uint8Array.from(text, (char) => char.charCodeAt(0));
+    const wide = new Uint8Array(2 + text.length * 2);
+    const view = new DataView(wide.buffer);
+    view.setUint16(0, 0xfeff, true);
+    for (let at = 0; at < text.length; at++) view.setUint16(2 + at * 2, text.charCodeAt(at), true);
+    for (const bytes of [latin, wide]) {
+      const part = only((await readStatement(file(bytes))).parts);
+      expect(part.currency).toBe("EUR");
+      expect(part.text).toContain("Café Müller");
+    }
+    const bank = ofx(ofxAccount("current", "GBP")).replace("groceries", "café");
+    const encoded = Uint8Array.from(
+      bank.replace("DATA:OFXSGML", "DATA:OFXSGML\nENCODING:USASCII\nCHARSET:1252"),
+      (char) => char.charCodeAt(0),
+    );
+    expect(only((await readStatement(file(encoded))).parts).text).toContain("Synthetic café");
   });
 });
 
@@ -483,6 +507,21 @@ describe("transactions Money already has", () => {
     ]);
   });
 
+  it("never include an OFX payment that only shares a renumbered id", async () => {
+    // Date and amount near enough, but a different shop: this new payment used to be dropped.
+    const { money, counts } = await adding(
+      ofxRows(["20260304", "1", "Coffee"]),
+      ofxRows(["20260305", "1", "Bakery"]),
+      ids("2026-03-05,Florist,-2.50,1"),
+    );
+    expect(counts).toEqual([
+      [1, 0],
+      [1, 0],
+      [1, 0],
+    ]);
+    expect(await allTransactions(money)).toHaveLength(3);
+  });
+
   it("are recognised across CSV and OFX, and when a bank numbers its rows afresh", async () => {
     const { counts } = await adding(
       ids("2026-03-04,Coffee,-2.50,a"),
@@ -498,7 +537,8 @@ describe("transactions Money already has", () => {
       [1, 0],
       [1, 1],
       [1, 2],
-      [0, 1],
+      // Another name, so it may be another payment: adding it twice is easier to put right.
+      [1, 0],
     ]);
   });
 
@@ -646,5 +686,42 @@ describe("several statements for one new account", () => {
     const account = only(await listAccounts(money, TODAY));
     expect(account.asOf.slice(0, 10)).toBe("2026-01-09");
     expect(account.currentBalance).toBe("-6");
+  });
+});
+
+describe("parts of one file that go to the same account", () => {
+  const read = async (...rows: string[]) =>
+    only(
+      (await readStatement(file(`Date,Description,Amount,Transaction ID\n${rows.join("\n")}\n`)))
+        .parts,
+    );
+  it("are added together, so rows that look the same in both are all kept", async () => {
+    // One after the other, the second part's coffee would pass for the first one's.
+    const money = client();
+    const first = await read("2026-02-04,Coffee,-2.50,", "2026-02-05,Lunch,-9,");
+    const second = await read("2026-02-04,Coffee,-2.50,b", "2026-01-31,Rent,-700,c");
+    const [target, ...rest] = joinTargets(
+      [first, second].map((part) => ({ file: 0, target: newAccount(part) })),
+    );
+    expect(rest).toEqual([]);
+    expect(target?.part).toMatchObject({ rows: 4, from: "2026-01-31", to: "2026-02-05" });
+    const targets = [target as StatementTarget];
+    expect(await importStatementParts(money, targets, never, () => {})).toEqual({
+      added: 4,
+      already: 0,
+    });
+    expect(await importStatementParts(money, targets, never, () => {})).toEqual({
+      added: 0,
+      already: 4,
+    });
+  });
+  it("stay apart when the file or the account is another", async () => {
+    const part = await read("2026-02-04,Coffee,-2.50,a");
+    const placed = [
+      { file: 0, target: newAccount(part) },
+      { file: 1, target: newAccount(part) },
+      { file: 0, target: newAccount(part, { key: "second" }) },
+    ];
+    expect(joinTargets(placed)).toEqual(placed.map(({ target }) => target));
   });
 });

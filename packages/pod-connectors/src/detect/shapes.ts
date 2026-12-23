@@ -8,6 +8,7 @@ import { isPlainCsv } from "../bank-statements/plain-csv.js";
 import { bankDate, normaliseAmount } from "../bank-statements/values.js";
 import { isZipSignature } from "../core/archive-member.js";
 import { MAX_CSV_COLUMNS, parseCsvRows } from "../core/csv.js";
+import { decodeStart, markedEncoding } from "../core/text-encoding.js";
 import { parseWhatsappChat } from "../whatsapp/file-adapter.js";
 
 /** A suite app that imports this kind of file itself. */
@@ -57,9 +58,9 @@ export function recogniseBytes(bytes: Uint8Array, complete: boolean): Shape {
     return { app: "photos" };
   // The old binary Office container (.xls, .doc).
   if (bytes[0] === 0xd0 && bytes[1] === 0xcf && bytes[2] === 0x11) return { reason: "spreadsheet" };
-  if (bytes.subarray(0, 4096).includes(0)) return { reason: "unrecognised" };
-  const text = new TextDecoder().decode(bytes, { stream: !complete });
-  return recogniseText(text.replace(/^\uFEFF/, ""), complete);
+  if (!markedEncoding(bytes) && bytes.subarray(0, 4096).includes(0))
+    return { reason: "unrecognised" };
+  return recogniseText(decodeStart(bytes, complete), complete);
 }
 
 const WHATSAPP_TIME = /^[\u200e\u200f]?\[?\d{1,2}[/.]\d{1,2}[/.]\d{2,4},? +\d{1,2}:\d{2}/;

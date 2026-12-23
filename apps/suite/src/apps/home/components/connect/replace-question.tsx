@@ -19,6 +19,16 @@ export function ReplaceQuestion({
   onCancel: () => void;
 }) {
   const { heading, details, keep, remove } = replacementCopy(loss, service);
+  // The suggested answer comes first: keep one's own data, but not invented examples.
+  const answers: readonly (readonly [ReplacementChoice, string])[] = loss.sample
+    ? [
+        ["replace", remove],
+        ["keep", keep],
+      ]
+    : [
+        ["keep", keep],
+        ["replace", remove],
+      ];
   return (
     <div className="hm-connect-result">
       <h2 ref={headingRef} tabIndex={-1}>
@@ -28,16 +38,16 @@ export function ReplaceQuestion({
         <p key={line}>{line}</p>
       ))}
       <div className="hm-connect-actions">
-        <button type="button" className="hm-connect-button" onClick={() => onAnswer("keep")}>
-          {keep}
-        </button>
-        <button
-          type="button"
-          className="hm-connect-button hm-connect-secondary"
-          onClick={() => onAnswer("replace")}
-        >
-          {remove}
-        </button>
+        {answers.map(([choice, label], index) => (
+          <button
+            key={choice}
+            type="button"
+            className={index ? "hm-connect-button hm-connect-secondary" : "hm-connect-button"}
+            onClick={() => onAnswer(choice)}
+          >
+            {label}
+          </button>
+        ))}
         <button type="button" className="hm-connect-button hm-connect-quiet" onClick={onCancel}>
           Cancel
         </button>

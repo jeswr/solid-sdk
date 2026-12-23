@@ -1,7 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 /**
- * What a stored document already holds, asked before a run changes it: is it only sample data,
- * and which records would a replacement drop?
+ * What a stored document already holds, asked before a run changes it: is it sample data, whole or
+ * in part, and which records would a replacement drop?
  */
 import { DEMO_CONNECTOR } from "@jeswr/suite-vocab";
 import type { DatasetCore, Quad } from "@rdfjs/types";
@@ -26,12 +26,19 @@ const MAX_NAMES = 3;
  */
 export interface ReplacementLoss {
   readonly url: string;
-  readonly category: string;
+  /**
+   * Set when the document holds nothing but sample data, in a version the host does not know, so
+   * a person may have edited it. `"replace"` starts from an empty document; `"keep"` leaves the
+   * examples beside the real records. The answer settles every such document of the run.
+   */
+  readonly sample?: true;
+  /** Absent for sample data: it is asked about before the new document exists. */
+  readonly category?: string;
   /** How many records would go. */
   readonly items: number;
   /** How many records of the same kind are stored now. */
   readonly stored: number;
-  /** How many records of the same kind the new copy holds. */
+  /** How many records of the same kind the new copy holds; 0 for sample data. */
   readonly incoming: number;
   /** A few of the names, in stored order; empty when the records have none. */
   readonly names: readonly string[];
@@ -66,6 +73,75 @@ export function solelySample(url: string, root: string, dataset: DatasetCore): b
     if (attributedTo.size !== 1 || !attributedTo.has(DEMO_CONNECTOR.iri)) return false;
   }
   return true;
+}
+
+/** A stored document taken apart: what belongs to sample data alone, and everything else. */
+export interface SampleSplit {
+  /** Items attributed to {@link DEMO_CONNECTOR} and to nobody else. */
+  readonly items: ReadonlySet<string>;
+  /** Statements about those items and about things that nothing else mentions. */
+  readonly sample: Store;
+  /** What is left without them. Empty when the document was only ever a sample. */
+  readonly rest: Store;
+}
+
+export function splitSample(url: string, root: string, dataset: DatasetCore): SampleSplit {
+  const items = new Set<string>();
+  for (const { subject, object } of dataset) {
+    if (object.value !== DEMO_CONNECTOR.iri || items.has(subject.value)) continue;
+    if (subject.value === url || !subject.value.startsWith(root)) continue;
+    const { attributedTo } = new Provenance(subject.value, dataset, DataFactory);
+    if (attributedTo.size === 1 && attributedTo.has(DEMO_CONNECTOR.iri)) items.add(subject.value);
+  }
+  if (!items.size) return { items, sample: copyDataset(), rest: copyDataset(dataset) };
+  const nameOf = ({ termType, value }: { termType: string; value: string }) =>
+    termType === "BlankNode" ? `_:${value}` : value;
+  const links = new Map<string, Set<string>>();
+  for (const { subject } of dataset) links.set(nameOf(subject), new Set());
+  for (const { subject, object } of dataset) {
+    const next = nameOf(object);
+    // An item answers for itself, so what it links to never decides about another item.
+    if (object.termType === "Literal" || next === url || next.startsWith(root)) continue;
+    if (links.has(next)) links.get(nameOf(subject))?.add(next);
+  }
+  const reach = (from: Iterable<string>) => {
+    const seen = new Set(from);
+    for (const subject of seen) links.get(subject)?.forEach((next) => void seen.add(next));
+    return seen;
+  };
+  const invented = reach(items);
+  const real = reach([...links.keys()].filter((one) => one !== url && !invented.has(one)));
+  const whole = solelySample(url, root, dataset);
+  const sample = copyDataset();
+  const rest = copyDataset();
+  for (const quad of dataset) {
+    const subject = nameOf(quad.subject);
+    if (subject === url) {
+      if (!whole) rest.add(quad);
+    } else if (whole || (invented.has(subject) && !real.has(subject))) sample.add(quad);
+    else rest.add(quad);
+  }
+  return { items, sample, rest };
+}
+
+/** The question before a real import touches a document that only holds sample data. */
+export function sampleQuestion(
+  url: string,
+  dataset: DatasetCore,
+  items: ReadonlySet<string>,
+): ReplacementLoss {
+  const names = new Set<string>();
+  for (const { subject, predicate, object } of dataset)
+    if (names.size < MAX_NAMES && items.has(subject.value) && NAMES.includes(predicate.value))
+      names.add(object.value);
+  return {
+    url,
+    sample: true,
+    items: items.size,
+    stored: items.size,
+    incoming: 0,
+    names: [...names],
+  };
 }
 
 /**

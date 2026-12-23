@@ -12,9 +12,10 @@
  */
 import { utcDate } from "../core/calendar-date.js";
 import { MAX_CSV_COLUMNS, parseCsvRows } from "../core/csv.js";
+import type { DateOrder } from "../core/date-order.js";
 import { currencyCode } from "./values.js";
 
-export type DateOrder = "day-first" | "month-first";
+export type { DateOrder } from "../core/date-order.js";
 export type DecimalMark = "." | ",";
 export interface PlainCsvAnswers {
   readonly dateOrder?: DateOrder | undefined;
@@ -88,22 +89,37 @@ const NAMES = {
     /^(?:dr ?\/ ?cr|cr ?\/ ?dr|debit ?\/ ?credit|credit ?\/ ?debit|credit debit indicator|af bij|soll\/haben)$/,
     /^(?:type|transaction type)$/,
   ],
-  currency: [/^(?:currency|ccy|currency code|wahrung|devise|divisa|moneda|valuta|munt)$/],
+  currency: [/^(?:currency|ccy|currency code|wahrung|waehrung|devise|divisa|moneda|valuta|munt)$/],
   reference: [/^(?:transaction id|unique id|fitid)$/],
+  // The person's own account. `IBAN` and `Kontonummer` are left out: in German downloads they are
+  // the other side's, and every payee would become an account.
   account: [
-    /^(?:account number|account no\.?|account id|iban|account|kontonummer|numero de compte|rekening)$/,
+    /^(?:iban )?(?:auftragskonto|auftraggeberkonto)$/,
+    /^(?:own |your )?account(?: (?:number|no\.?|id|iban))?$|^(?:numero de compte|rekening)$/,
   ],
   description: [
     /^(?:transaction )?description$/,
-    /^(?:narrative|details|transaction details|payee|merchant|merchant name|counter ?party|name|particulars|memo|transaction)$/,
+    /^(?:narrative|details|transaction details|payee|merchant|merchant name|counter ?party|partner name|name|particulars|memo|transaction)$/,
+    /^(?:naam ?\/ ?omschrijving|beguenstigter ?\/ ?zahlungspflichtiger|auftraggeber ?\/ ?(?:begunstigter|beguenstigter)|name zahlungsbeteiligter)$/,
     /^(?:verwendungszweck|beschreibung|buchungstext|empfanger|libelle|concepto|descripcion|descrizione|causale|omschrijving|naam|descricao|historico|reference|notes?)$/,
   ],
 } satisfies Record<string, readonly RegExp[]>;
 type Column = keyof typeof NAMES;
 
-/** `Amount (GBP)`, `Betrag EUR` and `Paid out (£)` name the currency too. */
+/** Who a payment was to or from. An account named straight after it is theirs. */
+const OTHER_SIDE =
+  /^(?:payee|payer|merchant|merchant name|counter ?party|counter ?party name|partner name|name|naam|naam ?\/ ?omschrijving|beneficiary|recipient)$/;
+/** A column that is plainly the other side's account, so that a plain "account" is one's own. */
+const OTHER_ACCOUNT =
+  /^(?:tegenrekening(?: iban\/bban)?|(?:counter ?party|partner|payee|beneficiary) (?:account|iban)(?: number)?)$/;
+
+/** Longer cells are not column names or dates; nothing here has to work through them. */
+const MAX_LABEL_CHARS = 128;
+const oneLine = (cell: string) => cell.replace(/\s+/g, " ").trim();
+
+/** `Amount (GBP)`, `Betrag EUR` and `Paid out (£)` name the currency too. Takes one line. */
 function headerCurrency(header: string): { name: string; currency?: string } {
-  const match = /^(.+?)\s*[([]?\s*([A-Za-z]{3}|£|€)\s*[)\]]?$/.exec(header.trim());
+  const match = /^(.+?) ?[([]? ?([A-Za-z]{3}|£|€) ?[)\]]?$/.exec(header);
   const mark = match?.[2] ?? "";
   const currency = SYMBOLS[mark] ?? (/^[A-Z]{3}$/.test(mark) ? currencyCode(mark) : undefined);
   return currency && match?.[1] ? { name: match[1], currency } : { name: header };
@@ -119,9 +135,11 @@ interface Layout {
 
 /** The columns a header row names, or undefined when it is not one for transactions. */
 function layoutOf(cells: readonly string[]): Layout | undefined {
-  const headers = cells.map((cell) => {
-    const { name, currency } = headerCurrency(cell);
-    return { full: plain(cell), name: plain(name), currency };
+  const headers = cells.map((cell): { full: string; name: string; currency?: string } => {
+    const label = oneLine(cell);
+    if (label.length > MAX_LABEL_CHARS) return { full: "", name: "" };
+    const { name, currency } = headerCurrency(label);
+    return { full: plain(label), name: plain(name), ...(currency && { currency }) };
   });
   const find = (column: Column) => {
     for (const pattern of NAMES[column]) {
@@ -137,6 +155,12 @@ function layoutOf(cells: readonly string[]): Layout | undefined {
     const at = find(column);
     if (at !== undefined) columns[column] = at;
   }
+  if (
+    columns.account !== undefined &&
+    OTHER_SIDE.test(headers[columns.account - 1]?.full ?? "") &&
+    !headers.some(({ full }) => OTHER_ACCOUNT.test(full))
+  )
+    delete columns.account;
   const money = [columns.amount, columns.debit, columns.credit].filter((at) => at !== undefined);
   if (columns.date === undefined || !money.length) return undefined;
   const currency = money.map((at) => headers[at]?.currency).find(Boolean);
@@ -205,7 +229,9 @@ type DateCell =
 
 /** The day a cell names, or its two numbers when their order is not known. */
 function dateCell(raw: string): DateCell {
-  const text = raw.trim().replace(CLOCK, "").trim();
+  const line = oneLine(raw);
+  if (line.length > MAX_LABEL_CHARS) return { fixed: undefined };
+  const text = line.replace(CLOCK, "").trim();
   const iso = /^(\d{4})([-/.]?)(\d{2})\2(\d{2})$/.exec(text);
   if (iso) return { fixed: day(Number(iso[1]), Number(iso[3]), Number(iso[4])) };
   const numeric = /^(\d{1,2})([-/. ])(\d{1,2})\2(\d{4}|\d{2})$/.exec(text);

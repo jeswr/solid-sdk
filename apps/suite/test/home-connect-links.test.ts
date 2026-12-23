@@ -17,6 +17,7 @@ import {
   isConnected,
 } from "../src/apps/home/lib/connect/connection-state";
 import { replacementCopy } from "../src/apps/home/lib/connect/copy";
+import { isDemoImport } from "../src/apps/home/lib/connect/demo";
 import { openBookmarks } from "../src/apps/home/lib/connect/open-bookmarks";
 import { setPendingFile, takePendingFile } from "../src/apps/home/lib/connect/pending-file";
 import { importSavedLinks } from "../src/apps/home/lib/connect/saved-links";
@@ -269,6 +270,27 @@ describe("what counts as connected", () => {
   });
 });
 
+describe("sample data that stays beside the person's own", () => {
+  const url = "https://pod.example/a";
+  const at = "2026-12-01T00:00:00.000Z";
+  const begin = (current: ConnectorConnection | undefined, mode: ConnectorConnection["mode"]) =>
+    connectionReducer(current, { type: "start", at, mode });
+  it("can still be removed afterwards, and never counts as unedited", () => {
+    let state = connectionReducer(begin(undefined, "demo"), { type: "written", url, etag: '"1"' });
+    // A real import used to take the file off this list, so its examples could not go again.
+    state = connectionReducer(begin(state, "file"), {
+      type: "written",
+      url,
+      etag: '"2"',
+      sample: true,
+    });
+    expect(state).toMatchObject({ resourceUrls: [url], demoResourceUrls: [url], demoVersions: {} });
+    expect(isDemoImport(url, { netflix: state })).toBe(false);
+    state = connectionReducer(state, { type: "sample-removed", urls: [url] });
+    expect(state).toMatchObject({ resourceUrls: [url], demoResourceUrls: [] });
+  });
+});
+
 describe("the question before stored items are replaced", () => {
   const loss = { url: "https://pod.example/a.ttl", category: "media", stored: 9, incoming: 2 };
   const day = (value: string) => new Date(`${value}T12:00:00Z`);
@@ -294,6 +316,15 @@ describe("the question before stored items are replaced", () => {
       keep: "Keep them",
       remove: "Remove 1,204 items",
     });
+  });
+  it("suggests removing invented examples that may have been edited", () => {
+    const question = replacementCopy({ ...loss, sample: true, items: 2, names: ["One"] }, "Steam");
+    expect(question.heading).toBe("Remove the invented examples first?");
+    expect(question.details[0]).toBe(
+      "Your pod has sample data for Steam in it, such as “One”. None of it is about you.",
+    );
+    expect(question.details.join()).toContain("your changes go with them");
+    expect([question.keep, question.remove]).toEqual(["Keep the examples", "Remove the examples"]);
   });
   it("reads well for one item, one day and no names", () => {
     const details = (more: Partial<ReplacementLoss>) =>

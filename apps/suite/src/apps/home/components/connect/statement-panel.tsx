@@ -313,7 +313,11 @@ export function StatementPanel({
         flushSync(() => setShown(true));
         if (disabled) return;
         if (unanswered || placed.some(problemWith)) return focusFirstProblem(event.currentTarget);
-        if (placed.length) onAdd(placed.map(targetFor), skipped);
+        if (placed.length)
+          onAdd(
+            lib.joinTargets(placed.map((one) => ({ file: one.file, target: targetFor(one) }))),
+            skipped,
+          );
       }}
     >
       {title}
@@ -358,12 +362,11 @@ export function StatementPanel({
             .slice(0, index)
             .filter(
               (other) =>
-                other.file !== one.file &&
-                (choiceOf(one).account === SAME + other.id ||
-                  (ownerOf(other) === other &&
-                    (!one.part.currency ||
-                      !other.part.currency ||
-                      one.part.currency === other.part.currency))),
+                choiceOf(one).account === SAME + other.id ||
+                (ownerOf(other) === other &&
+                  (!one.part.currency ||
+                    !other.part.currency ||
+                    one.part.currency === other.part.currency)),
             )
             .map((other) => ({ value: SAME + other.id, label: `Same as ${labelOf(other)}` }))}
           held={heldCopy(one.holder, choiceOf(one).account, accounts)}
@@ -548,7 +551,7 @@ function PartFields({
   label: string | undefined;
   choice: PartChoice;
   accounts: readonly StatementAccount[];
-  /** Earlier files of the same download that this one can go with. */
+  /** Earlier parts of the same download that this one can go with. */
   sharing: readonly { readonly value: string; readonly label: string }[];
   held: string | undefined;
   currency: string;

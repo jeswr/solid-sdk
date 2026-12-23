@@ -13,7 +13,11 @@
 import { isConversationsFile } from "../chatgpt/file-adapter.js";
 import { archiveFiles, baseName, leadingBytes, leadingEntryBytes } from "../core/archive-member.js";
 import type { ImportFile } from "../core/file-import.js";
-import { InflationBudget, type ZipEntry } from "../google-takeout/zip-reader.js";
+import {
+  InflationBudget,
+  TotalInflatedLimit,
+  type ZipEntry,
+} from "../google-takeout/zip-reader.js";
 import { isOtherRedditFile, isRedditExportFile } from "../reddit/file-adapter.js";
 import { isSpotifyHistoryFile } from "../spotify/file-adapter.js";
 import { isActivitiesCsv } from "../strava/file-adapter.js";
@@ -33,6 +37,12 @@ export const MAX_SNIFFED_ENTRIES = 24;
 /** Inflated bytes across every look inside one archive. */
 export const MAX_SNIFFED_BYTES = 16 * 1024 * 1024;
 
+/** A file in a dropped ZIP that could have been read, had it not been damaged or locked. */
+export interface UnreadFile {
+  readonly name: string;
+  readonly reason: "damaged" | "locked";
+}
+
 export interface ExportMatch {
   /** The file adapter that reads it (`fileAdapterById`). */
   readonly adapterId: string;
@@ -47,6 +57,8 @@ export interface ExportMatch {
   readonly unsure?: readonly string[];
   /** Files in the ZIP that were not looked at, because there are too many. */
   readonly unchecked?: number;
+  /** Files in the ZIP that cannot be opened. Nothing in them is added: name them. */
+  readonly unread?: readonly UnreadFile[];
   /** Only the columns fit, and another list could have them: ask before importing. */
   readonly guess?: Guess;
   /** Bank statements only: a layout the contents imply but the parser needs to be told. */
@@ -131,16 +143,24 @@ async function detectArchive(file: ImportFile, signal?: AbortSignal): Promise<Ex
   if (usable.some(({ name }) => name === "[Content_Types].xml"))
     return { kind: "unknown", reason: "spreadsheet" };
 
+  // Pictures and the like are never added from here, so only files that could be are named.
+  const unread: UnreadFile[] = entries
+    .filter(({ name, invalid }) => invalid && (READABLE.test(name) || ACTIVITY.test(name)))
+    .map(({ name, invalid }) => ({
+      name,
+      reason: invalid === "encrypted-entry" ? "locked" : "damaged",
+    }));
   const look = createLook(file, signal);
   for (const [adapterId, owns] of WHOLE_ARCHIVES) {
     const own = usable.find(({ name }) => owns(name));
     if (!own) continue;
     // Folder names settle Takeout and Garmin; a bare file name needs its contents to agree.
+    const match = { adapterId, ...(unread.length && { unread }) };
     if (adapterId === "google-takeout" || adapterId === "garmin")
-      return { kind: "recognised", match: { adapterId } };
+      return { kind: "recognised", match };
     const shape = await look(own);
-    if (shape && "adapterId" in shape && shape.adapterId === adapterId)
-      return { kind: "recognised", match: { adapterId } };
+    if (typeof shape === "object" && "adapterId" in shape && shape.adapterId === adapterId)
+      return { kind: "recognised", match };
   }
 
   const readable = usable.filter(({ name }) => READABLE.test(name));
@@ -154,17 +174,19 @@ async function detectArchive(file: ImportFile, signal?: AbortSignal): Promise<Ex
     .slice(0, MAX_SNIFFED_ENTRIES);
   const found = new Map<string, { name: string; shape: Extract<Shape, { adapterId: string }> }[]>();
   let elsewhere: OtherApp | undefined;
+  let unchecked = readable.length - candidates.length;
   for (const entry of candidates) {
     const { name } = entry;
     const seen = await look(entry);
-    if (!seen || "zip" in seen) continue;
+    if (seen === "unchecked") unchecked++;
+    if (seen === "damaged") unread.push({ name, reason: "damaged" });
+    if (typeof seen === "string" || "zip" in seen) continue;
     const shape = settle(seen, name);
     if ("app" in shape) elsewhere ??= shape.app;
     // A route inside a ZIP is read with the others, from the whole archive.
     else if ("adapterId" in shape && shape.adapterId !== "activity-files")
       found.set(shape.adapterId, [...(found.get(shape.adapterId) ?? []), { name, shape }]);
   }
-  const unchecked = readable.length - candidates.length;
   const matches = new Map<string, ExportMatch>();
   for (const [adapterId, files] of found) {
     const certain = files.filter(({ shape }) => !shape.guess);
@@ -177,10 +199,14 @@ async function detectArchive(file: ImportFile, signal?: AbortSignal): Promise<Ex
       ...(chosen.length > 1 && { members: chosen.map(({ name }) => name) }),
       ...(unsure.length && { unsure }),
       ...(unchecked && { unchecked }),
+      ...(unread.length && { unread }),
     });
   }
   if (usable.some(({ name }) => ACTIVITY.test(baseName(name))))
-    matches.set("activity-files", { adapterId: "activity-files" });
+    matches.set("activity-files", {
+      adapterId: "activity-files",
+      ...(unread.length && { unread }),
+    });
 
   const [first, ...others] = matches.values();
   if (first)
@@ -188,6 +214,14 @@ async function detectArchive(file: ImportFile, signal?: AbortSignal): Promise<Ex
       ? { kind: "choose", matches: [first, ...others] }
       : { kind: "recognised", match: first };
   if (elsewhere) return { kind: "elsewhere", app: elsewhere };
+  // What the person came for may be in the file that will not open.
+  if (unread.length)
+    return {
+      kind: "unknown",
+      reason: unread.some(({ reason }) => reason === "locked")
+        ? "archive-locked"
+        : "archive-damaged",
+    };
   if (usable.every(({ name }) => /\.(?:jpe?g|png|heic|avif|webp|gif)$/i.test(name)))
     return { kind: "elsewhere", app: "photos" };
   return { kind: "unknown", reason: "archive-unrecognised" };
@@ -197,17 +231,17 @@ async function detectArchive(file: ImportFile, signal?: AbortSignal): Promise<Ex
 function createLook(file: ImportFile, signal?: AbortSignal) {
   const budget = new InflationBudget(MAX_SNIFFED_BYTES);
   let looks = 0;
-  return async (entry: ZipEntry): Promise<Shape | undefined> => {
-    if (looks++ >= MAX_SNIFFED_ENTRIES) return undefined;
+  return async (entry: ZipEntry): Promise<Shape | "damaged" | "unchecked"> => {
+    if (looks++ >= MAX_SNIFFED_ENTRIES) return "unchecked";
     signal?.throwIfAborted();
     try {
       const bytes = await leadingEntryBytes(file, entry, SNIFF_BYTES, budget);
       signal?.throwIfAborted();
       return recogniseBytes(bytes, bytes.length >= entry.size);
-    } catch {
-      // Damaged data, or a budget spent on bombs: this entry tells us nothing.
+    } catch (error) {
       signal?.throwIfAborted();
-      return undefined;
+      // A budget spent on bombs says nothing about this entry.
+      return error instanceof TotalInflatedLimit ? "unchecked" : "damaged";
     }
   };
 }

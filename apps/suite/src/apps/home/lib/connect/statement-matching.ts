@@ -33,12 +33,10 @@ interface Known {
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const day = (value: string) => Date.parse(`${value.slice(0, 10)}T00:00:00Z`) / DAY_MS;
+const words = (description: string) =>
+  description.normalize("NFKC").trim().replace(/\s+/g, " ").toLowerCase();
 const alike = (date: string, amount: string, description: string) =>
-  JSON.stringify([
-    date.slice(0, 10),
-    parseAmount(amount),
-    description.normalize("NFKC").trim().replace(/\s+/g, " ").toLowerCase(),
-  ]);
+  JSON.stringify([date.slice(0, 10), parseAmount(amount), words(description)]);
 
 /** For each row of a file, whether the account already has it. */
 export async function alreadyStored(
@@ -75,6 +73,10 @@ export async function alreadyStored(
   for (const [index, one] of incoming.entries()) {
     const id = idOf(one);
     if (!id) continue;
+    // Some banks number OFX rows afresh in every download, so there an id can come back for
+    // another payment of the same amount in the same days. It has to look the same as well.
+    const renumbers = (known: Known) =>
+      format === "ofx" || !!known.stored.derivedFrom?.endsWith(".ofx");
     take(
       index,
       byReference
@@ -83,6 +85,7 @@ export async function alreadyStored(
           (known) =>
             left.has(known) &&
             parseAmount(known.stored.amount) === parseAmount(one.row.amount) &&
+            (!renumbers(known) || words(known.stored.description) === words(one.row.description)) &&
             Math.abs(day(known.stored.postingTime) - day(one.row.date)) <= SAME_PAYMENT_DAYS,
         ),
     );

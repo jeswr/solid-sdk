@@ -26,7 +26,12 @@ export {
   createSessionPrivateDestinationVerifier,
 } from "./core/private-destination.js";
 /** Remove what a demo run wrote, and nothing else. */
-export { removeSampleData, type SampleDocument, type SampleRemoval } from "./core/sample-data.js";
+export {
+  holdsSampleData,
+  removeSampleData,
+  type SampleDocument,
+  type SampleRemoval,
+} from "./core/sample-data.js";
 export * from "./core/scheduler.js";
 export * from "./core/state.js";
 export * from "./core/state-store.js";

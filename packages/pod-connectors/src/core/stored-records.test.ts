@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+import { DEMO_CONNECTOR } from "@jeswr/suite-vocab";
 import { DataFactory, Store } from "n3";
 import { describe, expect, it, vi } from "vitest";
 import type { FileImportContext } from "./file-import.js";
@@ -235,9 +236,7 @@ describe("a real import over sample data", () => {
   async function sampled() {
     const pod = await createStorageMemoryPod();
     const dataset = build([{ id: "s", name: "Sample" }]);
-    new Provenance(`${FILE}#s`, dataset, DataFactory).attributedTo.add(
-      (await import("@jeswr/suite-vocab")).DEMO_CONNECTOR.iri,
-    );
+    new Provenance(`${FILE}#s`, dataset, DataFactory).attributedTo.add(DEMO_CONNECTOR.iri);
     const writer = testPodWriter(pod, "netflix");
     await writer.write({ ...doc([]), dataset });
     return { pod, etag: (await writer.read(SLUG))?.etag };
@@ -252,13 +251,89 @@ describe("a real import over sample data", () => {
     expect(onReplace).not.toHaveBeenCalled();
     expect(ids(pod)).toEqual(["z"]);
   });
-  it("keeps one that a person changed", async () => {
+  const merge = (ctx: FileImportContext) =>
+    ctx.write(doc([{ id: "z", name: "Mine" }], { writeMode: "merge" }));
+  it("asks before it mixes with a version the host does not know", async () => {
+    // A merge used to put real records among invented ones without a word.
     const { pod } = await sampled();
-    await run(pod, (ctx) => ctx.write(doc([{ id: "z" }], { writeMode: "merge" })), {
-      onReplace: vi.fn(),
-      isUntouchedSample: () => false,
+    const before = pod.get(FILE);
+    const onReplace = vi.fn(async (_loss: ReplacementLoss) => {
+      expect(pod.get(FILE)).toBe(before);
+      return "replace" as const;
     });
-    expect(ids(pod)).toContain("s");
+    await run(pod, merge, { onReplace, isUntouchedSample: () => false });
+    expect(onReplace).toHaveBeenCalledExactlyOnceWith({
+      url: FILE,
+      sample: true,
+      items: 1,
+      stored: 1,
+      incoming: 0,
+      names: ["Sample"],
+    });
+    expect(ids(pod)).toEqual(["z"]);
+  });
+  it("never drops the examples when the person keeps or cancels", async () => {
+    // Somebody may have edited one: only they can say that it goes.
+    for (const step of [merge, (ctx: FileImportContext) => ctx.write(doc([{ id: "z" }]))]) {
+      const { pod } = await sampled();
+      const before = pod.get(FILE);
+      await expect(
+        run(pod, step, { onReplace: () => Promise.reject(new Error("stopped")) }),
+      ).rejects.toThrow("stopped");
+      expect(pod.get(FILE)).toBe(before);
+      await run(pod, step, { onReplace: async () => "keep" });
+      expect(ids(pod)).toEqual(expect.arrayContaining(["s", "z"]));
+    }
+  });
+  it("asks once in a run, and then not about a document that is mixed already", async () => {
+    const { pod } = await sampled();
+    const other = `${ROOT}fitness/two.ttl`;
+    const dataset = build([{ id: "t", name: "Second sample" }], other);
+    new Provenance(`${other}#t`, dataset, DataFactory).attributedTo.add(DEMO_CONNECTOR.iri);
+    await testPodWriter(pod, "netflix").write({ ...doc([]), slug: "fitness/two.ttl", dataset });
+    const onReplace = vi.fn(async () => "keep" as const);
+    const both = async (ctx: FileImportContext) => {
+      await Promise.all([ctx.read(SLUG), ctx.read("fitness/two.ttl")]);
+      await merge(ctx);
+      await ctx.write({
+        ...doc([]),
+        slug: "fitness/two.ttl",
+        dataset: build([{ id: "y" }], other),
+      });
+    };
+    await run(pod, both, { onReplace });
+    expect(onReplace).toHaveBeenCalledOnce();
+    expect(ids(pod, other)).toContain("t");
+    onReplace.mockClear();
+    await run(pod, both, { onReplace });
+    expect(onReplace).not.toHaveBeenCalled();
+  });
+  it("does not count examples among the records that would go, nor lend their details", async () => {
+    // The person used to be asked to keep invented records as if they were their own.
+    const { pod } = await sampled();
+    await run(pod, merge, { onReplace: async () => "keep" });
+    const onReplace = vi.fn(async (_loss: ReplacementLoss) => "replace" as const);
+    await run(pod, (ctx) => ctx.write(doc([{ id: "new" }])), { onReplace });
+    expect(onReplace).toHaveBeenCalledOnce();
+    expect(onReplace.mock.calls[0]?.[0]).toMatchObject({ items: 1, stored: 1, names: ["Mine"] });
+    expect(ids(pod)).toEqual(expect.arrayContaining(["new", "s"]));
+    // A real record with an example's id takes over from it, whole.
+    await run(pod, (ctx) => ctx.write(doc([{ id: "s" }])), { onReplace });
+    const real = new ExerciseAction(`${FILE}#s`, pod.dataset(FILE), DataFactory);
+    expect(real.name).toBeUndefined();
+    expect(new Provenance(`${FILE}#s`, pod.dataset(FILE), DataFactory).attributedTo.size).toBe(0);
+  });
+  it("keeps examples in a list that the source works out afresh", async () => {
+    const { pod } = await sampled();
+    await run(pod, (ctx) => ctx.write(doc([{ id: "z" }], { recomputed: true })), {
+      onReplace: async () => "keep",
+    });
+    expect(ids(pod)).toEqual(expect.arrayContaining(["s", "z"]));
+  });
+  it("mixes as before for a host that did not ask to be asked", async () => {
+    const { pod } = await sampled();
+    await run(pod, merge);
+    expect(ids(pod)).toEqual(expect.arrayContaining(["s", "z"]));
   });
   it("does not take the host's word for it when the document holds anything else", async () => {
     const pod = await seeded();

@@ -18,6 +18,7 @@ import { openArchiveMember } from "../core/archive-member.js";
 import type { ImportFile } from "../core/file-import.js";
 import { fileImport, memoryFile, streamedBytesFile } from "../core/testing.js";
 import { FILE_ADAPTERS, fileAdapterById } from "../file-adapters.js";
+import { InflationBudget, TotalInflatedLimit } from "../google-takeout/zip-reader.js";
 import {
   detectExport,
   type ExportDetection,
@@ -268,6 +269,93 @@ describe("recognising a dropped export", () => {
   });
 });
 
+describe("files in a ZIP that cannot be opened", () => {
+  const bytesAt = (zip: Uint8Array) => new DataView(zip.buffer, zip.byteOffset);
+  /** Break one member: its directory entry says that it is encrypted, or its local name differs. */
+  function spoil(files: Record<string, string>, name: string, how: "locked" | "damaged") {
+    const zip = zipOf(files);
+    const view = bytesAt(zip);
+    let at = view.getUint32(zip.length - 6, true);
+    while (new TextDecoder().decode(zip.subarray(at + 46, at + 46 + name.length)) !== name)
+      at += 46 + view.getUint16(at + 28, true);
+    const local = view.getUint32(at + 42, true);
+    if (how === "damaged") zip[local + 30] = 0x7a;
+    else for (const flags of [local + 6, at + 8]) view.setUint16(flags, 1, true);
+    return zip;
+  }
+
+  it("are named beside what was recognised", async () => {
+    // They used to vanish without a word.
+    const files = { "a.csv": GOODREADS_CSV, "b.csv": GOODREADS_CSV, "c.jpg": "x" };
+    for (const how of ["locked", "damaged"] as const)
+      expect(await detect(spoil(files, "b.csv", how))).toEqual({
+        kind: "recognised",
+        match: {
+          adapterId: "goodreads",
+          member: "a.csv",
+          unread: [{ name: "b.csv", reason: how }],
+        },
+      });
+    // A picture would not have been added in any case.
+    expect(await detect(spoil(files, "c.jpg", "locked"))).toMatchObject({
+      match: { adapterId: "goodreads", members: ["a.csv", "b.csv"] },
+    });
+    expect(await detect(spoil(files, "c.jpg", "locked"))).not.toHaveProperty("match.unread");
+  });
+
+  it("are named for an archive that is read whole, and for routes", async () => {
+    const unread = [{ name: "two.gpx", reason: "locked" }];
+    expect(
+      await detect(spoil({ "one.gpx": "<gpx/>", "two.gpx": "<gpx/>" }, "two.gpx", "locked")),
+    ).toEqual({ kind: "recognised", match: { adapterId: "activity-files", unread } });
+    for (const files of [
+      { "Takeout/a.txt": "x", "two.gpx": "x" },
+      { "activities.csv": STRAVA_CSV, "two.gpx": "x" },
+    ])
+      expect(await detect(spoil(files, "two.gpx", "locked"))).toMatchObject({
+        kind: "recognised",
+        match: { unread },
+      });
+  });
+
+  it("are the answer when nothing else in the ZIP is known", async () => {
+    const files = { "a.csv": NETFLIX_CSV, "b.txt": "notes" };
+    for (const [how, reason] of [
+      ["locked", "archive-locked"],
+      ["damaged", "archive-damaged"],
+    ] as const)
+      expect(await detect(spoil(files, "a.csv", how))).toEqual({ kind: "unknown", reason });
+  });
+
+  it("are not blamed for a budget that others spent", async () => {
+    const files: Record<string, string> = { "NetflixViewingHistory.csv": NETFLIX_CSV };
+    for (let i = 0; i < 3; i++) files[`${i}.csv`] = "x,y\n1,2\n";
+    const charge = vi.spyOn(InflationBudget.prototype, "charge").mockImplementation(() => {
+      if (charge.mock.calls.length > 1) throw new TotalInflatedLimit();
+    });
+    expect(await detect(zipOf(files))).toEqual({
+      kind: "recognised",
+      match: { adapterId: "netflix", member: "NetflixViewingHistory.csv", unchecked: 3 },
+    });
+    charge.mockRestore();
+  });
+});
+
+describe("a file that is not UTF-8", () => {
+  const latin = (text: string) => Uint8Array.from(text, (char) => char.charCodeAt(0));
+  it("is recognised by the same columns", async () => {
+    const text = "Buchungstag;Empf\xe4nger;Betrag;W\xe4hrung\n13.01.2026;M\xfcller;-1,00;EUR\n";
+    expect(adapterOf(await detect(latin(text)))).toBe("bank-statements");
+    const wide = new Uint8Array(Uint16Array.from(`\uFEFF${text}`, (c) => c.charCodeAt(0)).buffer);
+    expect(adapterOf(await detect(wide))).toBe("bank-statements");
+  });
+  it("does not freeze on a heading made of spaces", async () => {
+    const from = performance.now();
+    await detect(`Date,a${" ".repeat(60_000)}b\n1,2\n`);
+    expect(performance.now() - from).toBeLessThan(2_000);
+  });
+});
+
 describe("the bounds of recognition", () => {
   it("reads only the start of a very large file", async () => {
     let read = 0;
@@ -329,7 +417,11 @@ describe("the bounds of recognition", () => {
     zip.fill(0xff, 35, 60);
     expect(await detect(zip)).toEqual({
       kind: "recognised",
-      match: { ...netflixGuess, member: "b.csv" },
+      match: {
+        ...netflixGuess,
+        member: "b.csv",
+        unread: [{ name: "a.csv", reason: "damaged" }],
+      },
     });
   });
 
