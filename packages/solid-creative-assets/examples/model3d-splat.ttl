@@ -1,0 +1,14 @@
+@prefix schema: <https://schema.org/>.
+@prefix prov: <http://www.w3.org/ns/prov#>.
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>.
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#>.
+
+<https://pod.example/creative/assets/sunset#it> a schema:3DModel;
+    prov:wasGeneratedBy <https://pod.example/creative/assets/sunset#run>;
+    schema:contentUrl <https://pod.example/creative/files/fox.splat>;
+    schema:encodingFormat "application/x-gaussian-splat";
+    schema:name "Fox splat".
+<https://pod.example/creative/assets/sunset#run> a prov:Activity;
+    prov:wasAssociatedWith <https://pod.example/creative/assets/sunset#model>.
+<https://pod.example/creative/assets/sunset#model> a schema:SoftwareApplication, prov:SoftwareAgent;
+    schema:identifier "splat-gen-2".

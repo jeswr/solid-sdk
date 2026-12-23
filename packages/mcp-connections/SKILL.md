@@ -23,7 +23,7 @@ For S2b, regenerate records from codegen/ + codegen.config.json, never edit src/
 Use buildConnectionRecord/parseConnectionRecord/revokeConnectionRecord/touchLastUsed; RDF fields
 come from the generated wrapper. Strictly reject invalid optional fields, wrong subjects, missing
 type, ambiguous cardinalities and over 64 KiB. Enforce title <=256 in the facade: sh:maxLength
-is not admitted by this generator, explicitly documented in the profile and README. Preserve
+is not admitted by this generator, explicitly documented in the README. Preserve
 unknown metadata during edits and keep the earliest revokedAt. Use only trusted inputs to mint
 the hashed record URL. classifyConnection never grants authority: only a parsed matching 200
 without revokedAt is live. Only verified token/grant identities may select irreversible vault

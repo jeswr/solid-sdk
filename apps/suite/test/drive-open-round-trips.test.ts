@@ -8,7 +8,25 @@ const mocks = vi.hoisted(() => ({
   state: { status: "ready", session: undefined as PodSession | undefined },
   router: { push: vi.fn(), replace: vi.fn() },
   params: new URLSearchParams(),
+  /** Holds up the check for deletions left over from an earlier visit. */
+  leftovers: undefined as Promise<void> | undefined,
 }));
+vi.mock("../src/apps/drive/lib/client/protection-ledger", async (original) => {
+  const actual = await original<typeof import("../src/apps/drive/lib/client/protection-ledger")>();
+  return {
+    ...actual,
+    deletionLedger: (...args: Parameters<typeof actual.deletionLedger>) => {
+      const ledger = actual.deletionLedger(...args);
+      return {
+        ...ledger,
+        records: async () => {
+          await mocks.leftovers;
+          return ledger.records();
+        },
+      };
+    },
+  };
+});
 vi.mock("@/lib/session/pod-session", async (original) => ({
   ...(await original<object>()),
   usePodSessionState: () => mocks.state,
@@ -52,6 +70,30 @@ it("lists My Drive on the third round trip of reopening it, reading nothing twic
   expect(counted.trips.findIndex((trip) => trip.includes(`GET ${DEMO_ROOT}drive/`))).toBe(2);
   // The rest fills in the rows' "Shared" column.
   expect(counted.trips.length).toBeLessThanOrEqual(10);
+  expect(repeatedReads(counted.trips)).toEqual([]);
+  await view.unmount();
+});
+
+// It used to list every folder again when this local check answered after the folder had loaded.
+it("reads nothing again when a slow check finds no unfinished deletions", async () => {
+  const { visit } = await openSession();
+  const first = visit();
+  const setup = await open(first.session);
+  await act(() => settled(first.counted));
+  await setup.unmount();
+
+  let finish = () => {};
+  mocks.leftovers = new Promise((resolve) => {
+    finish = resolve;
+  });
+  const { session, counted } = visit();
+  const view = await open(session);
+  await act(() => settled(counted));
+  await act(async () => {
+    finish();
+    await settled(counted);
+  });
+  mocks.leftovers = undefined;
   expect(repeatedReads(counted.trips)).toEqual([]);
   await view.unmount();
 });

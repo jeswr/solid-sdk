@@ -7,10 +7,11 @@ description: Use when reading or writing photographs, videos, EXIF, ordered phot
 
 # Solid photos model
 
-The domain model is generated from the ontology, SHACL and config in `codegen/`.
-Read the federation-codegen and model-runtime package skills before changing those
-inputs. Never edit `src/generated/` or the generator/runtime packages for a photos
-change. Regenerate with `pnpm --filter @jeswr/solid-photos run codegen --update-lock`
+The domain model is generated from a Concord release pinned in `codegen/concord.json`
+and from `codegen/codegen.config.json`. Change the model in Concord and pull the release.
+Read the federation-codegen and model-runtime package skills before changing the config.
+Never edit `src/generated/`, `codegen/concord/`, `codegen/shapes.ttl` or the
+generator/runtime packages for a photos change. Regenerate with `pnpm --filter @jeswr/solid-photos run codegen --update-lock`
 and run the byte-for-byte drift test. Biome must continue excluding `!!src/generated`.
 
 Use `buildPhoto`/`parsePhoto`, `buildAlbum`/`parseAlbum`, `buildTrash`/`parseTrash`

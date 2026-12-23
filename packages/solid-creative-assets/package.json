@@ -1,7 +1,7 @@
 {
   "name": "@jeswr/solid-creative-assets",
   "version": "0.1.0",
-  "description": "Generated typed model for AI-generated creative assets (images, video, audio, 3D, projects) saved to a Solid pod: schema.org descriptions with PROV-O generation provenance, compiled from a SHACL profile by @jeswr/federation-codegen.",
+  "description": "Generated typed model for AI-generated creative assets (images, video, audio, 3D, projects) saved to a Solid pod: schema.org descriptions with PROV-O generation provenance, compiled from a Concord ontology release by @jeswr/federation-codegen.",
   "type": "module",
   "license": "MIT",
   "author": "Jesse Wright",
@@ -29,18 +29,19 @@
       "types": "./dist/vocab.d.ts",
       "import": "./dist/vocab.js"
     },
-    "./creative-assets.shacl.ttl": "./creative-assets.shacl.ttl"
+    "./creative-assets.shacl.ttl": "./codegen/shapes.ttl"
   },
   "files": [
     "dist",
-    "creative-assets.shacl.ttl",
+    "codegen/shapes.ttl",
     "README.md",
     "SKILL.md",
     "LICENSE"
   ],
   "scripts": {
     "build": "tsc -p tsconfig.build.json && node scripts/copy-generated.mjs",
-    "codegen": "node node_modules/@jeswr/federation-codegen/dist/cli.js gen --ontology codegen/creative-assets.ontology.ttl --shapes creative-assets.shacl.ttl --config codegen.config.json --out src/generated",
+    "concord": "node node_modules/@jeswr/concord-models/src/cli.ts",
+    "codegen": "node node_modules/@jeswr/federation-codegen/dist/cli.js gen --ontology codegen/concord/ontology.ttl --shapes codegen/shapes.ttl --config codegen.config.json --out src/generated",
     "lint": "biome check src scripts test codegen.config.json package.json",
     "lint:fix": "biome check --write src scripts test codegen.config.json package.json",
     "typecheck": "tsc --noEmit",
@@ -57,6 +58,7 @@
     "@rdfjs/types": "^2.0.1"
   },
   "devDependencies": {
+    "@jeswr/concord-models": "workspace:*",
     "@biomejs/biome": "^2.0.0",
     "@jeswr/federation-codegen": "workspace:*",
     "@jeswr/rdf-engine": "workspace:*",

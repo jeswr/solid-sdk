@@ -241,7 +241,7 @@
   padding: var(--space-5);
   overflow-wrap: anywhere;
 }
-.ev-panel h3 {
+.ev-panel h2 {
   font-size: var(--text-lg);
   font-weight: 600;
   margin-bottom: var(--space-4);

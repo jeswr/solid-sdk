@@ -1,5 +1,6 @@
 # AUTHORED-BY Claude Opus 5.5
 # AUTHORED-BY GPT-5.6 Codex
+# AUTHORED-BY Claude Opus 5.6
 # Cloud builds of the iOS and Android shells (solid-suite-planning specs/mobile/DESIGN.md D8).
 # Unsigned builds; iOS policy tests exercise Debug and Release configurations.
 name: mobile
@@ -106,6 +107,23 @@ jobs:
       - name: Gradle lint, unit tests, debug APK
         working-directory: apps/mobile/android
         run: ./gradlew --no-daemon --stacktrace lint testDebugUnitTest assembleDebug
+      # Nothing else runs R8, so a missing keep rule would otherwise first show in a store build.
+      # Capacitor finds these classes by name or annotation; each must survive under its own name.
+      - name: Unsigned release APK (R8)
+        working-directory: apps/mobile/android
+        run: |
+          ./gradlew --no-daemon --stacktrace -Dorg.gradle.jvmargs=-Xmx3g assembleRelease
+          apk=app/build/outputs/apk/release/app-release-unsigned.apk
+          test -f "$apk" || { ls app/build/outputs/apk/release; echo "No unsigned release APK"; exit 1; }
+          unzip -p "$apk" 'classes*.dex' > "$RUNNER_TEMP/release.dex"
+          for class in org/jeswr/suite/MainActivity org/jeswr/suite/ShortcutActivity \
+            org/jeswr/suite/SuiteAuthSessionPlugin org/jeswr/suite/SuitePushPlugin \
+            org/jeswr/suite/SuiteShareIntakePlugin org/jeswr/suite/SuiteShareStagingPlugin \
+            org/jeswr/suite/SuiteFilesPlugin org/jeswr/suite/SuiteSecureStorePlugin \
+            com/getcapacitor/plugin/SystemBars com/getcapacitor/annotation/CapacitorPlugin \
+            com/capacitorjs/plugins/app/AppPlugin com/capacitorjs/plugins/share/SharePlugin; do
+            grep -aqF "L$class;" "$RUNNER_TEMP/release.dex" || { echo "R8 removed or renamed $class"; exit 1; }
+          done
       # Test-only app for the real-suite emulator run; compiled here so a break shows on every PR.
       - name: Build the e2e share sender
         working-directory: apps/mobile/android

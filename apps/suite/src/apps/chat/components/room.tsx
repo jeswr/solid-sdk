@@ -26,6 +26,7 @@ import {
   toast,
 } from "@jeswr/suite-ui";
 import { Copy, Info, MessageSquare, UserPlus } from "lucide-react";
+import Link from "next/link";
 import { notFound, usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useId, useRef, useState } from "react";
 import { decodeIdentifierRef, decodeRef, encodeIdentifierRef, encodeRef } from "@/lib/refs";
@@ -782,7 +783,7 @@ function RoomRouteContent({
       <div className="chat-state" role="alert">
         <AppHeading>This room link isn't valid</AppHeading>
         <p>Ask the sender to copy the invite link again.</p>
-        <a href="/chat">Back to Chat</a>
+        <Link href="/chat">Back to Chat</Link>
       </div>
     );
   }
@@ -810,7 +811,7 @@ function RoomRouteContent({
           This conversation is in another pod. Opening conversations in other pods arrives with
           sign-in.
         </p>
-        <a href="/chat">Back to Chat</a>
+        <Link href="/chat">Back to Chat</Link>
       </div>
     );
   return <RoomView key={url} url={url} messageId={messageId} thread={thread} />;

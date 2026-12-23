@@ -1,5 +1,23 @@
 apply plugin: 'com.android.application'
 
+// AUTHORED-BY Claude Opus 5.6: release settings come from the environment (store/RELEASING.md), so
+// no key, password or version is committed. Without a keystore the release build is unsigned.
+def suiteEnv = { String name ->
+    def value = System.getenv(name)
+    value == null || value.trim().isEmpty() ? null : value.trim()
+}
+def suiteVersionCode = suiteEnv('SUITE_VERSION_CODE') ?: '1'
+// Google Play refuses codes above 2100000000.
+if (!(suiteVersionCode ==~ /[1-9][0-9]{0,9}/) || suiteVersionCode.toLong() > 2100000000L) {
+    throw new GradleException('SUITE_VERSION_CODE must be a whole number from 1 to 2100000000')
+}
+def suiteKeystore = suiteEnv('SUITE_KEYSTORE_FILE')
+if (suiteKeystore != null) {
+    ['SUITE_KEYSTORE_PASSWORD', 'SUITE_KEY_ALIAS', 'SUITE_KEY_PASSWORD'].each {
+        if (suiteEnv(it) == null) throw new GradleException("SUITE_KEYSTORE_FILE is set but ${it} is not")
+    }
+}
+
 android {
     namespace = "org.jeswr.suite"
     compileSdk = rootProject.ext.compileSdkVersion
@@ -7,8 +25,8 @@ android {
         applicationId "org.jeswr.suite"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 1
-        versionName "1.0"
+        versionCode = suiteVersionCode.toInteger()
+        versionName = suiteEnv('SUITE_VERSION_NAME') ?: '1.0'
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -27,10 +45,24 @@ android {
         abortOnError = true
         warningsAsErrors = false
     }
+    signingConfigs {
+        release {
+            if (suiteKeystore != null) {
+                storeFile file(suiteKeystore)
+                // Not trimmed: a password may begin or end with a space.
+                storePassword System.getenv('SUITE_KEYSTORE_PASSWORD')
+                keyAlias suiteEnv('SUITE_KEY_ALIAS')
+                keyPassword System.getenv('SUITE_KEY_PASSWORD')
+            }
+        }
+    }
     buildTypes {
         release {
-            minifyEnabled false
-            proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
+            signingConfig = suiteKeystore != null ? signingConfigs.release : null
+            minifyEnabled true
+            // Resources stay whole: Capacitor and Cordova look some up by name.
+            shrinkResources false
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
     }
 }

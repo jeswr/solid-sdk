@@ -81,7 +81,7 @@ function EventsWorkspace() {
       {event ? (
         <OrganiserDetail event={event} onBack={() => setSelected(undefined)} />
       ) : (
-        <main className="ev-page">
+        <div className="ev-page">
           <header className="ev-page-header">
             <div>
               <span className="ev-eyebrow">Make time for each other</span>
@@ -94,7 +94,7 @@ function EventsWorkspace() {
               <Sparkles size={33} strokeWidth={1.4} />
             </span>
           </header>
-          <fieldset className="ev-mobile-filters" aria-label="Filter invitations">
+          <fieldset className="ev-mobile-filters suite-in-sidebar" aria-label="Filter invitations">
             {filters.map((name) => (
               <Button
                 key={name}
@@ -192,7 +192,7 @@ function EventsWorkspace() {
           <footer className="ev-page-footer">
             An invitation is a small thing. The time together isn't.
           </footer>
-        </main>
+        </div>
       )}
       <EventForm
         key={creating ? "create" : "closed"}

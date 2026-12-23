@@ -1,8 +1,10 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 "use client";
-import { Button, ErrorState, LoadingSkeleton } from "@jeswr/suite-ui";
-import { LockKeyhole } from "lucide-react";
+import { ErrorState, LoadingSkeleton } from "@jeswr/suite-ui";
+import { LockKeyhole, NotebookPen } from "lucide-react";
+import Link from "next/link";
 import type { ReactNode } from "react";
+import { useRoutePathname } from "@/lib/route-params";
 import { PodSessionProvider, usePodSessionState } from "@/lib/session/pod-session";
 import { AppFrame, AppSessionGuard } from "@/shell/app-frame";
 import { JournalProvider } from "../state/journal-context";
@@ -38,6 +40,7 @@ function Boot({
 }
 function SessionGate({ children }: { children: ReactNode }) {
   const state = usePodSessionState();
+  const pathname = useRoutePathname();
   if (state.status === "loading") return <Boot error={false} />;
   if (state.status === "error") return <Boot error />;
   if (state.status === "signed-out")
@@ -67,9 +70,12 @@ function SessionGate({ children }: { children: ReactNode }) {
               <LockKeyhole size={16} aria-hidden="true" />
               Only you can see this
             </p>
-            <Button variant="ghost" asChild>
-              <a href="/journal">Your journal</a>
-            </Button>
+            <nav aria-label="Journal">
+              <Link href="/journal" aria-current={pathname === "/journal" ? "page" : undefined}>
+                <NotebookPen size={18} aria-hidden="true" />
+                Your journal
+              </Link>
+            </nav>
           </div>
         }
       >

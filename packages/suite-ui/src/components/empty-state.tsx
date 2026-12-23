@@ -20,7 +20,7 @@ export interface EmptyStateProps {
   secondaryAction?: ReactNode;
   onClearFilters?: (() => void) | undefined;
   onRetry?: (() => void) | undefined;
-  /** Heading level of the title (default 3); 2 where the state sits directly below an h1. */
+  /** Heading level of the title (default 2: it usually sits directly below the page heading). */
   headingLevel?: AsyncHeadingLevel | undefined;
 }
 
@@ -34,7 +34,7 @@ export function EmptyState({
   secondaryAction,
   onClearFilters,
   onRetry,
-  headingLevel = 3,
+  headingLevel = 2,
 }: EmptyStateProps) {
   const Heading = `h${headingLevel}` as const;
   const filtered = variant === "filtered-empty" || variant === "no-results";

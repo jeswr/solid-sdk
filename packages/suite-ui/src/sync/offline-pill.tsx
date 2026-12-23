@@ -44,12 +44,16 @@ export function OfflinePill({ snapshot, onOpen, variant = "pill" }: OfflinePillP
       aria-haspopup="dialog"
       onClick={onOpen}
     >
-      {variant === "icon" && <Icon size={20} strokeWidth={1.75} aria-hidden="true" />}
+      <Icon className="suite-offline-icon" size={20} strokeWidth={1.75} aria-hidden="true" />
       <StatusDot
         status={kind === "conflict" ? "destructive" : kind === "reconnecting" ? "info" : "warning"}
         label={accessibleLabel}
       />
-      {variant === "pill" && <span aria-hidden="true">{label}</span>}
+      {variant === "pill" && (
+        <span className="suite-offline-label" aria-hidden="true">
+          {label}
+        </span>
+      )}
     </Button>
   );
   if (variant === "pill") return button;

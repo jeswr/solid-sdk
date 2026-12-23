@@ -1,0 +1,14 @@
+{
+  "name": "Scene",
+  "contentUrl": "https://pod.example/creative/files/scene.json",
+  "encodingFormat": "application/json",
+  "schemaVersion": "1",
+  "additionalType": "scene_3d",
+  "hasPart": [
+    "https://pod.example/creative/assets/a#it",
+    "https://pod.example/creative/assets/b#it"
+  ],
+  "dateCreated": "2026-01-01T00:00:00.000Z",
+  "dateModified": "2026-01-02T00:00:00.000Z",
+  "creator": "https://alice.example/profile/card#me"
+}

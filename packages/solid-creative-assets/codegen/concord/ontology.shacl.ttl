@@ -1,0 +1,445 @@
+@prefix creativeassetssh: <https://jeswr.org/ns/creative-assets/shapes#> .
+@prefix dcterms: <http://purl.org/dc/terms/> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix prov: <http://www.w3.org/ns/prov#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix schema: <https://schema.org/> .
+@prefix sh: <http://www.w3.org/ns/shacl#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+#################################################################
+### Ontology
+#################################################################
+
+<https://jeswr.org/ns/creative-assets/shapes> a owl:Ontology ;
+    rdfs:label "SHACL shapes derived from AI-generated creative assets"@en ;
+    dcterms:source <https://jeswr.org/ns/creative-assets/0.1.0> .
+
+#################################################################
+### Shapes
+#################################################################
+
+creativeassetssh:3DModelShape a sh:NodeShape ;
+    sh:codeIdentifier "_3DModel" ;
+    sh:name "3D model"@en ;
+    sh:property [ sh:codeIdentifier "contentSize" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path schema:contentSize ] ,
+        [ sh:codeIdentifier "contentUrl" ;
+            sh:maxCount 1 ;
+            sh:minCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path schema:contentUrl ] ,
+        [ sh:codeIdentifier "creator" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path schema:creator ] ,
+        [ sh:codeIdentifier "dateCreated" ;
+            sh:maxCount 1 ;
+            sh:or ( [ sh:datatype xsd:dateTime ] [ sh:datatype xsd:dateTimeStamp ] ) ;
+            sh:path schema:dateCreated ] ,
+        [ sh:codeIdentifier "description" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path schema:description ] ,
+        [ sh:codeIdentifier "encodingFormat" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path schema:encodingFormat ] ,
+        [ sh:codeIdentifier "isBasedOn" ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path schema:isBasedOn ] ,
+        [ sh:codeIdentifier "keywords" ;
+            sh:datatype xsd:string ;
+            sh:path schema:keywords ] ,
+        [ sh:codeIdentifier "name" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path schema:name ] ,
+        [ sh:codeIdentifier "thumbnail" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path schema:thumbnail ] ,
+        [ sh:codeIdentifier "wasDerivedFrom" ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path prov:wasDerivedFrom ] ,
+        [ sh:codeIdentifier "wasGeneratedBy" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path prov:wasGeneratedBy ] ;
+    sh:targetClass schema:3DModel .
+
+creativeassetssh:ActivityShape a sh:NodeShape ;
+    sh:codeIdentifier "Activity" ;
+    sh:name "Activity"@en ;
+    sh:property [ sh:codeIdentifier "endedAtTime" ;
+            sh:maxCount 1 ;
+            sh:or ( [ sh:datatype xsd:dateTime ] [ sh:datatype xsd:dateTimeStamp ] ) ;
+            sh:path prov:endedAtTime ] ,
+        [ sh:codeIdentifier "startedAtTime" ;
+            sh:maxCount 1 ;
+            sh:or ( [ sh:datatype xsd:dateTime ] [ sh:datatype xsd:dateTimeStamp ] ) ;
+            sh:path prov:startedAtTime ] ,
+        [ sh:codeIdentifier "used" ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path prov:used ] ,
+        [ sh:codeIdentifier "wasAssociatedWith" ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path prov:wasAssociatedWith ] ;
+    sh:targetClass prov:Activity .
+
+creativeassetssh:AudioObjectShape a sh:NodeShape ;
+    sh:codeIdentifier "AudioObject" ;
+    sh:name "Audio object"@en ;
+    sh:property [ sh:codeIdentifier "contentSize" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path schema:contentSize ] ,
+        [ sh:codeIdentifier "contentUrl" ;
+            sh:maxCount 1 ;
+            sh:minCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path schema:contentUrl ] ,
+        [ sh:codeIdentifier "creator" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path schema:creator ] ,
+        [ sh:codeIdentifier "dateCreated" ;
+            sh:maxCount 1 ;
+            sh:or ( [ sh:datatype xsd:dateTime ] [ sh:datatype xsd:dateTimeStamp ] ) ;
+            sh:path schema:dateCreated ] ,
+        [ sh:codeIdentifier "description" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path schema:description ] ,
+        [ sh:codeIdentifier "duration" ;
+            sh:maxCount 1 ;
+            sh:or (
+                    [ sh:datatype xsd:duration ]
+                    [ sh:datatype xsd:yearMonthDuration ]
+                    [ sh:datatype xsd:dayTimeDuration ]
+                ) ;
+            sh:path schema:duration ] ,
+        [ sh:codeIdentifier "encodingFormat" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path schema:encodingFormat ] ,
+        [ sh:codeIdentifier "isBasedOn" ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path schema:isBasedOn ] ,
+        [ sh:codeIdentifier "keywords" ;
+            sh:datatype xsd:string ;
+            sh:path schema:keywords ] ,
+        [ sh:codeIdentifier "name" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path schema:name ] ,
+        [ sh:codeIdentifier "thumbnail" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path schema:thumbnail ] ,
+        [ sh:codeIdentifier "wasDerivedFrom" ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path prov:wasDerivedFrom ] ,
+        [ sh:codeIdentifier "wasGeneratedBy" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path prov:wasGeneratedBy ] ;
+    sh:targetClass schema:AudioObject .
+
+creativeassetssh:CollectionShape a sh:NodeShape ;
+    sh:codeIdentifier "Collection" ;
+    sh:name "Collection"@en ;
+    sh:property [ sh:codeIdentifier "dateCreated" ;
+            sh:maxCount 1 ;
+            sh:or ( [ sh:datatype xsd:dateTime ] [ sh:datatype xsd:dateTimeStamp ] ) ;
+            sh:path schema:dateCreated ] ,
+        [ sh:codeIdentifier "hasPart" ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path schema:hasPart ] ,
+        [ sh:codeIdentifier "name" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path schema:name ] ;
+    sh:targetClass schema:Collection .
+
+creativeassetssh:CreativeWorkShape a sh:NodeShape ;
+    sh:codeIdentifier "CreativeWork" ;
+    sh:name "Creative work"@en ;
+    sh:property [ sh:codeIdentifier "additionalType" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path schema:additionalType ] ,
+        [ sh:codeIdentifier "contentUrl" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path schema:contentUrl ] ,
+        [ sh:codeIdentifier "creator" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path schema:creator ] ,
+        [ sh:codeIdentifier "dateCreated" ;
+            sh:maxCount 1 ;
+            sh:or ( [ sh:datatype xsd:dateTime ] [ sh:datatype xsd:dateTimeStamp ] ) ;
+            sh:path schema:dateCreated ] ,
+        [ sh:codeIdentifier "dateModified" ;
+            sh:maxCount 1 ;
+            sh:or ( [ sh:datatype xsd:dateTime ] [ sh:datatype xsd:dateTimeStamp ] ) ;
+            sh:path schema:dateModified ] ,
+        [ sh:codeIdentifier "encodingFormat" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path schema:encodingFormat ] ,
+        [ sh:codeIdentifier "hasPart" ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path schema:hasPart ] ,
+        [ sh:codeIdentifier "name" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path schema:name ] ,
+        [ sh:codeIdentifier "schemaVersion" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path schema:schemaVersion ] ,
+        [ sh:codeIdentifier "text" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:minLength 1 ;
+            sh:path schema:text ;
+            sh:pattern "^([\\s\\S]*\\S[\\s\\S]*)$" ] ;
+    sh:targetClass schema:CreativeWork .
+
+creativeassetssh:ImageObjectShape a sh:NodeShape ;
+    sh:codeIdentifier "ImageObject" ;
+    sh:name "Image object"@en ;
+    sh:property [ sh:codeIdentifier "contentSize" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path schema:contentSize ] ,
+        [ sh:codeIdentifier "contentUrl" ;
+            sh:maxCount 1 ;
+            sh:minCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path schema:contentUrl ] ,
+        [ sh:codeIdentifier "creator" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path schema:creator ] ,
+        [ sh:codeIdentifier "dateCreated" ;
+            sh:maxCount 1 ;
+            sh:or ( [ sh:datatype xsd:dateTime ] [ sh:datatype xsd:dateTimeStamp ] ) ;
+            sh:path schema:dateCreated ] ,
+        [ sh:codeIdentifier "description" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path schema:description ] ,
+        [ sh:codeIdentifier "encodingFormat" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path schema:encodingFormat ] ,
+        [ sh:codeIdentifier "height" ;
+            sh:maxCount 1 ;
+            sh:minInclusive 1 ;
+            sh:or (
+                    [ sh:datatype xsd:decimal ]
+                    [ sh:datatype xsd:integer ]
+                    [ sh:datatype xsd:nonPositiveInteger ]
+                    [ sh:datatype xsd:negativeInteger ]
+                    [ sh:datatype xsd:long ]
+                    [ sh:datatype xsd:int ]
+                    [ sh:datatype xsd:short ]
+                    [ sh:datatype xsd:byte ]
+                    [ sh:datatype xsd:nonNegativeInteger ]
+                    [ sh:datatype xsd:unsignedLong ]
+                    [ sh:datatype xsd:unsignedInt ]
+                    [ sh:datatype xsd:unsignedShort ]
+                    [ sh:datatype xsd:unsignedByte ]
+                    [ sh:datatype xsd:positiveInteger ]
+                ) ;
+            sh:path schema:height ;
+            sh:pattern "^[+-]?([0-9]+(\\.0*)?|\\.0+)$" ] ,
+        [ sh:codeIdentifier "isBasedOn" ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path schema:isBasedOn ] ,
+        [ sh:codeIdentifier "keywords" ;
+            sh:datatype xsd:string ;
+            sh:path schema:keywords ] ,
+        [ sh:codeIdentifier "name" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path schema:name ] ,
+        [ sh:codeIdentifier "thumbnail" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path schema:thumbnail ] ,
+        [ sh:codeIdentifier "wasDerivedFrom" ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path prov:wasDerivedFrom ] ,
+        [ sh:codeIdentifier "wasGeneratedBy" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path prov:wasGeneratedBy ] ,
+        [ sh:codeIdentifier "width" ;
+            sh:maxCount 1 ;
+            sh:minInclusive 1 ;
+            sh:or (
+                    [ sh:datatype xsd:decimal ]
+                    [ sh:datatype xsd:integer ]
+                    [ sh:datatype xsd:nonPositiveInteger ]
+                    [ sh:datatype xsd:negativeInteger ]
+                    [ sh:datatype xsd:long ]
+                    [ sh:datatype xsd:int ]
+                    [ sh:datatype xsd:short ]
+                    [ sh:datatype xsd:byte ]
+                    [ sh:datatype xsd:nonNegativeInteger ]
+                    [ sh:datatype xsd:unsignedLong ]
+                    [ sh:datatype xsd:unsignedInt ]
+                    [ sh:datatype xsd:unsignedShort ]
+                    [ sh:datatype xsd:unsignedByte ]
+                    [ sh:datatype xsd:positiveInteger ]
+                ) ;
+            sh:path schema:width ;
+            sh:pattern "^[+-]?([0-9]+(\\.0*)?|\\.0+)$" ] ;
+    sh:targetClass schema:ImageObject .
+
+creativeassetssh:PropertyValueShape a sh:NodeShape ;
+    sh:codeIdentifier "PropertyValue" ;
+    sh:name "Property value"@en ;
+    sh:property [ sh:codeIdentifier "propertyID" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:minCount 1 ;
+            sh:minLength 1 ;
+            sh:path schema:propertyID ;
+            sh:pattern "^([\\s\\S]*\\S[\\s\\S]*)$" ] ,
+        [ sh:codeIdentifier "value_" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:minCount 1 ;
+            sh:minLength 1 ;
+            sh:path schema:value ;
+            sh:pattern "^([\\s\\S]*\\S[\\s\\S]*)$" ] ;
+    sh:targetClass schema:PropertyValue .
+
+creativeassetssh:SoftwareApplicationShape a sh:NodeShape ;
+    sh:codeIdentifier "SoftwareApplication" ;
+    sh:name "Software application"@en ;
+    sh:property [ sh:codeIdentifier "identifier" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path schema:identifier ] ,
+        [ sh:codeIdentifier "name" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path schema:name ] ,
+        [ sh:codeIdentifier "provider" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path schema:provider ] ,
+        [ sh:codeIdentifier "softwareVersion" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path schema:softwareVersion ] ;
+    sh:targetClass schema:SoftwareApplication .
+
+creativeassetssh:VideoObjectShape a sh:NodeShape ;
+    sh:codeIdentifier "VideoObject" ;
+    sh:name "Video object"@en ;
+    sh:property [ sh:codeIdentifier "contentSize" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path schema:contentSize ] ,
+        [ sh:codeIdentifier "contentUrl" ;
+            sh:maxCount 1 ;
+            sh:minCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path schema:contentUrl ] ,
+        [ sh:codeIdentifier "creator" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path schema:creator ] ,
+        [ sh:codeIdentifier "dateCreated" ;
+            sh:maxCount 1 ;
+            sh:or ( [ sh:datatype xsd:dateTime ] [ sh:datatype xsd:dateTimeStamp ] ) ;
+            sh:path schema:dateCreated ] ,
+        [ sh:codeIdentifier "description" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path schema:description ] ,
+        [ sh:codeIdentifier "duration" ;
+            sh:maxCount 1 ;
+            sh:or (
+                    [ sh:datatype xsd:duration ]
+                    [ sh:datatype xsd:yearMonthDuration ]
+                    [ sh:datatype xsd:dayTimeDuration ]
+                ) ;
+            sh:path schema:duration ] ,
+        [ sh:codeIdentifier "encodingFormat" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path schema:encodingFormat ] ,
+        [ sh:codeIdentifier "height" ;
+            sh:maxCount 1 ;
+            sh:minInclusive 1 ;
+            sh:or (
+                    [ sh:datatype xsd:decimal ]
+                    [ sh:datatype xsd:integer ]
+                    [ sh:datatype xsd:nonPositiveInteger ]
+                    [ sh:datatype xsd:negativeInteger ]
+                    [ sh:datatype xsd:long ]
+                    [ sh:datatype xsd:int ]
+                    [ sh:datatype xsd:short ]
+                    [ sh:datatype xsd:byte ]
+                    [ sh:datatype xsd:nonNegativeInteger ]
+                    [ sh:datatype xsd:unsignedLong ]
+                    [ sh:datatype xsd:unsignedInt ]
+                    [ sh:datatype xsd:unsignedShort ]
+                    [ sh:datatype xsd:unsignedByte ]
+                    [ sh:datatype xsd:positiveInteger ]
+                ) ;
+            sh:path schema:height ;
+            sh:pattern "^[+-]?([0-9]+(\\.0*)?|\\.0+)$" ] ,
+        [ sh:codeIdentifier "isBasedOn" ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path schema:isBasedOn ] ,
+        [ sh:codeIdentifier "keywords" ;
+            sh:datatype xsd:string ;
+            sh:path schema:keywords ] ,
+        [ sh:codeIdentifier "name" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path schema:name ] ,
+        [ sh:codeIdentifier "thumbnail" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path schema:thumbnail ] ,
+        [ sh:codeIdentifier "wasDerivedFrom" ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path prov:wasDerivedFrom ] ,
+        [ sh:codeIdentifier "wasGeneratedBy" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path prov:wasGeneratedBy ] ,
+        [ sh:codeIdentifier "width" ;
+            sh:maxCount 1 ;
+            sh:minInclusive 1 ;
+            sh:or (
+                    [ sh:datatype xsd:decimal ]
+                    [ sh:datatype xsd:integer ]
+                    [ sh:datatype xsd:nonPositiveInteger ]
+                    [ sh:datatype xsd:negativeInteger ]
+                    [ sh:datatype xsd:long ]
+                    [ sh:datatype xsd:int ]
+                    [ sh:datatype xsd:short ]
+                    [ sh:datatype xsd:byte ]
+                    [ sh:datatype xsd:nonNegativeInteger ]
+                    [ sh:datatype xsd:unsignedLong ]
+                    [ sh:datatype xsd:unsignedInt ]
+                    [ sh:datatype xsd:unsignedShort ]
+                    [ sh:datatype xsd:unsignedByte ]
+                    [ sh:datatype xsd:positiveInteger ]
+                ) ;
+            sh:path schema:width ;
+            sh:pattern "^[+-]?([0-9]+(\\.0*)?|\\.0+)$" ] ;
+    sh:targetClass schema:VideoObject .

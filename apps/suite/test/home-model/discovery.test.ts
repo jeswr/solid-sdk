@@ -34,6 +34,53 @@ describe("domain discovery", () => {
     expect(first.items.map(domainItemKey)).toEqual(second.items.map(domainItemKey));
   });
 
+  it("passes over an app's other files in a container without reporting a failure", async () => {
+    const container = `${STORAGE}bookmarks/`;
+    const listed = `${container}settings.json`;
+    const film = `${container}film.ttl`;
+    const linked = fixtureFetch({
+      [container]: `<> a ldp:BasicContainer; ldp:contains <${listed}>, <${film}>.`,
+      [film]: '<#it> a schema:Movie; schema:name "A film".',
+    });
+    const fetch = (async (input, init) =>
+      String(input) === listed
+        ? new Response("{}", { headers: { "content-type": "application/json" } })
+        : linked(input, init)) as typeof globalThis.fetch;
+    const forClass = `${NS.SCHEMA}Movie`;
+    const options = { storage: STORAGE, fetch };
+    const found = await discoverDomainItems("media", {
+      ...options,
+      typeIndex: [{ forClass, container }],
+    });
+    expect(found.failures).toEqual([]);
+    expect(found.items.map((item) => item.title)).toEqual(["A film"]);
+    const mislabelled = await discoverDomainItems("media", {
+      storage: STORAGE,
+      fetch: (async (input, init) =>
+        String(input) === film
+          ? new Response("<#it> a <x:y>.", { headers: { "content-type": "text/plain" } })
+          : fetch(input, init)) as typeof globalThis.fetch,
+      typeIndex: [{ forClass, container }],
+    });
+    expect(mislabelled.failures.map((failure) => failure.url)).toEqual([film]);
+    // A listed resource that can't be read at all is still a failure.
+    const unreadable = await discoverDomainItems("media", {
+      storage: STORAGE,
+      fetch: fixtureFetch({
+        [container]: `<> a ldp:BasicContainer; ldp:contains <${container}film>.`,
+        [`${container}film`]: 500,
+      }),
+      typeIndex: [{ forClass, container }],
+    });
+    expect(unreadable.failures.map((failure) => failure.url)).toEqual([`${container}film`]);
+    // A registration that points straight at the file is a broken promise worth reporting.
+    const registered = await discoverDomainItems("media", {
+      ...options,
+      typeIndex: [{ forClass, instance: listed }],
+    });
+    expect(registered.failures.map((failure) => failure.url)).toEqual([listed]);
+  });
+
   it("caps each document at 200 records and reports how many it holds", async () => {
     const urls = Array.from({ length: 6 }, (_, index) => `${STORAGE}history-${index}.ttl`);
     const fetch = fixtureFetch(

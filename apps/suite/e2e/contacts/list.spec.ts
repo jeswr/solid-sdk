@@ -1,7 +1,8 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Fable 5.2
+
 import { expect, type Page } from "@playwright/test";
-import type { DemoPodSnapshot } from "../../src/lib/demo-pod/pod";
+import { editSavedPod } from "../demo-storage";
 import {
   accessible,
   navigateContacts as navigation,
@@ -18,35 +19,12 @@ async function open(page: Page, fixture = "") {
 }
 // Arrange interrupted setup in the durable demo pod, then reload through the real discovery path.
 async function removePrivateIndex(page: Page) {
-  await page.evaluate(async () => {
-    const db = await new Promise<IDBDatabase>((resolve, reject) => {
-      const request = indexedDB.open("solid-suite-demo", 1);
-      request.onsuccess = () => resolve(request.result);
-      request.onerror = () => reject(request.error);
-    });
-    try {
-      await new Promise<void>((resolve, reject) => {
-        const tx = db.transaction("pods", "readwrite");
-        const store = tx.objectStore("pods");
-        const request = store.get("https://alice.demo.pod/");
-        request.onsuccess = () => {
-          const saved = request.result as { revision: string; snapshot: DemoPodSnapshot };
-          saved.snapshot = {
-            ...saved.snapshot,
-            resources: saved.snapshot.resources.filter(
-              ([url]) => !url.endsWith("/settings/privateTypeIndex.ttl"),
-            ),
-          };
-          saved.revision = crypto.randomUUID();
-          store.put(saved, "https://alice.demo.pod/");
-        };
-        tx.oncomplete = () => resolve();
-        tx.onerror = tx.onabort = () => reject(tx.error);
-      });
-    } finally {
-      db.close();
-    }
-  });
+  await editSavedPod(page, (snapshot) => ({
+    ...snapshot,
+    resources: snapshot.resources.filter(
+      ([url]) => !url.endsWith("/settings/privateTypeIndex.ttl"),
+    ),
+  }));
   await page.reload();
 }
 

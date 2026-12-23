@@ -1,0 +1,141 @@
+@prefix calendarsh: <https://jeswr.org/ns/profiles/calendar/shapes#> .
+@prefix dcterms: <http://purl.org/dc/terms/> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix schema: <https://schema.org/> .
+@prefix sh: <http://www.w3.org/ns/shacl#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+#################################################################
+### Ontology
+#################################################################
+
+<https://jeswr.org/ns/profiles/calendar/shapes> a owl:Ontology ;
+    rdfs:label "SHACL shapes derived from Calendar and tasks"@en ;
+    dcterms:source <https://jeswr.org/ns/profiles/calendar/0.1.0> .
+
+#################################################################
+### Shapes
+#################################################################
+
+calendarsh:CalendarEventShape a sh:NodeShape ;
+    sh:codeIdentifier "CalendarEvent" ;
+    sh:name "Calendar event"@en ;
+    sh:property [ sh:codeIdentifier "description" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path schema:description ] ,
+        [ sh:codeIdentifier "identifier" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path schema:identifier ] ,
+        [ sh:codeIdentifier "location" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path schema:location ] ,
+        [ sh:codeIdentifier "name" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path schema:name ] ,
+        [ sh:codeIdentifier "timeZone" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path <https://jeswr.org/ns/sectors/scheduling#timeZone> ] ;
+    sh:targetClass <https://jeswr.org/ns/sectors/scheduling#CalendarEvent> .
+
+calendarsh:CalendarShape a sh:NodeShape ;
+    sh:codeIdentifier "Calendar" ;
+    sh:name "Calendar"@en ;
+    sh:property [ sh:codeIdentifier "color" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path schema:color ] ,
+        [ sh:codeIdentifier "title" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:minCount 1 ;
+            sh:path dcterms:title ] ;
+    sh:targetClass <https://jeswr.org/ns/sectors/scheduling#Calendar> .
+
+calendarsh:CalendarShape2 a sh:NodeShape ;
+    sh:codeIdentifier "Calendar2" ;
+    sh:name "Calendar (older address)"@en ;
+    sh:property [ sh:codeIdentifier "description" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path <https://w3id.org/jeswr/sectors/scheduling#description> ] ,
+        [ sh:codeIdentifier "organizer" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path <https://w3id.org/jeswr/sectors/scheduling#organizer> ] ,
+        [ sh:codeIdentifier "summary" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:minCount 1 ;
+            sh:path <https://w3id.org/jeswr/sectors/scheduling#summary> ] ;
+    sh:targetClass <https://w3id.org/jeswr/sectors/scheduling#Calendar> .
+
+calendarsh:RecurrenceRuleShape a sh:NodeShape ;
+    sh:codeIdentifier "RecurrenceRule" ;
+    sh:name "Recurrence rule (older address)"@en ;
+    sh:property [ sh:codeIdentifier "count" ;
+            sh:datatype xsd:positiveInteger ;
+            sh:maxCount 1 ;
+            sh:path <https://w3id.org/jeswr/sectors/scheduling#count> ] ,
+        [ sh:codeIdentifier "frequency" ;
+            sh:datatype xsd:string ;
+            sh:in ( "DAILY" "WEEKLY" "MONTHLY" "YEARLY" ) ;
+            sh:maxCount 1 ;
+            sh:minCount 1 ;
+            sh:path <https://w3id.org/jeswr/sectors/scheduling#frequency> ] ,
+        [ sh:codeIdentifier "interval" ;
+            sh:datatype xsd:positiveInteger ;
+            sh:maxCount 1 ;
+            sh:path <https://w3id.org/jeswr/sectors/scheduling#interval> ] ,
+        [ sh:codeIdentifier "until" ;
+            sh:maxCount 1 ;
+            sh:or ( [ sh:datatype xsd:dateTime ] [ sh:datatype xsd:dateTimeStamp ] ) ;
+            sh:path <https://w3id.org/jeswr/sectors/scheduling#until> ] ;
+    sh:targetClass <https://w3id.org/jeswr/sectors/scheduling#RecurrenceRule> .
+
+calendarsh:TaskShape a sh:NodeShape ;
+    sh:codeIdentifier "Task" ;
+    sh:name "Task (older address)"@en ;
+    sh:property [ sh:class <https://w3id.org/jeswr/sectors/scheduling#RecurrenceRule> ;
+            sh:codeIdentifier "recurrence" ;
+            sh:maxCount 1 ;
+            sh:path <https://w3id.org/jeswr/sectors/scheduling#recurrence> ] ,
+        [ sh:codeIdentifier "completed" ;
+            sh:datatype xsd:boolean ;
+            sh:maxCount 1 ;
+            sh:path <https://w3id.org/jeswr/sectors/scheduling#completed> ] ,
+        [ sh:codeIdentifier "completedAt" ;
+            sh:maxCount 1 ;
+            sh:or ( [ sh:datatype xsd:dateTime ] [ sh:datatype xsd:dateTimeStamp ] ) ;
+            sh:path <https://w3id.org/jeswr/sectors/scheduling#completedAt> ] ,
+        [ sh:codeIdentifier "description" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path <https://w3id.org/jeswr/sectors/scheduling#description> ] ,
+        [ sh:codeIdentifier "dueTime" ;
+            sh:maxCount 1 ;
+            sh:or ( [ sh:datatype xsd:dateTime ] [ sh:datatype xsd:dateTimeStamp ] ) ;
+            sh:path <https://w3id.org/jeswr/sectors/scheduling#dueTime> ] ,
+        [ sh:codeIdentifier "inCalendar" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path <https://w3id.org/jeswr/sectors/scheduling#inCalendar> ] ,
+        [ sh:codeIdentifier "organizer" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path <https://w3id.org/jeswr/sectors/scheduling#organizer> ] ,
+        [ sh:codeIdentifier "startTime" ;
+            sh:maxCount 1 ;
+            sh:or ( [ sh:datatype xsd:dateTime ] [ sh:datatype xsd:dateTimeStamp ] ) ;
+            sh:path <https://w3id.org/jeswr/sectors/scheduling#startTime> ] ,
+        [ sh:codeIdentifier "summary" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:minCount 1 ;
+            sh:path <https://w3id.org/jeswr/sectors/scheduling#summary> ] ;
+    sh:targetClass <https://w3id.org/jeswr/sectors/scheduling#Task> .

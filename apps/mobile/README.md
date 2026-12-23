@@ -99,6 +99,26 @@ must be rejected and deleted, including on the simulator.
 Hardware key backing, APNs/FCM delivery, direct boot, OS permission prompts, extension expiry,
 and concurrent delivered-notification replacement still require native CI/device verification.
 
+<!-- AUTHORED-BY Claude Opus 5.6 -->
+## Icons, splash and shortcuts
+
+`pnpm run generate:brand` writes every icon, splash image and brand colour from
+`apps/suite/public/icon.svg` and the design tokens in `packages/suite-ui`. Run it when either changes;
+`test/brand.test.ts` fails until the result is committed. Don't edit the generated files. The splash,
+the window behind the page and the web view all use the page's own `--background`, light or dark, so
+nothing flashes at launch.
+
+The four icon shortcuts are listed in `android/app/src/main/res/xml/shortcuts.xml` and, for iOS, in
+`Info.plist` and `HomeShortcut.swift`. `test/shortcuts.test.ts` keeps the lists the same and checks that
+each page exists. On Android they open through `ShortcutActivity`: the system clears the task of any
+activity a static shortcut starts, which would destroy a running app.
+
+## Release builds
+
+[store/RELEASING.md](store/RELEASING.md) lists what the owner still has to do. Without signing keys,
+`./gradlew assembleRelease` makes an unsigned APK, and CI does that on every change to test the R8
+rules. The `mobile-release` workflow makes signed builds and starts only by hand.
+
 <!-- AUTHORED-BY Codex GPT-6 -->
 ## Predecessor secure-store migration (MOB-P3d)
 

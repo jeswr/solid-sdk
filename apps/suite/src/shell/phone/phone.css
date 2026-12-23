@@ -1,0 +1,102 @@
+/* AUTHORED-BY Claude Opus 5.6 */
+/* The bundled phone app draws under the system bars (viewport-fit=cover), so whatever touches a
+   screen edge adds that edge's inset. Only `<html data-phone>`, the native build, uses this. */
+html[data-phone] {
+  --phone-top: env(safe-area-inset-top, 0px);
+  --phone-right: env(safe-area-inset-right, 0px);
+  --phone-bottom: env(safe-area-inset-bottom, 0px);
+  --phone-left: env(safe-area-inset-left, 0px);
+  overscroll-behavior: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* The shell: its header reaches under the status bar, its tab bar under the home indicator. */
+html[data-phone] .suite-shell {
+  box-sizing: border-box;
+  padding-inline: var(--phone-left) var(--phone-right);
+  --suite-topbar-size: calc(var(--topbar-h) + var(--phone-top));
+}
+html[data-phone] .suite-topbar {
+  padding-top: var(--phone-top);
+}
+html[data-phone] .suite-rail-slot,
+html[data-phone] .suite-sidebar-slot,
+html[data-phone] .suite-details-slot {
+  box-sizing: border-box;
+  padding-block: var(--phone-top) var(--phone-bottom);
+}
+@media (max-width: 767px) {
+  html[data-phone] .suite-shell:not(:has(.suite-topbar-actions > *)) {
+    --suite-topbar-size: calc(var(--topbar-h-mobile) + var(--phone-top));
+  }
+  html[data-phone] .suite-shell:has(.suite-topbar-actions > *) {
+    --suite-topbar-size: auto;
+  }
+}
+
+/* Drawers, sheets and full-screen layers. */
+html[data-phone] .suite-sheet,
+html[data-phone] .suite-launcher,
+html[data-phone] [data-slot="sheet-content"] {
+  box-sizing: border-box;
+  padding-bottom: max(var(--phone-bottom), var(--space-4));
+}
+html[data-phone] .suite-sheet,
+html[data-phone] .suite-launcher,
+html[data-phone] [data-slot="sheet-content"].inset-y-0 {
+  padding-top: var(--phone-top);
+}
+html[data-phone] [data-slot="sheet-content"].inset-y-0 > .absolute {
+  margin-top: var(--phone-top);
+}
+html[data-phone] :is(.drv-preview-dialog, .pho-lightbox, .sld-present) {
+  box-sizing: border-box;
+  padding-block: var(--phone-top) var(--phone-bottom);
+}
+
+/* Pages outside the shell. */
+html[data-phone] :is(.shell-public, .shell-error-page, .shell-loading) {
+  box-sizing: border-box;
+  padding-top: calc(var(--space-6) + var(--phone-top));
+  padding-bottom: calc(var(--space-6) + var(--phone-bottom));
+}
+
+/* An app that is still opening, or could not open, may not have its frame yet. */
+html[data-phone] body:not(:has(.suite-shell, .shell-public, .shell-error-page, .shell-loading)) {
+  box-sizing: border-box;
+  padding-block: var(--phone-top) var(--phone-bottom);
+}
+
+/* Buttons and notices that float over a page sit above the tab bar, wherever that is. */
+@media (max-width: 767px) {
+  html[data-phone] :is(.drv-fab-slot, .sht-fab-slot, .docs-fab[data-slot]) {
+    bottom: calc(56px + var(--space-4) + var(--phone-bottom));
+  }
+  html[data-phone] :is(.drv-dock, .drv-docks) {
+    bottom: calc(56px + var(--space-4) + 64px + var(--phone-bottom));
+  }
+  html[data-phone]
+    :is(.mus-save, .hlt-save-status, .pub-save-status, .pho-save-status, .pho-dismiss-uploads) {
+    bottom: calc(56px + var(--space-4) + var(--phone-bottom));
+  }
+  html[data-phone] .docs-comments-sidebar {
+    padding-bottom: var(--phone-bottom);
+  }
+  html[data-phone] [data-sonner-toaster][data-y-position="bottom"] {
+    --mobile-offset-bottom: calc(56px + var(--space-4) + var(--phone-bottom));
+  }
+}
+
+/* While typing, the room goes to the page: no tab bar, and nothing floating over the text. */
+html[data-phone-keyboard]
+:is(.suite-tabbar-slot, .suite-bottom-tabs, .drv-fab-slot, .sht-fab-slot, .docs-fab[data-slot]) {
+  display: none;
+}
+
+/* iOS zooms the page into any field with smaller text, and never zooms back out. */
+@supports (-webkit-touch-callout: none) {
+  html[data-phone]
+    :is(textarea, select, input:not([type="checkbox"], [type="radio"], [type="range"])) {
+    font-size: max(16px, 1em);
+  }
+}
