@@ -13,6 +13,7 @@ import {
 import type { Chip, ComposeContext } from "../../lib/compose/quick-add";
 import {
   acceptSuggestion,
+  anticipates,
   type Suggestion,
   type SuggestToken,
   suggestionsFor,
@@ -106,17 +107,24 @@ export function TitleField({
   useImperativeHandle(ref, () => field.current as HTMLTextAreaElement);
   const listId = useId();
   const [token, setToken] = useState<SuggestToken>();
-  const [active, setActive] = useState(0);
+  /** The option chosen with the arrows or the pointer, if any. */
+  const [chosen, setChosen] = useState<number>();
   const suggestions = token ? suggestionsFor(token, context) : [];
   const open = suggestions.length > 0;
-  const current = suggestions[Math.min(active, suggestions.length - 1)];
+  const first = suggestions[0];
+  const current =
+    chosen !== undefined
+      ? suggestions[Math.min(chosen, suggestions.length - 1)]
+      : token && first && anticipates(token, first)
+        ? first
+        : undefined;
   const locate = (element: HTMLTextAreaElement) => {
     setToken(
       element.selectionStart === element.selectionEnd
         ? tokenAt(element.value, element.selectionStart)
         : undefined,
     );
-    setActive(0);
+    setChosen(undefined);
   };
   const accept = (suggestion: Suggestion) => {
     const next = acceptSuggestion(text, token as SuggestToken, suggestion);
@@ -133,14 +141,15 @@ export function TitleField({
       if (event.key === "Enter") event.preventDefault();
       return;
     }
-    if (open && current) {
+    if (open) {
       if (event.key === "ArrowDown" || event.key === "ArrowUp") {
         event.preventDefault();
-        const step = event.key === "ArrowDown" ? 1 : suggestions.length - 1;
-        setActive((suggestions.indexOf(current) + step) % suggestions.length);
+        const down = event.key === "ArrowDown";
+        const from = current ? suggestions.indexOf(current) : down ? -1 : 0;
+        setChosen((from + (down ? 1 : suggestions.length - 1)) % suggestions.length);
         return;
       }
-      if (event.key === "Enter" || event.key === "Tab") {
+      if (current && (event.key === "Enter" || event.key === "Tab")) {
         event.preventDefault();
         accept(current);
         return;
@@ -222,7 +231,7 @@ export function TitleField({
               role="option"
               tabIndex={-1}
               aria-selected={suggestion === current}
-              onPointerEnter={() => setActive(index)}
+              onPointerMove={() => setChosen(index)}
               onMouseDown={(event) => event.preventDefault()}
               onClick={() => accept(suggestion)}
             >

@@ -1,12 +1,14 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+import "./en-gb-reader";
 import { type ReactNode, useSyncExternalStore } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { StoredTask } from "../../src/apps/tasks/lib/model/store";
-import type { TasksCache } from "../../src/apps/tasks/state/tasks-cache";
+import { TasksCache } from "../../src/apps/tasks/state/tasks-cache";
 import { decodeRef, encodeRef } from "../../src/lib/refs";
+import { leavingNeedsWarning } from "../../src/shell/lib/leave-warning";
 import { act, click, deferred, h, key, mount } from "../drive-ui-dom";
 import { storage, webId } from "./pod";
-import { frameCache } from "./tasks-frame-fixtures";
+import { frameCache, frameStore } from "./tasks-frame-fixtures";
 
 let cache: TasksCache;
 let route = { pathname: "/tasks/inbox", query: "" };
@@ -55,7 +57,7 @@ vi.mock("../../src/apps/tasks/components/sort-menu", () => ({ SortMenu: () => nu
 vi.mock("@jeswr/suite-ui", async (original) => ({
   ...(await original<Record<string, unknown>>()),
   Toaster: () => null,
-  toast: { success: vi.fn(), error: vi.fn() },
+  toast: { success: vi.fn(), error: vi.fn(), info: vi.fn() },
 }));
 const { offerNotificationPermission } = vi.hoisted(() => ({
   offerNotificationPermission: vi.fn(),
@@ -79,6 +81,7 @@ vi.mock("../../src/apps/tasks/state/tasks-context", () => ({
   }),
 }));
 
+import { toast } from "@jeswr/suite-ui";
 import { TaskDetail } from "../../src/apps/tasks/components/detail/task-detail";
 import { TasksApp } from "../../src/apps/tasks/components/tasks-app";
 import type { StoredProject } from "../../src/apps/tasks/lib/model/store";
@@ -148,6 +151,7 @@ async function setup() {
 }
 beforeEach(() => {
   sessionStorage.clear();
+  vi.mocked(toast.info).mockClear();
   for (const name of [
     "HTMLFormElement",
     "HTMLTextAreaElement",
@@ -704,18 +708,55 @@ describe("detail edits", () => {
     expect(label === "Task title" ? task.title : task.description).toBe("Newer draft");
   });
 
-  it("reconciles a failed submitted title when there is no newer draft", async () => {
-    const { pod, parent, failures } = await setup();
-    const gate = deferred<Response>();
+  it.each([
+    "Task title",
+    "Description",
+  ])("puts %s back in the field when its save fails, and Retry saves it", async (label) => {
+    // The typed text used to survive only inside the message's Retry button.
+    const { pod, store, parent, failures } = await setup();
     pod.intercept = (request) =>
-      request.method === "PUT" && request.url === parent.url ? gate.promise : undefined;
+      request.method === "PUT" && request.url === parent.url
+        ? new Response(null, { status: 503 })
+        : undefined;
     await mount(h(Detail, { url: parent.url }));
-    const field = textarea("Task title");
-    await type(field, "Failed title");
+    const field = textarea(label);
+    await act(() => field.focus());
+    await type(field, "Failed text");
     await act(() => field.blur());
-    await act(() => gate.resolve(new Response(null, { status: 503 })));
     await act(() => vi.waitFor(() => expect(failures).toHaveBeenCalledOnce()));
-    expect(field.value).toBe("Parent");
+    await act(() => vi.waitFor(() => expect(cache.getSnapshot().saving).toEqual([])));
+    expect(field.value).toBe("Failed text");
+    expect(leavingNeedsWarning()).toBe(true);
+    expect(sessionStorage.length).toBe(1);
+    pod.intercept = undefined;
+    const retry = failures.mock.calls[0]?.[1] as () => void;
+    await act(() => retry());
+    await act(() => vi.waitFor(() => expect(cache.getSnapshot().saving).toEqual([])));
+    const { task } = await store.readTask(parent.url);
+    expect(label === "Task title" ? task.title : task.description).toBe("Failed text");
+    expect(leavingNeedsWarning()).toBe(false);
+    expect(sessionStorage.length).toBe(0);
+  });
+
+  it("does not let Retry put older words over newer ones", async () => {
+    const { pod, store, parent, failures } = await setup();
+    pod.intercept = (request) =>
+      request.method === "PUT" && request.url === parent.url
+        ? new Response(null, { status: 503 })
+        : undefined;
+    await mount(h(Detail, { url: parent.url }));
+    const field = textarea("Description");
+    await act(() => field.focus());
+    await type(field, "Older");
+    await act(() => field.blur());
+    await act(() => vi.waitFor(() => expect(cache.getSnapshot().saving).toEqual([])));
+    pod.intercept = undefined;
+    await type(field, "Newer");
+    const retry = failures.mock.calls[0]?.[1] as () => void;
+    await act(() => retry());
+    await act(() => vi.waitFor(() => expect(cache.getSnapshot().saving).toEqual([])));
+    expect((await store.readTask(parent.url)).task.description).toBe("Newer");
+    expect(sessionStorage.length).toBe(0);
   });
 });
 
@@ -796,6 +837,76 @@ describe("detail layout and drafts", () => {
     expect(textarea("Description").value).toBe("Before the reload");
     await act(() => vi.waitFor(() => expect(cache.getSnapshot().saving).toEqual([])));
     expect((await store.readTask(parent.url)).task.description).toBe("Before the reload");
+    expect(sessionStorage.length).toBe(0);
+  });
+
+  /** The page goes away with its save still being sent, and another load reads the pod afresh. */
+  async function reloadWhileSaving(arrives: boolean) {
+    const { parent, pod } = await setup();
+    const first = await mount(h(Detail, { url: parent.url }));
+    await type(textarea("Description"), "Typed before the reload");
+    const sent: { keepalive?: boolean; body: string }[] = [];
+    pod.intercept = (request) => {
+      if (request.method !== "PUT" || request.url !== parent.url) return undefined;
+      sent.push(request);
+      if (arrives) pod.seed(request.url, request.body);
+      return new Promise(() => {});
+    };
+    await act(() => void window.dispatchEvent(new Event("pagehide")));
+    await act(() => vi.waitFor(() => expect(sent).toHaveLength(1)));
+    // The pane's own clean-up never runs on a real reload; here it must not lose the draft either.
+    await first.unmount();
+    pod.intercept = undefined;
+    const store = frameStore(pod);
+    cache = new TasksCache(store, vi.fn(), webId);
+    await cache.start();
+    await cache.loadTasks(cache.getSnapshot().projects[0] as StoredProject);
+    return { parent, pod, store, sent };
+  }
+
+  it("still has the text after a reload that cut its save off", async () => {
+    // Leaving used to clear the draft before the save had been sent.
+    const { parent, store, sent } = await reloadWhileSaving(false);
+    expect(sent[0]?.keepalive).toBe(true);
+    expect(sessionStorage.length).toBe(1);
+    await mount(h(Detail, { url: parent.url }));
+    expect(textarea("Description").value).toBe("Typed before the reload");
+    await act(() => vi.waitFor(() => expect(cache.getSnapshot().saving).toEqual([])));
+    expect((await store.readTask(parent.url)).task.description).toBe("Typed before the reload");
+    expect(sessionStorage.length).toBe(0);
+  });
+
+  it("drops the draft without another write when the save did arrive", async () => {
+    const { parent, pod } = await reloadWhileSaving(true);
+    const writes = () => pod.requests.filter((request) => request.method === "PUT").length;
+    const before = writes();
+    await mount(h(Detail, { url: parent.url }));
+    expect(textarea("Description").value).toBe("Typed before the reload");
+    expect(sessionStorage.length).toBe(0);
+    expect(writes()).toBe(before);
+    expect(toast.info).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    "Use my text",
+    "close",
+  ])("offers a leftover draft when the pod's text changed meanwhile (%s)", async (choice) => {
+    const { parent, store } = await setup();
+    const key = `suite.tasks.draft.v1:${webId}:${parent.url} description`;
+    sessionStorage.setItem(key, JSON.stringify({ text: "Mine", base: "An older text" }));
+    await mount(h(Detail, { url: parent.url }));
+    expect(textarea("Description").value).toBe("Confirmed description");
+    expect(sessionStorage.length).toBe(1);
+    expect(toast.info).toHaveBeenCalledOnce();
+    const options = vi.mocked(toast.info).mock.calls[0]?.[1] as unknown as {
+      action: { onClick: () => void };
+      onDismiss: () => void;
+    };
+    await act(() => (choice === "close" ? options.onDismiss() : options.action.onClick()));
+    await act(() => vi.waitFor(() => expect(cache.getSnapshot().saving).toEqual([])));
+    expect((await store.readTask(parent.url)).task.description).toBe(
+      choice === "close" ? "Confirmed description" : "Mine",
+    );
     expect(sessionStorage.length).toBe(0);
   });
 

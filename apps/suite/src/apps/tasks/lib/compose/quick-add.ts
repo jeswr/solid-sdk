@@ -89,7 +89,7 @@ function formatDue(due: ComposeDue, ctx: ComposeContext): string {
       ? "Today"
       : days === 1
         ? "Tomorrow"
-        : new Intl.DateTimeFormat("en-GB", {
+        : new Intl.DateTimeFormat(ctx.locale ?? "en-GB", {
             timeZone: "UTC",
             ...(days > 1 && days <= 6
               ? ({ weekday: "short" } as const)
@@ -101,7 +101,12 @@ function formatDue(due: ComposeDue, ctx: ComposeContext): string {
                     : ({ year: "numeric" } as const)),
                 } as const)),
           }).format(date);
-  return due.allDay ? label : `${label} ${date.toISOString().slice(11, 16)}`;
+  if (due.allDay) return label;
+  const time = new Intl.DateTimeFormat(ctx.locale ?? "en-GB", {
+    timeZone: "UTC",
+    timeStyle: "short",
+  }).format(date);
+  return `${label} ${time}`;
 }
 
 function dueValue(due: NonNullable<ReturnType<typeof parseTokens>["due"]>, tz: string): ComposeDue {
@@ -202,6 +207,13 @@ export function parseQuickAdd(text: string, ctx: ComposeContext): ComposeResult 
   for (const span of parsed.spans) {
     const kind = span.kind === "recurrence" ? "repeat" : span.kind;
     if (keep(kind, span.start)) continue;
+    // "Fix bug #12" names a ticket, not a project, unless a project's name starts that way.
+    if (
+      kind === "project" &&
+      /^\d+$/.test(parsed.project as string) &&
+      !ctx.projects.some((project) => project.title.startsWith(parsed.project as string))
+    )
+      continue;
     let label: string;
     if (kind === "project") {
       const name = matchName(

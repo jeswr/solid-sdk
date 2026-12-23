@@ -60,9 +60,17 @@ import {
   parseQuickAdd,
   removeChip,
 } from "../../lib/compose/quick-add";
+import { inputLocale } from "../../lib/format/locale";
 import type { StoredProject, StoredTask } from "../../lib/model/store";
 import { offerNotificationPermission } from "../../state/reminders";
-import { draftKey, readDraft, useKeepDraft, writeDraft } from "../../state/session-draft";
+import {
+  draftKey,
+  dropSentDraft,
+  readDraft,
+  useKeepDraft,
+  useSentDraft,
+  writeDraft,
+} from "../../state/session-draft";
 import { useTasks } from "../../state/tasks-context";
 import { usePhone } from "../../state/use-phone";
 import { DueControl } from "./due-control";
@@ -79,6 +87,8 @@ interface PasteBatch {
 }
 interface DraftSave {
   revision: number;
+  /** The words as typed, which name the draft this save makes unnecessary. */
+  typed: { title: string; description: string };
   draft: ComposeResult;
   save?: TaskSave | undefined;
 }
@@ -135,6 +145,7 @@ export function Composer({
   const [pasteFailed, setPasteFailed] = useState(false);
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
+  const mounted = useRef(false);
   const input = useRef<HTMLTextAreaElement>(null);
   const revision = useRef(0);
   const preparedSave = useRef<DraftSave | undefined>(undefined);
@@ -146,7 +157,7 @@ export function Composer({
     defaults,
     now,
     Intl.DateTimeFormat().resolvedOptions().timeZone,
-    Intl.DateTimeFormat().resolvedOptions().locale.toLowerCase() === "en-us" ? "en-US" : "en-GB",
+    inputLocale(),
   );
   ctx.keepText = keepText;
   let parsed: ComposeResult = {
@@ -196,8 +207,14 @@ export function Composer({
     focus();
   });
   useEffect(() => {
+    mounted.current = true;
     input.current?.focus();
+    return () => {
+      mounted.current = false;
+    };
   }, []);
+  // The view changed before the pod answered, and this form opened with words that are now saved.
+  useSentDraft(storageKey, reset);
   const requestClose = () => {
     dictation.cancel();
     if (text.trim() || description.trim() || batch) setDiscard(true);
@@ -296,6 +313,7 @@ export function Composer({
         if (!draft.canSubmit) return;
         preparedSave.current = {
           revision: revision.current,
+          typed: { title: text, description },
           draft: description.trim() ? { ...draft, description: description.trim() } : draft,
         };
       } catch {
@@ -304,6 +322,16 @@ export function Composer({
       }
     }
     await saveDraft(preparedSave.current);
+  }
+  function reset() {
+    revision.current++;
+    preparedSave.current = undefined;
+    setText("");
+    setDescription("");
+    setKeepText(new Set());
+    setControls(initial);
+    setLabelName("");
+    setNow(new Date());
   }
   async function saveDraft(prepared: DraftSave) {
     if (busyRef.current) return;
@@ -315,16 +343,10 @@ export function Composer({
       const saved = await prepared.save?.();
       if (saved && prepared.draft.reminders.length) offerNotificationPermission();
       if (saved && revision.current === prepared.revision) {
-        revision.current++;
-        preparedSave.current = undefined;
-        setText("");
-        setDescription("");
+        reset();
         setAdded(prepared.draft.title);
-        setKeepText(new Set());
-        setControls(initial);
-        setLabelName("");
-        setNow(new Date());
       }
+      if (saved && !mounted.current) dropSentDraft(storageKey, prepared.typed);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Couldn't add task");
     } finally {

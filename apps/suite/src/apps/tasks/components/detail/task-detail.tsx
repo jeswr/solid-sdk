@@ -21,6 +21,7 @@ import { usePathname, useSearchParams } from "next/navigation";
 import { type CSSProperties, useEffect, useId, useRef, useState } from "react";
 import { encodeRef } from "@/lib/refs";
 import { duplicateTaskData } from "../../lib/detail/task-data";
+import { readerLocale } from "../../lib/format/locale";
 import { isIssuesProject } from "../../lib/issues/model";
 import { IssuesTaskStore } from "../../lib/issues/store";
 import type { StoredProject, StoredTask } from "../../lib/model/store";
@@ -28,8 +29,9 @@ import { compareTasks, treeRows } from "../../lib/views/project-groups";
 import { expandedRows, taskLevel, taskProgress } from "../../lib/views/tree";
 import { toTaskView } from "../../lib/views/types";
 import { completeTask, deleteTask, skipTask } from "../../state/actions";
-import { draftKey, readDraft, writeDraft } from "../../state/session-draft";
+import { draftKey } from "../../state/session-draft";
 import { useTasks } from "../../state/tasks-context";
+import { useSavedDraft } from "../../state/use-saved-draft";
 import { IssuesDetail } from "../issues/issues-detail";
 import { TaskProgress, TreeToggle, useCollapsedTasks } from "../tree-controls";
 import { TaskAttachments } from "./attachments";
@@ -37,49 +39,6 @@ import { TaskComments } from "./comments";
 import { ConvertProjectDialog } from "./convert-project-dialog";
 import { DescriptionField, DescriptionText } from "./description";
 import { ProjectFields, TaskProperties } from "./fields";
-
-/**
- * Saved-value changes may reconcile a submitted edit, but never a newer local draft. Typing is
- * kept for this tab until it is saved, and leaving the task or the page saves it.
- */
-function useDetailDraft(key: string, saved: string, save: (text: string) => void) {
-  const [restored] = useState(() => readDraft(key).text);
-  const [value, setValue] = useState(restored ?? saved);
-  const dirty = useRef(restored !== undefined && restored !== saved);
-  useEffect(() => {
-    if (!dirty.current) setValue(saved);
-  }, [saved]);
-  const commit = () => {
-    if (!dirty.current) return setValue(saved);
-    dirty.current = false;
-    writeDraft(key, {});
-    save(value);
-  };
-  const latest = useRef(commit);
-  latest.current = commit;
-  useEffect(() => {
-    // Text typed just before a reload is saved as soon as the task opens again.
-    if (dirty.current) latest.current();
-    const flush = () => {
-      if (dirty.current) latest.current();
-    };
-    addEventListener("pagehide", flush);
-    return () => {
-      removeEventListener("pagehide", flush);
-      flush();
-    };
-  }, []);
-  return {
-    value,
-    set: setValue,
-    change: (text: string) => {
-      dirty.current = true;
-      setValue(text);
-      writeDraft(key, { text });
-    },
-    commit,
-  };
-}
 
 export function TaskDetail({
   stored,
@@ -97,28 +56,30 @@ export function TaskDetail({
   const id = useId();
   const pane = useRef<HTMLElement>(null);
   const titleField = useRef<HTMLTextAreaElement>(null);
-  const titleDraft = useDetailDraft(
-    draftKey(tasks.webId, `${stored.url} title`),
-    view.title,
-    (text) => {
-      const value = text.trim() || view.title;
-      titleDraft.set(value);
-      if (value !== view.title)
-        void tasks.updateTask(stored, (task) => {
-          task.title = value;
-        });
-    },
-  );
-  const descriptionDraft = useDetailDraft(
-    draftKey(tasks.webId, `${stored.url} description`),
-    view.description ?? "",
-    (value) => {
-      if (value !== (view.description ?? ""))
-        void tasks.updateTask(stored, (task) => {
-          task.description = value || undefined;
-        });
-    },
-  );
+  const saving = tasks.saving.includes(stored.url);
+  const saveText = async (change: (task: StoredTask["task"]) => void, retry: () => void) =>
+    Boolean(await tasks.updateTask(stored, change, retry));
+  const titleDraft = useSavedDraft({
+    key: draftKey(tasks.webId, `${stored.url} title`),
+    saved: view.title,
+    saving,
+    tidy: (text) => text.trim() || view.title,
+    save: (text, retry) =>
+      saveText((task) => {
+        task.title = text;
+      }, retry),
+    changedElsewhere: `The title of '${view.title}' changed somewhere else while you were editing it.`,
+  });
+  const descriptionDraft = useSavedDraft({
+    key: draftKey(tasks.webId, `${stored.url} description`),
+    saved: view.description ?? "",
+    saving,
+    save: (text, retry) =>
+      saveText((task) => {
+        task.description = text || undefined;
+      }, retry),
+    changedElsewhere: `The description of '${view.title}' changed somewhere else while you were editing it.`,
+  });
   const title = titleDraft.value;
   const [childTitle, setChildTitle] = useState("");
   const [addingChild, setAddingChild] = useState(false);
@@ -182,7 +143,7 @@ export function TaskDetail({
       toast.success("Reopened");
   };
   const formatDate = (date: Date) =>
-    new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short" }).format(date);
+    new Intl.DateTimeFormat(readerLocale(), { day: "numeric", month: "short" }).format(date);
   const creator = stored.task.creator;
   const creatorName =
     !creator || creator === tasks.webId
@@ -202,7 +163,7 @@ export function TaskDetail({
         <h2>{view.title}</h2>
         <p>You can view this tracker but not edit it</p>
         <DescriptionText text={view.description ?? ""} />
-        <p>Due: {view.due?.toLocaleString("en-GB") ?? "None"}</p>
+        <p>Due: {view.due?.toLocaleString(readerLocale()) ?? "None"}</p>
         <p>Assignee: {view.assignee ?? "Unassigned"}</p>
         <p>
           Labels:{" "}

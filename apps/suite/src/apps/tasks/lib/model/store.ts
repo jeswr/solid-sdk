@@ -1,7 +1,9 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.6
 
+import type { Quad } from "@rdfjs/types";
 import { Authorization } from "@solid/object";
+import { isomorphic } from "rdf-isomorphic";
 import { isDirectChild } from "../../../docs/lib/model/layout";
 import { projectMoveData } from "../detail/task-data";
 import { TaskCommentStore } from "./comments";
@@ -27,6 +29,30 @@ const initializationOwner = `${NS.SCHEDULING}initializationOwner`;
 const cleanupResources = `${NS.SCHEDULING}cleanupResources`;
 const cleanupEtag = `${NS.SCHEDULING}cleanupEtag`;
 const deletionState = `${NS.SCHEDULING}deletionState`;
+/**
+ * Whether the tracker was only claimed since `mine` was read: a client that is setting it up saves
+ * it again to take its revision, which moves `dct:modified` and says nothing new.
+ */
+function onlyClaimed(mine: Resource, latest: Resource): boolean {
+  const [before, after] = [mine, latest].map((resource) => {
+    const dataset = new Store([...resource.dataset]);
+    const tracker = node(`${mine.url}#this`, dataset);
+    const claimed = tracker.date(`${NS.DCT}modified`)?.getTime();
+    // A tracker being cleaned up is on its way out, whatever it says.
+    const leaving = tracker.text(initializationState) === "cleanup";
+    for (const kept of [initializationState, initializationOwner, `${NS.DCT}modified`])
+      tracker.clear(kept);
+    return { claimed, leaving, quads: [...dataset] };
+  }) as [Claim, Claim];
+  return (
+    !after.leaving && before.claimed !== after.claimed && isomorphic(before.quads, after.quads)
+  );
+}
+interface Claim {
+  claimed: number | undefined;
+  leaving: boolean;
+  quads: Quad[];
+}
 interface ProjectCleanup {
   resource: Resource;
   resources: Pick<Resource, "url" | "etag">[];
@@ -222,6 +248,10 @@ export class TaskStore {
     const url = `${this.projects}inbox.ttl`;
     for (let attempt = 0; ; attempt++) {
       try {
+        // The client that won may have finished meanwhile: claiming its Inbox again would only
+        // take the revision it holds away from it.
+        const ready = attempt > 0 ? await this.openInbox() : undefined;
+        if (ready) return ready;
         const existing = await this.io.optional(url);
         if (existing) {
           await this.protectTasks(url);
@@ -438,13 +468,25 @@ export class TaskStore {
   ): Promise<StoredProject> {
     if (node(project.tracker.id, project.dataset).text(deletionState) === "pending")
       throw new ModelError(412, project.url, project.etag);
-    const dataset = new Store([...project.dataset]);
-    const tracker = new TaskTracker(`${project.url}#this`, dataset, DataFactory);
-    change(tracker);
-    requireTitle(tracker.title);
-    tracker.modified = this.now();
-    const resource = await this.io.write(project.url, dataset, { etag: project.etag });
-    return { ...resource, tracker };
+    const save = async (current: Resource): Promise<StoredProject> => {
+      const dataset = new Store([...current.dataset]);
+      const tracker = new TaskTracker(`${project.url}#this`, dataset, DataFactory);
+      change(tracker);
+      requireTitle(tracker.title);
+      tracker.modified = this.now();
+      const resource = await this.io.write(project.url, dataset, { etag: current.etag });
+      return { ...resource, tracker };
+    };
+    try {
+      return await save(project);
+    } catch (error) {
+      if (!(error instanceof ModelError && error.status === 412)) throw error;
+      // Another tab opening a new pod for the first time claims the same Inbox, which moves its
+      // revision without changing what it says. That is not somebody else's edit.
+      const latest = await this.io.optional(project.url);
+      if (!latest || !onlyClaimed(project, latest)) throw error;
+      return await save(latest);
+    }
   }
   async readTask(url: string): Promise<StoredTask> {
     const resource = await this.io.read(documentUrl(url));

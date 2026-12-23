@@ -31,6 +31,37 @@ export function writeDraft(key: string, fields: Record<string, string>): void {
   }
 }
 
+/** `text` is saved: drop its draft, or let newer words typed meanwhile say they replace it. */
+export function settleDraft(key: string, text: string): void {
+  const draft = readDraft(key);
+  if (draft.text === undefined) return;
+  writeDraft(key, draft.text === text ? {} : { text: draft.text, base: text });
+}
+
+const SENT = "tasks:draft-sent";
+/**
+ * What a form sent is saved, though the form itself has gone. The draft it left is dropped, and
+ * a form opened there meanwhile hears of it, unless the words have changed since.
+ */
+export function dropSentDraft(key: string, fields: Record<string, string>): void {
+  const draft = readDraft(key);
+  if (Object.entries(fields).some(([name, text]) => (draft[name] ?? "") !== text)) return;
+  writeDraft(key, {});
+  dispatchEvent(new CustomEvent(SENT, { detail: key }));
+}
+/** Run `clear` when this key's words were saved by a form that was open before this one. */
+export function useSentDraft(key: string, clear: () => void): void {
+  const latest = useRef(clear);
+  latest.current = clear;
+  useEffect(() => {
+    const sent = (event: Event) => {
+      if ((event as CustomEvent<string>).detail === key) latest.current();
+    };
+    addEventListener(SENT, sent);
+    return () => removeEventListener(SENT, sent);
+  }, [key]);
+}
+
 /** Keep `fields` as this key's draft while mounted; it survives an unmount until cleared. */
 export function useKeepDraft(key: string, fields: Record<string, string>): void {
   const serialised = JSON.stringify(fields);

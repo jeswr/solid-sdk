@@ -169,6 +169,28 @@ test("sub-task progress, properties, exact RDF and focus return", async ({ page 
   await expect(row).toBeFocused();
 });
 
+// Words typed just before a reload used to be lost: only leaving the field saved them.
+test("a description still being typed survives a reload", async ({ page }) => {
+  const { row, url } = await addTask(page, "Water plants");
+  await row.getByRole("link", { name: "Water plants", exact: true }).click();
+  const detail = page.getByRole("region", { name: "Task details: Water plants", exact: true });
+  const description = detail.getByRole("textbox", { name: "Description", exact: true });
+  await description.fill("Twice a week");
+  // The app may ask before leaving while there are unsaved words.
+  page.on("dialog", (dialog) => void dialog.accept());
+  await page.reload();
+  await expect(description).toHaveValue("Twice a week");
+  await description.focus();
+  await description.press("Tab");
+  await expect
+    .poll(async () =>
+      (await taskData(page, url))
+        .getObjects(`${url}#it`, `${NS.DCT}description`, null)
+        .map((term) => term.value),
+    )
+    .toEqual(["Twice a week"]);
+});
+
 test("unknown/invalid refs, row Edit link, title commit, recurrence clearing and duplicate", async ({
   page,
 }) => {

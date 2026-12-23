@@ -4,6 +4,7 @@ import { preferTyped } from "../../src/apps/tasks/lib/compose/draft";
 import { parseQuickAdd } from "../../src/apps/tasks/lib/compose/quick-add";
 import {
   acceptSuggestion,
+  anticipates,
   type SuggestToken,
   suggestionsFor,
   tokenAt,
@@ -39,6 +40,20 @@ describe("suggestions while typing a task", () => {
     expect(labels("x !")).toHaveLength(7);
     expect(labels("x !hour")).toEqual(["Remind 1 hour before"]);
     expect(labels("x !2")).toEqual([]);
+  });
+  it("lets Enter take only a name that starts with what was typed", () => {
+    const takes = (text: string) => {
+      const [first] = suggestionsFor(at(text), ctx);
+      return first && anticipates(at(text), first);
+    };
+    expect(takes("x #ho")).toBe(true);
+    expect(takes("x #week")).toBe(false);
+    expect(takes("x @on")).toBe(true);
+    expect(takes("x @")).toBe(false);
+    expect(takes("x !")).toBe(false);
+    expect(takes("x !p")).toBe(true);
+    expect(takes("x !30")).toBe(true);
+    expect(takes("x !hour")).toBe(false);
   });
   it("replaces the token, or takes it out when the name has a space", () => {
     const [home] = suggestionsFor(at("Pay #ho"), ctx);

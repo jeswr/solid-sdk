@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 // @vitest-environment jsdom
+import "./en-gb-reader";
 import { act, createElement as h, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -16,9 +17,11 @@ import { TaskListFocus } from "../../src/apps/tasks/state/list-focus";
 import type { TasksCache } from "../../src/apps/tasks/state/tasks-cache";
 import { clearTaskDue, rescheduleTasks, setTaskDue } from "../../src/apps/tasks/state/view-actions";
 import { ShortcutsProvider, useRegisteredShortcuts } from "../../src/shell/shortcuts/provider";
+import type { Pod } from "./pod";
 import { frameCache } from "./tasks-frame-fixtures";
 
 let cache: TasksCache;
+let pod: Pod;
 let inbox: StoredProject;
 let host: HTMLElement;
 let root: Root;
@@ -92,7 +95,7 @@ beforeEach(async () => {
       disconnect() {}
     },
   );
-  ({ cache, inbox } = await frameCache());
+  ({ cache, inbox, pod } = await frameCache());
   host = document.createElement("main");
   document.body.append(host);
   root = createRoot(host);
@@ -138,7 +141,7 @@ describe("quick add", () => {
     expect(one('[aria-label="Project"]').textContent).toContain("Lisbon weekend");
     await type(title(), "Pack @b");
     await act(async () => {
-      one('[role="option"]').dispatchEvent(new Event("pointerover", { bubbles: true }));
+      one('[role="option"]').dispatchEvent(new Event("pointermove", { bubbles: true }));
       one('[role="option"]').dispatchEvent(
         new MouseEvent("mousedown", { bubbles: true, cancelable: true }),
       );
@@ -150,6 +153,8 @@ describe("quick add", () => {
     });
     await type(title(), "Pack @bills !");
     expect(options()[0]).toBe("Priority 1");
+    expect(document.querySelector('[aria-selected="true"]')).toBeNull();
+    await press(title(), "ArrowDown");
     await press(title(), "Enter");
     expect(title().value).toBe("Pack @bills p1 ");
     expect(cache.getSnapshot().views).toHaveLength(0);
@@ -158,6 +163,24 @@ describe("quick add", () => {
       await vi.waitFor(() => expect(one(".tsk-composer-status").textContent).toBe("Added 'Pack'"));
     });
     expect(view("Pack")).toMatchObject({ priority: 1, projectTitle: "Lisbon weekend" });
+  });
+
+  it.each([
+    "Fix bug #12",
+    "Wow !",
+  ])("Enter adds '%s' as typed, whatever is suggested", async (typed) => {
+    // Enter used to take the first suggestion, so the title lost "#12" or gained a priority.
+    await cache.createProject("Project 12 plan");
+    await composer();
+    await type(title(), typed);
+    expect(options()).not.toEqual([]);
+    await press(title(), "Enter");
+    await act(async () => {
+      await vi.waitFor(() => expect(cache.getSnapshot().views).toHaveLength(1));
+      await vi.waitFor(() => expect(cache.getSnapshot().saving).toEqual([]));
+    });
+    const [task] = cache.getSnapshot().views;
+    expect(task).toMatchObject({ title: typed, projectTitle: "Inbox", priority: 4 });
   });
 
   it("sets a label whose name has a space beside the title", async () => {
@@ -195,6 +218,53 @@ describe("quick add", () => {
     expect(document.body.textContent).toContain("1 suggestion, use the arrow keys");
     await type(title(), "Pay !p");
     expect(document.body.textContent).toContain("4 suggestions, use the arrow keys");
+  });
+
+  it.each([
+    "is opened after the task is saved",
+    "was opened before the task is saved",
+  ])("comes back empty when the view changed during the save and it %s", async (when) => {
+    // The draft used to come back, and Enter added the task a second time.
+    const gate = Promise.withResolvers<Response | undefined>();
+    pod.intercept = (request) =>
+      request.method === "PUT" && request.url.includes("/inbox/") ? gate.promise : undefined;
+    await composer();
+    await type(title(), "Pay rent");
+    await press(title(), "Enter");
+    await render(null);
+    expect(sessionStorage.length).toBe(1);
+    const early = when.startsWith("was");
+    if (early) {
+      await composer();
+      expect(title().value).toBe("Pay rent");
+    }
+    await act(async () => {
+      gate.resolve(undefined);
+      await vi.waitFor(() => expect(cache.getSnapshot().saving).toEqual([]));
+    });
+    if (!early) await composer();
+    await act(async () => {
+      await vi.waitFor(() => expect(title().value).toBe(""));
+    });
+    expect(sessionStorage.length).toBe(0);
+  });
+
+  it("keeps words typed in that place after the view changed", async () => {
+    const gate = Promise.withResolvers<Response | undefined>();
+    pod.intercept = (request) =>
+      request.method === "PUT" && request.url.includes("/inbox/") ? gate.promise : undefined;
+    await composer();
+    await type(title(), "Pay rent");
+    await press(title(), "Enter");
+    await render(null);
+    await composer();
+    await type(title(), "Pay rent and bills");
+    await act(async () => {
+      gate.resolve(undefined);
+      await vi.waitFor(() => expect(cache.getSnapshot().saving).toEqual([]));
+    });
+    expect(title().value).toBe("Pay rent and bills");
+    expect(sessionStorage.length).toBe(1);
   });
 
   it("saves the description, submits with Ctrl+Enter and keeps the view's label for the next task", async () => {

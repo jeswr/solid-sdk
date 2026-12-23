@@ -90,6 +90,21 @@ export function suggestionsFor(
   );
 }
 
+/**
+ * Whether Enter may take this suggestion though nobody pointed at it: only once something was
+ * typed after the marker and the name starts with it. In "Fix bug #12" a project called
+ * "Project 12 plan" is worth showing, but Enter adds the task.
+ */
+export function anticipates(token: SuggestToken, suggestion: Suggestion): boolean {
+  const query = token.query.toLowerCase();
+  return (
+    query !== "" &&
+    [suggestion.label, suggestion.insert?.replace(/^[#@!]/, "") ?? ""].some((name) =>
+      name.toLowerCase().startsWith(query),
+    )
+  );
+}
+
 /** The title with the token replaced (or taken out), and where the caret goes. */
 export function acceptSuggestion(text: string, token: SuggestToken, suggestion: Suggestion) {
   const before = text.slice(0, token.start);
