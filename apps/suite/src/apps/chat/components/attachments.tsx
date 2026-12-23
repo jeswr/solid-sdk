@@ -8,6 +8,7 @@ import {
   DialogHeader,
   DialogTitle,
   FileTypeIcon,
+  toast,
 } from "@jeswr/suite-ui";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
@@ -21,9 +22,58 @@ export const MAX_INLINE_IMAGE_BYTES = 15 * 1024 * 1024;
 /** Raster types a browser only ever draws. SVG and anything else stays a file. */
 const IMAGE_TYPES = new Set(["image/avif", "image/gif", "image/jpeg", "image/png", "image/webp"]);
 
-/** A file shared in the room, by name; it opens in Drive's preview. */
+/** The largest file fetched from another pod in one go; it is held in memory until it is saved. */
+const MAX_DOWNLOAD_BYTES = 100 * 1024 * 1024;
+/**
+ * A file in a room kept in another pod. Drive would ask for permission again, so it is saved from
+ * here, under the room's. Its bytes are only ever saved, never shown: that pod chose them.
+ */
+function RemoteFile({ url, name }: { url: string; name: string }) {
+  const { client } = useChat();
+  const [state, setState] = useState<"ready" | "busy" | "gone">("ready");
+  const download = async () => {
+    setState("busy");
+    try {
+      const response = await client.openFile(url);
+      if (response.status === 404 || response.status === 410) return setState("gone");
+      if (!response.ok) throw new Error("Refused");
+      const blob = await boundedBlob(response, MAX_DOWNLOAD_BYTES, new AbortController().signal);
+      if (!blob) {
+        toast.error(`${name} is too large to download here.`);
+        return setState("ready");
+      }
+      const src = URL.createObjectURL(new Blob([blob], { type: "application/octet-stream" }));
+      const link = document.createElement("a");
+      link.href = src;
+      link.download = name;
+      link.click();
+      // The browser has started to save it by then.
+      setTimeout(() => URL.revokeObjectURL(src), 60_000);
+    } catch {
+      toast.error(`Couldn't download ${name}. Try again.`);
+    }
+    setState("ready");
+  };
+  if (state === "gone") return <FileRow url={url} gone />;
+  return (
+    <button
+      type="button"
+      className="chat-file"
+      aria-label={`Download ${name}`}
+      aria-disabled={state === "busy" || undefined}
+      onClick={() => state === "ready" && void download()}
+    >
+      <FileTypeIcon name={name} size={24} decorative />
+      <span className="chat-file-name">{name}</span>
+      <span className="chat-hint">{state === "busy" ? "Downloading…" : "Download"}</span>
+    </button>
+  );
+}
+/** A file shared in the room, by name; one in this pod opens in Drive's preview. */
 export function FileRow({ url, gone = false }: { url: string; gone?: boolean }) {
+  const { client } = useChat();
   const name = attachmentLabel(url);
+  if (!gone && !client.canOpen(url)) return <RemoteFile url={url} name={name} />;
   const content = (
     <>
       <FileTypeIcon name={name} size={24} decorative />
@@ -104,6 +154,7 @@ function useInlineImage(url: string) {
 
 /** An image as a thumbnail that opens larger. Its height is fixed, so loading moves nothing. */
 function ImageAttachment({ url }: { url: string }) {
+  const { client } = useChat();
   const { holder, state, failed } = useInlineImage(url);
   const [open, setOpen] = useState(false);
   const name = attachmentLabel(url);
@@ -147,7 +198,9 @@ function ImageAttachment({ url }: { url: string }) {
               <a href={src} download={name}>
                 Download
               </a>
-              <Link href={`/drive/p/${encodeRef(url)}`}>Open in Drive</Link>
+              {client.canOpen(url) && (
+                <Link href={`/drive/p/${encodeRef(url)}`}>Open in Drive</Link>
+              )}
             </DialogFooter>
           </DialogContent>
         </Dialog>

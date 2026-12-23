@@ -162,9 +162,10 @@ preference transport is isolated in `preferences-store.ts` until the SDK prefere
   `index.ttl#it` subjects, with no query. Own-pod paths must be directly under the storage's
   `chat/rooms/`. The shell tray uses the same module without loading Chat's model. The room
   route keeps its earlier pod-scoped container check, so existing rooms elsewhere still open.
-  Only verified rows are links. Every unverified row (a room in another pod, or an own-pod claim
-  whose room could not be checked) is plain text reading “Room invitation (<host>/<slug>), not
-  checked”: host and slug only, never the poster's whole URL, with no metadata fetch. Unverified
+  A verified row links to its room. A row for a room in another pod reads “Room invitation
+  (<host>/<slug>)” and links to the page that asks before anything is requested (see “Rooms in
+  other pods”). An own-pod claim whose room could not be checked is plain text, “not checked”.
+  Host and slug only, never the poster's whole URL, with no metadata fetch. Unverified
   rows are listed after every verified one, and Dismiss names them by host and room slug. A room
   in the user's storage spelled with different percent-encoding is treated as a room in another
   pod. The verified and unverified lists each
@@ -173,9 +174,11 @@ preference transport is isolated in `preferences-store.ts` until the SDK prefere
   off it, and stays whenever a notice is shown.
   Dismissals use the shared account ID set with Chat's key prefix and an identity-checked
   envelope, retaining at most 600 keys (twice the scan limit, never evicting keys the current scan returns) in guarded localStorage keyed by WebID; inbox
-  resources are never deleted. Sidebar and drawer copies synchronize local dismissals.
+  resources are never deleted. Sidebar and drawer copies synchronize local dismissals. Leaving a
+  room dismisses the invitations to it and reads the inbox at once, so what is stored is those
+  items and not the room: an invitation sent after leaving always shows.
   A single reader per client retains profile/inbox discovery. Mount, explicit retry/join and
-  focus refreshes (30-second throttle)
+  focus refreshes (30-second throttle), and one every two minutes while Chat is on screen,
   expose failures as a small inline retry. A creation's delivery-failure toast is dropped when
   the shell account or session changed while it ran. The demo inbox e2e seeds an Offer at
   fixture level; two-user delivery belongs to sst-rn91.
@@ -254,3 +257,46 @@ signed out or expired, no replay trigger (flush, kick, cross-tab change, `online
 rows stay waiting, and a cheap timer (no requests) retries them when the session is usable again.
 A send cut short by a same-account session rebuild stays pending, and a flush requested during a
 pass runs once that pass ends.
+
+## Rooms in other pods
+
+Chat sends nothing to another pod until the person agrees to open that exact room.
+
+- **Consent.** `remoteRoom` accepts only an `…/chat/rooms/<slug>/` folder outside the own storage,
+  in one spelling. `RoomGate` shows the page that names the host, the address and who an invitation
+  claims to be from, and uses the shared `OpenSharedLink` and `session.grantResource`. The answer is
+  kept in `RoomGrants`: one entry per room, never a wider path. It is not stored. A reload, a
+  sign-out or a change of account closes every room (`roomGrantsFor` is keyed by the session
+  version, account, WebID and storage), and Chat asks again in the list or the room.
+- **Transport.** `ChatClient.at(room)` is the only way to a room. For one elsewhere it throws
+  `RemoteRoomError("closed")` before any request, or returns `remoteRoomFetch`: scope-checked on
+  every request, no redirects, the consent checked when each request is sent, 15 s to answer
+  (120 s for a file), a request budget per operation, four at a time per host. Closing a room aborts
+  what is on its way. The outbox sends through the same call, so a retry after leaving goes nowhere.
+- **What is read is hostile.** 1 MiB a document (a larger one is dropped like unreadable data), 200
+  members and files, 5,000 messages a page, 20,000 characters a message, one-line names without
+  direction overrides, times held to the day a message is stored under, and only messages inside
+  the room. Creator controls (add, remove, moderate, repair access) need the room to be in one's
+  own pod. Profile names are never asked of a private or local address (`publicHost`).
+- **Isolation.** `joinedRooms` never waits for another pod. `RemoteRooms` (state) reads each open
+  room on its own and asks a failing one after 30 s, doubling to 10 minutes. The name shown while a
+  room is closed is this device's copy (`ChatLocalState.knownRoom`), removed on leaving.
+- **Files** are saved from Chat as downloads under the room's consent; images show inline by the
+  same rules as in one's own pod.
+
+## Updates
+
+A pod on a server tells a page about changes only when it is returned to. While Chat is visible the
+open room's newest day is read every 10 s and compared with what is shown (backing off to 2 minutes
+on failure), and the list every minute. A demo pod reports its own changes and is not polled.
+
+## Blocking and reporting
+
+- Blocks are `as:Block` activities in `settings/chat-blocked.ttl` in the owner's pod (model README),
+  with a copy in localStorage so nothing shows while they load. `setBlocked` leaves blocked people
+  out of unread counts, previews, reactions and search. Their messages stay in `messages()`; the
+  timeline collapses them. A direct conversation with them, and invitations that name them alone,
+  are not listed. The person is not told and keeps whatever access they have.
+- `report` sends one `as:Announce` of the message to the room's creator through the shared
+  notifier, with the reason, note, address and quoted text as its content. There is no flag verb
+  in the notifier's vocabulary. Nothing goes to anyone else.

@@ -177,3 +177,11 @@ pointing someone's message at your own, or merging two of their real messages, f
 message that claims to be replaced by someone's message cannot hide it. SolidOS authorship cannot be verified, though:
 anyone who can append to a SolidOS chat can write a `foaf:maker` naming someone else. Other rooms
 ignore `dct:isReplacedBy`.
+
+## Blocked people
+
+`settings/chat-blocked.ttl`, beside the read positions and as private as the settings folder:
+`<#it> a as:Collection; as:items <#block-…>`, each `a as:Block; as:actor <owner>; as:object
+<person>; as:published`. Only Blocks whose actor is the owner count. `saveBlocked` writes under
+If-Match (or If-None-Match for the first), once more on a 412; unblocking removes every record of
+that person.

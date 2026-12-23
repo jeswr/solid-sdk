@@ -948,7 +948,11 @@ a.chat-file,
   font-size: var(--text-sm);
   text-decoration: none;
 }
-a.chat-file:hover {
+button.chat-file {
+  cursor: pointer;
+}
+a.chat-file:hover,
+button.chat-file:hover {
   background: var(--surface-3);
 }
 .chat-file-name {

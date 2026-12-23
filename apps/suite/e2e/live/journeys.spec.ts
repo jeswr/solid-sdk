@@ -1,6 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 // The whole life of an account on a real server, and two people working together.
 import { randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import { type Locator, type Page, test } from "@playwright/test";
 import { encodeRef } from "../../src/lib/refs";
 import { POD_ORIGIN } from "./origins";
@@ -280,7 +281,7 @@ test.describe("two people", () => {
     });
     await expect(theirs.locator(".chat-draft-files")).toContainText("rota.txt");
     await reply.press("Enter");
-    await expect(theirLog.getByRole("link", { name: "rota.txt" })).toBeVisible();
+    await expect(theirLog.getByRole("button", { name: "Download rota.txt" })).toBeVisible();
     await settled(theirs);
     await settled(page);
 
@@ -303,10 +304,12 @@ test.describe("two people", () => {
     await expect(theirLog).toContainText("watering tonight");
     await expect(theirLog).toContainText("lovely");
 
-    // His own file opens in Drive under the same permission.
-    await theirLog.getByRole("link", { name: "rota.txt" }).click();
-    await expect(theirs.getByText("Bob: Tuesdays")).toBeVisible();
-    await theirs.goBack();
+    // A file kept there is saved under the same permission.
+    const [download] = await Promise.all([
+      theirs.waitForEvent("download"),
+      theirLog.getByRole("button", { name: "Download rota.txt" }).click(),
+    ]);
+    expect(await readFile(await download.path(), "utf8")).toBe("Bob: Tuesdays");
     await theirs.getByRole("button", { name: "Conversation options" }).click();
     await theirs.getByRole("menuitem", { name: "Leave room" }).click();
     await expect(waiting.getByRole("link", { name: /Allotment/ })).toHaveCount(0);

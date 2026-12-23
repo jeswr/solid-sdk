@@ -135,6 +135,35 @@ it("asks for one exact room, then opens, joins and writes in it, and leaves it a
   expect(asked().every((url) => url.startsWith(room.url) || url.includes("/profile/"))).toBe(true);
 });
 
+it("saves a file from another pod under the room's permission, and never opens it", async () => {
+  const file = await alice.attach(
+    room.url,
+    Object.assign(new Blob(["<script>"], { type: "text/html" }), { name: "page.html" }),
+  );
+  await alice.send(room.url, file);
+  const { host } = await view();
+  await vi.waitFor(() => button(host, "Open with your account"));
+  await click(button(host, "Open with your account"));
+  await vi.waitFor(() => button(host, "Download page.html"));
+  expect(host.querySelector('a[href^="/drive/"]')).toBeNull();
+  let saved: Blob | undefined;
+  vi.spyOn(URL, "createObjectURL").mockImplementation((blob) => {
+    saved = blob as Blob;
+    return "blob:saved";
+  });
+  const clicked = vi
+    .spyOn(window.HTMLAnchorElement.prototype, "click")
+    .mockImplementation(() => undefined);
+  await click(button(host, "Download page.html"));
+  await vi.waitFor(() => expect(clicked).toHaveBeenCalledOnce());
+  expect((clicked.mock.instances[0] as unknown as HTMLAnchorElement).download).toBe("page.html");
+  expect(saved?.type).toBe("application/octet-stream");
+  expect(await saved?.text()).toBe("<script>");
+  await alice.deleteAttachment(room.url, file);
+  await click(button(host, "Download page.html"));
+  await vi.waitFor(() => expect(host.textContent).toContain("No longer available"));
+});
+
 it("names a joined room that is closed without asking its pod, and opens it from the list", async () => {
   const bob = new ChatClient(fetch, BOB, BOB_ID, fetch, "Bob", false);
   await bob.join(room.url);
