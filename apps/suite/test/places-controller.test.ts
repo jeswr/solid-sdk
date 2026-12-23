@@ -416,6 +416,26 @@ it("shows the places when a save overtakes the opening", async () => {
   await vi.waitFor(() => expect(controller.getSnapshot().status).toBe("ready"));
 });
 
+it("shows the places when a save is still going after the opening it overtook", async () => {
+  const { controller, repo } = setup();
+  await controller.open();
+  const [slowLoad, slowSave] = [deferred<PlacesSnapshot>(), deferred<void>()];
+  repo.load.mockReturnValueOnce(slowLoad.promise);
+  repo.savePlace.mockImplementationOnce(async (before, patch) => {
+    await slowSave.promise;
+    return { ...before, data: { ...before.data, ...patch }, etag: '"2"' };
+  });
+  const opening = controller.open();
+  await vi.waitFor(() => expect(repo.load).toHaveBeenCalledTimes(2));
+  const saving = controller.save(place, { notes: "Bring a hat" });
+  slowLoad.resolve(initial());
+  await opening;
+  expect(controller.getSnapshot().status).toBe("loading");
+  slowSave.resolve();
+  await saving;
+  await vi.waitFor(() => expect(controller.getSnapshot().status).toBe("ready"));
+});
+
 it("ends every sample visit before now, wherever the demo is opened", () => {
   const zone = process.env.TZ;
   try {

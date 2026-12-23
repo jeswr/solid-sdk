@@ -111,8 +111,11 @@ it("opens links to places, bookings, decks, albums, rooms and people inside the 
   const file = `${DEMO_ROOT}money/receipt.pdf`;
   expect(page({ iri: file, kind: "link", label: "Receipt" })).toMatch(/^\/drive\/p\//);
   // Everything else keeps its ordinary link.
-  const published = `${DEMO_ROOT}publish/journal/index.html`;
-  expect(page({ iri: published, kind: "link", label: "Journal" })).toBeUndefined();
+  const link = (root: string, path: string) =>
+    suitePageFor({ iri: `${root}${path}`, kind: "link", label: "Journal" }, root);
+  expect(link("https://pod.example/me/", "public/sites/journal/index.html")).toBeUndefined();
+  expect(link("https://pod.example/me/", "publish/journal/pages/about.ttl")).toBe("/publish");
+  expect(link(DEMO_ROOT, "public/sites/journal/index.html")).toMatch(/^\/drive\/p\//);
   expect(page(LINKS.launchPlan)).toBeUndefined();
   expect(page({ iri: "https://pod.example/x", kind: "link", label: "x" })).toBeUndefined();
   expect(page({ iri: "https://pod.example/#me", kind: "person", label: "x" })).toBeUndefined();

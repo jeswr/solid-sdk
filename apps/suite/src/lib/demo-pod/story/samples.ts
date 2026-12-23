@@ -13,6 +13,7 @@ import { openPlaces } from "@/apps/places/lib/data";
 import { seedSlides } from "@/apps/slides/demo/sample";
 import { connectSlides } from "@/apps/slides/lib/data/connect";
 import { openTrips } from "@/apps/trips/lib/data/open";
+import { ensureWalletSample } from "@/apps/wallet/demo/sample";
 import type { DemoPodSession } from "@/lib/session/types";
 
 /**
@@ -56,4 +57,6 @@ export async function seedSamples(session: DemoPodSession, now: Date): Promise<v
   await seedSlides(session, slides);
 
   await openTrips(session);
+  // Its insurance ends on the day of the flight, so it must share the story's date.
+  await ensureWalletSample(session, now);
 }

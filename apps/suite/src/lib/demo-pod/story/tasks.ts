@@ -77,7 +77,7 @@ export async function seedTasks(story: StoryContext): Promise<void> {
           section: "Design",
           label: "Client",
           done: 30,
-          description: words("Six interviews. The short version is in ", LINKS.brief, "."),
+          description: words("Six interviews. The best quote is in ", LINKS.launchDeck, "."),
         },
         { id: "colours", title: "Choose the map colours", section: "Design", done: 13 },
         {

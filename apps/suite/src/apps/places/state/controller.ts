@@ -168,6 +168,8 @@ export function placesController(
       .finally(() => {
         edits.delete(id);
         publish({ snapshot: visible(), saving: Math.max(0, state.saving - 1) });
+        // `refresh` waits for saves, so the last one shows the places an overtaken opening left.
+        if (alive && state.status === "loading" && opening === undefined) void refresh();
       });
   }
   const publishImport = (next: Partial<PlacesState["import"]>) =>
