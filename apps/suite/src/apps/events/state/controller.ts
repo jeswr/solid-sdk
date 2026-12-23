@@ -2,12 +2,21 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
-import type {
-  createEventsRepository,
-  EventData,
-  Invitation,
-  InviteeData,
+import {
+  type createEventsRepository,
+  type EventData,
+  type Invitation,
+  type InviteeData,
+  UnshareError,
 } from "@jeswr/solid-events";
+
+/** Deleting stopped part way or was refused; the event is still listed and can be deleted again. */
+export class EventDeletionError extends Error {
+  constructor(cause: unknown) {
+    super("Couldn't delete the event. Check your connection and try again.", { cause });
+    this.name = "EventDeletionError";
+  }
+}
 
 type Repository = ReturnType<typeof createEventsRepository>;
 // A controller can outlive its provider while a save completes. Carry only an invalidation
@@ -86,6 +95,10 @@ export class EventsController {
     });
     return url;
   }
+  /** The stored version of an event, once a save of it has been confirmed. */
+  saved(url: string): Invitation | undefined {
+    return this.confirmed.get(url);
+  }
   /** Share a published invitation again (e.g. after a publication left it with no audience).
    * Queued behind any edit and judged by the repository from the stored invitation. */
   reshare(existing: Invitation): Promise<boolean> {
@@ -96,18 +109,47 @@ export class EventsController {
   unshare(existing: Invitation): Promise<boolean> {
     return this.sharing(existing, "unshare");
   }
-  private sharing(existing: Invitation, action: "reshare" | "unshare"): Promise<boolean> {
+  private async sharing(existing: Invitation, action: "reshare" | "unshare"): Promise<boolean> {
+    const done = await this.queued(existing, async (current) => {
+      this.confirmed.set(current.url, await this.repository[action](current));
+      return true;
+    });
+    return done ?? false;
+  }
+  /** Invite more people, or take someone off: the new guest list, or undefined when it failed. */
+  invite(existing: Invitation, guests: readonly InviteeData[]) {
+    return this.queued(existing, (current) => this.repository.addInvitees(current, guests));
+  }
+  uninvite(existing: Invitation, webId: string) {
+    return this.queued(existing, (current) => this.repository.removeInvitee(current, webId));
+  }
+  /** Delete a draft or a cancelled event with everything in it. */
+  async remove(existing: Invitation): Promise<boolean> {
+    const done = await this.queued(existing, async (current) => {
+      try {
+        await this.repository.remove(current);
+      } catch (error) {
+        throw error instanceof UnshareError ? error : new EventDeletionError(error);
+      }
+      this.confirmed.delete(current.url);
+      return true;
+    });
+    return done ?? false;
+  }
+  /** Runs behind earlier edits, on the version they left; undefined when it failed. */
+  private queued<T>(
+    existing: Invitation,
+    work: (current: Invitation) => Promise<T>,
+  ): Promise<T | undefined> {
     const token = Symbol();
     ++this.generation;
     this.edits.set(token, this.confirmed.get(existing.url) ?? existing);
     this.emit();
-    let done = false;
+    let result: T | undefined;
     this.enqueue(token, async () => {
-      const result = await this.repository[action](this.confirmed.get(existing.url) ?? existing);
-      this.confirmed.set(result.url, result);
-      done = true;
+      result = await work(this.confirmed.get(existing.url) ?? existing);
     });
-    return this.queue.then(() => done);
+    return this.queue.then(() => result);
   }
   private enqueue(token: symbol, work: () => Promise<void>) {
     this.queue = this.queue

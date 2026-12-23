@@ -189,7 +189,7 @@ it("suppresses subscription refresh during saves, reports a failed write, and ch
     await value.controller.settled();
   });
   expect(failure).toHaveBeenLastCalledWith(
-    "Couldn't save your invitation. Please reconnect or refresh and try again.",
+    "Couldn't save the event. Check your connection and try again.",
   );
   // A publication failure explains itself, including when sharing could not be confirmed withdrawn.
   const { PublicationError } = await import("@jeswr/solid-events");
@@ -281,9 +281,7 @@ it("reports unreadable invitations while still showing the readable ones", async
   await act(async () => {
     await value.controller.refresh();
   });
-  expect(failure).toHaveBeenCalledWith(
-    "Some invitations could not be loaded. The available invitations are shown.",
-  );
+  expect(failure).toHaveBeenCalledWith("Some events couldn't be loaded. The others are shown.");
   expect(value.events).toEqual([]);
   failure.mockRestore();
   await view.unmount();
@@ -300,5 +298,34 @@ it("shows a Type Index registration warning from the controller as a warning toa
   value.controller.onWarning("Not in your Type Index");
   expect(warning).toHaveBeenCalledWith("Not in your Type Index");
   warning.mockRestore();
+  await view.unmount();
+});
+
+it("shows no events and keeps loading while the samples are being made one by one", async () => {
+  let finish!: () => void;
+  vi.mocked(ensureEventsSample).mockReturnValueOnce(
+    new Promise<void>((done) => {
+      finish = done;
+    }),
+  );
+  const session = fixture();
+  const view = await mount(h(EventsProvider, { session, children: h(Probe) }));
+  const refresh = vi.spyOn(value.controller, "refresh");
+  // Each sample written changes the pod, which used to list the ones made so far.
+  await session.fetch(new URL("events/a/index.ttl", root), {
+    method: "PUT",
+    headers: { "content-type": "text/turtle" },
+    body: "",
+  });
+  await act(() => {
+    window.dispatchEvent(new Event("online"));
+  });
+  expect(refresh).not.toHaveBeenCalled();
+  expect(view.host.textContent).toBe("Opening");
+  await act(async () => finish());
+  await vi.waitFor(async () => {
+    await act(async () => {});
+    expect(view.host.textContent).toBe("Ready");
+  });
   await view.unmount();
 });

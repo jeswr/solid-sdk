@@ -3,9 +3,9 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Sonnet 5.5
 
-import { EVENT_STATUS, type Invitation } from "@jeswr/solid-events";
+import { EVENT_STATUS, type Invitation, UnshareError } from "@jeswr/solid-events";
 import { expect, it, vi } from "vitest";
-import { EventsController } from "../../src/apps/events/state/controller";
+import { EventDeletionError, EventsController } from "../../src/apps/events/state/controller";
 
 const event: Invitation = {
   url: "https://host.example/events/e/index.ttl",
@@ -40,6 +40,9 @@ function fixture() {
     registerInTypeIndex: vi.fn(),
     reshare: vi.fn(),
     unshare: vi.fn(),
+    addInvitees: vi.fn(),
+    removeInvitee: vi.fn(),
+    remove: vi.fn(),
   };
   const failure = vi.fn();
   return { repository, failure, controller: new EventsController(repository, failure) };
@@ -311,4 +314,39 @@ it("opens with a listing already under way, unless it is empty, failed or overta
     expect(repository.list).toHaveBeenCalledOnce();
     expect(controller.snapshot()).toMatchObject({ error: false, events: [event] });
   }
+});
+it("changes the guest list behind queued edits, and says when it could not", async () => {
+  const { repository, controller, failure } = fixture();
+  await controller.refresh();
+  const newer = { ...event, etag: '"two"' };
+  repository.update.mockResolvedValueOnce(newer);
+  controller.save({ ...event, name: "Dinner" }, [], event);
+  const guest = { webId: "https://g.example/me", event: `${event.url}#it`, invitedAt: new Date() };
+  repository.addInvitees.mockResolvedValueOnce([guest]);
+  await expect(controller.invite(event, [guest])).resolves.toEqual([guest]);
+  expect(repository.addInvitees).toHaveBeenCalledWith(newer, [guest]);
+  repository.removeInvitee.mockResolvedValueOnce([]);
+  await expect(controller.uninvite(event, guest.webId)).resolves.toEqual([]);
+  expect(repository.removeInvitee.mock.lastCall?.[1]).toBe(guest.webId);
+  const error = new Error("refused");
+  repository.addInvitees.mockRejectedValueOnce(error);
+  await expect(controller.invite(event, [guest])).resolves.toBeUndefined();
+  expect(failure).toHaveBeenCalledWith(error);
+});
+it("deletes an event from the list only once the pod has, and explains a failure", async () => {
+  const { repository, controller, failure } = fixture();
+  await controller.refresh();
+  expect(controller.saved(event.url)).toEqual(event);
+  repository.remove.mockRejectedValueOnce(new Error("offline"));
+  await expect(controller.remove(event)).resolves.toBe(false);
+  expect(failure).toHaveBeenLastCalledWith(expect.any(EventDeletionError));
+  const unsure = new UnshareError(false, new Error("offline"));
+  repository.remove.mockRejectedValueOnce(unsure);
+  await expect(controller.remove(event)).resolves.toBe(false);
+  expect(failure).toHaveBeenLastCalledWith(unsure);
+  expect(controller.snapshot().events).toEqual([event]);
+  repository.list.mockResolvedValue([]);
+  await expect(controller.remove(event)).resolves.toBe(true);
+  expect(controller.saved(event.url)).toBeUndefined();
+  expect(controller.snapshot().events).toEqual([]);
 });

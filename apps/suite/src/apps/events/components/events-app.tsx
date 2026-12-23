@@ -1,22 +1,75 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
+// AUTHORED-BY Claude Opus 5.6
 "use client";
-import { Button, EmptyState, ErrorState, LoadingSkeleton, Toaster } from "@jeswr/suite-ui";
-import { ArrowUpRight, CalendarDays, LockKeyhole, Plus, Sparkles } from "lucide-react";
-import { useEffect, useState } from "react";
+import type { Invitation, InviteeData } from "@jeswr/solid-events";
+import { Button, EmptyState, ErrorState, LoadingSkeleton, Toaster, toast } from "@jeswr/suite-ui";
+import { ArrowLeft, CalendarDays, Plus } from "lucide-react";
+import Link from "next/link";
+import { useRouter, useSearchParams } from "next/navigation";
+import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { PodSessionProvider, usePodSessionState } from "@/lib/session/pod-session";
 import { AppFrame, AppHeading, AppSessionGuard } from "@/shell/app-frame";
-import { type EventFilter, filterInvitations } from "../lib/forms";
+import { count } from "../lib/format";
+import { duplicateOf, filterInvitations, filterOf } from "../lib/forms";
+import type { InvitedRow } from "../lib/invitations";
+import { type EventsView, eventsHref, type Place, readPlace, VIEWS } from "../lib/links";
 import { EventsProvider, useEvents } from "../state/events-context";
+import { useInvited } from "../state/invited";
+import { ownEventFetch } from "../state/transport";
+import { EventCard, InvitedCard } from "./event-cards";
 import { OrganiserDetail } from "./event-detail";
 import { EventForm } from "./event-form";
+import { GuestInvitation } from "./guest-invitation";
+import { sendInvitations } from "./send-invitations";
 import "./events.css";
 
-const filters: EventFilter[] = ["Upcoming", "Past", "Drafts", "Cancelled"];
+const EMPTY: Record<EventsView, { title: string; body: string }> = {
+  upcoming: {
+    title: "No upcoming events",
+    body: "Create an event, then invite people by name or share a link.",
+  },
+  invited: {
+    title: "No invitations",
+    body: "Invitations sent to your Solid inbox appear here. One sent as a link opens when you follow it, and stays here once you reply.",
+  },
+  past: { title: "No past events", body: "Events you organised move here once they are over." },
+  drafts: { title: "No drafts", body: "Save an event as a draft to finish it later." },
+  cancelled: { title: "No cancelled events", body: "Events you call off are kept here." },
+};
+
+/** The lists, with how many events each holds once that is known. */
+function Views({
+  place,
+  counts,
+  className,
+}: {
+  place: EventsView;
+  counts: Record<EventsView, number> | undefined;
+  className: string;
+}) {
+  return (
+    <nav aria-label="Event lists" className={className}>
+      {VIEWS.map(({ view, label }) => (
+        <Button key={view} variant={view === place ? "secondary" : "ghost"} asChild>
+          <Link href={eventsHref({ view })} aria-current={view === place ? "page" : undefined}>
+            <span>{label}</span>
+            {!!counts?.[view] && <span className="ev-count">{counts[view]}</span>}
+          </Link>
+        </Button>
+      ))}
+    </nav>
+  );
+}
+
 function EventsWorkspace() {
   const { session, controller, events, loading, error, saving } = useEvents();
-  const [filter, setFilter] = useState<EventFilter>("Upcoming");
-  const [selected, setSelected] = useState<string>();
-  const [creating, setCreating] = useState(false);
+  const query = useSearchParams();
+  const router = useRouter();
+  const place = readPlace(query);
+  const [creating, setCreating] = useState<{
+    template?: Partial<Invitation>;
+    invitees?: readonly InviteeData[];
+  }>();
   const [offline, setOffline] = useState(false);
   const [now, setNow] = useState(() => new Date());
   useEffect(() => {
@@ -31,204 +84,244 @@ function EventsWorkspace() {
       clearInterval(timer);
     };
   }, []);
-  const event = events.find((e) => e.url === selected);
-  const visible = filterInvitations(events, filter, now);
+  const invited = useInvited(session, !loading, now);
+  const fetch = ownEventFetch(session);
+  const go = useCallback((next: Place) => router.push(eventsHref(next)), [router]);
+  const event = place.event ? events.find((row) => row.url === place.event) : undefined;
+  const lists = {
+    upcoming: filterInvitations(events, "upcoming", now),
+    past: filterInvitations(events, "past", now),
+    drafts: filterInvitations(events, "drafts", now),
+    cancelled: filterInvitations(events, "cancelled", now),
+  };
+  const counts = loading
+    ? undefined
+    : {
+        upcoming: lists.upcoming.length,
+        invited: invited.rows.length,
+        past: lists.past.length,
+        drafts: lists.drafts.length,
+        cancelled: lists.cancelled.length,
+      };
+  const waiting = invited.rows.filter((row) => !row.response && !row.over).length;
+  const open = place.invitation ?? place.event;
+  // Opening moves focus to the event's title, and Back returns it to the card it came from.
+  const last = useRef(open);
+  const arrived = useRef(false);
+  if (open && last.current !== open) arrived.current = true;
+  useEffect(() => {
+    const from = last.current;
+    last.current = open;
+    if (!from || open) return;
+    document.querySelector<HTMLElement>(`[data-event="${CSS.escape(from)}"]`)?.focus();
+  }, [open]);
+  const back = (view: EventsView, label: string) => (
+    <Button variant="ghost" size="sm" asChild className="ev-back">
+      <Link href={eventsHref({ view })}>
+        <ArrowLeft size={16} aria-hidden="true" />
+        {label}
+      </Link>
+    </Button>
+  );
+  const labelOf = (view: EventsView) => VIEWS.find((row) => row.view === view)?.label ?? "Events";
+  const hide = (row: InvitedRow) => {
+    invited.hide(row, true);
+    toast(`${row.known?.name ?? "Invitation"} removed from this list`, {
+      action: { label: "Undo", onClick: () => invited.hide(row, false) },
+    });
+  };
   return (
     <AppFrame
       app="events"
-      sidebar={
-        <div className="ev-sidebar">
-          <nav aria-label="Event collections">
-            {filters.map((name) => (
-              <Button
-                key={name}
-                variant={name === filter ? "secondary" : "ghost"}
-                aria-current={name === filter ? "page" : undefined}
-                onClick={() => {
-                  setSelected(undefined);
-                  setFilter(name);
-                }}
-              >
-                <span>{name}</span>
-                <span>{filterInvitations(events, name, now).length}</span>
-              </Button>
-            ))}
-          </nav>
-          <aside className="ev-sidebar-note">
-            <LockKeyhole size={19} aria-hidden="true" />
-            <strong>Your occasions. Your pod.</strong>
-            <p>Invitations and replies live with you. Share only with the people you choose.</p>
-          </aside>
-        </div>
-      }
+      sidebar={<Views place={place.view} counts={counts} className="ev-sidebar" />}
       actions={
-        <Button onClick={() => setCreating(true)}>
+        <Button onClick={() => setCreating({})}>
           <Plus size={16} aria-hidden="true" />
           New event
         </Button>
       }
     >
-      {offline && session.mode !== "demo" && (
-        <p className="ev-offline" role="status">
-          You're offline. Loaded invitations are still here. Reconnect before sending changes.
+      <div className="ev-page">
+        {offline && session.mode !== "demo" && (
+          <p className="ev-notice" role="status">
+            You're offline. Reconnect before you make changes.
+          </p>
+        )}
+        <p className="ev-saving" role="status">
+          {saving > 0 ? "Saving…" : ""}
         </p>
-      )}
-      {saving > 0 && (
-        <p className="ev-save-status" role="status">
-          Saving {saving === 1 ? "invitation" : "invitations"}…
-        </p>
-      )}
-      {event ? (
-        <OrganiserDetail event={event} onBack={() => setSelected(undefined)} />
-      ) : (
-        <main className="ev-page">
-          <header className="ev-page-header">
-            <div>
-              <span className="ev-eyebrow">Make time for each other</span>
-              <AppHeading>Your invitations</AppHeading>
-              <p className="ev-muted">
-                Little occasions. People you love. Something to look forward to.
-              </p>
-            </div>
-            <span className="ev-header-decoration" aria-hidden="true">
-              <Sparkles size={33} strokeWidth={1.4} />
-            </span>
-          </header>
-          <fieldset className="ev-mobile-filters" aria-label="Filter invitations">
-            {filters.map((name) => (
-              <Button
-                key={name}
-                variant={name === filter ? "default" : "outline"}
-                aria-pressed={name === filter}
-                onClick={() => setFilter(name)}
-              >
-                {name}
-              </Button>
-            ))}
-          </fieldset>
-          <div className="ev-section-heading">
-            <h2>{filter}</h2>
-            <span className="ev-muted">
-              {visible.length} {visible.length === 1 ? "occasion" : "occasions"}
-            </span>
-          </div>
-          {error && (
-            <ErrorState error="unreachable" actions={{ retry: () => void controller.refresh() }}>
-              <p>Your loaded invitations are kept while you reconnect.</p>
-            </ErrorState>
-          )}
-          {loading ? (
-            <LoadingSkeleton preset="grid" />
-          ) : !visible.length ? (
+        {place.invitation ? (
+          <>
+            {back("invited", "Invited")}
+            <GuestInvitation
+              key={place.invitation}
+              url={place.invitation}
+              session={session}
+              onOpened={invited.opened}
+              onReplied={invited.replied}
+              focus={arrived.current}
+            />
+          </>
+        ) : event ? (
+          <OrganiserDetail
+            key={event.url}
+            event={event}
+            back={back(filterOf(event, now), labelOf(filterOf(event, now)))}
+            focus={arrived.current}
+            onDuplicate={(source, invitees) =>
+              setCreating({ template: duplicateOf(source, now), invitees })
+            }
+            onDeleted={() => router.replace(eventsHref({ view: place.view }))}
+          />
+        ) : place.event ? (
+          loading ? (
+            <LoadingSkeleton preset="list" />
+          ) : (
             <EmptyState
-              title={
-                filter === "Upcoming"
-                  ? "Something lovely starts here"
-                  : `No ${filter.toLowerCase()} invitations`
-              }
-              body={
-                filter === "Upcoming"
-                  ? "Bring your favourite people together. Create an invitation for your next occasion."
-                  : "Invitations in this collection will appear here."
-              }
-              icon={<CalendarDays aria-hidden="true" />}
+              variant="no-access"
+              headingLevel={2}
+              title="This event isn't in your pod"
+              body="It may have been deleted, or it belongs to another account."
               primaryAction={
-                <Button onClick={() => setCreating(true)}>Create an invitation</Button>
+                <Button asChild>
+                  <Link href={eventsHref({ view: place.view })}>See your events</Link>
+                </Button>
               }
             />
-          ) : (
-            <div className="ev-cards">
-              {visible.map((row, index) => (
-                <article
-                  key={row.url}
-                  className="ev-card"
-                  aria-label={row.name}
-                  data-style={index % 3}
-                >
-                  <div className="ev-card-art">
-                    <div className="ev-date">
-                      <strong>{row.startDate.getDate()}</strong>
-                      <span>{row.startDate.toLocaleDateString("en-GB", { month: "short" })}</span>
-                    </div>
-                    <span className="ev-card-symbol" aria-hidden="true">
-                      <CalendarDays size={66} strokeWidth={0.8} />
-                    </span>
-                    <span className="ev-card-label">
-                      {row.publication === "draft" ? "In the making" : "An occasion to remember"}
-                    </span>
+          )
+        ) : (
+          <>
+            <Views place={place.view} counts={counts} className="ev-tabs" />
+            <AppHeading>{VIEWS.find(({ view }) => view === place.view)?.heading}</AppHeading>
+            {place.view === "upcoming" && waiting > 0 && (
+              <p className="ev-notice">
+                <Link href={eventsHref({ view: "invited" })}>
+                  {count(waiting, "invitation is", "invitations are")} waiting for your reply
+                </Link>
+              </p>
+            )}
+            {place.view === "invited" ? (
+              <InvitedList invited={invited} loading={loading} now={now} onHide={hide} />
+            ) : (
+              <>
+                {error && (
+                  <ErrorState
+                    error="unreachable"
+                    actions={{ retry: () => void controller.refresh() }}
+                  >
+                    <p>Events that were already loaded are still shown.</p>
+                  </ErrorState>
+                )}
+                {loading ? (
+                  <LoadingSkeleton preset="list" />
+                ) : lists[place.view].length ? (
+                  <div className="ev-cards">
+                    {lists[place.view].map((row) => (
+                      <EventCard
+                        key={row.url}
+                        event={row}
+                        fetch={fetch}
+                        now={now}
+                        href={eventsHref({ view: place.view, event: row.url })}
+                      />
+                    ))}
                   </div>
-                  <div className="ev-card-copy">
-                    <p className="ev-eyebrow">
-                      {row.startDate.toLocaleDateString("en-GB", { weekday: "long" })} ·{" "}
-                      {row.startDate.toLocaleTimeString("en-GB", {
-                        hour: "2-digit",
-                        minute: "2-digit",
-                      })}
-                    </p>
-                    <h3>
-                      <button type="button" onClick={() => setSelected(row.url)}>
-                        {row.name}
-                        <ArrowUpRight size={19} aria-hidden="true" />
-                      </button>
-                    </h3>
-                    <p>
-                      {row.location ??
-                        (row.onlineUrl ? "Getting together online" : "A place to be confirmed")}
-                    </p>
-                    <div className="ev-card-footer">
-                      <span>
-                        <LockKeyhole size={13} aria-hidden="true" />
-                        {row.visibility === "link" ? "Link invitation" : "Invitees only"}
-                      </span>
-                      <Button variant="ghost" size="sm" onClick={() => setSelected(row.url)}>
-                        View invitation
-                      </Button>
-                    </div>
-                  </div>
-                </article>
-              ))}
-            </div>
-          )}
-          <footer className="ev-page-footer">
-            An invitation is a small thing. The time together isn't.
-          </footer>
-        </main>
+                ) : (
+                  !error && (
+                    <EmptyState
+                      {...EMPTY[place.view]}
+                      headingLevel={2}
+                      icon={<CalendarDays aria-hidden="true" />}
+                      primaryAction={
+                        place.view === "upcoming" || place.view === "drafts" ? (
+                          <Button onClick={() => setCreating({})}>New event</Button>
+                        ) : undefined
+                      }
+                    />
+                  )
+                )}
+              </>
+            )}
+          </>
+        )}
+      </div>
+      {creating && (
+        <EventForm
+          session={session}
+          onClose={() => setCreating(undefined)}
+          template={creating.template}
+          invitees={creating.invitees}
+          onSave={(data, { added, send }) => {
+            const url = controller.save(data, added);
+            go({ view: data.publication === "draft" ? "drafts" : "upcoming", event: url });
+            void controller.settled().then(() => {
+              const saved = controller.saved(url);
+              if (send && saved?.publication === "published")
+                void sendInvitations(controller, saved, added);
+            });
+          }}
+        />
       )}
-      <EventForm
-        key={creating ? "create" : "closed"}
-        open={creating}
-        onClose={() => setCreating(false)}
-        owner={session.webId}
-        onSave={(data, guests) => {
-          const url = controller.save(data, guests);
-          setSelected(url);
-        }}
-      />
     </AppFrame>
   );
 }
+
+function InvitedList({
+  invited,
+  loading,
+  now,
+  onHide,
+}: {
+  invited: ReturnType<typeof useInvited>;
+  loading: boolean;
+  now: Date;
+  onHide(row: InvitedRow): void;
+}) {
+  const { rows, status, refresh } = invited;
+  return (
+    <>
+      {status === "error" && (
+        <ErrorState error="unreachable" actions={{ retry: refresh }}>
+          <p>Your inbox couldn't be read, so new invitations may be missing here.</p>
+        </ErrorState>
+      )}
+      {rows.length ? (
+        <div className="ev-cards">
+          {rows.map((row) => (
+            <InvitedCard
+              key={row.url}
+              row={row}
+              now={now}
+              href={eventsHref({ view: "invited", invitation: row.url })}
+              onHide={() => onHide(row)}
+            />
+          ))}
+        </div>
+      ) : loading || status === "loading" ? (
+        <LoadingSkeleton preset="list" />
+      ) : (
+        status === "ready" && (
+          <EmptyState
+            {...EMPTY.invited}
+            headingLevel={2}
+            icon={<CalendarDays aria-hidden="true" />}
+          />
+        )
+      )}
+    </>
+  );
+}
+
 function SessionGate() {
   const state = usePodSessionState();
-  if (state.status === "loading")
-    return (
-      <div className="ev-page">
-        <LoadingSkeleton preset="grid" />
-      </div>
-    );
-  if (state.status === "error")
-    return (
-      <div className="ev-page">
-        <ErrorState error="unreachable" />
-      </div>
-    );
+  if (state.status === "loading") return <LoadingSkeleton preset="list" />;
+  if (state.status === "error") return <ErrorState error="unreachable" />;
   if (state.status === "signed-out")
     return (
-      <div className="ev-page">
-        <EmptyState
-          title="Sign in to organise an event"
-          body="You can still open an invitation link to reply as a guest."
-        />
-      </div>
+      <EmptyState
+        title="Sign in to see your events"
+        body="You can still open an invitation link and reply as a guest."
+      />
     );
   return (
     <EventsProvider
@@ -243,7 +336,9 @@ export function EventsApp() {
   return (
     <AppSessionGuard>
       <PodSessionProvider>
-        <SessionGate />
+        <Suspense fallback={<LoadingSkeleton preset="list" />}>
+          <SessionGate />
+        </Suspense>
         <Toaster position="bottom-center" />
       </PodSessionProvider>
     </AppSessionGuard>

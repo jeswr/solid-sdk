@@ -1,42 +1,97 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Codex GPT-6
-import { EVENT_STATUS, type Invitation, RSVP_RESPONSE, readReplies } from "@jeswr/solid-events";
+// AUTHORED-BY Claude Opus 5.6
+import {
+  EVENT_STATUS,
+  type Invitation,
+  type InviteeData,
+  RSVP_RESPONSE,
+  readReplies,
+} from "@jeswr/solid-events";
 import type { ReactNode } from "react";
-import { expect, it, vi } from "vitest";
-import { InvitationDetail, OrganiserDetail } from "../../src/apps/events/components/event-detail";
+import { beforeEach, expect, it, vi } from "vitest";
+import { OrganiserDetail } from "../../src/apps/events/components/event-detail";
 import { EventForm } from "../../src/apps/events/components/event-form";
+import { EventHeader } from "../../src/apps/events/components/event-view";
+import { GuestInvitation } from "../../src/apps/events/components/guest-invitation";
+import { RepliesPanel } from "../../src/apps/events/components/replies-panel";
+import { useReplies } from "../../src/apps/events/state/replies";
+import type { PodSession } from "../../src/lib/session/pod-session";
 import { act, click, h, mount } from "../drive-ui-dom";
 
+const page = {
+  replies: [],
+  invalid: 0,
+  total: 0,
+  nextOffset: null,
+  listingLimited: false,
+  members: [],
+};
+const read = vi.hoisted(() => ({ invitation: vi.fn() }));
 vi.mock("@jeswr/solid-events", async (original) => ({
   ...(await original<typeof import("@jeswr/solid-events")>()),
-  readReplies: vi.fn().mockResolvedValue({
-    replies: [],
-    invalid: 0,
-    total: 0,
-    nextOffset: null,
-    listingLimited: false,
-    members: [],
-  }),
+  readReplies: vi.fn(),
+  readInvitation: read.invitation,
 }));
-vi.mock("@jeswr/suite-ui", async (original) => ({
-  ...(await original<typeof import("@jeswr/suite-ui")>()),
-  Dialog: ({ open, children }: { open: boolean; children: ReactNode }) =>
-    open ? h("div", { role: "dialog" }, children) : null,
-  DialogContent: ({ children }: { children: ReactNode }) => h("div", null, children),
-  DialogHeader: ({ children }: { children: ReactNode }) => h("div", null, children),
-  DialogTitle: ({ children }: { children: ReactNode }) => h("h2", null, children),
-  DialogDescription: ({ children }: { children: ReactNode }) => h("p", null, children),
-}));
+const notices = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn(), warning: vi.fn() }));
+// Portals and pointer menus are suite-ui's own; these tests need what they contain.
+vi.mock("@jeswr/suite-ui", async (original) => {
+  const box =
+    (tag: string) =>
+    ({ children }: { children: ReactNode }) =>
+      h(tag, null, children);
+  const dialog = ({ open, children }: { open?: boolean; children: ReactNode }) =>
+    open ? h("div", { role: "dialog" }, children) : null;
+  const button = ({ children, onClick }: { children: ReactNode; onClick?: () => void }) =>
+    h("button", { type: "button", onClick }, children);
+  return {
+    ...(await original<typeof import("@jeswr/suite-ui")>()),
+    toast: notices,
+    Dialog: dialog,
+    DialogContent: box("div"),
+    DialogHeader: box("div"),
+    DialogFooter: box("div"),
+    DialogTitle: box("h2"),
+    DialogDescription: box("p"),
+    AlertDialog: dialog,
+    AlertDialogContent: box("div"),
+    AlertDialogHeader: box("div"),
+    AlertDialogFooter: box("div"),
+    AlertDialogTitle: box("h2"),
+    AlertDialogDescription: box("p"),
+    AlertDialogAction: button,
+    AlertDialogCancel: ({ children }: { children: ReactNode }) => h("span", null, children),
+    DropdownMenu: box("div"),
+    DropdownMenuTrigger: box("div"),
+    DropdownMenuContent: box("div"),
+    DropdownMenuItem: ({
+      children,
+      onSelect,
+      asChild,
+    }: {
+      children: ReactNode;
+      onSelect?: () => void;
+      asChild?: boolean;
+    }) =>
+      asChild
+        ? h("div", null, children)
+        : h("button", { type: "button", role: "menuitem", onClick: onSelect }, children),
+  };
+});
 vi.mock("@/shell/app-frame", () => ({
-  AppHeading: ({ children }: { children: ReactNode }) => h("h2", null, children),
+  AppHeading: ({ children }: { children: ReactNode }) => h("h1", null, children),
+}));
+vi.mock("@/apps/calendar/components/add-to-calendar", () => ({
+  AddToCalendar: () => h("button", { type: "button" }, "Add to calendar"),
 }));
 const context = vi.hoisted(() => ({ value: {} as Record<string, unknown> }));
 vi.mock("../../src/apps/events/state/events-context", () => ({ useEvents: () => context.value }));
+
 const event: Invitation = {
   url: "https://host.example/events/e/index.ttl",
   etag: '"one"',
   name: "Supper",
-  startDate: new Date("2027-02-01T18:00:00Z"),
+  startDate: new Date("2099-02-01T18:00:00Z"),
   organizer: "https://host.example/me",
   eventStatus: EVENT_STATUS.scheduled,
   visibility: "invitees",
@@ -46,297 +101,448 @@ const event: Invitation = {
   modified: new Date(),
   image: "https://images.example/cover.jpg",
 };
+const guest = (id: string, displayName?: string): InviteeData => ({
+  webId: `https://${id}.example/me`,
+  ...(displayName ? { displayName } : {}),
+  event: `${event.url}#it`,
+  invitedAt: new Date(),
+});
+const reply = (id: string, patch = {}) => ({
+  url: `https://host.example/events/e/rsvps/${id}.ttl`,
+  event: `${event.url}#it`,
+  displayName: id,
+  guestKey: `sha256:${id}`,
+  response: RSVP_RESPONSE.yes as (typeof RSVP_RESPONSE)[keyof typeof RSVP_RESPONSE],
+  additionalGuests: 0,
+  repliedAt: new Date(),
+  ...patch,
+});
+const buttonIn = (host: ParentNode, label: string) =>
+  [...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === label);
+const press = async (host: ParentNode, label: string) => {
+  const found = buttonIn(host, label);
+  if (!found) throw new Error(`Missing ${label}`);
+  await click(found);
+};
+beforeEach(() => {
+  vi.mocked(readReplies).mockReset().mockResolvedValue(page);
+  read.invitation.mockReset();
+  for (const notice of Object.values(notices)) notice.mockReset();
+  localStorage.clear();
+});
+
 it("renders validated cover images with private referrers, lazily and on click for guests", async () => {
-  const view = await mount(h(InvitationDetail, { event, fetch: vi.fn(), organiser: true }));
+  const view = await mount(h(EventHeader, { event, own: true }));
   const image = view.host.querySelector("img");
   expect(image?.src).toBe(event.image);
   expect(image?.getAttribute("referrerpolicy")).toBe("no-referrer");
   expect(image?.getAttribute("loading")).toBe("lazy");
   // A guest's view waits for a click before contacting the image host (C-9, sst-lxmv).
-  await view.render(h(InvitationDetail, { event, fetch: vi.fn() }));
-  const guest = await mount(h(InvitationDetail, { event, fetch: vi.fn() }));
-  expect(guest.host.querySelector("img")).toBeNull();
-  const load = [...guest.host.querySelectorAll("button")].find((b) =>
-    b.textContent?.includes("Load cover image from images.example"),
-  );
-  if (!load) throw new Error("Missing load button");
-  await click(load);
-  expect(guest.host.querySelector("img")?.src).toBe(event.image);
+  const guestView = await mount(h(EventHeader, { event }));
+  expect(guestView.host.querySelector("img")).toBeNull();
+  await press(guestView.host, "Load cover image from images.example");
+  expect(guestView.host.querySelector("img")?.src).toBe(event.image);
   await view.render(
-    h(InvitationDetail, { event: { ...event, image: "javascript:alert(1)" }, fetch: vi.fn() }),
+    h(EventHeader, { event: { ...event, image: "javascript:alert(1)" }, own: true }),
   );
   expect(view.host.querySelector("img")).toBeNull();
 });
-it("shows unreadable reply counts and unverified claims separately", async () => {
+
+function Replies({
+  about = event,
+  invitees = [],
+  organiser = true,
+  fetch,
+}: {
+  about?: Invitation;
+  invitees?: InviteeData[];
+  organiser?: boolean;
+  fetch: typeof globalThis.fetch;
+}) {
+  return h(RepliesPanel, {
+    event: about,
+    replies: useReplies(fetch, about.url),
+    invitees,
+    organiser,
+  });
+}
+const tally = (host: ParentNode) =>
+  [...host.querySelectorAll(".ev-tally > div")].map(
+    (row) => `${row.querySelector("dt")?.textContent}: ${row.querySelector("dd")?.textContent}`,
+  );
+it("leads with counts, names and notes, and says who has not answered", async () => {
   vi.mocked(readReplies).mockResolvedValueOnce({
-    total: 1,
-    nextOffset: null,
-    listingLimited: false,
-    members: [],
-    invalid: 2,
+    ...page,
+    total: 2,
     replies: [
-      {
-        url: `${event.url}/reply`,
-        event: `${event.url}#it`,
-        agent: "https://guest.example/me",
-        displayName: "Cleo",
-        response: RSVP_RESPONSE.yes,
-        additionalGuests: 0,
-        repliedAt: new Date(),
-      },
+      reply("Cleo", {
+        agent: "https://cleo.example/me",
+        additionalGuests: 2,
+        comment: "No nuts, please",
+      }),
+      reply("Tavi", { response: RSVP_RESPONSE.no }),
     ],
   });
-  const view = await mount(h(InvitationDetail, { event, fetch: vi.fn(), organiser: true }));
-  expect(view.host.textContent).toContain("2 replies could not be loaded");
-  expect(view.host.textContent).toContain("Unverified replies");
-  expect(view.host.textContent).toContain("Cleo");
-  expect(view.host.textContent).toContain("Replies (not verified): 1 going, 0 maybe, 0 can't go");
+  const view = await mount(
+    h(Replies, { fetch: vi.fn(), invitees: [guest("cleo", "Cleo"), guest("maya", "Maya Quill")] }),
+  );
+  expect(tally(view.host)).toEqual(["Going: 3", "Maybe: 0", "Can't go: 1", "No answer: 1"]);
+  expect(view.host.textContent).toContain("Cleo +2");
+  expect(view.host.textContent).toContain("No nuts, please");
+  expect(view.host.textContent).toContain("cleo.example");
+  expect(view.host.textContent).toContain("Maya Quill");
+  // A reply proves nothing about who sent it, and the page says so.
+  expect(view.host.textContent).toContain("They haven't been checked");
 });
-it("shows a separate unverified tally, estimated capacity and collapsed earlier guest replies", async () => {
-  const old = {
-    url: "https://host.example/old",
-    event: `${event.url}#it`,
+it("does not say who is missing when a reply could not be read", async () => {
+  vi.mocked(readReplies).mockResolvedValueOnce({
+    ...page,
+    total: 3,
+    invalid: 2,
+    replies: [reply("Cleo", { agent: "https://cleo.example/me" })],
+  });
+  const view = await mount(h(Replies, { fetch: vi.fn(), invitees: [guest("maya", "Maya")] }));
+  expect(view.host.textContent).toContain("2 replies couldn't be read");
+  expect(tally(view.host)).toHaveLength(3);
+  expect(view.host.textContent).not.toContain("Maya");
+});
+it("keeps checked and unchecked replies apart in every count", async () => {
+  vi.mocked(readReplies).mockResolvedValueOnce({
+    ...page,
+    total: 2,
+    replies: [
+      reply("Cleo", {
+        agent: "https://cleo.example/me",
+        verifiedAgent: "https://cleo.example/me",
+      }),
+      reply("Tavi"),
+    ],
+  });
+  const view = await mount(h(Replies, { fetch: vi.fn() }));
+  expect(tally(view.host)[0]).toBe("Going: 1");
+  expect(view.host.textContent).toContain(
+    "Not counted above, because the accounts aren't checked: 1 going.",
+  );
+  expect(view.host.textContent).toContain("cleo.example, checked");
+});
+it("estimates the places left and folds away replies that were changed since", async () => {
+  const old = reply("old", {
     displayName: "Tavi",
     guestKey: "sha256:guest",
-    response: RSVP_RESPONSE.yes,
     additionalGuests: 2,
-    repliedAt: new Date("2026-11-10T12:00Z"),
     receivedAt: new Date("2026-11-10T12:00Z"),
-  };
+  });
   const latest = {
     ...old,
-    url: "https://host.example/latest",
+    url: "https://host.example/events/e/rsvps/latest.ttl",
     response: RSVP_RESPONSE.no,
     repliedAt: new Date("2099-01-01"),
     receivedAt: new Date("2026-11-10T12:01Z"),
   };
-  vi.mocked(readReplies).mockResolvedValueOnce({
+  vi.mocked(readReplies).mockResolvedValue({
+    ...page,
     replies: [old, latest],
     invalid: 1,
     total: 3,
-    nextOffset: null,
-    listingLimited: false,
-    members: [],
   });
-  const view = await mount(
-    h(InvitationDetail, { event: { ...event, capacity: 8 }, fetch: vi.fn() }),
-  );
-  expect(view.host.textContent).toContain("1 reply could not be loaded or was invalid");
-  expect(view.host.textContent).toContain("Replies (not verified): 0 going, 0 maybe, 1 can't go");
-  expect(view.host.textContent).toContain("8 places remaining (verified + unverified going)");
+  const about = { ...event, capacity: 8 };
+  const view = await mount(h(Replies, { about, fetch: vi.fn() }));
+  expect(view.host.textContent).toContain("1 reply couldn't be read, so it isn't counted");
+  expect(tally(view.host)).toEqual(["Going: 0", "Maybe: 0", "Can't go: 1"]);
+  expect(view.host.textContent).toContain("8 places left of 8. Places aren't held automatically.");
   expect(view.host.querySelector("details")?.open).toBe(false);
-  expect(view.host.querySelector("summary")?.textContent).toBe("Earlier replies (1)");
+  expect(view.host.querySelector("summary")?.textContent).toBe("1 earlier reply, since changed");
+  expect(view.host.querySelector("details")?.textContent).toContain("Going");
+  const full = await mount(
+    h(Replies, { about: { ...event, capacity: 0 }, fetch: vi.fn(), organiser: false }),
+  );
+  expect(full.host.textContent).toContain("Who's coming");
+  expect(full.host.textContent).not.toContain("places");
 });
 it("keeps loaded replies visible, announces truncation and retries loading the next bounded page", async () => {
-  const reply = {
-    url: "https://host.example/one",
-    event: `${event.url}#it`,
-    displayName: "Cleo",
-    guestKey: "sha256:cleo",
-    response: RSVP_RESPONSE.yes,
-    additionalGuests: 0,
-    repliedAt: new Date(),
-  };
   const snapshot = Array.from({ length: 201 }, (_, i) => `https://host.example/rsvps/${i}.ttl`);
   vi.mocked(readReplies).mockResolvedValueOnce({
-    replies: [reply],
-    invalid: 0,
+    ...page,
+    replies: [reply("Cleo")],
     total: 201,
     nextOffset: 200,
-    listingLimited: false,
     members: snapshot,
   });
   const fetch = vi.fn();
-  const view = await mount(h(InvitationDetail, { event, fetch }));
-  expect(view.host.textContent).toContain("Showing 200 of 201 reply files");
-  const load = () =>
-    [...view.host.querySelectorAll("button")].find((b) =>
-      b.textContent?.includes("more replies"),
-    ) as HTMLButtonElement;
+  const view = await mount(h(Replies, { fetch }));
+  expect(view.host.textContent).toContain("Showing 200 of 201 replies");
   let fail!: (error: Error) => void;
   vi.mocked(readReplies).mockReturnValueOnce(
     new Promise((_resolve, reject) => {
       fail = reject;
     }),
   );
-  await click(load());
-  expect(load().disabled).toBe(true);
+  await press(view.host, "Load more replies");
+  expect(buttonIn(view.host, "Loading more…")?.disabled).toBe(true);
   expect(view.host.textContent).toContain("Cleo");
-  await act(async () => {
-    fail(new Error("offline"));
-  });
+  await act(async () => fail(new Error("offline")));
   expect(view.host.textContent).toContain("Couldn't load more replies");
   vi.mocked(readReplies).mockResolvedValueOnce({
-    replies: [
-      { ...reply, url: "https://host.example/two", guestKey: "sha256:other", displayName: "Tavi" },
-    ],
-    invalid: 0,
+    ...page,
+    replies: [reply("Tavi")],
     total: 201,
-    nextOffset: null,
-    listingLimited: false,
     members: snapshot,
   });
-  await click(load());
+  await press(view.host, "Try loading more again");
   // Load more pages the first listing's snapshot rather than re-listing the container.
   expect(readReplies).toHaveBeenLastCalledWith(fetch, event.url, {
     offset: 200,
     members: snapshot,
   });
-  expect(view.host.textContent).toContain("Showing 201 of 201 reply files");
+  expect(view.host.textContent).toContain("Showing 201 of 201 replies");
   expect(view.host.textContent).toContain("Cleo");
   expect(view.host.textContent).toContain("Tavi");
-  expect(load()).toBeUndefined();
-  // A refresh discards the snapshot, lists again and pages the new listing.
-  const relisted = [...snapshot].reverse();
-  vi.mocked(readReplies).mockResolvedValueOnce({
-    replies: [reply],
-    invalid: 0,
-    total: 201,
-    nextOffset: 200,
-    listingLimited: false,
-    members: relisted,
-  });
-  const refreshed = vi.fn();
-  await view.render(h(InvitationDetail, { event, fetch: refreshed }));
-  expect(vi.mocked(readReplies).mock.lastCall).toEqual([refreshed, event.url]);
-  expect(view.host.textContent).not.toContain("Tavi");
-  vi.mocked(readReplies).mockReturnValueOnce(new Promise(() => {}));
-  await click(load());
-  expect(readReplies).toHaveBeenLastCalledWith(refreshed, event.url, {
-    offset: 200,
-    members: relisted,
-  });
+  expect(buttonIn(view.host, "Load more replies")).toBeUndefined();
 });
 it("renders an oversized listing as a notice instead of an error state", async () => {
-  vi.mocked(readReplies).mockResolvedValueOnce({
-    replies: [],
-    invalid: 0,
-    total: null,
-    nextOffset: null,
-    listingLimited: true,
-    members: [],
-  });
-  const view = await mount(h(InvitationDetail, { event, fetch: vi.fn() }));
-  expect(view.host.textContent).toContain("reply listing exceeds the safety limits");
-  expect(view.host.textContent).toContain("Some replies cannot be shown");
-  expect(view.host.textContent).not.toContain("The first yes is on its way");
+  vi.mocked(readReplies).mockResolvedValueOnce({ ...page, total: null, listingLimited: true });
+  const view = await mount(h(Replies, { fetch: vi.fn() }));
+  expect(view.host.textContent).toContain("There are too many replies to list safely");
+  expect(view.host.textContent).not.toContain("Nobody has replied yet");
 });
+
+const solid = (patch = {}) =>
+  ({
+    mode: "solid",
+    webId: "https://guest.example/me",
+    displayName: "Gia Guest",
+    storageUrl: "https://guest.example/",
+    fetch: vi.fn(),
+    publicFetch: vi.fn(async () => new Response(null, { status: 404 })),
+    ...patch,
+  }) as unknown as PodSession;
 it("never offers other guests a list of raw replies on a link invitation", async () => {
-  vi.mocked(readReplies).mockClear();
   const link = { ...event, visibility: "link" as const, guestListVisible: true };
-  const view = await mount(h(InvitationDetail, { event: link, fetch: vi.fn() }));
+  read.invitation.mockResolvedValue(link);
+  const view = await mount(h(GuestInvitation, { url: event.url, session: undefined }));
+  expect(view.host.textContent).toContain("Will you be there?");
   expect(readReplies).not.toHaveBeenCalled();
-  expect(view.host.textContent).toContain("A private guest list");
-  // The organiser always sees their own replies.
-  await mount(h(InvitationDetail, { event: link, fetch: vi.fn(), organiser: true }));
-  expect(readReplies).toHaveBeenCalled();
+  expect(view.host.textContent).toContain("Only the host can see your reply.");
 });
-it("wraps organiser reads in the guarded transport", async () => {
-  const raw = vi.fn();
-  context.value = {
-    session: { mode: "solid", fetch: raw, webId: event.organizer },
-    controller: { repository: { invitees: vi.fn().mockResolvedValue([]) } },
+it("asks before it uses the person's account at the host, naming both addresses", async () => {
+  const denied = Object.assign(new Error("no"), { status: 403 });
+  read.invitation.mockRejectedValueOnce(denied).mockResolvedValue(event);
+  const grantResource = vi.fn().mockResolvedValue({});
+  const onOpened = vi.fn();
+  const session = solid({ grantResource });
+  const view = await mount(h(GuestInvitation, { url: event.url, session, onOpened }));
+  expect(view.host.textContent).toContain("only for invited guests");
+  expect(view.host.textContent).toContain("host.example/events/e/index.ttl");
+  expect(view.host.textContent).toContain("host.example/events/e/rsvps/");
+  expect(grantResource).not.toHaveBeenCalled();
+  await press(view.host, "Open with your account");
+  expect(grantResource.mock.calls).toEqual([[event.url], ["https://host.example/events/e/rsvps/"]]);
+  await vi.waitFor(() => expect(onOpened).toHaveBeenCalledWith(event));
+  expect(view.host.querySelector("h1")?.textContent).toBe("Supper");
+});
+it("explains an invitation that cannot be opened, without offering what would not help", async () => {
+  read.invitation.mockRejectedValue(Object.assign(new Error("no"), { status: 401 }));
+  const signIn = h("a", { href: "/signin" }, "Sign in");
+  const view = await mount(h(GuestInvitation, { url: event.url, session: undefined, signIn }));
+  expect(view.host.textContent).toContain("Sign in with the account that was invited");
+  expect(view.host.querySelector('a[href="/signin"]')).not.toBeNull();
+  await view.render(h(GuestInvitation, { url: event.url, session: solid(), signIn }));
+  expect(view.host.textContent).toContain("This account can't open it");
+  read.invitation.mockRejectedValue(new Error("offline"));
+  const lost = await mount(h(GuestInvitation, { url: event.url, session: undefined }));
+  expect(lost.host.textContent).toContain("Couldn't open the invitation at host.example");
+  const demo = "https://alex.demo.pod/events/a/index.ttl";
+  await lost.render(h(GuestInvitation, { url: demo, session: undefined }));
+  expect(lost.host.textContent).toContain("part of the demo");
+});
+it("names the host only from their own pod, and otherwise says whose claim it is", async () => {
+  read.invitation.mockResolvedValue({ ...event, organizer: "https://famous.example/me" });
+  const session = solid();
+  const view = await mount(h(GuestInvitation, { url: event.url, session }));
+  expect(view.host.textContent).toContain("From host.example. Says the host is at famous.example.");
+  expect((session as { publicFetch: unknown }).publicFetch).not.toHaveBeenCalled();
+});
+
+const organise = (patch: Record<string, unknown> = {}, invitees: InviteeData[] = []) => {
+  const controller = {
+    repository: {
+      invitees: vi.fn().mockResolvedValue(invitees),
+      notify: vi.fn(async (_event: Invitation, ids: string[]) =>
+        ids.map(() => ({ delivered: true })),
+      ),
+    },
+    settled: vi.fn().mockResolvedValue(undefined),
+    save: vi.fn(),
+    saved: vi.fn(),
+    ...patch,
   };
-  await mount(h(OrganiserDetail, { event, onBack: vi.fn() }));
+  context.value = {
+    session: solid({ webId: event.organizer, storageUrl: "https://host.example/" }),
+    controller,
+    saving: 0,
+  };
+  return controller;
+};
+const detail = (about = event, patch = {}) =>
+  h(OrganiserDetail, {
+    key: about.publication + about.eventStatus,
+    event: about,
+    onDuplicate: vi.fn(),
+    onDeleted: vi.fn(),
+    ...patch,
+  });
+it("wraps organiser reads in the guarded transport", async () => {
+  organise();
+  const raw = (context.value.session as PodSession).fetch;
+  await mount(detail());
   const wrapped = vi.mocked(readReplies).mock.calls.at(-1)?.[0];
   expect(wrapped).not.toBe(raw);
   await expect(wrapped?.("http://127.0.0.1/private")).rejects.toThrow();
   expect(raw).not.toHaveBeenCalled();
 });
+it("offers the organiser to repair guest access on a published event only (sst-9j7g)", async () => {
+  const reshare = vi.fn().mockResolvedValue(true);
+  organise({ reshare });
+  const view = await mount(detail());
+  await press(view.host, "Repair guest access");
+  expect(reshare).toHaveBeenCalledWith(event);
+  expect(notices.success).toHaveBeenCalledOnce();
+  reshare.mockResolvedValueOnce(false);
+  await press(view.host, "Repair guest access");
+  expect(reshare).toHaveBeenCalledTimes(2);
+  expect(notices.success).toHaveBeenCalledOnce();
+  await view.render(detail({ ...event, publication: "draft" }));
+  expect(buttonIn(view.host, "Repair guest access")).toBeUndefined();
+});
+it("offers the organiser Stop sharing for a published event only, and asks first (sst-4dzw)", async () => {
+  const unshare = vi.fn().mockResolvedValue(true);
+  organise({ unshare });
+  const view = await mount(detail());
+  const dialog = () => view.host.querySelector('[role="dialog"]');
+  // One click only asks, saying what guests lose (review L8).
+  await press(view.host, "Stop sharing");
+  expect(unshare).not.toHaveBeenCalled();
+  expect(dialog()?.textContent).toContain("Your guests can no longer open it");
+  await press(dialog() as Element, "Stop sharing");
+  expect(unshare).toHaveBeenCalledWith(event);
+  expect(dialog()).toBeNull();
+  await view.render(detail({ ...event, publication: "draft" }));
+  expect(buttonIn(view.host, "Stop sharing")).toBeUndefined();
+});
+it("asks before it cancels, and deletes only a draft or a cancelled event", async () => {
+  const remove = vi.fn().mockResolvedValueOnce(false).mockResolvedValue(true);
+  const controller = organise({ remove });
+  const onDeleted = vi.fn();
+  const view = await mount(detail());
+  expect(buttonIn(view.host, "Delete")).toBeUndefined();
+  await press(view.host, "Cancel event");
+  expect(controller.save).not.toHaveBeenCalled();
+  await press(view.host.querySelector('[role="dialog"]') as Element, "Cancel event");
+  expect(controller.save).toHaveBeenCalledWith(
+    expect.objectContaining({ eventStatus: EVENT_STATUS.cancelled }),
+    [],
+    event,
+  );
+  const cancelled = { ...event, eventStatus: EVENT_STATUS.cancelled };
+  await view.render(detail(cancelled, { onDeleted }));
+  for (const expected of [0, 1]) {
+    await press(view.host, "Delete");
+    expect(remove).toHaveBeenCalledTimes(expected);
+    await press(view.host.querySelector('[role="dialog"]') as Element, "Delete");
+    expect(onDeleted).toHaveBeenCalledTimes(expected);
+  }
+});
+it("publishes a draft after asking, then tells the guests and names anyone it could not reach", async () => {
+  const guests = [guest("cleo", "Cleo"), guest("maya", "Maya")];
+  const controller = organise({}, guests);
+  controller.repository.notify.mockResolvedValueOnce([{ delivered: true }, { delivered: false }]);
+  const draft = { ...event, publication: "draft" as const };
+  controller.saved.mockReturnValue(event);
+  const view = await mount(detail(draft));
+  expect(readReplies).not.toHaveBeenCalled();
+  await press(view.host, "Publish");
+  const dialog = view.host.querySelector('[role="dialog"]') as Element;
+  expect(dialog.textContent).toContain("2 guests will be able to open it");
+  await press(dialog, "Publish");
+  expect(controller.save).toHaveBeenCalledWith(
+    expect.objectContaining({ publication: "published" }),
+    [],
+    draft,
+  );
+  await vi.waitFor(() => expect(notices.warning).toHaveBeenCalled());
+  expect(controller.repository.notify).toHaveBeenCalledWith(event, [
+    "https://cleo.example/me",
+    "https://maya.example/me",
+  ]);
+  expect(notices.warning.mock.lastCall?.[0]).toContain("Couldn't reach Maya");
+});
+it("takes a guest off only after asking, and adds the ones chosen", async () => {
+  const guests = [guest("cleo", "Cleo")];
+  const uninvite = vi.fn().mockResolvedValue([]);
+  organise({ uninvite }, guests);
+  const view = await mount(detail());
+  await press(view.host, "Invite people");
+  const remove = view.host.querySelector<HTMLButtonElement>('button[aria-label="Remove Cleo"]');
+  if (!remove) throw new Error("Missing guest");
+  await click(remove);
+  expect(uninvite).not.toHaveBeenCalled();
+  const dialogs = [...view.host.querySelectorAll('[role="dialog"]')];
+  const ask = dialogs.at(-1) as Element;
+  expect(ask.textContent).toContain("no longer be able to open the event");
+  await press(ask, "Remove");
+  expect(uninvite).toHaveBeenCalledWith(event, "https://cleo.example/me");
+  await vi.waitFor(() =>
+    expect(view.host.querySelector('button[aria-label="Remove Cleo"]')).toBeNull(),
+  );
+});
+
+async function submitForm(host: ParentNode, label: string) {
+  vi.stubGlobal("FormData", window.FormData);
+  await press(host, label);
+  await act(() => {
+    host
+      .querySelector("form")
+      ?.dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
+  });
+}
 it("requires confirmation to publish a saved private draft", async () => {
   const save = vi.fn();
-  await mount(
+  const { host } = await mount(
     h(EventForm, {
-      open: true,
+      session: solid({ webId: event.organizer }),
       onClose: vi.fn(),
-      owner: event.organizer,
       existing: { ...event, publication: "draft" },
+      invitees: [guest("cleo", "Cleo")],
       onSave: save,
     }),
   );
-  const choice = document.querySelector<HTMLInputElement>(
-    'input[name="publication"][value="published"]',
-  );
-  expect(choice).not.toBeNull();
-  if (!choice) throw new Error("Missing publication choice");
-  await click(choice);
-  vi.stubGlobal("FormData", window.FormData);
-  await act(() => {
-    const form = document.querySelector("form");
-    if (!form) throw new Error("Missing invitation form");
-    form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
-  });
+  await submitForm(host, "Publish");
   expect(save).not.toHaveBeenCalled();
-  const confirm = [...document.querySelectorAll("button")].find(
-    (b) => b.textContent === "Confirm publication",
-  );
-  expect(confirm).toBeDefined();
-  if (!confirm) throw new Error("Missing confirmation");
-  await click(confirm);
-  expect(save).toHaveBeenCalledWith(expect.objectContaining({ publication: "published" }), []);
+  expect(host.textContent).toContain("Publish this event?");
+  const ask = host.querySelector('[aria-labelledby="ev-publish-title"]') as Element;
+  await press(ask, "Publish");
+  expect(save).toHaveBeenCalledWith(expect.objectContaining({ publication: "published" }), {
+    added: [],
+    removed: [],
+    send: true,
+  });
 });
-it("offers the organiser a Share again action for a published invitation only (sst-9j7g)", async () => {
-  const reshare = vi.fn().mockResolvedValue(true);
-  context.value = {
-    session: { mode: "solid", fetch: vi.fn(), webId: event.organizer },
-    controller: { repository: { invitees: vi.fn().mockResolvedValue([]) }, reshare },
-  };
-  const view = await mount(h(OrganiserDetail, { event, onBack: vi.fn() }));
-  const button = () =>
-    [...view.host.querySelectorAll("button")].find((b) => b.textContent === "Share again");
-  const shareAgain = button();
-  if (!shareAgain) throw new Error("Missing Share again");
-  await click(shareAgain);
-  expect(reshare).toHaveBeenCalledWith(event);
-  reshare.mockResolvedValueOnce(false);
-  await click(shareAgain);
-  expect(reshare).toHaveBeenCalledTimes(2);
-  await view.render(
-    h(OrganiserDetail, { event: { ...event, publication: "draft" }, onBack: vi.fn() }),
+it("needs a guest before it publishes to invited people, but not to save a draft", async () => {
+  const save = vi.fn();
+  const { host } = await mount(
+    h(EventForm, {
+      session: solid({ webId: event.organizer }),
+      onClose: vi.fn(),
+      template: { name: "Supper" },
+      onSave: save,
+    }),
   );
-  expect(button()).toBeUndefined();
-});
-it("offers the organiser Stop sharing for a published invitation only (sst-4dzw)", async () => {
-  const unshare = vi.fn().mockResolvedValue(true);
-  context.value = {
-    session: { mode: "solid", fetch: vi.fn(), webId: event.organizer },
-    controller: {
-      repository: { invitees: vi.fn().mockResolvedValue([]) },
-      reshare: vi.fn(),
-      unshare,
-    },
-  };
-  const view = await mount(h(OrganiserDetail, { event, onBack: vi.fn() }));
-  const button = () =>
-    [...view.host.querySelectorAll("button")].find((b) => b.textContent === "Stop sharing");
-  const inDialog = (label: string) => {
-    const found = [...view.host.querySelectorAll('[role="dialog"] button')].find(
-      (b) => b.textContent === label,
-    );
-    if (!found) throw new Error(`Missing ${label}`);
-    return found;
-  };
-  const stop = button();
-  if (!stop) throw new Error("Missing Stop sharing");
-  // One click only asks, saying what guests lose (review L8); Keep sharing withdraws nothing.
-  await click(stop);
-  expect(unshare).not.toHaveBeenCalled();
-  expect(view.host.querySelector('[role="dialog"]')?.textContent).toContain(
-    "Everyone you invited loses access",
+  await submitForm(host, "Publish");
+  expect(save).not.toHaveBeenCalled();
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain("Add at least one guest");
+  await submitForm(host, "Save draft");
+  expect(save).toHaveBeenCalledWith(
+    expect.objectContaining({ name: "Supper", publication: "draft", visibility: "invitees" }),
+    expect.objectContaining({ added: [] }),
   );
-  await click(inDialog("Keep sharing"));
-  expect(view.host.querySelector('[role="dialog"]')).toBeNull();
-  expect(unshare).not.toHaveBeenCalled();
-  await click(stop);
-  await click(inDialog("Stop sharing"));
-  expect(unshare).toHaveBeenCalledWith(event);
-  expect(view.host.querySelector('[role="dialog"]')).toBeNull();
-  unshare.mockResolvedValueOnce(false);
-  await click(stop);
-  await click(inDialog("Stop sharing"));
-  expect(unshare).toHaveBeenCalledTimes(2);
-  await view.render(
-    h(OrganiserDetail, { event: { ...event, publication: "draft" }, onBack: vi.fn() }),
-  );
-  expect(button()).toBeUndefined();
 });

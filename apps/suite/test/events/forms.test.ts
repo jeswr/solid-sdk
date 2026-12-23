@@ -3,10 +3,12 @@
 import { EVENT_STATUS, type Invitation } from "@jeswr/solid-events";
 import { expect, it } from "vitest";
 import {
+  defaultTimes,
+  duplicateOf,
   filterInvitations,
+  followStart,
   invitationForm,
-  inviteesFromText,
-  localDateTime,
+  inviteesFrom,
 } from "../../src/apps/events/lib/forms";
 
 function form() {
@@ -63,16 +65,71 @@ it("parses form dates, trims text, supports optional fields and preserves creati
   });
   value.set("capacity", "1.2");
   expect(() => invitationForm(value, owner)).toThrow();
-  expect(localDateTime()).toBe("");
-  expect(localDateTime(now)).toMatch(/^2026-11-11T\d\d:00$/);
 });
-it("validates, deduplicates and caps invitee WebIDs", () => {
-  expect(inviteesFromText(" \n")).toEqual([]);
-  expect(inviteesFromText(`${owner}\n${owner}\r\nhttps://friend.example/me`)).toHaveLength(2);
-  expect(() => inviteesFromText("javascript:evil")).toThrow();
+it("turns chosen people into guest records: validated, deduplicated, named and capped", () => {
+  expect(inviteesFrom([])).toEqual([]);
+  const now = new Date("2026-11-11T12:00:00Z");
+  expect(
+    inviteesFrom(
+      [
+        { webId: owner },
+        { webId: owner, displayName: " Host " },
+        { webId: "https://friend.example/me", displayName: " " },
+      ],
+      now,
+    ),
+  ).toEqual([
+    { webId: owner, displayName: "Host", event: expect.any(String), invitedAt: now },
+    { webId: "https://friend.example/me", event: expect.any(String), invitedAt: now },
+  ]);
+  expect(() => inviteesFrom([{ webId: "javascript:evil" }])).toThrow();
   expect(() =>
-    inviteesFromText(Array.from({ length: 51 }, (_, i) => `https://guest.example/${i}`).join("\n")),
+    inviteesFrom(Array.from({ length: 51 }, (_, i) => ({ webId: `https://guest.example/${i}` }))),
   ).toThrow("50");
+});
+it("starts a new event on a Saturday evening at least two days away, for three hours", () => {
+  for (let day = 1; day <= 14; day++) {
+    const now = new Date(2026, 10, day, 15, 20);
+    const { start, end } = defaultTimes(now);
+    expect([start.getDay(), start.getHours(), start.getMinutes()]).toEqual([6, 19, 0]);
+    expect(+start - +now).toBeGreaterThan(2 * 86400000);
+    expect(+start - +now).toBeLessThan(10 * 86400000);
+    expect(+end - +start).toBe(3 * 3600000);
+  }
+});
+it("moves the end with the start, and mends an end that is no longer after it", () => {
+  const at = (hour: number, day = 1) => new Date(2027, 1, day, hour);
+  expect(followStart(at(21), at(19), at(18, 3))).toEqual(at(20, 3));
+  expect(followStart(null, at(19), at(18))).toBeNull();
+  // The start had been cleared: a later end stays, an earlier one becomes three hours.
+  expect(followStart(at(21), null, at(18))).toEqual(at(21));
+  expect(followStart(at(12), null, at(18))).toEqual(at(21));
+  expect(followStart(at(12), at(13), at(18))).toEqual(at(21));
+});
+it("duplicates an event onto the same weekday and time in the future, moving its other dates", () => {
+  const now = new Date(2026, 10, 11, 12);
+  const event: Invitation = {
+    ...invitationForm(form(), owner, undefined, now),
+    startDate: new Date(2026, 9, 3, 19),
+    endDate: new Date(2026, 9, 3, 22),
+    rsvpDeadline: new Date(2026, 9, 1, 12),
+    url: "https://host.example/events/a/index.ttl",
+    etag: '"a"',
+  };
+  const copy = duplicateOf(event, now);
+  expect(copy).toMatchObject({
+    name: "Supper",
+    startDate: new Date(2026, 10, 14, 19),
+    endDate: new Date(2026, 10, 14, 22),
+    rsvpDeadline: new Date(2026, 10, 12, 12),
+  });
+  expect(copy).not.toHaveProperty("url");
+  expect(copy).not.toHaveProperty("etag");
+  const { endDate: _end, rsvpDeadline: _deadline, ...plain } = event;
+  const next = duplicateOf({ ...plain, startDate: new Date(2026, 11, 5, 19) }, now);
+  expect(next.startDate).toEqual(new Date(2026, 11, 12, 19));
+  expect(next).not.toHaveProperty("endDate");
+  expect(next).not.toHaveProperty("rsvpDeadline");
 });
 it("partitions upcoming, past, draft, cancelled and postponed invitations", () => {
   const now = new Date("2026-11-11T12:00:00Z");
@@ -85,10 +142,10 @@ it("partitions upcoming, past, draft, cancelled and postponed invitations", () =
     { ...base, url: "e", eventStatus: EVENT_STATUS.postponed },
     { ...base, url: "f", startDate: new Date(+now - 1000), endDate: new Date(+now + 1000) },
   ].map((e) => ({ ...e, etag: null })) satisfies Invitation[];
-  expect(filterInvitations(entries, "Upcoming", now).map((e) => e.url)).toEqual(["f", "a", "e"]);
-  expect(filterInvitations(entries, "Past", now).map((e) => e.url)).toEqual(["b"]);
-  expect(filterInvitations(entries, "Drafts", now).map((e) => e.url)).toEqual(["c"]);
-  expect(filterInvitations(entries, "Cancelled", now).map((e) => e.url)).toEqual(["d"]);
+  expect(filterInvitations(entries, "upcoming", now).map((e) => e.url)).toEqual(["f", "a", "e"]);
+  expect(filterInvitations(entries, "past", now).map((e) => e.url)).toEqual(["b"]);
+  expect(filterInvitations(entries, "drafts", now).map((e) => e.url)).toEqual(["c"]);
+  expect(filterInvitations(entries, "cancelled", now).map((e) => e.url)).toEqual(["d"]);
 });
 
 it("orders past invitations newest first, using an explicit end where present", () => {
@@ -104,7 +161,7 @@ it("orders past invitations newest first, using an explicit end where present", 
       endDate: new Date(+now - 5000),
     },
   ];
-  expect(filterInvitations(rows, "Past", now).map((row) => row.url)).toEqual(["newer", "older"]);
+  expect(filterInvitations(rows, "past", now).map((row) => row.url)).toEqual(["newer", "older"]);
 });
 
 it("allows a saved draft to be published from the form", () => {

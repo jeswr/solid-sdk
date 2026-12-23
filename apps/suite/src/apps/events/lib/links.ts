@@ -1,0 +1,76 @@
+// AUTHORED-BY Claude Opus 5.6
+import type { Invitation } from "@jeswr/solid-events";
+import { decodeRef, encodeRef } from "@/lib/refs";
+import { period } from "./format";
+import type { EventFilter } from "./forms";
+
+export type EventsView = EventFilter | "invited";
+export const VIEWS: readonly { view: EventsView; label: string; heading: string }[] = [
+  { view: "upcoming", label: "Upcoming", heading: "Upcoming events" },
+  { view: "invited", label: "Invited", heading: "Invitations to you" },
+  { view: "past", label: "Past", heading: "Past events" },
+  { view: "drafts", label: "Drafts", heading: "Drafts" },
+  { view: "cancelled", label: "Cancelled", heading: "Cancelled events" },
+];
+
+/** Where the app is: a list, one of the person's own events, or an invitation from someone else. */
+export interface Place {
+  view: EventsView;
+  event?: string | undefined;
+  invitation?: string | undefined;
+}
+export function eventsHref({ view, event, invitation }: Place): string {
+  const query = new URLSearchParams();
+  if (view !== "upcoming") query.set("show", view);
+  if (event) query.set("event", encodeRef(event));
+  if (invitation) query.set("invitation", encodeRef(invitation));
+  const search = query.toString();
+  return search ? `/events?${search}` : "/events";
+}
+export function readPlace(query: Pick<URLSearchParams, "get">): Place {
+  const ref = (key: string) => {
+    try {
+      const value = query.get(key);
+      return value ? decodeRef(value) : undefined;
+    } catch {
+      return undefined;
+    }
+  };
+  const show = query.get("show");
+  return {
+    view: VIEWS.find(({ view }) => view === show)?.view ?? "upcoming",
+    event: ref("event"),
+    invitation: ref("invitation"),
+  };
+}
+
+/** The page a guest opens, signed in or not. */
+export function guestPage(url: string, origin: string): string {
+  const page = new URL("/events/view", origin);
+  page.searchParams.set("event", url);
+  return page.href;
+}
+/** A draft for the person's own mail program. Nothing is sent until they send it there. */
+export function invitationEmail(event: Invitation, link: string): string {
+  const place = [event.location, event.address].filter(Boolean).join(", ");
+  const body = [
+    `You're invited to ${event.name}.`,
+    `When: ${period(event)}`,
+    place && `Where: ${place}`,
+    event.visibility === "link"
+      ? `See the details and reply here, no account needed:\n${link}`
+      : `See the details and reply here. Sign in with the account I invited:\n${link}`,
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+  return `mailto:?subject=${encodeURIComponent(`Invitation: ${event.name}`)}&body=${encodeURIComponent(body)}`;
+}
+/** A file name for an event's calendar file, on any system. */
+export function calendarFileName(name: string): string {
+  const slug = name
+    .normalize("NFKD")
+    .replace(/[^\p{Letter}\p{Number}]+/gu, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 60);
+  return `${slug || "event"}.ics`;
+}

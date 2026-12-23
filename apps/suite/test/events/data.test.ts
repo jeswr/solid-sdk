@@ -3,6 +3,7 @@
 
 import { parseRdf } from "@jeswr/fetch-rdf";
 import { readWac } from "@jeswr/pod-access";
+import { createInboxReader, projectInbox } from "@jeswr/pod-access/notify";
 import {
   appendRsvp,
   createEventsRepository,
@@ -15,9 +16,15 @@ import {
   summariseRsvps,
 } from "@jeswr/solid-events";
 import { expect, it, vi } from "vitest";
+import { BOOK_CLUB } from "../../src/apps/events/demo/dates";
 import { ensureEventsSample } from "../../src/apps/events/demo/sample";
+import { filterInvitations } from "../../src/apps/events/lib/forms";
+import { claimOf } from "../../src/apps/events/lib/invitations";
+import { invitationFetch } from "../../src/apps/events/state/transport";
 import { createDemoPod } from "../../src/lib/demo-pod/pod";
+import { dayFrom, PEOPLE, storyDates } from "../../src/lib/demo-pod/story/facts";
 import type { PodSession } from "../../src/lib/session/pod-session";
+import { countedPod } from "../open-round-trips";
 
 const ROOT = "https://events.demo.pod/";
 const OWNER = `${ROOT}profile/card#me`;
@@ -178,20 +185,51 @@ it("keeps drafts private, persists invited WebIDs and refuses anonymous replies 
 });
 it("seeds demo once, leaves other sessions untouched and covers every collection", async () => {
   const { session, repository } = fixture();
-  await Promise.all([ensureEventsSample(session), ensureEventsSample(session)]);
+  const now = new Date();
+  await Promise.all([ensureEventsSample(session, now), ensureEventsSample(session, now)]);
   const events = await repository.list();
   expect(events).toHaveLength(5);
-  expect(events.filter((e) => e.publication === "draft")).toHaveLength(1);
-  expect(events.filter((e) => e.eventStatus === EVENT_STATUS.cancelled)).toHaveLength(1);
-  expect(
-    (
-      await readReplies(
-        session.fetch,
-        events.find((e) => e.name === "A little supper club")?.url ?? "missing",
-      )
-    ).replies,
-  ).toHaveLength(4);
+  for (const filter of ["drafts", "past", "cancelled"] as const)
+    expect(filterInvitations(events, filter, now)).toHaveLength(1);
+  const openDay = events.find((e) => e.name === "Little Lantern open day");
+  // The day that the calendar, mail and chat of the demo give it, which is a Saturday.
+  expect(openDay && dayFrom(+openDay.startDate)).toBe(storyDates(+now).openDay);
+  expect(openDay?.startDate.getDay()).toBe(6);
+  expect((await readReplies(session.fetch, openDay?.url ?? "missing")).replies).toHaveLength(5);
+  const drinks = events.find((e) => e.name === "Harbour Map launch drinks");
+  if (!drinks) throw new Error("Missing sample");
+  expect(await repository.invitees(drinks)).toHaveLength(3);
   const fetch = vi.fn();
   await ensureEventsSample({ ...session, mode: "solid", publicFetch: fetch, fetch });
   expect(fetch).not.toHaveBeenCalled();
+});
+it("delivers a sample invitation from a friend, which opens and takes a reply", async () => {
+  // As in the browser, where the transports do not pin DNS.
+  vi.stubGlobal("window", globalThis);
+  vi.stubGlobal("document", {});
+  const { pod, session } = await countedPod();
+  const demo = session();
+  await ensureEventsSample(demo, new Date("2026-11-11T12:00:00Z"));
+  const claims = await projectInbox({
+    reader: createInboxReader({ fetch: pod.fetch }),
+    webId: demo.webId,
+    kind: "invitation",
+    normalise: (item) => claimOf(item, demo.storageUrl),
+  });
+  expect(claims).toMatchObject([{ url: BOOK_CLUB, sender: PEOPLE.alex.webId }]);
+  const fetch = invitationFetch(demo, BOOK_CLUB);
+  const event = await readInvitation(fetch, BOOK_CLUB);
+  expect(event).toMatchObject({ name: "Book club at Alex's", organizer: PEOPLE.alex.webId });
+  expect(event.startDate.getDay()).toBe(4);
+  expect(event.startDate > new Date()).toBe(true);
+  await appendRsvp(fetch, event, {
+    event: entities.Event.subject(event.url),
+    agent: demo.webId,
+    displayName: "Alice Wilder",
+    response: RSVP_RESPONSE.yes,
+    additionalGuests: 0,
+    repliedAt: new Date(),
+  });
+  expect((await readReplies(fetch, event.url)).replies).toHaveLength(2);
+  vi.unstubAllGlobals();
 });

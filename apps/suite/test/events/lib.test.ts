@@ -1,0 +1,198 @@
+// AUTHORED-BY Claude Opus 5.6
+import { EVENT_STATUS, type Invitation, RSVP_RESPONSE, summariseRsvps } from "@jeswr/solid-events";
+import { expect, it, vi } from "vitest";
+import { calendarEntry } from "../../src/apps/events/lib/calendar";
+import { count, hostOf, moment, nameList, period } from "../../src/apps/events/lib/format";
+import {
+  calendarFileName,
+  eventsHref,
+  guestPage,
+  invitationEmail,
+  readPlace,
+} from "../../src/apps/events/lib/links";
+import { replyOverview, tallyText } from "../../src/apps/events/lib/overview";
+import { invitationFetch, ownEventFetch } from "../../src/apps/events/state/transport";
+import type { PodSession } from "../../src/lib/session/pod-session";
+
+// Outside a browser the guard refuses host names without a DNS-pinned transport.
+vi.mock("@jeswr/solid-events", async (original) => ({
+  ...(await original<typeof import("@jeswr/solid-events")>()),
+  publicEventFetch: (fetch: typeof globalThis.fetch) => (input: RequestInfo, init?: RequestInit) =>
+    fetch(input, init),
+}));
+const now = new Date(2027, 0, 1, 12);
+const event: Invitation = {
+  url: "https://host.example/events/e/index.ttl",
+  etag: '"one"',
+  name: "Supper & games",
+  startDate: new Date(2027, 0, 9, 19),
+  organizer: "https://host.example/me",
+  eventStatus: EVENT_STATUS.scheduled,
+  visibility: "link",
+  guestListVisible: false,
+  publication: "published",
+  created: now,
+  modified: now,
+};
+it("writes dates the way people say them", () => {
+  const at = (day: number, hour: number, minute = 0) => new Date(2027, 0, day, hour, minute);
+  expect(moment(at(9, 9, 5), now)).toBe("Saturday 9 January, 09:05");
+  expect(moment(at(9, 9, 5), new Date(2026, 0, 1), false)).toBe("Sat 9 Jan 2027, 09:05");
+  expect(period({ startDate: at(9, 19) }, now)).toBe("Saturday 9 January, 19:00");
+  expect(period({ startDate: at(9, 19), endDate: at(9, 22) }, now)).toBe(
+    "Saturday 9 January, 19:00 to 22:00",
+  );
+  expect(period({ startDate: at(9, 19), endDate: at(10, 1) }, now, false)).toBe(
+    "Sat 9 Jan, 19:00 to 01:00",
+  );
+  expect(period({ startDate: at(8, 18), endDate: at(10, 12) }, now, false)).toBe(
+    "Fri 8 Jan, 18:00 to Sun 10 Jan, 12:00",
+  );
+});
+it("counts and lists in plain words", () => {
+  expect([count(1, "reply", "replies"), count(2, "reply", "replies"), count(0, "guest")]).toEqual([
+    "1 reply",
+    "2 replies",
+    "0 guests",
+  ]);
+  expect(nameList([])).toBe("");
+  expect(nameList(["Bob"])).toBe("Bob");
+  expect(nameList(["Bob", "Maya", "Sam"])).toBe("Bob, Maya and Sam");
+  expect(nameList(["Bob", "Maya", "Sam", "Alex"])).toBe("Bob, Maya and 2 others");
+  expect(hostOf("https://a.example/x")).toBe("a.example");
+  expect([hostOf(undefined), hostOf("urn:x")]).toEqual([undefined, undefined]);
+});
+it("keeps the open list, event or invitation in the address, and ignores a broken one", () => {
+  expect(eventsHref({ view: "upcoming" })).toBe("/events");
+  for (const place of [
+    { view: "past", event: event.url, invitation: undefined },
+    { view: "invited", event: undefined, invitation: event.url },
+  ] as const) {
+    const href = eventsHref(place);
+    expect(readPlace(new URL(href, "https://suite.example").searchParams)).toEqual(place);
+  }
+  expect(readPlace(new URLSearchParams("show=nonsense&event=%%%"))).toEqual({
+    view: "upcoming",
+    event: undefined,
+    invitation: undefined,
+  });
+});
+it("prepares an email that says what, when, where and how to reply", () => {
+  const link = guestPage(event.url, "https://suite.example");
+  expect(new URL(link).searchParams.get("event")).toBe(event.url);
+  const mail = new URL(invitationEmail({ ...event, location: "Kitchen", address: "1 Row" }, link));
+  expect(mail.protocol).toBe("mailto:");
+  expect(mail.searchParams.get("subject")).toBe("Invitation: Supper & games");
+  const body = mail.searchParams.get("body");
+  expect(body).toContain("Where: Kitchen, 1 Row");
+  expect(body).toContain("no account needed");
+  expect(body).toContain(link);
+  const closed = new URL(invitationEmail({ ...event, visibility: "invitees" }, link));
+  expect(closed.searchParams.get("body")).toContain("Sign in with the account I invited");
+  expect(closed.searchParams.get("body")).not.toContain("Where:");
+  expect(calendarFileName("Supper & games!")).toBe("Supper-games.ics");
+  expect(calendarFileName("///")).toBe("event.ics");
+});
+it("describes an event for a calendar", () => {
+  expect(calendarEntry({ ...event, location: "Kitchen" })).toMatchObject({
+    source: `${event.url}#it`,
+    location: "Kitchen",
+    start: event.startDate,
+  });
+  expect(calendarEntry({ ...event, onlineUrl: "https://meet.example/" }).location).toBe(
+    "https://meet.example/",
+  );
+});
+it("leads with checked replies, never adds unchecked ones to them, and says who is missing", () => {
+  const subject = `${event.url}#it`;
+  const reply = (id: string, response: string, patch = {}) => ({
+    url: `https://host.example/events/e/rsvps/${id}.ttl`,
+    event: subject,
+    agent: `https://${id}.example/me`,
+    response: response as typeof RSVP_RESPONSE.yes,
+    additionalGuests: 0,
+    repliedAt: now,
+    ...patch,
+  });
+  const guest = (id: string) => ({
+    webId: `https://${id}.example/me`,
+    event: subject,
+    invitedAt: now,
+  });
+  const invitees = [
+    guest("bob"),
+    guest("maya"),
+    { displayName: "No account", event: subject, invitedAt: now },
+  ];
+  const about = { url: subject };
+  const claims = [reply("bob", RSVP_RESPONSE.yes, { additionalGuests: 1 })];
+  const unchecked = replyOverview(summariseRsvps(claims, about, now), invitees, true);
+  expect(unchecked).toMatchObject({ checked: false, unchecked: null, replies: 1 });
+  expect(tallyText(unchecked.tally)).toBe("2 going");
+  expect(unchecked.waiting).toEqual([guest("maya")]);
+  const mixed = replyOverview(
+    summariseRsvps(
+      [
+        ...claims,
+        reply("maya", RSVP_RESPONSE.no, { verifiedAgent: "https://maya.example/me" }),
+        reply("sam", RSVP_RESPONSE.maybe, { verifiedAgent: "https://sam.example/me" }),
+      ],
+      about,
+      now,
+    ),
+    invitees,
+    false,
+  );
+  expect(tallyText(mixed.tally)).toBe("1 maybe, 1 can't go");
+  expect(mixed.checked).toBe(true);
+  expect(mixed.unchecked && tallyText(mixed.unchecked)).toBe("2 going");
+  // Until every reply is read, a missing one says nothing.
+  expect(mixed.waiting).toBeNull();
+  expect(
+    mixed.groups.map(({ verified, unverified }) => [verified.length, unverified.length]),
+  ).toEqual([
+    [0, 1],
+    [1, 0],
+    [1, 0],
+  ]);
+  const all = [
+    ...claims,
+    reply("sam", RSVP_RESPONSE.no, { verifiedAgent: "https://sam.example/me" }),
+  ];
+  const none = replyOverview(summariseRsvps(all.slice(1), about, now), [], true);
+  expect(none.unchecked).toBeNull();
+});
+it("sends no sign-in to a stranger's pod, and keeps the demo inside the browser", async () => {
+  const web = vi.fn(async () => new Response("", { status: 404 }));
+  vi.stubGlobal("fetch", web);
+  const own = vi.fn(async () => new Response("", { status: 404 }));
+  const session = (mode: string) =>
+    ({
+      mode,
+      fetch: own,
+      storageUrl: "https://alice.demo.pod/",
+      webId: "x",
+    }) as unknown as PodSession;
+  await invitationFetch(undefined, event.url)(event.url);
+  expect(web).toHaveBeenCalledWith(
+    expect.anything(),
+    expect.objectContaining({ credentials: "omit" }),
+  );
+  web.mockClear();
+  // The demo reads its own pod and its friends' in memory; only a real address goes to the web.
+  const demo = session("demo");
+  expect(invitationFetch(demo, "https://alice.demo.pod/events/a/index.ttl")).toBe(own);
+  const friend = "https://alex.demo.pod/events/none/index.ttl";
+  expect((await invitationFetch(demo, friend)(friend)).status).toBe(404);
+  expect(web).not.toHaveBeenCalled();
+  await invitationFetch(demo, event.url)(event.url);
+  expect(web).toHaveBeenCalledOnce();
+  expect(own).not.toHaveBeenCalled();
+  await invitationFetch(session("solid"), event.url)(event.url);
+  expect(own).toHaveBeenCalledOnce();
+  expect(ownEventFetch(demo)).toBe(own);
+  const solid = session("solid");
+  expect(ownEventFetch(solid)).not.toBe(own);
+  expect(ownEventFetch(solid)).toBe(ownEventFetch(solid));
+  vi.unstubAllGlobals();
+});

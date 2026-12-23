@@ -3,6 +3,7 @@
 "use client";
 import {
   createEventsRepository,
+  InviteesError,
   PublicationError,
   RepliesClosedError,
   UnshareError,
@@ -14,12 +15,13 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   useSyncExternalStore,
 } from "react";
 import type { PodSession } from "@/lib/session/pod-session";
 import { ensureEventsSample } from "../demo/sample";
-import { EventsController } from "./controller";
+import { EventDeletionError, EventsController } from "./controller";
 
 const Context = createContext<{ session: PodSession; controller: EventsController } | null>(null);
 export function EventsProvider({
@@ -38,17 +40,17 @@ export function EventsProvider({
           owner: session.webId,
           demo: session.mode === "demo",
           onInvalidInvitation: () =>
-            toast.error(
-              "Some invitations could not be loaded. The available invitations are shown.",
-            ),
+            toast.error("Some events couldn't be loaded. The others are shown."),
         }),
         (error) =>
           toast.error(
             error instanceof PublicationError ||
               error instanceof RepliesClosedError ||
-              error instanceof UnshareError
+              error instanceof UnshareError ||
+              error instanceof InviteesError ||
+              error instanceof EventDeletionError
               ? error.message
-              : "Couldn't save your invitation. Please reconnect or refresh and try again.",
+              : "Couldn't save the event. Check your connection and try again.",
           ),
         (message) => toast.warning(message),
       ),
@@ -60,6 +62,9 @@ export function EventsProvider({
   }, [controller]);
   const [attempt, setAttempt] = useState(0);
   const [bootError, setBootError] = useState(false);
+  // Making the samples changes the pod event by event. Nothing is read, and no count is shown,
+  // until they are all there.
+  const opened = useRef<EventsController>(undefined);
   useEffect(() => {
     let live = true;
     setBootError(false);
@@ -70,7 +75,9 @@ export function EventsProvider({
     first?.catch(() => {});
     void ensureEventsSample(session).then(
       () => {
-        if (live) void controller.refresh(first);
+        if (!live) return;
+        opened.current = controller;
+        void controller.refresh(first);
       },
       () => {
         if (live) setBootError(true);
@@ -87,6 +94,7 @@ export function EventsProvider({
     void ensureEventsSample(session).then(
       () => {
         if (!live) return;
+        opened.current = controller;
         setBootError(false);
         void controller.refresh();
       },
@@ -100,7 +108,7 @@ export function EventsProvider({
   }, [attempt, session, controller]);
   useEffect(() => {
     const refresh = () => {
-      if (!controller.snapshot().saving) void controller.refresh();
+      if (opened.current === controller && !controller.snapshot().saving) void controller.refresh();
     };
     const stop = session.subscribe(refresh);
     window.addEventListener("online", refresh);
@@ -113,7 +121,7 @@ export function EventsProvider({
     <Context value={{ session, controller }}>
       {bootError ? (
         <div className="ev-page" role="alert">
-          <p>Couldn't prepare your event invitations.</p>
+          <p>Couldn't prepare your events.</p>
           <Button type="button" onClick={() => setAttempt((n) => n + 1)}>
             Try again
           </Button>
