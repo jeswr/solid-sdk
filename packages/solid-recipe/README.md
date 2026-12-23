@@ -34,7 +34,8 @@ No recipes federation sector exists in this checkout. The model
 narrows schema.org to one literal author name, one source/image HTTP(S) IRI, text yield,
 one optional nutrition node, and ordered text instead of RDF lists. The
 `NNNNNN:` prefix of the ordered copies, their contiguous positions and the 2,000-item cap are checked
-in `src/model.ts`, and so is a plan starting on a Monday. Only a nonblank
+in `src/model.ts`; `src/meal-plan.ts` refuses to write a start date that isn't a
+Monday, and ignores one when reading. Only a nonblank
 name is required; ingredients and steps can be added later.
 
 ## Exact divergences

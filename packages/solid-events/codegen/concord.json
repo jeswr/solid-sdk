@@ -67,7 +67,7 @@
     "ontology": "https://jeswr.org/ns/events",
     "version": "0.1.0",
     "sha256": {
-      "ontology.ttl": "afbfe29028c2ef64fca9578cd445dc6c1a3d4eb069ce9c70c656fb036f10e705",
+      "ontology.ttl": "7dc77383f0161500944640789540b2970b1503728ff7227e0107df4795ede5d6",
       "ontology.shacl.ttl": "e7c89ae8202be2245b5afae43da2cbb33e1fec13f526681f2b6864e73f3c227b"
     }
   }

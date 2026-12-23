@@ -28,9 +28,9 @@ Concord gives it. A field can say more, as `{ "name": "images", … }`:
 - `"links": "http"` limits links to `http:` and `https:`.
 - `"separate": true`: the linked thing is in a file of its own, so its class is not checked here.
 - `"nested": true`: the linked thing is in the same file and is checked against its own shape. Its
-  type may be missing; `"nested": "typed"` asks for that too.
+  type is not checked, so it may be missing or something else; `"nested": "typed"` checks it.
 - `"severity": "info"` (or `"warning"`): the rules on the property are advice, so a file that breaks
-  them is still read. Concord has no way to say this: its rules hold for everyone, and how strict to
+  them is still read, without the values that break them. Concord has no way to say this: its rules hold for everyone, and how strict to
   be with files other apps wrote is the app's choice.
 - `"also": ["http://schema.org/name"]`: older addresses of the property, read but never written.
 - `"alsoValues": ["https://schema.org/Movie"]`: older addresses of codes in the property's list. They

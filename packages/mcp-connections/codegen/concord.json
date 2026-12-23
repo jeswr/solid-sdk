@@ -28,7 +28,7 @@
     "ontology": "https://jeswr.org/ns/mcp",
     "version": "0.1.0",
     "sha256": {
-      "ontology.ttl": "a51f9532d5cecbc5084d2672859f069d579cdc961330b28e958676d23523bcba",
+      "ontology.ttl": "511df6501176ad18969714804fae0bd807adc716a855dc4d122f3de97397a897",
       "ontology.shacl.ttl": "0740eb9c73b89f058828777dbfffb66be83e6dbe4f3df686aab4bfb51d14bdc4"
     }
   }

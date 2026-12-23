@@ -221,6 +221,8 @@ export function toCodegenShapes(
         const older = (field.alsoValues ?? []).map((iri) => namedNode(iri));
         if (older.length && !values.every((v) => v.termType === "NamedNode"))
           throw new Error(`${where} has older values but its list is not of codes`);
+        if (older.some((o, i) => [...values, ...older.slice(0, i)].some((v) => v.equals(o))))
+          throw new Error(`${where} lists the same code twice`);
         say("in", writer.list([...values, ...older] as Quad_Object[]) as unknown as Quad_Object);
       } else if (rule && KEPT.has(rule)) {
         say(rule, object as Quad_Object);

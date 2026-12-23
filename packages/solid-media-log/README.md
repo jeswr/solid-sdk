@@ -148,7 +148,8 @@ The flat projection reserves link names (`review`), so the generated body field 
 the facade preserves the public `review` property. IRI enums are supported: the shelf remains a
 literal enum because it describes a Record, not an Action. `core:about` stays the work link because
 `media:consumedWork` has ListeningActivity domain. Absolute pages/episodes cannot become
-`media:completionFraction` without a known total. Borrowed terms are not re-declared in the ontology.
+`media:completionFraction` without a known total. The ontology declares the
+borrowed terms it uses at their own addresses and limits them only on this model's classes.
 No generator/runtime files or hand-written RDF accessor classes were added.
 
 Run `pnpm run codegen --update-lock` after reviewing input changes, then the package tests.

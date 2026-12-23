@@ -35,6 +35,15 @@ skos:ConceptScheme a owl:Class .
 schema:Event a owl:Class ;
     rdfs:label "Event"@en ;
     rdfs:subClassOf [ a owl:Restriction ;
+            owl:onProperty schema:eventStatus ;
+            owl:allValuesFrom [ a owl:Class ;
+                    owl:intersectionOf (
+                            skos:Concept
+                            [ a owl:Restriction ;
+                                owl:onProperty skos:inScheme ;
+                                owl:hasValue ev:EventStatusList ]
+                        ) ] ] ,
+        [ a owl:Restriction ;
             owl:onProperty ev:guestListVisible ;
             owl:allValuesFrom xsd:boolean ] ,
         [ a owl:Restriction ;
@@ -164,6 +173,15 @@ schema:InviteAction a owl:Class ;
 schema:RsvpAction a owl:Class ;
     rdfs:label "Reply"@en ;
     rdfs:subClassOf [ a owl:Restriction ;
+            owl:onProperty schema:rsvpResponse ;
+            owl:allValuesFrom [ a owl:Class ;
+                    owl:intersectionOf (
+                            skos:Concept
+                            [ a owl:Restriction ;
+                                owl:onProperty skos:inScheme ;
+                                owl:hasValue ev:RsvpResponseList ]
+                        ) ] ] ,
+        [ a owl:Restriction ;
             owl:onProperty schema:startTime ;
             owl:allValuesFrom xsd:dateTime ] ,
         [ a owl:Restriction ;
@@ -223,14 +241,7 @@ schema:agent a owl:ObjectProperty ;
     rdfs:label "agent"@en .
 
 schema:eventStatus a owl:ObjectProperty ;
-    rdfs:label "event status"@en ;
-    rdfs:range [ a owl:Class ;
-            owl:intersectionOf (
-                    skos:Concept
-                    [ a owl:Restriction ;
-                        owl:onProperty skos:inScheme ;
-                        owl:hasValue ev:EventStatusList ]
-                ) ] .
+    rdfs:label "event status"@en .
 
 schema:image a owl:ObjectProperty ;
     rdfs:label "image"@en .
@@ -245,14 +256,7 @@ schema:recipient a owl:ObjectProperty ;
     rdfs:label "recipient"@en .
 
 schema:rsvpResponse a owl:ObjectProperty ;
-    rdfs:label "answer"@en ;
-    rdfs:range [ a owl:Class ;
-            owl:intersectionOf (
-                    skos:Concept
-                    [ a owl:Restriction ;
-                        owl:onProperty skos:inScheme ;
-                        owl:hasValue ev:RsvpResponseList ]
-                ) ] .
+    rdfs:label "answer"@en .
 
 schema:url a owl:ObjectProperty ;
     rdfs:label "url"@en .

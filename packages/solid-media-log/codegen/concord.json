@@ -55,7 +55,7 @@
     "ontology": "https://jeswr.org/ns/media-log",
     "version": "0.1.0",
     "sha256": {
-      "ontology.ttl": "25639406f22d5a622a8739a2ff7a0cac8997b3aea0db6280214ca1cc1a4fcc30",
+      "ontology.ttl": "f8e35c0c06a9e9a1e7760c6bc26860805033dc9d3fa6332e7ad11bad25858e8f",
       "ontology.shacl.ttl": "47aa1a9b662284cce99fc4f9f923e7ae01bf3d76189dbbf4fd7c158279b6ac16"
     }
   }

@@ -113,7 +113,7 @@ skos:topConceptOf a owl:ObjectProperty .
 
 mcp:access a owl:ObjectProperty ;
     rdfs:label "access"@en ;
-    skos:definition "Whether the assistant may only read, or also write."@en ;
+    skos:definition "Whether the assistant was allowed only to read, or also to write. This describes the connection and grants nothing."@en ;
     rdfs:domain mcp:ClientConnection ;
     rdfs:range [ a owl:Class ;
             owl:intersectionOf (
@@ -152,7 +152,7 @@ mcp:personalDataMode a owl:ObjectProperty ;
 
 mcp:redirectOrigin a owl:ObjectProperty ;
     rdfs:label "redirect origin"@en ;
-    skos:definition "The website the assistant signs in from."@en ;
+    skos:definition "The website the browser is sent back to after the owner approves the connection."@en ;
     rdfs:domain mcp:ClientConnection ;
     rdfs:range owl:Thing ;
     rdfs:isDefinedBy <https://jeswr.org/ns/mcp> ;
@@ -185,7 +185,7 @@ skos:notation a owl:DatatypeProperty .
 
 mcp:expiresAt a owl:DatatypeProperty ;
     rdfs:label "expires at"@en ;
-    skos:definition "When the connection ends unless it is renewed."@en ;
+    skos:definition "When the connection ends."@en ;
     rdfs:domain mcp:ClientConnection ;
     rdfs:range xsd:dateTime ;
     rdfs:isDefinedBy <https://jeswr.org/ns/mcp> ;
@@ -251,7 +251,7 @@ skos:prefLabel a owl:AnnotationProperty .
 
 mcp:AccessList a owl:NamedIndividual , skos:ConceptScheme ;
     skos:prefLabel "kinds of access"@en ;
-    skos:definition "The kinds of access an assistant can have."@en ;
+    skos:definition "The kinds of access an assistant can be allowed. They describe a connection and grant nothing."@en ;
     rdfs:isDefinedBy <https://jeswr.org/ns/mcp> ;
     dcterms:created "2026-12-23"^^xsd:date ;
     dcterms:provenance "assistant-connections#1" .

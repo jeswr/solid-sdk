@@ -132,6 +132,15 @@ medialog:LogEntry a owl:Class ;
 <https://jeswr.org/ns/sectors/media#CreativeWork> a owl:Class ;
     rdfs:label "Creative work"@en ;
     rdfs:subClassOf [ a owl:Restriction ;
+            owl:onProperty sdo:additionalType ;
+            owl:allValuesFrom [ a owl:Class ;
+                    owl:intersectionOf (
+                            skos:Concept
+                            [ a owl:Restriction ;
+                                owl:onProperty skos:inScheme ;
+                                owl:hasValue medialog:AdditionalTypeList ]
+                        ) ] ] ,
+        [ a owl:Restriction ;
             owl:onProperty dc:creator ;
             owl:allValuesFrom xsd:string ] ,
         [ a owl:Restriction ;
@@ -164,14 +173,7 @@ medialog:LogEntry a owl:Class ;
 #################################################################
 
 sdo:additionalType a owl:ObjectProperty ;
-    rdfs:label "additional type"@en ;
-    rdfs:range [ a owl:Class ;
-            owl:intersectionOf (
-                    skos:Concept
-                    [ a owl:Restriction ;
-                        owl:onProperty skos:inScheme ;
-                        owl:hasValue medialog:AdditionalTypeList ]
-                ) ] .
+    rdfs:label "additional type"@en .
 
 sdo:image a owl:ObjectProperty ;
     rdfs:label "image"@en .

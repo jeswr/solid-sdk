@@ -11,12 +11,6 @@ pinned in `codegen/concord.json` through
 wrappers, SHACL and hashes live in `src/generated/`; regenerate with `pnpm run codegen --update-lock`.
 The drift test regenerates every artifact and compares its bytes. Never edit generated output.
 
-The model starts from the federation scheduling sector's calendar event and attendance shapes, and uses
-the matching schema.org invitation terms. It narrows or leaves out: dates are date-times only; the
-organizer is required and its type is not checked; recurrence, calendars, tasks, reminders and
-availability are left out, because an invitation is not a schedule; a reply is a `schema:RsvpAction` of
-its own; extra guests are 0 to 20. `model.ts` checks what spans fields, such as the order of times.
-
 The public browser entry exports `entities.Event`, `entities.Rsvp`, `entities.Invitee`, their Data
 interfaces, domain validation, `summariseRsvps`, invitation/reply I/O and `createEventsRepository`.
 `model.ts` is a thin facade: it exports generated entities and validates cross-field invitation policy.
@@ -38,10 +32,10 @@ Event status and RSVP responses retain the schema.org **IRI** enums. The generat
 no literal enum substitution was needed. `Rsvp` is its own entity, never folded into an Event composite.
 The generated accessor name `event` maps to schema:object because `object` is reserved by the runtime.
 
-The profile starts from the scheduling sector's CalendarEvent/Attendance constraints, maps them to
+The model starts from the scheduling sector's CalendarEvent/Attendance constraints, maps them to
 schema.org invitation terms, narrows `sh:or` date/dateTime to dateTime, requires an organiser IRI,
 omits external-agent `sh:class` assertions, and omits recurrence, calendars, tasks, reminders and
-availability. The profile also narrows additional guests to 0–20. The profile header lists these changes. All-day invitations are deferred. Agent-or-name
+availability. Additional guests are narrowed to 0–20. All-day invitations are deferred. Agent-or-name
 validation and date ordering are facade policy because closed admission cannot express that `sh:or`.
 
 ## Storage and access

@@ -123,6 +123,9 @@ describe("shapes", () => {
     const alsoValues = ["https://example.org/old#a"];
     const fields = { [`${X}A`]: { [`${X}p`]: { name: "p", alsoValues } } };
     expect(convert("sh:in ( x:a )", fields)).toMatch(/sh:in \(<\S+x#a> <\S+old#a>\)/);
+    expect(() => convert("sh:in ( <https://example.org/old#a> )", fields)).toThrow(
+      /same code twice/,
+    );
     expect(() => convert('sh:in ( "a" )', fields)).toThrow(/not of codes/);
     expect(() => convert("sh:maxCount 1", fields)).toThrow(/no list/);
   });
