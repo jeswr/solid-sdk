@@ -1,6 +1,12 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
-import { bookingKey, bookingName, type ReservationInput, type Trip } from "@jeswr/solid-trips";
+import {
+  bookingKey,
+  bookingName,
+  type ReservationInput,
+  standsFor,
+  type Trip,
+} from "@jeswr/solid-trips";
 import {
   Button,
   Checkbox,
@@ -28,6 +34,11 @@ interface Row {
   chosen: boolean;
   /** The trip that already has this booking, by its confirmation number. */
   already?: string | undefined;
+  /**
+   * That trip has a booking the person trusts under this reference, but for another journey. An
+   * unverified one would stay hidden behind it (see deduplicate), so it can't be added here.
+   */
+  hidden?: boolean | undefined;
 }
 const plural = (count: number) => (count === 1 ? "1 booking" : `${count} bookings`);
 /** "Fri 8 Jan at 09:30, to Mon 11 Jan". */
@@ -99,12 +110,13 @@ export function ImportDialog({
       if (result.guess) return setEditing({ guess: result.guess });
       setRows(
         all.map((booking) => {
-          const key = bookingKey({ ...booking, id: "" });
-          const copies = reservations.filter((item) => key && bookingKey(item) === key);
+          const mine = { ...booking, id: "" };
+          const copies = reservations.filter((item) => standsFor(item, mine));
           const already = trips.find((entry) =>
             copies.some((item) => entry.reservations.includes(item.id)),
           )?.name;
-          return { booking, already, chosen: !already };
+          const same = copies.some((item) => bookingKey(item) === bookingKey(mine));
+          return { booking, already, hidden: !!already && !same, chosen: !already };
         }),
       );
     } catch (cause) {
@@ -204,6 +216,7 @@ export function ImportDialog({
                     <Checkbox
                       id={`${ids}-${at}`}
                       checked={entry.chosen}
+                      disabled={entry.hidden}
                       aria-describedby={`${ids}-${at}-about`}
                       onCheckedChange={(value) =>
                         setRows(
@@ -227,16 +240,24 @@ export function ImportDialog({
                           .filter(Boolean)
                           .join(" · ")}
                       </p>
-                      {entry.already && <p>Already in {entry.already}</p>}
+                      {entry.already && (
+                        <p>
+                          {entry.hidden
+                            ? `${entry.already} has another booking with this reference. If this is a separate journey, enter its details by hand.`
+                            : `Already in ${entry.already}`}
+                        </p>
+                      )}
                     </div>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      aria-label={`Edit ${name}`}
-                      onClick={() => setEditing({ at })}
-                    >
-                      Edit
-                    </Button>
+                    {!entry.hidden && (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        aria-label={`Edit ${name}`}
+                        onClick={() => setEditing({ at })}
+                      >
+                        Edit
+                      </Button>
+                    )}
                   </li>
                 );
               })}

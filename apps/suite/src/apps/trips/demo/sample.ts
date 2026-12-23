@@ -65,7 +65,7 @@ async function seed(store: TripsStore, now: Date) {
         {
           kind: "FlightReservation",
           provider: "Example Air",
-          reservationNumber: `${BOOKINGS.flight}-RETURN`,
+          reservationNumber: BOOKINGS.flight,
           number: "EX205",
           fromCode: "LIS",
           toCode: "LHR",
@@ -109,7 +109,7 @@ async function seed(store: TripsStore, now: Date) {
           kind: "TrainReservation",
           title: "Train home",
           provider: "Example Rail",
-          reservationNumber: `${BOOKINGS.ghentTrain}-RETURN`,
+          reservationNumber: BOOKINGS.ghentTrain,
           number: "ER96",
           from: "Ghent Sint-Pieters",
           to: "London St Pancras",

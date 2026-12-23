@@ -137,7 +137,7 @@ describe("editing a booking", () => {
   it("says when sharing stopped it, and when the booking is gone", async () => {
     const { state, booking, failure } = setup({
       updateReservation: vi.fn(async () => {
-        throw new TripsPrivacyError("shared");
+        throw new TripsPrivacyError("trips/", "shared");
       }),
     });
     state.editBooking(manual.id, { ...bookingInput(manual), title: "Opera" });
