@@ -179,8 +179,8 @@ const DAY = 86_400_000;
 /** Earlier demos linked to photos on another website. */
 const OLD_PICTURE = "https://images.unsplash.com/";
 async function samplePicture(store: RecipeStore, name: DemoPicture): Promise<string> {
-  const { DEMO_PICTURES } = await import("./pictures");
-  const bytes = Uint8Array.from(atob(DEMO_PICTURES[name]), (char) => char.charCodeAt(0));
+  const { PICTURES } = await import("./pictures");
+  const bytes = Uint8Array.from(atob(PICTURES[name]), (char) => char.charCodeAt(0));
   return store.addPicture(new Blob([bytes], { type: "image/webp" }));
 }
 const pending = new WeakMap<typeof fetch, Promise<void>>();
