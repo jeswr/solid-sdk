@@ -388,10 +388,7 @@ export interface FetchResponse {
 }
 
 /**
- * The popup's ONLY window into the session — pure display metadata, NO token. This is
- * what the popup's `MessageBridgeLoginController` mirrors to answer the synchronous
- * LoginController getters; `recentAccounts` is mapped to `RecentLoginAccount` consumer-side.
- * No new wire type is needed to adopt `<jeswr-login-panel>`.
+ * The popup's and side panel's only window into the session: display details, never a token.
  */
 export interface SessionState {
   readonly webId: string | null;

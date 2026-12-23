@@ -10,7 +10,7 @@ import type { BrowserContext, Page } from '@playwright/test';
 import { parseEvent } from '../../../suite/src/apps/calendar/lib/model/rdf';
 import { expect, test } from '../fixtures';
 import { ownerFetch } from '../setup/owner-fetch';
-import { performLogin, TEST_WEBID, WORK_WEBID } from './helpers';
+import { openPopup, performLogin, TEST_WEBID, WORK_WEBID } from './helpers';
 import { checkPermissionAccessibility, setPermissionViewport } from './permission-a11y';
 
 const POD = 'http://localhost:3000/test-pod/';
@@ -57,18 +57,6 @@ async function serve(context: BrowserContext, url: string, title: string, body: 
 }
 const jsonLd = (value: unknown) =>
   `<script type="application/ld+json">${JSON.stringify(value).replace(/</g, '\\u003c')}</script>`;
-
-/** Open the toolbar popup's page beside `page`, which stays the active tab as it does for real. */
-async function openPopup(context: BrowserContext, page: Page): Promise<Page> {
-  await page.bringToFront();
-  const opened = context.waitForEvent('page');
-  await context.serviceWorkers()[0].evaluate(async () => {
-    await chrome.tabs.create({ url: chrome.runtime.getURL('popup/popup.html'), active: false });
-  });
-  const popup = await opened;
-  await popup.setViewportSize({ width: 340, height: 600 });
-  return popup;
-}
 
 /** Choose one of the extension's right-click items, or press its shortcut, for `page`'s tab. */
 async function choose(

@@ -19,7 +19,7 @@ export function mountProfileSwitcher(parent: HTMLElement): {
   root.innerHTML = `
     <summary class="profiles-heading"><h2 id="profiles-heading">Accounts</h2>
       <span id="profiles-count"></span></summary>
-    <p class="profile-hint">Sites and saves use the default account.</p>
+    <p class="profile-hint">New saves go to the default account unless you choose another.</p>
     <ul id="profile-list" aria-label="Saved accounts"></ul>
     <button type="button" id="profile-add">Add account</button>
     <p id="profile-limit" class="profile-hint" hidden>All 8 account slots are in use.</p>

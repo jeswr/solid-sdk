@@ -191,3 +191,15 @@ export async function grantOrigin(
   await clickClosingControl(consent, consent.getByRole('button', { name: 'Share', exact: true }));
   await expect(page.locator('#grant-origin-fixture')).toHaveAttribute('data-approved', 'true');
 }
+
+/** Open the toolbar popup's page beside `page`, which stays the active tab as it does for real. */
+export async function openPopup(context: BrowserContext, page: Page): Promise<Page> {
+  await page.bringToFront();
+  const opened = context.waitForEvent('page');
+  await context.serviceWorkers()[0].evaluate(async () => {
+    await chrome.tabs.create({ url: chrome.runtime.getURL('popup/popup.html'), active: false });
+  });
+  const popup = await opened;
+  await popup.setViewportSize({ width: 340, height: 600 });
+  return popup;
+}
