@@ -179,7 +179,7 @@ const BUDGET: readonly (readonly [category: string, amount: string])[] = [
   ["Groceries", "280"],
   ["Eating out", "150"],
   ["Transport", "85"],
-  ["Travel", "480"],
+  ["Travel", "600"],
   ["Fun", "60"],
 ];
 
@@ -208,9 +208,8 @@ function tripSpending(now: number): Record<string, [string, string, string][]> {
       ["The Blue Bicycle, Ghent", "-14.6", "Eating out"],
     ],
     [addDays(today, -10)]: [["Little Lantern garden · Seeds and pots", "-27.45", "Fun"]],
-    [addDays(today, -6)]: [["Example Air · Lisbon return", "-136", "Travel"]],
+    [addDays(today, -6)]: [["Example Air · Lisbon return, three people", "-408", "Travel"]],
     [addDays(today, -3)]: [["Example Stays · Lisbon flat", "-330", "Travel"]],
-    [addDays(today, -2)]: [["Maya Quill · Lisbon flat share", "110", "Travel"]],
   };
 }
 

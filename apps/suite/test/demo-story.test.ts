@@ -108,7 +108,11 @@ it("opens links to places, bookings, decks, albums, rooms and people inside the 
   expect(page({ iri: PEOPLE.carol.webId, kind: "person", label: "Carol Wilder" })).toBe(
     "/contacts?q=Carol+Wilder",
   );
+  const file = `${DEMO_ROOT}money/receipt.pdf`;
+  expect(page({ iri: file, kind: "link", label: "Receipt" })).toMatch(/^\/drive\/p\//);
   // Everything else keeps its ordinary link.
+  const published = `${DEMO_ROOT}publish/journal/index.html`;
+  expect(page({ iri: published, kind: "link", label: "Journal" })).toBeUndefined();
   expect(page(LINKS.launchPlan)).toBeUndefined();
   expect(page({ iri: "https://pod.example/x", kind: "link", label: "x" })).toBeUndefined();
   expect(page({ iri: "https://pod.example/#me", kind: "person", label: "x" })).toBeUndefined();

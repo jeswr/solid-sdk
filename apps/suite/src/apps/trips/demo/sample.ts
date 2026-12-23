@@ -122,9 +122,7 @@ async function seed(store: TripsStore, now: Date) {
   for (const group of groups) {
     const reservations = [];
     for (const booking of group.bookings)
-      reservations.push(
-        (await store.addReservation({ ...booking, underName: ALICE.name })).id,
-      );
+      reservations.push((await store.addReservation({ ...booking, underName: ALICE.name })).id);
     await store.saveTrip({
       id: `sample:${group.dates.start}`,
       name: group.name,

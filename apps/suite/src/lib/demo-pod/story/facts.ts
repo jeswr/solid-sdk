@@ -72,6 +72,8 @@ export interface StoryDates {
   readonly review: string;
   /** The Harbour Map goes live: a Thursday, one to two weeks ahead. */
   readonly launch: string;
+  /** A Saturday morning at Little Lantern, one to two weeks ago, in days ago. */
+  readonly gardenDaysAgo: number;
   /** Little Lantern open day: the Saturday after the launch. */
   readonly openDay: string;
 }
@@ -88,6 +90,7 @@ export function storyDates(now: number): StoryDates {
     lisbon: { start: lisbon, end: addDays(lisbon, 3) },
     review,
     launch,
+    gardenDaysAgo: 10 + ((weekday(today) - 10 - 6 + 21) % 7),
     openDay: addDays(launch, 2),
   };
 }

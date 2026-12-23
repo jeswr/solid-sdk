@@ -32,7 +32,7 @@ const RECENT: Record<number, Story> = {
   ],
   3: [
     "Flat found!",
-    "Maya found a flat in Lisbon with a balcony, and Bob booked it before anyone could change their mind. Now I need to find my passport.",
+    "Maya found a flat in Lisbon with a balcony, and I booked it before anyone could change their mind. Now I need to find my passport.",
     "great",
     "travel",
   ],
@@ -70,6 +70,8 @@ const GHENT: Record<number, Story> = {
     "travel",
   ],
 };
+/** Stands for the Saturday at the garden, whose distance depends on the weekday. */
+const GARDEN = -1;
 /** Ordinary days further back, by days ago. Days in Ghent take precedence. */
 const OLDER: Record<number, Story> = {
   9: [
@@ -78,19 +80,19 @@ const OLDER: Record<number, Story> = {
     "great",
     "creativity",
   ],
-  11: [
+  [GARDEN]: [
     "Saturday jobs at Little Lantern",
-    "Turned the compost, mended the gate and drank three cups of tea. Dana wants to open the garden to everyone for a day. I said I would make the poster.",
+    "Turned the compost, mended the gate and drank three cups of tea. Dana is planning an open day. I said I would make the poster.",
     "good",
     "garden",
   ],
-  13: [
+  33: [
     "The skipper",
     "Interview day. A ferry skipper told us they just want to know if the boat is running. I wrote it on a sticky note and put it on my screen.",
     "good",
     "work",
   ],
-  16: [
+  17: [
     "Too many tabs",
     "Said yes to one thing too many this week. Wrote it all down, crossed out half, felt better.",
     "bad",
@@ -126,7 +128,7 @@ const OLDER: Record<number, Story> = {
     "okay",
     "reflection",
   ],
-  50: [
+  43: [
     "We won the Harbour Map",
     "Sam rang at four with the news. Open Data Works said yes. Bob did a small dance and denied it afterwards.",
     "great",
@@ -147,7 +149,7 @@ const OLDER: Record<number, Story> = {
 };
 const seeding = new WeakMap<typeof globalThis.fetch, Promise<void>>();
 export function sampleEntries(now = new Date()): EntryData[] {
-  const { ghent } = storyDates(now.getTime());
+  const { ghent, gardenDaysAgo } = storyDates(now.getTime());
   const entries: EntryData[] = [];
   for (let day = 0; day < 65; day++) {
     const created = new Date(now);
@@ -158,7 +160,7 @@ export function sampleEntries(now = new Date()): EntryData[] {
       created.setTime(Math.max(created.setHours(0, 0, 0, 0), now.getTime() - 30 * 60_000));
     const date = dayFrom(now.getTime(), -day);
     const away = GHENT[(Date.parse(date) - Date.parse(ghent.start)) / 86_400_000];
-    const story = away ?? RECENT[day] ?? OLDER[day];
+    const story = away ?? RECENT[day] ?? OLDER[day === gardenDaysAgo ? GARDEN : day];
     if (!story) continue;
     const [title, text, mood, tag] = story;
     entries.push({

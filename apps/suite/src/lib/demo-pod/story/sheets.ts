@@ -173,7 +173,7 @@ export async function seedSheets(story: StoryContext): Promise<void> {
   const costs: Cell[][] = [
     ["Flights", "Alice", 408],
     ["Flat, three nights", "Alice", 330],
-    ["Museum tickets", "Bob", 24],
+    ["Guidebook and maps", "Bob", 24],
     ["Airport train", "Maya", 13.5],
   ];
   const spent = sum(costs, 2);

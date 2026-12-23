@@ -100,11 +100,12 @@ async function seed(session: PodSession) {
         result.url,
         {
           ...loaded.photo,
-          keywords: index % 4 === 2
-            ? ["ghent", "travel"]
-            : index % 2
-              ? ["garden", "weekend"]
-              : ["water", "weekend"],
+          keywords:
+            index % 4 === 2
+              ? ["ghent", "travel"]
+              : index % 2
+                ? ["garden", "weekend"]
+                : ["water", "weekend"],
           exif: {
             ...loaded.photo.exif,
             dateTimeOriginal: date,

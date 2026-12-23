@@ -106,7 +106,10 @@ export function placesController(
     } finally {
       if (opening === current) {
         opening = undefined;
-        if (alive && changedWhileOpening && state.status === "ready") void refresh();
+        // Another operation that overtook the opening left it to this reload to show the places.
+        const overtaken = current !== generation && state.status === "loading";
+        if (alive && (overtaken || (changedWhileOpening && state.status === "ready")))
+          void refresh();
       }
     }
   }

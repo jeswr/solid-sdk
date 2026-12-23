@@ -107,7 +107,8 @@ export function sampleWeek(now = Date.now()): TimelineImport {
   const { today, ghent } = storyDates(now);
   const visits: TimelineImport["visits"] = [];
   const journeys: TimelineImport["journeys"] = [];
-  const at = (day: string, time: string) => new Date(`${day}T${time}:00Z`);
+  // Local times, so that yesterday is over wherever the demo is opened.
+  const at = (day: string, time: string) => new Date(`${day}T${time}:00`);
   const visit = (day: string, place: SamplePlace, from: string, to: string) =>
     visits.push({
       id: `demo-${day}-${place.id.slice(5)}-${from.slice(0, 2)}`,

@@ -24,7 +24,10 @@ export function suitePageFor(ref: ChipRef, storageUrl: string): string | undefin
   target.hash = "";
   const url = target.href;
   const [app = "", section, item] = url.slice(storageUrl.length).split("/");
-  if (APP_PAGES.has(app)) return `/${app}`;
+  // The app's folder and its own records; anything else kept there is an ordinary file.
+  if (APP_PAGES.has(app) && (!section || url.endsWith(".ttl"))) return `/${app}`;
+  // A published page is for the web, and its own address shows it.
+  if (app === "publish" && section) return undefined;
   if (app === "slides" && section) return deckHref(url);
   if (app === "photos" && section === "albums" && item) return `/photos/a/${encodeRef(url)}`;
   if (app === "chat" && section === "rooms" && item) return `/chat/r/${encodeRef(url)}`;

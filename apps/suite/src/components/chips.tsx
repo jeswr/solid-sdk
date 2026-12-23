@@ -24,6 +24,7 @@ import {
 } from "@tiptap/react";
 import { type ComponentProps, useMemo } from "react";
 import { ContactsModel } from "@/apps/contacts/lib/model";
+import { isDemoAddress } from "@/lib/demo-pod/constants";
 import { suitePageFor } from "@/lib/pod-links";
 import { encodeRef } from "@/lib/refs";
 import { type PodSession, usePodSessionState } from "@/lib/session/pod-session";
@@ -35,11 +36,18 @@ export function SuiteChip({ reference }: { reference: ChipRef }) {
   const session = state.status === "ready" ? state.session : undefined;
   const authenticatedFetch = session?.fetch;
   const storageUrl = session?.storageUrl;
-  const transport = useMemo(
-    () =>
-      authenticatedFetch && storageUrl ? podScopedFetch(authenticatedFetch, storageUrl) : undefined,
-    [authenticatedFetch, storageUrl],
-  );
+  const demo = session?.mode === "demo";
+  const transport = useMemo(() => {
+    if (!authenticatedFetch || !storageUrl) return undefined;
+    const scoped = podScopedFetch(authenticatedFetch, storageUrl);
+    // The demo's fictional people exist only inside it, so the web can't answer for them.
+    return demo
+      ? (((input, init) =>
+          isDemoAddress(input instanceof Request ? input.url : String(input))
+            ? authenticatedFetch(input, init)
+            : scoped(input, init)) satisfies typeof fetch)
+      : scoped;
+  }, [authenticatedFetch, storageUrl, demo]);
   const resolve = useMemo(
     () =>
       transport

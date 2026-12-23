@@ -36,7 +36,7 @@ export async function seedNotes(story: StoryContext): Promise<void> {
         tasks(
           [true, ["The Clockwork Orchard (book club)"]],
           [false, ["Letters from the Moon"]],
-          [false, ["A field guide to harbour birds, for work, honestly"]],
+          [true, ["A field guide to harbour birds, for work, honestly"]],
           [false, ["Something short for the plane"]],
         ),
       ],

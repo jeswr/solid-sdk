@@ -76,7 +76,7 @@ export async function seedTasks(story: StoryContext): Promise<void> {
           title: "Write up the harbour interviews",
           section: "Design",
           label: "Client",
-          done: 21,
+          done: 30,
           description: words("Six interviews. The short version is in ", LINKS.brief, "."),
         },
         { id: "colours", title: "Choose the map colours", section: "Design", done: 13 },
@@ -192,12 +192,17 @@ export async function seedTasks(story: StoryContext): Promise<void> {
     {
       title: "Little Lantern open day",
       colour: COLOURS.green,
-      created: 16,
+      created: 17,
       people: [dana, alex],
       sections: ["Before the day", "On the day"],
       labels: [["Garden", COLOURS.green]],
       tasks: [
-        { id: "gate", title: "Mend the gate", section: "Before the day", done: 11 },
+        {
+          id: "gate",
+          title: "Mend the gate",
+          section: "Before the day",
+          done: dates.gardenDaysAgo,
+        },
         {
           id: "poster",
           title: LINKS.posterTask.label,

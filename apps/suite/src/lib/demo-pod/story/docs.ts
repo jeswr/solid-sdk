@@ -136,8 +136,8 @@ export async function seedDocs(story: StoryContext): Promise<void> {
         bullets(
           ["09:00 ", personChip(bob), " switches the address over"],
           ["09:30 Everyone checks it on their own phone, outside"],
-          ["10:00 ", personChip(sam), " tells the harbour office and Open Data Works"],
-          ["16:00 Cake"],
+          ["10:00 Bram opens at the harbour office, then Alice shows the map"],
+          ["11:00 Cake. ", personChip(sam), " cuts it"],
         ),
         heading("Afterwards"),
         text(

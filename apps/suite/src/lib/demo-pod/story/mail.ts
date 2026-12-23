@@ -1,7 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 import { MailClient } from "@/apps/mail/lib/client";
 import { daysAgo, type StoryContext } from "./context";
-import { ALICE, BOOKINGS, BRAM, longDay, PEOPLE, shortDay } from "./facts";
+import { ALICE, addDays, BOOKINGS, BRAM, longDay, PEOPLE, shortDay } from "./facts";
 
 interface Address {
   name: string;
@@ -244,7 +244,7 @@ export async function seedMail(story: StoryContext): Promise<void> {
       id: "library",
       from: library,
       ago: 1.3,
-      subject: "Two books due back tomorrow",
+      subject: `Two books due back on ${longDay(addDays(dates.today, 1))}`,
       labels: ["Inbox", "Unread"],
       text: [
         "Hello Alice,",

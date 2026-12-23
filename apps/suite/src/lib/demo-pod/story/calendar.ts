@@ -75,7 +75,7 @@ export async function seedCalendar(story: StoryContext): Promise<void> {
       "book-club": {
         name: "Book club at Alex's",
         ...timed(addDays(monday, 10), "19:30", "21:30"),
-        description: "The Clockwork Orchard.",
+        description: "Letters from the Moon.",
       },
       "sunday-lunch": {
         name: "Lunch at Carol's",

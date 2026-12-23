@@ -402,3 +402,33 @@ it("reloads once after opening when something changed during its own read", asyn
   await vi.waitFor(() => expect(controller.getSnapshot().snapshot.places).toHaveLength(1));
   expect(repo.load).toHaveBeenCalledTimes(2);
 });
+
+it("shows the places when a save overtakes the opening", async () => {
+  const { controller, repo } = setup();
+  await controller.open();
+  const slow = deferred<PlacesSnapshot>();
+  repo.load.mockReturnValueOnce(slow.promise);
+  const opening = controller.open();
+  await vi.waitFor(() => expect(repo.load).toHaveBeenCalledTimes(2));
+  await controller.save(place, { notes: "Bring a hat" });
+  slow.resolve(initial());
+  await opening;
+  await vi.waitFor(() => expect(controller.getSnapshot().status).toBe("ready"));
+});
+
+it("ends every sample visit before now, wherever the demo is opened", () => {
+  const zone = process.env.TZ;
+  try {
+    for (const name of ["Pacific/Auckland", "Pacific/Honolulu", "Europe/London"]) {
+      process.env.TZ = name;
+      for (let hour = 0; hour < 24 * 8; hour += 5) {
+        const now = Date.UTC(2026, 11, 20, hour);
+        for (const { data } of sampleWeek(now).visits)
+          expect(data.endTime.getTime(), name).toBeLessThanOrEqual(now);
+      }
+    }
+  } finally {
+    if (zone === undefined) delete process.env.TZ;
+    else process.env.TZ = zone;
+  }
+});
