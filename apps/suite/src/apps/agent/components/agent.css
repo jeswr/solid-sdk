@@ -617,6 +617,7 @@
   gap: var(--space-3);
 }
 .agent-app .agent-starter {
+  position: relative;
   display: grid;
   align-content: start;
   gap: var(--space-1);
@@ -624,16 +625,40 @@
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   background: var(--surface);
+  line-height: 1.45;
+}
+.agent-app .agent-starter > button {
+  justify-self: start;
+  padding: 0;
+  border: 0;
+  background: none;
   color: inherit;
   font: inherit;
-  line-height: 1.45;
+  font-weight: 600;
   text-align: start;
   cursor: pointer;
 }
-.agent-app .agent-starter:hover {
+/* The whole card is the target; the button keeps a name of its own. */
+.agent-app .agent-starter > button::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+}
+.agent-app .agent-starter > button:focus-visible {
+  outline: none;
+}
+.agent-app .agent-starter:has(> button:focus-visible) {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+.agent-app .agent-starter:has(> button:enabled):hover {
   border-color: var(--primary);
 }
-.agent-app .agent-starter > span {
+.agent-app .agent-starter:has(> button:disabled) {
+  opacity: 0.6;
+}
+.agent-app .agent-starter > p {
   color: var(--foreground-muted);
 }
 .agent-app .agent-permissions-form {

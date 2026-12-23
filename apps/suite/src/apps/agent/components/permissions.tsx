@@ -376,19 +376,18 @@ export function PermissionsScreen({ history = false }: { history?: boolean }) {
             )}
             <div className="agent-starters">
               {STARTERS.map(({ id, title, body, Icon }) => (
-                <button
-                  key={id}
-                  type="button"
-                  className="agent-starter"
-                  aria-label={title}
-                  aria-describedby={`agent-starter-${id}`}
-                  disabled={!data.agent || busy || !!pending}
-                  onClick={() => start(id)}
-                >
+                <div key={id} className="agent-starter">
                   <Icon size={20} aria-hidden="true" />
-                  <strong>{title}</strong>
-                  <span id={`agent-starter-${id}`}>{body}</span>
-                </button>
+                  <button
+                    type="button"
+                    aria-describedby={`agent-starter-${id}`}
+                    disabled={!data.agent || busy || !!pending}
+                    onClick={() => start(id)}
+                  >
+                    {title}
+                  </button>
+                  <p id={`agent-starter-${id}`}>{body}</p>
+                </div>
               ))}
             </div>
           </section>

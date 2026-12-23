@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.6
 import { serialize } from "@jeswr/rdf-serialize";
-import { expect, type Page, test } from "@playwright/test";
+import { expect, test } from "@playwright/test";
 import { AGENT, metadataNode, PROV } from "../../src/apps/agent/lib/paths";
 import {
   loadedRecords,
@@ -12,9 +13,6 @@ import { createAgentVerifier } from "../../src/apps/agent/lib/verify";
 import { DEMO_WEBID } from "../../src/lib/demo-pod/constants";
 import { daemonDouble } from "./daemon-double";
 import { setupAgentKey } from "./helpers";
-
-// The settings screen repeats the status pill; the navigation copy is the one under test.
-const nav = (page: Page) => page.getByRole("navigation", { name: "Agent navigation" });
 
 test("settings and status menu stop every queued action; Resume confirms, signs, and returns focus", async ({
   page,
@@ -31,7 +29,7 @@ test("settings and status menu stop every queued action; Resume confirms, signs,
   let dialog = page.getByRole("alertdialog");
   await dialog.getByRole("button", { name: "Stop the agent", exact: true }).click();
   await expect(
-    nav(page).getByRole("button", { name: "Agent status: Stopped (demo)", exact: true }),
+    page.getByRole("button", { name: "Agent status: Stopped", exact: true }),
   ).toBeVisible();
   expect(loadedRecords(await readControl(daemon.client, verifier))).toEqual(
     expect.arrayContaining([expect.objectContaining({ kind: "Halt", verification: "verified" })]),
@@ -61,22 +59,20 @@ test("settings and status menu stop every queued action; Resume confirms, signs,
   await dialog.getByRole("button", { name: "Resume", exact: true }).click();
   await expect(stop).toBeFocused();
   await expect(
-    nav(page).getByRole("button", { name: "Agent status: Agent running (demo)", exact: true }),
+    page.getByRole("button", { name: "Agent status: Running", exact: true }),
   ).toBeVisible();
   expect(loadedRecords(await readControl(daemon.client, verifier))).toEqual(
     expect.arrayContaining([expect.objectContaining({ kind: "Resume", verification: "verified" })]),
   );
-  await nav(page)
-    .getByRole("button", { name: "Agent status: Agent running (demo)", exact: true })
-    .click();
+  await page.getByRole("button", { name: "Agent status: Running", exact: true }).click();
   await page.getByRole("menuitem", { name: "Stop the agent", exact: true }).click();
   await dialog.getByRole("button", { name: "Stop the agent", exact: true }).click();
   await expect(
-    nav(page).getByRole("button", { name: "Agent status: Stopped (demo)", exact: true }),
+    page.getByRole("button", { name: "Agent status: Stopped", exact: true }),
   ).toBeVisible();
   const first = proposals[0];
   await expect(
-    nav(page).getByRole("button", { name: "Agent status: Stopped (demo)", exact: true }),
+    page.getByRole("button", { name: "Agent status: Stopped", exact: true }),
   ).toBeFocused();
   if (!first) throw new Error("Missing proposal fixture");
   expect(await daemon.tick(first)).toBe("halted");
@@ -88,7 +84,9 @@ test("the labelled demo agent keeps its heartbeat fresh beyond the offline thres
   // Install the clock before the app starts so the demo agent's interval runs on it.
   await page.clock.install();
   await setupAgentKey(page);
-  await expect(nav(page).getByText("Demo agent", { exact: true })).toBeVisible();
+  await expect(
+    page.getByText("This is a demo agent. Its messages and people are made up.", { exact: true }),
+  ).toBeVisible();
   const daemon = daemonDouble(page);
   for (let minute = 0; minute < 4; minute++) {
     await page.clock.fastForward(60_000);
@@ -100,7 +98,7 @@ test("the labelled demo agent keeps its heartbeat fresh beyond the offline thres
       // A 60 s heartbeat can be just over a minute old; the offline threshold is two minutes.
       .toBeLessThanOrEqual(120_000);
     await expect(
-      nav(page).getByRole("button", { name: "Agent status: Agent running (demo)", exact: true }),
+      page.getByRole("button", { name: "Agent status: Running", exact: true }),
     ).toBeVisible();
   }
 });
@@ -125,8 +123,8 @@ test("an unsigned stopped heartbeat changes the live label while Stop remains av
     heartbeat.etag as string,
   );
   await page.clock.runFor(500);
-  const trigger = nav(page).getByRole("button", {
-    name: "Agent status: Stopped (demo)",
+  const trigger = page.getByRole("button", {
+    name: "Agent status: Stopped",
     exact: true,
   });
   await expect(trigger).toBeVisible();
@@ -136,5 +134,10 @@ test("an unsigned stopped heartbeat changes the live label while Stop remains av
   await page.clock.resume();
   await trigger.click();
   await expect(page.getByRole("menuitem", { name: "Stop the agent", exact: true })).toBeVisible();
-  await expect(page.getByRole("menuitem", { name: "Resume", exact: true })).toHaveCount(0);
+  // This stop carries no signature, so Resume is only ever offered beside Stop, never instead of
+  // it, and going on takes the same typed confirmation and signed statement.
+  await page.getByRole("menuitem", { name: "Resume", exact: true }).click();
+  const dialog = page.getByRole("alertdialog");
+  await expect(dialog).toContainText("Your agent says it was stopped on its computer.");
+  await expect(dialog.getByRole("button", { name: "Resume", exact: true })).toBeDisabled();
 });
