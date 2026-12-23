@@ -3,6 +3,7 @@
 import type { MediaEntry, MediaRecord } from "@jeswr/solid-media-log";
 import { createContext, useContext } from "react";
 import type { MediaFiles } from "../lib/pod-files";
+import type { ReviewDrafts } from "./review-drafts";
 
 export interface MediaContextValue {
   records: MediaRecord[];
@@ -18,6 +19,12 @@ export interface MediaContextValue {
   change: (record: MediaRecord, patch: Partial<MediaEntry>) => Promise<void>;
   /** The same, telling the person when it fails instead of rejecting. */
   update: (record: MediaRecord, patch: Partial<MediaEntry>) => void;
+  /** Save a change that is easy to make by mistake, and offer to undo it. */
+  updateWithUndo: (record: MediaRecord, patch: Partial<MediaEntry>, label: string) => void;
+  /** Reviews being written, which outlive the page they are written on. */
+  drafts: ReviewDrafts;
+  /** Whether another item, or a deleted one, may still need this cover. */
+  coverNeeded: (cover: string, exceptId: string) => boolean;
   /** Ask for the date and rating, then finish it. */
   finish: (record: MediaRecord) => void;
   /** Where the shelf was left, for the way back from an item. */

@@ -2,7 +2,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 // @vitest-environment jsdom
-import type { MediaRecord } from "@jeswr/solid-media-log";
+import { type MediaRecord, serializeMediaCsv } from "@jeswr/solid-media-log";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -132,9 +132,45 @@ describe("an item's page", () => {
     fireEvent.blur(page);
     expect(context.update).toHaveBeenCalledOnce();
     fireEvent.click(screen.getByRole("radio", { name: "Finished" }));
-    expect(context.update).toHaveBeenLastCalledWith(
+    expect(context.updateWithUndo).toHaveBeenLastCalledWith(
       item,
       expect.objectContaining({ status: "finished", finished: expect.any(String) }),
+      "'The Copper Shore': Finished",
+    );
+  });
+  // Arrow keys used to save every status they passed, which erased the finished date.
+  it("makes a status chosen by keys only when the group is left, and brings back its dates", () => {
+    const item = record({ status: "finished", finished: "2026-01-05" });
+    const { context, rerender } = show(item);
+    const radio = (name: string) => screen.getByRole<HTMLInputElement>("radio", { name });
+    fireEvent.keyDown(radio("Finished"), { key: "ArrowLeft" });
+    fireEvent.click(radio("Watching"));
+    expect(radio("Watching").checked).toBe(true);
+    fireEvent.keyDown(radio("Watching"), { key: "ArrowRight" });
+    fireEvent.click(radio("Finished"));
+    fireEvent.blur(radio("Finished"));
+    expect(context.updateWithUndo).not.toHaveBeenCalled();
+    fireEvent.keyDown(radio("Finished"), { key: "ArrowLeft" });
+    fireEvent.click(radio("Watching"));
+    fireEvent.blur(radio("Watching"), { relatedTarget: radio("Finished") });
+    expect(context.updateWithUndo).not.toHaveBeenCalled();
+    fireEvent.keyDown(radio("Watching"), { key: "Enter" });
+    expect(context.updateWithUndo).toHaveBeenCalledOnce();
+    const [, patch] = vi.mocked(context.updateWithUndo).mock.calls[0] ?? [];
+    expect(patch).toMatchObject({ status: "in-progress", finished: undefined });
+    const moved = { ...item, data: { ...item.data, ...patch } };
+    rerender(
+      within(
+        context,
+        <ItemView record={moved} onEdit={noop} onCover={noop} onAgain={noop} onRemove={noop} />,
+      ),
+    );
+    fireEvent.pointerDown(radio("Finished"));
+    fireEvent.click(radio("Finished"));
+    expect(context.updateWithUndo).toHaveBeenLastCalledWith(
+      moved,
+      { status: "finished", finished: "2026-01-05", started: undefined },
+      "'The Copper Shore': Finished",
     );
   });
   it("refuses dates in the wrong order without losing the page", () => {
@@ -148,6 +184,10 @@ describe("an item's page", () => {
     fireEvent.change(finished, { target: { value: "2026-03-05" } });
     fireEvent.blur(finished);
     expect(context.update).toHaveBeenCalledWith(item, { finished: "2026-03-05" });
+    fireEvent.change(finished, { target: { value: "2062-03-05" } });
+    fireEvent.blur(finished);
+    expect(screen.getByRole("alert").textContent).toBe("Choose today or an earlier day");
+    expect(context.update).toHaveBeenCalledOnce();
   });
   it("saves a review when the typing stops, and at once when the page is left", async () => {
     vi.useFakeTimers();
@@ -160,8 +200,26 @@ describe("an item's page", () => {
     expect(context.change).toHaveBeenCalledExactlyOnceWith(item, { review: "Loved" });
     fireEvent.change(review, { target: { value: "Loved it" } });
     unmount();
-    expect(context.change).toHaveBeenLastCalledWith(item, { review: "Loved it" });
+    expect(context.change).toHaveBeenLastCalledWith(expect.objectContaining({ id: item.id }), {
+      review: "Loved it",
+    });
     expect(context.change).toHaveBeenCalledTimes(2);
+  });
+  // The box used to show the trimmed text after each save, so the next word joined the last.
+  it("leaves a trailing space or blank line in the box while it has focus", async () => {
+    vi.useFakeTimers();
+    const { context } = show(record({ status: "finished" }));
+    const review = screen.getByLabelText<HTMLTextAreaElement>("Review and notes");
+    fireEvent.focus(review);
+    fireEvent.change(review, { target: { value: "I loved it.\n\n" } });
+    await act(() => vi.advanceTimersByTimeAsync(1300));
+    expect(context.change).toHaveBeenCalledExactlyOnceWith(expect.anything(), {
+      review: "I loved it.",
+    });
+    expect(review.value).toBe("I loved it.\n\n");
+    fireEvent.blur(review);
+    expect(context.drafts.getSnapshot()).toEqual([]);
+    expect(context.change).toHaveBeenCalledOnce();
   });
   it("keeps a review that could not be saved and tries again when asked", async () => {
     const item = record({ status: "finished" });
@@ -282,6 +340,8 @@ describe("adding and finishing", () => {
     render(within(context, <FinishDialog record={item} onClose={close} />));
     fireEvent.keyDown(screen.getByRole("slider"), { key: "4" });
     fireEvent.blur(screen.getByRole("slider"));
+    const today = new Date().toLocaleDateString("sv");
+    expect(screen.getByLabelText<HTMLInputElement>("Finished on").max).toBe(today);
     fireEvent.change(screen.getByLabelText("Finished on"), { target: { value: "2026-01-09" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(close).toHaveBeenCalledOnce());
@@ -299,8 +359,8 @@ describe("the year", () => {
     record({ status: "finished", finished: "2024-02-03", rating: 4 }),
     record({ title: "Older", status: "finished", finished: "2022-02-03", kind: "book" }, "2"),
   ];
-  it("shows the latest year with something in it, and its figures as a table", () => {
-    render(within(mediaContext({ records: items }), <YearView asked="2023" />));
+  it("shows the year asked for, and its figures as a table", () => {
+    render(within(mediaContext({ records: items }), <YearView asked="2024" />));
     expect(screen.getByRole("heading", { level: 1, name: "Your 2024" })).toBeTruthy();
     expect(screen.getByRole("heading", { level: 2, name: "Month by month" })).toBeTruthy();
     const row = screen.getByRole("rowheader", { name: "Feb", hidden: true }).closest("tr");
@@ -337,9 +397,16 @@ describe("the year", () => {
     expect(await screen.findByRole("button", { name: "Set a goal" })).toBeTruthy();
     expect(saveGoal).toHaveBeenLastCalledWith(2022, undefined);
   });
-  it("says how to begin when nothing is finished", () => {
-    render(within(mediaContext({ records: [record()] }), <YearView asked={null} />));
+  it("opens on this year with its goal, even before anything is finished in it", async () => {
+    const files = vi.fn(async () => ({ canStore: true, goals: async () => ({}) }));
+    const future = record({ title: "Typo", status: "finished", finished: "2062-02-03" }, "3");
+    const context = mediaContext({ records: [...items, future], files: files as never });
+    render(within(context, <YearView asked={null} />));
+    const year = new Date().getFullYear();
+    expect(screen.getByRole("heading", { level: 1, name: `Your ${year}` })).toBeTruthy();
     expect(screen.getByRole("link", { name: "Go to your shelf" })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Set a goal" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Save as a picture" })).toBeNull();
   });
 });
 
@@ -374,7 +441,11 @@ describe("importing and exporting", () => {
     expect(screen.getByText(/older text encoding/)).toBeTruthy();
     expect(screen.getByText("Café (2025)")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Import 1 item" }));
-    expect(onImport).toHaveBeenCalledWith([expect.objectContaining({ title: "Café" })], 0);
+    expect(onImport).toHaveBeenCalledWith(
+      [expect.objectContaining({ title: "Café" })],
+      0,
+      new Set(),
+    );
   });
   it("previews diary rows as duplicates of existing watched rows despite different URLs", async () => {
     show([record({ status: "finished", origin: "https://letterboxd.com/film/the-copper-shore/" })]);
@@ -406,7 +477,39 @@ describe("importing and exporting", () => {
         }),
       ],
       0,
+      new Set(),
     );
+  });
+  // One unknown file used to refuse the whole selection, although Letterboxd's export holds two.
+  it("imports the lists of a whole export and names the files it left out", async () => {
+    const onImport = show();
+    await chooseCsv(
+      ["profile.csv", "Date Joined,Username\n2020-01-01,aster"],
+      ["watched.csv", "Name,Year\nThe Copper Shore,2025"],
+      ["comments.csv", "Date,Content,Comment\n2020-01-01,a,b"],
+      ["broken.csv", "Name,Year,Name\nA,2020,B"],
+    );
+    expect(screen.getByText(/^Left out/).textContent).toContain(
+      "profile.csv, comments.csv, broken.csv (The CSV contains duplicate columns)",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Import 1 item" }));
+    expect(onImport.mock.calls[0]?.[0]).toHaveLength(1);
+  });
+  it("says what is wrong when none of the files is known", async () => {
+    show();
+    void chooseCsv(["profile.csv", "Date Joined,Username\n2020-01-01,aster"]).catch(noop);
+    expect((await screen.findByRole("alert")).textContent).toMatch(/doesn't look like/);
+  });
+  it("offers a reread from Media's own export although the first reading is on the shelf", async () => {
+    const first = record({ kind: "book", status: "finished", finished: "2024-01-01" });
+    const again = { ...first.data, status: "in-progress" as const, finished: undefined };
+    const onImport = show([first]);
+    await chooseCsv(["media.csv", serializeMediaCsv([first.data, again])]);
+    fireEvent.click(screen.getByRole("button", { name: "Import 1 item" }));
+    const [entries, already, own] = onImport.mock.calls[0] ?? [];
+    expect(entries).toMatchObject([{ status: "in-progress" }]);
+    expect(already).toBe(1);
+    expect(own.has(entries[0])).toBe(true);
   });
   it("reads several services' files together, and says which rows were skipped and why", async () => {
     const onImport = show();

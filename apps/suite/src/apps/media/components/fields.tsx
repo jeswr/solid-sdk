@@ -4,7 +4,7 @@ import { type MediaEntry, type MediaKind, MediaPrivacyError } from "@jeswr/solid
 import { StorageError } from "@jeswr/storage-client";
 import { Input, Label } from "@jeswr/suite-ui";
 import { BookOpen, Clapperboard, Gamepad2, Tv } from "lucide-react";
-import { type ComponentProps, type ReactNode, useId } from "react";
+import { type ComponentProps, type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { creatorLabel, KIND_LABELS, SHELF_KINDS, type ShelfKind } from "../lib/view";
 
 export const KIND_ICONS = { film: Clapperboard, tv: Tv, book: BookOpen, game: Gamepad2 };
@@ -27,13 +27,18 @@ export function Field({
     </div>
   );
 }
-/** A few choices side by side: arrow keys move between them, as in any set of radio buttons. */
+/**
+ * A few choices side by side: arrow keys move between them, as in any set of radio buttons. With
+ * `settle`, moving by keys only counts once the group is left or Enter is pressed, so that passing
+ * a choice doesn't make it.
+ */
 export function Choices<T extends string>({
   legend,
   hideLegend = false,
   value,
   options,
   disabled = false,
+  settle = false,
   onChange,
 }: {
   legend: string;
@@ -41,11 +46,36 @@ export function Choices<T extends string>({
   value: T;
   options: readonly { value: T; label: string; icon?: ReactNode }[];
   disabled?: boolean;
+  settle?: boolean;
   onChange: (value: T) => void;
 }) {
   const name = useId();
+  const [passing, setPassing] = useState<T>();
+  const byKeys = useRef(false);
+  const make = () => {
+    byKeys.current = false;
+    if (passing === undefined) return;
+    setPassing(undefined);
+    if (passing !== value) onChange(passing);
+  };
+  const latest = useRef(make);
+  latest.current = make;
+  useEffect(() => () => latest.current(), []);
   return (
-    <fieldset className="media-choices" disabled={disabled}>
+    <fieldset
+      className="media-choices"
+      disabled={disabled}
+      onKeyDown={(event) => {
+        if (event.key.startsWith("Arrow")) byKeys.current = settle;
+        else if (event.key === "Enter") make();
+      }}
+      onPointerDown={() => {
+        byKeys.current = false;
+      }}
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget)) make();
+      }}
+    >
       <legend className={hideLegend ? "sr-only" : undefined}>{legend}</legend>
       <div>
         {options.map((option) => (
@@ -54,8 +84,12 @@ export function Choices<T extends string>({
               type="radio"
               name={name}
               value={option.value}
-              checked={option.value === value}
-              onChange={() => onChange(option.value)}
+              checked={option.value === (passing ?? value)}
+              onChange={() => {
+                if (byKeys.current) return setPassing(option.value);
+                setPassing(undefined);
+                onChange(option.value);
+              }}
             />
             <span>
               {option.icon}

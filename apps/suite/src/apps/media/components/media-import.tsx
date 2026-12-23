@@ -13,6 +13,7 @@ import {
   mediaImportKey,
   parseMediaCsv,
   serializeMediaCsv,
+  UnknownMediaExportError,
 } from "@jeswr/solid-media-log";
 import {
   Button,
@@ -26,8 +27,9 @@ import {
 } from "@jeswr/suite-ui";
 import { Download } from "lucide-react";
 import { useId, useMemo, useRef, useState } from "react";
+import { formatDay } from "@/lib/dates";
 import { saveBlob } from "@/lib/native/save-file";
-import { KIND_LABELS, localMediaDate, shortDate, statusLabel } from "../lib/view";
+import { KIND_LABELS, localMediaDate, statusLabel } from "../lib/view";
 import { Stars } from "./stars";
 
 const FORMATS: Record<MediaCsvFormat, string> = {
@@ -40,12 +42,13 @@ const SHOWN = 8;
 interface Reading extends MediaImport {
   formats: MediaCsvFormat[];
   legacyEncoding: boolean;
+  /** Files that could not be used: other parts of an export, or ones that are too large. */
+  leftOut: { name: string; reason?: string }[];
 }
 async function readFiles(files: readonly File[]): Promise<Reading> {
-  if (files.some((file) => file.size > MAX_IMPORT_CHARS))
-    throw new TypeError("Choose a CSV smaller than 4 MiB");
-  const read = await Promise.all(
+  const results = await Promise.allSettled(
     files.map(async (file) => {
+      if (file.size > MAX_IMPORT_CHARS) throw new TypeError("Choose a CSV smaller than 4 MiB");
       const { text, legacyEncoding } = decodeMediaCsv(new Uint8Array(await file.arrayBuffer()));
       const parsed = parseMediaCsv(text, file.name);
       return {
@@ -57,8 +60,21 @@ async function readFiles(files: readonly File[]): Promise<Reading> {
       };
     }),
   );
+  const read = results.flatMap((result) => (result.status === "fulfilled" ? [result.value] : []));
+  const failures = results.flatMap((result, index) =>
+    result.status === "rejected"
+      ? [{ name: files[index]?.name ?? "", error: result.reason as unknown }]
+      : [],
+  );
+  if (!read.length) throw failures[0]?.error;
   return {
     ...joinMediaImports(read),
+    leftOut: failures.map(({ name, error }) => ({
+      name,
+      ...(error instanceof UnknownMediaExportError
+        ? {}
+        : { reason: error instanceof TypeError ? error.message : "Couldn't read this file" }),
+    })),
     formats: [...new Set(read.map(({ format }) => format))],
     legacyEncoding: read.some((file) => file.legacyEncoding),
   };
@@ -72,7 +88,12 @@ export function MediaImportDialog({
   records: MediaRecord[];
   offline: boolean;
   onClose: () => void;
-  onImport: (entries: MediaEntry[], skipped: number) => void;
+  /** `own` names the entries that come from Media's own export. */
+  onImport: (
+    entries: MediaEntry[],
+    skipped: number,
+    own: ReadonlySet<MediaEntry> | undefined,
+  ) => void;
 }) {
   const id = useId();
   const [result, setResult] = useState<Reading | null>(null);
@@ -80,7 +101,8 @@ export function MediaImportDialog({
   const [reading, setReading] = useState(false);
   const sequence = useRef(0);
   const known = useMemo(() => mediaImportIndex(records.map((record) => record.data)), [records]);
-  const entries = result?.entries.filter((entry) => !known.has(entry)) ?? [];
+  const entries =
+    result?.entries.filter((entry) => !known.has(entry, result.own?.has(entry))) ?? [];
   const already = (result?.entries.length ?? 0) - entries.length;
   return (
     <Dialog
@@ -147,12 +169,21 @@ export function MediaImportDialog({
               {already > 0 && ` · ${already} already on your shelf`}
               {result.issues.length > 0 && ` · ${result.issues.length} skipped`}
             </p>
+            {result.leftOut.length > 0 && (
+              <p>
+                Left out, because they hold no list to import:{" "}
+                {result.leftOut
+                  .map(({ name, reason }) => (reason ? `${name} (${reason})` : name))
+                  .join(", ")}
+              </p>
+            )}
             {result.legacyEncoding && (
               <p>This file uses an older text encoding. Check that accented letters look right.</p>
             )}
             <ul>
-              {entries.slice(0, SHOWN).map((entry) => (
-                <li key={`${mediaImportKey(entry)}:${entry.finished ?? ""}`}>
+              {entries.slice(0, SHOWN).map((entry, index) => (
+                // biome-ignore lint/suspicious/noArrayIndexKey: the same work can be listed twice
+                <li key={`${mediaImportKey(entry)}:${index}`}>
                   <span>
                     {entry.title}
                     {entry.year ? ` (${entry.year})` : ""}
@@ -160,7 +191,7 @@ export function MediaImportDialog({
                   <span className="media-small">
                     {KIND_LABELS[entry.kind]} ·{" "}
                     {entry.finished
-                      ? `Finished ${shortDate(entry.finished)}`
+                      ? `Finished ${formatDay(entry.finished)}`
                       : statusLabel(entry.status, entry.kind)}
                   </span>
                   {entry.rating !== undefined && <Stars rating={entry.rating} />}
@@ -189,7 +220,7 @@ export function MediaImportDialog({
         <div className="media-dialog-actions">
           <Button
             disabled={reading || !entries.length || offline}
-            onClick={() => onImport(entries, (result?.entries.length ?? 0) - entries.length)}
+            onClick={() => onImport(entries, already, result?.own)}
           >
             Import {entries.length || ""} {entries.length === 1 ? "item" : "items"}
           </Button>

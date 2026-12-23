@@ -10,6 +10,8 @@ const PHONE = { width: 390, height: 844 };
 const opened = { timeout: 60_000 };
 const shelf = (page: Page) => page.getByRole("list", { name: "Media items" });
 const saved = (page: Page) => expect(page.locator(".media-save-status")).toHaveText("", opened);
+/** A year in which the samples, which are dated from today, have something finished. */
+const YEAR_PAGE = `/media/year?year=${new Date(Date.now() - 8 * 86_400_000).getFullYear()}`;
 async function open(page: Page, path = "/media") {
   await page.goto(path);
   await expect(page.getByRole("heading", { level: 1 })).toBeAttached(opened);
@@ -105,10 +107,44 @@ test("adds by keyboard, then rates, reviews, dates, deletes and undoes on the it
 
   await page.getByRole("button", { name: "Delete", exact: true }).click();
   await expect(shelf(page).getByRole("listitem")).toHaveCount(26, opened);
+  await expect(page.getByText("Deleted 'Lanterns over the Estuary'")).toBeVisible();
   await page.getByRole("button", { name: "Undo" }).first().click();
   await expect(shelf(page).getByRole("link", { name: "Lanterns over the Estuary" })).toBeVisible(
     opened,
   );
+});
+
+test("a review keeps its last space, and a status can be undone with its dates", async ({
+  page,
+}) => {
+  await open(page);
+  await shelf(page).getByRole("link", { name: "Canal Street" }).click();
+  // Each save used to trim the text in the box, so the next word joined the last.
+  const review = page.getByLabel("Review and notes");
+  await review.fill("Quiet, then loud. ");
+  await expect(page.locator(".media-review [role=status]")).toHaveText("", opened);
+  await saved(page);
+  await review.pressSequentially("The end");
+  await page.getByRole("heading", { level: 1 }).click();
+  await expect(review).toHaveValue("Quiet, then loud. The end");
+  await saved(page);
+
+  await page.getByRole("radio", { name: "Finished" }).check();
+  const finished = page.getByLabel("Finished", { exact: true }).and(page.locator("[type=date]"));
+  await finished.fill("2026-02-03");
+  await page.getByRole("heading", { level: 1 }).click();
+  await saved(page);
+  // Arrow keys used to save every status they passed.
+  await page.getByRole("radio", { name: "Finished" }).focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(page.getByRole("radio", { name: "Gave up" })).toBeChecked();
+  await expect(finished).toHaveValue("2026-02-03");
+  await page.keyboard.press("Tab");
+  await expect(finished).toHaveCount(0, opened);
+  await page.getByText("'Canal Street': Gave up").waitFor();
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(finished).toHaveValue("2026-02-03", opened);
+  await accessible(page);
 });
 
 test("gives an item a cover from a file and takes it away again", async ({ page }) => {
@@ -172,7 +208,7 @@ test("imports a list once, and exports the shelf", async ({ page }) => {
 test("the year shows its months, ratings, a goal, a table and a picture to save", async ({
   page,
 }) => {
-  await open(page, "/media/year");
+  await open(page, YEAR_PAGE);
   await expect(page.getByRole("region", { name: "Month by month" })).toBeVisible(opened);
   await expect(page.getByRole("region", { name: "Your ratings" })).toBeVisible();
   await page.getByRole("button", { name: "Set a goal" }).click(opened);
@@ -213,7 +249,7 @@ test.describe("on a phone", () => {
     await items.first().getByRole("link").click();
     await expect(page.getByRole("button", { name: "Delete", exact: true })).toBeVisible(opened);
     await accessible(page);
-    await page.goto("/media/year");
+    await page.goto(YEAR_PAGE);
     await expect(page.getByRole("region", { name: "Month by month" })).toBeVisible(opened);
     await accessible(page);
   });

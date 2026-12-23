@@ -128,7 +128,7 @@ export function shelfHref(filters: Partial<MediaFilters>): string {
 const lastDate = ({ data, modified }: MediaRecord) =>
   data.finished ?? data.started ?? modified?.slice(0, 10) ?? "";
 const byTitle = (a: MediaRecord, b: MediaRecord) =>
-  a.data.title.localeCompare(b.data.title, "en-GB", { sensitivity: "base", numeric: true });
+  a.data.title.localeCompare(b.data.title, undefined, { sensitivity: "base", numeric: true });
 const newest = (a: string, b: string) => (a === b ? 0 : a > b ? -1 : 1);
 const ORDER: Record<MediaSort, (a: MediaRecord, b: MediaRecord) => number> = {
   recent: (a, b) => newest(lastDate(a), lastDate(b)),
@@ -143,7 +143,7 @@ const ofKind = (records: readonly MediaRecord[], kind: MediaFilters["kind"]) =>
   records.filter(({ data }) => kind === "all" || shelfKind(data.kind) === kind);
 
 export function filterMedia(records: readonly MediaRecord[], filters: MediaFilters): MediaRecord[] {
-  const words = filters.query.toLocaleLowerCase("en-GB").split(/\s+/).filter(Boolean);
+  const words = filters.query.toLocaleLowerCase().split(/\s+/).filter(Boolean);
   const found = ofKind(records, filters.kind).filter(({ data }) => {
     if (filters.status !== "all" && data.status !== filters.status) return false;
     const text = [
@@ -155,7 +155,7 @@ export function filterMedia(records: readonly MediaRecord[], filters: MediaFilte
       sourceName(data),
     ]
       .join(" ")
-      .toLocaleLowerCase("en-GB");
+      .toLocaleLowerCase();
     return words.every((word) => text.includes(word));
   });
   return sortMedia(found, filters.sort);
@@ -218,16 +218,28 @@ export function statusPatch(
   };
 }
 
+/** The dates an item had while it was finished, and the start that a later status gave it. */
+export interface FinishedDates {
+  started: string | undefined;
+  finished: string | undefined;
+  given?: string | undefined;
+}
+/** Going back to finished brings back its dates, except a start that was changed since. */
+export function finishedAgain(
+  data: MediaEntry,
+  dates: FinishedDates,
+  today = localMediaDate(),
+): Partial<MediaEntry> {
+  const started = data.started === dates.given ? dates.started : data.started;
+  if (dates.finished && started && started > dates.finished)
+    return statusPatch({ ...data, finished: undefined }, "finished", today);
+  return {
+    started,
+    ...statusPatch({ ...data, started, finished: dates.finished }, "finished", today),
+  };
+}
+
 /** Use the user's calendar day, including near UTC midnight. */
 export function localMediaDate(now = new Date()): string {
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
-}
-/** "12 Dec", with the year when it is not this one. */
-export function shortDate(day: string, today = localMediaDate()): string {
-  return new Date(`${day}T12:00:00Z`).toLocaleDateString("en-GB", {
-    day: "numeric",
-    month: "short",
-    timeZone: "UTC",
-    ...(day.slice(0, 4) === today.slice(0, 4) ? {} : { year: "numeric" }),
-  });
 }

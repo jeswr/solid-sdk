@@ -3,8 +3,9 @@
 import type { MediaRecord } from "@jeswr/solid-media-log";
 import Link from "next/link";
 import type { ReactNode } from "react";
+import { formatDay } from "@/lib/dates";
 import { itemHref } from "../lib/links";
-import { KIND_LABELS, progressLabel, shortDate, statusLabel } from "../lib/view";
+import { KIND_LABELS, progressLabel, statusLabel } from "../lib/view";
 import { MediaCover } from "./cover";
 import { Stars } from "./stars";
 
@@ -48,7 +49,7 @@ export function MediaRow({ record }: { record: MediaRecord }) {
           {data.rating !== undefined && <Stars rating={data.rating} />}
           <span className="media-small">
             {data.finished
-              ? `Finished ${shortDate(data.finished)}`
+              ? `Finished ${formatDay(data.finished)}`
               : [
                   statusLabel(data.status, data.kind),
                   data.status === "in-progress" && progressLabel(data),

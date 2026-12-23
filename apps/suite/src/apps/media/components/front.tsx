@@ -15,6 +15,7 @@ import { Check, LayoutGrid, List, Play, Plus } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { type ReactNode, useId } from "react";
+import { formatDay } from "@/lib/dates";
 import { itemHref } from "../lib/links";
 import {
   filterMedia,
@@ -29,7 +30,6 @@ import {
   SORT_LABELS,
   STATUS_LABELS,
   shelfHref,
-  shortDate,
   statusLabel,
   statusPatch,
 } from "../lib/view";
@@ -79,7 +79,7 @@ function ContinueCard({ record }: { record: MediaRecord }) {
         {data.creator && <p className="media-small">{data.creator}</p>}
         <p className="media-continue-place">
           {progressLabel(data) ?? statusLabel(data.status, data.kind)}
-          {data.started && <span className="media-small"> since {shortDate(data.started)}</span>}
+          {data.started && <span className="media-small"> since {formatDay(data.started)}</span>}
         </p>
         <div className="media-actions">
           {unit && (
@@ -274,7 +274,7 @@ export function Front({ filters, onAdd }: { filters: MediaFilters; onAdd: () => 
                     <Poster record={record}>
                       {record.data.rating !== undefined && <Stars rating={record.data.rating} />}
                       <span className="media-small">
-                        {shortDate(record.data.finished as string)}
+                        {formatDay(record.data.finished as string)}
                       </span>
                     </Poster>
                   </li>

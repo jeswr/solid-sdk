@@ -5,7 +5,7 @@
 import { Blob as NodeBlob } from "node:buffer";
 
 import { WatchAction } from "@jeswr/pod-connectors/core/vocab";
-import { mediaRepository } from "@jeswr/solid-media-log";
+import { type MediaEntry, mediaRepository } from "@jeswr/solid-media-log";
 import { StorageError, toStorageError } from "@jeswr/storage-client";
 import { createMemoryStorage } from "@jeswr/storage-client/memory";
 import { DataFactory, Store } from "n3";
@@ -27,6 +27,7 @@ const mocks = vi.hoisted(() => ({
   undo: vi.fn(),
   toastError: vi.fn(),
   toastSuccess: vi.fn(),
+  connection: "online",
   session: {
     mode: "solid",
     webId: "https://pod.example/profile#me",
@@ -63,7 +64,7 @@ vi.mock("@/shell/undo/provider", () => ({ useOptionalUndo: () => ({ push: mocks.
 vi.mock("@/lib/session/pod-session", () => ({
   PodSessionProvider: ({ children }: { children: ReactNode }) => children,
 }));
-vi.mock("@/shell/sync/connection-state", () => ({ useConnectionState: () => "online" }));
+vi.mock("@/shell/sync/connection-state", () => ({ useConnectionState: () => mocks.connection }));
 vi.mock("@/shell/app-frame", () => ({
   AppSessionGuard: ({ children }: { children: ReactNode }) => children,
   AppFrame: ({ children }: { children: ReactNode }) => children,
@@ -83,6 +84,7 @@ beforeEach(() => {
   mocks.remove.mockReset();
   mocks.undo.mockReset();
   address.current = "/media";
+  mocks.connection = "online";
   mocks.toastError.mockReset();
   mocks.toastSuccess.mockReset();
 });
@@ -326,7 +328,7 @@ it("deletes an item, goes back to the shelf and puts it back on undo", async () 
   const [[{ label, undo }]] = mocks.undo.mock.calls as [
     [{ label: string; undo: () => Promise<void> }],
   ];
-  expect(label).toBe("Deleted Paper Moons");
+  expect(label).toBe("Deleted 'Paper Moons'");
   await act(undo);
   expect((await repo.load()).records).toMatchObject([
     { url: original.url, data: { title: "Paper Moons" } },
@@ -339,4 +341,113 @@ it("says when an address names nothing on the shelf", async () => {
   address.current = "/media/item?ref=https%3A%2F%2Fpod.example%2Fmedia%2Fgone";
   render(<MediaApp />);
   expect(await screen.findByText("This isn't on your shelf")).toBeTruthy();
+});
+/** A library with one finished film, open on that film's page. */
+async function openItem(title: string, data: Partial<MediaEntry> = {}) {
+  vi.stubGlobal("Blob", NodeBlob);
+  const storage = createMemoryStorage({ root: mocks.session.storageUrl, protocol: "solid" });
+  const repo = mediaRepository(storage, undefined, async () => true);
+  const original = await repo.save({ title, kind: "film", status: "finished", ...data });
+  mocks.load.mockImplementation(repo.load);
+  mocks.save.mockImplementation(repo.save);
+  mocks.remove.mockImplementation(repo.remove);
+  address.current = itemHref(original);
+  const view = render(<MediaApp />);
+  const box = await screen.findByLabelText<HTMLTextAreaElement>("Review and notes");
+  const stored = async () => (await repo.load()).records.map(({ data }) => data);
+  return { repo, original, box, stored, ...view };
+}
+const quiet = () => act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+// Pressing the button blurs the box, which used to save the version that was being given up.
+it("uses the other version of a review without writing this one over it", async () => {
+  const { repo, original, box, stored } = await openItem("Two Tides");
+  fireEvent.focus(box);
+  const other = await repo.save({ ...original.data, review: "From my phone" }, original);
+  fireEvent.change(box, { target: { value: "From my laptop" } });
+  fireEvent.blur(box);
+  await screen.findByRole("alert");
+  mocks.save.mockClear();
+  fireEvent.focus(box);
+  fireEvent.change(box, { target: { value: "From my laptop, again" } });
+  await act(() => new Promise((resolve) => setTimeout(resolve, 1400)));
+  fireEvent.blur(box);
+  fireEvent.click(screen.getByRole("button", { name: "Use the other one" }));
+  await quiet();
+  expect(mocks.save).not.toHaveBeenCalled();
+  expect(box.value).toBe("From my phone");
+  expect(await stored()).toMatchObject([{ review: other.data.review }]);
+});
+// The failure used to be noted on the page that had just gone, and the text went with it.
+it("says that a review wasn't saved after its page was left, and saves it on Retry", async () => {
+  const { box, stored } = await openItem("Salt Road");
+  mocks.save.mockRejectedValueOnce(new Error("Server error"));
+  fireEvent.change(box, { target: { value: "Worth every hour" } });
+  act(() => address.push("/media"));
+  const alert = await screen.findByRole("alert");
+  expect(alert.textContent).toContain("Couldn't save your review of 'Salt Road'");
+  const leaving = new Event("beforeunload", { cancelable: true });
+  window.dispatchEvent(leaving);
+  expect(leaving.defaultPrevented).toBe(true);
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+  expect(await stored()).toMatchObject([{ review: "Worth every hour" }]);
+});
+it("keeps a review written offline on every page, and saves it on reconnecting", async () => {
+  const { box, stored, rerender } = await openItem("Low Season");
+  mocks.connection = "offline";
+  rerender(<MediaApp />);
+  fireEvent.change(box, { target: { value: "Written on the train" } });
+  expect(screen.getByText("Not saved while you're offline")).toBeTruthy();
+  act(() => address.push("/media"));
+  expect((await screen.findByRole("alert")).textContent).toContain("when you're back online");
+  mocks.connection = "online";
+  rerender(<MediaApp />);
+  await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+  await waitFor(async () =>
+    expect(await stored()).toMatchObject([{ review: "Written on the train" }]),
+  );
+});
+it("says so when Media itself was left, and saves the review once it is opened again", async () => {
+  const { box, stored, unmount, original } = await openItem("Far Harbour");
+  mocks.save.mockRejectedValueOnce(new Error("Server error"));
+  fireEvent.change(box, { target: { value: "Better than the book" } });
+  unmount();
+  await waitFor(() => expect(mocks.toastError).toHaveBeenCalled());
+  const [message, { action }] = mocks.toastError.mock.lastCall as [
+    string,
+    { action: { onClick: () => void } },
+  ];
+  expect(message).toContain("isn't saved yet");
+  address.current = "/calendar";
+  action.onClick();
+  expect(address.current).toBe(itemHref(original));
+  render(<MediaApp />);
+  await waitFor(async () =>
+    expect(await stored()).toMatchObject([{ review: "Better than the book" }]),
+  );
+});
+it("brings an unsaved review back with its item", async () => {
+  const { box, stored } = await openItem("Second Winter");
+  mocks.save.mockRejectedValueOnce(new Error("Server error"));
+  fireEvent.change(box, { target: { value: "Not yet saved" } });
+  fireEvent.blur(box);
+  await screen.findByText(/Couldn't save your review/);
+  fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+  await waitFor(() => expect(mocks.undo).toHaveBeenCalledOnce());
+  expect(screen.queryByRole("alert")).toBeNull();
+  await act(mocks.undo.mock.lastCall?.[0].undo);
+  await waitFor(async () => expect(await stored()).toMatchObject([{ review: "Not yet saved" }]));
+});
+it("offers to undo a status, with the dates that it cleared", async () => {
+  const { stored } = await openItem("Glass Orchard", { finished: "2026-02-03" });
+  fireEvent.click(screen.getByRole("radio", { name: "Want to watch" }));
+  await waitFor(() => expect(mocks.undo).toHaveBeenCalledOnce());
+  expect((await stored())[0]).toMatchObject({ status: "want" });
+  expect((await stored())[0]?.finished).toBeUndefined();
+  const [{ label, undo }] = mocks.undo.mock.lastCall as [
+    { label: string; undo: () => Promise<void> },
+  ];
+  expect(label).toBe("'Glass Orchard': Want to watch");
+  await act(undo);
+  expect(await stored()).toMatchObject([{ status: "finished", finished: "2026-02-03" }]);
 });

@@ -1,9 +1,9 @@
 // AUTHORED-BY Claude Opus 5.6
 import { type MediaRecord, mediaStats } from "@jeswr/solid-media-log";
-import { SHELF_KINDS, type ShelfKind, shelfKind, sortMedia } from "./view";
+import { localMediaDate, SHELF_KINDS, type ShelfKind, shelfKind, sortMedia } from "./view";
 
 export const MONTHS = Array.from({ length: 12 }, (_, month) =>
-  new Date(Date.UTC(2026, month, 1)).toLocaleDateString("en-GB", {
+  new Date(Date.UTC(2026, month, 1)).toLocaleDateString(undefined, {
     month: "short",
     timeZone: "UTC",
   }),
@@ -11,11 +11,10 @@ export const MONTHS = Array.from({ length: 12 }, (_, month) =>
 const yearOf = ({ data }: MediaRecord) =>
   data.status === "finished" && data.finished ? Number(data.finished.slice(0, 4)) : undefined;
 
-/** The years that have something finished in them, latest first. */
-export function yearsWithData(records: readonly MediaRecord[]): number[] {
-  return [...new Set(records.map(yearOf).filter((year) => year !== undefined))].sort(
-    (a, b) => b - a,
-  );
+/** This year, and the others that have something finished in them, latest first. */
+export function yearsToShow(records: readonly MediaRecord[], today = localMediaDate()): number[] {
+  const years = records.map(yearOf).filter((year) => year !== undefined);
+  return [...new Set([Number(today.slice(0, 4)), ...years])].sort((a, b) => b - a);
 }
 export interface YearReview {
   year: number;

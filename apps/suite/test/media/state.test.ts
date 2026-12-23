@@ -698,3 +698,106 @@ describe("deleting", () => {
     expect(vi.mocked(repo.save).mock.lastCall).toEqual([entry, undefined, {}]);
   });
 });
+describe("while something else is saving", () => {
+  // The latest version used not to be read then, so the retry failed on the old one.
+  it("settles a conflict with another edit waiting", async () => {
+    const { repo, store } = await ready();
+    const second = { ...original, id: `${original.id}2`, url: `${original.id}2` };
+    vi.mocked(repo.load).mockResolvedValue({ records: [original, second], incomplete: false });
+    await store.load();
+    const latest = { ...original, etag: '"2"', data: { ...entry, creator: "Mira Ash" } };
+    const waiting = deferred<MediaRecord>();
+    vi.mocked(repo.save).mockRejectedValueOnce(stale()).mockReturnValueOnce(waiting.promise);
+    vi.mocked(repo.load).mockResolvedValue({ records: [latest, second], incomplete: false });
+    const first = store.change(original.id, { rating: 5 });
+    const other = store.change(second.id, { rating: 3 });
+    await tick();
+    waiting.resolve({ ...second, etag: '"3"', data: { ...entry, rating: 3 } });
+    await Promise.all([first, other]);
+    expect(vi.mocked(repo.save).mock.lastCall).toEqual([
+      { ...entry, creator: "Mira Ash", rating: 5 },
+      latest,
+    ]);
+    expect(store.getSnapshot().records.map(({ data }) => data.rating)).toEqual([5, 3]);
+  });
+  it("does not take an item for deleted when it could not be read", async () => {
+    const { repo, store } = await ready();
+    vi.mocked(repo.save).mockRejectedValue(stale());
+    for (const listing of [
+      { records: [], incomplete: true },
+      {
+        records: [],
+        incomplete: false,
+        skipped: [{ url: original.id, reason: "network" as const }],
+      },
+    ]) {
+      vi.mocked(repo.load).mockResolvedValueOnce(listing);
+      await expect(store.change(original.id, { rating: 5 })).rejects.toThrow("could not be read");
+      expect(store.getSnapshot().records).toEqual([original]);
+    }
+  });
+  it("reads an imported item again by its identifier, having no address of its own", async () => {
+    const { repo, store } = await ready();
+    const projected = { ...original, id: "https://pod.example/history#1", url: null };
+    vi.mocked(repo.load).mockResolvedValue({ records: [projected], incomplete: false });
+    await store.load();
+    vi.mocked(repo.save).mockRejectedValueOnce(stale());
+    await store.change(projected.id, { rating: 5 });
+    expect(vi.mocked(repo.save).mock.lastCall).toEqual([{ ...entry, rating: 5 }, projected]);
+  });
+  it("stops at a disposed store, and at an item deleted in the meantime", async () => {
+    const { repo, store } = await ready();
+    vi.mocked(repo.save).mockRejectedValueOnce(stale());
+    const change = store.change(original.id, { rating: 5 });
+    const removing = store.remove(original);
+    await expect(change).rejects.toMatchObject({ code: "precondition-failed" });
+    await removing;
+    const other = await ready();
+    vi.mocked(other.repo.save).mockRejectedValue(stale());
+    vi.mocked(other.repo.load).mockImplementationOnce(async () => {
+      other.store.dispose();
+      return { records: [], incomplete: false };
+    });
+    await expect(other.store.change(original.id, { rating: 5 })).rejects.toMatchObject({
+      code: "precondition-failed",
+    });
+  });
+});
+it("keeps a cover that another item, an unread one or an undo may still need", async () => {
+  const { repo, store } = await ready();
+  const cover = "https://pod.example/media/covers/a.webp";
+  const second = { ...original, id: "2", url: "https://pod.example/media/2" };
+  const load = async (listing: Partial<MediaListing>, data = entry) => {
+    vi.mocked(repo.load).mockResolvedValueOnce({
+      records: [original, { ...second, data }],
+      incomplete: false,
+      ...listing,
+    });
+    await store.load();
+  };
+  await load({});
+  expect(store.coverNeeded(cover, original.id)).toBe(false);
+  await load({ skipped: [{ url: "https://pod.example/media/3", reason: "network" }] });
+  expect(store.coverNeeded(cover, original.id)).toBe(true);
+  await load({ incomplete: true });
+  expect(store.coverNeeded(cover, original.id)).toBe(true);
+  await load({}, { ...entry, cover });
+  expect(store.coverNeeded(cover, original.id)).toBe(true);
+  expect(store.coverNeeded(cover, "2")).toBe(false);
+  await store.remove({ ...second, data: { ...entry, cover } });
+  expect(store.coverNeeded(cover, original.id)).toBe(true);
+});
+it("adds each log of Media's own export that isn't there already, without a claim on its date", async () => {
+  const { repo, store } = await ready();
+  const again = { ...entry, status: "in-progress" as const };
+  const done = { ...entry, status: "finished" as const };
+  const entries = [{ ...entry }, again, done];
+  await expect(store.importEntries(entries, 0, new Set(entries))).resolves.toMatchObject({
+    imported: 2,
+    skipped: 1,
+  });
+  expect(vi.mocked(repo.save).mock.calls).toEqual([
+    [again, undefined, undefined],
+    [done, undefined, undefined],
+  ]);
+});

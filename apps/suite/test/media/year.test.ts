@@ -1,7 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 import type { MediaEntry, MediaRecord } from "@jeswr/solid-media-log";
 import { expect, it } from "vitest";
-import { goalPace, MONTHS, yearReview, yearsWithData } from "../../src/apps/media/lib/year";
+import { goalPace, MONTHS, yearReview, yearsToShow } from "../../src/apps/media/lib/year";
 
 const done = (title: string, finished: string | undefined, more: Partial<MediaEntry> = {}) =>
   ({
@@ -18,13 +18,20 @@ const records = [
   done("E", undefined, { rating: 4 }),
   done("F", "2025-06-01", { status: "abandoned" }),
 ];
-it("offers only years in which something was finished", () => {
-  expect(yearsWithData(records)).toEqual([2026, 2024]);
-  expect(yearsWithData([])).toEqual([]);
+it("offers this year, and others in which something was finished", () => {
+  expect(yearsToShow(records, "2026-12-23")).toEqual([2026, 2024]);
+  // On 1 January nothing is finished yet, and a goal is wanted all the same.
+  expect(yearsToShow(records, "2027-01-01")).toEqual([2027, 2026, 2024]);
+  expect(yearsToShow([])).toEqual([new Date().getFullYear()]);
 });
 it("sums up a year: months in order, kinds, ratings and the latest of the best", () => {
   const review = yearReview(records, 2026);
-  expect(MONTHS[0]).toBe("Jan");
+  expect(MONTHS[0]).toBe(
+    new Date(Date.UTC(2026, 0, 1)).toLocaleDateString(undefined, {
+      month: "short",
+      timeZone: "UTC",
+    }),
+  );
   expect(review.total).toBe(3);
   expect(review.months[0]?.map(({ id }) => id)).toEqual(["B", "A"]);
   expect(review.months[11]).toHaveLength(1);

@@ -8,6 +8,7 @@ import {
   creatorLabel,
   entryPatch,
   filterMedia,
+  finishedAgain,
   frontPage,
   historyOf,
   localMediaDate,
@@ -17,7 +18,6 @@ import {
   progressUnitFor,
   readFilters,
   shelfHref,
-  shortDate,
   sortMedia,
   sourceName,
   statusLabel,
@@ -160,10 +160,6 @@ describe("words", () => {
     ]);
     expect([progressStep("book"), progressStep("tv")]).toEqual([10, 1]);
   });
-  it("shows the year of a date only when it is another year", () => {
-    expect(shortDate("2026-02-03", "2026-12-23")).toBe("3 Feb");
-    expect(shortDate("2025-02-03", "2026-12-23")).toBe("3 Feb 2025");
-  });
 });
 
 describe("changes", () => {
@@ -199,6 +195,31 @@ describe("changes", () => {
       "2026-12-24",
     );
     expect(statusPatch(data, "abandoned")).toEqual({ status: "abandoned", finished: undefined });
+  });
+  it("brings back the dates of something that is finished again, unless they no longer fit", () => {
+    const today = "2026-12-23";
+    const data: MediaEntry = { title: "New", kind: "film", status: "in-progress" };
+    const dates = { started: undefined, finished: "2026-01-05", given: today };
+    // It never had a start; the one it got on the way is taken back.
+    expect(finishedAgain({ ...data, started: today }, dates, today)).toEqual({
+      status: "finished",
+      started: undefined,
+      finished: "2026-01-05",
+    });
+    // A start that the person has set since is kept, and may rule the old finish out.
+    expect(finishedAgain({ ...data, started: "2026-01-02" }, dates, today)).toEqual({
+      status: "finished",
+      started: "2026-01-02",
+      finished: "2026-01-05",
+    });
+    expect(finishedAgain({ ...data, started: "2026-02-02" }, dates, today)).toEqual({
+      status: "finished",
+      finished: today,
+    });
+    expect(finishedAgain(data, { started: undefined, finished: undefined }, today).finished).toBe(
+      today,
+    );
+    expect(finishedAgain(data, dates).finished).toBe("2026-01-05");
   });
   it("marks completion with the local calendar date near UTC midnight", () => {
     const date = new Date("2026-11-12T00:30:00Z");

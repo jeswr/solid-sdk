@@ -5,6 +5,8 @@ import type { ReactNode } from "react";
 import { vi } from "vitest";
 import { MediaContext, type MediaContextValue } from "../../src/apps/media/state/media-context";
 
+import { ReviewDrafts } from "../../src/apps/media/state/review-drafts";
+
 export const record = (data: Partial<MediaEntry> = {}, id = "1"): MediaRecord => ({
   id: `https://pod.example/media/${id}`,
   url: `https://pod.example/media/${id}`,
@@ -12,7 +14,8 @@ export const record = (data: Partial<MediaEntry> = {}, id = "1"): MediaRecord =>
   data: { title: "The Copper Shore", year: 2025, kind: "film", status: "want", ...data },
 });
 export function mediaContext(value: Partial<MediaContextValue> = {}): MediaContextValue {
-  return {
+  const drafts = new ReviewDrafts();
+  const context: MediaContextValue = {
     records: [],
     offline: false,
     files: vi.fn(async () => {
@@ -21,12 +24,27 @@ export function mediaContext(value: Partial<MediaContextValue> = {}): MediaConte
     storageUrl: "https://pod.example/",
     allowed: new Set(),
     allowCover: vi.fn(),
-    change: vi.fn(async () => {}),
+    change: vi.fn(async (item, patch) => {
+      context.records = context.records.map((other) =>
+        other.id === item.id ? { ...other, data: { ...other.data, ...patch } } : other,
+      );
+    }),
     update: vi.fn(),
+    updateWithUndo: vi.fn(),
+    drafts,
+    coverNeeded: () => false,
     finish: vi.fn(),
     shelfAddress: "/media",
     ...value,
   };
+  drafts.open({
+    records: () => context.records,
+    loaded: () => true,
+    offline: () => context.offline,
+    change: (item, patch) => context.change(item, patch),
+    onUnsaved: vi.fn(),
+  });
+  return context;
 }
 export const within = (value: MediaContextValue, children: ReactNode) => (
   <MediaContext value={value}>{children}</MediaContext>

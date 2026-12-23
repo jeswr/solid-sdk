@@ -1,7 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import { type MediaEntry, type MediaRecord, STATUSES, validateEntry } from "@jeswr/solid-media-log";
-import { StorageError } from "@jeswr/storage-client";
 import { Button, IconButton, Label, Textarea } from "@jeswr/suite-ui";
 import {
   ChevronLeft,
@@ -14,67 +13,38 @@ import {
   Trash2,
 } from "lucide-react";
 import Link from "next/link";
-import { type ReactNode, useEffect, useId, useRef, useState } from "react";
+import { type ReactNode, useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
+import { formatDay } from "@/lib/dates";
 import { AppHeading } from "@/shell/app-frame";
-import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
 import { itemHref, originLink } from "../lib/links";
 import {
   againLabel,
+  type FinishedDates,
+  finishedAgain,
   historyOf,
   KIND_LABELS,
+  localMediaDate,
   progressStep,
   progressUnitFor,
-  shortDate,
   sourceName,
   statusLabel,
   statusPatch,
 } from "../lib/view";
 import { useMediaApp } from "../state/media-context";
+import { isUnsaved } from "../state/review-drafts";
 import { MediaCover } from "./cover";
 import { Choices, Field } from "./fields";
 import { StarInput, Stars } from "./stars";
 
-/** Text that saves itself when the typing stops, and keeps the draft when it can't. */
+/** Text that saves itself when the typing stops. The draft outlives this page. */
 function Review({ record }: { record: MediaRecord }) {
-  const { change, offline } = useMediaApp();
+  const { drafts, offline } = useMediaApp();
   const id = useId();
-  const saved = record.data.review ?? "";
-  const [draft, setDraft] = useState<string>();
-  const [state, setState] = useState<"idle" | "saving" | "failed" | "conflict">("idle");
-  const latest = useRef({ draft, record, change, offline });
-  latest.current = { draft, record, change, offline };
-  const save = useRef(async () => {});
-  save.current = async () => {
-    const { draft: text, record: item, change: write } = latest.current;
-    if (text === undefined || latest.current.offline) return;
-    const review = text.trim() || undefined;
-    if (review === item.data.review) return setDraft(undefined);
-    setState("saving");
-    try {
-      await write(item, { review });
-      // Typing that went on meanwhile stays a draft, and is saved next.
-      if (latest.current.draft === text) setDraft(undefined);
-      setState("idle");
-    } catch (error) {
-      setState(
-        error instanceof StorageError && error.code === "precondition-failed"
-          ? "conflict"
-          : "failed",
-      );
-    }
-  };
-  useEffect(() => {
-    if (draft === undefined || offline) return;
-    const timer = setTimeout(() => void save.current(), 1200);
-    return () => clearTimeout(timer);
-  }, [draft, offline]);
-  useEffect(() => {
-    const release = warnBeforeLeaving(() => latest.current.draft !== undefined);
-    return () => {
-      release();
-      void save.current();
-    };
-  }, []);
+  useSyncExternalStore(drafts.subscribe, drafts.getSnapshot, drafts.getSnapshot);
+  const draft = drafts.find(record);
+  const latest = useRef(record);
+  latest.current = record;
+  useEffect(() => () => void drafts.leave(latest.current), [drafts]);
   return (
     <div className="media-field media-review">
       <Label htmlFor={id}>Review and notes</Label>
@@ -82,45 +52,78 @@ function Review({ record }: { record: MediaRecord }) {
         id={id}
         rows={4}
         maxLength={20000}
-        value={draft ?? saved}
+        value={draft?.text ?? record.data.review ?? ""}
         placeholder="What do you want to remember about it?"
-        onChange={(event) => setDraft(event.target.value)}
-        onBlur={() => void save.current()}
+        onFocus={() => drafts.focus(record)}
+        onChange={(event) => drafts.type(record, event.target.value)}
+        onBlur={() => void drafts.leave(record)}
       />
-      {state === "conflict" ? (
+      {draft?.state === "conflict" ? (
         <div role="alert">
           <p className="media-form-error">
             This review was changed somewhere else. Your version is above and has not been saved.
           </p>
+          <p className="media-small">The other one:</p>
+          <blockquote className="media-other-review">
+            {record.data.review || "No review"}
+          </blockquote>
           <div className="media-actions">
-            <Button size="sm" onClick={() => void save.current()}>
+            <Button size="sm" disabled={offline} onClick={() => void drafts.keepMine(record)}>
               Keep mine
             </Button>
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() => {
-                setDraft(undefined);
-                setState("idle");
-              }}
-            >
+            <Button size="sm" variant="outline" onClick={() => drafts.take(record)}>
               Use the other one
             </Button>
           </div>
         </div>
-      ) : state === "failed" ? (
+      ) : draft?.state === "failed" || draft?.state === "gone" ? (
         <div role="alert" className="media-actions">
           <p className="media-form-error">Couldn't save your review. It is still here.</p>
-          <Button size="sm" variant="outline" onClick={() => void save.current()}>
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={offline}
+            onClick={() => void drafts.retry(record)}
+          >
             Try again
           </Button>
         </div>
       ) : (
         <p className="media-small" role="status">
-          {draft === undefined ? "" : offline ? "Not saved while you're offline" : "Saving…"}
+          {!draft || !isUnsaved(draft)
+            ? ""
+            : offline
+              ? "Not saved while you're offline"
+              : "Saving…"}
         </p>
       )}
     </div>
+  );
+}
+/** Where someone is with it. Going back to finished brings back the dates it had. */
+function Status({ record }: { record: MediaRecord }) {
+  const { updateWithUndo, offline } = useMediaApp();
+  const { data } = record;
+  const dates = useRef<FinishedDates>(undefined);
+  return (
+    <Choices
+      legend="Status"
+      hideLegend
+      settle
+      value={data.status}
+      disabled={offline}
+      onChange={(status) => {
+        if (data.status === "finished")
+          dates.current = { started: data.started, finished: data.finished, given: data.started };
+        const patch =
+          status === "finished" && dates.current
+            ? finishedAgain(data, dates.current)
+            : statusPatch(data, status);
+        if (dates.current && !data.started && patch.started) dates.current.given = patch.started;
+        updateWithUndo(record, patch, `'${data.title}': ${statusLabel(status, data.kind)}`);
+      }}
+      options={STATUSES.map((value) => ({ value, label: statusLabel(value, data.kind) }))}
+    />
   );
 }
 /** The page or episode reached: typed, or moved on by one tap. */
@@ -185,6 +188,7 @@ function DateField({
   const { update, offline } = useMediaApp();
   const [error, setError] = useState("");
   const value = record.data[name] ?? "";
+  const today = localMediaDate();
   return (
     <div>
       <Field
@@ -193,10 +197,13 @@ function DateField({
         type="date"
         defaultValue={value}
         disabled={offline}
-        {...(name === "finished" ? { min: record.data.started } : { max: record.data.finished })}
+        {...(name === "finished"
+          ? { min: record.data.started, max: today }
+          : { max: record.data.finished ?? today })}
         onBlur={(event) => {
           const day = event.target.value || undefined;
           if (day === record.data[name]) return setError("");
+          if (day && day > today) return setError("Choose today or an earlier day");
           try {
             validateEntry({ ...record.data, [name]: day });
           } catch (cause) {
@@ -270,14 +277,7 @@ export function ItemView({
         {data.creator && <p className="media-item-creator">{data.creator}</p>}
       </header>
       <div className="media-item-body">
-        <Choices
-          legend="Status"
-          hideLegend
-          value={data.status}
-          disabled={offline}
-          onChange={(status) => update(record, statusPatch(data, status))}
-          options={STATUSES.map((value) => ({ value, label: statusLabel(value, data.kind) }))}
-        />
+        <Status record={record} />
         {data.status === "in-progress" && <Progress record={record} />}
         {data.status !== "want" && (
           <div className="media-item-rating">
@@ -319,7 +319,7 @@ export function ItemView({
                       )}
                       {(item.data.finished ?? item.data.started) && (
                         <span className="media-small">
-                          {shortDate((item.data.finished ?? item.data.started) as string)}
+                          {formatDay((item.data.finished ?? item.data.started) as string)}
                         </span>
                       )}
                       {item.data.rating !== undefined && <Stars rating={item.data.rating} />}

@@ -14,18 +14,12 @@ import { ImageDown } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { type FormEvent, useEffect, useId, useState } from "react";
+import { formatDay } from "@/lib/dates";
 import { AppHeading } from "@/shell/app-frame";
 import { itemHref } from "../lib/links";
 import { type Goals, MAX_GOAL } from "../lib/pod-files";
-import {
-  countLabel,
-  localMediaDate,
-  SHELF_KINDS,
-  SHELF_LABELS,
-  shelfKind,
-  shortDate,
-} from "../lib/view";
-import { goalPace, MONTHS, type YearReview, yearReview, yearsWithData } from "../lib/year";
+import { countLabel, localMediaDate, SHELF_KINDS, SHELF_LABELS, shelfKind } from "../lib/view";
+import { goalPace, MONTHS, type YearReview, yearReview, yearsToShow } from "../lib/year";
 import { useMediaApp } from "../state/media-context";
 import { MediaCover } from "./cover";
 import { Field, formReader, KIND_ICONS } from "./fields";
@@ -44,7 +38,7 @@ function Months({ review }: { review: YearReview }) {
               <li key={record.id}>
                 <Link
                   href={itemHref(record)}
-                  aria-label={`${record.data.title}, finished ${shortDate(record.data.finished as string)}`}
+                  aria-label={`${record.data.title}, finished ${formatDay(record.data.finished as string)}`}
                   title={record.data.title}
                 >
                   <MediaCover data={record.data} />
@@ -221,24 +215,9 @@ export function YearView({ asked }: { asked: string | null }) {
   const router = useRouter();
   const id = useId();
   const [picture, setPicture] = useState(false);
-  const years = yearsWithData(records);
-  const year = years.find((value) => String(value) === asked) ?? years[0];
-  if (year === undefined)
-    return (
-      <>
-        <AppHeading>Your year</AppHeading>
-        <EmptyState
-          headingLevel={2}
-          title="Your year starts with one finished thing"
-          body="Finish a film, series, book or game and it shows up here."
-          primaryAction={
-            <Button asChild>
-              <Link href="/media">Go to your shelf</Link>
-            </Button>
-          }
-        />
-      </>
-    );
+  const years = yearsToShow(records);
+  const year =
+    years.find((value) => String(value) === asked) ?? Number(localMediaDate().slice(0, 4));
   const review = yearReview(records, year);
   return (
     <div className="media-year">
@@ -269,69 +248,91 @@ export function YearView({ asked }: { asked: string | null }) {
               </Select>
             </>
           )}
-          <Button variant="outline" onClick={() => setPicture(true)}>
-            <ImageDown size={16} aria-hidden="true" />
-            Save as a picture
-          </Button>
+          {review.total > 0 && (
+            <Button variant="outline" onClick={() => setPicture(true)}>
+              <ImageDown size={16} aria-hidden="true" />
+              Save as a picture
+            </Button>
+          )}
         </div>
       </header>
-      <div className="media-year-total">
-        <p>
-          <strong>{review.total}</strong> finished
-        </p>
-        <ul>
-          {review.kinds.map(({ kind, count }) => {
-            const Icon = KIND_ICONS[kind];
-            return (
-              <li key={kind}>
-                <Icon size={20} aria-hidden="true" />
-                {countLabel(kind, count)}
-              </li>
-            );
-          })}
-        </ul>
-      </div>
-      <section aria-labelledby="media-months">
-        <h2 id="media-months">Month by month</h2>
-        <Months review={review} />
-      </section>
-      <div className="media-panels">
-        {review.favourite && <Favourite record={review.favourite} />}
-        <Ratings review={review} />
-        <Goal key={year} review={review} />
-      </div>
-      <details className="media-more-fields">
-        <summary>Show as a table</summary>
-        <div className="media-table-scroll">
-          <table>
-            <caption className="sr-only">Finished in {year}, by month and kind</caption>
-            <thead>
-              <tr>
-                <th scope="col">Month</th>
-                {SHELF_KINDS.map((kind) => (
-                  <th scope="col" key={kind}>
-                    {SHELF_LABELS[kind]}
-                  </th>
-                ))}
-                <th scope="col">Total</th>
-              </tr>
-            </thead>
-            <tbody>
-              {review.months.map((items, month) => (
-                <tr key={MONTHS[month]}>
-                  <th scope="row">{MONTHS[month]}</th>
-                  {SHELF_KINDS.map((kind) => (
-                    <td key={kind}>
-                      {items.filter(({ data }) => shelfKind(data.kind) === kind).length}
-                    </td>
+      {review.total === 0 ? (
+        <>
+          <EmptyState
+            headingLevel={2}
+            title="Your year starts with one finished thing"
+            body="Finish a film, series, book or game and it shows up here."
+            primaryAction={
+              <Button asChild>
+                <Link href="/media">Go to your shelf</Link>
+              </Button>
+            }
+          />
+          <div className="media-panels">
+            <Goal key={year} review={review} />
+          </div>
+        </>
+      ) : (
+        <>
+          <div className="media-year-total">
+            <p>
+              <strong>{review.total}</strong> finished
+            </p>
+            <ul>
+              {review.kinds.map(({ kind, count }) => {
+                const Icon = KIND_ICONS[kind];
+                return (
+                  <li key={kind}>
+                    <Icon size={20} aria-hidden="true" />
+                    {countLabel(kind, count)}
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+          <section aria-labelledby="media-months">
+            <h2 id="media-months">Month by month</h2>
+            <Months review={review} />
+          </section>
+          <div className="media-panels">
+            {review.favourite && <Favourite record={review.favourite} />}
+            <Ratings review={review} />
+            <Goal key={year} review={review} />
+          </div>
+          <details className="media-more-fields">
+            <summary>Show as a table</summary>
+            <div className="media-table-scroll">
+              <table>
+                <caption className="sr-only">Finished in {year}, by month and kind</caption>
+                <thead>
+                  <tr>
+                    <th scope="col">Month</th>
+                    {SHELF_KINDS.map((kind) => (
+                      <th scope="col" key={kind}>
+                        {SHELF_LABELS[kind]}
+                      </th>
+                    ))}
+                    <th scope="col">Total</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {review.months.map((items, month) => (
+                    <tr key={MONTHS[month]}>
+                      <th scope="row">{MONTHS[month]}</th>
+                      {SHELF_KINDS.map((kind) => (
+                        <td key={kind}>
+                          {items.filter(({ data }) => shelfKind(data.kind) === kind).length}
+                        </td>
+                      ))}
+                      <td>{items.length}</td>
+                    </tr>
                   ))}
-                  <td>{items.length}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </details>
+                </tbody>
+              </table>
+            </div>
+          </details>
+        </>
+      )}
       {picture && <YearPictureDialog review={review} onClose={() => setPicture(false)} />}
     </div>
   );

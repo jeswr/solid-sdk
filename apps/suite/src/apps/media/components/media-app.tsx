@@ -17,6 +17,7 @@ import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
   lazy,
+  type ReactNode,
   Suspense,
   useCallback,
   useEffect,
@@ -29,19 +30,22 @@ import { lendFirstLoad } from "@/lib/lend-first-load";
 import { privateContainerCheck } from "@/lib/private-container";
 import { type PodSession, PodSessionProvider } from "@/lib/session/pod-session";
 import { AppFrame, AppHeading, AppSessionGuard, PodSessionGate } from "@/shell/app-frame";
+import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
 import { useConnectionState } from "@/shell/sync/connection-state";
 import { useOptionalUndo } from "@/shell/undo/provider";
 import { ensureMediaSample } from "../demo/sample";
-import { itemFor } from "../lib/links";
+import { itemFor, itemHref } from "../lib/links";
 import { type MediaFiles, mediaFiles } from "../lib/pod-files";
 import { readFilters, SHELF_KINDS, SHELF_LABELS, shelfHref, shelfKind } from "../lib/view";
 import { MediaContext, type MediaContextValue } from "../state/media-context";
 import { MediaStore } from "../state/media-store";
+import { reviewDraftsFor } from "../state/review-drafts";
 import { AddDialog, DetailsDialog, FinishDialog } from "./dialogs";
 import { KIND_ICONS } from "./fields";
 import { Front } from "./front";
 import { ItemView } from "./item-view";
 import { MediaImportDialog } from "./media-import";
+import { UnsavedReviews } from "./unsaved-reviews";
 import { YearView } from "./year-view";
 
 // Reads the Photos library, which nobody needs until they choose a cover.
@@ -104,7 +108,15 @@ function usePhone() {
     () => false,
   );
 }
-function Sidebar({ records, shelf }: { records: readonly MediaRecord[]; shelf: string | null }) {
+function Sidebar({
+  records,
+  shelf,
+  create,
+}: {
+  records: readonly MediaRecord[];
+  shelf: string | null;
+  create: ReactNode;
+}) {
   const pathname = usePathname();
   const params = useSearchParams();
   const importing = params.get("do") === "import";
@@ -113,38 +125,41 @@ function Sidebar({ records, shelf }: { records: readonly MediaRecord[]; shelf: s
     ...SHELF_KINDS.map((kind) => ({ kind, label: SHELF_LABELS[kind], Icon: KIND_ICONS[kind] })),
   ];
   return (
-    <nav aria-label="Media" className="media-sidebar">
-      <ul>
-        {kinds.map(({ kind, label, Icon }) => (
-          <li key={kind}>
-            <Link href={shelfHref({ kind })} aria-current={shelf === kind ? "page" : undefined}>
-              <Icon size={18} aria-hidden="true" />
-              {label}
-              <span className="media-count">
-                {
-                  records.filter(({ data }) => kind === "all" || shelfKind(data.kind) === kind)
-                    .length
-                }
-              </span>
+    <div className="media-sidebar">
+      {create}
+      <nav aria-label="Media">
+        <ul>
+          {kinds.map(({ kind, label, Icon }) => (
+            <li key={kind}>
+              <Link href={shelfHref({ kind })} aria-current={shelf === kind ? "page" : undefined}>
+                <Icon size={18} aria-hidden="true" />
+                {label}
+                <span className="media-count">
+                  {
+                    records.filter(({ data }) => kind === "all" || shelfKind(data.kind) === kind)
+                      .length
+                  }
+                </span>
+              </Link>
+            </li>
+          ))}
+        </ul>
+        <ul>
+          <li>
+            <Link href="/media/year" aria-current={pathname === "/media/year" ? "page" : undefined}>
+              <BarChart3 size={18} aria-hidden="true" />
+              Your year
             </Link>
           </li>
-        ))}
-      </ul>
-      <ul>
-        <li>
-          <Link href="/media/year" aria-current={pathname === "/media/year" ? "page" : undefined}>
-            <BarChart3 size={18} aria-hidden="true" />
-            Your year
-          </Link>
-        </li>
-        <li>
-          <Link href="/media?do=import" aria-current={importing ? "page" : undefined}>
-            <FileUp size={18} aria-hidden="true" />
-            Import and export
-          </Link>
-        </li>
-      </ul>
-    </nav>
+          <li>
+            <Link href="/media?do=import" aria-current={importing ? "page" : undefined}>
+              <FileUp size={18} aria-hidden="true" />
+              Import and export
+            </Link>
+          </li>
+        </ul>
+      </nav>
+    </div>
   );
 }
 function plainError(error: unknown, fallback: string): string {
@@ -194,6 +209,38 @@ function Tracker({ session }: { session: PodSession }) {
     loadedStore.current = store;
     if (opening || (!offline && state.saving === 0)) void store.load();
   }, [offline, state.saving, store]);
+  // Reviews being written stay when a page, or Media itself, is left.
+  const drafts = reviewDraftsFor(
+    `${session.mode}\u0000${session.webId}\u0000${session.storageUrl}`,
+  );
+  const nowOffline = useRef(offline);
+  nowOffline.current = offline;
+  useEffect(() => {
+    const close = drafts.open({
+      records: () => store.getSnapshot().records,
+      loaded: () => {
+        const { loading, error, incomplete } = store.getSnapshot();
+        return !loading && !error && !incomplete;
+      },
+      offline: () => nowOffline.current,
+      change: (record, patch) => store.change(record.id, patch),
+      // No title: the message can outlast this account's session.
+      onUnsaved: ({ id, url }) =>
+        toast.error("A review in Media isn't saved yet. It is kept until you close this tab.", {
+          id: "media-review",
+          duration: 30_000,
+          action: { label: "Retry", onClick: () => router.push(itemHref({ id, url })) },
+        }),
+    });
+    const release = warnBeforeLeaving(drafts.hasUnsaved);
+    return () => {
+      release();
+      close();
+    };
+  }, [drafts, store, router]);
+  useEffect(() => {
+    if (!offline && !state.loading && !state.error) drafts.saveAll();
+  }, [offline, state.loading, state.error, drafts]);
   const retry = () => {
     if (state.records.length) void store.load();
     else setAttempt((value) => value + 1);
@@ -221,31 +268,52 @@ function Tracker({ session }: { session: PodSession }) {
       toast.error(plainError(error, `Couldn't save ${record.data.title}. Try again.`)),
     );
   };
+  const offerUndo = (label: string, restore: () => Promise<void>) => {
+    if (undo) undo.push({ label, undo: restore });
+    else
+      toast(label, {
+        action: {
+          label: "Undo",
+          onClick: () => void restore().catch(() => toast.error("Couldn't undo this change.")),
+        },
+      });
+  };
+  const updateWithUndo: MediaContextValue["updateWithUndo"] = (record, patch, label) => {
+    const before = Object.fromEntries(
+      Object.keys(patch).map((key) => [key, record.data[key as keyof MediaEntry]]),
+    ) as Partial<MediaEntry>;
+    void change(record, patch).then(
+      () => offerUndo(label, () => store.change(record.id, before)),
+      (error: unknown) =>
+        toast.error(plainError(error, `Couldn't save ${record.data.title}. Try again.`)),
+    );
+  };
   const shown = page === "item" ? itemFor(state.records, params.get("ref")) : undefined;
   const chosen =
     dialog && "id" in dialog ? state.records.find(({ id }) => id === dialog.id) : undefined;
   const remove = async (record: MediaRecord) => {
+    // A review still being written goes with its item, and comes back with it.
+    const draft = drafts.take(record);
     router.replace(shelfAddress.current);
     try {
       const deleted = await store.remove(record);
-      const restore = () => store.restore(deleted);
-      const label = `Deleted ${record.data.title}`;
-      if (undo) undo.push({ label, undo: restore });
-      else
-        toast(label, {
-          action: {
-            label: "Undo",
-            onClick: () => void restore().catch(() => toast.error("Couldn't undo this change.")),
-          },
-        });
+      offerUndo(`Deleted '${record.data.title}'`, async () => {
+        await store.restore(deleted);
+        if (draft) void drafts.putBack({ ...draft, focused: false });
+      });
     } catch (error) {
+      if (draft) void drafts.putBack({ ...draft, focused: false });
       toast.error(plainError(error, `Couldn't delete ${record.data.title}. Try again.`));
     }
   };
-  const runImport = (entries: MediaEntry[], already: number) => {
+  const runImport = (
+    entries: MediaEntry[],
+    already: number,
+    own: ReadonlySet<MediaEntry> | undefined,
+  ) => {
     router.replace("/media");
     void store
-      .importEntries(entries, already)
+      .importEntries(entries, already, own)
       .then((job) => {
         if (job.error === "incomplete-library") {
           toast.error(
@@ -279,10 +347,21 @@ function Tracker({ session }: { session: PodSession }) {
     allowCover: (url) => setAllowed((current) => new Set(current).add(url)),
     change,
     update,
+    updateWithUndo,
+    drafts,
+    coverNeeded: (cover, exceptId) => store.coverNeeded(cover, exceptId),
     finish: (record) => setDialog({ name: "finish", id: record.id }),
     shelfAddress: shelfAddress.current,
   };
   const job = state.importJob;
+  const addButton = (className?: string) =>
+    // Phones have a button within thumb's reach instead.
+    phone ? undefined : (
+      <Button className={className} onClick={add} disabled={!canAdd}>
+        <Plus size={16} aria-hidden="true" />
+        Add item
+      </Button>
+    );
   return (
     <MediaContext value={context}>
       <AppFrame
@@ -291,6 +370,7 @@ function Tracker({ session }: { session: PodSession }) {
           <Sidebar
             records={state.records}
             shelf={page === "shelf" && !importing && !filters.query ? filters.kind : null}
+            create={addButton()}
           />
         }
         search={{
@@ -305,15 +385,8 @@ function Tracker({ session }: { session: PodSession }) {
                 : shelfHref({ query }),
             ),
         }}
-        // Phones have a button within thumb's reach instead.
-        actions={
-          phone ? undefined : (
-            <Button size="sm" onClick={add} disabled={!canAdd}>
-              <Plus size={16} aria-hidden="true" />
-              Add item
-            </Button>
-          )
-        }
+        // Shown only while the sidebar, which has the same button, is closed.
+        actions={addButton("suite-in-sidebar")}
       >
         <div className="media-page" data-page={page}>
           {offline && (
@@ -321,6 +394,7 @@ function Tracker({ session }: { session: PodSession }) {
               You're offline. You can look around; changes need a connection.
             </p>
           )}
+          <UnsavedReviews drafts={drafts} offline={offline} except={shown} />
           {job?.running && (
             <div className="media-notice" role="status">
               <p>
@@ -345,7 +419,7 @@ function Tracker({ session }: { session: PodSession }) {
           )}
           {state.loading ? (
             <>
-              {page === "shelf" && <AppHeading className="sr-only">Media</AppHeading>}
+              {page === "shelf" && <AppHeading>Media</AppHeading>}
               <LoadingSkeleton preset="grid" label="Loading your shelf" />
             </>
           ) : (
@@ -397,7 +471,7 @@ function Tracker({ session }: { session: PodSession }) {
               {page === "shelf" &&
                 (state.records.length > 0 ? (
                   <>
-                    <AppHeading className={filters.kind === "all" ? "sr-only" : undefined}>
+                    <AppHeading>
                       {filters.kind === "all" ? "Media" : SHELF_LABELS[filters.kind]}
                     </AppHeading>
                     <Front filters={filters} onAdd={add} />
@@ -405,7 +479,7 @@ function Tracker({ session }: { session: PodSession }) {
                 ) : (
                   !state.error && (
                     <>
-                      <AppHeading className="sr-only">Media</AppHeading>
+                      <AppHeading>Media</AppHeading>
                       <EmptyState
                         variant={offline ? "not-available-offline" : "first-use"}
                         icon={<Library aria-hidden="true" />}
@@ -486,7 +560,7 @@ export function MediaApp() {
         <PodSessionGate
           loading={
             <div className="media-page">
-              <AppHeading className="sr-only">Media</AppHeading>
+              <AppHeading>Media</AppHeading>
               <LoadingSkeleton preset="grid" />
             </div>
           }

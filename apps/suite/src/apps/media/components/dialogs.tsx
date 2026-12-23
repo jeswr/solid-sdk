@@ -149,7 +149,7 @@ export function AddDialog({
     ? records.find(
         ({ data }) =>
           shelfKind(data.kind) === kind &&
-          data.title.localeCompare(title.trim(), "en-GB", { sensitivity: "base" }) === 0,
+          data.title.localeCompare(title.trim(), undefined, { sensitivity: "base" }) === 0,
       )
     : undefined;
   return (
@@ -261,7 +261,9 @@ export function AddDialog({
             <summary>More details</summary>
             <div className="media-form">
               <WorkFields kind={kind} />
-              {status !== "want" && <Field label="Started on" name="started" type="date" />}
+              {status !== "want" && (
+                <Field label="Started on" name="started" type="date" max={localMediaDate()} />
+              )}
               <ReviewField disabled={saving} />
             </div>
           </details>
@@ -276,7 +278,8 @@ export function FinishDialog({ record, onClose }: { record: MediaRecord; onClose
   const { change } = useMediaApp();
   const { data } = record;
   const [rating, setRating] = useState(data.rating);
-  const patch = statusPatch(data, "finished", localMediaDate());
+  const today = localMediaDate();
+  const patch = statusPatch(data, "finished", today);
   return (
     <FormDialog
       title={`Finished ${data.title}`}
@@ -304,6 +307,8 @@ export function FinishDialog({ record, onClose }: { record: MediaRecord; onClose
             type="date"
             defaultValue={patch.finished}
             min={data.started}
+            // Not in the future, unless it was started there (such as in another time zone).
+            max={data.started && data.started > today ? data.started : today}
           />
           <ReviewField disabled={saving} defaultValue={data.review} />
         </>
