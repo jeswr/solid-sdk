@@ -147,3 +147,23 @@ for (let group = 0; group < GROUPS; group++) {
     }
   });
 }
+
+test("gives the open app the page to itself before preparing the others", async ({ page }) => {
+  // The rail used to download and run Home, Drive, Docs and Permissions while the open app was
+  // starting, which held back its first read.
+  await seedDemoSession(page);
+  await page.goto("/tasks/inbox");
+  await usable(page);
+  const others = () =>
+    page.evaluate(() =>
+      performance
+        .getEntriesByType("resource")
+        .filter(({ name }) => {
+          const { pathname, searchParams } = new URL(name);
+          return searchParams.has("_rsc") && !pathname.startsWith("/tasks");
+        })
+        .map(({ startTime }) => startTime),
+    );
+  await expect.poll(async () => (await others()).length, { timeout: 20_000 }).toBeGreaterThan(0);
+  expect(Math.min(...(await others()))).toBeGreaterThan(3000);
+});
