@@ -98,7 +98,9 @@ describe("correcting the library", () => {
     const { pod, load, library } = await open();
     const album = titled(library.albums, "Soft Horizons");
     const ids = new Set(album.tracks.map((track) => track.id));
-    const files = album.tracks.map((track) => track.contentUrl ?? "");
+    const files = library.tracks
+      .filter((track) => ids.has(track.id))
+      .map((track) => track.contentUrl ?? "");
     const status = async (url: string) => (await pod.fetch(url, { method: "HEAD" })).status;
     expect(await status(files[0] ?? "")).toBe(200);
     await removeTracks(pod.fetch, root, library, ids);
