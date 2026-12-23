@@ -1096,6 +1096,66 @@ export class ContactsController {
       }).then(() => `${url}#this`);
     return this.mutate(this.creation(data, url)).then(() => `${url}#this`);
   }
+  /**
+   * Add several contacts (an import) as one change: shown at once, written one after another, with
+   * one reload at the end. One that can't be saved doesn't stop the rest: `failed` gives its place
+   * in `contacts` and why. Behind changes already queued on this device, or offline, they join the
+   * queue. `onProgress` is called with how many contacts have been tried so far.
+   */
+  async createMany(
+    contacts: readonly ContactData[],
+    { onProgress }: { onProgress?: (completed: number) => void } = {},
+  ): Promise<{ created: string[]; failed: { index: number; reason: string }[] }> {
+    const failed: { index: number; reason: string }[] = [];
+    const items = contacts.flatMap((data, index) => {
+      try {
+        validateContact(data);
+      } catch (error) {
+        failed.push({ index, reason: (error as Error).message });
+        return [];
+      }
+      const url = new URL(`people/${crypto.randomUUID()}.ttl`, this.bookUrl).href;
+      return [{ index, data, url, id: `${url}#this` }];
+    });
+    let completed = failed.length;
+    if (completed) onProgress?.(completed);
+    if (!items.length) return { created: [], failed };
+    if (this.queues()) {
+      await this.enqueue((outbox) => {
+        this.book(this.current.data);
+        const kept = items.map(({ url, data }) => outbox.queueCreate(url, data));
+        return kept.every(Boolean);
+      });
+      onProgress?.(contacts.length);
+      return { created: items.map(({ id }) => id), failed };
+    }
+    const reasons = new Map<string, string>();
+    const creations = items.map((item) => ({
+      ...item,
+      mutation: this.creation(item.data, item.url),
+    }));
+    await this.mutate({
+      apply: this.together(creations.map(({ mutation }) => mutation)).apply,
+      write: async (data) => {
+        this.book(data);
+        for (const { url, mutation } of creations) {
+          await mutation.write(data).catch((error: unknown) => {
+            reasons.set(url, writeMessage(error));
+          });
+          onProgress?.(++completed);
+        }
+      },
+    });
+    // The reload may have finished one whose write was cut short.
+    const saved = new Set(this.baseline.people.map((person) => person.url));
+    const created: string[] = [];
+    for (const { url, id, index } of items) {
+      const reason = reasons.get(url);
+      if (reason === undefined || saved.has(url)) created.push(id);
+      else failed.push({ index, reason });
+    }
+    return { created, failed: failed.sort((a, b) => a.index - b.index) };
+  }
   private creation(data: ContactData, url: string): Mutation {
     const person = { url, etag: null, dataset: new Store(), data };
     return {
