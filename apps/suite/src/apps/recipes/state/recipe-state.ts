@@ -2,14 +2,16 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 
-import type {
-  Day,
-  PlanRecord,
-  RecipeData,
-  RecipeListing,
-  RecipeRecord,
-  RecipeStore,
-  SkippedRecipeEntry,
+import {
+  DAYS,
+  type Day,
+  type PlanRecord,
+  type RecipeData,
+  type RecipeListing,
+  type RecipeRecord,
+  type RecipeStore,
+  recipeSubject,
+  type SkippedRecipeEntry,
 } from "@jeswr/solid-recipe";
 import { StorageError } from "@jeswr/storage-client";
 
@@ -23,8 +25,19 @@ export interface RecipeSnapshot {
 type Content = Pick<RecipeSnapshot, "recipes" | "plans">;
 interface Operation {
   apply: (value: Content) => Content;
+  onFailed?: (() => void) | undefined;
   run: (value: Content) => Promise<Content>;
   onSaved?: (() => void) | undefined;
+}
+/** Changes to some days of a week: a recipe subject, or undefined to clear the day. */
+export type DayChanges = Partial<Record<Day, string | undefined>>;
+export interface SaveOptions {
+  /** The version that was opened for editing; a new recipe when absent. */
+  opened?: RecipeRecord | undefined;
+  /** A picture to store in the pod with the recipe. */
+  picture?: Blob | undefined;
+  onSaved?: ((record: RecipeRecord) => void) | undefined;
+  onFailed?: (() => void) | undefined;
 }
 
 /** Recipe-specific serial queue: failed intents leave the confirmed baseline intact. */
@@ -56,7 +69,10 @@ export function createRecipeState(store: RecipeStore, onError: (error: unknown) 
           op.onSaved?.();
         }
       } catch (error) {
-        if (alive) onError(error);
+        if (alive) {
+          onError(error);
+          op.onFailed?.();
+        }
       }
       operations.shift();
       emit();
@@ -96,6 +112,36 @@ export function createRecipeState(store: RecipeStore, onError: (error: unknown) 
       emit("error");
     }
   }
+  /** Delete a picture from the pod once no recipe shows it. A copy that lingers does no harm. */
+  async function tidyPicture(image: string | undefined, recipes: readonly RecipeRecord[]) {
+    if (!image || !store.ownsPicture(image) || recipes.some(({ data }) => data.image === image))
+      return;
+    await store.removePicture(image).catch(() => {});
+  }
+  /** Change one field that the editor leaves alone, on whatever version is current. */
+  function touch(url: string, change: Partial<RecipeData>) {
+    enqueue({
+      apply: (value) => ({
+        ...value,
+        recipes: value.recipes.map((item) =>
+          item.url === url ? { ...item, data: { ...item.data, ...change } } : item,
+        ),
+      }),
+      async run(value) {
+        const original = value.recipes.find((item) => item.url === url);
+        if (!original) throw new Error("Recipe no longer exists");
+        const saved = await store.update(original, {
+          ...original.data,
+          ...change,
+          modified: new Date(),
+        });
+        return {
+          ...value,
+          recipes: value.recipes.map((item) => (item.url === url ? saved : item)),
+        };
+      },
+    });
+  }
   return {
     subscribe(listener: () => void) {
       listeners.add(listener);
@@ -105,7 +151,7 @@ export function createRecipeState(store: RecipeStore, onError: (error: unknown) 
     },
     getSnapshot: () => snapshot,
     refresh,
-    save(data: RecipeData, opened?: RecipeRecord, onSaved?: () => void) {
+    save(data: RecipeData, { opened, picture, onSaved, onFailed }: SaveOptions = {}) {
       const url = opened?.url;
       const temporary = `local:${crypto.randomUUID()}`;
       // These fields have separate owners; the editor does not modify them.
@@ -124,72 +170,93 @@ export function createRecipeState(store: RecipeStore, onError: (error: unknown) 
             )
           : [...value.recipes, { url: temporary, etag: "", data }],
       });
+      let result: RecipeRecord;
       enqueue({
         apply,
-        onSaved,
+        onFailed,
+        onSaved: () => onSaved?.(result),
         async run(value) {
           const original = value.recipes.find((record) => record.url === url);
           if (url && !original) throw new Error("Recipe no longer exists");
           if (opened && original?.etag !== opened.etag)
             throw new StorageError("precondition-failed", { method: "PUT", url: opened.url });
-          const saved = original
-            ? await store.update(original, edited(original.data))
-            : await store.create(data);
-          return {
-            ...value,
-            recipes: original
-              ? value.recipes.map((record) => (record.url === url ? saved : record))
-              : [...value.recipes, saved],
-          };
+          const image = picture ? await store.addPicture(picture) : data.image;
+          try {
+            result = original
+              ? await store.update(original, { ...edited(original.data), image })
+              : await store.create({ ...data, image });
+          } catch (error) {
+            // Nothing points at the new picture, so it should not stay behind.
+            if (picture) await tidyPicture(image, value.recipes);
+            throw error;
+          }
+          const recipes = original
+            ? value.recipes.map((record) => (record.url === url ? result : record))
+            : [...value.recipes, result];
+          await tidyPicture(original?.data.image, recipes);
+          return { ...value, recipes };
         },
       });
     },
     favourite(url: string) {
       const record = snapshot.recipes.find((item) => item.url === url);
-      if (!record) return;
-      const favourite = !record.data.favourite;
-      const apply = (value: Content): Content => ({
-        ...value,
-        recipes: value.recipes.map((item) =>
-          item.url === url ? { ...item, data: { ...item.data, favourite } } : item,
-        ),
-      });
+      if (record) touch(url, { favourite: !record.data.favourite });
+    },
+    rate(url: string, rating: number | undefined) {
+      touch(url, { rating });
+    },
+    /** Delete a recipe, take it out of every meal plan and remove its picture. */
+    remove(url: string, onSaved?: () => void) {
+      const without = (value: Content) => value.recipes.filter((item) => item.url !== url);
+      const cleared = (plan: PlanRecord): DayChanges | undefined => {
+        const days = DAYS.filter((day) => plan.data[day] === recipeSubject(url));
+        return days.length ? Object.fromEntries(days.map((day) => [day, undefined])) : undefined;
+      };
       enqueue({
-        apply,
+        onSaved,
+        apply: (value) => ({
+          ...value,
+          recipes: without(value),
+          plans: value.plans.map((plan) => ({ ...plan, data: { ...plan.data, ...cleared(plan) } })),
+        }),
         async run(value) {
           const original = value.recipes.find((item) => item.url === url);
           if (!original) throw new Error("Recipe no longer exists");
-          const saved = await store.update(original, {
-            ...original.data,
-            favourite,
-            modified: new Date(),
-          });
-          return {
-            ...value,
-            recipes: value.recipes.map((item) => (item.url === url ? saved : item)),
-          };
+          await store.remove(original);
+          const plans: PlanRecord[] = [];
+          for (const plan of value.plans) {
+            const changes = cleared(plan);
+            // The recipe is gone whatever happens here; a plan that can't be saved shows a gap.
+            plans.push(
+              changes
+                ? await store.savePlan({ ...plan.data, ...changes }, plan).catch(() => plan)
+                : plan,
+            );
+          }
+          const recipes = without(value);
+          await tidyPicture(original.data.image, recipes);
+          return { recipes, plans };
         },
       });
     },
-    assign(week: string, day: Day, recipe?: string) {
+    /** Set, clear, move or swap days of one week in a single save. */
+    arrange(week: string, changes: DayChanges, onSaved?: () => void) {
       const patch = (plan?: PlanRecord): PlanRecord => ({
         url: plan?.url ?? `local:plan:${week}`,
         etag: plan?.etag ?? "",
-        data: { ...plan?.data, name: week, [day]: recipe },
+        data: { ...plan?.data, name: week, ...changes },
       });
-      const apply = (value: Content): Content => {
-        const previous = value.plans.find((plan) => plan.data.name === week);
-        return {
-          ...value,
-          plans: [...value.plans.filter((plan) => plan !== previous), patch(previous)],
-        };
-      };
+      const replace = (value: Content, next: PlanRecord): Content => ({
+        ...value,
+        plans: [...value.plans.filter((plan) => plan.data.name !== week), next],
+      });
+      const find = (value: Content) => value.plans.find((plan) => plan.data.name === week);
       enqueue({
-        apply,
+        onSaved,
+        apply: (value) => replace(value, patch(find(value))),
         async run(value) {
-          const previous = value.plans.find((plan) => plan.data.name === week);
-          const saved = await store.savePlan(patch(previous).data, previous);
-          return { ...value, plans: [...value.plans.filter((plan) => plan !== previous), saved] };
+          const previous = find(value);
+          return replace(value, await store.savePlan(patch(previous).data, previous));
         },
       });
     },

@@ -1,17 +1,45 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
+// AUTHORED-BY Claude Opus 5.6
 import {
+  DAYS,
   durationFromMinutes,
+  durationMinutes,
+  formatDuration,
+  type PlanRecord,
   type RecipeData,
   type RecipeRecord,
   validateRecipe,
 } from "@jeswr/solid-recipe";
 
+export type RecipeSort = "newest" | "name" | "quickest" | "rating";
+export interface RecipeFilter {
+  query: string;
+  category: string;
+  cuisine: string;
+  tag: string;
+  favourites: boolean;
+  sort: RecipeSort;
+}
+const minutes = (data: RecipeData) =>
+  durationMinutes(data.totalTime ?? "") ?? (sumTimes(data) || Number.POSITIVE_INFINITY);
+const sumTimes = (data: RecipeData) =>
+  (durationMinutes(data.prepTime ?? "") ?? 0) + (durationMinutes(data.cookTime ?? "") ?? 0);
+/** The time to show on a card: the total, or prep and cooking together. */
+export function totalTime(data: RecipeData): string {
+  return (
+    formatDuration(data.totalTime) ||
+    (sumTimes(data) ? formatDuration(durationFromMinutes(sumTimes(data))) : "")
+  );
+}
+const ORDER: Record<RecipeSort, (a: RecipeData, b: RecipeData) => number> = {
+  name: () => 0,
+  newest: (a, b) => (b.created?.getTime() ?? 0) - (a.created?.getTime() ?? 0),
+  quickest: (a, b) => minutes(a) - minutes(b) || 0,
+  rating: (a, b) => (b.rating ?? -1) - (a.rating ?? -1),
+};
 export function filterRecipes(
-  recipes: RecipeRecord[],
-  query: string,
-  category: string,
-  cuisine: string,
-  favourites: boolean,
+  recipes: readonly RecipeRecord[],
+  { query, category, cuisine, tag, favourites, sort }: RecipeFilter,
 ): RecipeRecord[] {
   const terms = query.toLocaleLowerCase("en-GB").trim().split(/\s+/).filter(Boolean);
   return recipes
@@ -19,22 +47,91 @@ export function filterRecipes(
       ({ data }) =>
         (!category || data.category === category) &&
         (!cuisine || data.cuisine === cuisine) &&
+        (!tag || data.keywords?.includes(tag)) &&
         (!favourites || data.favourite) &&
         terms.every((term) =>
-          [data.name, data.description, data.author, ...(data.keywords ?? []), ...data.ingredients]
+          [
+            data.name,
+            data.description,
+            data.author,
+            data.category,
+            data.cuisine,
+            ...(data.keywords ?? []),
+            ...data.ingredients,
+          ]
             .join(" ")
             .toLocaleLowerCase("en-GB")
             .includes(term),
         ),
     )
-    .sort((a, b) => a.data.name.localeCompare(b.data.name));
+    .sort((a, b) => ORDER[sort](a.data, b.data) || a.data.name.localeCompare(b.data.name));
 }
-export function weekDays(date: Date, offset = 0): string[] {
-  const start = new Date(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()));
+/** The values of one field across the box, for a filter menu. */
+export function facet(
+  recipes: readonly RecipeRecord[],
+  field: "category" | "cuisine" | "keywords",
+): string[] {
+  const values = recipes.flatMap(({ data }) => data[field] ?? []);
+  return [...new Set(values)].sort((a, b) => a.localeCompare(b));
+}
+
+const DAY_MS = 86_400_000;
+export function isoDay(date: Date): string {
+  return new Date(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()))
+    .toISOString()
+    .slice(0, 10);
+}
+/** The seven days, Monday first, of the week that holds `day` ("YYYY-MM-DD"). */
+export function weekDays(day: string, offset = 0): string[] {
+  const start = new Date(`${day}T00:00:00Z`);
   start.setUTCDate(start.getUTCDate() - ((start.getUTCDay() + 6) % 7) + offset * 7);
   return Array.from({ length: 7 }, (_, index) =>
-    new Date(start.getTime() + index * 86400000).toISOString().slice(0, 10),
+    new Date(start.getTime() + index * DAY_MS).toISOString().slice(0, 10),
   );
+}
+const say = (day: string, options: Intl.DateTimeFormatOptions) =>
+  new Date(`${day}T00:00:00Z`).toLocaleDateString("en-GB", { ...options, timeZone: "UTC" });
+/** "Fri 8 Jan" */
+export const shortDay = (day: string) =>
+  say(day, { weekday: "short", day: "numeric", month: "short" }).replace(",", "");
+/** "Friday 8 January" */
+export const longDay = (day: string) =>
+  say(day, { weekday: "long", day: "numeric", month: "long" }).replace(",", "");
+/** "21 to 27 December 2026", "28 December 2026 to 3 January 2027" */
+export function weekLabel(days: readonly string[]): string {
+  const [first, last] = [days[0] as string, days[6] as string];
+  const sameYear = first.slice(0, 4) === last.slice(0, 4);
+  const sameMonth = first.slice(0, 7) === last.slice(0, 7);
+  const start = say(first, {
+    day: "numeric",
+    ...(sameMonth ? {} : { month: "long" as const }),
+    ...(sameYear ? {} : { year: "numeric" as const }),
+  });
+  return `${start} to ${say(last, { day: "numeric", month: "long", year: "numeric" })}`;
+}
+/** The days a recipe is planned for, in date order, from every week's plan. */
+export function plannedDays(plans: readonly PlanRecord[], subject: string): string[] {
+  return plans
+    .flatMap(({ data }) => {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(data.name)) return [];
+      const days = weekDays(data.name);
+      return DAYS.flatMap((day, index) => (data[day] === subject ? [days[index] as string] : []));
+    })
+    .sort();
+}
+/** "Mon 21 Dec, Thu 24 Dec and 2 more days" */
+export function listDays(days: readonly string[]): string {
+  const shown = days.slice(0, 3).map(shortDay);
+  const more = days.length - shown.length;
+  if (more) shown.push(`${more} more ${more === 1 ? "day" : "days"}`);
+  return shown.length > 1
+    ? `${shown.slice(0, -1).join(", ")} and ${shown.at(-1)}`
+    : (shown[0] ?? "");
+}
+/** The total to show in the form: only one that prep and cooking don't already explain. */
+export function ownTotal(data: RecipeData | undefined): number | undefined {
+  const total = durationMinutes(data?.totalTime ?? "");
+  return data && total !== sumTimes(data) ? total : undefined;
 }
 export function recipeFromForm(
   form: FormData,
@@ -80,6 +177,9 @@ export function recipeFromForm(
     created: original?.created ?? now,
     modified: now,
   };
+  // Prep and cooking give the total unless the cook wrote another one, say for resting time.
+  const total = sumTimes(data);
+  if (!data.totalTime && total) data.totalTime = durationFromMinutes(total);
   validateRecipe(data);
   return data;
 }
