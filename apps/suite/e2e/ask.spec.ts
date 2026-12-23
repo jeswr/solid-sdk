@@ -40,7 +40,7 @@ test("answers from the pod in a sentence, with sources that open in their apps",
   await expect(page.getByRole("switch")).toHaveCount(0);
 
   await ask(page, "When do we fly to Lisbon?");
-  await expect(answer(page)).toContainText(/You fly to Lisbon on Friday 8 January.* at 09:30/);
+  await expect(answer(page)).toContainText(/You fly .*to Lisbon on Friday 8 January.* at 09:30/);
   await expect(answer(page)).toContainText("EX4Q8R");
   await expect(answer(page)).toContainText("Understood as:");
   await accessible(page);

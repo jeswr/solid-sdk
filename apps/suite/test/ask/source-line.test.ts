@@ -156,10 +156,6 @@ it("shows the time that the answer is about, when an item happens more than once
     "Tue 22 Dec, 17:30 · Merewick",
   );
 });
-it("shows the first row of a sheet, or its first line when it has no headings", () => {
-  expect(sourceLine(item("sheet", { text: "Costs\nTram, Amount: 12" }), clock)).toBe(
-    "Tram, Amount: 12",
-  );
-  expect(sourceLine(item("sheet", { text: "Costs\nTram" }), clock)).toBe("Costs");
-  expect(sourceLine(item("sheet"), clock)).toBe("");
+it("does not pick a row of a sheet that the answer may not be about", () => {
+  expect(sourceLine(item("sheet", { text: "Costs\nTram, Amount: 12" }), clock)).toBe("Spreadsheet");
 });
