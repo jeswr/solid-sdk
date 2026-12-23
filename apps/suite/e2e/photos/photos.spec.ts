@@ -345,8 +345,9 @@ test("upload, keyboard lightbox, undo, albums, reorder, cover, favourites and tr
     .getByRole("dialog", { name: "Upload 1.png", exact: true })
     .getByRole("button", { name: "Delete", exact: true })
     .click();
-  // It was the only favourite, so the viewer closes by itself.
-  await expect(page.getByRole("button", { name: "Close photo", exact: true })).toHaveCount(0);
+  // The viewer moves on to the demo's next favourite.
+  await expect(page.getByRole("dialog", { name: "Upload 1.png", exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: "Close photo", exact: true }).click();
   await saved(page);
   await navigate(page, "Trash");
   await page.reload();
@@ -635,6 +636,8 @@ test("imports a Google Takeout folder with sidecar dates and album folders", asy
 // AUTHORED-BY Claude Opus 5.6
 const encodeRef = (url: string) => Buffer.from(url).toString("base64url");
 const CAROL = "https://carol.demo.pod/profile/card#me";
+/** The dialog shows her name once her profile has been read. */
+const CAROL_SHOWN = /^(Carol Wilder|https:\/\/carol\.demo\.pod\/profile\/card#me)$/;
 const ALICE = "https://alice.demo.pod/";
 
 test("a long timeline draws only what is near the window and can be jumped through by date", async ({
@@ -666,6 +669,7 @@ test("the viewer edits a caption, date and keywords, turns a photo and plays a s
   await page.goto("/photos");
   await page.getByRole("link", { name: /^Open Early walk/ }).click();
   const viewer = page.getByRole("dialog", { name: "Early walk", exact: true });
+  await expect(viewer).toBeVisible();
   await page.keyboard.press("i");
   await expect(viewer.getByText(/Not recorded/)).toHaveCount(0);
   await viewer.getByLabel("Caption").fill("Mist until ten");
@@ -709,7 +713,7 @@ test("sharing an album opens its photos too, and removing the person closes them
   await dialog.getByRole("combobox", { name: "Add people", exact: true }).fill(CAROL);
   await dialog.getByRole("button", { name: "Add person", exact: true }).click();
   await dialog.getByRole("button", { name: "Add", exact: true }).click();
-  await expect(dialog.getByRole("listitem", { name: CAROL, exact: true })).toBeVisible();
+  await expect(dialog.getByRole("listitem", { name: CAROL_SHOWN })).toBeVisible();
   await dialog.getByRole("button", { name: "Done", exact: true }).click();
   await expect(page.getByText("Shared with 1 person")).toBeVisible();
   await expect(page.locator(".pho-save-status")).not.toContainText("Updating who can open");
@@ -717,25 +721,28 @@ test("sharing an album opens its photos too, and removing the person closes them
   // A photo in the album is now open to Carol, and one outside it is not.
   await opens(page).first().click();
   await page.getByRole("button", { name: "Share", exact: true }).click();
-  await expect(dialog.getByRole("listitem", { name: CAROL, exact: true })).toBeVisible();
+  await expect(dialog.getByRole("listitem", { name: CAROL_SHOWN })).toBeVisible();
   await dialog.getByRole("button", { name: "Done", exact: true }).click();
   await page.getByRole("button", { name: "Close photo", exact: true }).click();
   await page.getByRole("button", { name: "Share album", exact: true }).click();
-  await dialog.getByRole("combobox", { name: `Role for ${CAROL}`, exact: true }).click();
+  await dialog
+    .getByRole("combobox", { name: /^Role for (Carol Wilder|https:\/\/carol\.demo\.pod\/)/ })
+    .click();
   await page.getByRole("option", { name: /Remove/ }).click();
-  await expect(dialog.getByRole("listitem", { name: CAROL, exact: true })).toHaveCount(0);
+  await expect(dialog.getByRole("listitem", { name: CAROL_SHOWN })).toHaveCount(0);
   await dialog.getByRole("button", { name: "Done", exact: true }).click();
   await expect(page.getByText("Shared with 1 person")).toHaveCount(0);
   await expect(page.locator(".pho-save-status")).not.toContainText("Updating who can open");
   await opens(page).first().click();
   await page.getByRole("button", { name: "Share", exact: true }).click();
   await expect(dialog.getByText("Alice Wilder (you)")).toBeVisible();
-  await expect(dialog.getByRole("listitem", { name: CAROL, exact: true })).toHaveCount(0);
+  await expect(dialog.getByRole("listitem", { name: CAROL_SHOWN })).toHaveCount(0);
 });
 
 test("deleting a shared album asks first and closes its photos to the person", async ({ page }) => {
   await page.goto(`/photos/a/${encodeRef(`${ALICE}photos/albums/ghent-trip.ttl`)}`);
   await opens(page).first().click();
+  await expect(page.getByRole("button", { name: "Close photo", exact: true })).toBeVisible();
   const photo = page.url().replace(/\?.*$/, "");
   await page.getByRole("button", { name: "Close photo", exact: true }).click();
   await page.getByRole("button", { name: "Share album", exact: true }).click();
@@ -743,7 +750,7 @@ test("deleting a shared album asks first and closes its photos to the person", a
   await dialog.getByRole("combobox", { name: "Add people", exact: true }).fill(CAROL);
   await dialog.getByRole("button", { name: "Add person", exact: true }).click();
   await dialog.getByRole("button", { name: "Add", exact: true }).click();
-  await expect(dialog.getByRole("listitem", { name: CAROL, exact: true })).toBeVisible();
+  await expect(dialog.getByRole("listitem", { name: CAROL_SHOWN })).toBeVisible();
   await dialog.getByRole("button", { name: "Done", exact: true }).click();
   await expect(page.locator(".pho-save-status")).not.toContainText("Updating who can open");
   const options = page.getByRole("button", { name: "Album options", exact: true });
@@ -763,7 +770,7 @@ test("deleting a shared album asks first and closes its photos to the person", a
   await page.goto(photo);
   await page.getByRole("button", { name: "Share", exact: true }).click();
   await expect(dialog.getByText("Alice Wilder (you)")).toBeVisible();
-  await expect(dialog.getByRole("listitem", { name: CAROL, exact: true })).toHaveCount(0);
+  await expect(dialog.getByRole("listitem", { name: CAROL_SHOWN })).toHaveCount(0);
 });
 
 test("someone who opens a shared album sees its photos, what is missing, and can keep copies", async ({

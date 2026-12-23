@@ -1486,7 +1486,7 @@ function SharedCell({ url }: { url: string }) {
   const own = isOwnStorage(url, session.storageUrl);
   const label = useSharedLabel(url, seen && own);
   return (
-    <td ref={cell} className="drv-col-shared" aria-busy={own && label === undefined}>
+    <td ref={cell} className="drv-col-shared" aria-busy={own && seen && label === undefined}>
       {own ? (label ?? "") : "—"}
     </td>
   );

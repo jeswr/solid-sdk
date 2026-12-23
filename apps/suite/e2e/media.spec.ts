@@ -95,6 +95,7 @@ test("adds by keyboard, then rates, reviews, dates, deletes and undoes on the it
   await saved(page);
 
   await shelf(page).getByRole("link", { name: "Lanterns over the Estuary" }).click();
+  await expect(page.getByLabel("Review and notes")).toBeVisible(opened);
   await page.reload();
   await expect(page.getByLabel("Review and notes")).toHaveValue(
     "A beautiful fictional journey, twice.",

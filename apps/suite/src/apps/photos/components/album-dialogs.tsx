@@ -14,7 +14,7 @@ import {
   toast,
 } from "@jeswr/suite-ui";
 import { Plus } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { type RefObject, useEffect, useMemo, useState } from "react";
 import { changeMembers, type StoredAlbum } from "../lib/data/albums";
 import { albumPhotos, countItems, recentAlbums } from "../lib/data/collections";
 import { usePhotos } from "../state/photos-context";
@@ -171,6 +171,7 @@ export function ConfirmDialog({
   open,
   onClose,
   onConfirm,
+  returnTo,
 }: {
   title: string;
   description: string;
@@ -178,9 +179,11 @@ export function ConfirmDialog({
   open: boolean;
   onClose: () => void;
   onConfirm: () => Promise<boolean>;
+  /** Where focus goes back to. */
+  returnTo?: RefObject<HTMLElement | null>;
 }) {
   const [busy, setBusy] = useState(false);
-  const focus = useDialogFocus();
+  const focus = useDialogFocus(returnTo);
   return (
     <Dialog
       open={open}

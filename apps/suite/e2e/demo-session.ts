@@ -15,12 +15,16 @@ export async function seedDemoSession(page: Page, { story = false } = {}) {
     ],
     activeId: "demo",
   };
-  if (!story)
-    await page.addInitScript((key) => {
+  // The config's storage state starts every context plain, so asking for the story clears that.
+  await page.addInitScript(
+    ({ key, plain }) => {
       try {
-        localStorage.setItem(key, "1");
+        if (plain) localStorage.setItem(key, "1");
+        else localStorage.removeItem(key);
       } catch {}
-    }, DEMO_PLAIN_KEY);
+    },
+    { key: DEMO_PLAIN_KEY, plain: !story },
+  );
   await page.addInitScript((value) => {
     try {
       if (localStorage.getItem("suite.accounts.v1") === null)

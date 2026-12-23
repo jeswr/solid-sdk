@@ -1,12 +1,19 @@
 // AUTHORED-BY Codex GPT-6
 "use client";
-import { useRef } from "react";
+import { type RefObject, useRef } from "react";
 
-/** Controlled dialogs have no Radix trigger to restore focus to. */
-export function useDialogFocus() {
+/**
+ * Controlled dialogs have no Radix trigger to restore focus to. `returnTo` names the control for a
+ * dialog that opens after a wait, when the menu it was chosen from has already gone.
+ */
+export function useDialogFocus(returnTo?: RefObject<HTMLElement | null>) {
   const opener = useRef<HTMLElement | null>(null);
   return {
     onOpenAutoFocus: () => {
+      if (returnTo?.current) {
+        opener.current = returnTo.current;
+        return;
+      }
       const active = document.activeElement;
       // A menu item is gone once its menu closes, so focus goes back to the menu's button.
       const button = active?.closest('[role="menu"]')?.getAttribute("aria-labelledby");

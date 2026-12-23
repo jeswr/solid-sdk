@@ -344,6 +344,7 @@ function AlbumRoute({ pathname }: { pathname: string }) {
 function AlbumPage({ album, from }: { album: StoredAlbum; from: string }) {
   const state = usePhotos();
   const router = useRouter();
+  const optionsButton = useRef<HTMLButtonElement>(null);
   const [dialog, setDialog] = useState<"details" | "delete" | "pick" | "share">();
   const close = () => setDialog(undefined);
   const photos = collectionPhotos(
@@ -409,7 +410,7 @@ function AlbumPage({ album, from }: { album: StoredAlbum; from: string }) {
             </Button>
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <IconButton label="Album options" variant="outline">
+                <IconButton ref={optionsButton} label="Album options" variant="outline">
                   <MoreHorizontal size={20} />
                 </IconButton>
               </DropdownMenuTrigger>
@@ -460,6 +461,7 @@ function AlbumPage({ album, from }: { album: StoredAlbum; from: string }) {
         title={`Delete “${album.name}”?`}
         description={`${losing}. They lose the album and its photos, unless a photo is also in another album you share with them. Your photos stay in your library.`}
         action="Delete album"
+        returnTo={optionsButton}
         onConfirm={() => remove(false)}
       />
     </>

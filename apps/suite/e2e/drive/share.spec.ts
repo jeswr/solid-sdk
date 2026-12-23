@@ -35,8 +35,8 @@ async function add(page: Page, dialog: Locator, webId: string, role = "Viewer") 
   await page.getByRole("option", { name: role, exact: true }).click();
   await dialog.getByRole("button", { name: "Add", exact: true }).click();
 }
-const person = (dialog: Locator, webId: string) =>
-  dialog.getByRole("listitem", { name: webId, exact: true });
+const person = (dialog: Locator, name: string | RegExp) =>
+  dialog.getByRole("listitem", { name, exact: true });
 async function choose(page: Page, select: Locator, option: string) {
   await select.click();
   await page.getByRole("option", { name: option, exact: true }).click();
@@ -115,7 +115,8 @@ test("shares a folder as Editor and persists the row after reopening", async ({ 
 test("removes access copied from the folder's default once the file has its own sharing", async ({
   page,
 }) => {
-  const Seeded = "https://bob.demo.pod/profile/card#me";
+  // The dialog shows his name once his profile has been read.
+  const Seeded = /^(Bob Meadow|https:\/\/bob\.demo\.pod\/profile\/card#me)$/;
   const Carol = "https://carol.example.org/profile#me";
   await resetDemo(page);
   await page.goto("/drive");
