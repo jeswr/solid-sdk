@@ -18,7 +18,7 @@ export function ReplaceQuestion({
   onAnswer: (choice: ReplacementChoice) => void;
   onCancel: () => void;
 }) {
-  const { heading, details, remove } = replacementCopy(loss, service);
+  const { heading, details, keep, remove } = replacementCopy(loss, service);
   return (
     <div className="hm-connect-result">
       <h2 ref={headingRef} tabIndex={-1}>
@@ -29,7 +29,7 @@ export function ReplaceQuestion({
       ))}
       <div className="hm-connect-actions">
         <button type="button" className="hm-connect-button" onClick={() => onAnswer("keep")}>
-          Keep them
+          {keep}
         </button>
         <button
           type="button"

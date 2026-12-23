@@ -1,5 +1,10 @@
 // AUTHORED-BY Claude Opus 5.6
-import { createRegistry, fileAdapterById, MAX_ROWS } from "@jeswr/pod-connectors";
+import {
+  createRegistry,
+  fileAdapterById,
+  MAX_ROWS,
+  type ReplacementLoss,
+} from "@jeswr/pod-connectors";
 import { fileImport } from "@jeswr/pod-connectors/testing";
 import { connectorEntries } from "@jeswr/solid-media-log";
 import { describe, expect, it, vi } from "vitest";
@@ -11,6 +16,7 @@ import {
   connectionReducer,
   isConnected,
 } from "../src/apps/home/lib/connect/connection-state";
+import { replacementCopy } from "../src/apps/home/lib/connect/copy";
 import { openBookmarks } from "../src/apps/home/lib/connect/open-bookmarks";
 import { setPendingFile, takePendingFile } from "../src/apps/home/lib/connect/pending-file";
 import { importSavedLinks } from "../src/apps/home/lib/connect/saved-links";
@@ -260,5 +266,45 @@ describe("what counts as connected", () => {
     );
     expect(mixed.resourceUrls).toEqual(["https://pod.example/mine"]);
     expect(isConnected(mixed)).toBe(true);
+  });
+});
+
+describe("the question before stored items are replaced", () => {
+  const loss = { url: "https://pod.example/a.ttl", category: "media", stored: 9, incoming: 2 };
+  const day = (value: string) => new Date(`${value}T12:00:00Z`);
+  it("says how many would go, some of them by name, and from when", () => {
+    expect(
+      replacementCopy(
+        {
+          ...loss,
+          items: 1204,
+          names: ["One", "Two", "Three"],
+          from: day("2020-01-02"),
+          to: day("2026-03-04"),
+        },
+        "Netflix",
+      ),
+    ).toEqual({
+      heading: "Keep what you already have from Netflix?",
+      details: [
+        "Your pod has 1,204 items from Netflix that aren't in what you're adding now: “One”, “Two”, “Three” and 1,201 more.",
+        "They have dates from 2 January 2020 to 4 March 2026.",
+        "If you remove them, you can't get them back here.",
+      ],
+      keep: "Keep them",
+      remove: "Remove 1,204 items",
+    });
+  });
+  it("reads well for one item, one day and no names", () => {
+    const details = (more: Partial<ReplacementLoss>) =>
+      replacementCopy({ ...loss, items: 1, names: [], ...more }, "Steam").details;
+    const [from, to] = [day("2026-01-02"), day("2026-01-03")];
+    expect(details({})).toEqual([
+      "Your pod has 1 item from Steam that isn't in what you're adding now.",
+      "If you remove it, you can't get it back here.",
+    ]);
+    expect(details({ from, to: from })[1]).toBe("It is from 2 January 2026.");
+    expect(details({ from, to })[1]).toBe("It has dates from 2 January 2026 to 3 January 2026.");
+    expect(details({ items: 2, from, to: from })[1]).toBe("They are from 2 January 2026.");
   });
 });

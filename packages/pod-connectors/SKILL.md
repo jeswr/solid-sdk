@@ -487,5 +487,8 @@ properties and records attachment names only; never open or resolve an export pa
 one document per independently exported unit (Letterboxd `media/letterboxd/<kind>.ttl`,
 Telegram `social/telegram/<chat key>.ttl`, StoryGraph and Open Library one each): a
 partial export must replace only what it covers, never earlier imports.
+A host that serves people sets `onReplace` and `isUntouchedSample` on every real run and `refuseRealData: true` on
+every demo run (README, "A second file, and sample data"): without them a run can drop stored records unasked.
+
 Before adding a file adapter, read [references/file-adapters.md](references/file-adapters.md)
 (detection, export guide, sample, and wrong-file and sample-data rules).

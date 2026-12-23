@@ -60,8 +60,7 @@ export function replacementCopy(loss: ReplacementLoss, service: string) {
     ...loss.names.map((name) => `“${name}”`),
     ...(rest > 0 ? [`${rest.toLocaleString("en-GB")} more`] : []),
   ];
-  const from = loss.from && lossDay.format(loss.from);
-  const to = loss.to && lossDay.format(loss.to);
+  const [from, to] = [loss.from, loss.to].map((date) => date && lossDay.format(date));
   return {
     heading: `Keep what you already have from ${service}?`,
     details: [
@@ -75,8 +74,9 @@ export function replacementCopy(loss: ReplacementLoss, service: string) {
               : `${one ? "It has" : "They have"} dates from ${from} to ${to}.`,
           ]
         : []),
-      "If you remove them, you can't get them back here.",
+      `If you remove ${one ? "it, you can't get it" : "them, you can't get them"} back here.`,
     ],
+    keep: one ? "Keep it" : "Keep them",
     remove: `Remove ${items}`,
   };
 }

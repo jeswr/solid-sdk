@@ -209,8 +209,18 @@ import, sent only to `api.github.com`, and never stored. `NEXT_PUBLIC_SHOW_COMIN
 lists services awaiting approval. Levoit (VeSync) runs from the command line only: see "Connect
 your Levoit purifiers" in the pod-connectors README.
 
-Sample data is added only on request, needs a tick in a real account, and is removed from
-the service's page.
+Nothing on these pages removes or replaces a person's data without a question that says what
+would go. A file that would drop stored items asks first (`replace-question.tsx`). Sample data is
+added only on request, needs a tick in a real account, is not offered beside real data, and is
+refused when the pod holds any. Its files are recorded with their versions, so one that has been
+edited since is removed only after a second question.
+
+A bank statement shows its first rows as they will be saved. For a bank we do not know, dates and
+amounts are read by the whole column, and the person is asked when two readings fit
+(`lib/connect/statement.ts`). Rows are matched with Money by the bank's own id, else by date,
+amount and description, and never with other rows of the same file
+(`lib/connect/statement-matching.ts`). A statement already in one account can be added to another.
+Every file of a service in a ZIP is added, and files that are left out are named.
 
 ## Home cards
 

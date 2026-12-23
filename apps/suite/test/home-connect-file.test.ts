@@ -540,7 +540,7 @@ describe("a second file", () => {
   }
   it("is added beside what the first one brought", async () => {
     const host = await twice();
-    await click(button(host, "Keep them"));
+    await click(button(host, "Keep it"));
     await headingBecomes(host, /^Added/);
     const text = await stored();
     for (const film of ["Paper Lanterns", "Harbour", "Orchard"]) expect(text).toContain(film);

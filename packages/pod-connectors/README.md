@@ -2103,6 +2103,34 @@ activity files in the ZIP. Reddit's files hold links, not post text, so a title 
 Netflix, Goodreads, Amazon, Uber and ChatGPT write nothing when a file has no record they can
 read: the runner reports "No importable records" and the previous import stays as it was.
 
+## A second file, and sample data
+
+Goodreads, StoryGraph, Netflix, Amazon, Uber, ChatGPT, Steam, Telegram, WhatsApp, Apple Health,
+Garmin, Pocket and Letterboxd (except its watchlist) add a later file to what is stored: records
+have stable identities, so an overlapping file changes nothing twice. WhatsApp names no chat in
+the text, so its file name decides which chat a file belongs to. A Strava activity whose type
+changed moves to the other document.
+
+Everything else that a run would drop is the person's to decide. `runImport` and `runFileImport`
+take three options, and a host that serves people should set all of them:
+
+- `onReplace(loss)` is asked before a document is written without records it holds. `loss` has the
+  number of records, a few names and their date range. `"keep"` adds the new copy beside them and
+  settles the rest of the run; `"replace"` drops them from that document; a rejection stops the
+  run before the write. While it is set, the run never deletes a document that holds data.
+- `isUntouchedSample(url, etag)` says that a stored document is exactly what the host's own demo
+  run wrote, so that a real import starts from an empty document instead of mixing with examples.
+- `refuseRealData: true`, for demo runs: a rehearsal checks every document that the run would
+  touch, and one that holds anything but sample data throws `SampleRefusedError` before the first
+  write. **Without it a demo run overwrites real records like any other run.**
+
+`PodWriter.onWriteAccepted(url, doc, etag?)` reports the version of each write. Many pods give no
+ETag for a write; read the document straight afterwards to learn it.
+
+`createGithubAdapter(limits, { accessKey: true })` is for a pasted access key. GitHub answers 404
+both for a deleted repository and for one the key may not see, so this mode never removes a
+repository, and it refuses a key of another account than the stored one.
+
 ## Recognising a dropped file
 
 `detectExport(file, signal?)` says which adapter reads a file. It looks at content, never at
@@ -2112,13 +2140,20 @@ The result is one of:
 
 | `kind` | Meaning |
 |---|---|
-| `recognised` | `match` has the `adapterId`, and the ZIP `member` or bank `csvFormat` when there is one |
+| `recognised` | `match` has the `adapterId`, and more about a ZIP, a guess or a bank layout (below) |
 | `choose` | a ZIP holds files for several services: `matches` |
 | `elsewhere` | another app reads it (`contacts`, `calendar`, `mail`, `bookmarks`, `photos`) |
 | `unknown` | with a `reason`, such as `empty`, `archive-locked` or `spreadsheet` |
 
 When a match names a `member`, pass `openArchiveMember(file, member)` to the adapter instead of
-the ZIP. HSBC UK statements have no header line; their three columns are recognised and reported
+the ZIP. `members` lists every file of that service when there are several: add them all, or name
+the ones left out. `unsure` names files with the same plain columns that nothing ties to the
+service, and `unchecked` counts readable files beyond the 24 that were looked at.
+
+`guess` means that only the columns fit, and another list could have them: a title and a date
+(Netflix), an id and a permalink (Reddit's saved, hidden and voted posts), or one `subreddit`
+column. Ask the person before importing. The service's own file name settles a guess, but never
+identifies a file by itself. HSBC UK statements have no header line; their three columns are recognised and reported
 as `csvFormat: "hsbc-uk"`, which the bank reader needs. A new file adapter needs a shape in `src/detect/`, a guide
 and a sample in `test/export-samples.ts`; tests fail without them.
 
@@ -2126,13 +2161,26 @@ and a sample in `test/export-samples.ts`; tests fail without them.
 `chooseFile`, `note` and a `source` graded `official`, `general` or `community`.
 Services move their menus: recheck a guide against its source before editing it.
 
-`removeSampleData(writer, urls, signal?)` deletes demo imports and returns `{ removed, kept }`.
-It only touches documents in the connector's own folder whose every subject is attributed solely
-to `DEMO_CONNECTOR`, and deletes with `If-Match`. Anything edited, shared with real data or
-without a strong ETag is kept.
+`removeSampleData(writer, documents, signal?)` deletes demo imports and returns
+`{ removed, kept, changed }`. `documents` are `{ url, etag }` as the demo run left them. It only
+touches documents in the connector's own folder whose every subject is attributed solely to
+`DEMO_CONNECTOR`, and deletes with `If-Match`. Anything shared with real data or without a strong
+ETag is `kept`. A sample in another version than the recorded one is `changed`: somebody may have
+edited it, so ask, then pass `changed` back to delete exactly that version.
 
 `parseBankCsv(text, limit, options, onSkip)` reports each row it leaves out, for hosts that put
-statements in their own ledger. `pocketLinks(file, hooks)` yields Pocket's links likewise.
+statements in their own ledger; `day` is the bank's own calendar day. `pocketLinks(file, hooks)`
+yields Pocket's links likewise.
+
+`readPlainCsv(text, answers?)` from `./bank-statements/plain-csv` reads any other bank's CSV for a
+host that shows the rows before saving them. It finds the header below a preamble, accepts `,`,
+`;`, tab and `|`, and column names in seven languages. The date order and the decimal mark are
+decided once from the whole column. A column that fits both readings comes back in `questions` with
+examples and no `rows`; pass the person's choice in `answers`. A column that holds both throws
+`PlainCsvError`. DR/CR, brackets, trailing signs and a debit/credit column set the sign, `flip`
+turns every sign round, and impossible dates are skipped and counted. `isKnownBankCsv(text)` from
+`./bank-statements/csv` tells which reader a file needs. The `bank-statements` file adapter keeps
+its lenient reader, because its record ids depend on it.
 
 ## Recording fixtures
 

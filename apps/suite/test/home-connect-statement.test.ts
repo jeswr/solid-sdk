@@ -15,7 +15,7 @@ import { alreadyStored } from "../src/apps/home/lib/connect/statement-matching";
 import { createAccount, listAccounts } from "../src/apps/money/lib/data/accounts";
 import { saveCategories } from "../src/apps/money/lib/data/categories";
 import { commitImport, previewImport } from "../src/apps/money/lib/data/import";
-import { allTransactions } from "../src/apps/money/lib/data/ledger";
+import { addTransaction, allTransactions } from "../src/apps/money/lib/data/ledger";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 
 // Synthetic statements in the banks' own layouts.
@@ -499,6 +499,26 @@ describe("transactions Money already has", () => {
       [1, 1],
       [1, 2],
       [0, 1],
+    ]);
+  });
+
+  it("include ones that the person typed in", async () => {
+    const { counts } = await adding(generic("2026-03-01,Rent,-500"), {
+      text: ids("2026-03-04,Coffee,-2.50,a", "2026-03-04,Coffee,-2.50,b"),
+      before: async (money) => {
+        const [account] = await statementAccounts(money, TODAY);
+        await addTransaction(money, "typed", {
+          account: account?.id as string,
+          postingTime: "2026-03-04",
+          amount: "-2.50",
+          currency: "GBP",
+          description: "coffee",
+        });
+      },
+    });
+    expect(counts).toEqual([
+      [1, 0],
+      [1, 1],
     ]);
   });
 
