@@ -329,6 +329,8 @@ jobs:
             export SUITE_E2E=1 NEXT_PUBLIC_DEV_FIXTURES=1 NEXT_PUBLIC_SUITE_MCP_URL=https://mcp.example/mcp
             # Next type checks the suite here, which needs more than Node's default 4 GB.
             NODE_OPTIONS=--max-old-space-size=6144 pnpm exec next build --webpack
+            # The script policy that production pages carry; every spec runs under it.
+            node scripts/web-csp.mjs
             node_modules/.bin/next start --hostname 127.0.0.1 -p 3210 &
             server=$!
             trap 'kill "$server" 2>/dev/null || true' EXIT

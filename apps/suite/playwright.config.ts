@@ -52,7 +52,7 @@ export default defineConfig({
   ),
   webServer: {
     // A production build is deterministic (no on-demand dev compiles timing out tests).
-    command: `next build --webpack && next start --hostname 127.0.0.1 -p ${port}`,
+    command: `next build --webpack && node scripts/web-csp.mjs && next start --hostname 127.0.0.1 -p ${port}`,
     // SUITE_E2E=1 lets the server honour a SUITE_TEST_CAPS passed to this run (shell/lib/env.ts).
     env: {
       NEXT_PUBLIC_DEV_FIXTURES: "1",

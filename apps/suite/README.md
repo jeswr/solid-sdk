@@ -58,6 +58,22 @@ A page fails its test on an uncaught error, or when its owner's own pod answers 
 `SUITE_E2E_CHROMIUM` names another Chromium. Run them with `--trace off`: a trace would hold the
 throwaway accounts' sign-in.
 
+## Security headers
+
+The web build sends `WEB_HEADERS` (`next.config.ts`) with every page: no framing, no plugins, no
+foreign `<base>`, no type sniffing, and only the Suite's origin as referrer. There is no
+Cross-Origin-Opener-Policy, because the sign-in and connector popups report back through
+`window.opener`. The native build puts its own policy in each page (`scripts/csp-hashes.mjs`).
+
+After `next build`, `scripts/web-csp.mjs` gives every prerendered page a `script-src` with the
+hashes of that page's inline scripts, so nothing else runs there, documents opened from its blob:
+URLs included. Pages with an item in their address (`/docs/d/[ref]`) are rendered on first
+request, after that step: opened directly they have the headers only. A nonce would cover them,
+but it needs middleware, which the native export forbids, and would stop them being cached.
+
+File bytes become blob: URLs only through `@jeswr/suite-ui/blob-url`;
+`test/blob-url-lint.test.ts` enforces it.
+
 ## Spotify connection
 
 Spotify Connect offers streaming-history ZIP/JSON import without a Spotify Web API app,
