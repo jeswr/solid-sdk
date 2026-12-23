@@ -130,6 +130,8 @@ test("statements from a bank we don't know are checked with the person, then add
   await expect(dates).toBeVisible();
   await page.getByRole("button", { name: "Add transactions" }).click();
   await expect(dates.getByRole("alert")).toHaveText("Choose which dates are right.");
+  await expect(dates.getByRole("radio").first()).toBeFocused();
+  await expect(dates.getByRole("alert")).toBeInViewport();
   await accessible(page);
   await dates.getByLabel("03/02/2026 is 3 February 2026").check();
   await expect(page.getByRole("row", { name: "3 February 2026 Rent −£1,050.00" })).toBeVisible();

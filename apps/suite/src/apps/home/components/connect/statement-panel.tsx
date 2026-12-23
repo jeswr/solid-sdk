@@ -4,6 +4,7 @@
 import { detectExport, type ExportMatch } from "@jeswr/pod-connectors";
 import type { BankCsvFormat } from "@jeswr/pod-connectors/adapters/bank-statements";
 import { type Ref, useEffect, useId, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import type { PodSession } from "../../../../lib/session/pod-session";
 import { connectorErrorCopy, listCopy } from "../../lib/connect/copy";
 import type {
@@ -119,6 +120,12 @@ const placeParts = (lib: StatementLib, session: PodSession, files: readonly Read
       ),
     ),
   );
+
+/** The first thing to put right can be far above the button, so take the person to it. */
+function focusFirstProblem(form: HTMLFormElement) {
+  const problem = [...form.querySelectorAll(".hm-connect-problem")].find((one) => one.textContent);
+  problem?.closest("fieldset")?.querySelector<HTMLElement>("input, select")?.focus();
+}
 
 /** Shows what is in a download of bank statements and asks which Money accounts it belongs to. */
 export function StatementPanel({
@@ -303,9 +310,10 @@ export function StatementPanel({
       noValidate
       onSubmit={(event) => {
         event.preventDefault();
-        setShown(true);
-        if (disabled || unanswered || !placed.length || placed.some(problemWith)) return;
-        onAdd(placed.map(targetFor), skipped);
+        flushSync(() => setShown(true));
+        if (disabled) return;
+        if (unanswered || placed.some(problemWith)) return focusFirstProblem(event.currentTarget);
+        if (placed.length) onAdd(placed.map(targetFor), skipped);
       }}
     >
       {title}

@@ -730,6 +730,8 @@ describe("a statement from a bank we don't know", () => {
     expect(host.querySelector('[role="alert"]')?.textContent).toBe("Choose which dates are right.");
     expect(await allTransactions(session)).toHaveLength(before);
     const [dayFirst, monthFirst] = host.querySelectorAll<HTMLInputElement>('input[type="radio"]');
+    // The question can be far above the button on a phone.
+    expect(document.activeElement).toBe(dayFirst);
     expect(dayFirst?.parentElement?.textContent).toBe(
       "03/04/2026 is 3 April 2026 and 05/04/2026 is 5 April 2026",
     );

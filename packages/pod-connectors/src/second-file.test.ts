@@ -251,6 +251,17 @@ describe("Letterboxd", () => {
     ).toEqual(["Night Ferry", "Paper Lanterns"]);
   });
 
+  it("knows its earlier reviews beside a node of someone else's", async () => {
+    const pod = await createStorageMemoryPod();
+    await add("letterboxd", pod, Reviews, "reviews.csv");
+    const { url } = document(pod, "letterboxd", "media/letterboxd/reviews.ttl");
+    const body = `${pod.get(url)}\n[] <https://schema.org/name> "Mine" .\n`;
+    await pod.fetch(url, { method: "PUT", headers: { "content-type": "text/turtle" }, body });
+    await add("letterboxd", pod, Reviews, "reviews.csv");
+    expect(viewings(pod, "reviews")).toHaveLength(2);
+    expect(pod.get(url)).toContain('"Mine"');
+  });
+
   it("asks before a new watchlist drops films from the old one", async () => {
     const pod = await createStorageMemoryPod();
     await add("letterboxd", pod, Watchlist, "watchlist.csv");
