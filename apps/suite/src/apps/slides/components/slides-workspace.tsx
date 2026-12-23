@@ -611,7 +611,7 @@ export function SlidesWorkspace() {
               : pending
                 ? "Saving presentation…"
                 : "All changes saved"}
-          {(error || (pending && connection === "online")) && (
+          {(error || (pending > 0 && connection === "online")) && (
             <Button
               size="sm"
               variant="ghost"

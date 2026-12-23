@@ -21,7 +21,6 @@ import {
   type ShellPreferences,
 } from "@jeswr/suite-ui/shell";
 import { OfflinePill } from "@jeswr/suite-ui/sync";
-import { useRouter } from "next/navigation";
 import { type ReactNode, Suspense, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { followsDrawerLink } from "@/components/interim-shell/suite-frame";
 import { useRoutePathname } from "@/lib/route-params";
@@ -40,7 +39,7 @@ import { useShellSearchSource } from "./search/search-context";
 import { useAccounts } from "./session/accounts-provider";
 import { SessionGuard } from "./session/session-guard";
 import { useOptionalPreferences } from "./settings/preferences";
-import { ShellLink } from "./shell-link";
+import { ShellLink, useShellNavigate } from "./shell-link";
 import { GlobalShortcuts } from "./shortcuts/global-shortcuts";
 import { ShortcutsProvider, useShortcutSettings } from "./shortcuts/provider";
 import { useRecentTitle } from "./sync/offline-provider";
@@ -131,7 +130,7 @@ function Frame({
   const t = useT();
   // The registry compares slash-free routes; the native export adds a trailing slash.
   const pathname = useRoutePathname();
-  const router = useRouter();
+  const navigate = useShellNavigate();
   const shellSource = useShellSearchSource();
   const sync = useSyncSnapshot();
   const [syncOpen, setSyncOpen] = useState(false);
@@ -217,7 +216,7 @@ function Frame({
       ...item,
       name: t(`apps.${item.slug}`),
     })),
-    (href) => router.push(href),
+    (href) => navigate(href),
   );
   return (
     <NavigationLinkProvider value={ShellLink}>
@@ -280,9 +279,9 @@ function Frame({
                 <GlobalSearch
                   source={searchSource ?? shellSource}
                   scope={{ app: slug, label: app.name }}
-                  onOpen={(result) => router.push(result.href)}
+                  onOpen={(result) => navigate(result.href)}
                   onSeeAll={(query, scope) =>
-                    router.push(
+                    navigate(
                       `/search?q=${encodeURIComponent(query)}${scope ? `&scope=${scope}` : ""}`,
                     )
                   }

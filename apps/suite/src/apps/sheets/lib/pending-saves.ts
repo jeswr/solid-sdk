@@ -100,7 +100,8 @@ export function createPendingSaves() {
     return {
       /** Reopened through a new session: the old one ends with the page that owned it. */
       bind(next: WorkbookService) {
-        if (next === service) return;
+        // Another account never sends this one's edits: they stay with the account that made them.
+        if (next === service || next.webId !== service.webId) return;
         service = next;
         if (queue.status === "error" && !opened.readOnly) void queue.retry().then(releaseIdle);
       },

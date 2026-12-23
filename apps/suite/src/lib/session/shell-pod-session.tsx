@@ -116,9 +116,12 @@ export function ShellPodSessionProvider({
       // The rendered state can lag a switch or sign-out that React has not committed yet, while
       // AccountsProvider.fetch picks credentials from live state: check the live account too.
       latest.current.isActiveAccount(account.id, accounts.sessionVersion);
-    // Decided when a request starts: a slow answer is not dropped for outlasting the grace.
+    // Decided when a request starts: an answer still in flight when the app closes, or slower
+    // than the grace, is not dropped after the pod already accepted the request.
     const maySend = (init?: RequestInit) =>
-      init?.keepalive === true || Date.now() - closedAt.current < CLOSING_GRACE_MS;
+      mounted.current ||
+      init?.keepalive === true ||
+      Date.now() - closedAt.current < CLOSING_GRACE_MS;
     const sendAsAccount = accountFetch(latest, account);
     const authenticatedFetch: typeof globalThis.fetch = async (input, init) => {
       const sending = maySend(init);

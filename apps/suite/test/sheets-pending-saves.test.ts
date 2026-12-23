@@ -74,6 +74,22 @@ describe("pending workbook saves", () => {
     expect((await h.service.open(book.container)).snapshot).toEqual(changed);
   });
 
+  it("never saves one account's pending edit through another account's session", async () => {
+    const { h, book, registry, entry } = await setup();
+    const detach = entry.subscribe(() => {});
+    const ended = vi.spyOn(h.service, "save").mockRejectedValue(new Error("Sign in to continue"));
+    entry.schedule(() => snapshot("Alice's\nedit"));
+    detach();
+    await entry.flush();
+    ended.mockClear();
+    const save = vi.fn(h.service.save.bind(h.service));
+    registry.acquire({ ...h.service, webId: "https://bob.example/profile#me", save }, book);
+    await vi.advanceTimersByTimeAsync(0);
+    await entry.retry();
+    expect(save).not.toHaveBeenCalled();
+    expect(entry.dirty).toBe(true);
+  });
+
   it("keeps the latest edit and version when an in-flight save finishes after detachment", async () => {
     const { h, book, registry, entry } = await setup();
     let finish = () => {};

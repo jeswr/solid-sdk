@@ -86,8 +86,10 @@ export function SlidesProvider({
     });
     return () => {
       active = false;
-      store?.dispose();
-      drafts?.dispose();
+      // The draft lock is held until the last save settles, so a reopened Slides cannot adopt a
+      // draft that is still being saved and create its presentation twice.
+      if (store) void store.dispose().finally(() => drafts?.dispose());
+      else drafts?.dispose();
     };
   }, [session, attempt]);
   useEffect(() => {

@@ -329,6 +329,7 @@ function TasksChrome({ children }: { children: ReactNode }) {
   );
 }
 function SessionGate({ children }: { children: ReactNode }) {
+  const pathname = useRoutePathname();
   const state = usePodSessionState();
   if (state.status === "loading")
     return (
@@ -351,6 +352,9 @@ function SessionGate({ children }: { children: ReactNode }) {
         <ErrorState error="unknown" actions={{ retry: () => location.reload() }} />
       </div>
     );
+  // `/tasks` only redirects. Offline, the sidebar's failed prefetch of the target would stall it.
+  // Checked once the session is open, so the server sends a page that can be cached, not a 307.
+  if (pathname === "/tasks") return children;
   return (
     <TasksProvider key={state.session.webId} session={state.session}>
       <ViewSearchProvider>
@@ -360,8 +364,6 @@ function SessionGate({ children }: { children: ReactNode }) {
   );
 }
 export function TasksApp({ children }: { children: ReactNode }) {
-  // `/tasks` only redirects. Offline, the sidebar's failed prefetch of the target would stall it.
-  if (useRoutePathname() === "/tasks") return children;
   return (
     <AppSessionGuard>
       <PodSessionProvider>

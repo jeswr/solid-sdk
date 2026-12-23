@@ -2,7 +2,8 @@
 "use client";
 import type { NavigationLinkProps } from "@jeswr/suite-ui";
 import Link from "next/link";
-import type { ComponentProps } from "react";
+import { useRouter } from "next/navigation";
+import { type ComponentProps, useCallback } from "react";
 import { leavingNeedsWarning } from "./lib/leave-warning";
 
 /** The shell's own links: client navigation, unless leaving has to show the browser's warning. */
@@ -18,5 +19,17 @@ export function ShellLink({ href, ...props }: NavigationLinkProps) {
         window.location.assign(href);
       }}
     />
+  );
+}
+
+/** The same rule for the shell's search results, shortcuts and "New" actions. */
+export function useShellNavigate() {
+  const router = useRouter();
+  return useCallback(
+    (href: string) => {
+      if (leavingNeedsWarning()) window.location.assign(href);
+      else router.push(href);
+    },
+    [router],
   );
 }

@@ -213,3 +213,60 @@ it("refuses a closed app's requests as soon as its account signs out, inside the
   expect(send).not.toHaveBeenCalled();
   signedOut.resolve();
 });
+
+it("accepts the answer to a request that was in flight when the app closed", async () => {
+  localStorage.clear();
+  localStorage.setItem(
+    "suite.accounts.v1",
+    JSON.stringify({ activeId: alice.id, accounts: [alice, bob] }),
+  );
+  const answers: PromiseWithResolvers<Response>[] = [];
+  const backend: SessionBackend = {
+    kind: "solid",
+    restore: async () => alice,
+    restoreAll: async () => [alice, bob],
+    signIn: async () => alice,
+    signOut: async () => {},
+    onExpired: () => () => {},
+    fetchFor: () => () => {
+      const answer = Promise.withResolvers<Response>();
+      answers.push(answer);
+      return answer.promise;
+    },
+  };
+  let accounts!: ReturnType<typeof useAccounts>;
+  let session: PodSession | undefined;
+  function Probe() {
+    const state = usePodSessionState();
+    session = state.status === "ready" ? state.session : undefined;
+    return null;
+  }
+  function Bridge({ app }: { app: boolean }) {
+    accounts = useAccounts();
+    return app ? (
+      <ShellPodSessionProvider accounts={accounts}>
+        <Probe />
+      </ShellPodSessionProvider>
+    ) : null;
+  }
+  const tree = (app: boolean) => (
+    <AccountsProvider backends={[backend]}>
+      <Bridge app={app} />
+    </AccountsProvider>
+  );
+  const view = await mount(tree(true));
+  const open = session;
+  if (!open) throw new Error("Alice's session did not open");
+  const send = () => open.fetch(`${alice.storageUrl}x`, { method: "PUT", body: "x" });
+  const saved = send();
+  const crossing = send();
+  await vi.waitFor(() => expect(answers).toHaveLength(2));
+  await view.render(tree(false));
+  answers[0]?.resolve(new Response("saved"));
+  expect(await (await saved).text()).toBe("saved");
+  // An answer that lands after a switch is still refused.
+  const refused = expect(crossing).rejects.toThrow("Sign in to continue");
+  await act(() => accounts.switchTo(bob.id));
+  answers[1]?.resolve(new Response("saved"));
+  await refused;
+});

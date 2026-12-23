@@ -13,6 +13,7 @@ import {
   type MarkdownRendererHelpers,
   type MarkdownToken,
 } from "@tiptap/react";
+import { Marked, type marked } from "marked";
 import sanitizeHtml from "sanitize-html";
 import { baseExtensions } from "../../editor/extensions";
 import { protectiveLinkRel } from "../../editor/link-rel";
@@ -1124,7 +1125,9 @@ const inlineHtml = Extension.create({
     );
   },
 });
+// Docs' tokenizers stay in Docs' own parser: marked's shared one also serves Slides and publishing.
 const markdown = new MarkdownManager({
+  marked: new Marked() as unknown as typeof marked,
   extensions: [
     ...extensions,
     Extension.create({

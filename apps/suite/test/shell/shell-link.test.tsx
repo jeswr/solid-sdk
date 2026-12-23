@@ -19,8 +19,11 @@ vi.mock("next/link", () => ({
   },
 }));
 
+const router = vi.hoisted(() => ({ push: vi.fn() }));
+vi.mock("next/navigation", () => ({ useRouter: () => router }));
+
 import { leavingNeedsWarning, warnBeforeLeaving } from "../../src/shell/lib/leave-warning";
-import { ShellLink } from "../../src/shell/shell-link";
+import { ShellLink, useShellNavigate } from "../../src/shell/shell-link";
 
 afterEach(() => {
   cleanup();
@@ -55,4 +58,22 @@ it("uses a page load, which warns, only while leaving would lose work", () => {
   release();
   expect(leavingNeedsWarning()).toBe(false);
   expect(navigate()).toBe(0);
+});
+
+it("applies the same rule to search results, shortcuts and New actions", () => {
+  const assign = vi.fn();
+  vi.stubGlobal("location", { ...window.location, assign });
+  let navigate!: (href: string) => void;
+  function Probe() {
+    navigate = useShellNavigate();
+    return null;
+  }
+  render(<Probe />);
+  navigate("/notes");
+  expect(router.push).toHaveBeenCalledExactlyOnceWith("/notes");
+  const release = warnBeforeLeaving();
+  navigate("/tasks");
+  expect(assign).toHaveBeenCalledExactlyOnceWith("/tasks");
+  expect(router.push).toHaveBeenCalledOnce();
+  release();
 });
