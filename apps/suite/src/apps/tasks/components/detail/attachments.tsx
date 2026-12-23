@@ -1,11 +1,12 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 "use client";
-import { Button, IconButton, Input } from "@jeswr/suite-ui";
+import { Button, IconButton, Input, toast } from "@jeswr/suite-ui";
 import { Plus, X } from "lucide-react";
 import { useId, useRef, useState } from "react";
 import { requireHttp } from "../../lib/model/rdf";
 import type { StoredTask } from "../../lib/model/store";
 import { attachmentViews } from "../../lib/views/attachments";
+import { UNDO_WINDOW } from "../../state/delayed-delete";
 import { useTasks } from "../../state/tasks-context";
 
 export function TaskAttachments({ stored }: { stored: StoredTask }) {
@@ -47,9 +48,25 @@ export function TaskAttachments({ stored }: { stored: StoredTask }) {
                 variant="ghost"
                 disabled={!stored.etag}
                 onClick={() => {
-                  void tasks.updateTask(stored, (task) => {
-                    task.attachments = task.attachments.filter((value) => value !== url);
-                  });
+                  void tasks
+                    .updateTask(stored, (task) => {
+                      task.attachments = task.attachments.filter((value) => value !== url);
+                    })
+                    .then((saved) => {
+                      if (!saved) return;
+                      toast.success(`Removed '${link.name}'`, {
+                        duration: UNDO_WINDOW,
+                        action: {
+                          label: "Undo",
+                          onClick: () => {
+                            void tasks.updateTask(saved, (task) => {
+                              if (!task.attachments.includes(url))
+                                task.attachments = [...task.attachments, url];
+                            });
+                          },
+                        },
+                      });
+                    });
                   requestAnimationFrame(() => (input.current ?? trigger.current)?.focus());
                 }}
               >

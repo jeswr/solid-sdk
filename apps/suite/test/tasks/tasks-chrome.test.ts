@@ -2,7 +2,7 @@
 import type { ReactNode } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
 import type { TasksCache } from "../../src/apps/tasks/state/tasks-cache";
-import { h, mount } from "../drive-ui-dom";
+import { act, h, key, mount } from "../drive-ui-dom";
 import { webId } from "./pod";
 import { frameCache } from "./tasks-frame-fixtures";
 
@@ -28,7 +28,7 @@ vi.mock("@/components/interim-shell/suite-frame", () => ({
 vi.mock("../../src/apps/tasks/components/sidebar", () => ({ TasksSidebar: () => null }));
 vi.mock("../../src/apps/tasks/state/tasks-context", () => ({
   TasksProvider: ({ children }: { children: ReactNode }) => children,
-  useTasks: () => ({ ...cache.getSnapshot(), cache }),
+  useTasks: () => ({ ...cache.getSnapshot(), cache, webId, inboxUrl: cache.inboxUrl }),
 }));
 vi.mock("@jeswr/suite-ui", async (original) => ({
   ...(await original<Record<string, unknown>>()),
@@ -40,6 +40,14 @@ import { ViewToolsSlot } from "../../src/apps/tasks/components/view-tools";
 
 beforeEach(async () => {
   vi.stubGlobal("matchMedia", window.matchMedia);
+  for (const name of [
+    "HTMLFormElement",
+    "HTMLSelectElement",
+    "HTMLTextAreaElement",
+    "DocumentFragment",
+    "FormData",
+  ] as const)
+    vi.stubGlobal(name, window[name]);
   search = "";
   replace.mockClear();
   localStorage.clear();
@@ -81,4 +89,19 @@ it("opens the composer for the launcher's New task and drops the request (sst-23
   } finally {
     removeEventListener("tasks:quick-add", opened);
   }
+});
+
+// The phone drawer closes when its "Add task" is pressed, so the button that opened the composer
+// is no longer there to take focus back.
+it("moves focus to the add button when what opened the composer has gone", async () => {
+  pathname = "/tasks/inbox";
+  await mount(h(TasksApp, null, "View content"));
+  const opener = document.body.appendChild(document.createElement("button"));
+  opener.focus();
+  await act(() => window.dispatchEvent(new Event("tasks:quick-add")));
+  opener.remove();
+  const title = document.querySelector<HTMLElement>('[role="dialog"] textarea');
+  if (!title) throw new Error("Missing composer");
+  await key(title, "Escape");
+  await act(() => vi.waitFor(() => expect(document.activeElement?.className).toContain("tsk-fab")));
 });

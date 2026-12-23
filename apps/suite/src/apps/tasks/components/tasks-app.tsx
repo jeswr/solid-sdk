@@ -303,7 +303,17 @@ function TasksChrome({ children }: { children: ReactNode }) {
             labels={viewLabel ? [viewLabel] : undefined}
             onClose={() => {
               setQuickAdd(false);
-              requestAnimationFrame(() => restoreFocus.current?.focus());
+              requestAnimationFrame(() => {
+                // What opened it may have gone, as the phone's drawer has.
+                for (const target of [
+                  restoreFocus.current,
+                  document.querySelector<HTMLElement>(".tsk-fab"),
+                  document.getElementById("main-content"),
+                ]) {
+                  target?.focus();
+                  if (target && document.activeElement === target) break;
+                }
+              });
             }}
           />
         )}

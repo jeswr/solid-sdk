@@ -249,10 +249,10 @@ test("sidebar and shell create keep the current view; a small paste saves withou
   const input = page.getByPlaceholder(placeholder);
   await expect(input).toBeFocused();
   await expect(page).toHaveURL("/tasks/completed");
+  // On a phone the drawer closes as the composer opens.
+  if ((page.viewportSize()?.width ?? 1280) < 1024) await expect(nav).toBeHidden();
   await input.press("Escape");
-  // On a phone the composer opened over the drawer, which is still there.
-  if ((page.viewportSize()?.width ?? 1280) < 1024)
-    await page.getByRole("button", { name: "Close tasks navigation", exact: true }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
   await page.keyboard.press("c");
   await expect(input).toBeFocused();
   await input.fill("Manual labels");

@@ -333,9 +333,6 @@ test("scenario 9: Shift+↓ selects three, bulk P1, bulk Delete with one Undo", 
 
   await selectThree();
   await bulkAction(page, "Delete");
-  const confirm = page.getByRole("alertdialog");
-  await expect(confirm).toContainText("Delete 3 tasks? This can't be undone.");
-  await confirm.getByRole("button", { name: "Delete", exact: true }).click();
   for (const title of ["Alpha", "Bravo", "Charlie"]) await expect(rowFor(page, title)).toBeHidden();
   await expect(rowFor(page, "Delta")).toBeVisible();
   // Nothing is removed from the Pod until the single Undo window closes.

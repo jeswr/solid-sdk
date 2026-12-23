@@ -142,6 +142,26 @@ async function setup(attachments: string[] = []) {
 }
 
 describe("attachment detail and row", () => {
+  it("removes a link at once and puts it back on Undo", async () => {
+    const { toast } = await import("@jeswr/suite-ui");
+    const link = "https://example.org/brief.pdf";
+    await setup([link]);
+    const attachments = () =>
+      Object.values(cache.getSnapshot().tasks)[0]?.items[0]?.task.attachments;
+    await click(button("Remove attachment brief.pdf"));
+    await settle();
+    expect(attachments()).toEqual([]);
+    const [message, options] = vi.mocked(toast.success).mock.calls.at(-1) as unknown as [
+      string,
+      { action: { onClick: () => void } },
+    ];
+    expect(message).toBe("Removed 'brief.pdf'");
+    for (let press = 0; press < 2; press++) {
+      await act(() => options.action.onClick());
+      await settle();
+      expect(attachments()).toEqual([link]);
+    }
+  });
   it("renders decoded names, full URLs, safe new-tab links and a paperclip count", async () => {
     const podLink = `${storage}drive/Project%20brief.pdf`;
     const external = "https://example.org/%E2%9C%93.txt?download=1#part";

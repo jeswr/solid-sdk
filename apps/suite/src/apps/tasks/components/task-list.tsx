@@ -18,6 +18,7 @@ import type { Category } from "../lib/model/tracker";
 import type { ProjectGroups, Row } from "../lib/views/project-groups";
 import { expandedRows } from "../lib/views/tree";
 import { focusAddTask } from "../state/add-focus";
+import { deleteSection } from "../state/delete-with-undo";
 import { TaskListFocus, useTaskListFocus } from "../state/list-focus";
 import { useNearRows } from "../state/near-rows";
 import { useTasksPreferences } from "../state/preferences";
@@ -178,10 +179,10 @@ export function SectionHeader({
           </DropdownMenuItem>
           <DropdownMenuItem
             onSelect={() => {
-              void tasks.deleteSection(project, section.id);
+              void deleteSection(project, section, tasks);
             }}
           >
-            Delete section
+            Delete
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>

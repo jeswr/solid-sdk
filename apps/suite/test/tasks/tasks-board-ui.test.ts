@@ -531,15 +531,14 @@ describe("keyboard reorder and multi-select", () => {
     expect(host.querySelector(".tsk-bulk")).toBeNull();
   });
 
-  it("confirms a multi-task delete and offers one Undo for the batch", async () => {
+  it("deletes several tasks at once and offers one Undo for the batch", async () => {
     await project(["a", "b", "c"]);
     const { host } = await mount(h("main", null, h(ProjectView, { inbox: true })));
     await click(row(host, "a").querySelector(".tsk-select") as Element);
     await click(row(host, "b").querySelector(".tsk-select") as Element);
     expect(host.querySelector(".tsk-bulk-count")?.textContent).toBe("2 selected");
     await click(byText('[role="toolbar"] button', "Delete", host));
-    expect(byText('[role="alertdialog"] h2', "Delete 2 tasks? This can't be undone.")).toBeTruthy();
-    await click(byText('[role="alertdialog"] button', "Delete"));
+    expect(document.querySelector('[role="alertdialog"]')).toBeNull();
     expect([...host.querySelectorAll(".tsk-task-title")].map((title) => title.textContent)).toEqual(
       ["c"],
     );

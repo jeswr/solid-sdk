@@ -30,6 +30,7 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
+  CircleDot,
   Ellipsis,
   Inbox,
   Plus,
@@ -539,21 +540,20 @@ export function TasksSidebar() {
   };
   return (
     <nav className="tsk-sidebar" aria-label="Tasks">
-      <Button
-        className="tsk-primary-add"
-        onClick={() => {
-          // Close the interim mobile drawer before moving focus back into the list.
-          document
-            .querySelector<HTMLButtonElement>('[role="dialog"] button[aria-label="Close"]')
-            ?.click();
+      {/* On phones the shell closes its drawer when a form in it is submitted. */}
+      <form
+        onSubmit={(event) => {
+          event.preventDefault();
           requestAnimationFrame(() => {
             openAddTask();
           });
         }}
       >
-        <Plus size={18} aria-hidden="true" />
-        Add task
-      </Button>
+        <Button type="submit" className="tsk-primary-add">
+          <Plus size={18} aria-hidden="true" />
+          Add task
+        </Button>
+      </form>
       <h2 className="tsk-nav-heading">Views</h2>
       <ul className="tsk-nav-list">
         {link(
@@ -590,7 +590,8 @@ export function TasksSidebar() {
               return (
                 <li key={project.url}>
                   <Link href={href} aria-current={path === href ? "page" : undefined}>
-                    {project.tracker.title ?? "Issues"}
+                    <CircleDot size={18} aria-hidden="true" />
+                    <span>{project.tracker.title ?? "Issues"}</span>
                   </Link>
                 </li>
               );

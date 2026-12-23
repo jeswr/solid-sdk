@@ -337,6 +337,25 @@ it("opens the composer from Today's empty state over the current view", async ()
   }
 });
 
+// "Add task" in the phone drawer used to leave the drawer open under the composer. The shell
+// closes its drawer on a submit from inside it.
+it("submits a form from the sidebar's Add task, then opens the composer", async () => {
+  cache = (await frameCache()).cache;
+  const open = vi.fn();
+  const submitted = vi.fn((event: Event) => event.defaultPrevented);
+  window.addEventListener("tasks:quick-add", open);
+  document.addEventListener("submit", submitted);
+  try {
+    const { host } = await mount(h(TasksSidebar));
+    await click(button("Add task", host));
+    expect(submitted).toHaveReturnedWith(true);
+    await act(() => vi.waitFor(() => expect(open).toHaveBeenCalledOnce()));
+  } finally {
+    window.removeEventListener("tasks:quick-add", open);
+    document.removeEventListener("submit", submitted);
+  }
+});
+
 it("ticks without a task render and refreshes on visibility return, cleaning up its timer", async () => {
   vi.useFakeTimers();
   vi.setSystemTime(new Date("2026-11-01T23:59:40Z"));
