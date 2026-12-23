@@ -1,9 +1,17 @@
 // AUTHORED-BY Claude Opus 5.6
 import { DataFactory, Parser, Store } from "n3";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { buildEvent } from "../src/apps/calendar/lib/model";
 import type { DomainItem } from "../src/apps/home/lib/model/discovery";
 import { DOMAINS } from "../src/apps/home/lib/model/domains";
-import { dueTasks, openIn, recentWork, upcomingEvents } from "../src/apps/home/state/today";
+import {
+  dueTasks,
+  headline,
+  openIn,
+  recentWork,
+  stillOn,
+  weekEvents,
+} from "../src/apps/home/state/today";
 import { encodeRef } from "../src/lib/refs";
 
 const pod = "https://pod.example/alice/";
@@ -56,6 +64,9 @@ const task = (name: string, due?: string, state = "Open") =>
 
 beforeEach(() => vi.stubEnv("TZ", "America/New_York"));
 afterEach(() => vi.unstubAllEnvs());
+
+const upcomingEvents = (items: DomainItem[], when: Date, zone: string) =>
+  weekEvents(items, when, zone).filter((entry) => stillOn(entry, when));
 
 describe("Home's today", () => {
   it("lists running and coming events by local day, and leaves out what is over", () => {
@@ -122,5 +133,67 @@ describe("Home's today", () => {
     });
     const other = item("x/y", "media", "music", "<#it> a schema:MusicRecording.");
     expect(openIn(other, pod).href).toBe(`/home/media/i/${encodeRef(other.url)}`);
+  });
+
+  it("reads every event of an import, opening each on Home's own page", () => {
+    const calendar = item(
+      "integrations/google/calendar.ttl",
+      "calendar",
+      "agenda",
+      `<#event-a> a schema:Event; schema:name "Standup"; schema:startDate "${at(24, 9)}"^^xsd:dateTime.
+       <#event-b> a schema:Event; schema:name "Review"; schema:startDate "${at(24, 11)}"^^xsd:dateTime.`,
+    );
+    const records = ["a", "b"].map((id) => ({
+      ...calendar,
+      subject: DataFactory.namedNode(`${calendar.url}#event-${id}`),
+    }));
+    const events = upcomingEvents(records, now, "America/New_York");
+    expect(events.map(({ title }) => title)).toEqual(["Standup", "Review"]);
+    expect(new Set(events.map(({ key }) => key)).size).toBe(2);
+    expect(openIn(records[0] as DomainItem, pod)).toMatchObject({
+      app: "home",
+      href: expect.stringMatching(/^\/home\/calendar\/i\//),
+    });
+  });
+
+  it("repeats a series on its wall-clock time across the end of daylight saving", () => {
+    vi.stubEnv("TZ", "America/New_York");
+    const series = event("standup", at(1, 9));
+    const events = upcomingEvents(
+      [
+        {
+          ...series,
+          dataset: buildEvent(series.url, {
+            name: "standup",
+            start: new Date(2026, 9, 1, 9),
+            end: new Date(2026, 9, 1, 10),
+            timeZone: "America/New_York",
+            recurrence: { frequency: "DAILY" },
+          }),
+        },
+      ],
+      new Date(2026, 9, 30, 12),
+      "America/New_York",
+    );
+    // Clocks go back on 1 November 2026.
+    expect(events.map(({ day }) => day)).toEqual([
+      "2026-10-31",
+      "2026-11-01",
+      "2026-11-02",
+      "2026-11-03",
+      "2026-11-04",
+      "2026-11-05",
+    ]);
+    for (const entry of events) expect(entry.start?.getHours()).toBe(9);
+  });
+
+  it("keeps meetings in view when all-day events fill the day", () => {
+    const days = ["a", "b", "c"].map((name) => event(name, "2026-12-23"));
+    const events = upcomingEvents(
+      [...days, event("meeting", at(23, 16), at(23, 17)), event("call", at(23, 18), at(23, 19))],
+      now,
+      "America/New_York",
+    );
+    expect(headline(events, 3).map(({ title }) => title)).toEqual(["a", "meeting", "call"]);
   });
 });

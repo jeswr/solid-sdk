@@ -19,7 +19,7 @@ import {
 } from "@jeswr/suite-ui";
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { StartSomethingNew } from "@/components/templates/start-something-new";
 import { SharedCard } from "@/lib/shared/shared-card";
 import { AppHeading } from "@/shell/app-frame";
@@ -62,7 +62,10 @@ export function HomePage({ domain }: { domain: string }) {
   const [connections] = useConnectors(session.webId);
   const access = useHomeAccess(session, loaded.updated);
   const { hidden } = useItemActions(session);
-  const visibleItems = loaded.items.filter((item) => !hidden.has(item.url));
+  const visibleItems = useMemo(
+    () => loaded.items.filter((item) => !hidden.has(item.url)),
+    [loaded.items, hidden],
+  );
   const data = {
     ...loaded,
     items: visibleItems,
@@ -161,7 +164,17 @@ export function HomePage({ domain }: { domain: string }) {
             offline={!online}
             asOf={data.loadedAt}
           />
-          <HomeToday items={data.items} status={data.status} now={now} onRetry={retry} />
+          <HomeToday
+            items={data.items}
+            status={data.status}
+            partial={
+              data.status !== "ready" ||
+              data.failures.length > 0 ||
+              data.truncated ||
+              data.limited.size > 0
+            }
+            now={now}
+          />
           <SharedCard />
           <StartSomethingNew session={session} />
           <HomePod
@@ -192,14 +205,10 @@ export function HomePage({ domain }: { domain: string }) {
             </Button>
           ) : null}
         </div>
-        {!landing && !online && data.loadedAt !== undefined ? (
-          <p className="hm-muted">
-            You're offline. This is your pod as of {asOfTime(data.loadedAt)}.
-          </p>
-        ) : null}
-        {!online && data.items.length ? (
+        {!online && data.items.length && !(landing && data.loadedAt) ? (
           <p className="hm-notice" role="status">
-            Showing saved copies
+            <span>Showing saved copies</span>
+            {data.loadedAt ? ` as of ${asOfTime(data.loadedAt)}` : null}
           </p>
         ) : null}
         <FilterChips

@@ -4,8 +4,10 @@
 import { type SharedItem, sharedItemName } from "@jeswr/suite-sdk/shared";
 import { AppIcon, Badge, Button } from "@jeswr/suite-ui";
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { appLabel, sharedItemHref, sharedSender } from "./items";
+
+const ROLES = new Set(["Viewer", "Commenter", "Editor", "Owner"]);
 
 /** A whitespace-only name (a URL ending `%20`, say) would leave the link with no accessible name. */
 export function rowName(item: SharedItem): string {
@@ -26,6 +28,7 @@ export function SharedList({
   remove?: (url: string) => void;
   storageUrl?: string;
 }) {
+  const note = useId();
   const list = useRef<HTMLUListElement>(null);
   const [removed, setRemoved] = useState<{ index: number; url: string }>();
   useEffect(() => {
@@ -37,9 +40,20 @@ export function SharedList({
     );
     links[Math.min(removed.index, links.length - 1)]?.focus();
   }, [items, removed]);
+  const claims = items.some((item) => item.sharedBy || item.role);
   return (
     <>
-      <ul ref={list} className="shared-list" aria-label="Shared items">
+      {claims ? (
+        <p id={note} className="hm-muted">
+          Senders and roles are what the sharer says. They haven't been checked.
+        </p>
+      ) : null}
+      <ul
+        ref={list}
+        className="shared-list"
+        aria-label="Shared items"
+        aria-describedby={claims ? note : undefined}
+      >
         {items.map((item, index) => (
           <li key={item.url} className="shared-row">
             <AppIcon app={item.app} size={32} decorative />
@@ -50,7 +64,7 @@ export function SharedList({
               <p className="hm-muted">
                 {new URL(item.url).host} · {appLabel(item.app)}
                 {item.sharedBy ? ` · from ${sharedSender(item.sharedBy)}` : ""}
-                {item.fromAnotherPod ? " · on another pod" : ""}
+                {item.fromAnotherPod ? " · outside your pod" : ""}
                 {item.sharedAt && Number.isFinite(Date.parse(item.sharedAt)) ? (
                   <>
                     {" "}
@@ -68,7 +82,14 @@ export function SharedList({
                 )}
               </p>
             </div>
-            {item.role ? <Badge variant="secondary">{item.role}</Badge> : null}
+            {item.role ? (
+              // Free text from the sender: only the roles we use look like a role.
+              ROLES.has(item.role) ? (
+                <Badge variant="secondary">{item.role}</Badge>
+              ) : (
+                <span className="hm-muted">Says: “{item.role}”</span>
+              )
+            ) : null}
             {remove ? (
               <Button
                 variant="ghost"
@@ -85,11 +106,6 @@ export function SharedList({
           </li>
         ))}
       </ul>
-      {items.some((item) => item.sharedBy || item.role) ? (
-        <p className="hm-muted">
-          Senders and roles are what the sharer says. They haven't been checked.
-        </p>
-      ) : null}
     </>
   );
 }

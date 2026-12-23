@@ -397,8 +397,11 @@ export function buildEvent(
   return store;
 }
 export function parseEvent(url: string, dataset: DatasetCore): CalendarEvent | undefined {
-  if (!isCalendarEvent(resource(url), dataset)) return undefined;
-  const doc = new EventDoc(subject(url), dataset, DataFactory);
+  return isCalendarEvent(resource(url), dataset) ? readEvent(subject(url), dataset) : undefined;
+}
+/** One event of a document that holds several, such as an import. The caller knows its type. */
+export function readEvent(id: string, dataset: DatasetCore): CalendarEvent | undefined {
+  const doc = new EventDoc(id, dataset, DataFactory);
   const start = doc.start;
   if (start === undefined) return undefined;
   const rule = doc.nodes(`${c}recurrence`)[0];

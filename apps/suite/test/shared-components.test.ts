@@ -236,7 +236,7 @@ it("Home flags a claimed sender on a different pod and previews the resource", a
   const view = await mount(h(SharedCard));
   expect(view.host.querySelector("li p")?.textContent).toMatch(/^bob\.example · /);
   expect(view.host.textContent).toContain("from evil.example");
-  expect(view.host.textContent).toContain("on another pod");
+  expect(view.host.textContent).toContain("outside your pod");
   expect(view.host.querySelector('li a[href^="/drive/p/"]')).not.toBeNull();
   await view.unmount();
 });

@@ -1,6 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
-import { AppIcon, Button, LoadingSkeleton } from "@jeswr/suite-ui";
+import { AppIcon, LoadingSkeleton } from "@jeswr/suite-ui";
 import { CalendarDays, CheckSquare } from "lucide-react";
 import Link from "next/link";
 import { useMemo } from "react";
@@ -8,7 +8,7 @@ import { localZone } from "@/apps/calendar/state/time-zone";
 import { dateFromDayKey, localDayKey } from "@/apps/tasks/lib/views/days";
 import type { DomainItem } from "../lib/model/discovery";
 import { itemTitle, relativeTime } from "../state/presentation";
-import { dueTasks, openIn, recentWork, type TodayEvent, upcomingEvents } from "../state/today";
+import { dueTasks, headline, openIn, recentWork, stillOn, weekEvents } from "../state/today";
 import { useHomeSession } from "./home-app";
 import { useHomeLabels } from "./use-home-labels";
 
@@ -29,27 +29,46 @@ function dayName(day: string, now: Date): string {
   });
 }
 
-function Events({ events, now }: { events: readonly TodayEvent[]; now: Date }) {
+/** Says nothing is on only when everything was read. */
+const NOT_ALL_READ = "Some of your data couldn't be loaded, so this may be incomplete.";
+
+function Events({
+  items,
+  now,
+  partial,
+}: {
+  items: readonly DomainItem[];
+  now: Date;
+  partial: boolean;
+}) {
   const { storageUrl } = useHomeSession();
   const today = localDayKey(now);
-  const shown = events.slice(0, MAX_EVENTS);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the week changes with the day only
+  const week = useMemo(() => weekEvents(items, now, localZone()), [items, today]);
+  const events = week.filter((event) => stillOn(event, now));
+  const shown = headline(events, MAX_EVENTS);
   const days = [...new Set(shown.map((event) => event.day))];
+  const moreToday =
+    events.filter((event) => event.day === today).length -
+    shown.filter((event) => event.day === today).length;
   return (
     <section className="hm-today-card" aria-labelledby="hm-today-events">
       <div className="hm-section-heading">
-        <h3 id="hm-today-events">
+        <h2 id="hm-today-events">
           <CalendarDays aria-hidden="true" size={18} /> Events
-        </h3>
+        </h2>
         <Link href="/calendar">Open Calendar</Link>
       </div>
-      {events[0]?.day === today ? null : (
+      {partial ? (
+        <p className="hm-muted">{NOT_ALL_READ}</p>
+      ) : events[0]?.day === today ? null : (
         <p className="hm-muted">
           {events.length ? "Nothing more today." : "Nothing on in the next week."}
         </p>
       )}
       {days.map((day) => (
         <div key={day} className="hm-today-day">
-          <h4>{dayName(day, now)}</h4>
+          <h3>{dayName(day, now)}</h3>
           <ul>
             {shown
               .filter((event) => event.day === day)
@@ -67,22 +86,38 @@ function Events({ events, now }: { events: readonly TodayEvent[]; now: Date }) {
           </ul>
         </div>
       ))}
+      {moreToday > 0 ? <Link href="/calendar/day">{moreToday} more today</Link> : null}
     </section>
   );
 }
 
-function Tasks({ items, now }: { items: readonly DomainItem[]; now: Date }) {
+function Tasks({
+  items,
+  now,
+  partial,
+}: {
+  items: readonly DomainItem[];
+  now: Date;
+  partial: boolean;
+}) {
   const { storageUrl } = useHomeSession();
-  const tasks = useMemo(() => dueTasks(items, now), [items, now]);
+  const today = localDayKey(now);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: due and overdue change with the day only
+  const tasks = useMemo(() => dueTasks(items, now), [items, today]);
   const more = tasks.length - MAX_TASKS;
   return (
     <section className="hm-today-card" aria-labelledby="hm-today-tasks">
       <div className="hm-section-heading">
-        <h3 id="hm-today-tasks">
+        <h2 id="hm-today-tasks">
           <CheckSquare aria-hidden="true" size={18} /> Tasks
-        </h3>
+        </h2>
         <Link href="/tasks/today">Open Tasks</Link>
       </div>
+      {partial ? (
+        <p className="hm-muted">{NOT_ALL_READ}</p>
+      ) : tasks.length ? null : (
+        <p className="hm-muted">Nothing due today.</p>
+      )}
       {tasks.length ? (
         <ul>
           {tasks.slice(0, MAX_TASKS).map((task) => (
@@ -97,9 +132,7 @@ function Tasks({ items, now }: { items: readonly DomainItem[]; now: Date }) {
             </li>
           ))}
         </ul>
-      ) : (
-        <p className="hm-muted">Nothing due today.</p>
-      )}
+      ) : null}
       {more > 0 ? <Link href="/tasks/today">{more} more due</Link> : null}
     </section>
   );
@@ -109,38 +142,28 @@ function Tasks({ items, now }: { items: readonly DomainItem[]; now: Date }) {
 export function HomeToday({
   items,
   status,
+  partial,
   now: time,
-  onRetry,
 }: {
   items: readonly DomainItem[];
   status: "loading" | "ready" | "error" | "offline";
+  /** Something failed to load or was left out, so an empty list proves nothing. */
+  partial: boolean;
   now: number;
-  onRetry: () => void;
 }) {
   const labels = useHomeLabels();
   const { storageUrl } = useHomeSession();
   const now = useMemo(() => new Date(time), [time]);
-  const events = useMemo(() => upcomingEvents(items, now, localZone()), [items, now]);
   const recent = useMemo(() => recentWork(items, storageUrl), [items, storageUrl]);
   if (status === "loading" && !items.length)
     return <LoadingSkeleton preset="detail" count={4} label="Loading your day" />;
-  // The domain below explains an unreachable pod; only a day read in full is called empty.
-  if (status !== "ready" && !items.length)
-    return (
-      <section className="hm-today" aria-label="Today">
-        <p className="hm-notice" role="status">
-          Couldn't load your day.{" "}
-          <Button variant="outline" onClick={onRetry}>
-            Retry
-          </Button>
-        </p>
-      </section>
-    );
+  // Nothing was read at all: the domain below says why and offers the retry.
+  if (status !== "ready" && !items.length) return null;
   return (
     <>
       <section className="hm-today" aria-label="Today">
-        <Events events={events} now={now} />
-        <Tasks items={items} now={now} />
+        <Events items={items} now={now} partial={partial} />
+        <Tasks items={items} now={now} partial={partial} />
       </section>
       {recent.length ? (
         <section className="hm-section" aria-labelledby="hm-recent">

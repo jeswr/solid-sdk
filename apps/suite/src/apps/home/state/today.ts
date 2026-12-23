@@ -5,7 +5,7 @@
  */
 
 import { resolveSuiteResource } from "@jeswr/suite-sdk/shared";
-import { type CalendarEvent, expandEvent, parseEvent } from "@/apps/calendar/lib/model";
+import { type CalendarEvent, expandEvent, readEvent } from "@/apps/calendar/lib/model";
 import { taskDetails } from "@/apps/tasks/lib/model/task";
 import { localDayKey } from "@/apps/tasks/lib/views/days";
 import { encodeRef } from "@/lib/refs";
@@ -24,6 +24,7 @@ export interface TodayEvent {
   day: string;
   /** Absent for an all-day event. */
   start?: Date;
+  end?: Date;
   location?: string | undefined;
 }
 
@@ -49,48 +50,54 @@ function tryRead<T>(read: () => T): T | undefined {
   }
 }
 
-function listed(event: CalendarEvent, now: Date): Pick<TodayEvent, "day" | "start"> | undefined {
+/** The day a record is listed under, or nothing outside the week that starts today. */
+function dayOf(event: CalendarEvent, now: Date): string | undefined {
   const today = localDayKey(now);
-  const last = localDayKey(shiftDay(now, DAYS_AHEAD));
-  if (typeof event.start === "string") {
-    // Civil dates: the end is exclusive, and no end means one day.
-    const ended =
-      typeof event.end === "string"
-        ? event.end <= today && event.start < today
-        : event.start < today;
-    if (ended || event.start >= last) return undefined;
-    return { day: event.start < today ? today : event.start };
-  }
-  const end = event.end === undefined ? event.start : new Date(event.end);
-  const day = localDayKey(event.start);
-  if (end < now || day >= last) return undefined;
-  return { day: day < today ? today : day, start: event.start };
+  const start = typeof event.start === "string" ? event.start : localDayKey(event.start);
+  if (start >= localDayKey(shiftDay(now, DAYS_AHEAD))) return undefined;
+  if (start >= today) return start;
+  // Began earlier: listed today only while it runs. A civil end date is exclusive.
+  const { end } = event;
+  const runs =
+    typeof end === "string"
+      ? end > today
+      : end !== undefined && end > new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  return runs ? today : undefined;
 }
 
-/** Events that are running or still to come in the next week, soonest first. */
-export function upcomingEvents(
-  items: readonly DomainItem[],
-  now: Date,
-  zone: string,
-): TodayEvent[] {
+/**
+ * This week's events, soonest first. It depends only on the day, not the minute, because
+ * expanding long series is slow; `stillOn` then drops what has finished.
+ */
+export function weekEvents(items: readonly DomainItem[], now: Date, zone: string): TodayEvent[] {
   // A day's margin on both sides: all-day dates are civil days, not instants in this zone.
   const from = shiftDay(now, -1);
   const to = shiftDay(now, DAYS_AHEAD + 1);
   const events = items
-    .filter((item) => item.dataType?.id === "agenda")
-    .flatMap((item) =>
-      (
-        tryRead(() => {
-          const event = parseEvent(item.url, item.dataset);
-          return event && expandEvent(event, from, to, zone);
-        }) ?? []
-      ).flatMap((event) => {
-        const when = listed(event, now);
-        if (!when) return [];
-        const { name: title, location } = event;
-        return [{ key: JSON.stringify([item.url, event.start]), item, title, location, ...when }];
-      }),
-    );
+    .filter((item) => item.dataType?.id === "agenda" && item.subject.termType === "NamedNode")
+    .flatMap((item) => {
+      const found = tryRead(() => {
+        const event = readEvent(item.subject.value, item.dataset);
+        return event && expandEvent(event, from, to, zone);
+      });
+      return (found ?? []).flatMap((event): TodayEvent[] => {
+        const day = dayOf(event, now);
+        if (!day) return [];
+        const timed = typeof event.start !== "string";
+        return [
+          {
+            key: JSON.stringify([item.url, item.subject.value, event.start]),
+            item,
+            title: event.name,
+            day,
+            location: event.location,
+            ...(timed
+              ? { start: event.start as Date, end: new Date(event.end ?? event.start) }
+              : {}),
+          },
+        ];
+      });
+    });
   return events.sort(
     (a, b) =>
       a.day.localeCompare(b.day) ||
@@ -99,11 +106,30 @@ export function upcomingEvents(
   );
 }
 
+/** All-day events last the day; a timed one goes when it ends. */
+export function stillOn(event: TodayEvent, now: Date): boolean {
+  return !event.start || !event.end || event.end > now || event.start >= now;
+}
+
+/** What fits on Home: timed events first, so all-day ones never push out a meeting. */
+export function headline(events: readonly TodayEvent[], limit: number): TodayEvent[] {
+  if (events.length <= limit) return [...events];
+  const day = events[0]?.day;
+  const chosen = new Set(
+    [
+      ...events.filter((event) => event.day === day && event.start),
+      ...events.filter((event) => event.day === day && !event.start),
+      ...events.filter((event) => event.day !== day),
+    ].slice(0, limit),
+  );
+  return events.filter((event) => chosen.has(event));
+}
+
 /** Open tasks due today or earlier, oldest first. */
 export function dueTasks(items: readonly DomainItem[], now: Date): TodayTask[] {
   const today = localDayKey(now);
   return items
-    .filter((item) => item.dataType?.id === "tasks")
+    .filter((item) => item.dataType?.id === "tasks" && item.subject.value === `${item.url}#it`)
     .flatMap((item) => {
       const task = tryRead(() => taskDetails(item.url, item.dataset));
       if (task?.state !== "open" || !(task.allDay || task.dueDate)) return [];
@@ -122,6 +148,10 @@ export function dueTasks(items: readonly DomainItem[], now: Date): TodayTask[] {
 
 /** Where a record opens: its own app, or Home's page for data no app shows. */
 export function openIn(item: DomainItem, storageUrl: string) {
+  // Apps open a document by its `#it`. One record of an import only has Home's page.
+  const { termType, value } = item.subject;
+  if (termType === "NamedNode" && value.includes("#") && !value.endsWith("#it"))
+    return { app: "home" as const, href: itemHref(item) };
   const { app, href } = resolveSuiteResource(
     { url: item.url, rdfTypes: subjectOf(item.dataset, item.subject).types },
     { encodeRef, storageUrl },
