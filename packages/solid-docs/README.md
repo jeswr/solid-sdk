@@ -17,11 +17,31 @@ const document = parseDocument(resource, dataset);
 
 ## Generated model and facade
 
-`codegen/docs.ontology.ttl`, `codegen/docs.shapes.ttl` and
-`codegen/codegen.config.json` generate `src/generated/` through
-`@jeswr/federation-codegen`. `@jeswr/model-runtime` supplies the field accessors and
-guards. Never edit generated artifacts. There is no docs federation sector to start
-from: the profile describes the app's existing IRIs, including its sparse documents.
+The model is a release of the Written documents ontology made in
+[Concord](https://github.com/standards-concord/standards-concord), copied into `codegen/concord/`
+and pinned in `codegen/concord.json` through
+[`@jeswr/concord-models`](../../tools/concord-models/README.md). It defines the `pod-docs`
+terms and says which terms of Dublin Core, PROV, the Web Annotation vocabulary, schema.org and RDF
+Schema go with them, and in what form.
+To change the model, change it in Concord, pull the release, then run
+`pnpm run codegen --update-lock`. Never edit `codegen/concord/` or `codegen/shapes.ttl`.
+
+From the release and `codegen/codegen.config.json`, `@jeswr/federation-codegen` generates
+`src/generated/`. `@jeswr/model-runtime` supplies the field accessors and
+guards. Never edit generated artifacts. There is no docs federation sector to compare
+with: the profile describes the app's existing IRIs.
+
+- Documents and revisions are sparse: every field is optional. A comment needs its text, author,
+  date, reason and target, and a quote needs its text and what is before and after it.
+- Every field holds one value, except the people a comment mentions, and has exactly the datatype the
+  app writes. Bad optional values are dropped on reading. Only mentions have to be web addresses.
+- `oa:hasSource` and `oa:hasSelector` are rules of the annotation here, because a comment's target
+  has no type of its own; its fields are read as if it were an annotation. In the same way a version
+  is read with a revision's fields without being typed as a `prov:Entity`. So the ontology gives
+  `body`, `format`, `snapshot` and `versionKind` no class of their own.
+- The older w3id addresses of the `pod-docs` terms, and `http://schema.org/` ones, are read but never
+  written (`also` and `olderTypes` in `codegen/concord.json`).
+
 Constants derive from `@jeswr/suite-vocab`; resource identities and written vocabulary
 IRIs remain unchanged, including the untyped comment targets and version metadata.
 
