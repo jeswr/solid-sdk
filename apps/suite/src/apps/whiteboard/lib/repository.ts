@@ -6,6 +6,7 @@
 import { createTypeIndex, findTolerant, type TypeIndex } from "@jeswr/pod-type-index";
 import { DRAW_SCENE_IRI } from "@jeswr/solid-drawing";
 import { createPodClient, type StorageClient, StorageError } from "@jeswr/storage-client";
+import { appFolderFetch } from "@/lib/app-folder";
 import type { PodSession } from "@/lib/session/pod-session";
 import { drawingDemoTransport } from "../demo/transport";
 import type { Board } from "./drawing-io";
@@ -112,7 +113,7 @@ export async function openWhiteboards(session: PodSession) {
   const fetch =
     session.mode === "demo"
       ? drawingDemoTransport(session.fetch, session.storageUrl)
-      : session.fetch;
+      : appFolderFetch(session, "whiteboard");
   // Read-back certification must bypass the browser HTTP cache.
   const freshFetch: typeof globalThis.fetch = (input, init) =>
     fetch(input, { ...init, cache: "no-store" });

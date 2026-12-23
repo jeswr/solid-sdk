@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 "use client";
 import { createContext, type ReactNode, useContext, useMemo } from "react";
+import { appFolderFetch } from "@/lib/app-folder";
 import type { PodSession } from "@/lib/session/pod-session";
 import type { WorkbookService } from "../lib/contract";
 import { createWorkbookService } from "../lib/workbook";
@@ -17,7 +18,7 @@ export function WorkbookServiceProvider({
   const service = useMemo(
     () =>
       createWorkbookService({
-        fetch: session.fetch,
+        fetch: appFolderFetch(session, "sheets"),
         publicFetch: session.mode === "demo" ? session.fetch : session.publicFetch,
         podRoot: session.storageUrl,
         webId: session.webId,

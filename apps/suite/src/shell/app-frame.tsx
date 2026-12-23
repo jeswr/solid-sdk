@@ -3,8 +3,9 @@
 "use client";
 import { useT } from "@jeswr/suite-i18n/react";
 import { type AppSlug, LoadingSkeleton } from "@jeswr/suite-ui";
-import { type ComponentProps, lazy, type ReactNode, Suspense } from "react";
+import { type ComponentProps, lazy, type ReactNode, Suspense, useEffect } from "react";
 import { SuiteFrame, type SuiteFrameProps } from "@/components/interim-shell/suite-frame";
+import { appFolder, hasAppFolder } from "@/lib/app-folder";
 import { type PodSession, usePodSessionState } from "@/lib/session/pod-session";
 import { loadGuard, loadShell } from "./app-frame-loaders";
 import { AppSearch } from "./search/app-search";
@@ -79,6 +80,22 @@ export function PodSessionGate({
   }
 }
 
+/** Once an app is on screen, see who can read its folder, before the person's first save. */
+function useFolderCheck(app: AppSlug) {
+  const state = usePodSessionState();
+  const session = state.status === "ready" ? state.session : undefined;
+  useEffect(() => {
+    if (!session || !hasAppFolder(app)) return;
+    const inspect = () => void appFolder(session, app).inspect();
+    if (typeof requestIdleCallback !== "function") {
+      const timer = setTimeout(inspect, 1_000);
+      return () => clearTimeout(timer);
+    }
+    const idle = requestIdleCallback(inspect, { timeout: 3_000 });
+    return () => cancelIdleCallback(idle);
+  }, [session, app]);
+}
+
 /** Apps retain their sidebar and details; the shell owns global navigation and account UI. */
 export function AppFrame({
   pageTitle,
@@ -91,6 +108,7 @@ export function AppFrame({
 }: AppFrameProps) {
   const t = useT();
   const accounts = useShellAccounts();
+  useFolderCheck(props.app);
   const flush = flushProp || editor;
   const title = pageTitle ?? t(`apps.${props.app}`);
   if (!accounts) return <SuiteFrame {...props} context={props.context ?? title} />;

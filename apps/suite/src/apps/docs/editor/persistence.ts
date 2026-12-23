@@ -14,6 +14,7 @@ import { generateHTML, getSchema, type JSONContent } from "@tiptap/react";
 import { prosemirrorJSONToYDoc, yDocToProsemirrorJSON } from "@tiptap/y-tiptap";
 import { IndexeddbPersistence, storeState } from "y-indexeddb";
 import { applyUpdate, Doc, encodeStateAsUpdate, mergeUpdates } from "yjs";
+import { appFolderFetch } from "@/lib/app-folder";
 import type { PodSession } from "@/lib/session/pod-session";
 import { createSolidDriveClient } from "../../drive/lib/client/client";
 import { deriveTitle, type SaveState, wordCount } from "../lib/editor/logic";
@@ -169,7 +170,7 @@ export class DocumentPersistence {
     this.store = createDocsStore({
       podRoot: session.storageUrl,
       webId: session.webId,
-      fetchImpl: keepaliveFetch,
+      fetchImpl: appFolderFetch(session, "docs", keepaliveFetch),
       opened: () => this.address,
     });
     this.trackUpdates();
