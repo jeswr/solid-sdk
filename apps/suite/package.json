@@ -6,10 +6,10 @@
   "type": "module",
   "scripts": {
     "dev": "pnpm --filter @jeswr/suite-ui run build && next dev --webpack -p 3210",
-    "build": "next build --webpack && node scripts/check-web.mjs",
+    "build": "NODE_OPTIONS=--max-old-space-size=6144 next build --webpack && node scripts/check-web.mjs",
     "start": "next start -p 3210",
     "lint": "biome check src test e2e scripts *.ts *.mjs",
-    "typecheck": "NODE_OPTIONS=--max-old-space-size=8192 tsc --noEmit",
+    "typecheck": "node --max-old-space-size=6144 node_modules/typescript/bin/tsc --noEmit",
     "test": "vitest run --coverage ${SUITE_TEST_SHARD:+--shard=$SUITE_TEST_SHARD --reporter=default --reporter=blob}",
     "test:e2e": "pnpm --filter @jeswr/suite-ui run build && playwright test",
     "test:e2e:css": "playwright test -c playwright.css.config.ts",

@@ -1,7 +1,9 @@
 // AUTHORED-BY Claude Fable 5.2
 // AUTHORED-BY Claude Opus 5.5
+
 import { newDeck, newSlide } from "@jeswr/solid-slides";
 import { expect, it, vi } from "vitest";
+import { deckFromSearch, deckHref } from "../../src/apps/slides/lib/deck-link";
 
 const loads = vi.hoisted(() => [] as string[]);
 vi.mock("../../src/shell/share/verified-wac-adapter", () => ({
@@ -14,13 +16,7 @@ vi.mock("../../src/shell/share/verified-wac-adapter", () => ({
   },
 }));
 
-import {
-  DeckSharingAdapter,
-  deckDrawings,
-  deckFromSearch,
-  deckHref,
-  deckImages,
-} from "../../src/apps/slides/lib/sharing";
+import { DeckSharingAdapter, deckDrawings, deckImages } from "../../src/apps/slides/lib/sharing";
 import { ShareError } from "../../src/shell/share/types";
 
 const deck = "https://pod.example/slides/one.ttl";

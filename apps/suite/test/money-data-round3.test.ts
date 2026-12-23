@@ -247,7 +247,7 @@ it.each([
           ((phase === "shard" || phase === "conflict") &&
             url.includes("transactions/") &&
             url.endsWith(".ttl") &&
-            ++writes === 8) ||
+            ++writes === 2) ||
           (phase === "completion" && url.endsWith(".sample-complete")) ||
           (phase === "lost response" && url.endsWith("accounts/current.ttl"))) &&
         fail

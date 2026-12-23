@@ -3,7 +3,7 @@ import { expect, type Page } from "@playwright/test";
 import { contactRow, navigateContacts, openContacts, test } from "./helpers";
 
 // Frequently contacted and the public profile lookup (sst-dt8l).
-const BOB_PROFILE = "https://bob.demo.pod/profile/card";
+const BOB_PROFILE = "https://bob.example/profile/card";
 const detail = (page: Page) => page.getByRole("region", { name: "Contact details", exact: true });
 const frequent = (page: Page) =>
   page.getByRole("region", { name: "Frequently contacted", exact: true });
@@ -27,7 +27,7 @@ async function serveBobProfile(page: Page, body: string | null) {
     cookie: string | undefined;
     authorization: string | undefined;
   }[] = [];
-  await page.route("https://bob.demo.pod/**", (route) => {
+  await page.route("https://bob.example/**", (route) => {
     const headers = route.request().headers();
     requests.push({
       method: route.request().method(),
@@ -43,6 +43,29 @@ async function serveBobProfile(page: Page, body: string | null) {
         });
   });
   return requests;
+}
+
+/**
+ * Opens Contacts with Bob's profile on another site. The demo answers for its own people itself,
+ * so the seeded address would never reach the web.
+ */
+async function openContactsWithBobElsewhere(page: Page) {
+  await openContacts(page);
+  await page.evaluate(async () => {
+    const pod = window.__suiteDemoPod;
+    if (!pod) throw new Error("Demo pod fixture is unavailable");
+    for (const [url, { body, contentType }] of pod.snapshot().resources) {
+      const text = new TextDecoder().decode(body);
+      if (!url.includes("/contacts/") || !text.includes("bob.demo.pod")) continue;
+      const saved = await pod.fetch(url, {
+        method: "PUT",
+        headers: { "content-type": contentType },
+        body: text.replaceAll("bob.demo.pod", "bob.example"),
+      });
+      if (!saved.ok) throw new Error(`Couldn't move Bob's profile in ${url}`);
+    }
+  });
+  await openContacts(page);
 }
 
 test("Frequently contacted is empty until someone has been contacted", async ({ page }) => {
@@ -78,13 +101,13 @@ test("a profile on another site is not read until Look up public profile is pres
   page,
 }) => {
   const requests = await serveBobProfile(page, null);
-  await openContacts(page);
+  await openContactsWithBobElsewhere(page);
   await contactRow(page, "Bob Meadow").press("Enter");
   await expect(
     detail(page).getByRole("link", { name: "Open Solid profile", exact: true }),
   ).toHaveAttribute("href", `${BOB_PROFILE}#me`);
   await expect(detail(page).getByRole("status").filter({ hasText: "This reads" })).toHaveText(
-    "This reads the profile from bob.demo.pod.",
+    "This reads the profile from bob.example.",
   );
   expect(requests).toEqual([]);
 });
@@ -102,7 +125,7 @@ test("Look up public profile shows what the profile states, read without credent
   vcard:role "Keeper".
 `,
   );
-  await openContacts(page);
+  await openContactsWithBobElsewhere(page);
   await contactRow(page, "Bob Meadow").press("Enter");
   await detail(page)
     .getByRole("button", { name: "Look up Bob Meadow's public profile", exact: true })
@@ -124,7 +147,7 @@ test("Look up public profile shows what the profile states, read without credent
 
 test("a lookup that finds nothing says so and can be tried again", async ({ page }) => {
   await serveBobProfile(page, null);
-  await openContacts(page);
+  await openContactsWithBobElsewhere(page);
   await contactRow(page, "Bob Meadow").press("Enter");
   const lookUp = detail(page).getByRole("button", {
     name: "Look up Bob Meadow's public profile",
@@ -133,6 +156,6 @@ test("a lookup that finds nothing says so and can be tried again", async ({ page
   await lookUp.click();
   await expect(
     detail(page).getByRole("status").filter({ hasText: "No public details" }),
-  ).toHaveText("No public details found at bob.demo.pod.");
+  ).toHaveText("No public details found at bob.example.");
   await expect(lookUp).toBeEnabled();
 });

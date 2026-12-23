@@ -13,7 +13,7 @@ import {
 } from "../../lib/model/comments";
 import { classifyError } from "../../lib/model/errors";
 import type { StoredProject, StoredTask } from "../../lib/model/store";
-import { memberName } from "../../lib/views/member-name";
+import { useMemberNames } from "../../lib/views/use-member-names";
 import { useTasks } from "../../state/tasks-context";
 import "./comments.css";
 
@@ -211,6 +211,9 @@ function TaskCommentsPane({ store }: { store: TaskCommentStore }) {
     setReplying(undefined);
     requestAnimationFrame(() => origin.current?.focus());
   }, []);
+  const nameOf = useMemberNames(
+    threads.flatMap(({ root, replies }) => [root, ...replies].map((comment) => comment.creator)),
+  );
   const visibleThreads = threads
     .map((thread) => ({ ...thread, replies: thread.replies.filter((reply) => !reply.deleted) }))
     .filter(({ root, replies }) => !root.deleted || replies.length > 0);
@@ -219,7 +222,7 @@ function TaskCommentsPane({ store }: { store: TaskCommentStore }) {
     <div key={comment.url} className="tsk-comment-message">
       <header>
         <span title={comment.creator}>
-          {comment.creator === tasks.webId ? "You" : memberName(comment.creator)}
+          {comment.creator === tasks.webId ? "You" : nameOf(comment.creator)}
         </span>
         <ModifiedTime value={comment.created} />
       </header>

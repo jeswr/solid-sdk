@@ -183,11 +183,14 @@ export function BoardEditor({
     void writer.finish().finally(() => releaseWriter.current());
   };
   const initialBoard = useRef(board);
+  // Whether the board opened with unsaved work. Saving itself changes `hasDraft`, so following
+  // it would send the same drawing again after every save, without end.
+  const openedWithDraft = useRef(hasDraft);
   const first = useRef(true);
   useEffect(() => {
     if (first.current) {
       first.current = false;
-      if (!hasDraft) return;
+      if (!openedWithDraft.current) return;
     }
     if (!initialBoard.current.descriptor) {
       const draft = { ...initialBoard.current, scene: state.present };
@@ -196,7 +199,7 @@ export function BoardEditor({
       return;
     }
     writer.update(state.present);
-  }, [state.present, writer, hasDraft]);
+  }, [state.present, writer]);
   useEffect(() => {
     const flush = () => {
       void writer.flush(true);
@@ -468,7 +471,7 @@ export function BoardEditor({
           <IconButton label="All boards" variant="ghost" onClick={onBack}>
             <ArrowLeft size={19} />
           </IconButton>
-          <h2>{board.title}</h2>
+          <h1>{board.title}</h1>
           <span role="status" className="wb-save">
             {
               {
@@ -932,7 +935,7 @@ export function BoardEditor({
         </div>
       </footer>
       <div className="wb-sr-only">
-        <h3>Shapes on this board</h3>
+        <h2>Shapes on this board</h2>
         <ul>
           {scene.elements.filter(isRenderable).map((e, index) => (
             <li key={e.id}>

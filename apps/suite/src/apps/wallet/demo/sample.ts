@@ -9,6 +9,7 @@ import {
 } from "@jeswr/solid-vc";
 import type { WalletItemData, WalletRepository } from "@jeswr/solid-wallet";
 import { type StorageClient, StorageError } from "@jeswr/storage-client";
+import { storyDates } from "@/lib/demo-pod/story/facts";
 import type { PodSession } from "@/lib/session/pod-session";
 import { openWallet } from "../lib/data/client";
 
@@ -35,7 +36,7 @@ async function seed(session: PodSession, now: Date) {
   const common = {
     created: now,
     modified: now,
-    holderName: "Rowan Meadow",
+    holderName: "Alice Wilder",
     notes: "Fictional sample document. Not valid for identification.",
     tags: ["sample"],
   };
@@ -43,7 +44,7 @@ async function seed(session: PodSession, now: Date) {
   const samples = [
     {
       ...common,
-      name: "Rowan's passport",
+      name: "Alice's passport",
       kind: "passport" as const,
       identifier: "DEMO-P000042",
       issuerName: "Republic of Meadowland",
@@ -57,7 +58,8 @@ async function seed(session: PodSession, now: Date) {
       kind: "insurance" as const,
       identifier: "DEMO-INS-731",
       issuerName: "Fern & Finch Assurance",
-      expires: date(18),
+      // It runs out as the trip to Lisbon starts, which Mail and Tasks both mention.
+      expires: new Date(`${storyDates(now.getTime()).lisbon.start}T00:00:00Z`),
     },
     {
       ...common,
@@ -128,7 +130,7 @@ async function sampleCredential(
       validUntil: date(365).toISOString(),
       credentialSubject: {
         id: session.webId,
-        "https://schema.org/name": "Rowan Meadow",
+        "https://schema.org/name": "Alice Wilder",
         "https://schema.org/description": "Completed the fictional Woodland First Aid course",
       },
     },

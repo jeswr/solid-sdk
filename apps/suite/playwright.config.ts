@@ -2,6 +2,7 @@
 // AUTHORED-BY Claude Fable 5.2
 // AUTHORED-BY Claude Opus 5.5
 import { defineConfig } from "@playwright/test";
+import { DEMO_PLAIN_KEY } from "./src/lib/demo-pod/constants";
 
 // Each lane checkout sets its own SUITE_E2E_PORT so parallel runs never share a server.
 const port = Number(process.env.SUITE_E2E_PORT ?? 3210);
@@ -22,6 +23,17 @@ export default defineConfig({
   timeout: 60000,
   use: {
     baseURL: `http://127.0.0.1:${port}`,
+    // Specs of single apps count what a list holds, so they open the demo without its story.
+    // e2e/demo-story.spec.ts opens the demo that a visitor sees.
+    storageState: {
+      cookies: [],
+      origins: [
+        {
+          origin: `http://127.0.0.1:${port}`,
+          localStorage: [{ name: DEMO_PLAIN_KEY, value: "1" }],
+        },
+      ],
+    },
     browserName: "chromium",
     // Full Chromium in new headless mode, not the default chrome-headless-shell. The shell
     // registers no OnDeviceSpeechRecognition binder, so the browser kills the renderer as a

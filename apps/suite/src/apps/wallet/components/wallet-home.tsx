@@ -103,7 +103,7 @@ export function WalletHome() {
       </header>
       {session.mode === "demo" && (
         <p className="wallet-notice">
-          Demo wallet · fictional documents for Rowan Meadow. The demo credential is signed with a
+          Demo wallet · fictional documents for Alice Wilder. The demo credential is signed with a
           throwaway key.
         </p>
       )}

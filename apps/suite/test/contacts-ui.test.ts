@@ -818,14 +818,21 @@ describe("Contacts rendered behavior with the existing Drive DOM harness", () =>
   });
 
   it("looks up another site's public profile only on request, without credentials", async () => {
-    const view = await setup();
+    // The demo answers for its own fictional people, so Bob's profile is moved to the web.
+    const view = await setup(40, (files) =>
+      files.map((file) =>
+        file.path.startsWith("contacts/") && typeof file.body === "string"
+          ? { ...file, body: file.body.replaceAll("bob.demo.pod", "bob.example") }
+          : file,
+      ),
+    );
     await click(button(view.host.querySelector(".con-migration") as Element, "Move them"));
     await settle(() => expect(view.host.querySelector(".con-migration")).toBeNull());
     const remote = vi.fn(
       async (_input: RequestInfo | URL, _init?: RequestInit) =>
         new Response(
           `@prefix v: <http://www.w3.org/2006/vcard/ns#>.
-           <https://bob.demo.pod/profile/card#me> <http://xmlns.com/foaf/0.1/name> "Bob M.";
+           <https://bob.example/profile/card#me> <http://xmlns.com/foaf/0.1/name> "Bob M.";
              v:organization-name "Meadow Works"; v:role <https://example.org/not-text>;
              v:hasEmail [ v:value <mailto:bob@meadow.example> ]; v:hasTelephone [ v:value "+1 555" ].`,
           { headers: { "content-type": "text/turtle" } },
@@ -840,7 +847,7 @@ describe("Contacts rendered behavior with the existing Drive DOM harness", () =>
       const profile = () => view.host.querySelector(".con-profile") as HTMLElement;
       await settle(() => expect(profile()).not.toBeNull());
       expect(remote).not.toHaveBeenCalled();
-      expect(profile().textContent).toContain("This reads the profile from bob.demo.pod.");
+      expect(profile().textContent).toContain("This reads the profile from bob.example.");
       await click(button(profile(), "Look up public profile"));
       await settle(() =>
         expect(profile().querySelector("a")?.textContent).toBe("Open Solid profile: Bob M."),
@@ -852,15 +859,15 @@ describe("Contacts rendered behavior with the existing Drive DOM harness", () =>
       // A role given as a link and a phone without tel: are left out.
       expect(card?.textContent).not.toContain("Role");
       expect(card?.textContent).not.toContain("555");
-      expect(String(remote.mock.calls[0]?.[0])).toBe("https://bob.demo.pod/profile/card");
+      expect(String(remote.mock.calls[0]?.[0])).toBe("https://bob.example/profile/card");
       expect(remote.mock.calls[0]?.[1]?.credentials).toBe("omit");
-      expect(view.fetch.mock.calls.some((call) => String(call[0]).includes("bob.demo.pod"))).toBe(
+      expect(view.fetch.mock.calls.some((call) => String(call[0]).includes("bob.example"))).toBe(
         false,
       );
       // A profile without a name says so and can be asked again.
       remote.mockResolvedValue(
         new Response(
-          "<https://bob.demo.pod/profile/card#me> a <http://xmlns.com/foaf/0.1/Person> .",
+          "<https://bob.example/profile/card#me> a <http://xmlns.com/foaf/0.1/Person> .",
           {
             headers: { "content-type": "text/turtle" },
           },
@@ -873,7 +880,7 @@ describe("Contacts rendered behavior with the existing Drive DOM harness", () =>
       await settle(() => expect(profile()?.querySelector("button")).not.toBeNull());
       await click(button(profile(), "Look up public profile"));
       await settle(() =>
-        expect(profile().textContent).toContain("No public details found at bob.demo.pod."),
+        expect(profile().textContent).toContain("No public details found at bob.example."),
       );
       expect(profile().querySelector("a")?.textContent).toBe("Open Solid profile");
     } finally {

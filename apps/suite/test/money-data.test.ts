@@ -602,7 +602,7 @@ describe("Money data against the demo pod", () => {
       ensureSample(session, new Date(today)),
     ]);
     expect(await accounts.listAccounts(client, today)).toHaveLength(2);
-    expect((await categories.loadCategories(client)).categories).toHaveLength(11);
+    expect((await categories.loadCategories(client)).categories).toHaveLength(12);
     expect((await ledger.allTransactions(client)).length).toBeGreaterThan(65);
     const count = pod.snapshot().etagSeq;
     await ensureSample({ ...session });
