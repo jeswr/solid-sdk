@@ -729,7 +729,7 @@ describe("Contacts rendered behavior with the existing Drive DOM harness", () =>
     try {
       await act(async () => env.push("/contacts/frequent"));
       await settle(() =>
-        expect(view.host.querySelector(".con-list h3")?.textContent).toBe(
+        expect(view.host.querySelector(".con-list h2")?.textContent).toBe(
           "No frequent contacts yet",
         ),
       );

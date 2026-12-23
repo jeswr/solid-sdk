@@ -48,7 +48,7 @@ function bobCard(page: Page) {
 async function open(page: Page) {
   await page.goto("/permissions");
   await expect(
-    page.getByRole("heading", { level: 2, name: "Permissions", exact: true }),
+    page.getByRole("heading", { level: 1, name: "Permissions", exact: true }),
   ).toBeVisible();
   await expect(bobCard(page)).toBeVisible();
 }
@@ -256,7 +256,7 @@ test("an origin-only app is named by its host and its origin is never fetched", 
   });
   await page.goto(`/permissions/a/${encodeRef(APP)}`);
   await expect(
-    page.getByRole("heading", { level: 2, name: "maracoach.example", exact: true }),
+    page.getByRole("heading", { level: 1, name: "maracoach.example", exact: true }),
   ).toBeVisible();
   await expect(
     page.getByText("This app hasn't provided any details.", { exact: true }),

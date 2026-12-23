@@ -16,7 +16,11 @@ for (const width of [375, 768, 1280]) {
       await expect(
         page.getByRole("button", { name: "Open A greener neighbourhood", exact: true }),
       ).toBeVisible();
-      await page.getByRole("button", { name: "From Markdown", exact: true }).last().click();
+      await page
+        .getByRole("button", { name: "From Markdown", exact: true })
+        .filter({ visible: true })
+        .first()
+        .click();
       const dialog = page.getByRole("dialog", { name: "Create from Markdown" });
       await dialog
         .getByLabel("Markdown", { exact: true })

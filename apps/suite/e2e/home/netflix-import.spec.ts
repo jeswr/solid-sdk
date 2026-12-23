@@ -40,7 +40,7 @@ test("Netflix imports both CSV rows into Home Media without duplicates after re-
   // The subject-specific links open the corresponding records from the shared document.
   for (const title of titles) {
     await page.getByRole("link", { name: title, exact: true }).click();
-    await expect(page.getByRole("heading", { level: 2, name: title, exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1, name: title, exact: true })).toBeVisible();
     await page.getByRole("button", { name: "More item actions", exact: true }).click();
     await expect(page.getByRole("menuitem", { name: "Delete", exact: true })).toHaveCount(0);
     await page.keyboard.press("Escape");
@@ -56,7 +56,7 @@ test("Netflix imports both CSV rows into Home Media without duplicates after re-
   });
   for (const title of titles) {
     await page.getByRole("link", { name: title, exact: true }).click();
-    await expect(page.getByRole("heading", { level: 2, name: title, exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1, name: title, exact: true })).toBeVisible();
     await expect(
       page.getByRole("status").filter({ hasText: /^Showing saved copies as of/ }),
     ).toBeVisible();

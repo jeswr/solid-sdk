@@ -30,7 +30,7 @@ test("Trips demo itinerary, manual booking and moving between trips", async ({ p
   await expect(page.getByText("DEMO321", { exact: true })).toBeVisible();
   await expect(page.getByText("Example onward flight", { exact: true })).toBeVisible();
   await page.getByRole("combobox", { name: "Move DEMO321 to another trip" }).click();
-  await page.getByRole("option", { name: "York by rail", exact: true }).click();
+  await page.getByRole("option", { name: "Ghent by train", exact: true }).click();
   await expect(page.getByText("DEMO321", { exact: true })).toBeHidden();
   await expect(page.getByText("Saving to your pod…", { exact: true })).toBeHidden();
   await page.getByRole("button", { name: "Scan my pod", exact: true }).click();

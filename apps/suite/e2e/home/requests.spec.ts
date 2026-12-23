@@ -223,13 +223,13 @@ test.describe("scenario 10: requests hidden (no accessRequests)", () => {
 
   test("no Requests tab, and the route redirects to Permissions", async ({ page }) => {
     await page.goto("/permissions");
-    await expect(page.getByRole("heading", { level: 2, name: "Permissions" })).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1, name: "Permissions" })).toBeVisible();
     await expect(page.getByRole("tablist", { name: "Permissions" })).toBeVisible();
     await expect(page.getByRole("link", { name: /^Requests/ })).toHaveCount(0);
     await expect(page.getByRole("tab", { name: /^Requests/ })).toHaveCount(0);
     await page.goto("/permissions/requests");
     await expect(page).toHaveURL("/permissions");
-    await expect(page.getByRole("heading", { level: 2, name: "Permissions" })).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1, name: "Permissions" })).toBeVisible();
     await accessible(page);
   });
 });

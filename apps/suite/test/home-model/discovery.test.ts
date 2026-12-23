@@ -54,6 +54,15 @@ describe("domain discovery", () => {
     });
     expect(found.failures).toEqual([]);
     expect(found.items.map((item) => item.title)).toEqual(["A film"]);
+    const mislabelled = await discoverDomainItems("media", {
+      storage: STORAGE,
+      fetch: (async (input, init) =>
+        String(input) === film
+          ? new Response("<#it> a <x:y>.", { headers: { "content-type": "text/plain" } })
+          : fetch(input, init)) as typeof globalThis.fetch,
+      typeIndex: [{ forClass, container }],
+    });
+    expect(mislabelled.failures.map((failure) => failure.url)).toEqual([film]);
     // A registration that points straight at the file is a broken promise worth reporting.
     const registered = await discoverDomainItems("media", {
       ...options,

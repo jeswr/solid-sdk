@@ -169,7 +169,9 @@ interface Visit {
 }
 
 /** A readable file that isn't linked data, such as an app's JSON settings beside its records. */
-function isOtherFile(error: unknown): boolean {
+function isOtherFile(url: string, error: unknown): boolean {
+  // A server that mislabels a data file has hidden a record, which is worth reporting.
+  if (/\.(ttl|nt|nq|trig|n3|jsonld)$/i.test(new URL(url).pathname)) return false;
   if (!(error instanceof RdfFetchError) || error.status !== undefined || error.code) return false;
   const type = error.contentType && extractMediaType(error.contentType);
   return (
@@ -436,7 +438,7 @@ export async function discoverDomainItems(
       } else addDataset(dataset, url, visit.parent, etag);
     } catch (error) {
       budget.throwIfCancelled();
-      if (visit.listed && isOtherFile(error)) continue;
+      if (visit.listed && isOtherFile(url, error)) continue;
       if (!(error instanceof RdfFetchError && error.status === 404))
         result.failures.push({ url, error });
     }

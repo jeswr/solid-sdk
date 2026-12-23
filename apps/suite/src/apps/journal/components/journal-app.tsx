@@ -3,8 +3,8 @@
 import { ErrorState, LoadingSkeleton } from "@jeswr/suite-ui";
 import { LockKeyhole, NotebookPen } from "lucide-react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
 import type { ReactNode } from "react";
+import { useRoutePathname } from "@/lib/route-params";
 import { PodSessionProvider, usePodSessionState } from "@/lib/session/pod-session";
 import { AppFrame, AppSessionGuard } from "@/shell/app-frame";
 import { JournalProvider } from "../state/journal-context";
@@ -40,7 +40,7 @@ function Boot({
 }
 function SessionGate({ children }: { children: ReactNode }) {
   const state = usePodSessionState();
-  const pathname = usePathname();
+  const pathname = useRoutePathname();
   if (state.status === "loading") return <Boot error={false} />;
   if (state.status === "error") return <Boot error />;
   if (state.status === "signed-out")
