@@ -4,10 +4,11 @@
 import {
   addElement,
   deleteElements,
+  dropDeleted,
   duplicateElements,
   ELEMENT_TYPES,
   followArrows,
-  LIMITS,
+  isFull,
   type Point,
   type Scene,
   type SceneElement,
@@ -16,6 +17,7 @@ import {
   text,
   updateElements,
   wrapText,
+  writtenIn,
 } from "@jeswr/excalidraw-scene";
 import { measureRow } from "../lib/text-metrics";
 
@@ -25,13 +27,16 @@ export interface History {
   future: Scene[];
   serialised?: string;
 }
-export function history(scene: Scene): History {
+export function history(opened: Scene): History {
+  const scene = dropDeleted(opened);
   return { past: [], present: scene, future: [], serialised: serializeScene(scene) };
 }
-export function commit(state: History, scene: Scene): History {
-  if (state.present === scene) return state;
+export function commit(state: History, changed: Scene): History {
+  if (state.present === changed) return state;
+  // Undo brings a deleted shape back from the earlier drawing, so nothing needs its remains.
+  const scene = dropDeleted(changed);
   const serialised = serializeScene(scene);
-  if ((state.serialised ?? serializeScene(state.present)) === serialised) return state;
+  if ((state.serialised ?? serializeScene(dropDeleted(state.present))) === serialised) return state;
   return {
     past: [...state.past.slice(-49), state.present],
     present: scene,
@@ -98,8 +103,7 @@ export function pasteScene(
   offset: number | Point = 24,
 ): { scene: Scene; ids: string[] } {
   const selected = copied.elements.filter((e) => !e.isDeleted);
-  if (scene.elements.length + selected.length > LIMITS.elements)
-    throw new TypeError("Too many elements (maximum 5,000)");
+  if (isFull(scene, selected.length)) throw new TypeError("Too many elements (maximum 5,000)");
   return duplicateElements(
     copied,
     selected.map((e) => e.id),
@@ -145,7 +149,7 @@ export interface TextEntry {
 export function applyText(scene: Scene, entry: TextEntry): Scene {
   const preview = { preview: true };
   const existing = scene.elements.find((e) => e.id === entry.id && !e.isDeleted);
-  if (existing && entry.value === (existing.originalText ?? existing.text)) return scene;
+  if (existing && entry.value === writtenIn(existing)) return scene;
   if (entry.containerId)
     return setLabel(
       scene,

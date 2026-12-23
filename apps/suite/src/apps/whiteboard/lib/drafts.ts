@@ -1,7 +1,8 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
-import { parseScene, serializeScene } from "@jeswr/excalidraw-scene";
+// AUTHORED-BY Claude Opus 5.6
+import { dropDeleted, parseScene, type Scene, serializeScene } from "@jeswr/excalidraw-scene";
 import type { Board } from "./repository";
 /** Only unsaved whiteboard snapshots, scoped to the active account and pod. */
 export interface DraftStorage {
@@ -46,13 +47,25 @@ export function activateDraftOwner(storage: DraftStorage, owner: string | null):
   if (owner === null && previous) purgeDraftOwner(storage, previous);
   storage.setItem(OWNER_KEY, owner ?? "");
 }
-const key = (owner: string, root: string) =>
-  `whiteboard.drafts.v1:${encodeURIComponent(owner)}:${encodeURIComponent(root)}`;
-export function readDrafts(storage: DraftStorage, owner: string, root: string): Board[] {
+const LONGEST = 16 * 1024 * 1024;
+/** Pictures already in the pod stay out of a copy once they weigh more characters than this. */
+export const PICTURE_ROOM = 1_000_000;
+const weight = (file: unknown) => {
+  const data = (file as { dataURL?: unknown } | null)?.dataURL;
+  return typeof data === "string" ? data.length : 0;
+};
+/** Puts back pictures that a drawing shows but does not hold. */
+export function fillPictures(scene: Scene, pictures: Scene["files"]): Scene {
+  const missing = scene.elements
+    .map((e) => e.fileId as string)
+    .filter((id) => id && !Object.hasOwn(scene.files, id) && Object.hasOwn(pictures, id));
+  if (!missing.length) return scene;
+  const found = Object.fromEntries(missing.map((id) => [id, pictures[id]]));
+  return { ...scene, files: { ...scene.files, ...found } };
+}
+function boardsIn(raw: string | null, owner: string, root: string): Board[] {
   try {
-    activateDraftOwner(storage, owner);
-    const raw = storage.getItem(key(owner, root));
-    if (!raw || raw.length > 16 * 1024 * 1024) return [];
+    if (!raw || raw.length > LONGEST) return [];
     const envelope = JSON.parse(raw);
     if (
       envelope.owner !== owner ||
@@ -71,7 +84,9 @@ export function readDrafts(storage: DraftStorage, owner: string, root: string): 
         typeof b.metadata.sceneDocument !== "string" ||
         (b.etag !== null && typeof b.etag !== "string") ||
         (b.descriptorEtag !== null && typeof b.descriptorEtag !== "string") ||
-        (b.descriptorText !== undefined && typeof b.descriptorText !== "string")
+        (b.descriptorText !== undefined && typeof b.descriptorText !== "string") ||
+        (b.awaiting !== undefined &&
+          !(Array.isArray(b.awaiting) && b.awaiting.every((id) => typeof id === "string")))
       )
         throw new Error("Invalid draft");
       return {
@@ -83,6 +98,7 @@ export function readDrafts(storage: DraftStorage, owner: string, root: string): 
         descriptorEtag: b.descriptorEtag,
         ...(b.descriptorText === undefined ? {} : { descriptorText: b.descriptorText }),
         metadata: b.metadata,
+        ...(b.awaiting === undefined ? {} : { awaiting: b.awaiting }),
         scene: parseScene(b.json),
       };
     });
@@ -90,28 +106,92 @@ export function readDrafts(storage: DraftStorage, owner: string, root: string): 
     return [];
   }
 }
-/** False means storage failed; fenced callbacks are intentionally silent. */
-export function writeDrafts(
-  storage: DraftStorage,
-  owner: string,
-  root: string,
-  boards: Board[],
-): boolean | "fenced" {
-  try {
-    const active = storage.getItem(OWNER_KEY);
-    if (!owner || (active !== null && active !== owner)) return "fenced";
-    if (!boards.length) storage.removeItem(key(owner, root));
-    else
-      storage.setItem(
-        key(owner, root),
-        JSON.stringify({
-          owner,
-          root,
-          boards: boards.map(({ scene, ...b }) => ({ ...b, json: serializeScene(scene) })),
-        }),
-      );
-    return true;
-  } catch {
-    return false;
+/**
+ * This tab's view of one account's unsaved boards in one pod. Each board has its own key, so tabs
+ * with different boards open never touch each other's copies.
+ */
+export class BoardDrafts {
+  /** What this tab last read or wrote under each key: only that is its own to remove. */
+  private readonly mine = new Map<string, string>();
+  constructor(
+    private readonly storage: DraftStorage,
+    private readonly owner: string,
+    private readonly root: string,
+  ) {}
+  /** Every board of the account used to share this key. */
+  private get shared() {
+    return `${PREFIX}${encodeURIComponent(this.owner)}:${encodeURIComponent(this.root)}`;
+  }
+  private keyOf(id: string) {
+    return `${this.shared}:${encodeURIComponent(id)}`;
+  }
+  /** Every stored board, but for those this tab already holds a newer version of. */
+  read(held: { has(id: string): boolean } = new Set()): Board[] {
+    try {
+      const { storage, owner, root, shared } = this;
+      activateDraftOwner(storage, owner);
+      const names: string[] = [];
+      for (let i = 0; i < (storage.length ?? 0); i++) {
+        const name = storage.key?.(i);
+        if (name?.startsWith(`${shared}:`)) names.push(name);
+      }
+      const found = new Map<string, Board>();
+      for (const name of names.slice(0, 100)) {
+        const raw = storage.getItem(name) as string;
+        const [board] = boardsIn(raw, owner, root);
+        if (!board || this.keyOf(board.id) !== name || held.has(board.id)) continue;
+        this.mine.set(name, raw);
+        found.set(board.id, board);
+      }
+      const old = boardsIn(storage.getItem(shared), owner, root);
+      if (old.length) storage.removeItem(shared);
+      for (const board of old)
+        if (!found.has(board.id) && !held.has(board.id)) {
+          found.set(board.id, board);
+          this.write(board);
+        }
+      return [...found.values()];
+    } catch {
+      return [];
+    }
+  }
+  /**
+   * False means storage failed; fenced callbacks are intentionally silent. `inPod` names the
+   * pictures the pod already holds for this board.
+   */
+  write(board: Board, inPod: ReadonlySet<string> = new Set()): boolean | "fenced" {
+    try {
+      const { storage, owner, root } = this;
+      const active = storage.getItem(OWNER_KEY);
+      if (!owner || (active !== null && active !== owner)) return "fenced";
+      const { scene, awaiting = [], ...rest } = board;
+      const held = Object.entries(scene.files).filter(([id]) => inPod.has(id));
+      const heavy = held.reduce((sum, [, file]) => sum + weight(file), 0) > PICTURE_ROOM;
+      const omitted = new Set(heavy ? held.map(([id]) => id) : []);
+      const files = Object.entries(scene.files).filter(([id]) => !omitted.has(id));
+      const kept = omitted.size ? { ...scene, files: Object.fromEntries(files) } : scene;
+      const left = [...new Set([...awaiting, ...omitted])];
+      const json = serializeScene(dropDeleted(kept));
+      const raw = JSON.stringify({
+        owner,
+        root,
+        boards: [{ ...rest, ...(left.length ? { awaiting: left } : {}), json }],
+      });
+      storage.setItem(this.keyOf(board.id), raw);
+      this.mine.set(this.keyOf(board.id), raw);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  /** Removes a board's copy, unless another tab has written a newer one. */
+  remove(id: string): void {
+    const name = this.keyOf(id);
+    try {
+      if (this.storage.getItem(name) === this.mine.get(name)) this.storage.removeItem(name);
+    } catch {
+      // Storage is blocked, so nothing was kept there.
+    }
+    this.mine.delete(name);
   }
 }

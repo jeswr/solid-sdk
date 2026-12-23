@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
-import { type Scene, withoutLabels } from "@jeswr/excalidraw-scene";
+import { type Scene, withoutLabels, writtenIn } from "@jeswr/excalidraw-scene";
+import { formatDay } from "@/lib/dates";
 import type { Board } from "./repository";
 
 const DAY = 86_400_000;
@@ -15,7 +16,8 @@ export function boardUpdated(
     ...board.scene.elements.map((e) => e.updated),
     Date.parse(board.metadata.modified ?? ""),
     Date.parse(board.metadata.created ?? ""),
-  ].filter((time) => time > 0 && time < now + DAY);
+    // Shapes of a type this app doesn't know are not checked, so a time may be anything.
+  ].filter((time) => typeof time === "number" && time > 0 && time < now + DAY);
   return times.length ? times.reduce((a, b) => Math.max(a, b)) : null;
 }
 /** Boards changed most recently first; undated ones last, by name. */
@@ -25,29 +27,22 @@ export function recentBoards(boards: readonly Board[], now = Date.now()): Board[
     .sort((a, b) => b.at - a.at || a.board.title.localeCompare(b.board.title))
     .map(({ board }) => board);
 }
-/** "Today", "Yesterday" or a date. */
-export function updatedLabel(time: number, now = Date.now()): string {
-  const day = (value: number) => new Date(value).toDateString();
-  if (day(time) === day(now)) return "Today";
-  if (day(time) === day(now - DAY)) return "Yesterday";
-  const sameYear = new Date(time).getFullYear() === new Date(now).getFullYear();
-  return new Date(time).toLocaleDateString("en-GB", {
-    day: "numeric",
-    month: "short",
-    ...(sameYear ? {} : { year: "numeric" }),
-  });
+/** The calendar day here, as `yyyy-mm-dd`. */
+const dayOf = (time: number) =>
+  new Date(time - new Date(time).getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
+/** "today", "yesterday", days ago up to a week, then a date. */
+export function updatedLabel(time: number, now = Date.now(), locale?: string): string {
+  const days = (Date.parse(dayOf(now)) - Date.parse(dayOf(time))) / DAY;
+  if (days < 1) return "today";
+  if (days === 1) return "yesterday";
+  return days <= 7 ? `${days} days ago` : formatDay(dayOf(time), locale);
 }
 /** Boards whose name or written text contains every word asked for. */
 export function searchBoards(boards: readonly Board[], query: string): Board[] {
   const words = query.toLocaleLowerCase().split(/\s+/).filter(Boolean);
   if (!words.length) return [...boards];
   return boards.filter((board) => {
-    const text = [
-      board.title,
-      ...board.scene.elements
-        .filter((e) => !e.isDeleted)
-        .map((e) => e.originalText ?? e.text ?? ""),
-    ]
+    const text = [board.title, ...board.scene.elements.filter((e) => !e.isDeleted).map(writtenIn)]
       .join("\n")
       .toLocaleLowerCase();
     return words.every((word) => text.includes(word));

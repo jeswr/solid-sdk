@@ -42,22 +42,18 @@
   gap: 10px;
   margin-bottom: 24px;
 }
-.wb-search {
-  position: relative;
-  display: flex;
-  align-items: center;
-  flex: 1 1 200px;
-  max-width: 360px;
+.wb-chip {
+  max-width: 100%;
+  border-radius: 999px;
 }
-.wb-search > svg {
-  position: absolute;
-  inset-inline-start: 12px;
-  color: var(--foreground-muted);
-  pointer-events: none;
+.wb-chip span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
-.wb-search > input {
-  width: 100%;
-  padding-inline-start: 38px;
+/* The phone's create button, above the tab bar. */
+.wb-fab {
+  display: none;
 }
 .wb-grid {
   display: grid;
@@ -116,11 +112,10 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.wb-card-actions {
-  display: flex;
+.wb-card-foot > button {
   flex: none;
 }
-.wb-root form {
+.wb-name-form {
   display: grid;
   gap: 12px;
 }
@@ -134,8 +129,11 @@
 /* The sidebar */
 .wb-sidebar {
   display: grid;
+  gap: 12px;
+}
+.wb-sidebar nav {
+  display: grid;
   gap: 2px;
-  padding: 4px 8px 16px;
 }
 .wb-sidebar h2 {
   margin: 14px 10px 4px;
@@ -144,12 +142,18 @@
   font-weight: 500;
 }
 .wb-sidebar a {
-  display: block;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
   padding: 7px 10px;
   border-radius: var(--radius-md);
-  color: var(--foreground);
   font-size: 14px;
-  text-decoration: none;
+}
+.wb-sidebar a > svg {
+  flex: none;
+}
+.wb-sidebar a > span {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -160,11 +164,6 @@
 .wb-sidebar a:focus-visible {
   outline: 2px solid var(--ring);
   outline-offset: -2px;
-}
-.wb-sidebar a[aria-current] {
-  background: var(--primary-soft);
-  color: var(--primary);
-  font-weight: 500;
 }
 
 /* The open board's name and menus, in the shell's top bar */
@@ -598,9 +597,30 @@
   .wb-page {
     padding: var(--space-4);
   }
-  .wb-list-actions > .wb-search {
-    flex-basis: 100%;
-    max-width: none;
+  .wb-desktop-new[data-slot] {
+    display: none;
+  }
+  .wb-page {
+    padding-bottom: 88px;
+  }
+  .wb-fab {
+    position: fixed;
+    z-index: 12;
+    inset: auto 16px calc(56px + env(safe-area-inset-bottom, 0px) + 16px) auto;
+    display: grid;
+    place-items: center;
+    width: 56px;
+    height: 56px;
+    border: 0;
+    border-radius: var(--radius-full);
+    background: var(--primary);
+    box-shadow: var(--shadow-2);
+    color: var(--primary-foreground);
+    cursor: pointer;
+  }
+  .wb-fab:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 3px;
   }
   .wb-head {
     gap: 0;

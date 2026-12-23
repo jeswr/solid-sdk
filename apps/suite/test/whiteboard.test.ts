@@ -19,10 +19,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { sampleScenes, seedSamples } from "../src/apps/whiteboard/demo/sample";
 import {
   activateDraftOwner,
+  BoardDrafts,
+  type DraftStorage,
   draftOwners,
   purgeDraftOwner,
-  readDrafts,
-  writeDrafts,
 } from "../src/apps/whiteboard/lib/drafts";
 import { downloadBoard, pngSize, scenePng } from "../src/apps/whiteboard/lib/export";
 import {
@@ -74,6 +74,11 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.useRealTimers();
 });
+const readDrafts = (storage: DraftStorage, owner: string, root: string) =>
+  new BoardDrafts(storage, owner, root).read();
+const writeDrafts = (storage: DraftStorage, owner: string, root: string, [board]: [Board]) =>
+  new BoardDrafts(storage, owner, root).write(board);
+
 describe("whiteboard pod orchestration", () => {
   it.each([
     "solid",
@@ -461,9 +466,10 @@ describe("single-flight autosave", () => {
     writer.update(emptyScene());
     await writer.flush();
     expect(changed.mock.calls.at(-1)?.[0]).toBe(conflict ? "conflict" : "error");
-    await writer.flush();
+    // Leaving the page tries again, but never over another version.
+    if (conflict) await writer.flush();
     expect(save).toHaveBeenCalledTimes(1);
-    await writer.retry();
+    await (conflict ? writer.retry() : writer.flush());
     expect(changed.mock.calls.at(-1)?.[0]).toBe("saved");
     writer.dispose();
   });
@@ -498,6 +504,10 @@ describe("history, viewport, drafts and export", () => {
   it("round trips only validated account-scoped whiteboard drafts", async () => {
     const map = new Map<string, string>();
     const storage = {
+      get length() {
+        return map.size;
+      },
+      key: (i: number) => [...map.keys()][i] ?? null,
       getItem: (k: string) => map.get(k) ?? null,
       setItem: (k: string, v: string) => {
         map.set(k, v);
@@ -518,7 +528,9 @@ describe("history, viewport, drafts and export", () => {
     expect(readDrafts(storage, "me", root)).toEqual([]);
     map.set(k, "broken");
     expect(readDrafts(storage, "me", root)).toEqual([]);
-    writeDrafts(storage, "me", root, []);
+    const mine = new BoardDrafts(storage, "me", root);
+    mine.write(b);
+    mine.remove(b.id);
     expect([...map.keys()].filter((k) => k.startsWith("whiteboard.drafts.v1:"))).toHaveLength(0);
     expect(
       writeDrafts(
@@ -536,6 +548,8 @@ describe("history, viewport, drafts and export", () => {
   });
   it("rejects malformed draft records and overlarge cache entries", () => {
     const storage = {
+      length: 1,
+      key: () => `whiteboard.drafts.v1:me:${encodeURIComponent(root)}:x`,
       getItem: () => JSON.stringify({ owner: "me", root, boards: [{}] }),
       setItem: () => {},
       removeItem: () => {},
@@ -1067,6 +1081,7 @@ it("collects all of a signed-out owner's draft keys before removing any", async 
   activateDraftOwner(storage, "bob");
   writeDrafts(storage, "bob", root, [b]);
   purgeDraftOwner(storage, "alice");
+  removing = false;
   expect(readDrafts(storage, "alice", root)).toEqual([]);
   expect(readDrafts(storage, "alice", `${root}other/`)).toEqual([]);
   expect(readDrafts(storage, "bob", root)).toEqual([b]);

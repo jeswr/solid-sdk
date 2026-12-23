@@ -3,6 +3,8 @@ import { createRequire } from "node:module";
 import {
   addElement,
   emptyScene,
+  imageReference,
+  LIMITS,
   parseScene,
   rectangle,
   type Scene,
@@ -12,15 +14,17 @@ import {
 import { afterEach, expect, it, vi } from "vitest";
 import "./drive-ui-dom";
 import { BoardList } from "../src/apps/whiteboard/components/board-list";
-import { BoardEditor, type CarriedEditor } from "../src/apps/whiteboard/components/editor";
+import { BoardEditor } from "../src/apps/whiteboard/components/editor";
+import { PASTED_TEXT } from "../src/apps/whiteboard/lib/clipboard";
 import type { Board, BoardAccess } from "../src/apps/whiteboard/lib/repository";
 
-const { cleanup, fireEvent, render, screen, within } = createRequire(
+const { act, cleanup, fireEvent, render, screen, within } = createRequire(
   new URL("../../../packages/suite-ui/package.json", import.meta.url),
 )(
   "@testing-library/react",
 ) as typeof import("../../../packages/suite-ui/node_modules/@testing-library/react");
 afterEach(cleanup);
+HTMLElement.prototype.setPointerCapture = () => {};
 
 const url = "https://pod.example/whiteboards/plan.ttl";
 const boardOf = (scene: Scene, more: Partial<Board> = {}) =>
@@ -35,13 +39,10 @@ const boardOf = (scene: Scene, more: Partial<Board> = {}) =>
 /** An open board, with what it last handed over to be kept. */
 function open(scene = emptyScene()) {
   const retain = vi.fn();
-  const carry: { current: CarriedEditor | null } = { current: null };
-  const editor = (board: Board, replaces?: string) => (
+  const editor = (board: Board, key = "open") => (
     <BoardEditor
-      key={board.id}
+      key={key}
       board={board}
-      replaces={replaces}
-      carry={carry}
       repository={
         {
           save: async (saved: Board, next: Scene) => ({ ...saved, scene: next }),
@@ -59,7 +60,7 @@ function open(scene = emptyScene()) {
   return {
     kept,
     live: () => kept().elements.filter((e) => !e.isDeleted),
-    show: (board: Board, replaces?: string) => rerender(editor(board, replaces)),
+    show: (board: Board, key?: string) => rerender(editor(board, key)),
     unmount,
   };
 }
@@ -93,11 +94,11 @@ it("keeps half-typed text when the page goes away or the board is left", () => {
 
 it("keeps the text box open, with its words, when a new board gets its address in the pod", () => {
   const { show, live } = open();
-  show(boardOf(emptyScene(), { id: "local:1", descriptor: "" }));
+  show(boardOf(emptyScene(), { id: "local:1", descriptor: "" }), "new");
   key("t");
   key("Enter");
   type("Still typ");
-  show(boardOf(emptyScene()), "local:1");
+  show(boardOf(emptyScene()), "new");
   expect(box().value).toBe("Still typ");
   type("Still typing");
   fireEvent.keyDown(box(), { key: "Escape" });
@@ -231,27 +232,182 @@ it("shows every shortcut on request", () => {
   expect(within(dialog).getByText("Sticky note")).toBeTruthy();
 });
 
-it("finds a board by its name or by what is written on it", () => {
+it("lists only the boards the header's search asks for, and offers to clear it", () => {
   const written = addElement(emptyScene(), text(0, 0, "Tulips"));
-  render(
+  const onSearch = vi.fn();
+  const list = (query: string) => (
     <BoardList
       boards={[
         boardOf(written, { id: "1", title: "Garden" }),
         boardOf(emptyScene(), { id: "2", title: "Kitchen" }),
       ]}
       ready
+      query={query}
+      onSearch={onSearch}
+      onNew={() => {}}
       onOpen={() => {}}
       onCreate={() => {}}
       onRename={() => {}}
       onDelete={() => {}}
-    />,
+    />
   );
-  const search = screen.getByRole("searchbox");
+  const { rerender } = render(list("tulip"));
   const found = () => screen.queryAllByRole("article").map((a) => a.getAttribute("aria-label"));
-  fireEvent.change(search, { target: { value: "tulip" } });
   expect(found()).toEqual(["Garden"]);
-  fireEvent.change(search, { target: { value: "kitch" } });
+  fireEvent.click(screen.getByRole("button", { name: "Clear search: tulip" }));
+  expect(onSearch).toHaveBeenCalledWith("");
+  rerender(list("kitch"));
   expect(found()).toEqual(["Kitchen"]);
-  fireEvent.change(search, { target: { value: "nothing" } });
+  rerender(list("nothing"));
   expect(found()).toEqual([]);
+  rerender(list(""));
+  expect(found()).toHaveLength(2);
+});
+
+const at = (x: number, y = 130, more = {}) => ({
+  button: 0,
+  pointerId: 1,
+  clientX: x,
+  clientY: y,
+  ...more,
+});
+const press = (x: number, y?: number, more?: object) =>
+  fireEvent.pointerDown(canvas(), at(x, y, more));
+const move = (x: number, y?: number) => fireEvent.pointerMove(canvas(), at(x, y));
+const lift = (x: number, y?: number, more?: object) =>
+  fireEvent.pointerUp(canvas(), at(x, y, more));
+const wait = (ms: number) => act(() => new Promise((resolve) => setTimeout(resolve, ms)));
+const filled = { backgroundColor: "#ffffff" };
+
+it("adds a second sticky note, and a third", () => {
+  // Every note shared one object, which a board file refuses: only the first appeared.
+  open();
+  for (const words of ["One", "Two", "Three"]) {
+    key("n");
+    key("Enter");
+    type(words);
+    fireEvent.keyDown(box(), { key: "Escape" });
+  }
+  expect(names()).toHaveLength(3);
+});
+
+it("says a board is full before any text is typed, and stays open", () => {
+  // The first letter used to take the whole page down.
+  const others = Array.from({ length: LIMITS.elements - 1 }, (_, i) => ({
+    id: `their-${i}`,
+    type: "future",
+  }));
+  const scene = one();
+  open(parseScene(JSON.stringify({ ...scene, elements: [...scene.elements, ...others] })));
+  key("t");
+  key("Enter");
+  expect(screen.queryByLabelText("Text")).toBeNull();
+  choose();
+  key("Enter");
+  expect(screen.queryByLabelText("Label")).toBeNull();
+  expect(names()).toHaveLength(1);
+});
+
+it("opens a board whose text and look hold nonsense", () => {
+  const nonsense = { toString: 0, valueOf: 0 };
+  const words = { ...text(0, 0, "Shown"), originalText: nonsense, textAlign: nonsense };
+  open(
+    parseScene(
+      JSON.stringify({
+        ...emptyScene(),
+        elements: [words, { ...one().elements[0], roughness: nonsense }],
+      }),
+    ),
+  );
+  expect(names()[0]).toContain("Shown");
+  choose(1);
+  choose(0);
+  key("Enter");
+  expect(box().value).toBe("Shown");
+});
+
+it("keeps a picture that finishes loading while a shape is being dragged", async () => {
+  // Letting go put back the board as it was when the drag began, without the picture.
+  vi.stubGlobal("createImageBitmap", async () => {
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    return { width: 10, height: 10, close() {} };
+  });
+  const { live } = open(one(filled));
+  const gif = new File([new Uint8Array(9)], "a.gif", { type: "image/gif" });
+  fireEvent.paste(canvas(), clipboard("", [gif]));
+  press(130);
+  move(160);
+  key("z", { ctrlKey: true });
+  key("Delete");
+  await wait(100);
+  expect(names()).toHaveLength(1);
+  move(170);
+  lift(170);
+  await wait(0);
+  expect(live()).toMatchObject([{ id: "a", x: 40 }, { type: "image" }]);
+  key("z", { ctrlKey: true });
+  key("z", { ctrlKey: true });
+  expect(live()).toMatchObject([{ id: "a", x: 0 }]);
+});
+
+it("connects the two shapes chosen, not one that undo took away", () => {
+  const { live } = open(
+    addElement(one(filled), rectangle(300, 0, 100, 100, { id: "b", ...filled })),
+  );
+  key("r");
+  key("Enter");
+  key("z", { ctrlKey: true });
+  for (const x of [130, 430]) {
+    press(x, 130, { shiftKey: true });
+    lift(x, 130, { shiftKey: true });
+  }
+  fireEvent.click(screen.getByRole("button", { name: "Connect with an arrow" }));
+  expect(live().at(-1)).toMatchObject({
+    startBinding: { elementId: "a" },
+    endBinding: { elementId: "b" },
+  });
+});
+
+it("leaves a locked shape where it is when its group, or a selection with it, is dragged", () => {
+  const group = { groupIds: ["g"], ...filled };
+  let scene = one(group);
+  scene = addElement(scene, rectangle(300, 0, 100, 100, { id: "b", locked: true, ...group }));
+  scene = addElement(scene, rectangle(600, 0, 100, 100, { id: "c", ...filled }));
+  const { live } = open(scene);
+  const places = () => live().map((e) => e.x);
+  press(130);
+  move(140);
+  lift(140);
+  expect(places()).toEqual([10, 300, 600]);
+  // Pressed once a locked shape is chosen, to unlock it; then another is added to it.
+  press(430);
+  lift(430);
+  press(730, 130, { shiftKey: true });
+  move(740);
+  lift(740);
+  expect(places()).toEqual([10, 300, 610]);
+});
+
+it("refuses damaged shapes and very long text instead of writing them on the board", () => {
+  open(one());
+  const damaged = JSON.stringify({
+    type: "excalidraw/clipboard",
+    elements: [{ ...one().elements[0], strokeWidth: 500 }],
+  });
+  fireEvent.paste(canvas(), clipboard(damaged));
+  fireEvent.paste(canvas(), clipboard("a ".repeat(PASTED_TEXT)));
+  expect(names()).toHaveLength(1);
+});
+
+it("draws only the part of a picture that was kept, and turns it over", () => {
+  const crop = { x: 10, y: 20, width: 30, height: 15, naturalWidth: 200, naturalHeight: 100 };
+  const picture = { ...imageReference(0, 0, 60, 30, "p"), crop, scale: [-1, 1] };
+  open({
+    ...addElement(emptyScene(), picture),
+    files: { p: { dataURL: "data:image/png;base64,AAAA" } },
+  });
+  const image = document.querySelector(".wb-svg image");
+  expect(image?.getAttribute("width")).toBe("200");
+  expect(image?.closest("svg:not(.wb-svg)")?.getAttribute("viewBox")).toBe("10 20 30 15");
+  expect(image?.closest("g")?.getAttribute("transform")).toContain("translate(60 0) scale(-1 1)");
 });

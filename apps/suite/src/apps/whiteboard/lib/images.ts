@@ -30,19 +30,38 @@ function encode(
   context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
   return new Promise((resolve) => canvas.toBlob(resolve, type, quality));
 }
+/** A picture that moves, which drawing it again would stop. */
+function isAnimated(type: string, bytes: Uint8Array): boolean {
+  if (type === "image/gif") return true;
+  const word = (at: number) => String.fromCharCode(...bytes.subarray(at, at + 4));
+  // An extended WebP says so in its header.
+  if (type === "image/webp") return word(12) === "VP8X" && ((bytes[20] as number) & 2) !== 0;
+  if (type !== "image/png") return false;
+  // An animated PNG says so before its first frame.
+  const view = new DataView(bytes.buffer);
+  for (let at = 8; at + 8 <= bytes.length; at += 12 + view.getUint32(at)) {
+    if (word(at + 4) === "acTL") return true;
+    if (word(at + 4) === "IDAT") return false;
+  }
+  return false;
+}
 /**
- * Reads a picture for a board. A photo is always drawn again, which drops the place and camera
- * details it carries; other pictures are kept as they are when they are small enough.
+ * Reads a picture for a board. It is drawn again, which drops the place and camera details a photo
+ * carries. Only a small moving picture is kept as it is.
  */
 export async function readImage(source: Blob): Promise<BoardImage> {
   const bitmap = await createImageBitmap(source).catch(() => {
     throw new Error("This picture can't be opened. Try a PNG, JPEG, GIF or WebP file.");
   });
   try {
+    const small = source.size <= IMAGE_BYTES;
     let blob: Blob | null =
-      TYPES.includes(source.type) && source.type !== "image/jpeg" && source.size <= IMAGE_BYTES
-        ? source
-        : null;
+      small && isAnimated(source.type, new Uint8Array(await source.arrayBuffer())) ? source : null;
+    if (!blob && small && source.type === "image/png") {
+      // A drawing or a screenshot stays sharp as a PNG, if it still fits.
+      const again = await encode(bitmap, 1, "image/png", 1);
+      if (again && again.size <= IMAGE_BYTES) blob = again;
+    }
     let scale = Math.min(1, LONGEST_SIDE / Math.max(bitmap.width, bitmap.height));
     const type = source.type === "image/jpeg" ? "image/jpeg" : "image/webp";
     for (let i = 0; !blob && i < 6; i++, scale *= 0.7) {

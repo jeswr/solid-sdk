@@ -15,14 +15,22 @@ export function pickShapes(scene: Scene, ids: readonly string[]): Scene {
 /** Excalidraw's own clipboard text, so shapes can be pasted there and from there. */
 export const shapesToText = ({ elements, files }: Scene) =>
   JSON.stringify({ type: "excalidraw/clipboard", elements, files });
-/** The shapes in clipboard text, or null when it is ordinary text. */
-export function shapesFromText(text: string): Scene | null {
+/** The most text pasted at once, well past anything a person would read on a board. */
+export const PASTED_TEXT = 20_000;
+/** The shapes in clipboard text, "refused" when it holds damaged or too many, or null for words. */
+export function shapesFromText(text: string): Scene | "refused" | null {
   if (!text.trimStart().startsWith("{")) return null;
+  let copied: { type?: unknown; elements?: unknown; files?: unknown };
   try {
-    const { type, elements, files } = JSON.parse(text);
-    if (!["excalidraw/clipboard", "excalidraw"].includes(type)) return null;
-    return parseScene(JSON.stringify({ ...emptyScene(), elements, files: files ?? {} }));
+    copied = JSON.parse(text);
   } catch {
     return null;
+  }
+  const { type, elements, files } = copied;
+  if (type !== "excalidraw/clipboard" && type !== "excalidraw") return null;
+  try {
+    return parseScene(JSON.stringify({ ...emptyScene(), elements, files: files ?? {} }));
+  } catch {
+    return "refused";
   }
 }

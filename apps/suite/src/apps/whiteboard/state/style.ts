@@ -7,6 +7,7 @@ import {
   type SceneElement,
   updateElements,
   withLabels,
+  writtenIn,
 } from "@jeswr/excalidraw-scene";
 import { INK } from "../lib/palette";
 import { measureRow } from "../lib/text-metrics";
@@ -80,17 +81,22 @@ export function elementStyle(style: Partial<DrawStyle>, type: string): Partial<S
     ...(rounded === undefined ? {} : { roundness: rounded ? { type: 3 } : null }),
   };
 }
+/** A file from elsewhere may hold anything in the fields that say how a shape looks. */
+const fits = (key: string, value: unknown) =>
+  key.endsWith("Arrowhead")
+    ? value === null || typeof value === "string"
+    : typeof value === typeof DEFAULT_DRAW_STYLE[key as StyleKey];
 /** What a shape looks like now, with the defaults for anything it does not say. */
 export function styleOf(e: SceneElement): DrawStyle {
   const known = Object.fromEntries(
     Object.keys(DEFAULT_DRAW_STYLE)
-      .filter((key) => e[key] !== undefined)
+      .filter((key) => fits(key, e[key]))
       .map((key) => [key, e[key]]),
-  );
+  ) as Partial<DrawStyle>;
   return {
     ...DEFAULT_DRAW_STYLE,
     ...known,
-    roughness: Number(e.roughness) > 0 ? 1 : 0,
+    roughness: (known.roughness ?? 0) > 0 ? 1 : 0,
     rounded: !!e.roundness,
   };
 }
@@ -113,7 +119,7 @@ export function restyle(scene: Scene, ids: readonly string[], style: Partial<Dra
   if (style.fontSize !== undefined) {
     for (const e of next.elements)
       if (all.includes(e.id) && e.type === "text" && !e.containerId && isRenderable(e))
-        next = editText(next, e.id, (e.originalText ?? e.text) as string);
+        next = editText(next, e.id, writtenIn(e));
     next = followArrows(fitLabels(next, ids, measureRow, preview), ids, preview);
   }
   return next;

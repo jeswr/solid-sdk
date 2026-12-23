@@ -35,18 +35,26 @@ async function exportAs(page: Page, format: string) {
   await ((await own.isVisible()) ? own : page.getByRole("button", { name: "Board menu" })).click();
   await page.getByRole("menuitem", { name: format }).click();
 }
+/** One of the actions in a board's menu on the list. */
+async function boardAction(page: Page, board: string, action: string) {
+  await page.getByRole("button", { name: `Actions for ${board}`, exact: true }).click();
+  await page.getByRole("menuitem", { name: action, exact: true }).click();
+}
+async function createBoard(page: Page, name: string) {
+  await page.getByRole("button", { name: "New board", exact: true }).click();
+  await page.getByLabel("Board name", { exact: true }).fill(name);
+  await page.getByRole("button", { name: "Create board", exact: true }).click();
+  await expect(canvasOf(page)).toBeVisible();
+}
 test("demo boards, drawing, undo, exports and persistence are accessible", async ({ page }) => {
   await page.goto("/whiteboard");
   await expect(
     page.getByRole("article", { name: "Harbour Map sketch", exact: true }),
   ).toBeVisible();
   expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
-  await page.getByRole("button", { name: "New board", exact: true }).click();
-  await page.getByLabel("Board name", { exact: true }).fill("Fictional launch plan");
-  await page.getByRole("button", { name: "Create board", exact: true }).click();
+  await createBoard(page, "Fictional launch plan");
   // Creation opens the local canvas immediately while the pod write settles.
   const canvas = page.getByRole("application", { name: "Whiteboard canvas" });
-  await expect(canvas).toBeVisible();
   await page.getByRole("button", { name: "Rectangle (R)", exact: true }).click();
   const b = await canvas.boundingBox();
   if (!b) throw new Error("Missing canvas");
@@ -76,11 +84,16 @@ test("demo boards, drawing, undo, exports and persistence are accessible", async
 test("board duplicate, rename, delete with undo and mobile canvas", async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 900 });
   await page.goto("/whiteboard");
-  await page.getByRole("button", { name: "Duplicate Garden beds", exact: true }).click();
-  await page.getByRole("button", { name: "Rename Garden beds — copy", exact: true }).click();
+  await boardAction(page, "Garden beds", "Duplicate");
+  // A copy can be renamed once it has its address in the pod.
+  await expect(page.getByRole("article", { name: "Garden beds — copy" })).not.toContainText(
+    "Saving new board",
+  );
+  await boardAction(page, "Garden beds — copy", "Rename");
   await page.getByLabel("Board name", { exact: true }).fill("Garden copy");
   await page.getByRole("button", { name: "Save name", exact: true }).click();
-  await page.getByRole("button", { name: "Delete Garden copy", exact: true }).click();
+  await boardAction(page, "Garden copy", "Delete");
+  await expect(page.getByText("Deleted “Garden copy”")).toBeVisible();
   await page.getByRole("button", { name: "Undo", exact: true }).click();
   await expect(page.getByRole("article", { name: "Garden copy", exact: true })).toBeVisible();
   expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
@@ -235,6 +248,35 @@ test("sticky notes, colour swatches and a picture from the clipboard", async ({ 
   await expect(page.locator(".wb-svg image")).toHaveAttribute("href", /^data:image\/png;base64,/);
 });
 
+test("two sticky notes and a stroke drawn while a new board is being saved all stay", async ({
+  page,
+}) => {
+  await page.goto("/whiteboard");
+  await expect(page.getByRole("button", { name: "Import .excalidraw", exact: true })).toBeEnabled();
+  await createBoard(page, "Quick start");
+  const canvas = canvasOf(page);
+  await page.keyboard.press("Escape");
+  await canvas.focus();
+  await page.keyboard.press("p");
+  const b = await canvas.boundingBox();
+  if (!b) throw new Error("Missing canvas");
+  await drag(page, [b.x + 60, b.y + 120], [b.x + 160, b.y + 180]);
+  await expect(shape(page, /pen stroke at/)).toHaveCount(1);
+  for (const words of ["First", "Second"]) {
+    await canvas.focus();
+    await page.keyboard.press("n");
+    await page.keyboard.press("Enter");
+    await page.keyboard.type(words);
+    await page.keyboard.press("Escape");
+  }
+  await expect(shape(page, /sticky note/)).toHaveCount(2);
+  await expect(page.locator(".wb-save")).toHaveText("Saved");
+  await page.reload();
+  await expect(shape(page, /sticky note|pen stroke/)).toHaveCount(3);
+  await page.goto("/whiteboard");
+  await expect(page.getByRole("article", { name: "Quick start", exact: true })).toHaveCount(1);
+});
+
 test("a board is renamed from its own title and found by what is on it", async ({ page }) => {
   await openBoard(page, "Garden beds");
   await page.getByRole("heading", { level: 1 }).getByRole("button").click();
@@ -243,10 +285,17 @@ test("a board is renamed from its own title and found by what is on it", async (
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Spring beds");
   await page.getByRole("button", { name: "All boards", exact: true }).click();
   await expect(page.getByRole("article", { name: "Spring beds", exact: true })).toBeVisible();
-  await page.getByRole("searchbox", { name: "Search boards" }).fill("wildflower");
+  const box = page.getByRole("searchbox", { name: "Search boards" });
+  // The header's own search box; on a phone a button opens it.
+  if (!(await box.isVisible()))
+    await page.getByRole("button", { name: "Search boards", exact: true }).click();
+  await box.fill("wildflower");
+  await box.press("Enter");
   await expect(page.getByRole("article")).toHaveCount(1);
-  await page.goBack();
-  await expect(canvasOf(page)).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole("article")).toHaveCount(1);
+  await page.getByRole("button", { name: "Clear search: wildflower", exact: true }).click();
+  await expect(page.getByRole("article")).toHaveCount(2);
 });
 
 test("an Excalidraw file keeps what Whiteboard doesn't draw", async ({ page }) => {

@@ -6,8 +6,10 @@ import {
   elementToSvg,
   imageSource,
   isRenderable,
+  pictureView,
   type Scene,
   type SceneElement,
+  writtenIn,
 } from "@jeswr/excalidraw-scene";
 import { memo } from "react";
 import { kindOf } from "../state/style";
@@ -24,17 +26,34 @@ const SceneShape = memo(function SceneShape({
   // A picture is passed as an attribute, so moving it never parses its data again.
   if (source) {
     const [x, y] = elementCentre(element);
+    const { crop, flip } = pictureView(element);
+    const { width, height } = element;
+    const turned = `rotate(${(element.angle * 180) / Math.PI} ${x} ${y})`;
     return (
-      <image
-        href={source}
-        x={element.x}
-        y={element.y}
-        width={element.width}
-        height={element.height}
+      <g
         opacity={element.opacity / 100}
-        transform={`rotate(${(element.angle * 180) / Math.PI} ${x} ${y})`}
-        preserveAspectRatio="none"
-      />
+        transform={`${turned} translate(${element.x} ${element.y})${flip ? ` ${flip}` : ""}`}
+      >
+        {crop ? (
+          <svg
+            aria-hidden="true"
+            width={width}
+            height={height}
+            viewBox={`${crop.x} ${crop.y} ${crop.width} ${crop.height}`}
+            preserveAspectRatio="none"
+            overflow="hidden"
+          >
+            <image
+              href={source}
+              width={crop.naturalWidth}
+              height={crop.naturalHeight}
+              preserveAspectRatio="none"
+            />
+          </svg>
+        ) : (
+          <image href={source} width={width} height={height} preserveAspectRatio="none" />
+        )}
+      </g>
     );
   }
   // Each changed element crosses the sanitiser; unchanged immutable elements keep their SVG.
@@ -86,7 +105,6 @@ export const ShapeList = memo(function ShapeList({
       .filter((e) => e.type === "text" && !e.isDeleted && e.containerId)
       .map((e) => [e.containerId as string, e]),
   );
-  const words = (e: SceneElement | undefined) => (e ? String(e.originalText ?? e.text) : "");
   const inside = new Set([...labels.values()].map((e) => e.id));
   const ids = new Set(elements.filter((e) => !e.isDeleted).map((e) => e.id));
   return (
@@ -100,8 +118,8 @@ export const ShapeList = memo(function ShapeList({
               <button type="button" onClick={() => onSelect(e.id)}>
                 {index + 1}.{" "}
                 {e.type === "text"
-                  ? words(e)
-                  : `${NAMES[kindOf(e)] ?? e.type}${labels.has(e.id) ? ` “${words(labels.get(e.id))}”` : ""}`}{" "}
+                  ? writtenIn(e)
+                  : `${NAMES[kindOf(e)] ?? e.type}${labels.has(e.id) ? ` “${writtenIn(labels.get(e.id) as SceneElement)}”` : ""}`}{" "}
                 at {Math.round(e.x)}, {Math.round(e.y)}
                 {e.locked ? ", locked" : ""}
               </button>

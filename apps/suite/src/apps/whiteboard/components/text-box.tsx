@@ -36,7 +36,9 @@ export function TextBox({
   }, []);
   const style = { ...entry.style, ...element };
   const size = (style.fontSize ?? 20) as number;
-  const align = (style.textAlign ?? (container ? "center" : "left")) as "left" | "center" | "right";
+  const align =
+    (["left", "center", "right"] as const).find((side) => side === style.textAlign) ??
+    (container ? "center" : "left");
   const lineHeight = typeof style.lineHeight === "number" ? style.lineHeight : LINE_HEIGHT;
   const room = container && labelBox(container, size);
   // biome-ignore lint/correctness/useExhaustiveDependencies: the box is measured again whenever its text or place changes.

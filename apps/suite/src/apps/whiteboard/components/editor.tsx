@@ -15,6 +15,7 @@ import {
   createElement,
   deleteElements,
   distributeElements,
+  dropDeleted,
   duplicateElements,
   elementsInBox,
   fitLabels,
@@ -23,6 +24,7 @@ import {
   groupElements,
   hitElement,
   isColour,
+  isFull,
   isRenderable,
   labelOf,
   labelTarget,
@@ -48,6 +50,7 @@ import {
   withLabels,
   withoutLabels,
   wrapText,
+  writtenIn,
 } from "@jeswr/excalidraw-scene";
 import {
   Button,
@@ -65,7 +68,6 @@ import {
   type DragEvent,
   type KeyboardEvent,
   type PointerEvent,
-  type RefObject,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -73,7 +75,8 @@ import {
   useState,
 } from "react";
 import { createPortal } from "react-dom";
-import { pickShapes, shapesFromText, shapesToText } from "../lib/clipboard";
+import { PASTED_TEXT, pickShapes, shapesFromText, shapesToText } from "../lib/clipboard";
+import { fillPictures } from "../lib/drafts";
 import { downloadBoard, scenePng } from "../lib/export";
 import { readImage } from "../lib/images";
 import { INK, NOTE_FILL } from "../lib/palette";
@@ -127,6 +130,7 @@ const NOTE_SIZE = 180;
 /** How far a pointer moves, on screen, before a press becomes a drag. */
 const SLOP = 4;
 const LIMIT_NOTICE = "Couldn’t draw this shape. Check the board limits.";
+const FULL_NOTICE = "This board is full. Delete some shapes to add more.";
 interface Gesture {
   kind: "draw" | "move" | "box" | "pan" | "resize" | "turn" | "point" | "erase" | "place";
   start: Point;
@@ -147,20 +151,6 @@ interface Gesture {
   /** A locked shape under the press, chosen if the press was not a drag. */
   locked?: string | undefined;
 }
-/** An open editor's own state, handed over when its board changes id. */
-export interface CarriedEditor {
-  id: string;
-  owner: object;
-  state: History;
-  selection: string[];
-  tool: Tool;
-  keep: boolean;
-  view: Viewport;
-  textEntry: TextEntry | null;
-  style: DrawStyle;
-  clipboard: RefObject<Scene | null>;
-  canvas: HTMLElement | null;
-}
 /** Every shape in the groups these belong to, without locked ones unless asked for directly. */
 function wholeGroups(scene: Scene, ids: readonly string[]): string[] {
   const chosen = new Set(ids);
@@ -175,6 +165,7 @@ function wholeGroups(scene: Scene, ids: readonly string[]): string[] {
             (e) =>
               chosen.has(e.id) ||
               (isRenderable(e) &&
+                !e.locked &&
                 Array.isArray(e.groupIds) &&
                 e.groupIds.some((g) => groups.has(g))),
           )
@@ -196,10 +187,10 @@ export function BoardEditor({
   onCopy,
   hasDraft,
   onWriter,
-  replaces,
-  carry,
+  pictures,
   headerSlot,
 }: {
+  /** The editor stays open when a new board's address in the pod replaces its first id. */
   board: Board;
   repository: BoardAccess;
   onBack: () => void;
@@ -210,25 +201,17 @@ export function BoardEditor({
   onCopy: (scene: Scene) => void;
   hasDraft: boolean;
   onWriter?: (id: string, writer: BoardAutosave) => () => void;
-  /** The id this board had before the pod gave it an address. */
-  replaces?: string | undefined;
-  /** What the open editor holds, so its replacement can carry on from it. */
-  carry?: RefObject<CarriedEditor | null>;
+  /** The pod's copies of pictures this browser's draft leaves out, once they have been read. */
+  pictures?: Scene["files"] | undefined;
   /** The app's top bar. The name and menus sit above the canvas without one. */
   headerSlot?: HTMLElement | null;
 }) {
-  // The id stays the same when a board opened from this browser's copy reaches the pod.
-  const [carried] = useState(() => {
-    const previous = carry?.current;
-    return previous && (previous.id === replaces || previous.id === board.id) ? previous : null;
-  });
-  const [owner] = useState(() => ({}));
-  const [state, setState] = useState(() => carried?.state ?? history(board.scene)),
+  const [state, setState] = useState(() => history(board.scene)),
     [preview, setPreview] = useState<Scene | null>(null),
-    [selection, setSelection] = useState<string[]>(carried?.selection ?? []),
-    [tool, setTool] = useState<Tool>(carried?.tool ?? "select"),
-    [keep, setKeep] = useState(carried?.keep ?? false),
-    [view, setView] = useState(carried?.view ?? INITIAL_VIEW),
+    [selection, setSelection] = useState<string[]>([]),
+    [tool, setTool] = useState<Tool>("select"),
+    [keep, setKeep] = useState(false),
+    [view, setView] = useState(INITIAL_VIEW),
     [saveStatus, setSaveStatus] = useState<SaveState>("saved"),
     [remote, setRemote] = useState<Board | null>(null),
     [conflict, setConflict] = useState<Scene | null>(null),
@@ -239,16 +222,15 @@ export function BoardEditor({
     [panning, setPanning] = useState(false),
     [help, setHelp] = useState(false),
     [preferences, setPreferences] = useState(readPreferences),
-    [textEntry, setTextEntry] = useState<TextEntry | null>(carried?.textEntry ?? null),
-    [style, setStyle] = useState<DrawStyle>(carried?.style ?? DEFAULT_DRAW_STYLE);
-  // The editor being replaced is still on the page while this one first renders.
-  const [refocus] = useState(() => !!carried?.canvas && carried.canvas === document.activeElement);
+    [textEntry, setTextEntry] = useState<TextEntry | null>(null),
+    [style, setStyle] = useState<DrawStyle>(DEFAULT_DRAW_STYLE);
   const root = useRef<HTMLDivElement>(null),
     picker = useRef<HTMLInputElement>(null),
     gesture = useRef<Gesture | null>(null),
+    held = useRef<(() => void)[]>([]),
     lastTap = useRef<{ at: number; screen: Point } | null>(null),
     pointer = useRef<Point | null>(null),
-    clipboard = useRef<Scene | null>(carried?.clipboard.current ?? null),
+    clipboard = useRef<Scene | null>(null),
     pointers = useRef(new Map<number, Point>()),
     pinch = useRef<{ distance: number; point: Point; view: Viewport } | null>(null);
   const typing = useRef(textEntry);
@@ -256,30 +238,19 @@ export function BoardEditor({
   const current = useRef(state);
   current.current = state;
   // Text still being typed is part of the board for saving, but one step for undo.
-  const typed = useMemo(
-    () => (textEntry ? applyText(state.present, textEntry) : state.present),
-    [state.present, textEntry],
-  );
+  const typed = useMemo(() => {
+    try {
+      return textEntry ? applyText(state.present, textEntry) : state.present;
+    } catch {
+      return state.present;
+    }
+  }, [state.present, textEntry]);
+  /** The board as it leaves the editor. */
   const latest = useRef(typed);
-  latest.current = typed;
+  const lasting = useMemo(() => dropDeleted(typed), [typed]);
+  latest.current = lasting;
   const scene = preview ?? typed;
 
-  useLayoutEffect(() => {
-    if (!carry) return;
-    carry.current = {
-      id: board.id,
-      owner,
-      state,
-      selection,
-      tool,
-      keep,
-      view,
-      textEntry,
-      style,
-      clipboard,
-      canvas: root.current,
-    };
-  });
   const fitTo = (to: Scene) => {
     const canvas = root.current;
     if (!canvas?.clientWidth) return setView(INITIAL_VIEW);
@@ -298,38 +269,46 @@ export function BoardEditor({
     );
   };
   const opening = useRef(() => {});
-  opening.current = () => {
-    if (!carried) fitTo(board.scene);
-    if (refocus) root.current?.focus();
-  };
+  opening.current = () => fitTo(board.scene);
   useLayoutEffect(() => opening.current(), []);
 
   const callbacks = useRef({ onChange, retain, onCopy });
   callbacks.current = { onChange, retain, onCopy };
-  const [writer] = useState(
-    () =>
-      new BoardAutosave(repository, board, (status, saved) => {
-        setSaveStatus(status);
-        const pending = status !== "saved";
-        callbacks.current.retain({ ...saved, scene: latest.current }, pending);
-        callbacks.current.onChange({ ...saved, scene: pending ? latest.current : saved.scene });
-        if (status === "error")
-          toast.error("Couldn't save. Your board is kept in this browser; retry or export a copy.");
-        if (status === "conflict") {
-          setConflict(latest.current);
-          void repository
-            .read(board.descriptor)
-            .then(setRemote, () =>
-              toast.error("Couldn't load the other version. Your drawing is still safe here."),
-            );
-        }
-      }),
-  );
-  const initialBoard = useRef(board);
+  // The pod may open while the board is already being drawn on.
+  const pod = useRef(repository);
+  pod.current = repository;
+  const [writer] = useState(() => {
+    const access: BoardAccess = {
+      read: (url) => pod.current.read(url),
+      save: (...args) => pod.current.save(...args),
+    };
+    return new BoardAutosave(access, board, (status, saved) => {
+      setSaveStatus(status);
+      const pending = status !== "saved";
+      const kept = pending ? latest.current : saved.scene;
+      callbacks.current.retain({ ...saved, scene: kept }, pending);
+      callbacks.current.onChange({ ...saved, scene: kept });
+      if (status === "error")
+        toast.error("Couldn't save. Your board is kept in this browser; retry or export a copy.", {
+          id: "whiteboard-save",
+        });
+      if (status === "conflict") {
+        setConflict(latest.current);
+        void access
+          .read(saved.descriptor)
+          .then(setRemote, () =>
+            toast.error("Couldn't load the other version. Your drawing is still safe here."),
+          );
+      }
+    });
+  });
   const publish = useRef<(next: Scene) => void>(() => {});
   publish.current = (next) => {
-    if (initialBoard.current.descriptor) return writer.update(next);
-    const draft = { ...initialBoard.current, scene: next };
+    if (board.descriptor) {
+      writer.adopt(board);
+      return writer.update(next);
+    }
+    const draft = { ...board, scene: next };
     callbacks.current.retain(draft, true);
     callbacks.current.onChange(draft);
   };
@@ -347,19 +326,16 @@ export function BoardEditor({
     const release = onWriter?.(board.id, writer) ?? (() => {});
     releaseWriter.current = release;
     return () => {
-      // An editor that takes this one's place also takes its unsaved text.
-      const next = carry?.current?.owner;
-      if (!next || next === owner) flushTyping.current();
+      flushTyping.current();
       void writer.dispose().finally(release);
     };
-  }, [board.id, writer, onWriter, carry, owner]);
+  }, [board.id, writer, onWriter]);
   const retireWriter = () => {
     void writer.finish().finally(() => releaseWriter.current());
   };
   // Whether the board opened with unsaved work. Saving itself changes `hasDraft`, so following
   // it would send the same drawing again after every save, without end.
-  // An edit made just as the board changed id is not a draft yet, only carried over.
-  const openedWithDraft = useRef(hasDraft || (carried !== null && typed !== board.scene));
+  const openedWithDraft = useRef(hasDraft);
   const first = useRef(true);
   useEffect(() => {
     if (first.current) {
@@ -368,10 +344,39 @@ export function BoardEditor({
     }
     clearTimeout(pause.current);
     pause.current = undefined;
-    if (!typing.current) publish.current(typed);
+    if (!typing.current) publish.current(lasting);
     // Each save keeps a copy of the board in this browser, so typing waits for a pause.
     else pause.current = setTimeout(() => flushTyping.current(), 300);
-  }, [typed]);
+  }, [lasting]);
+  // A new board now has its address: what was drawn since it was sent goes after it.
+  const settled = useRef(() => {});
+  settled.current = () => {
+    if (board.descriptor && (hasDraft || latest.current !== board.scene))
+      publish.current(latest.current);
+  };
+  const address = useRef(board.descriptor);
+  useLayoutEffect(() => {
+    if (address.current === board.descriptor) return;
+    address.current = board.descriptor;
+    settled.current();
+  }, [board.descriptor]);
+  // Nothing is sent before the pod is open, so what waited goes now.
+  const opened = useRef(repository);
+  useEffect(() => {
+    if (opened.current === repository) return;
+    opened.current = repository;
+    void writer.retry();
+  }, [repository, writer]);
+  useLayoutEffect(() => {
+    if (!pictures) return;
+    const fill = (scene: Scene) => fillPictures(scene, pictures);
+    setState((value) => ({
+      ...value,
+      past: value.past.map(fill),
+      present: fill(value.present),
+      future: value.future.map(fill),
+    }));
+  }, [pictures]);
   useEffect(() => {
     const flush = () => {
       flushTyping.current();
@@ -412,27 +417,37 @@ export function BoardEditor({
       const next = commit(current.current, makeScene());
       current.current = next;
       latest.current = next.present;
-      if (carry?.current?.owner === owner) carry.current.state = next;
       setState(next);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Couldn't edit this board");
     }
     setPreview(null);
   };
-  const step = (move: (state: History) => History) => {
-    const next = move(current.current);
-    current.current = next;
-    latest.current = next.present;
-    setState(next);
+  /**
+   * Makes an edit once nothing is being dragged. Letting go keeps the drag's own copy of the
+   * board, which would leave the edit out.
+   */
+  const whenStill = (run: () => void) => {
+    if (gesture.current) held.current.push(run);
+    else run();
   };
+  const step = (move: (state: History) => History) =>
+    whenStill(() => {
+      const next = move(current.current);
+      current.current = next;
+      latest.current = dropDeleted(next.present);
+      setState(next);
+      const live = new Set(latest.current.elements.map((e) => e.id));
+      setSelection((chosen) => chosen.filter((id) => live.has(id)));
+    });
   const selected = scene.elements.filter((e) => selection.includes(e.id) && !e.isDeleted),
     only = selected.length === 1 ? selected[0] : undefined;
   /** Chosen shapes that may change: a locked one only unlocks. */
   const free = () => {
-    const locked = new Set(
-      current.current.present.elements.filter((e) => e.locked).map((e) => e.id),
+    const open = new Set(
+      current.current.present.elements.filter((e) => !e.locked && !e.isDeleted).map((e) => e.id),
     );
-    return selection.filter((id) => !locked.has(id));
+    return selection.filter((id) => open.has(id));
   };
   const change = (make: (scene: Scene, ids: string[]) => Scene) => {
     const ids = free();
@@ -457,6 +472,9 @@ export function BoardEditor({
   };
   const startText = (entry: TextEntry) => {
     finishText();
+    const now = current.current.present;
+    if (isFull(now) && !now.elements.some((e) => e.id === entry.id))
+      return void toast.error(FULL_NOTICE);
     typing.current = entry;
     setTextEntry(entry);
     setSelection([]);
@@ -471,7 +489,7 @@ export function BoardEditor({
       return startText({
         id: e.id,
         point: [e.x, e.y],
-        value: String(e.originalText ?? e.text ?? ""),
+        value: writtenIn(e),
       });
     if (!canHoldLabel(e)) return;
     const label = labelOf(current.current.present, e.id);
@@ -479,7 +497,7 @@ export function BoardEditor({
       id: label?.id ?? newId(),
       containerId: e.id,
       point: [e.x, e.y],
-      value: String(label?.originalText ?? label?.text ?? ""),
+      value: label ? writtenIn(label) : "",
       style: { fontSize: style.fontSize, strokeColor: kindOf(e) === "note" ? INK : e.strokeColor },
     });
   };
@@ -507,7 +525,7 @@ export function BoardEditor({
     if (!keep) setTool("select");
   };
   const connect = () => {
-    const [from, to] = selection;
+    const [from, to] = selected.map((e) => e.id);
     if (!from || !to) return;
     const line = arrow(
       0,
@@ -553,15 +571,17 @@ export function BoardEditor({
           height,
           { fileId: id, strokeColor: "transparent", backgroundColor: "transparent" },
         );
-        edit(() => {
-          const present = current.current.present;
-          return addElement(
-            { ...present, files: { ...present.files, [id]: { ...file } } },
-            element,
-            PREVIEW,
-          );
+        whenStill(() => {
+          edit(() => {
+            const present = current.current.present;
+            return addElement(
+              { ...present, files: { ...present.files, [id]: { ...file } } },
+              element,
+              PREVIEW,
+            );
+          });
+          setSelection([element.id]);
         });
-        setSelection([element.id]);
       } catch (error) {
         toast.error(error instanceof Error ? error.message : "Couldn't add this picture");
       }
@@ -572,7 +592,7 @@ export function BoardEditor({
     const picked = pickShapes(current.current.present, selection);
     clipboard.current = picked;
     event.clipboardData.setData("text/plain", shapesToText(picked));
-    if (cut) remove();
+    if (cut) whenStill(remove);
   };
   const pasteFrom = (event: ClipboardEvent) => {
     if ((event.target as Element).closest("input, textarea")) return;
@@ -582,13 +602,20 @@ export function BoardEditor({
     if (images.length) return void addImages(images, at);
     const words = event.clipboardData.getData("text/plain").replace(/\r\n?/g, "\n");
     const shapes = shapesFromText(words);
-    if (shapes) return place(shapes, at);
-    if (!words.trim()) return clipboard.current ? place(clipboard.current) : undefined;
+    if (shapes === "refused")
+      return void toast.error("These shapes can't be pasted. They are damaged or too large.");
+    if (shapes) return whenStill(() => place(shapes, at));
+    const copied = clipboard.current;
+    if (!words.trim()) return copied ? whenStill(() => place(copied)) : undefined;
+    if (words.length > PASTED_TEXT)
+      return void toast.error("That's too much text for a board. Paste up to 20,000 characters.");
     const look = elementStyle(style, "text");
     const entry = { id: newId(), point: at, style: look };
     const value = wrapText(words.trim(), 600, (row) => measureRow(row, look));
-    edit(() => applyText(current.current.present, { ...entry, value }));
-    setSelection([entry.id]);
+    whenStill(() => {
+      edit(() => applyText(current.current.present, { ...entry, value }));
+      setSelection([entry.id]);
+    });
   };
   const remove = () => {
     const ids = free();
@@ -652,6 +679,11 @@ export function BoardEditor({
     setGuides([]);
     setTargets([]);
     setBusy(false);
+    // After letting go has put its own change on the board.
+    if (held.current.length)
+      queueMicrotask(() => {
+        for (const run of held.current.splice(0)) run();
+      });
   };
   const begin = (event: PointerEvent<HTMLDivElement>) => {
     if (event.button !== 0 && event.button !== 1) return;
@@ -675,18 +707,19 @@ export function BoardEditor({
     const p = canvasPoint(view, ...s);
     pointer.current = p;
     const now = current.current.present;
+    const mine = free();
     const base: Gesture = {
       kind: "draw",
       start: p,
       screen: s,
       scene: now,
       view,
-      ids: selection,
+      ids: mine,
       points: [[0, 0]],
     };
     const target = event.target as Element;
     const attribute = (name: string) => target.closest(`[${name}]`)?.getAttribute(name);
-    const chosen = now.elements.find((e) => e.id === selection[0]);
+    const chosen = now.elements.find((e) => e.id === mine[0]);
     const handle = attribute("data-resize"),
       index = attribute("data-point");
     if (tool === "hand" || panning || event.button === 1) {
@@ -694,7 +727,7 @@ export function BoardEditor({
       return;
     }
     if (chosen && tool === "select") {
-      const bounds = sceneBounds(now, selection);
+      const bounds = sceneBounds(now, mine);
       if (handle) gesture.current = { ...base, kind: "resize", handle, bounds };
       else if (index) gesture.current = { ...base, kind: "point", index: Number(index) };
       else if (typeof attribute("data-rotate") === "string")
@@ -723,7 +756,8 @@ export function BoardEditor({
             ? selection
             : hitIds;
         setSelection(ids);
-        gesture.current = { ...base, kind: "move", ids };
+        const locked = new Set(now.elements.filter((e) => e.locked).map((e) => e.id));
+        gesture.current = { ...base, kind: "move", ids: ids.filter((id) => !locked.has(id)) };
       } else {
         if (!event.shiftKey) setSelection([]);
         gesture.current = {
@@ -1023,6 +1057,11 @@ export function BoardEditor({
       event.stopPropagation();
       run();
     };
+    if (gesture.current && key !== "escape") {
+      // Letting go comes first: a drag works on the board as it was when it began.
+      if (mod) event.preventDefault();
+      return;
+    }
     if (mod) {
       if (key === "z") return does(() => step(event.shiftKey ? redo : undo));
       if (key === "y") return does(() => step(redo));
@@ -1113,7 +1152,10 @@ export function BoardEditor({
       void drawing
         .text()
         .then(
-          (json) => place(parseScene(json), at),
+          (json) => {
+            const added = parseScene(json);
+            whenStill(() => place(added, at));
+          },
           () => toast.error("Couldn't read this file."),
         )
         .catch(() => toast.error("This isn't a supported Excalidraw scene."));
