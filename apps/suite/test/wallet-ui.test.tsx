@@ -291,8 +291,8 @@ it("asks only what a kind needs, and keeps what was typed when the kind changes"
   await press("Add to wallet");
   expect(save.mock.calls[0]?.[0]).toMatchObject({
     name: "Merewick library card",
-    kind: "membership",
-    tags: ["library card"],
+    kind: "library-card",
+    tags: [],
     identifier: "1234 5678",
   });
   expect(close).toHaveBeenCalledOnce();
@@ -312,7 +312,7 @@ it("leaves what is open alone when Back takes the form away during a save", asyn
   await act(async () => saved(passport));
   expect(close).not.toHaveBeenCalled();
 });
-it("keeps details a kind doesn't ask for when a card is edited", async () => {
+it("keeps details a kind doesn't ask for, and moves an old card to its own kind, when it is edited", async () => {
   const save = vi.spyOn(state, "save").mockResolvedValue({ ...passport });
   const kept: WalletRecord = {
     ...passport,
@@ -329,7 +329,8 @@ it("keeps details a kind doesn't ask for when a card is edited", async () => {
   const { modified: _modified, url: _url, etag: _etag, ...rest } = kept;
   expect(save.mock.calls[0]?.[0]).toMatchObject({
     ...rest,
-    tags: ["town", "loyalty card"],
+    kind: "loyalty-card",
+    tags: ["town"],
     notes: "Ask at the desk",
   });
   expect(save.mock.calls[0]?.[1]).toBe(kept);

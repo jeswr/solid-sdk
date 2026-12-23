@@ -19,15 +19,12 @@ export const GROUP_LABELS: Record<CardGroup, string> = {
   other: "Other",
 };
 
-/**
- * What a person calls a card. Several share one stored kind (a library card is a membership), so
- * those carry a marker tag: other apps still read the kind, and a card saved before this existed
- * keeps its plain kind.
- */
+/** What a person calls a card. */
 export interface CardType {
   id: string;
   kind: ItemKind;
-  tag?: string;
+  /** How this type was stored before it had a kind of its own: a wider kind and a marker tag. */
+  formerly?: { kind: ItemKind; tag: string };
   group: CardGroup;
   label: string;
   /** One line for the picker. */
@@ -165,8 +162,8 @@ export const CARD_TYPES: readonly CardType[] = [
   },
   {
     id: "health",
-    kind: "other",
-    tag: "health card",
+    kind: "health-card",
+    formerly: { kind: "other", tag: "health card" },
     group: "health",
     label: "Health card",
     hint: "Your health service number",
@@ -211,8 +208,8 @@ export const CARD_TYPES: readonly CardType[] = [
   },
   {
     id: "loyalty",
-    kind: "membership",
-    tag: "loyalty card",
+    kind: "loyalty-card",
+    formerly: { kind: "membership", tag: "loyalty card" },
     group: "memberships",
     label: "Loyalty card",
     hint: "Points at a shop or café",
@@ -225,8 +222,8 @@ export const CARD_TYPES: readonly CardType[] = [
   },
   {
     id: "library",
-    kind: "membership",
-    tag: "library card",
+    kind: "library-card",
+    formerly: { kind: "membership", tag: "library card" },
     group: "memberships",
     label: "Library card",
     hint: "Borrower number",
@@ -269,25 +266,23 @@ export const CARD_TYPES: readonly CardType[] = [
 ];
 
 const tagOf = (tag: string) => tag.trim().toLowerCase();
-/** The type of a stored card: its marker tag where it has one, otherwise its kind. */
+/** The type of a stored card: by its kind, or by the marker tag of a card saved before its type had one. */
 export function cardType(item: Pick<WalletItemData, "kind" | "tags" | "credential">): CardType {
   const tags = new Set(item.tags?.map(tagOf));
   const kind = item.credential ? "verifiable-credential" : item.kind;
-  const matches = CARD_TYPES.filter((type) => type.kind === kind);
   return (
-    matches.find((type) => type.tag && tags.has(type.tag)) ??
-    matches.find((type) => !type.tag) ??
+    CARD_TYPES.find((type) => type.formerly?.kind === kind && tags.has(type.formerly.tag)) ??
+    CARD_TYPES.find((type) => type.kind === kind) ??
     OTHER
   );
 }
-/** The tags a person wrote, without the marker that says which type of card it is. */
+/** The tags a person wrote, without the marker that used to say which type of card it is. */
 export function ownTags(type: CardType, tags: readonly string[] = []): string[] {
-  return tags.filter((tag) => tagOf(tag) !== type.tag);
+  return tags.filter((tag) => tagOf(tag) !== type.formerly?.tag);
 }
-/** The tags to store: the person's own, plus the marker of the chosen type. */
+/** The tags to store. A card saved again moves to its own kind, so its old marker goes. */
 export function storedTags(type: CardType, tags: readonly string[]): string[] {
-  const own = ownTags(type, tags.map((tag) => tag.trim()).filter(Boolean));
-  return type.tag ? [...own, type.tag] : own;
+  return ownTags(type, tags.map((tag) => tag.trim()).filter(Boolean));
 }
 /** What to call a card its owner left unnamed: "Willow Leisure Club membership". */
 export function defaultName(type: CardType, issuer: string): string {

@@ -28,19 +28,22 @@ const card = (data: Partial<WalletItemData>): WalletItemData => ({
 });
 const day = (value: string) => new Date(`${value}T00:00:00Z`);
 
-it("gives every stored kind a card of its own and reads marker tags in any case", () => {
+it("gives every stored kind a card of its own and still reads cards saved with a marker tag", () => {
   for (const kind of ITEM_KINDS) expect(cardType(card({ kind })).kind).toBe(kind);
   expect(cardType(card({ kind: "membership" })).id).toBe("membership");
   expect(cardType(card({ kind: "membership", tags: ["  Library Card "] })).id).toBe("library");
+  expect(cardType(card({ kind: "other", tags: ["health card"] })).id).toBe("health");
   // A marker only counts on the kind it belongs to.
   expect(cardType(card({ kind: "passport", tags: ["library card"] })).id).toBe("passport");
   expect(cardType(card({ kind: "certificate", credential: "https://x/c" })).id).toBe("credential");
   expect(cardType(card({ kind: "unknown" as WalletItemData["kind"] })).id).toBe("other");
 });
-it("keeps a person's own tags apart from the marker when a card changes type", () => {
-  const stored = storedTags(type("library"), ["Books", " ", " merewick "]);
-  expect(stored).toEqual(["Books", "merewick", "library card"]);
-  expect(ownTags(type("library"), stored)).toEqual(["Books", "merewick"]);
+it("moves an old card to its own kind without its marker, and keeps the person's own tags", () => {
+  const old = card({ kind: "membership", tags: ["Books", " ", " merewick ", "Library card"] });
+  const stored = storedTags(cardType(old), old.tags ?? []);
+  expect(cardType(old).kind).toBe("library-card");
+  expect(stored).toEqual(["Books", "merewick"]);
+  expect(cardType(card({ kind: "library-card", tags: stored })).id).toBe("library");
   expect(ownTags(type("library"))).toEqual([]);
   expect(storedTags(type("library"), stored)).toEqual(stored);
   expect(storedTags(type("passport"), ["home"])).toEqual(["home"]);
