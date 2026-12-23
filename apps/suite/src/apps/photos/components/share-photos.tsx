@@ -8,7 +8,7 @@ import { ShareDialog, wacShareCapabilities } from "@/shell/share";
 import { ShareError } from "@/shell/share/types";
 import { VerifiedWacSharingAdapter } from "@/shell/share/verified-wac-adapter";
 import { has, type Principal, sharedWith, union } from "../lib/data/access";
-import { sharingAlbums } from "../lib/data/access-jobs";
+import { sharingAlbums, UnreadableAlbumError } from "../lib/data/access-jobs";
 import type { StoredAlbum } from "../lib/data/albums";
 import type { LibraryPhoto } from "../lib/data/library";
 import { type AccessChange, PhotoSharingAdapter } from "../lib/data/photo-access";
@@ -118,9 +118,11 @@ export async function refuseIfInSharedAlbum(
   try {
     const albums = await sharingAlbums(context, (members) => members.includes(ref), [who]);
     through = albums.filter((album) => has(album.who, who)).map(({ name }) => `“${name}”`);
-  } catch {
+  } catch (error) {
     throw new NotRemovedError(
-      "Photos couldn't check which shared albums this is in, so nothing was changed. Try again.",
+      error instanceof UnreadableAlbumError
+        ? `Photos couldn't read the album “${error.album}”, which may show this photo to them, so nothing was changed. Try again.`
+        : "Photos couldn't check which shared albums this is in, so nothing was changed. Try again.",
     );
   }
   if (!through.length) return;
@@ -223,7 +225,8 @@ function Dialog({ target, onClose }: { target: ShareTarget; onClose: () => void 
     void watchGroups();
     return () => {
       live.current = false;
-      // The page went away with the dialog open: a removal may have been under way.
+      // The dialog closed, or the page went away. A removal may have gone through although its
+      // answer was lost, so the photos are checked; groups that still have the album keep them.
       void closing.current?.run();
       closing.current = undefined;
     };
@@ -232,10 +235,7 @@ function Dialog({ target, onClose }: { target: ShareTarget; onClose: () => void 
     <ShareDialog
       open
       onOpenChange={(open) => {
-        if (open) return;
-        closing.current?.cancel();
-        closing.current = undefined;
-        onClose();
+        if (!open) onClose();
       }}
       url={url}
       name={target.kind === "album" ? target.album.name : target.photo.name}

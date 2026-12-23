@@ -1,19 +1,23 @@
 // AUTHORED-BY Claude Opus 5.6
 // Who can open photos after a change to an album, driven through Photos' own state and a real
 // (in-memory) pod: every expectation reads the pod's access rules, never what Photos says.
+// First: the dialogs need the browser globals that this installs when they load.
+import "./drive-ui-dom";
 import { addGrant } from "@jeswr/pod-access/roles";
 import { toast } from "@jeswr/suite-ui";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { refuseIfInSharedAlbum } from "../src/apps/photos/components/share-photos";
+import { refuseIfInSharedAlbum, SharePhotos } from "../src/apps/photos/components/share-photos";
 import { endAccess, keyOf, type Principal, sharedWith } from "../src/apps/photos/lib/data/access";
 import { runJob, type Sealed } from "../src/apps/photos/lib/data/access-jobs";
 import { changeMembers, createAlbum, type StoredAlbum } from "../src/apps/photos/lib/data/albums";
 import { photoDataStorage } from "../src/apps/photos/lib/data/storage";
+import { limitedFetch } from "../src/apps/photos/lib/data/time-limit";
 import { uploadFiles } from "../src/apps/photos/lib/data/upload";
-import { accessRunner, type NewJob } from "../src/apps/photos/state/access-runner";
+import { AccessRunner, accessRunner, type NewJob } from "../src/apps/photos/state/access-runner";
 import { PhotosProvider, usePhotos } from "../src/apps/photos/state/photos-context";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import type { PodSession } from "../src/lib/session/pod-session";
+import { beforeSignOut } from "../src/shell/session/sign-out-cleanup";
 import { act, h, mount } from "./drive-ui-dom";
 import { scenes } from "./photos-scenes";
 
@@ -54,8 +58,12 @@ async function setup(count = 2) {
   acl:accessTo <./>; acl:default <./>; acl:mode acl:Read, acl:Write, acl:Control.`,
   });
   let intercept: Handler | undefined;
-  const fetch: typeof globalThis.fetch = async (input, init) =>
-    (await intercept?.(String(input), init?.method ?? "GET")) ?? pod.fetch(input, init);
+  /** Carries out the request being intercepted. */
+  let last = () => Promise.resolve(new Response());
+  const fetch: typeof globalThis.fetch = async (input, init) => {
+    last = () => pod.fetch(input, init);
+    return (await intercept?.(String(input), init?.method ?? "GET")) ?? pod.fetch(input, init);
+  };
   const session: PodSession = {
     mode: "demo",
     webId: `${root}profile/card#me`,
@@ -177,6 +185,8 @@ async function setup(count = 2) {
     run,
     sealed,
     trash,
+    watched,
+    last: () => last(),
     access: accessRunner(session),
     get photos() {
       return photos;
@@ -187,6 +197,14 @@ async function setup(count = 2) {
     },
   };
 }
+// What the sharing dialog needs beside the harness's own globals.
+for (const name of ["HTMLFormElement", "DocumentFragment"] as const)
+  vi.stubGlobal(name, (window as unknown as typeof globalThis)[name]);
+vi.stubGlobal("matchMedia", () => ({
+  matches: false,
+  addEventListener: () => {},
+  removeEventListener: () => {},
+}));
 const saved = () =>
   Object.keys(localStorage)
     .filter((key) => key.startsWith("suite.photos.access.v1:"))
@@ -450,6 +468,437 @@ it("keeps showing the library when a later refresh fails, and loads it on Try ag
     "Couldn't refresh your photos. You're seeing them as they were.",
     expect.objectContaining({ action: expect.objectContaining({ label: "Try again" }) }),
   );
+});
+
+const savedKey = () =>
+  Object.keys(localStorage).find((key) => key.startsWith("suite.photos.access.v1:")) as string;
+/** A request that is held until it is let go. */
+function gate() {
+  let open = () => {};
+  const held = new Promise<void>((resolve) => {
+    open = resolve;
+  });
+  return { open, held: held.then(() => undefined as never) };
+}
+
+describe("a change that is kept before its write", () => {
+  /** Bob is on the album; his removal is prepared, but not written yet. */
+  async function prepared() {
+    const s = await setup();
+    const url = await s.share("Trip", [0, 1], BOB);
+    const opened = { session: s.session, io: s.watched };
+    s.access.attach(opened);
+    const change = { op: "close", target: url, refs: s.refs, who: [BOB] } as const;
+    const closing = s.access.prepare(change);
+    const tab = new AccessRunner(savedKey());
+    return { ...s, s, url, opened, change, closing, tab };
+  }
+  it("stays kept, and does not run, while Photos opens again here or in another tab", async () => {
+    const { s, url, opened, closing, tab } = await prepared();
+    let asked = 0;
+    s.intercept(() => {
+      asked += 1;
+      return undefined;
+    });
+    s.access.attach(opened);
+    tab.attach(opened);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    await Promise.all([s.access.idle(), tab.idle()]);
+    expect(asked).toBe(0);
+    expect(saved()[0].jobs).toHaveLength(1);
+    // The write goes through, and then an original can't be closed: the change must stay kept.
+    await endAccess(s.reader, url, [BOB]);
+    const stuck = s.files(0)[1] as string;
+    s.intercept(answer(500, (address, method) => method === "PUT" && address.startsWith(stuck)));
+    expect(await closing.run()).toMatchObject({ failed: 1 });
+    expect(saved()[0].jobs).toHaveLength(1);
+    s.intercept(undefined);
+    await vi.waitFor(async () => {
+      await tab.idle();
+      expect(saved()).toEqual([]);
+    });
+    expect(await s.open(0)).toEqual([]);
+  });
+  it("is kept again and looks afresh after the write, whatever ran before it", async () => {
+    const { s, url, opened, closing, change } = await prepared();
+    // Another tab that can't tell who is alive has begun on it, and still sees Bob on the album.
+    const id = saved()[0].jobs[0].id;
+    vi.spyOn(navigator, "locks", "get").mockReturnValue(undefined as never);
+    const tab = new AccessRunner(savedKey());
+    const early = gate();
+    let begun = false;
+    s.intercept((address, method) => {
+      if (begun || method !== "GET" || !address.endsWith("/albums/")) return undefined;
+      begun = true;
+      return early.held;
+    });
+    tab.attach(opened);
+    await vi.waitFor(() => expect(begun).toBe(true));
+    await endAccess(s.reader, url, [BOB]);
+    const late = gate();
+    const [, original] = s.files(0) as [string, string];
+    let writing = false;
+    const real = s.pod.fetch;
+    s.intercept((address, method) => {
+      if (method !== "PUT" || !address.startsWith(original)) return undefined;
+      writing = true;
+      return late.held.then(() => real(address)) as never;
+    });
+    const done = closing.run();
+    await vi.waitFor(() => expect(writing).toBe(true));
+    // The early pass ends now. It must not take the record of the later one with it.
+    early.open();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(saved()[0].jobs).toMatchObject([{ id, op: change.op }]);
+    s.intercept(undefined);
+    late.open();
+    await done;
+    await Promise.all([s.access.idle(), tab.idle()]);
+    // What was held failed; the change is still kept, and finishes when Photos opens again.
+    s.access.attach(opened);
+    await s.access.idle();
+    expect(await s.open(0)).toEqual([]);
+    expect(await s.open(1)).toEqual([]);
+    expect(saved()).toEqual([]);
+    vi.restoreAllMocks();
+  });
+  it("never joins a run that began before the write", async () => {
+    const { s, url, opened, closing } = await prepared();
+    const early = gate();
+    s.intercept((_, method) => (method === "GET" ? early.held : undefined));
+    // Leaving Photos and coming back, while the album's own change is still being written.
+    s.access.attach(opened);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    s.intercept(undefined);
+    await endAccess(s.reader, url, [BOB]);
+    const done = closing.run();
+    early.open();
+    expect(await done).toMatchObject({ failed: 0 });
+    expect(await s.open(0)).toEqual([]);
+    expect(await s.open(1)).toEqual([]);
+    expect(saved()).toEqual([]);
+  });
+  it("runs once more after the write when its record was taken away", async () => {
+    const { s, url, closing } = await prepared();
+    localStorage.clear();
+    await endAccess(s.reader, url, [BOB]);
+    s.intercept(answer(500, (_, method) => method === "PUT"));
+    expect(await closing.run()).toMatchObject({ failed: 6 });
+    expect(saved()[0].jobs).toHaveLength(1);
+  });
+  it("is taken up by an open tab once the tab that prepared it is gone", async () => {
+    const s = await setup();
+    const url = await s.share("Trip", [0, 1], BOB);
+    const opened = { session: s.session, io: s.watched };
+    // What a tab leaves on the device, and the lock that lives as long as it does.
+    const key = `suite.photos.access.v1:${JSON.stringify(["demo", s.session.webId, s.session.storageUrl])}`;
+    const job = { id: "left", op: "close", target: url, refs: s.refs, who: [BOB] };
+    localStorage.setItem(
+      key,
+      JSON.stringify({ jobs: [{ ...job, prepared: Date.now() }], sealed: {} }),
+    );
+    let die = () => {};
+    void navigator.locks.request(
+      `${key}:left`,
+      () =>
+        new Promise<void>((resolve) => {
+          die = resolve;
+        }),
+    );
+    s.access.attach(opened);
+    await endAccess(s.reader, url, [BOB]);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(await s.open(0)).toEqual([keyOf(BOB)]);
+    die();
+    await vi.waitFor(() => expect(saved()).toEqual([]));
+    expect(await s.open(0)).toEqual([]);
+    expect(await s.open(1)).toEqual([]);
+  });
+  it("is dropped without tab locks only after a day", async () => {
+    const s = await setup();
+    const url = await s.share("Trip", [0], BOB);
+    const opened = { session: s.session, io: s.watched };
+    vi.spyOn(navigator, "locks", "get").mockReturnValue(undefined as never);
+    const closing = s.access.prepare({ op: "close", target: url, refs: s.refs, who: [BOB] });
+    const tab = new AccessRunner(savedKey());
+    tab.attach(opened);
+    await tab.idle();
+    expect(saved()[0].jobs).toHaveLength(1);
+    const state = saved()[0];
+    state.jobs[0].prepared -= 25 * 60 * 60 * 1000;
+    localStorage.setItem(savedKey(), JSON.stringify(state));
+    new AccessRunner(savedKey()).attach(opened);
+    await vi.waitFor(() => expect(saved()).toEqual([]));
+    closing.cancel();
+    vi.restoreAllMocks();
+  });
+});
+
+it("closes a photo whose move to the trash was saved although its answer was lost", async () => {
+  const s = await setup();
+  await s.share("Trip", [0, 1], BOB);
+  await s.visit();
+  const [item] = s.files(0) as [string];
+  let lost = false;
+  s.intercept((address, method) => {
+    if (lost || address !== item || method === "GET" || method === "HEAD") return undefined;
+    lost = true;
+    return s.last().then(() => Promise.reject(new TypeError("Failed to fetch")));
+  });
+  await act(async () => {
+    const photo = s.photos.photos.filter(({ ref }) => ref === s.refs[0]);
+    expect(await s.photos.moveToTrash(photo)).toBe(false);
+    await s.access.idle();
+    await s.photos.refresh();
+  });
+  expect(lost).toBe(true);
+  expect(s.photos.photos.map(({ ref }) => ref)).toEqual([s.refs[1]]);
+  expect(s.photos.trash).toHaveLength(1);
+  expect(await s.open(0)).toEqual([]);
+  expect(await s.open(1)).toEqual([keyOf(BOB)]);
+  expect(saved()[0]?.jobs ?? []).toEqual([]);
+});
+
+it("leaves a photo open that could not be deleted", async () => {
+  const s = await setup();
+  await s.share("Trip", [0], BOB);
+  await s.visit();
+  s.intercept(answer(500, (address, method) => method === "PUT" && address.includes("/.trash/")));
+  await act(async () => {
+    expect(await s.photos.moveToTrash(s.photos.photos.slice())).toBe(false);
+    await s.access.idle();
+  });
+  expect(await s.open(0)).toEqual([keyOf(BOB)]);
+  expect(saved()).toEqual([]);
+});
+
+it("closes an album's photos when a group's removal was saved although its answer was lost", async () => {
+  const s = await setup();
+  const url = await s.share("Trip", [0, 1], GROUP);
+  await s.share("Family", [0], GROUP);
+  await s.visit();
+  const closed = vi.fn();
+  const Share = () => {
+    const { status, albums } = usePhotos();
+    const album = albums.find((one) => one.url === url);
+    return status === "ready" && album
+      ? h(SharePhotos, { target: { kind: "album", album }, onClose: closed })
+      : null;
+  };
+  const show = () => mount(h(PhotosProvider, { session: s.session, children: h(Share) }));
+  /** Lets the page work until something is true. */
+  const until = async (done: () => boolean) => {
+    for (let tries = 0; !done(); tries += 1) {
+      if (tries > 300) throw new Error(`The page never got there: ${document.body.textContent}`);
+      await act(() => new Promise((resolve) => setTimeout(resolve, 10)));
+    }
+  };
+  const button = async (name: string) => {
+    const find = () =>
+      [...document.querySelectorAll<HTMLButtonElement>("button")].find(
+        (one) => !one.disabled && one.textContent?.trim() === name,
+      );
+    await until(() => Boolean(find()));
+    return find() as HTMLButtonElement;
+  };
+  // Closing the window without a change changes nothing, and says nothing.
+  const first = await show();
+  await button("Remove group access");
+  const done = await button("Done");
+  await act(async () => done.click());
+  expect(closed).toHaveBeenCalledTimes(1);
+  await first.unmount();
+  await s.access.idle();
+  expect(await s.open(1)).toEqual([keyOf(GROUP)]);
+  expect(toast).not.toHaveBeenCalled();
+  expect(saved()).toEqual([]);
+
+  const second = await show();
+  const remove = await button("Remove group access");
+  let lost = false;
+  s.intercept((address, method) => {
+    if (!address.startsWith(url) || !address.endsWith(".acl")) return undefined;
+    if (lost) return Promise.reject(new TypeError("Failed to fetch"));
+    if (method === "GET" || method === "HEAD") return undefined;
+    lost = true;
+    return s.last().then(() => Promise.reject(new TypeError("Failed to fetch")));
+  });
+  await act(async () => remove.click());
+  await until(() => Boolean(document.body.textContent?.includes("Failed to fetch")));
+  s.intercept(undefined);
+  expect(await s.who(url)).toEqual([]);
+  expect(await s.open(1)).toEqual([keyOf(GROUP)]);
+  const finish = await button("Done");
+  await act(async () => finish.click());
+  expect(closed).toHaveBeenCalledTimes(2);
+  await second.unmount();
+  await s.access.idle();
+  expect(await s.open(1)).toEqual([]);
+  expect(await s.open(0)).toEqual([keyOf(GROUP)]);
+  expect(saved()).toEqual([]);
+});
+
+it("undoes a delete, and saves other changes, while an unrelated change is stuck", async () => {
+  const s = await setup();
+  await s.share("Trip", [0], BOB);
+  const other = await s.share("Other", [1]);
+  await s.give([other], CAROL);
+  await s.visit();
+  const stuck = gate();
+  let waiting = false;
+  s.intercept((address, method) => {
+    if (method !== "PUT" || !address.includes("photo-2")) return undefined;
+    waiting = true;
+    return stuck.held;
+  });
+  const sharing = s.access.add({ op: "open", target: other, refs: [s.refs[1] as string] });
+  await vi.waitFor(() => expect(waiting).toBe(true));
+  await act(async () => {
+    await s.photos.moveToTrash(s.photos.photos.filter(({ ref }) => ref === s.refs[0]));
+  });
+  let undone!: Promise<boolean>;
+  await act(async () => {
+    const [, undo] = vi.mocked(toast).mock.calls.at(-1) as unknown as [
+      string,
+      { action: { onClick(): Promise<boolean> } },
+    ];
+    undone = undo.action.onClick();
+    // The photo leaves the trash at once, and a favourite does not wait for it.
+    const favourite = s.photos.favourite([s.refs[1] as string], true);
+    expect(
+      await Promise.race([favourite, new Promise((resolve) => setTimeout(resolve, 1000, "late"))]),
+    ).toBe(true);
+  });
+  expect(s.photos.trash).toEqual([]);
+  expect(waiting).toBe(true);
+  await act(async () => {
+    expect(await undone).toBe(true);
+  });
+  expect(s.photos.photos.map(({ ref }) => ref).sort()).toEqual([...s.refs].sort());
+  stuck.open();
+  await sharing;
+  await s.access.idle();
+  // It was back before its files were closed, so they stay as they were, and nothing claims else.
+  expect(await s.open(0)).toEqual([keyOf(BOB)]);
+  expect(vi.mocked(toast).mock.calls.flat().join()).not.toContain("private to you now");
+});
+
+it("gives up on a request that is never answered, so that later changes run", async () => {
+  const never: typeof fetch = () => new Promise(() => {});
+  await expect(limitedFetch(never, 20)("https://pod.example/")).rejects.toMatchObject({
+    name: "TimeoutError",
+  });
+  let seen: AbortSignal | null | undefined;
+  const own = new AbortController();
+  const answered = limitedFetch(async (_, init) => {
+    seen = init?.signal;
+    return new Response("yes");
+  }, 1000)("https://pod.example/", { signal: own.signal });
+  expect(await (await answered).text()).toBe("yes");
+  own.abort();
+  expect(seen?.aborted).toBe(true);
+  await expect(
+    limitedFetch(never, 1000)("https://pod.example/", { signal: own.signal }),
+  ).rejects.toMatchObject({ name: "AbortError" });
+});
+
+it("tries kept changes again when the connection comes back", async () => {
+  const s = await setup();
+  const url = await s.share("Trip", [0, 1], BOB);
+  const view = await s.visit();
+  const album = s.album(url);
+  await endAccess(s.reader, url, [BOB]);
+  s.intercept(() => Promise.reject(new TypeError("Failed to fetch")));
+  await s.access.add({ op: "close", target: url, refs: album.members, who: [BOB] });
+  expect(saved()[0].jobs).toHaveLength(1);
+  s.intercept(undefined);
+  window.dispatchEvent(new Event("online"));
+  await s.access.idle();
+  expect(await s.open(0)).toEqual([]);
+  expect(saved()).toEqual([]);
+  expect(messages.dismiss).toHaveBeenCalled();
+  await view.unmount();
+});
+
+it.each([
+  ["by its file when it can't be read", "", "family.ttl"],
+  ["by its name when its access can't be read", ".acl", "Family"],
+  ["by its file when neither can be read", undefined, "family.ttl"],
+])("names the album that stops a removal, %s", async (_, end, name) => {
+  const s = await setup();
+  const url = await s.share("Trip", [0], BOB);
+  const family = await s.share("Family", [0], BOB);
+  await s.visit();
+  s.intercept(
+    answer(
+      500,
+      (address, method) =>
+        method === "GET" &&
+        (end === undefined ? address.startsWith(family) : address === `${family}${end}`),
+    ),
+  );
+  await act(async () => {
+    await s.photos.removeAlbum(s.album(url));
+    await s.access.idle();
+  });
+  expect(messages.error).toHaveBeenCalledWith(
+    expect.stringContaining(`the album “${name}” couldn't be read`),
+    expect.anything(),
+  );
+  await expect(
+    refuseIfInSharedAlbum({ session: s.session, io: s.watched }, s.refs[0] as string, BOB),
+  ).rejects.toThrow(`“${name}”`);
+});
+
+it("still makes a change, and retries it, when this device can't keep it", async () => {
+  const s = await setup();
+  const url = await s.share("Trip", [0, 1], BOB);
+  const opened = { session: s.session, io: s.watched };
+  const close = s.access.attach(opened);
+  const full = vi.spyOn(Object.getPrototypeOf(localStorage), "setItem").mockImplementation(() => {
+    throw new DOMException("Full", "QuotaExceededError");
+  });
+  const closing = s.access.prepare({ op: "close", target: url, refs: s.refs, who: [BOB] });
+  await endAccess(s.reader, url, [BOB]);
+  const stuck = s.files(0)[1] as string;
+  s.intercept(answer(500, (address, method) => method === "PUT" && address.startsWith(stuck)));
+  expect(await closing.run()).toMatchObject({ failed: 1 });
+  s.intercept(undefined);
+  close();
+  s.access.attach(opened);
+  await s.access.idle();
+  full.mockRestore();
+  expect(await s.open(0)).toEqual([]);
+  expect(await s.open(1)).toEqual([]);
+});
+
+it("says that a photo shared directly comes back private after signing out", async () => {
+  const s = await setup();
+  await s.give(s.files(0), BOB);
+  await s.share("Trip", [1], CAROL);
+  await s.visit();
+  await act(async () => {
+    await s.photos.moveToTrash(s.photos.photos.slice());
+    await s.access.idle();
+  });
+  await beforeSignOut({
+    kind: "demo",
+    webId: s.session.webId,
+    storageUrl: s.session.storageUrl,
+  } as Parameters<typeof beforeSignOut>[0]);
+  // Only that the photo was shared is kept, never with whom.
+  expect(saved()[0].sealed).toEqual({ [s.refs[0] as string]: [] });
+  expect(JSON.stringify(saved())).not.toContain("bob.example");
+  await act(async () => {
+    await s.photos.restore(s.photos.trash.map(({ url }) => url));
+    await s.access.idle();
+  });
+  expect(await s.open(0)).toEqual([]);
+  expect(toast).toHaveBeenCalledWith(
+    expect.stringMatching(/^1 restored photo that you had shared directly is private to you now/),
+    expect.anything(),
+  );
+  expect(saved()).toEqual([]);
 });
 
 const NOTHING_KEPT = { photos: 0, albums: [] };

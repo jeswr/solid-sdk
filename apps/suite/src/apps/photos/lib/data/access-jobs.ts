@@ -39,7 +39,10 @@ export type AccessJob = {
   /** Photos came back from the trash: open them again to those who are still allowed. */
   | { readonly op: "unseal" }
 );
-/** Who could open a photo when it went to the trash. `direct`: not through an album. */
+/**
+ * Who could open a photo when it went to the trash. `direct`: not through an album. Empty: it was
+ * shared directly, and signing out dropped with whom.
+ */
 export type Sealed = readonly { readonly who: Principal; readonly direct: boolean }[];
 
 export interface JobContext {
@@ -58,7 +61,22 @@ export interface JobResult {
   readonly kept: { readonly photos: number; readonly albums: readonly string[] };
   /** Photos that came back private, although an album that holds them is shared. */
   readonly private?: number;
+  /** Photos that came back private because signing out dropped who they were shared with. */
+  readonly forgotten?: number;
 }
+/** An album whose photos or people can't be read, so nothing that depends on it is decided. */
+export class UnreadableAlbumError extends Error {
+  readonly status: number | undefined;
+  constructor(
+    /** The album's name, or its file's when that can't be read either. */
+    readonly album: string,
+    cause: unknown,
+  ) {
+    super(`The album ${album} couldn't be read`, { cause });
+    this.status = statusOf(cause);
+  }
+}
+const fileName = (url: string) => url.slice(url.lastIndexOf("/") + 1);
 const DONE: JobResult = { failed: 0, kept: { photos: 0, albums: [] } };
 const documentOf = (ref: string) => ref.split("#", 1)[0] as string;
 
@@ -91,10 +109,14 @@ export async function sharingAlbums(
     const { name, members } = holding.get(url) as StoredAlbum;
     return [{ url, name, members: new Set(members), who: await sharedWith(session, url) }];
   });
-  if (read.failures[0]) throw read.failures[0].error;
+  for (const { url, error } of read.failures)
+    throw new UnreadableAlbumError((holding.get(url) as StoredAlbum).name, error);
   for (const { url, error } of failures) {
-    const open = await sharedWith(session, url);
-    if (who ? who.some((one) => has(open, one)) : open.length) throw error;
+    const open = await sharedWith(session, url).catch((unknown: unknown) => {
+      throw new UnreadableAlbumError(fileName(url), unknown);
+    });
+    if (who ? who.some((one) => has(open, one)) : open.length)
+      throw new UnreadableAlbumError(fileName(url), error);
   }
   return read.items;
 }
@@ -157,7 +179,7 @@ async function close(
   if (!photo) {
     const loaded = await io.loadAlbum(job.target).catch((error: unknown) => {
       if (statusOf(error) === 404 || statusOf(error) === 410) return undefined;
-      throw error;
+      throw new UnreadableAlbumError(fileName(job.target), error);
     });
     const added = (loaded?.album?.members ?? []).filter((ref) => !wanted.has(ref));
     for (const ref of added) wanted.add(ref);
@@ -175,8 +197,9 @@ async function close(
   for (const ref of wanted) {
     const leaving = who.filter((one) => {
       const through = albums.filter((album) => album.members.has(ref) && has(album.who, one));
-      for (const album of through)
-        if (album.url !== job.target) {
+      // Still in the album, and the album still shared with them: nothing was taken away.
+      if (!through.some((album) => album.url === job.target))
+        for (const album of through) {
           keptAlbums.add(album.name);
           keptPhotos.add(ref);
         }
@@ -199,7 +222,7 @@ async function close(
     );
     for (const { ref, who: leaving } of closing) {
       const before = context.sealed.get(ref);
-      if (before)
+      if (before?.length)
         context.sealed.set(
           ref,
           before.filter((entry) => !has(leaving, entry.who)),
@@ -358,27 +381,35 @@ async function seal(refs: readonly string[], context: JobContext): Promise<JobRe
   return { ...DONE, failed };
 }
 async function unseal(refs: readonly string[], context: JobContext): Promise<JobResult> {
-  const { io } = context;
+  const { session, io } = context;
   const wanted = new Set(refs);
   const albums = await sharingAlbums(context, (members) => members.some((ref) => wanted.has(ref)));
   let failed = 0;
   let closed = 0;
   let done = 0;
+  const forgotten: string[] = [];
   for (const ref of refs) {
     const through = albums.filter((album) => album.members.has(ref));
     const before = context.sealed.get(ref);
     const who = (before ?? [])
       .filter((entry) => entry.direct || through.some((album) => has(album.who, entry.who)))
       .map((entry) => entry.who);
-    const open = union(...through.map((album) => album.who));
-    if (open.some((one) => !has(who, one))) closed += 1;
+    const missing = union(...through.map((album) => album.who)).filter((one) => !has(who, one));
+    if (missing.length) {
+      // A photo that came back before its files were closed is still open as it was.
+      const now = await sharedWith(session, documentOf(ref));
+      if (missing.some((one) => !has(now, one))) closed += 1;
+    }
     if (who.length) {
       const { items: files, failures } = await liveFiles(io, [ref]);
       const missed = failures.length + (await grant(context, files, who));
       failed += missed;
       if (!missed) context.sealed.set(ref, undefined);
-    } else if (before) context.sealed.set(ref, undefined);
+    } else if (before?.length) context.sealed.set(ref, undefined);
+    else if (before) forgotten.push(ref);
     context.progress(++done, refs.length);
   }
-  return { ...DONE, failed, private: closed };
+  // A run that is repeated has to say it again.
+  if (!failed) for (const ref of forgotten) context.sealed.set(ref, undefined);
+  return { ...DONE, failed, private: closed, forgotten: forgotten.length };
 }

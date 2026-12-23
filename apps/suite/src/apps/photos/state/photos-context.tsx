@@ -48,6 +48,7 @@ import {
   type TakeoutImportResult,
   takeoutFailure,
 } from "../lib/data/takeout-import";
+import { limitedFetch } from "../lib/data/time-limit";
 import {
   emptyTrash,
   listTrash,
@@ -80,6 +81,8 @@ const empty: Snapshot = {
   warnings: 0,
   albumFailures: [],
 };
+/** How long restoring photos waits for changes to who can open them. */
+const CLOSING_WAIT_MS = 3_000;
 const Context = createContext<ReturnType<typeof usePhotosState> | null>(null);
 
 const deletedMessage = (photos: readonly Pick<LibraryPhoto, "name">[]) =>
@@ -117,7 +120,17 @@ function usePhotosState(session: PodSession) {
   const [announcement, announce] = useState("");
   /** Changes to who can open photos; they go on when this page closes. */
   const access = useMemo(() => accessRunner(session), [session]);
-  useEffect(() => access.attach({ session, io }), [access, session, io]);
+  useEffect(() => {
+    // These requests have a time limit: one that is never answered would hold up all later changes.
+    const limited = { ...session, fetch: limitedFetch(session.fetch) };
+    return access.attach({
+      session: limited,
+      io: photoDataStorage(limited.fetch, session.storageUrl, {
+        verifyDestination,
+        verifyNewDocument,
+      }),
+    });
+  }, [access, session, verifyDestination, verifyNewDocument]);
   const accessProgress = useSyncExternalStore(access.subscribe, access.progress, access.progress);
   /** Whether the library was read at least once. */
   const loaded = useRef(false);
@@ -213,15 +226,16 @@ function usePhotosState(session: PodSession) {
       clearMediaCaches();
     };
   }, [session, io, refresh]);
+  /** Shows a change at once and saves it in its turn, which it takes only once `after` settles. */
   const run = useCallback(
-    (patch: Patch, work: () => Promise<Patch>): Promise<boolean> => {
+    (patch: Patch, work: () => Promise<Patch>, after?: Promise<unknown>): Promise<boolean> => {
       const id = ++sequence.current;
       ++generation.current;
       pending.current.push({ id, patch });
       redraw();
       setSaving(true);
       let succeeded = false;
-      const next = queue.current.then(async () => {
+      const save = async () => {
         try {
           const confirmed = await work();
           baseline.current = confirmed(baseline.current);
@@ -243,9 +257,12 @@ function usePhotosState(session: PodSession) {
             if (!importing.current) await refresh();
           }
         }
-      });
-      queue.current = next;
-      return next.then(() => succeeded);
+      };
+      const enqueue = () => {
+        queue.current = queue.current.then(save);
+        return queue.current;
+      };
+      return (after ? after.then(enqueue) : enqueue()).then(() => succeeded);
     },
     [redraw, refresh],
   );
@@ -363,28 +380,36 @@ function usePhotosState(session: PodSession) {
     },
     [io, preferences, run],
   );
+  /** `refs`: the photos, when they left the library too recently to be among the trash shown. */
   const restore = useCallback(
-    (urls: string[]) => {
+    (urls: string[], refs?: readonly string[]) => {
       const patch: Patch = (s) => ({
         ...s,
         trash: s.trash.filter((item) => !urls.includes(item.url)),
       });
-      return run(patch, async () => {
-        // A photo comes back only once its files are private again, so none is shared unsaid.
-        await access.idle();
-        const refs: string[] = [];
+      const returning = new Set(
+        refs ??
+          baseline.current.trash
+            .filter((item) => urls.includes(item.url))
+            .map(({ record }) => `${record.originalUrl}#it`),
+      );
+      const restoring = async () => {
+        const restored: string[] = [];
         try {
           for (const url of urls) {
             const outcome = await restorePhoto(io, url);
             if (!outcome.ok) throw outcome.error;
-            refs.push(`${outcome.value}#it`);
+            restored.push(`${outcome.value}#it`);
           }
         } finally {
-          if (refs.length) void access.add({ op: "unseal", refs });
+          if (restored.length) void access.add({ op: "unseal", refs: restored });
         }
         announce(`${urls.length} photo${urls.length === 1 ? "" : "s"} restored`);
         return patch;
-      });
+      };
+      // A photo should come back only once its files are private again, so that none is shared
+      // unsaid. If that takes too long it comes back open to the same people as before.
+      return run(patch, restoring, access.settled(returning, CLOSING_WAIT_MS));
     },
     [io, run, access],
   );
@@ -439,8 +464,9 @@ function usePhotosState(session: PodSession) {
           urls.push(outcome.value);
           moved.add(photo.ref);
         }
-        // Nobody else may open a deleted photo. One that wasn't moved is left as it was.
-        if (urls.length) void sealing.run();
+        // Nobody else may open a deleted photo. Also after a failure: the move may have gone
+        // through although its answer was lost. A photo still in the library is left as it was.
+        if (photos.some(({ readOnly }) => !readOnly)) void sealing.run();
         else sealing.cancel();
         complete = failures.length === 0;
         if (failures.length)
@@ -458,7 +484,7 @@ function usePhotosState(session: PodSession) {
               duration: 10000,
               action: {
                 label: "Undo",
-                onClick: () => restore(urls),
+                onClick: () => restore(urls, [...moved]),
               },
             },
           );

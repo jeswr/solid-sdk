@@ -3,7 +3,13 @@ import { toast } from "@jeswr/suite-ui";
 import type { PodSession } from "@/lib/session/pod-session";
 import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
 import { onBeforeSignOut } from "@/shell/session/sign-out-cleanup";
-import type { AccessJob, JobContext, JobResult, Sealed } from "../lib/data/access-jobs";
+import type {
+  AccessJob,
+  JobContext,
+  JobResult,
+  Sealed,
+  UnreadableAlbumError,
+} from "../lib/data/access-jobs";
 import type { PhotoStorage } from "../lib/model";
 
 export type NewJob = AccessJob extends infer Job
@@ -15,8 +21,13 @@ export interface AccessProgress {
   readonly done: number;
   readonly total: number;
 }
+/**
+ * `prepared`: when it was kept for a write that has not settled yet. Until then only the tab that
+ * makes the write may run it, for as long as that tab lives.
+ */
+type SavedJob = AccessJob & { readonly prepared?: number };
 interface Saved {
-  jobs: AccessJob[];
+  jobs: SavedJob[];
   sealed: Record<string, Sealed>;
 }
 interface Opened {
@@ -24,6 +35,8 @@ interface Opened {
   readonly io: PhotoStorage;
 }
 const PREFIX = "suite.photos.access.v1:";
+/** Without tab locks nobody can tell that a tab is gone. No write is under way for this long. */
+const ABANDONED_MS = 24 * 60 * 60 * 1000;
 const plural = (count: number, one: string, many: string) =>
   count === 1 ? `1 ${one}` : `${count} ${many}`;
 
@@ -44,7 +57,12 @@ export class AccessRunner {
   private memory: Saved = { jobs: [], sealed: {} };
   private opened: Opened | undefined;
   private open = 0;
-  private readonly queued = new Map<string, Promise<JobResult | undefined>>();
+  private readonly queued = new Map<
+    string,
+    { readonly refs: readonly string[]; readonly done: Promise<JobResult | undefined> }
+  >();
+  /** Prepared changes that wait for a write here, or for the tab that makes it to be done. */
+  private readonly awaited = new Set<string>();
   private readonly notices = new Map<string, AccessJob>();
   private queue: Promise<unknown> = Promise.resolve();
   private busy = 0;
@@ -57,11 +75,31 @@ export class AccessRunner {
   attach(opened: Opened): () => void {
     this.opened = opened;
     this.open += 1;
-    for (const job of this.read().jobs) if (!this.queued.has(job.id)) void this.start(job, true);
+    const takeUp = () => {
+      for (const job of this.read().jobs) {
+        if (this.queued.has(job.id) || this.awaited.has(job.id)) continue;
+        if (job.prepared === undefined) void this.start(job, true);
+        else void this.inherit(job);
+      }
+    };
+    takeUp();
+    window.addEventListener("online", takeUp);
     return () => {
       this.open -= 1;
+      window.removeEventListener("online", takeUp);
     };
   }
+  /** Takes up a change that another tab prepared, once that tab is done with it or gone. */
+  private async inherit(job: SavedJob) {
+    this.awaited.add(job.id);
+    // Lasts until the owner lets go; without locks, a run before the write keeps the change.
+    await locks()
+      ?.request(this.ownerLock(job), () => {})
+      .catch(() => {});
+    this.awaited.delete(job.id);
+    await this.start(job, true);
+  }
+  private ownerLock = ({ id }: AccessJob) => `${this.key}:${id}`;
   subscribe = (listener: () => void) => {
     this.listeners.add(listener);
     return () => {
@@ -78,16 +116,35 @@ export class AccessRunner {
    */
   prepare(change: NewJob, offered = false) {
     const job = { ...change, id: crypto.randomUUID() } as AccessJob;
-    this.save((saved) => {
-      saved.jobs.push(job);
-    });
-    const settle = offered ? () => {} : this.hold();
+    const release = offered ? () => {} : this.hold();
     let used = false;
+    let letGo = () => {};
+    // The browser ends this lock with the tab, however it closes, and asks for it before the
+    // change can be seen by another tab.
+    void locks()
+      ?.request(
+        this.ownerLock(job),
+        () =>
+          new Promise<void>((resolve) => {
+            if (used) resolve();
+            letGo = resolve;
+          }),
+      )
+      .catch(() => {});
+    this.awaited.add(job.id);
+    this.keep({ ...job, prepared: Date.now() });
+    const settle = () => {
+      this.awaited.delete(job.id);
+      letGo();
+      release();
+    };
     return {
       run: (): Promise<JobResult | undefined> => {
-        if (used) return this.queued.get(job.id) ?? Promise.resolve(undefined);
+        if (used) return this.queued.get(job.id)?.done ?? Promise.resolve(undefined);
         used = true;
-        const done = this.start(job);
+        // Whatever ran before the write settled saw the old access, and settles nothing.
+        this.keep(job);
+        const done = this.enqueue(job, false);
         settle();
         this.repeat(job);
         return done;
@@ -95,7 +152,9 @@ export class AccessRunner {
       cancel: () => {
         if (used) return;
         used = true;
-        this.forget(job);
+        this.save((saved) => {
+          saved.jobs = saved.jobs.filter(({ id }) => id !== job.id);
+        });
         settle();
       },
     };
@@ -105,12 +164,38 @@ export class AccessRunner {
   }
   /** Settles once the changes waiting now have been tried. */
   async idle(): Promise<void> {
-    await Promise.all(this.queued.values());
+    await Promise.all([...this.queued.values()].map(({ done }) => done));
+  }
+  /** Settles once the changes of these photos waiting now have been tried, or after `ms`. */
+  async settled(refs: ReadonlySet<string>, ms: number): Promise<void> {
+    const waiting = [...this.queued.values()].filter((job) =>
+      job.refs.some((ref) => refs.has(ref)),
+    );
+    if (!waiting.length) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([
+      Promise.allSettled(waiting.map(({ done }) => done)),
+      new Promise((resolve) => {
+        timer = setTimeout(resolve, ms);
+      }),
+    ]);
+    clearTimeout(timer);
   }
   /** Photos that are gone for good need no record of who could open them. */
-  dropSealed(refs?: readonly string[]) {
+  dropSealed(refs: readonly string[]) {
     this.save((saved) => {
-      for (const ref of refs ?? Object.keys(saved.sealed)) delete saved.sealed[ref];
+      for (const ref of refs) delete saved.sealed[ref];
+    });
+  }
+  /**
+   * Signing out: whom photos in the trash were shared with is dropped. That one was shared
+   * directly stays known, so that restoring it can say why it comes back private.
+   */
+  forgetPeople() {
+    this.save((saved) => {
+      for (const [ref, who] of Object.entries(saved.sealed))
+        if (who.length && !who.some(({ direct }) => direct)) delete saved.sealed[ref];
+        else saved.sealed[ref] = [];
     });
   }
 
@@ -126,42 +211,45 @@ export class AccessRunner {
         void this.start(job);
   }
   private start(job: AccessJob, kept = false): Promise<JobResult | undefined> {
-    const waiting = this.queued.get(job.id);
-    if (waiting) return waiting;
+    return this.queued.get(job.id)?.done ?? this.enqueue(job, kept);
+  }
+  private enqueue(job: AccessJob, kept: boolean): Promise<JobResult | undefined> {
     if (this.notices.delete(job.id)) toast.dismiss(noticeId(job));
     const settle = this.hold();
-    const done = this.queue
+    const done: Promise<JobResult | undefined> = this.queue
       .then(() => this.locked(() => this.run(job, kept)))
       .finally(() => {
-        this.queued.delete(job.id);
+        if (this.queued.get(job.id)?.done === done) this.queued.delete(job.id);
         this.show(undefined);
         settle();
       });
-    this.queued.set(job.id, done);
+    this.queued.set(job.id, { refs: job.refs, done });
     this.queue = done.catch(() => {});
     return done;
   }
   private async run(job: AccessJob, kept: boolean): Promise<JobResult | undefined> {
     for (;;) {
       const opened = this.opened;
+      const stored = this.read().jobs.find(({ id }) => id === job.id);
       // Another tab may have finished a change that this one found kept.
-      if (!opened || (kept && !this.read().jobs.some(({ id }) => id === job.id)))
-        return { failed: 0, kept: { photos: 0, albums: [] } };
+      if (!opened || (kept && !stored)) return { failed: 0, kept: { photos: 0, albums: [] } };
       let result: JobResult | undefined;
+      let reason: unknown;
       try {
         const { runJob } = await import("../lib/data/access-jobs");
         result = await runJob(job, this.context(opened));
-      } catch {
+      } catch (error) {
         // Something needed for the decision couldn't be read, so nothing was decided.
+        reason = error;
       }
       if (result && !result.failed) {
-        this.forget(job);
+        this.forget(job, stored?.prepared);
         this.explain(job, result);
         return result;
       }
       // Photos was opened again meanwhile: its new session can finish what the old one couldn't.
       if (this.opened !== opened) continue;
-      this.report(job);
+      this.report(job, reason);
       return result;
     }
   }
@@ -180,15 +268,18 @@ export class AccessRunner {
       progress: (done, total) => this.show({ done, total }),
     };
   }
-  private report(job: AccessJob) {
+  private report(job: AccessJob, reason: unknown) {
     this.notices.set(job.id, job);
-    toast.error(`${FAILED[job.op]}${this.open ? "" : " Open Photos to finish."}`, {
+    // Duck-typed: the class arrives with the work itself, which may be what failed to load.
+    const album = (reason as Partial<UnreadableAlbumError> | undefined)?.album;
+    const why = album ? ` This has to wait, because the album “${album}” couldn't be read.` : "";
+    toast.error(`${FAILED[job.op]}${why}${this.open ? "" : " Open Photos to finish."}`, {
       id: noticeId(job),
       duration: Number.POSITIVE_INFINITY,
       ...(this.open ? { action: { label: "Try again", onClick: () => void this.start(job) } } : {}),
     });
   }
-  private explain(job: AccessJob, { kept, private: closed = 0 }: JobResult) {
+  private explain(job: AccessJob, { kept, private: closed = 0, forgotten = 0 }: JobResult) {
     const names = kept.albums.map((name) => `“${name}”`);
     if (names.length)
       toast(
@@ -204,6 +295,15 @@ export class AccessRunner {
         } with an album again, take ${closed === 1 ? "it" : "them"} out of the album and add ${
           closed === 1 ? "it" : "them"
         } back.`,
+        { duration: 15_000 },
+      );
+    if (forgotten)
+      toast(
+        `${plural(forgotten, "restored photo", "restored photos")} that you had shared directly ${
+          forgotten === 1 ? "is" : "are"
+        } private to you now, because signing out cleared who could open ${
+          forgotten === 1 ? "it" : "them"
+        }. Share ${forgotten === 1 ? "it" : "them"} again if you want to.`,
         { duration: 15_000 },
       );
   }
@@ -228,12 +328,21 @@ export class AccessRunner {
   }
   /** Two tabs never work on the same account's photos at once. */
   private locked<T>(work: () => Promise<T>): Promise<T> {
-    const locks = typeof navigator === "undefined" ? undefined : navigator.locks;
-    return locks ? (locks.request(this.key, work) as Promise<T>) : work();
+    return (locks()?.request(this.key, work) as Promise<T> | undefined) ?? work();
   }
-  private forget({ id }: AccessJob) {
+  private keep(job: SavedJob) {
     this.save((saved) => {
-      saved.jobs = saved.jobs.filter((job) => job.id !== id);
+      saved.jobs = [...saved.jobs.filter(({ id }) => id !== job.id), job];
+    });
+  }
+  /**
+   * A change is done. One that was only prepared when the run began (`prepared`) stays kept if its
+   * write settled meanwhile, or if its tab may still be there to make it.
+   */
+  private forget({ id }: AccessJob, prepared: number | undefined) {
+    if (prepared !== undefined && !locks() && Date.now() - prepared < ABANDONED_MS) return;
+    this.save((saved) => {
+      saved.jobs = saved.jobs.filter((job) => job.id !== id || job.prepared !== prepared);
     });
   }
   private read(): Saved {
@@ -241,9 +350,9 @@ export class AccessRunner {
       const text = localStorage.getItem(this.key);
       const saved = text ? (JSON.parse(text) as Partial<Saved>) : {};
       // What storage could not take is still in memory.
-      const known = new Set(saved.jobs?.map(({ id }) => id));
+      const newer = new Set(this.memory.jobs.map(({ id }) => id));
       return {
-        jobs: [...(saved.jobs ?? []), ...this.memory.jobs.filter(({ id }) => !known.has(id))],
+        jobs: [...(saved.jobs ?? []).filter(({ id }) => !newer.has(id)), ...this.memory.jobs],
         sealed: { ...saved.sealed, ...this.memory.sealed },
       };
     } catch {
@@ -264,6 +373,7 @@ export class AccessRunner {
     }
   }
 }
+const locks = () => (typeof navigator === "undefined" ? undefined : navigator.locks);
 const noticeId = ({ id }: AccessJob) => `photos-access:${id}`;
 
 const keyFor = (mode: string, webId: string, storageUrl: string) =>
@@ -275,7 +385,7 @@ function cleanAtSignOut() {
   if (cleaning) return;
   cleaning = true;
   onBeforeSignOut(async ({ kind, webId, storageUrl }) =>
-    runners.get(keyFor(kind, webId, storageUrl))?.dropSealed(),
+    runners.get(keyFor(kind, webId, storageUrl))?.forgetPeople(),
   );
 }
 export function accessRunner(
