@@ -151,10 +151,10 @@
   overflow: hidden;
   background: linear-gradient(
     135deg,
-    oklch(0.93 0.045 var(--hue)),
-    oklch(0.86 0.07 calc(var(--hue) + 25))
+    color-mix(in oklab, var(--tone) 16%, var(--surface)),
+    color-mix(in oklab, var(--tone) 32%, var(--surface))
   );
-  color: oklch(0.55 0.09 var(--hue));
+  color: var(--tone);
 }
 .recipes-image img {
   width: 100%;
@@ -164,14 +164,6 @@
 .recipes-image svg {
   width: min(38%, 72px);
   height: auto;
-}
-.dark .recipes-image {
-  background: linear-gradient(
-    135deg,
-    oklch(0.34 0.045 var(--hue)),
-    oklch(0.27 0.05 calc(var(--hue) + 25))
-  );
-  color: oklch(0.7 0.08 var(--hue));
 }
 
 /* The box */
@@ -280,7 +272,7 @@
   background: color-mix(in oklab, var(--surface) 88%, transparent);
 }
 .recipes-app button[aria-pressed="true"] > svg[fill="currentColor"] {
-  color: oklch(0.6 0.19 20);
+  color: var(--chart-5);
 }
 .recipes-today {
   display: flex;
@@ -627,7 +619,7 @@
   position: absolute;
   inset: 0;
   overflow: hidden;
-  color: oklch(0.72 0.15 75);
+  color: var(--warning);
 }
 .recipes-star-input {
   display: flex;
@@ -898,8 +890,13 @@
 
 /* The heading and what to do with the list share a row. */
 @media (max-width: 480px) {
-  .recipes-header:has(.recipes-wide) {
+  .recipes-header:has(.recipes-wide),
+  .recipes-header:has(.recipes-wide) .recipes-actions {
     flex-wrap: nowrap;
+  }
+  .recipes-header:has(.recipes-wide) h1 {
+    font-size: var(--text-xl);
+    white-space: nowrap;
   }
   .recipes-wide {
     position: absolute;
@@ -1335,7 +1332,7 @@
   }
   .recipes-app {
     max-width: none;
-    color: #000;
+    color: black;
   }
   .recipes-hero {
     grid-template-columns: minmax(0, 1fr) 6cm;

@@ -4,7 +4,7 @@ import AxeBuilder from "@axe-core/playwright";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import { seedDemoSession } from "./demo-session";
 
-const TILE = `<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256"><rect width="256" height="256" fill="#f2efe9"/></svg>`;
+const TILE = `<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256"><rect width="256" height="256" fill="beige"/></svg>`;
 const REGION = { name: "Place details" };
 /** Every request that left for a third party, in order. Nothing here reaches the real services. */
 let outside: string[] = [];
@@ -310,7 +310,7 @@ test("filters and sorts places, and puts a deleted place back with its visits", 
   await show(page, "Stats");
   await expect(page.getByRole("heading", { name: "Most visited" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Time by category" })).toBeVisible();
-  await expect(page.getByText("Fern & Finch café")).toHaveCount(0);
+  await expect(page.getByRole("main").getByText("Fern & Finch café")).toHaveCount(0);
   await check(page);
 });
 

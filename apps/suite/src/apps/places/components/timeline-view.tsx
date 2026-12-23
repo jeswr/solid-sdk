@@ -49,9 +49,9 @@ function RowMenu({
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button variant="ghost" size="icon" aria-label={`Options for ${name}`}>
+        <IconButton variant="ghost" label={`Options for ${name}`}>
           <MoreHorizontal size={16} aria-hidden="true" />
-        </Button>
+        </IconButton>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end">
         {edit && (

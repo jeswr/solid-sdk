@@ -9,7 +9,7 @@
 }
 .ev-page h1,
 .ev-public h1 {
-  font-size: var(--text-xl);
+  font-size: var(--text-2xl);
   line-height: var(--lh-xl);
   font-weight: 600;
   letter-spacing: var(--tracking-xl);
@@ -74,6 +74,14 @@
 }
 .ev-tabs > a {
   flex: none;
+}
+/* The words and counts fill a phone's width by themselves. */
+.ev-tabs svg {
+  display: none;
+}
+.ev-tabs > a[aria-current] {
+  background: var(--primary-soft);
+  color: var(--primary-soft-foreground);
 }
 .ev-count {
   color: var(--foreground-muted);

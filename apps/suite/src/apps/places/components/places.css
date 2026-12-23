@@ -105,6 +105,10 @@
 .pl-tabs {
   display: none;
 }
+/* On phones the sheet around the details already has this heading. */
+[role="dialog"] .suite-details-pane:has(.pl-detail) > .suite-details-heading {
+  display: none;
+}
 .pl-privacy {
   display: flex;
   gap: var(--space-2);
@@ -124,21 +128,17 @@
     padding: 0 var(--space-2);
     overflow-x: auto;
     scrollbar-width: none;
-    border-bottom: 1px solid var(--border);
   }
   .pl-tabs a {
     flex: 1 0 auto;
     justify-content: center;
     min-height: 44px;
     padding: 0 var(--space-2);
-    border-radius: 0;
-    border-bottom: 2px solid transparent;
-    color: var(--foreground-muted);
+    font-weight: 500;
   }
   .pl-tabs a[aria-current] {
-    color: var(--foreground);
-    border-bottom-color: var(--app-places);
-    font-weight: 600;
+    background: var(--primary-soft);
+    color: var(--primary-soft-foreground);
   }
 }
 @media (max-width: 767px) {
@@ -259,7 +259,7 @@
 .pl-map-group {
   border-radius: 50%;
   border: 2px solid var(--surface);
-  box-shadow: 0 1px 4px oklch(0 0 0 / 35%);
+  box-shadow: var(--shadow-2);
 }
 .pl-map-pin {
   width: 32px;

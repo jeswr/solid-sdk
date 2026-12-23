@@ -20,7 +20,7 @@ export async function shrinkPicture(file: Blob): Promise<Blob> {
     const context = canvas.getContext("2d");
     if (!context) throw new Error("This browser can't resize pictures.");
     // JPEG has no transparency: without this, clear areas would turn black.
-    context.fillStyle = "#fff";
+    context.fillStyle = "white";
     context.fillRect(0, 0, canvas.width, canvas.height);
     context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
     const encode = (type: string) =>

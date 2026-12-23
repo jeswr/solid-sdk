@@ -19,18 +19,18 @@ import { useDevice } from "../state/device";
 import { useRecipes } from "../state/recipes-context";
 
 const LOOKS: readonly (readonly [RegExp, LucideIcon, number])[] = [
-  [/breakfast|brunch|egg/i, EggFried, 85],
-  [/salad|side|vegetable/i, Salad, 140],
-  [/soup|stew|broth/i, Soup, 40],
-  [/lunch|sandwich|snack|starter/i, Sandwich, 110],
-  [/dessert|pudding|cake|sweet/i, CakeSlice, 350],
-  [/bread|bak|pastr/i, Croissant, 65],
-  [/drink|cocktail|smoothie/i, CupSoda, 230],
-  [/dinner|main|supper|tea/i, CookingPot, 25],
+  [/breakfast|brunch|egg/i, EggFried, 3],
+  [/salad|side|vegetable/i, Salad, 2],
+  [/soup|stew|broth/i, Soup, 3],
+  [/lunch|sandwich|snack|starter/i, Sandwich, 2],
+  [/dessert|pudding|cake|sweet/i, CakeSlice, 5],
+  [/bread|bak|pastr/i, Croissant, 3],
+  [/drink|cocktail|smoothie/i, CupSoda, 4],
+  [/dinner|main|supper|tea/i, CookingPot, 5],
 ];
 /** Any other category still gets its own steady colour. */
-const hueOf = (text: string) =>
-  [...text].reduce((sum, char) => sum + char.charCodeAt(0) * 7, 200) % 360;
+const toneOf = (text: string) =>
+  1 + ([...text].reduce((sum, char) => sum + char.charCodeAt(0), 0) % 5);
 
 const readChoice = (stored: unknown) => stored === true;
 /** Whether pictures on other websites load by themselves: this account's choice on this device. */
@@ -89,16 +89,16 @@ export function RecipeImage({
     };
   }, [pictures, wanted]);
   const kind = recipe.category ?? recipe.cuisine ?? "";
-  const [, Icon, hue] = LOOKS.find(([words]) => words.test(kind)) ?? [
+  const [, Icon, tone] = LOOKS.find(([words]) => words.test(kind)) ?? [
     undefined,
     Utensils,
-    hueOf(kind),
+    toneOf(kind),
   ];
   return (
     <div
       ref={box}
       className={`recipes-image ${className}`}
-      style={{ "--hue": hue } as React.CSSProperties}
+      style={{ "--tone": `var(--chart-${tone})` } as React.CSSProperties}
     >
       {shown && shown.url === wanted ? (
         // biome-ignore lint/performance/noImgElement: a local blob that Next.js can't optimise
