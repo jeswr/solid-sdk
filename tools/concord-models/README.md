@@ -23,7 +23,13 @@ pnpm run codegen --update-lock
 ```
 
 `fields` maps a class, then a property, to the name the app uses. A property left out keeps the name
-Concord gives it. `{ "name": "images", "links": "http" }` also limits links to `http:` and `https:`.
+Concord gives it. A field can say more, as `{ "name": "images", … }`:
+
+- `"links": "http"` limits links to `http:` and `https:`.
+- `"separate": true`: the linked thing is in a file of its own, so its class is not checked here.
+- `"also": ["http://schema.org/name"]`: older addresses of the property, read but never written.
+
+`olderTypes`, beside `fields`, does the same for classes: `{ "https://schema.org/Place": ["http://schema.org/Place"] }`.
 
 What changes between Concord's shapes and the generator's:
 
@@ -31,6 +37,8 @@ What changes between Concord's shapes and the generator's:
   it, but data written elsewhere with a derived type (such as `xsd:dateTimeStamp` for
   `xsd:dateTime`) is not read.
 - "An IRI or a blank node" becomes an IRI.
+- A whole number with bounds, which Concord writes as a decimal with a pattern, becomes
+  `xsd:integer`. A value written elsewhere as `"4.0"^^xsd:decimal` is not read.
 - The whole-value pattern for "has a visible character" becomes `\S`.
 
 Anything else the tool does not know is an error, never dropped. So is a release whose shapes Concord

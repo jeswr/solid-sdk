@@ -24,7 +24,8 @@
   ],
   "scripts": {
     "build": "pnpm --workspace-root exec tsc -p packages/solid-places/tsconfig.build.json && node scripts/copy-generated.mjs",
-    "codegen": "node node_modules/@jeswr/federation-codegen/dist/cli.js gen --ontology codegen/places.ontology.ttl --shapes codegen/places.shapes.ttl --config codegen.config.json --out src/generated",
+    "codegen": "node node_modules/@jeswr/federation-codegen/dist/cli.js gen --ontology codegen/concord/ontology.ttl --shapes codegen/shapes.ttl --config codegen.config.json --out src/generated",
+    "concord": "node node_modules/@jeswr/concord-models/src/cli.ts",
     "lint": "pnpm --workspace-root exec biome check packages/solid-places/src packages/solid-places/scripts packages/solid-places/test packages/solid-places/codegen.config.json packages/solid-places/package.json",
     "typecheck": "pnpm --workspace-root exec tsc --noEmit -p packages/solid-places/tsconfig.json",
     "test": "pnpm --workspace-root exec vitest run --root packages/solid-places"
@@ -37,6 +38,7 @@
     "@jeswr/pod-type-index": "workspace:*"
   },
   "devDependencies": {
+    "@jeswr/concord-models": "workspace:*",
     "@jeswr/federation-codegen": "workspace:*",
     "@biomejs/biome": "2.5.3",
     "@rdfjs/types": "2.0.1",

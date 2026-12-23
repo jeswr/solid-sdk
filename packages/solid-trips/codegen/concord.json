@@ -1,0 +1,160 @@
+{
+  "fields": {
+    "http://schema.org/Trip": {
+      "http://schema.org/name": "name",
+      "http://schema.org/startDate": "startDate",
+      "http://schema.org/endDate": "endDate",
+      "http://schema.org/touristDestination": "destination",
+      "http://schema.org/description": "notes",
+      "http://schema.org/image": "cover",
+      "http://schema.org/subjectOf": "reservations",
+      "http://purl.org/dc/terms/created": "created",
+      "http://purl.org/dc/terms/modified": "modified",
+      "https://jeswr.org/ns/trips#archived": "archived"
+    },
+    "http://schema.org/Organization": {
+      "http://schema.org/name": "name"
+    },
+    "http://schema.org/Person": {
+      "http://schema.org/name": "name"
+    },
+    "http://schema.org/Airport": {
+      "http://schema.org/iataCode": "iataCode",
+      "http://schema.org/name": "name"
+    },
+    "http://schema.org/Place": {
+      "http://schema.org/name": "name",
+      "http://schema.org/address": "address"
+    },
+    "http://schema.org/Flight": {
+      "http://schema.org/flightNumber": "number",
+      "http://schema.org/departureTime": "start",
+      "http://schema.org/arrivalTime": "end",
+      "http://schema.org/departureAirport": "from",
+      "http://schema.org/arrivalAirport": "to"
+    },
+    "http://schema.org/TrainTrip": {
+      "http://schema.org/trainNumber": "number",
+      "http://schema.org/departureTime": "start",
+      "http://schema.org/arrivalTime": "end",
+      "http://schema.org/departureStation": "from",
+      "http://schema.org/arrivalStation": "to"
+    },
+    "http://schema.org/BusTrip": {
+      "http://schema.org/busNumber": "number",
+      "http://schema.org/departureTime": "start",
+      "http://schema.org/arrivalTime": "end",
+      "http://schema.org/departureBusStop": "from",
+      "http://schema.org/arrivalBusStop": "to"
+    },
+    "http://schema.org/LodgingBusiness": {
+      "http://schema.org/name": "title",
+      "http://schema.org/address": "address"
+    },
+    "http://schema.org/FoodEstablishment": {
+      "http://schema.org/name": "title",
+      "http://schema.org/address": "address"
+    },
+    "http://schema.org/Event": {
+      "http://schema.org/name": "title",
+      "http://schema.org/startDate": "start",
+      "http://schema.org/location": "location"
+    },
+    "http://schema.org/Car": {
+      "http://schema.org/name": "title"
+    },
+    "http://schema.org/FlightReservation": {
+      "http://schema.org/name": "title",
+      "http://schema.org/reservationNumber": "reservationNumber",
+      "http://schema.org/reservationStatus": "status",
+      "http://schema.org/provider": "provider",
+      "http://schema.org/underName": "underName",
+      "http://schema.org/dateModified": "modified",
+      "http://www.w3.org/ns/prov#wasDerivedFrom": "source",
+      "https://jeswr.org/fedcon#emailMarkupTrust": "trust",
+      "http://schema.org/reservationFor": "booking"
+    },
+    "http://schema.org/TrainReservation": {
+      "http://schema.org/name": "title",
+      "http://schema.org/reservationNumber": "reservationNumber",
+      "http://schema.org/reservationStatus": "status",
+      "http://schema.org/provider": "provider",
+      "http://schema.org/underName": "underName",
+      "http://schema.org/dateModified": "modified",
+      "http://www.w3.org/ns/prov#wasDerivedFrom": "source",
+      "https://jeswr.org/fedcon#emailMarkupTrust": "trust",
+      "http://schema.org/reservationFor": "booking"
+    },
+    "http://schema.org/BusReservation": {
+      "http://schema.org/name": "title",
+      "http://schema.org/reservationNumber": "reservationNumber",
+      "http://schema.org/reservationStatus": "status",
+      "http://schema.org/provider": "provider",
+      "http://schema.org/underName": "underName",
+      "http://schema.org/dateModified": "modified",
+      "http://www.w3.org/ns/prov#wasDerivedFrom": "source",
+      "https://jeswr.org/fedcon#emailMarkupTrust": "trust",
+      "http://schema.org/reservationFor": "booking"
+    },
+    "http://schema.org/LodgingReservation": {
+      "http://schema.org/name": "title",
+      "http://schema.org/reservationNumber": "reservationNumber",
+      "http://schema.org/reservationStatus": "status",
+      "http://schema.org/provider": "provider",
+      "http://schema.org/underName": "underName",
+      "http://schema.org/dateModified": "modified",
+      "http://www.w3.org/ns/prov#wasDerivedFrom": "source",
+      "https://jeswr.org/fedcon#emailMarkupTrust": "trust",
+      "http://schema.org/reservationFor": "booking",
+      "http://schema.org/checkinTime": "start",
+      "http://schema.org/checkoutTime": "end"
+    },
+    "http://schema.org/FoodEstablishmentReservation": {
+      "http://schema.org/name": "title",
+      "http://schema.org/reservationNumber": "reservationNumber",
+      "http://schema.org/reservationStatus": "status",
+      "http://schema.org/provider": "provider",
+      "http://schema.org/underName": "underName",
+      "http://schema.org/dateModified": "modified",
+      "http://www.w3.org/ns/prov#wasDerivedFrom": "source",
+      "https://jeswr.org/fedcon#emailMarkupTrust": "trust",
+      "http://schema.org/reservationFor": "booking",
+      "http://schema.org/startTime": "start",
+      "http://schema.org/endTime": "end"
+    },
+    "http://schema.org/EventReservation": {
+      "http://schema.org/name": "title",
+      "http://schema.org/reservationNumber": "reservationNumber",
+      "http://schema.org/reservationStatus": "status",
+      "http://schema.org/provider": "provider",
+      "http://schema.org/underName": "underName",
+      "http://schema.org/dateModified": "modified",
+      "http://www.w3.org/ns/prov#wasDerivedFrom": "source",
+      "https://jeswr.org/fedcon#emailMarkupTrust": "trust",
+      "http://schema.org/reservationFor": "booking"
+    },
+    "http://schema.org/RentalCarReservation": {
+      "http://schema.org/name": "title",
+      "http://schema.org/reservationNumber": "reservationNumber",
+      "http://schema.org/reservationStatus": "status",
+      "http://schema.org/provider": "provider",
+      "http://schema.org/underName": "underName",
+      "http://schema.org/dateModified": "modified",
+      "http://www.w3.org/ns/prov#wasDerivedFrom": "source",
+      "https://jeswr.org/fedcon#emailMarkupTrust": "trust",
+      "http://schema.org/reservationFor": "booking",
+      "http://schema.org/pickupTime": "start",
+      "http://schema.org/dropoffTime": "end",
+      "http://schema.org/pickupLocation": "from",
+      "http://schema.org/dropoffLocation": "to"
+    }
+  },
+  "release": {
+    "ontology": "https://jeswr.org/ns/trips",
+    "version": "0.1.0",
+    "sha256": {
+      "ontology.ttl": "5a9101ba57eb12490c9fa735a4906df91c1034308678031a6c2073ea6726367c",
+      "ontology.shacl.ttl": "5b4a9cc1526a0f52b7fe9aae8582878b449dd8ab19e0a08579acb871582fcab8"
+    }
+  }
+}

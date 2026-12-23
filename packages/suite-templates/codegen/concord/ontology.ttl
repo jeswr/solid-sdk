@@ -1,0 +1,183 @@
+@prefix dcterms: <http://purl.org/dc/terms/> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix sdo: <http://schema.org/> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+@prefix templates: <https://jeswr.org/ns/templates#> .
+@prefix vann: <http://purl.org/vocab/vann/> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+#################################################################
+### Ontology
+#################################################################
+
+<https://jeswr.org/ns/templates> a owl:Ontology ;
+    owl:versionIRI <https://jeswr.org/ns/templates/0.1.0> ;
+    owl:versionInfo "0.1.0" ;
+    dcterms:title "Templates"@en ;
+    dcterms:description "Reusable starting points for documents, sheets, notes and task lists."@en ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:bibliographicCitation "Templates. Version 0.1.0. https://jeswr.org/ns/templates" ;
+    dcterms:issued "2026-12-23"^^xsd:date ;
+    dcterms:license <https://creativecommons.org/licenses/by/4.0/> ;
+    dcterms:modified "2026-12-23"^^xsd:date ;
+    vann:preferredNamespacePrefix "templates" ;
+    vann:preferredNamespaceUri "https://jeswr.org/ns/templates#"^^xsd:anyURI .
+
+#################################################################
+### Classes
+#################################################################
+
+sdo:CreativeWork a owl:Class ;
+    rdfs:label "Creative work"@en .
+
+templates:Template a owl:Class ;
+    rdfs:label "Template"@en ;
+    skos:definition "A reusable starting point for a new document. Its content is kept in a separate file."@en ;
+    rdfs:subClassOf sdo:CreativeWork ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:created ;
+            owl:allValuesFrom xsd:dateTime ] ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:modified ;
+            owl:allValuesFrom xsd:dateTime ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:description ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:text ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:creator ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:image ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:url ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:about ;
+            owl:allValuesFrom templates:AboutValue ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:genre ;
+            owl:allValuesFrom templates:NonBlankText ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:name ;
+            owl:allValuesFrom templates:NonBlankText ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:about ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:genre ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:name ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:url ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:created ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:creator ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:modified ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:description ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:image ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:text ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/templates> ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:provenance "templates#1" .
+
+#################################################################
+### Object properties
+#################################################################
+
+dcterms:creator a owl:ObjectProperty ;
+    rdfs:label "creator"@en .
+
+sdo:image a owl:ObjectProperty ;
+    rdfs:label "image"@en .
+
+sdo:url a owl:ObjectProperty ;
+    rdfs:label "url"@en .
+
+#################################################################
+### Datatype properties
+#################################################################
+
+dcterms:created a owl:DatatypeProperty ;
+    rdfs:label "created"@en .
+
+dcterms:modified a owl:DatatypeProperty ;
+    rdfs:label "modified"@en .
+
+sdo:about a owl:DatatypeProperty ;
+    rdfs:label "about"@en .
+
+sdo:description a owl:DatatypeProperty ;
+    rdfs:label "description"@en .
+
+sdo:genre a owl:DatatypeProperty ;
+    rdfs:label "genre"@en .
+
+sdo:name a owl:DatatypeProperty ;
+    rdfs:label "name"@en .
+
+sdo:text a owl:DatatypeProperty ;
+    rdfs:label "text"@en .
+
+#################################################################
+### Annotation properties
+#################################################################
+
+dcterms:bibliographicCitation a owl:AnnotationProperty .
+
+dcterms:description a owl:AnnotationProperty .
+
+dcterms:issued a owl:AnnotationProperty .
+
+dcterms:license a owl:AnnotationProperty .
+
+dcterms:provenance a owl:AnnotationProperty .
+
+dcterms:title a owl:AnnotationProperty .
+
+vann:preferredNamespacePrefix a owl:AnnotationProperty .
+
+vann:preferredNamespaceUri a owl:AnnotationProperty .
+
+skos:definition a owl:AnnotationProperty .
+
+#################################################################
+### Datatypes
+#################################################################
+
+templates:AboutValue a rdfs:Datatype ;
+    rdfs:label "template app"@en ;
+    skos:definition "The apps a template can be for."@en ;
+    owl:equivalentClass [ a rdfs:Datatype ;
+            owl:oneOf ( "docs" "sheets" "notes" "tasks" ) ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/templates> ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:provenance "templates#1" .
+
+templates:NonBlankText a rdfs:Datatype ;
+    rdfs:label "non-blank text"@en ;
+    skos:definition "Text with at least one visible character."@en ;
+    owl:equivalentClass [ a rdfs:Datatype ;
+            owl:onDatatype xsd:string ;
+            owl:withRestrictions ( [ xsd:pattern "[\\s\\S]*\\S[\\s\\S]*" ] ) ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/templates> ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:provenance "templates#1" .
