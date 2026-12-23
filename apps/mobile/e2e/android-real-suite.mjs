@@ -1028,7 +1028,9 @@ async function trustedRun(tlsDir) {
   async function warmDeepLinkScenario() {
     const path = drivePreviewPath();
     await navigate("/drive/my/");
-    await app.evaluate(`(sessionStorage.removeItem("__mob07bTrail"), true)`);
+    await app.evaluate(
+      `(sessionStorage.removeItem("__mob07bTrail"), window.__mob07bWarm = true, true)`,
+    );
     const hostile = [
       "org.jeswr.suite.link://open//127.0.0.1:8443/",
       "org.jeswr.suite.link://user@open/signin",
@@ -1048,19 +1050,19 @@ async function trustedRun(tlsDir) {
       () =>
         app.evaluate(`(() => {
           const text = document.querySelector('.drv-preview-text')?.textContent;
-          return location.origin === 'https://localhost' && location.pathname === ${JSON.stringify(path)}
-            && text != null && { text, trail: sessionStorage.getItem("__mob07bTrail") };
+          return location.origin === 'https://localhost' && location.pathname.replace(/\\/$/, '') === ${JSON.stringify(path)}
+            && text != null && { text, sameDocument: window.__mob07bWarm === true, trail: sessionStorage.getItem("__mob07bTrail") };
         })()`),
       60000,
     );
-    const trail = JSON.parse(observed.trail ?? "[]");
+    const trail = JSON.parse(observed.trail ?? "[]").map((entry) => entry.replace(/\/$/, ""));
     const failures = [
       ...(observed.text === PRIVATE_BODY ? [] : ["Deep-linked preview body did not match"]),
       // The folder page may record its own path again; any other path came from a refused link.
-      ...(trail.at(-1) === path &&
-      trail.every((entry) => entry === path || /^\/drive\/my\/?$/.test(entry))
+      ...(trail.at(-1) === path && trail.every((entry) => entry === path || entry === "/drive/my")
         ? []
         : ["A refused deep link changed the page"]),
+      ...(observed.sameDocument === true ? [] : ["A warm deep link reloaded the app"]),
     ];
     report.warmDeepLink = { failures };
     assert.deepEqual(failures, []);
@@ -1189,43 +1191,9 @@ async function trustedRun(tlsDir) {
         })
         .catch(() => {});
     }, 2000);
-    const start = await poll(
-      "offline native entry page",
-      () =>
-        app.evaluate(`(() => {
-          if (!/^\\/drive\\/my\\/?$/.test(location.pathname)) return false;
-          const rendered = [...document.querySelectorAll('h1')].some((h) => h.textContent.trim() === 'Sign in to open your Drive');
-          const offlineNotice = [...document.querySelectorAll('p')].some((p) => p.textContent.trim() === "You're offline. Connect to sign in.");
-          // The heading renders only once the client session settles, after hydration has read
-          // navigator.onLine, so the notice is checked (not waited for) here.
-          return rendered && {
-            path: location.pathname,
-            rendered,
-            offlineNotice,
-            signInLink: !!document.querySelector('.drv-boot a[href="/signin"]'),
-            online: navigator.onLine,
-          };
-        })()`),
-      60000,
-    ).finally(() => clearInterval(trailProbe));
-    report.offlineTrail = undefined;
-    // Follow the gate's own sign-in link (checked below); the sign-in route must also load
-    // offline. The marker, as in navigate(), tells the new document from the old one. Without the
-    // link, load the route anyway so the report still records both checks.
-    if (start.signInLink) {
-      const leaving = Math.random().toString(36).slice(2);
-      await app.evaluate(`(() => {
-        window.__mob07bLeaving = ${JSON.stringify(leaving)};
-        document.querySelector('.drv-boot a[href="/signin"]').click();
-      })()`);
-      await poll("sign-in link followed", () =>
-        app.evaluate(
-          `window.__mob07bLeaving !== ${JSON.stringify(leaving)} && /^\\/signin\\/?$/.test(location.pathname) && document.readyState === 'complete'`,
-        ),
-      );
-    } else await navigate("/signin");
     const signIn = await poll(
-      // The static card precedes hydration; wait for the offline notice hydration adds.
+      // From `/` with no account the app opens sign-in by itself. The static card precedes
+      // hydration; wait for the offline notice hydration adds.
       "offline sign-in card and offline notice",
       () =>
         app.evaluate(`(() => {
@@ -1235,12 +1203,14 @@ async function trustedRun(tlsDir) {
             form: !!form,
             offlineNotice,
             path: location.pathname,
+            online: navigator.onLine,
             updateScreen: !!document.querySelector('.native-update'),
             violations: window.__mob07bCsp ?? null,
           };
         })()`),
       60000,
-    );
+    ).finally(() => clearInterval(trailProbe));
+    report.offlineTrail = undefined;
     // Real network-down evidence from the page itself: an outside origin and the pod server
     // (whose only route, the adb reverse, is gone) must both be unreachable.
     const fetchOutcome = (url) =>
@@ -1256,20 +1226,17 @@ async function trustedRun(tlsDir) {
       ...checkOfflineStart({
         airplaneMode,
         reverseRemoved: !reverseList.includes("tcp:8443"),
-        onLine: start.online,
+        onLine: signIn.online,
         externalFetch,
         podFetch,
-        startPath: start.path,
-        signInPath: signIn.path,
+        startPath: signIn.path,
         webIdForm: signIn.form === true,
         updateScreen: signIn.updateScreen,
-        startRendered: start.rendered === true,
-        signInLink: start.signInLink === true,
-        offlineNotice: start.offlineNotice === true && signIn.offlineNotice === true,
+        offlineNotice: signIn.offlineNotice === true,
       }),
       ...checkNoViolations(signIn.violations, "the offline cold start"),
     ];
-    report.offlineStart = { failures, navigatorOnLine: start.online, externalFetch, podFetch };
+    report.offlineStart = { failures, navigatorOnLine: signIn.online, externalFetch, podFetch };
     // Back online for sign-in: airplane mode off, the pod server's reverse restored.
     await shell("cmd", "connectivity", "airplane-mode", "disable");
     await poll(

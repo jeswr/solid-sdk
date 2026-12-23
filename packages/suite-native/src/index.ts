@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
+export type { AppPlugin, SystemBarsPlugin, SystemBarsStyle } from "./app.js";
 export {
   type AuthSessionPlugin,
   createNativeCodeDriver,

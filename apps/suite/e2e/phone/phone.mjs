@@ -9,7 +9,7 @@ import { serveExport } from "../../test/native-browser/server.mjs";
 export const APP = "https://localhost";
 const REDIRECT = "org.jeswr.suite:/oauth/callback";
 const bridge = fileURLToPath(new URL("./bridge.js", import.meta.url));
-const www = fileURLToPath(new URL("../../www", import.meta.url));
+const www = process.env.SUITE_PHONE_EXPORT ?? fileURLToPath(new URL("../../www", import.meta.url));
 
 const error = (code, message = code) => ({ error: { code, message } });
 
@@ -164,7 +164,8 @@ export async function openPhone(browser, options = {}) {
     open: (path) => page.goto(`${APP}${path}`),
     /** Presses the Android back button; the page decides what it does. */
     back: async () => {
-      const canGoBack = await page.evaluate(() => history.length > 1);
+      // Not history.length: that counts the blank page this browser opened with.
+      const canGoBack = await page.evaluate(() => window.navigation.canGoBack);
       return page.evaluate(
         (can) => window.__phoneEmit("App", "backButton", { canGoBack: can }),
         canGoBack,

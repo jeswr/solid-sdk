@@ -1,0 +1,156 @@
+// AUTHORED-BY Claude Opus 5.6
+// The bundled app as a phone shows it: under the system bars, with a back button and a keyboard.
+import { test as base, expect, type Locator } from "@playwright/test";
+import { APP, openPhone } from "./phone.mjs";
+
+type Phone = Awaited<ReturnType<typeof openPhone>>;
+const test = base.extend<{ phone: Phone }>({
+  phone: async ({ browser }, use) => {
+    const phone = await openPhone(browser);
+    const problems: string[] = [];
+    phone.page.on("pageerror", (error) => problems.push(error.message));
+    await use(phone);
+    await phone.close();
+    expect(problems, "no uncaught errors").toEqual([]);
+  },
+});
+
+const HOME = `${APP}/home/`;
+const box = async (locator: Locator) => {
+  const value = await locator.boundingBox();
+  if (!value) throw new Error("Not on the screen");
+  return value;
+};
+const called = (phone: Phone, name: string, method: string) =>
+  phone.calls.filter((call) => call.name === name && call.method === method);
+
+/** The demo needs no account or server, as for someone trying the app from the store. */
+async function openDemo(phone: Phone) {
+  await phone.launch();
+  await phone.page.getByRole("button", { name: "Try it with a demo pod" }).click();
+  await phone.page.waitForURL(HOME, { timeout: 40_000 });
+  await expect(phone.page.getByRole("heading", { level: 1 })).toBeVisible();
+}
+
+test("a first launch opens sign-in, clear of the system bars", async ({ phone }) => {
+  await phone.launch();
+  await phone.page.waitForURL(`${APP}/signin/`);
+  const card = phone.page.getByRole("form", { name: "Sign in with your WebID" });
+  await expect(card).toBeVisible();
+  const width = await phone.page.evaluate(() => document.documentElement.scrollWidth);
+  expect(width).toBe(phone.page.viewportSize()?.width);
+  const first = await phone.page.evaluate(() =>
+    Math.min(
+      ...[...document.querySelectorAll(".shell-public *")]
+        .map((element) => element.getBoundingClientRect())
+        .filter((rect) => rect.width && rect.height)
+        .map((rect) => rect.top),
+    ),
+  );
+  expect(first).toBeGreaterThanOrEqual(phone.insets.top);
+  // Back from the first screen leaves the app rather than doing nothing.
+  await phone.back();
+  await expect.poll(() => called(phone, "App", "minimizeApp").length).toBe(1);
+});
+
+test("the demo opens the full suite, with its bars drawn to the screen's edges", async ({
+  phone,
+}) => {
+  await openDemo(phone);
+  const { page, insets } = phone;
+  const height = page.viewportSize()?.height ?? 0;
+  const top = await box(page.locator(".suite-topbar"));
+  expect(top.y).toBe(0);
+  for (const control of await page.locator(".suite-topbar").getByRole("button").all())
+    if (await control.isVisible())
+      expect((await box(control)).y).toBeGreaterThanOrEqual(insets.top);
+  const tabs = await box(page.locator(".suite-bottom-tabs"));
+  expect(Math.round(tabs.y + tabs.height)).toBe(height);
+  const tab = await box(page.locator(".suite-bottom-tabs").getByText("Home"));
+  expect(tab.y + tab.height).toBeLessThanOrEqual(height - insets.bottom);
+  expect(called(phone, "SystemBars", "setStyle").at(-1)?.args).toMatchObject({ style: "LIGHT" });
+  // The next launch goes straight to the start page.
+  await phone.launch();
+  await page.waitForURL(HOME);
+});
+
+test("the back button closes what is open, then goes back, then leaves", async ({ phone }) => {
+  await openDemo(phone);
+  const { page } = phone;
+  await page.evaluate(() => Object.assign(window, { kept: true }));
+  await page.locator(".suite-bottom-tabs").getByRole("link", { name: "Drive" }).click();
+  await page.waitForURL(`${APP}/drive/my/`);
+  await page.locator(".suite-bottom-tabs").getByRole("button").last().click();
+  const sheet = page.getByRole("dialog");
+  await expect(sheet).toBeVisible();
+  await phone.back();
+  await expect(sheet).toBeHidden();
+  expect(page.url()).toBe(`${APP}/drive/my/`);
+  await phone.back();
+  await page.waitForURL(HOME);
+  expect(called(phone, "App", "minimizeApp")).toHaveLength(0);
+  await phone.back();
+  await expect.poll(() => called(phone, "App", "minimizeApp").length).toBe(1);
+  expect(await page.evaluate(() => "kept" in window)).toBe(true);
+});
+
+test("a shortcut moves the running app without reloading it", async ({ phone }) => {
+  await openDemo(phone);
+  const { page } = phone;
+  await page.evaluate(() => Object.assign(window, { kept: true }));
+  expect(await page.evaluate(() => window.suiteOpenPath?.("/calendar"))).toBe(true);
+  await page.waitForURL(/\/calendar\//);
+  expect(await page.evaluate(() => window.suiteOpenPath?.("//example.com/"))).toBe(false);
+  expect(await page.evaluate(() => "kept" in window)).toBe(true);
+});
+
+test("the tab bar makes room for the keyboard", async ({ phone }) => {
+  await openDemo(phone);
+  const { page } = phone;
+  await page.evaluate(() => window.suiteOpenPath?.("/search"));
+  const field = page.getByRole("main").getByRole("combobox").first();
+  await field.tap();
+  const tabs = page.locator(".suite-bottom-tabs");
+  await expect(tabs).toBeVisible();
+  await page.setViewportSize({ width: 412, height: 560 });
+  await expect(tabs).toBeHidden();
+  await expect(field).toBeInViewport();
+  await page.setViewportSize({ width: 412, height: 915 });
+  await expect(tabs).toBeVisible();
+});
+
+test("opened without a network, the app says so instead of asking for a new sign-in", async ({
+  phone,
+}) => {
+  const { page } = phone;
+  await phone.open("/signin/");
+  const webId = "https://pod.example/alice/profile/card#me";
+  await page.evaluate(
+    ([key, value]) => localStorage.setItem(key as string, value as string),
+    [
+      "suite.accounts.v1",
+      JSON.stringify({
+        activeId: `solid:${webId}`,
+        accounts: [
+          {
+            id: `solid:${webId}`,
+            kind: "solid",
+            webId,
+            issuer: "https://pod.example/",
+            storageUrl: "https://pod.example/alice/",
+            name: "Alice",
+          },
+        ],
+      }),
+    ],
+  );
+  await phone.context.setOffline(true);
+  await phone.launch();
+  await expect(page.getByRole("heading", { name: "You're offline" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Sign in again" })).toHaveCount(0);
+  await phone.back();
+  await expect.poll(() => called(phone, "App", "minimizeApp").length).toBe(1);
+  // Connected again, it tries the account once more by itself. This one's sign-in is gone.
+  await phone.context.setOffline(false);
+  await expect(page.getByRole("heading", { name: /^Your session ended/ })).toBeVisible();
+});

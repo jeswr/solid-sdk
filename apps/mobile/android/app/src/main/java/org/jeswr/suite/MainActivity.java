@@ -7,6 +7,7 @@ package org.jeswr.suite;
 import android.content.Intent;
 import android.content.pm.ApplicationInfo;
 import android.content.res.Configuration;
+import android.net.Uri;
 import android.os.Bundle;
 import android.view.Gravity;
 import android.webkit.WebView;
@@ -17,6 +18,7 @@ import com.getcapacitor.BridgeActivity;
 import com.getcapacitor.CapConfig;
 import java.io.ByteArrayInputStream;
 import java.io.InputStream;
+import org.json.JSONObject;
 
 /**
  * The suite shell. Registers the local plugins and refuses to start the Capacitor bridge on a
@@ -144,7 +146,24 @@ public class MainActivity extends BridgeActivity {
         super.onNewIntent(intent);
         if (!ready || bridge == null || bridge.getWebView() == null) return;
         String target = deepLink(intent);
-        if (target != null) bridge.getWebView().loadUrl(target);
+        if (target != null) openInPage(target);
+    }
+
+    /**
+     * Asks the page to move itself (window.suiteOpenPath, apps/suite/src/shell/phone), which keeps
+     * the app's state and its warning about unsaved work. A page without that hook is loaded afresh.
+     * Only the validated path crosses, as a quoted string.
+     */
+    private void openInPage(String target) {
+        WebView webView = bridge.getWebView();
+        Uri uri = Uri.parse(target);
+        String query = uri.getEncodedQuery();
+        String path = uri.getEncodedPath() + (query == null ? "" : "?" + query);
+        webView.evaluateJavascript(
+                "!!window.suiteOpenPath && window.suiteOpenPath(" + JSONObject.quote(path) + ") === true",
+                moved -> {
+                    if (!"true".equals(moved)) webView.loadUrl(target);
+                });
     }
 
     /** The same-origin URL for a VIEW intent's deep link, or null (sst-gths). */

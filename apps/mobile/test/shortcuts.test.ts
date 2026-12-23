@@ -90,6 +90,9 @@ describe("home screen shortcuts", () => {
     const controller = read("ios/App/App/MainViewController.swift");
     expect(controller).toContain("guard HomeShortcut.paths[type] != nil else { return false }");
     expect(controller).toContain(".startURL = HomeShortcut.target(");
+    // While running, the page moves itself: the path crosses as an argument, never as script.
+    expect(controller).toContain("window.suiteOpenPath(path) === true;");
+    expect(controller).toContain('arguments: ["path": path], in: nil, in: .page)');
     expect(read("ios/App/App/HomeShortcut.swift")).toContain("SuiteOrigin.of(url) == allowed");
   });
 });

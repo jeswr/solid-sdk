@@ -144,21 +144,13 @@ async function observeSuite(config, page, sourcesRefused, checkPolicy, chunks) {
       state.drive = !query('[aria-label="Shared items"]');
       return publish();
     }
-    if (path() === "/" || path() === "/drive/my") {
-      await wait(
-        () =>
-          path() === "/drive/my" &&
-          [...document.querySelectorAll("h1")].some(
-            (h) => h.textContent.trim() === "Sign in to open your Drive",
-          ),
-      );
-      state.entry = path();
-      return navigate("/signin");
-    }
+    // With no account the app opens sign-in by itself.
+    if (path() === "/") await wait(() => path() === "/signin");
     if (path() === "/signin") {
       const input = await wait(() =>
         query('form[aria-label="Sign in with your WebID"] input:not(:disabled)'),
       );
+      state.entry ??= path();
       state.form = true;
       // The same live TLS service must be unreachable under the offline rule and reachable online.
       state.reachable = await fetch(config.clientId, {

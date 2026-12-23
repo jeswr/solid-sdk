@@ -65,7 +65,7 @@ class MainViewController: CAPBridgeViewController {
                                                localURL: bridge?.config.localURL) else { return false }
         shortcutWait = nil
         guard webView.isLoading else {
-            _ = webView.load(URLRequest(url: target))
+            openInPage(target)
             return true
         }
         shortcutWait = webView.observe(\.isLoading, options: [.new]) { [weak self] _, change in
@@ -73,10 +73,24 @@ class MainViewController: CAPBridgeViewController {
             DispatchQueue.main.async {
                 guard let self = self, self.shortcutWait != nil else { return }
                 self.shortcutWait = nil
-                _ = self.webView?.load(URLRequest(url: target))
+                self.openInPage(target)
             }
         }
         return true
+    }
+
+    /// Asks the page to move itself (window.suiteOpenPath, apps/suite/src/shell/phone), which keeps
+    /// the app's state and its warning about unsaved work. A page without that hook is loaded
+    /// afresh. The path crosses as an argument, never as script text.
+    private func openInPage(_ target: URL) {
+        guard let webView = webView else { return }
+        let parts = URLComponents(url: target, resolvingAgainstBaseURL: false)
+        let path = (parts?.percentEncodedPath ?? "/") + (parts?.percentEncodedQuery.map { "?" + $0 } ?? "")
+        webView.callAsyncJavaScript("return !!window.suiteOpenPath && window.suiteOpenPath(path) === true;",
+                                    arguments: ["path": path], in: nil, in: .page) { [weak webView] result in
+            if case .success(let moved) = result, moved as? Bool == true { return }
+            _ = webView?.load(URLRequest(url: target))
+        }
     }
 
     override open func capacitorDidLoad() {

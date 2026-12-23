@@ -87,10 +87,16 @@ async function run(directory, exercise, expectedViolations = []) {
   }
 }
 
+/** Without an account a deep link opens sign-in, which returns there afterwards. */
+async function signedOut(page) {
+  await expect(page.getByRole("form", { name: "Sign in with your WebID" })).toBeVisible();
+  expect(new URL(page.url()).searchParams.get("next")).toContain("/drive/p/");
+}
+
 try {
   await run(`${root}www`, async (page) => {
     await page.goto(`${origin}${href("alpha")}`);
-    await expect(page.getByRole("heading", { name: "Sign in to open your Drive" })).toBeVisible();
+    await signedOut(page);
     // The theme bootstrap adds this class; it is absent from the exported HTML.
     await expect(page.locator("html")).toHaveClass(/\b(light|dark)\b/);
     expect(await page.evaluate(() => window.isSecureContext)).toBe(true);
@@ -102,7 +108,7 @@ try {
     `${root}www`,
     async (page) => {
       await page.goto(`${origin}${href("alpha")}`);
-      await expect(page.getByRole("heading", { name: "Sign in to open your Drive" })).toBeVisible();
+      await signedOut(page);
       await page.evaluate(() => {
         const script = document.createElement("script");
         script.textContent = "window.unhashed = true;";

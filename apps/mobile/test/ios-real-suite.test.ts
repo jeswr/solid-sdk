@@ -42,10 +42,10 @@ const phase = (page: string) => ({
 });
 function passing() {
   return {
-    offline: { ...phase("offline"), entry: "/drive/my", form: true, reachable: false },
+    offline: { ...phase("offline"), entry: "/signin", form: true, reachable: false },
     online: {
       ...phase("online"),
-      entry: "/drive/my",
+      entry: "/signin",
       form: true,
       reachable: true,
       signedIn: true,
@@ -402,7 +402,7 @@ test("the document-start script records real policy events across the cold Drive
   const location = {
     protocol: "capacitor:",
     host: "localhost",
-    pathname: "/drive/my/",
+    pathname: "/signin/",
     assign: vi.fn(),
   };
   const document = {
@@ -416,8 +416,7 @@ test("the document-start script records real policy events across the cold Drive
       if (selector.startsWith("form")) return {};
       return null;
     },
-    querySelectorAll: (selector: string) =>
-      selector === "h1" ? [{ textContent: "Sign in to open your Drive" }] : [],
+    querySelectorAll: () => [],
     createElement: () => ({ setAttribute: vi.fn(), scrollIntoView: vi.fn() }),
     body: {
       append: (area: { value: string }) => {
@@ -440,11 +439,9 @@ test("the document-start script records real policy events across the cold Drive
         setItem: (k: string, v: string) => store.set(k, v),
       },
     });
-  await page();
-  expect(location.assign).toHaveBeenCalledWith("capacitor://localhost/signin/");
+  const visit = page();
   violation({ effectiveDirective: "frame-src" });
-  location.pathname = "/signin/";
-  await page();
+  await visit;
   expect(fetch).toHaveBeenCalledWith(
     CLIENT_ID,
     expect.objectContaining({ cache: "no-store", credentials: "omit" }),
