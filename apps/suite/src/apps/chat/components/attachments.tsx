@@ -132,6 +132,10 @@ function ImageAttachment({ url }: { url: string }) {
               event.preventDefault();
               (event.currentTarget as HTMLElement).focus();
             }}
+            onCloseAutoFocus={(event) => {
+              event.preventDefault();
+              holder.current?.focus();
+            }}
           >
             <DialogHeader>
               <DialogTitle>{name}</DialogTitle>

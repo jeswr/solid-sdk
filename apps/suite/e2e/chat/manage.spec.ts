@@ -47,6 +47,9 @@ test("the room's creator removes a person, who is then no longer a member", asyn
   await expect(confirm).toBeHidden();
   await expect(page.getByText("Removed from this room", { exact: true })).toBeVisible();
   await expect(details.getByText(BOB_LABEL)).toHaveCount(0);
+  // On a phone the details cover the room's header.
+  if ((page.viewportSize()?.width ?? 1280) < 1024)
+    await page.getByRole("button", { name: "Close details", exact: true }).click();
   await expect(page.getByRole("list", { name: "1 member", exact: true })).toBeVisible();
 });
 

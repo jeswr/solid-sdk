@@ -18,7 +18,7 @@ test("the conversation list shows what was said last, and leads in and out of a 
   page,
 }) => {
   await createRoom(page, "Garden club");
-  await send(page, "Beans are *up*");
+  await send(page, "Beans are up");
   await createRoom(page, "Book club");
   await send(page, "Chapter three next");
   if (narrow(page)) await page.getByRole("link", { name: "Back to conversations" }).click();

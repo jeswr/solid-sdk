@@ -314,6 +314,12 @@ test("demo inbox offers open, join and disappear after leaving through the UI", 
     },
     { root, body },
   );
+  // Leaving hides this device's earlier invitations to the room. Read the inbox as another of the
+  // account's devices would, one that never saw the room being left.
+  await page.evaluate(() => {
+    for (const key of Object.keys(localStorage))
+      if (key.includes("invitation-dismissals")) localStorage.removeItem(key);
+  });
   await page.goto("/chat");
   const invitations = page.getByRole("region", { name: "Invitations", exact: true });
   await expect(

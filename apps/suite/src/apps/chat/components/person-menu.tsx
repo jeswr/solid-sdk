@@ -8,7 +8,7 @@ import {
 } from "@jeswr/suite-ui";
 import { MessageSquare, UserPlus, UserRound } from "lucide-react";
 import Link from "next/link";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useRef, useState } from "react";
 import { useChat } from "../state/chat-context";
 import { useInContacts } from "../state/contacts";
 
@@ -63,11 +63,13 @@ export function PersonMenu({
 }) {
   const { session } = useChat();
   const [open, setOpen] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
   if (!webId || webId === session.webId) return <>{children}</>;
   return (
     <DropdownMenu open={open} onOpenChange={setOpen}>
       <DropdownMenuTrigger asChild>
         <button
+          ref={trigger}
           type="button"
           className={className}
           {...(decorative ? { tabIndex: -1, "aria-hidden": true } : { "aria-label": name })}
@@ -75,7 +77,17 @@ export function PersonMenu({
           {children}
         </button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" className="chat-person-menu" aria-label={name}>
+      <DropdownMenuContent
+        align="start"
+        className="chat-person-menu"
+        aria-label={name}
+        onCloseAutoFocus={(event) => {
+          if (!decorative) return;
+          // Focus must not rest on a button hidden from assistive technology.
+          event.preventDefault();
+          trigger.current?.closest<HTMLElement>("article")?.focus();
+        }}
+      >
         {!direct && (
           <DropdownMenuItem asChild>
             <Link href={messageHref(webId)}>

@@ -278,6 +278,12 @@ it("offers Message and Contacts on a person, from their name in a room", async (
     "Open in Contacts",
     `/contacts?${new URLSearchParams({ q: "Carol Wilder" })}`,
   ]);
+  // The avatar opens the same menu for a pointer, and hands focus to its message afterwards.
+  const avatar = name("Bob Fennick").closest("article")?.querySelector(".chat-person") as Element;
+  expect(avatar.getAttribute("aria-hidden")).toBe("true");
+  await key(avatar, "Enter");
+  await key(document.querySelector('[role="menu"]') as Element, "Escape");
+  await vi.waitFor(() => expect(document.activeElement).toBe(avatar.closest("article")));
   // One's own name has nothing to offer.
   expect(name("Alice")).toBeNull();
 });

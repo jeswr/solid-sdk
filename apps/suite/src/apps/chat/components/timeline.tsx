@@ -469,6 +469,16 @@ export function Timeline({
   const virtual = rows.length > 200;
   const start = virtual ? Math.max(0, Math.min(windowStart, rows.length - 200)) : 0;
   const rendered = rows.slice(start, start + 200);
+  // A sent message's address changes when it reaches the pod (its document is then known). Its
+  // row must stay the same element: a picture in it would load twice, and an open menu or dialog
+  // would close. Only a repeated author and fragment falls back to the whole address.
+  const usedKeys = new Set<string>();
+  const rowKey = ({ author, id }: TimelineMessage) => {
+    const short = `${author ?? ""} ${id.slice(id.indexOf("#"))}`;
+    const key = usedKeys.has(short) ? id : short;
+    usedKeys.add(key);
+    return key;
+  };
   const newestRendered = rendered.reduce(
     (at, { message }) =>
       !message.status && message.published ? Math.max(at, Date.parse(message.published)) : at,
@@ -649,7 +659,12 @@ export function Timeline({
     else requestAnimationFrame(() => article()?.focus());
   };
   const keyboard = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.target instanceof Element && event.target.closest("button,a,[role=menu]")) return;
+    // A picture's dialog is outside the list on the page, but its keys arrive here too.
+    if (
+      event.target instanceof Element &&
+      event.target.closest("button,a,[role=menu],[role=dialog]")
+    )
+      return;
     // A fast second key press arrives before the first one's focus has rendered, so read the
     // latest target from a ref rather than from state or the DOM.
     const current = target.current ?? focused;
@@ -735,7 +750,7 @@ export function Timeline({
         </div>
         {virtual && <div style={{ height: topHeight }} aria-hidden="true" />}
         {rendered.map(({ message, grouped, day }) => (
-          <div key={message.id} data-row-id={message.id}>
+          <div key={rowKey(message)} data-row-id={message.id}>
             {day && (
               <div className="chat-day">
                 <span>{dayLabel(day)}</span>

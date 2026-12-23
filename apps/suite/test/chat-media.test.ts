@@ -59,7 +59,10 @@ it("shows an image as a thumbnail that opens larger, below the message's words",
   const dialog = document.querySelector('[role="dialog"]') as HTMLElement;
   expect(dialog.querySelector("img")?.getAttribute("alt")).toBe("beds.png");
   expect(dialog.querySelector("a[download]")?.getAttribute("download")).toBe("beds.png");
+  // Focus is on the dialog, not its Close button, whose tooltip would take the first Escape.
+  expect(document.activeElement).toBe(dialog);
   await key(dialog, "Escape");
+  await vi.waitFor(() => expect(document.activeElement).toBe(button()));
   await view.unmount();
   expect(revoked).toEqual(["blob:image-1"]);
 });
@@ -214,6 +217,53 @@ it("keeps Enter for a new line on a touch keyboard", async () => {
   } finally {
     vi.stubGlobal("matchMedia", original);
   }
+});
+
+it("keeps a sent picture's element when the message reaches the pod", async () => {
+  await put("beds.png", "image/png");
+  const item: Message = {
+    id: `${ROOM}2026/11/01.ttl#abc`,
+    content: file("beds.png"),
+    author: ME,
+    published: new Date().toISOString(),
+    mediaType: "text/plain",
+    updated: undefined,
+    tombstone: false,
+    deleted: false,
+    edited: false,
+    reactions: [],
+  };
+  const noop = () => {};
+  const timeline = (messages: Message[], outgoing: object[]) =>
+    h(ChatProvider, {
+      session,
+      children: h(Timeline, {
+        canRewrite: true,
+        url: ROOM,
+        messages,
+        outgoing: outgoing as never,
+        loading: false,
+        hasOlder: false,
+        loadOlder: noop,
+        onEdit: noop,
+        onDelete: noop,
+        onTask: noop,
+        retry: noop,
+        discard: noop,
+      }),
+    });
+  const view = await mount(
+    timeline([], [{ ...item, localId: "abc", room: ROOM, draft: "", status: "sending" }]),
+  );
+  const image = () => view.host.querySelector(".chat-image img");
+  await vi.waitFor(() => expect(image()).not.toBeNull());
+  const sent = image();
+  const landed = { ...item, id: `${ROOM}members/abc/2026/11/01.ttl#abc` };
+  await view.render(timeline([landed], []));
+  expect(image()).toBe(sent);
+  // The same author and fragment twice (two days of a room) still shows both messages.
+  await view.render(timeline([landed, { ...item, id: `${ROOM}2026/10/01.ttl#abc` }], []));
+  expect(view.host.querySelectorAll("article")).toHaveLength(2);
 });
 
 it("counts messages that arrive while reading further up, and jumps to them", async () => {
