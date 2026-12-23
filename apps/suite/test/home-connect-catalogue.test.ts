@@ -1,66 +1,78 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2
-import { createRegistry, fileAdapterById, IntegrationError } from "@jeswr/pod-connectors";
-import { describe, expect, it, vi } from "vitest";
-
-vi.mock("@jeswr/pod-connectors", async (original) => {
-  const actual = await original<typeof import("@jeswr/pod-connectors")>();
-  return { ...actual, fileAdapterById: vi.fn(actual.fileAdapterById) };
-});
+// AUTHORED-BY Claude Opus 5.6
+import { createRegistry, IntegrationError } from "@jeswr/pod-connectors";
+import { describe, expect, it } from "vitest";
 
 import {
   catalogue,
   destinationsFor,
   filterCatalogue,
+  worksNow,
 } from "../src/apps/home/lib/connect/catalogue";
 import {
   addedCopy,
   connectorErrorCopy,
+  listCopy,
   progressCopy,
   relativeSync,
   scopeLabel,
+  sizeCopy,
   skippedCopy,
   stepCopy,
+  warningCopy,
 } from "../src/apps/home/lib/connect/copy";
+import { summaryFor } from "../src/apps/home/lib/connect/service-copy";
 
 describe("connector catalogue", () => {
-  it("retains the registry description when optional Spotify file metadata is unavailable", () => {
-    const registry = createRegistry();
-    vi.mocked(fileAdapterById).mockReturnValueOnce(undefined);
-    expect(catalogue(registry).find((entry) => entry.id === "spotify")?.whatYouGet).toBe(
-      registry.adapterById("spotify")?.metadata.whatYouGet,
-    );
-  });
-  it("uses configured registry status, file metadata and the coming-soon flag", () => {
+  it("offers what works on this site, and says honestly what does not", () => {
     const entries = catalogue(createRegistry());
-    expect(entries.find((entry) => entry.id === "spotify")).toMatchObject({
-      status: "import",
-      tier: "A",
-      domains: ["media"],
-      logoId: "spotify",
-    });
-    expect(entries.find((entry) => entry.id === "netflix")).toMatchObject({
-      status: "import",
-      tier: "C",
-      whatYouGet: "Your viewing history, saved as watch records in Media.",
-    });
-    expect(entries.some((entry) => entry.tier === "B" && entry.status !== "cli-only")).toBe(false);
+    const entry = (id: string) => entries.find((candidate) => candidate.id === id);
+    // An export file works anywhere, so it wins over a sign-in that is not set up.
+    for (const id of ["spotify", "strava", "reddit", "whoop", "garmin", "netflix"])
+      expect(entry(id)).toMatchObject({ status: "import", acceptsFile: true });
+    expect(entry("github")).toMatchObject({ status: "token", acceptsFile: false, hasSample: true });
+    for (const id of ["discord", "twitch", "notion", "dropbox"])
+      expect(entry(id)).toMatchObject({ status: "setup", acceptsFile: false, hasSample: true });
+    expect(entry("vesync")).toMatchObject({ status: "elsewhere", hasSample: false });
+    expect(entry("netflix")?.hasSample).toBe(false);
+    expect(entries.some(({ status }) => status === "soon")).toBe(false);
+    expect(entries.filter(worksNow).map(({ id }) => id)).not.toContain("discord");
     expect(
       catalogue(createRegistry(), true)
-        .filter((entry) => entry.tier === "B" && entry.status !== "cli-only")
-        .every((entry) => entry.status === "soon"),
-    ).toBe(true);
-    expect(
-      catalogue(createRegistry({ spotify: { clientId: "public" } })).find(
-        (entry) => entry.id === "spotify",
-      )?.status,
-    ).toBe("connect");
+        .filter(({ status }) => status === "soon")
+        .map(({ id }) => id),
+    ).toContain("gmail");
+    const configured = catalogue(
+      createRegistry({
+        spotify: { clientId: "public" },
+        github: { clientId: "public", tokenProxyUrl: "https://proxy.example/token" },
+      }),
+    );
+    for (const id of ["spotify", "github"])
+      expect(configured.find((candidate) => candidate.id === id)).toMatchObject({
+        status: "connect",
+        hasSample: false,
+      });
+    // Without its proxy, GitHub cannot be signed in to from a browser.
     expect(
       catalogue(createRegistry({ github: { clientId: "public" } })).find(
-        (entry) => entry.id === "github",
+        ({ id }) => id === "github",
       )?.status,
-    ).toBe("demo");
+    ).toBe("token");
+  });
+  it("describes every service in plain words, in order of name", () => {
+    const entries = catalogue(createRegistry(), true);
+    for (const { id, whatYouGet } of entries) {
+      expect(summaryFor(id), id).toBe(whatYouGet);
+      expect(whatYouGet).toMatch(/^[A-Z].*\.$/);
+      expect(whatYouGet).not.toMatch(/\b(?:OAuth|API|RDF|CLI|metadata|scope|WebID)\b/i);
+    }
+    const names = entries.map(({ name }) => name.replace(/^The /, ""));
+    expect(names).toEqual([...names].sort((a, b) => a.localeCompare(b, "en")));
+  });
+  it("keeps the package's description for a service this app has no words for", () => {
     const registry = createRegistry();
     const unknown = {
       id: "new-file-adapter",
@@ -74,7 +86,8 @@ describe("connector catalogue", () => {
     };
     expect(catalogue({ ...registry, allCatalogEntries: () => [unknown] })[0]).toMatchObject({
       domains: ["other"],
-      status: "import",
+      whatYouGet: "New data",
+      status: "soon",
     });
   });
   it("maps written classes, including categories that changed in Home", () => {
@@ -120,8 +133,7 @@ describe("connector catalogue", () => {
     for (const id of ["letterboxd", "pocket", "storygraph", "telegram"])
       expect(entries.find((entry) => entry.id === id)).toMatchObject({
         status: "import",
-        tier: "C",
-        logoId: id,
+        acceptsFile: true,
       });
     expect(entries.find((entry) => entry.id === "storygraph")?.name).toBe("The StoryGraph");
     expect(destinationsFor("letterboxd")).toEqual([
@@ -159,9 +171,9 @@ describe("connector catalogue", () => {
     expect(filterCatalogue(entries, ["media"], "SPOTIFY").map((entry) => entry.id)).toEqual([
       "spotify",
     ]);
-    expect(filterCatalogue(entries, [], "  viewing history  ").map((entry) => entry.id)).toEqual([
-      "netflix",
-    ]);
+    expect(
+      filterCatalogue(entries, [], "  episode you have watched  ").map((entry) => entry.id),
+    ).toEqual(["netflix"]);
     expect(filterCatalogue(entries, ["mobility"], "spotify")).toEqual([]);
     expect(filterCatalogue(entries, [], "")).toEqual(entries);
   });
@@ -205,6 +217,38 @@ describe("plain connect copy", () => {
       "Couldn't import your Spotify data. Please try again.",
     );
   });
+  it("passes on a refusal to save where others could read", () => {
+    const refusal = Object.assign(new Error("Your Money folder is not private."), {
+      name: "PrivateContainerError",
+    });
+    expect(connectorErrorCopy(refusal, "Bank statements")).toBe(
+      "Your Money folder is not private.",
+    );
+  });
+  it("turns limits and sizes into words", () => {
+    expect(warningCopy("row-cap")).toMatch(/more than we can add in one go/);
+    expect(warningCopy("archive-byte-cap-exceeded")).toBe(
+      "Some of this file was too large to add.",
+    );
+    expect(warningCopy("Only the first 5 records were added.")).toBe(
+      "Only the first 5 records were added.",
+    );
+    expect([1, 900, 1024, 1536, 20 * 1024, 5 * 1024 ** 2, 3 * 1024 ** 4].map(sizeCopy)).toEqual([
+      "1 byte",
+      "900 bytes",
+      "1 KB",
+      "1.5 KB",
+      "20 KB",
+      "5 MB",
+      "3072 GB",
+    ]);
+    expect([[], ["Health"], ["Health", "Mobility"], ["A", "B", "C"]].map(listCopy)).toEqual([
+      "",
+      "Health",
+      "Health and Mobility",
+      "A, B and C",
+    ]);
+  });
   it("formats relative sync times", () => {
     const now = Date.parse("2026-11-01T12:00:00Z");
     expect(relativeSync(undefined, now)).toBe("Not synced yet");
@@ -216,14 +260,5 @@ describe("plain connect copy", () => {
     expect(relativeSync("2026-11-01T10:00:00Z", now)).toBe("Synced 2 hours ago");
     expect(relativeSync("2026-10-31T12:00:00Z", now)).toBe("Synced 1 day ago");
     expect(relativeSync("2026-10-30T12:00:00Z", now)).toBe("Synced 2 days ago");
-  });
-});
-
-// AUTHORED-BY Codex GPT-6.1-Sol
-it("shows VeSync CLI instructions without the coming-soon flag", () => {
-  expect(catalogue(createRegistry()).find(({ id }) => id === "vesync")).toMatchObject({
-    status: "cli-only",
-    name: "Levoit (VeSync)",
-    howTo: expect.stringContaining("pod-connectors import vesync"),
   });
 });

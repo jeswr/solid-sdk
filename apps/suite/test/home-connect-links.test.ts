@@ -1,0 +1,208 @@
+// AUTHORED-BY Claude Opus 5.6
+import { MAX_ROWS } from "@jeswr/pod-connectors";
+import { describe, expect, it, vi } from "vitest";
+import { appLinkFor, homeLink, resultLinks } from "../src/apps/home/lib/connect/app-links";
+import { catalogue } from "../src/apps/home/lib/connect/catalogue";
+import {
+  type ConnectorConnection,
+  connectionReducer,
+  isConnected,
+} from "../src/apps/home/lib/connect/connection-state";
+import { openBookmarks } from "../src/apps/home/lib/connect/open-bookmarks";
+import { setPendingFile, takePendingFile } from "../src/apps/home/lib/connect/pending-file";
+import { importSavedLinks } from "../src/apps/home/lib/connect/saved-links";
+import { createDemoPod } from "../src/lib/demo-pod/pod";
+import { buildDemoSeed, DEMO_ROOT, DEMO_WEBID } from "../src/lib/demo-pod/seed";
+import type { PodSession } from "../src/lib/session/types";
+import "./drive-ui-dom";
+import { createRegistry } from "@jeswr/pod-connectors";
+
+const never = new AbortController().signal;
+const pocket = (text: string) => new File([text], "part_000000.csv");
+const CSV = `title,url,time_added,tags,status
+Growing ferns,https://example.org/ferns,1700000000,garden|shade,unread
+Ferns again,https://example.org/ferns,1700000001,green,unread
+,https://example.org/moss,,,archive
+Plain,https://example.org/plain,,,
+Bad,javascript:alert(1),1700000000,,unread
+`;
+
+describe("where imported data is shown", () => {
+  it("puts the app first, then the Home pages, without naming a place twice", () => {
+    const media = { id: "media", label: "Media" };
+    expect(resultLinks("netflix", [media])).toEqual([{ href: "/media", label: "Media" }]);
+    expect(resultLinks("spotify", [media])).toEqual([
+      { href: "/music", label: "Music" },
+      { href: "/home/media", label: "Media" },
+    ]);
+    expect(resultLinks("github", [{ id: "work-study", label: "Work & Study" }])).toEqual([
+      { href: "/home/work-study", label: "Work & Study" },
+    ]);
+    expect(homeLink({ id: "personal", label: "Personal" }).href).toBe("/home");
+    const ids = catalogue(createRegistry(), true).map(({ id }) => id);
+    for (const id of ["bank-statements", "pocket", "google-photos", "steam"]) {
+      expect(appLinkFor(id)).toBeDefined();
+      expect(ids).toContain(id);
+    }
+  });
+});
+
+describe("the file handed to a service's page", () => {
+  it("is given once, and only to the service it is for", () => {
+    const pending = { file: pocket(CSV), match: { adapterId: "pocket" } };
+    expect(takePendingFile("pocket")).toBeUndefined();
+    setPendingFile(pending);
+    expect(takePendingFile("pocket")).toBe(pending);
+    expect(takePendingFile("pocket")).toBeUndefined();
+    setPendingFile(pending);
+    expect(takePendingFile("netflix")).toBeUndefined();
+    expect(takePendingFile("pocket")).toBeUndefined();
+  });
+});
+
+describe("saved links", () => {
+  async function session(): Promise<PodSession> {
+    const pod = createDemoPod({
+      root: DEMO_ROOT,
+      seed: await buildDemoSeed(Date.parse("2026-11-01T12:00:00Z")),
+    });
+    return {
+      webId: DEMO_WEBID,
+      storageUrl: DEMO_ROOT,
+      fetch: pod.fetch,
+      mode: "demo",
+    } as PodSession;
+  }
+  it("are bookmarks that Bookmarks itself lists, once each", async () => {
+    const account = await session();
+    const progress = vi.fn();
+    const repository = await openBookmarks(account, never);
+    expect(await importSavedLinks(repository, pocket(CSV), never, progress)).toEqual({
+      added: 3,
+      already: 0,
+      skipped: 1,
+    });
+    expect(progress.mock.calls).toEqual([
+      [0, 3],
+      [1, 3],
+      [2, 3],
+    ]);
+    const { items } = await (await openBookmarks(account, never)).list();
+    const saved = (url: string) => items.find(({ data }) => data.url === url)?.data;
+    expect(saved("https://example.org/ferns")).toMatchObject({
+      title: "Growing ferns",
+      archived: false,
+      created: new Date(1_700_000_000_000),
+    });
+    expect([...(saved("https://example.org/ferns")?.tags ?? [])].sort()).toEqual([
+      "garden",
+      "green",
+      "shade",
+    ]);
+    expect(saved("https://example.org/moss")?.archived).toBe(true);
+    expect(saved("https://example.org/plain")?.title).toBe("Plain");
+    // The same export again adds nothing.
+    expect(await importSavedLinks(repository, pocket(CSV), never, progress)).toEqual({
+      added: 0,
+      already: 3,
+      skipped: 1,
+    });
+  });
+  it("are refused, unwritten, when a real pod cannot show that only the owner can read them", async () => {
+    const account = await session();
+    const writes: string[] = [];
+    const real = {
+      ...account,
+      mode: "solid",
+      fetch: (async (input, init) => {
+        const url = String(input instanceof Request ? input.url : input);
+        if (url.endsWith(".acl")) return new Response(null, { status: 403 });
+        if (init?.method === "PUT") writes.push(url);
+        return account.fetch(input, init);
+      }) as typeof fetch,
+    } as unknown as PodSession;
+    const repository = await openBookmarks(real, never);
+    await expect(importSavedLinks(repository, pocket(CSV), never, () => {})).rejects.toMatchObject({
+      name: "BookmarkPrivacyError",
+    });
+    expect(writes).toEqual([]);
+  });
+  it("explains a file with none, and one with too many", async () => {
+    const repository = { list: vi.fn(), create: vi.fn() };
+    await expect(
+      importSavedLinks(repository, pocket("title,url\nBad,data:text/html\n"), never, () => {}),
+    ).rejects.toThrow("no saved links");
+    await expect(
+      importSavedLinks(
+        repository,
+        pocket(`title,url\n${"a,https://example.org/a\n".repeat(MAX_ROWS + 1)}`),
+        never,
+        () => {},
+      ),
+    ).rejects.toThrow("too many links");
+    expect(repository.list).not.toHaveBeenCalled();
+  });
+  it("use the remembered folder of a pod that names its own, as Bookmarks does", async () => {
+    const create = vi.fn();
+    vi.resetModules();
+    vi.doMock("@jeswr/solid-bookmark/pod", () => ({ createBookmarkRepository: create }));
+    const fresh = await import("../src/apps/home/lib/connect/open-bookmarks");
+    await fresh.openBookmarks(await session(), never);
+    vi.doUnmock("@jeswr/solid-bookmark/pod");
+    const { collectionStorage } = create.mock.calls[0]?.[0] ?? {};
+    collectionStorage.setItem("folder", "https://pod.example/x/");
+    expect(collectionStorage.getItem("folder")).toBe("https://pod.example/x/");
+    expect(window.localStorage.getItem("folder")).toBe("https://pod.example/x/");
+  });
+});
+
+describe("what counts as connected", () => {
+  const at = "2026-12-01T00:00:00.000Z";
+  const start = (mode: ConnectorConnection["mode"]) =>
+    connectionReducer(undefined, { type: "start", at, mode });
+  const success = { type: "success", at, added: 1, skipped: 0 } as const;
+  const written = (url: string) => ({ type: "written", url }) as const;
+  it("needs something in the pod, not only an attempt", () => {
+    expect(isConnected(start("file"))).toBe(false);
+    expect(isConnected(connectionReducer(start("file"), success))).toBe(true);
+    expect(isConnected(connectionReducer(start("file"), written("https://pod.example/a")))).toBe(
+      true,
+    );
+  });
+  it("forgets sample data once it is removed, and keeps what was the person's", () => {
+    let sample = connectionReducer(start("demo"), written("https://pod.example/a"));
+    sample = connectionReducer(sample, written("https://pod.example/b"));
+    sample = connectionReducer(sample, success);
+    expect(isConnected(sample)).toBe(true);
+    sample = connectionReducer(sample, { type: "sample-removed", urls: ["https://pod.example/a"] });
+    expect(sample.demoResourceUrls).toEqual(["https://pod.example/b"]);
+    sample = connectionReducer(sample, { type: "sample-removed", urls: ["https://pod.example/b"] });
+    expect(isConnected(sample)).toBe(false);
+
+    const legacy: ConnectorConnection = {
+      connectedAt: at,
+      lastSync: at,
+      lastOutcome: "ok",
+      added: 1,
+      skipped: 0,
+      mode: "demo",
+      resourceUrls: ["https://pod.example/old"],
+    };
+    expect(
+      isConnected(
+        connectionReducer(legacy, { type: "sample-removed", urls: ["https://pod.example/old"] }),
+      ),
+    ).toBe(false);
+
+    const mixed = connectionReducer(
+      {
+        ...legacy,
+        resourceUrls: ["https://pod.example/mine"],
+        demoResourceUrls: ["https://pod.example/old"],
+      },
+      { type: "sample-removed", urls: ["https://pod.example/old"] },
+    );
+    expect(mixed.resourceUrls).toEqual(["https://pod.example/mine"]);
+    expect(isConnected(mixed)).toBe(true);
+  });
+});

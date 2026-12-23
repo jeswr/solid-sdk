@@ -7,10 +7,9 @@
 import { IntegrationSyncError } from "@jeswr/pod-connectors";
 import { type BankCsvFormat, parseBankCsv } from "@jeswr/pod-connectors/adapters/bank-statements";
 import { minorUnits, parseMoney } from "@/apps/money/lib/budget/money";
-import { BudgetError } from "@/apps/money/lib/budget/validation";
 import { type AccountSummary, createAccount, listAccounts } from "@/apps/money/lib/data/accounts";
 import { loadCategories } from "@/apps/money/lib/data/categories";
-import type { MoneyClient } from "@/apps/money/lib/data/container";
+import { type MoneyClient, storeOf } from "@/apps/money/lib/data/container";
 import {
   commitImport,
   importStatus,
@@ -19,6 +18,7 @@ import {
 } from "@/apps/money/lib/data/import";
 import { importRules, loadRules } from "@/apps/money/lib/data/rules";
 import { importOfx } from "@/apps/money/lib/import";
+import { ReportsError } from "@/apps/money/lib/reports";
 
 const ID = "bank-statements";
 /** Money's own limit for a statement. */
@@ -44,7 +44,7 @@ export interface StatementPart {
 }
 export interface Statement {
   readonly parts: readonly StatementPart[];
-  /** Rows with no date, which Money cannot place. */
+  /** Rows left out: pending ones, and ones without a date or an amount. */
   readonly skipped: number;
 }
 
@@ -93,6 +93,13 @@ function readOfx(text: string): Statement {
     );
   }
   if (!rows.length) return { parts: [], skipped: 0 };
+  // Money files a statement in one account; two banks' rows in one would be wrong for both.
+  if (
+    new Set(rows.map(({ accountId, currency }) => JSON.stringify([accountId, currency]))).size > 1
+  )
+    throw refuse(
+      "This statement covers more than one account. Download one account at a time from your bank.",
+    );
   return {
     parts: [
       part(rows, {
@@ -109,23 +116,30 @@ function readOfx(text: string): Statement {
 
 function readCsv(text: string, csvFormat: BankCsvFormat | undefined): Statement {
   let transactions: ReturnType<typeof parseBankCsv>;
+  let skipped = 0;
   try {
-    transactions = parseBankCsv(text, MAX_ROWS, {
-      ...(csvFormat && { csvFormat }),
-      // HSBC UK files name no account. Money's account says which one it is instead.
-      ...(csvFormat === "hsbc-uk" && { accountLabel: "HSBC UK" }),
-    });
+    transactions = parseBankCsv(
+      text,
+      MAX_ROWS,
+      {
+        ...(csvFormat && { csvFormat }),
+        // HSBC UK files name no account. Money's account says which one it is instead.
+        ...(csvFormat === "hsbc-uk" && { accountLabel: "HSBC UK" }),
+      },
+      () => skipped++,
+    );
   } catch (cause) {
     throw refuse(
       "This statement couldn't be read. Choose your bank and try again, or download it again as CSV.",
       cause,
     );
   }
+  if (transactions.length + skipped >= MAX_ROWS)
+    throw refuse("This statement has too many transactions. Download a shorter date range.");
   const groups = new Map<
     string,
     { name: string; currency: string | undefined; rows: { date: string; line: string }[] }
   >();
-  let skipped = 0;
   for (const row of transactions) {
     const date = row.postingTime?.slice(0, 10) ?? row.date?.toISOString().slice(0, 10);
     if (!date) {
@@ -137,7 +151,7 @@ function readCsv(text: string, csvFormat: BankCsvFormat | undefined): Statement 
     const group = groups.get(key) ?? { name, currency: row.currency, rows: [] };
     group.rows.push({
       date,
-      line: [date, field(row.description || "Transaction"), plainAmount(row.amount)].join(","),
+      line: [date, field(row.description), plainAmount(row.amount)].join(","),
     });
     groups.set(key, group);
   }
@@ -234,25 +248,16 @@ export async function importStatementParts(
     const { text, format } = part;
     const preview = (id: string) =>
       previewImport(client, id, currency, text, format, CSV_OPTIONS, rules).catch((cause) => {
-        if (!(cause instanceof BudgetError)) throw cause;
+        if (!(cause instanceof ReportsError)) throw cause;
         throw refuse("Some amounts in this statement don't match the chosen currency.", cause);
       });
-    // Check the amounts first, so a wrong currency never leaves an empty account behind.
-    let rows = await preview(account.kind === "existing" ? account.id : account.key);
-    signal.throwIfAborted();
     const id =
       account.kind === "existing"
         ? account.id
-        : (
-            await createAccount(client, account.key, {
-              name: account.name,
-              type: "current",
-              currency,
-              openingBalance: account.openingBalance.trim() || "0",
-              date: part.from,
-            })
-          ).id;
+        : `${storeOf(client).resolve(`accounts/${account.key}.ttl`)}#account`;
     const resuming = status === "pending";
+    // Read and check everything first, so a refusal never leaves an empty account behind.
+    let rows = await preview(id);
     if (resuming)
       rows =
         (await recoveryPreview(client, id, currency, text, format).catch((cause) => {
@@ -261,6 +266,15 @@ export async function importStatementParts(
             cause,
           );
         })) ?? rows;
+    signal.throwIfAborted();
+    if (account.kind === "new")
+      await createAccount(client, account.key, {
+        name: account.name,
+        type: "current",
+        currency,
+        openingBalance: account.openingBalance.trim() || "0",
+        date: part.from,
+      });
     signal.throwIfAborted();
     const { count } = await commitImport(
       client,

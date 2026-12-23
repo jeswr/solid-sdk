@@ -542,10 +542,12 @@ export function parseBankCsv(
   text: string,
   limit = Number.POSITIVE_INFINITY,
   options: BankStatementOptions = {},
+  /** Called for each row left out: pending or incomplete ones, or ones that cannot be read. */
+  onSkip: () => void = () => {},
 ): Transaction[] {
   if (text.length > MAX_FILE_BYTES || new TextEncoder().encode(text).byteLength > MAX_FILE_BYTES)
     throw new Error("Export exceeds the 64 MiB import limit");
-  const parser = new BankCsvParser(options, limit, () => {}, true);
+  const parser = new BankCsvParser(options, limit, onSkip, true);
   const result: Transaction[] = [];
   let start = 0;
   let quoted = false;

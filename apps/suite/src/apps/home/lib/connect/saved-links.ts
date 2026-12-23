@@ -5,7 +5,6 @@
  */
 import { type ImportFile, IntegrationSyncError, MAX_ROWS } from "@jeswr/pod-connectors";
 import { type PocketLink, pocketLinks } from "@jeswr/pod-connectors/adapters/pocket";
-import { httpIriOrUndefined } from "@jeswr/solid-bookmark";
 import type { BookmarkRepository } from "@jeswr/solid-bookmark/pod";
 
 export interface SavedLinksResult {
@@ -31,14 +30,9 @@ export async function importSavedLinks(
     },
     skip: () => skipped++,
   })) {
-    const url = httpIriOrUndefined(link.url);
-    if (!url) {
-      skipped++;
-      continue;
-    }
-    const known = links.get(url);
+    const known = links.get(link.url);
     if (known) for (const tag of link.tags) known.tags.add(tag);
-    else links.set(url, { ...link, url, tags: new Set(link.tags) });
+    else links.set(link.url, { ...link, tags: new Set(link.tags) });
   }
   if (rows > MAX_ROWS)
     throw new IntegrationSyncError("pocket", "This export has too many links to add in one go.");

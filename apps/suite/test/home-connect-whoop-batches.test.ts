@@ -28,12 +28,10 @@ function button(host: HTMLElement, label: string) {
   if (!found) throw new Error(`Missing ${label} button`);
   return found;
 }
-it("announces partial file imports and resumes the same export after Sync again", async () => {
+it("announces partial file imports and resumes when the same export is added again", async () => {
   const pod = createMemoryPod();
   session = { webId: TEST_WEBID, storageUrl: TEST_POD_ROOT, fetch: pod.fetch };
   const { host } = await mount(h(ConnectFlow, { service: "whoop" }));
-  await click(button(host, "Continue"));
-  await click(button(host, "Import an export file"));
   const text =
     "Sleep onset,Wake onset,Asleep duration (min)\n" +
     [1, 2, 3]
@@ -57,8 +55,7 @@ it("announces partial file imports and resumes the same export after Sync again"
   const warning = "WHOOP import partial, re-run to continue.";
   expect(host.querySelector(".hm-connect-result")?.textContent).toContain(warning);
   expect(host.querySelector('[role="status"]')?.textContent).toContain(warning);
-  await click(button(host, "Sync again"));
-  await click(button(host, "Continue"));
+  await click(button(host, "Add another file"));
   await upload();
   expect(host.textContent).not.toContain(warning);
   const data = pod.dataset(`${TEST_POD_ROOT}integrations/whoop/health/observations/2026-06.ttl`);

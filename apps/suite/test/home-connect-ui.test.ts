@@ -9,7 +9,7 @@ import { createDemoPod } from "../src/lib/demo-pod/pod";
 import { buildDemoSeed, DEMO_ROOT, DEMO_WEBID } from "../src/lib/demo-pod/seed";
 import { act, click, deferred, h, key, mount } from "./drive-ui-dom";
 
-let session: { webId: string; storageUrl: string; fetch: typeof fetch };
+let session: { webId: string; storageUrl: string; fetch: typeof fetch; mode: string };
 
 vi.mock("../src/apps/home/components/home-app", () => ({
   useHomeSession: () => session,
@@ -29,7 +29,7 @@ beforeEach(async () => {
     root: DEMO_ROOT,
     seed: await buildDemoSeed(Date.parse("2026-11-01T12:00:00Z")),
   });
-  session = { webId: DEMO_WEBID, storageUrl: DEMO_ROOT, fetch: pod.fetch };
+  session = { webId: DEMO_WEBID, storageUrl: DEMO_ROOT, fetch: pod.fetch, mode: "demo" };
 });
 afterEach(() => vi.restoreAllMocks());
 
@@ -39,6 +39,20 @@ function button(host: HTMLElement, label: string) {
   return found;
 }
 
+/** Choose a file on a service's page, or on the Connect page. */
+async function choose(host: HTMLElement, name: string, content: string) {
+  const input = host.querySelector<HTMLInputElement>('input[type="file"]');
+  if (!input) throw new Error("Missing file picker");
+  Object.defineProperty(input, "files", {
+    configurable: true,
+    value: [new File([content], name)],
+  });
+  await act(() => input.dispatchEvent(new Event("change", { bubbles: true })));
+}
+async function addSample(host: HTMLElement) {
+  await click(button(host, "Add sample data"));
+}
+
 it("offers Spotify file import without a client and completes through the shared flow", async () => {
   const spotify = registry.adapterById("spotify");
   const original = spotify?.oauth;
@@ -46,34 +60,27 @@ it("offers Spotify file import without a client and completes through the shared
   Object.assign(spotify, { oauth: { ...original, clientId: undefined } });
   try {
     const { host } = await mount(h(ConnectFlow, { service: "spotify" }));
-    const selected = host.querySelector<HTMLInputElement>('input[name="spotify-path"]:checked');
-    expect(selected?.parentElement?.textContent).toContain("no Spotify app needed");
-    await click(button(host, "Continue"));
-    const input = host.querySelector<HTMLInputElement>('input[type="file"]');
-    if (!input) throw new Error("Missing Spotify export picker");
-    Object.defineProperty(input, "files", {
-      value: [
-        new File(
-          [
-            JSON.stringify([
-              {
-                endTime: "2026-10-03 12:00",
-                trackName: "Fixture Song",
-                artistName: "Fixture Artist",
-                msPlayed: 500,
-              },
-            ]),
-          ],
-          "StreamingHistory_music_0.json",
-        ),
-      ],
-    });
-    await act(() => input.dispatchEvent(new Event("change", { bubbles: true })));
+    expect(host.textContent).toContain("Extended streaming history");
+    await choose(
+      host,
+      "StreamingHistory_music_0.json",
+      JSON.stringify([
+        {
+          endTime: "2026-10-03 12:00",
+          trackName: "Fixture Song",
+          artistName: "Fixture Artist",
+          msPlayed: 500,
+        },
+      ]),
+    );
     await vi.waitFor(() =>
       expect(host.querySelector(".hm-connect-result h2")?.textContent).toMatch(
-        /^Added \d+ items? to Media$/,
+        /^Added \d+ items? to Music$/,
       ),
     );
+    expect(
+      [...host.querySelectorAll(".hm-connect-actions a")].map((link) => link.textContent),
+    ).toEqual(["Open Music", "See in Media"]);
   } finally {
     Object.assign(spotify, { oauth: original });
   }
@@ -87,18 +94,12 @@ it.each([
       { header: "Google", title: "Note" },
       { header: "Calendar", title: "Lunch" },
     ],
-    "Added 3 items to Documents, Calendar",
+    "Added 3 items to Documents and Calendar",
     ["documents", "calendar"],
   ],
 ] as const)("links to the domains written by Takeout %j", async (activities, heading, domains) => {
   const { host } = await mount(h(ConnectFlow, { service: "google-takeout" }));
-  await click(button(host, "Continue"));
-  const input = host.querySelector<HTMLInputElement>('input[type="file"]');
-  if (!input) throw new Error("Missing export input");
-  Object.defineProperty(input, "files", {
-    value: [new File([JSON.stringify(activities)], "MyActivity.json")],
-  });
-  await act(() => input.dispatchEvent(new Event("change", { bubbles: true })));
+  await choose(host, "MyActivity.json", JSON.stringify(activities));
   await vi.waitFor(() =>
     expect(host.querySelector(".hm-connect-result h2")?.textContent).toBe(heading),
   );
@@ -124,8 +125,7 @@ it("completes rides-only Strava imports in Mobility without an empty Health dest
     ],
   });
   const { host } = await mount(h(ConnectFlow, { service: "strava" }));
-  await click(button(host, "Continue"));
-  await click(button(host, "Continue with Strava"));
+  await addSample(host);
   await vi.waitFor(() =>
     expect(host.querySelector(".hm-connect-result h2")?.textContent).toBe(
       "Added 1 item to Mobility",
@@ -157,26 +157,6 @@ it("completes rides-only Strava imports in Mobility without an empty Health dest
       ).toBe(true);
   }
   expect(imported).toBe(1);
-});
-
-it.each([
-  "discord",
-  "reddit",
-  "dropbox",
-])("explains and fixes the required identity permission for %s", async (service) => {
-  const { host } = await mount(h(ConnectFlow, { service }));
-  const boxes = [...host.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')];
-  const identity = boxes.find((box) => box.disabled);
-  if (!identity) throw new Error("Missing required identity permission");
-  expect(identity.checked).toBe(true);
-  expect(identity.parentElement?.textContent).toContain(
-    "Required to identify your account before importing.",
-  );
-  for (const box of boxes.filter((box) => !box.disabled)) await click(box);
-  expect(identity.checked).toBe(true);
-  expect(boxes.filter((box) => !box.disabled).every((box) => !box.checked)).toBe(true);
-  const next = host.querySelector<HTMLButtonElement>(".hm-connect-result > button");
-  expect(next?.disabled).toBe(false);
 });
 
 it("honours the shell shortcut setting at each keypress and tolerates blocked storage", async () => {
@@ -216,9 +196,7 @@ it("announces the result through one mounted live region and moves focus to each
   expect(region.textContent).toBe("");
   // The initial panel never steals focus on page load.
   expect(document.activeElement).toBe(document.body);
-  await click(button(host, "Continue"));
-  expect(document.activeElement).toBe(heading(host, "Sign in to Strava"));
-  await click(button(host, "Continue with Strava"));
+  await addSample(host);
   await vi.waitFor(() => expect(host.querySelector(".hm-connect-actions")).not.toBeNull());
   const result = host.querySelector(".hm-connect-result h2");
   expect(document.activeElement).toBe(result);
@@ -226,28 +204,21 @@ it("announces the result through one mounted live region and moves focus to each
   expect(liveRegion(host)).toBe(region);
   expect(region.textContent).toBe(`${result?.textContent}.`);
   expect(host.querySelector("h1")?.hasAttribute("tabindex")).toBe(false);
-  await click(button(host, "Sync again"));
-  expect(document.activeElement).toBe(heading(host, "Choose what to sync"));
+  await click(button(host, "Add another file"));
+  expect(document.activeElement).toBe(heading(host, "Add your file"));
   expect(liveRegion(host)).toBe(region);
 });
 
 it("focuses the error result heading and announces the failure", async () => {
   const { host } = await mount(h(ConnectFlow, { service: "netflix" }));
   const region = liveRegion(host);
-  await click(button(host, "Continue"));
-  expect(document.activeElement).toBe(heading(host, "Import a file"));
-  const input = host.querySelector<HTMLInputElement>('input[type="file"]');
-  if (!input) throw new Error("Missing export input");
-  Object.defineProperty(input, "files", {
-    value: [new File(['Title,Date\n"unfinished'], "NetflixViewingHistory.csv")],
-  });
-  await act(() => input.dispatchEvent(new Event("change", { bubbles: true })));
+  await choose(host, "NetflixViewingHistory.csv", 'Title,Date\n"unfinished');
   await vi.waitFor(() =>
     expect(document.activeElement).toBe(heading(host, "Netflix sync didn't finish")),
   );
   expect(region.textContent).toMatch(/^Netflix sync didn't finish\. /);
   await click(button(host, "Try again"));
-  expect(document.activeElement).toBe(heading(host, "Choose what to sync"));
+  expect(document.activeElement).toBe(heading(host, "Add your file"));
 });
 
 it("focuses the cancelled result heading and announces the incomplete sync", async () => {
@@ -268,12 +239,11 @@ it("focuses the cancelled result heading and announces the incomplete sync", asy
   });
   const { host } = await mount(h(ConnectFlow, { service: "strava" }));
   const region = liveRegion(host);
-  await click(button(host, "Continue"));
-  await click(button(host, "Continue with Strava"));
+  await addSample(host);
   await act(() => entered.promise);
   // The adapter reports steps, not collections: the live region names the current step.
   expect(region.textContent).toBe("Step 2 of 4");
-  expect(document.activeElement).toBe(heading(host, "Importing"));
+  expect(document.activeElement).toBe(heading(host, "Adding your data"));
   await click(button(host, "Cancel"));
   await vi.waitFor(() =>
     expect(document.activeElement).toBe(heading(host, "Last sync incomplete")),
@@ -286,7 +256,7 @@ it("shows a visible offline note on the catalogue in an always-mounted status re
   const { host } = await mount(h(ConnectCatalogue));
   const region = host.querySelector<HTMLElement>("[role='status']");
   expect(region?.textContent).toBe("You're offline. Reconnect to connect services.");
-  expect(host.querySelectorAll('[title="Reconnect to connect services"]').length).toBeGreaterThan(
+  expect(host.querySelectorAll(".hm-connect-card-action button:disabled").length).toBeGreaterThan(
     0,
   );
   onLine.mockReturnValue(true);
@@ -299,8 +269,7 @@ it("keeps the live region and a focus target mounted offline and restores focus 
   const onLine = vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
   const { host } = await mount(h(ConnectFlow, { service: "strava" }));
   const region = liveRegion(host);
-  await click(button(host, "Continue"));
-  expect(document.activeElement).toBe(heading(host, "Sign in to Strava"));
+  button(host, "Add sample data").focus();
   onLine.mockReturnValue(false);
   await act(() => window.dispatchEvent(new Event("offline")));
   expect(liveRegion(host)).toBe(region);
@@ -308,7 +277,7 @@ it("keeps the live region and a focus target mounted offline and restores focus 
     "Connecting services needs a connection. Reconnect to connect services.",
   );
   const offline = host.querySelector("h1");
-  expect(offline?.textContent).toBe("Connect Strava");
+  expect(offline?.textContent).toBe("Strava");
   expect(offline?.getAttribute("tabindex")).toBe("-1");
   expect(document.activeElement).toBe(offline);
   expect(host.querySelector("button")).toBeNull();
@@ -316,14 +285,14 @@ it("keeps the live region and a focus target mounted offline and restores focus 
   await act(() => window.dispatchEvent(new Event("online")));
   expect(liveRegion(host)).toBe(region);
   expect(region.textContent).toBe("");
-  expect(document.activeElement).toBe(heading(host, "Sign in to Strava"));
+  expect(document.activeElement).toBe(heading(host, "Add your file"));
 });
 
 it("shows and announces a private write refusal that arrives while offline", async () => {
   const onLine = vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
   const started = deferred<void>();
   const acknowledge = deferred<void>();
-  const payload = `${session.storageUrl}integrations/bank-statements/finance/bank-transactions.ttl`;
+  const payload = `${session.storageUrl}integrations/netflix/media/viewing-history.ttl`;
   const fetch = session.fetch;
   let stored = false;
   session.fetch = async (input, init) => {
@@ -339,15 +308,9 @@ it("shows and announces a private write refusal that arrives while offline", asy
     }
     return fetch(input, init);
   };
-  const { host } = await mount(h(ConnectFlow, { service: "bank-statements" }));
+  const { host } = await mount(h(ConnectFlow, { service: "netflix" }));
   const region = liveRegion(host);
-  await click(button(host, "Continue"));
-  const input = host.querySelector<HTMLInputElement>('input[type="file"]');
-  if (!input) throw new Error("Missing bank statement picker");
-  Object.defineProperty(input, "files", {
-    value: [new File(["Date,Description,Amount,Currency\n2026-06-01,Shop,-5,GBP"], "bank.csv")],
-  });
-  await act(() => input.dispatchEvent(new Event("change", { bubbles: true })));
+  await choose(host, "NetflixViewingHistory.csv", "Title,Date\nExample,10/25/2026\n");
   await act(() => started.promise);
   onLine.mockReturnValue(false);
   await act(() => window.dispatchEvent(new Event("offline")));
