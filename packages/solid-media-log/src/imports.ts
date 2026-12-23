@@ -1,12 +1,20 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 import {
   MAX_CSV_COLUMNS,
   MAX_CSV_HEADER_CHARS,
   parseCsvRows,
 } from "@jeswr/pod-connectors/core/csv";
 import { goodreadsStatus } from "./goodreads.js";
-import { isMediaDate, type MediaEntry, mediaUrl, validateEntry } from "./model.js";
+import {
+  isMediaDate,
+  type MediaEntry,
+  type MediaKind,
+  type MediaStatus,
+  mediaUrl,
+  validateEntry,
+} from "./model.js";
 
 export interface ImportIssue {
   row: number;
@@ -239,10 +247,150 @@ export function parseGoodreadsCsv(text: string): MediaImport {
       status,
       rating: rating === 0 ? undefined : rating,
       finished,
-      review: row["My Review"] || undefined,
+      // Goodreads writes line breaks in reviews as HTML.
+      review: row["My Review"]?.replace(/<br\s*\/?>/gi, "\n") || undefined,
       repeatCount: count === undefined ? undefined : Math.max(0, count - 1),
       source: "Goodreads",
       origin: id ? `https://www.goodreads.com/book/show/${id}` : undefined,
     };
   });
+}
+
+/** StoryGraph rates in quarter stars, which are kept to the nearest half. */
+export function parseStoryGraphCsv(text: string): MediaImport {
+  return parse(text, ["Title", "Authors", "Read Status"], (row) => {
+    const status = goodreadsStatus(row["Read Status"]);
+    const rating = number(row["Star Rating"]);
+    const count = number(row["Read Count"]);
+    let finished: string | undefined;
+    let started: string | undefined;
+    if (status === "finished") {
+      try {
+        finished = date(row["Last Date Read"]);
+        // "Dates Read" lists each reading as "start-end"; only the last one is this entry's.
+        const [first, last] = (row["Dates Read"]?.split(",").at(-1)?.trim() ?? "").split("-");
+        if (finished && last && date(last) === finished) started = date(first);
+      } catch {
+        /* Keep the book when its dates are unreadable. */
+      }
+    }
+    return {
+      title: row.Title ?? "",
+      kind: "book",
+      creator: row.Authors || undefined,
+      status,
+      started,
+      finished,
+      rating: rating ? Math.max(0.5, Math.round(rating * 2) / 2) : undefined,
+      review: row.Review || undefined,
+      repeatCount: count === undefined ? undefined : Math.max(0, count - 1),
+      source: "StoryGraph",
+    };
+  });
+}
+
+/** Columns of this package's own export, in order. */
+const COLUMNS = {
+  Title: "title",
+  Kind: "kind",
+  Status: "status",
+  Year: "year",
+  Creator: "creator",
+  Started: "started",
+  Finished: "finished",
+  Rating: "rating",
+  Repeats: "repeatCount",
+  Progress: "progress",
+  "Progress unit": "progressUnit",
+  Review: "review",
+  Cover: "cover",
+  Source: "source",
+  Address: "origin",
+} as const satisfies Record<string, keyof MediaEntry>;
+
+/** Spreadsheets run cells that start like a formula, so those get a leading apostrophe. */
+function cell(value: string | number | undefined): string {
+  const text = value === undefined ? "" : String(value);
+  const inert = /^[=+\-@\t\r']/.test(text) ? `'${text}` : text;
+  return /[",\r\n]/.test(inert) ? `"${inert.replaceAll('"', '""')}"` : inert;
+}
+/** Everything an entry holds, in a file that `parseMediaCsv` reads back unchanged. */
+export function serializeMediaCsv(entries: Iterable<MediaEntry>): string {
+  const lines = [Object.keys(COLUMNS).join(",")];
+  for (const entry of entries)
+    lines.push(
+      Object.values(COLUMNS)
+        .map((key) => cell(entry[key]))
+        .join(","),
+    );
+  return `${lines.join("\r\n")}\r\n`;
+}
+function parseOwnCsv(text: string): MediaImport {
+  return parse(text, ["Title", "Kind", "Status"], (row) => {
+    const read = (key: keyof typeof COLUMNS) => row[key]?.replace(/^'/, "") || undefined;
+    return {
+      title: read("Title") ?? "",
+      kind: read("Kind") as MediaKind,
+      status: read("Status") as MediaStatus,
+      year: number(read("Year")),
+      creator: read("Creator"),
+      started: date(read("Started")),
+      finished: date(read("Finished")),
+      rating: number(read("Rating")),
+      repeatCount: number(read("Repeats")),
+      progress: number(read("Progress")),
+      progressUnit: read("Progress unit") as MediaEntry["progressUnit"],
+      review: read("Review"),
+      cover: read("Cover"),
+      source: read("Source"),
+      origin: read("Address"),
+    };
+  });
+}
+
+export type MediaCsvFormat = "letterboxd" | "goodreads" | "storygraph" | "suite";
+/** Recognise an export by its column names. Letterboxd's watchlist is only told by its file name. */
+export function parseMediaCsv(
+  text: string,
+  fileName = "",
+): MediaImport & { format: MediaCsvFormat } {
+  const [header = ""] = text.replace(/^\uFEFF/, "").split(/\r?\n/, 1);
+  const columns = new Set(header.split(",").map((name) => name.trim().replace(/^"(.*)"$/, "$1")));
+  if (columns.has("Exclusive Shelf")) return { format: "goodreads", ...parseGoodreadsCsv(text) };
+  if (columns.has("Read Status")) return { format: "storygraph", ...parseStoryGraphCsv(text) };
+  if (columns.has("Kind") && columns.has("Status"))
+    return { format: "suite", ...parseOwnCsv(text) };
+  if (columns.has("Name") && columns.has("Year"))
+    return {
+      format: "letterboxd",
+      ...parseLetterboxdCsv(text, /watchlist/i.test(fileName) ? "want" : "finished"),
+    };
+  throw new TypeError(
+    "This doesn't look like a Letterboxd, Goodreads or StoryGraph export. Choose the CSV file they gave you.",
+  );
+}
+/**
+ * Join several files of one export. Dated and reviewed rows go first, so that the same work in a
+ * file without dates (Letterboxd's watched.csv) is the duplicate, not the other way round.
+ */
+export function joinMediaImports(imports: readonly MediaImport[]): MediaImport {
+  const detail = ({ entries }: MediaImport) =>
+    entries.some((entry) => entry.review)
+      ? 3
+      : entries.some((entry) => entry.finished)
+        ? 2
+        : entries.some((entry) => entry.rating !== undefined)
+          ? 1
+          : entries.some((entry) => entry.status === "finished")
+            ? 0
+            : -1;
+  const known = mediaImportIndex();
+  const entries: MediaEntry[] = [];
+  for (const file of [...imports].sort((a, b) => detail(b) - detail(a)))
+    for (const entry of file.entries) {
+      if (known.has(entry)) continue;
+      known.add(entry);
+      entries.push(entry);
+    }
+  return { entries, issues: imports.flatMap((file) => file.issues) };
 }

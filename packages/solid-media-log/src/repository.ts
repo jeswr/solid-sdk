@@ -36,6 +36,8 @@ export interface MediaRecord {
   unconfirmed?: boolean;
   /** Another importer already completed this occurrence at its claimed URL. */
   alreadyImported?: boolean;
+  /** When the pod last changed this entry, as an ISO instant, if its listing says so. */
+  modified?: string;
 }
 export interface MediaSkip {
   url: string;
@@ -56,12 +58,20 @@ export interface MediaLoadOptions {
 export interface MediaRepository {
   load(options?: MediaLoadOptions): Promise<MediaListing>;
   save(data: MediaEntry, existing?: MediaRecord, options?: MediaSaveOptions): Promise<MediaRecord>;
+  /**
+   * Delete one entry of the media container, only at the version that was read. An imported
+   * original belongs to its connector and is never deleted. Undo by saving the entry's data
+   * again with `restoreUrl`.
+   */
+  remove(existing: MediaRecord): Promise<void>;
 }
 export interface MediaSaveOptions {
   /** Reuse the same token when retrying an unconfirmed new write. Defaults to the input object. */
   attempt?: object;
   /** Original CSV occurrence, used for atomic exact-URL creation of new imports. */
   importEntry?: MediaEntry;
+  /** Put a deleted entry back at its own address where the storage lets clients choose one. */
+  restoreUrl?: string;
 }
 export class MediaPrivacyError extends Error {
   constructor() {
@@ -248,6 +258,20 @@ export function mediaRepository(
     return initialising;
   }
   return {
+    async remove(existing) {
+      const { url, etag } = existing;
+      if (!url || !strongEtag(etag)) throw new TypeError("This item can't be deleted from here");
+      const { container } = await initialise();
+      const signal = AbortSignal.timeout(20000);
+      if (isAuxiliaryResource(url) || (await storage.parentOf(url)) !== container)
+        throw new TypeError("Choose a media document in your media container");
+      const current = await readMedia(url, signal);
+      if (accessControlDocument(current) || !parseMediaLog(url, current.dataset))
+        throw new TypeError("This resource is not a verified media document");
+      if (current.etag !== etag)
+        throw new StorageError("precondition-failed", { url, method: "DELETE", status: 412 });
+      await storage.delete(url, { ifMatch: etag, signal });
+    },
     async load(options = {}) {
       options.signal?.throwIfAborted();
       const signal = options.complete
@@ -284,7 +308,7 @@ export function mediaRepository(
       const connectors: ConnectorEntry[] = [];
       const seen = new Set<string>();
       const reading = limiter(READ_CONCURRENCY);
-      async function read(location: string, editable = false) {
+      async function read(location: string, editable = false, modified: Date | null = null) {
         const url = documentUrl(location);
         if (seen.has(url)) return;
         seen.add(url);
@@ -308,6 +332,7 @@ export function mediaRepository(
               url: editable ? url : null,
               etag: editable ? result.etag : null,
               data: editable ? data : { ...data, origin: data.origin ?? url },
+              ...(modified ? { modified: modified.toISOString() } : {}),
             });
           else {
             const imported = connectorEntries(result.dataset);
@@ -364,7 +389,7 @@ export function mediaRepository(
               if (next.done) break;
               listed = true;
               if (next.value.kind === "resource")
-                batch.push(read(next.value.url, source === container));
+                batch.push(read(next.value.url, source === container, next.value.modified));
               if (batch.length === READ_CONCURRENCY) {
                 await Promise.all(batch);
                 batch.length = 0;
@@ -422,7 +447,13 @@ export function mediaRepository(
       let etag = existing?.etag;
       let reservationEtag: string | null = null;
       const newEntry = !existing?.url;
-      const claim = newEntry && occurrence ? await importClaim(container, occurrence) : undefined;
+      const claim = !newEntry
+        ? undefined
+        : occurrence
+          ? await importClaim(container, occurrence)
+          : storage.protocol === "solid"
+            ? options.restoreUrl
+            : undefined;
       if (!newEntry && !strongEtag(etag)) throw new TypeError("Reload this item before editing it");
       if (newEntry) await requirePrivate(container, signal);
       if (!url) {
