@@ -289,6 +289,9 @@ adapter. `dispose()` cancels work/releases cores without removing persisted cred
 Match remembered pointers by WebID **and scope**, including stale removal and restore. Check durable
 presence before cached credentials leave the core; missing pointers count as expiry for established
 durable sessions. Fence asynchronous expiry checks against current identity and lifecycle generations.
+Never await the network under the manager lock: read pointers, restore or revoke unlocked, then lock and
+re-read before committing. A sign-out records its scope as `ended` in the write that drops the pointer,
+before revocation; `restoreAll()` finishes ended scopes left by a closed tab.
 Track every owned core through pending add, retirement and restore. Disposal closes their listeners
 and cancels revocation deadlines immediately, preserving remembered credentials.
 Expiry supersedes the scope's generation and stays latched until explicit login establishes a session;

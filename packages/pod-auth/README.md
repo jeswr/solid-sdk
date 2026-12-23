@@ -599,9 +599,18 @@ already live under its remembered scope, null when its session still cannot be r
 same `refused` and `expired` events as `restoreAll()`), and rejects with `UnknownAccountError` when no
 pointer names the WebID. It never interacts, and the restored account becomes active only when none
 is. `forget(webId)` signs out an account even when it never restored: a live account is removed as
-`remove()` does; otherwise the session scope its pointer currently names is revoked and purged with a
-scoped logout, then the pointer is dropped. The pointer is dropped even when revocation fails, and
-that failure then rejects (`Logout cleanup failed`), as `remove()` reports it. All three are optional
+`remove()` does; otherwise the pointer is dropped, then the session scope it named is revoked and purged
+with a scoped logout. A failed revocation rejects (`Logout cleanup failed`), as `remove()` reports it,
+and does not bring the account back.
+
+A sign-out (`remove` or `forget`) is stored before anything is revoked: one write drops the pointer and
+records its scope as ended, `change` follows, and no later restore in any tab lists the account. If the tab
+closes, or the cleanup fails, before the credentials are revoked and deleted, the next `restoreAll()`
+finishes that in the background. The manager's lock, shared by all tabs, covers only these writes to local storage:
+token requests and revocations run outside it, so a provider that does not answer cannot delay another
+account's sign-out. An account signed out while it is being restored stays signed out.
+
+`rememberedActive`, `remembered`, `restore` and `forget` are optional
 members of the `AccountManager` interface so that existing implementations stay valid;
 `createAccountManager` provides them. `authFor(webId)` exposes its
 actual core for adapters; `authFor(null)` supplies an anonymous adapter whose login calls `add()`.
