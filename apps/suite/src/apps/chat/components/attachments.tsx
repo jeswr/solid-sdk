@@ -26,7 +26,7 @@ export function FileRow({ url, gone = false }: { url: string; gone?: boolean }) 
   const name = attachmentLabel(url);
   const content = (
     <>
-      <FileTypeIcon name={name} size={20} decorative />
+      <FileTypeIcon name={name} size={24} decorative />
       <span className="chat-file-name">{name}</span>
     </>
   );
@@ -124,7 +124,15 @@ function ImageAttachment({ url }: { url: string }) {
       </button>
       {src && (
         <Dialog open={open} onOpenChange={setOpen}>
-          <DialogContent className="chat-image-dialog">
+          <DialogContent
+            className="chat-image-dialog"
+            onOpenAutoFocus={(event) => {
+              // On the picture's dialog, not its Close button: that would open the button's
+              // tooltip, and the first Escape would then close only the tooltip.
+              event.preventDefault();
+              (event.currentTarget as HTMLElement).focus();
+            }}
+          >
             <DialogHeader>
               <DialogTitle>{name}</DialogTitle>
               <DialogDescription className="sr-only">Image shared in this chat</DialogDescription>

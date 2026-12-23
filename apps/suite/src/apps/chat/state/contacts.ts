@@ -62,6 +62,19 @@ const loadPeople = cached(async (client): Promise<SharingPerson[]> => {
 export const contactName = (client: ChatClient, webId: string): string | undefined =>
   contactNames.get(client)?.get(webId);
 
+/**
+ * The people a typed name or email could mean. The picker also matches addresses, where "car"
+ * finds everyone whose address ends in `/card#me`, so only something address-like reaches it whole.
+ */
+export function matchingPeople(people: readonly SharingPerson[], query: string) {
+  const wanted = query.trim().toLowerCase();
+  if (/[/:]/.test(wanted)) return people;
+  return people.filter((person) =>
+    [person.displayName, ...(person.emails ?? [])].some((text) =>
+      text?.toLowerCase().includes(wanted),
+    ),
+  );
+}
 /** People from Contacts for the pickers; empty while loading and when they can't be read. */
 export function useContactPeople(): readonly SharingPerson[] {
   const { client } = useChat();

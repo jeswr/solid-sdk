@@ -18,7 +18,7 @@ import { useState } from "react";
 import type { Room } from "../lib/client";
 import { ChatModelError, MAX_PEOPLE_PER_ADD } from "../lib/model";
 import { useAccessUnchecked, useChat, useChatActions } from "../state/chat-context";
-import { useContactPeople } from "../state/contacts";
+import { matchingPeople, useContactPeople } from "../state/contacts";
 import { useKnownProfile } from "./new-room";
 import { keepPickerFocus } from "./picker-focus";
 import { copyRoomLink, OtherPodNote } from "./share-link";
@@ -125,7 +125,7 @@ export function AddPeopleDialog({ room, onClose }: { room: Room; onClose: () => 
             onPointerDownCapture={keepPickerFocus}
           >
             <PeoplePicker
-              contacts={{ people: contacts, state: { kind: "ready" } }}
+              contacts={{ people: matchingPeople(contacts, query), state: { kind: "ready" } }}
               value={people}
               onChange={setPeople}
               query={query}

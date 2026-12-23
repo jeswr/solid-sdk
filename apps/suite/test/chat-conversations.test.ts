@@ -217,6 +217,10 @@ it("offers contacts with an account, by name and without asking for their profil
   const book = await contacts.loadAddressBook();
   await contacts.createContact(book, { name: "Dana Outside", webId: "https://dana.example/#me" });
   await contacts.createContact(book, { name: "Paper Only" });
+  await contacts.createContact(book, {
+    name: "Bo Elsewhere",
+    webId: "https://bo.example/dance/card#me",
+  });
   const profile = vi.spyOn(ChatClient.prototype, "profile");
   await mount(h(ChatApp, { children: h(NewRoomPage) }));
   const input = document.querySelector('[role="combobox"]') as HTMLInputElement;
@@ -231,6 +235,8 @@ it("offers contacts with an account, by name and without asking for their profil
   await vi.waitFor(() =>
     expect(document.querySelector('[role="option"]')?.textContent).toContain("Dana Outside"),
   );
+  // "dan" is in Bo's address, which is not what someone typing a name means.
+  expect(document.querySelectorAll('[role="option"]')).toHaveLength(1);
   expect(profile.mock.calls.flat()).not.toContain("https://dana.example/#me");
 });
 

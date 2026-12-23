@@ -278,6 +278,10 @@
   background: var(--app-places-soft);
   color: var(--app-places);
 }
+/* The row is Chat's own tint: keep the initials visible on it whatever their tone. */
+.chat-room-link[aria-current="page"] .chat-avatar {
+  background: var(--surface);
+}
 .chat-avatar-space {
   flex: 0 0 var(--space-10);
 }
@@ -296,6 +300,10 @@
 }
 .chat-person:hover strong {
   text-decoration: underline;
+}
+.chat-person-menu a {
+  display: flex;
+  color: inherit;
 }
 .chat-member,
 .chat-person:has(> .chat-avatar) {
@@ -639,17 +647,17 @@
 }
 /* Help for a keyboard, while it is in use. It sits in the padding, so nothing moves. */
 .chat-composer > .chat-compose-hint {
+  display: none;
   position: absolute;
   inset-inline: var(--space-6);
   inset-block-end: 2px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  visibility: hidden;
 }
-@media (hover: hover) and (pointer: fine) {
+@media (min-width: 768px) and (hover: hover) and (pointer: fine) {
   .chat-composer:focus-within > .chat-compose-hint {
-    visibility: visible;
+    display: block;
   }
 }
 @media not all and (hover: hover) and (pointer: fine) {
@@ -741,9 +749,12 @@
 }
 .chat-details li {
   display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
+  align-items: center;
+  gap: var(--space-3);
   min-width: 0;
+}
+.chat-details li > :first-child {
+  flex: 1;
 }
 .chat-details a {
   display: inline;
@@ -947,7 +958,8 @@ a.chat-file:hover {
   height: 100%;
   max-width: 100%;
   margin-inline: auto;
-  object-fit: contain;
+  /* Wider than the message: cropped here, whole in the dialog. */
+  object-fit: cover;
 }
 .chat-image-dialog[data-slot="dialog-content"] {
   width: auto;

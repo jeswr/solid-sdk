@@ -29,7 +29,7 @@ import { useOptionalAccounts } from "@/shell/session/accounts-context";
 import type { CreatedRoom } from "../lib/client";
 import { httpIri } from "../lib/model";
 import { useChat, useReadPreferences, useRooms } from "../state/chat-context";
-import { contactName, useContactPeople } from "../state/contacts";
+import { contactName, matchingPeople, useContactPeople } from "../state/contacts";
 import { ChatEmpty, PersonName, useNarrow, useProfile } from "./chat-app";
 import { ConversationsPage } from "./conversation-list";
 import { keepPickerFocus } from "./picker-focus";
@@ -294,14 +294,12 @@ function NewConversation({
                   />
                 </TabsContent>
                 <TabsContent value="dm">
-                  <p className="chat-hint">
-                    Choose someone from your contacts, or paste their account address.
-                  </p>
+                  <p className="chat-hint">A conversation between you and one other person.</p>
                 </TabsContent>
               </Tabs>
               <div onPointerDownCapture={keepPickerFocus}>
                 <PeoplePicker
-                  contacts={{ people: contacts, state: { kind: "ready" } }}
+                  contacts={{ people: matchingPeople(contacts, query), state: { kind: "ready" } }}
                   value={people}
                   onChange={setPeople}
                   query={query}

@@ -29,7 +29,7 @@ test("the conversation list shows what was said last, and leads in and out of a 
   ]);
   expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
   await rows.nth(1).click();
-  await expect(page.getByRole("heading", { name: "Garden club", level: 2 })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Garden club", level: 1 })).toBeVisible();
   // Writing there moves it to the top.
   await send(page, "Water them");
   if (narrow(page)) await page.getByRole("link", { name: "Back to conversations" }).click();

@@ -291,7 +291,7 @@ export function Composer({
         <ul className="chat-draft-files" aria-label="Attached files">
           {files.map((file) => (
             <li key={file}>
-              <FileTypeIcon name={attachmentLabel(file)} size={16} decorative />
+              <FileTypeIcon name={attachmentLabel(file)} size={24} decorative />
               <span className="chat-file-name">{attachmentLabel(file)}</span>
               <IconButton
                 label={`Remove ${attachmentLabel(file)}`}
@@ -316,7 +316,8 @@ export function Composer({
       ) : (
         // Seen while typing on a device with a keyboard; it takes no room of its own.
         <p className="chat-hint chat-compose-hint" id={`${id}-hint`}>
-          **bold** *italic* `code` · @ to link something · Enter to send · Shift+Enter for a new line
+          **bold** *italic* `code` · @ to link something · Enter to send · Shift+Enter for a new
+          line
         </p>
       )}
       {dropping && (

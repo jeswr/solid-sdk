@@ -75,7 +75,7 @@ export function PersonMenu({
           {children}
         </button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" aria-label={name}>
+      <DropdownMenuContent align="start" className="chat-person-menu" aria-label={name}>
         {!direct && (
           <DropdownMenuItem asChild>
             <Link href={messageHref(webId)}>
