@@ -63,6 +63,14 @@ export type PlacePatch = Patch<
   "name" | "category" | "notes" | "saved" | "address" | "latitude" | "longitude"
 >;
 export type VisitPatch = Patch<VisitData, "startTime" | "endTime" | "notes" | "confidence">;
+/** What was deleted, with the document as it was, so that `restore` can put it back. */
+export type DeletedRecord = {
+  [K in RecordKind]: { kind: K; url: string; data: RecordData[K]; body: string };
+}[RecordKind];
+/** Read back after `restore`, under the address it has now. */
+export type RestoredRecord = {
+  [K in RecordKind]: { kind: K; record: RecordValue<RecordData[K]> };
+}[RecordKind];
 const DERIVED_NAME = /^[0-9a-f]{64}\.ttl$/;
 const time = (value: Date) => value.getTime();
 /** Whether a stored record is the same imported item as `next`, by the fields its timeline import
@@ -660,10 +668,12 @@ export function createPlacesRepository(
       | Parameters<typeof entities.Visit.serialize>[1]
       | Parameters<typeof entities.Journey.serialize>[1],
     signal?: AbortSignal,
+    /** Put a deleted document back under its own name, word for word where it can have it. */
+    original?: { url: string; body?: string | undefined },
   ) {
     signal?.throwIfAborted();
     await verifyPrivacy(parent);
-    const url = new URL(`${await importId(id)}.ttl`, parent).href;
+    const url = original?.url ?? new URL(`${await importId(id)}.ttl`, parent).href;
     if (await head(url)) {
       const value = await resource(url);
       if (!entities[kind].parse(url, value.dataset))
@@ -672,14 +682,21 @@ export function createPlacesRepository(
     }
     // A server that chose its own name for an earlier import leaves nothing at the derived name.
     const renamed = await renamedRecords(parent, kind);
-    const earlier = renamed.find((record) => sameImportedRecord(kind, record.data, data));
+    const earlier =
+      !original && renamed.find((record) => sameImportedRecord(kind, record.data, data));
     if (earlier) return earlier.url;
     const serialize = (target: string) =>
-      kind === "Place"
-        ? serializeRecord(kind, target, data as PlaceData)
-        : kind === "Visit"
-          ? serializeRecord(kind, target, data as Parameters<typeof entities.Visit.serialize>[1])
-          : serializeRecord(kind, target, data as Parameters<typeof entities.Journey.serialize>[1]);
+      target === original?.url && original.body !== undefined
+        ? Promise.resolve(original.body)
+        : kind === "Place"
+          ? serializeRecord(kind, target, data as PlaceData)
+          : kind === "Visit"
+            ? serializeRecord(kind, target, data as Parameters<typeof entities.Visit.serialize>[1])
+            : serializeRecord(
+                kind,
+                target,
+                data as Parameters<typeof entities.Journey.serialize>[1],
+              );
     const body = boundedRecord(await serialize(url));
     signal?.throwIfAborted();
     try {
@@ -882,12 +899,14 @@ export function createPlacesRepository(
   const saveVisit = (record: RecordValue<VisitData>, patch: VisitPatch) =>
     saveRecord("Visit", record, patch as Partial<VisitData>);
   /** Create one record under a new name, then read back what the server stored. */
-  async function addRecord<K extends "Place" | "Visit">(
+  async function addRecord<K extends RecordKind>(
     kind: K,
     parent: () => Promise<string>,
     data: RecordData[K],
+    original?: { url: string; body?: string | undefined },
   ): Promise<RecordValue<RecordData[K]>> {
-    const url = await createRecord(await parent(), `added:${crypto.randomUUID()}`, kind, data);
+    const id = `added:${crypto.randomUUID()}`;
+    const url = await createRecord(await parent(), id, kind, data, undefined, original);
     const stored = await resource(url, requireOwnerOnly);
     const parsed = entities[kind].parse(url, stored.dataset) as RecordData[K] | undefined;
     if (!parsed) throw new Error(`Cannot read the saved ${kind.toLowerCase()}`);
@@ -917,8 +936,10 @@ export function createPlacesRepository(
   }
   /** Delete one record, only while it is the version the caller saw. */
   async function remove<K extends RecordKind>(kind: K, record: RecordValue<RecordData[K]>) {
-    await requireCurrent(kind, record);
+    const { dataset } = await requireCurrent(kind, record);
+    const body = await entities[kind].storeToTurtle(dataset);
     await storage.delete(record.url, { ifMatch: version(record.etag) });
+    return { kind, url: record.url, data: record.data, body } as DeletedRecord;
   }
   const removeVisit = (record: RecordValue<VisitData>) => remove("Visit", record);
   const removeJourney = (record: RecordValue<JourneyData>) => remove("Journey", record);
@@ -929,18 +950,40 @@ export function createPlacesRepository(
   async function removePlace(
     record: RecordValue<PlaceData>,
     visits: readonly RecordValue<VisitData>[],
-    removed: (url: string) => void = () => {},
+    removed: (record: DeletedRecord) => void = () => {},
   ) {
     const subject = entities.Place.subject(record.url);
     if (visits.some((visit) => visit.data.place !== subject))
       throw new Error("A visit belongs to another place");
     await requireCurrent("Place", record);
-    for (const visit of visits) {
-      await remove("Visit", visit);
-      removed(visit.url);
+    for (const visit of visits) removed(await remove("Visit", visit));
+    removed(await remove("Place", record));
+  }
+  /**
+   * Put deleted records back, places first. Each keeps its address and everything that was in
+   * its document. On a server that chooses another address, visits follow their place to it.
+   */
+  async function restore(
+    deleted: readonly DeletedRecord[],
+    restored: (record: RestoredRecord) => void = () => {},
+  ) {
+    beginAdding();
+    const moved = new Map<string, string>();
+    const places = deleted.filter(({ kind }) => kind === "Place");
+    for (const item of [...places, ...deleted.filter(({ kind }) => kind !== "Place")]) {
+      const { kind, url } = item;
+      requireOwn(kind, url);
+      const place = kind === "Visit" ? moved.get(item.data.place) : undefined;
+      const record = await addRecord(
+        kind,
+        async () => new URL(".", url).href,
+        place ? { ...item.data, place } : item.data,
+        { url, body: place ? undefined : item.body },
+      );
+      if (kind === "Place" && record.url !== url)
+        moved.set(entities.Place.subject(url), entities.Place.subject(record.url));
+      restored({ kind, record } as RestoredRecord);
     }
-    await remove("Place", record);
-    removed(record.url);
   }
   return {
     base,
@@ -954,6 +997,7 @@ export function createPlacesRepository(
     removePlace,
     removeVisit,
     removeJourney,
+    restore,
   };
 }
 export type PlacesRepository = ReturnType<typeof createPlacesRepository>;

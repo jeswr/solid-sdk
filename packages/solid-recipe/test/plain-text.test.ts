@@ -1,6 +1,12 @@
 // AUTHORED-BY Claude Opus 5.6
 import { describe, expect, it } from "vitest";
-import { fromSchemaOrgJsonLd, importRecipe, recipeFromText } from "../src/index.js";
+import {
+  findTimers,
+  fromSchemaOrgJsonLd,
+  importRecipe,
+  recipeFromText,
+  shoppingList,
+} from "../src/index.js";
 import { decodeEntities, htmlToText } from "../src/plain-text.js";
 
 describe("plain text recipes", () => {
@@ -92,9 +98,43 @@ describe("page source", () => {
     expect(htmlToText("ok<nav>never closed")).toBe("ok");
     expect(htmlToText("ok<!-- never closed")).toBe("ok");
     expect(htmlToText("ok<nav>a < b")).toBe("ok");
+    expect(htmlToText("ok<script>if (a < b) go()</script >on<nav></navy></nav")).toBe("okon");
+    // A comparison or a tag name inside a script used to hide the end of the script.
+    expect(htmlToText("<script>x = '<a'</script><p>1 < 2")).toBe("1 < 2");
     expect(decodeEntities("&frac12; &#189; &#xBD; &unknown; &#0; caf&eacute;")).toBe(
       "½ ½ ½ &unknown;   café",
     );
+  });
+  // Each of these took seconds to minutes at this size: the work grew with the square of it.
+  it.each([
+    ["lone < before one >", () => htmlToText(`${"< ".repeat(2_400_000)}>`)],
+    ["unfinished tags", () => htmlToText("<a".repeat(2_400_000))],
+    ["unfinished ends of a menu", () => htmlToText(`<nav>${"</nav".repeat(900_000)}`)],
+    [
+      "many headings above and below a long list",
+      () =>
+        expect(() =>
+          recipeFromText(
+            `Soup\nIngredients\n${"1 egg\n".repeat(1900)}${"Ingredients\n".repeat(3000)}`,
+          ),
+        ).toThrow("Too many recipe lines"),
+    ],
+    [
+      "a very long line of times",
+      () => findTimers(Array.from({ length: 40_000 }, (_, i) => `${i + 5} sec`).join(" ")),
+    ],
+    [
+      "a yield that is all digits",
+      () => fromSchemaOrgJsonLd({ "@type": "Recipe", name: "x", recipeYield: "1".repeat(300_000) }),
+    ],
+    [
+      "an ingredient that is all brackets",
+      () => shoppingList([{ from: "x", line: "(".repeat(300_000) }]),
+    ],
+  ])("reads a hostile page in a moment: %s", (_, work) => {
+    const start = performance.now();
+    work();
+    expect(performance.now() - start).toBeLessThan(2500);
   });
   it("falls back to the words on a page without structured data", () => {
     expect(

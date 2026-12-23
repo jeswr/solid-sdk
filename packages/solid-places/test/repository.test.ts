@@ -16,12 +16,14 @@ import {
 import { type StorageClient, StorageError } from "@jeswr/storage-client";
 import { createMemoryStorage } from "@jeswr/storage-client/memory";
 import { describe, expect, it, vi } from "vitest";
-import { entities, type PlaceData } from "../src/model.js";
+import { entities, type PlaceData, type PlacesSnapshot } from "../src/model.js";
 import {
   createPlacesRepository,
+  type DeletedRecord,
   importId,
   openPlacesRepository,
   PlacesPrivacyError,
+  type RestoredRecord,
   sameImportedRecord,
 } from "../src/repository.js";
 import { parseGoogleTimeline } from "../src/timeline.js";
@@ -1195,6 +1197,21 @@ describe("documents name the server-assigned location (C18)", () => {
     expect(snapshot.places[0]?.url).toContain("/assigned-");
     expect(snapshot.visits[0]?.data.place).toBe(entities.Place.subject(snapshot.places[0]!.url));
   });
+  it("brings visits along when a restored place gets another address", async () => {
+    const f = await renamed();
+    await f.repo.importTimeline(input);
+    const before = await f.repo.load();
+    const deleted: DeletedRecord[] = [];
+    await f.repo.removePlace(before.places[0]!, before.visits, (record) => deleted.push(record));
+    await f.repo.restore(deleted);
+    const after = await f.repo.load();
+    expect(after.skipped).toBe(0);
+    expect(after.places[0]!.url).not.toBe(before.places[0]!.url);
+    expect(after.places[0]!.data).toEqual(before.places[0]!.data);
+    expect(after.visits.map(({ data }) => data.place)).toEqual([
+      entities.Place.subject(after.places[0]!.url),
+    ]);
+  });
   it("finds the version with a HEAD when the create response has none", async () => {
     const f = await renamed();
     const create = vi.mocked(f.storage.create).getMockImplementation()!;
@@ -1936,11 +1953,52 @@ describe("adding, correcting and deleting by hand", () => {
       f.repo.removePlace(now.places.find((item) => item.url === twin.url)!, now.visits),
     ).rejects.toThrow("another place");
     const removed: string[] = [];
-    await f.repo.removePlace(target, now.visits, (url) => removed.push(url));
+    await f.repo.removePlace(target, now.visits, ({ url }) => removed.push(url));
     expect(removed).toEqual([logged.url, place.url]);
     expect(await f.repo.load()).toMatchObject({ places: [{ url: twin.url }], visits: [] });
     await f.repo.removePlace(twin, []);
     expect((await f.repo.load()).places).toEqual([]);
+  });
+  // An undo that wrote the known fields again would lose what other apps had added.
+  it("puts deleted records back as they were, at the same addresses", async () => {
+    const f = await fixture();
+    await f.repo.initialize();
+    await f.repo.importTimeline(input);
+    const start = await f.repo.load();
+    const [place] = start.places;
+    const visits = start.visits.filter(
+      ({ data }) => data.place === entities.Place.subject(place!.url),
+    );
+    const note = `<${place!.url}#note> <https://other.example/says> "Keep me" .`;
+    const file = await f.memory.read(place!.url);
+    await f.memory.write(place!.url, `${await file.text()}\n${note}`, {
+      ifMatch: file.etag!,
+      contentType: "text/turtle",
+    });
+    const before = await f.repo.load();
+    const deleted: DeletedRecord[] = [];
+    await f.repo.removePlace(
+      before.places.find(({ url }) => url === place!.url)!,
+      before.visits.filter(({ url }) => visits.some((visit) => visit.url === url)),
+      (record) => deleted.push(record),
+    );
+    deleted.push(await f.repo.removeJourney(before.journeys[0]!));
+    expect(await f.repo.load()).toMatchObject({ visits: [], journeys: [] });
+    const restored: RestoredRecord[] = [];
+    await f.repo.restore(deleted, (record) => restored.push(record));
+    expect(restored.map(({ kind }) => kind)).toEqual(["Place", "Visit", "Journey"]);
+    const plain = ({ places, visits: all, journeys }: PlacesSnapshot) =>
+      [...places, ...all, ...journeys].map(({ url, data }) => ({ url, data }));
+    const after = await f.repo.load();
+    expect(plain(after)).toEqual(plain(before));
+    expect(after.places).toContainEqual(restored[0]!.record);
+    expect(await (await f.memory.read(place!.url)).text()).toContain("Keep me");
+    // Doing it twice adds nothing twice.
+    await f.repo.restore(deleted);
+    expect(plain(await f.repo.load())).toEqual(plain(before));
+    await expect(f.repo.restore([{ ...deleted[0]!, url: `${root}profile/card` }])).rejects.toThrow(
+      "outside this collection",
+    );
   });
   it("deletes a journey and a visit only as the version that was seen", async () => {
     const f = await fixture();

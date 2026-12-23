@@ -75,7 +75,7 @@ Import keys are hashed with Web Crypto SHA-256 before becoming file names. Write
 
 ### Adding and deleting by hand
 
-`addPlace(data)` and `addVisit(placeUrl, data)` create a record under a new random name through the same checks as an import, and return it as stored. `savePlace` and `saveVisit` apply a field delta; a field given as `undefined` is cleared. `removeVisit`, `removeJourney` and `removePlace(place, visits)` re-read the record, require it to be owner-only and unchanged, and delete with `If-Match`. `removePlace` deletes the given visits first, so an interruption never leaves a visit to a missing place. Importing the same export again brings deleted records back.
+`addPlace(data)` and `addVisit(placeUrl, data)` create a record under a new random name through the same checks as an import, and return it as stored. `savePlace` and `saveVisit` apply a field delta; a field given as `undefined` is cleared. `removeVisit`, `removeJourney` and `removePlace(place, visits)` re-read the record, require it to be owner-only and unchanged, and delete with `If-Match`. `removePlace` deletes the given visits first, so an interruption never leaves a visit to a missing place. Each deletion hands back a `DeletedRecord`, and `restore(records)` puts them back under the same names with everything their documents held, including other apps' statements. Importing the same export again brings deleted records back.
 
 No map tiles or remote location lookup is part of this package. `mapLinks` only constructs URLs. The app draws its own map and loads OpenStreetMap images only after the person allows it, explaining what OpenStreetMap receives.
 

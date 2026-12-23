@@ -60,11 +60,12 @@ export interface RecipeStore {
   /** Settles, never rejects, once `registrationError` is final. */
   registration?: Promise<void>;
   list(): Promise<RecipeListing>;
-  create(data: RecipeData, name?: string): Promise<RecipeRecord>;
+  /** `original` puts a deleted recipe back as it was, if the pod gives it its old address. */
+  create(data: RecipeData, name?: string, original?: DeletedRecipe): Promise<RecipeRecord>;
   update(record: RecipeRecord, data: RecipeData): Promise<RecipeRecord>;
   savePlan(data: MealPlanData, previous?: PlanRecord): Promise<PlanRecord>;
   /** Delete the version that was read. A recipe that is already gone counts as deleted. */
-  remove(record: RecipeRecord): Promise<void>;
+  remove(record: RecipeRecord): Promise<DeletedRecipe | undefined>;
   /** Whether a recipe's picture is in this pod, so that showing it contacts nobody else. */
   ownsPicture(url: string): boolean;
   /** Store a picture privately beside the recipes and return its address. */
@@ -72,6 +73,12 @@ export interface RecipeStore {
   readPicture(url: string): Promise<Blob>;
   /** Delete a picture that this store added. Any other address is left alone. */
   removePicture(url: string): Promise<void>;
+}
+
+/** A deleted recipe's document, which can hold more than this package understands. */
+export interface DeletedRecipe {
+  url: string;
+  body: string;
 }
 
 export class RecipePrivacyError extends Error {
@@ -385,7 +392,7 @@ export function recipeStore(
         knownRecipes = new Set(recipes.map((recipe) => recipeSubject(recipe.url)));
       return { recipes, plans, skipped };
     },
-    async create(data, name) {
+    async create(data, name, original) {
       validateRecipe(data);
       const key = JSON.stringify([
         name,
@@ -423,7 +430,9 @@ export function recipeStore(
       const ifMatch = validator(current.etag);
       if (reservation.etag !== null && reservation.etag !== ifMatch) throw stale(url);
       reservation.etag = ifMatch;
-      const body = boundedDocument(await serializeRecipe(url, data));
+      const body = boundedDocument(
+        original?.url === url ? original.body : await serializeRecipe(url, data),
+      );
       const parsed = await parseRecipe(url, body);
       if (!parsed) throw new Error("Couldn't prepare the recipe");
       reservation.attemptedBody = body;
@@ -458,14 +467,19 @@ export function recipeStore(
     },
     async remove({ url, etag }) {
       const ifMatch = validator(etag);
+      let deleted: DeletedRecipe | undefined;
       try {
         await checkResource(storage, url, [container]);
+        const current = await read(url);
         await storage.delete(url, { ifMatch });
+        if (current.etag === ifMatch && /^text\/turtle\b/i.test(current.contentType))
+          deleted = { url, body: current.body };
       } catch (error) {
         if (!missing(error)) throw error;
       }
       recipeVersion++;
       knownRecipes.delete(recipeSubject(url));
+      return deleted;
     },
     ownsPicture: (url) => URL.canParse(url) && storage.isWithinStorage(url),
     async addPicture(picture) {

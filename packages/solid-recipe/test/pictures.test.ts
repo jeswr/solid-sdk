@@ -46,11 +46,36 @@ describe.each(["solid", "lws"] as const)("pictures on %s", (protocol) => {
     await expect(store.remove(first)).rejects.toMatchObject({ code: "precondition-failed" });
     await store.remove(second);
     expect((await store.list()).recipes).toEqual([]);
-    await store.remove(second);
+    expect(await store.remove(second)).toBeUndefined();
     await expect(
       store.savePlan({ name: "2026-11-09", monday: recipeSubject(first.url) }),
     ).rejects.toThrow();
   });
+});
+
+// Undoing a deletion must not lose what other apps wrote into the recipe's document.
+it("puts a deleted recipe back at its address, with everything it held", async () => {
+  const { store, storage } = await setup();
+  const { url } = await store.create(recipe);
+  const file = await storage.read(url);
+  const note = `<${url}#note> <https://other.example/says> "Keep me" .`;
+  await storage.write(url, `${await file.text()}\n${note}`, {
+    ifMatch: file.etag as string,
+    contentType: "text/turtle",
+  });
+  const [record] = (await store.list()).recipes;
+  if (!record) throw new Error("No recipe");
+  const deleted = await store.remove(record);
+  expect(deleted).toMatchObject({ url, body: expect.stringContaining("Keep me") });
+  const name = decodeURIComponent(new URL(url).pathname.split("/").pop() as string);
+  const restored = await store.create(record.data, name, deleted);
+  expect(restored).toMatchObject({ url, data: record.data });
+  expect((await store.list()).recipes).toEqual([restored]);
+  expect(await (await storage.read(url)).text()).toContain("Keep me");
+  // Another address needs a document about that address.
+  const moved = await store.create(record.data, "elsewhere", deleted);
+  expect(moved.url).not.toBe(url);
+  expect((await store.list()).recipes).toHaveLength(2);
 });
 
 it("leaves pictures and files that it did not add", async () => {

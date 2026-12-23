@@ -101,7 +101,10 @@ interface Amount {
   low: number;
   word?: string | undefined;
 }
-function read(line: string): { name: string; amounts: Amount[]; size?: string | undefined } {
+/** Longer than any ingredient. What follows is a pasted page, which the patterns here are slow on. */
+const LONGEST = 500;
+function read(whole: string): { name: string; amounts: Amount[]; size?: string | undefined } {
+  const line = whole.slice(0, LONGEST);
   const measured = readMeasures(line);
   if (!measured) return { name: shoppingName(line), amounts: [] };
   // "2 x 400g tins chopped tomatoes": two of a given size.

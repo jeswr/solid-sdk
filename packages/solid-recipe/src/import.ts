@@ -108,7 +108,8 @@ function duration(value: unknown): string | undefined {
 /** Sites often give both "4" and "4 servings": keep the one that says what there are four of. */
 function yields(value: unknown): string | undefined {
   const found = strings(value);
-  return found.find((entry) => /\d.*\p{L}/u.test(entry)) ?? (found.join(", ") || undefined);
+  const named = (entry: string) => /\p{L}/u.test(entry.slice(entry.search(/\d|$/)));
+  return found.find(named) ?? (found.join(", ") || undefined);
 }
 /** `base` is the page's own address, for relative pictures and a missing source link. */
 export function fromSchemaOrgJsonLd(json: unknown, base?: string): RecipeData {

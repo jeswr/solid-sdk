@@ -68,9 +68,11 @@ export function findTimers(text: string): StepTimer[] {
     .replace(/(\d)\s½/g, "$1½")
     .replace(/½ an? /g, "½ ");
   const found: (StepTimer & { at: number })[] = [];
+  const known = new Set<string>();
   const add = (at: number, low: number, high?: number) => {
     if (!(low >= 5) || low > 86_400) return;
-    const before = step.slice(0, at);
+    // Far enough back for any sentence, without reading a whole pasted page for every time in it.
+    const before = step.slice(Math.max(0, at - 400), at);
     const sentence = before.slice(
       Math.max(...[".", "!", "?"].map((end) => before.lastIndexOf(`${end} `))) + 1,
     );
@@ -85,7 +87,9 @@ export function findTimers(text: string): StepTimer[] {
       : second.replace(/^\d+ /, "") === unit
         ? `${first.replace(/ .*/, "")} to ${second}`
         : `${first} to ${second}`;
-    if (found.some((timer) => timer.duration === duration && timer.action === verb(action))) return;
+    const wait = `${action} ${duration}`;
+    if (known.has(wait)) return;
+    known.add(wait);
     found.push({ at, seconds: Math.round(low), duration, action: verb(action) });
   };
   for (const match of step.matchAll(TIME)) {

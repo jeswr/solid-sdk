@@ -145,7 +145,8 @@ These helpers are pure text functions. Nothing they work out is stored.
 be owner-only before any of the picture is written. `store.readPicture(url)` and
 `store.removePicture(url)` accept only addresses for which `store.ownsPicture(url)` is true.
 Several recipes may share a picture, so the caller removes one once nothing uses it.
-`store.remove(record)` deletes a recipe conditionally and leaves its picture and any meal plans
+`store.remove(record)` deletes a recipe conditionally, and returns its document so that
+`store.create(data, name, deleted)` can put it back as it was. It leaves the picture and any meal plans
 to the caller. Pins: `test/pictures.test.ts`.
 
 ## Pod store

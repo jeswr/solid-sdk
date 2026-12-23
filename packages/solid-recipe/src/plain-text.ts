@@ -80,36 +80,40 @@ const INLINE = new Set([
   "font",
   "label",
 ]);
-/** The readable text of a page, one block per line. A single pass, whatever the markup. */
+/**
+ * The readable text of a page, one block per line. Every search starts where the last one ended
+ * or ends the work, so a hostile page takes no longer than any other of its size.
+ */
 export function htmlToText(html: string): string {
   let text = "";
-  let skipping = "";
   for (let at = 0; at < html.length; ) {
     const open = html.indexOf("<", at);
     if (open < 0) {
-      if (!skipping) text += html.slice(at);
+      text += html.slice(at);
       break;
     }
-    if (!skipping) text += html.slice(at, open);
-    const comment = html.startsWith("<!--", open);
+    text += html.slice(at, open);
+    const start = html.slice(open, open + 40);
+    if (!/^<[a-z!?/]/i.test(start)) {
+      // A lone "<" in prose. Looking for its ">" would read the whole page again for each one.
+      text += "<";
+      at = open + 1;
+      continue;
+    }
+    const comment = start.startsWith("<!--");
     const close = html.indexOf(comment ? "-->" : ">", open);
     if (close < 0) break;
     at = close + (comment ? 3 : 1);
-    if (comment) continue;
-    const tag = /^<(\/?)([a-z][\w-]*)/i.exec(html.slice(open, open + 40));
-    if (!tag) {
-      if (!skipping && !/^<[!?/]/.test(html.slice(open, open + 2))) {
-        // A lone "<" in prose.
-        text += "<";
-        at = open + 1;
-      }
-      continue;
-    }
+    const tag = /^<(\/?)([a-z][\w-]*)/i.exec(start);
+    if (!tag) continue;
     const name = (tag[2] as string).toLowerCase();
-    if (skipping) {
-      if (tag[1] && name === skipping) skipping = "";
-    } else if (SKIPPED.has(name) && !tag[1]) skipping = name;
-    else if (!INLINE.has(name)) text += "\n";
+    if (SKIPPED.has(name) && !tag[1]) {
+      const end = new RegExp(`</${name}(?![\\w-])`, "gi");
+      end.lastIndex = at;
+      const last = end.test(html) ? html.indexOf(">", end.lastIndex) : -1;
+      if (last < 0) break;
+      at = last + 1;
+    } else if (!INLINE.has(name)) text += "\n";
   }
   return decodeEntities(text)
     .split("\n")
@@ -159,8 +163,11 @@ export function recipeFromText(source: string): RecipeData {
       .filter((line) => readMeasures(strip(line))).length;
   };
   let start = -1;
-  for (const index of heads)
-    if (start < 0 || amountsBelow(index) > amountsBelow(start)) start = index;
+  let most = -1;
+  for (const index of heads) {
+    const amounts = amountsBelow(index);
+    if (amounts > most) [start, most] = [index, amounts];
+  }
   let from = start + 1;
   if (start < 0) {
     start = lines.findIndex(
@@ -213,7 +220,7 @@ export function recipeFromText(source: string): RecipeData {
     const text = line.replace(pattern, "") || (top[++index] ?? "");
     if (key === "recipeYield" || key === "author") data[key] = text;
     else {
-      const seconds = findTimers(text)[0]?.seconds;
+      const seconds = findTimers(text.slice(0, 200))[0]?.seconds;
       if (seconds) data[key] = durationFromMinutes(seconds / 60);
     }
   }
