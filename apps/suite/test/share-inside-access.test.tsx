@@ -23,6 +23,7 @@ import { createDemoPod } from "../src/lib/demo-pod/pod";
 import { buildDemoSeed, DEMO_ROOT, DEMO_WEBID } from "../src/lib/demo-pod/seed";
 import { ShareDialog, type ShareDialogProps } from "../src/shell/share";
 import { clearInside, insideNotice } from "../src/shell/share/inside-access";
+import { ShareError, type SharingAdapter } from "../src/shell/share/types";
 import { VerifiedWacSharingAdapter } from "../src/shell/share/verified-wac-adapter";
 import { wacShareCapabilities } from "../src/shell/share/wac-adapter";
 
@@ -116,7 +117,7 @@ it("removing a person from a folder removes the access items inside took from it
   expect(await agents(file)).toEqual([DEMO_WEBID, CAROL].sort());
   // Undo gives the folder back; the item's own sharing is the owner's to give again.
   fireEvent.click(screen.getByRole("button", { name: "Undo" }));
-  expect(await screen.findByText(/has access to this folder again/)).toBeTruthy();
+  expect(await screen.findByText(/has access again\./)).toBeTruthy();
   expect(await agents(folder)).toContain(BOB);
   expect(await agents(file)).not.toContain(BOB);
 });
@@ -156,6 +157,8 @@ it("removing a group from a folder removes the access items inside took from it"
   open({ adapter: new DriveSharingAdapter(session), groupSession: session });
   const remove = await screen.findByRole("button", { name: "Remove group access" });
   await waitFor(() => expect((remove as HTMLButtonElement).disabled).toBe(false));
+  // What follows the removal fails: the group is off the folder all the same.
+  vi.spyOn(GroupDirectory.prototype, "retract").mockRejectedValueOnce(new Error("offline"));
   fireEvent.click(remove);
   expect(
     await screen.findByText("Access for Book club was also removed from 1 item inside."),
@@ -233,6 +236,115 @@ it("says when items inside couldn't be checked, also after the dialog has closed
   view.rerender(<Toaster />);
   fail(new Error("offline"));
   expect(await screen.findByText(/Items inside couldn't be checked/)).toBeTruthy();
+});
+
+it("looks through the folder an adapter names when the item isn't one itself", async () => {
+  const url = "https://pod.example/alice/tasks/home.ttl";
+  let people = [
+    { webId: DEMO_WEBID, role: "owner" as const },
+    { webId: BOB, role: "viewer" as const },
+  ];
+  const clear = vi.fn(async () => ({ changed: [file], remaining: [], unchecked: [] }));
+  const adapter: SharingAdapter = {
+    contents: "https://pod.example/alice/tasks/home/",
+    load: async () => ({ people, general: { mode: "restricted" }, canManage: true }),
+    setPerson: async () => {
+      people = people.slice(0, 1);
+    },
+    setGeneral: async () => {},
+    clearInside: clear,
+  };
+  open({ adapter, url });
+  await removePerson(BOB);
+  await screen.findByText(`Access for ${BOB} was also removed from 1 item inside.`);
+  expect(clear).toHaveBeenCalledWith(
+    adapter.contents,
+    { type: "webid", id: BOB },
+    expect.anything(),
+  );
+});
+
+/** Drive sharing whose reads and writes can be made to fail. */
+class Flaky extends DriveSharingAdapter {
+  offline = false;
+  refuse = false;
+  override load(...args: Parameters<DriveSharingAdapter["load"]>) {
+    return this.offline ? Promise.reject(new Error("offline")) : super.load(...args);
+  }
+  override async setPerson(...args: Parameters<DriveSharingAdapter["setPerson"]>) {
+    if (this.refuse) throw new ShareError("network");
+    await super.setPerson(...args);
+  }
+}
+
+it("follows on items inside when the sharing can't be loaded after a removal", async () => {
+  const { session, share, agents } = await setup();
+  await share(folder, BOB, "viewer");
+  await share(file, CAROL, "viewer");
+  class Dropping extends Flaky {
+    override async setPerson(...args: Parameters<DriveSharingAdapter["setPerson"]>) {
+      await super.setPerson(...args);
+      this.offline = true;
+    }
+  }
+  open({ adapter: new Dropping(session) });
+  await removePerson(BOB);
+  expect(
+    await screen.findByText(`Access for ${BOB} was also removed from 1 item inside.`),
+  ).toBeTruthy();
+  expect(await agents(file)).not.toContain(BOB);
+});
+
+it("follows on items inside when a removal was saved but its answer was lost", async () => {
+  const { session, share, agents } = await setup();
+  await share(folder, BOB, "viewer");
+  await share(file, CAROL, "viewer");
+  class Lost extends Flaky {
+    override async setPerson(...args: Parameters<DriveSharingAdapter["setPerson"]>) {
+      await super.setPerson(...args);
+      throw new ShareError("network");
+    }
+  }
+  open({ adapter: new Lost(session) });
+  await removePerson(BOB);
+  expect(
+    await screen.findByText(`Access for ${BOB} was also removed from 1 item inside.`),
+  ).toBeTruthy();
+  expect(await agents(file)).not.toContain(BOB);
+});
+
+it("says when it isn't known whether a removal was saved, and checks when asked", async () => {
+  const { session, share, agents } = await setup();
+  await share(folder, BOB, "viewer");
+  await share(file, CAROL, "viewer");
+  const adapter = new Flaky(session);
+  open({ adapter });
+  await screen.findByRole("listitem", { name: BOB });
+  adapter.offline = true;
+  adapter.refuse = true;
+  await removePerson(BOB);
+  expect(await screen.findByText(/Items inside couldn't be checked/)).toBeTruthy();
+  // The removal went through after all.
+  await share(folder, BOB, null);
+  fireEvent.click(screen.getByRole("button", { name: "Check again" }));
+  expect(
+    await screen.findByText(`Access for ${BOB} was also removed from 1 item inside.`),
+  ).toBeTruthy();
+  expect(await agents(file)).not.toContain(BOB);
+});
+
+it("keeps saying what is left inside when giving the access back fails", async () => {
+  const { session, share } = await setup();
+  await share(direct, BOB, "viewer");
+  await share(folder, BOB, "viewer");
+  const adapter = new Flaky(session);
+  open({ adapter });
+  await removePerson(BOB);
+  await screen.findByText(/still has access to 1 item inside/);
+  adapter.refuse = true;
+  fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+  expect(await screen.findByText("Can't reach your storage. Try again.")).toBeTruthy();
+  expect(screen.getByText(/still has access to 1 item inside/)).toBeTruthy();
 });
 
 it("words what is left", () => {
