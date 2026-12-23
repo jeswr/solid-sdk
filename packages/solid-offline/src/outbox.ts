@@ -968,6 +968,15 @@ function childUrl(container: string, name: string): string {
 }
 
 /**
+ * The Web Lock held while a change is stored in the outbox database `dbName`. Sending holds the
+ * lock named `dbName` itself. Hold both, in that order, to delete an emptied database: with only
+ * the sending lock, a change stored meanwhile would be deleted with it.
+ */
+export function outboxStoreLock(dbName: string): string {
+  return `${dbName}:store`;
+}
+
+/**
  * A separate DB from read metadata: logout may purge the cache, never unsent writes.
  * `namespace` gives an application its own queue (database, channel and replay lock) for the
  * same WebID, so its replay never sees, sends or changes another queue's records.
@@ -1197,12 +1206,21 @@ export function createOutbox(options: {
     return storage;
   }
 
-  /** Local work: hydrated and current, without waiting for any sender. */
+  /**
+   * Local work: hydrated and current, without waiting for any sender. Its own Web Lock is held for
+   * this device's storage only, never for a request, so whoever deletes an emptied queue's
+   * database can take it to be sure that no change is being stored there.
+   */
   async function local<T>(task: () => Promise<T>): Promise<T> {
     await ready;
     if (closed) throw new Error('[solid-offline] outbox is closed');
-    await refresh();
-    return task();
+    const run = async () => {
+      await refresh();
+      return task();
+    };
+    return typeof navigator !== 'undefined' && navigator.locks
+      ? navigator.locks.request(outboxStoreLock(dbName), run)
+      : run();
   }
 
   let timer: ReturnType<typeof setTimeout> | undefined;

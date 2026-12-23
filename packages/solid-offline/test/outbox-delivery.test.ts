@@ -8,6 +8,7 @@ import {
   createOutbox,
   discardQuarantined,
   type Outbox,
+  outboxStoreLock,
   quarantinedRecords,
   withOutbox,
 } from '../src/outbox.js';
@@ -436,9 +437,13 @@ describe('order and single delivery', () => {
     vi.stubGlobal('navigator', { onLine: true, locks: { request } });
     const outbox = box();
     await save(outbox, 'one');
-    expect(request).not.toHaveBeenCalled();
+    const sending = `solid-offline-outbox:${encodeURIComponent(outbox.webId)}`;
+    const names = () => request.mock.calls.map(([name]) => name);
+    // Storing has a lock of its own, so that nobody deletes the database underneath it.
+    expect(new Set(names())).toEqual(new Set([outboxStoreLock(sending)]));
+    request.mockClear();
     await outbox.replay(storage().client);
-    expect(request).toHaveBeenCalledTimes(1);
+    expect(names()).toEqual([sending]);
   });
 
   it('sends a change made to the same resource during a send after it, in the same pass', async () => {

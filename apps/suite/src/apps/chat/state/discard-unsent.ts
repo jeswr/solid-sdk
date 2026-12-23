@@ -1,5 +1,5 @@
 // AUTHORED-BY Claude Opus 5.5
-import { createOutbox, type OutboxItem } from "@jeswr/suite-sdk/offline";
+import { createOutbox, type OutboxItem, outboxStoreLock } from "@jeswr/suite-sdk/offline";
 import { ChatLocalState } from "./local-state";
 import {
   CHAT_MESSAGE_TAG,
@@ -60,21 +60,23 @@ async function emptyDatabase(factory: IDBFactory, name: string): Promise<boolean
 
 /**
  * Delete a queue's database once it holds nothing, so the device no longer records that the
- * WebID used Chat (review r8 L2). It runs under the queue's own Web Lock, the one every
- * solid-offline write to it takes, so a message queued in another tab meanwhile is never
- * deleted with it; without Web Locks that cannot be ruled out, and the empty database stays.
+ * WebID used Chat (review r8 L2). It runs under both of the queue's Web Locks, the one that sending
+ * takes and the one that storing a change takes, so a message queued meanwhile, here or in another
+ * tab, is never deleted with it; without Web Locks that cannot be ruled out, and the empty database stays.
  * solid-offline holds no connection between transactions, so nothing blocks the deletion.
  */
 async function deleteIfEmpty(factory: IDBFactory, name: string): Promise<void> {
   const locks = webLocks();
   if (!locks) return;
-  await locks.request(name, async () => {
-    if (!(await emptyDatabase(factory, name))) return;
-    await new Promise<void>((resolve) => {
-      const request = factory.deleteDatabase(name);
-      request.onsuccess = request.onerror = request.onblocked = () => resolve();
-    });
-  });
+  await locks.request(name, () =>
+    locks.request(outboxStoreLock(name), async () => {
+      if (!(await emptyDatabase(factory, name))) return;
+      await new Promise<void>((resolve) => {
+        const request = factory.deleteDatabase(name);
+        request.onsuccess = request.onerror = request.onblocked = () => resolve();
+      });
+    }),
+  );
 }
 
 /** The live proxy made for each factory, so that each factory has only one (review r11 L5). */
@@ -85,7 +87,7 @@ const liveFactories = new WeakMap<IDBFactory, IDBFactory>();
  * queue again when another tab announces a change, outside the queue's Web Lock and with an
  * upgrade handler, so after a Discard deleted an emptied queue, that read would create its
  * database again, empty. Every open that creates a queue's database is therefore followed by
- * `deleteIfEmpty` under the queue's lock: a write that created it holds the lock and leaves its
+ * `deleteIfEmpty` under the queue's locks: a write that created it holds one and leaves its
  * record behind, so that database stays; a read leaves nothing to keep. Other databases, and
  * every other member of the factory, are passed through. Undefined without IndexedDB.
  *

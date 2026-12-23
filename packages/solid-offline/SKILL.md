@@ -248,6 +248,8 @@ separate IndexedDB queue; `localBody(conflictId)` (or item ID) asynchronously re
   `(0, size)` and successful `(size, size)`; streaming progress is deferred.
 - Only sending and conflict resolution take the queue lock. Never make `enqueue` or `discard` wait
   for it: a hung request would then keep a person's change from being stored.
+- To delete an emptied queue's database, hold the queue lock and then `outboxStoreLock(name)`, and
+  look inside again under both. The queue lock alone does not keep `enqueue` out.
 - An unanswered send is ambiguous. Its repeat may meet its own effect as a 412, so the outbox
   compares the stored bytes and media type before recording a conflict, for unguarded items only;
   delegates check their own outcome. Never resend an unguarded create whose name the server picks

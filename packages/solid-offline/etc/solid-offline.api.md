@@ -13,7 +13,7 @@
 - `.` (`dist/index.d.ts`): `ANONYMOUS_SCOPE`, `AppShellConfig`, `CACHE_PREFIX`, `CACHE_PROVENANCE_HEADER`, `CacheMetadata`, `CacheStorageLike`, `DB_PREFIX`, `DEFAULT_CACHE_NAME`, `DEFAULT_DB_NAME`, `DEFAULT_WARM_BUDGET`, `InvalidateDeps`, `InvalidateOutcome`, `NotificationActivityType`, `NotificationFrame`, `NotificationsClientConfig`, `OfflineClient`, `OfflineClientConfig`, `OfflineEvent`, `OfflineStatusSnapshot`, `OfflineStatusSurface`, `PageCache`, `PageCacheOptions`, `PageToWorkerMessage`, `PurgeDeps`, `PurgeResult`, `ResolvedAppShellConfig`, `ResolvedWarmBudget`, `ResourceFreshness`, `RevalidationEvent`, `ShellCache`, `ShellCacheStorage`, `ShellDeps`, `ShellResult`, `ShellServeSource`, `StatusListener`, `StatusSurfaceOptions`, `SweepResult`, `UpdatedEvent`, `UpdatedListener`, `WarmBudget`, `WarmConfig`, `WarmController`, `WarmDeps`, `WarmResult`, `WarmVisit`, `assetConfigCandidates`, `cacheNameForWebId`, `cacheProvenance`, `cleanupOldShellCaches`, `containerChildren`, `createOfflineClient`, `createPageCache`, `createStatusSurface`, `createWarmController`, `dbNameForWebId`, `deriveSeeds`, `handleNavigation`, `handleNotification`, `handlePrecachedAsset`, `isPrecachedAsset`, `isScopeChange`, `onIdle`, `parseWacAllow`, `precacheAppShell`, `purgeForWebId`, `resolveAppShellConfig`, `resolveAssetShellConfig`, `resolveBudget`, `resolveServingShellConfig`, `resyncSweep`, `sameShellConfig`, `scopeFor`, `scopeHash`, `shellBucketComplete`, `shellCacheName`, `typeIndexTargets`, `userCanRead`, `warm`
 - `./worker` (`dist/worker.d.ts`): _(no named exports)_
 - `./react` (`dist/react.d.ts`): `OfflineStatusSnapshot`, `OfflineStatusSurface`, `ResourceFreshness`, `ResourceState`, `UseOfflineResourceOptions`, `UseOfflineResourceResult`, `UseOfflineStatusResult`, `useOfflineResource`, `useOfflineStatus`
-- `./outbox` (`dist/outbox.d.ts`): `ConflictRecord`, `GuardPolicy`, `GuardedDelivery`, `JsonValue`, `Outbox`, `OutboxGuard`, `OutboxItem`, `OutboxOperation`, `QuarantinedRecord`, `QueueOption`, `QueueingStorageClient`, `QueueingWriteResult`, `ReplayDelegate`, `ReplayOptions`, `createOutbox`, `discardQuarantined`, `quarantinedRecords`, `withOutbox`
+- `./outbox` (`dist/outbox.d.ts`): `ConflictRecord`, `GuardPolicy`, `GuardedDelivery`, `JsonValue`, `Outbox`, `OutboxGuard`, `OutboxItem`, `OutboxOperation`, `QuarantinedRecord`, `QueueOption`, `QueueingStorageClient`, `QueueingWriteResult`, `ReplayDelegate`, `ReplayOptions`, `createOutbox`, `discardQuarantined`, `outboxStoreLock`, `quarantinedRecords`, `withOutbox`
 - `./journal` (`dist/journal.d.ts`): `DurableJournal`, `IntentStorage`, `browserIntentStorage`, `withJournalLock`
 - `./merge` (`dist/merge.d.ts`): `mergeRdf`
 
@@ -1266,6 +1266,12 @@ interface QueueingStorageClient extends StorageClient {
     delete(url: string, opts?: DeleteOptions & QueueOption): Promise<void>;
 }
 /**
+ * The Web Lock held while a change is stored in the outbox database `dbName`. Sending holds the
+ * lock named `dbName` itself. Hold both, in that order, to delete an emptied database: with only
+ * the sending lock, a change stored meanwhile would be deleted with it.
+ */
+declare function outboxStoreLock(dbName: string): string;
+/**
  * A separate DB from read metadata: logout may purge the cache, never unsent writes.
  * `namespace` gives an application its own queue (database, channel and replay lock) for the
  * same WebID, so its replay never sees, sends or changes another queue's records.
@@ -1296,7 +1302,7 @@ declare function discardQuarantined(outbox: Outbox, id: string): Promise<void>;
 /** Opt-in only. Patch/move and every read keep the wrapped client's behavior. */
 declare function withOutbox(client: StorageClient, outbox: Outbox): QueueingStorageClient;
 
-export { type ConflictRecord, type GuardPolicy, type GuardedDelivery, type JsonValue, type Outbox, type OutboxGuard, type OutboxItem, type OutboxOperation, type QuarantinedRecord, type QueueOption, type QueueingStorageClient, type QueueingWriteResult, type ReplayDelegate, type ReplayOptions, createOutbox, discardQuarantined, quarantinedRecords, withOutbox };
+export { type ConflictRecord, type GuardPolicy, type GuardedDelivery, type JsonValue, type Outbox, type OutboxGuard, type OutboxItem, type OutboxOperation, type QuarantinedRecord, type QueueOption, type QueueingStorageClient, type QueueingWriteResult, type ReplayDelegate, type ReplayOptions, createOutbox, discardQuarantined, outboxStoreLock, quarantinedRecords, withOutbox };
 ```
 
 ### `dist/journal.d.ts`

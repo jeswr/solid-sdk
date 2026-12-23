@@ -443,7 +443,9 @@ else throws `TypeError` before storage opens. Omitting it keeps the default queu
 listeners and aborts replay; instantiate/register the next client only for its active session.
 The configured queue's WebID must match `createOfflineClient`'s WebID. `outbox.close()` releases
 its listeners and delegates without purging persisted items. Browser Web Locks serialize sending across tabs
-(not enqueueing), and the browser releases the lock of a closed tab;
+(not enqueueing), and the browser releases the lock of a closed tab. Storing a change takes a second lock,
+`outboxStoreLock(databaseName)`, which is never held during a request; code that deletes an emptied
+queue's database must hold both, the sending lock first;
 without Web Locks, only same-realm instances are serialized. Cross-tab changes refresh snapshots
 and emit `change`/`conflict` events without broadcasting bodies, credentials, URLs or ETags.
 Network failures after a server commits a mutation remain ambiguous; the queue does not promise
