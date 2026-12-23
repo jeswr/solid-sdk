@@ -22,6 +22,11 @@ export interface SharingState extends SharingGrantRestrictions {
   readOnly?: "forbidden" | "offline";
   /** Access is available even while the application's derived member list needs repair. */
   warning?: "members-sync";
+  /**
+   * People whose access to a related resource is less than shown here, for example because it was
+   * taken away elsewhere. Loading never gives it back; `matchAccess` does, on a click.
+   */
+  behind?: { people: readonly string[]; resource: string };
   /** A lost write response is still being reconciled with the resource's folder access. */
   pendingAccess?: boolean;
 }
@@ -47,6 +52,8 @@ export interface SharingAdapter {
     general: SharingState["general"],
     opts?: ShareWriteOptions,
   ): Promise<void>;
+  /** Give the people reported as `behind` the access shown for them. */
+  matchAccess?(url: string, webIds: readonly string[]): Promise<void>;
   notify?(url: string, webIds: string[], message?: string): Promise<void>;
   requestAccess?(
     url: string,

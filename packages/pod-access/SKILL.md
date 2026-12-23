@@ -144,9 +144,10 @@ not establish safe migration. Run its regression suite when changing the transla
 
 ## Notification delivery and reading
 
-`createNotify({ webId, fetch, clock?, recipientProtocol?, pinningFetch? })` returns
+`createNotify({ webId, fetch, ownStorageRoots, clock?, recipientProtocol?, pinningFetch? })` returns
 `notify(agentWebId, activity)`; supply the pod-auth fetch and session `webId` (a different actor is
-refused). Builders return actorless templates: `shareNotification`, `assignmentAnnounce`,
+refused). Always pass the sender's storage roots as `ownStorageRoots` with an authenticated fetch: a
+recipient's profile then cannot name an inbox inside the sender's own storage. Builders return actorless templates: `shareNotification`, `assignmentAnnounce`,
 `mentionNotification`, `roomInvitation`, `issueAnnounce(issue, recipient, summary)` (Issues'
 recipient target and summary as an Announce draft). Preserve Tasks §5.7's assignment summary
 exactly. Delivery failures return structured values and never throw; never change permissions.

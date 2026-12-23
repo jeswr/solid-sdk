@@ -72,6 +72,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { BoardCanvasError } from "../lib/drawing-io";
 import { downloadBoard, scenePng } from "../lib/export";
 import { PALETTE, paletteColour } from "../lib/palette";
 import type { Board, BoardAccess } from "../lib/repository";
@@ -212,7 +213,7 @@ export function BoardEditor({
   current.current = state;
   const [writer] = useState(
     () =>
-      new BoardAutosave(repository, board, (status, saved) => {
+      new BoardAutosave(repository, board, (status, saved, error) => {
         setSaveStatus(status);
         const pending = status !== "saved";
         callbacks.current.retain({ ...saved, scene: current.current.present }, pending);
@@ -221,7 +222,11 @@ export function BoardEditor({
           scene: pending ? current.current.present : saved.scene,
         });
         if (status === "error")
-          toast.error("Couldn't save. Your board is kept in this browser; retry or export a copy.");
+          toast.error(
+            error instanceof BoardCanvasError
+              ? `${error.message} Your changes are kept in this browser; export a copy to keep them.`
+              : "Couldn't save. Your board is kept in this browser; retry or export a copy.",
+          );
         if (status === "conflict") {
           setConflict(current.current.present);
           void repository

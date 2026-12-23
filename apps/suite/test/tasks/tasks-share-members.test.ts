@@ -292,7 +292,7 @@ describe("opened shared trackers", () => {
 });
 
 describe("sharing regressions", () => {
-  it("rejects a tampered stateStore before membership writes and project deletion", async () => {
+  it("rejects a tampered stateStore before membership writes, and deletes only the own folder", async () => {
     const { cache, store, pod, inbox, failures } = await frameCache();
     const other = await store.createProject("Other");
     const tampered = await store.updateProject(inbox, (tracker) => {
@@ -303,11 +303,14 @@ describe("sharing regressions", () => {
     expect(failures.mock.calls.at(-1)?.[0].cause).toMatchObject({ status: 400 });
     expect(listing).not.toHaveBeenCalledWith(other.tracker.stateStore, { strict: true });
     pod.requests.length = 0;
-    await expect(store.deleteProject(tampered)).rejects.toMatchObject({ status: 400 });
+    // A stale revision is still refused before any write.
     await expect(store.deleteProject(inbox)).rejects.toMatchObject({ status: 412 });
     expect(pod.requests.filter((request) => ["PUT", "DELETE"].includes(request.method))).toEqual(
       [],
     );
+    await store.deleteProject(tampered);
+    expect(pod.files.has(inbox.url)).toBe(false);
+    expect(pod.files.has(other.tracker.stateStore as string)).toBe(true);
   });
   it("rejects an owned tracker nested below the projects container", async () => {
     const { cache, store, pod, failures } = await frameCache();
