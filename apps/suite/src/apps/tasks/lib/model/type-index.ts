@@ -1,10 +1,11 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 // Ported from Pod Manager's type-index(-write) typed registration/bootstrap pattern.
 import { canonicalize, termsEqual } from "@jeswr/suite-vocab";
 import { DatasetWrapper } from "@rdfjs/wrapper";
 import { ModelError } from "./errors";
-import type { RdfIO, Resource } from "./io";
+import { type RdfIO, type Resource, readEach } from "./io";
 import { DataFactory, documentUrl, Node, NS, node, Store } from "./rdf";
 /**
  * Establish or verify effective owner-only ACL/ACP access, including inherited
@@ -23,6 +24,13 @@ class Index extends DatasetWrapper {
   get registrations(): Node[] {
     return [...this.instancesOf(`${NS.SOLID}TypeRegistration`, Node)];
   }
+  registers(desired: Registration): boolean {
+    return this.registrations.some(
+      (reg) =>
+        termsEqual(reg.iri(`${NS.SOLID}forClass`) ?? "", desired.forClass) &&
+        reg.iris(`${NS.SOLID}${desired.kind}`).has(desired.location),
+    );
+  }
 }
 export class TypeIndex {
   constructor(
@@ -31,20 +39,21 @@ export class TypeIndex {
     private readonly webId: string,
     private readonly ensurePrivateAccess?: PrivateIndexAccess,
   ) {}
-  async locations(forClass: string): Promise<Registration[]> {
-    const profile = await this.io.read(documentUrl(this.webId));
+  /** `reading` is the caller's own read of the profile, when it needs that document too. */
+  async locations(forClass: string, reading?: Promise<Resource>): Promise<Registration[]> {
+    const profile = await (reading ?? this.io.read(documentUrl(this.webId)));
     const anchor = node(this.webId, profile.dataset);
     const preferencesUrl = anchor.iri(`${NS.PIM}preferencesFile`);
     const preferences = preferencesUrl ? await this.io.optional(preferencesUrl) : undefined;
-    const urls = new Set([
+    const urls = [
       preferences && node(this.webId, preferences.dataset).iri(`${NS.SOLID}privateTypeIndex`),
       anchor.iri(`${NS.SOLID}privateTypeIndex`),
       anchor.iri(`${NS.SOLID}publicTypeIndex`),
-    ]);
+    ].filter((url) => url !== undefined);
     const result: Registration[] = [];
-    for (const url of urls) {
-      if (!url) continue;
-      const resource = await this.io.optional(url);
+    for (const read of await readEach(new Set(urls), (url) => this.io.optional(url))) {
+      if (read.status === "rejected") throw read.reason;
+      const resource = read.value;
       if (!resource) continue;
       for (const reg of new Index(resource.dataset, DataFactory).registrations) {
         if (!termsEqual(reg.iri(`${NS.SOLID}forClass`) ?? "", forClass)) continue;
@@ -119,6 +128,31 @@ export class TypeIndex {
     }
     return this.io.read(resource.url);
   }
+  /**
+   * Whether every registration is already in the owner-only private index the profile leads to,
+   * using reads alone. An index that exists but is not private is refused, as `register` does;
+   * false means there is something to write, which is `register`'s job.
+   */
+  async registered(registrations: readonly Registration[]): Promise<boolean> {
+    if (!this.ensurePrivateAccess)
+      throw new TypeError("A private Type Index ACL/ACP access verifier is required.");
+    const profile = await this.io.read(documentUrl(this.webId));
+    const anchor = node(this.webId, profile.dataset);
+    const preferencesUrl = anchor.iri(`${NS.PIM}preferencesFile`);
+    const legacy = anchor.iri(`${NS.SOLID}privateTypeIndex`);
+    // Nothing advertised: default Preferences may exist unlinked, and linking them is a write.
+    if (!preferencesUrl && !legacy) return false;
+    const preferences = preferencesUrl ? await this.io.optional(preferencesUrl) : undefined;
+    const url =
+      (preferences && node(this.webId, preferences.dataset).iri(`${NS.SOLID}privateTypeIndex`)) ??
+      legacy;
+    if (!url) return false;
+    const resource = await this.io.read(url);
+    if ((await this.ensurePrivateAccess(resource.url, this.webId)) !== true)
+      throw new ModelError(403, resource.url);
+    const index = new Index(resource.dataset, DataFactory);
+    return registrations.every((desired) => index.registers(desired));
+  }
   /** Idempotent by (class, predicate, location). Re-read and merge on bounded 412 conflicts. */
   async register(registrations: readonly Registration[]): Promise<void> {
     for (let attempt = 0; ; attempt++) {
@@ -127,14 +161,7 @@ export class TypeIndex {
         const index = new Index(resource.dataset, DataFactory);
         let changed = false;
         for (const desired of registrations) {
-          if (
-            index.registrations.some(
-              (reg) =>
-                termsEqual(reg.iri(`${NS.SOLID}forClass`) ?? "", desired.forClass) &&
-                reg.iris(`${NS.SOLID}${desired.kind}`).has(desired.location),
-            )
-          )
-            continue;
+          if (index.registers(desired)) continue;
           // Full encoded tuple avoids hash collisions while leaving foreign subjects untouched.
           const id = `${resource.url}#tasks-${encodeURIComponent(`${desired.forClass}|${desired.kind}|${desired.location}`)}`;
           const reg = node(id, resource.dataset);

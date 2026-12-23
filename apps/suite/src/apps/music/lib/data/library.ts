@@ -1,6 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
-
+// AUTHORED-BY Claude Opus 5.6 (overlapping reads)
 import { extractMediaType, RdfFetchError, SUPPORTED_RDF_MEDIA_TYPES } from "@jeswr/fetch-rdf";
 import {
   assertWithinPodScope,
@@ -10,6 +10,7 @@ import {
 } from "@jeswr/guarded-fetch";
 import { Container } from "@solid/object";
 import { containerExists } from "@/lib/existing-container";
+import { createConcurrentMapper } from "@/lib/parallel";
 import { type ContainerOwner, privateContainerCheck } from "@/lib/private-container";
 import { createNameComparator, type LibraryAlbum, type LibraryTrack } from "../library";
 import {
@@ -100,6 +101,14 @@ export async function provision(
   }
 }
 
+/** Library documents read at the same time. */
+const READS_AT_ONCE = 12;
+/** A read whose failure is handled when its turn comes, not when it happens. */
+function started<T>(read: Promise<T>): Promise<T> {
+  read.catch(() => {});
+  return read;
+}
+
 /**
  * Listings are untrusted. Only descendants are followed, and only RDF documents are read.
  *
@@ -130,52 +139,74 @@ export async function loadLibrary(
       documents.set(url, doc);
     }
   }
-  async function walk(url: string, optional = false): Promise<void> {
-    let doc: MusicDocument;
+  const base = musicRoot(root);
+  const history = new URL("history/", base).href;
+  const preferences = new URL("preferences.json", base).href;
+  const limited = createConcurrentMapper(READS_AT_ONCE);
+  /** A readable document and, for a container, its members being read. */
+  type Branch = { url: string; doc: MusicDocument; members: Member[] };
+  type Member = { url: string; branch: Promise<Branch | undefined> };
+  async function read(url: string): Promise<MusicDocument | undefined> {
+    const response = await scoped(url, {
+      headers: { Accept: "text/turtle, application/ld+json;q=0.9" },
+    });
+    if (
+      response.ok &&
+      !rdfMediaTypes.has(extractMediaType(response.headers.get("content-type")) ?? "text/turtle")
+    ) {
+      await response.body?.cancel();
+      return undefined;
+    }
+    // Reuse the response; the model still owns parsing and blank-node scoping.
+    return loadMusic(async () => response, url);
+  }
+  /** Read a document and everything below it. Reads overlap; `collect` takes them in order. */
+  async function walk(url: string, optional = false): Promise<Branch | undefined> {
+    let doc: MusicDocument | undefined;
     try {
-      const response = await scoped(url, {
-        headers: { Accept: "text/turtle, application/ld+json;q=0.9" },
-      });
-      if (
-        response.ok &&
-        !rdfMediaTypes.has(extractMediaType(response.headers.get("content-type")) ?? "text/turtle")
-      ) {
-        await response.body?.cancel();
-        return;
-      }
-      // Reuse the response; the model still owns parsing and blank-node scoping.
-      doc = await loadMusic(async () => response, url);
+      [doc] = await limited([url], read);
     } catch (error) {
-      if (error instanceof RdfFetchError && error.status === 404 && (optional || !report)) return;
+      if (error instanceof RdfFetchError && error.status === 404 && (optional || !report))
+        return undefined;
       throw error;
     }
-    dataset.addQuads([...doc.dataset]);
-    if (!url.endsWith("/")) {
-      documents.set(url, doc);
+    if (!doc) return undefined;
+    const members: Member[] = [];
+    if (url.endsWith("/"))
+      for (const member of new Container(url, doc.dataset, DataFactory).contains) {
+        if (member.termType !== "NamedNode") continue;
+        const child = podScopedUrl(url, member.value, { allowRoot: false });
+        if (!child || child.startsWith(history) || child === preferences) continue;
+        members.push({ url: child, branch: started(walk(child)) });
+      }
+    return { url, doc, members };
+  }
+  /** Fold what was read into the library in listing order, however the answers arrived. */
+  async function collect(branch: Branch | undefined): Promise<void> {
+    if (!branch) return;
+    dataset.addQuads([...branch.doc.dataset]);
+    if (!branch.url.endsWith("/")) {
+      documents.set(branch.url, branch.doc);
       return;
     }
-    for (const member of new Container(url, doc.dataset, DataFactory).contains) {
-      if (member.termType !== "NamedNode") continue;
-      const child = podScopedUrl(url, member.value, { allowRoot: false });
-      if (!child || child.startsWith(new URL("history/", musicRoot(root)).href)) continue;
-      if (child !== new URL("preferences.json", musicRoot(root)).href) {
-        try {
-          await walk(child);
-        } catch (error) {
-          if (!report) throw error;
-          report({ url: child, error, area: "library" });
-          // A member deleted elsewhere (404, 410) is still reported, but its last copy is not
-          // kept: that would bring the deleted track back behind the read notice.
-          if (!(error instanceof RdfFetchError && (error.status === 404 || error.status === 410)))
-            retain(child);
-        }
+    for (const member of branch.members) {
+      try {
+        await collect(await member.branch);
+      } catch (error) {
+        if (!report) throw error;
+        report({ url: member.url, error, area: "library" });
+        // A member deleted elsewhere (404, 410) is still reported, but its last copy is not
+        // kept: that would bring the deleted track back behind the read notice.
+        if (!(error instanceof RdfFetchError && (error.status === 404 || error.status === 410)))
+          retain(member.url);
       }
     }
   }
-  await walk(musicRoot(root), true);
   const integration = new URL("integrations/spotify/music/", root).href;
+  const imported = started(walk(integration, true));
+  await collect(await walk(base, true));
   try {
-    await walk(integration, true);
+    await collect(await imported);
   } catch (error) {
     if (!report) throw error;
     report({ url: integration, error, area: "library" });

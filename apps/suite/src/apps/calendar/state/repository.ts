@@ -2,7 +2,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Fable 5.2
-
+// AUTHORED-BY Claude Opus 5.6
 import { fetchRdf, RdfFetchError } from "@jeswr/fetch-rdf";
 import { createPodScopedFetch, podScopedUrl, refuseRedirects } from "@jeswr/guarded-fetch";
 import { createOwnerOnlyDestinationChecks } from "@jeswr/pod-access";
@@ -11,6 +11,7 @@ import { createPodClient } from "@jeswr/storage-client";
 import { termsEqual } from "@jeswr/suite-vocab";
 import { DataFactory } from "n3";
 import { containerExists } from "@/lib/existing-container";
+import { createConcurrentMapper } from "@/lib/parallel";
 import type { PodSession } from "@/lib/session/pod-session";
 import {
   ensureTypeRegistrations,
@@ -122,6 +123,13 @@ function calendarFetch(account: CalendarAccount): typeof globalThis.fetch {
       : fetch(input, init);
   };
 }
+/** Calendar documents read at the same time. */
+const READS_AT_ONCE = 12;
+/** Start a read now; its failure is handled when its result is awaited, in the original order. */
+function begin<T>(read: Promise<T>): Promise<T> {
+  read.catch(() => {});
+  return read;
+}
 export async function discoverCalendars(
   account: CalendarAccount,
 ): Promise<{ calendars: CalendarInfo[]; warnings: CalendarWarning[] }> {
@@ -129,33 +137,44 @@ export async function discoverCalendars(
   const io = calendarIO(account.fetch, account.storageUrl);
   const profileUrl = calendarDocument(account.webId);
   const { dataset } = await fetchRdf(profileUrl, { fetch: calendarFetch(account) });
+  // Only after the profile: nothing is asked with the session until the account is readable.
+  const listed = begin(io.listResources(new URL("calendar/", account.storageUrl).href));
   const anchor = new ProfileTypeIndexAnchor(account.webId, dataset, DataFactory);
   const indexes = new Set(anchor.privateIndexes);
-  for (const prefs of anchor.preferencesFiles) {
-    const { dataset: preferences } = await fetchRdf(prefs, { fetch });
+  const preferencesFiles = [...anchor.preferencesFiles].map((prefs) =>
+    begin(fetchRdf(prefs, { fetch })),
+  );
+  for (const file of preferencesFiles) {
+    const { dataset: preferences } = await file;
     for (const index of new ProfileTypeIndexAnchor(account.webId, preferences, DataFactory)
       .privateIndexes)
       indexes.add(index);
   }
   const urls = new Set<string>();
-  for (const index of indexes) {
+  for (const read of [...indexes].map((index) => begin(fetchRdf(index, { fetch })))) {
     try {
-      const { dataset: graph } = await fetchRdf(index, { fetch });
-      for (const location of new TypeIndexDataset(graph, DataFactory).all()) {
-        if (!termsEqual(location.forClass, CALENDAR_CLASS)) continue;
-        if (location.instance && podScopedUrl(account.storageUrl, location.instance)) {
-          urls.add(calendarDocument(location.instance));
+      const { dataset: graph } = await read;
+      const locations = [...new TypeIndexDataset(graph, DataFactory).all()]
+        .filter((location) => termsEqual(location.forClass, CALENDAR_CLASS))
+        .map(({ instance, container }) => ({
+          instance,
+          members:
+            container && podScopedUrl(account.storageUrl, container)
+              ? begin(io.listResources(container))
+              : undefined,
+        }));
+      for (const { instance, members } of locations) {
+        if (instance && podScopedUrl(account.storageUrl, instance)) {
+          urls.add(calendarDocument(instance));
         }
-        if (location.container && podScopedUrl(account.storageUrl, location.container)) {
-          for (const url of await io.listResources(location.container)) urls.add(url);
-        }
+        if (members) for (const url of await members) urls.add(url);
       }
     } catch (error) {
       if (!(error instanceof RdfFetchError && error.status === 404)) throw error;
     }
   }
   try {
-    for (const url of await io.listResources(new URL("calendar/", account.storageUrl).href)) {
+    for (const url of await listed) {
       if (url.endsWith(".ttl")) {
         urls.add(url);
       }
@@ -166,8 +185,16 @@ export async function discoverCalendars(
   const calendars: CalendarInfo[] = [];
   const warnings: CalendarWarning[] = [];
   const held = unconfirmed.get(accountKey(account));
-  for (const url of urls) {
-    if (held?.has(url)) {
+  const reads = await createConcurrentMapper(READS_AT_ONCE)([...urls], async (url) => {
+    if (held?.has(url)) return { url, held: true };
+    try {
+      return { url, item: await io.loadCalendar(url) };
+    } catch (error) {
+      return { url, failed: { error } };
+    }
+  });
+  for (const { url, held, item, failed } of reads) {
+    if (held) {
       // Not listed, so no event is written into a calendar that may be readable by others.
       warnings.push({
         calendarUrl: url,
@@ -176,19 +203,20 @@ export async function discoverCalendars(
       });
       continue;
     }
-    try {
-      const item = await io.loadCalendar(url);
-      if (item)
-        calendars.push({
-          url: item.url,
-          title: item.data.title,
-          colour: calendarColour(url, item.data.color),
-          etag: item.etag,
-          container: eventContainer(item.url),
-        });
-    } catch (error) {
-      warnings.push({ calendarUrl: url, title: "A calendar could not be loaded", error });
-    }
+    if (failed)
+      warnings.push({
+        calendarUrl: url,
+        title: "A calendar could not be loaded",
+        error: failed.error,
+      });
+    else if (item)
+      calendars.push({
+        url: item.url,
+        title: item.data.title,
+        colour: calendarColour(url, item.data.color),
+        etag: item.etag,
+        container: eventContainer(item.url),
+      });
   }
   return { calendars, warnings };
 }

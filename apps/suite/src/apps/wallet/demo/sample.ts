@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 import {
   credentialToJsonLd,
   generateKeyPairForSuite,
@@ -27,11 +28,12 @@ export function ensureWalletSample(session: PodSession, now = new Date()): Promi
 }
 async function seed(session: PodSession, now: Date) {
   const { storage, repository } = await openWallet(session);
-  await repository.initialise();
+  // Checked first: the app initialises the repository itself, so a seeded one needs nothing more.
   const marker = new URL("demo-seeded.txt", repository.credentials).href;
   const found = await session.fetch(marker, { method: "HEAD", redirect: "error" });
   if (found.ok) return;
   if (found.status !== 404) throw new Error("Couldn't check the Wallet sample data");
+  await repository.initialise();
   const date = (days: number) => new Date(now.getTime() + days * 86_400_000);
   const common = {
     created: now,

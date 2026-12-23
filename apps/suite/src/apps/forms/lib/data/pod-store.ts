@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 import { fetchRdf } from "@jeswr/fetch-rdf";
 import { createGuardedFetch } from "@jeswr/guarded-fetch";
 import { checkOwnerOnly, createOwnerOnlyDestinationVerifier } from "@jeswr/pod-access";
@@ -7,6 +8,7 @@ import { isAuxiliaryResource, type StorageClient, StorageError } from "@jeswr/st
 import { NamedNodeAs, NamedNodeFrom, OptionalAs, OptionalFrom, TermWrapper } from "@rdfjs/wrapper";
 import { DataFactory } from "n3";
 import { isomorphic } from "rdf-isomorphic";
+import { mapConcurrent } from "@/lib/parallel";
 import { formUrl } from "../form-url";
 import type { FormModel, FormRuntime } from "../runtime";
 import {
@@ -16,6 +18,7 @@ import {
   ResponseSaveUncertainError,
 } from "./store";
 
+const FORM_CONCURRENCY = 12;
 interface Allocation {
   url: string;
   shape: string;
@@ -175,15 +178,19 @@ export function createPodFormsStore(options: {
     isForeign,
     loadForm,
     async listForms() {
+      const urls: string[] = [];
+      for await (const entry of storage.listAll(formsContainer))
+        if (entry.kind === "resource") urls.push(entry.url);
       const forms: FormModel[] = [];
       const skipped: string[] = [];
-      for await (const entry of storage.listAll(formsContainer)) {
-        if (entry.kind !== "resource") continue;
-        try {
-          forms.push(await loadForm(`${entry.url}#form`));
-        } catch {
-          skipped.push(entry.url);
-        }
+      const loaded = await mapConcurrent(
+        urls,
+        async (url) => ({ url, form: await loadForm(`${url}#form`).catch(() => undefined) }),
+        FORM_CONCURRENCY,
+      );
+      for (const { url, form } of loaded) {
+        if (form) forms.push(form);
+        else skipped.push(url);
       }
       return { forms, skipped };
     },

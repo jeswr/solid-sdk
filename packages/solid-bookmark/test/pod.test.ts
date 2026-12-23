@@ -1,3 +1,4 @@
+// AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Codex GPT-6
 
@@ -109,7 +110,8 @@ describe.each(["solid", "lws"] as const)("partial reads and registration (%s)", 
       .spyOn(storage, "readRdf")
       .mockImplementation((url) => (url === blocked.url ? Promise.reject(expired) : read(url)));
     await expect(repo.list()).rejects.toBe(expired);
-    expect(reads.mock.calls.map(([url]) => url)).toEqual(entries.slice(0, 2).map(({ url }) => url));
+    // Three bookmarks are one group, read together.
+    expect(reads).toHaveBeenCalledTimes(3);
   });
   it.each([
     0, 1,
@@ -134,9 +136,7 @@ describe.each(["solid", "lws"] as const)("partial reads and registration (%s)", 
       entries.slice(0, position).map(({ url }) => url),
     );
     expect(listing.skipped).toEqual([{ url: limited, reason: "rate-limited" }]);
-    expect(reads.mock.calls.map(([url]) => url)).toEqual(
-      entries.slice(0, position + 1).map(({ url }) => url),
-    );
+    expect(reads).toHaveBeenCalledTimes(3);
   });
   it("keeps the container usable when registration fails and retries only once later", async () => {
     const { repo, index } = setup(protocol);
@@ -696,4 +696,60 @@ it("reopens the server-assigned LWS container for the same account and storage",
   expect(record.url).toContain("/assigned-id/");
   expect((await createBookmarkRepository(options).list()).items).toMatchObject([record]);
   expect(creates.mock.calls.filter(([, , opts]) => opts?.kind === "container")).toHaveLength(1);
+});
+
+describe("opening a collection", () => {
+  it.each([
+    "rate-limited",
+    "unauthenticated",
+  ] as const)("reads eight bookmarks at once and starts no more after a %s answer", async (code) => {
+    const { storage, repo } = setup();
+    for (let index = 0; index < 18; index++)
+      await repo.create({ url: `https://example.org/${index}` });
+    const entries = (await storage.list(new URL("bookmarks/", storage.root).href)).items;
+    const urls = entries.map(({ url }) => url);
+    const read = storage.readRdf.bind(storage);
+    let active = 0;
+    let most = 0;
+    let refused: string | undefined;
+    const reads = vi.spyOn(storage, "readRdf").mockImplementation(async (url) => {
+      most = Math.max(most, ++active);
+      await new Promise((resolve) => setTimeout(resolve, url === urls[0] ? 5 : 0));
+      active--;
+      if (url === refused) throw new StorageError(code, { url, method: "GET" });
+      return read(url);
+    });
+    expect((await repo.list()).items.map(({ url }) => url)).toEqual(urls);
+    expect(most).toBe(8);
+    refused = urls[9];
+    reads.mockClear();
+    const listing = repo.list();
+    if (code === "unauthenticated") await expect(listing).rejects.toMatchObject({ code });
+    else {
+      const { items, skipped } = await listing;
+      expect(items.map(({ url }) => url)).toEqual(urls.slice(0, 9));
+      expect(skipped).toEqual([{ url: refused, reason: code }]);
+    }
+    expect(reads).toHaveBeenCalledTimes(16);
+  });
+  it("lists a Solid collection before its registration finishes", async () => {
+    const { repo, index } = setup();
+    let finish!: () => void;
+    index.register.mockImplementationOnce(
+      () =>
+        new Promise<undefined>((resolve) => {
+          finish = () => resolve(undefined);
+        }),
+    );
+    expect(await repo.list()).toEqual({ items: [], skipped: [] });
+    expect(repo.registration).toBe("pending");
+    await vi.waitFor(() => expect(index.register).toHaveBeenCalledOnce());
+    // A second listing joins the attempt under way.
+    await repo.list();
+    finish();
+    await repo.registrationSettled;
+    expect(repo.registration).toBe("registered");
+    expect(index.register).toHaveBeenCalledOnce();
+    await repo.registrationSettled;
+  });
 });

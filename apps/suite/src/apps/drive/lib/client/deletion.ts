@@ -137,10 +137,14 @@ export function deletionControl(http: typeof fetch, error: (status: number, url:
     // Compensations are already disarmed, even if this persistence now fails.
     await retire(record, true);
   };
-  const recheck = async (root: string): Promise<readonly string[]> => {
+  const recheck = async (
+    root: string,
+    onRecheck?: (url: string) => void,
+  ): Promise<readonly string[]> => {
     const unresolved = new Set<string>();
     for (const record of await pending.records()) {
       if (!record.source.startsWith(root)) continue;
+      onRecheck?.(record.source);
       if ((await reread(record)) === "unknown") unresolved.add(record.source);
       else await retire(record);
     }

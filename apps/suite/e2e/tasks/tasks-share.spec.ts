@@ -1,10 +1,12 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Fable 5.2
+
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
 import { Parser, Store } from "n3";
 import { NS } from "../../src/apps/tasks/lib/model/rdf";
 import { seedDemoSession } from "../demo-session";
+import { savedText } from "../demo-storage";
 
 const bob = "https://bob.example/profile#me";
 const homeUrl = "https://alice.demo.pod/tasks/projects/home.ttl";
@@ -29,27 +31,7 @@ test.beforeEach(async ({ page }) => {
   await seedDemoSession(page);
 });
 async function data(page: Page, url: string) {
-  const body = await page.evaluate(async (url) => {
-    const db = await new Promise<IDBDatabase>((resolve, reject) => {
-      const request = indexedDB.open("solid-suite-demo", 1);
-      request.onsuccess = () => resolve(request.result);
-      request.onerror = () => reject(request.error);
-    });
-    try {
-      return await new Promise<string>((resolve, reject) => {
-        const request = db.transaction("pods").objectStore("pods").get("https://alice.demo.pod/");
-        request.onsuccess = () => {
-          const resource = (
-            request.result.snapshot.resources as [string, { body: Uint8Array }][]
-          ).find(([key]) => key === url);
-          resolve(new TextDecoder().decode(resource?.[1].body));
-        };
-        request.onerror = () => reject(request.error);
-      });
-    } finally {
-      db.close();
-    }
-  }, url);
+  const body = (await savedText(page, url)) ?? "";
   return new Store(new Parser({ baseIRI: url }).parse(body));
 }
 async function sidebar(page: Page) {

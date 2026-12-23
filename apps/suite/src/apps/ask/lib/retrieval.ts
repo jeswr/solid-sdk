@@ -167,17 +167,21 @@ export async function openAskRetrieval(
   const engine = createRdfEngine();
   const inboxes = profileInboxes(session, signal);
   try {
-    const { storage } = await createPodClient({
-      storage: session.storageUrl,
-      fetch: session.fetch,
-      capabilities: await askSearchCapabilities(session, signal),
-      signal,
-    });
-    const index = await engine.createIndex({
-      maxQuads: 200000,
-      persist: { load: async () => null, save: async () => {} },
-    });
-    await warmSearchIndex(storage, index, session.fetch, signal);
+    const [{ storage }, index] = await Promise.all([
+      askSearchCapabilities(session, signal).then((capabilities) =>
+        createPodClient({
+          storage: session.storageUrl,
+          fetch: session.fetch,
+          capabilities,
+          signal,
+        }),
+      ),
+      engine.createIndex({
+        maxQuads: 200000,
+        persist: { load: async () => null, save: async () => {} },
+      }),
+    ]);
+    await warmSearchIndex(storage, index, session.fetch, signal, { foreground: 12 });
     signal.throwIfAborted();
     const page = await createLocalSearch(index).search(
       { within: [storage.root], limit: 1000 },

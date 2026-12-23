@@ -1,3 +1,4 @@
+// AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.5
 import { parseRdf } from "@jeswr/fetch-rdf";
@@ -40,7 +41,7 @@ export type Registration =
   | { state: "failed"; reason: string };
 /** Largest presentation document read, enforced while streaming. */
 export const DECK_BYTE_LIMIT = 4 * 1024 * 1024;
-const LIST_CONCURRENCY = 4;
+const LIST_CONCURRENCY = 8;
 /** Zero-byte placeholders older than this are interrupted creates, not creates in flight. */
 const UNFINISHED_GRACE_MS = 10 * 60 * 1000;
 const DECK_TYPES = ["text/turtle", "application/ld+json"];
@@ -125,6 +126,7 @@ export function createDeckRepository(
   const now = options.now ?? Date.now;
   let container = new URL("slides/", storage.root).href;
   let hint: TypeHint | undefined;
+  let registered: Promise<unknown> = Promise.resolve();
   /** A weak version names the same representation as a strong one with the same opaque tag. */
   const strongVersion = async (url: string, etag: string | null): Promise<string> => {
     if (etag && isStrongEtag(etag)) return etag;
@@ -225,8 +227,17 @@ export function createDeckRepository(
     get registration(): Registration {
       return registration;
     },
+    /** Settles, never rejects, with the registration `initialise` last started. */
+    get registered(): Promise<unknown> {
+      return registered;
+    },
     register,
-    async initialise() {
+    /**
+     * `deferRegistration` resolves once the collection exists and lets registration finish
+     * behind it: follow `registered`. On LWS it sends nothing and shapes creates, so it is
+     * always awaited there.
+     */
+    async initialise({ deferRegistration = false }: { deferRegistration?: boolean } = {}) {
       try {
         await storage.head(container);
       } catch (error) {
@@ -241,7 +252,8 @@ export function createDeckRepository(
           await storage.head(container);
         }
       }
-      await register();
+      registered = register();
+      if (!deferRegistration || storage.protocol === "lws") await registered;
     },
     read,
     /**

@@ -46,7 +46,8 @@ invalid, unsupported or unsafe-size optional imports. `scaleIngredient` affects
 only an initial quantity or range.
 
 `openRecipeStore` uses fixed container names and optional private Type Index
-registration on Solid. On LWS it discovers server-assigned collection identifiers
+registration on Solid. `deferRegistration: true` opens without waiting for that;
+`store.registration` settles, never rejects, once `registrationError` is final. On LWS it discovers server-assigned collection identifiers
 by their type markers. `recipeStore(storage, container, planContainer?, ownerWebId?)`
 defaults to co-location. Pass the owner WebID and authenticated storage transport
 to enable owner-only verification before writes. Listing uses bounded reads,

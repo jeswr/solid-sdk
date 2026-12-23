@@ -3,9 +3,11 @@
 // AUTHORED-BY Claude Sonnet 5.5
 // AUTHORED-BY Claude Fable 5.2
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 import { createTypeIndex, findTolerant, type TypeIndex } from "@jeswr/pod-type-index";
 import { DRAW_SCENE_IRI } from "@jeswr/solid-drawing";
 import { createPodClient, type StorageClient, StorageError } from "@jeswr/storage-client";
+import { mapConcurrent } from "@/lib/parallel";
 import type { PodSession } from "@/lib/session/pod-session";
 import { drawingDemoTransport } from "../demo/transport";
 import type { Board } from "./drawing-io";
@@ -14,22 +16,25 @@ import { DrawingIO } from "./drawing-io";
 export type { Board } from "./drawing-io";
 /**
  * Type Index registration is discovery metadata, never a precondition for using boards.
+ * `pending`: still under way; `registered` on the repository settles with the outcome.
  * `unavailable`: the WebID profile is outside this storage, so there is no index to use.
  * `failed` keeps only the error code. It also covers a folder left unregistered on purpose,
  * because the index lookup was incomplete (`forbidden`, `invalid-response` or `not-rdf`).
  */
 export type WhiteboardRegistration =
+  | { state: "pending" }
   | { state: "registered" }
   | { state: "unavailable" }
   | { state: "failed"; reason: string };
 export class WhiteboardRepository extends DrawingIO {
   registration: WhiteboardRegistration = { state: "unavailable" };
+  /** Settles, never rejects, once `registration` is final. */
+  registered: Promise<void> = Promise.resolve();
   readonly unreadable: string[] = [];
   truncated = false;
   async list(): Promise<Board[]> {
-    const boards: Board[] = [];
+    const urls: string[] = [];
     this.unreadable.length = 0;
-    let scanned = 0;
     this.truncated = false;
     for await (const entry of this.storage.listAll(this.container, { maxBytes: 2 * 1024 * 1024 })) {
       if (
@@ -37,22 +42,23 @@ export class WhiteboardRepository extends DrawingIO {
         !(entry.url.endsWith(".ttl") || entry.types.includes(DRAW_SCENE_IRI))
       )
         continue;
-      if (++scanned > 100) {
+      if (urls.length === 100) {
         this.truncated = true;
         break;
       }
-      try {
-        boards.push(await this.read(entry.url));
-      } catch {
-        this.unreadable.push(entry.url);
-      }
+      urls.push(entry.url);
     }
+    const read = await mapConcurrent(urls, (url) => this.read(url).catch(() => undefined));
+    const boards = read.filter((board) => board !== undefined);
+    this.unreadable.push(...urls.filter((_url, index) => !read[index]));
     return boards.sort((a, b) => a.title.localeCompare(b.title));
   }
 }
 export async function prepareWhiteboards(
   storage: StorageClient,
   index: TypeIndex | undefined,
+  /** Return before a Solid Type Index is updated: it only helps other apps find the boards. */
+  options: { deferRegistration?: boolean } = {},
 ): Promise<WhiteboardRepository> {
   let container = new URL("whiteboards/", storage.root).href;
   // A definitive failure (absent, out-of-scope, forbidden or malformed index) only means there
@@ -66,16 +72,19 @@ export async function prepareWhiteboards(
   // registered there is used instead of an unregistered conventional one (sst-6n0m).
   const lookup = await findTolerant(index, DRAW_SCENE_IRI);
   let degraded = lookup.degraded;
+  let found = false;
   for (const url of lookup.locations.slice(0, 100)) {
     if (storage.isWithinStorage(url) && (await storage.head(url)).kind === "container") {
       container = url;
       // Found through a readable index: registering it again is safe, as in a clean session.
       degraded = undefined;
+      found = true;
       break;
     }
   }
   try {
-    await storage.head(container);
+    // The loop above has just seen a registered folder.
+    if (!found) await storage.head(container);
   } catch (error) {
     if (!(error instanceof StorageError) || error.code !== "not-found") throw error;
     try {
@@ -89,21 +98,35 @@ export async function prepareWhiteboards(
   }
   // Registration is best-effort: a failure leaves the boards readable and writable. Only the
   // private index is ever targeted.
-  let registration: WhiteboardRegistration = degraded
-    ? { state: "failed", reason: degraded }
-    : { state: "unavailable" };
-  let hint: Awaited<ReturnType<TypeIndex["register"]>>;
-  if (index && !degraded) {
+  const register = async (types: TypeIndex) => {
+    let hint: Awaited<ReturnType<TypeIndex["register"]>>;
+    let registration: WhiteboardRegistration = { state: "registered" };
     try {
-      hint = await index.register(DRAW_SCENE_IRI, { container }, { index: "private" });
-      registration = { state: "registered" };
+      hint = await types.register(DRAW_SCENE_IRI, { container }, { index: "private" });
     } catch (error) {
       registration = {
         state: "failed",
         reason: error instanceof StorageError ? error.code : "unknown",
       };
     }
+    return { hint, registration };
+  };
+  if (!index || degraded) {
+    const repository = new WhiteboardRepository(storage, container);
+    if (degraded) repository.registration = { state: "failed", reason: degraded };
+    return repository;
   }
+  const registering = register(index);
+  // On LWS registration sends nothing, and gives the hint that new boards are created with.
+  if (options.deferRegistration && storage.protocol === "solid") {
+    const repository = new WhiteboardRepository(storage, container);
+    repository.registration = { state: "pending" };
+    repository.registered = registering.then(({ registration }) => {
+      repository.registration = registration;
+    });
+    return repository;
+  }
+  const { hint, registration } = await registering;
   const repository = new WhiteboardRepository(storage, container, hint);
   repository.registration = registration;
   return repository;
@@ -129,7 +152,7 @@ export async function openWhiteboards(session: PodSession) {
   } catch (error) {
     if (!(error instanceof StorageError) || error.code !== "scope") throw error;
   }
-  return prepareWhiteboards(client.storage, index);
+  return prepareWhiteboards(client.storage, index, { deferRegistration: true });
 }
 export function isConflict(error: unknown): boolean {
   return error instanceof StorageError && error.code === "precondition-failed";

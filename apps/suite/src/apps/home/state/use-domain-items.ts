@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import { RdfFetchError } from "@jeswr/fetch-rdf";
 import type { TypedViewData } from "@jeswr/suite-ui";
@@ -28,6 +29,7 @@ import {
   readTypeIndexes,
 } from "../lib/model/type-index";
 import { cardView } from "./presentation";
+import { onStorageChange } from "./storage-changes";
 import { storageUsage } from "./storage-usage";
 
 interface Snapshot {
@@ -41,6 +43,8 @@ interface Snapshot {
   limited: ReadonlyMap<string, RecordLimit>;
   refreshing: boolean;
   used: number | undefined;
+  /** The storage walk is still counting; `used` is the previous total, if any. */
+  measuring: boolean;
   updated: number;
   /** When the cards were last read from the pod (ms), for the offline "as of" line. */
   loadedAt?: number;
@@ -55,6 +59,7 @@ const initial: Snapshot = {
   limited: new Map(),
   refreshing: false,
   used: undefined,
+  measuring: false,
   updated: 0,
 };
 /** Drops `mode` from each member of a session union, keeping the members distinct. */
@@ -136,6 +141,8 @@ function createDomainStore(session: HomeSession) {
   const listeners = new Set<() => void>();
   let pending: Promise<void> | undefined;
   let dirty = false;
+  /** Counts refreshes, so that a storage total never outlives the cards it was counted for. */
+  let round = 0;
   let lastFocus = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let detach: (() => void) | undefined;
@@ -160,10 +167,22 @@ function createDomainStore(session: HomeSession) {
       });
       return Promise.resolve();
     }
+    const current = ++round;
+    let open = true;
+    /** The cards are settled: a waiting refresh can start, and new ones needn't wait. */
+    const finish = () => {
+      if (!open) return;
+      open = false;
+      pending = undefined;
+      if (dirty) {
+        dirty = false;
+        void refresh();
+      }
+    };
     const background = snapshot.status !== "loading";
     publish({ ...snapshot, refreshing: background });
     const profileUrl = session.webId.split("#")[0] as string;
-    pending = (async () => {
+    const work = (async () => {
       try {
         const unavailable: string[] = [];
         // One response per request within this refresh: the per-domain scans and the
@@ -202,7 +221,12 @@ function createDomainStore(session: HomeSession) {
           onIndex: (url, locations, via) => freshIndexes.set(url, { locations, via }),
         });
         // Usage is a separate, complete walk; it runs alongside discovery.
-        const usage = storageUsage(fetch, session.storageUrl);
+        // A newer refresh counts afresh, so this count stops asking.
+        const usage = storageUsage(
+          (input, init) =>
+            current === round ? fetch(input, init) : Promise.reject(new Error("Superseded")),
+          session.storageUrl,
+        );
         // Independent budgets keep a large domain from starving every other domain.
         const scanned = [...DOMAINS, UNCATEGORISED];
         const documentCache: NonNullable<DiscoveryOptions["documentCache"]> = new Map();
@@ -281,7 +305,6 @@ function createDomainStore(session: HomeSession) {
           ]),
         );
         const items = sortItems(capped.items);
-        const used = await usage;
         const views = new Map(
           await Promise.all(
             items.map(
@@ -309,11 +332,18 @@ function createDomainStore(session: HomeSession) {
           truncated: indexes.truncated || result.truncated,
           limited: capped.limited,
           refreshing: false,
-          used,
+          used: snapshot.used,
+          measuring: true,
           updated: background ? snapshot.updated + 1 : snapshot.updated,
           loadedAt: Date.now(),
         });
+        // Counting every folder takes longer than finding the cards, so it reports afterwards.
+        finish();
+        const used = await usage;
+        if (current === round) publish({ ...snapshot, used, measuring: false });
       } catch (error) {
+        // A newer refresh has taken over, so this one has nothing left to say.
+        if (current !== round) return;
         const url = error instanceof RdfFetchError ? (error.url ?? profileUrl) : profileUrl;
         const items = confirmedUnavailable(error)
           ? snapshot.items.filter((item) => !affectsItem(url, item))
@@ -325,17 +355,15 @@ function createDomainStore(session: HomeSession) {
           views: new Map([...snapshot.views].filter(([item]) => items.includes(item))),
           counts: countItems(items),
           refreshing: false,
+          measuring: false,
           failures: [{ url, error }],
         });
       } finally {
-        pending = undefined;
-        if (dirty) {
-          dirty = false;
-          void refresh();
-        }
+        finish();
       }
     })();
-    return pending;
+    pending = work;
+    return work;
   };
   const invalidate = () => {
     clearTimeout(timer);
@@ -354,7 +382,8 @@ function createDomainStore(session: HomeSession) {
       listeners.add(listener);
       if (listeners.size === 1) {
         // Demo subscribe is its liveUpdates capability. Future sessions can omit it via caps.
-        detach = session.caps?.liveUpdates === false ? undefined : session.subscribe(invalidate);
+        detach =
+          session.caps?.liveUpdates === false ? undefined : onStorageChange(session, invalidate);
         if (typeof window !== "undefined") {
           window.addEventListener("focus", focus);
           window.addEventListener("online", invalidate);

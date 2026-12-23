@@ -1,10 +1,12 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.6
 import { extractMediaType, fetchRdf, RdfFetchError } from "@jeswr/fetch-rdf";
 import { assertWithinPodScope, createPodScopedFetch } from "@jeswr/guarded-fetch";
 import { currentFolderIri, currentFolderNames } from "@jeswr/pod-connectors/mail";
 import type { DatasetCore } from "@rdfjs/types";
 import { ContainerDataset } from "@solid/object";
 import { DataFactory, Store } from "n3";
+import { mapConcurrent } from "@/lib/parallel";
 import { MailboxDataset } from "./mailbox.js";
 import { serialiseToTurtle } from "./serialise.js";
 import { TypeIndexDataset } from "./typeIndex.js";
@@ -221,7 +223,8 @@ export class MailStore {
   /** Load explicit document URLs into one read snapshot. Writes retain each document's validator. */
   async snapshot(urls: string[]): Promise<MailboxDataset> {
     const dataset = new Store();
-    for (const url of new Set(urls)) dataset.addQuads([...(await this.load(url)).mailbox]);
+    for (const { mailbox } of await mapConcurrent([...new Set(urls)], (url) => this.load(url), 12))
+      dataset.addQuads([...mailbox]);
     return new MailboxDataset(dataset, DataFactory);
   }
   async mutate(url: string, change: (mailbox: MailboxDataset) => void): Promise<void> {

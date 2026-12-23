@@ -120,6 +120,8 @@ describe("reservations/ is verified once per load", () => {
     let hang = false;
     const { store } = await fixture(async (url) => {
       if (!hang || url !== manual) return;
+      // The folder is checked beside the listings; the budget runs out once they are done.
+      await new Promise((resolve) => setTimeout(resolve, 20));
       made.at(-1)?.abort(new DOMException("timed out", "TimeoutError"));
       await never();
     });

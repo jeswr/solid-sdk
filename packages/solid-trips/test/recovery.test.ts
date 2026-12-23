@@ -453,7 +453,12 @@ it("keeps completed results and labels the time budget as partial", async () => 
     if (url === second.id.split("#")[0]) {
       // scan() reads documents concurrently: let the first one complete before the budget ends.
       await vi.waitFor(() =>
-        expect(protect).toHaveBeenCalledWith(first.id.split("#")[0], false, false),
+        expect(protect).toHaveBeenCalledWith(
+          first.id.split("#")[0],
+          false,
+          false,
+          expect.anything(),
+        ),
       );
       await new Promise((resolve) => setTimeout(resolve, 0));
       controller.abort();

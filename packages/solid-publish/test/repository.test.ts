@@ -280,8 +280,9 @@ describe("pod source, Type Index and public artifacts", () => {
     expect((await repo.listSites()).items).toHaveLength(1);
     const broken = publishRepository(
       pod.wrap({
-        head: async () => {
-          throw new StorageError("forbidden", { url: root, method: "HEAD", status: 403 });
+        // biome-ignore lint/correctness/useYield: the listing fails before its first member
+        listAll: async function* () {
+          throw new StorageError("forbidden", { url: root, method: "GET", status: 403 });
         },
       }),
       pod.fetch,
@@ -290,9 +291,9 @@ describe("pod source, Type Index and public artifacts", () => {
     await expect(broken.listSites()).rejects.toMatchObject({ code: "forbidden" });
     const deniedPages = publishRepository(
       pod.wrap({
-        head: async (url) => {
+        listAll: (url) => {
           if (url.endsWith("pages/")) throw new Error("offline");
-          return pod.storage.head(url);
+          return pod.storage.listAll(url);
         },
       }),
       pod.fetch,
