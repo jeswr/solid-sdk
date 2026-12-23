@@ -25,9 +25,9 @@
   that went, so `undoMany(tokens)` brings back exactly those; it rejects only when none went.
   `setLabels(ids, labelId, add)` changes a label's members in one write and resolves with the
   contacts it changed: the same call with those and `!add` undoes it.
-- `useStarred()` supplies the WebID-scoped `stars` set and `toggle(id)`.
+- `useStarred()` supplies the WebID-scoped `stars` set, `toggle(id)` and `merge(kept, others)`.
 - `useUsage()` (from `use-usage.tsx`, below `UsageProvider`, which the Contacts app mounts inside
-  `ContactsProvider`) supplies `usage` and `record(id)`. The card records an email, message, call or
+  `ContactsProvider`) supplies `usage`, `record(id)` and `merge(kept, others)`. The card records an email, message, call or
   public profile visit made from it; `usage.ts` keeps at most 200 counts per WebID in localStorage and
   `frequentContacts()` ranks them (count, then most recent) for `/contacts/frequent`. A blocked
   store skips the count silently; the action still happens.
@@ -69,25 +69,29 @@ retries create no duplicate and cannot delete a concurrently edited source. Reco
 only after completion or rollback; an unfinished recovery exposes the normal Retry error state.
 
 A merge journals the merged primary RDF, the reviewed choices, and each duplicate's RDF, ETag and
-labels. Replay writes the primary, its index name and added labels, then removes each duplicate's
-labels, index entry and document (`If-Match`). Only an identical request (same primary, duplicates
+labels, and its trash copy. Replay puts every duplicate in Trash first (see Trash), so nothing changes
+until the copies are safe, then writes the primary, its index name and added labels, then removes
+each duplicate's labels, index entry and document (`If-Match`). Only an identical request (same primary, duplicates
 and choices) resumes a journaled merge; a different merge touching the same contacts is refused
 with `PendingMergeError`, and reconciliation finishes the earlier one. A conflict releases the
 intent before any later step: a concurrently edited primary leaves everything unchanged, and a
-surviving duplicate gets back the links already removed. Rejections are `MergeFailure`s whose
+surviving duplicate gets back the links already removed and leaves Trash. Rejections are `MergeFailure`s whose
 `outcome` (`unchanged`, `pending`, `conflict`, `unknown`) says what is guaranteed.
 
 Deleting a duplicate discards whatever its document holds beyond what the merge carries: its UID,
 creation date and unchosen name/organisation/note/WebID by design, and also contact-point types,
 other properties (addresses, birthdays, other apps' RDF) and other subjects. `mergeLosses` finds the
-latter, like migration's lossless check, and the review lists them before the merge.
+latter, like migration's lossless check, and the review lists them before the merge. All of it stays
+with the copy in Trash until that expires. A star, and the count behind Frequently contacted, are
+added to the kept contact's own (`useStarred().merge`, `useUsage().merge`).
 
 `merge` resolves with a `MergeToken` when it can be undone: the primary document as it was and
 as merged, the labels it gained, and each removed copy with its labels. `undoMerge(token)`
-re-creates the copies from their own RDF, then puts the primary's fields and labels back. It
+re-creates the copies from their own RDF, removes them from Trash, then puts the primary's fields and
+labels back. It
 refuses with `MergeChangedError` when the primary was edited since, rather than losing that edit.
 The token lives in memory for as long as the toast offers it; a merge finished from the journal
-after a reload has none.
+after a reload has none, but the merged-away contacts can still be restored from Trash.
 
 ## People index names
 

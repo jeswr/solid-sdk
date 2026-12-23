@@ -14,8 +14,10 @@ import {
   openDocument,
   personLink,
   type SavedDocument,
+  saveDocument,
 } from "../lib/model/intent";
 import { ContactsWriteError, PartialWriteError } from "../lib/model/transport";
+import { trashContainer, trashDocument } from "../lib/model/trash";
 import type { Intent, IntentJournal, MergeDuplicate } from "./journal";
 import { ensureBook, ensurePrivateIndex } from "./recovery";
 
@@ -108,7 +110,25 @@ export class IntentRunner {
         if (touched.has(`remove:${url}:${label}`))
           await membership(this.model, intent.bookUrl, label, `${url}#this`, true);
       }
+      // The contact survives, so the copy we may have put in the trash must not.
+      const { trash } = duplicate;
+      if (trash && touched.has(`trash:${url}`)) await discardCreated(this.model, trash);
     }
+  }
+  /** The trash copies a merge makes, kept in its record so a replay adopts the same documents. */
+  private async planTrash(journal: IntentJournal, intent: Intent): Promise<void> {
+    const duplicates = intent.duplicates as MergeDuplicate[];
+    if (duplicates.every((duplicate) => duplicate.trash)) return;
+    for (const duplicate of duplicates) {
+      const url = new URL(`${crypto.randomUUID()}.ttl`, trashContainer(intent.bookUrl)).href;
+      const dataset = trashDocument(url, await openDocument(duplicate.person), {
+        deletedAt: new Date(),
+        labels: duplicate.labels.map((label) => `${label}#this`),
+        deletedBy: this.webId,
+      });
+      duplicate.trash = await saveDocument({ url, etag: null, dataset });
+    }
+    journal.put(intent);
   }
   private async replay(journal: IntentJournal, intent: Intent): Promise<void> {
     const checkpoint = (step: string) => {
@@ -187,7 +207,14 @@ export class IntentRunner {
               await step("delete", () => ensureDeleted(this.model, saved));
             }
           } else if (intent.kind === "merge") {
-            // Merged primary first, then its labels, then each duplicate's labels, index and RDF.
+            // Copy first: nothing changes until every duplicate is safely in the trash. Then the
+            // merged primary, its labels, and each duplicate's labels, index and RDF.
+            await this.planTrash(journal, intent);
+            for (const { person: copy, trash } of intent.duplicates as MergeDuplicate[])
+              if (!intent.completed.includes(`delete:${copy.url}`))
+                await step(`trash:${copy.url}`, () =>
+                  ensureCreated(this.model, trash as SavedDocument),
+                );
             await step("person", () => ensureReplaced(this.model, saved));
             await step("index", () => personLink(this.model, intent.bookUrl, person, true));
             for (const label of intent.labels)

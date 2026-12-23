@@ -54,7 +54,7 @@ test("merges two contacts with chosen fields, unioning labels and emails, and su
   await sage.getByRole("button", { name: "Merge contacts", exact: true }).click();
   const dialog = page.getByRole("alertdialog", { name: "Merge 2 contacts into Theodore Sage?" });
   await expect(dialog).toContainText(
-    "Keeps Theo Sage (renamed to Theodore Sage) and deletes Theodore Sage, after adding",
+    "Keeps Theo Sage (renamed to Theodore Sage) and moves Theodore Sage to Trash, after adding",
   );
   await accessible(page);
   await dialog.getByRole("button", { name: "Merge", exact: true }).click();

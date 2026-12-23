@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
+import { birthdayOrUndefined } from "@jeswr/solid-task-model/contacts";
 import type { DatasetCore, Quad, Term } from "@rdfjs/types";
 import { DataFactory, Store } from "n3";
 import { clusterContacts, type DedupeContact, planMerges } from "../lib/dedupe";
@@ -349,11 +350,17 @@ export function mergeLosses(merged: DatasetCore, primaryId: string, duplicate: S
     }
   };
   const target = DataFactory.namedNode(primaryId);
+  const keptContact = new Contact(primaryId, merged, DataFactory);
+  // The merged contact takes a birthday or photo it lacks from a copy, so that one is not lost.
+  const carried = ({ predicate, object }: Quad) =>
+    (predicate.value === `${VCARD}bday` &&
+      keptContact.birthday !== undefined &&
+      keptContact.birthday === birthdayOrUndefined(object.value)) ||
+    (predicate.value === `${VCARD}hasPhoto` &&
+      object.termType === "NamedNode" &&
+      keptContact.photo === object.value);
   const keptAddresses = new Map(
-    new Contact(primaryId, merged, DataFactory).addressEntries.map(({ node, address }) => [
-      addressKey([address]),
-      node,
-    ]),
+    keptContact.addressEntries.map(({ node, address }) => [addressKey([address]), node]),
   );
   const copyAddresses = new Map(
     new Contact(subject, source, DataFactory).addressEntries.map(({ node, address }) => [
@@ -395,6 +402,10 @@ export function mergeLosses(merged: DatasetCore, primaryId: string, duplicate: S
             : `${local(part)} on address`,
         );
       }
+      continue;
+    }
+    if (carried(quad)) {
+      cover(quad.object);
       continue;
     }
     const kind = POINTS[predicate];

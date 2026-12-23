@@ -15,6 +15,7 @@ import { validateContact } from "../lib/model/data";
 import { discoverContacts } from "../lib/model/discovery";
 import {
   absentOr,
+  discardCreated,
   ensureDeleted,
   ensureReplaced,
   membership,
@@ -1638,6 +1639,7 @@ export class ContactsController {
    */
   async undoMerge(token: MergeToken): Promise<void> {
     const kept = await openDocument(token.before);
+    const copies = token.duplicates.flatMap(({ trash }) => trash ?? []);
     const id = `${kept.url}#this`;
     const restorations = await Promise.all(
       token.duplicates.map(async ({ person, labels }) =>
@@ -1652,6 +1654,7 @@ export class ContactsController {
         const next = restorations.reduce((all, item) => item.apply(all), data);
         return {
           ...next,
+          trash: next.trash.filter((item) => !copies.some((copy) => copy.url === item.url)),
           people: next.people.map((p) => (p.url === kept.url ? { ...p, data: kept.data } : p)),
           groups: next.groups.map((g) =>
             token.labels.includes(g.url)
@@ -1667,6 +1670,8 @@ export class ContactsController {
         if (!current || !isomorphic([...current.dataset], [...merged.dataset]))
           throw new MergeChangedError(merged.data.name);
         for (const item of restorations) await item.write(data);
+        // The contacts are back, so their copies in Trash go.
+        for (const copy of copies) await discardCreated(this.model, copy);
         await ensureReplaced(this.model, { ...token.before, etag: current.etag });
         await personLink(this.model, book.url, kept, true);
         for (const label of token.labels) await membership(this.model, book.url, label, id, false);
