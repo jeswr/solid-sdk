@@ -27,11 +27,9 @@ export function useOpenCard() {
       if ("card" in layer) next.set("card", cardRef(layer.card));
       if (layer.view !== "card") next.set("view", layer.view);
       if (layer.view === "new" && layer.type) next.set("type", layer.type);
-      window.history.pushState(
-        { ...window.history.state, [OURS]: true },
-        "",
-        `${pathname}?${next}`,
-      );
+      // Only our own mark: Next takes a state that already carries its fields for one of its own
+      // entries, and would not tell `useSearchParams` about the change.
+      window.history.pushState({ [OURS]: true }, "", `${pathname}?${next}`);
     },
     [pathname],
   );

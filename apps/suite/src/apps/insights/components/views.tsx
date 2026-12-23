@@ -255,7 +255,9 @@ export function Explore() {
   const [yId, setY] = useState(asked?.get("y") ?? "health.sleep");
   const [lag, setLag] = useState(() => {
     const wanted = asked?.get("lag");
-    return LAGS.find((l) => l.id === wanted)?.id ?? "0";
+    // Unasked, it answers whether a day's walking shows in that night's sleep, which is recorded on
+    // the morning it ends.
+    return LAGS.find((l) => l.id === wanted)?.id ?? (asked?.get("x") ? "0" : "1");
   });
   const x = series.find((s) => s.id === xId) ?? series[0];
   const y =

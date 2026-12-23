@@ -28,7 +28,7 @@ test("the week, what stands out, a comparison, trends, sources and offline brows
     page.getByRole("region", { name: "What stands out" }).getByRole("listitem").first(),
   ).toBeVisible();
   const linked = page.getByRole("region", { name: "What goes together" });
-  await expect(linked.getByRole("figure").first()).toBeVisible();
+  await expect(linked.getByRole("article").first()).toBeVisible();
   await accessible(page);
 
   // A finding opens as the same comparison, with every day drawn.

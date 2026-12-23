@@ -59,15 +59,21 @@ const passport: WalletRecord = {
   modified: new Date("2026-11-11"),
   expires: new Date("2099-01-01"),
 };
-/** Next tells its hooks about a changed address; here that is a popstate. */
+/**
+ * Next tells its hooks about a changed address; here that is a popstate. Like Next, it adds its own
+ * mark to the entry, and says nothing about an entry that arrives with the mark already on it.
+ */
+const nextsMark = "__NA";
 const pushState = window.history.pushState.bind(window.history);
 const replaceState = window.history.replaceState.bind(window.history);
-window.history.pushState = (...args) => {
-  pushState(...args);
+window.history.pushState = (state, ...rest) => {
+  pushState({ ...state, [nextsMark]: true }, ...rest);
+  if (state?.[nextsMark]) return;
   window.dispatchEvent(new PopStateEvent("popstate"));
 };
-window.history.replaceState = (...args) => {
-  replaceState(...args);
+window.history.replaceState = (state, ...rest) => {
+  replaceState({ ...state, [nextsMark]: true }, ...rest);
+  if (state?.[nextsMark]) return;
   window.dispatchEvent(new PopStateEvent("popstate"));
 };
 const button = (name: string) => {

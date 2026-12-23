@@ -494,9 +494,12 @@
 }
 .mon-report-change {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
+  align-items: flex-start;
   gap: var(--space-1);
+}
+.mon-report-change svg {
+  flex: none;
+  margin-top: 2px;
 }
 .mon-worth .mon-report-was {
   margin-top: var(--space-1);
@@ -1600,7 +1603,7 @@ button.mon-chip:not(:disabled):hover {
   .mon-filter-toggle {
     display: inline-flex;
   }
-  .mon-filter-row:not([data-open="true"]) {
+  .mon-filter-row[data-open="false"] {
     display: none;
   }
   .mon-filter-row {
@@ -1668,7 +1671,7 @@ button.mon-chip:not(:disabled):hover {
     border-radius: var(--radius-lg);
   }
   .mon-segmented span {
-    padding: var(--space-3);
+    padding: var(--space-3) var(--space-2);
   }
   .mon-report-totals {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1676,6 +1679,10 @@ button.mon-chip:not(:disabled):hover {
   }
   .mon-report-totals .mon-worth {
     padding: var(--space-4);
+  }
+  /* Three figures in two columns: what is left over runs the full width. */
+  .mon-report-totals .mon-worth:last-child:nth-child(odd) {
+    grid-column: 1 / -1;
   }
   .mon-report-totals .mon-big {
     font-size: var(--text-lg);

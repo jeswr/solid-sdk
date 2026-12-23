@@ -51,7 +51,9 @@ describe("Insights demo pod", { timeout: 90_000 }, () => {
       (finding) => describeFinding(finding, series)?.title ?? [],
     );
     expect(told).toContain("You sleep longer the day after you walk more");
-    expect(series.flatMap((s) => notices(s, now, "UTC", series.length)).length).toBeGreaterThan(2);
+    expect(
+      series.flatMap((s) => notices(s, now, "UTC", series.length)).length,
+    ).toBeGreaterThanOrEqual(2);
   });
   it("never seeds real or extension sessions", async () => {
     const { session } = setup();

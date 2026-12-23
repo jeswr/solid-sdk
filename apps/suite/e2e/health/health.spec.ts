@@ -274,8 +274,8 @@ test("edits private records, shows a due medication, and supports drawer navigat
   await edit.getByRole("button", { name: "Save record", exact: true }).click();
   await expect(edit).toBeHidden();
   if ((page.viewportSize()?.width ?? 0) < 1024) {
-    await page.getByRole("button", { name: "Open navigation", exact: true }).click();
-    const navigation = page.getByRole("dialog", { name: "Navigation", exact: true });
+    await page.getByRole("button", { name: "Toggle sidebar", exact: true }).click();
+    const navigation = page.getByRole("dialog", { name: "Health navigation", exact: true });
     await expect(navigation.getByText("Only you can see this", { exact: true })).toBeVisible();
     await navigation.getByRole("link", { name: "Summary", exact: true }).click();
   } else

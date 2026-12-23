@@ -369,7 +369,10 @@
 }
 @media (max-width: 500px) {
   .ins-page {
-    padding: var(--space-4);
+    padding: 0;
+  }
+  .ins-value {
+    font-size: var(--text-lg);
   }
   .ins-tiles {
     grid-template-columns: repeat(2, minmax(0, 1fr));

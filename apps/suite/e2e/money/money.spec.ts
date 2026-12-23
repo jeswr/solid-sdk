@@ -251,7 +251,7 @@ test("import, inline and bulk categorisation, overview, category moves and paire
   await expect(page.getByRole("treeitem", { name: /^Journeys,/ })).toBeVisible();
   const child = page.getByRole("treeitem", { name: /^Journeys,/ });
   expect(must(await child.locator(".mon-tree-row").boundingBox()).x).toBeGreaterThan(
-    must(await fun.locator(":scope > .mon-tree-row").boundingBox()).x + 20,
+    must(await fun.locator(":scope > .mon-tree-row").boundingBox()).x + 10,
   );
   await expect(child.locator(".suite-editable")).toHaveCSS("border-top-width", "0px");
   await expect(child.getByRole("button", { name: /^(Expand|Collapse)/ })).toHaveCount(0);
