@@ -50,6 +50,14 @@ describe("Custom Modified range (04-drive §2.2)", () => {
     expect(inModifiedRange(new Date(2020, 0, 1), "custom", NOW)).toBe(true);
   });
 
+  it("means the same days when the range is typed backwards", () => {
+    const reversed = { from: "2026-11-05", to: "2026-11-01" };
+    expect(inModifiedRange(new Date(2026, 10, 1), "custom", NOW, reversed)).toBe(true);
+    expect(inModifiedRange(new Date(2026, 10, 5, 23, 59), "custom", NOW, reversed)).toBe(true);
+    expect(inModifiedRange(new Date(2026, 9, 31), "custom", NOW, reversed)).toBe(false);
+    expect(inModifiedRange(new Date(2026, 10, 6), "custom", NOW, reversed)).toBe(false);
+  });
+
   it("filters a listing by the custom range", () => {
     const file = (name: string, modified: Date): DriveItem => ({
       url: `https://pod.example/drive/${name}`,

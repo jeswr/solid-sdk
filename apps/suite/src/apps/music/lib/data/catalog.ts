@@ -98,7 +98,7 @@ export async function editTrack(
     let albumId = library.models.albums.find(
       (node) =>
         nameKey(node.title) === nameKey(album) &&
-        nameKey(node.artists[0]?.name ?? "") === nameKey(artist),
+        nameKey(node.artists[0]?.name ?? "Unknown artist") === nameKey(artist),
     )?.value;
     if (!albumId) {
       albumId = `${doc.url}#album-${fingerprint(`${nameKey(artist)}\u0000${nameKey(album)}`)}`;

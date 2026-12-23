@@ -965,3 +965,21 @@ it("retains binaries if cleanup cannot re-read references and preserves the orig
       .resources.filter(([url]) => url.startsWith(`${base}files/`) && !url.endsWith("/")),
   ).toHaveLength(3);
 });
+
+it("saves the file's genre, but keeps the one an imported song already has", async () => {
+  const link = async (existing?: string) => {
+    const pod = createDemoPod({ root });
+    const { track } = await imported(pod);
+    if (existing) {
+      const doc = await loadMusic(pod.fetch, track.value.split("#")[0] as string);
+      new Track(track.value, doc.dataset).genre = existing;
+      await saveMusic(pod.fetch, root, doc.url, doc.dataset, { ifMatch: doc.etag as string });
+    }
+    const tagged = { ...metadata, genre: "Jazz" };
+    await linkOwnedRecording(pod.fetch, root, `${base}files/song.flac`, tagged, "song.flac");
+    const library = await loadLibrary(pod.fetch, root);
+    return library.tracks.find(({ id }) => id === track.value)?.genre;
+  };
+  expect(await link()).toBe("Jazz");
+  expect(await link("Folk")).toBe("Folk");
+});
