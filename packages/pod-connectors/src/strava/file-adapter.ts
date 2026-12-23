@@ -14,15 +14,13 @@
  *
  * Only an English header is recognised; Strava translates it to the account's language.
  */
-import { Store } from "n3";
 import { archiveFiles, entryFile, isZipSignature, leadingBytes } from "../core/archive-member.js";
 import { utcDate } from "../core/calendar-date.js";
 import { MAX_CSV_COLUMNS, parseCsv, parseCsvRows } from "../core/csv.js";
 import { cappedText, exportDate, finiteNumber, MAX_TITLE_CHARS } from "../core/export-fields.js";
 import type { FileImportAdapter, FileImportOutcome, ImportFile } from "../core/file-import.js";
 import { csvRecords, fileText } from "../core/file-stream.js";
-import { CLASSES } from "../core/vocab.js";
-import { type ActivityCollections, addActivity, RIDES_SLUG, WORKOUTS_SLUG } from "./adapter.js";
+import { activityCollections, addActivity, saveActivities } from "./adapter.js";
 import { vocabMap } from "./vocab-map.js";
 
 export const stravaFileAdapter: FileImportAdapter = {
@@ -45,12 +43,7 @@ export const stravaFileAdapter: FileImportAdapter = {
 
   async importFile(file, ctx): Promise<FileImportOutcome> {
     ctx.progress({ label: "Reading your activities…", done: 0, total: 1 });
-    const collections: ActivityCollections = {
-      workouts: new Store(),
-      rides: new Store(),
-      workoutsDoc: ctx.resolve(WORKOUTS_SLUG),
-      ridesDoc: ctx.resolve(RIDES_SLUG),
-    };
+    const collections = activityCollections(ctx);
     const source = await activitiesFile(file);
     let columns: ReturnType<typeof activityColumns> | undefined;
     let width = 0;
@@ -88,22 +81,7 @@ export const stravaFileAdapter: FileImportAdapter = {
       });
     }
     ctx.progress({ label: "Saving workouts and rides…", done: 1, total: 1 });
-    if (collections.workouts.size)
-      await ctx.write({
-        slug: WORKOUTS_SLUG,
-        category: "health",
-        forClass: CLASSES.ExerciseAction,
-        dataset: collections.workouts,
-        writeMode: "merge",
-      });
-    if (collections.rides.size)
-      await ctx.write({
-        slug: RIDES_SLUG,
-        category: "mobility",
-        forClass: CLASSES.TravelAction,
-        dataset: collections.rides,
-        writeMode: "merge",
-      });
+    await saveActivities(ctx, collections, { writeMode: "merge", skipEmpty: true });
     return { warnings };
   },
 };

@@ -26,9 +26,9 @@ describe("chatgpt export parser", () => {
     const list = [null, "chat", { title: "  " }, { title: 7, id: "c2" }, { title: "Named" }];
     const parsed = parseChatgptExport(JSON.stringify(list));
     expect(parsed.map((c) => [c.title, c.key])).toEqual([
-      ["Untitled conversation", "Untitled conversation|0"],
+      ["Untitled conversation", "Untitled conversation|"],
       ["Untitled conversation", "c2"],
-      ["Named", "Named|2"],
+      ["Named", "Named|"],
     ]);
     expect(parseChatgptExport(JSON.stringify(list), 2)).toHaveLength(2);
   });

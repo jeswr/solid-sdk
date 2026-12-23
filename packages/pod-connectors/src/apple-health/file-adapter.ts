@@ -108,6 +108,8 @@ export const appleHealthFileAdapter: FileImportAdapter = {
       category: "health",
       forClass: CLASSES.ExerciseAction,
       dataset: store,
+      // Another file (an earlier period, another profile) adds to what is stored.
+      writeMode: "merge",
     });
   },
 };

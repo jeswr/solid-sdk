@@ -12,9 +12,10 @@
  *   ratings.csv   `Date,Name,Year,Letterboxd URI,Rating`
  *   watchlist.csv `Date,Name,Year,Letterboxd URI`
  *
- * Each kind has its own document, `media/letterboxd/<kind>.ttl`: an import replaces the
- * kinds it contains and leaves every other kind untouched, so a later ratings.csv (or a
- * ZIP without a diary) never deletes earlier viewings.
+ * Each kind has its own document, `media/letterboxd/<kind>.ttl`. Diary, review, watched and
+ * rating files add to the stored entries, which a later file never removes. The watchlist is
+ * a snapshot: films leave it once watched, so a new one replaces it (a host that asks about
+ * losses, asks here). Every other kind is left untouched.
  *
  * Each diary entry becomes a `schema:WatchAction` (the class Netflix and Twitch use) with
  * the watched date, the 0.5–5 star rating, the rewatch flag and tags, linked through
@@ -36,6 +37,7 @@
  * accepted: its file name, else its header row, selects the kind (`watchlist` only by
  * name: its header equals watched.csv's).
  */
+import type { DatasetCore } from "@rdfjs/types";
 import { DataFactory, Store } from "n3";
 import {
   cappedText,
@@ -55,6 +57,7 @@ import {
 } from "../core/file-import.js";
 import { csvRowsFromChunks, fileText } from "../core/file-stream.js";
 import { recordFragment } from "../core/slug.js";
+import { keepStored } from "../core/stored-records.js";
 import type { IntegrationMetadata } from "../core/types.js";
 import { CLASSES, Movie, WatchAction } from "../core/vocab.js";
 import {
@@ -284,6 +287,10 @@ class LetterboxdLibrary {
   private readonly viewings = new Map<string, Viewing>();
   /** Diary viewings by film and watched date, for the reviews fallback. */
   private readonly byFilmDate = new Map<string, Viewing[]>();
+  /** Subjects of stored reviews by their link: the same review keeps one record. */
+  private storedReviews: Map<string, string> | undefined;
+  /** Stored reviews that this run files under their diary entry instead. */
+  private readonly movedReviews = new Set<string>();
   private readonly cappedKinds = new Set<LetterboxdKind>();
   private rowsRead = 0;
   private capSkipped = 0;
@@ -321,10 +328,23 @@ class LetterboxdLibrary {
       if (!kind)
         throw new Error("This CSV is not a Letterboxd diary, review, rating or watchlist export.");
       if (!admitRow()) continue;
+      if (kind === "reviews") this.storedReviews ??= await this.readReviews();
       if (this.row(kind, row)) this.kind(kind).rows++;
       else this.ctx.skip();
     }
     if (capped && kind) this.cappedKinds.add(kind);
+  }
+
+  private async readReviews(): Promise<Map<string, string>> {
+    const reviews = new Map<string, string>();
+    const stored = await this.ctx.read(slugOf("reviews"));
+    for (const { subject } of stored ?? []) {
+      if (subject.termType !== "NamedNode") continue;
+      const review = new WatchAction(subject.value, stored as DatasetCore, DataFactory);
+      if (review.types.has(CLASSES.WatchAction) && review.sourceUrl)
+        reviews.set(review.sourceUrl, subject.value);
+    }
+    return reviews;
   }
 
   /** Map one row; false when it lacks the film name every kind needs. */
@@ -342,6 +362,8 @@ class LetterboxdLibrary {
       // Attach to this run's diary viewing (merged there too), else stand alone here.
       const attached = this.attachTarget(uri, filmDate);
       if (attached) {
+        const earlier = uri && this.storedReviews?.get(uri);
+        if (earlier && earlier !== attached.subject) this.movedReviews.add(earlier);
         const diary = this.kind("diary").store;
         const merged = new WatchAction(attached.subject, diary, DataFactory);
         this.watch(merged, attached.film, uri, logged, row);
@@ -378,7 +400,8 @@ class LetterboxdLibrary {
     }
     const subject = `${doc}#watch-${recordFragment(name, uri ?? `film:${filmDate}`)}`;
     if (kind === "reviews") {
-      this.watch(new WatchAction(subject, store, DataFactory), film.value, uri, logged, row);
+      const known = (uri && this.storedReviews?.get(uri)) || subject;
+      this.watch(new WatchAction(known, store, DataFactory), film.value, uri, logged, row);
       return true;
     }
     const key = uri ? `uri:${uri}` : `film:${filmDate}`;
@@ -442,11 +465,15 @@ class LetterboxdLibrary {
         this.capSkipped += entry.rows;
         continue;
       }
+      const moved = kind === "reviews" ? [...this.movedReviews] : [];
+      const stored = moved.length ? await this.ctx.read(slugOf(kind)) : undefined;
       await this.ctx.write({
         slug: slugOf(kind),
         category: "media",
         forClass: kind === "diary" || kind === "reviews" ? CLASSES.WatchAction : CLASSES.Movie,
-        dataset: entry.store,
+        dataset: stored ? keepStored(stored, entry.store, moved) : entry.store,
+        writeMode: kind === "watchlist" || stored ? "replace" : "merge",
+        superseded: moved,
       });
     }
     if (this.capSkipped > 0) return { skipped: this.capSkipped, warnings: ["row-cap"] };

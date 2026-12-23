@@ -17,9 +17,12 @@
  * end-to-end encrypted") are skipped.
  */
 
+import type { DatasetCore } from "@rdfjs/types";
 import { DataFactory, Store } from "n3";
+import { baseName } from "../core/archive-member.js";
 import { utcDate } from "../core/calendar-date.js";
 import { ChunkSlices } from "../core/chunk-slices.js";
+import { cappedText, MAX_NAME_CHARS } from "../core/export-fields.js";
 import type { FileImportAdapter, FileImportContext, ImportFile } from "../core/file-import.js";
 import { fileText, textLines } from "../core/file-stream.js";
 import { recordFragment } from "../core/slug.js";
@@ -28,6 +31,7 @@ import { CLASSES, Message } from "../core/vocab.js";
 import { vocabMap } from "./vocab-map.js";
 
 const ID = "whatsapp";
+const SLUG = "social/whatsapp-chat.ttl";
 
 const metadata: IntegrationMetadata = {
   id: ID,
@@ -56,14 +60,16 @@ export const whatsappFileAdapter: FileImportAdapter = {
   async importFile(file: ImportFile, ctx: FileImportContext): Promise<void> {
     ctx.progress({ label: "Reading your chat…", done: 0, total: 1 });
 
-    const doc = ctx.resolve("social/whatsapp-chat.ttl");
+    const doc = ctx.resolve(SLUG);
     const store = new Store();
+    const stored = new StoredMessages(await ctx.read(SLUG));
+    const conversation = chatName(file.name);
     let i = 0;
     for await (const msg of streamWhatsappChat(file, ctx.skip)) {
       if (i >= ctx.maxRows) break;
-      const key = `${i}|${msg.sender}|${msg.when?.toISOString() ?? ""}`;
-      const frag = recordFragment(msg.sender, key);
-      const m = new Message(`${doc}#msg-${frag}`, store, DataFactory).mark();
+      const subject = stored.subjectFor(doc, i, msg, conversation);
+      const m = new Message(subject, store, DataFactory).mark();
+      m.conversation = conversation;
       m.sender = msg.sender;
       m.text = msg.text;
       if (msg.when) m.dateCreated = msg.when;
@@ -73,13 +79,69 @@ export const whatsappFileAdapter: FileImportAdapter = {
     ctx.progress({ label: "Saving to your pod…", done: 1, total: 1 });
     if (store.size === 0) return;
     await ctx.write({
-      slug: "social/whatsapp-chat.ttl",
+      slug: SLUG,
       category: "social",
       forClass: CLASSES.Message,
       dataset: store,
+      // Another chat, or a later export of this one, adds to what is stored.
+      writeMode: "merge",
     });
   },
 };
+
+/** The chat's name when the export file carries it (`WhatsApp Chat with Alice.txt`). */
+export function chatName(fileName: string): string | undefined {
+  const match = baseName(fileName).match(
+    /^WhatsApp Chat (?:with|-) (.+?)(?: \(\d+\))?\.(?:txt|zip)$/i,
+  );
+  return cappedText(match?.[1], MAX_NAME_CHARS);
+}
+
+/**
+ * The messages earlier files left. A transcript has no message ids, so a message is the same one
+ * when sender, time and text agree and no chat name tells them apart. Each stored message answers
+ * for one line only: someone who sent "ok" twice in a minute keeps both.
+ */
+class StoredMessages {
+  private readonly subjects = new Set<string>();
+  private readonly byContent = new Map<string, { subject: string; conversation?: string }[]>();
+
+  constructor(dataset: DatasetCore | undefined) {
+    for (const { subject: node } of dataset ?? []) {
+      const subject = node.value;
+      if (node.termType !== "NamedNode" || this.subjects.has(subject)) continue;
+      const message = new Message(subject, dataset as DatasetCore, DataFactory);
+      if (!message.types.has(CLASSES.Message)) continue;
+      this.subjects.add(subject);
+      const { sender, dateCreated: when, text, conversation } = message;
+      const key = contentKey({ sender: sender ?? "", when, text: text ?? "" });
+      const same = this.byContent.get(key);
+      if (same) same.push({ subject, conversation });
+      else this.byContent.set(key, [{ subject, conversation }]);
+    }
+  }
+
+  /** The stored message this line repeats, or a name no message has. */
+  subjectFor(doc: string, line: number, msg: ChatMessage, conversation?: string): string {
+    const content = contentKey(msg);
+    const same = this.byContent.get(content) ?? [];
+    const index = same.findIndex(
+      (stored) => !stored.conversation || !conversation || stored.conversation === conversation,
+    );
+    if (index !== -1) return (same.splice(index, 1)[0] as { subject: string }).subject;
+    let subject = "";
+    // The line number names a message until another file has used that name.
+    for (let n = 0; !subject || this.subjects.has(subject); n++) {
+      const key = `${line}|${msg.sender}|${msg.when?.toISOString() ?? ""}`;
+      const unique = n ? `${key}|${conversation ?? ""}|${msg.text}|${n}` : key;
+      subject = `${doc}#msg-${recordFragment(msg.sender, unique)}`;
+    }
+    this.subjects.add(subject);
+    return subject;
+  }
+}
+const contentKey = ({ sender, when, text }: ChatMessage) =>
+  JSON.stringify([sender, when?.getTime() ?? null, text]);
 
 // `[14/02/2023, 09:30:15] Alice: Hi`  — iOS bracketed form.
 const IOS =

@@ -87,6 +87,8 @@ export const goodreadsFileAdapter: FileImportAdapter = {
       category: "documents",
       forClass: CLASSES.Book,
       dataset: store,
+      // Another file (an earlier period, another profile) adds to what is stored.
+      writeMode: "merge",
     });
   },
 };

@@ -69,7 +69,7 @@ export const chatgptFileAdapter: FileImportAdapter = {
     for (const part of await conversationFiles(file)) {
       for await (const entry of jsonEntries(part, ["", "conversations"], [], ctx.skip)) {
         if (index >= ctx.maxRows) break;
-        const conv = flattenConversation(entry.value, index);
+        const conv = flattenConversation(entry.value);
         if (!conv) continue;
         index++;
         const frag = recordFragment(conv.title, conv.key);
@@ -89,6 +89,8 @@ export const chatgptFileAdapter: FileImportAdapter = {
       category: "documents",
       forClass: CLASSES.TextDigitalDocument,
       dataset: store,
+      // Another file (an earlier period, another profile) adds to what is stored.
+      writeMode: "merge",
     });
   },
 };
@@ -134,19 +136,17 @@ export function parseChatgptExport(
       : [];
 
   const out: FlatConversation[] = [];
-  let idx = 0;
   for (const raw of list) {
     if (out.length >= limit) break;
-    const conversation = flattenConversation(raw, idx);
+    const conversation = flattenConversation(raw);
     if (!conversation) continue;
     out.push(conversation);
-    idx++;
   }
   return out;
 }
 
 /** The existing export parser, shared by buffered callers and streaming input. */
-function flattenConversation(raw: unknown, idx: number): FlatConversation | undefined {
+function flattenConversation(raw: unknown): FlatConversation | undefined {
   // Some other list of things, not conversations.
   if (!isObject(raw) || !("title" in raw || "mapping" in raw)) return undefined;
   const title = asString(raw.title)?.trim() || "Untitled conversation";
@@ -156,7 +156,9 @@ function flattenConversation(raw: unknown, idx: number): FlatConversation | unde
     sourceUrl: sourceItemUrl("https://chatgpt.com/c/", id),
     created: numberToDate(raw.create_time),
     transcript: flattenMapping(raw.mapping),
-    key: id ?? `${title}|${idx}`,
+    // Its place in the file says nothing in the next export: use what the conversation holds.
+    key:
+      id ?? `${title}|${numberToDate(raw.create_time)?.getTime() ?? flattenMapping(raw.mapping)}`,
   };
 }
 

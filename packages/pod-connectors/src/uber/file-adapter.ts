@@ -114,6 +114,7 @@ export const uberFileAdapter: FileImportAdapter = {
       category: "mobility",
       forClass: CLASSES.TravelAction,
       dataset: trips,
+      writeMode: "merge",
     });
     if (fares.size > 0) {
       await ctx.write({
@@ -121,6 +122,7 @@ export const uberFileAdapter: FileImportAdapter = {
         category: "finance",
         forClass: CLASSES.Invoice,
         dataset: fares,
+        writeMode: "merge",
       });
     }
   },
