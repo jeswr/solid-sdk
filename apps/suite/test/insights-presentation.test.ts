@@ -73,15 +73,18 @@ describe("what stands out", () => {
     );
     expect(notices(more, now, "UTC")).toMatchObject([
       {
-        kind: "change",
-        text: "You walk more than a month ago: 8,000 steps a day over the last 30 days, 6,000 steps over the 30 before.",
+        kind: "up",
+        text: "You walk more than a month ago: 8,000 steps a day over the last 30 days, and 6,000 steps over the 30 before.",
       },
     ]);
     const less = daily(
       "health.steps",
       repeat(60, (i) => (i < 30 ? 8000 : 6000) + wobble(i)),
     );
-    expect(notices(less, now, "UTC")[0]?.text).toContain("You walk less than a month ago");
+    expect(notices(less, now, "UTC")[0]).toMatchObject({
+      kind: "down",
+      text: expect.stringContaining("You walk less than a month ago"),
+    });
   });
   it("tells which weekday stands out", () => {
     const busySaturday = daily(

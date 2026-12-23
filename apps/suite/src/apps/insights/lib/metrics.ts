@@ -6,7 +6,7 @@ export interface Metric {
   more: string;
   less: string;
   most: string;
-  /** Said after an amount that is counted for each day. */
+  /** Said after a daily average. A day with nothing recorded is not in it, and this says so. */
   daily: string;
   /** Whether a week is best told as a total rather than a daily average. */
   total: boolean;
@@ -90,7 +90,7 @@ const METRICS: Record<string, Metric> = {
     more: "you play more music",
     less: "you play less music",
     most: "you play most music",
-    daily: " a day",
+    daily: " on days you listen",
     total: true,
     format: counted("play", "plays"),
     axis: (value) => number(value, 1),
@@ -99,7 +99,7 @@ const METRICS: Record<string, Metric> = {
     more: "you finish more tasks",
     less: "you finish fewer tasks",
     most: "you finish most tasks",
-    daily: " a day",
+    daily: " on days you finish any",
     total: true,
     format: counted("task", "tasks"),
     axis: (value) => number(value, 1),
@@ -108,7 +108,7 @@ const METRICS: Record<string, Metric> = {
     more: "your calendar is fuller",
     less: "your calendar is emptier",
     most: "your calendar is fullest",
-    daily: " a day",
+    daily: " on days with any",
     total: true,
     format: counted("event", "events"),
     axis: (value) => number(value, 1),
@@ -122,7 +122,7 @@ export function metric(series: Pick<Series, "id" | "label" | "unit">): Metric {
       more: "you spend more",
       less: "you spend less",
       most: "you spend most",
-      daily: " a day",
+      daily: " on days you spend",
       total: true,
       format: money(series.unit),
       axis: (value) =>

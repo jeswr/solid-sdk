@@ -64,7 +64,7 @@ const CLEAR = 3;
 export interface Notice {
   id: string;
   seriesId: string;
-  kind: "change" | "weekday";
+  kind: "up" | "down" | "weekday";
   text: string;
 }
 const WINDOW = 30;
@@ -81,8 +81,8 @@ export function notices(series: Series, now: Date, timeZone: string): Notice[] {
     found.push({
       id: `${series.id}:change`,
       seriesId: series.id,
-      kind: "change",
-      text: `${sentence(now30 > then30 ? words.more : words.less)} than a month ago: ${words.format(now30)}${words.daily} over the last 30 days, ${words.format(then30)} over the 30 before.`,
+      kind: now30 > then30 ? "up" : "down",
+      text: `${sentence(now30 > then30 ? words.more : words.less)} than a month ago: ${words.format(now30)}${words.daily} over the last 30 days, and ${words.format(then30)} over the 30 before.`,
     });
   }
   const daily = dailySeries(series.points, timeZone, series.aggregation).filter(

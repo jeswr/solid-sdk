@@ -482,7 +482,12 @@ test("rules file matching transactions and are ordered, edited and deleted", asy
   await page
     .getByRole("button", { name: "Delete: Description starts with “Book”", exact: true })
     .click();
-  await page.getByRole("button", { name: "Delete rule", exact: true }).click();
+  await expect(rules).toHaveCount(1);
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(rules).toHaveText([/starts with “Book”/, /contains “Weekend”/]);
+  await page
+    .getByRole("button", { name: "Delete: Description starts with “Book”", exact: true })
+    .click();
   await expect(rules).toHaveCount(1);
   // Rules persist in the pod.
   await page.reload();

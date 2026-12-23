@@ -15,6 +15,7 @@ import {
   categorised,
   createTransfer,
   deleteTransaction,
+  transactionKey,
   updateTransaction,
 } from "../lib/data/ledger";
 import { parseMoney } from "../lib/reports";
@@ -98,7 +99,6 @@ export function TransactionDialog({
   const generation = useRef(0);
   const chosenCategory = useRef(false);
   const another = useRef(false);
-  const [confirming, setConfirming] = useState(false);
   const known = useMemo(
     () => (open ? merchants(money.transactions, money.categories) : []),
     [open, money.transactions, money.categories],
@@ -121,7 +121,6 @@ export function TransactionDialog({
       operation.current = null;
       chosenCategory.current = Boolean(transaction?.category);
       another.current = false;
-      setConfirming(false);
       reset({
         kind: transaction ? (transaction.amount.startsWith("-") ? "out" : "in") : startKind,
         date: transaction?.postingTime.slice(0, 10) ?? latest.current.today,
@@ -163,6 +162,27 @@ export function TransactionDialog({
         <Button onClick={() => onOpenChange(false)}>Done</Button>
       </Modal>
     );
+  const remove = async (row: Transaction) => {
+    const others = (rows: Transaction[]) => rows.filter((other) => other.id !== row.id);
+    const gone = await money.mutate(
+      () => deleteTransaction(money.session, row),
+      (snapshot) => ({ ...snapshot, transactions: others(snapshot.transactions) }),
+    );
+    if (!gone) return;
+    const { id: _, ...value } = row;
+    toast.success(`Deleted “${titleOf(row)}”`, {
+      duration: 8000,
+      action: {
+        label: "Undo",
+        // The key brings back the same record, so a link to it works again.
+        onClick: () =>
+          void latest.current.mutate(
+            () => addTransaction(latest.current.session, transactionKey(row.id), value),
+            (snapshot) => ({ ...snapshot, transactions: [...others(snapshot.transactions), row] }),
+          ),
+      },
+    });
+  };
   const submit = async (input: Entry) => {
     const own = money.accounts.find((row) => row.id === input.account);
     if (!own) return;
@@ -340,7 +360,7 @@ export function TransactionDialog({
         <div className="mon-entry-actions">
           <Button
             type="submit"
-            disabled={isSubmitting || confirming || (kind === "transfer" && !others.length)}
+            disabled={isSubmitting || (kind === "transfer" && !others.length)}
             onClick={() => {
               another.current = false;
             }}
@@ -360,43 +380,21 @@ export function TransactionDialog({
               Save and add another
             </Button>
           )}
-          {transaction && !confirming && (
+          {transaction && (
             <Button
               type="button"
               variant="ghost"
               disabled={isSubmitting}
-              onClick={() => setConfirming(true)}
+              onClick={() => {
+                onOpenChange(false);
+                void remove(transaction);
+              }}
             >
               Delete
             </Button>
           )}
         </div>
       </form>
-      {transaction && confirming && (
-        <div className="mon-entry-confirm" role="alert">
-          <p>Delete this transaction? This can't be undone.</p>
-          <Button variant="ghost" onClick={() => setConfirming(false)}>
-            Keep it
-          </Button>
-          <Button
-            variant="destructive"
-            disabled={money.saving}
-            onClick={async () => {
-              const request = generation.current;
-              const gone = await money.mutate(
-                () => deleteTransaction(money.session, transaction),
-                (snapshot) => ({
-                  ...snapshot,
-                  transactions: snapshot.transactions.filter((row) => row.id !== transaction.id),
-                }),
-              );
-              if (gone && request === generation.current) onOpenChange(false);
-            }}
-          >
-            Delete transaction
-          </Button>
-        </div>
-      )}
     </Modal>
   );
 }

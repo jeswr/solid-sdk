@@ -196,7 +196,7 @@ export function sampleMeasurements(base: string, now: Date): Measurement[] {
     const sleep = clamp(
       6.75 +
         (weekend(day) ? 0.55 : 0) +
-        (stepsBefore - 8200) * 0.00009 +
+        (stepsBefore - 8200) * 0.00014 +
         (7 - sleepBefore) * 0.15 +
         random.noise() * 0.48,
       4.6,
@@ -207,7 +207,7 @@ export function sampleMeasurements(base: string, now: Date): Measurement[] {
     add(
       ago,
       "heartRate",
-      Math.round(63.5 - (1 - ago / SAMPLE_DAYS) * 3 + (7 - sleep) * 0.9 + random.noise() * 1.2),
+      Math.round(63.5 - (1 - ago / SAMPLE_DAYS) * 3 + (7 - sleep) * 1.4 + random.noise() * 1.2),
       new Date(woke.getTime() + 15 * MINUTE),
     );
     const weighed = random.next() < 0.72 || ago === SAMPLE_DAYS;

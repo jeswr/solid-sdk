@@ -14,6 +14,7 @@ import {
   sourceCounts,
   timelineCoordinate,
 } from "../src/apps/health/lib/knowledge/view-model";
+import { formatDay } from "../src/lib/dates";
 
 let view: HealthGraphView;
 beforeAll(async () => {
@@ -88,12 +89,12 @@ describe("health knowledge presentation", () => {
     expect(timelineCoordinate("unknown")).toBeUndefined();
     expect(timelineCoordinate()).toBeUndefined();
   });
-  it("formats UTC dates in en-GB words without inventing partial precision", () => {
-    expect(formatKnowledgeDate("2025-03-03")).toBe("3 Mar 2025");
+  it("formats days in the reader's own way without inventing partial precision", () => {
+    expect(formatKnowledgeDate("2025-03-03")).toBe(formatDay("2025-03-03"));
     // The recorded calendar day, not the day that instant falls on in UTC (K11).
-    expect(formatKnowledgeDate("2025-03-03T23:30:00-03:00")).toBe("3 Mar 2025");
+    expect(formatKnowledgeDate("2025-03-03T23:30:00-03:00")).toBe(formatDay("2025-03-03"));
     expect(formatKnowledgeDate("2025-03-03T25:99:00Z")).toBe("2025-03-03T25:99:00Z");
-    expect(formatKnowledgeDate("2025-07-03T00:30:00")).toBe("3 Jul 2025");
+    expect(formatKnowledgeDate("2025-07-03T00:30:00")).toBe(formatDay("2025-07-03"));
     expect(formatKnowledgeDate("2025-03")).toBe("Mar 2025");
     expect(formatKnowledgeDate("2025")).toBe("2025");
     expect(formatKnowledgeDate("2025-02-30")).toBe("2025-02-30");

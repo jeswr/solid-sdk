@@ -8,6 +8,7 @@ import type AxeBuilder from "@axe-core/playwright";
 import { buildNanopublications, createFactAssertion, type Fact } from "@jeswr/pkg-memory";
 import { beforeEach, expect, it, vi } from "vitest";
 import { KnowledgeView } from "../src/apps/health/components/knowledge-view";
+import { formatDay } from "../src/lib/dates";
 import { act, click, h, key, mount } from "./drive-ui-dom";
 
 const session = vi.hoisted(() => ({
@@ -197,7 +198,7 @@ it("corrects all supported kinds and forgets a fact while retaining immutable hi
     expect(dialog().querySelector(".hlt-knowledge-badge")?.textContent).toBe("Past"),
   );
   await click(element("button", "View replacement: Fictional DOM correction", dialog()));
-  expect(dialog().textContent).toContain("3 Mar 2025");
+  expect(dialog().textContent).toContain(formatDay("2025-03-03"));
   expect(dialog().textContent).toContain("Correction supplied by the owner.");
   await click(element("button", "Forget", dialog()));
   const confirmation = document.querySelector('[role="alertdialog"]') as Element;

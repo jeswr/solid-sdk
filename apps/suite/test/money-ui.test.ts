@@ -1063,6 +1063,27 @@ it.each([
   expect(writes).toBe(phase === "lost response" ? 2 : 3);
 });
 
+it("deletes a transaction at once and brings the same one back with Undo", async () => {
+  const f = await setup();
+  const { toast } = await import("@jeswr/suite-ui");
+  const told = vi.spyOn(toast, "success");
+  const before = (await allTransactions(f.session)).find((row) => row.id === f.rowId);
+  await screen(f, h(TransactionsScreen));
+  await click(f.app.host.querySelector(".mon-row-open") as HTMLElement);
+  await click(button("Delete"));
+  await vi.waitFor(async () => expect(await allTransactions(f.session)).toHaveLength(0));
+  await vi.waitFor(() => expect(told).toHaveBeenCalled());
+  expect(told.mock.calls[0]?.[0]).toBe("Deleted “Market”");
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+  const { action } = must(told.mock.calls[0]?.[1]) as unknown as { action: { onClick(): void } };
+  await act(async () => action.onClick());
+  await vi.waitFor(async () =>
+    expect((await allTransactions(f.session)).find((row) => row.id === f.rowId)).toEqual(before),
+  );
+  await vi.waitFor(() => expect(money.transactions).toHaveLength(1));
+  told.mockRestore();
+});
+
 it("refreshes Money through the actual extension session's storage-root notification on focus", async () => {
   const f = await setup();
   await f.app.unmount();

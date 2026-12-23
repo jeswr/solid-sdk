@@ -76,7 +76,7 @@ function Frame({ children }: { children: ReactNode }) {
           <>
             {unread.length > 0 && (
               <p className="ins-notice" role="status">
-                {new Intl.ListFormat("en-GB").format(unread)} couldn't be read, so{" "}
+                {new Intl.ListFormat().format(unread)} couldn't be read, so{" "}
                 {unread.length === 1 ? "it isn't" : "they aren't"} included.{" "}
                 <Link href="/insights/sources">See sources</Link>
               </p>

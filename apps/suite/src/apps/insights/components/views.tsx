@@ -32,6 +32,7 @@ import {
   Music,
   Scale,
   Smile,
+  TrendingDown,
   TrendingUp,
   Wallet,
 } from "lucide-react";
@@ -63,6 +64,7 @@ const ICONS: Record<string, typeof Activity> = {
   "tasks.completed": CheckCheck,
   "calendar.events": CalendarDays,
 };
+const NOTICE_ICONS = { up: TrendingUp, down: TrendingDown, weekday: CalendarDays };
 const iconOf = (id: string) => ICONS[id] ?? (id.startsWith("money.") ? Wallet : ChartLine);
 const anchor = (id: string) => id.replace(/[^a-z0-9]+/giu, "-");
 const trendLink = (id: string) => `/insights/trends#${anchor(id)}`;
@@ -145,7 +147,7 @@ export function Overview() {
               <h2>What stands out</h2>
               <ul className="ins-notices">
                 {noticed.map((notice) => {
-                  const Icon = notice.kind === "change" ? TrendingUp : CalendarDays;
+                  const Icon = NOTICE_ICONS[notice.kind];
                   return (
                     <li key={notice.id}>
                       <Icon size={18} aria-hidden="true" />
@@ -304,8 +306,10 @@ export function Explore() {
                 }))}
                 xLabel={x.label}
                 yLabel={y.label}
-                xUnit={x.unit === x.label.toLowerCase() ? "" : x.unit}
-                yUnit={y.unit === y.label.toLowerCase() ? "" : y.unit}
+                xUnit=""
+                yUnit=""
+                formatX={metric(x).axis}
+                formatY={metric(y).axis}
                 trend={linked}
               />
             )}
@@ -337,6 +341,8 @@ export function Explore() {
     </>
   );
 }
+/** Fewer days than this make a line and seven bars say more than is known. */
+const ENOUGH_TO_DRAW = 10;
 const PERIODS = [30, 90, 150] as const;
 export function Trends() {
   const { sources, timeZone, now } = useInsights();
@@ -398,10 +404,10 @@ export function Trends() {
                 <p className="ins-muted">
                   {summary.median === null
                     ? "Nothing recorded in this period."
-                    : `Usually ${format(summary.median)}${daily}, from ${summary.n} ${summary.n === 1 ? "day" : "days"}`}
+                    : `Usually ${format(summary.median)}${daily}, from ${summary.n} ${summary.n === 1 ? "day" : "days"}${summary.n < ENOUGH_TO_DRAW ? ". Too few to draw yet" : ""}`}
                 </p>
               </div>
-              {summary.n > 0 && (
+              {summary.n >= ENOUGH_TO_DRAW && (
                 <div className="ins-trend-charts">
                   {rolling.length > 1 && (
                     <LineChart
@@ -468,7 +474,7 @@ export function Sources() {
             </h2>
             <p>
               {source.status === "found"
-                ? new Intl.ListFormat("en-GB").format(
+                ? new Intl.ListFormat().format(
                     source.series.filter((s) => s.points.length > 0).map((s) => s.label),
                   )
                 : source.status === "empty"

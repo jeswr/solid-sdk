@@ -223,7 +223,7 @@ export function MeasurementSheet({
             render={({ field }) => (
               <DateTimeField
                 label="Date and time"
-                locale="en-GB"
+                locale={navigator.language}
                 value={field.value ? { kind: "dateTime", dateTime: field.value } : null}
                 onChange={(value) => field.onChange(measurementTime(value))}
               />
