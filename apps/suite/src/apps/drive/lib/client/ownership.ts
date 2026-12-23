@@ -98,7 +98,7 @@ export async function resolveItemOwner(
   url: string,
   session: { storageUrl: string; webId: string; fetch: typeof fetch },
 ): Promise<ItemOwner | undefined> {
-  if (isOwnStorage(url, session.storageUrl)) return { webId: session.webId, label: "Me" };
+  if (isOwnStorage(url, session.storageUrl)) return { webId: session.webId, label: "You" };
   const visited = new Set<string>();
   const read = async (target: string): Promise<string | undefined> => {
     if (visited.has(target)) return undefined;

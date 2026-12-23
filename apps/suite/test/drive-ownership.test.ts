@@ -40,7 +40,7 @@ it("owns only items inside the session storage root, including other apps' folde
   const f = fixture("");
   expect(await resolveItemOwner(`${f.session.storageUrl}docs/a`, f.session)).toEqual({
     webId: f.session.webId,
-    label: "Me",
+    label: "You",
   });
   expect(f.http).not.toHaveBeenCalled();
   for (const url of [

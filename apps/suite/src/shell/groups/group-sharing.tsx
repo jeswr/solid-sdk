@@ -1,15 +1,25 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import { type RoleGrant, readGrants, removeGrant } from "@jeswr/pod-access/roles";
 import type { SharedGroup } from "@jeswr/suite-groups";
 import { Button, PeoplePicker, type SharingPerson, toast } from "@jeswr/suite-ui";
-import { useEffect, useId, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useId, useRef, useState } from "react";
 import { bounded, SAVE_WRITE_TIMEOUT_MS, ShareTimeoutError } from "../share/bounded";
 import { useNeedsConnection } from "../sync/requires-online";
 import { type GroupsSession, groupDirectory } from "./client";
 
 const profile = () => ({ loading: false });
+/**
+ * For an app that keeps its own files in step with a group's access: called with the group before
+ * its removal is sent. The returned function is called once the removal has settled, also when it
+ * failed or timed out, or the dialog has closed meanwhile: what applies then has to be read.
+ * A context, because the sharing dialog renders the groups by itself.
+ */
+export const GroupRemovalContext = createContext<((group: string) => () => void) | undefined>(
+  undefined,
+);
 /** Shared by every suite sharing dialog; group identity stays symbolic in the ACL. */
 export function GroupSharing({
   session,
@@ -46,6 +56,7 @@ export function GroupSharing({
   targets?: string[] | undefined;
 }) {
   const connection = useNeedsConnection();
+  const onRemoval = useContext(GroupRemovalContext);
   const [groups, setGroups] = useState<SharedGroup[]>([]);
   const [grants, setGrants] = useState<RoleGrant[]>([]);
   const [selected, setSelected] = useState<SharingPerson[]>([]);
@@ -114,6 +125,7 @@ export function GroupSharing({
       ? { id: remove, name: groups.find((g) => g.id === remove)?.name ?? remove }
       : undefined;
     let removed = false;
+    const settled = remove ? onRemoval?.(remove) : undefined;
     try {
       await bounded(
         (signal) =>
@@ -125,7 +137,7 @@ export function GroupSharing({
         SAVE_WRITE_TIMEOUT_MS,
         "Group sharing write",
         cancel,
-      );
+      ).finally(settled);
       setSelected([]);
       setQuery("");
       onSaved?.();

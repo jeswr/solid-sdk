@@ -67,7 +67,7 @@ under an observed ETag. A confirmed write whose read-back fails returns `unconfi
 a null ETag.
 
 Discovery follows scoped SDK locations and paginated listing. View scans cap source locations
-at 32, use twelve concurrent resource reads and a 20-second deadline, and return partial records
+at 32, use 32 concurrent resource reads and a 20-second deadline, and return partial records
 with `incomplete` and `skipped: [{url, reason}]`. There is no 1,000-record cap. Only unscanned
 sources (discovery/listing failures, retryable or oversized resource reads, source caps or timeouts) set
 `incomplete` and prevent imports. Individual invalid entries and forbidden/non-RDF resources,
@@ -79,13 +79,19 @@ in later scans. Initialisation, including container HEAD/create, has a 20-second
 complete scans. Cancelling a caller's wait does not cancel shared initialisation for concurrent loads
 or saves. Only an unreadable primary container (first page, outside a timeout) fails the load. Other source failures
 never discard readable records. `load({complete: true, signal})` scans every source without the
-view's deadline, still at twelve reads at a time; imports use it to check duplicates against the
+view's deadline, still at 32 reads at a time; imports use it to check duplicates against the
 entire library and refuse to write when that scan is incomplete. Callers can cancel this scan.
 When the WebID is foreign to Solid storage or LWS lacks optional type search,
 `connectorDiscoveryUnavailable` identifies a scan limited to the verified media container.
 `mediaRepository(storage, index, verifyPrivate)` is the injected-client seam for other hosts.
 `knownSolid: true` explicitly selects the SDK Solid transport for demo pods that do not expose
 capability discovery; do not infer this option from arbitrary pod data.
+
+`remove(record)` deletes one entry of the media container at the ETag that was read, after checking
+that the document is a media log. Entries projected from a connector's documents (`url: null`) are
+refused. To undo, save the record's data with `{ restoreUrl: record.url }`: Solid storage gets the entry
+back at its own address, other storage at a new one. `modified` on a listed record is the listing's
+last-modified instant, when the server gives one.
 
 `connectorEntries` reads **the existing typed pod-connectors wrappers**, without mutating imports:
 
@@ -115,7 +121,17 @@ uses Exclusive Shelf, My Rating, Date Read, My Review, publication year and Read
 malformed Date Read drops only the date. Custom shelves map `dnf` to abandoned, `paused` to
 in progress and unknown names to want. A previous Date Read on a currently-reading/to-read shelf is not the current cycle's finish;
 repeat counts are retained. Zero means
-unrated. Both pure parsers reuse pod-connectors' CSV tokenizer, accept quoted multiline text/BOM,
+unrated. `parseStoryGraphCsv` maps Read Status like the Goodreads shelves, rounds quarter-star ratings to the
+nearest half and takes the start date from the last of Dates Read. `parseMediaCsv(text, fileName)`
+recognises all of these and this package's own export by their columns (a watchlist by its file
+name), and `joinMediaImports` puts several files of one export together. In one file or several, dated
+rows go first, then reviewed or rated ones, and a rating or review that only a duplicate has is
+kept on the log of the same date, or else on the latest. An unknown file throws
+`UnknownMediaExportError`. `serializeMediaCsv` writes every field; cells that begin like a formula get a leading
+apostrophe, which reading back removes.
+Entries read back from this export are listed in `own`: only one that is the same in every field is
+a duplicate (`mediaImportIndex().has(entry, true)`), so rereads and undated logs survive the trip.
+The pure parsers reuse pod-connectors' CSV tokenizer, accept quoted multiline text/BOM,
 cap input at 4 Mi characters and 5,000 rows, report invalid/duplicate rows and never fetch URLs.
 The browser additionally caps file bytes before reading, decodes UTF-8 strictly and falls back
 to Windows-1252 with a preview notice. Identity is normalised kind/title/year plus watched date

@@ -15,7 +15,7 @@ import {
 import { groupDirectory } from "../src/shell/groups/client";
 import { familySpaces } from "../src/shell/groups/family-spaces";
 import { foreignFiles, removeForeignFile } from "../src/shell/groups/foreign-files";
-import { GroupSharing } from "../src/shell/groups/group-sharing";
+import { GroupRemovalContext, GroupSharing } from "../src/shell/groups/group-sharing";
 import { GroupsSettings } from "../src/shell/groups/groups-settings";
 import { AccountsContext } from "../src/shell/session/accounts-context";
 import type { AccountsContextValue } from "../src/shell/session/accounts-provider";
@@ -595,14 +595,24 @@ it("removes group access data-first and keeps listing a group any target still h
     };
   });
   // Only the data folder holds the grant (an earlier partial removal); it is still listed.
-  render(<GroupSharing session={session} url={tracker} targets={[tracker, folder]} />);
+  // The host hears of each removal before it is sent, and once it has settled either way.
+  const onRemoval = vi.fn((group: string) => {
+    order.push(`removing ${group}`);
+    return () => void order.push("settled");
+  });
+  render(
+    <GroupRemovalContext value={onRemoval}>
+      <GroupSharing session={session} url={tracker} targets={[tracker, folder]} />
+    </GroupRemovalContext>,
+  );
   const remove = await screen.findByRole("button", { name: "Remove group access" });
   expect(screen.getByText(/Family · editor/)).toBeTruthy();
   await waitFor(() => expect((remove as HTMLButtonElement).disabled).toBe(false));
   fireEvent.click(remove);
   expect(await screen.findByText(/Review Permissions before retrying/)).toBeTruthy();
   // Data first; the failure stops before the item itself, so the item keeps listing the group.
-  expect(order).toEqual([folder]);
+  const failed = [`removing ${family}`, folder, "settled"];
+  expect(order).toEqual(failed);
   await waitFor(() => expect(readGrants).toHaveBeenCalledWith(folder, expect.anything()));
   expect(await screen.findByRole("button", { name: "Remove group access" })).toBeTruthy();
   // Once every removal succeeds, the group disappears.
@@ -618,7 +628,9 @@ it("removes group access data-first and keeps listing a group any target still h
   const again = await screen.findByRole("button", { name: "Remove group access" });
   await waitFor(() => expect((again as HTMLButtonElement).disabled).toBe(false));
   fireEvent.click(again);
-  await waitFor(() => expect(order).toEqual([folder, folder, tracker]));
+  await waitFor(() =>
+    expect(order).toEqual([...failed, `removing ${family}`, folder, tracker, "settled"]),
+  );
   await waitFor(() =>
     expect(screen.queryByRole("button", { name: "Remove group access" })).toBeNull(),
   );
@@ -713,17 +725,25 @@ it("times out a hung group write, aborts its requests and releases the hold (sst
       ),
   );
   const release = vi.fn();
-  render(<GroupSharing session={session} url={target} hold={() => release} />);
+  const settled = vi.fn();
+  render(
+    <GroupRemovalContext value={() => settled}>
+      <GroupSharing session={session} url={target} hold={() => release} />
+    </GroupRemovalContext>,
+  );
   const remove = await screen.findByRole("button", { name: "Remove group access" });
   await waitFor(() => expect((remove as HTMLButtonElement).disabled).toBe(false));
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   try {
     fireEvent.click(remove);
-    await vi.advanceTimersByTimeAsync(SAVE_WRITE_TIMEOUT_MS + 10);
+    await vi.advanceTimersByTimeAsync(SAVE_WRITE_TIMEOUT_MS - 10);
+    expect(settled).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(20);
   } finally {
     vi.useRealTimers();
   }
   await expect(fetched).rejects.toBeDefined();
+  expect(settled).toHaveBeenCalledTimes(1);
   expect(release).toHaveBeenCalledTimes(1);
   expect(await screen.findByText(/Saving group access is taking too long/)).toBeTruthy();
   session.fetch.mockReset();

@@ -2,20 +2,30 @@
 "use client";
 import type { WalletRecord } from "@jeswr/solid-wallet";
 import { Button, ErrorState, LoadingSkeleton, PreviewPane } from "@jeswr/suite-ui";
+import { imageBlobUrl } from "@jeswr/suite-ui/blob-url";
 import { ZoomIn } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useWallet } from "../state/wallet-context";
 
-/** An object URL for a blob, released when it changes or goes. */
+/** A local address for a picture, released when it changes or goes. */
 export function useBlobUrl(blob: Blob | undefined): string | undefined {
   const [url, setUrl] = useState<string>();
   useEffect(() => {
     if (!blob) return;
-    const next = URL.createObjectURL(blob);
-    setUrl(next);
+    let live = true;
+    let shown: string | undefined;
+    imageBlobUrl(blob).then(
+      (next) => {
+        if (!live) return URL.revokeObjectURL(next);
+        shown = next;
+        setUrl(next);
+      },
+      () => {},
+    );
     return () => {
+      live = false;
       setUrl(undefined);
-      URL.revokeObjectURL(next);
+      if (shown) URL.revokeObjectURL(shown);
     };
   }, [blob]);
   return url;

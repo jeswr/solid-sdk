@@ -38,6 +38,7 @@ import {
 import { DriveDeletePendingError, rethrowPendingDeletion } from "../client/deletion";
 import { containerData, containsGraph, relocate, sameGraph } from "../client/rdf";
 import { DriveOperationInProgressError } from "../client/source-operations";
+import { mayChange } from "../documents/rules";
 import { guessContentType } from "../files";
 import { folderGuard } from "../offline/guards";
 import { isNetworkFailure } from "../offline/network";
@@ -265,26 +266,38 @@ export async function renameItem(
   client: DriveClient,
   item: Pick<DriveItem, "url" | "kind" | "name" | "etag" | "verifyHeaders">,
   newName: string,
+  /** Told what the rename left behind, so that it can be undone. */
+  onMoved?: (identity: MoveResult) => void,
 ): Promise<string> {
   const parent = parentOf(item.url);
   if (!parent || newName.trim() === item.name) return item.url;
   const name = normalizeUploadName(newName, item.kind === "folder" ? "folder" : "file");
-  return (
-    await client.move(
-      item.url,
-      childUrl(parent, name, item.kind === "folder"),
-      {
-        kind: "confirm-move",
-      },
-      confirmationOptions(item),
-    )
-  ).url;
+  const identity = await client.move(
+    item.url,
+    childUrl(parent, name, item.kind === "folder"),
+    {
+      kind: "confirm-move",
+    },
+    confirmationOptions(item),
+  );
+  onMoved?.(identity);
+  return identity.url;
+}
+
+/**
+ * Whether moving `url` to `destination` failed only because something already has that name.
+ * Servers answer 409 or 412; what tells it from a changed source is the address it is about.
+ */
+export function isNameTaken(error: unknown, destination: string): boolean {
+  return error instanceof DriveError && error.kind === "conflict" && error.url === destination;
 }
 
 export async function moveItems(
   client: DriveClient,
   urls: readonly (string | Pick<DriveItem, "url" | "etag" | "verifyHeaders">)[],
   targetFolder: string,
+  /** Give an item whose name is taken there a free one, such as `notes (1).txt`. */
+  { keepBoth = false } = {},
 ): Promise<BatchResult<{ from: string; to: string; identity: MoveResult }>> {
   const result: BatchResult<{ from: string; to: string; identity: MoveResult }> = {
     done: [],
@@ -297,7 +310,13 @@ export async function moveItems(
       if (url.endsWith("/") && targetFolder.startsWith(url)) {
         throw new DriveError("conflict", 409, targetFolder);
       }
-      const to = childUrl(targetFolder, nameOf(url), url.endsWith("/"));
+      const name = keepBoth
+        ? keepBothName(
+            nameOf(url),
+            (await client.list(targetFolder)).map((item) => item.name),
+          )
+        : nameOf(url);
+      const to = childUrl(targetFolder, name, url.endsWith("/"));
       const identity = await client.move(
         url,
         to,
@@ -314,16 +333,22 @@ export async function moveItems(
   return result;
 }
 
-/** "Make a copy" of a file next to it: `Copy of {name}`, then `(n)` on collisions. */
+/**
+ * Copy a file or folder. Beside its source it is `Copy of {name}`; in another folder it keeps
+ * its name. Either gains `(n)` when the name is taken. The copy keeps its source's access.
+ */
 export async function copyItem(
   client: DriveClient,
   selected: string | Pick<DriveItem, "url" | "etag" | "verifyHeaders">,
+  targetFolder?: string,
 ): Promise<string> {
   const url = typeof selected === "string" ? selected : selected.url;
   const parent = parentOf(url) as string;
-  const taken = (await client.list(parent)).map((item) => item.name);
-  const name = keepBothName(`Copy of ${nameOf(url)}`, taken);
-  const to = childUrl(parent, name, url.endsWith("/"));
+  const folder = targetFolder ?? parent;
+  if (url.endsWith("/") && folder.startsWith(url)) throw new DriveError("conflict", 409, folder);
+  const taken = (await client.list(folder)).map((item) => item.name);
+  const name = keepBothName(folder === parent ? `Copy of ${nameOf(url)}` : nameOf(url), taken);
+  const to = childUrl(folder, name, url.endsWith("/"));
   await client.copy(
     url,
     to,
@@ -967,7 +992,10 @@ function validateOriginal(client: DriveClient, driveRoot: string, entry: TrashEn
       original.href !== entry.original ||
       original.search ||
       original.hash ||
-      (!entry.original.startsWith(driveRoot) && !docsItem && !sheetsItem) ||
+      (!entry.original.startsWith(driveRoot) &&
+        !mayChange(entry.original, { storageUrl: client.storageUrl, driveRoot }) &&
+        !docsItem &&
+        !sheetsItem) ||
       entry.original === driveRoot ||
       entry.original.startsWith(trashFolderOf(driveRoot)) ||
       /%2f|%5c/i.test(original.pathname) ||
@@ -1818,25 +1846,75 @@ export async function searchByName(
   return out.filter((item) => !missing.has(item.url)).slice(0, options.limit ?? 100);
 }
 
+export interface TreeSurvey {
+  /** Bytes used by files, hidden names included: trash counts. */
+  readonly bytes: number;
+  /** Files and folders met, hidden names left out. */
+  readonly files: number;
+  readonly folders: number;
+  /** Some folders were not read, so the counts and size are the least there is. */
+  readonly partial: boolean;
+  /** The files changed last, newest first. */
+  readonly recent: readonly (DriveItem & { folder: string })[];
+}
+
+/**
+ * One walk of a tree for everything its front page shows: space used and the latest files. A
+ * folder inside it that may not be read is left out; the tree's own top must be readable.
+ */
+export async function surveyTree(
+  client: DriveClient,
+  root: string,
+  options: { maxContainers?: number; recent?: number } = {},
+): Promise<TreeSurvey> {
+  const maxContainers = options.maxContainers ?? 400;
+  let bytes = 0;
+  let files = 0;
+  let folders = 0;
+  let recent: (DriveItem & { folder: string; modified: Date })[] = [];
+  const frontier = [{ url: root, hidden: false }];
+  let visited = 0;
+  const missing = new Set<string>();
+  let refused = false;
+  while (frontier.length > 0 && visited < maxContainers) {
+    const batch = frontier.splice(0, Math.min(8, maxContainers - visited));
+    visited += batch.length;
+    const listings = await Promise.all(
+      batch.map(({ url, hidden }) =>
+        aggregateListing(client, url, missing)
+          .catch((error: unknown) => {
+            if (url === root || !(error instanceof DriveError && error.kind === "forbidden"))
+              throw error;
+            refused = true;
+            return [];
+          })
+          .then((items) => ({ url, hidden, items })),
+      ),
+    );
+    for (const { url, hidden: inHidden, items } of listings) {
+      for (const item of items) {
+        const hidden = inHidden || isHidden(item);
+        if (!hidden) item.kind === "folder" ? folders++ : files++;
+        if (item.kind === "folder") frontier.push({ url: item.url, hidden });
+        else {
+          bytes += item.size ?? 0;
+          if (!hidden && item.modified)
+            recent.push({ ...item, folder: url, modified: item.modified });
+        }
+      }
+    }
+    recent = recent
+      .sort((a, b) => b.modified.getTime() - a.modified.getTime())
+      .slice(0, options.recent ?? 8);
+  }
+  return { bytes, files, folders, partial: refused || frontier.length > 0, recent };
+}
+
 /** Bytes used by files under `root` (hidden names included: trash counts). */
 export async function measureUsage(
   client: DriveClient,
   root: string,
   options: { maxContainers?: number } = {},
 ): Promise<number> {
-  const maxContainers = options.maxContainers ?? 400;
-  let total = 0;
-  const frontier = [root];
-  let visited = 0;
-  const missing = new Set<string>();
-  while (frontier.length > 0 && visited < maxContainers) {
-    const batch = frontier.splice(0, Math.min(8, maxContainers - visited));
-    visited += batch.length;
-    const listings = await Promise.all(batch.map((url) => aggregateListing(client, url, missing)));
-    for (const item of listings.flat()) {
-      if (item.kind === "folder") frontier.push(item.url);
-      else total += item.size ?? 0;
-    }
-  }
-  return total;
+  return (await surveyTree(client, root, options)).bytes;
 }

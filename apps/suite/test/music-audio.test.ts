@@ -8,7 +8,7 @@ import {
   createAudioEngine,
   mediaSession,
 } from "../src/apps/music/lib/browser/audio";
-import { sampleWav } from "../src/apps/music/demo/wav";
+import { sampleWav } from "./music-wav";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 
 const root = "https://audio.test/";

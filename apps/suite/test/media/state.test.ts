@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 import type {
   MediaEntry,
   MediaListing,
@@ -7,6 +8,7 @@ import type {
   MediaRepository,
 } from "@jeswr/solid-media-log";
 import { mediaRepository, parseLetterboxdCsv, parseMediaLog } from "@jeswr/solid-media-log";
+import { StorageError } from "@jeswr/storage-client";
 import { createMemoryStorage } from "@jeswr/storage-client/memory";
 import { describe, expect, it, vi } from "vitest";
 import { MediaStore } from "../../src/apps/media/state/media-store";
@@ -31,6 +33,7 @@ function repository(): MediaRepository {
   return {
     load: vi.fn(async () => ({ records: [original], incomplete: false })),
     save: vi.fn(async (data, record) => ({ ...(record ?? original), etag: '"next"', data })),
+    remove: vi.fn(async () => {}),
   };
 }
 async function ready() {
@@ -605,4 +608,196 @@ it("does not count a rejected, cancelled duplicate scan as an import failure", a
   read.reject(new DOMException("Cancelled", "AbortError"));
   expect(await importing).toMatchObject({ cancelled: true, failed: 0, processed: 0, imported: 0 });
   expect(repo.save).not.toHaveBeenCalled();
+});
+
+const stale = () =>
+  new StorageError("precondition-failed", { url: original.id, method: "PUT", status: 412 });
+describe("changing single fields", () => {
+  it("applies a change to the newest version when another device saved the item first", async () => {
+    const { repo, store } = await ready();
+    vi.mocked(repo.save).mockRejectedValueOnce(stale());
+    const latest = { ...original, etag: '"2"', data: { ...entry, creator: "Mira Ash" } };
+    vi.mocked(repo.load).mockResolvedValueOnce({ records: [latest], incomplete: false });
+    await store.change(original.id, { rating: 5 });
+    expect(vi.mocked(repo.save).mock.lastCall).toEqual([
+      { ...entry, creator: "Mira Ash", rating: 5 },
+      latest,
+    ]);
+  });
+  it("does not overwrite the same field changed elsewhere, or bring back a deleted item", async () => {
+    const { repo, store } = await ready();
+    vi.mocked(repo.save).mockRejectedValueOnce(stale());
+    vi.mocked(repo.load).mockResolvedValueOnce({
+      records: [{ ...original, data: { ...entry, rating: 2 } }],
+      incomplete: false,
+    });
+    await expect(store.change(original.id, { rating: 5 })).rejects.toMatchObject({
+      code: "precondition-failed",
+    });
+    expect(store.getSnapshot().records[0]?.data.rating).toBe(2);
+    vi.mocked(repo.save).mockRejectedValueOnce(stale());
+    vi.mocked(repo.load).mockResolvedValueOnce({ records: [], incomplete: false });
+    await expect(store.change(original.id, { rating: 5 })).rejects.toMatchObject({
+      code: "precondition-failed",
+    });
+    expect(repo.save).toHaveBeenCalledTimes(2);
+    await expect(store.change(original.id, { rating: 5 })).rejects.toThrow("no longer");
+  });
+  it("passes on other failures without trying again", async () => {
+    const { repo, store } = await ready();
+    vi.mocked(repo.save).mockRejectedValue(new Error("Offline"));
+    await expect(store.change(original.id, { rating: 5 })).rejects.toThrow("Offline");
+    expect(repo.save).toHaveBeenCalledOnce();
+    vi.mocked(repo.save).mockRejectedValue(
+      new StorageError("forbidden", { url: original.id, method: "PUT", status: 403 }),
+    );
+    await expect(store.change(original.id, { rating: 5 })).rejects.toMatchObject({
+      code: "forbidden",
+    });
+    expect(repo.save).toHaveBeenCalledTimes(2);
+  });
+});
+describe("deleting", () => {
+  it("keeps the attempt of a save that is retried", async () => {
+    const { repo, store } = await ready();
+    const attempt = {};
+    await store.save({ ...entry, title: "New" }, undefined, attempt);
+    expect(vi.mocked(repo.save).mock.lastCall?.[2]).toEqual({ attempt });
+  });
+  it("hides the item at once, deletes the version last saved and puts it back where it was", async () => {
+    const { repo, store } = await ready();
+    const change = store.change(original.id, { rating: 5 });
+    const removing = store.remove(original);
+    expect(store.getSnapshot()).toMatchObject({ records: [], saving: 2 });
+    await change;
+    const deleted = await removing;
+    expect(deleted).toMatchObject({ etag: '"next"', data: { rating: 5 } });
+    expect(repo.remove).toHaveBeenCalledExactlyOnceWith(deleted);
+    expect(store.getSnapshot()).toMatchObject({ records: [], saving: 0 });
+    const restoring = store.restore(deleted);
+    expect(store.getSnapshot().records).toMatchObject([{ id: original.id, data: { rating: 5 } }]);
+    await restoring;
+    expect(vi.mocked(repo.save).mock.lastCall).toEqual([
+      deleted.data,
+      undefined,
+      { restoreUrl: original.url },
+    ]);
+    expect(store.getSnapshot().records).toMatchObject([{ id: original.id, url: original.url }]);
+  });
+  it("shows the item again when it could not be deleted", async () => {
+    const { repo, store } = await ready();
+    vi.mocked(repo.remove).mockRejectedValue(new Error("Offline"));
+    await expect(store.remove(original)).rejects.toThrow("Offline");
+    expect(store.getSnapshot().records).toEqual([original]);
+  });
+  it("copes with an item that is no longer loaded or never had an address", async () => {
+    const { repo, store } = await ready();
+    const gone = { ...original, id: "new:gone", url: null };
+    expect(await store.remove(gone)).toBe(gone);
+    await store.restore(gone);
+    expect(vi.mocked(repo.save).mock.lastCall).toEqual([entry, undefined, {}]);
+  });
+});
+describe("while something else is saving", () => {
+  // The latest version used not to be read then, so the retry failed on the old one.
+  it("settles a conflict with another edit waiting", async () => {
+    const { repo, store } = await ready();
+    const second = { ...original, id: `${original.id}2`, url: `${original.id}2` };
+    vi.mocked(repo.load).mockResolvedValue({ records: [original, second], incomplete: false });
+    await store.load();
+    const latest = { ...original, etag: '"2"', data: { ...entry, creator: "Mira Ash" } };
+    const waiting = deferred<MediaRecord>();
+    vi.mocked(repo.save).mockRejectedValueOnce(stale()).mockReturnValueOnce(waiting.promise);
+    vi.mocked(repo.load).mockResolvedValue({ records: [latest, second], incomplete: false });
+    const first = store.change(original.id, { rating: 5 });
+    const other = store.change(second.id, { rating: 3 });
+    await tick();
+    waiting.resolve({ ...second, etag: '"3"', data: { ...entry, rating: 3 } });
+    await Promise.all([first, other]);
+    expect(vi.mocked(repo.save).mock.lastCall).toEqual([
+      { ...entry, creator: "Mira Ash", rating: 5 },
+      latest,
+    ]);
+    expect(store.getSnapshot().records.map(({ data }) => data.rating)).toEqual([5, 3]);
+  });
+  it("does not take an item for deleted when it could not be read", async () => {
+    const { repo, store } = await ready();
+    vi.mocked(repo.save).mockRejectedValue(stale());
+    for (const listing of [
+      { records: [], incomplete: true },
+      {
+        records: [],
+        incomplete: false,
+        skipped: [{ url: original.id, reason: "network" as const }],
+      },
+    ]) {
+      vi.mocked(repo.load).mockResolvedValueOnce(listing);
+      await expect(store.change(original.id, { rating: 5 })).rejects.toThrow("could not be read");
+      expect(store.getSnapshot().records).toEqual([original]);
+    }
+  });
+  it("reads an imported item again by its identifier, having no address of its own", async () => {
+    const { repo, store } = await ready();
+    const projected = { ...original, id: "https://pod.example/history#1", url: null };
+    vi.mocked(repo.load).mockResolvedValue({ records: [projected], incomplete: false });
+    await store.load();
+    vi.mocked(repo.save).mockRejectedValueOnce(stale());
+    await store.change(projected.id, { rating: 5 });
+    expect(vi.mocked(repo.save).mock.lastCall).toEqual([{ ...entry, rating: 5 }, projected]);
+  });
+  it("stops at a disposed store, and at an item deleted in the meantime", async () => {
+    const { repo, store } = await ready();
+    vi.mocked(repo.save).mockRejectedValueOnce(stale());
+    const change = store.change(original.id, { rating: 5 });
+    const removing = store.remove(original);
+    await expect(change).rejects.toMatchObject({ code: "precondition-failed" });
+    await removing;
+    const other = await ready();
+    vi.mocked(other.repo.save).mockRejectedValue(stale());
+    vi.mocked(other.repo.load).mockImplementationOnce(async () => {
+      other.store.dispose();
+      return { records: [], incomplete: false };
+    });
+    await expect(other.store.change(original.id, { rating: 5 })).rejects.toMatchObject({
+      code: "precondition-failed",
+    });
+  });
+});
+it("keeps a cover that another item, an unread one or an undo may still need", async () => {
+  const { repo, store } = await ready();
+  const cover = "https://pod.example/media/covers/a.webp";
+  const second = { ...original, id: "2", url: "https://pod.example/media/2" };
+  const load = async (listing: Partial<MediaListing>, data = entry) => {
+    vi.mocked(repo.load).mockResolvedValueOnce({
+      records: [original, { ...second, data }],
+      incomplete: false,
+      ...listing,
+    });
+    await store.load();
+  };
+  await load({});
+  expect(store.coverNeeded(cover, original.id)).toBe(false);
+  await load({ skipped: [{ url: "https://pod.example/media/3", reason: "network" }] });
+  expect(store.coverNeeded(cover, original.id)).toBe(true);
+  await load({ incomplete: true });
+  expect(store.coverNeeded(cover, original.id)).toBe(true);
+  await load({}, { ...entry, cover });
+  expect(store.coverNeeded(cover, original.id)).toBe(true);
+  expect(store.coverNeeded(cover, "2")).toBe(false);
+  await store.remove({ ...second, data: { ...entry, cover } });
+  expect(store.coverNeeded(cover, original.id)).toBe(true);
+});
+it("adds each log of Media's own export that isn't there already, without a claim on its date", async () => {
+  const { repo, store } = await ready();
+  const again = { ...entry, status: "in-progress" as const };
+  const done = { ...entry, status: "finished" as const };
+  const entries = [{ ...entry }, again, done];
+  await expect(store.importEntries(entries, 0, new Set(entries))).resolves.toMatchObject({
+    imported: 2,
+    skipped: 1,
+  });
+  expect(vi.mocked(repo.save).mock.calls).toEqual([
+    [again, undefined, undefined],
+    [done, undefined, undefined],
+  ]);
 });

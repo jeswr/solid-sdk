@@ -220,6 +220,33 @@ describe("purging and counting", () => {
     expect(localStorage.length).toBe(0);
   });
 
+  it("keeps photos' unfinished access changes, without the people of photos in the trash", () => {
+    const key = `suite.photos.access.v1:${JSON.stringify([alice.kind, alice.webId, alice.storageUrl])}`;
+    const who = { type: "webid", id: "https://friend.example/#me" };
+    const job = {
+      id: "1",
+      op: "close",
+      target: "https://alice.example/a.ttl",
+      refs: [],
+      who: [who],
+    };
+    localStorage.setItem(
+      key,
+      JSON.stringify({
+        jobs: [job],
+        sealed: { a: [{ who, direct: false }], b: [{ who, direct: true }] },
+      }),
+    );
+    purgeDeviceKeys(bob, [], [localStorage]);
+    expect(JSON.parse(localStorage.getItem(key) ?? "").sealed.a).toHaveLength(1);
+    purgeDeviceKeys(alice, [], [localStorage]);
+    discardUnsavedKeys(alice.webId, localStorage);
+    expect(JSON.parse(localStorage.getItem(key) ?? "")).toEqual({ jobs: [job], sealed: { b: [] } });
+    localStorage.setItem(key, JSON.stringify({ sealed: { a: [{ who, direct: false }] } }));
+    purgeDeviceKeys(alice, [], [localStorage]);
+    expect(localStorage.getItem(key)).toBeNull();
+  });
+
   it("clears saved copies only of the given WebIDs, and no drafts", () => {
     const copies = [`suite.notes.labels.${alice.webId}`, `events:reply:${alice.webId}:x`];
     for (const key of copies) localStorage.setItem(key, "[]");

@@ -13,6 +13,12 @@ export interface AudioStatus {
   loading: boolean;
   error: string;
 }
+/** Where to start a file, and whether to wait for Play. */
+export interface LoadOptions {
+  at?: number;
+  paused?: boolean;
+}
+export type AudioEngine = ReturnType<typeof createAudioEngine>;
 /** One private media element. This cut buffers the complete authenticated blob in memory. */
 export function createAudioEngine(
   fetch: typeof globalThis.fetch,
@@ -33,12 +39,15 @@ export function createAudioEngine(
   let clock = performance.now();
   let loading = false;
   let error = "";
+  let primed = false;
+  let startAt = 0;
   const publish = () =>
     update({
-      elapsed: audio.currentTime,
+      // The element can only move once the file is known; until then this is where it will start.
+      elapsed: objectUrl && !startAt ? audio.currentTime : startAt,
       duration: Number.isFinite(audio.duration) ? audio.duration : 0,
       listened,
-      playing: !audio.paused,
+      playing: Boolean(objectUrl) && !audio.paused,
       wantsPlay: wanted,
       loading,
       error,
@@ -73,7 +82,18 @@ export function createAudioEngine(
   };
   const listeners: [string, () => void][] = [
     ["timeupdate", sample],
-    ["loadedmetadata", publish],
+    [
+      "loadedmetadata",
+      () => {
+        if (startAt) {
+          const at = startAt;
+          startAt = 0;
+          audio.currentTime = at;
+          previous = at;
+        }
+        publish();
+      },
+    ],
     [
       "play",
       () => {
@@ -116,7 +136,17 @@ export function createAudioEngine(
       },
     ],
   ];
-  for (const [type, handler] of listeners) audio.addEventListener(type, handler);
+  // The silent clip that `prime` plays is not a song, so its events mean nothing here.
+  const heard = listeners.map(
+    ([type, handler]) =>
+      [
+        type,
+        () => {
+          if (objectUrl) handler();
+        },
+      ] as const,
+  );
+  for (const [type, handler] of heard) audio.addEventListener(type, handler);
   const release = () => {
     controller?.abort();
     audio.pause();
@@ -126,22 +156,35 @@ export function createAudioEngine(
     objectUrl = undefined;
   };
   return {
-    async load(url: string) {
+    /**
+     * Safari only lets a page start sound during a click or key press, and a file takes longer
+     * than that to arrive. Playing a moment of silence at once earns the element its permission.
+     */
+    prime() {
+      if (primed || objectUrl) return;
+      primed = true;
+      const silence = mediaBlobUrl(silentClip());
+      audio.src = silence;
+      void Promise.resolve(audio.play())
+        .catch(() => {})
+        .finally(() => URL.revokeObjectURL(silence));
+    },
+    async load(url: string, { at = 0, paused = false }: LoadOptions = {}) {
       const request = ++generation;
       listened = 0;
       previous = 0;
       release();
       controller = new AbortController();
-      wanted = true;
+      startAt = at;
+      wanted = !paused;
       error = "";
       loading = true;
       publish();
       try {
-        const response = await createPodScopedFetch(storage, { fetch })(url, {
-          signal: controller.signal,
-        });
+        const { signal } = controller;
+        const response = await createPodScopedFetch(storage, { fetch })(url, { signal });
         if (!response.ok) throw new Error("Audio unavailable");
-        const blob = await response.blob();
+        const blob = await readBlob(response, signal);
         if (request !== generation) return;
         objectUrl = mediaBlobUrl(blob);
         audio.src = objectUrl;
@@ -171,6 +214,7 @@ export function createAudioEngine(
     },
     seek(seconds: number) {
       audio.currentTime = seconds;
+      if (startAt) startAt = seconds;
       previous = seconds;
       clock = performance.now();
       publish();
@@ -183,6 +227,7 @@ export function createAudioEngine(
       ++generation;
       wanted = false;
       listened = 0;
+      startAt = 0;
       release();
       loading = false;
       error = "";
@@ -190,11 +235,55 @@ export function createAudioEngine(
     },
     dispose() {
       ++generation;
-      for (const [type, handler] of listeners) audio.removeEventListener(type, handler);
+      for (const [type, handler] of heard) audio.removeEventListener(type, handler);
       release();
       audio.remove();
     },
   };
+}
+
+/** The whole body; giving up on it also stops whatever is producing it. */
+async function readBlob(response: Response, signal: AbortSignal): Promise<Blob> {
+  if (!response.body) return response.blob();
+  const reader = response.body.getReader();
+  const stop = () => void reader.cancel(signal.reason).catch(() => {});
+  signal.addEventListener("abort", stop, { once: true });
+  try {
+    const chunks: Uint8Array<ArrayBuffer>[] = [];
+    for (;;) {
+      signal.throwIfAborted();
+      const { done, value } = await reader.read();
+      if (done) break;
+      chunks.push(value);
+    }
+    signal.throwIfAborted();
+    return new Blob(chunks, { type: response.headers.get("content-type") ?? "" });
+  } finally {
+    signal.removeEventListener("abort", stop);
+  }
+}
+
+/** A fiftieth of a second of silence as an 8-bit WAV. */
+function silentClip(): Blob {
+  const samples = 160;
+  const bytes = new Uint8Array(44 + samples).fill(128);
+  const view = new DataView(bytes.buffer);
+  const text = (offset: number, value: string) => {
+    for (let i = 0; i < value.length; i++) view.setUint8(offset + i, value.charCodeAt(i));
+  };
+  text(0, "RIFF");
+  view.setUint32(4, 36 + samples, true);
+  text(8, "WAVEfmt ");
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, 8000, true);
+  view.setUint32(28, 8000, true);
+  view.setUint16(32, 1, true);
+  view.setUint16(34, 8, true);
+  text(36, "data");
+  view.setUint32(40, samples, true);
+  return new Blob([bytes], { type: "audio/wav" });
 }
 
 export function mediaSession(

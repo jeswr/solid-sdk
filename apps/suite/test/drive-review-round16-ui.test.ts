@@ -279,7 +279,7 @@ it.each([
       action === "clear"
         ? "Clear selection"
         : action.startsWith("trash")
-          ? "Move to trash"
+          ? "Delete"
           : "Remove star",
       view.host,
     ),
