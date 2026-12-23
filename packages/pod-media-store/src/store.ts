@@ -9,6 +9,7 @@ import {
   abortable,
   fail,
   isStorageCode,
+  isTransient,
   MediaFailure,
   type MediaStoreError,
   type Result,
@@ -1258,7 +1259,7 @@ export async function openMediaStore<T, I>(
     return found === null ? { items, next: null, skipped } : walk(found);
   }
 
-  /** One member's outcome; a bad member is skipped, a transport failure fails the page. */
+  /** One member's outcome; a bad member is skipped, a failure that passes (no answer, 429, 5xx gateway) fails the page. */
   async function loadMember(
     lib: string,
     url: string,
@@ -1267,7 +1268,7 @@ export async function openMediaStore<T, I>(
     try {
       return await loadItem(lib, url, signal);
     } catch (cause) {
-      if (signal?.aborted || isStorageCode(cause, "network")) throw cause;
+      if (signal?.aborted || isTransient(cause)) throw cause;
       return { state: "unparseable" };
     }
   }

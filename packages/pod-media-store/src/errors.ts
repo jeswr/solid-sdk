@@ -143,6 +143,11 @@ export function throwIfAborted(signal: AbortSignal | undefined): void {
   if (signal?.aborted) throw fail("failed", "aborted");
 }
 
+/** The pod did not answer, or said to try again later: nothing is known about the resource itself. */
+export function isTransient(cause: unknown): boolean {
+  return cause instanceof StorageError && (cause.code === "network" || cause.retryable);
+}
+
 export function isStorageCode(cause: unknown, ...codes: string[]): boolean {
   return cause instanceof StorageError && codes.includes(cause.code);
 }
