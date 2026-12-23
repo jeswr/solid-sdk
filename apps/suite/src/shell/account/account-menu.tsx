@@ -17,6 +17,7 @@ import {
 import { usePathname, useRouter } from "next/navigation";
 import { useRef, useState } from "react";
 import { routeAfterSwitch } from "../lib/account-route";
+import { mayLeave } from "../lib/leave-warning";
 import { reportProblemUrl } from "../lib/report-problem";
 import { appForPath } from "../registry";
 import { useAccounts } from "../session/accounts-provider";
@@ -39,6 +40,7 @@ export function AccountMenu() {
   const nextDialog = useRef<"help" | "about" | null>(null);
   if (!active) return null;
   const signout = async (all: boolean) => {
+    if (!mayLeave()) return;
     setOpen(false);
     // Signing out of the active account leaves the others signed in; the first one takes over.
     const next = all ? undefined : accounts.find((account) => account.id !== active.id);
@@ -99,6 +101,7 @@ export function AccountMenu() {
                       variant="ghost"
                       className="h-auto w-full justify-start whitespace-normal py-2 text-left"
                       onClick={() => {
+                        if (!mayLeave()) return;
                         setOpen(false);
                         const current = location.pathname + location.search + location.hash;
                         switchTo(account.id);
@@ -131,19 +134,15 @@ export function AccountMenu() {
                 {t("account.add")}
               </a>
             </Button>
+            <Button asChild variant="ghost" className="justify-start">
+              <ShellLink href="/settings/account" onClick={() => setOpen(false)}>
+                {t("settings.title")}
+              </ShellLink>
+            </Button>
             {active.kind !== "extension" && (
-              <>
-                <Button asChild variant="ghost" className="justify-start">
-                  <a href="/settings/account">{t("account.manage")}</a>
-                </Button>
-                <Button
-                  variant="ghost"
-                  className="justify-start"
-                  onClick={() => void signout(false)}
-                >
-                  {t("account.signOut")}
-                </Button>
-              </>
+              <Button variant="ghost" className="justify-start" onClick={() => void signout(false)}>
+                {t("account.signOut")}
+              </Button>
             )}
             <Button variant="ghost" className="justify-start" onClick={() => void signout(true)}>
               {t("account.signOutAll")}

@@ -4,6 +4,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 import type { HomeSession } from "../src/apps/home/state/use-domain-items";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import { encodeRef } from "../src/lib/refs";
+import { leavingNeedsWarning } from "../src/shell/lib/leave-warning";
 import { act, click, h, mount } from "./drive-ui-dom";
 
 const { current, router } = vi.hoisted(() => ({
@@ -304,4 +305,67 @@ it("offline, the Identity link opens the identity card, not the contact details 
   } finally {
     connection.mockRestore();
   }
+});
+
+// AUTHORED-BY Claude Opus 5.6
+it("keeps what is being typed when the session ends and the person signs in again", async () => {
+  const { view, pod } = await open(oneEmail);
+  await click(button(view.host, "Edit") as HTMLButtonElement);
+  await type(inputLabelled(view.host, "Name (required)"), "Typed work");
+  // Expiry and signing in again each give the page a new session object for the same account.
+  const signedIn = current.session as HomeSession;
+  const page = () => h(ItemPage, { domain: "socials", itemRef: encodeRef(url) });
+  current.session = {
+    ...signedIn,
+    fetch: async () => Promise.reject(new Error("Sign in to continue")),
+  };
+  await view.render(page());
+  expect(inputLabelled(view.host, "Name (required)").value).toBe("Typed work");
+  current.session = { ...signedIn };
+  await view.render(page());
+  await act(async () => {});
+  expect(inputLabelled(view.host, "Name (required)").value).toBe("Typed work");
+  // The save goes through the new session.
+  await click(view.host.querySelector('button[type="submit"]') as HTMLButtonElement);
+  await vi.waitFor(async () => {
+    await act(async () => {});
+    expect(view.host.querySelector("h1")?.textContent).toBe("Typed work");
+  });
+  expect(await (await pod.fetch(url)).text()).toContain("Typed work");
+  await view.unmount();
+});
+
+it("loads an item that the ended session could not read once the person is back", async () => {
+  const { view } = await open(oneEmail);
+  const signedIn = current.session as HomeSession;
+  const page = () => h(ItemPage, { domain: "socials", itemRef: encodeRef(url) });
+  await view.unmount();
+  current.session = {
+    ...signedIn,
+    fetch: async () => Promise.reject(new Error("Sign in to continue")),
+  };
+  const ended = await mount(page());
+  await settle(ended.host);
+  expect(ended.host.querySelector('[role="alert"]')).not.toBeNull();
+  current.session = { ...signedIn };
+  await ended.render(page());
+  await vi.waitFor(async () => {
+    await act(async () => {});
+    expect(ended.host.querySelector("h1")?.textContent).toBe("Ada");
+  });
+  await ended.unmount();
+});
+
+it("asks before leaving only while the edit form holds something unsaved", async () => {
+  const { view } = await open(oneEmail);
+  await click(button(view.host, "Edit") as HTMLButtonElement);
+  expect(leavingNeedsWarning()).toBe(false);
+  await type(inputLabelled(view.host, "Name (required)"), "Ada L");
+  expect(leavingNeedsWarning()).toBe(true);
+  await type(inputLabelled(view.host, "Name (required)"), "Ada");
+  expect(leavingNeedsWarning()).toBe(false);
+  await type(inputLabelled(view.host, "Name (required)"), "Ada L");
+  await click(button(view.host, "Cancel") as HTMLButtonElement);
+  expect(leavingNeedsWarning()).toBe(false);
+  await view.unmount();
 });

@@ -14,10 +14,11 @@ import {
   type TokenSet,
 } from "@jeswr/pod-connectors";
 import { EmptyState, ErrorState, Progress } from "@jeswr/suite-ui";
-import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { AppHeading } from "@/shell/app-frame";
+import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
 import { useOnline } from "@/shell/lib/use-online";
+import { ShellLink } from "@/shell/shell-link";
 import { type ConnectorEntry, DEMO_CONNECTOR, destinationsFor } from "../../lib/connect/catalogue";
 import type { ConnectionMode } from "../../lib/connect/connection-state";
 import {
@@ -133,6 +134,8 @@ function ServiceFlow({ entry }: { entry: ConnectorEntry }) {
     },
     [],
   );
+  // Leaving stops an import part way.
+  useEffect(() => (phase === "running" ? warnBeforeLeaving() : undefined), [phase]);
   useEffect(() => {
     if (!online) controller.current?.abort(new WentOffline());
     if (wasOnline.current === online) return;
@@ -374,9 +377,9 @@ function ServiceFlow({ entry }: { entry: ConnectorEntry }) {
         </div>
       ) : (
         <>
-          <Link className="hm-connect-back" href="/connect">
+          <ShellLink className="hm-connect-back" href="/connect">
             Connect services
-          </Link>
+          </ShellLink>
           <div className="hm-connect-flow-header">
             <ConnectorLogo entry={entry} />
             <div>
@@ -439,13 +442,13 @@ function ServiceFlow({ entry }: { entry: ConnectorEntry }) {
                   ) : null}
                   <div className="hm-connect-actions">
                     {importedDomains.map((domain) => (
-                      <Link
+                      <ShellLink
                         key={domain.id}
                         className="hm-connect-button"
                         href={domain.id === "personal" ? "/home" : `/home/${domain.id}`}
                       >
                         See in {domain.label}
-                      </Link>
+                      </ShellLink>
                     ))}
                     <button
                       type="button"

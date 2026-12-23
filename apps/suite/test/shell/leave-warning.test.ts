@@ -1,0 +1,133 @@
+// AUTHORED-BY Claude Opus 5.6
+// @vitest-environment jsdom
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import {
+  LEAVE_QUESTION,
+  leavingNeedsWarning,
+  mayLeave,
+  warnBeforeLeaving,
+} from "../../src/shell/lib/leave-warning";
+
+const router = vi.fn();
+const confirm = vi.fn<(message?: string) => boolean>();
+let releases: (() => void)[] = [];
+const guard = (unsaved?: () => boolean) => {
+  const release = warnBeforeLeaving(unsaved);
+  releases.push(release);
+  return release;
+};
+/** Moves through the real jsdom history, which changes the address and reports it later. */
+async function move(delta: number) {
+  history.go(delta);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+}
+
+beforeEach(() => {
+  history.replaceState({ page: "list" }, "", "/list");
+  history.pushState({ page: "form" }, "", "/form");
+  history.pushState({ page: "next" }, "", "/next");
+  // Next.js listens this way, before any form exists.
+  window.addEventListener("popstate", router);
+  vi.stubGlobal("confirm", confirm);
+});
+afterEach(() => {
+  for (const release of releases) release();
+  releases = [];
+  window.removeEventListener("popstate", router);
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+  Reflect.deleteProperty(window, "navigation");
+  router.mockReset();
+  confirm.mockReset();
+});
+
+it("Back leaves without a question while nothing is unsaved, and after the last release", async () => {
+  const release = guard(() => false);
+  await move(-1);
+  expect(location.pathname).toBe("/form");
+  release();
+  await move(-1);
+  expect(location.pathname).toBe("/list");
+  expect(confirm).not.toHaveBeenCalled();
+  expect(router).toHaveBeenCalledTimes(2);
+});
+
+it("Back asks first, and staying keeps the page and its history entry", async () => {
+  await move(-1);
+  router.mockClear();
+  guard();
+  confirm.mockReturnValueOnce(false).mockReturnValueOnce(true);
+  await move(-1);
+  expect(confirm).toHaveBeenCalledExactlyOnceWith(LEAVE_QUESTION);
+  expect(location.pathname).toBe("/form");
+  expect(history.state).toEqual({ page: "form" });
+  expect(router).not.toHaveBeenCalled();
+  await move(-1);
+  expect(location.pathname).toBe("/list");
+  expect(router).toHaveBeenCalledOnce();
+});
+
+it("a return that finds no entry never swallows a later Back", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  guard();
+  confirm.mockReturnValueOnce(false).mockReturnValueOnce(true);
+  // The history has nothing after this entry, as after Forward to the newest page.
+  window.dispatchEvent(new PopStateEvent("popstate"));
+  vi.advanceTimersByTime(1_000);
+  window.dispatchEvent(new PopStateEvent("popstate"));
+  expect(confirm).toHaveBeenCalledTimes(2);
+  expect(router).toHaveBeenCalledOnce();
+});
+
+function navigationApi(index: number) {
+  const navigation = Object.assign(new EventTarget(), {
+    currentEntry: { index, url: `https://suite.example/${index}` },
+  });
+  Object.defineProperty(window, "navigation", { configurable: true, value: navigation });
+  return (next: { index: number; url: string }) => {
+    const from = navigation.currentEntry;
+    navigation.currentEntry = next;
+    navigation.dispatchEvent(Object.assign(new Event("currententrychange"), { from }));
+    window.dispatchEvent(new PopStateEvent("popstate"));
+  };
+}
+
+it("returns exactly where it was, whichever way and however far the move went", () => {
+  const go = vi.spyOn(history, "go").mockImplementation(() => {});
+  const visit = navigationApi(4);
+  const release = guard();
+  confirm.mockReturnValue(false);
+  visit({ index: 5, url: "https://suite.example/5" });
+  expect(go).toHaveBeenLastCalledWith(-1);
+  visit({ index: 4, url: "https://suite.example/4" });
+  visit({ index: 1, url: "https://suite.example/1" });
+  expect(go).toHaveBeenLastCalledWith(3);
+  expect(confirm).toHaveBeenCalledTimes(2);
+  expect(router).not.toHaveBeenCalled();
+  release();
+  visit({ index: 0, url: "https://suite.example/0" });
+  expect(confirm).toHaveBeenCalledTimes(2);
+  go.mockRestore();
+});
+
+it("does not ask about a move within the same page", () => {
+  const visit = navigationApi(4);
+  guard();
+  visit({ index: 3, url: "https://suite.example/4#access" });
+  expect(confirm).not.toHaveBeenCalled();
+  expect(router).toHaveBeenCalledOnce();
+});
+
+it("asks once for a move that loads no page, and only while something is unsaved", () => {
+  let unsaved = false;
+  const release = guard(() => unsaved);
+  guard(() => false);
+  expect(mayLeave()).toBe(true);
+  expect(confirm).not.toHaveBeenCalled();
+  unsaved = true;
+  confirm.mockReturnValueOnce(false).mockReturnValueOnce(true);
+  expect(mayLeave()).toBe(false);
+  expect(mayLeave()).toBe(true);
+  release();
+  expect(leavingNeedsWarning()).toBe(false);
+});

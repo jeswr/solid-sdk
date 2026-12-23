@@ -107,7 +107,7 @@ test("rail and TopBar account menu copies the Account ID and links to account ac
     "href",
     "/signin?add=1&next=%2Fsearch%3Fq%3Dproject",
   );
-  await expect(dialog.getByRole("link", { name: "Manage your account" })).toHaveAttribute(
+  await expect(dialog.getByRole("link", { name: "Settings", exact: true })).toHaveAttribute(
     "href",
     "/settings/account",
   );
