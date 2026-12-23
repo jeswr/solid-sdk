@@ -1,0 +1,467 @@
+// AUTHORED-BY Claude Opus 5.6
+/**
+ * The demo agent at work, inside the owner's browser. It keeps the real agent's protocol: it
+ * answers the newest owner message of each conversation with the next numbered record, puts every
+ * action to the owner as a request, and acts only on a verified, current approval of those exact
+ * terms, inside the permissions and never while it is stopped. "Sending" writes the records and
+ * nothing else: there is no network and no account behind it.
+ *
+ * Each step first looks at what the pod already holds, so a reload, a second tab or an
+ * interrupted step leads to the same records and never to a second answer or a second send.
+ */
+import { evaluateIntent } from "@jeswr/agent-mandate/verify";
+import {
+  type ActionProposal,
+  type ConversationTurn,
+  digestOf,
+  recordToTurtle,
+  type Transmission,
+} from "@jeswr/agent-model";
+import { exampleRecords } from "@jeswr/agent-model/testing";
+import type { PodItem } from "@jeswr/pod-ask";
+import type { PodSession } from "../../../lib/session/pod-session";
+import { storyDates } from "../../../lib/demo-pod/story/facts";
+import { accountBinding, readAccountSettings } from "./accounts";
+import { readArchive } from "./archive";
+import type { AuditRecord } from "./audit";
+import { type AgentClient, ConflictError } from "./client";
+import { nextTurnNumber } from "./conversation";
+import { appendLedger, ledgerFor, syncLedgerHead } from "./demo-ledger";
+import { demoAccountHash } from "./demo-mandate";
+import {
+  COURIER,
+  type DemoPerson,
+  demoMessages,
+  firstName,
+  personByHash,
+} from "./demo-people";
+import {
+  type DemoDraft,
+  type DemoKnowledge,
+  type InboxEntry,
+  rememberedFact,
+  replyTo,
+} from "./demo-replies";
+import { archivedMessages } from "./inbox";
+import { loadVerifiedMandate, proposalIntent } from "./mandates";
+import { AGENT, resourceSlug } from "./paths";
+import { proposalCardState } from "./proposal-state";
+import {
+  type DisplayApproval,
+  loadedRecords,
+  readApprovals,
+  readControl,
+  readInbox,
+  readOutbox,
+  readProposals,
+  readTurns,
+} from "./readers";
+import { agentStatus } from "./status";
+import { createAgentVerifier } from "./verify";
+
+/** What the agent asks of the rest of the suite. */
+export interface DemoSources {
+  readonly items: (session: PodSession) => Promise<readonly PodItem[]>;
+  readonly answer: DemoKnowledge["answer"];
+}
+export interface DemoRuntimeOptions {
+  readonly session: PodSession;
+  readonly client: AgentClient;
+  readonly sources: DemoSources;
+  readonly now?: () => Date;
+}
+const DAY = 86_400_000;
+const REMEMBER = `${AGENT}Remember`;
+const SEND = `${AGENT}SendMessage`;
+const DEMO_NOTE = "This is a demo, so nothing left your browser.";
+
+export function createDemoRuntime({
+  session,
+  client,
+  sources,
+  now = () => new Date(),
+}: DemoRuntimeOptions) {
+  const { paths } = client;
+  const agent = `${client.workspace}#agent`;
+  const verifier = createAgentVerifier(session, now);
+
+  /** Requests that are over and done with, so later passes need not read their records again. */
+  const settled = new Set<string>();
+
+  async function halted(): Promise<boolean> {
+    const rows = await readControl(client, verifier);
+    const controls = loadedRecords(rows);
+    // A stop that can't be read could be in force, so the agent waits.
+    if (!rows.complete || controls.length !== rows.length) return true;
+    return (
+      agentStatus({ controls, now: now().getTime(), owner: session.webId }).state === "stopped"
+    );
+  }
+  const verdict = async (proposal: ActionProposal) => {
+    const mandate = await loadVerifiedMandate(client, session, now());
+    return {
+      mandate,
+      decision: (
+        await evaluateIntent(mandate, proposalIntent(proposal, mandate?.subject ?? "", now()))
+      ).decision,
+    };
+  };
+  const conversations = async () =>
+    (await client.list(paths.conversations))
+      .filter((member) => member.container)
+      .map((member) => member.url);
+  const newestTurn = async (conversation: string): Promise<ConversationTurn | undefined> => {
+    const numbered = (await client.list(conversation)).filter((member) => !member.container);
+    const last = nextTurnNumber(
+      numbered.map((member) => member.url),
+      conversation,
+    );
+    return last === 0
+      ? undefined
+      : (await client.read(`${conversation}${last - 1}.ttl`, "conversation-turn")).record;
+  };
+  const isOwners = (turn: ConversationTurn | undefined): turn is ConversationTurn =>
+    turn?.role === "owner" && turn.attributedTo === session.webId;
+  /** Take the next number after `after`. False when somebody else took it first. */
+  async function writeTurn(
+    conversation: string,
+    after: ConversationTurn,
+    text: string,
+    proposals: string[],
+  ): Promise<boolean> {
+    const n = Number(resourceSlug(after.id)) + 1;
+    const turn: ConversationTurn = {
+      type: "conversation-turn",
+      id: `${conversation}${n}.ttl`,
+      conversation,
+      attributedTo: agent,
+      role: "agent",
+      text,
+      createdAt: now().toISOString(),
+      refersToProposal: proposals,
+    };
+    try {
+      await client.create(turn.id, await recordToTurtle(turn));
+      return true;
+    } catch (error) {
+      if (error instanceof ConflictError) return false;
+      throw error;
+    }
+  }
+
+  /** Messages from the accounts that the owner lets the agent read, without archived ones. */
+  async function inbox(): Promise<InboxEntry[]> {
+    const accounts = loadedRecords(await readAccountSettings(client, session, now().getTime()));
+    const readable = accounts.filter((account) => account.restrictions.read);
+    const rows = await Promise.all(
+      [...new Set(readable.map(accountBinding))].map((binding) => readInbox(client, binding)),
+    );
+    const archived = archivedMessages(
+      loadedRecords(await readArchive(client, verifier, now())),
+      session.webId,
+      now().getTime(),
+    );
+    return rows
+      .flatMap((messages) => loadedRecords(messages))
+      .filter((message) => !archived.has(message.id))
+      .sort((a, b) => Date.parse(b.receivedAt) - Date.parse(a.receivedAt))
+      .flatMap((message) => {
+        const from = personByHash(message.channelHandleHash);
+        const slug = resourceSlug(message.id);
+        if (!from || !slug) return [];
+        // The notes belong to the sample messages, whose dates count from when the demo began.
+        const began = (minutes: number) => Date.parse(message.receivedAt) + minutes * 60_000;
+        const known = demoMessages(storyDates(now().getTime())).find((m) => m.slug === slug);
+        const note =
+          known &&
+          demoMessages(storyDates(began(known.minutesAgo))).find((m) => m.slug === slug);
+        return [
+          {
+            slug,
+            from,
+            subject: message.subject ?? "a message",
+            triage: message.triage?.primary,
+            gist: note?.gist ?? `wrote about “${message.subject}”`,
+            reply: note?.reply,
+          },
+        ];
+      });
+  }
+
+  /** Requests, decisions and what was done about them, read together. */
+  async function requests() {
+    const [proposals, approvals, outbox] = await Promise.all([
+      readProposals(client),
+      readApprovals(client, verifier),
+      readOutbox(client),
+    ]);
+    return {
+      proposals: loadedRecords(proposals),
+      approvals: loadedRecords(approvals),
+      outbox: loadedRecords(outbox),
+      // An unreadable or missing decision must never be mistaken for its absence.
+      complete:
+        approvals.complete &&
+        outbox.complete &&
+        [...approvals, ...outbox].every((row) => "record" in row),
+    };
+  }
+  type Requests = Awaited<ReturnType<typeof requests>>;
+  const waitingIn = ({ proposals, approvals, outbox }: Requests) =>
+    proposals.filter((proposal) =>
+      ["pending", "renew"].includes(
+        proposalCardState(proposal, approvals, outbox, now().getTime()),
+      ),
+    );
+  const memoriesIn = ({ proposals, outbox }: Requests) =>
+    proposals
+      .filter(
+        (proposal) =>
+          proposal.intent.action === REMEMBER &&
+          outbox.some((sent) => sent.proposal === proposal.id && sent.status === "sent"),
+      )
+      .toReversed()
+      .map(rememberedFact);
+
+  /** The request for a draft, named after the message that asked for it. */
+  function propose(turn: ConversationTurn, draft: DemoDraft): ActionProposal {
+    const intent = {
+      ...exampleRecords["action-proposal"].intent,
+      conversation: turn.conversation,
+      binding: "gmail",
+      action: draft.action === "Remember" ? REMEMBER : SEND,
+      recipientHash: draft.to?.hash ?? demoAccountHash("gmail"),
+      parameters: {
+        summary: draft.summary,
+        previewDigest: digestOf(draft.preview),
+        ...(draft.replaces ? { replaces: draft.replaces } : {}),
+      },
+      termsDigest: "",
+    };
+    intent.termsDigest = digestOf(intent);
+    return {
+      type: "action-proposal",
+      id: `${paths.proposals}demo-${digestOf(turn.id).slice(8, 24)}.ttl`,
+      intent,
+      renderedPreview: draft.preview,
+      wasGeneratedBy: "urn:demo:rules",
+      // From the message, so a second attempt at the same answer writes the same request.
+      createdAt: turn.createdAt,
+      validUntil: new Date(Date.parse(turn.createdAt) + 7 * DAY).toISOString(),
+      state: "proposed",
+    };
+  }
+  /** A changed draft retires the version before it, so only the newest can be approved. */
+  async function retire(id: string): Promise<void> {
+    const old = await client.read(id, "action-proposal");
+    if (old.record.state !== "proposed") return;
+    await client.replace(
+      id,
+      await recordToTurtle({ ...old.record, state: "expired" }),
+      old.etag as string,
+    );
+  }
+  const auditRecord = (
+    proposal: ActionProposal,
+    rest: Partial<AuditRecord> & Pick<AuditRecord, "type" | "id">,
+  ): AuditRecord => ({
+    agent,
+    owner: session.webId,
+    accountId: "gmail",
+    proposal: proposal.id,
+    termsDigest: proposal.intent.termsDigest,
+    ...rest,
+  });
+
+  /** Answer the owner's newest message, if it is still the last word. */
+  async function answer(conversation: string): Promise<void> {
+    const turn = await newestTurn(conversation);
+    if (!isOwners(turn)) return;
+    const state = await requests();
+    const waiting = waitingIn(state);
+    const reply = await replyTo(turn.text, {
+      now: now(),
+      items: () => sources.items(session),
+      answer: sources.answer,
+      inbox,
+      memories: memoriesIn(state),
+      waiting,
+      changing:
+        waiting.find((proposal) => turn.refersToProposal.includes(proposal.id)) ??
+        waiting.find((proposal) => proposal.intent.conversation === conversation),
+    });
+    let text = reply.text;
+    const ids: string[] = [];
+    if (reply.draft) {
+      const proposal = propose(turn, reply.draft);
+      const { decision } = await verdict(proposal);
+      if (decision === "prohibited" || decision === "refuse-all")
+        text = refusal(reply.draft.to);
+      else {
+        try {
+          await client.create(proposal.id, await recordToTurtle(proposal));
+          await appendLedger(client, auditRecord(proposal, { type: "proposal", id: proposal.id }), now);
+        } catch (error) {
+          // The same request from an earlier, interrupted attempt.
+          if (!(error instanceof ConflictError)) throw error;
+        }
+        if (reply.draft.replaces) await retire(reply.draft.replaces);
+        ids.push(proposal.id);
+      }
+    }
+    // A stop that landed meanwhile holds the answer back until the owner resumes the agent.
+    if (await halted()) return;
+    if (!(await writeTurn(conversation, turn, text, ids))) await answer(conversation);
+  }
+  function refusal(to: DemoPerson | undefined): string {
+    if (!to) return "Your permissions don't let me do that. You can change them in Permissions.";
+    const name = to === COURIER ? "the Merewick Courier" : to.name;
+    return `I can't write to ${name}: your permissions only cover the people you chose. You can change them in Permissions.`;
+  }
+
+  /** Say in the conversation what became of a request, once, and never over an open question. */
+  async function announce(proposal: ActionProposal, since: string, text: string): Promise<void> {
+    const { conversation } = proposal.intent;
+    const slug = resourceSlug(conversation);
+    settled.add(proposal.id);
+    if (!slug || conversation !== `${paths.conversations}${slug}/`) return;
+    for (;;) {
+      await answer(conversation);
+      const turns = loadedRecords(await readTurns(client, slug));
+      const last = turns[0];
+      if (!last) return;
+      if (
+        turns.some(
+          (turn) =>
+            turn.role === "agent" &&
+            turn.refersToProposal.includes(proposal.id) &&
+            Date.parse(turn.createdAt) >= Date.parse(since),
+        )
+      )
+        return;
+      if (!isOwners(last) && (await writeTurn(conversation, last, text, [proposal.id]))) return;
+      if (await halted()) {
+        settled.delete(proposal.id);
+        return;
+      }
+    }
+  }
+  const outcomeText = (proposal: ActionProposal, sent: boolean, reason?: string): string => {
+    if (!sent)
+      return reason === "changed"
+        ? "I didn't do that: the request no longer matches what you approved. Ask me for a new draft."
+        : "I didn't do that: your permissions don't allow it.";
+    if (proposal.intent.action === REMEMBER)
+      return `Remembered: ${rememberedFact(proposal)} I will use it from now on.`;
+    if (proposal.intent.action !== SEND) return `Done. ${DEMO_NOTE}`;
+    const to = personByHash(proposal.intent.recipientHash);
+    return `Sent${to ? ` to ${firstName(to.name)}` : ""}. ${DEMO_NOTE}`;
+  };
+
+  /** Finish the records and the message for something already decided. */
+  async function conclude(proposal: ActionProposal, sent: Transmission, reason?: string) {
+    if (!(await ledgerFor(client, proposal.id)).some((entry) => entry.transmission === sent.id))
+      await appendLedger(
+        client,
+        auditRecord(proposal, {
+          type: "transmission",
+          id: sent.id,
+          transmission: sent.id,
+          status: sent.status,
+          mandate: sent.underMandate,
+          recipientHashes: [proposal.intent.recipientHash],
+          ...(sent.underApproval ? { approval: sent.underApproval } : {}),
+        }),
+        now,
+      );
+    await announce(
+      proposal,
+      sent.startedAt,
+      outcomeText(proposal, sent.status === "sent", reason),
+    );
+  }
+  async function declined(proposal: ActionProposal, approval: DisplayApproval): Promise<void> {
+    if (!(await ledgerFor(client, proposal.id)).some((entry) => entry.approval === approval.id))
+      await appendLedger(
+        client,
+        auditRecord(proposal, {
+          type: "approval-seen",
+          id: approval.id,
+          approval: approval.id,
+          reason: "approval-denied",
+        }),
+        now,
+      );
+    await announce(
+      proposal,
+      approval.createdAt,
+      proposal.intent.action === REMEMBER
+        ? "Okay, I won't remember that."
+        : "Okay, I won't send it. Tell me if you want a different version.",
+    );
+  }
+  /** Whether the words the owner approved are still the words that would be sent. */
+  const intact = ({ intent, renderedPreview }: ActionProposal) =>
+    digestOf({ ...intent, termsDigest: "" }) === intent.termsDigest &&
+    intent.parameters.previewDigest === digestOf(renderedPreview);
+  async function execute(proposal: ActionProposal, state: Requests): Promise<void> {
+    const at = now().getTime();
+    if (proposal.state !== "proposed" || settled.has(proposal.id)) return;
+    const done = state.outbox.find((sent) => sent.proposal === proposal.id);
+    if (done) return conclude(proposal, done);
+    if (Date.parse(proposal.validUntil) <= at) return;
+    const current = state.approvals.filter(
+      (approval) =>
+        approval.approves === proposal.id &&
+        approval.verification === "verified" &&
+        approval.termsDigest === proposal.intent.termsDigest &&
+        Date.parse(approval.createdAt) <= at &&
+        Date.parse(approval.expires) > at,
+    );
+    const denial = current.find((approval) => approval.decision === "deny");
+    if (denial) return declined(proposal, denial);
+    const approval = current.find((entry) => entry.decision === "approve");
+    const { mandate, decision } = await verdict(proposal);
+    if (!approval && (decision !== "permit" || !intact(proposal))) return;
+    const reason = !intact(proposal)
+      ? "changed"
+      : !mandate || decision === "prohibited" || decision === "refuse-all"
+        ? "not-permitted"
+        : undefined;
+    // Checked last, immediately before the record that stands for the send.
+    if (await halted()) return;
+    const time = now().toISOString();
+    const sent: Transmission = {
+      type: "transmission",
+      id: `${paths.outbox}${resourceSlug(proposal.id)}.ttl`,
+      proposal: proposal.id,
+      status: reason ? "refused" : "sent",
+      wireDigest: digestOf(proposal.renderedPreview),
+      underMandate: mandate?.id ?? paths.mandatesCurrent,
+      ...(approval ? { underApproval: approval.id } : {}),
+      ...(reason ? {} : { externalId: "demo-not-sent" }),
+      startedAt: time,
+      endedAt: time,
+    };
+    try {
+      await client.create(sent.id, await recordToTurtle(sent));
+    } catch (error) {
+      // Another tab got there first, and finishes the records it began.
+      if (error instanceof ConflictError) return;
+      throw error;
+    }
+    await conclude(proposal, sent, reason);
+  }
+
+  return {
+    /** Do whatever is waiting to be done. Safe to repeat at any time. */
+    async pass(): Promise<void> {
+      if (await halted()) return;
+      for (const conversation of await conversations()) await answer(conversation);
+      const state = await requests();
+      if (!state.complete) return;
+      await syncLedgerHead(client);
+      for (const proposal of state.proposals) await execute(proposal, state);
+    },
+  };
+}
