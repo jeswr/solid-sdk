@@ -109,8 +109,11 @@ echo rejected URLs. Refuse ancestor mutations too. Filter protected listing/sear
 candidates, Type Index hints, container projections and MCP resource enumeration.
 Also reserve `agent/context/`, `agent/memory/` (including `health/`) and
 `agent/accounts/` for all generic access, and the Health app's `health/` with every place either
-Type Index registers for a health class (`HEALTH_DATA_DENIED`, naming health_query; an unreadable
-in-pod index fails closed). Keep the protected agent prefixes in
+Type Index registers for a health class, and connector imports of health data by folder whatever
+their class (`connectorHealthFolders`: `integrations/*/{health,fitness,activities}/` and two
+connector-specific ones; add a folder there when a connector writes health data to a new one).
+All answer `HEALTH_DATA_DENIED`, naming health_query; an unreadable in-pod index fails closed with
+`TYPE_INDEX_UNREADABLE`. Keep the protected agent prefixes in
 `agent-layout.ts`, sharing the context container with `SHARED_CONTEXT_PATH`.
 Ancestor listings remain available but omit protected members and their metadata.
 Generic writes to an ACL, ACR or `.meta` resource of the root, of an ancestor of a

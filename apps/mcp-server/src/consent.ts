@@ -36,7 +36,7 @@ ${list([...READS, facts(readOnly), ...(readOnly ? [] : CHANGES)])}
 ${list([
   ...(readOnly ? ["Add, change or remove your events, tasks, notes, links or files"] : []),
   ...(readOnly ? [] : ["Delete your files"]),
-  "Open the files your Health app keeps",
+  "Open the files your Health app keeps, or health readings and workouts imported from services such as Fitbit, Garmin or Apple Health",
   "Change who can see your files, or invite anyone",
 ])}
 <p>What it reads is sent to the company that runs the assistant. You can disconnect it at any time in your suite, under Settings › Assistants.</p>`;

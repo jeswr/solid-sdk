@@ -2,6 +2,8 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 import { NanopubStore } from "@jeswr/pkg-memory";
 import {
+  CONNECTOR_CONTAINER,
+  connectorHealthFolders,
   HEALTH_CONTAINER,
   INDEPENDENTLY_GOVERNED_AGENT_CONTAINERS,
   PROTECTED_AGENT_CONTAINERS,
@@ -11,9 +13,12 @@ import type { PodPort } from "./pod-port.js";
 
 export const PERSONAL_DATA_DENIED = "Personal data requires a purpose-limited tool";
 // AUTHORED-BY Claude Opus 5.6
-/** health_query reads facts saved in agent memory, not the Health app's files, so say both. */
+/** The owner's Type Indexes say what must be withheld, so nothing is read without them. */
+export const TYPE_INDEX_UNREADABLE =
+  "The list of where this pod keeps its data could not be read, so nothing was read. Try again; if it keeps happening, check the pod's Type Index.";
+/** health_query reads facts saved in agent memory, not health files, so say both. */
 export const HEALTH_DATA_DENIED =
-  "Files that hold health data are kept back from this tool. health_query can answer from health facts the person has saved for assistants, where their policy allows it; for anything else, ask them to look in their Health app.";
+  "Files that hold health data are kept back from this tool. health_query can answer from health facts the person has saved for assistants, where their policy allows it; for anything else, ask them to look in their Health app, or the app the data came from.";
 
 /** The store owns the layout. Derive its parent, including policy, locks and audit. */
 export function personalDataRoot(pod: PodPort): string {
@@ -174,6 +179,41 @@ export function requireAuxiliaryMutationAccess(
   }
 }
 
+/**
+ * The connector health folders that `paths` could be in, above or govern, relative to the pod
+ * root. Connectors are not listed anywhere, so their folders are recognised by their layout.
+ */
+function connectorHealthPaths(pod: PodPort, paths: readonly string[]): string[] {
+  const containers = pathAliases(new URL(CONNECTOR_CONTAINER, pod.root));
+  // Any connector stands for them all when the target is the folder that holds them.
+  const connectors = new Set(["*"]);
+  for (const path of paths)
+    for (const container of containers) {
+      if (!path.startsWith(`${container}/`)) continue;
+      const [name = "", ...rest] = path.slice(container.length + 1).split("/");
+      const suffix = AUXILIARY_SUFFIXES.find((value) => name.endsWith(value));
+      // A file kept beside the connectors' folders is not one of them.
+      for (const connector of [name, ...(suffix ? [name.slice(0, -suffix.length)] : [])])
+        if (rest.length || /^[a-z\d-]+$/u.test(connector)) connectors.add(connector);
+    }
+  return [...connectors].flatMap((connector) =>
+    connectorHealthFolders(connector).map(
+      (folder) => `${CONNECTOR_CONTAINER}${encodeURIComponent(connector)}/${folder}`,
+    ),
+  );
+}
+
+/** The connector health folder that holds `url`, if one does. */
+export function connectorHealthArea(pod: PodPort, url: string): string | undefined {
+  const target = new URL(url);
+  if (target.origin !== new URL(pod.root).origin) return undefined;
+  const paths = pathAliases(target);
+  return connectorHealthPaths(pod, paths)
+    .map((area) => new URL(area, pod.root))
+    .find((area) => pathAliases(area).some((prefix) => paths.some((path) => within(path, prefix))))
+    ?.href;
+}
+
 /** No URL or backend-supplied value may enter this diagnostic. */
 export function requireGenericPodAccess(
   pod: PodPort,
@@ -207,7 +247,8 @@ export function requireGenericPodAccess(
         ),
       );
     if (reaches(prefixes)) throw new Error();
-    if (reaches(pathAliases(new URL(HEALTH_CONTAINER, pod.root)))) {
+    const health = [HEALTH_CONTAINER, ...connectorHealthPaths(pod, paths)];
+    if (reaches(health.flatMap((path) => pathAliases(new URL(path, pod.root))))) {
       refusal = HEALTH_DATA_DENIED;
       throw new Error();
     }

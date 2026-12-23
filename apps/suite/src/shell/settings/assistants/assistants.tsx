@@ -100,7 +100,11 @@ function Abilities() {
           you choose Allow says whether it does. What it saves goes where other people can see it,
           if you share that place.
         </li>
-        <li>It can't open the files your Health app keeps.</li>
+        <li>
+          It can't open the files your Health app keeps, or health readings and workouts imported
+          from services such as Fitbit, Garmin or Apple Health. It can read rides and journeys
+          imported from Strava, and anything about your health in notes, events or other files.
+        </li>
         <li>It can't delete your files, change who can see them, or invite anyone.</li>
       </ul>
     </div>

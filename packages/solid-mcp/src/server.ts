@@ -69,7 +69,7 @@ export function serverInstructions(readOnly: boolean): string {
     "Use search and then fetch, or pod_list and pod_read when you know the folder, only for files and data those tools do not cover" +
       (readOnly ? "." : ", and never use pod_write for calendar events, tasks, notes or links."),
     "Tools named solid_list, solid_read and solid_write are old names for pod_list, pod_read and pod_write; ignore them.",
-    "Health data is kept back from these tools: use health_query, or tell the person to look in their Health app.",
+    "Health data is kept back from these tools, both the Health app's files and readings and workouts imported from services such as Fitbit, Garmin or Apple Health: use health_query, or tell the person to look in the app that shows them.",
     "When truncated is true, say that the answer is partial and follow hint. When a tool returns an error, its message says what to do next.",
     ...(readOnly
       ? []

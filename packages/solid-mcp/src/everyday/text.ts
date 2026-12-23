@@ -73,6 +73,14 @@ function entities(value: string): string {
   });
 }
 
+/**
+ * Tag and attribute names in lower case, with every character still at its own position: a full
+ * toLowerCase() turns "İ" into two characters, so each position after one would be off.
+ */
+function asciiLower(value: string): string {
+  return value.replace(/[A-Z]+/g, (letters) => letters.toLowerCase());
+}
+
 const BREAKS = new Set(
   "address article blockquote br div dd dl dt figcaption figure footer h1 h2 h3 h4 h5 h6 header hr li ol p pre section table td th tr ul".split(
     " ",
@@ -90,7 +98,7 @@ export function htmlToText(html: string): string {
   let at = 0;
   // A checklist item wraps its text in blocks of its own, which must not separate it from its box.
   let marker = "";
-  const lower = html.toLowerCase();
+  const lower = asciiLower(html);
   const push = (value: string) => {
     const text = entities(value).replace(/\s+/g, " ");
     if (!text) return;
@@ -197,7 +205,8 @@ export function textToNoteHtml(text: string): string {
 /** A short passage around the first word found, for a search result. */
 export function excerpt(text: string, query: readonly string[], max = 200): string {
   const flat = line(text, Number.MAX_SAFE_INTEGER);
-  const lower = flat.toLowerCase();
+  // "İ" is the one character that toLowerCase() makes longer, which would shift what follows.
+  const lower = flat.replace(/\u0130/g, "i").toLowerCase();
   const found = query.map((word) => lower.indexOf(word)).filter((at) => at >= 0);
   const first = found.length ? Math.min(...found) : 0;
   const start = first > max / 2 ? first - 60 : 0;

@@ -43,6 +43,7 @@ import {
   requireContextMutationAccess,
   requireGenericPodAccess,
   requireRegisteredReadAccess,
+  TYPE_INDEX_UNREADABLE,
   type WithheldPlaces,
 } from "./personal-data.js";
 import type { PodChild, SearchMatch } from "./pod.js";
@@ -494,7 +495,7 @@ export class PodOutput {
  * refuses ambiguous, container, malformed or outside-pod registrations and untrusted pointer
  * ACLs, but reads the private Type Index permissively and withholds every instance any
  * SharedContext registration names. When a preferences or private-index document the profile
- * names cannot be read (other than 404/410), this throws the fixed personal-data diagnostic so
+ * names cannot be read (other than 404/410), this throws a fixed diagnostic of its own so
  * the caller refuses. Without an owner WebID, or when the profile itself cannot be read, there is
  * no private Type Index to consult and nothing is withheld beyond the reserved path.
  */
@@ -518,7 +519,7 @@ export async function withheldPlaces(pod: PodPort, session: object = pod): Promi
     places = Object.freeze(await withPodReadLimits(() => registeredCandidates(pod)));
   } catch (error) {
     if (error instanceof ProfileUnavailableError) return NONE_REGISTERED;
-    throw new Error(PERSONAL_DATA_DENIED);
+    throw new Error(TYPE_INDEX_UNREADABLE);
   }
   // A write that landed during discovery may have changed the index after it was read.
   if (writes === registrationWriteCount())
@@ -604,7 +605,8 @@ export function podOutputError(error: unknown): Error {
   const message = error instanceof Error ? error.message : String(error);
   if ([CLIENT_IRI_REQUIRED, POLICY_MISSING, CHAT_ACP_UNSUPPORTED].includes(message))
     return new Error(message);
-  if (message === PERSONAL_DATA_DENIED || message === HEALTH_DATA_DENIED) return new Error(message);
+  if ([PERSONAL_DATA_DENIED, HEALTH_DATA_DENIED, TYPE_INDEX_UNREADABLE].includes(message))
+    return new Error(message);
   if (message === "Audit protection unavailable") return new Error(message);
   if (message === "Memory protection unavailable") return new Error(message);
   if (message === "Chat protection unavailable") return new Error(message);

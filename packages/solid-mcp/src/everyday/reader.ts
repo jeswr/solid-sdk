@@ -1,7 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 /**
  * One bounded, read-only look at the documents the Suite's apps keep in a pod. Every document
- * goes through {@link PodOutput} (scope, memory, audit and profile exclusions) and the owner's
+ * goes through {@link PodOutput} (scope, memory, audit, health and profile exclusions) and the owner's
  * registered shared context is withheld, exactly as for `pod_read` and `search`.
  */
 import { isDirectChild } from "@jeswr/solid-docs/layout";
@@ -201,7 +201,7 @@ export class AppReader {
    */
   async each<T>(
     urls: Iterable<string>,
-    use: (document: AppDocument) => T | undefined,
+    use: (document: AppDocument) => T | undefined | Promise<T | undefined>,
     { places = false } = {},
   ): Promise<T[]> {
     const queue = [...new Set(urls)];
@@ -221,7 +221,7 @@ export class AppReader {
         }
         try {
           const document = await this.document(queue[at] as string);
-          if (document) found[at] = use(document);
+          if (document) found[at] = await use(document);
         } catch (error) {
           this.note(error, places ? queue[at] : undefined);
         }

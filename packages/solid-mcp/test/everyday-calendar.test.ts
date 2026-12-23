@@ -3,6 +3,7 @@ import { parseEvent } from "@jeswr/solid-scheduling/events";
 import { NS } from "@jeswr/suite-vocab";
 import { Parser, Store } from "n3";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { configurePodSearchLimits, type PodPort } from "../src/pod-port.js";
 import { connect, type EverydayPod, everydayPod, register, seed, url } from "./everyday-pod.js";
 
 const LONDON = { timeZone: "Europe/London" };
@@ -352,5 +353,34 @@ describe("calendar_add", () => {
   it("is switched off with the other writes on a read-only server", async () => {
     const { refuse } = await connect(pod.port, { readOnly: true });
     expect(await refuse("calendar_add", { title: "X", date: "2027-01-05" })).toMatch(/read-only/);
+  });
+});
+
+describe("a pod too slow to read every event", () => {
+  it("answers with the events it did read, and says that some are missing", async () => {
+    // Every event used to be worked out only after the last one was read, so one slow file at
+    // the time limit lost them all.
+    vi.useRealTimers();
+    for (const [id, name] of [
+      ["a", "Dentist"],
+      ["b", "Lunch"],
+      ["slow", "Never read"],
+    ] as const)
+      await seed.event(pod, "personal", id, { name, start: "2026-12-24" });
+    const port: PodPort = {
+      ...pod.port,
+      read: (target, options) =>
+        target.endsWith("/slow.ttl") ? new Promise(() => {}) : pod.port.read(target, options),
+    };
+    configurePodSearchLimits(port, { maxTimeMs: 1000 });
+    const { call } = await connect(port);
+    const result = await call("calendar_list", { from: "2026-12-24", ...LONDON });
+    expect(titles(result).sort()).toEqual(["Dentist", "Lunch"]);
+    expect(result.truncated).toBe(true);
+    expect(result.hint).toContain("Reading stopped at the time limit");
+    expect(titles(await call("day_overview", { date: "2026-12-24", ...LONDON })).sort()).toEqual([
+      "Dentist",
+      "Lunch",
+    ]);
   });
 });

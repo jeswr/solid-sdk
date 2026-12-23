@@ -50,6 +50,7 @@ it("says that files from other apps can be read, Money included, and that the He
     expect(can).toContain("facts assistants have saved about you");
     expect(can).not.toContain("health details");
     expect(cannot).toContain("Open the files your Health app keeps");
+    expect(cannot).toContain("health readings and workouts imported from services such as Fitbit");
   }
 });
 

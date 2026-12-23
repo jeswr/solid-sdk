@@ -386,9 +386,15 @@ Generic access reserves the personal-data subtree `private/pkg/`, derived from
 `NanopubStore`'s storage layout, and the owner-only agent containers
 `agent/context/`, `agent/memory/` (including `health/`) and `agent/accounts/`. It also reserves
 the Health app's `health/` folder, and every place that either of the owner's Type Indexes registers for a health
-class (the suite's health terms, FHIR, or `schema:MedicalCondition`), wherever that is. Those answer
+class (the suite's health terms, FHIR, or `schema:MedicalCondition`), wherever that is. Health data
+that the Suite's connectors import is reserved by its folder, because connectors register it under
+general classes such as `schema:ExerciseAction`: `health/`, `fitness/` and `activities/` inside any
+`integrations/<connector>/`, plus `integrations/activity-files/indexes/` and
+`integrations/garmin/mobility/` (`connectorHealthFolders` in `src/agent-layout.ts`; add a folder there
+when a connector starts to keep health data in a new one). Those answer
 `HEALTH_DATA_DENIED`, which names `health_query`; no tool returns those files. An in-pod Type Index
-that can't be read makes generic access refuse, since its registrations are unknown. Other apps'
+that can't be read makes generic access refuse with `TYPE_INDEX_UNREADABLE`, since its registrations
+are unknown. Other apps'
 files, including Money's `money/`, stay readable.
 The agent prefixes share one layout definition with the shared-context path.
 Generic writes and deletes of an ACL, ACR or `.meta` resource that governs a protected

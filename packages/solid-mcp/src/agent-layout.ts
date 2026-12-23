@@ -22,6 +22,30 @@ export const PROTECTED_AGENT_CONTAINERS = [
 /** Where the Suite's Health app keeps its files; health_query's facts live in agent memory. */
 export const HEALTH_CONTAINER = "health/";
 
+// AUTHORED-BY Claude Opus 5.6
+/** The Suite's connectors import each service into a folder of its own in here. */
+export const CONNECTOR_CONTAINER = "integrations/";
+/** What pod-connectors calls health data, by folder, inside any connector's own folder. */
+const CONNECTOR_HEALTH_FOLDERS = [
+  "health/",
+  // Strava's workouts.
+  "fitness/",
+  // Activity files: each recording (heart rate and route included) beside its original file.
+  "activities/",
+] as const;
+/** Folders that only hold health data for one connector. */
+const OWN_HEALTH_FOLDERS: Readonly<Record<string, readonly string[]>> = {
+  // When each recording was made, how long it lasted and of what.
+  "activity-files": ["indexes/"],
+  // Rides and commutes, described with their average and highest heart rate.
+  garmin: ["mobility/"],
+};
+/** Every folder a connector keeps health data in, relative to its own folder. */
+export function connectorHealthFolders(connector: string): readonly string[] {
+  const own = Object.hasOwn(OWN_HEALTH_FOLDERS, connector) ? OWN_HEALTH_FOLDERS[connector] : [];
+  return [...CONNECTOR_HEALTH_FOLDERS, ...(own ?? [])];
+}
+
 /** Protected areas whose own auxiliary associations each mutation rediscovers. */
 export const INDEPENDENTLY_GOVERNED_AGENT_CONTAINERS = [
   ...PROTECTED_AGENT_CONTAINERS,

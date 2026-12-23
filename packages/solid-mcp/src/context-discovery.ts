@@ -11,7 +11,11 @@ import { parseBoundedRdf, serializeBoundedTurtle } from "./bounded-rdf.js";
 import { MAX_CONTENT_BYTES, mediaType } from "./content.js";
 import { verifyContextAcl } from "./context-access.js";
 import { MemoryNode, status } from "./memory-context.js";
-import { requireGenericPodAccess, type WithheldPlaces } from "./personal-data.js";
+import {
+  connectorHealthArea,
+  requireGenericPodAccess,
+  type WithheldPlaces,
+} from "./personal-data.js";
 import { withPodDataAccess } from "./pod-operation.js";
 import type { PodPort, PodReadResult } from "./pod-port.js";
 
@@ -387,7 +391,8 @@ function isHealthClass(iri: string): boolean {
  * and preferences carry inside the pod (off-pod pointers are skipped, as search seeding skips
  * them), through the pod-scoped redirects search seeding follows, and returns
  * each `solid:instance` and `solid:instanceContainer` of any registration `forClass`
- * SharedContext (canonical or a legacy alias) or a health class. A public index is read for health
+ * SharedContext (canonical or a legacy alias) or a health class, and the health folder of any
+ * connector (whatever class it registers: a Fitbit reading is a schema:PropertyValue). A public index is read for health
  * only: a shared context registered there is never selected. A missing pointer document (404/410) registers
  * nothing. A profile that cannot be read throws ProfileUnavailableError; any other read or parse
  * failure throws, because what that document registers cannot be known. The result only ever
@@ -470,15 +475,18 @@ export async function registeredCandidates(pod: PodPort): Promise<WithheldPlaces
         kinds.push(health);
         healthIndexes.add(index);
       }
-      if (!kinds.length) continue;
       // Any value, named or literal, that resolves to a URL is withheld: over-withholding is safe.
       for (const predicate of [`${SOLID}instance`, `${SOLID}instanceContainer`])
         for (const term of reg.terms(predicate)) {
           try {
             const place = new URL(term.value, index).href;
             for (const kind of kinds) kind.add(place);
+            // Its path is refused whatever its class. Naming the folder here also protects the
+            // access rules that govern it, wherever the server keeps them.
+            const area = connectorHealthArea(pod, place);
+            if (area) health.add(area);
           } catch {
-            // Not a URL: it cannot name a pod document.
+            // Not a usable URL: it cannot name a pod document.
           }
         }
     }

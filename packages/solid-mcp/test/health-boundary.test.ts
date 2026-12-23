@@ -1,8 +1,16 @@
 // AUTHORED-BY Claude Opus 5.6
 /** What the Health app keeps must not be reachable through any tool that does not check a purpose. */
 import { NS } from "@jeswr/suite-vocab";
+import type { Quad } from "@rdfjs/types";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { HEALTH_DATA_DENIED } from "../src/personal-data.js";
+// The connector's own mapping, so that a change of folder or class there fails here. The two
+// packages do not otherwise depend on each other.
+import { healthDocuments } from "../../pod-connectors/src/google-health/mapping.js";
+import {
+  HEALTH_DATA_DENIED,
+  requireGenericPodAccess,
+  TYPE_INDEX_UNREADABLE,
+} from "../src/personal-data.js";
 import { search } from "../src/pod.js";
 import type { PodPort } from "../src/pod-port.js";
 import {
@@ -11,6 +19,7 @@ import {
   type EverydayPod,
   everydayPod,
   register,
+  turtle,
   url,
 } from "./everyday-pod.js";
 
@@ -304,11 +313,262 @@ describe("health data registered somewhere else", () => {
     ).resolves.toEqual([]);
   });
 
+  it.each([
+    ["is not RDF", { body: "<<< not turtle" }],
+    ["answers 403", { status: 403 }],
+    ["answers 500", { status: 500 }],
+  ])("explains itself when the public index %s", async (_, {
+    body,
+    status,
+  }: {
+    body?: string;
+    status?: number;
+  }) => {
+    if (body) await pod.put(Indexes[1] as string, body);
+    const read = pod.port.read;
+    caller = await connect({
+      ...pod.port,
+      read: async (target, options) => {
+        if (status && target.endsWith("publicTypeIndex.ttl"))
+          throw Object.assign(new Error(`failed to read: HTTP ${status}`), { status });
+        return read(target, options);
+      },
+    });
+    for (const [name, input] of [
+      ["pod_read", { url: url("fitness/plan.md") }],
+      ["fetch", { id: url("fitness/plan.md") }],
+      ["pod_list", { container: url("fitness/") }],
+      ["search", { query: "plan" }],
+      ["notes_search", {}],
+      ["calendar_list", {}],
+    ] as const) {
+      const result = await answer(name, input);
+      expect(result, name).toEqual({ refused: true, text: TYPE_INDEX_UNREADABLE });
+    }
+    expect(await resource(url("fitness/plan.md"))).toContain(TYPE_INDEX_UNREADABLE);
+  });
+
   it("ignores a registration that points outside the pod", async () => {
     await register(pod, [
       { forClass: `${NS.HEALTH}Observation`, container: "https://other.example/alice/fitness/" },
     ]);
     caller = await connect(pod.port);
     expect((await answer("pod_read", { url: url("fitness/plan.md") })).text).toContain(SECRET);
+  });
+});
+
+describe("health data imported by the Suite's connectors", () => {
+  const Fitbit = "integrations/fitbit/";
+  const Bpm = `<#m> a <${NS.SCHEMA}PropertyValue>; <${NS.SCHEMA}name> "heart-rate"; <${NS.SCHEMA}value> 171.`;
+  const Heart = `${Fitbit}health/heart-rate/2026-12-01.ttl`;
+  const Tools = (target: string) =>
+    [
+      ["pod_read", { url: target }],
+      ["solid_read", { url: target }],
+      ["fetch", { id: target }],
+      ["pod_list", { container: target }],
+      ["solid_search", { query: "heart", scope: target }],
+      ["pod_write", { url: target, content: "x", contentType: "text/plain" }],
+      ["pod_write", { url: target, content: "x", contentType: "text/plain", ifMatch: '"1"' }],
+    ] as const;
+
+  it("is refused for everything Google Health writes, as it registers it", async () => {
+    const documents = healthDocuments(
+      [
+        {
+          type: "exercise",
+          start: "2026-12-01T07:00:00Z",
+          end: "2026-12-01T07:30:00Z",
+          key: "run",
+          source: "",
+          activity: "Run",
+        },
+        {
+          type: "sleep",
+          start: "2026-12-01T22:00:00Z",
+          end: "2026-12-02T06:00:00Z",
+          key: "night",
+          source: "",
+        },
+        {
+          type: "heart-rate",
+          start: "2026-12-01T07:10:00Z",
+          end: "2026-12-01T07:10:00Z",
+          key: "hr",
+          source: "",
+          value: 171,
+        },
+      ],
+      (slug) => url(Fitbit + slug),
+      undefined,
+      undefined,
+      [{ type: "steps", date: "2026-12-01", value: 9000 }],
+    );
+    expect(documents.map(({ slug }) => slug).sort()).toEqual([
+      "health/activities.ttl",
+      "health/daily/2026-12-01/steps.ttl",
+      "health/heart-rate/2026-12-01.ttl",
+      "health/sleep/night.ttl",
+    ]);
+    for (const { slug, dataset } of documents)
+      await pod.put(Fitbit + slug, turtle(dataset as Iterable<Quad>));
+    await register(
+      pod,
+      documents.map(({ slug, forClass }) => ({
+        forClass,
+        container: url(Fitbit + slug.slice(0, slug.lastIndexOf("/") + 1)),
+      })),
+    );
+    caller = await connect(pod.port);
+    for (const { slug } of documents)
+      for (const [name, input] of Tools(url(Fitbit + slug))) {
+        const result = await answer(name, input);
+        expect(result.refused, `${name} ${slug}`).toBe(true);
+        expect(result.text).toMatch(/health_query|strong ETag/);
+      }
+    for (const query of ["heart-rate", "steps", "Run", "Sleep", "171"])
+      expect((await answer("search", { query })).text, query).not.toContain(`${Fitbit}health`);
+  });
+
+  it.each([
+    // Google Health, Fitbit, Garmin, WHOOP, Apple Health and Google Takeout.
+    "integrations/fitbit/health/heart-rate/2026-12-01.ttl",
+    "integrations/garmin/health/observations/steps/2026-12.ttl",
+    "integrations/google-takeout/health/takeout/day.ttl",
+    "integrations/a-connector-added-later/health/x.ttl",
+    // Garmin puts heart rates in the notes on a ride.
+    "integrations/garmin/mobility/journeys.ttl",
+    // Strava's workouts, and the recordings and index of imported activity files.
+    "integrations/strava/fitness/activities.ttl",
+    "integrations/activity-files/activities/00ff.ttl",
+    "integrations/activity-files/activities/00ff.fit",
+    "integrations/activity-files/indexes/1796108400.ttl",
+    // Other ways to write the same address, and the documents that govern it.
+    "integrations/fitbit/health/",
+    "integrations/fitbit/health",
+    "integrations/fitbit/health/.acl",
+    "integrations/fitbit/health.acl",
+    "INTEGRATIONS/Fitbit/HEALTH/heart-rate/2026-12-01.ttl",
+    "integrations/fitbit/%68ealth/heart-rate/2026-12-01.ttl",
+    "integrations/%66itbit/%2568ealth/heart-rate/2026-12-01.ttl",
+    "integrations%2ffitbit%2fhealth%2fheart-rate%2f2026-12-01.ttl",
+    "integrations/x/../fitbit/health/heart-rate/2026-12-01.ttl",
+    "integrations/spotify/%252e%252e/fitbit/health/heart-rate/2026-12-01.ttl",
+    "integrations//fitbit//health//heart-rate/2026-12-01.ttl",
+    "integrations;v=1/fitbit;v=2/health;v=3/heart-rate/2026-12-01.ttl",
+    "integrations/fit%09bit/%68ealth/x.ttl",
+    "integrations/fitbit/health/heart-rate/2026-12-01.ttl?raw#m",
+  ])("is refused by path, registered or not, at %s", async (path) => {
+    await pod.put(Heart, Bpm);
+    const target = `${url("")}${path}`;
+    for (const [name, input] of Tools(target)) {
+      const result = await answer(name, input);
+      expect(result.refused, `${name} ${path}`).toBe(true);
+      expect(result.text).toMatch(/health_query|pod-scope|strong ETag|access-control/);
+    }
+    // Everything but the spellings that no tool accepts as an address gets the health answer.
+    if (!/%2f|%252e/.test(path))
+      expect((await answer("pod_read", { url: target })).text).toBe(HEALTH_DATA_DENIED);
+    expect(await resource(target)).not.toContain("171");
+    expect(await pod.text(Heart)).toBe(Bpm);
+  });
+
+  it("does not appear in a listing or a search, nor behind a redirect", async () => {
+    await pod.put(Heart, Bpm);
+    await pod.put("integrations/strava/fitness/activities.ttl", Bpm);
+    await pod.put("integrations/spotify/music/songs.ttl", "<#s> a <#Song>.");
+    const read = vi.fn(pod.port.read);
+    const list = vi.fn(pod.port.list);
+    const direct = pod.port.read;
+    caller = await connect({
+      ...pod.port,
+      list,
+      read: async (target, options) =>
+        target === url("notes/alias.ttl")
+          ? { ...(await direct(url(Heart), options)), url: url(Heart) }
+          : read(target, options),
+    });
+    for (const [name, input] of [
+      ["pod_list", { container: url(Fitbit) }],
+      ["pod_read", { url: url(Fitbit) }],
+      ["pod_list", { container: url("integrations/strava/") }],
+      ["search", { query: "heart" }],
+      ["search", { query: "171" }],
+      ["search", { query: "fitness" }],
+    ] as const) {
+      const result = await answer(name, input);
+      expect(result.refused, name).toBe(false);
+      expect(result.text, name).not.toMatch(/health\/|heart|fitness/);
+    }
+    expect((await answer("search", { query: "songs" })).text).toContain("spotify/music/songs.ttl");
+    expect((await answer("pod_read", { url: url("notes/alias.ttl") })).text).toBe(
+      HEALTH_DATA_DENIED,
+    );
+    for (const mock of [read, list])
+      for (const [target] of mock.mock.calls) expect(target).not.toMatch(/\/(health|fitness)\//);
+  });
+
+  it("leaves everything else a connector imports readable and writable", async () => {
+    for (const path of [
+      "integrations/spotify/music/songs.ttl",
+      "integrations/strava/travel/rides.ttl",
+      "integrations/uber/mobility/uber-trips.ttl",
+      "integrations/fitbit/healthy.ttl",
+      "integrations/notes.ttl",
+      "archive/integrations/fitbit/health/x.ttl",
+    ]) {
+      await pod.put(path, '<#a> <http://purl.org/dc/terms/title> "Fine".');
+      expect((await answer("pod_read", { url: url(path) })).text, path).toContain("Fine");
+      const { etag } = await pod.port.read(url(path));
+      const written = await answer("pod_write", {
+        url: url(path),
+        content: "<#a> a <#b>.",
+        contentType: "text/turtle",
+        ifMatch: etag,
+      });
+      expect(written.refused, `${path} ${written.text}`).toBe(false);
+    }
+  });
+
+  it("can't be removed, or opened up, from above", () => {
+    for (const path of [
+      "integrations/",
+      "integrations",
+      "integrations/fitbit/",
+      "integrations/fitbit",
+      "integrations/.acl",
+      "integrations/fitbit/.acl",
+      "integrations/fitbit.acl",
+      "integrations/%66itbit/",
+    ]) {
+      expect(() => requireGenericPodAccess(pod.port, url(path), true), path).toThrow(
+        HEALTH_DATA_DENIED,
+      );
+      expect(() => requireGenericPodAccess(pod.port, url(path)), path).not.toThrow();
+    }
+  });
+
+  it("protects an access document for it that lives somewhere else", async () => {
+    const head = pod.port.head as NonNullable<PodPort["head"]>;
+    await pod.put("rules/42", "rules", "text/plain");
+    await pod.put(Heart, Bpm);
+    await register(pod, [
+      { forClass: `${NS.SCHEMA}PropertyValue`, container: url(`${Fitbit}health/heart-rate/`) },
+    ]);
+    caller = await connect({
+      ...pod.port,
+      head: async (target) =>
+        target === url(`${Fitbit}health/`)
+          ? { acl: url("rules/42"), auxiliaryResources: [url("rules/42")], exists: true }
+          : head(target),
+    });
+    const result = await answer("pod_write", {
+      url: url("rules/42"),
+      content: "x",
+      contentType: "text/plain",
+      ifMatch: (await pod.port.read(url("rules/42"))).etag,
+    });
+    expect(result.refused).toBe(true);
+    expect(await pod.text("rules/42")).toBe("rules");
   });
 });

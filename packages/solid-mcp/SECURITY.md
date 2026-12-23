@@ -27,10 +27,14 @@ text in the pod, which other people may have written.
   under the owner's policy, with an audit entry for sensitive reads. The generic and everyday tools
   refuse these places and leave them out of lists and searches, and the everyday tools do not return
   the owner's own contact card.
-- **Health app files** (`health/`, and wherever the owner's Type Indexes register health classes)
-  are closed to every tool, for reading, listing, searching and writing. `health_query` answers only
-  from facts saved in assistant memory. If a Type Index in the pod cannot be read, generic access
-  stops until it can.
+- **Health files** are closed to every tool, for reading, listing, searching and writing. `health_query` answers only
+  from facts saved in assistant memory. They are the Health app's `health/` folder, wherever the
+  owner's Type Indexes register health classes, and what the Suite's connectors import as health
+  data, whatever class it is registered under: `integrations/*/health/` (Google Health, Fitbit,
+  Garmin, WHOOP, Apple Health, Google Takeout), `integrations/*/fitness/` (Strava workouts),
+  `integrations/*/activities/` and `integrations/activity-files/indexes/` (activity files), and
+  `integrations/garmin/mobility/` (rides described with their heart rate). If a Type Index in the
+  pod cannot be read, generic access stops, and says so, until it can.
 - **Bounds.** Reading, parsing, recurrence and output all have limits, so a hostile file cannot hold
   a call open.
 
@@ -43,8 +47,12 @@ text in the pod, which other people may have written.
   server cannot check that they did.
 - `pod_write` does not check who can read the place it writes to. An assistant can copy text it read
   into a folder that other people can see.
-- Other apps' files are readable, Money's included. A health file that sits outside `health/` and is
-  not registered under a health class cannot be recognised.
+- Other apps' files are readable, Money's included. So are rides and journeys that Strava imports as
+  travel (`integrations/strava/travel/`: name, time, distance, no heart rate).
+- A health file outside the folders above that is not registered under a health class cannot be
+  recognised, for example one that another app saved as a plain `schema:PropertyValue`, or a health
+  detail in a note, a calendar entry or an imported message. The Type Index and each connector's
+  import record still show that health data exists, and their addresses can give its kind and date.
 - Access checks and writes are separate requests. Someone who controls the access rules can change
   them in between; the check after saving narrows that gap but does not close it.
 - Everything a tool returns goes to the assistant's provider. Contacts, notes and calendar entries

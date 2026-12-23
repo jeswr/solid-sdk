@@ -3,7 +3,8 @@
 import { NS } from "@jeswr/suite-vocab";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ownerAudience, verifyPrivateAcl } from "../src/context-access.js";
-import { htmlToText, visible } from "../src/everyday/text.js";
+import { excerpt, htmlToText, visible } from "../src/everyday/text.js";
+import { TYPE_INDEX_UNREADABLE } from "../src/personal-data.js";
 import type { PodPort } from "../src/pod-port.js";
 import {
   connect,
@@ -325,6 +326,35 @@ describe("limits and failures", () => {
       },
     });
     for (const name of ["day_overview", "tasks_list", "notes_search"])
-      expect(await refuse(name)).toBe("Personal data requires a purpose-limited tool");
+      expect(await refuse(name)).toBe(TYPE_INDEX_UNREADABLE);
+  });
+});
+
+describe("text holding a letter that lower case makes longer", () => {
+  // toLowerCase() turns "İ" into two characters, which used to shift every later tag, so notes
+  // in Turkish came back as markup with their scripts and styles left in.
+  it.each([
+    ["<p>İstanbul</p><p>İzmir</p>", "İstanbul\nİzmir"],
+    [`<p>${"İ".repeat(40)}</p><script>alert("x")</script><p>son</p>`, `${"İ".repeat(40)}\nson`],
+    ["<p>İİİİİİ</p><STYLE>p{color:red}</Style><P>son</P>", "İİİİİİ\nson"],
+    [
+      '<p>İş İçin</p><ul data-type="taskList"><li data-type="taskItem" data-checked="true"><label><input type="checkbox"></label><div><p>İlaç al</p></div></li><li data-type="taskItem" data-checked="false"><div><p>Süt</p></div></li></ul>',
+      "İş İçin\n- [x] İlaç al\n- [ ] Süt",
+    ],
+    ['<p>İ</p><LI DATA-TYPE="TASKITEM" Data-Checked="TRUE">Bir</LI>', "İ\n- [x] Bir"],
+  ])("reads %s", (html, text) => {
+    expect(htmlToText(html)).toBe(text);
+  });
+
+  it("stays quick on a long run of it", () => {
+    const started = performance.now();
+    expect(htmlToText("<P>İ</P>".repeat(150_000))).toHaveLength(299_999);
+    expect(performance.now() - started).toBeLessThan(5000);
+  });
+
+  it("starts an excerpt at the word found", () => {
+    const text = `${"İ".repeat(300)} toplantı yarın`;
+    expect(excerpt(text, ["toplantı"], 80)).toBe(`…${"İ".repeat(59)} toplantı yarın`);
+    expect(excerpt(`${"a ".repeat(200)}İstanbul`, ["istanbul"])).toContain("İstanbul");
   });
 });

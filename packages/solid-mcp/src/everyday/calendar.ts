@@ -196,38 +196,35 @@ export async function readEvents(
     ),
   );
   const found: { sort: string; item: EventItem }[] = [];
-  const events = await reader.each(owner.keys(), ({ url, dataset }) => {
+  // Work each event out as soon as it is read, so that running out of time later on loses only
+  // the events that were not read.
+  await reader.each(owner.keys(), async ({ url, dataset }) => {
     const event = parseEvent(url, dataset);
-    if (!event) return undefined;
+    if (!event) return;
     // The whole text counts, not only the part an answer shows.
     const text = query.length
       ? fold([event.name, event.location, event.description].join(" "))
       : "";
-    return query.every((word) => text.includes(word)) ? { url, event } : undefined;
-  });
-  for (const { url, event } of events) {
-    // Expanding a long series takes real time that nothing can interrupt, so look between events.
+    if (!query.every((word) => text.includes(word))) return;
+    // Expanding a long series takes real time that nothing can interrupt, so let other work in.
+    // Past the time limit this still finishes the few events already read, and no more are.
     await new Promise((resolve) => setImmediate(resolve));
-    if (!reader.active || found.length >= MAX_OCCURRENCES) {
+    if (found.length >= MAX_OCCURRENCES) {
       reader.stop(
         `More than ${MAX_OCCURRENCES} events fall in that range, so some are missing. Ask for fewer days.`,
       );
-      break;
+      return;
     }
-    try {
-      for (const occurrence of occurrences(event, range.from, range.to, range.timeZone)) {
-        const item = describe(occurrence, itemId(pod, url), owner.get(url) ?? "", range.timeZone);
-        const day =
-          typeof occurrence.start === "string"
-            ? occurrence.start
-            : dayOf(occurrence.start, range.timeZone);
-        const time = typeof occurrence.start === "string" ? "" : occurrence.start.toISOString();
-        found.push({ sort: `${day} ${time}`, item });
-      }
-    } catch (error) {
-      reader.note(error);
+    for (const occurrence of occurrences(event, range.from, range.to, range.timeZone)) {
+      const item = describe(occurrence, itemId(pod, url), owner.get(url) ?? "", range.timeZone);
+      const day =
+        typeof occurrence.start === "string"
+          ? occurrence.start
+          : dayOf(occurrence.start, range.timeZone);
+      const time = typeof occurrence.start === "string" ? "" : occurrence.start.toISOString();
+      found.push({ sort: `${day} ${time}`, item });
     }
-  }
+  });
   return found
     .sort((a, b) => (a.sort < b.sort ? -1 : a.sort > b.sort ? 1 : a.item.id < b.item.id ? -1 : 1))
     .map(({ item }) => item);
