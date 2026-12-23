@@ -982,6 +982,17 @@ describe("what a new member of a container would inherit (forNewMember)", () => 
       expect(await ess(undefined)).toEqual(refusal("unknown"));
     });
 
+    test("ESS: a folder's own member policies are enough when the root passes nothing on", async () => {
+      const own = acr(`acp:agent <${OWNER}>`, `acp:agent <${OWNER}>`);
+      const { options } = await fixture(
+        "acp",
+        { [FOLDER]: own.replace(`<${ROOT}>`, `<${FOLDER}>`) },
+        "ess",
+        FOLDER,
+      );
+      expect(await checkOwnerOnly({ ...options, forNewMember: true })).toEqual({ private: true });
+    });
+
     test("CSS: unknown, because a new resource there has no rules this check could judge", async () => {
       const { options } = await fixture("acp", {}, "css", ROOT);
       expect(await checkOwnerOnly(options)).toEqual({ private: true });
