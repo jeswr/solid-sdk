@@ -9,7 +9,8 @@ import type { SuiteAccount } from "@/shell/session/types";
  * `publish:outdated:1:[webId, "<mode>:<storage>"]`, Slides
  * `solid-slides:drafts:<mode>:<webId>:<storage>[:…]`, Events `events:reply:<webId>:<event>`,
  * Journal `journal:draft:1:[webId, storage, id]`, Tasks (this tab's session storage)
- * `suite.tasks.draft.v1:<webId>:<place>`. */
+ * `suite.tasks.draft.v1:<webId>:<place>`, Whiteboard
+ * `whiteboard.drafts.v1:<encoded webId>:<encoded storage>[:…]`. */
 export function isAccountDraftKey(
   key: string,
   account: Pick<SuiteAccount, "webId" | "storageUrl" | "kind">,
@@ -34,13 +35,15 @@ export function isAccountDraftKey(
     }
   }
   if (key.startsWith(`suite.tasks.draft.v1:${webId}:`)) return true;
+  const boards = `whiteboard.drafts.v1:${encodeURIComponent(webId)}:${encodeURIComponent(storageUrl)}`;
+  if (key === boards || key.startsWith(`${boards}:`)) return true;
   const slides = `solid-slides:drafts:${kind}:${webId}:${storageUrl}`;
   if (key === slides || key.startsWith(`${slides}:`)) return true;
   return key.startsWith(`events:reply:${webId}:`);
 }
 
-/** Remove this account's Publish, Slides, Journal and Tasks drafts, Publish's outdated-site notes
- * and Events reply receipts (sst-j25j). */
+/** Remove this account's Publish, Slides, Journal, Tasks and Whiteboard drafts, Publish's
+ * outdated-site notes and Events reply receipts (sst-j25j). */
 export function purgeAccountDrafts(
   storage: Storage | undefined,
   account: Pick<SuiteAccount, "webId" | "storageUrl" | "kind">,

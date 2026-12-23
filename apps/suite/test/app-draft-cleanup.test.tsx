@@ -26,6 +26,8 @@ const mine = [
   `solid-slides:drafts:solid:${account.webId}:${account.storageUrl}:window:1`,
   `events:reply:${account.webId}:https://host.example/events/e/index.ttl`,
   `journal:draft:1:${JSON.stringify([account.webId, "https://alice.example/", "new"])}`,
+  `whiteboard.drafts.v1:${encodeURIComponent(account.webId)}:${encodeURIComponent(account.storageUrl)}`,
+  `whiteboard.drafts.v1:${encodeURIComponent(account.webId)}:${encodeURIComponent(account.storageUrl)}:board`,
   `suite.tasks.draft.v1:${account.webId}:composer`,
 ];
 const theirs = [
@@ -41,6 +43,7 @@ const theirs = [
   `solid-slides:drafts:demo:${account.webId}:${account.storageUrl}`,
   "events:reply:anonymous:https://host.example/events/e/index.ttl",
   "events:reply:https://bob.example/#me:https://host.example/events/e/index.ttl",
+  `whiteboard.drafts.v1:${encodeURIComponent("https://bob.example/#me")}:${encodeURIComponent(account.storageUrl)}`,
   "unrelated",
 ];
 afterEach(() => localStorage.clear());

@@ -97,9 +97,9 @@ test("Whiteboard keeps a board", async ({ page }) => {
   const shapes = page.locator(".wb-svg > g > *:not(.wb-selection)");
   await expect(shapes).toHaveCount(0);
   const canvas = (await page.locator(".wb-svg").boundingBox()) as { x: number; y: number };
-  await page.mouse.move(canvas.x + 200, canvas.y + 200);
+  await page.mouse.move(canvas.x + 420, canvas.y + 200);
   await page.mouse.down();
-  await page.mouse.move(canvas.x + 360, canvas.y + 300, { steps: 4 });
+  await page.mouse.move(canvas.x + 580, canvas.y + 300, { steps: 4 });
   await page.mouse.up();
   await expect(shapes).toHaveCount(1);
   await expect(page.getByText("Saved", { exact: true }).first()).toBeVisible();
