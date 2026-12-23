@@ -106,9 +106,9 @@ public class MainActivity extends BridgeActivity {
         }
         bridge.setWebViewClient(client);
         webView.stopLoading();
-        // Reinstall Capacitor's listener with synchronous secure-store admission. Its inherited
-        // listener checks the main frame and WebView enforces these exact-origin rules before
-        // SuiteMessageHandler.postMessage can take a ticket or dispatch any plugin invocation.
+        // Replace Capacitor's listener with the shell's own. It checks the main frame, and WebView
+        // enforces these exact-origin rules, before SuiteMessageHandler.postMessage can take a
+        // secure-store ticket or dispatch any plugin invocation. A failure to install it refuses.
         try {
             String appUrl = NavigationPolicy.appUrl(bridge.getServerUrl(), bridge.getLocalUrl());
             if (appUrl == null) throw new IllegalStateException("Missing suite origin");

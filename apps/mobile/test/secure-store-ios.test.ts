@@ -152,7 +152,8 @@ describe("iOS secure store guardrails", () => {
       /DispatchQueue\.main\.async \{\s+(?:\/\/[^\n]*\s+)*cancellation\.deliver\(ticket, result\)/,
     );
     expect(plugin).toContain("store.teardown()");
-    expect(plugin).toContain("webView.observe(\\.url, options: [.new])");
+    // In-page moves change the URL but not the document (sst-5rq8).
+    expect(plugin).not.toContain("webView.observe(\\.url");
     expect(plugin).toContain("webView.observe(\\.isLoading, options: [.new])");
     expect(plugin).toContain("if change.newValue == true { navigated() }");
     const proxy = plugin.slice(plugin.indexOf("final class SecureStoreNavigationGuard:"));
@@ -164,7 +165,10 @@ describe("iOS secure store guardrails", () => {
     expect(proxy).toContain("override func forwardingTarget(for selector: Selector!) -> Any?");
     expect(proxy).toContain("return inner?.responds(to: selector) == true ? inner : nil");
     expect(proxy).toMatch(
-      /func webView\(_ webView: WKWebView, didCommit navigation: WKNavigation!\) \{\s+committed\(\)\s+inner\?\.webView\?\(webView, didCommit: navigation\)/,
+      /func webView\(_ webView: WKWebView, didCommit navigation: WKNavigation!\) \{\s+replaced\(\)\s+inner\?\.webView\?\(webView, didCommit: navigation\)/,
+    );
+    expect(proxy).toMatch(
+      /didStartProvisionalNavigation navigation: WKNavigation!\) \{\s+replaced\(\)\s+inner\?\.webView\?\(webView, didStartProvisionalNavigation: navigation\)/,
     );
     const main = read("App/MainViewController.swift");
     expect(main).toContain("private var navigationGuard: SecureStoreNavigationGuard?");

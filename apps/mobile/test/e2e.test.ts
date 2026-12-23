@@ -3,6 +3,7 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
 import {
   CAPABILITIES,
+  checkEarlyReads,
   checkFixture,
   checkGatedUnwrap,
   checkIOSNavigation,
@@ -30,6 +31,21 @@ import {
   uiTarget,
 } from "../e2e/secure-store-probes.ts";
 import { verifyRejectedShare, waitForTextShare } from "../e2e/share-probes.ts";
+
+describe("early secure-store reads", () => {
+  const round = { answered: 40, failures: [], drawnAfter: 120 };
+  test("accepts rounds whose every read was answered", () => {
+    expect(checkEarlyReads([round, round])).toEqual([]);
+  });
+  test("rejects a cancelled read, a page never drawn, and missing evidence", () => {
+    expect(checkEarlyReads([round, { ...round, failures: ["cancelled after 130 ms"] }])).toEqual([
+      "Round 1: read failed: cancelled after 130 ms",
+    ]);
+    expect(checkEarlyReads([{ ...round, drawnAfter: null }])).toHaveLength(1);
+    expect(checkEarlyReads([{}])).toHaveLength(3);
+    expect(checkEarlyReads([])).toHaveLength(1);
+  });
+});
 
 const suite = "http://localhost:4173";
 const foreign = "http://localhost:4174";
