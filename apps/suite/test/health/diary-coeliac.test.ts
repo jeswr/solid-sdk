@@ -182,7 +182,7 @@ it.each([
     target === "document" ? [pod.url] : [url, pod.url],
   );
 });
-it("prioritizes a save's reads ahead of queued legacy listing reads within six slots", async () => {
+it("prioritizes a save's reads ahead of queued legacy listing reads within twelve slots", async () => {
   const pod = createDemoPod({ root: storage });
   const draft = { kind: "meal" as const, at, foods: ["Rice"], ingredients: "", tags: [], note: "" };
   const existing = await createDiaryStore(pod.fetch, storage, OWNER).save(draft, "priority");
@@ -221,7 +221,7 @@ it("prioritizes a save's reads ahead of queued legacy listing reads within six s
   };
   const diary = createDiaryStore(fetch, storage, OWNER);
   const listing = diary.list();
-  await vi.waitFor(() => expect(waiting).toHaveLength(6));
+  await vi.waitFor(() => expect(waiting).toHaveLength(12));
   reads.length = 0;
   const saving = diary.save({ ...draft, note: "Priority edit" }, "priority", existing);
   try {
@@ -230,7 +230,7 @@ it("prioritizes a save's reads ahead of queued legacy listing reads within six s
     waiting.shift()?.();
     await vi.waitFor(() => expect(reads.filter((url) => url === existing.url)).toHaveLength(2));
     expect(reads[0]).toBe(existing.url);
-    expect(maximum).toBe(6);
+    expect(maximum).toBe(12);
     expect((await saving).note).toBe("Priority edit");
   } finally {
     blocked = false;
@@ -238,7 +238,7 @@ it("prioritizes a save's reads ahead of queued legacy listing reads within six s
     await Promise.all([listing, saving]);
   }
 });
-it("prunes UTC legacy history outside the widened range and bounds every listing to six GETs", async () => {
+it("prunes UTC legacy history outside the widened range and bounds every listing to twelve GETs", async () => {
   const pod = await legacyFixture();
   pod.resources.delete(pod.url);
   pod.resources.delete(pod.symptomUrl);
@@ -271,11 +271,11 @@ it("prunes UTC legacy history outside the widened range and bounds every listing
   const range = { start: new Date("2026-11-09T00:00:00Z"), end: new Date("2026-11-16T00:00:00Z") };
   expect(await diary.list(range, { cached: true })).toEqual([]);
   expect(pod.calls).toHaveLength(21); // root, modern month + 13 docs, two legacy root/year/month paths
-  expect(maximum).toBe(6);
+  expect(maximum).toBe(12);
   expect(pod.calls.every(({ url }) => !/\/(202[345]|0[1-6])\//.test(url))).toBe(true);
   maximum = 0;
   await diary.list();
-  expect(maximum).toBe(6);
+  expect(maximum).toBe(12);
 });
 it("keeps legacy documents across suite saves/removes and invalidates only the notified legacy path or Retry", async () => {
   const pod = createDemoPod({ root: storage });

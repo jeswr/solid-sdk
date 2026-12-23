@@ -568,6 +568,25 @@ describe.each([
     });
     expect((await store.listForms()).skipped).toHaveLength(2);
   });
+  it("reads its forms together, in listing order", async () => {
+    const { storage, store } = await setup();
+    for (let index = 0; index < 5; index++)
+      await store.saveForm({ ...form, shape: `${root}drafts/${index}#form` });
+    const serial = (await store.listForms()).forms.map((entry) => entry.shape);
+    const read = storage.readRdf.bind(storage);
+    let active = 0;
+    let most = 0;
+    vi.spyOn(storage, "readRdf").mockImplementation(async (...args) => {
+      most = Math.max(most, ++active);
+      // Later documents answer first.
+      await new Promise((resolve) => setTimeout(resolve, 12 - 2 * active));
+      active--;
+      return read(...args);
+    });
+    expect((await store.listForms()).forms.map((entry) => entry.shape)).toEqual(serial);
+    expect(serial).toHaveLength(5);
+    expect(most).toBe(5);
+  });
   it("reuses the same document after a failed form write", async () => {
     const { storage, store } = await setup();
     const create = vi.spyOn(storage, "create");

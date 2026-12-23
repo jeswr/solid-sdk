@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Sonnet 5.5
+// AUTHORED-BY Claude Opus 5.6
 
 import type { DatasetCore } from "@rdfjs/types";
 import { Policy } from "@solid/object";
@@ -64,6 +65,44 @@ export interface OwnerOnlyOptions extends Pick<AccessClientOptions, "storage" | 
    * bounded in count (64 resources, 1 MiB per access document) but not in time.
    */
   signal?: AbortSignal | undefined;
+  /** Shares requests between the checks of one sweep. See {@link createOwnerOnlySweep}. */
+  sweep?: OwnerOnlySweep | undefined;
+}
+
+type Loaded = Awaited<ReturnType<typeof loadAccessDocument>>;
+type Head = Awaited<ReturnType<AccessClientOptions["storage"]["head"]>>;
+
+/** What the checks of one sweep have already read. Opaque: create it, pass it, drop it. */
+export interface OwnerOnlySweep {
+  /** @internal */
+  readonly heads: Map<string, Promise<Head>>;
+  /** @internal */
+  readonly documents: Map<string, Promise<Loaded>>;
+}
+
+/**
+ * Let several `checkOwnerOnly` calls that belong to one observation, such as checking every item
+ * of a listing, read each shared ancestor and access document once instead of once per item. The
+ * verdicts are the ones a single walk at the time of the first read would give, so make a new
+ * sweep for each listing, use it only with the same storage, and never keep one for a later
+ * check or a write. Failed reads are not shared: the next check asks again.
+ */
+export function createOwnerOnlySweep(): OwnerOnlySweep {
+  return { heads: new Map(), documents: new Map() };
+}
+
+function shared<T>(
+  known: Map<string, Promise<T>> | undefined,
+  url: string,
+  load: () => Promise<T>,
+): Promise<T> {
+  if (!known) return load();
+  const existing = known.get(url);
+  if (existing) return existing;
+  const loading = load();
+  known.set(url, loading);
+  loading.catch(() => known.delete(url));
+  return loading;
 }
 
 /** Deliberately excludes policy text, identifiers and transport error messages. */
@@ -224,14 +263,14 @@ function assertAgrees(
 }
 
 async function inspect(
-  options: Pick<OwnerOnlyOptions, "storage" | "url" | "ownerWebId">,
+  options: Pick<OwnerOnlyOptions, "storage" | "url" | "ownerWebId" | "sweep">,
   model: "wac" | "acp",
   acpDialect: "css" | "ess" | undefined,
   explicitModel: boolean,
   audience?: Audience,
   forNewMember = false,
 ): Promise<Inspection> {
-  const { storage, url, ownerWebId } = options;
+  const { storage, url, ownerWebId, sweep } = options;
   const evaluated: string[] = [];
   const done = (result: OwnerOnlyResult, decidedBy?: string): Inspection => ({
     result,
@@ -251,7 +290,10 @@ async function inspect(
     let evidence = false;
     let current: string | undefined = url;
     for (let depth = 0; current !== undefined && depth < 64; depth++) {
-      const head = await storage.head(current, { revalidate: true });
+      const target: string = current;
+      const head = await shared(sweep?.heads, target, () =>
+        storage.head(target, { revalidate: true }),
+      );
       if (head.url !== current || head.status !== 200) return done(refused("unknown"));
       // storage.root is caller-supplied and may be a sub-root. ACP member policies above it
       // would never be examined, so reaching the root requires the server's pim:Storage type.
@@ -278,7 +320,9 @@ async function inspect(
       }
       // Only a revalidated WAC HEAD 404 establishes absence and permits inheritance.
       // An unreadable ACL, or any missing ACP ACR, never establishes private access.
-      const document = await loadAccessDocument(storage, found.endpoint);
+      const document = await shared(sweep?.documents, found.endpoint, () =>
+        loadAccessDocument(storage, found.endpoint),
+      );
       if (!document) {
         if (model !== "wac") return done(refused("unknown"));
         current = parent(current, root);

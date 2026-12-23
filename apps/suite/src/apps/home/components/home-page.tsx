@@ -152,6 +152,7 @@ export function HomePage({ domain }: { domain: string }) {
         displayName={session.displayName}
         items={data.items}
         used={data.used}
+        measuring={data.measuring}
         access={access}
         status={data.status}
         now={now}

@@ -33,6 +33,9 @@ export function dayGroups(photos: readonly LibraryPhoto[]) {
 export async function listLibrary(
   io: PhotoStorage & { googlePhotos?: ReturnType<typeof googlePhotosStorage> },
 ) {
+  // Read beside the user's own photos; a failure is raised below, after theirs.
+  const importing = io.googlePhotos?.listPhotos();
+  importing?.catch(() => {});
   const result = await collect(await children(io, "items/"), async (url) => {
     const { photos, etag } = await io.loadPhotos(url);
     return photos.map(({ subject, photo }) => ({
@@ -43,8 +46,8 @@ export async function listLibrary(
       readOnly: photos.length !== 1 || subject !== `${url}#it`,
     }));
   });
-  if (io.googlePhotos) {
-    const imported = await io.googlePhotos.listPhotos();
+  const imported = await importing;
+  if (imported) {
     result.items.push(...imported.items);
     result.failures.push(...imported.failures);
   }

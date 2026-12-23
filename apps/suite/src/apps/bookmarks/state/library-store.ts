@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 import type { BookmarkData } from "@jeswr/solid-bookmark";
 import {
   type BookmarkListing,
@@ -109,6 +110,10 @@ export function createLibraryStore(
       for (const record of records) confirmed.set(knownIds.get(record.url) ?? record.url, record);
       snapshot = { ...snapshot, skipped, status: "ready", error: null };
       publish();
+      // The bookmarks are shown before the Type Index answers; its outcome follows.
+      void repository.registrationSettled?.then(() => {
+        if (snapshot.registration !== repository.registration) publish();
+      });
     } catch (error) {
       if (disposed || read !== readGeneration || started !== generation) return;
       // Access failures never leave previously read private content on screen.

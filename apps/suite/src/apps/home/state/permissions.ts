@@ -39,6 +39,7 @@ import {
 } from "../lib/permissions/view";
 import { discoverCaps, useHomeCaps } from "./caps";
 import { sessionOwnerOnly } from "./owner-only";
+import { onStorageChange } from "./storage-changes";
 
 interface RemovedLine {
   row: AgentRow;
@@ -351,6 +352,8 @@ export function usePermissions() {
   capsRef.current = caps;
   const [clients, setClients] = useState(sessionCache.clients);
   const generation = useRef(0);
+  /** Stops a check of the whole pod that a newer one, or leaving the page, has replaced. */
+  const walk = useRef<AbortController>(undefined);
   const mounted = useRef(false);
   const stateOwner = useRef(sessionCache);
   const stateRef = useRef(state);
@@ -360,6 +363,9 @@ export function usePermissions() {
   const refresh = useCallback(async () => {
     if (sessionCache.writing || (!navigator.onLine && sessionCache.snapshot)) return;
     const seq = ++generation.current;
+    walk.current?.abort();
+    walk.current = new AbortController();
+    const { signal } = walk.current;
     try {
       // Existing discovery supplies registrations; the permissions model owns all aggregation.
       let locations: Awaited<ReturnType<typeof readTypeIndexes>>["locations"] = [];
@@ -395,6 +401,7 @@ export function usePermissions() {
               storage: session.storageUrl,
               webId: session.webId,
               typeIndex: locations,
+              signal,
               // Purpose and expiry labels come from the records only when, as in History, the
               // records folder is proven to be the owner's alone (sst-6c73).
               recordsOwnerOnly: sessionOwnerOnly(session),
@@ -469,7 +476,7 @@ export function usePermissions() {
     void refresh();
     let timer: ReturnType<typeof setTimeout>;
     let lastFocus = Date.now();
-    const unsubscribe = session.subscribe?.(() => {
+    const unsubscribe = onStorageChange(session, () => {
       clearTimeout(timer);
       timer = setTimeout(() => void refresh(), 250);
     });
@@ -489,6 +496,7 @@ export function usePermissions() {
     return () => {
       mounted.current = false;
       generation.current++;
+      walk.current?.abort();
       sessionCache.settled.delete(settled);
       sessionCache.busy.delete(busy);
       clearTimeout(timer);

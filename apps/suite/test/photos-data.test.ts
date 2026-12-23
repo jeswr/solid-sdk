@@ -169,7 +169,7 @@ describe("Photos library and shared reads", () => {
       if (value === "7") throw new Error("Bad item");
       return [value];
     });
-    expect(max).toBe(6);
+    expect(max).toBe(12);
     expect(values.items).toEqual(urls.filter((value) => value !== "7"));
     expect(values.failures[0]?.url).toBe("7");
     expect(await collect([], async () => [])).toEqual({ items: [], failures: [] });

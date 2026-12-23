@@ -171,9 +171,12 @@ export const LEGACY_NAMESPACES: Readonly<Record<string, string>> = {
   "http://schema.org/": NS.SCHEMA,
 };
 
+/** Listed once: every IRI of every document that is read passes through here. */
+const LEGACY_ENTRIES = Object.entries(LEGACY_NAMESPACES);
+
 /** Resolve a known legacy namespace, preserving its local name and unknown IRIs. */
 export function canonicalize(iri: string): string {
-  for (const [legacy, canonical] of Object.entries(LEGACY_NAMESPACES)) {
+  for (const [legacy, canonical] of LEGACY_ENTRIES) {
     if (iri.startsWith(legacy)) return canonical + iri.slice(legacy.length);
   }
   return iri;

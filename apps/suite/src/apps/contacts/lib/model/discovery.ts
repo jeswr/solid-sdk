@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.6
 import { RdfFetchError } from "@jeswr/fetch-rdf";
 import {
   DatasetWrapper,
@@ -20,9 +21,11 @@ import {
   GROUP_CLASS,
   iterateFlatContacts,
 } from "./data";
-import { replacement } from "./transport";
+import { replacement, type Snapshot } from "./transport";
 
 const SOLID = "http://www.w3.org/ns/solid/terms#";
+/** How many documents discovery asks for at once. */
+const READ_AHEAD = 12;
 const RDF_TYPE = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
 
 /** Ported from PM's type-index.ts; no profile bootstrapping or SDK API assumptions. */
@@ -116,6 +119,8 @@ export async function discoverContacts(
   indexUrl: string,
   limit = 200,
   signal = AbortSignal.timeout(10_000),
+  /** Called with the document of the first book found, while discovery goes on. */
+  onBook?: (document: Snapshot<unknown>) => void,
 ) {
   if (!Number.isInteger(limit) || limit < 1)
     throw new TypeError("A positive discovery limit is required.");
@@ -133,6 +138,25 @@ export async function discoverContacts(
   >();
   let remaining = limit;
   let incomplete = false;
+  const started = new Map<string, ReturnType<typeof load>>();
+  const load = (target: string) => model.transport.read(target, (dataset) => dataset, signal);
+  /**
+   * Send the next few requests together. The loops below still take the answers one by one and in
+   * order, so the limit, the first failure and the results are those of reading one at a time.
+   */
+  const ahead = (urls: readonly string[]) => {
+    for (const url of urls.slice(0, Math.min(remaining, limit - books.size - flat.size))) {
+      try {
+        const target = model.transport.url(url);
+        if (sources.has(target) || started.has(target)) continue;
+        const loading = load(target);
+        loading.catch(() => {});
+        started.set(target, loading);
+      } catch {
+        // An address outside the pod is refused when its turn comes.
+      }
+    }
+  };
   const read = async (url: string) => {
     signal.throwIfAborted();
     const target = model.transport.url(url);
@@ -144,7 +168,7 @@ export async function discoverContacts(
     remaining--;
     sources.add(target);
     try {
-      return await model.transport.read(target, (dataset) => dataset, signal);
+      return await (started.get(target) ?? load(target));
     } catch (error) {
       // Stale/deleted registrations are expected. Unreadable resources are never writable empties.
       if (error instanceof RdfFetchError && error.status === 404) return undefined;
@@ -162,6 +186,7 @@ export async function discoverContacts(
         incomplete = true;
         return;
       }
+      if (!books.size) onBook?.(snapshot);
       books.add(book.id);
     }
     for (const contact of iterateFlatContacts(snapshot.dataset)) {
@@ -174,8 +199,17 @@ export async function discoverContacts(
       flat.set(contact.id, { id: contact.id, data: contactData(contact) });
     }
   };
-  for (const registration of index.data.registrations) {
-    if (!registration.classes.has(BOOK_CLASS) && !registration.classes.has(CONTACT_CLASS)) continue;
+  const registrations = [...index.data.registrations].filter(
+    ({ classes }) => classes.has(BOOK_CLASS) || classes.has(CONTACT_CLASS),
+  );
+  for (const [position, registration] of registrations.entries()) {
+    if (position % READ_AHEAD === 0)
+      ahead(
+        registrations
+          .slice(position, position + READ_AHEAD)
+          .flatMap(({ instance, container }) => [instance, container])
+          .filter((url) => url !== undefined),
+      );
     signal.throwIfAborted();
     if (full()) {
       incomplete = true;
@@ -190,13 +224,16 @@ export async function discoverContacts(
       const listing = await read(registration.container);
       if (!listing) continue;
       const container = new Container(listing.url, listing.dataset, DataFactory);
-      for (const child of container.contains) {
+      const children = [...container.contains].filter((child) => !child.value.endsWith("/"));
+      for (const [position, child] of children.entries()) {
+        if (position % READ_AHEAD === 0)
+          ahead(children.slice(position, position + READ_AHEAD).map(({ value }) => value));
         signal.throwIfAborted();
         if (full() || remaining === 0) {
           incomplete = true;
           break;
         }
-        if (!child.value.endsWith("/")) await collect(child.value);
+        await collect(child.value);
       }
     }
   }

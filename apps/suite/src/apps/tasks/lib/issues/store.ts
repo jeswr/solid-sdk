@@ -1,8 +1,9 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 import { isomorphic } from "rdf-isomorphic";
 import { ModelError } from "../model/errors";
-import { RdfIO, type Resource } from "../model/io";
+import { listContainers, RdfIO, type Resource, readEach } from "../model/io";
 import type { TaskMove } from "../model/move";
 import { DataFactory, documentUrl, NS, requireHttp, requireTitle, Store } from "../model/rdf";
 import { type StoredProject, type StoredTask, type StoreOptions, TaskStore } from "../model/store";
@@ -98,38 +99,52 @@ export class IssuesTaskStore extends TaskStore {
         ),
       );
     }
-    const urls = new Set(
-      (await this.issuesIO.list(this.projects, { strict })).filter(
-        (url) => inside(url, this.projects) && url.endsWith(".ttl"),
-      ),
+    // Independent first reads; both lookups start from the same profile.
+    const members = this.issuesIO.list(this.projects, { strict });
+    const profile = this.issuesIO.read(documentUrl(this.config.webId));
+    const registered =
+      this.config.typeIndex === false
+        ? undefined
+        : new TypeIndex(this.issuesIO, this.config.storage, this.config.webId).locations(
+            `${NS.WF}Tracker`,
+            profile,
+          );
+    const discovered = discoverIssues(
+      this.config.webId,
+      this.issuesIO,
+      this.config.storage,
+      profile,
     );
-    if (this.config.typeIndex !== false) {
+    for (const started of [profile, registered]) started?.catch(() => {});
+    const urls = new Set(
+      (await members).filter((url) => inside(url, this.projects) && url.endsWith(".ttl")),
+    );
+    if (registered) {
       try {
-        const registrations = await new TypeIndex(
-          this.issuesIO,
-          this.config.storage,
-          this.config.webId,
-        ).locations(`${NS.WF}Tracker`);
+        const registrations = await registered;
         // Every storage the profile names, as discovery uses (int10 581-F13); the read is the
         // profile the index lookup has just read.
         const roots = registrations.length
-          ? storageRoots(
-              this.config.webId,
-              (await this.issuesIO.read(documentUrl(this.config.webId))).dataset,
-              this.config.storage,
-            )
+          ? storageRoots(this.config.webId, (await profile).dataset, this.config.storage)
           : [];
-        for (const registration of registrations) {
+        const own = registrations.filter((registration) => {
           const location = documentUrl(registration.location);
-          if (!roots.some((root) => inside(location, root))) continue;
+          return roots.some((root) => inside(location, root));
+        });
+        // The projects folder is itself registered: it has just been listed.
+        const listings = await listContainers(own, (url) =>
+          url === this.projects ? members : this.issuesIO.list(url, { strict }),
+        );
+        for (const registration of own) {
           if (registration.kind === "instance") urls.add(documentUrl(registration.location));
           else {
-            try {
-              for (const url of await this.issuesIO.list(registration.location, { strict }))
+            const listed = listings.get(registration.location) as PromiseSettledResult<string[]>;
+            if (listed.status === "fulfilled") {
+              for (const url of listed.value)
                 if (inside(url, registration.location) && url.endsWith(".ttl")) urls.add(url);
-            } catch (error) {
-              if (strict && !onError) throw error;
-              onError?.(registration.location, error);
+            } else {
+              if (strict && !onError) throw listed.reason;
+              onError?.(registration.location, listed.reason);
             }
           }
         }
@@ -141,16 +156,19 @@ export class IssuesTaskStore extends TaskStore {
     }
     // Opened and conventional candidates may legitimately not exist.
     const optional = new Set<string>(this.opened);
-    for (const url of await discoverIssues(this.config.webId, this.issuesIO, this.config.storage)) {
+    for (const url of await discovered) {
       optional.add(url);
       urls.add(url);
     }
     for (const url of this.opened) urls.add(url);
     const result = new Map<string, StoredProject>();
-    for (const url of urls) {
-      try {
-        result.set(url, await this.readProject(url));
-      } catch (error) {
+    const candidates = [...urls];
+    const reads = await readEach(candidates, (url) => this.readProject(url));
+    for (const [index, read] of reads.entries()) {
+      const url = candidates[index] as string;
+      if (read.status === "fulfilled") result.set(url, read.value);
+      else {
+        const error = read.reason;
         const missing =
           error instanceof ModelError && (error.status === 404 || error.status === 410);
         if (missing && (optional.has(url) || !strict)) continue;
@@ -249,14 +267,13 @@ export class IssuesTaskStore extends TaskStore {
   ): Promise<StoredTask[]> {
     if (!this.trackers.has(container)) return super.listTasks(container, { strict, skipInvalid });
     const tasks: StoredTask[] = [];
-    for (const url of await this.issuesIO.list(container, { strict })) {
-      if (!isIssueMember(url, container)) continue;
-      try {
-        tasks.push(await this.readTask(url));
-      } catch (error) {
-        if (strict && !skipInvalid) throw error;
-        /* Per-issue ACLs may hide a member. */
-      }
+    const members = (await this.issuesIO.list(container, { strict })).filter((url) =>
+      isIssueMember(url, container),
+    );
+    for (const read of await readEach(members, (url) => this.readTask(url))) {
+      if (read.status === "fulfilled") tasks.push(read.value);
+      else if (strict && !skipInvalid) throw read.reason;
+      /* Otherwise skipped: per-issue ACLs may hide a member. */
     }
     return tasks;
   }

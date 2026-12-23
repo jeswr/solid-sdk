@@ -130,6 +130,7 @@ it("passes a trusted ACP dialect to every privacy check, and none by default", a
     expect.any(Function),
     false,
     "css",
+    expect.anything(), // The sweep that shares this listing's policy reads.
   );
 });
 it("round-trips and conditionally edits/deletes entries, preserving date order over all pages", async () => {

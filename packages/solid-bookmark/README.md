@@ -157,6 +157,8 @@ class in the private Type Index. Registration is best effort: a failure logs onl
 message and error code, leaves CRUD usable, and retries once on a later initialise in the
 repository's lifetime. Concurrent initialisers share an attempt. Read the live
 `repository.registration` status (`pending`, `registered`, `failed`) to show a dismissible hint.
+On Solid, `list()` starts registration without waiting for it; await
+`repository.registrationSettled`, which never rejects, when you need the outcome.
 Solid registration checks owner-only access before writing private metadata. Ordinary writes
 check the collection and the actual bookmark resource using the shared effective access verifier.
 An unsupported or unverifiable policy produces `BookmarkPrivacyError`. Listing and conditional

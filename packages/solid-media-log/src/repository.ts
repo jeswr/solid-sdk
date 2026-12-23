@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 import { checkOwnerOnly } from "@jeswr/pod-access";
 import { createTypeIndex, type TypeHint, type TypeIndex } from "@jeswr/pod-type-index";
 import {
@@ -71,6 +72,10 @@ export class MediaPrivacyError extends Error {
 }
 type VerifyPrivate = (url: string, signal: AbortSignal) => Promise<boolean>;
 const MAX_MEDIA_BYTES = 2 * 1024 * 1024;
+/** Media documents read at once, across every source of a listing. */
+const READ_CONCURRENCY = 12;
+/** Registered sources scanned at once, after the media container. */
+const SOURCE_CONCURRENCY = 4;
 
 function strongEtag(value: string | null | undefined): value is string {
   return typeof value === "string" && /^"[\x21\x23-\x7e\x80-\xff]*"$/.test(value);
@@ -95,6 +100,22 @@ function accessControlDocument({ dataset }: RdfReadResult): boolean {
       return true;
   }
   return false;
+}
+/** At most `limit` of the given jobs run at a time; the rest wait their turn. */
+function limiter(limit: number) {
+  let active = 0;
+  const waiting: (() => void)[] = [];
+  return async <T>(job: () => Promise<T>): Promise<T> => {
+    if (active < limit) active++;
+    else await new Promise<void>((resolve) => waiting.push(resolve));
+    try {
+      return await job();
+    } finally {
+      const next = waiting.shift();
+      if (next) next();
+      else active--;
+    }
+  };
 }
 /** Bound even injected transports that do not honour abort themselves. */
 function interrupted<T>(task: Promise<T>, signal: AbortSignal): Promise<T> {
@@ -203,16 +224,22 @@ export function mediaRepository(
           }
         }
       }
-      let hint: TypeHint | undefined;
-      try {
-        // TypeIndex has no signal option; do not start registration after our deadline.
-        signal.throwIfAborted();
-        if (index && (storage.protocol === "lws" || (await isPrivate(container, signal))))
-          hint = await interrupted(index.register(LOG_ENTRY, { container }), signal);
-      } catch {
-        signal.throwIfAborted();
-        console.warn("Media Type Index registration unavailable; using the media container.");
-      }
+      const register = async (container: string) => {
+        try {
+          // TypeIndex has no signal option; do not start registration after our deadline.
+          signal.throwIfAborted();
+          if (index && (storage.protocol === "lws" || (await isPrivate(container, signal))))
+            return await interrupted(index.register(LOG_ENTRY, { container }), signal);
+        } catch {
+          console.warn("Media Type Index registration unavailable; using the media container.");
+        }
+        return undefined;
+      };
+      const registering = register(container);
+      // On LWS registration sends nothing, and gives the hint that new entries are created with.
+      // On Solid it only helps other apps find the folder, so nothing waits for it.
+      const hint = storage.protocol === "lws" ? await registering : undefined;
+      signal.throwIfAborted();
       return { container, hint, present: true };
     })().catch((error: unknown) => {
       initialising = undefined;
@@ -229,17 +256,17 @@ export function mediaRepository(
             AbortSignal.timeout(20000),
             ...(options.signal ? [options.signal] : []),
           ]);
+      // Asked beside initialise(), whose own first question reads the same index documents.
+      const discovery = index?.findAll([LOG_ENTRY, ...CONNECTOR_CLASSES]);
+      discovery?.catch(() => undefined);
       const { container, present } = await interrupted(initialise(), signal);
       const skipped = new Map<string, string>();
       let sources = [container];
       let incomplete = false;
       let connectorDiscoveryUnavailable = !index;
       try {
-        if (index) {
-          const locations = await interrupted(
-            index.findAll([LOG_ENTRY, ...CONNECTOR_CLASSES]),
-            signal,
-          );
+        if (discovery) {
+          const locations = await interrupted(discovery, signal);
           sources = [...new Set([container, ...[...locations.values()].flat().map(documentUrl)])];
         }
       } catch (error) {
@@ -256,6 +283,7 @@ export function mediaRepository(
       const records: MediaRecord[] = [];
       const connectors: ConnectorEntry[] = [];
       const seen = new Set<string>();
+      const reading = limiter(READ_CONCURRENCY);
       async function read(location: string, editable = false) {
         const url = documentUrl(location);
         if (seen.has(url)) return;
@@ -265,7 +293,7 @@ export function mediaRepository(
             skipped.set(url, "auxiliary-resource");
             return;
           }
-          const result = await readMedia(url, signal);
+          const result = await reading(() => readMedia(url, signal));
           if (signal.aborted) throw signal.reason;
           // Failed creates can leave empty reservations without an observed validator.
           if (!result.dataset.size) return;
@@ -306,10 +334,10 @@ export function mediaRepository(
           skipped.set(url, signal.aborted ? "timeout-or-cancelled" : reason(error));
         }
       }
-      for (const source of sources) {
+      async function scan(source: string) {
         if (signal.aborted) {
           incomplete = true;
-          break;
+          return;
         }
         let listed = false;
         let listing = source === container;
@@ -317,9 +345,9 @@ export function mediaRepository(
         try {
           if (isAuxiliaryResource(source)) {
             skipped.set(source, "auxiliary-resource");
-            continue;
+            return;
           }
-          if (source === container && !present) continue;
+          if (source === container && !present) return;
           const head =
             source === container
               ? undefined
@@ -337,7 +365,7 @@ export function mediaRepository(
               listed = true;
               if (next.value.kind === "resource")
                 batch.push(read(next.value.url, source === container));
-              if (batch.length === 6) {
+              if (batch.length === READ_CONCURRENCY) {
                 await Promise.all(batch);
                 batch.length = 0;
               }
@@ -359,6 +387,11 @@ export function mediaRepository(
           await Promise.all(batch);
         }
       }
+      // The media container comes first: its documents are the editable ones.
+      await scan(container);
+      const others = sources.filter((source) => source !== container);
+      const scanning = limiter(SOURCE_CONCURRENCY);
+      await Promise.all(others.map((source) => scanning(() => scan(source))));
       const owned = new Set(
         records
           .filter((r) => r.url)

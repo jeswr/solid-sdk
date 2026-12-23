@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import {
   createMediaRepository,
@@ -19,7 +20,8 @@ import {
   Tv,
   Upload,
 } from "lucide-react";
-import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { lendFirstLoad } from "@/lib/lend-first-load";
 import { type PodSession, PodSessionProvider } from "@/lib/session/pod-session";
 import { AppFrame, AppHeading, AppSessionGuard, PodSessionGate } from "@/shell/app-frame";
 import { useConnectionState } from "@/shell/sync/connection-state";
@@ -53,9 +55,18 @@ function repositoryFor(session: PodSession) {
     storage: session.storageUrl,
     webId: session.webId,
   })
-    .then(async (repository) => {
+    .then(async (opened): Promise<MediaRepository> => {
+      const { store: repository, take } = lendFirstLoad(opened, "load");
       await ensureMediaSample(repository, session.mode);
-      return repository;
+      // The store waiting for this repository loads at once: only that load takes the listing.
+      let waiting = true;
+      setTimeout(() => {
+        waiting = false;
+      }, 0);
+      return {
+        save: opened.save,
+        load: (options) => (waiting && !options ? take() : opened.load(options)),
+      };
     })
     .catch((error: unknown) => {
       account.delete(key);
@@ -85,7 +96,6 @@ function Tracker({ session }: { session: PodSession }) {
   const [editor, setEditor] = useState<MediaRecord | "new" | null>(null);
   const [importing, setImporting] = useState(false);
   useEffect(() => {
-    void store.load();
     const unsubscribe = session.subscribe(() => {
       void store.load();
     });
@@ -94,8 +104,12 @@ function Tracker({ session }: { session: PodSession }) {
       store.cancelImport();
     };
   }, [store, session]);
+  // A new store loads once, even offline; after that, load on reconnecting and after saving.
+  const loadedStore = useRef<MediaStore>(undefined);
   useEffect(() => {
-    if (!offline && state.saving === 0) void store.load();
+    const opening = loadedStore.current !== store;
+    loadedStore.current = store;
+    if (opening || (!offline && state.saving === 0)) void store.load();
   }, [offline, state.saving, store]);
   const visible = filterMedia(state.records, filters);
   const retry = () => {
