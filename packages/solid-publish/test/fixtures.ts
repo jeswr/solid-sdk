@@ -98,9 +98,12 @@ export async function podFixture(webId = owner) {
           `<${url}.acl>; rel="acl"${url === root ? ', <http://www.w3.org/ns/pim/space#Storage>; rel="type"' : ""}`,
         );
       if (url === root) responseHeaders.set("updates-via", "wss://pod.example/");
-      return new Response(method === "HEAD" ? null : await result.text(), {
-        headers: responseHeaders,
-      });
+      return new Response(
+        method === "HEAD" ? null : ((await result.bytes()) as Uint8Array<ArrayBuffer>),
+        {
+          headers: responseHeaders,
+        },
+      );
     } catch (error) {
       if (error instanceof StorageError) return new Response(null, { status: error.status ?? 500 });
       throw error;
