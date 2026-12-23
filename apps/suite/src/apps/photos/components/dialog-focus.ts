@@ -7,8 +7,11 @@ export function useDialogFocus() {
   const opener = useRef<HTMLElement | null>(null);
   return {
     onOpenAutoFocus: () => {
-      opener.current =
-        document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      const active = document.activeElement;
+      // A menu item is gone once its menu closes, so focus goes back to the menu's button.
+      const button = active?.closest('[role="menu"]')?.getAttribute("aria-labelledby");
+      const node = button ? document.getElementById(button) : active;
+      opener.current = node instanceof HTMLElement ? node : null;
     },
     onCloseAutoFocus: (event: Event) => {
       event.preventDefault();

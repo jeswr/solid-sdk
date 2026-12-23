@@ -11,6 +11,7 @@ import { countItems, dateRange } from "../lib/data/collections";
 import type { LibraryPhoto } from "../lib/data/library";
 import {
   anonymousFetch,
+  inDemo,
   opensAtOnce,
   readSharedPhotos,
   SharedLinkError,
@@ -46,7 +47,7 @@ function useShared(url: string, kind: Kind) {
     if (!opened) return;
     let live = true;
     setRead(undefined);
-    const own = session.mode === "demo" || grant !== undefined;
+    const own = inDemo(url, session) || grant !== undefined;
     readSharedPhotos(url, kind, own ? session.fetch : anonymousFetch, own).then(
       (result) => live && setRead({ result }),
       (error: unknown) => {
@@ -89,7 +90,11 @@ function Waiting({
 }) {
   const { host } = new URL(url);
   const noun = NOUN[kind];
-  const home = <Link href="/photos">Go to your photos</Link>;
+  const home = (
+    <Button asChild>
+      <Link href="/photos">Go to your photos</Link>
+    </Button>
+  );
   const { read } = shared;
   if (!shared.opened)
     return (

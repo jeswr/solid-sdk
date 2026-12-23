@@ -461,7 +461,13 @@ export function PhotoGrid({
     );
   }
   return (
-    <div className="pho-grid" ref={root} data-phone={phone} style={{ height: flow?.height }}>
+    <div
+      className="pho-grid"
+      data-count={photos.length}
+      ref={root}
+      data-phone={phone}
+      style={{ height: flow?.height }}
+    >
       {flow && viewport && grouped && (
         <DateScrubber
           flow={flow}

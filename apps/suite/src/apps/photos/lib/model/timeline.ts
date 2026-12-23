@@ -21,6 +21,8 @@ export function groupPhotos<T extends Photo>(
     .sort(
       (a, b) =>
         (a.taken < b.taken ? 1 : a.taken > b.taken ? -1 : 0) ||
+        // Photos of one second, like an upload of several: the last one added comes first.
+        (b.photo.created ?? "").localeCompare(a.photo.created ?? "") ||
         a.photo.contentUrl.localeCompare(b.photo.contentUrl),
     );
   for (const { photo } of sorted) {

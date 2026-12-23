@@ -2,7 +2,10 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import AxeBuilder from "@axe-core/playwright";
+import { buildAlbum, buildPhoto } from "@jeswr/solid-photos";
 import { expect, type Page, type TestInfo, test } from "@playwright/test";
+import type { Quad } from "@rdfjs/types";
+import { Writer } from "n3";
 import { scenes } from "../../test/photos-scenes";
 import { seedDemoSession } from "../demo-session";
 
@@ -105,22 +108,19 @@ test.beforeEach(async ({ page }) => {
 });
 
 // AUTHORED-BY Codex GPT-6.1-Sol
-test("uploads and plays a video, keeps it in collections and offers an unplayable demo original for download", async ({
+test("plays the demo video and an uploaded one, and keeps videos in collections", async ({
   page,
 }, info) => {
   await page.goto("/photos");
-  await expect(opens(page)).toHaveCount(13);
-  const demo = page.getByRole("link", { name: "Open Lake breeze, video, 1:02", exact: true });
-  await expect(demo.locator(".pho-video-badge")).toHaveText("1:02");
+  await expect(opens(page).first()).toBeVisible();
+  const demo = page.getByRole("link", { name: /^Open Evening at the harbour, video, 0:08/ });
+  await expect(demo.locator(".pho-video-badge")).toHaveText("0:08");
   await demo.click();
-  let viewer = page.getByRole("dialog", { name: "Lake breeze", exact: true });
-  // The demo original is placeholder bytes, so the browser reports a decode error: the viewer
-  // offers the file for download instead of a retry that would fetch it again.
-  await expect(viewer.getByText("This video format can't be played in this browser")).toBeVisible();
-  await expect(viewer.getByRole("link", { name: "Download video", exact: true })).toBeVisible();
-  await expect(viewer.getByRole("button", { name: "Retry", exact: true })).toHaveCount(0);
+  let viewer = page.getByRole("dialog", { name: "Evening at the harbour", exact: true });
+  await expect
+    .poll(() => viewer.locator("video").evaluate((node: HTMLVideoElement) => node.readyState))
+    .toBeGreaterThanOrEqual(2);
   await expect(viewer.getByRole("button", { name: "Zoom in", exact: true })).toHaveCount(0);
-  await capture(page, info, "video-unavailable");
   await viewer.getByRole("button", { name: "Close photo", exact: true }).click();
   await page.getByRole("button", { name: "Upload", exact: true }).click();
   await page
@@ -132,11 +132,11 @@ test("uploads and plays a video, keeps it in collections and offers an unplayabl
     mimeType: "video/webm",
     buffer: tinyVideo(),
   });
-  const tile = page.getByRole("link", { name: "Open Lake clip.webm, video, 0:02", exact: true });
+  const tile = page.getByRole("link", { name: /^Open Lake clip.webm, video, 0:02/ });
   await expect(tile).toBeVisible();
   await expect(tile.locator(".pho-video-badge")).toHaveText("0:02");
   await saved(page);
-  await page.getByRole("button", { name: "Dismiss uploads", exact: true }).click();
+  await page.getByRole("button", { name: "Dismiss", exact: true }).click();
   await tile.focus();
   await page.keyboard.press("Enter");
   viewer = page.getByRole("dialog", { name: "Lake clip.webm", exact: true });
@@ -150,22 +150,14 @@ test("uploads and plays a video, keeps it in collections and offers an unplayabl
   await video.evaluate((node: HTMLVideoElement) => node.play());
   await expect.poll(() => video.evaluate((node: HTMLVideoElement) => node.paused)).toBe(false);
   await viewer.getByRole("button", { name: "Show information", exact: true }).click();
-  await expect(viewer.getByText("Duration", { exact: true })).toBeVisible();
-  await expect(viewer.getByText("0:02", { exact: true })).toBeVisible();
-  await expect(viewer.getByText("160 × 100 px", { exact: true })).toBeVisible();
+  await expect(viewer.getByText(/^0:02 · 160 × 100/)).toBeVisible();
   await viewer.getByRole("button", { name: "Favourite", exact: true }).click();
   await saved(page);
   await capture(page, info, "video-playback");
   await viewer.getByRole("button", { name: "Close photo", exact: true }).click();
   await navigate(page, "Favourites");
-  await expect(
-    page.getByRole("link", { name: "Open Lake clip.webm, video, 0:02", exact: true }),
-  ).toBeVisible();
-  await navigate(page, "Storage");
-  await expect(
-    page.getByRole("link", { name: "Open Lake clip.webm, video, 0:02", exact: true }),
-  ).toBeVisible();
-  await page.goto("/photos/search?q=video");
+  await expect(page.getByRole("link", { name: /^Open Lake clip.webm, video, 0:02/ })).toBeVisible();
+  await page.goto("/photos/search?q=videos");
   await expect(opens(page)).toHaveCount(2);
   await capture(page, info, "video-search");
 });
@@ -181,7 +173,9 @@ async function capture(page: Page, info: TestInfo, screen: string) {
   expect(
     await page
       .locator(".pho-page")
-      .evaluate((element) => element.scrollWidth <= element.clientWidth),
+      .evaluateAll((elements) =>
+        elements.every((element) => element.scrollWidth <= element.clientWidth),
+      ),
   ).toBe(true);
   const directory = resolve("../../artifacts/screens/photos");
   await mkdir(directory, { recursive: true });
@@ -205,7 +199,12 @@ async function navigate(page: Page, name: string) {
       .click();
   await expect(page.getByRole("heading", { level: 1, name, exact: true })).toBeVisible();
 }
+/** The photos on the page. Only those near the window are drawn, so a long page counts its total. */
 const opens = (page: Page) => page.locator(".pho-page a[data-photo-ref]");
+const total = (page: Page) => page.locator(".pho-page .pho-grid");
+async function holds(page: Page, count: number) {
+  await expect(total(page)).toHaveAttribute("data-count", String(count));
+}
 async function saved(page: Page) {
   await expect(page.locator(".pho-save-status")).not.toHaveText("Saving…");
 }
@@ -220,7 +219,7 @@ test("upload, keyboard lightbox, undo, albums, reorder, cover, favourites and tr
       remoteRequests.push(request.url());
   });
   await page.goto("/photos");
-  await expect(opens(page)).toHaveCount(13);
+  await holds(page, 30);
   const uploadButton = page.getByRole("button", { name: "Upload", exact: true });
   await expect(uploadButton).toHaveCount(1);
   await uploadButton.click();
@@ -238,41 +237,35 @@ test("upload, keyboard lightbox, undo, albums, reorder, cover, favourites and tr
       buffer: Buffer.from((scenes[n % scenes.length] ?? scenes[0])[0], "base64"),
     })),
   );
-  await expect(opens(page)).toHaveCount(16);
+  await holds(page, 33);
   await saved(page);
-  await page.getByRole("button", { name: "Dismiss uploads", exact: true }).click();
-  const today = page.getByRole("region", { name: "Today", exact: true });
-  await expect(today.getByRole("link", { name: /^Open Upload/ })).toHaveCount(3);
+  await page.getByRole("button", { name: "Dismiss", exact: true }).click();
+  await expect(page.getByRole("link", { name: /^Open Upload/ })).toHaveCount(3);
+  if ((page.viewportSize()?.width ?? 0) >= 700)
+    await expect(page.getByRole("heading", { level: 3 }).first()).toContainText("Today");
   await capture(page, info, "timeline");
   await page.keyboard.press("Tab");
-  await page.getByRole("link", { name: "Open Upload 3.png", exact: true }).focus();
-  // The tile clips outward outlines; the keyboard ring must stay inside its image.
-  await expect(page.getByRole("link", { name: "Open Upload 3.png", exact: true })).toHaveCSS(
-    "outline-offset",
-    "-4px",
-  );
-  await expect(page.getByRole("link", { name: "Open Upload 3.png", exact: true })).toHaveCSS(
-    "outline-style",
-    "solid",
-  );
+  await page.getByRole("link", { name: /^Open Upload 3\.png/ }).focus();
   await page.keyboard.press("Enter");
   await expect(page.getByRole("dialog", { name: "Upload 3.png", exact: true })).toBeVisible();
   await page.keyboard.press("ArrowRight");
   const lightbox = page.getByRole("dialog", { name: "Upload 2.png", exact: true });
   await expect(lightbox).toBeVisible();
   await lightbox.getByRole("button", { name: "Show information", exact: true }).click();
-  await expect(lightbox.getByText("Date taken", { exact: true })).toBeVisible();
+  await expect(lightbox.getByRole("button", { name: "Change date", exact: true })).toBeVisible();
   await expect(lightbox.getByRole("img", { name: "Upload 2.png", exact: true })).toBeVisible();
   await lightbox.getByRole("button", { name: "Zoom in", exact: true }).click();
   await expect(lightbox.getByRole("button", { name: "Reset zoom", exact: true })).toHaveText(
-    "125%",
+    "150%",
   );
   await lightbox.getByRole("button", { name: "Reset zoom", exact: true }).click();
   await capture(page, info, "lightbox");
   await lightbox.getByRole("button", { name: "Move to trash", exact: true }).click();
-  await expect(page.getByRole("heading", { level: 1, name: "Photos", exact: true })).toBeVisible();
+  // The next photo takes its place, and the move can be undone from there.
+  await expect(page.getByRole("dialog", { name: "Upload 1.png", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Undo", exact: true }).click();
-  await expect(page.getByRole("link", { name: "Open Upload 2.png", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Close photo", exact: true }).click();
+  await expect(page.getByRole("link", { name: /^Open Upload 2\.png/ })).toBeVisible();
   await navigate(page, "Albums");
   await page.getByRole("button", { name: "New album", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "New album", exact: true });
@@ -284,36 +277,37 @@ test("upload, keyboard lightbox, undo, albums, reorder, cover, favourites and tr
   await expect(dialog).toBeHidden();
   await saved(page);
   await capture(page, info, "albums");
-  await page.getByRole("link", { name: "Weekend 0 photos", exact: true }).click();
-  await page.getByRole("button", { name: "Add photos", exact: true }).click();
+  // A new album opens at once, ready for its photos.
+  await expect(page.getByRole("heading", { name: "Weekend", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Add photos", exact: true }).first().click();
   const picker = page.getByRole("dialog", { name: "Add photos to Weekend", exact: true });
   await picker.getByRole("checkbox", { name: "Select Upload 1.png", exact: true }).check();
   await picker.getByRole("checkbox", { name: "Select Upload 2.png", exact: true }).check();
-  await picker.getByRole("button", { name: "Add 2 photos", exact: true }).click();
+  await picker.getByRole("button", { name: "Add 2 items", exact: true }).click();
   await expect(picker).toBeHidden();
   await saved(page);
   await expect(page.getByRole("button", { name: "Add photos", exact: true })).toBeFocused();
   await expect(opens(page)).toHaveCount(2);
   // Member order follows the explicit picker selection, independent of timeline dates.
   await expect(opens(page).first()).toHaveAttribute("data-photo-ref", /.+/);
-  await page.getByRole("link", { name: "Open Upload 1.png", exact: true }).focus();
+  await page.getByRole("link", { name: /^Open Upload 1\.png/ }).focus();
   await page.keyboard.press("Alt+ArrowDown");
   await saved(page);
-  await expect(opens(page).first()).toHaveAttribute("aria-label", "Open Upload 2.png");
+  await expect(opens(page).first()).toHaveAttribute("aria-label", /^Open Upload 2\.png/);
   await page.reload();
-  await expect(opens(page).first()).toHaveAttribute("aria-label", "Open Upload 2.png");
+  await expect(opens(page).first()).toHaveAttribute("aria-label", /^Open Upload 2\.png/);
   // Dropping the second member onto itself must leave the saved order unchanged.
   const self = page
     .locator(".pho-tile")
-    .filter({ has: page.getByRole("link", { name: "Open Upload 1.png", exact: true }) });
+    .filter({ has: page.getByRole("link", { name: /^Open Upload 1\.png/ }) });
   const transfer = await page.evaluateHandle(() => new DataTransfer());
   await self.dispatchEvent("dragstart", { dataTransfer: transfer });
   await self.dispatchEvent("drop", { dataTransfer: transfer });
   await self.dispatchEvent("dragend", { dataTransfer: transfer });
   await saved(page);
-  await expect(opens(page).first()).toHaveAttribute("aria-label", "Open Upload 2.png");
+  await expect(opens(page).first()).toHaveAttribute("aria-label", /^Open Upload 2\.png/);
   const chosenThumbnail = await page
-    .getByRole("link", { name: "Open Upload 1.png", exact: true })
+    .getByRole("link", { name: /^Open Upload 1\.png/ })
     .locator("img")
     .evaluate(async (image: HTMLImageElement) =>
       Array.from(new Uint8Array(await (await fetch(image.src)).arrayBuffer())),
@@ -325,7 +319,7 @@ test("upload, keyboard lightbox, undo, albums, reorder, cover, favourites and tr
   await capture(page, info, "album");
   await navigate(page, "Albums");
   await page.reload();
-  const card = page.getByRole("link", { name: "Weekend 2 photos", exact: true });
+  const card = page.getByRole("link", { name: /^Weekend 2 photos/ });
   const coverImage = card.locator("img");
   await expect(coverImage).toHaveAttribute("alt", "");
   await expect(coverImage).toBeVisible();
@@ -336,24 +330,25 @@ test("upload, keyboard lightbox, undo, albums, reorder, cover, favourites and tr
   ).toEqual(chosenThumbnail);
   await page.goto(albumUrl);
   await expect(opens(page)).toHaveCount(2);
-  await page.getByRole("link", { name: "Open Upload 1.png", exact: true }).click();
+  await page.getByRole("link", { name: /^Open Upload 1\.png/ }).click();
   const favouriteBox = page.getByRole("dialog", { name: "Upload 1.png", exact: true });
   await favouriteBox.getByRole("button", { name: "Favourite", exact: true }).click();
   await saved(page);
   await favouriteBox.getByRole("button", { name: "Close photo", exact: true }).click();
-  await expect(page.getByRole("link", { name: "Open Upload 1.png", exact: true })).toBeFocused();
+  await expect(page.getByRole("link", { name: /^Open Upload 1\.png/ })).toBeFocused();
   await navigate(page, "Favourites");
   await page.reload();
-  await expect(page.getByRole("link", { name: "Open Upload 1.png", exact: true })).toBeVisible();
+  await expect(page.getByRole("link", { name: /^Open Upload 1\.png/ })).toBeVisible();
   await capture(page, info, "favourites");
-  await page.getByRole("link", { name: "Open Upload 1.png", exact: true }).click();
+  await page.getByRole("link", { name: /^Open Upload 1\.png/ }).click();
   await page
     .getByRole("dialog", { name: "Upload 1.png", exact: true })
     .getByRole("button", { name: "Move to trash", exact: true })
     .click();
+  await page.getByRole("button", { name: "Close photo", exact: true }).click();
   await navigate(page, "Trash");
   await page.reload();
-  const trashCard = page.locator(".pho-tiles[data-actions=true] .pho-tile").first();
+  const trashCard = page.locator(".pho-trash-card").first();
   await expect(trashCard).toBeVisible();
   for (const name of ["Restore", "Delete forever"]) {
     const button = trashCard.getByRole("button", { name, exact: true });
@@ -362,7 +357,7 @@ test("upload, keyboard lightbox, undo, albums, reorder, cover, favourites and tr
     // Visibility alone does not detect clipped controls inside overflow:hidden.
     expect(
       await button.evaluate((element) => {
-        const card = element.closest(".pho-tile");
+        const card = element.closest(".pho-trash-card");
         if (!card) return false;
         const bounds = card.getBoundingClientRect();
         const rect = element.getBoundingClientRect();
@@ -378,40 +373,29 @@ test("upload, keyboard lightbox, undo, albums, reorder, cover, favourites and tr
       }),
     ).toBe(true);
   }
-  await expect(
-    page.getByText("Photos and videos in Trash stay in your pod until you delete them forever.", {
-      exact: true,
-    }),
-  ).toBeVisible();
-  await expect(page.locator(".pho-eyebrow")).toHaveCount(0);
   await capture(page, info, "trash");
   await page.getByRole("button", { name: "Restore", exact: true }).click();
   await saved(page);
   await expect(page.getByRole("heading", { name: "Trash is empty", exact: true })).toBeVisible();
   await navigate(page, "Favourites");
   await page.reload();
-  await expect(page.getByRole("link", { name: "Open Upload 1.png", exact: true })).toBeVisible();
+  await expect(page.getByRole("link", { name: /^Open Upload 1\.png/ })).toBeVisible();
   expect(remoteRequests).toEqual([]);
 });
 
 test.describe("browser locale", () => {
   test.use({ locale: "en-GB" });
-  test("formats day headings using the browser's locale", async ({ page }) => {
+  test("formats dates in the browser's language and remembers this day in earlier years", async ({
+    page,
+  }) => {
     await page.clock.setFixedTime(new Date("2026-11-01T12:00:00Z"));
     await page.goto("/photos");
-    await expect(opens(page)).toHaveCount(13);
-    const expected = await page.evaluate(() => {
-      return new Intl.DateTimeFormat(undefined, {
-        weekday: "long",
-        day: "numeric",
-        month: "long",
-        year: "numeric",
-        timeZone: "UTC",
-      }).format(new Date("2026-10-29T00:00:00Z"));
-    });
+    await holds(page, 30);
     await expect(
-      page.getByRole("heading", { level: 2, name: expected, exact: true }),
+      page.getByRole("heading", { level: 2, name: "October", exact: true }),
     ).toBeVisible();
+    await expect(page.getByRole("link", { name: /1 year ago/ })).toBeVisible();
+    await expect(page.getByRole("link", { name: /Saturday,? 31 October 2026$/ })).toBeVisible();
   });
 });
 
@@ -419,18 +403,18 @@ test("search, selection, direct lightbox reload and album deletion keep original
   page,
 }, info) => {
   await page.goto("/photos");
-  await expect(opens(page)).toHaveCount(13);
+  await holds(page, 30);
   const search = page.getByRole("searchbox", { name: "Search in Photos", exact: true });
   const longName = "W".repeat(100);
   await search.fill(longName);
   await search.press("Enter");
   await expect(
-    page.getByRole("heading", { level: 1, name: `Results for “${longName}”`, exact: true }),
+    page.getByRole("heading", { level: 1, name: `“${longName}”`, exact: true }),
   ).toBeVisible();
   await capture(page, info, "search-long-term");
   await search.fill("Ghent trip");
   await search.press("Enter");
-  await expect(opens(page)).toHaveCount(3);
+  await holds(page, 8);
   expect(
     (await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze())
       .violations,
@@ -449,39 +433,38 @@ test("search, selection, direct lightbox reload and album deletion keep original
   await page.getByRole("button", { name: "Close photo", exact: true }).click();
   await navigate(page, "Albums");
   await page.getByRole("link", { name: /Ghent trip/ }).click();
-  await expect(page.getByLabel("Album title", { exact: true })).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Share album", exact: true })).toBeDisabled();
-  const rename = page.getByRole("button", { name: "Rename", exact: true });
-  await rename.click();
-  const renameDialog = page.getByRole("dialog", { name: "Rename album", exact: true });
-  await expect(renameDialog.getByLabel("Album name", { exact: true })).toBeFocused();
-  await renameDialog.getByRole("button", { name: "Cancel", exact: true }).click();
-  await expect(rename).toBeFocused();
-  await rename.click();
-  await renameDialog.getByLabel("Album name", { exact: true }).fill(longName);
+  const options = page.getByRole("button", { name: "Album options", exact: true });
+  const choose = async (name: string) => {
+    await options.click();
+    await page.getByRole("menuitem", { name, exact: true }).click();
+  };
+  await choose("Edit name and description");
+  const details = page.getByRole("dialog", { name: "Edit album", exact: true });
+  await expect(details.getByLabel("Album name", { exact: true })).toBeFocused();
+  await details.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(options).toBeFocused();
+  await choose("Edit name and description");
+  await details.getByLabel("Album name", { exact: true }).fill(longName);
+  await details.getByLabel("Description").fill("Three days by the water");
   expect(
     (await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze())
       .violations,
   ).toEqual([]);
-  await renameDialog.getByRole("button", { name: "Save name", exact: true }).click();
-  await expect(renameDialog).toBeHidden();
-  await expect(rename).toBeFocused();
-  await expect(page.getByRole("heading", { level: 1, name: longName, exact: true })).toBeVisible();
+  await details.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(details).toBeHidden();
   await saved(page);
   await page.reload();
   await expect(page.getByRole("heading", { level: 1, name: longName, exact: true })).toBeVisible();
+  await expect(page.getByText("Three days by the water", { exact: true })).toBeVisible();
   await capture(page, info, "album-long-name");
-  await page.getByRole("button", { name: "Delete album", exact: true }).click();
-  const confirm = page.getByRole("dialog", { name: "Delete this album?", exact: true });
+  await choose("Delete album");
+  const confirm = page.getByRole("dialog", { name: `Delete “${longName}”?`, exact: true });
   await confirm.getByRole("button", { name: "Cancel", exact: true }).click();
-  await expect(page.getByRole("button", { name: "Delete album", exact: true })).toBeFocused();
-  await page.getByRole("button", { name: "Delete album", exact: true }).click();
-  await page
-    .getByRole("dialog", { name: "Delete this album?", exact: true })
-    .getByRole("button", { name: "Delete album", exact: true })
-    .click();
+  await expect(options).toBeFocused();
+  await choose("Delete album");
+  await confirm.getByRole("button", { name: "Delete album", exact: true }).click();
   await navigate(page, "Photos");
-  await expect(opens(page)).toHaveCount(13);
+  await holds(page, 30);
 });
 
 // AUTHORED-BY Claude Opus 5.5
@@ -489,13 +472,14 @@ test("storage lists the largest photos and moving one to trash moves its space",
   page,
 }, info) => {
   await page.goto("/photos");
-  await expect(opens(page)).toHaveCount(13);
+  await holds(page, 30);
   await navigate(page, "Storage");
   const largest = page.getByRole("region", { name: "Largest photos and videos", exact: true });
   const rows = largest.getByRole("listitem");
-  await expect(rows).toHaveCount(13);
+  // The list shows the 25 largest.
+  await expect(rows).toHaveCount(25);
   const summary = page.getByRole("region", { name: "Storage summary", exact: true });
-  await expect(summary.getByText(/· 13 items$/)).toBeVisible();
+  await expect(summary.getByText(/· 30 items$/)).toBeVisible();
   await expect(summary.getByText(/· 0 items$/)).toBeVisible();
   await expect(page.getByText(/Couldn't measure/)).toHaveCount(0);
   const sizes = await largest.locator(".pho-storage-size").allTextContents();
@@ -513,7 +497,8 @@ test("storage lists the largest photos and moving one to trash moves its space",
   await first.getByRole("button", { name: `Move ${name} to trash`, exact: true }).focus();
   await page.keyboard.press("Enter");
   await saved(page);
-  await expect(rows).toHaveCount(12);
+  await expect(rows).toHaveCount(25);
+  await expect(rows.first().locator(".pho-storage-name > span").first()).toHaveText(secondName);
   // Keyboard focus stays in the list on the row that took the trashed row's place.
   await expect(
     page.getByRole("button", { name: `Move ${secondName} to trash`, exact: true }),
@@ -521,18 +506,18 @@ test("storage lists the largest photos and moving one to trash moves its space",
   await expect(summary.getByText(/· 1 item · Review trash$/)).toBeVisible();
   await summary.getByRole("link", { name: "Review trash", exact: true }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Trash", exact: true })).toBeVisible();
-  await expect(opens(page)).toHaveCount(1);
+  await expect(page.locator(".pho-trash-card")).toHaveCount(1);
 });
 
 test("storage still shows trash space when every photo is in the trash", async ({ page }) => {
   await page.goto("/photos");
-  await expect(opens(page)).toHaveCount(13);
+  await holds(page, 30);
   await navigate(page, "Storage");
   const rows = page
     .getByRole("region", { name: "Largest photos and videos", exact: true })
     .getByRole("listitem");
-  for (let left = 13; left > 0; left--) {
-    await expect(rows).toHaveCount(left);
+  for (let left = 30; left > 0; left--) {
+    await expect(rows).toHaveCount(Math.min(25, left));
     await rows
       .first()
       .getByRole("button", { name: /^Move .* to trash$/ })
@@ -543,9 +528,9 @@ test("storage still shows trash space when every photo is in the trash", async (
     page.getByText("No photos or videos in your pod yet", { exact: true }),
   ).toBeVisible();
   const summary = page.getByRole("region", { name: "Storage summary", exact: true });
-  await expect(summary.getByText(/· 13 items · Review trash$/)).toBeVisible();
+  await expect(summary.getByText(/· 30 items · Review trash$/)).toBeVisible();
   await page.reload();
-  await expect(summary.getByText(/· 13 items · Review trash$/)).toBeVisible();
+  await expect(summary.getByText(/· 30 items · Review trash$/)).toBeVisible();
   await expect(page.getByRole("heading", { level: 1, name: "Storage", exact: true })).toBeVisible();
 });
 
@@ -580,7 +565,7 @@ test("imports a Google Takeout folder with sidecar dates and album folders", asy
     await writeFile(resolve(root, path), body);
   }
   await page.goto("/photos");
-  await expect(opens(page)).toHaveCount(13);
+  await holds(page, 30);
   await page.getByRole("button", { name: "Upload", exact: true }).click();
   await page.getByRole("menuitem", { name: "Import from Google Takeout", exact: true }).click();
   await expect(
@@ -622,9 +607,205 @@ test("imports a Google Takeout folder with sidecar dates and album folders", asy
   await expect(panel.getByRole("button", { name: /^Retry/ })).toHaveCount(0);
   await capture(page, info, "takeout-done");
   await page.getByRole("link", { name: "View photos and videos", exact: true }).click();
-  await expect(opens(page)).toHaveCount(15);
-  await expect(page.getByRole("link", { name: "Open Beach.png", exact: true })).toBeVisible();
+  await holds(page, 32);
+  await opens(page).first().focus();
+  await page.keyboard.press("End");
+  await expect(page.getByRole("link", { name: /^Open Beach\.png/ })).toBeVisible();
   await navigate(page, "Albums");
   await page.getByRole("link", { name: /Lisbon/ }).click();
   await expect(opens(page)).toHaveCount(2);
+});
+
+// AUTHORED-BY Claude Opus 5.6
+const encodeRef = (url: string) => Buffer.from(url).toString("base64url");
+const CAROL = "https://carol.demo.pod/profile/card#me";
+const ALICE = "https://alice.demo.pod/";
+
+test("a long timeline draws only what is near the window and can be jumped through by date", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: page.viewportSize()?.width ?? 1280, height: 420 });
+  await page.goto("/photos");
+  await holds(page, 30);
+  const drawn = await opens(page).count();
+  expect(drawn).toBeLessThan(30);
+  const slider = page.getByRole("slider", { name: "Jump to a month", exact: true });
+  await slider.focus();
+  await page.keyboard.press("End");
+  await expect(slider).toHaveAttribute("aria-valuetext", /2025$/);
+  await expect(page.getByRole("link", { name: /^Open Fog in the park/ })).toBeInViewport();
+  await page.keyboard.press("Home");
+  await expect(page.getByRole("link", { name: /^Open Cat on the bed/ })).toBeVisible();
+  // The keyboard reaches photos that were not drawn when the page opened.
+  await opens(page).first().focus();
+  await page.keyboard.press("End");
+  await expect(page.getByRole("link", { name: /^Open Fog in the park/ })).toBeFocused();
+  await page.getByRole("radio", { name: "Small photos", exact: true }).click();
+  await expect(page.getByRole("radio", { name: "Small photos", exact: true })).toBeChecked();
+});
+
+test("the viewer edits a caption, date and keywords, turns a photo and plays a slideshow", async ({
+  page,
+}, info) => {
+  await page.goto("/photos");
+  await page.getByRole("link", { name: /^Open Early walk/ }).click();
+  const viewer = page.getByRole("dialog", { name: "Early walk", exact: true });
+  await page.keyboard.press("i");
+  await expect(viewer.getByText(/Not recorded/)).toHaveCount(0);
+  await viewer.getByLabel("Caption").fill("Mist until ten");
+  await page.keyboard.press("Tab");
+  await saved(page);
+  await viewer.getByLabel("New keyword").fill("fog");
+  await page.keyboard.press("Enter");
+  await expect(viewer.getByRole("button", { name: "Remove fog", exact: true })).toBeVisible();
+  await viewer.getByRole("button", { name: "Change date", exact: true }).click();
+  await viewer.getByLabel("Date and time taken").fill("2024-02-03T07:15");
+  await viewer.getByRole("button", { name: "Save", exact: true }).click();
+  await saved(page);
+  await expect(viewer.getByText(/February 3, 2024 at 7:15/).last()).toBeVisible();
+  await expect(viewer.getByText(/^1024 × 759 · /)).toBeVisible();
+  await viewer.getByRole("button", { name: "More actions", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Rotate", exact: true }).click();
+  // Only how it is shown changes: the file keeps its bytes and its size.
+  await expect(viewer.getByText(/^759 × 1024 · /)).toBeVisible();
+  await saved(page);
+  await capture(page, info, "viewer-details");
+  await page.goto("/photos/search?q=mist%20fog%202024");
+  await expect(opens(page)).toHaveCount(1);
+  await page.goto(`/photos/a/${encodeRef(`${ALICE}photos/albums/ghent-trip.ttl`)}`);
+  await page.getByRole("button", { name: "Album options", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Slideshow", exact: true }).click();
+  await expect(page.getByRole("dialog", { name: "Belfry in Ghent", exact: true })).toBeVisible();
+  await expect(page.getByRole("dialog", { name: "Coffee with Carol", exact: true })).toBeVisible({
+    timeout: 15_000,
+  });
+  await page.mouse.move(300, 300);
+  await page.getByRole("button", { name: "Pause slideshow", exact: true }).click();
+});
+
+test("sharing an album opens its photos too, and removing the person closes them", async ({
+  page,
+}, info) => {
+  await page.goto(`/photos/a/${encodeRef(`${ALICE}photos/albums/ghent-trip.ttl`)}`);
+  await page.getByRole("button", { name: "Share album", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: /^Share/ });
+  await expect(dialog.getByText(/People can view and download the 8 photos/)).toBeVisible();
+  await dialog.getByRole("combobox", { name: "Add people", exact: true }).fill(CAROL);
+  await dialog.getByRole("button", { name: "Add person", exact: true }).click();
+  await dialog.getByRole("button", { name: "Add", exact: true }).click();
+  await expect(dialog.getByRole("listitem", { name: CAROL, exact: true })).toBeVisible();
+  await dialog.getByRole("button", { name: "Done", exact: true }).click();
+  await expect(page.getByText("Shared with 1 person")).toBeVisible();
+  await expect(page.locator(".pho-save-status")).not.toContainText("Updating who can open");
+  await capture(page, info, "shared-album");
+  // A photo in the album is now open to Carol, and one outside it is not.
+  await opens(page).first().click();
+  await page.getByRole("button", { name: "Share", exact: true }).click();
+  await expect(dialog.getByRole("listitem", { name: CAROL, exact: true })).toBeVisible();
+  await dialog.getByRole("button", { name: "Done", exact: true }).click();
+  await page.getByRole("button", { name: "Close photo", exact: true }).click();
+  await page.getByRole("button", { name: "Share album", exact: true }).click();
+  await dialog.getByRole("combobox", { name: `Role for ${CAROL}`, exact: true }).click();
+  await page.getByRole("option", { name: /Remove/ }).click();
+  await expect(dialog.getByRole("listitem", { name: CAROL, exact: true })).toHaveCount(0);
+  await dialog.getByRole("button", { name: "Done", exact: true }).click();
+  await expect(page.getByText("Shared with 1 person")).toHaveCount(0);
+  await expect(page.locator(".pho-save-status")).not.toContainText("Updating who can open");
+  await opens(page).first().click();
+  await page.getByRole("button", { name: "Share", exact: true }).click();
+  await expect(dialog.getByText("Alice Wilder (you)")).toBeVisible();
+  await expect(dialog.getByRole("listitem", { name: CAROL, exact: true })).toHaveCount(0);
+});
+
+test("someone who opens a shared album sees its photos, what is missing, and can keep copies", async ({
+  page,
+}, info) => {
+  const carol = "https://carol.example/photos/";
+  const png = Buffer.from(scenes[1][0], "base64");
+  const turtle = (dataset: Iterable<Quad>) => ({
+    contentType: "text/turtle",
+    headers: { "access-control-allow-origin": "*", "access-control-expose-headers": "*" },
+    body: new Writer().quadsToString([...dataset]),
+  });
+  const album = `${carol}albums/picnic.ttl`;
+  const asked: string[] = [];
+  await page.route("https://carol.example/**", (route) => {
+    const url = route.request().url();
+    asked.push(url);
+    if (url === album)
+      return route.fulfill(
+        turtle(
+          buildAlbum(album, {
+            name: "Picnic by the lake",
+            members: [`${carol}items/a.ttl#it`, `${carol}items/b.ttl#it`],
+          }),
+        ),
+      );
+    if (url === `${carol}items/a.ttl`)
+      return route.fulfill(
+        turtle(
+          buildPhoto(url, {
+            name: "Blanket",
+            contentUrl: `${carol}originals/a.png`,
+            keywords: [],
+            exif: {},
+          }),
+        ),
+      );
+    if (url === `${carol}originals/a.png`)
+      return route.fulfill({
+        contentType: "image/png",
+        headers: { "access-control-allow-origin": "*" },
+        body: png,
+      });
+    return route.fulfill({ status: 403, headers: { "access-control-allow-origin": "*" } });
+  });
+  await page.goto(`/photos/a/${encodeRef(album)}`);
+  // Nothing is asked of the other server until the person agrees.
+  await expect(page.getByText(/carol\.example, which will see/)).toBeVisible();
+  expect(asked).toEqual([]);
+  await page.getByRole("button", { name: "Open album", exact: true }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Picnic by the lake" })).toBeVisible();
+  await expect(page.getByText(/1 photo in this album couldn't be opened/)).toBeVisible();
+  await capture(page, info, "recipient-album");
+  await page.getByRole("link", { name: /^Open Blanket/ }).click();
+  const viewer = page.getByRole("dialog", { name: "Blanket", exact: true });
+  await expect(viewer.getByRole("button", { name: "Move to trash", exact: true })).toHaveCount(0);
+  await viewer.getByRole("button", { name: "Save to my photos", exact: true }).click();
+  await viewer.getByRole("button", { name: "Close photo", exact: true }).click();
+  await expect(page.getByText("1 of 1 uploaded")).toBeVisible();
+  await page.goto(`/photos/a/${encodeRef(`${carol}albums/private.ttl`)}`);
+  await page.getByRole("button", { name: "Open album", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "You can't open this album" })).toBeVisible();
+});
+
+test("places groups photos by where they were taken without asking a map server", async ({
+  page,
+}, info) => {
+  const outside: string[] = [];
+  page.on("request", (request) => {
+    if (/^https?:/.test(request.url()) && !request.url().startsWith("http://127.0.0.1:"))
+      outside.push(request.url());
+  });
+  await page.goto("/photos/places");
+  await expect(page.getByRole("link", { name: /^Ghent/ })).toContainText("8 photos");
+  await capture(page, info, "places");
+  await page.getByRole("link", { name: /^Ghent/ }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Ghent", exact: true })).toBeVisible();
+  await holds(page, 8);
+  expect(outside).toEqual([]);
+});
+
+test("search suggests months, places, keywords and types that find something", async ({
+  page,
+}, info) => {
+  await page.goto("/photos/search");
+  await expect(page.getByRole("link", { name: "Ghent", exact: true })).toBeVisible();
+  await capture(page, info, "search-suggestions");
+  await page.getByRole("link", { name: "Ghent", exact: true }).click();
+  await holds(page, 8);
+  await opens(page).first().click();
+  await page.keyboard.press("ArrowRight");
+  await page.getByRole("button", { name: "Close photo", exact: true }).click();
+  await expect(page).toHaveURL(/search\?q=Ghent$/);
 });

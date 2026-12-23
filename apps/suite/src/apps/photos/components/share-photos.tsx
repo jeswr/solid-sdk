@@ -1,7 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import type { SharingPerson } from "@jeswr/suite-ui";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { encodeRef } from "@/lib/refs";
 import type { PodSession } from "@/lib/session/pod-session";
 import {
@@ -21,24 +21,40 @@ export type ShareTarget =
   | { readonly kind: "photo"; readonly photo: LibraryPhoto };
 
 /** The people in the person's address book who can be shared with. */
-function useContacts(session: PodSession, wanted: boolean): SharingPerson[] | undefined {
+function useContacts(session: PodSession) {
+  const found = useMemo(
+    () =>
+      import("../lib/data/contacts")
+        .then(({ sharingContacts }) => sharingContacts(session))
+        // A person can still be added by their address.
+        .catch((): SharingPerson[] => []),
+    [session],
+  );
   const [contacts, setContacts] = useState<SharingPerson[]>();
   useEffect(() => {
-    if (!wanted) return;
     let live = true;
-    void import("../lib/data/contacts")
-      .then(({ sharingContacts }) => sharingContacts(session))
-      .then(
-        (found) => live && setContacts(found),
-        () => {
-          /* A person can still be added by their address. */
-        },
-      );
+    void found.then((people) => live && setContacts(people));
     return () => {
       live = false;
     };
-  }, [session, wanted]);
-  return contacts;
+  }, [found]);
+  /** Names from the address book, unless reading it holds up the dialog. */
+  const names = useMemo(
+    () => async (): Promise<ReadonlyMap<string, string>> => {
+      const people = await Promise.race([
+        found,
+        new Promise<SharingPerson[]>((resolve) => setTimeout(resolve, 1500, [])),
+      ]);
+      return new Map([
+        ...people.flatMap(({ webId, displayName }) =>
+          displayName ? [[webId, displayName] as const] : [],
+        ),
+        [session.webId, session.displayName] as const,
+      ]);
+    },
+    [found, session],
+  );
+  return { contacts, names };
 }
 /** "Shared with 2 people", from the album's own access rules. */
 export function useSharedCount(url: string, changing: boolean): string | undefined {
@@ -81,18 +97,7 @@ export function SharePhotos({
 function Dialog({ target, onClose }: { target: ShareTarget; onClose: () => void }) {
   const state = usePhotos();
   const { session, io, changePhotoAccess, changeGroupAccess } = state;
-  const contacts = useContacts(session, true);
-  /** Names from this person's own address book; nobody else's server is asked for them. */
-  const profileOf = useCallback(
-    (webId: string) => {
-      const displayName =
-        webId === session.webId
-          ? session.displayName
-          : contacts?.find((person) => person.webId === webId)?.displayName;
-      return { loading: false, ...(displayName ? { displayName } : {}) };
-    },
-    [session, contacts],
-  );
+  const { contacts, names } = useContacts(session);
   const album = target.kind === "album" ? target.album : undefined;
   const url = target.kind === "album" ? target.album.url : target.photo.url;
   const latest = useRef({ photos: state.photos, albums: state.albums });
@@ -110,7 +115,7 @@ function Dialog({ target, onClose }: { target: ShareTarget; onClose: () => void 
   );
   const adapter = useMemo(() => {
     const access = new VerifiedWacSharingAdapter(session);
-    return new PhotoSharingAdapter(url, access, (change) => {
+    return new PhotoSharingAdapter(url, access, names, (change) => {
       void (async () => {
         const files = filesOf();
         const keep = change.view
@@ -123,7 +128,7 @@ function Dialog({ target, onClose }: { target: ShareTarget; onClose: () => void 
         );
       })();
     });
-  }, [session, url, filesOf, changePhotoAccess, io]);
+  }, [session, url, filesOf, changePhotoAccess, io, names]);
   const count = album
     ? new Set(album.members).size - album.members.filter((ref) => !ref.startsWith(io.root)).length
     : 1;
@@ -153,7 +158,6 @@ function Dialog({ target, onClose }: { target: ShareTarget; onClose: () => void 
         ).href
       }
       {...(contacts ? { contacts } : {})}
-      useProfile={profileOf}
       groupSession={session}
       onSaved={({ change }) => {
         if (change !== "group") return;

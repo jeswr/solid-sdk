@@ -46,7 +46,9 @@ function access(initial: Record<string, SharingState>, broken = new Set<string>(
   const adapter: SharingAdapter = {
     load: async (url) => {
       if (broken.has(url)) throw new Error("offline");
-      return structuredClone(state[url] ?? { canManage: true, people: [], general: { mode: "restricted" } });
+      return structuredClone(
+        state[url] ?? { canManage: true, people: [], general: { mode: "restricted" } },
+      );
     },
     setPerson: async (url, webId, role) => {
       writes.push(`${url} ${webId} ${role}`);
@@ -96,7 +98,7 @@ describe("repeating a share on the photos", () => {
   it("changes the photos only after the album itself was changed", async () => {
     const { adapter, writes } = access({});
     const onChange = vi.fn();
-    const sharing = new PhotoSharingAdapter(ALBUM, adapter, onChange);
+    const sharing = new PhotoSharingAdapter(ALBUM, adapter, async () => new Map(), onChange);
     await sharing.setPerson(ALBUM, CAROL, "viewer");
     expect(writes).toHaveLength(1);
     expect(onChange).toHaveBeenCalledWith({ type: "person", webId: CAROL, view: true });
@@ -134,7 +136,10 @@ describe("a shared link", () => {
     const own = { mode: "solid", storageUrl: "https://me.example/" } as const;
     expect(opensAtOnce(ALBUM, own)).toBe(false);
     expect(opensAtOnce("https://me.example/other/photos/albums/a.ttl", own)).toBe(true);
-    expect(opensAtOnce(ALBUM, { ...own, mode: "demo" })).toBe(true);
+    const demo = { mode: "demo", storageUrl: "https://alice.demo.pod/" } as const;
+    expect(opensAtOnce("https://carol.demo.pod/photos/albums/a.ttl", demo)).toBe(true);
+    // The demo can also open a real link, but asks first like any other account.
+    expect(opensAtOnce(ALBUM, demo)).toBe(false);
   });
 });
 

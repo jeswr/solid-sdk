@@ -109,6 +109,11 @@ export function Viewer({
           content.current?.focus();
         }}
         onCloseAutoFocus={(event) => event.preventDefault()}
+        onInteractOutside={(event) => {
+          // "Undo" on a message over the photo is part of using it, not a way out.
+          if ((event.target as Element | null)?.closest?.("[data-sonner-toaster]"))
+            event.preventDefault();
+        }}
         onPointerMove={(event) => {
           if (event.pointerType === "mouse") wake();
         }}

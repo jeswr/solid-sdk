@@ -26,9 +26,13 @@ export interface SharedPhotos {
 export const anonymousFetch: typeof fetch = (input, init) =>
   fetch(input, { ...init, credentials: "omit", redirect: "error" });
 
+/** The demo's own people: their storage is in this browser, and nothing is asked of a server. */
+export function inDemo(url: string, session: Pick<PodSession, "mode">) {
+  return session.mode === "demo" && new URL(url).hostname.endsWith(".demo.pod");
+}
 /** A link can be read at once in the demo and on the person's own server. */
 export function opensAtOnce(url: string, session: Pick<PodSession, "mode" | "storageUrl">) {
-  return session.mode === "demo" || new URL(url).origin === new URL(session.storageUrl).origin;
+  return inDemo(url, session) || new URL(url).origin === new URL(session.storageUrl).origin;
 }
 export async function readSharedPhotos(
   url: string,

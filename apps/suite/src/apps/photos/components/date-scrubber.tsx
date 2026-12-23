@@ -1,31 +1,78 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
-import { type KeyboardEvent, type PointerEvent, type RefObject, useRef, useState } from "react";
+import {
+  type KeyboardEvent,
+  type PointerEvent,
+  type RefObject,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { type Flow, type FlowSection, sectionAt } from "../lib/library/flow";
 import type { Viewport } from "./use-viewport";
 
 /** Shown once the timeline is this many screens tall. */
 const SCREENS = 3;
 
-/** A rail along the timeline's edge that jumps to any month, like the thumb of a scroll bar. */
-export function DateScrubber({
-  flow,
-  viewport,
-  scroller,
-  grid,
-  label,
-}: {
+interface ScrubberProps {
   flow: Flow;
   viewport: Viewport;
   scroller: RefObject<HTMLElement | null>;
   grid: RefObject<HTMLElement | null>;
   label: (section: FlowSection) => string;
-}) {
+}
+/** A rail along the timeline's edge that jumps to any month, like the thumb of a scroll bar. */
+export function DateScrubber(props: ScrubberProps) {
+  return props.flow.height < props.viewport.height * SCREENS ? null : <Rail {...props} />;
+}
+/** The exact scroll position, which only the rail needs; the photos follow it in larger steps. */
+function useScrollTop({ scroller, grid, viewport }: ScrubberProps) {
+  const [top, setTop] = useState(viewport.top);
+  const [moving, setMoving] = useState(false);
+  useEffect(() => {
+    const parent = scroller.current;
+    if (!parent) return;
+    const page = parent === document.scrollingElement;
+    const target: EventTarget = page ? window : parent;
+    let frame = 0;
+    let still: ReturnType<typeof setTimeout>;
+    const measure = () => {
+      frame = 0;
+      if (!grid.current) return;
+      const origin = page ? 0 : parent.getBoundingClientRect().top;
+      setTop(origin - grid.current.getBoundingClientRect().top);
+    };
+    const scrolled = () => {
+      frame ||= requestAnimationFrame(measure);
+      setMoving(true);
+      clearTimeout(still);
+      still = setTimeout(() => setMoving(false), 900);
+    };
+    measure();
+    target.addEventListener("scroll", scrolled, { passive: true });
+    return () => {
+      cancelAnimationFrame(frame);
+      clearTimeout(still);
+      target.removeEventListener("scroll", scrolled);
+    };
+  }, [scroller, grid]);
+  return { top, moving };
+}
+function Rail(props: ScrubberProps) {
+  const { flow, viewport, scroller, grid, label } = props;
+  const { top, moving } = useScrollTop(props);
   const rail = useRef<HTMLDivElement>(null);
   const [dragging, setDragging] = useState(false);
-  if (flow.height < viewport.height * SCREENS) return null;
   const reach = flow.height - viewport.height;
-  const current = sectionAt(flow, Math.max(0, viewport.top + 80));
+  /**
+   * The month being looked at sits near the top of the window at first and at its foot at the
+   * end, so that the last months can be reached though they never scroll to the top.
+   */
+  const lead = 80;
+  const drift = 1 + Math.max(0, viewport.height - lead * 1.5) / reach;
+  const current = sectionAt(flow, Math.max(0, top * drift + lead));
+  const startOf = (section: FlowSection) =>
+    Math.min(reach, Math.max(0, (section.top + 4 - lead) / drift + 1));
   const go = (y: number) => {
     const parent = scroller.current;
     if (!parent || !grid.current) return;
@@ -54,23 +101,29 @@ export function DateScrubber({
     if (by === undefined) return;
     event.preventDefault();
     const next = Math.min(flow.sections.length - 1, Math.max(0, current + by));
-    go((flow.sections[next] as FlowSection).top);
+    const last = next === flow.sections.length - 1;
+    go(last ? reach : startOf(flow.sections[next] as FlowSection));
   };
   // A year is marked where it begins, unless the one before it would be underneath.
   let marked = -1;
   let year = "";
   const years = flow.sections.flatMap((section) => {
     const name = section.newest.slice(0, 4);
-    const at = Math.min(1, section.top / reach);
+    const at = startOf(section) / reach;
     if (!/^\d{4}$/.test(name) || name === year || at - marked < 0.045) return [];
     year = name;
     marked = at;
     return [{ name, at }];
   });
   const section = flow.sections[current] as FlowSection;
-  const at = Math.min(1, Math.max(0, viewport.top / reach));
+  const at = Math.min(1, Math.max(0, top / reach));
   return (
-    <div className="pho-scrub" style={{ height: viewport.height }} data-dragging={dragging}>
+    <div
+      className="pho-scrub"
+      style={{ height: viewport.height }}
+      data-dragging={dragging}
+      data-moving={moving}
+    >
       <div
         ref={rail}
         className="pho-scrub-rail"

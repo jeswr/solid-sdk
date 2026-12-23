@@ -111,6 +111,8 @@ export class PhotoSharingAdapter implements SharingAdapter {
   constructor(
     private readonly target: string,
     private readonly access: SharingAdapter,
+    /** What to call people whose access rules only hold an address. */
+    private readonly names: () => Promise<ReadonlyMap<string, string>>,
     private readonly onChange: (change: AccessChange) => void,
   ) {}
   private check(url: string) {
@@ -118,7 +120,14 @@ export class PhotoSharingAdapter implements SharingAdapter {
   }
   async load(url: string, signal: AbortSignal) {
     this.check(url);
-    return this.access.load(url, signal);
+    const [state, names] = await Promise.all([this.access.load(url, signal), this.names()]);
+    return {
+      ...state,
+      people: state.people.map((person) => {
+        const name = person.name ?? names.get(person.webId);
+        return name ? { ...person, name } : person;
+      }),
+    };
   }
   async setPerson(
     url: string,
