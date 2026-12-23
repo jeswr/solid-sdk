@@ -28,6 +28,7 @@
   background: var(--surface);
 }
 .agent-app .agent-chat h2 {
+  margin: 0;
   font-size: var(--text-base);
   line-height: var(--lh-base);
   font-weight: 600;
@@ -106,13 +107,15 @@
   flex: 1;
   min-width: 0;
 }
-.agent-chat-header h2,
-.agent-chat-header p {
+.agent-app .agent-chat-header h2 {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .agent-chat-header p {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-size: var(--text-sm);
   color: var(--foreground-muted);
 }
@@ -239,10 +242,11 @@
   border-radius: var(--radius-lg);
   background: var(--surface);
 }
-.agent-app .agent-inline-proposal[data-state="loading"] {
+.agent-card-loading {
+  width: min(100%, 440px);
   min-height: 160px;
+  border-radius: var(--radius-lg);
   background: var(--surface-2);
-  border-color: transparent;
 }
 .agent-inline-proposal > header {
   display: flex;
@@ -423,7 +427,7 @@
   flex-shrink: 0;
   border-radius: 50%;
 }
-.agent-composer > small {
+.agent-app .agent-composer > small {
   justify-self: end;
   color: var(--foreground-muted);
 }
@@ -463,7 +467,7 @@
 .agent-commands [role="option"] > span:first-child {
   font-weight: 600;
 }
-.agent-commands small {
+.agent-app .agent-commands small {
   display: block;
   font-size: var(--text-sm);
 }

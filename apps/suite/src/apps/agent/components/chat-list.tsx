@@ -3,11 +3,11 @@
 import { Button } from "@jeswr/suite-ui";
 import { SquarePen } from "lucide-react";
 import Link from "next/link";
+import type { Row } from "../lib/client";
 import { type ConversationSummary, isConversationUnread } from "../lib/conversation";
 import { formatStamp } from "../lib/format";
 import type { Query } from "../lib/hooks";
 import { resourceSlug } from "../lib/paths";
-import type { Row } from "../lib/client";
 import { QueryRows } from "./states";
 
 export function ConversationList({
@@ -50,11 +50,9 @@ export function ConversationList({
                     data-unread={unread || undefined}
                   >
                     <span className="agent-chat-title">{row.title}</span>
-                    {row.updatedAt && (
-                      <time dateTime={row.updatedAt}>{formatStamp(row.updatedAt, now)}</time>
-                    )}
+                    <time dateTime={row.updatedAt}>{formatStamp(row.updatedAt, now)}</time>
                     <span className="agent-chat-preview">
-                      {row.last?.role === "owner" && "You: "}
+                      {row.last.role === "owner" && "You: "}
                       {row.preview}
                     </span>
                     {unread && (

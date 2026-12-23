@@ -4,6 +4,7 @@ import {
   addDays,
   type Calendar,
   daySpan,
+  daysBetween,
   endOfMonth,
   isDay,
   longDay,
@@ -99,7 +100,11 @@ function rules(calendar: Calendar, past: boolean): Rule[] {
     const from = `${target}-${String(index + 1).padStart(2, "0")}-01`;
     return { from, to: endOfMonth(from) };
   };
-  const dated = (dayOfMonth: string, index: number, year?: string) => {
+  const dated = (
+    dayOfMonth: string,
+    index: number,
+    year?: string,
+  ): { from?: string; to?: string } => {
     const make = (target: number) =>
       `${target}-${String(index + 1).padStart(2, "0")}-${dayOfMonth.padStart(2, "0")}`;
     const thisYear = Number(today.slice(0, 4));
@@ -121,6 +126,17 @@ function rules(calendar: Calendar, past: boolean): Rule[] {
     return day(addDays(today, ahead));
   };
   return [
+    [
+      new RegExp(
+        `\\b(?:between |from )?(?:the )?(\\d{1,2})(?:st|nd|rd|th)?(?: and | to | until |-)(?:the )?(\\d{1,2})(?:st|nd|rd|th)?(?: of)? (${MONTH_WORDS})\\b(?:,? (\\d{4})\\b)?`,
+        "gu",
+      ),
+      ([, first, last, name, year]) => {
+        const to = dated(last as string, monthIndex(name as string), year).to;
+        const from = `${to?.slice(0, 8)}${(first as string).padStart(2, "0")}`;
+        return to && isDay(from) && from < to ? { from, to } : {};
+      },
+    ],
     [/\bthe day after tomorrow\b|\bday after tomorrow\b/gu, () => day(addDays(today, 2))],
     [/\bthe day before yesterday\b|\bday before yesterday\b/gu, () => day(addDays(today, -2))],
     [
@@ -336,6 +352,9 @@ export function readPeriod(
   if (word === "between" || word === "from") {
     const second = find(after, calendar, past);
     if (second && /^\s*(?:and|to|until|till|through|-)\s*$/u.test(after.slice(0, second.start))) {
+      // "From Monday to Wednesday", asked on a Wednesday, ends in the week that it starts in.
+      const gap = daysBetween(second.to as string, period.from as string);
+      if (gap > 0 && gap < 7) second.to = addDays(second.to as string, 7);
       const [low, high] =
         (period.from as string) <= (second.to as string)
           ? [period.from as string, second.to as string]

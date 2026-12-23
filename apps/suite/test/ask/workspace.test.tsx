@@ -1,185 +1,304 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
-// AUTHORED-BY Claude Opus 5.5
-// AUTHORED-BY Codex GPT-6
-
+// AUTHORED-BY Claude Opus 5.6
+// @vitest-environment jsdom
+import type { AnswerModel, PodItem } from "@jeswr/pod-ask";
 import type { ReactNode } from "react";
-import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from "../../../../packages/suite-ui/node_modules/@testing-library/react";
 
-const connection = vi.hoisted(() => ({ state: "online" }));
+const mocks = vi.hoisted(() => ({ connection: "online", read: vi.fn() }));
+const session = {
+  mode: "demo",
+  webId: "https://pod.example/me",
+  storageUrl: "https://pod.example/",
+  displayName: "Alice Wilder",
+};
 vi.mock("@/shell/app-frame", () => ({
   AppFrame: ({ children, sidebar }: { children: ReactNode; sidebar: ReactNode }) => (
     <div>
-      {sidebar}
+      <nav>{sidebar}</nav>
       {children}
     </div>
   ),
   AppHeading: ({ children }: { children: ReactNode }) => <h1>{children}</h1>,
   AppSessionGuard: ({ children }: { children: ReactNode }) => children,
+  PodSessionGate: ({ children }: { children: (value: typeof session) => ReactNode }) =>
+    children(session),
 }));
 vi.mock("@/lib/session/pod-session", () => ({
   PodSessionProvider: ({ children }: { children: ReactNode }) => children,
-  usePodSessionState: () => ({ status: "loading" }),
 }));
-vi.mock("@/shell/sync/connection-state", () => ({ useConnectionState: () => connection.state }));
+vi.mock("@/shell/sync/connection-state", () => ({ useConnectionState: () => mocks.connection }));
+vi.mock("../../src/apps/ask/lib/pod-items", () => ({ readPodItems: mocks.read }));
 
-import { AskWorkspace } from "../../src/apps/ask/components/ask-app";
+import { AskApp, AskWorkspace } from "../../src/apps/ask/components/ask-app";
 import { AskModelError } from "../../src/apps/ask/lib/model";
-import type { AskPassage } from "../../src/apps/ask/lib/retrieval";
 import { AskContext } from "../../src/apps/ask/state/ask-context";
 import { AskController } from "../../src/apps/ask/state/controller";
 
-const passage: AskPassage = {
-  url: "https://pod.example/passport#it",
-  title: "Passport",
-  text: "My passport expires in 2028.",
-  app: "notes",
-  type: "document",
-  modified: "2026-11-10T10:00:00Z",
-  href: "/notes/n/passport",
-};
-function fixture(
-  passages = [passage],
-  // null means no model; undefined would select this default.
-  answer: (() => Promise<string>) | null = async () =>
-    "In 2028 [1]. Invented claim [99]. <script>alert(1)</script>.",
-  demo = false,
-  inboxUnidentified = false,
+const make = (kind: PodItem["kind"], app: string, title: string, rest: Partial<PodItem> = {}) => ({
+  url: `https://pod.example/${app}/${encodeURIComponent(title)}#it`,
+  kind,
+  app,
+  title,
+  ...rest,
+});
+const items: PodItem[] = [
+  make("other", "wallet", "Passport", {
+    href: "/wallet",
+    facts: [{ label: "expires", value: "2028-08-14", kind: "date" }],
+  }),
+  make("note", "notes", "Garden", { text: "Dana plants lavender in the garden." }),
+  make("note", "docs", "Garden plan", { text: "A garden for the school." }),
+  ...Array.from({ length: 8 }, (_, at) =>
+    make("task", "tasks", `Garden job ${at + 1}`, { done: false, due: "2026-12-29" }),
+  ),
+  make("email", "mail", "Hello", {
+    from: "Mallory Vane",
+    date: "2026-12-20T09:00:00Z",
+    text: "<script>alert(1)</script> The orchard is closed.",
+  }),
+];
+const reading = { items, limited: false, inboxUnidentified: false };
+const now = () => new Date("2026-12-23T12:00:00Z");
+
+async function open(
+  options: ConstructorParameters<typeof AskController>[0] = {},
+  read: Partial<typeof reading> | null = {},
 ) {
-  return new AskController(
-    {
-      count: passages.length,
-      scopes: ["notes", "docs"],
-      limited: false,
-      inboxUnidentified,
-      retrieve: () => passages,
-      dispose: () => {},
-    },
-    answer ? { answer } : undefined,
-    demo,
-  );
-}
-function render(controller: AskController) {
-  return renderToStaticMarkup(
+  const controller = new AskController({ now, timeZone: "UTC", ...options });
+  if (read) await controller.ready({ ...reading, ...read });
+  const refresh = vi.fn();
+  render(
     <AskContext value={controller}>
-      <AskWorkspace />
+      <AskWorkspace onRefresh={refresh} />
     </AskContext>,
   );
+  return { controller, refresh };
 }
-it("renders question controls, truthful coverage and an empty session", () => {
-  const html = render(fixture());
-  expect(html).toContain("Your question");
-  expect(html).toContain("What would you like to find?");
-  expect(html).toContain("Answer from my pod only (no AI)");
-  expect(html).toContain("Only in this session");
-  expect(html).toContain("readable labels and description snippets");
+const box = () => screen.getByRole("textbox", { name: "Your question" }) as HTMLTextAreaElement;
+const button = (name: string | RegExp) => screen.getByRole("button", { name });
+async function ask(question: string) {
+  fireEvent.change(box(), { target: { value: question } });
+  await act(async () => fireEvent.keyDown(box(), { key: "Enter" }));
+}
+beforeEach(() => {
+  mocks.connection = "online";
+  mocks.read.mockReset();
+  history.replaceState(null, "", "/ask");
 });
-it("says when inbox discovery is incomplete, and only then", async () => {
-  const notice = "Couldn&#x27;t identify every inbox from your profile.";
-  expect(render(fixture())).not.toContain(notice);
-  const unidentified = fixture([passage], null, false, true);
-  expect(render(unidentified)).toContain(notice);
-  await unidentified.ask("passport", undefined, true, true);
-  const html = render(unidentified);
-  expect(html).toContain("Known inboxes and containers named inbox are left out");
-  expect(html).toContain("Items from unidentified inboxes may be included.");
-  expect(html).not.toContain("Inbox items are left out");
-  const identified = fixture([passage], null);
-  await identified.ask("passport", undefined, true, true);
-  expect(render(identified)).toContain("Inbox items are left out, because anyone can send them.");
+afterEach(cleanup);
+
+it("starts with the question box and questions made from what is in the pod", async () => {
+  await open();
+  expect(screen.getByRole("heading", { level: 1 }).textContent).toBe(
+    "What would you like to know?",
+  );
+  const examples = within(screen.getByRole("region", { name: "Questions to try" }));
+  const example = examples.getByRole("button", { name: "When does “Passport” expire?" });
+  await act(async () => fireEvent.click(example));
+  expect(box().value).toBe("When does “Passport” expire?");
+  const answer = screen.getByRole("region", { name: "Answer" });
+  expect(answer.textContent).toContain("“Passport” expires on Monday 14 August 2028.");
+  expect(answer.textContent).toContain("Understood as: Expiry date about “Passport”");
+  const link = screen.getByRole("link", { name: /Passport.*Expires Mon 14 Aug 2028/ });
+  expect(link.getAttribute("href")).toBe("/wallet");
+  expect(within(screen.getByRole("navigation")).getByRole("button").textContent).toBe(
+    "When does “Passport” expire?",
+  );
 });
-it("renders inline citation links and visibly flags unsupported sentences, escaping hostile output", async () => {
-  const controller = fixture();
-  await controller.ask("passport", undefined, false, true);
-  await controller.consent();
-  const html = render(controller);
-  expect(html).toContain('aria-label="Source 1: Passport"');
-  expect(html).toContain('href="/notes/n/passport"');
-  expect(html).toContain("No valid source citation");
-  expect(html).toContain("Unknown citation removed");
-  expect(html).toContain("&lt;script&gt;");
-  expect(html).not.toContain("<script>");
-  expect(html).toContain("Which data was used");
-  expect(html).toContain("10 Nov 2026");
-  expect(html).toContain('href="https://pod.example/passport#it"');
-  expect(html).toContain('rel="noopener noreferrer"');
+it("keeps the question in the address, where no server sees it", async () => {
+  await open();
+  await ask("When does my passport expire?");
+  expect(location.pathname + location.search).toBe("/ask");
+  expect(decodeURIComponent(location.hash)).toBe("#q=When does my passport expire?");
 });
-it("renders offline extracts, demo, empty retrieval and model failure recovery", async () => {
-  connection.state = "offline";
-  try {
-    const local = fixture([passage], async () => "unused", true);
-    await local.ask("passport", undefined, false, false);
-    const html = render(local);
-    expect(html).toContain("You&#x27;re offline");
-    expect(html).toContain("Fictional sample pod");
-    expect(html).toContain("Matching extracts");
-    const empty = fixture([]);
-    await empty.ask("unicorn", undefined, true, false);
-    expect(render(empty)).toContain("Nothing in your pod matches");
-    const failed = fixture([passage], async () => {
-      throw new AskModelError("not-configured");
-    });
-    await failed.ask("passport", undefined, false, true);
-    await failed.consent();
-    expect(render(failed)).toContain("Use an answer without AI");
-    expect(render(failed)).toContain("configured on this server");
-  } finally {
-    connection.state = "online";
-  }
+it("links the question to the agent, and shows a source in Drive when no app opens it", async () => {
+  await open();
+  await ask("Where is lavender & co?");
+  const agent = screen.getByRole("link", { name: "Ask your agent instead" });
+  expect(agent.getAttribute("href")).toBe("/agent/chat?q=Where%20is%20lavender%20%26%20co%3F");
+  await ask("lavender");
+  expect(screen.getByRole("link", { name: /Garden/ }).getAttribute("href")).toMatch(
+    /^\/drive\/p\//,
+  );
+});
+it("sends with Enter and the button, and adds a line with Shift+Enter or while composing", async () => {
+  const { controller } = await open();
+  expect((button("Ask") as HTMLButtonElement).disabled).toBe(true);
+  fireEvent.change(box(), { target: { value: "passport" } });
+  fireEvent.keyDown(box(), { key: "Enter", shiftKey: true });
+  fireEvent.keyDown(box(), { key: "Enter", isComposing: true });
+  fireEvent.keyDown(box(), { key: "a" });
+  expect(controller.getSnapshot().status).toBe("idle");
+  await act(async () => fireEvent.click(button("Ask")));
+  expect(controller.getSnapshot().status).toBe("answered");
+});
+it("shows five of many sources until all are asked for, and an app filter that helps", async () => {
+  await open();
+  await ask("garden");
+  expect(
+    screen.getAllByRole("listitem").filter((row) => row.querySelector(".ask-source")),
+  ).toHaveLength(5);
+  await act(async () => fireEvent.click(button("Show all 10")));
+  expect(document.querySelectorAll(".ask-source")).toHaveLength(10);
+  const filter = within(screen.getByRole("group", { name: "Answer from" }));
+  await act(async () => fireEvent.click(filter.getByRole("button", { name: "Notes" })));
+  expect(document.querySelectorAll(".ask-source")).toHaveLength(1);
+  expect(filter.getByRole("button", { name: "Notes" }).getAttribute("aria-pressed")).toBe("true");
+  await act(async () => fireEvent.click(filter.getByRole("button", { name: "All apps" })));
+  expect(screen.getByRole("region", { name: "Answer" }).textContent).toContain("10 things mention");
+  // One source needs no filter.
+  await ask("When does my passport expire?");
+  expect(screen.queryByRole("group", { name: "Answer from" })).toBeNull();
+});
+it("says plainly when nothing matches, and what to try", async () => {
+  const { controller } = await open();
+  await ask("unicorn astrophysics");
+  const answer = screen.getByRole("region", { name: "Answer" });
+  expect(answer.textContent).toContain("Nothing in your pod mentions “unicorn”.");
+  expect(answer.textContent).toContain("Try a name, a date or a different word.");
+  expect(document.querySelectorAll(".ask-source")).toHaveLength(0);
+  expect(
+    within(screen.getByRole("region", { name: "Ask next" })).getAllByRole("button").length,
+  ).toBeGreaterThan(0);
+  await act(async () => controller.ask("passport", true, true, "notes"));
+  expect(answer.textContent).toContain("Only Notes was searched.");
+});
+it("renders text from the pod as text", async () => {
+  await open();
+  await ask("What did Mallory say?");
+  expect(screen.getByRole("region", { name: "Answer" }).textContent).toContain("<script>alert(1)");
+  expect(document.querySelector("script")).toBeNull();
+});
+it("keeps what it can and cannot do in one disclosure", async () => {
+  const { refresh } = await open({}, { limited: true, inboxUnidentified: true });
+  expect(screen.getByText(/Answers come only from your pod/)).toBeTruthy();
+  const how = screen.getByText("How this works").closest("details") as HTMLDetailsElement;
+  expect(how.open).toBe(false);
+  expect(how.textContent).toContain("Some files were left out");
+  expect(how.textContent).toContain("couldn't be read to find all of them");
+  fireEvent.click(within(how).getByRole("button", { name: "Read my pod again", hidden: true }));
+  expect(refresh).toHaveBeenCalledOnce();
+});
+it("says what to do with an empty pod, and when it is offline", async () => {
+  mocks.connection = "offline";
+  await open({}, { items: [] });
+  expect(screen.getByText(/little to answer from yet/)).toBeTruthy();
+  expect(screen.getByRole("status").textContent).toContain("what was read from your pod before");
+  cleanup();
+  const { controller } = await open({}, null);
+  expect(screen.getByRole("status").textContent).toContain("once it has read your pod");
+  expect(screen.getByText(/Reading your pod. You can ask now/)).toBeTruthy();
+  act(() => controller.progress({ read: 50, found: 90 }));
+  expect(screen.getByText(/50 files so far/)).toBeTruthy();
 });
 
-describe("without a model (the shipped configuration)", () => {
-  it("shows one neutral extract-only line and no AI controls or wording", async () => {
-    connection.state = "offline";
-    try {
-      const controller = fixture([passage], null, true);
-      const idle = render(controller);
-      expect(idle).toContain("Answers are extracts from your pod. Nothing leaves your browser.");
-      await controller.ask("passport", undefined, false, false);
-      const html = render(controller);
-      for (const absent of [
-        'role="switch"',
-        "no AI",
-        "without AI",
-        "Anthropic",
-        "AI provider",
-        "Written by AI",
-        "Writing an answer",
-        "AI call",
-      ])
-        expect(html).not.toContain(absent);
-      expect(html).toContain("Fictional sample pod.");
-      expect(html).toContain("in this session.");
-      expect(html).toContain("Matching extracts");
-      expect(html).toContain("Nothing left your browser.");
-    } finally {
-      connection.state = "online";
-    }
-  });
-  it("renders a neutral not-found state instead of a citation warning", async () => {
-    const controller = fixture([{ ...passage, text: "Nothing relevant here." }], null);
-    await controller.ask("passport", undefined, false, true);
-    const html = render(controller);
-    expect(html).toContain("I couldn&#x27;t find that in your pod");
-    expect(html).not.toContain("No valid source citation");
-    expect(html).not.toContain('aria-label="Answer"');
-    expect(html).toContain('id="ask-sources-title"');
-  });
-  it("names apps from the suite registry rather than raw slugs", async () => {
-    const controller = fixture([passage], null);
-    await controller.ask("passport", undefined, false, true);
-    const html = render(controller);
-    expect(html).toContain("<span>Notes</span>");
-    expect(html).toContain("<span>Docs</span>");
-    expect(html).not.toMatch(/>notes</);
-    expect(html).not.toMatch(/>docs</);
-  });
+const model = (answer: AnswerModel["answer"]) => ({ model: { answer: vi.fn(answer) } });
+it("asks before anything goes to a model, then shows its answer with numbered sources", async () => {
+  const options = model(async () => "In 2028 [1]. Invented claim [99].");
+  await open(options);
+  expect(screen.getByText(/Your question stays on this device/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("switch", { name: "Answer without AI" }));
+  expect(screen.getByText(/Before anything is sent to an AI model, you are asked/)).toBeTruthy();
+  await ask("When does my passport expire?");
+  const dialog = screen.getByRole("dialog");
+  expect(within(dialog).getByRole("listitem").textContent).toBe("Passport");
+  expect(options.model.answer).not.toHaveBeenCalled();
+  await act(async () => fireEvent.click(within(dialog).getByRole("button", { name: "Allow" })));
+  const answer = screen.getByRole("region", { name: "Answer" });
+  expect(answer.textContent).toContain("In 2028.Source 1");
+  expect(answer.textContent).toContain("No source for this");
+  expect(answer.textContent).toContain("Written by an AI model.");
+  fireEvent.click(screen.getByRole("switch", { name: "Answer without AI" }));
+  expect(answer.textContent).toContain("Monday 14 August 2028");
 });
-it("keeps a model's refusal neutral too", async () => {
-  const controller = fixture([passage], async () => "I couldn't find that in your pod.");
-  await controller.ask("passport", undefined, false, true);
-  await controller.consent();
-  const html = render(controller);
-  expect(html).toContain("I couldn&#x27;t find that in your pod");
-  expect(html).not.toContain("No valid source citation");
+it("answers without the model when it is refused, closed, offline or finds nothing", async () => {
+  const options = model(async () => "I couldn't find that in your pod");
+  const { controller } = await open(options);
+  fireEvent.click(screen.getByRole("switch"));
+  await ask("When does my passport expire?");
+  await act(async () =>
+    fireEvent.click(
+      within(screen.getByRole("dialog")).getByRole("button", { name: "Answer without AI" }),
+    ),
+  );
+  expect(screen.queryByRole("dialog")).toBeNull();
+  await ask("passport");
+  await act(async () => fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" }));
+  expect(controller.getSnapshot().status).toBe("answered");
+  await ask("When does my passport expire?");
+  mocks.connection = "offline";
+  await act(async () => controller.progress({ read: 1, found: 1 }));
+  await act(async () =>
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Allow" })),
+  );
+  expect(options.model.answer).not.toHaveBeenCalled();
+  mocks.connection = "online";
+  await ask("passport");
+  await act(async () => controller.consent());
+  expect(screen.getByRole("region", { name: "Answer" }).textContent).toContain(
+    "The AI model found no better answer in your pod.",
+  );
+});
+it("keeps the answer from the pod when the model fails", async () => {
+  const { controller } = await open(
+    model(async () => {
+      throw new AskModelError("rate-limited");
+    }),
+  );
+  await act(async () => controller.ask("When does my passport expire?", false, true));
+  await act(async () => controller.consent());
+  expect(screen.getByText(/too many questions for now.*made without it/)).toBeTruthy();
+  expect(screen.getByRole("region", { name: "Answer" }).textContent).toContain("14 August 2028");
+});
+
+it("keeps a question through a failed reading of the pod, and answers it after a retry", async () => {
+  let fail = (_: Error) => {};
+  mocks.read.mockReturnValueOnce(
+    new Promise((_, reject) => {
+      fail = reject;
+    }),
+  );
+  await act(async () => {
+    render(<AskApp />);
+  });
+  await vi.waitFor(() => expect(mocks.read).toHaveBeenCalled());
+  await ask("When does my passport expire?");
+  expect(screen.getByLabelText("Reading your pod to answer…")).toBeTruthy();
+  await act(async () => fail(new Error("offline")));
+  expect(document.body.textContent).toContain("We couldn't read your pod");
+  expect(screen.queryByLabelText("Reading your pod to answer…")).toBeNull();
+  expect(box().value).toBe("When does my passport expire?");
+  mocks.read.mockImplementationOnce(async (_session, { onProgress }) => {
+    onProgress({ read: 1, found: 2 });
+    onProgress({ read: 25, found: 26 });
+    return reading;
+  });
+  await act(async () => fireEvent.click(button(/Try again|Retry/)));
+  await vi.waitFor(() => expect(document.body.textContent).toContain("14 August 2028"));
+  expect(document.body.textContent).not.toContain("We couldn't read your pod");
+});
+it("answers the question in the address again after coming back from a source", async () => {
+  history.replaceState(null, "", `/ask#q=${encodeURIComponent("When does my passport expire?")}`);
+  mocks.read.mockResolvedValue(reading);
+  await act(async () => {
+    render(<AskApp />);
+  });
+  await vi.waitFor(() => expect(document.body.textContent).toContain("14 August 2028"));
+  expect(box().value).toBe("When does my passport expire?");
+  cleanup();
+  // A broken address is an empty question, not a broken page.
+  history.replaceState(null, "", "/ask#q=%E0%A4%A");
+  await act(async () => {
+    render(<AskApp />);
+  });
+  expect(box().value).toBe("");
 });

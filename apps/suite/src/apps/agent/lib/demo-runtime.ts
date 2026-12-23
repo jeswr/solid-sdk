@@ -23,7 +23,6 @@ import { storyDates } from "../../../lib/demo-pod/story/facts";
 import type { PodSession } from "../../../lib/session/pod-session";
 import { accountBinding, readAccountSettings } from "./accounts";
 import { readArchive } from "./archive";
-import type { AuditRecord } from "./audit";
 import { type AgentClient, ConflictError } from "./client";
 import { nextTurnNumber } from "./conversation";
 import { appendLedger, ledgerFor, syncLedgerHead } from "./demo-ledger";
@@ -168,13 +167,14 @@ export function createDemoRuntime({
         const known = demoMessages(storyDates(now().getTime())).find((m) => m.slug === slug);
         const note =
           known && demoMessages(storyDates(began(known.minutesAgo))).find((m) => m.slug === slug);
+        const subject = message.subject ?? "no subject";
         return [
           {
             slug,
             from,
-            subject: message.subject ?? "a message",
+            subject,
             triage: message.triage?.primary,
-            gist: note?.gist ?? `wrote about “${message.subject}”`,
+            gist: note?.gist ?? `wrote to you: “${subject}”`,
             reply: note?.reply,
           },
         ];
@@ -247,23 +247,19 @@ export function createDemoRuntime({
   /** A changed draft retires the version before it, so only the newest can be approved. */
   async function retire(id: string): Promise<void> {
     const old = await client.read(id, "action-proposal");
-    if (old.record.state !== "proposed") return;
     await client.replace(
       id,
       await recordToTurtle({ ...old.record, state: "expired" }),
       old.etag as string,
     );
   }
-  const auditRecord = (
-    proposal: ActionProposal,
-    rest: Partial<AuditRecord> & Pick<AuditRecord, "type" | "id">,
-  ): AuditRecord => ({
+  /** What every audit entry says about the request it belongs to. */
+  const subjectOf = (proposal: ActionProposal) => ({
     agent,
     owner: session.webId,
     accountId: "gmail",
     proposal: proposal.id,
     termsDigest: proposal.intent.termsDigest,
-    ...rest,
   });
 
   /** Answer the owner's newest message, if it is still the last word. */
@@ -294,7 +290,7 @@ export function createDemoRuntime({
           await client.create(proposal.id, await recordToTurtle(proposal));
           await appendLedger(
             client,
-            auditRecord(proposal, { type: "proposal", id: proposal.id }),
+            { ...subjectOf(proposal), type: "proposal", id: proposal.id },
             now,
           );
         } catch (error) {
@@ -359,7 +355,8 @@ export function createDemoRuntime({
     if (!(await ledgerFor(client, proposal.id)).some((entry) => entry.transmission === sent.id))
       await appendLedger(
         client,
-        auditRecord(proposal, {
+        {
+          ...subjectOf(proposal),
           type: "transmission",
           id: sent.id,
           transmission: sent.id,
@@ -367,7 +364,7 @@ export function createDemoRuntime({
           mandate: sent.underMandate,
           recipientHashes: [proposal.intent.recipientHash],
           ...(sent.underApproval ? { approval: sent.underApproval } : {}),
-        }),
+        },
         now,
       );
     await announce(proposal, sent.startedAt, outcomeText(proposal, sent.status === "sent", reason));
@@ -376,12 +373,13 @@ export function createDemoRuntime({
     if (!(await ledgerFor(client, proposal.id)).some((entry) => entry.approval === approval.id))
       await appendLedger(
         client,
-        auditRecord(proposal, {
+        {
+          ...subjectOf(proposal),
           type: "approval-seen",
           id: approval.id,
           approval: approval.id,
           reason: "approval-denied",
-        }),
+        },
         now,
       );
     await announce(

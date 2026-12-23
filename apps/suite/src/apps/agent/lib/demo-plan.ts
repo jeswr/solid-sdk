@@ -48,11 +48,15 @@ export function dayAgenda(
   days: number,
 ): string | undefined {
   const today = whenOf(now);
+  // A repeating event is on every day it takes place, not only the first.
+  const scheduled = items
+    .filter((item) => item.kind === "event")
+    .flatMap((item) => item.occurrences?.map((time) => ({ ...item, ...time })) ?? [item])
+    .filter((item) => item.start);
   const blocks: string[] = [];
   for (let offset = first; offset < first + days; offset++) {
     const day = whenOf(dayAfter(now, offset));
-    const events = items
-      .filter((item) => item.kind === "event" && item.start)
+    const events = scheduled
       .filter((item) => {
         const start = localDay(item.start as string);
         // Something longer than a day shows once: on its first day, or on the first day asked for.
@@ -85,12 +89,7 @@ export function dayAgenda(
   }
   return blocks.length ? blocks.join("\n\n") : undefined;
 }
-/** The last day an event touches. An all-day event ends the day before its end date. */
-function lastDay(item: PodItem): string {
-  const start = item.start as string;
-  if (!item.end) return localDay(start);
-  if (!isDay(item.end)) return localDay(item.end);
-  return new Date(Date.parse(`${item.end}T12:00:00Z`) - 86_400_000).toISOString().slice(0, 10);
-}
+/** The last day an event touches. An end that is a day is that last day itself. */
+const lastDay = (item: PodItem) => localDay(item.end ?? (item.start as string));
 /** All-day events first, then by the clock. */
 const order = (item: PodItem) => (isDay(item.start as string) ? "" : clock(item.start as string));

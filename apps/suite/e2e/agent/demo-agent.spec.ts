@@ -1,0 +1,117 @@
+// AUTHORED-BY Claude Opus 5.6
+import { expect, type Page, test } from "@playwright/test";
+import { seedDemoSession } from "../demo-session";
+import { agentScreenshot } from "./helpers";
+
+// The demo a visitor sees, with its story and the agent that works in it. The other agent specs
+// play the agent themselves.
+test.use({ storageState: { cookies: [], origins: [] } });
+test.beforeEach(async ({ page }) => {
+  await seedDemoSession(page, { story: true });
+});
+const log = (page: Page) => page.getByRole("log");
+const say = async (page: Page, text: string) => {
+  const composer = page.getByRole("textbox", { name: "Message your agent" });
+  await composer.fill(text);
+  await composer.press("Enter");
+  await expect(log(page).getByText(text, { exact: true }).last()).toBeVisible();
+};
+/** The newest message, once it is the agent's. */
+const answer = (page: Page) =>
+  log(page).locator("[data-role]").last().and(page.locator('[data-role="agent"]'));
+
+test("ask, draft, change, approve, remember, stop and resume", async ({ page }, info) => {
+  test.setTimeout(150_000);
+  await page.goto("/agent/chat?new=1");
+  await page.getByRole("button", { name: "What's on this week?", exact: true }).click();
+  await expect(answer(page)).toContainText("Here are the next seven days.", { timeout: 15_000 });
+  await expect(answer(page).getByRole("link").first()).toBeVisible();
+  await agentScreenshot(page, info, "demo-week");
+
+  await say(page, "Reply to Dana");
+  await expect(answer(page)).toContainText("Send an email to Dana Finch", { timeout: 10_000 });
+  await answer(page).getByRole("button", { name: "Change", exact: true }).click();
+  await page.keyboard.type("say I will bring the lanterns too");
+  await page.keyboard.press("Enter");
+  await expect(answer(page)).toContainText("This version replaces the earlier draft", {
+    timeout: 10_000,
+  });
+  await expect(answer(page)).toContainText("I will bring the lanterns too.");
+  await expect(log(page).getByText("Replaced by a newer version")).toBeVisible();
+  await answer(page).getByRole("button", { name: "Approve", exact: true }).click();
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: "Set up this device", exact: true })
+    .click();
+  await expect(answer(page)).toContainText(
+    "Sent to Dana. This is a demo, so nothing left your browser.",
+    { timeout: 15_000 },
+  );
+  await agentScreenshot(page, info, "demo-sent");
+
+  await say(page, "/remember I like to bring cake to a meeting");
+  await answer(page).getByRole("button", { name: "Approve", exact: true }).click();
+  await expect(answer(page)).toContainText("Remembered: I like to bring cake to a meeting.", {
+    timeout: 15_000,
+  });
+  await say(page, "Can you reply to Dana?");
+  await expect(answer(page)).toContainText(
+    "You also told me: “I like to bring cake to a meeting”.",
+    { timeout: 10_000 },
+  );
+
+  // A reload finds everything answered, and answers nothing twice.
+  const count = await log(page).locator("[data-role]").count();
+  const conversation = page.url();
+  await page.reload();
+  await expect(log(page).locator("[data-role]")).toHaveCount(count);
+  await page.waitForTimeout(4000);
+  await expect(log(page).locator("[data-role]")).toHaveCount(count);
+
+  await page.getByRole("button", { name: "Agent options", exact: true }).click();
+  await page.getByRole("menuitem", { name: /stop/i }).click();
+  await page
+    .getByRole("alertdialog")
+    .getByRole("button", { name: "Stop the agent", exact: true })
+    .click();
+  await expect(page.getByText("Your agent is stopped", { exact: true })).toBeVisible();
+  await say(page, "What needs my attention?");
+  await page.waitForTimeout(3000);
+  await expect(log(page).locator("[data-role]").last()).toHaveAttribute("data-role", "owner");
+  await agentScreenshot(page, info, "demo-stopped");
+  await log(page).getByRole("button", { name: "Resume", exact: true }).click();
+  await page.getByLabel("Type RESUME to confirm").fill("RESUME");
+  await page
+    .getByRole("alertdialog")
+    .getByRole("button", { name: "Resume", exact: true })
+    .click();
+  await expect(answer(page)).toContainText("This is what I would look at first", {
+    timeout: 15_000,
+  });
+
+  await page.goto("/agent/activity");
+  await expect(page.getByText(/^Sent email to/).first()).toBeVisible();
+  await page.goto("/agent/approvals");
+  await expect(page.getByRole("heading", { level: 1 }).first()).toBeVisible();
+  // The request that was sent is not waiting any more; the newest draft is.
+  await expect(page.getByText("I will bring the lanterns too.")).toHaveCount(0);
+  await page.goto(conversation);
+  await expect(log(page).getByText("Sent to Dana.", { exact: false })).toHaveCount(1);
+});
+
+test("two tabs give one answer", async ({ page, context }) => {
+  await page.goto("/agent/chat/c/welcome");
+  await expect(log(page)).toBeVisible();
+  const other = await context.newPage();
+  await seedDemoSession(other, { story: true });
+  await other.goto("/agent/chat/c/welcome");
+  await expect(log(other)).toBeVisible();
+  await other.waitForTimeout(2500);
+  const before = await log(page).locator("[data-role]").count();
+  await say(page, "Sum up my inbox");
+  await expect(answer(page)).toContainText("I have read six messages:", { timeout: 15_000 });
+  await expect(answer(other)).toContainText("I have read six messages:", { timeout: 15_000 });
+  await page.waitForTimeout(3000);
+  await expect(log(page).locator("[data-role]")).toHaveCount(before + 2);
+  await expect(log(other).locator("[data-role]")).toHaveCount(before + 2);
+});

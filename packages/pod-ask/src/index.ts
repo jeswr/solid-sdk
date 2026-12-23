@@ -1,6 +1,6 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.6
-export { answerQuestion, suggestQuestions } from "./answer.js";
+export { answerQuestion, relevantItems, suggestQuestions } from "./answer.js";
 export type {
   AnswerOptions,
   PodAnswer,

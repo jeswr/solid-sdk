@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 import { expect, type Page, test } from "@playwright/test";
 import { isLoaded } from "../../src/apps/agent/lib/client";
 import {
@@ -20,32 +21,38 @@ test("owner turn gets a canned daemon reply within two seconds and read state pe
   const daemon = daemonDouble(page);
   const composer = page.getByRole("textbox", { name: "Message your agent" });
   await composer.fill("Hello from the owner");
-  await page.getByRole("button", { name: "Send message", exact: true }).click();
-  await expect(page.getByText("Hello from the owner", { exact: true })).toBeVisible();
-  // Focus returns to the composer instead of dropping to the page.
+  // Shift+Enter starts a new line; Enter sends.
+  await composer.press("Shift+Enter");
+  await composer.pressSequentially("Second line");
+  await composer.press("Enter");
+  const log = page.getByRole("log");
+  await expect(log.getByText("Hello from the owner\nSecond line")).toBeVisible();
+  // The composer keeps the focus and is ready for the next message.
   await expect(composer).toBeFocused();
   await expect(composer).toHaveValue("");
-  await expect(page.getByRole("status", { name: "Agent is typing", exact: true })).toBeVisible();
+  await expect(
+    page.getByRole("status", { name: "Your agent is thinking", exact: true }),
+  ).toBeVisible();
   const start = Date.now();
   expect(await daemon.answerOwnerTurn("welcome")).toBe(true);
   await expect(
-    page.getByText("I have read your message. What would you like to do next?", { exact: true }),
+    log.getByText("I have read your message. What would you like to do next?", { exact: true }),
   ).toBeVisible({ timeout: 2000 });
   expect(Date.now() - start).toBeLessThan(2000);
-  await expect(page.getByRole("status", { name: "Agent is typing", exact: true })).toHaveCount(0);
+  await expect(
+    page.getByRole("status", { name: "Your agent is thinking", exact: true }),
+  ).toHaveCount(0);
   const turns = loadedRecords(await readTurns(daemon.client, "welcome"));
   expect(turns[0]?.role).toBe("agent");
   expect(turns[1]?.role).toBe("owner");
-  const welcome = page
-    .getByRole("complementary", { name: "Conversations" })
-    .getByRole("listitem")
-    .filter({ hasText: "Plan my week" });
-  await expect(welcome.getByRole("img", { name: "Unread conversation" })).toHaveCount(0);
   await agentScreenshot(page, info, "chat-replied");
   await page.reload();
   await expect(
-    page.getByText("I have read your message. What would you like to do next?", { exact: true }),
+    log.getByText("I have read your message. What would you like to do next?", { exact: true }),
   ).toBeVisible();
+  await showList(page);
+  const welcome = conversationRow(page, "Plan my week");
+  await expect(welcome).toBeVisible();
   await expect(welcome.getByRole("img", { name: "Unread conversation" })).toHaveCount(0);
 });
 test("inline proposal uses the signed P2 path and Change focuses the composer", async ({
@@ -60,7 +67,7 @@ test("inline proposal uses the signed P2 path and Change focuses the composer", 
   await expect(setup).toContainText("Set up approvals on this device");
   await setup.getByRole("button", { name: "Set up this device", exact: true }).click();
   await expect(
-    page.getByText("Approved — the agent will send within a minute", { exact: true }),
+    page.getByText("Approved. Your agent will send it within a minute.", { exact: true }),
   ).toBeVisible();
   const daemon = daemonDouble(page);
   const approvals = loadedRecords(
@@ -88,16 +95,21 @@ test("inline proposal uses the signed P2 path and Change focuses the composer", 
   await page.goto("/agent/approvals");
   const queued = page
     .getByRole("listitem")
-    .filter({ has: page.getByRole("link", { name: "Review Project catch-up", exact: true }) });
+    .filter({ has: page.getByRole("link", { name: /Dana/ }) });
   await expect(
-    queued.getByText("Approved — the agent will send within a minute", { exact: true }),
+    queued.getByText("Approved. Your agent will send it within a minute.", { exact: true }),
   ).toBeVisible();
   await page.goto("/agent/approvals/send-reply");
   await expect(
-    page.getByText("Approved — the agent will send within a minute", { exact: true }),
+    page.getByText("Approved. Your agent will send it within a minute.", { exact: true }),
   ).toBeVisible();
   await agentScreenshot(page, info, "chat-approved-queue");
 });
+/** The list is a side panel on a wide screen, and a screen of its own on a phone. */
+async function showList(page: Page) {
+  const back = page.getByRole("link", { name: "All conversations", exact: true });
+  if (await back.isVisible()) await back.click();
+}
 const conversationRow = (page: Page, title: string) =>
   page
     .getByRole("complementary", { name: "Conversations" })
@@ -106,7 +118,7 @@ const conversationRow = (page: Page, title: string) =>
 async function sendOwnerTurn(page: Page, text: string) {
   await page.getByRole("textbox", { name: "Message your agent" }).fill(text);
   await page.getByRole("button", { name: "Send message", exact: true }).click();
-  await expect(page.getByText(text, { exact: true })).toBeVisible();
+  await expect(page.getByRole("log").getByText(text, { exact: true })).toBeVisible();
 }
 test("an agent reply in another conversation shows the unread dot until it is opened", async ({
   page,
@@ -114,9 +126,13 @@ test("an agent reply in another conversation shows the unread dot until it is op
   await openAgent(page, "chat/c/preferences");
   const daemon = daemonDouble(page);
   await sendOwnerTurn(page, "Which afternoons are free?");
+  await showList(page);
   await conversationRow(page, "Plan my week").getByRole("link").click();
   await expect(page).toHaveURL(/\/agent\/chat\/c\/welcome$/);
-  const preferences = conversationRow(page, "Remember my meeting preference");
+  await expect(page.getByRole("log")).toBeVisible();
+  await showList(page);
+  // Named after its first message.
+  const preferences = conversationRow(page, "Remember: I prefer afternoon meetings");
   const dot = preferences.getByRole("img", { name: "Unread conversation" });
   await expect(dot).toHaveCount(0);
   expect(await daemon.answerOwnerTurn("preferences", { text: "Thursday afternoon is free." })).toBe(
@@ -129,10 +145,15 @@ test("an agent reply in another conversation shows the unread dot until it is op
   await agentScreenshot(page, info, "chat-unread");
   await preferences.getByRole("link").click();
   await expect(page).toHaveURL(/\/agent\/chat\/c\/preferences$/);
-  await expect(page.getByText("Thursday afternoon is free.", { exact: true })).toBeVisible();
-  await expect(dot).toHaveCount(0);
+  await expect(
+    page.getByRole("log").getByText("Thursday afternoon is free.", { exact: true }),
+  ).toBeVisible();
   await page.reload();
-  await expect(page.getByText("Thursday afternoon is free.", { exact: true })).toBeVisible();
+  await expect(
+    page.getByRole("log").getByText("Thursday afternoon is free.", { exact: true }),
+  ).toBeVisible();
+  await showList(page);
+  await expect(preferences).toBeVisible();
   await expect(dot).toHaveCount(0);
 });
 test("a daemon reply that refers to a proposal renders its ProposalCard", async ({
@@ -152,7 +173,7 @@ test("a daemon reply that refers to a proposal renders its ProposalCard", async 
   await expect(card.getByRole("heading", { name: "Send the agenda to Bob" })).toBeVisible();
   await expect(card.getByRole("status")).toHaveText("Awaiting your approval");
   await expect(card.getByRole("button", { name: "Approve", exact: true })).toBeEnabled();
-  await expect(card.getByRole("link", { name: "Review proposal details" })).toHaveAttribute(
+  await expect(card.getByRole("link", { name: /^Details/ })).toHaveAttribute(
     "href",
     "/agent/approvals/chat-agenda",
   );
@@ -166,10 +187,17 @@ test("slash commands and Stop use the same confirmed, verified Halt", async ({ p
   await openAgent(page, "chat/c/welcome");
   const composer = page.getByRole("textbox", { name: "Message your agent" });
   await composer.fill("/");
-  await page.getByRole("button", { name: "/remember", exact: true }).click();
+  await page.getByRole("option", { name: /^\/remember/ }).click();
   await expect(composer).toHaveValue("/remember ");
   await composer.fill("/");
-  await page.getByRole("button", { name: "/stop", exact: true }).click();
+  // The menu also works from the keyboard, without leaving the message field.
+  await expect(composer).toBeFocused();
+  await composer.press("ArrowUp");
+  await expect(page.getByRole("option", { name: /^\/stop/ })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  await composer.press("Enter");
   await page
     .getByRole("dialog")
     .getByRole("button", { name: "Set up this device", exact: true })
@@ -191,17 +219,59 @@ test("slash commands and Stop use the same confirmed, verified Halt", async ({ p
       ).some((c) => c.kind === "Halt" && c.verification === "verified"),
     )
     .toBe(true);
+  await expect(page.getByText("Your agent is stopped", { exact: true })).toBeVisible();
   await agentScreenshot(page, info, "chat-stopped");
 });
-test("new conversations and offline guidance work at every viewport", async ({ page }, info) => {
+test("a suggestion starts a conversation and keeps the composer ready", async ({ page }, info) => {
   await openAgent(page, "chat");
-  await page.getByRole("button", { name: "New conversation", exact: true }).click();
+  await page.getByRole("link", { name: "New conversation", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "What can I help with?" })).toBeVisible();
+  await agentScreenshot(page, info, "chat-new");
+  await page.getByRole("button", { name: "What needs my attention?", exact: true }).click();
   await expect(page).toHaveURL(/\/agent\/chat\/c\/[0-9a-f-]+$/);
-  await expect(page.getByText("Say hello to your agent", { exact: true })).toBeVisible();
+  await expect(page.getByRole("log").getByText("What needs my attention?")).toHaveCount(1);
+  await expect(page.getByRole("textbox", { name: "Message your agent" })).toBeFocused();
+});
+test("an agent that is away is said in the conversation, with how to start it", async ({
+  page,
+}, info) => {
+  await openAgent(page, "chat/c/welcome");
   const daemon = daemonDouble(page);
   await daemon.fetch(daemon.client.paths.heartbeat, { method: "DELETE" });
-  await expect(page.getByText(/Your agent hasn't checked in since/)).toBeVisible();
+  await expect(page.getByText("Your agent isn't set up yet", { exact: true })).toBeVisible();
+  await sendOwnerTurn(page, "Are you there?");
+  await expect(page.getByRole("status", { name: "Your agent is thinking" })).toHaveCount(0);
+  await expect(page.getByText(/Your messages are saved, and it will answer them/)).toBeVisible();
   await page.getByRole("button", { name: "How to start it", exact: true }).click();
   await expect(page.getByRole("dialog")).toContainText("awp run");
   await agentScreenshot(page, info, "chat-offline");
+});
+test("a link can write a message but never send it", async ({ page }) => {
+  await openAgent(page, "chat?q=What%20did%20I%20spend%3F");
+  const composer = page.getByRole("textbox", { name: "Message your agent" });
+  await expect(composer).toHaveValue("What did I spend?");
+  await expect(composer).toBeFocused();
+  await expect(page.getByRole("log")).toHaveCount(0);
+  await openAgent(page, "chat?about=message-1");
+  await expect(composer).toHaveValue("Please help me reply to message message-1. ");
+});
+test("a message that can't be saved is kept, and sent on a second try", async ({ page }) => {
+  await openAgent(page, "chat/c/welcome");
+  await page.evaluate(() => {
+    const pod = window.__suiteDemoPod as unknown as { fetch: typeof fetch };
+    const real = pod.fetch;
+    pod.fetch = async (input, init) => {
+      if (init?.method === "PUT" && String(input).includes("/conversations/")) {
+        pod.fetch = real;
+        return new Response(null, { status: 503 });
+      }
+      return real(input, init);
+    };
+  });
+  await page.getByRole("textbox", { name: "Message your agent" }).fill("Hold on to this");
+  await page.getByRole("button", { name: "Send message", exact: true }).click();
+  await expect(page.getByText("Not sent. Check your connection and try again.")).toBeVisible();
+  await page.getByRole("button", { name: "Try again", exact: true }).click();
+  await expect(page.getByText("Not sent. Check your connection and try again.")).toHaveCount(0);
+  await expect(page.getByRole("log").getByText("Hold on to this")).toHaveCount(1);
 });
