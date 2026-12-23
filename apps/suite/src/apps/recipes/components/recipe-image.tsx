@@ -2,6 +2,7 @@
 "use client";
 import { createGuardedFetch } from "@jeswr/guarded-fetch";
 import { Button } from "@jeswr/suite-ui";
+import { rasterBlobUrl } from "@jeswr/suite-ui/blob-url";
 import { ChefHat } from "lucide-react";
 import { useEffect, useState } from "react";
 
@@ -36,7 +37,7 @@ export function RecipeImage({ url }: { url: string | undefined }) {
         }
         const image = await result.blob();
         if (controller.signal.aborted) return;
-        objectUrl = URL.createObjectURL(image);
+        objectUrl = rasterBlobUrl(image);
         setSrc(objectUrl);
       } catch {
         if (!controller.signal.aborted) setFailed(true);

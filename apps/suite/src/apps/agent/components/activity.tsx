@@ -559,10 +559,11 @@ export function ActivityScreen({ seq }: { seq?: string }) {
     setCheck({ rows: query.status === "ready" ? query.data : undefined, result });
   };
   const exportRange = () => {
-    const blob = new Blob([JSON.stringify(auditJsonLd(entries, client.paths.audit), null, 2)], {
-      type: "application/ld+json",
-    });
-    const url = URL.createObjectURL(blob);
+    const url = URL.createObjectURL(
+      new Blob([JSON.stringify(auditJsonLd(entries, client.paths.audit), null, 2)], {
+        type: "application/ld+json",
+      }),
+    );
     const a = document.createElement("a");
     a.href = url;
     a.download = "agent-audit.jsonld";

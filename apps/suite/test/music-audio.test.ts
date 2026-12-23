@@ -286,3 +286,14 @@ it("handles missing and partial MediaSession implementations and publishes play/
   cleanup();
   Reflect.deleteProperty(navigator, "mediaSession");
 });
+it("says a file that was not served as audio cannot be played, and publishes no URL for it", async () => {
+  const { pod, engine, status } = await fixture();
+  await pod.fetch(`${root}music/files/page.mp3`, {
+    method: "PUT",
+    headers: { "Content-Type": "text/html" },
+    body: "<p>Page</p>",
+  });
+  await engine.load(`${root}music/files/page.mp3`);
+  expect(status().error).toBe("This isn't an audio file. Try another file.");
+  expect(URL.createObjectURL).not.toHaveBeenCalled();
+});

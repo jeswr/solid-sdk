@@ -16,6 +16,7 @@ import {
   TagInput,
   toast,
 } from "@jeswr/suite-ui";
+import { downloadBlobUrl } from "@jeswr/suite-ui/blob-url";
 import {
   ChevronLeft,
   ChevronRight,
@@ -360,7 +361,7 @@ export function LightboxScreen() {
       const fetch = createPodScopedFetch(state.session.storageUrl, { fetch: state.session.fetch });
       const response = await fetch(photo.contentUrl);
       if (!response.ok) throw new Error("Download failed");
-      const url = URL.createObjectURL(await response.blob());
+      const url = downloadBlobUrl(await response.blob());
       const link = document.createElement("a");
       link.href = url;
       link.download = photo.name;

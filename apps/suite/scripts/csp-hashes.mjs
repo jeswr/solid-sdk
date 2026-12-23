@@ -7,9 +7,9 @@ import { filesUnder } from "./route-manifest.mjs";
 const origins = ["https://localhost", "capacitor://localhost"];
 const staticSources = origins.map((origin) => `${origin}/_next/static/`).join(" ");
 const unsafeScriptKeywords = new Set(["'unsafe-eval'", "'unsafe-inline'", "'unsafe-hashes'"]);
-const hash = (body) => `'sha256-${createHash("sha256").update(body).digest("base64")}'`;
+export const hash = (body) => `'sha256-${createHash("sha256").update(body).digest("base64")}'`;
 
-function inlineBodies(html, tag) {
+export function inlineBodies(html, tag) {
   // Consume quoted values as a whole, including any '>' or apparent attributes inside them.
   const attributes = `((?:[^"'<>]|"[^"]*"|'[^']*')*)`;
   return [...html.matchAll(new RegExp(`<${tag}\\b${attributes}>([\\s\\S]*?)<\\/${tag}\\s*>`, "gi"))]
@@ -22,18 +22,24 @@ function inlineBodies(html, tag) {
     .map((match) => match[2]);
 }
 
+/**
+ * The attribute parser must account for every script start tag; anything it cannot parse
+ * would otherwise go unhashed and unchecked.
+ */
+export function assertParseableScripts(html) {
+  const starts = html.match(/<script\b/gi)?.length ?? 0;
+  const closed =
+    html.match(/<script\b((?:[^"'<>]|"[^"]*"|'[^']*')*)>[\s\S]*?<\/script\s*>/gi)?.length ?? 0;
+  if (starts !== closed) throw new Error("Unparseable script element");
+}
+
 export function assertCspHashes(html) {
   const policy = /<meta http-equiv="Content-Security-Policy" content="([^"]*)"\s*\/?\s*>/i.exec(
     html,
   )?.[1];
   if (!policy) throw new Error("Missing Content-Security-Policy meta");
   const scripts = /(?:^|;)\s*script-src\s+([^;]+)/i.exec(policy)?.[1]?.split(/\s+/) ?? [];
-  // The attribute parser must account for every script start tag; anything it cannot parse
-  // would otherwise go unhashed and unchecked.
-  const starts = html.match(/<script\b/gi)?.length ?? 0;
-  const closed =
-    html.match(/<script\b((?:[^"'<>]|"[^"]*"|'[^']*')*)>[\s\S]*?<\/script\s*>/gi)?.length ?? 0;
-  if (starts !== closed) throw new Error("Unparseable script element");
+  assertParseableScripts(html);
   // Hashes lock inline script; these keywords would reopen eval or inline script whatever
   // the hashes say. CSP names and keywords are case-insensitive, and every occurrence of a
   // script directive is checked (fail closed, though browsers honour only the first), as is

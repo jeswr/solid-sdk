@@ -1,6 +1,8 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+
 import { createPodScopedFetch } from "@jeswr/guarded-fetch";
+import { BlobTypeError, mediaBlobUrl } from "@jeswr/suite-ui/blob-url";
 
 export interface AudioStatus {
   elapsed: number;
@@ -141,16 +143,19 @@ export function createAudioEngine(
         if (!response.ok) throw new Error("Audio unavailable");
         const blob = await response.blob();
         if (request !== generation) return;
-        objectUrl = URL.createObjectURL(blob);
+        objectUrl = mediaBlobUrl(blob);
         audio.src = objectUrl;
         loading = false;
         publish();
         if (wanted) await play();
-      } catch {
+      } catch (cause) {
         if (request !== generation) return;
         loading = false;
         wanted = false;
-        error = "Couldn't load this file from your pod. Check your connection and retry.";
+        error =
+          cause instanceof BlobTypeError
+            ? "This isn't an audio file. Try another file."
+            : "Couldn't load this file from your pod. Check your connection and retry.";
         publish();
       }
     },

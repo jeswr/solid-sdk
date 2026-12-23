@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex
 // AUTHORED-BY Claude Opus 5.5
+import { downloadBlobUrl } from "@jeswr/suite-ui/blob-url";
 import { generateHTML, type JSONContent } from "@tiptap/react";
 import { Packer } from "docx";
 import type { PodSession } from "@/lib/session/pod-session";
@@ -49,7 +50,7 @@ export async function downloadDocument(
             type: "text/html;charset=utf-8",
           })
         : await Packer.toBlob(await toDocx(json, (src) => readExportImage(session, src, resource)));
-  const url = URL.createObjectURL(blob);
+  const url = downloadBlobUrl(blob);
   const link = document.createElement("a");
   link.href = url;
   link.download = name;

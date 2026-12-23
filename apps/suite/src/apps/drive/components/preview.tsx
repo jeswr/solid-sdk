@@ -5,6 +5,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 "use client";
 
+import { imageBlobUrl, mediaBlobUrl, pdfBlobUrl } from "@jeswr/suite-ui/blob-url";
 /**
  * File preview (04-drive §2.7, §4.6): the full-screen preview dialog over a
  * listing (←/→ step through the folder's files) and the same viewer as a page
@@ -202,18 +203,22 @@ function useLoadedFile(
           contentType: (blob.type || type)?.split(";")[0]?.trim().toLowerCase(),
         } as const;
       }
-      let media = blob;
+      let url: string;
       if (kind === "pdf") {
         if ((await blob.slice(0, 5).text()) !== "%PDF-") return { status: "error" } as const;
-        // The listing and GET may disagree. Never embed an HTML blob on our origin.
-        media = new Blob([blob], { type: "application/pdf" });
-      } else if (kind === "image" && !blob.type.startsWith("image/")) {
-        return { status: "error" } as const;
+        url = pdfBlobUrl(blob);
+      } else {
+        // The listing and GET may disagree; a file of another type rejects here and shows
+        // "Can't preview this file".
+        url = kind === "image" ? await imageBlobUrl(blob) : mediaBlobUrl(blob);
       }
-      // An abandoned read must not create a URL after its cleanup has run.
-      if (!live) return { status: "loading" } as const;
-      objectUrl = URL.createObjectURL(media);
-      return { status: "blob", url: objectUrl } as const;
+      // An abandoned read must not keep a URL after its cleanup has run.
+      if (!live) {
+        URL.revokeObjectURL(url);
+        return { status: "loading" } as const;
+      }
+      objectUrl = url;
+      return { status: "blob", url } as const;
     };
     run().then(
       (loaded) => {

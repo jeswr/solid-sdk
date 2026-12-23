@@ -161,6 +161,10 @@ describe('private thumbnails', () => {
       'a non-image body',
       () => new Response('<html>', { headers: { 'content-type': 'text/html' } }),
     ],
+    [
+      'an image format that can hold a document',
+      () => new Response('<svg/>', { headers: { 'content-type': 'image/svg+xml' } }),
+    ],
     ['a body with no content type', () => new Response(new Uint8Array(4))],
     [
       'a declared length over the cap',

@@ -27,6 +27,7 @@ import {
   Textarea,
   toast,
 } from "@jeswr/suite-ui";
+import { downloadBlobUrl } from "@jeswr/suite-ui/blob-url";
 import {
   Archive,
   ArchiveRestore,
@@ -336,7 +337,7 @@ function Library() {
         await saveNatively(blob, "bookmarks.html", "text/html");
         return;
       }
-      const url = URL.createObjectURL(blob);
+      const url = downloadBlobUrl(blob);
       const anchor = document.createElement("a");
       anchor.href = url;
       anchor.download = "bookmarks.html";
