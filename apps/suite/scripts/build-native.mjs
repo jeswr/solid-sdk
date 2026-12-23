@@ -28,6 +28,7 @@ const info = nativeSettings(process.env);
 const adaptations = [
   "api/ route handlers excluded; feedback uses the deployed suite or a local download",
   "public/media excluded; the welcome videos are watched on the web suite",
+  "public/samples folders excluded; only the web demo pod reads those photos, songs and files",
   "dev/ routes excluded from the native build graph",
   ".well-known/ route handlers excluded (the Client ID Document is served by the deployed suite)",
   "native / entry redirects to /drive/my (the web / chooses by session)",
@@ -77,6 +78,7 @@ await writeFile(
   `// AUTHORED-BY Claude Opus 5.6
 export const DEMO_ROOT = "https://demo.invalid/";
 export const DEMO_WEBID = "https://demo.invalid/profile/card#me";
+export const DEMO_PLAIN_KEY = "suite.demo.plain";
 export function isDemoAddress(_value: string): boolean {
   return false;
 }
@@ -90,6 +92,28 @@ await writeFile(
   `// AUTHORED-BY Claude Opus 5.6
 export async function demoSearchSeed(): Promise<never[]> {
   return [];
+}
+`,
+);
+// Samples name their assets with this; without a demo pod nothing ever stores or reads one.
+await writeFile(
+  join(stage, "src/lib/demo-pod/assets.ts"),
+  `// AUTHORED-BY Claude Opus 5.6
+export interface DemoAsset {
+  readonly path: string;
+  readonly size: number;
+}
+export function assetMarker(_asset: DemoAsset): Uint8Array<ArrayBuffer> {
+  throw new Error("The native app has no demo pod");
+}
+export function assetOf(_body: Uint8Array): DemoAsset | undefined {
+  return undefined;
+}
+export function storedSize(body: Uint8Array): number {
+  return body.byteLength;
+}
+export function assetStream(_asset: DemoAsset): ReadableStream<Uint8Array> {
+  throw new Error("The native app has no demo pod");
 }
 `,
 );
@@ -173,7 +197,8 @@ await cp(
   join(stage, "src/lib/session/pod-session.tsx"),
 );
 if (browserTest) {
-  await cp(join(root, "src/lib/demo-pod/pod.ts"), join(stage, "src/lib/demo-pod/pod.ts"));
+  for (const name of ["assets.ts", "pod.ts"])
+    await cp(join(root, "src/lib/demo-pod", name), join(stage, "src/lib/demo-pod", name));
   await cp(
     join(root, "test/native-browser/session.tsx"),
     join(stage, "src/lib/session/pod-session.tsx"),
@@ -204,8 +229,14 @@ await writeFile(
 );
 await cp(join(root, "public"), join(stage, "public"), {
   recursive: true,
-  // Welcome videos stay on the web suite: they would push the bundle past its size budget.
-  filter: (path) => path !== join(root, "public/fixtures") && path !== join(root, "public/media"),
+  // Welcome videos and the demo pod's files stay on the web suite: they would push the bundle
+  // past its size budget, and the native app has no demo pod to read them. Mail's sample
+  // mailbox, the one file beside those folders, can be added to any account.
+  filter: (path) => {
+    const samples = join(root, "public/samples");
+    if (path.startsWith(samples + sep)) return path === join(samples, "sample-mailbox.mbox");
+    return path !== join(root, "public/fixtures") && path !== join(root, "public/media");
+  },
 });
 for (const path of await filesUnder(join(stage, "src/app"))) {
   if (!path.endsWith("/page.tsx")) continue;

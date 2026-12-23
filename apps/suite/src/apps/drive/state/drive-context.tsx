@@ -29,6 +29,7 @@ import {
   discoverProfileRegistrations,
   ensureTypeRegistrations,
 } from "../../docs/lib/model/type-index";
+import { demoStars } from "../demo/stars";
 import { BootstrapIdentityError, driveBootstrapFetch } from "../lib/client/bootstrap";
 import {
   createSolidDriveClient,
@@ -174,6 +175,16 @@ export function DriveProvider({
   const [rootAttempt, setRootAttempt] = useState(0);
   const retryRoot = useCallback(() => setRootAttempt((attempt) => attempt + 1), []);
   const [prefs, updatePrefs] = useDrivePreferences(session.webId);
+  useEffect(() => {
+    let live = true;
+    void demoStars(session).then((stars) => {
+      if (live && stars)
+        updatePrefs((current) => ({ ...current, starred: [...current.starred, ...stars] }));
+    });
+    return () => {
+      live = false;
+    };
+  }, [session, updatePrefs]);
   const listeners = useRef(new Map<string, Set<() => void>>());
   const subtreeListeners = useRef(new Map<string, Set<() => void>>());
   const changes = useMemo<DriveContextValue["changes"]>(
