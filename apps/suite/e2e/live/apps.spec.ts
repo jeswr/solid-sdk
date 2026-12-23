@@ -146,7 +146,7 @@ test("Photos keeps an uploaded photo", async ({ page }) => {
 
 test("Calendar keeps an event", async ({ page }) => {
   await page.goto("/calendar/month?d=2027-01-01");
-  await page.getByRole("link", { name: "New event", exact: true }).click();
+  await main(page).getByRole("link", { name: "New event", exact: true }).click();
   const popover = page.getByRole("dialog");
   await popover.getByLabel("Title", { exact: true }).fill("Plant sale");
   await popover.getByRole("button", { name: "Create calendar", exact: true }).click();
@@ -247,7 +247,7 @@ test("Recipes keeps an imported recipe", async ({ page }) => {
   await page.goto("/recipes");
   await button(page, "Import").click();
   const dialog = page.getByRole("dialog");
-  await dialog.getByLabel("Page source or JSON-LD").fill(
+  await dialog.getByLabel("Or paste the recipe").fill(
     JSON.stringify({
       "@context": "https://schema.org",
       "@type": "Recipe",
@@ -263,29 +263,61 @@ test("Recipes keeps an imported recipe", async ({ page }) => {
   await expect(main(page).getByText("Leek soup").first()).toBeVisible();
 });
 
-test("Trips keeps a trip", async ({ page }) => {
+test("Trips keeps a trip and its booking, and Undo brings a deleted one back", async ({ page }) => {
   await page.goto("/trips");
   await button(page, "New trip").click();
   await page.getByLabel("Trip name", { exact: true }).fill("Garden show");
-  await page.getByLabel("Start date", { exact: true }).fill("2027-05-25");
-  await page.getByLabel("End date", { exact: true }).fill("2027-05-28");
-  await page.getByRole("button", { name: "Save trip", exact: true }).click();
-  await expect(main(page).getByText("Garden show").first()).toBeVisible();
-  await reload(page, "/trips");
+  await page.getByLabel("First day", { exact: true }).fill("2027-05-25");
+  await page.getByLabel("Last day", { exact: true }).fill("2027-05-28");
+  await page.getByRole("button", { name: "Create trip", exact: true }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Garden show" })).toBeVisible();
+  await button(page, "Add bookings").click();
+  await page.getByRole("menuitem", { name: "Enter the details", exact: true }).click();
+  await page.getByLabel("Flight number", { exact: true }).fill("EX 9");
+  await page.getByLabel("From", { exact: true }).fill("Lisbon");
+  await page.getByLabel("To", { exact: true }).fill("Funchal");
+  await page.getByLabel("Departs: time", { exact: true }).fill("18:05");
+  await page.getByRole("button", { name: "Add booking", exact: true }).click();
+  const flight = page.getByRole("article", { name: "Flight to Funchal", exact: true });
+  await expect(flight).toBeVisible();
+  await reload(page);
+  await expect(flight).toBeVisible();
+  await button(page, "Actions for Flight to Funchal").click();
+  await page.getByRole("menuitem", { name: "Delete", exact: true }).click();
+  await expect(flight).toHaveCount(0);
+  await settled(page);
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(flight).toBeVisible();
+  await reload(page);
+  await expect(flight).toBeVisible();
+  await page.goto("/trips");
   await expect(main(page).getByText("Garden show").first()).toBeVisible();
 });
 
-test("Events keeps an invitation", async ({ page }) => {
+test("Events publishes an event that a visitor with the link can answer", async ({
+  page,
+  browser,
+}) => {
   await page.goto("/events");
   await button(page, "New event").click();
   const dialog = page.getByRole("dialog");
-  await dialog.getByLabel("Event name", { exact: true }).fill("Apple day");
-  await dialog.getByLabel("Starts", { exact: true }).fill("2027-10-10T11:00");
+  await dialog.getByLabel("Name", { exact: true }).fill("Apple day");
+  await dialog.getByLabel("Start date", { exact: true }).fill("2027-10-10");
+  await dialog.getByLabel("Start time", { exact: true }).fill("11:00");
   await dialog.getByRole("radio", { name: /Anyone with the link/ }).check();
-  await dialog.getByRole("button", { name: "Save invitation", exact: true }).click();
-  await expect(main(page).getByText("Apple day").first()).toBeVisible();
-  await reload(page, "/events");
-  await expect(main(page).getByText("Apple day").first()).toBeVisible();
+  await dialog.getByRole("button", { name: "Publish", exact: true }).click();
+  await button(page, "Copy invite link").click();
+  const link = await page.evaluate(() => navigator.clipboard.readText());
+  const visitor = await browser.newContext({ ignoreHTTPSErrors: true });
+  const visit = await visitor.newPage();
+  await visit.goto(link);
+  await expect(visit.getByRole("heading", { name: "Apple day" })).toBeVisible();
+  await visit.getByLabel("Your name", { exact: true }).fill("Tavi Moss");
+  await visit.getByRole("button", { name: "Send reply", exact: true }).click();
+  await expect(visit.getByRole("heading", { name: "You replied: Going" })).toBeVisible();
+  await reload(page);
+  await expect(page.getByRole("region", { name: "Replies" })).toContainText("Tavi Moss");
+  await visitor.close();
 });
 
 test("Media keeps an item on a shelf", async ({ page }) => {
@@ -366,10 +398,28 @@ test("Publish makes a site that anyone can read", async ({ page, browser }) => {
   await visitor.close();
 });
 
-test("Places keeps an imported visit", async ({ page }) => {
-  await page.goto("/places");
-  await button(page, /^Import/).click();
-  await page.getByLabel("Google Timeline JSON file").setInputFiles({
+test("Places keeps a place, brings a deleted one back, and keeps an imported visit", async ({
+  page,
+}) => {
+  await page.goto("/places?view=places");
+  await button(page, "New place").click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Name", { exact: true }).fill("The orchard");
+  await dialog.getByLabel("Or paste coordinates or a map link").fill("51.5, -0.1");
+  await dialog.getByRole("button", { name: "Save place", exact: true }).click();
+  const row = main(page).getByRole("button", { name: "The orchard", exact: true });
+  const details = page.getByRole("region", { name: "Place details" });
+  await expect(row.or(details).first()).toBeVisible();
+  await reload(page, "/places?view=places");
+  await row.click();
+  await details.getByRole("button", { name: "Delete place" }).click();
+  await expect(row).toHaveCount(0);
+  await settled(page);
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(row).toBeVisible();
+  await settled(page);
+  await page.goto("/places?view=import");
+  await page.getByLabel("File to import").setInputFiles({
     name: "Timeline.json",
     mimeType: "application/json",
     buffer: Buffer.from(
@@ -380,9 +430,10 @@ test("Places keeps an imported visit", async ({ page }) => {
             endTime: "2026-12-01T10:00:00.000+00:00",
             visit: {
               topCandidate: {
-                placeId: "orchard",
+                placeId: "heath",
+                placeName: "The heath",
                 semanticType: "UNKNOWN",
-                placeLocation: { latLng: "51.5000°, -0.1000°" },
+                placeLocation: { latLng: "51.6000°, -0.2000°" },
               },
             },
           },
@@ -390,10 +441,11 @@ test("Places keeps an imported visit", async ({ page }) => {
       }),
     ),
   });
-  await page.getByRole("button", { name: "Import into my private pod", exact: true }).click();
-  await expect(page.getByRole("button", { name: "Imported", exact: true })).toBeVisible();
-  await reload(page, "/places");
-  await expect(page.getByText("1 visits", { exact: false }).first()).toBeVisible();
+  await page.getByRole("button", { name: "Import", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Imported" })).toBeVisible();
+  await reload(page, "/places?view=places");
+  await expect(row).toBeVisible();
+  await expect(main(page).getByRole("button", { name: "The heath", exact: true })).toBeVisible();
 });
 
 test("Music keeps a playlist", async ({ page }) => {
