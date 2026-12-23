@@ -38,8 +38,8 @@ function UncheckedNotice() {
         <p>
           {online &&
             `We couldn't reach your sign-in provider${active ? ` for ${active.name}` : ""}. `}
-          You can still see what is saved on this device. Changes you make are sent once your
-          sign-in is checked.
+          You can still see what is saved on this device. Some changes can't be made until your
+          sign-in is checked. Those saved here are sent then.
         </p>
         {error && <p role="alert">{error}</p>}
         <div className={styles.actions}>

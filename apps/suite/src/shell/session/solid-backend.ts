@@ -687,7 +687,9 @@ export class SolidBackend implements SessionBackend {
     const id = accountId(webId);
     const live = this.#live.get(id);
     if (live) this.#ended.set(webId, live.identity.grantId);
-    if (!this.#live.delete(id)) return;
+    // A refused grant also ends an account that was listed but never live, without waiting for
+    // the rest of the round it was checked in.
+    if (!this.#live.delete(id) && !this.#dead.has(webId)) return;
     for (const listener of [...this.#listeners]) {
       try {
         listener(id);
@@ -1053,9 +1055,12 @@ export class SolidBackend implements SessionBackend {
    */
   async signOut(account: SuiteAccount): Promise<SignOutNotice | undefined> {
     if (account.kind !== "solid" || account.id !== accountId(account.webId)) return undefined;
+    // A check read its grant and only its provider did not answer: nothing is left to unlock.
+    const checked = this.#remembered?.has(account.webId) === true && this.unverified(account);
     // Fence pending work first, so nothing can bring the removed account back.
     this.#epochs.set(account.webId, this.#epoch(account.webId) + 1);
     this.#live.delete(account.id);
+    this.#dead.add(account.webId);
     this.#attempt?.abort();
     const manager =
       this.#manager ??
@@ -1089,22 +1094,26 @@ export class SolidBackend implements SessionBackend {
     // a refused unlock ends here: the grant stays stored, still gated, instead of being dropped
     // while the issuer keeps it alive.
     if (!(await this.#unlockToSignOut(account.webId))) return lockedSignOut;
-    // Not live here (another tab signed it in, or this tab's restore failed): restore it so its
-    // credentials can be revoked and purged, then remove it. pod-auth's single-account restore
-    // leaves every other core alone (sst-cf30); a manager without it restores them all once.
+    // Not live here (another tab signed it in, or its check got no answer): `forget` drops its
+    // pointer, then revokes and purges its scope, without asking its provider for a session first.
+    // Only two cases still restore it, within a limit: a native grant that no check has read, so
+    // that a refused unlock keeps it (sst-htgg), and a manager without `forget`. pod-auth's
+    // single-account restore leaves every other core alone (sst-cf30).
     if (!(await remove())) {
-      const before = this.#failures(webId);
-      const restore = manager.restore?.bind(manager);
-      if (restore) await restore(webId).catch(() => null);
-      else await manager.restoreAll().catch(() => []);
-      // That restore asked to unlock this grant and was refused: keep it, as above. Counting
-      // refusals as well catches one whose record a concurrent read already cleared.
-      if (this.#locked.has(webId) || this.#failures(webId).refused > before.refused)
-        return lockedSignOut;
-      if (!(await remove()) && manager.forget) {
-        // Still not restorable (offline, a dead grant): forget revokes and purges the remembered
-        // scope without a live session, then drops its pointer, so a later start cannot bring
-        // the signed-out account back. Without `forget` the pointer keeps its record.
+      let removed = false;
+      if (!manager.forget || (this.#native && !checked)) {
+        const before = this.#failures(webId);
+        const limit = { timeoutMs: RESTORE_TIMEOUT_MS };
+        if (manager.restore) await manager.restore(webId, limit).catch(() => null);
+        else await manager.restoreAll(limit).catch(() => []);
+        // That restore asked to unlock this grant and was refused: keep it, as above. Counting
+        // refusals as well catches one whose record a concurrent read already cleared.
+        if (this.#locked.has(webId) || this.#failures(webId).refused > before.refused)
+          return lockedSignOut;
+        removed = await remove();
+      }
+      if (!removed && manager.forget) {
+        const before = this.#failures(webId);
         const forget = manager.forget.bind(manager);
         try {
           await forget(webId);
@@ -1167,6 +1176,21 @@ export class SolidBackend implements SessionBackend {
     // Another tab may already have removed or replaced the grant: that one is not ours to end.
     if (!this.#holds(live.identity)) return;
     this.#removeDiscarded(live.identity);
+  }
+
+  /**
+   * Another tab signed this account out: end it here at once. Only the session this tab holds is
+   * removed, never a newer sign-in of the same WebID.
+   */
+  signedOutElsewhere(account: SuiteAccount): void {
+    const { id, webId } = account;
+    this.#epochs.set(webId, this.#epoch(webId) + 1);
+    this.#dead.add(webId);
+    const live = this.#live.get(id);
+    if (!live) return;
+    this.#live.delete(id);
+    this.#ended.set(webId, live.identity.grantId);
+    void this.#manager?.remove(webId).catch(() => undefined);
   }
 
   /** The exact live account and grant this handle was made for, or nothing. */

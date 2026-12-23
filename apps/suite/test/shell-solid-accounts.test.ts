@@ -2,7 +2,7 @@
 // AUTHORED-BY Claude Fable 5.2
 // AUTHORED-BY Claude Opus 5.6
 import { createPodAuth, type PodAuth } from "@jeswr/pod-auth";
-import { createAccountManager } from "@jeswr/pod-auth/accounts";
+import { type AccountManager, createAccountManager } from "@jeswr/pod-auth/accounts";
 import { createMemoryStore, createMockOp } from "@jeswr/pod-auth/testing";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -939,5 +939,97 @@ describe("a session that cannot be checked at start-up", () => {
     expect((await shell.restoreAll(undefined, { again: true })).map(({ id }) => id)).toEqual([
       bob.id,
     ]);
+  });
+
+  /** One tab of this browser profile, which can close with its work unfinished. */
+  function tab(f: ReturnType<typeof fixture>) {
+    let manager: AccountManager | undefined;
+    const shell = f.backend({
+      createManager: (options) => {
+        manager = createAccountManager({
+          ...options,
+          clientId: f.ops.alice.clientId,
+          redirectUri: f.ops.alice.redirectUri,
+          storage: f.storage,
+        });
+        return manager;
+      },
+    });
+    return { shell, close: () => manager?.dispose() };
+  }
+  const ids = (accounts: SuiteAccount[]) => accounts.map(({ id }) => id);
+  /** Resolves only if `work` needs no answer from a provider that never gives one. */
+  const promptly = <T>(work: Promise<T>) =>
+    Promise.race([
+      work,
+      new Promise<never>((_resolve, reject) => {
+        setTimeout(() => reject(new Error("still waiting")), 5_000);
+      }),
+    ]);
+
+  it("signs an unchecked account out for good while its provider is silent", async () => {
+    const { f, alice, bob, network } = await reloaded();
+    network.alice = "silent";
+    const first = tab(f);
+    const heard = vi.fn();
+    void first.shell.restoreAll(heard).catch(() => {});
+    await vi.waitFor(() => expect(heard).toHaveBeenCalledOnce());
+    expect(first.shell.unverified(alice)).toBe(true);
+    await promptly(first.shell.signOut(alice));
+    expect(first.shell.unverified(alice)).toBe(false);
+    first.close();
+    network.alice = "up";
+    expect(ids(await tab(f).shell.restoreAll())).toEqual([bob.id]);
+    expect(f.ops.alice.stats.revocations).toBeGreaterThan(0);
+  });
+
+  it("signs one account out for good while another account's check hangs", async () => {
+    const { f, alice, bob, network } = await reloaded();
+    network.alice = "silent";
+    const first = tab(f);
+    const heard = vi.fn();
+    void first.shell.restoreAll(heard).catch(() => {});
+    await vi.waitFor(() => expect(heard).toHaveBeenCalledOnce());
+    await promptly(first.shell.signOut(bob));
+    first.close();
+    network.alice = "up";
+    expect(ids(await tab(f).shell.restoreAll())).toEqual([alice.id]);
+  });
+
+  it("reports a refused grant at once, not when the slowest provider has answered", async () => {
+    const { f, bob, network, shell } = await reloaded();
+    network.alice = "silent";
+    f.ops.bob.failRefresh("invalid_grant");
+    const ended = vi.fn();
+    shell.onExpired(ended);
+    let settled = false;
+    void shell.restoreAll().finally(() => {
+      settled = true;
+    });
+    await vi.waitFor(() => expect(ended).toHaveBeenCalledExactlyOnceWith(bob.id));
+    expect(settled).toBe(false);
+  });
+
+  it("lets go of an account that another tab signed out, never of a newer sign-in", async () => {
+    const { f, alice, bob, network } = await reloaded();
+    network.alice = "down";
+    const first = tab(f);
+    const second = tab(f);
+    await first.shell.restoreAll();
+    await second.shell.restoreAll();
+    await first.shell.signOut(alice);
+    second.shell.signedOutElsewhere(alice);
+    expect(second.shell.unverified(alice)).toBe(false);
+
+    // Bob is live in the second tab, and signs in anew in the first before that tab hears of it.
+    const held = second.shell.fetchFor(bob);
+    await first.shell.signOut(bob);
+    network.alice = "up";
+    await f.signIn(first.shell, "bob");
+    second.shell.signedOutElsewhere(bob);
+    await expect(held(`${f.roots.bob}x`)).rejects.toThrow("Sign in to continue");
+    expect(await second.shell.restoreAll(undefined, { again: true })).toEqual([]);
+    expect((await first.shell.fetchFor(bob)(`${f.roots.bob}x`)).status).toBe(200);
+    expect(ids(await tab(f).shell.restoreAll())).toEqual([bob.id]);
   });
 });

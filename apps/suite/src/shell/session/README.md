@@ -58,11 +58,10 @@ Lifecycle:
   effort, as before. A pointer pod-auth cannot restore (offline, say) keeps its record until a
   start that restores it; the list is capped at 32.
 - `signOut(account)` removes that account's scope (revocation, credentials, key) only. An
-  account that is not live here (another tab signed it in, or it did not restore) is restored
-  alone with `restore(webId)` and removed; one that still cannot restore is ended with
-  `forget(webId)`, which revokes and purges its remembered scope and drops its pointer
-  (sst-cf30). A manager without these falls back to `restoreAll()` and `remove`, and a pointer
-  it cannot restore keeps its record.
+  account that is not live here (another tab signed it in, or it did not restore) is ended with
+  `forget(webId)`, which drops its pointer, then revokes and purges its remembered scope
+  (sst-cf30). A manager without it falls back to `restore(webId)` or `restoreAll()` and `remove`,
+  and a pointer it cannot restore keeps its record.
 - Expiry is per account: `onExpired(accountId)` reports the account whose grant pod-auth
   dropped, or whose own storage answered its credentials with 401. The reauthentication dialog
   signs in again with that account's WebID, never a provider hint, so it cannot land in a
@@ -96,10 +95,13 @@ The app pod session (`lib/session/shell-pod-session.tsx`) sends through
 A remembered session that could not be checked (no connection, or a provider that does not
 answer) is neither live nor ended. For such an account:
 
-- `status` is `ready`, so apps show saved copies and queue changes, and the context's
+- `status` is `ready`, so apps show saved copies and keep the changes that they can queue without a
+  checked sign-in (after an offline start, Drive's text edits are not among them), and the context's
   `unverified` is present. `SessionGuard` shows a notice with Try again and Sign in again, never
   the "session ended" dialog.
-- Nothing is sent. `fetch`, `fetchFor` handles and `grantResource` reject with a `TypeError`
+- Nothing is sent with your sign-in, or by an app's own requests. The connection monitor still
+  sends a `HEAD` without credentials to the account's storage while the pod is unreachable, and
+  reads of public pages stay possible. `fetch`, `fetchFor` handles and `grantResource` reject with a `TypeError`
   caused by fetch's own "Failed to fetch", which apps already treat as a lost connection.
   `isSignedInAccount` stays false. A handle made meanwhile binds once, to the first verified
   session of that account.
@@ -108,6 +110,28 @@ answer) is neither live nor ended. For such an account:
   same, so typing is not lost, and `online` and `focus` are dispatched so that apps send and
   reload. If the provider refuses the grant, the status becomes `expired`.
 - A sign-out while a check is under way stands: a late answer never brings the account back.
+- A grant that the provider refuses ends its account at once, not when the slowest provider in the
+  round has answered.
+
+## Sign-out is recorded first
+
+Signing out writes the Solid account to `suite.auth.signed-out.v1` in `localStorage` before it waits
+for anything (`signed-out.ts`). The record is removed when the backend has finished, or when that
+account signs in again.
+
+- Every other tab hears of it through the `storage` event and removes the account at once, checked or
+  not, with its saved copies. Its backend's `signedOutElsewhere` lets go of the session that tab holds and
+  never touches a newer sign-in.
+- If the tab closes first, or the backend fails, the next start does not list the account and
+  finishes the sign-out.
+- Cleanup that needs the live session gets 10 seconds; the sign-out then goes on without it.
+- pod-auth keeps its own record too: its pointer is dropped before anything is revoked, and none of
+  its cross-tab locks is held during a request, so one silent provider delays no other sign-out.
+- An account that is not live is ended with `forget`, which asks its provider for nothing first. In the
+  native app a grant that no check has read yet is restored first, for up to 30 s, so that a
+  refused unlock can keep it.
+
+Where `localStorage` is blocked, other tabs learn of a sign-out on their next request or check.
 
 `SessionBackend.unverified(account)` tells the two cases apart. For Solid accounts it is false
 after pod-auth's `expired` event, a 401 from the account's storage, a refused unlock, or once

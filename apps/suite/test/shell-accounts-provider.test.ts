@@ -14,11 +14,13 @@ import {
   onBeforeSwitch,
   RECHECK_MS,
   RESTORE_BOUND_MS,
+  SIGN_OUT_CLEANUP_BOUND_MS,
   useAccounts,
 } from "../src/shell/session/accounts-provider";
 import { EXTENSION_STILL_CONNECTED_NOTICE } from "../src/shell/session/extension-backend";
 import { SessionGuard } from "../src/shell/session/session-guard";
 import { onBeforeSignOut } from "../src/shell/session/sign-out-cleanup";
+import { markSignedOut, SIGNED_OUT_KEY, signedOutAccounts } from "../src/shell/session/signed-out";
 import type { SessionBackend, SignOutNotice, SuiteAccount } from "../src/shell/session/types";
 import { OfflineProvider } from "../src/shell/sync/offline-provider";
 import { act, h, mount } from "./drive-ui-dom";
@@ -1893,6 +1895,8 @@ describe("start-up without an answer from the sign-in provider", () => {
     expect(document.querySelector('[role="alert"]')?.textContent).toBe(
       "The provider is not available.",
     );
+    // The notice promises no more than an app can keep without a checked sign-in.
+    expect(text()).toContain("Some changes can't be made until your sign-in is checked.");
     p.answer(one.id, "live");
     await act(async () => button("Try again")?.click());
     expect(document.querySelector('[role="status"]')).toBeNull();
@@ -1908,5 +1912,242 @@ describe("start-up without an answer from the sign-in provider", () => {
       [...document.querySelectorAll("button")].find((item) => item.textContent === "Hide")?.click(),
     );
     expect(document.querySelector('[role="status"]')).toBeNull();
+  });
+
+  it("ends an account as soon as its grant is refused, before and after the shell opens", async () => {
+    vi.useFakeTimers();
+    list(one, three);
+    const p = providers([one, three], { one: "silent", three: "silent" });
+    let refuse: (id: string) => void = () => {};
+    p.solid.onExpired = (cb) => {
+      refuse = cb;
+      return () => {};
+    };
+    await start(p.solid);
+    await act(async () => refuse(three.id));
+    await act(() => vi.advanceTimersByTimeAsync(RESTORE_BOUND_MS));
+    expect(accounts.unverified).toBeDefined();
+    const version = accounts.sessionVersion;
+    await act(async () => refuse(one.id));
+    expect(accounts.status).toBe("expired");
+    expect(accounts.unverified).toBeUndefined();
+    expect(accounts.sessionVersion).not.toBe(version);
+    await act(async () => accounts.switchTo(three.id));
+    expect(accounts.status).toBe("expired");
+  });
+});
+
+describe("a recorded sign-out", () => {
+  const three: SuiteAccount = { ...one, id: "three", webId: "https://example.net/three#me" };
+  function recorded(...listed: SuiteAccount[]) {
+    const landing: ((account: SuiteAccount) => void)[] = [];
+    const solid = {
+      ...backend(one),
+      restoreAll: vi.fn(async (onRestored?: (account: SuiteAccount) => void) => {
+        if (onRestored) landing.push(onRestored);
+        return listed;
+      }),
+      signIn: vi.fn(async () => one),
+      signOut: vi.fn<SessionBackend["signOut"]>(async () => {}),
+      signedOutElsewhere: vi.fn(),
+    } satisfies SessionBackend;
+    localStorage.setItem(
+      "suite.accounts.v1",
+      JSON.stringify({ activeId: listed[0]?.id, accounts: listed }),
+    );
+    return { solid, land: (account: SuiteAccount) => landing.at(-1)?.(account) };
+  }
+  const start = (solid: SessionBackend) =>
+    mount(h(AccountsProvider, { backends: [solid], children: h(Probe) }));
+  const marked = () => signedOutAccounts().map(({ id }) => id);
+  /** What this tab hears when another one signs `account` out. */
+  const elsewhere = (account: SuiteAccount, key: string | null = SIGNED_OUT_KEY) => {
+    markSignedOut([account], true);
+    window.dispatchEvent(
+      Object.assign(new Event("storage"), {
+        key,
+        newValue: localStorage.getItem(SIGNED_OUT_KEY),
+      }),
+    );
+  };
+
+  it.each([
+    "signOut",
+    "signOutAll",
+  ] as const)("is written by %s before any wait, and removed once the session has ended", async (action) => {
+    const { solid } = recorded(one);
+    await start(solid);
+    const cleanup = Promise.withResolvers<void>();
+    const stop = onBeforeSignOut(() => cleanup.promise);
+    let leaving = Promise.resolve();
+    try {
+      await act(async () => {
+        leaving = accounts[action]();
+        expect(marked()).toEqual([one.id]);
+      });
+      expect(solid.signOut).not.toHaveBeenCalled();
+      cleanup.resolve();
+      await act(() => leaving);
+      expect(solid.signOut).toHaveBeenCalledExactlyOnceWith(one);
+      expect(localStorage.getItem(SIGNED_OUT_KEY)).toBeNull();
+    } finally {
+      stop();
+    }
+  });
+
+  it("is kept when ending the session fails, and is finished on the next start", async () => {
+    const { solid, land } = recorded(one, three);
+    solid.signOut.mockRejectedValueOnce(new Error("storage unavailable"));
+    const page = await start(solid);
+    await act(() => expect(accounts.signOut(one.id)).rejects.toThrow("storage unavailable"));
+    expect(marked()).toEqual([one.id]);
+    await page.unmount();
+
+    // The tab closed before the account list was written, and the session is still stored.
+    localStorage.setItem(
+      "suite.accounts.v1",
+      JSON.stringify({ activeId: one.id, accounts: [one, three] }),
+    );
+    localStorage.setItem("suite.recent.v1.one", "[]");
+    const ending = Promise.withResolvers<void>();
+    solid.signOut.mockClear();
+    solid.signOut.mockReturnValue(ending.promise);
+    await start(solid);
+    expect(accounts.accounts.map(({ id }) => id)).toEqual([three.id]);
+    expect(accounts.active?.id).toBe(three.id);
+    expect(localStorage.getItem("suite.recent.v1.one")).toBeNull();
+    expect(solid.signOut).toHaveBeenCalledExactlyOnceWith(one);
+    await expect(accounts.signIn({ webId: one.webId })).rejects.toThrow("in progress");
+    await act(async () => ending.resolve());
+    expect(marked()).toEqual([]);
+    await act(async () => land(one));
+    expect(accounts.accounts.map(({ id }) => id)).toEqual([three.id]);
+    // Signing in again is an ordinary sign-in.
+    await act(async () => void (await accounts.signIn({ webId: one.webId })));
+    expect(accounts.active?.id).toBe(one.id);
+  });
+
+  it("stays recorded when the next start cannot finish it either", async () => {
+    const { solid } = recorded(three);
+    markSignedOut([one], true);
+    solid.signOut.mockRejectedValue(new Error("storage unavailable"));
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    await start(solid);
+    expect(warn).toHaveBeenCalledWith("Couldn't finish an earlier sign-out:", expect.any(Error));
+    expect(marked()).toEqual([one.id]);
+    warn.mockRestore();
+    // A new sign-in of the account replaces the record.
+    await act(async () => void (await accounts.signIn({ webId: one.webId })));
+    expect(marked()).toEqual([]);
+  });
+
+  it("still clears the account's copies when something else was signed in before the shell opened", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const { solid } = recorded(three);
+    markSignedOut([one], true);
+    solid.restoreAll.mockImplementation(() => new Promise(() => {}));
+    solid.signIn.mockResolvedValue(three);
+    await start(solid);
+    await act(async () => void (await accounts.signIn({ webId: three.webId })));
+    expect(localStorage.getItem("suite.recent.v1.one")).toBe("[]");
+    await act(() => vi.advanceTimersByTimeAsync(RESTORE_BOUND_MS));
+    expect(localStorage.getItem("suite.recent.v1.one")).toBeNull();
+    expect(accounts.active?.id).toBe(three.id);
+  });
+
+  it("takes effect at once in the other tabs, for checked and unchecked accounts", async () => {
+    const { solid } = recorded(one, three);
+    await start(solid);
+    await act(async () => elsewhere(three, "suite.accounts.v1"));
+    expect(accounts.accounts).toHaveLength(2);
+    await act(async () => elsewhere(one));
+    expect(accounts.accounts).toEqual([]);
+    expect(accounts.status).toBe("signed-out");
+    expect(solid.signedOutElsewhere.mock.calls.map(([account]) => account.id)).toEqual([
+      one.id,
+      three.id,
+    ]);
+    // The tab that signed out ends the session at the provider, not this one.
+    expect(solid.signOut).not.toHaveBeenCalled();
+    expect(localStorage.getItem("suite.recent.v1.one")).toBeNull();
+    expect(() => accounts.fetchFor?.(one)).toThrow("Sign in to continue");
+    // Hearing it again changes nothing.
+    await act(async () => elsewhere(one));
+    expect(solid.signedOutElsewhere).toHaveBeenCalledTimes(2);
+  });
+
+  it("removes an unchecked account in the other tabs, and leaves the rest alone", async () => {
+    const { solid, land } = recorded(one, three);
+    solid.restoreAll.mockImplementation(async (onRestored) => {
+      onRestored?.(three);
+      return [three];
+    });
+    const unverified = vi.fn(({ id }: SuiteAccount) => id === one.id);
+    await start({ ...solid, unverified });
+    expect(accounts.unverified).toBeDefined();
+    await act(async () => elsewhere(one));
+    expect(accounts.unverified).toBeUndefined();
+    expect(accounts.active?.id).toBe(three.id);
+    expect(accounts.isSignedInAccount?.(three.id)).toBe(true);
+    await act(async () => land(one));
+    expect(accounts.accounts.map(({ id }) => id)).toEqual([three.id]);
+  });
+
+  it("is heard while the shell is still opening", async () => {
+    const { solid } = recorded(one, three);
+    const answer = Promise.withResolvers<void>();
+    solid.restoreAll.mockImplementation(async (onRestored) => {
+      onRestored?.(three);
+      await answer.promise;
+      return [one, three];
+    });
+    await start(solid);
+    expect(accounts.status).toBe("loading");
+    await act(async () => elsewhere(three));
+    await act(async () => answer.resolve());
+    expect(accounts.accounts.map(({ id }) => id)).toEqual([one.id]);
+    expect(accounts.isSignedInAccount?.(three.id)).toBe(false);
+    expect(solid.signedOutElsewhere).toHaveBeenCalledExactlyOnceWith(three);
+  });
+
+  it("does not keep the session for cleanup that never finishes", async () => {
+    const { solid } = recorded(one);
+    await start(solid);
+    const later = globalThis.setTimeout;
+    // Only the limit itself is shortened: IndexedDB needs its own timers.
+    const limit = vi
+      .spyOn(globalThis, "setTimeout")
+      .mockImplementation(((run: () => void, ms?: number) =>
+        later(run, ms === SIGN_OUT_CLEANUP_BOUND_MS ? 0 : ms)) as typeof setTimeout);
+    const stop = onBeforeSignOut(() => new Promise(() => {}));
+    try {
+      await act(() => expect(accounts.signOut()).rejects.toThrow("did not finish in time"));
+      expect(solid.signOut).toHaveBeenCalledOnce();
+      expect(accounts.status).toBe("signed-out");
+    } finally {
+      limit.mockRestore();
+      stop();
+    }
+  });
+
+  it("does without a record where browser storage is blocked, and ignores a malformed one", () => {
+    localStorage.setItem(SIGNED_OUT_KEY, "not JSON");
+    expect(signedOutAccounts()).toEqual([]);
+    markSignedOut([], true);
+    expect(localStorage.getItem(SIGNED_OUT_KEY)).toBe("not JSON");
+    vi.stubGlobal("localStorage", {
+      getItem: () => {
+        throw new Error("blocked");
+      },
+      setItem: () => {
+        throw new Error("blocked");
+      },
+    });
+    try {
+      expect(signedOutAccounts()).toEqual([]);
+      expect(() => markSignedOut([one], true)).not.toThrow();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

@@ -66,6 +66,12 @@ export interface SessionBackend {
   unverified?(account: SuiteAccount): boolean;
   signIn(hint: SignInHint, options?: SignInOptions): Promise<SuiteAccount>;
   signOut(account: SuiteAccount): Promise<SignOutResult>;
+  /**
+   * Another tab signed this account out: let go of its session here and settle nothing else. A
+   * backend with this method has its sign-outs recorded, shared with other tabs, and finished on
+   * a later start when the tab closed first.
+   */
+  signedOutElsewhere?(account: SuiteAccount): void;
   fetchFor(account: SuiteAccount, options?: FetchForOptions): typeof fetch;
   /**
    * Let this account open one resource or container on another person's storage, for this
