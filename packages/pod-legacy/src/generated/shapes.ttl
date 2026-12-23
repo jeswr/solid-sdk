@@ -10,102 +10,102 @@
 @prefix vcard: <http://www.w3.org/2006/vcard/ns#>.
 @prefix xsd: <http://www.w3.org/2001/XMLSchema#>.
 
-legacy:LegacyContactShape a sh:NodeShape;
-    sh:property shapes:2eb5704d92296cc3fb9133a79f069684d61789c11ba72e0ff70cc25ee39d6ee7-LegacyContact-target, shapes:439e4fee2731c51474acae6301e7f8a9ddd95ad32a34c40ca88dfd7e9739e32c-LegacyContact-fn, shapes:81d337d85f9a873ab1143c076c15640789d1207011dc9c3cd3742915aabdea10-LegacyContact-action, shapes:8e852cf3d4d26e3c447c4354b5ec918b1787513f2157548668758f8d0e8bff35-LegacyContact-url, shapes:c903666d32772c92e56c24c096d5b50fef254265a6deac942ecd4fc1ab7738f3-LegacyContact-scope;
-    sh:targetClass legacy:LegacyContact.
-legacy:LegacyPlanShape a sh:NodeShape;
-    sh:property shapes:198a3a19818e20611184042a64c018ce36736d36285077683bd52e45c584a86c-LegacyPlan-warningDays, shapes:1f847f95b4c48c416323f5ab3cb2ef0f73f9c30c832bdf740ac5011d44a11252-LegacyPlan-inactivityMonths, shapes:313df3981dfb8b8a9489c0d27d5fd60cb0e142889af1eebf43b5dab62c1d45fc-LegacyPlan-contact, shapes:3d66095be225ead600d09a2b1d6435f306c0dceeb20478258845b5d2f00b1a3c-LegacyPlan-isActive, shapes:4301efd00d6d84f656fb95f138868dec6f6313bed2ac96016a64fb14217aa218-LegacyPlan-modified, shapes:82f5f6a2e3e91e237bb4614c9bac81851fa1a33c9f108c5ca0cc4cafadd7879b-LegacyPlan-notifyMeBy, shapes:a718eeb2a7d6166bdbe7caf60f9499663f0233280b4aeeb16ac811405c03c5dc-LegacyPlan-created, shapes:dfcc6d7799f34dceac4d7e30a280dbd7adf263b3709229256b1e239bebc310ea-LegacyPlan-creator, shapes:e2b7ebb7fb4eab4a0b9a002abdcc129d98d9b3aa423a055446e33ab38c3494b9-LegacyPlan-lastInteractionDate, shapes:fb20607bd1200c313764e3ac0291c7658cff4c05791e9074638736784cff0553-LegacyPlan-contentUrl;
-    sh:targetClass legacy:LegacyPlan.
-shapes:11d9a418421a757168f80995433deba6527dfab14431d7d155e33ca8037e069f-n2 rdf:first "containers";
-    rdf:rest rdf:nil.
-shapes:163282ba6d54860479af78d0e65c3eb301d0e699bb229edd482522594824f203-n0 rdf:first odrl:read;
-    rdf:rest rdf:nil.
-shapes:198a3a19818e20611184042a64c018ce36736d36285077683bd52e45c584a86c-LegacyPlan-warningDays sh:datatype xsd:integer;
+shapes:004d124c433e536998135837a27593a841d34157e308d70c2e91c1412ef7ae3d-LegacyContact-target sh:maxCount 100;
+    sh:minCount 1;
+    sh:name "targets";
+    sh:nodeKind sh:IRI;
+    sh:path odrl:target.
+shapes:195dada00057dbe450613037fd99214cf90f00cb9b17bfdf877e1a4e33d9ec5e-LegacyPlan-contentUrl sh:maxCount 1;
+    sh:minCount 1;
+    sh:name "storage";
+    sh:nodeKind sh:IRI;
+    sh:path schema:contentUrl.
+shapes:1f2fc2d5bc5c09a76302f8701f67c2c84829176528f89ae1b9c581cd568ef94e-LegacyPlan-contact sh:maxCount 50;
+    sh:minCount 0;
+    sh:name "contactUrls";
+    sh:nodeKind sh:IRI;
+    sh:path legacy:contact.
+shapes:23b2550af84df56ba0814d049201766fc347eb0385b7c5b62e8e7cf4fdb7d04a-LegacyPlan-lastInteractionDate sh:datatype xsd:dateTime;
+    sh:maxCount 1;
+    sh:minCount 1;
+    sh:name "lastActivity";
+    sh:path schema:lastInteractionDate.
+shapes:3da1181ee06c23a24499c0968a5e46c95c1df3ab83cb293976353d71f04a7434-LegacyPlan-warningDays sh:datatype xsd:integer;
     sh:maxCount 10;
     sh:maxInclusive 36600;
     sh:minCount 1;
     sh:minInclusive 1;
     sh:name "warningDays";
     sh:path legacy:warningDays.
-shapes:1f847f95b4c48c416323f5ab3cb2ef0f73f9c30c832bdf740ac5011d44a11252-LegacyPlan-inactivityMonths sh:datatype xsd:integer;
+shapes:41c9b762857108080d24fb8add9f5233d432c08e707fc60e21ff5c45076e090d-n1 rdf:first "whole-pod";
+    rdf:rest shapes:8d381ea53d4e18f110fbea15990567b20868cdb06ca8b3f6d0c54e3bd15a2b24-n2.
+shapes:6495343ae363557ad21c1dbd7fefc3cd012722b7417e035b1af0b3bb7c9afb04-LegacyContact-url sh:maxCount 1;
+    sh:minCount 1;
+    sh:name "webId";
+    sh:nodeKind sh:IRI;
+    sh:path schema:url.
+shapes:71c34ffb86fc385937bc1f21b6d1934195842c62c53ef348f68b723916a3860c-n4 rdf:first "settings";
+    rdf:rest shapes:74db664fb680135e24900d67a1fff1a5784e8f45efbfcd026087002a1b3bc822-n3.
+shapes:74db664fb680135e24900d67a1fff1a5784e8f45efbfcd026087002a1b3bc822-n3 rdf:first "tray";
+    rdf:rest rdf:nil.
+shapes:8d381ea53d4e18f110fbea15990567b20868cdb06ca8b3f6d0c54e3bd15a2b24-n2 rdf:first "containers";
+    rdf:rest rdf:nil.
+shapes:924c02d3c26d334eb052bf7d24a4e27e9e03fb4ded849d38eaaf7e532ff3b886-LegacyPlan-notifyMeBy sh:datatype xsd:string;
+    sh:in shapes:71c34ffb86fc385937bc1f21b6d1934195842c62c53ef348f68b723916a3860c-n4;
+    sh:maxCount 2;
+    sh:minCount 1;
+    sh:name "notifyMeBy";
+    sh:path legacy:notifyMeBy.
+shapes:LegacyContactShape a sh:NodeShape;
+    sh:property shapes:004d124c433e536998135837a27593a841d34157e308d70c2e91c1412ef7ae3d-LegacyContact-target, shapes:6495343ae363557ad21c1dbd7fefc3cd012722b7417e035b1af0b3bb7c9afb04-LegacyContact-url, shapes:a57056dc8b938682e7f8f72f40065a13a50544b3d56280d2be07502287b621d7-LegacyContact-scope, shapes:c558c0b56cc49f6831aeedab21b07e55a301b56ad3d65e5a6ea5ac2d72627188-LegacyContact-action, shapes:cccef9e0cfe9c84f23ec8805d80e13716d52d6b063fcb89cd5cbd05f7aa7aaba-LegacyContact-fn;
+    sh:targetClass legacy:LegacyContact.
+shapes:LegacyPlanShape a sh:NodeShape;
+    sh:property shapes:195dada00057dbe450613037fd99214cf90f00cb9b17bfdf877e1a4e33d9ec5e-LegacyPlan-contentUrl, shapes:1f2fc2d5bc5c09a76302f8701f67c2c84829176528f89ae1b9c581cd568ef94e-LegacyPlan-contact, shapes:23b2550af84df56ba0814d049201766fc347eb0385b7c5b62e8e7cf4fdb7d04a-LegacyPlan-lastInteractionDate, shapes:3da1181ee06c23a24499c0968a5e46c95c1df3ab83cb293976353d71f04a7434-LegacyPlan-warningDays, shapes:924c02d3c26d334eb052bf7d24a4e27e9e03fb4ded849d38eaaf7e532ff3b886-LegacyPlan-notifyMeBy, shapes:c046c7787ec6898f82854a6b9833d0d9ba6b16fc0c9949bb8d5a28e84422b27b-LegacyPlan-creator, shapes:cb2d7ccb8d839d517d1d01bee296cf77cb1e67e358c3de350ce364edb91f88b3-LegacyPlan-modified, shapes:d8d998c1204bce8b8448e4b5788f800b21ecc21dbb4dc7a6f2796cb06198cf1f-LegacyPlan-inactivityMonths, shapes:e18118b05c8575826908c39ed4d9d3da8dbd8ed5e1cf294f24497c2687c6a26b-LegacyPlan-isActive, shapes:f5c3e1954cb61529ea29947ccb9c41e7a049c2021f881baeccc1dbd4b4456810-LegacyPlan-created;
+    sh:targetClass legacy:LegacyPlan.
+shapes:a57056dc8b938682e7f8f72f40065a13a50544b3d56280d2be07502287b621d7-LegacyContact-scope sh:datatype xsd:string;
+    sh:in shapes:41c9b762857108080d24fb8add9f5233d432c08e707fc60e21ff5c45076e090d-n1;
+    sh:maxCount 1;
+    sh:minCount 1;
+    sh:name "scope";
+    sh:path legacy:scope.
+shapes:b7dc6897d867cf20320ade5a28c2aa372b63ea7ae09116266ebf093d09551790-n0 rdf:first odrl:read;
+    rdf:rest rdf:nil.
+shapes:c046c7787ec6898f82854a6b9833d0d9ba6b16fc0c9949bb8d5a28e84422b27b-LegacyPlan-creator sh:maxCount 1;
+    sh:minCount 1;
+    sh:name "owner";
+    sh:nodeKind sh:IRI;
+    sh:path dct:creator.
+shapes:c558c0b56cc49f6831aeedab21b07e55a301b56ad3d65e5a6ea5ac2d72627188-LegacyContact-action sh:in shapes:b7dc6897d867cf20320ade5a28c2aa372b63ea7ae09116266ebf093d09551790-n0;
+    sh:maxCount 1;
+    sh:minCount 1;
+    sh:name "mode";
+    sh:nodeKind sh:IRI;
+    sh:path odrl:action.
+shapes:cb2d7ccb8d839d517d1d01bee296cf77cb1e67e358c3de350ce364edb91f88b3-LegacyPlan-modified sh:datatype xsd:dateTime;
+    sh:maxCount 1;
+    sh:minCount 1;
+    sh:name "modified";
+    sh:path dct:modified.
+shapes:cccef9e0cfe9c84f23ec8805d80e13716d52d6b063fcb89cd5cbd05f7aa7aaba-LegacyContact-fn sh:datatype xsd:string;
+    sh:maxCount 1;
+    sh:minCount 1;
+    sh:minLength 1;
+    sh:name "displayName";
+    sh:path vcard:fn.
+shapes:d8d998c1204bce8b8448e4b5788f800b21ecc21dbb4dc7a6f2796cb06198cf1f-LegacyPlan-inactivityMonths sh:datatype xsd:integer;
     sh:maxCount 1;
     sh:maxInclusive 120000;
     sh:minCount 1;
     sh:minInclusive 1;
     sh:name "inactivityMonths";
     sh:path legacy:inactivityMonths.
-shapes:2eb5704d92296cc3fb9133a79f069684d61789c11ba72e0ff70cc25ee39d6ee7-LegacyContact-target sh:maxCount 100;
-    sh:minCount 1;
-    sh:name "targets";
-    sh:nodeKind sh:IRI;
-    sh:path odrl:target.
-shapes:313df3981dfb8b8a9489c0d27d5fd60cb0e142889af1eebf43b5dab62c1d45fc-LegacyPlan-contact sh:maxCount 50;
-    sh:minCount 0;
-    sh:name "contactUrls";
-    sh:nodeKind sh:IRI;
-    sh:path legacy:contact.
-shapes:3d66095be225ead600d09a2b1d6435f306c0dceeb20478258845b5d2f00b1a3c-LegacyPlan-isActive sh:datatype xsd:boolean;
+shapes:e18118b05c8575826908c39ed4d9d3da8dbd8ed5e1cf294f24497c2687c6a26b-LegacyPlan-isActive sh:datatype xsd:boolean;
     sh:maxCount 1;
     sh:minCount 1;
     sh:name "enabled";
     sh:path schema:isActive.
-shapes:4301efd00d6d84f656fb95f138868dec6f6313bed2ac96016a64fb14217aa218-LegacyPlan-modified sh:datatype xsd:dateTime;
-    sh:maxCount 1;
-    sh:minCount 1;
-    sh:name "modified";
-    sh:path dct:modified.
-shapes:439e4fee2731c51474acae6301e7f8a9ddd95ad32a34c40ca88dfd7e9739e32c-LegacyContact-fn sh:datatype xsd:string;
-    sh:maxCount 1;
-    sh:minCount 1;
-    sh:minLength 1;
-    sh:name "displayName";
-    sh:path vcard:fn.
-shapes:79f29c16a09a600595dd12b9d06b616c0fcb839766ae76da6105298c8f20a730-n4 rdf:first "tray";
-    rdf:rest rdf:nil.
-shapes:7d2f3df7ef1fd7fd2736ad2e82f41190a8f14a5f6000ab7bbf0a59b790354730-n3 rdf:first "whole-pod";
-    rdf:rest shapes:11d9a418421a757168f80995433deba6527dfab14431d7d155e33ca8037e069f-n2.
-shapes:81d337d85f9a873ab1143c076c15640789d1207011dc9c3cd3742915aabdea10-LegacyContact-action sh:in shapes:163282ba6d54860479af78d0e65c3eb301d0e699bb229edd482522594824f203-n0;
-    sh:maxCount 1;
-    sh:minCount 1;
-    sh:name "mode";
-    sh:nodeKind sh:IRI;
-    sh:path odrl:action.
-shapes:82f5f6a2e3e91e237bb4614c9bac81851fa1a33c9f108c5ca0cc4cafadd7879b-LegacyPlan-notifyMeBy sh:datatype xsd:string;
-    sh:in shapes:b7977047e23923ec8fbf46c47ed20d2e91fbcab9ea7b92336cfb3508f79182d2-n1;
-    sh:maxCount 2;
-    sh:minCount 1;
-    sh:name "notifyMeBy";
-    sh:path legacy:notifyMeBy.
-shapes:8e852cf3d4d26e3c447c4354b5ec918b1787513f2157548668758f8d0e8bff35-LegacyContact-url sh:maxCount 1;
-    sh:minCount 1;
-    sh:name "webId";
-    sh:nodeKind sh:IRI;
-    sh:path schema:url.
-shapes:a718eeb2a7d6166bdbe7caf60f9499663f0233280b4aeeb16ac811405c03c5dc-LegacyPlan-created sh:datatype xsd:dateTime;
+shapes:f5c3e1954cb61529ea29947ccb9c41e7a049c2021f881baeccc1dbd4b4456810-LegacyPlan-created sh:datatype xsd:dateTime;
     sh:maxCount 1;
     sh:minCount 1;
     sh:name "created";
     sh:path dct:created.
-shapes:b7977047e23923ec8fbf46c47ed20d2e91fbcab9ea7b92336cfb3508f79182d2-n1 rdf:first "settings";
-    rdf:rest shapes:79f29c16a09a600595dd12b9d06b616c0fcb839766ae76da6105298c8f20a730-n4.
-shapes:c903666d32772c92e56c24c096d5b50fef254265a6deac942ecd4fc1ab7738f3-LegacyContact-scope sh:datatype xsd:string;
-    sh:in shapes:7d2f3df7ef1fd7fd2736ad2e82f41190a8f14a5f6000ab7bbf0a59b790354730-n3;
-    sh:maxCount 1;
-    sh:minCount 1;
-    sh:name "scope";
-    sh:path legacy:scope.
-shapes:dfcc6d7799f34dceac4d7e30a280dbd7adf263b3709229256b1e239bebc310ea-LegacyPlan-creator sh:maxCount 1;
-    sh:minCount 1;
-    sh:name "owner";
-    sh:nodeKind sh:IRI;
-    sh:path dct:creator.
-shapes:e2b7ebb7fb4eab4a0b9a002abdcc129d98d9b3aa423a055446e33ab38c3494b9-LegacyPlan-lastInteractionDate sh:datatype xsd:dateTime;
-    sh:maxCount 1;
-    sh:minCount 1;
-    sh:name "lastActivity";
-    sh:path schema:lastInteractionDate.
-shapes:fb20607bd1200c313764e3ac0291c7658cff4c05791e9074638736784cff0553-LegacyPlan-contentUrl sh:maxCount 1;
-    sh:minCount 1;
-    sh:name "storage";
-    sh:nodeKind sh:IRI;
-    sh:path schema:contentUrl.
