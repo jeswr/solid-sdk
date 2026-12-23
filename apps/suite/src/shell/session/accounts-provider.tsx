@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6.2-Sol
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 
 import type { FetchForOptions } from "@jeswr/pod-auth";
@@ -165,6 +166,22 @@ function finishSignOut(
   if (failures.length > 1) throw new AggregateError(failures, "Sign-out cleanup failed");
 }
 
+/** How long start-up waits for a session check before it opens what is saved on this device. */
+export const RESTORE_BOUND_MS = 10_000;
+/** How often accounts whose session could not be checked are tried again. */
+export const RECHECK_MS = 60_000;
+
+/**
+ * Nothing is sent, with or without credentials, for an account whose session has not been
+ * checked. To the apps that is a request that never reached the pod, so they show saved copies
+ * and keep changes waiting, as when offline; the cause is worded as fetch words it for those
+ * that tell a lost connection from other errors.
+ */
+const notChecked = () =>
+  new TypeError("Your sign-in hasn't been checked yet. Please try again when you're connected.", {
+    cause: new TypeError("Failed to fetch"),
+  });
+
 /** The longest an account switch waits for its before-switch handlers. */
 export const BEFORE_SWITCH_BOUND_MS = 3000;
 /** Resolving to `false` reports work that could not finish under the account being left. */
@@ -241,6 +258,12 @@ export interface AccountsContextValue {
   fetch: typeof fetch;
   /** Present when the active account can open resources shared from other storages. */
   grantResource?(url: string): Promise<SessionResourceGrant>;
+  /**
+   * Present while the active account's session could not be checked (offline at start-up, or its
+   * sign-in provider does not answer). `status` is "ready" so saved copies and waiting changes
+   * stay usable, but no request leaves the device until a check succeeds.
+   */
+  unverified?: { checking: boolean; retry(): Promise<void> };
   /** The native unlock preference (sst-e090); absent when no backend keeps one. */
   nativeUnlock?: NativeUnlockControl;
   /** Show a name or photo the person just saved to their profile (sst-6d96). Display only. */
@@ -276,6 +299,11 @@ export function AccountsProvider({
   const current = useRef(state);
   const currentStatus = useRef(status);
   const sessions = useRef(new Map<string, SessionBackend>());
+  /** Listed accounts whose session is neither live nor known to have ended, by the backend that
+   * can still check it. Never a source of credentials. */
+  const unchecked = useRef(new Map<string, SessionBackend>());
+  const recheck = useRef<() => Promise<void>>(async () => {});
+  const [checking, setChecking] = useState(false);
   const retiring = useRef(new Set<string>());
   const generation = useRef(0);
   const switching = useRef(0);
@@ -346,6 +374,16 @@ export function AccountsProvider({
     // its session ends, whether or not Tasks is open (review F6).
     retireReminderSurfaces();
   }, []);
+  /** List and store the accounts without any session change. */
+  const store = useCallback((value: AccountsState) => {
+    current.current = value;
+    setState(value);
+    try {
+      localStorage.setItem(ACCOUNTS_KEY, serializeAccounts(value));
+    } catch {
+      /* Memory-only when browser storage is blocked. */
+    }
+  }, []);
   const publish = useCallback(
     (value: AccountsState) => {
       const previous = current.current;
@@ -355,15 +393,13 @@ export function AccountsProvider({
           value.accounts.find((account) => account.id === value.activeId)
       )
         ++sessionVersion.current;
-      current.current = value;
-      setState(value);
-      try {
-        localStorage.setItem(ACCOUNTS_KEY, serializeAccounts(value));
-      } catch {
-        /* Memory-only when browser storage is blocked. */
-      }
+      store(value);
       changeStatus(
-        !value.activeId ? "signed-out" : sessions.current.has(value.activeId) ? "ready" : "expired",
+        !value.activeId
+          ? "signed-out"
+          : sessions.current.has(value.activeId) || unchecked.current.has(value.activeId)
+            ? "ready"
+            : "expired",
       );
       if (previous.activeId && previous.activeId !== value.activeId) {
         const departed = previous.accounts.find((account) => account.id === previous.activeId);
@@ -373,7 +409,7 @@ export function AccountsProvider({
           });
       }
     },
-    [changeStatus],
+    [changeStatus, store],
   );
   const dispatch = (action: AccountsAction) => publish(accountsReducer(current.current, action));
 
@@ -391,54 +427,8 @@ export function AccountsProvider({
         if (account.kind === "demo")
           remembered = accountsReducer(remembered, { type: "remove", id: account.id });
     }
-    void Promise.all(
-      backends.map(async (backend) => {
-        if (backend.kind === "demo" && !suiteEnv().NEXT_PUBLIC_SUITE_DEMO) return null;
-        try {
-          const accounts = backend.restoreAll
-            ? await backend.restoreAll()
-            : [await backend.restore()].filter((account) => account !== null);
-          return { backend, accounts };
-        } catch {
-          // A backend that could not answer keeps its remembered accounts (as expired).
-          return { backend, accounts: [] as SuiteAccount[], failed: true };
-        }
-      }),
-    ).then((restored) => {
-      if (cancelled || revision !== generation.current) return;
-      let next = remembered;
-      for (const result of restored) {
-        if (!result) continue;
-        for (const account of result.accounts) {
-          // Two backends must never claim one account; the first restore keeps it.
-          if (sessions.current.has(account.id)) continue;
-          sessions.current.set(account.id, result.backend);
-          next = accountsReducer(next, { type: "remember", account });
-        }
-      }
-      // A remembered account of a `whenExpired: "remove"` backend has no session to renew.
-      const forgotten: SuiteAccount[] = [];
-      for (const backend of backends) {
-        if (backend.whenExpired !== "remove") continue;
-        if (restored.some((result) => result?.backend === backend && "failed" in result)) continue;
-        for (const account of next.accounts) {
-          if (account.kind !== backend.kind || sessions.current.has(account.id)) continue;
-          forgotten.push(account);
-          next = accountsReducer(next, { type: "remove", id: account.id });
-        }
-      }
-      // Demo sessions never expire. Keep an inactive remembered demo usable when switching accounts.
-      const demo = backends.find((backend) => backend.kind === "demo");
-      if (
-        demo &&
-        suiteEnv().NEXT_PUBLIC_SUITE_DEMO &&
-        next.accounts.some((account) => account.id === demoAccount.id && account.kind === "demo")
-      )
-        sessions.current.set(demoAccount.id, demo);
-      // restore() may complete in any order; the remembered active pointer wins.
-      if (remembered.activeId)
-        next = accountsReducer(next, { type: "switch", id: remembered.activeId });
-      publish(next);
+    /** Clear what this device keeps for accounts that are no longer listed. */
+    const forget = (forgotten: readonly SuiteAccount[]) => {
       const forgottenWebIds = new Set<string>();
       const forgottenChat: SuiteAccount[] = [];
       for (const account of forgotten) {
@@ -469,7 +459,173 @@ export function AccountsProvider({
         void purgeNativePodCache(account.webId).catch(() => {});
       }
       void noticeNotes([...forgottenWebIds], forgottenChat).catch(reportNoticeFailure);
-    });
+    };
+    /** List a restored account in the place it already had, without choosing it. */
+    const relist = (value: AccountsState, account: SuiteAccount): AccountsState =>
+      value.accounts.some((item) => item.id === account.id)
+        ? {
+            ...value,
+            accounts: value.accounts.map((item) => (item.id === account.id ? account : item)),
+          }
+        : {
+            ...accountsReducer(value, { type: "remember", account }),
+            activeId: value.activeId ?? account.id,
+          };
+    /** Unlist accounts; when the active one goes, one that is signed in takes its place. */
+    const unlist = (value: AccountsState, gone: readonly SuiteAccount[]) => {
+      const next = gone.reduce(
+        (state, { id }) => accountsReducer(state, { type: "remove", id }),
+        value,
+      );
+      const live = next.accounts.find(({ id }) => sessions.current.has(id));
+      return live && next.activeId !== value.activeId ? { ...next, activeId: live.id } : next;
+    };
+    let opened = false;
+    let recheckTimer: ReturnType<typeof setTimeout> | undefined;
+    /** Accounts restored before the shell opened. */
+    const landed: SuiteAccount[] = [];
+    /** The restore each backend is working on, and how its latest one ended. */
+    const rounds = new Map<SessionBackend, Promise<void>>();
+    const settled = new Map<SessionBackend, { failed: boolean }>();
+    /** Whether a later check could still find this account's session. */
+    const canCheck = (backend: SessionBackend, account: SuiteAccount) =>
+      !settled.has(backend) || backend.unverified?.(account) === true;
+    const unrenewable = (backend: SessionBackend) =>
+      backend.whenExpired === "remove" && !settled.get(backend)?.failed;
+    const recheckLater = () => {
+      clearTimeout(recheckTimer);
+      if (unchecked.current.size) recheckTimer = setTimeout(recheckNow, RECHECK_MS);
+    };
+    /** Leave "loading" with what is known; accounts still being checked are unverified. */
+    const open = () => {
+      if (opened || cancelled) return;
+      opened = true;
+      clearTimeout(giveUp);
+      if (revision !== generation.current) return;
+      let next = remembered;
+      for (const account of landed) next = relist(next, account);
+      // Demo sessions never expire. Keep an inactive remembered demo usable when switching accounts.
+      const demo = backends.find((backend) => backend.kind === "demo");
+      if (
+        demo &&
+        suiteEnv().NEXT_PUBLIC_SUITE_DEMO &&
+        next.accounts.some((account) => account.id === demoAccount.id && account.kind === "demo")
+      )
+        sessions.current.set(demoAccount.id, demo);
+      // A remembered account of a `whenExpired: "remove"` backend has no session to renew.
+      const forgotten: SuiteAccount[] = [];
+      for (const account of next.accounts) {
+        if (sessions.current.has(account.id)) continue;
+        const backend = backends.find((item) => item.kind === account.kind);
+        if (!backend) continue;
+        if (canCheck(backend, account)) unchecked.current.set(account.id, backend);
+        else if (unrenewable(backend)) forgotten.push(account);
+      }
+      // restore() may complete in any order; the remembered active pointer wins.
+      if (remembered.activeId)
+        next = accountsReducer(next, { type: "switch", id: remembered.activeId });
+      publish(unlist(next, forgotten));
+      forget(forgotten);
+      recheckLater();
+    };
+    /** Take one live account from a backend, at start-up or whenever its check succeeds. */
+    const land = (backend: SessionBackend, account: SuiteAccount) => {
+      const { id } = account;
+      // Two backends must never claim one account; the first restore keeps it.
+      if (cancelled || sessions.current.has(id) || retiring.current.has(id)) return;
+      if (!opened) {
+        if (revision !== generation.current) return;
+        sessions.current.set(id, backend);
+        landed.push(account);
+        if (id === remembered.activeId) open();
+        return;
+      }
+      const { accounts, activeId } = current.current;
+      const listed = accounts.find((item) => item.id === id);
+      // Signed out, or ended, while it was being checked: that stands.
+      if (listed ? !unchecked.current.has(id) : revision !== generation.current) return;
+      unchecked.current.delete(id);
+      sessions.current.set(id, backend);
+      if (
+        listed?.kind === account.kind &&
+        listed.webId === account.webId &&
+        listed.issuer === account.issuer &&
+        listed.storageUrl === account.storageUrl
+      )
+        // The same session as far as the open apps can tell: what is being typed stays.
+        store({
+          ...applyAccountDisplay(current.current, id, {
+            ...(account.name !== account.webId && { name: account.name }),
+            ...(account.photoUrl && { photoUrl: account.photoUrl }),
+          }),
+        });
+      else publish(relist(current.current, account));
+      if (id !== activeId) return;
+      // The pod is reachable again for this account: what waits for that sends and reloads now.
+      window.dispatchEvent(new Event("online"));
+      window.dispatchEvent(new Event("focus"));
+    };
+    /** After the shell opened: end the accounts whose check found that no session is left. */
+    const settle = (backend: SessionBackend) => {
+      const ended = current.current.accounts.filter(
+        (account) =>
+          unchecked.current.get(account.id) === backend &&
+          !retiring.current.has(account.id) &&
+          !canCheck(backend, account),
+      );
+      for (const { id } of ended) unchecked.current.delete(id);
+      if (ended.length && unrenewable(backend)) {
+        publish(unlist(current.current, ended));
+        forget(ended);
+      } else if (ended.some(({ id }) => id === current.current.activeId)) {
+        ++sessionVersion.current;
+        changeStatus("expired");
+      }
+      recheckLater();
+    };
+    /** One restore at a time per backend; each account counts as soon as it is live. */
+    const restore = (backend: SessionBackend, again = false) => {
+      const running = rounds.get(backend);
+      if (running) return running;
+      const round = (async () => {
+        let failed = false;
+        if (backend.kind !== "demo" || suiteEnv().NEXT_PUBLIC_SUITE_DEMO)
+          try {
+            const take = (account: SuiteAccount) => land(backend, account);
+            const accounts = backend.restoreAll
+              ? await backend.restoreAll(take, { again })
+              : [await backend.restore()].filter((account) => account !== null);
+            for (const account of accounts) take(account);
+          } catch {
+            // A backend that could not answer keeps its remembered accounts.
+            failed = true;
+          }
+        rounds.delete(backend);
+        settled.set(backend, { failed });
+        if (opened && !cancelled) settle(backend);
+      })();
+      rounds.set(backend, round);
+      return round;
+    };
+    recheck.current = async () => {
+      const waiting = new Set(unchecked.current.values());
+      await Promise.all(
+        [...waiting].map(async (backend) => {
+          // A check that began before the connection came back may still fail: try once more.
+          await rounds.get(backend);
+          if (!cancelled && [...unchecked.current.values()].includes(backend))
+            await restore(backend, true);
+        }),
+      );
+    };
+    const recheckNow = () => {
+      if (navigator.onLine) void recheck.current();
+      else recheckLater();
+    };
+    window.addEventListener("online", recheckNow);
+    window.addEventListener("focus", recheckNow);
+    const giveUp = setTimeout(open, RESTORE_BOUND_MS);
+    void Promise.all(backends.map((backend) => restore(backend))).then(open);
     const unsubscribe = backends.map((backend) =>
       backend.onExpired((accountId) => {
         if (backend.whenExpired === "remove") {
@@ -498,9 +654,14 @@ export function AccountsProvider({
     return () => {
       cancelled = true;
       ++generation.current;
+      unchecked.current.clear();
+      clearTimeout(giveUp);
+      clearTimeout(recheckTimer);
+      window.removeEventListener("online", recheckNow);
+      window.removeEventListener("focus", recheckNow);
       for (const stop of unsubscribe) stop();
     };
-  }, [backends, changeStatus, publish, noticeNotes]);
+  }, [backends, changeStatus, publish, store, noticeNotes]);
 
   // When an account signs in again, its waiting notes will be sent: its sign-out notice must no
   // longer offer to discard them (review D6). Other accounts' waiting notes keep a notice.
@@ -557,6 +718,7 @@ export function AccountsProvider({
       throw new Error("The account changed while signing in. Please try again.");
     }
     ++generation.current;
+    unchecked.current.delete(account.id);
     sessions.current.set(account.id, backend);
     dispatch({ type: "remember", account });
     return account;
@@ -578,6 +740,7 @@ export function AccountsProvider({
       failures.push(error);
     }
     sessions.current.delete(id);
+    unchecked.current.delete(id);
     try {
       clearRecentItems(localStorage, id);
       clearRecentSearches(localStorage, id);
@@ -633,6 +796,7 @@ export function AccountsProvider({
       .filter((value) => value !== undefined);
     const cleanupResults = cleanups.length ? await Promise.allSettled(cleanups) : [];
     sessions.current.clear();
+    unchecked.current.clear();
     try {
       clearRecentItems(localStorage);
       clearRecentSearches(localStorage);
@@ -679,6 +843,13 @@ export function AccountsProvider({
     const account = current.current.accounts.find((a) => a.id === current.current.activeId);
     const backend = account && sessions.current.get(account.id);
     if (
+      account &&
+      !backend &&
+      unchecked.current.has(account.id) &&
+      !retiring.current.has(account.id)
+    )
+      throw notChecked();
+    if (
       !account ||
       !backend ||
       currentStatus.current !== "ready" ||
@@ -687,11 +858,39 @@ export function AccountsProvider({
       throw new Error("Sign in to continue");
     return backend.fetchFor(account)(input, init);
   };
-  const activeBackend = active ? sessions.current.get(active.id) : undefined;
+  /** For an unchecked account: refuses to send, then holds the first session that is verified. */
+  const fetchWhenChecked = (account: SuiteAccount, options?: FetchForOptions): typeof fetch => {
+    let bound: typeof fetch | undefined;
+    return async (input, init) => {
+      const backend = sessions.current.get(account.id);
+      if (!backend && unchecked.current.has(account.id) && !retiring.current.has(account.id))
+        throw notChecked();
+      if (!backend || retiring.current.has(account.id)) throw new Error("Sign in to continue");
+      bound ??= backend.fetchFor(account, options);
+      return await bound(input, init);
+    };
+  };
+  const retry = async () => {
+    setChecking(true);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const bound = new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, RESTORE_BOUND_MS);
+    });
+    try {
+      await Promise.race([recheck.current(), bound]);
+    } finally {
+      clearTimeout(timer);
+      setChecking(false);
+    }
+  };
+  const activeBackend = active
+    ? (sessions.current.get(active.id) ?? unchecked.current.get(active.id))
+    : undefined;
   const grantResource = activeBackend?.grantResource
     ? async (url: string) => {
         const account = current.current.accounts.find((a) => a.id === current.current.activeId);
         const backend = account && sessions.current.get(account.id);
+        if (account && !backend && unchecked.current.has(account.id)) throw notChecked();
         if (!account || !backend?.grantResource || currentStatus.current !== "ready")
           throw new Error("Sign in to continue");
         return backend.grantResource(account, url);
@@ -708,6 +907,8 @@ export function AccountsProvider({
         isSignedInAccount: (id) => sessions.current.has(id) && !retiring.current.has(id),
         fetchFor: (account, options) => {
           const backend = sessions.current.get(account.id);
+          if (!backend && unchecked.current.has(account.id) && !retiring.current.has(account.id))
+            return fetchWhenChecked(account, options);
           if (!backend || retiring.current.has(account.id)) throw new Error("Sign in to continue");
           return backend.fetchFor(account, options);
         },
@@ -716,6 +917,9 @@ export function AccountsProvider({
         signInDemo,
         signInWith,
         backendKinds: backends.map((backend) => backend.kind),
+        ...(active &&
+          status === "ready" &&
+          unchecked.current.has(active.id) && { unverified: { checking, retry } }),
         ...(nativeUnlock ? { nativeUnlock } : {}),
         add: signIn,
         // Not a generation change: a sign-in still in progress completes and is recorded.
@@ -751,13 +955,7 @@ export function AccountsProvider({
           const value = applyAccountDisplay(current.current, id, display);
           if (value === current.current) return;
           // Not a session change: no status, version or reminder side effects.
-          current.current = value;
-          setState(value);
-          try {
-            localStorage.setItem(ACCOUNTS_KEY, serializeAccounts(value));
-          } catch {
-            /* Memory-only when browser storage is blocked. */
-          }
+          store(value);
         },
       }}
     >

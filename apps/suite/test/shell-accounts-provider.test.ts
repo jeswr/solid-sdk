@@ -2,6 +2,7 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY Claude Opus 5.6
 
 import { de } from "@jeswr/suite-i18n";
 import { I18nProvider } from "@jeswr/suite-i18n/react";
@@ -11,9 +12,12 @@ import {
   AccountsProvider,
   BEFORE_SWITCH_BOUND_MS,
   onBeforeSwitch,
+  RECHECK_MS,
+  RESTORE_BOUND_MS,
   useAccounts,
 } from "../src/shell/session/accounts-provider";
 import { EXTENSION_STILL_CONNECTED_NOTICE } from "../src/shell/session/extension-backend";
+import { SessionGuard } from "../src/shell/session/session-guard";
 import { onBeforeSignOut } from "../src/shell/session/sign-out-cleanup";
 import type { SessionBackend, SignOutNotice, SuiteAccount } from "../src/shell/session/types";
 import { OfflineProvider } from "../src/shell/sync/offline-provider";
@@ -52,7 +56,11 @@ vi.mock("../src/apps/tasks/state/reminder-surfaces", () => ({
   retireReminderSurfaces: reminders.retire,
   clearReminderTray: reminders.clearTray,
 }));
-vi.mock("next/navigation", () => ({ usePathname: () => "/search" }));
+vi.mock("next/navigation", () => ({
+  usePathname: () => "/search",
+  useSearchParams: () => new URLSearchParams(),
+  useRouter: () => ({ replace: vi.fn() }),
+}));
 // Supplied backends own these session tests; demo seeding loads unrelated application services.
 vi.mock("../src/shell/session/demo-backend", () => ({
   DemoBackend: vi.fn(),
@@ -1600,4 +1608,305 @@ it.each([
   } finally {
     warn.mockRestore();
   }
+});
+
+describe("start-up without an answer from the sign-in provider", () => {
+  const three: SuiteAccount = {
+    id: "three",
+    kind: "solid",
+    name: "Kit Moss",
+    webId: "https://example.net/three#me",
+    storageUrl: "https://example.net/three/",
+  };
+  type Answer = "live" | "unreachable" | "ended";
+  /** A provider per account; `silent` ones do not answer until `answer` says so. */
+  function providers(listed: SuiteAccount[], answers: Record<string, Answer | "silent">) {
+    const live = new Set<string>();
+    let release = Promise.withResolvers<void>();
+    const requests = vi.fn<typeof fetch>(async () => new Response("pod"));
+    const restoreAll = vi.fn<NonNullable<SessionBackend["restoreAll"]>>(async (onRestored) => {
+      await Promise.all(
+        listed.map(async (account) => {
+          while (answers[account.id] === "silent") await release.promise;
+          if (answers[account.id] !== "live") return;
+          live.add(account.id);
+          onRestored?.({ ...account });
+        }),
+      );
+      return listed.filter(({ id }) => live.has(id)).map((account) => ({ ...account }));
+    });
+    const solid: SessionBackend = {
+      kind: "solid",
+      restore: async () => null,
+      restoreAll,
+      unverified: ({ id }) => !live.has(id) && answers[id] === "unreachable",
+      signIn: vi.fn(async () => {
+        live.add(one.id);
+        return { ...one };
+      }),
+      signOut: vi.fn(async () => {}),
+      fetchFor: ({ id }) => {
+        if (!live.has(id)) throw new Error("No credentials were available");
+        return requests;
+      },
+      grantResource: vi.fn(async () => ({ fetch: requests, revoke: async () => {} }) as never),
+      onExpired: () => () => {},
+    };
+    const answer = (id: string, value: Answer) => {
+      answers[id] = value;
+      release.resolve();
+      release = Promise.withResolvers<void>();
+    };
+    return { solid, restoreAll, requests, answer };
+  }
+  const list = (...listed: SuiteAccount[]) =>
+    localStorage.setItem(
+      "suite.accounts.v1",
+      JSON.stringify({ activeId: listed[0]?.id, accounts: listed }),
+    );
+  const start = (...backends: SessionBackend[]) =>
+    mount(h(AccountsProvider, { backends, children: h(Probe) }));
+  const online = (value: boolean) =>
+    vi.spyOn(window.navigator, "onLine", "get").mockReturnValue(value);
+  afterEach(() => vi.restoreAllMocks());
+
+  it("opens what is saved when it starts offline, sends nothing, and checks again when back online", async () => {
+    list(one);
+    const connection = online(false);
+    const p = providers([one], { one: "unreachable" });
+    await start(p.solid);
+    expect(accounts.status).toBe("ready");
+    expect(accounts.unverified).toMatchObject({ checking: false });
+    expect(accounts.isSignedInAccount?.(one.id)).toBe(false);
+    const kept = accounts.active;
+    const version = accounts.sessionVersion;
+    expect(accounts.isActiveAccount(one.id, version)).toBe(true);
+    const handle = accounts.fetchFor?.(one);
+    // Apps treat these as a lost connection: a TypeError caused by fetch's own.
+    for (const request of [accounts.fetch(one.storageUrl), handle?.(one.storageUrl)])
+      await expect(request).rejects.toMatchObject({
+        name: "TypeError",
+        cause: { message: "Failed to fetch" },
+      });
+    await expect(accounts.grantResource?.("https://other.example/")).rejects.toThrow(
+      "hasn't been checked",
+    );
+    expect(p.solid.grantResource).not.toHaveBeenCalled();
+    expect(p.requests).not.toHaveBeenCalled();
+
+    p.answer(one.id, "live");
+    connection.mockReturnValue(true);
+    const focused = vi.fn();
+    window.addEventListener("focus", focused);
+    await act(async () => {
+      window.dispatchEvent(new Event("online"));
+    });
+    window.removeEventListener("focus", focused);
+    expect(p.restoreAll).toHaveBeenLastCalledWith(expect.any(Function), { again: true });
+    expect(accounts.status).toBe("ready");
+    expect(accounts.unverified).toBeUndefined();
+    expect(accounts.isSignedInAccount?.(one.id)).toBe(true);
+    // Open apps keep their session (and what is being typed), and reload what they show.
+    expect(accounts.active).toBe(kept);
+    expect(accounts.sessionVersion).toBe(version);
+    expect(focused).toHaveBeenCalled();
+    expect(await (await handle?.(one.storageUrl))?.text()).toBe("pod");
+    await expect(accounts.grantResource?.("https://other.example/")).resolves.toBeDefined();
+  });
+
+  it("gives up waiting for a silent provider after its limit, and takes a late answer", async () => {
+    vi.useFakeTimers();
+    list(one);
+    const p = providers([one], { one: "silent" });
+    await start(p.solid);
+    await act(() => vi.advanceTimersByTimeAsync(RESTORE_BOUND_MS - 1));
+    expect(accounts.status).toBe("loading");
+    await act(() => vi.advanceTimersByTimeAsync(1));
+    expect(accounts.status).toBe("ready");
+    expect(accounts.unverified).toBeDefined();
+    await expect(accounts.fetch(one.storageUrl)).rejects.toThrow("hasn't been checked");
+    await act(async () => p.answer(one.id, "live"));
+    expect(accounts.unverified).toBeUndefined();
+    expect((await accounts.fetch(one.storageUrl)).ok).toBe(true);
+  });
+
+  it("retries on request, for no longer than its limit, and by itself while online", async () => {
+    vi.useFakeTimers();
+    list(one);
+    const p = providers([one], { one: "unreachable" });
+    await start(p.solid);
+    p.answer(one.id, "silent" as Answer);
+    let retrying: Promise<void> | undefined;
+    await act(async () => {
+      retrying = accounts.unverified?.retry();
+    });
+    expect(accounts.unverified?.checking).toBe(true);
+    await act(() => vi.advanceTimersByTimeAsync(RESTORE_BOUND_MS));
+    await retrying;
+    expect(accounts.unverified?.checking).toBe(false);
+    await act(async () => p.answer(one.id, "unreachable"));
+    expect(accounts.status).toBe("ready");
+    const tries = p.restoreAll.mock.calls.length;
+    // Offline, the timer waits; online, it checks.
+    const connection = online(false);
+    await act(() => vi.advanceTimersByTimeAsync(RECHECK_MS));
+    expect(p.restoreAll).toHaveBeenCalledTimes(tries);
+    connection.mockReturnValue(true);
+    p.answer(one.id, "live");
+    await act(() => vi.advanceTimersByTimeAsync(RECHECK_MS));
+    expect(p.restoreAll).toHaveBeenCalledTimes(tries + 1);
+    expect(accounts.unverified).toBeUndefined();
+    await act(() => vi.advanceTimersByTimeAsync(RECHECK_MS * 3));
+    expect(p.restoreAll).toHaveBeenCalledTimes(tries + 1);
+  });
+
+  it("does not hold up one account for another provider that never answers", async () => {
+    list(one, three);
+    const p = providers([one, three], { one: "live", three: "silent" });
+    await start(p.solid);
+    expect(accounts.status).toBe("ready");
+    expect(accounts.unverified).toBeUndefined();
+    expect((await accounts.fetch(one.storageUrl)).ok).toBe(true);
+    const session = accounts.active;
+    const version = accounts.sessionVersion;
+    expect(accounts.isSignedInAccount?.(three.id)).toBe(false);
+    reminders.retire.mockClear();
+    await act(async () => p.answer(three.id, "live"));
+    expect(accounts.isSignedInAccount?.(three.id)).toBe(true);
+    expect(accounts.accounts.map(({ id }) => id)).toEqual([one.id, three.id]);
+    expect(accounts.active).toBe(session);
+    expect(accounts.sessionVersion).toBe(version);
+    expect(reminders.retire).not.toHaveBeenCalled();
+  });
+
+  it("asks to sign in again only once the provider says the session ended", async () => {
+    vi.useFakeTimers();
+    list(one);
+    const p = providers([one], { one: "silent" });
+    await start(p.solid);
+    await act(() => vi.advanceTimersByTimeAsync(RESTORE_BOUND_MS));
+    const version = accounts.sessionVersion;
+    const handle = accounts.fetchFor?.(one);
+    await act(async () => p.answer(one.id, "ended"));
+    expect(accounts.status).toBe("expired");
+    expect(accounts.unverified).toBeUndefined();
+    expect(accounts.isActiveAccount(one.id, version)).toBe(false);
+    await expect(handle?.(one.storageUrl)).rejects.toThrow("Sign in to continue");
+  });
+
+  it.each([
+    "signOut",
+    "signOutAll",
+  ] as const)("never brings an account back that left by %s while it was being checked", async (action) => {
+    vi.useFakeTimers();
+    list(one);
+    const p = providers([one], { one: "silent" });
+    await start(p.solid);
+    await act(() => vi.advanceTimersByTimeAsync(RESTORE_BOUND_MS));
+    // Sign-out clears IndexedDB, which runs on real timers here.
+    vi.useRealTimers();
+    await act(() => accounts[action]());
+    expect(p.solid.signOut).toHaveBeenCalledOnce();
+    await act(async () => p.answer(one.id, "live"));
+    expect(accounts.status).toBe("signed-out");
+    expect(accounts.accounts).toEqual([]);
+    expect(accounts.isSignedInAccount?.(one.id)).toBe(false);
+  });
+
+  it("takes a new sign-in for an unchecked account, and a session whose storage moved", async () => {
+    list(one, three);
+    const p = providers([one, { ...three, storageUrl: "https://moved.example/" }], {
+      one: "unreachable",
+      three: "unreachable",
+    });
+    await start(p.solid);
+    const version = accounts.sessionVersion ?? 0;
+    await act(async () => {
+      await accounts.reauth();
+    });
+    expect(accounts.unverified).toBeUndefined();
+    expect(accounts.sessionVersion).toBeGreaterThan(version);
+    expect((await accounts.fetch(one.storageUrl)).ok).toBe(true);
+    p.answer(three.id, "live");
+    await act(async () => {
+      window.dispatchEvent(new Event("focus"));
+    });
+    expect(accounts.active?.id).toBe(one.id);
+    expect(accounts.accounts.find(({ id }) => id === three.id)?.storageUrl).toBe(
+      "https://moved.example/",
+    );
+  });
+
+  it("removes an extension account that turns out not to be connected after the shell opened", async () => {
+    list(two, one);
+    vi.useFakeTimers();
+    const p = providers([one], { one: "live" });
+    const connection = Promise.withResolvers<null>();
+    const extension: SessionBackend = {
+      ...backend(two),
+      whenExpired: "remove",
+      restore: () => connection.promise,
+    };
+    await start(p.solid, extension);
+    expect(accounts.status).toBe("loading");
+    await act(() => vi.advanceTimersByTimeAsync(RESTORE_BOUND_MS));
+    expect(accounts.active?.id).toBe(two.id);
+    expect(accounts.unverified).toBeDefined();
+    vi.useRealTimers();
+    await act(async () => connection.resolve(null));
+    expect(accounts.accounts.map(({ id }) => id)).toEqual([one.id]);
+    expect(accounts.active?.id).toBe(one.id);
+    expect(accounts.status).toBe("ready");
+    expect(accounts.unverified).toBeUndefined();
+    expect(extension.signOut).not.toHaveBeenCalled();
+    expect(localStorage.getItem("suite.recent.v1.two")).toBeNull();
+  });
+
+  it("says what still works, offers a retry, and never says that the session ended", async () => {
+    list(one);
+    const connection = online(false);
+    const p = providers([one], { one: "unreachable" });
+    const page = await mount(
+      h(AccountsProvider, {
+        backends: [p.solid],
+        // Apps nest a guard inside the shell's: one notice only.
+        children: h(SessionGuard, null, h(SessionGuard, null, h("p", null, "Saved notes"))),
+      }),
+    );
+    const text = () => document.body.textContent ?? "";
+    const button = (name: string) =>
+      [...document.querySelectorAll("button")].find((item) => item.textContent === name);
+    expect(document.querySelectorAll('[role="status"]')).toHaveLength(1);
+    expect(text()).toContain("Saved notes");
+    expect(text()).toContain("You're offline");
+    expect(text()).not.toContain("session ended");
+    expect(document.querySelector("[inert]")).toBeNull();
+    expect(button("Sign in again")).toBeUndefined();
+
+    connection.mockReturnValue(true);
+    await act(async () => {
+      window.dispatchEvent(new Event("online"));
+    });
+    expect(text()).toContain("We couldn't reach your sign-in provider for Avery Reed.");
+    vi.mocked(p.solid.signIn).mockRejectedValueOnce(new Error("The provider is not available."));
+    await act(async () => button("Sign in again")?.click());
+    expect(document.querySelector('[role="alert"]')?.textContent).toBe(
+      "The provider is not available.",
+    );
+    p.answer(one.id, "live");
+    await act(async () => button("Try again")?.click());
+    expect(document.querySelector('[role="status"]')).toBeNull();
+    expect(text()).toContain("Saved notes");
+    await page.unmount();
+  });
+
+  it("can hide the notice", async () => {
+    list(one);
+    const p = providers([one], { one: "unreachable" });
+    await mount(h(AccountsProvider, { backends: [p.solid], children: h(SessionGuard, null) }));
+    await act(async () =>
+      [...document.querySelectorAll("button")].find((item) => item.textContent === "Hide")?.click(),
+    );
+    expect(document.querySelector('[role="status"]')).toBeNull();
+  });
 });

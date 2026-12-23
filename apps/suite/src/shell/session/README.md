@@ -1,6 +1,7 @@
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
 <!-- AUTHORED-BY Claude Opus 5.5 -->
 <!-- AUTHORED-BY Claude Fable 5.2 -->
+<!-- AUTHORED-BY Claude Opus 5.6 -->
 # Shell sessions
 
 ## Several Solid accounts at once (SH-03)
@@ -30,6 +31,9 @@ Lifecycle:
 
 - `restoreAll()` restores every remembered account on load; the shell keeps its own
   active-account pointer.
+- Each account restores on its own, with a 30 s limit, and is usable as soon as it is live. The
+  shell opens when the active account is live, when every backend has answered, or after 10 s,
+  whichever comes first (see "Unverified sessions").
 - `signIn({ webId })` for an account with a live session returns it without authorization
   (switching). A grant the manager already holds for that WebID is accepted without
   authorization. A remembered account that did not restore at start-up (offline, say) is
@@ -86,6 +90,28 @@ manager's sessions are untouched). Success sets `suite.auth.legacy-purged.v1` in
 
 The app pod session (`lib/session/shell-pod-session.tsx`) sends through
 `fetchFor(account)` for its own account, never the provider's active-account `fetch`.
+
+## Unverified sessions
+
+A remembered session that could not be checked (no connection, or a provider that does not
+answer) is neither live nor ended. For such an account:
+
+- `status` is `ready`, so apps show saved copies and queue changes, and the context's
+  `unverified` is present. `SessionGuard` shows a notice with Try again and Sign in again, never
+  the "session ended" dialog.
+- Nothing is sent. `fetch`, `fetchFor` handles and `grantResource` reject with a `TypeError`
+  caused by fetch's own "Failed to fetch", which apps already treat as a lost connection.
+  `isSignedInAccount` stays false. A handle made meanwhile binds once, to the first verified
+  session of that account.
+- It is checked again on `online`, on window focus, every minute while online, and on request.
+  A check never opens a window. If it succeeds, the listed account and `sessionVersion` stay the
+  same, so typing is not lost, and `online` and `focus` are dispatched so that apps send and
+  reload. If the provider refuses the grant, the status becomes `expired`.
+- A sign-out while a check is under way stands: a late answer never brings the account back.
+
+`SessionBackend.unverified(account)` tells the two cases apart. For Solid accounts it is false
+after pod-auth's `expired` event, a 401 from the account's storage, a refused unlock, or once
+pod-auth no longer remembers the account.
 
 ## Extension sign-out when storage refuses the marker
 

@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY Claude Opus 5.6
 import { createPodAuth, type PodAuth } from "@jeswr/pod-auth";
 import { createAccountManager } from "@jeswr/pod-auth/accounts";
 import { createMemoryStore, createMockOp } from "@jeswr/pod-auth/testing";
@@ -8,6 +9,7 @@ import {
   accountId,
   LEGACY_PURGED_KEY,
   PENDING_DISCARDS_KEY,
+  RESTORE_TIMEOUT_MS,
   SolidBackend,
   type SolidBackendOptions,
 } from "../src/shell/session/solid-backend";
@@ -832,5 +834,110 @@ describe("purging the single-session backend's credentials", () => {
     expect(throwing).toHaveBeenCalledOnce();
     expect(values.has(LEGACY_PURGED_KEY)).toBe(false);
     warn.mockRestore();
+  });
+});
+
+describe("a session that cannot be checked at start-up", () => {
+  /** Alice and Bob signed in on an earlier visit; `alice` says how her provider answers now. */
+  async function reloaded() {
+    const f = fixture();
+    const first = f.backend();
+    const alice = await f.signIn(first, "alice");
+    const bob = await f.signIn(first, "bob");
+    const network: { alice: "up" | "down" | "silent" } = { alice: "up" };
+    const reachable = globalThis.fetch;
+    const token = new URL("token", f.ops.alice.issuer).href;
+    vi.stubGlobal("fetch", (async (input, init) => {
+      const request = new Request(input, init);
+      if (network.alice !== "up" && request.url === token) {
+        if (network.alice === "down") throw new TypeError("Failed to fetch");
+        await new Promise<never>((_resolve, reject) => {
+          request.signal.addEventListener("abort", () => reject(request.signal.reason));
+        });
+      }
+      return await reachable(request);
+    }) satisfies typeof fetch);
+    return { f, alice, bob, network, shell: f.backend() };
+  }
+
+  it("tells an unreachable provider from an ended grant, and restores on a later try", async () => {
+    const { f, alice, bob, network, shell } = await reloaded();
+    network.alice = "down";
+    const heard = vi.fn();
+    expect((await shell.restoreAll(heard)).map(({ id }) => id)).toEqual([bob.id]);
+    expect(heard.mock.calls.map(([account]) => account.id)).toEqual([bob.id]);
+    expect(shell.unverified(alice)).toBe(true);
+    expect(shell.unverified(bob)).toBe(false);
+    // An unverified account holds no credentials.
+    const sent = await f.during(() =>
+      expect(shell.fetchFor(alice)(`${f.roots.alice}x`)).rejects.toThrow("Sign in to continue"),
+    );
+    expect(sent).toEqual([]);
+
+    const bobFetch = shell.fetchFor(bob);
+    network.alice = "up";
+    heard.mockClear();
+    expect((await shell.restoreAll(heard, { again: true })).map(({ id }) => id).sort()).toEqual(
+      [alice.id, bob.id].sort(),
+    );
+    expect(heard.mock.calls.map(([account]) => account.id).sort()).toEqual(
+      [alice.id, bob.id].sort(),
+    );
+    expect(shell.unverified(alice)).toBe(false);
+    onlyFrom(await f.during(() => shell.fetchFor(alice)(`${f.roots.alice}x`)), "alice");
+    // The account that was live all along keeps its session.
+    expect((await bobFetch(`${f.roots.bob}x`)).status).toBe(200);
+  });
+
+  it("reports a refused grant as ended, not as unverified, and never tries it again", async () => {
+    const { f, alice, bob, shell } = await reloaded();
+    f.ops.alice.failRefresh("invalid_grant");
+    expect((await shell.restoreAll()).map(({ id }) => id)).toEqual([bob.id]);
+    expect(shell.unverified(alice)).toBe(false);
+    expect((await shell.restoreAll(undefined, { again: true })).map(({ id }) => id)).toEqual([
+      bob.id,
+    ]);
+    expect(shell.unverified(alice)).toBe(false);
+  });
+
+  it("hands over the other accounts while one provider does not answer, and then gives up on it", async () => {
+    const { alice, bob, network, shell } = await reloaded();
+    // Only the wait for a silent provider is shortened.
+    const timeout = AbortSignal.timeout.bind(AbortSignal);
+    const limits = vi
+      .spyOn(AbortSignal, "timeout")
+      .mockImplementation((ms) => timeout(ms === RESTORE_TIMEOUT_MS ? 300 : ms));
+    try {
+      network.alice = "silent";
+      const heard = vi.fn();
+      let settled = false;
+      const restoring = shell.restoreAll(heard).finally(() => {
+        settled = true;
+      });
+      await vi.waitFor(() => expect(heard).toHaveBeenCalledOnce());
+      expect(heard.mock.calls[0]?.[0].id).toBe(bob.id);
+      expect(settled).toBe(false);
+      // A second listener (StrictMode) hears of it too, and `again` joins the same round.
+      const late = vi.fn();
+      const joined = shell.restoreAll(late, { again: true });
+      expect(late.mock.calls.map(([account]) => account.id)).toEqual([bob.id]);
+      expect((await restoring).map(({ id }) => id)).toEqual([bob.id]);
+      expect(await joined).toEqual(await restoring);
+      expect(shell.unverified(alice)).toBe(true);
+    } finally {
+      limits.mockRestore();
+    }
+  });
+
+  it("does not revive a session that its storage refused when it tries again", async () => {
+    const { f, alice, bob, shell } = await reloaded();
+    await shell.restoreAll();
+    f.refuse.add(f.roots.alice);
+    await shell.fetchFor(alice)(`${f.roots.alice}x`);
+    expect(shell.unverified(alice)).toBe(false);
+    f.refuse.clear();
+    expect((await shell.restoreAll(undefined, { again: true })).map(({ id }) => id)).toEqual([
+      bob.id,
+    ]);
   });
 });

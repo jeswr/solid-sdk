@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 import {
   AmbiguousIssuerError,
   type Identity,
@@ -24,6 +25,7 @@ import { CLIENT_ID_URL } from "../src/lib/urls";
 import {
   lockedSignOut,
   PENDING_DISCARDS_KEY,
+  RESTORE_TIMEOUT_MS,
   refusedSignOut,
   SolidBackend,
   type SolidBackendOptions,
@@ -780,7 +782,7 @@ describe("native Solid shell over pod-auth", () => {
       await expect(h.backend.signIn({ webId: bob.webId })).rejects.toMatchObject({
         code: "locked-out",
       });
-      expect(restore).toHaveBeenCalledExactlyOnceWith(bob.webId);
+      expect(restore).toHaveBeenCalledExactlyOnceWith(bob.webId, { timeoutMs: RESTORE_TIMEOUT_MS });
       expect(h.manager.add).not.toHaveBeenCalled();
       expect(nativeBindings.secureItems.size).toBe(1);
       // Unlocked now: the stored grant restores. No login replaces it, and Alice's live core is
@@ -1896,7 +1898,7 @@ describe("Solid shell over the account manager", () => {
     it("revives a remembered account while another is live, restoring only that one", async () => {
       const { h, restore } = await aliceLiveBobRemembered();
       expect((await h.backend.signIn({ webId: bob.webId })).webId).toBe(bob.webId);
-      expect(restore).toHaveBeenCalledExactlyOnceWith(bob.webId);
+      expect(restore).toHaveBeenCalledExactlyOnceWith(bob.webId, { timeoutMs: RESTORE_TIMEOUT_MS });
       expect(h.manager.restoreAll).not.toHaveBeenCalled();
       expect(h.manager.add).not.toHaveBeenCalled();
     });

@@ -6,7 +6,7 @@ import { Fragment, type ReactNode, useState } from "react";
 import { useRoutePathname } from "@/lib/route-params";
 import { PodSessionProvider, usePodSessionState } from "@/lib/session/pod-session";
 import { AppFrame, AppSessionGuard } from "@/shell/app-frame";
-import { leavingNeedsWarning } from "@/shell/lib/leave-warning";
+import { mayLeave } from "@/shell/lib/leave-warning";
 import { useConnectionState } from "@/shell/sync/offline-provider";
 import { FormsProvider } from "../state/forms-context";
 
@@ -33,7 +33,7 @@ function SessionGate({ children }: { children: ReactNode }) {
               href="/forms"
               aria-current={onList ? "page" : undefined}
               onNavigate={(event) => {
-                if (leavingNeedsWarning() && !window.confirm("Leave without saving your changes?"))
+                if (!mayLeave())
                   event.preventDefault();
                 else if (onList) setVisit((value) => value + 1);
               }}

@@ -2,6 +2,7 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY Claude Opus 5.6
 import type { FetchForOptions } from "@jeswr/pod-auth";
 import { en } from "@jeswr/suite-i18n";
 export interface SuiteAccount {
@@ -49,8 +50,20 @@ export interface SessionBackend {
    */
   readonly whenExpired?: "remove";
   restore(): Promise<SuiteAccount | null>;
-  /** Every account this backend can restore at once; backends without it restore one. */
-  restoreAll?(): Promise<SuiteAccount[]>;
+  /**
+   * Every account this backend can restore at once; backends without it restore one.
+   * `onRestored` hears of each account as soon as it is live, before slower ones have settled.
+   * `again` tries the accounts that are not live once more, leaving live ones alone.
+   */
+  restoreAll?(
+    onRestored?: (account: SuiteAccount) => void,
+    options?: { again?: boolean },
+  ): Promise<SuiteAccount[]>;
+  /**
+   * Whether this account's session is remembered but could not be checked (no connection, or
+   * a provider that did not answer), rather than ended. Read once a restore has settled.
+   */
+  unverified?(account: SuiteAccount): boolean;
   signIn(hint: SignInHint, options?: SignInOptions): Promise<SuiteAccount>;
   signOut(account: SuiteAccount): Promise<SignOutResult>;
   fetchFor(account: SuiteAccount, options?: FetchForOptions): typeof fetch;

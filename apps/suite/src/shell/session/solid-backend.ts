@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY Claude Opus 5.6
 import { fetchRdf } from "@jeswr/fetch-rdf";
 import {
   AmbiguousIssuerError,
@@ -226,6 +227,13 @@ function inStorage(url: string, storageUrl: string): boolean {
   }
 }
 
+/**
+ * How long a provider may take to renew one account's session. Longer than the shell waits before
+ * it opens, so a slow answer still counts: abandoning a request whose answer is on its way could
+ * lose a rotated refresh token.
+ */
+export const RESTORE_TIMEOUT_MS = 30_000;
+
 /** Set once the pre-SH-03 single-session credentials have been purged from this browser. */
 export const LEGACY_PURGED_KEY = "suite.auth.legacy-purged.v1";
 
@@ -331,6 +339,13 @@ export class SolidBackend implements SessionBackend {
   /** Per pod-auth core, how many open `grantResource` handles hold each resource grant. */
   readonly #grantHolders = new WeakMap<PodAuth, Map<ResourceGrant, number>>();
   #restoring: Promise<SuiteAccount[]> | undefined;
+  /** Whether the latest restore round has finished; only then may `again` start another. */
+  #restoreSettled = false;
+  readonly #restoredListeners = new Set<(account: SuiteAccount) => void>();
+  /** WebIDs whose grant the provider or storage refused: ended, not merely unchecked. */
+  readonly #dead = new Set<string>();
+  /** The WebIDs pod-auth still remembered when the latest restore round finished. */
+  #remembered: ReadonlySet<string> | undefined;
   #legacyPurge: Promise<void> | undefined;
   #attempt: AbortController | undefined;
   /** The sign-in attempt that is authorizing now; only it may open the sign-in window. */
@@ -553,7 +568,10 @@ export class SolidBackend implements SessionBackend {
     };
     const manager = (this.#options.createManager ?? createAccountManager)(options);
     void this.#purgeLegacySessions(options);
-    manager.on("expired", (webId) => this.#drop(webId));
+    manager.on("expired", (webId) => {
+      this.#dead.add(webId);
+      this.#drop(webId);
+    });
     // Logout in another tab, retirement or replacement: drop every account whose exact grant
     // the manager no longer holds.
     manager.on("change", () => {
@@ -734,6 +752,7 @@ export class SolidBackend implements SessionBackend {
     // A sign-out, expiry or replacement while display metadata loaded wins.
     if (this.#epoch(webId) !== epoch || !this.#holds(identity)) throw new SignInError("cancelled");
     this.#live.set(account.id, { account, identity: { ...identity, webId } });
+    this.#dead.delete(webId);
     return account;
   }
 
@@ -766,11 +785,11 @@ export class SolidBackend implements SessionBackend {
     const restore = manager.restore?.bind(manager);
     const single = restore
       ? async () => {
-          const restored = await restore(webId);
+          const restored = await restore(webId, { timeoutMs: RESTORE_TIMEOUT_MS });
           return restored ? [restored] : [];
         }
       : held.length === 0 && this.#live.size === 0
-        ? () => manager.restoreAll()
+        ? () => manager.restoreAll({ timeoutMs: RESTORE_TIMEOUT_MS })
         : undefined;
     if (!identity && single && !this.#ended.has(webId)) {
       const store = this.#secureStore;
@@ -801,38 +820,96 @@ export class SolidBackend implements SessionBackend {
     }
   }
 
-  /** Every remembered account whose session pod-auth can still renew, without any UI. */
-  restoreAll(): Promise<SuiteAccount[]> {
+  /**
+   * Every remembered account whose session pod-auth can still renew, without any UI. Each has its
+   * own limit and is reported as it lands, so a provider that never answers holds up no other
+   * account. `again` starts another round for the accounts that are not live, unless one is
+   * still under way; it never touches a live one, and never revives a session that ended here.
+   */
+  restoreAll(
+    onRestored?: (account: SuiteAccount) => void,
+    { again = false }: { again?: boolean } = {},
+  ): Promise<SuiteAccount[]> {
     if (!this.#options.createManager && typeof window === "undefined") return Promise.resolve([]);
-    if (!this.#restoring) {
+    if (onRestored) {
+      // A repeated call (StrictMode) also hears of what the first one already restored.
+      for (const { account } of this.#live.values()) onRestored(account);
+      this.#restoredListeners.add(onRestored);
+    }
+    if (!this.#restoring || (again && this.#restoreSettled)) {
+      this.#restoreSettled = false;
       const restoring = (async () => {
         const manager = this.#accounts();
         const epochs = new Map(this.#epochs);
-        const identities = await manager.restoreAll();
+        const taken = new Map<string | null, Promise<SuiteAccount | null>>();
+        const take = (identity: Identity) => {
+          const { webId } = identity;
+          const live = this.#live.get(accountId(webId ?? ""));
+          let account = taken.get(webId);
+          if (!account) {
+            account =
+              again && (live || this.#ended.has(webId ?? ""))
+                ? Promise.resolve(live?.account ?? null)
+                : accept(identity);
+            taken.set(webId, account);
+          }
+          return account;
+        };
         const discarded = pendingDiscards();
-        const accounts = await Promise.all(
-          identities.map((identity) => {
-            const { webId, grantId } = identity;
-            // A discarded sign-in whose removal did not complete (it failed, or the page
-            // closed first) is not listed or revived; its removal is tried again.
-            if (webId && grantId && discarded.includes(grantId)) {
-              this.#ended.set(webId, grantId);
-              this.#removeDiscarded({ ...identity, webId });
-              return null;
-            }
-            return this.#accept(identity, epochs.get(webId ?? "") ?? 0).catch(() => null);
-          }),
-        );
+        const accept = async (identity: Identity) => {
+          const { webId, grantId } = identity;
+          // A discarded sign-in whose removal did not complete (it failed, or the page
+          // closed first) is not listed or revived; its removal is tried again.
+          if (webId && grantId && discarded.includes(grantId)) {
+            this.#ended.set(webId, grantId);
+            this.#removeDiscarded({ ...identity, webId });
+            return null;
+          }
+          const account = await this.#accept(identity, epochs.get(webId ?? "") ?? 0).catch(
+            () => null,
+          );
+          if (account) for (const listener of [...this.#restoredListeners]) listener(account);
+          return account;
+        };
+        const identities = await manager.restoreAll({
+          timeoutMs: RESTORE_TIMEOUT_MS,
+          onRestored: (identity) => void take(identity),
+          keepLive: again,
+        });
+        const accounts = await Promise.all(identities.map(take));
+        const remembered = await manager.remembered?.();
+        this.#remembered = remembered && new Set(remembered.map(({ webId }) => webId));
         return accounts.filter((account) => account !== null);
       })();
       this.#restoring = restoring;
-      void restoring.catch(() => {
-        if (this.#restoring === restoring) this.#restoring = undefined;
+      const settle = () => {
+        if (this.#restoring !== restoring) return false;
+        this.#restoreSettled = true;
+        this.#restoredListeners.clear();
+        return true;
+      };
+      void restoring.then(settle, () => {
+        if (settle()) this.#restoring = undefined;
       });
     }
     // A repeated call (StrictMode) reports only accounts that are still live.
     return this.#restoring.then((accounts) =>
       accounts.filter((account) => this.#live.get(account.id)?.account === account),
+    );
+  }
+
+  /**
+   * pod-auth still remembers this account's session and nothing here ended or refused it: its
+   * grant was not rejected by the provider, its storage did not refuse it, and no unlock was
+   * declined. Its provider could not be reached, or did not answer in time.
+   */
+  unverified({ id, webId }: SuiteAccount): boolean {
+    return (
+      !this.#live.has(id) &&
+      !this.#dead.has(webId) &&
+      !this.#ended.has(webId) &&
+      !this.#locked.has(webId) &&
+      (this.#remembered?.has(webId) ?? true)
     );
   }
 
