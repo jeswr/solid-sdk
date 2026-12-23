@@ -25,11 +25,17 @@ const mine = [
   `solid-slides:drafts:solid:${account.webId}:${account.storageUrl}`,
   `solid-slides:drafts:solid:${account.webId}:${account.storageUrl}:window:1`,
   `events:reply:${account.webId}:https://host.example/events/e/index.ttl`,
+  `journal:draft:1:${JSON.stringify([account.webId, "https://alice.example/", "new"])}`,
+  `suite.tasks.draft.v1:${account.webId}:composer`,
 ];
 const theirs = [
   `publish:editor:1:${JSON.stringify([account.webId, "demo:https://alice.example/", "p"])}`,
   `publish:editor:1:${JSON.stringify(["https://bob.example/#me", "solid:https://alice.example/", "p"])}`,
   "publish:editor:1:not json",
+  `journal:draft:1:${JSON.stringify([account.webId, "https://other.example/", "new"])}`,
+  `journal:draft:1:${JSON.stringify(["https://bob.example/#me", "https://alice.example/", "new"])}`,
+  "journal:draft:1:not json",
+  "suite.tasks.draft.v1:https://bob.example/#me:composer",
   `publish:outdated:1:${JSON.stringify([account.webId, "demo:https://alice.example/"])}`,
   `solid-slides:drafts:solid:${account.webId}:${account.storageUrl}x`,
   `solid-slides:drafts:demo:${account.webId}:${account.storageUrl}`,
@@ -57,8 +63,11 @@ it("runs on sign-out once mounted, and not after unmounting", async () => {
   const root = createRoot(host);
   await act(async () => root.render(<AppDraftCleanup />));
   localStorage.setItem(mine[0] as string, "{}");
+  const task = mine.at(-1) as string;
+  sessionStorage.setItem(task, "{}");
   await beforeSignOut(account);
   expect(localStorage.getItem(mine[0] as string)).toBeNull();
+  expect(sessionStorage.getItem(task)).toBeNull();
   localStorage.setItem(mine[0] as string, "{}");
   const blocked = vi.spyOn(globalThis, "localStorage", "get").mockImplementation(() => {
     throw new Error("blocked");

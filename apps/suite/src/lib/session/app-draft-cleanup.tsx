@@ -7,7 +7,9 @@ import type { SuiteAccount } from "@/shell/session/types";
 /** Whether a device-storage key holds an unsaved draft or reply receipt of this account. Keys:
  * Publish `publish:editor:1:[webId, "<mode>:<storage>", page]` and
  * `publish:outdated:1:[webId, "<mode>:<storage>"]`, Slides
- * `solid-slides:drafts:<mode>:<webId>:<storage>[:…]`, Events `events:reply:<webId>:<event>`. */
+ * `solid-slides:drafts:<mode>:<webId>:<storage>[:…]`, Events `events:reply:<webId>:<event>`,
+ * Journal `journal:draft:1:[webId, storage, id]`, Tasks (this tab's session storage)
+ * `suite.tasks.draft.v1:<webId>:<place>`. */
 export function isAccountDraftKey(
   key: string,
   account: Pick<SuiteAccount, "webId" | "storageUrl" | "kind">,
@@ -22,13 +24,23 @@ export function isAccountDraftKey(
       return false;
     }
   }
+  const journal = "journal:draft:1:";
+  if (key.startsWith(journal)) {
+    try {
+      const parts: unknown = JSON.parse(key.slice(journal.length));
+      return Array.isArray(parts) && parts[0] === webId && parts[1] === storageUrl;
+    } catch {
+      return false;
+    }
+  }
+  if (key.startsWith(`suite.tasks.draft.v1:${webId}:`)) return true;
   const slides = `solid-slides:drafts:${kind}:${webId}:${storageUrl}`;
   if (key === slides || key.startsWith(`${slides}:`)) return true;
   return key.startsWith(`events:reply:${webId}:`);
 }
 
-/** Remove this account's Publish and Slides drafts, Publish's outdated-site notes and Events
- * reply receipts (sst-j25j). */
+/** Remove this account's Publish, Slides, Journal and Tasks drafts, Publish's outdated-site notes
+ * and Events reply receipts (sst-j25j). */
 export function purgeAccountDrafts(
   storage: Storage | undefined,
   account: Pick<SuiteAccount, "webId" | "storageUrl" | "kind">,
@@ -48,13 +60,15 @@ export function AppDraftCleanup() {
   useEffect(
     () =>
       onBeforeSignOut(async (account) => {
-        let storage: Storage | undefined;
-        try {
-          storage = localStorage;
-        } catch {
-          /* Private browsing may block storage. */
+        for (const open of [() => localStorage, () => sessionStorage]) {
+          let storage: Storage | undefined;
+          try {
+            storage = open();
+          } catch {
+            /* Private browsing may block storage. */
+          }
+          purgeAccountDrafts(storage, account);
         }
-        purgeAccountDrafts(storage, account);
       }),
     [],
   );
