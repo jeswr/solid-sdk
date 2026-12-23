@@ -1,0 +1,224 @@
+// AUTHORED-BY Claude Opus 5.6
+/** Turning copied pages and typed notes into a recipe. Nothing here runs or renders the input. */
+import { durationFromMinutes } from "./format.js";
+import { type RecipeData, validateRecipe } from "./model.js";
+import { readMeasures } from "./quantity.js";
+import { findTimers } from "./timers.js";
+
+const ENTITIES: Record<string, string> = {
+  amp: "&",
+  lt: "<",
+  gt: ">",
+  quot: '"',
+  apos: "'",
+  nbsp: " ",
+  ndash: "–",
+  mdash: "—",
+  hellip: "…",
+  rsquo: "’",
+  lsquo: "‘",
+  rdquo: "”",
+  ldquo: "“",
+  deg: "°",
+  frac12: "½",
+  frac14: "¼",
+  frac34: "¾",
+  frac13: "⅓",
+  frac23: "⅔",
+  times: "×",
+  eacute: "é",
+  egrave: "è",
+  agrave: "à",
+  ccedil: "ç",
+  icirc: "î",
+  ntilde: "ñ",
+  uuml: "ü",
+  ouml: "ö",
+  auml: "ä",
+  pound: "£",
+};
+export function decodeEntities(text: string): string {
+  return text.replace(
+    /&(?:#(\d{1,7})|#x([\da-f]{1,6})|([a-z]\w{1,9}));/gi,
+    (whole, dec, hex, name) => {
+      if (name)
+        return ENTITIES[name as string] ?? ENTITIES[(name as string).toLowerCase()] ?? whole;
+      const code = dec ? Number(dec) : Number.parseInt(hex as string, 16);
+      return code > 31 && code <= 0x10ffff && !(code >= 0xd800 && code <= 0xdfff)
+        ? String.fromCodePoint(code)
+        : " ";
+    },
+  );
+}
+
+const SKIPPED = new Set([
+  "script",
+  "style",
+  "svg",
+  "nav",
+  "footer",
+  "head",
+  "noscript",
+  "template",
+]);
+const INLINE = new Set([
+  "a",
+  "abbr",
+  "b",
+  "em",
+  "i",
+  "mark",
+  "small",
+  "span",
+  "strong",
+  "sub",
+  "sup",
+  "u",
+  "wbr",
+  "time",
+  "data",
+  "font",
+  "label",
+]);
+/** The readable text of a page, one block per line. A single pass, whatever the markup. */
+export function htmlToText(html: string): string {
+  let text = "";
+  let skipping = "";
+  for (let at = 0; at < html.length; ) {
+    const open = html.indexOf("<", at);
+    if (open < 0) {
+      if (!skipping) text += html.slice(at);
+      break;
+    }
+    if (!skipping) text += html.slice(at, open);
+    const comment = html.startsWith("<!--", open);
+    const close = html.indexOf(comment ? "-->" : ">", open);
+    if (close < 0) break;
+    at = close + (comment ? 3 : 1);
+    if (comment) continue;
+    const tag = /^<(\/?)([a-z][\w-]*)/i.exec(html.slice(open, open + 40));
+    if (!tag) {
+      if (!skipping && !/^<[!?/]/.test(html.slice(open, open + 2))) {
+        // A lone "<" in prose.
+        text += "<";
+        at = open + 1;
+      }
+      continue;
+    }
+    const name = (tag[2] as string).toLowerCase();
+    if (skipping) {
+      if (tag[1] && name === skipping) skipping = "";
+    } else if (SKIPPED.has(name) && !tag[1]) skipping = name;
+    else if (!INLINE.has(name)) text += "\n";
+  }
+  return decodeEntities(text)
+    .split("\n")
+    .map((line) => line.replace(/\s+/g, " ").trim())
+    .filter(Boolean)
+    .join("\n");
+}
+
+const INGREDIENTS =
+  /^(?:the )?ingredients?\b(?! substitut)[^.]{0,24}$|^(?:you(?:'|’)ll need|you will need|what you need)\s*:?$/i;
+const METHOD =
+  /^(?:(?:the )?(?:method|directions|instructions|preparation|steps|cooking instructions)|how to (?:make|cook|prepare)\b.{0,40}|what to do)\s*:?$/i;
+const END =
+  /^(?:(?:recipe |cook(?:'|’)?s )?(?:notes?|tips?)|nutrition\b.{0,40}|.{0,12}reviews?|(?:\d+ )?comments?|related\b.{0,30}|you (?:may|might) also like|more recipes.{0,30}|did you make this.{0,20}|share this.{0,20}|advertisement|equipment|leave a (?:reply|comment))\s*:?$/i;
+const NOISE =
+  /^(?:skip to .*|menu|search|log ?in|sign ?in|sign up|subscribe|home|recipes|print|save|share|jump to recipe|advertisement|pin|rate)$/i;
+const BULLET = /^(?:[•·▢□☐◦‣*–—]|-(?=\s)|\[[ x]?\])\s*/;
+const STEP = /^(?:step\s*)?\d{1,2}\s*(?:[.):](?!\d)\s*|$)|^step\s*\d{1,2}\s*/i;
+const LABELS = [
+  ["prepTime", /^(?:prep(?:aration)?)(?: time)?\b\s*[:-]?\s*/i],
+  ["cookTime", /^cook(?:ing)?(?: time)?\b\s*[:-]?\s*/i],
+  ["totalTime", /^(?:total(?: time)?|ready in|time)\b\s*[:-]?\s*/i],
+  ["recipeYield", /^(?=(?:serves|makes)\b)|^(?:servings?|yields?|portions)\b\s*[:-]?\s*/i],
+  ["author", /^(?:recipe )?by\s+/i],
+] as const;
+
+/**
+ * Read a recipe someone typed or copied: a title, then ingredients and method under their
+ * headings. Without headings, the lines that start with an amount are the ingredients.
+ */
+export function recipeFromText(source: string): RecipeData {
+  const lines = source
+    .slice(0, 500_000)
+    .split(/\r?\n/)
+    .map((line) => line.replace(/\s+/g, " ").trim())
+    .filter((line) => line && !NOISE.test(line))
+    .slice(0, 5000);
+  const strip = (line: string) => line.replace(BULLET, "").trim();
+  // Copied pages often list the word in a menu first: use the heading that has amounts below it.
+  const heads = lines.flatMap((line, index) => (INGREDIENTS.test(line) ? [index] : []));
+  const amountsBelow = (index: number) => {
+    const end = lines.findIndex(
+      (line, next) => next > index && (METHOD.test(line) || INGREDIENTS.test(line)),
+    );
+    return lines
+      .slice(index + 1, end < 0 ? undefined : end)
+      .filter((line) => readMeasures(strip(line))).length;
+  };
+  let start = -1;
+  for (const index of heads)
+    if (start < 0 || amountsBelow(index) > amountsBelow(start)) start = index;
+  let from = start + 1;
+  if (start < 0) {
+    start = lines.findIndex(
+      (line, index) => index > 0 && readMeasures(strip(line)) && !STEP.test(line),
+    );
+    from = start;
+  }
+  let method = lines.findIndex((line, index) => index > start && METHOD.test(line));
+  let steps = method + 1;
+  if (method < 0 && start >= 0 && !heads.length) {
+    // No headings at all: the method starts at the first line that is a sentence.
+    method = lines.findIndex(
+      (line, index) =>
+        index > start && !readMeasures(strip(line)) && (STEP.test(line) || line.length > 45),
+    );
+    steps = method;
+  }
+  if (start < 0 && method < 0)
+    throw new TypeError(
+      "Couldn't find the ingredients or the method. Put “Ingredients” and “Method” on their own lines above each part.",
+    );
+  const section = (first: number, last: number) => {
+    const part = lines.slice(first, last < 0 ? undefined : last);
+    const end = part.findIndex((line) => END.test(line));
+    return end < 0 ? part : part.slice(0, end);
+  };
+  const top = lines.slice(0, start >= 0 ? start : method);
+  const data: RecipeData = {
+    name: "",
+    ingredients: start < 0 ? [] : section(from, method).map(strip).filter(Boolean),
+    instructions:
+      method < 0
+        ? []
+        : section(steps, -1)
+            .map((line) => strip(line.replace(STEP, "")))
+            .filter(Boolean),
+    keywords: [],
+    favourite: false,
+  };
+  const prose: string[] = [];
+  for (let index = 0; index < top.length; index++) {
+    const line = top[index] as string;
+    const label = index > 0 ? LABELS.find(([, pattern]) => pattern.test(line)) : undefined;
+    if (!label || line.length > 60) {
+      prose.push(line);
+      continue;
+    }
+    const [key, pattern] = label;
+    // The value may follow on the next line, as it does when copied from a page.
+    const text = line.replace(pattern, "") || (top[++index] ?? "");
+    if (key === "recipeYield" || key === "author") data[key] = text;
+    else {
+      const seconds = findTimers(text)[0]?.seconds;
+      if (seconds) data[key] = durationFromMinutes(seconds / 60);
+    }
+  }
+  data.name = (prose[0] ?? "").replace(/^#+\s*/, "").slice(0, 200) || "Untitled recipe";
+  data.description = prose.slice(1).find((line) => line.length > 30);
+  validateRecipe(data);
+  return data;
+}

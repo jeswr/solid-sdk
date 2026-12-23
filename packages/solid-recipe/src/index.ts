@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 
 export * from "./format.js";
 export * from "./import.js";
@@ -19,4 +20,17 @@ export {
   serializeRecipe,
   validateRecipe,
 } from "./model.js";
+export { recipeFromText } from "./plain-text.js";
+export {
+  convertTemperatures,
+  type FormatOptions,
+  formatIngredient,
+  formatNumber,
+  isHeading,
+  scaleIngredient,
+  type UnitSystem,
+} from "./quantity.js";
+export * from "./shopping.js";
 export * from "./store.js";
+export * from "./timers.js";
+export * from "./yield.js";

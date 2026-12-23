@@ -1,6 +1,8 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
+// AUTHORED-BY Claude Opus 5.6
 import { normalizeDuration } from "./format.js";
 import { type RecipeData, validateRecipe } from "./model.js";
+import { htmlToText, recipeFromText } from "./plain-text.js";
 
 type JsonObject = Record<string, unknown>;
 function object(value: unknown): JsonObject | undefined {
@@ -8,12 +10,20 @@ function object(value: unknown): JsonObject | undefined {
     ? (value as JsonObject)
     : undefined;
 }
-function text(value: unknown): string | undefined {
+function raw(value: unknown): string | undefined {
   return typeof value === "string" && value.trim()
     ? value.trim()
     : typeof value === "number" && Number.isFinite(value)
       ? String(value)
       : undefined;
+}
+/** Many sites put markup and entities inside their structured data. Lines stay separate. */
+function prose(value: unknown): string | undefined {
+  const found = raw(value);
+  return (found && /[<&]/.test(found) ? htmlToText(found) : found) || undefined;
+}
+function text(value: unknown): string | undefined {
+  return prose(value)?.replace(/\s+/g, " ");
 }
 function list(value: unknown): unknown[] {
   return Array.isArray(value) ? value : value == null ? [] : [value];
@@ -23,16 +33,13 @@ function strings(value: unknown): string[] {
     .map(text)
     .filter((entry): entry is string => entry !== undefined);
 }
-function http(value: unknown): string | undefined {
+function http(value: unknown, base?: string): string | undefined {
   for (const entry of list(value)) {
-    const raw =
-      text(entry) ??
-      text(object(entry)?.url) ??
-      text(object(entry)?.contentUrl) ??
-      text(object(entry)?.["@id"]);
-    if (!raw) continue;
+    const row = object(entry);
+    const address = raw(entry) ?? raw(row?.url) ?? raw(row?.contentUrl) ?? raw(row?.["@id"]);
+    if (!address) continue;
     try {
-      const url = new URL(raw);
+      const url = new URL(address, base);
       if (["https:", "http:"].includes(url.protocol) && !url.username && !url.password)
         return url.href;
     } catch {
@@ -72,10 +79,17 @@ function* recipes(json: unknown): Generator<JsonObject> {
 }
 function steps(value: unknown, depth = 0): string[] {
   if (depth > 30) throw new TypeError("Recipe instructions are nested too deeply");
-  return list(value).flatMap((entry) => {
+  const entries = list(value);
+  const sections = entries.filter((entry) => object(entry)?.itemListElement !== undefined);
+  return entries.flatMap((entry) => {
     const row = object(entry);
-    if (row?.itemListElement !== undefined) return steps(row.itemListElement, depth + 1);
-    const content = text(row?.text) ?? text(entry) ?? text(row?.name);
+    if (row?.itemListElement !== undefined) {
+      const inner = steps(row.itemListElement, depth + 1);
+      // One section is the whole method; several need their names: "For the sauce:".
+      const name = sections.length > 1 && text(row.name)?.replace(/:$/, "");
+      return name && inner.length ? [`${name}:`, ...inner] : inner;
+    }
+    const content = prose(row?.text) ?? prose(entry) ?? prose(row?.name);
     return content
       ? content
           .split(/\r?\n/)
@@ -85,37 +99,43 @@ function steps(value: unknown, depth = 0): string[] {
   });
 }
 function duration(value: unknown): string | undefined {
-  const raw = text(value);
-  if (!raw) return undefined;
-  const weeks = /^P(\d+)W$/.exec(raw);
-  const result = weeks ? `P${Number(weeks[1]) * 7}D` : raw;
+  const found = raw(value);
+  if (!found) return undefined;
+  const weeks = /^P(\d+)W$/.exec(found);
+  const result = weeks ? `P${Number(weeks[1]) * 7}D` : found;
   return normalizeDuration(result);
 }
-export function fromSchemaOrgJsonLd(json: unknown): RecipeData {
+/** Sites often give both "4" and "4 servings": keep the one that says what there are four of. */
+function yields(value: unknown): string | undefined {
+  const found = strings(value);
+  return found.find((entry) => /\d.*\p{L}/u.test(entry)) ?? (found.join(", ") || undefined);
+}
+/** `base` is the page's own address, for relative pictures and a missing source link. */
+export function fromSchemaOrgJsonLd(json: unknown, base?: string): RecipeData {
   let firstError: unknown;
   for (const row of recipes(typeof json === "string" ? JSON.parse(json) : json)) {
     try {
-      return readRecipe(row);
+      return readRecipe(row, base);
     } catch (error) {
       firstError ??= error;
     }
   }
   throw firstError ?? new TypeError("No schema.org Recipe found");
 }
-function readRecipe(row: JsonObject): RecipeData {
+function readRecipe(row: JsonObject, base?: string): RecipeData {
   const name = text(row.name);
   if (!name) throw new TypeError("The recipe needs a name");
   const recipe: RecipeData = {
     name,
     description: text(row.description),
-    image: http(row.image),
-    url: http(row.url) ?? http(row.mainEntityOfPage),
+    image: http(row.image, base),
+    url: http(row.url, base) ?? http(row.mainEntityOfPage, base) ?? base,
     author:
       list(row.author)
         .map((author) => text(object(author)?.name) ?? text(author))
         .filter(Boolean)
         .join(", ") || undefined,
-    recipeYield: strings(row.recipeYield).join(", ") || undefined,
+    recipeYield: yields(row.recipeYield),
     prepTime: duration(row.prepTime),
     cookTime: duration(row.cookTime),
     totalTime: duration(row.totalTime),
@@ -125,7 +145,7 @@ function readRecipe(row: JsonObject): RecipeData {
       .flatMap((item) => item.split(","))
       .map((item) => item.trim())
       .filter(Boolean),
-    ingredients: strings(row.recipeIngredient),
+    ingredients: strings(row.recipeIngredient ?? row.ingredients),
     instructions: steps(row.recipeInstructions),
     calories: text(object(row.nutrition)?.calories),
     favourite: false,
@@ -173,15 +193,25 @@ export function extractRecipeJsonLd(html: string): unknown[] {
   }
   return result;
 }
-export function importRecipe(source: string): RecipeData {
+/**
+ * Read a recipe from page source, Recipe JSON-LD or plain text, whichever `source` is.
+ * `page` is the address it came from, when known.
+ */
+export function importRecipe(source: string, page?: string): RecipeData {
   if (source.length > 5_000_000) throw new TypeError("Paste a page smaller than 5 MB");
-  if (!source.trim().startsWith("<")) return fromSchemaOrgJsonLd(source);
+  const start = source.trim().charAt(0);
+  if (start === "{" || start === "[") return fromSchemaOrgJsonLd(source, page);
+  if (start !== "<") return { ...recipeFromText(source), url: page };
   for (const block of extractRecipeJsonLd(source)) {
     try {
-      return fromSchemaOrgJsonLd(block);
+      return fromSchemaOrgJsonLd(block, page);
     } catch {
       /* Try the next structured-data block. */
     }
   }
-  throw new TypeError("No recipe found. Paste the page source or its Recipe JSON-LD.");
+  try {
+    return { ...recipeFromText(htmlToText(source)), url: page };
+  } catch {
+    throw new TypeError("No recipe found. Copy the recipe's text from the page and paste that.");
+  }
 }
