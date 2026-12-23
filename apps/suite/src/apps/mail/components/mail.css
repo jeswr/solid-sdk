@@ -397,7 +397,7 @@
 }
 @media (min-width: 1024px) {
   .mail-split {
-    grid-template-columns: minmax(280px, 360px) minmax(0, 1fr);
+    grid-template-columns: clamp(280px, 28vw, 400px) minmax(0, 1fr);
     align-items: start;
   }
   .mail-split[data-reading="true"] .mail-list-panel {
@@ -558,7 +558,7 @@
   margin-top: var(--space-4);
 }
 .mail-reply-actions .mail-reply-actions {
-  margin-top: 0;
+  display: contents;
 }
 .mail-compose-files ul {
   display: grid;

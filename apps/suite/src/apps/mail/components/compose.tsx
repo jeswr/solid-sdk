@@ -112,7 +112,7 @@ export function ComposePage() {
   return <ComposeForm key={id} start={shown.start} onCreated={onCreated} />;
 }
 function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: string) => void }) {
-  const { client, account: current, invalidate, session } = useMail();
+  const { client, account: current, settledAccount, invalidate, session } = useMail();
   const router = useRouter();
   const { mode } = start;
   const editing = draftRef(start.draft);
@@ -159,6 +159,8 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
   const queue = useRef<Promise<unknown>>(Promise.resolve());
   /** The newest values, for a save that starts after they were typed. */
   const latest = useRef({ saved, fields, savedFields, carry, ready: status === "ready" });
+  const home = useRef(target);
+  home.current = target;
   latest.current = { saved, fields, savedFields, carry, ready: status === "ready" };
   const [error, setError] = useState("");
   const errorRef = useRef<HTMLParagraphElement>(null);
@@ -257,17 +259,22 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
     const { saved, fields, carry } = latest.current;
     const list = (value: string) =>
       parseRecipients(value).filter((address) => !partial || isDraftAddress(address));
+    // Someone can start typing before the pod's accounts are read. The draft then stays in the
+    // account of its first save, whichever is chosen later.
+    const target = home.current ?? { account: await settledAccount() };
     const next = await client.saveDraft(
-      account,
+      target.account,
       {
         to: list(fields.to),
         cc: list(fields.cc),
         subject: fields.subject,
         text: fields.text,
-        ...(!saved && target?.inReplyTo ? { inReplyTo: target.inReplyTo } : {}),
+        ...(!saved && target.inReplyTo ? { inReplyTo: target.inReplyTo } : {}),
       },
       saved ?? undefined,
     );
+    home.current = target;
+    setTarget(target);
     // The next save in the queue can start before React has drawn this one.
     latest.current = { ...latest.current, saved: next, savedFields: fields };
     setSaved(next);
@@ -381,6 +388,9 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
       if (unsaved()) void saveNow.current();
     };
   }, []);
+  /** After a refused save, marks only the address fields that hold something that isn't one. */
+  const wrong = (value: string) =>
+    (error && parseRecipients(value).some((address) => !isDraftAddress(address))) || undefined;
   const save = async (event: FormEvent) => {
     event.preventDefault();
     if (busy || sending.current) return;
@@ -581,7 +591,7 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
           <RecipientField
             id={ids.to}
             readOnly={busy}
-            aria-invalid={error ? true : undefined}
+            aria-invalid={wrong(fields.to)}
             aria-describedby={described}
             value={fields.to}
             onValueChange={change("to")}
@@ -592,7 +602,7 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
           <RecipientField
             id={ids.cc}
             readOnly={busy}
-            aria-invalid={error ? true : undefined}
+            aria-invalid={wrong(fields.cc)}
             aria-describedby={described}
             value={fields.cc}
             onValueChange={change("cc")}

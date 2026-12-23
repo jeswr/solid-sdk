@@ -50,6 +50,7 @@ async function listIn(
     }
   }
 }
+
 const isDraft = (root: string, message: Message) =>
   message.folderIris.has(`${systemFolderDocument(root, "drafts")}#it`);
 
@@ -66,7 +67,7 @@ export async function setPlaces(
 ): Promise<void> {
   for (let attempt = 1; ; attempt++) {
     const { loaded, message } = await loadMessage(store, iri);
-    if (message.folderIris.has(`${systemFolderDocument(root, "drafts")}#it`)) return;
+    if (isDraft(root, message)) return;
     const now = PLACES.filter((place) => message.folderIris.has(folderOf(root, place)));
     const added = places.filter((place) => !now.includes(place));
     const removed = now.filter((place) => !places.includes(place));

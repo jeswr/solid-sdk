@@ -29,6 +29,7 @@ vi.mock("../src/apps/mail/state/mail-context", () => ({
   useMail: () => ({
     client,
     account: "other",
+    settledAccount: () => Promise.resolve("other"),
     session: mocks.session,
     invalidate: mocks.invalidate,
   }),

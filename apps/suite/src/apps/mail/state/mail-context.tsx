@@ -48,6 +48,8 @@ interface MailContextValue {
   session: PodSession;
   account: string;
   setAccount: (account: string) => void;
+  /** The chosen account once the pod's accounts are known; `account` is a guess until then. */
+  settledAccount: () => Promise<string>;
   version: number;
   invalidate: () => void;
   patches: Patch[];
@@ -72,6 +74,7 @@ export function MailProvider({ session, children }: { session: PodSession; child
   const versionRef = useRef(0);
   const nextId = useRef(0);
   const accountChoice = useRef(0);
+  const settled = useRef<string | undefined>(undefined);
   const queue = useRef(Promise.resolve());
   const [patches, setPatches] = useState<Patch[]>([]);
   const invalidate = useCallback(() => {
@@ -92,6 +95,7 @@ export function MailProvider({ session, children }: { session: PodSession; child
   const setAccount = useCallback(
     (value: string) => {
       accountChoice.current++;
+      settled.current = value;
       choose(value);
       if (!accountKey) return;
       try {
@@ -108,27 +112,34 @@ export function MailProvider({ session, children }: { session: PodSession; child
     if (toastAccount !== undefined && toastAccount !== identity) toast.dismiss();
     toastAccount = identity;
   }, [session.webId, session.storageUrl]);
+  const settledAccount = useCallback(async () => {
+    if (settled.current !== undefined) return settled.current;
+    const names = await client.accounts();
+    let saved: string | null = null;
+    try {
+      // A WebID-scoped or device-wide choice from an older build moves into this account once.
+      saved = accountId
+        ? readAccountPreference(localStorage, MAIL_ACCOUNT_KEY, accountId, [
+            legacyMailAccountKey(session.webId),
+            MAIL_ACCOUNT_KEY,
+          ])
+        : accountKey
+          ? localStorage.getItem(accountKey)
+          : null;
+    } catch {
+      /* Use the first account. */
+    }
+    return saved && names.includes(saved) ? saved : (names[0] ?? "imported");
+  }, [client, accountKey, accountId, session.webId]);
   useEffect(() => {
     let live = true;
     const choice = accountChoice.current;
-    void client.accounts().then(
-      (accounts) => {
+    settled.current = undefined;
+    void settledAccount().then(
+      (name) => {
         if (!live || accountChoice.current !== choice) return;
-        let saved: string | null = null;
-        try {
-          // A WebID-scoped or device-wide choice from an older build moves into this account once.
-          saved = accountId
-            ? readAccountPreference(localStorage, MAIL_ACCOUNT_KEY, accountId, [
-                legacyMailAccountKey(session.webId),
-                MAIL_ACCOUNT_KEY,
-              ])
-            : accountKey
-              ? localStorage.getItem(accountKey)
-              : null;
-        } catch {
-          /* Use the first account. */
-        }
-        choose(saved && accounts.includes(saved) ? saved : (accounts[0] ?? "imported"));
+        settled.current = name;
+        choose(name);
       },
       () => {
         /* useAccounts exposes a retryable error in the sidebar. */
@@ -137,7 +148,7 @@ export function MailProvider({ session, children }: { session: PodSession; child
     return () => {
       live = false;
     };
-  }, [client, accountKey, accountId, session.webId]);
+  }, [settledAccount]);
   useEffect(() => {
     const root = new URL("mail/", session.storageUrl).href;
     let timer: ReturnType<typeof setTimeout>;
@@ -181,8 +192,18 @@ export function MailProvider({ session, children }: { session: PodSession; child
     [invalidate],
   );
   const value = useMemo(
-    () => ({ client, session, account, setAccount, version, invalidate, patches, mutate }),
-    [client, session, account, setAccount, version, invalidate, patches, mutate],
+    () => ({
+      client,
+      session,
+      account,
+      setAccount,
+      settledAccount,
+      version,
+      invalidate,
+      patches,
+      mutate,
+    }),
+    [client, session, account, setAccount, settledAccount, version, invalidate, patches, mutate],
   );
   return <Context value={value}>{children}</Context>;
 }

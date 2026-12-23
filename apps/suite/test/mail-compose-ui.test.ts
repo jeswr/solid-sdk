@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
   params: new URLSearchParams(),
   router: { push: vi.fn(), replace: vi.fn() },
   invalidate: vi.fn(),
+  settledAccount: vi.fn(() => Promise.resolve("personal")),
   toast: vi.fn(),
 }));
 vi.mock("next/navigation", () => ({
@@ -29,6 +30,7 @@ vi.mock("../src/apps/mail/state/mail-context", () => ({
   useMail: () => ({
     client,
     account: "personal",
+    settledAccount: () => mocks.settledAccount(),
     // The same object on every render, as the real provider gives.
     session: mocks.session,
     invalidate: mocks.invalidate,
@@ -414,5 +416,24 @@ it("hands a real pod's message to the email app and files it in Sent once it wen
   await click(dialogButton("Mark as sent"));
   await vi.waitFor(() => expect(mocks.router.push).toHaveBeenCalledWith("/mail/sent"));
   await expect(client.draft(saved.iri)).rejects.toMatchObject({ code: "not-found" });
+  await view.unmount();
+});
+
+it("waits for the pod's accounts before the first save, and stays in that account", async () => {
+  // Saving under the guess made a second, empty-looking mail account.
+  const accounts = deferred<string>();
+  mocks.settledAccount.mockReturnValueOnce(accounts.promise);
+  const save = vi.spyOn(client, "saveDraft");
+  const view = await mount(h(ComposePage));
+  await fill(view.host, "Subject", "Early");
+  await click(button(view.host, "Save draft"));
+  expect(save).not.toHaveBeenCalled();
+  await act(() => accounts.resolve("work"));
+  await vi.waitFor(() => expect(save).toHaveBeenCalledOnce());
+  await vi.waitFor(() => expect(control(view.host, "Subject").readOnly).toBe(false));
+  await fill(view.host, "Subject", "Later");
+  await click(button(view.host, "Save draft"));
+  await vi.waitFor(() => expect(save).toHaveBeenCalledTimes(2));
+  expect(save.mock.calls.map(([name]) => name)).toEqual(["work", "work"]);
   await view.unmount();
 });
