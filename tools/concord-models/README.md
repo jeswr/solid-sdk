@@ -31,9 +31,10 @@ What changes between Concord's shapes and the generator's:
   it, but data written elsewhere with a derived type (such as `xsd:dateTimeStamp` for
   `xsd:dateTime`) is not read.
 - "An IRI or a blank node" becomes an IRI.
-- A whole-value pattern that means "contains X" becomes `X`.
+- The whole-value pattern for "has a visible character" becomes `\S`.
 
-Anything else the tool does not know is an error, never dropped.
+Anything else the tool does not know is an error, never dropped. So is a release whose shapes Concord
+marks as unable to check everything the ontology asks for.
 `packages/solid-journal` is the reference.
 
 A copied release is also a complete ontology file, so it can start the same model on another Concord

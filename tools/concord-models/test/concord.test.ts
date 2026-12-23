@@ -47,13 +47,34 @@ describe("shapes", () => {
 
   it.each([
     ["^([\\s\\S]*\\S[\\s\\S]*)$", "\\S"],
-    // Not the same when unwrapped: the | would split the whole pattern.
     ["^([\\s\\S]*a|b[\\s\\S]*)$", "^([\\s\\S]*a|b[\\s\\S]*)$"],
     ["^([A-Z]+)$", "^([A-Z]+)$"],
   ])("reads the pattern %s as %s", (from, to) => {
     expect(convert(`sh:pattern ${JSON.stringify(from)}`)).toContain(
       `sh:pattern ${JSON.stringify(to)}`,
     );
+  });
+
+  it("refuses shapes that Concord says are incomplete", () => {
+    const text = `# Note: x:p values must be in x:Short. The shapes don't check that.\n${shape("sh:maxCount 1")}`;
+    expect(() => toCodegenShapes(text, {}, "")).toThrow(/incomplete.*x:Short/);
+  });
+
+  it.each([
+    { name: "p", link: "http" },
+    { name: "p", links: "https" },
+    { links: "http" },
+  ])("refuses the misspelt binding %j", (bound) => {
+    const fields = { [`${X}A`]: { [`${X}p`]: bound } } as unknown as Bindings;
+    expect(() => convert("sh:nodeKind sh:IRI", fields)).toThrow(/The binding of/);
+  });
+
+  it.each([
+    ["x:T sh:targetClass x:A ; sh:property [ sh:path x:p ; sh:maxCount 1 ] .", /not part of/],
+    ["x:T a sh:PropertyShape ; sh:targetClass x:A ; sh:path x:p ; sh:maxCount 1 .", /not part of/],
+    ["x:S a owl:Class .", /can't take/],
+  ])("refuses rules outside a plain node shape: %s", (extra, message) => {
+    expect(() => toCodegenShapes(`${shape("sh:maxCount 1")} ${extra}`, {}, "")).toThrow(message);
   });
 
   it("refuses a field name for a property the release doesn't have", () => {
@@ -74,8 +95,8 @@ describe("release", () => {
     (version: string, rules = "sh:maxCount 1", iri = "https://example.org/x") =>
     async (ending: string) =>
       ending === ".ttl"
-        ? `${PREFIXES} <${iri}> a owl:Ontology ; owl:versionInfo "${version}" .`
-        : shape(rules);
+        ? `${PREFIXES} <${iri}> a owl:Ontology ; owl:versionInfo "${version}" ; owl:versionIRI <${iri}/${version}> .`
+        : `${shape(rules)} <${iri}/shapes> <http://purl.org/dc/terms/source> <${iri}/${version}> .`;
   const file = (name: string) => join(dir, "codegen", name);
 
   it("pins a release, and notices an edited copy or shapes file", async () => {
@@ -107,6 +128,9 @@ describe("release", () => {
       /This package uses/,
     );
     await expect(pull(dir, release("2.0.0", "sh:not [ ]"))).rejects.toThrow(/can't take/);
+    // Easy to do when taking local files by path.
+    const mixed = (ending: string) => release(ending === ".ttl" ? "2.0.0" : "1.0.0")(ending);
+    await expect(pull(dir, mixed)).rejects.toThrow(/derived from .*1.0.0, not from .*2.0.0/);
     expect(readFileSync(file("concord.json"), "utf8")).toBe(before);
     check(dir);
   });

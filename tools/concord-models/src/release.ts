@@ -44,6 +44,22 @@ function identify(turtle: string): Pick<Pin, "ontology" | "version"> {
   return { ontology: ontology.value, version: version.value };
 }
 
+/** Concord's shapes name the version they are derived from, so files of two releases can't be mixed. */
+function assertTogether(ontology: string, shapes: string): void {
+  const versionIri = new Store(new Parser().parse(ontology)).getObjects(
+    null,
+    DataFactory.namedNode(`${OWL}versionIRI`),
+    null,
+  )[0]?.value;
+  const source = new Store(new Parser().parse(shapes)).getObjects(
+    null,
+    DataFactory.namedNode("http://purl.org/dc/terms/source"),
+    null,
+  )[0]?.value;
+  if (!versionIri || source !== versionIri)
+    throw new Error(`The shapes are derived from ${source}, not from ${versionIri}`);
+}
+
 /** The shapes file the generator should read. Fails if a copied file is not the one pinned. */
 export function shapesFor(dir: string): string {
   const { release, fields = {} } = readConfig(dir);
@@ -97,6 +113,7 @@ export async function pull(dir: string, source: Source): Promise<Pin> {
     FILES.some((file) => before.release?.sha256[file] !== pin.sha256[file])
   )
     throw new Error(`${pin.ontology} ${pin.version} is already pinned with different files`);
+  assertTogether(ontology, shapes);
   // Before anything is written, so a release the bindings don't fit leaves the package as it was.
   toCodegenShapes(shapes, before.fields ?? {}, "");
   mkdirSync(release, { recursive: true });

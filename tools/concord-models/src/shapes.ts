@@ -74,16 +74,29 @@ const KEPT = new Set([
 ]);
 
 /**
- * XSD patterns match the whole value, so "contains X" is written with `[\s\S]*` on both sides.
- * The generator reads a pattern as "contains", so X alone says the same. An X with a top-level
- * `|` or its own anchors would not, and is left as it was.
+ * XSD patterns match the whole value, so "has a visible character" is written with `[\s\S]*` on
+ * both sides. The generator reads a pattern as "contains" and knows this one as `\S`.
  */
-function searchPattern(pattern: string): string {
-  const inner = /^\^\(\[\\s\\S\]\*(.+)\[\\s\\S\]\*\)\$$/.exec(pattern)?.[1];
-  return inner && !/[|^$()]/.test(inner) ? inner : pattern;
+const NOT_BLANK = "^([\\s\\S]*\\S[\\s\\S]*)$";
+
+/** A misspelt binding would quietly lose what it asks for. */
+function fieldOf(bound: string | FieldBinding | undefined, where: string): Partial<FieldBinding> {
+  if (bound === undefined) return {};
+  if (typeof bound === "string") return { name: bound };
+  const { name, links, ...others } = bound;
+  if (
+    typeof name !== "string" ||
+    Object.keys(others).length ||
+    ![undefined, "http"].includes(links)
+  )
+    throw new Error(`The binding of ${where} should be a name, or { "name": …, "links": "http" }`);
+  return bound;
 }
 
 export function toCodegenShapes(turtle: string, bindings: Bindings, header: string): string {
+  // Concord says so in a comment when SHACL can't check all the ontology asks for.
+  const note = /^# Note: .*/m.exec(turtle)?.[0];
+  if (note) throw new Error(`The release's shapes are incomplete. ${note.slice(2)}`);
   const store = new Store(new Parser({ blankNodePrefix: "" }).parse(turtle));
   const lists = store.extractLists();
   const of = (subject: Term) => store.getQuads(subject, null, null, null) as Quad[];
@@ -98,14 +111,14 @@ export function toCodegenShapes(turtle: string, bindings: Bindings, header: stri
     Object.entries(bindings).flatMap(([c, fields]) => Object.keys(fields).map((p) => `${c} ${p}`)),
   );
 
+  const read = new Set<string>();
   const property = (shape: Term, targetClass: string) => {
+    read.add(shape.value);
     const path = one(shape, "path");
     if (path?.termType !== "NamedNode")
       throw new Error(`A shape of ${targetClass} has no plain path`);
     const where = `${path.value} on ${targetClass}`;
-    const bound = bindings[targetClass]?.[path.value];
-    const field: Partial<FieldBinding> =
-      typeof bound === "string" ? { name: bound } : (bound ?? {});
+    const field = fieldOf(bindings[targetClass]?.[path.value], where);
     unused.delete(`${targetClass} ${path.value}`);
     const out: { predicate: NamedNode; object: Quad_Object }[] = [];
     const say = (name: string, object: Quad_Object) =>
@@ -135,7 +148,7 @@ export function toCodegenShapes(turtle: string, bindings: Bindings, header: stri
           throw new Error(`${where} has a node kind that is not a link: ${object.value}`);
         say("nodeKind", namedNode(`${SH}IRI`));
       } else if (rule === "pattern") {
-        say("pattern", literal(searchPattern(object.value)));
+        say("pattern", object.value === NOT_BLANK ? literal("\\S") : object);
       } else if (rule === "in") {
         const values = lists[object.value];
         if (!values?.length) throw new Error(`${where} has an empty sh:in`);
@@ -166,12 +179,13 @@ export function toCodegenShapes(turtle: string, bindings: Bindings, header: stri
     .sort((a, b) => (a.target.value < b.target.value ? -1 : 1));
   if (!shapes.length) throw new Error("The release has no shapes");
   for (const { shape, target } of shapes) {
+    read.add(shape.value);
     const properties = [];
     for (const { predicate, object } of of(shape)) {
       const rule = local(predicate);
       if (rule === "property") properties.push(property(object, target.value));
       else if (
-        predicate.value !== RDF_TYPE &&
+        !(predicate.value === RDF_TYPE && object.value === `${SH}NodeShape`) &&
         !["targetClass", "name", "description", "codeIdentifier"].includes(rule ?? "")
       )
         throw new Error(
@@ -184,6 +198,10 @@ export function toCodegenShapes(turtle: string, bindings: Bindings, header: stri
     for (const { node } of properties)
       writer.addQuad(shape as NamedNode, namedNode(`${SH}property`), node as Quad_Object);
   }
+  for (const name of ["targetClass", "property", "path"])
+    for (const subject of store.getSubjects(namedNode(SH + name), null, null))
+      if (!read.has(subject.value))
+        throw new Error(`${subject.value} has sh:${name} but is not part of a sh:NodeShape`);
   if (unused.size)
     throw new Error(
       `concord.json names fields the release doesn't have: ${[...unused].join("; ")}`,
