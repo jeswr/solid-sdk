@@ -314,7 +314,9 @@ async function inspect(
       if (!document) {
         if (model !== "wac") return done(refused("unknown"));
         // Nothing of its own: whatever decides is above, so ask for all of that together.
-        if (depth === 0) readAhead(storage, containersAbove(current, root), sweep);
+        // What detection has walked is already asked for.
+        if (depth === 0 && !expected.length)
+          readAhead(storage, containersAbove(current, root), sweep);
         current = parent(current, root);
         continue;
       }

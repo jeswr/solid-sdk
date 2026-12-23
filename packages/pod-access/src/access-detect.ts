@@ -179,6 +179,11 @@ export function readAhead(storage: Storage, urls: Iterable<string>, reads: Owner
         const asked =
           reads.documentHeads.get(endpoint) ?? storage.head(endpoint, { revalidate: true });
         reads.documentHeads.set(endpoint, asked);
+        // Only an answer is kept, absence included: after any other failure the walk asks again.
+        asked.catch((error: unknown) => {
+          if (!(error instanceof StorageError && error.status === 404))
+            reads.documentHeads.delete(endpoint);
+        });
         await asked;
       })
       .catch(() => {

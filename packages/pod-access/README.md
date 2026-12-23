@@ -87,6 +87,13 @@ To check many items at once, such as everything in a listing, pass each call (`c
 once. A verdict can rest on a policy as old as the sweep's first read, so make a new sweep for
 each listing and use it with one storage only. Never keep one for a later check, and never let a
 check that guards a write share another check's: it must see the policy as it is now. A sweep made for that one check is fine. A failed read is not kept: a later check asks again.
+
+When a resource has no access document of its own, a check asks for the headers of every container
+above it, and of their access documents, at the same time. It still takes the answers nearest first
+and reads only the policy it reaches, so the verdict and every refusal are those of asking one at a
+time; a server may see header requests for containers above the policy that decides.
+`checkOwnerOnlyAuto` without a sweep reads everything again to judge, after it has detected the
+model.
 Checks waiting for the same read share its failure, including another check's abort, as a refusal.
 
 Use `createOwnerOnlyDestinationVerifier({ podRoot, ownerWebId, openStorage, signal?, acpDialect? })`

@@ -292,7 +292,7 @@ export class TaskStore {
           continue candidates;
         }
       }
-      // Whole checks of their own, sharing nothing, run together. The first refusal is reported.
+      // Two whole checks, neither with a sweep, side by side. The first refusal is reported.
       for (const check of await readEach([url, stateStore], (target) => this.protectTasks(target)))
         if (check.status === "rejected") throw check.reason;
       let intended = reservation;
