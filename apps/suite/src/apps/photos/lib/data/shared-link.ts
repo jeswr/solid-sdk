@@ -2,13 +2,17 @@
 import { documentUrl, httpIri } from "@jeswr/solid-photos";
 
 type Kind = "albums" | "items";
+/** The document that describes a photo, from the photo's own address (`…/one.ttl#it`). */
+export function documentOf(ref: string): string {
+  return ref.split("#", 1)[0] as string;
+}
 /**
  * The Photos folder that an album or photo address belongs to, or undefined when the address is
  * not exactly that of one album or photo. Nothing is requested from an address that this refuses.
  */
 export function photosFolder(value: string, kind: Kind): string | undefined {
   try {
-    const url = new URL(httpIri(documentUrl(value)));
+    const url = new URL(httpIri(documentUrl(documentOf(value))));
     const local = url.protocol === "http:" && /^(?:localhost|127\.0\.0\.1)$/.test(url.hostname);
     if (
       (url.protocol !== "https:" && !local) ||

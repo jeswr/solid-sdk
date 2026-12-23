@@ -1,11 +1,10 @@
 // AUTHORED-BY Claude Opus 5.6
 import { RedirectRefusedError, refuseRedirects } from "@jeswr/guarded-fetch";
-import { documentUrl } from "@jeswr/solid-photos";
 import type { PodSession } from "@/lib/session/pod-session";
 import { photoStorage } from "../model";
 import type { LibraryPhoto } from "./library";
 import { collect, statusOf } from "./shared";
-import { photosFolder } from "./shared-link";
+import { documentOf, photosFolder } from "./shared-link";
 
 /** Why a shared album or photo can't be shown. */
 export class SharedLinkError extends Error {
@@ -63,7 +62,7 @@ export async function readSharedPhotos(
   };
   try {
     if (kind === "items") {
-      const photos = await load(documentUrl(url));
+      const photos = await load(documentOf(url));
       if (!photos[0]) throw new SharedLinkError("missing");
       return { title: photos[0].name, photos, hidden: 0, source };
     }
@@ -73,7 +72,7 @@ export async function readSharedPhotos(
     const listed = album.members.filter(
       (ref) => ref.startsWith(items) && photosFolder(ref, "items") === folder,
     );
-    const { items: photos } = await collect(listed.map(documentUrl), load);
+    const { items: photos } = await collect(listed.map(documentOf), load);
     return {
       title: album.name,
       ...(album.description ? { description: album.description } : {}),

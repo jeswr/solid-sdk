@@ -90,7 +90,7 @@ function distance(a: { lat: number; long: number }, b: { lat: number; long: numb
     { latitude: b.lat, longitude: b.long },
   );
 }
-/** Names where a photo was taken: the person's own places first, then the nearest city. */
+/** Names where a photo was taken: the nearest city, or away from any the person's own place. */
 export function placeNamer(
   cities: CityData,
   own: readonly NamedPoint[],

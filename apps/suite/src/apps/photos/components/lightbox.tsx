@@ -2,7 +2,6 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import { createPodScopedFetch } from "@jeswr/guarded-fetch";
-import { documentUrl } from "@jeswr/solid-photos";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -31,7 +30,7 @@ import { openedFrom, photoShown } from "../lib/browser/last-viewed";
 import { changeMembers, coverAlbum } from "../lib/data/albums";
 import { collectionPhotos, needsPlaces, safeFrom } from "../lib/data/collections";
 import type { LibraryPhoto } from "../lib/data/library";
-import { isSharedLink } from "../lib/data/shared-link";
+import { documentOf, isSharedLink } from "../lib/data/shared-link";
 
 import { usePhotos } from "../state/photos-context";
 import { usePlaceNames } from "../state/places";
@@ -98,7 +97,7 @@ export function LightboxScreen() {
       <OwnPhoto photo={photo} photos={collection} from={from} play={search.get("play") === "1"} />
     );
   if (ref && isSharedLink(ref, "items", state.session.storageUrl))
-    return <SharedPhotoScreen url={documentUrl(ref)} />;
+    return <SharedPhotoScreen url={documentOf(ref)} />;
   return (
     <div className="pho-page">
       <LibraryState>
