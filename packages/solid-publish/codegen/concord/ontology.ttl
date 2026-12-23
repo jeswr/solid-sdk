@@ -1,0 +1,298 @@
+@prefix dcterms: <http://purl.org/dc/terms/> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix pub: <https://jeswr.org/ns/publish#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix schema: <https://schema.org/> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+@prefix vann: <http://purl.org/vocab/vann/> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+#################################################################
+### Ontology
+#################################################################
+
+<https://jeswr.org/ns/publish> a owl:Ontology ;
+    owl:versionIRI <https://jeswr.org/ns/publish/0.1.0> ;
+    owl:versionInfo "0.1.0" ;
+    dcterms:title "Website publishing"@en ;
+    dcterms:description "A small website kept in a Solid pod: the site, its pages and posts, and how each is published."@en ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:bibliographicCitation "Website publishing. Version 0.1.0. https://jeswr.org/ns/publish" ;
+    dcterms:issued "2026-12-23"^^xsd:date ;
+    dcterms:license <https://creativecommons.org/licenses/by/4.0/> ;
+    dcterms:modified "2026-12-23"^^xsd:date ;
+    vann:preferredNamespacePrefix "pub" ;
+    vann:preferredNamespaceUri "https://jeswr.org/ns/publish#"^^xsd:anyURI .
+
+#################################################################
+### Classes
+#################################################################
+
+schema:WebPage a owl:Class ;
+    rdfs:label "Web page"@en ;
+    rdfs:subClassOf [ a owl:Restriction ;
+            owl:onProperty schema:dateModified ;
+            owl:allValuesFrom xsd:dateTime ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:datePublished ;
+            owl:allValuesFrom xsd:dateTime ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:abstract ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:keywords ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:text ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:image ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:creativeWorkStatus ;
+            owl:allValuesFrom pub:CreativeWorkStatusValue ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:genre ;
+            owl:allValuesFrom pub:GenreValue ] ,
+        [ a owl:Restriction ;
+            owl:onProperty pub:slug ;
+            owl:allValuesFrom pub:NonBlankText ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:headline ;
+            owl:allValuesFrom pub:NonBlankText ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:position ;
+            owl:allValuesFrom pub:PositionRange ] ,
+        [ a owl:Restriction ;
+            owl:onProperty pub:slug ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:abstract ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:creativeWorkStatus ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:dateModified ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:genre ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:headline ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:position ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:text ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:datePublished ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:image ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] .
+
+schema:WebSite a owl:Class ;
+    rdfs:label "Web site"@en ;
+    rdfs:subClassOf [ a owl:Restriction ;
+            owl:onProperty dcterms:created ;
+            owl:allValuesFrom xsd:dateTime ] ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:modified ;
+            owl:allValuesFrom xsd:dateTime ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:description ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:url ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:author ;
+            owl:allValuesFrom pub:NonBlankText ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:inLanguage ;
+            owl:allValuesFrom pub:NonBlankText ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:name ;
+            owl:allValuesFrom pub:NonBlankText ] ,
+        [ a owl:Restriction ;
+            owl:onProperty pub:theme ;
+            owl:allValuesFrom pub:ThemeValue ] ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:created ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:modified ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty pub:theme ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:author ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:description ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:inLanguage ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:name ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:url ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] .
+
+#################################################################
+### Object properties
+#################################################################
+
+schema:image a owl:ObjectProperty ;
+    rdfs:label "image"@en .
+
+schema:url a owl:ObjectProperty ;
+    rdfs:label "url"@en .
+
+#################################################################
+### Datatype properties
+#################################################################
+
+dcterms:created a owl:DatatypeProperty ;
+    rdfs:label "created"@en .
+
+dcterms:modified a owl:DatatypeProperty ;
+    rdfs:label "modified"@en .
+
+pub:slug a owl:DatatypeProperty ;
+    rdfs:label "slug"@en ;
+    skos:definition "The last part of a page’s web address: lowercase letters and digits joined by single hyphens."@en ;
+    rdfs:domain schema:WebPage ;
+    rdfs:range pub:NonBlankText ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/publish> ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:provenance "website-publishing#1" .
+
+pub:theme a owl:DatatypeProperty ;
+    rdfs:label "theme"@en ;
+    skos:definition "The built-in style a website is published in."@en ;
+    rdfs:domain schema:WebSite ;
+    rdfs:range pub:ThemeValue ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/publish> ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:provenance "website-publishing#1" .
+
+schema:abstract a owl:DatatypeProperty ;
+    rdfs:label "abstract"@en .
+
+schema:author a owl:DatatypeProperty ;
+    rdfs:label "author"@en .
+
+schema:creativeWorkStatus a owl:DatatypeProperty ;
+    rdfs:label "creative work status"@en .
+
+schema:dateModified a owl:DatatypeProperty ;
+    rdfs:label "date modified"@en .
+
+schema:datePublished a owl:DatatypeProperty ;
+    rdfs:label "date published"@en .
+
+schema:description a owl:DatatypeProperty ;
+    rdfs:label "description"@en .
+
+schema:genre a owl:DatatypeProperty ;
+    rdfs:label "genre"@en .
+
+schema:headline a owl:DatatypeProperty ;
+    rdfs:label "headline"@en .
+
+schema:inLanguage a owl:DatatypeProperty ;
+    rdfs:label "in language"@en .
+
+schema:keywords a owl:DatatypeProperty ;
+    rdfs:label "keywords"@en .
+
+schema:name a owl:DatatypeProperty ;
+    rdfs:label "name"@en .
+
+schema:position a owl:DatatypeProperty ;
+    rdfs:label "position"@en .
+
+schema:text a owl:DatatypeProperty ;
+    rdfs:label "text"@en .
+
+#################################################################
+### Annotation properties
+#################################################################
+
+dcterms:bibliographicCitation a owl:AnnotationProperty .
+
+dcterms:creator a owl:AnnotationProperty .
+
+dcterms:description a owl:AnnotationProperty .
+
+dcterms:issued a owl:AnnotationProperty .
+
+dcterms:license a owl:AnnotationProperty .
+
+dcterms:provenance a owl:AnnotationProperty .
+
+dcterms:title a owl:AnnotationProperty .
+
+vann:preferredNamespacePrefix a owl:AnnotationProperty .
+
+vann:preferredNamespaceUri a owl:AnnotationProperty .
+
+skos:definition a owl:AnnotationProperty .
+
+#################################################################
+### Datatypes
+#################################################################
+
+pub:CreativeWorkStatusValue a rdfs:Datatype ;
+    rdfs:label "publishing status"@en ;
+    skos:definition "Whether a page is still a draft or has been published."@en ;
+    owl:equivalentClass [ a rdfs:Datatype ;
+            owl:oneOf ( "draft" "published" ) ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/publish> ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:provenance "website-publishing#1" .
+
+pub:GenreValue a rdfs:Datatype ;
+    rdfs:label "page kind"@en ;
+    skos:definition "Whether something is a standing page or a dated post."@en ;
+    owl:equivalentClass [ a rdfs:Datatype ;
+            owl:oneOf ( "page" "post" ) ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/publish> ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:provenance "website-publishing#1" .
+
+pub:NonBlankText a rdfs:Datatype ;
+    rdfs:label "non-blank text"@en ;
+    skos:definition "Text with at least one visible character."@en ;
+    owl:equivalentClass [ a rdfs:Datatype ;
+            owl:onDatatype xsd:string ;
+            owl:withRestrictions ( [ xsd:pattern "[\\s\\S]*\\S[\\s\\S]*" ] ) ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/publish> ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:provenance "website-publishing#1" .
+
+pub:PositionRange a rdfs:Datatype ;
+    rdfs:label "position in order"@en ;
+    skos:definition "A place in an order, counted from zero."@en ;
+    owl:equivalentClass [ a rdfs:Datatype ;
+            owl:onDatatype xsd:integer ;
+            owl:withRestrictions ( [ xsd:minInclusive 0 ] ) ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/publish> ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:provenance "website-publishing#1" .
+
+pub:ThemeValue a rdfs:Datatype ;
+    rdfs:label "website theme"@en ;
+    skos:definition "The built-in styles a website can use."@en ;
+    owl:equivalentClass [ a rdfs:Datatype ;
+            owl:oneOf ( "paper" "journal" "garden" ) ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/publish> ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:provenance "website-publishing#1" .

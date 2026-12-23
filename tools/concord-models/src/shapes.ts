@@ -85,6 +85,12 @@ const KEPT = new Set([
  */
 const NOT_BLANK = "^([\\s\\S]*\\S[\\s\\S]*)$";
 
+/**
+ * In OWL `"4.0"^^xsd:decimal` is a whole number too, so Concord writes a bounded `xsd:integer` as
+ * a decimal that matches this. The generator has integers, which is what apps write.
+ */
+const WHOLE_NUMBER = "^[+-]?([0-9]+(\\.0*)?|\\.0+)$";
+
 const isAddresses = (value: unknown): value is string[] =>
   Array.isArray(value) && value.length > 0 && value.every((iri) => URL.canParse(iri));
 
@@ -149,6 +155,9 @@ export function toCodegenShapes(
     const name = field.name ?? one(shape, "codeIdentifier")?.value;
     if (!name) throw new Error(`${where} has no field name`);
     say("name", literal(name));
+    const whole = one(shape, "pattern")?.value === WHOLE_NUMBER;
+    if (whole && !one(shape, "or"))
+      throw new Error(`${where} has a whole-number pattern but no datatypes`);
     for (const { predicate, object } of of(shape)) {
       const rule = local(predicate);
       if (rule === "path" && field.also) {
@@ -175,14 +184,16 @@ export function toCodegenShapes(
         const base = types[0];
         if (!base || !types.every((type) => isDerivedFrom(type, base)))
           throw new Error(`${where} allows unrelated datatypes: ${types.join(", ")}`);
-        say("datatype", namedNode(XSD + base));
+        if (whole && base !== "decimal")
+          throw new Error(`${where} has a whole-number pattern on ${base}`);
+        say("datatype", namedNode(XSD + (whole ? "integer" : base)));
       } else if (rule === "nodeKind") {
         // Apps link to things by address; a blank node has none to store or follow.
         if (object.value !== `${SH}IRI` && object.value !== `${SH}BlankNodeOrIRI`)
           throw new Error(`${where} has a node kind that is not a link: ${object.value}`);
         say("nodeKind", namedNode(`${SH}IRI`));
       } else if (rule === "pattern") {
-        say("pattern", object.value === NOT_BLANK ? literal("\\S") : object);
+        if (!whole) say("pattern", object.value === NOT_BLANK ? literal("\\S") : object);
       } else if (rule === "in") {
         const values = lists[object.value];
         if (!values?.length) throw new Error(`${where} has an empty sh:in`);

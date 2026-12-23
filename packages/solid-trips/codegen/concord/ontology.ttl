@@ -1,0 +1,925 @@
+@prefix dcterms: <http://purl.org/dc/terms/> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix prov: <http://www.w3.org/ns/prov#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix sdo: <http://schema.org/> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+@prefix trips: <https://jeswr.org/ns/trips#> .
+@prefix vann: <http://purl.org/vocab/vann/> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+#################################################################
+### Ontology
+#################################################################
+
+<https://jeswr.org/ns/trips> a owl:Ontology ;
+    owl:versionIRI <https://jeswr.org/ns/trips/0.1.0> ;
+    owl:versionInfo "0.1.0" ;
+    dcterms:title "Trips"@en ;
+    dcterms:description "Journeys and the bookings that belong to them: flights, trains, buses, stays, meals, events and car hire."@en ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:bibliographicCitation "Trips. Version 0.1.0. https://jeswr.org/ns/trips" ;
+    dcterms:issued "2026-12-23"^^xsd:date ;
+    dcterms:license <https://creativecommons.org/licenses/by/4.0/> ;
+    dcterms:modified "2026-12-23"^^xsd:date ;
+    vann:preferredNamespacePrefix "trips" ;
+    vann:preferredNamespaceUri "https://jeswr.org/ns/trips#"^^xsd:anyURI .
+
+#################################################################
+### Classes
+#################################################################
+
+sdo:Airport a owl:Class ;
+    rdfs:label "Airport"@en ;
+    rdfs:subClassOf [ a owl:Restriction ;
+            owl:onProperty sdo:iataCode ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:name ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:iataCode ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:name ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] .
+
+sdo:BusReservation a owl:Class ;
+    rdfs:label "Bus reservation"@en ;
+    rdfs:subClassOf [ a owl:Restriction ;
+            owl:onProperty sdo:dateModified ;
+            owl:allValuesFrom xsd:dateTime ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:name ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:reservationNumber ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:reservationStatus ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:provider ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:reservationFor ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:underName ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty prov:wasDerivedFrom ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/fedcon#emailMarkupTrust> ;
+            owl:allValuesFrom trips:EmailMarkupTrustValue ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:dateModified ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:name ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:provider ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:reservationFor ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:reservationNumber ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:reservationStatus ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:underName ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty prov:wasDerivedFrom ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/fedcon#emailMarkupTrust> ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] .
+
+sdo:BusTrip a owl:Class ;
+    rdfs:label "Bus trip"@en ;
+    rdfs:subClassOf [ a owl:Restriction ;
+            owl:onProperty sdo:arrivalTime ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:busNumber ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:departureTime ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:arrivalBusStop ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:departureBusStop ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:arrivalBusStop ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:arrivalTime ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:busNumber ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:departureBusStop ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:departureTime ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] .
+
+sdo:Car a owl:Class ;
+    rdfs:label "Car"@en ;
+    rdfs:subClassOf [ a owl:Restriction ;
+            owl:onProperty sdo:name ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:name ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] .
+
+sdo:Event a owl:Class ;
+    rdfs:label "Event"@en ;
+    rdfs:subClassOf [ a owl:Restriction ;
+            owl:onProperty sdo:name ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:startDate ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:location ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:location ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:name ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:startDate ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] .
+
+sdo:EventReservation a owl:Class ;
+    rdfs:label "Event reservation"@en ;
+    rdfs:subClassOf [ a owl:Restriction ;
+            owl:onProperty sdo:dateModified ;
+            owl:allValuesFrom xsd:dateTime ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:name ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:reservationNumber ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:reservationStatus ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:provider ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:reservationFor ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:underName ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty prov:wasDerivedFrom ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/fedcon#emailMarkupTrust> ;
+            owl:allValuesFrom trips:EmailMarkupTrustValue ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:dateModified ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:name ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:provider ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:reservationFor ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:reservationNumber ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:reservationStatus ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:underName ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty prov:wasDerivedFrom ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/fedcon#emailMarkupTrust> ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] .
+
+sdo:Flight a owl:Class ;
+    rdfs:label "Flight"@en ;
+    rdfs:subClassOf [ a owl:Restriction ;
+            owl:onProperty sdo:arrivalTime ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:departureTime ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:flightNumber ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:arrivalAirport ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:departureAirport ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:arrivalAirport ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:arrivalTime ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:departureAirport ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:departureTime ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:flightNumber ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] .
+
+sdo:FlightReservation a owl:Class ;
+    rdfs:label "Flight reservation"@en ;
+    rdfs:subClassOf [ a owl:Restriction ;
+            owl:onProperty sdo:dateModified ;
+            owl:allValuesFrom xsd:dateTime ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:name ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:reservationNumber ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:reservationStatus ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:provider ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:reservationFor ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:underName ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty prov:wasDerivedFrom ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/fedcon#emailMarkupTrust> ;
+            owl:allValuesFrom trips:EmailMarkupTrustValue ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:dateModified ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:name ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:provider ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:reservationFor ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:reservationNumber ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:reservationStatus ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:underName ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty prov:wasDerivedFrom ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/fedcon#emailMarkupTrust> ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] .
+
+sdo:FoodEstablishment a owl:Class ;
+    rdfs:label "Food establishment"@en ;
+    rdfs:subClassOf [ a owl:Restriction ;
+            owl:onProperty sdo:address ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:name ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:address ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:name ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] .
+
+sdo:FoodEstablishmentReservation a owl:Class ;
+    rdfs:label "Food establishment reservation"@en ;
+    rdfs:subClassOf [ a owl:Restriction ;
+            owl:onProperty sdo:dateModified ;
+            owl:allValuesFrom xsd:dateTime ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:endTime ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:name ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:reservationNumber ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:reservationStatus ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:startTime ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:provider ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:reservationFor ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:underName ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty prov:wasDerivedFrom ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/fedcon#emailMarkupTrust> ;
+            owl:allValuesFrom trips:EmailMarkupTrustValue ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:dateModified ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:endTime ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:name ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:provider ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:reservationFor ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:reservationNumber ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:reservationStatus ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:startTime ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:underName ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty prov:wasDerivedFrom ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/fedcon#emailMarkupTrust> ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] .
+
+sdo:LodgingBusiness a owl:Class ;
+    rdfs:label "Lodging business"@en ;
+    rdfs:subClassOf [ a owl:Restriction ;
+            owl:onProperty sdo:address ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:name ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:address ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:name ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] .
+
+sdo:LodgingReservation a owl:Class ;
+    rdfs:label "Lodging reservation"@en ;
+    rdfs:subClassOf [ a owl:Restriction ;
+            owl:onProperty sdo:dateModified ;
+            owl:allValuesFrom xsd:dateTime ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:checkinTime ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:checkoutTime ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:name ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:reservationNumber ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:reservationStatus ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:provider ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:reservationFor ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:underName ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty prov:wasDerivedFrom ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/fedcon#emailMarkupTrust> ;
+            owl:allValuesFrom trips:EmailMarkupTrustValue ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:checkinTime ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:checkoutTime ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:dateModified ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:name ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:provider ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:reservationFor ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:reservationNumber ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:reservationStatus ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:underName ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty prov:wasDerivedFrom ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/fedcon#emailMarkupTrust> ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] .
+
+sdo:Organization a owl:Class ;
+    rdfs:label "Organization"@en ;
+    rdfs:subClassOf [ a owl:Restriction ;
+            owl:onProperty sdo:name ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:name ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] .
+
+sdo:Person a owl:Class ;
+    rdfs:label "Person"@en ;
+    rdfs:subClassOf [ a owl:Restriction ;
+            owl:onProperty sdo:name ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:name ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] .
+
+sdo:Place a owl:Class ;
+    rdfs:label "Place"@en ;
+    rdfs:subClassOf [ a owl:Restriction ;
+            owl:onProperty sdo:address ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:name ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:address ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:name ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] .
+
+sdo:RentalCarReservation a owl:Class ;
+    rdfs:label "Rental car reservation"@en ;
+    rdfs:subClassOf [ a owl:Restriction ;
+            owl:onProperty sdo:dateModified ;
+            owl:allValuesFrom xsd:dateTime ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:dropoffTime ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:name ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:pickupTime ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:reservationNumber ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:reservationStatus ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:dropoffLocation ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:pickupLocation ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:provider ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:reservationFor ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:underName ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty prov:wasDerivedFrom ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/fedcon#emailMarkupTrust> ;
+            owl:allValuesFrom trips:EmailMarkupTrustValue ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:dateModified ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:dropoffLocation ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:dropoffTime ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:name ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:pickupLocation ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:pickupTime ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:provider ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:reservationFor ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:reservationNumber ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:reservationStatus ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:underName ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty prov:wasDerivedFrom ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/fedcon#emailMarkupTrust> ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] .
+
+sdo:TrainReservation a owl:Class ;
+    rdfs:label "Train reservation"@en ;
+    rdfs:subClassOf [ a owl:Restriction ;
+            owl:onProperty sdo:dateModified ;
+            owl:allValuesFrom xsd:dateTime ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:name ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:reservationNumber ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:reservationStatus ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:provider ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:reservationFor ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:underName ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty prov:wasDerivedFrom ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/fedcon#emailMarkupTrust> ;
+            owl:allValuesFrom trips:EmailMarkupTrustValue ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:dateModified ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:name ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:provider ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:reservationFor ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:reservationNumber ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:reservationStatus ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:underName ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty prov:wasDerivedFrom ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/fedcon#emailMarkupTrust> ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] .
+
+sdo:TrainTrip a owl:Class ;
+    rdfs:label "Train trip"@en ;
+    rdfs:subClassOf [ a owl:Restriction ;
+            owl:onProperty sdo:arrivalTime ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:departureTime ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:trainNumber ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:arrivalStation ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:departureStation ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:arrivalStation ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:arrivalTime ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:departureStation ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:departureTime ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:trainNumber ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] .
+
+sdo:Trip a owl:Class ;
+    rdfs:label "Trip"@en ;
+    rdfs:subClassOf [ a owl:Restriction ;
+            owl:onProperty trips:archived ;
+            owl:allValuesFrom xsd:boolean ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:endDate ;
+            owl:allValuesFrom xsd:date ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:startDate ;
+            owl:allValuesFrom xsd:date ] ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:created ;
+            owl:allValuesFrom xsd:dateTime ] ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:modified ;
+            owl:allValuesFrom xsd:dateTime ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:description ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:touristDestination ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:image ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:subjectOf ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:name ;
+            owl:allValuesFrom trips:NonBlankText ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:endDate ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:name ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:startDate ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:created ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:modified ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:description ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:image ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:touristDestination ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty trips:archived ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] .
+
+#################################################################
+### Object properties
+#################################################################
+
+sdo:arrivalAirport a owl:ObjectProperty ;
+    rdfs:label "arrival airport"@en .
+
+sdo:arrivalBusStop a owl:ObjectProperty ;
+    rdfs:label "arrival bus stop"@en .
+
+sdo:arrivalStation a owl:ObjectProperty ;
+    rdfs:label "arrival station"@en .
+
+sdo:departureAirport a owl:ObjectProperty ;
+    rdfs:label "departure airport"@en .
+
+sdo:departureBusStop a owl:ObjectProperty ;
+    rdfs:label "departure bus stop"@en .
+
+sdo:departureStation a owl:ObjectProperty ;
+    rdfs:label "departure station"@en .
+
+sdo:dropoffLocation a owl:ObjectProperty ;
+    rdfs:label "dropoff location"@en .
+
+sdo:image a owl:ObjectProperty ;
+    rdfs:label "image"@en .
+
+sdo:location a owl:ObjectProperty ;
+    rdfs:label "location"@en .
+
+sdo:pickupLocation a owl:ObjectProperty ;
+    rdfs:label "pickup location"@en .
+
+sdo:provider a owl:ObjectProperty ;
+    rdfs:label "provider"@en .
+
+sdo:reservationFor a owl:ObjectProperty ;
+    rdfs:label "reservation for"@en .
+
+sdo:subjectOf a owl:ObjectProperty ;
+    rdfs:label "subject of"@en .
+
+sdo:underName a owl:ObjectProperty ;
+    rdfs:label "under name"@en .
+
+prov:wasDerivedFrom a owl:ObjectProperty ;
+    rdfs:label "was derived from"@en .
+
+#################################################################
+### Datatype properties
+#################################################################
+
+dcterms:created a owl:DatatypeProperty ;
+    rdfs:label "created"@en .
+
+dcterms:modified a owl:DatatypeProperty ;
+    rdfs:label "modified"@en .
+
+sdo:address a owl:DatatypeProperty ;
+    rdfs:label "address"@en .
+
+sdo:arrivalTime a owl:DatatypeProperty ;
+    rdfs:label "arrival time"@en .
+
+sdo:busNumber a owl:DatatypeProperty ;
+    rdfs:label "bus number"@en .
+
+sdo:checkinTime a owl:DatatypeProperty ;
+    rdfs:label "checkin time"@en .
+
+sdo:checkoutTime a owl:DatatypeProperty ;
+    rdfs:label "checkout time"@en .
+
+sdo:dateModified a owl:DatatypeProperty ;
+    rdfs:label "date modified"@en .
+
+sdo:departureTime a owl:DatatypeProperty ;
+    rdfs:label "departure time"@en .
+
+sdo:description a owl:DatatypeProperty ;
+    rdfs:label "description"@en .
+
+sdo:dropoffTime a owl:DatatypeProperty ;
+    rdfs:label "dropoff time"@en .
+
+sdo:endDate a owl:DatatypeProperty ;
+    rdfs:label "end date"@en .
+
+sdo:endTime a owl:DatatypeProperty ;
+    rdfs:label "end time"@en .
+
+sdo:flightNumber a owl:DatatypeProperty ;
+    rdfs:label "flight number"@en .
+
+sdo:iataCode a owl:DatatypeProperty ;
+    rdfs:label "iata code"@en .
+
+sdo:name a owl:DatatypeProperty ;
+    rdfs:label "name"@en .
+
+sdo:pickupTime a owl:DatatypeProperty ;
+    rdfs:label "pickup time"@en .
+
+sdo:reservationNumber a owl:DatatypeProperty ;
+    rdfs:label "reservation number"@en .
+
+sdo:reservationStatus a owl:DatatypeProperty ;
+    rdfs:label "reservation status"@en .
+
+sdo:startDate a owl:DatatypeProperty ;
+    rdfs:label "start date"@en .
+
+sdo:startTime a owl:DatatypeProperty ;
+    rdfs:label "start time"@en .
+
+sdo:touristDestination a owl:DatatypeProperty ;
+    rdfs:label "tourist destination"@en .
+
+sdo:trainNumber a owl:DatatypeProperty ;
+    rdfs:label "train number"@en .
+
+<https://jeswr.org/fedcon#emailMarkupTrust> a owl:DatatypeProperty ;
+    rdfs:label "email markup trust"@en .
+
+trips:archived a owl:DatatypeProperty ;
+    rdfs:label "archived"@en ;
+    skos:definition "Whether the trip has been put away and left out of the current list."@en ;
+    rdfs:domain sdo:Trip ;
+    rdfs:range xsd:boolean ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/trips> ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:provenance "trips#1" .
+
+#################################################################
+### Annotation properties
+#################################################################
+
+dcterms:bibliographicCitation a owl:AnnotationProperty .
+
+dcterms:creator a owl:AnnotationProperty .
+
+dcterms:description a owl:AnnotationProperty .
+
+dcterms:issued a owl:AnnotationProperty .
+
+dcterms:license a owl:AnnotationProperty .
+
+dcterms:provenance a owl:AnnotationProperty .
+
+dcterms:title a owl:AnnotationProperty .
+
+vann:preferredNamespacePrefix a owl:AnnotationProperty .
+
+vann:preferredNamespaceUri a owl:AnnotationProperty .
+
+skos:definition a owl:AnnotationProperty .
+
+#################################################################
+### Datatypes
+#################################################################
+
+trips:EmailMarkupTrustValue a rdfs:Datatype ;
+    rdfs:label "email trust"@en ;
+    skos:definition "Whether the email a booking came from was shown to be from the sender it names."@en ;
+    owl:equivalentClass [ a rdfs:Datatype ;
+            owl:oneOf ( "verified" "unverified" ) ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/trips> ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:provenance "trips#1" .
+
+trips:NonBlankText a rdfs:Datatype ;
+    rdfs:label "non-blank text"@en ;
+    skos:definition "Text with at least one visible character."@en ;
+    owl:equivalentClass [ a rdfs:Datatype ;
+            owl:onDatatype xsd:string ;
+            owl:withRestrictions ( [ xsd:pattern "[\\s\\S]*\\S[\\s\\S]*" ] ) ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/trips> ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:provenance "trips#1" .

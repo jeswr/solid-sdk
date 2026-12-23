@@ -37,6 +37,8 @@ What changes between Concord's shapes and the generator's:
   it, but data written elsewhere with a derived type (such as `xsd:dateTimeStamp` for
   `xsd:dateTime`) is not read.
 - "An IRI or a blank node" becomes an IRI.
+- A whole number with bounds, which Concord writes as a decimal with a pattern, becomes
+  `xsd:integer`. A value written elsewhere as `"4.0"^^xsd:decimal` is not read.
 - The whole-value pattern for "has a visible character" becomes `\S`.
 
 Anything else the tool does not know is an error, never dropped. So is a release whose shapes Concord

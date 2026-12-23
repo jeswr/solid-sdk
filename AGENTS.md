@@ -197,7 +197,7 @@ domain policy SHACL cannot express (bead sst-ild.7.6; design of record
   header or the package README (see `packages/solid-listening/codegen/media.shapes.ttl`).
 - When closed admission rejects a construct the model needs, file a bead against the
   generator (or extend it under review) instead of hand-writing accessors around it.
-- `packages/solid-journal` and `packages/solid-places` take their ontology and shapes from releases made in
+- Packages with a `codegen/concord.json` (such as `packages/solid-journal`) take their ontology and shapes from releases made in
   [Concord](https://github.com/standards-concord/standards-concord), pinned by version and
   hash through `@jeswr/concord-models` (`tools/concord-models/README.md`). Change such a
   model in Concord and pull the release; never edit `codegen/concord/` or `codegen/shapes.ttl`.

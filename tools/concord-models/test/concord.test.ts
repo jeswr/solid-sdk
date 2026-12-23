@@ -55,6 +55,18 @@ describe("shapes", () => {
     );
   });
 
+  it("reads a bounded whole number as an integer", () => {
+    const pattern = String.raw`sh:pattern "^[+-]?([0-9]+(\\.0*)?|\\.0+)$" ; sh:minInclusive 0`;
+    const numbers = "sh:or ( [ sh:datatype xsd:decimal ] [ sh:datatype xsd:integer ] )";
+    const made = convert(`${numbers} ; ${pattern}`);
+    expect(made).toMatch(/sh:datatype xsd:integer;/);
+    expect(made).toContain("sh:minInclusive 0");
+    expect(made).not.toContain("sh:pattern");
+    expect(convert(numbers)).toMatch(/sh:datatype xsd:decimal/);
+    expect(() => convert(pattern)).toThrow(/no datatypes/);
+    expect(() => convert(`sh:or ( [ sh:datatype xsd:string ] ) ; ${pattern}`)).toThrow(/on string/);
+  });
+
   it("reads older addresses of a property and a class", () => {
     const older = { [`${X}A`]: ["https://example.org/old#A"] };
     const fields = { [`${X}A`]: { [`${X}p`]: { name: "p", also: ["https://example.org/old#p"] } } };

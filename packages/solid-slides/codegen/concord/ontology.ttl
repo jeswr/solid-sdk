@@ -1,0 +1,307 @@
+@prefix dcterms: <http://purl.org/dc/terms/> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix sdo: <http://schema.org/> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+@prefix slides: <https://jeswr.org/ns/slides#> .
+@prefix vann: <http://purl.org/vocab/vann/> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+#################################################################
+### Ontology
+#################################################################
+
+<https://jeswr.org/ns/slides> a owl:Ontology ;
+    owl:versionIRI <https://jeswr.org/ns/slides/0.1.0> ;
+    owl:versionInfo "0.1.0" ;
+    dcterms:title "Slides"@en ;
+    dcterms:description "Presentations kept in a Solid pod: a deck, its slides and how they are laid out."@en ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:bibliographicCitation "Slides. Version 0.1.0. https://jeswr.org/ns/slides" ;
+    dcterms:issued "2026-12-23"^^xsd:date ;
+    dcterms:license <https://creativecommons.org/licenses/by/4.0/> ;
+    dcterms:modified "2026-12-23"^^xsd:date ;
+    vann:preferredNamespacePrefix "slides" ;
+    vann:preferredNamespaceUri "https://jeswr.org/ns/slides#"^^xsd:anyURI .
+
+#################################################################
+### Classes
+#################################################################
+
+sdo:PresentationDigitalDocument a owl:Class ;
+    rdfs:label "Presentation digital document"@en ;
+    rdfs:subClassOf [ a owl:Restriction ;
+            owl:onProperty dcterms:created ;
+            owl:allValuesFrom xsd:dateTime ] ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:modified ;
+            owl:allValuesFrom xsd:dateTime ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:description ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:name ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:hasPart ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty slides:aspectRatio ;
+            owl:allValuesFrom slides:AspectRatioValue ] ,
+        [ a owl:Restriction ;
+            owl:onProperty slides:theme ;
+            owl:allValuesFrom slides:ThemeValue ] ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:created ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:modified ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:name ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty slides:aspectRatio ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty slides:theme ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:description ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] .
+
+slides:Slide a owl:Class ;
+    rdfs:label "Slide"@en ;
+    skos:definition "One screen of a presentation, with its text, image and speaker notes."@en ;
+    rdfs:subClassOf [ a owl:Restriction ;
+            owl:onProperty slides:hidden ;
+            owl:allValuesFrom xsd:boolean ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:name ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:text ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty slides:imageAlt ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty slides:secondBody ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty slides:speakerNotes ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:image ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty slides:drawing ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty slides:layout ;
+            owl:allValuesFrom slides:LayoutValue ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:position ;
+            owl:allValuesFrom slides:PositionRange ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:position ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty slides:layout ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:image ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:name ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:text ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty slides:drawing ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty slides:hidden ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty slides:imageAlt ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty slides:secondBody ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty slides:speakerNotes ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/slides> ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:provenance "slides#1" .
+
+#################################################################
+### Object properties
+#################################################################
+
+sdo:hasPart a owl:ObjectProperty ;
+    rdfs:label "has part"@en .
+
+sdo:image a owl:ObjectProperty ;
+    rdfs:label "image"@en .
+
+slides:drawing a owl:ObjectProperty ;
+    rdfs:label "drawing"@en ;
+    skos:definition "A drawing shown on the slide, kept in its own file."@en ;
+    rdfs:domain slides:Slide ;
+    rdfs:range owl:Thing ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/slides> ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:provenance "slides#1" .
+
+#################################################################
+### Datatype properties
+#################################################################
+
+dcterms:created a owl:DatatypeProperty ;
+    rdfs:label "created"@en .
+
+dcterms:modified a owl:DatatypeProperty ;
+    rdfs:label "modified"@en .
+
+sdo:description a owl:DatatypeProperty ;
+    rdfs:label "description"@en .
+
+sdo:name a owl:DatatypeProperty ;
+    rdfs:label "name"@en .
+
+sdo:position a owl:DatatypeProperty ;
+    rdfs:label "position"@en .
+
+sdo:text a owl:DatatypeProperty ;
+    rdfs:label "text"@en .
+
+slides:aspectRatio a owl:DatatypeProperty ;
+    rdfs:label "aspect ratio"@en ;
+    skos:definition "The width of each slide compared with its height."@en ;
+    rdfs:domain sdo:PresentationDigitalDocument ;
+    rdfs:range slides:AspectRatioValue ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/slides> ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:provenance "slides#1" .
+
+slides:hidden a owl:DatatypeProperty ;
+    rdfs:label "hidden"@en ;
+    skos:definition "Whether the slide is skipped when presenting."@en ;
+    rdfs:domain slides:Slide ;
+    rdfs:range xsd:boolean ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/slides> ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:provenance "slides#1" .
+
+slides:imageAlt a owl:DatatypeProperty ;
+    rdfs:label "image alt"@en ;
+    skos:definition "A description of the slide’s image for people who cannot see it."@en ;
+    rdfs:domain slides:Slide ;
+    rdfs:range xsd:string ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/slides> ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:provenance "slides#1" .
+
+slides:layout a owl:DatatypeProperty ;
+    rdfs:label "layout"@en ;
+    skos:definition "How the parts of a slide are arranged."@en ;
+    rdfs:domain slides:Slide ;
+    rdfs:range slides:LayoutValue ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/slides> ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:provenance "slides#1" .
+
+slides:secondBody a owl:DatatypeProperty ;
+    rdfs:label "second body"@en ;
+    skos:definition "The text of the second column of a two-column slide."@en ;
+    rdfs:domain slides:Slide ;
+    rdfs:range xsd:string ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/slides> ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:provenance "slides#1" .
+
+slides:speakerNotes a owl:DatatypeProperty ;
+    rdfs:label "speaker notes"@en ;
+    skos:definition "Notes for the presenter, not shown to the audience."@en ;
+    rdfs:domain slides:Slide ;
+    rdfs:range xsd:string ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/slides> ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:provenance "slides#1" .
+
+slides:theme a owl:DatatypeProperty ;
+    rdfs:label "theme"@en ;
+    skos:definition "The colour scheme a presentation is shown in."@en ;
+    rdfs:domain sdo:PresentationDigitalDocument ;
+    rdfs:range slides:ThemeValue ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/slides> ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:provenance "slides#1" .
+
+#################################################################
+### Annotation properties
+#################################################################
+
+dcterms:bibliographicCitation a owl:AnnotationProperty .
+
+dcterms:creator a owl:AnnotationProperty .
+
+dcterms:description a owl:AnnotationProperty .
+
+dcterms:issued a owl:AnnotationProperty .
+
+dcterms:license a owl:AnnotationProperty .
+
+dcterms:provenance a owl:AnnotationProperty .
+
+dcterms:title a owl:AnnotationProperty .
+
+vann:preferredNamespacePrefix a owl:AnnotationProperty .
+
+vann:preferredNamespaceUri a owl:AnnotationProperty .
+
+skos:definition a owl:AnnotationProperty .
+
+#################################################################
+### Datatypes
+#################################################################
+
+slides:AspectRatioValue a rdfs:Datatype ;
+    rdfs:label "slide shape"@en ;
+    skos:definition "The slide shapes a presentation can use."@en ;
+    owl:equivalentClass [ a rdfs:Datatype ;
+            owl:oneOf ( "16:9" "4:3" ) ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/slides> ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:provenance "slides#1" .
+
+slides:LayoutValue a rdfs:Datatype ;
+    rdfs:label "slide layout"@en ;
+    skos:definition "The arrangements a slide can use."@en ;
+    owl:equivalentClass [ a rdfs:Datatype ;
+            owl:oneOf ( "title" "title-and-body" "two-column" "section" "image" "blank" ) ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/slides> ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:provenance "slides#1" .
+
+slides:PositionRange a rdfs:Datatype ;
+    rdfs:label "position in order"@en ;
+    skos:definition "A place in an order, counted from zero."@en ;
+    owl:equivalentClass [ a rdfs:Datatype ;
+            owl:onDatatype xsd:integer ;
+            owl:withRestrictions ( [ xsd:minInclusive 0 ] ) ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/slides> ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:provenance "slides#1" .
+
+slides:ThemeValue a rdfs:Datatype ;
+    rdfs:label "presentation theme"@en ;
+    skos:definition "The colour schemes a presentation can use."@en ;
+    owl:equivalentClass [ a rdfs:Datatype ;
+            owl:oneOf ( "light" "dark" "contrast" "warm" ) ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/slides> ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:provenance "slides#1" .
