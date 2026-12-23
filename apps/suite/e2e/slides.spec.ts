@@ -108,3 +108,14 @@ test("presenter view syncs notes and navigation between windows", async ({ page,
   await expect(presenter.getByText("Presentation ended", { exact: true })).toBeVisible();
   await presenter.close();
 });
+
+test("New presentation actions stay in reach when the sidebar is closed", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto("/slides");
+  const markdown = page
+    .getByRole("button", { name: "From Markdown", exact: true })
+    .filter({ visible: true });
+  await expect(markdown).toHaveCount(1);
+  await page.getByRole("button", { name: "Toggle sidebar" }).click();
+  await expect(markdown).toHaveCount(1);
+});
