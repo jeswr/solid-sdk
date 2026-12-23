@@ -217,6 +217,27 @@ describe("attachment detail and row", () => {
     await waitFor(() => expect(document.activeElement).toBe(button("Add attachment")));
   });
 
+  // Focus used to wait for an animation frame. One that came before the render found neither the
+  // field nor the button, and a keyboard user was sent back to the top of the page.
+  it("keeps focus when an animation frame comes before the render", async () => {
+    vi.spyOn(globalThis, "requestAnimationFrame").mockImplementation((frame) => {
+      frame(0);
+      return 0;
+    });
+    await setup();
+    await click(button("Add attachment"));
+    expect(document.activeElement).toBe(field());
+    await type("https://example.org/brief.pdf");
+    await submit();
+    await settle();
+    await waitFor(() => expect(document.activeElement).toBe(button("Add attachment")));
+    const remove = button("Remove attachment brief.pdf");
+    await act(() => remove.focus());
+    await click(remove);
+    await settle();
+    expect(document.activeElement).toBe(button("Add attachment"));
+  });
+
   it.each([
     "javascript:alert(1)",
     "data:text/plain,hello",
