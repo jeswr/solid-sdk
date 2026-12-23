@@ -4,7 +4,7 @@ import {
   isReadable,
   purposeLine,
   type ReadableRequest,
-  requesterHost,
+  requesterId,
   requesterName,
 } from "../../apps/home/lib/requests/model";
 import {
@@ -23,17 +23,16 @@ export const REQUESTS_HREF = "/permissions/requests";
  */
 function trayItem(entry: ReadableRequest): SuiteNotification {
   const name = requesterName(entry);
-  const host = requesterHost(entry);
   const created = Date.parse(entry.created ?? "");
-  // The host beside a requester-chosen name, which proves nothing by itself.
-  const body = [host && host !== name ? `From ${host}` : undefined, purposeLine(entry.purpose)]
+  // The full account beside a requester-chosen name, which proves nothing by itself.
+  const body = [`From ${requesterId(entry)}`, purposeLine(entry.purpose)]
     .filter(Boolean)
     .join(" · ");
   return {
     id: entry.id,
     kind: "access-request",
     title: `${name} requested access`,
-    ...(body ? { body } : {}),
+    body,
     href: `${REQUESTS_HREF}?request=${encodeURIComponent(entry.id)}`,
     createdAt: new Date(Number.isFinite(created) ? created : UNDATED),
     read: false,

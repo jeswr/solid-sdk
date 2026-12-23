@@ -40,7 +40,7 @@ import {
   purposeLine,
   type ReadableRequest,
   requestCards,
-  requesterHost,
+  requesterId,
   requesterName,
   type UnreadableRequest,
 } from "../../lib/requests/model";
@@ -54,7 +54,6 @@ export const EMPTY_DECIDED = "No requests decided in the last 30 days.";
 
 function Requester({ entry }: { entry: ReadableRequest }) {
   const name = requesterName(entry);
-  const host = requesterHost(entry);
   return (
     <div className="hm-request-who">
       <Avatar aria-hidden="true">
@@ -62,7 +61,7 @@ function Requester({ entry }: { entry: ReadableRequest }) {
       </Avatar>
       <div>
         <h3 className="hm-request-name">{name}</h3>
-        {host && host !== name && <p className="hm-request-muted">{host}</p>}
+        <p className="hm-request-id">{requesterId(entry)}</p>
       </div>
     </div>
   );

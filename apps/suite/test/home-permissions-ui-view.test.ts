@@ -2,7 +2,9 @@
 import { describe, expect, it } from "vitest";
 import type { AgentRow, PermissionLine } from "../src/apps/home/lib/permissions";
 import {
+  accessLeft,
   accessRequestsEnabled,
+  accountLine,
   agentHref,
   agentId,
   agentName,
@@ -13,6 +15,7 @@ import {
   failureNotice,
   featureLabel,
   folderScopeLabel,
+  leftText,
   parentNames,
   permissionDate,
   relativePath,
@@ -99,8 +102,7 @@ describe("permission copy and navigation", () => {
     expect(dataTypeLabels(person, root)).toEqual(["Files", "Contacts"]);
     expect(revokeCopy(person, root)).toEqual({
       title: "Remove all access for Bob?",
-      description:
-        "Bob will no longer be able to see or change Files, Contacts. You can share again later.",
+      description: `Bob will no longer be able to see or change Files, Contacts. You can share again later. Account ID: ${person.id}`,
     });
     expect(revokeCopy(row({ lines: [] }), root).description).toContain("your data");
     for (const kind of ["public", "authenticated"] as const) {
@@ -109,6 +111,60 @@ describe("permission copy and navigation", () => {
         "Remove all public and signed-in access",
       );
     }
+  });
+  it("tells two people on one host apart, whatever they call themselves", () => {
+    const [bo, carol] = ["bo", "carol"].map((id) =>
+      row({ id: `https://pod.example/${id}/card#me` }),
+    ) as [AgentRow, AgentRow];
+    expect(agentName(bo)).toBe(agentName(carol));
+    expect(accountLine(bo)).toBe("Account ID: https://pod.example/bo/card#me");
+    expect(revokeCopy(bo, root).description).not.toBe(revokeCopy(carol, root).description);
+    expect(agentName(row({ name: "\u202eecilA\u2066 \u00ad\u{e0041}Smith" }))).toBe("ecilA Smith");
+    expect(agentName(row({ name: "\u200b" }))).toBe(new URL(row({}).id).host);
+    expect(accountLine(row({ id: "https://pod.example/\u202ebo#me" }))).toBe(
+      "Account ID: https://pod.example/%E2%80%AEbo#me",
+    );
+    expect(accountLine(row({ kind: "app", id: "native-app" }))).toBe("Client ID: native-app");
+    expect(accountLine(row({ kind: "public" }))).toBeUndefined();
+  });
+  it("says what removing someone's access leaves in place", () => {
+    const person = row({ name: "Bob", lines: [line] });
+    const group = (name: string, members: string[] | undefined, url = resource.url) =>
+      row({
+        kind: "group",
+        key: name,
+        id: `${root}groups/${name}.ttl#this`,
+        name,
+        ...(members ? { members } : {}),
+        lines: [{ ...line, key: name, resources: [{ ...resource, url }] }],
+      });
+    const rows = [
+      person,
+      group("Family", [person.id]),
+      group("Team", undefined, `${root}photos/`),
+      group("Others", ["https://carol.example/#me"]),
+    ];
+    const state = { rows, removed: {}, failures: [], truncated: false };
+    const left = accessLeft(person, state);
+    expect(left).toEqual({ groups: ["Family"], unread: ["Team"], incomplete: false });
+    const copy = revokeCopy(person, root, left).description;
+    expect(copy).toContain("This removes the access to Files that was given to Bob.");
+    expect(copy).toContain("Bob still has access through Family.");
+    expect(copy).toContain("Bob may also be in Team");
+    // One line: only groups with access to the same places.
+    expect(accessLeft(person, state, line)).toMatchObject({ groups: ["Family"], unread: [] });
+    // A group already taken off no longer counts.
+    expect(accessLeft(person, { ...state, removed: { Family: {} } }).groups).toEqual([]);
+    for (const gaps of [{ truncated: true }, { failures: [{}] }]) {
+      const some = accessLeft(person, { ...state, rows: [person], ...gaps });
+      expect(leftText("Bob", some)).toBe(
+        "Some of your pod couldn't be checked, so there may be access this doesn't remove.",
+      );
+      expect(revokeCopy(row({ kind: "public" }), root, some).description).toContain(
+        "access found so far",
+      );
+    }
+    expect(leftText("Bob", accessLeft(person, { ...state, rows: [person] }))).toBe("");
   });
   it("builds reversible detail references, including both pseudo agents and bad refs", () => {
     expect(agentId(agentHref(bob).split("/").at(-1) as string)).toBe(bob.id);

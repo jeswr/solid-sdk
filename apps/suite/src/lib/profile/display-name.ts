@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6.2-Astra
+// AUTHORED-BY Claude Opus 5.6
 import { fetchRdf } from "@jeswr/fetch-rdf";
 import { assertWithinPodScope, createPodScopedFetch } from "@jeswr/guarded-fetch";
 import { SetFrom, TermAs, TermFrom } from "@rdfjs/wrapper";
@@ -19,12 +20,16 @@ const predicates = [
 export const MAX_NAME_LENGTH = 80;
 /** The label for the viewer's own entries; another profile can't claim it. */
 export const OWN_LABEL = "You";
-// Bidirectional overrides, isolates and marks, plus zero-width characters, can reorder or
-// hide the visible label; a profile name is plain text.
-const INVISIBLE = /[\u061c\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g;
+// Format characters (bidirectional overrides, isolates and marks, zero-width characters, tags)
+// can reorder or hide the visible label; a profile name is plain text.
+const INVISIBLE = /\p{Cf}/gu;
 /** A profile name as plain, bounded text, or undefined when nothing visible remains. */
 export function cleanName(value: string): string | undefined {
-  const name = value.replace(INVISIBLE, "").replace(/\s+/g, " ").trim();
+  const name = value
+    .replace(INVISIBLE, "")
+    .replace(/\s+/g, " ")
+    .replace(/\p{Cc}/gu, "")
+    .trim();
   if (!name) return undefined;
   const characters = [...name];
   return characters.length > MAX_NAME_LENGTH
@@ -39,6 +44,10 @@ export class Profile extends Agent {
         if (name) return name;
       }
     return undefined;
+  }
+  /** Whether the document says anything about this WebID, not only about another one. */
+  get described(): boolean {
+    return this.dataset.match(this).size > 0;
   }
 }
 
@@ -77,20 +86,37 @@ export async function readProfile(session: PodSession, webId: string): Promise<P
   return new Profile(webId, dataset, DataFactory);
 }
 
+/** What a WebID's public profile says about it. */
+export interface AccountLookup {
+  /** False when the profile could not be read, or does not describe this WebID. */
+  found: boolean;
+  name?: string;
+}
+
 /**
- * Read a WebID's profile name (see `readProfile`). Falls back to the WebID's host. Another
- * person's profile cannot claim the viewer's own label: "You" there gains its host.
+ * Look a WebID up in its profile (see `readProfile`); never rejects. Another person's profile
+ * cannot claim the viewer's own label: "You" there gains its host.
  */
-export async function loadDisplayName(session: PodSession, webId: string): Promise<string> {
+export async function lookUpAccount(session: PodSession, webId: string): Promise<AccountLookup> {
   try {
-    const name = (await readProfile(session, webId)).displayName;
-    if (!name) return shortWebId(webId);
-    return webId !== session.webId && name.toLowerCase() === OWN_LABEL.toLowerCase()
-      ? `${name} (${shortWebId(webId)})`
-      : name;
+    const profile = await readProfile(session, webId);
+    const name = profile.displayName;
+    if (!name) return { found: profile.described };
+    return {
+      found: true,
+      name:
+        webId !== session.webId && name.toLowerCase() === OWN_LABEL.toLowerCase()
+          ? `${name} (${shortWebId(webId)})`
+          : name,
+    };
   } catch {
-    return shortWebId(webId);
+    return { found: false };
   }
+}
+
+/** Read a WebID's profile name. Falls back to the WebID's host. */
+export async function loadDisplayName(session: PodSession, webId: string): Promise<string> {
+  return (await lookUpAccount(session, webId)).name ?? shortWebId(webId);
 }
 
 interface Entry {
