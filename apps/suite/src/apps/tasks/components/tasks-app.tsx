@@ -23,6 +23,7 @@ import { AppFrame, AppSessionGuard } from "@/shell/app-frame";
 import { useCreateIntent } from "../../../shell/create-intent";
 import { useNeedsConnection } from "../../../shell/sync/requires-online";
 import { parseQuickAdd } from "../lib/compose/quick-add";
+import { isIssuesProject } from "../lib/issues/model";
 import { IssuesTaskStore } from "../lib/issues/store";
 import { classifyError } from "../lib/model/errors";
 import { replaceQuery } from "../lib/route/replace-query";
@@ -304,7 +305,9 @@ function TasksChrome({ children }: { children: ReactNode }) {
               activeProject &&
               (tasks.cache.isOwnProject(activeProject.url) ||
                 !(tasks.cache.store instanceof IssuesTaskStore) ||
-                tasks.cache.store.canEdit(activeProject))
+                (isIssuesProject(activeProject)
+                  ? tasks.cache.store.canCreate(activeProject)
+                  : tasks.cache.store.canEdit(activeProject)))
                 ? activeProject
                 : inbox
             }

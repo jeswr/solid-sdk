@@ -1,8 +1,8 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 import { extractMediaType, fetchRdf, RdfFetchError } from "@jeswr/fetch-rdf";
 import { assertWithinPodScope, createPodScopedFetch } from "@jeswr/guarded-fetch";
-import { currentFolderIri } from "@jeswr/pod-connectors/mail";
-import type { DatasetCore, Term } from "@rdfjs/types";
+import { currentFolderIri, currentFolderNames } from "@jeswr/pod-connectors/mail";
+import type { DatasetCore } from "@rdfjs/types";
 import { ContainerDataset } from "@solid/object";
 import { DataFactory, Store } from "n3";
 import { MailboxDataset } from "./mailbox.js";
@@ -31,6 +31,8 @@ export interface LoadedMail {
   url: string;
   etag: string | null;
   exists: boolean;
+  /** The same folder under its older name, whose mail `mailbox` already includes. */
+  older?: { url: string; etag: string };
 }
 function failure(status: number): MailError {
   return new MailError(
@@ -55,34 +57,12 @@ function assertLocalContexts(value: unknown, context = false): void {
       assertLocalContexts(item, key === "@context" || key === "@import");
   }
 }
-/**
- * Mail written before the colon was encoded names its system folders with a literal one. Read every
- * name in the current spelling, so one folder never looks like two.
- */
-function currentNames(dataset: DatasetCore): DatasetCore {
-  const current = <T extends Term>(term: T): T | ReturnType<typeof DataFactory.namedNode> => {
-    if (term.termType !== "NamedNode") return term;
-    const iri = currentFolderIri(term.value);
-    return iri === term.value ? term : DataFactory.namedNode(iri);
-  };
-  const renamed = new Store();
-  for (const quad of dataset)
-    renamed.addQuad(
-      DataFactory.quad(
-        current(quad.subject) as never,
-        quad.predicate as never,
-        current(quad.object) as never,
-        quad.graph as never,
-      ),
-    );
-  return renamed;
-}
 /** Every credentialed request, including redirects and RDF-derived URLs, stays in the selected pod. */
 export class MailStore {
   readonly fetch: typeof globalThis.fetch;
   private readonly writeFetch: typeof globalThis.fetch;
-  /** Folder documents still stored under the older spelling, by folders container. */
-  private readonly olderFolders = new Map<string, Map<string, string>>();
+  /** System folders stored under the older spelling, alone or beside the current one. */
+  private readonly olderFolders = new Map<string, Map<string, { url: string; both: boolean }>>();
   constructor(
     fetch: typeof globalThis.fetch,
     private readonly storage: string,
@@ -112,32 +92,58 @@ export class MailStore {
   }
   async load(url: string, create = false): Promise<LoadedMail> {
     const container = new URL(".", url).href;
-    let stored = this.olderFolders.get(container)?.get(url);
-    if (stored === undefined) {
-      try {
-        return await this.read(url);
-      } catch (error) {
-        if (!(error instanceof MailError && error.code === "not-found")) throw error;
-        // Ask the listing, not the old address: Community Solid Server answers 401 to a literal
-        // colon, which would look like a lost sign-in.
-        if (/\/folders\/system%3A[^/]*$/.test(url) && !this.olderFolders.has(container)) {
-          await this.list(container).catch((failed: unknown) => {
-            if (!(failed instanceof RdfFetchError)) throw failed;
-          });
-          stored = this.olderFolders.get(container)?.get(url);
-        }
-        if (stored === undefined) {
-          if (!create) throw error;
-          return {
-            mailbox: new MailboxDataset(new Store(), DataFactory),
-            url,
-            etag: null,
-            exists: false,
-          };
-        }
-      }
+    const folder = /\/folders\/system%3A[^/]*$/.test(url);
+    // The current address first, unless the last listing showed only the older one.
+    const known = this.olderFolders.get(container)?.get(url);
+    if (!known || known.both) {
+      const loaded = await this.present(url);
+      if (loaded) return known ? await this.withOlder(loaded, known.url) : loaded;
+    } else {
+      const loaded = await this.present(known.url);
+      if (loaded) return loaded;
     }
-    return this.read(stored);
+    // Ask the listing, not the older address: Community Solid Server answers 401 to a literal
+    // colon, which would look like a lost sign-in. A map that has just proved wrong is read again.
+    if (folder && (known || !this.olderFolders.has(container))) {
+      try {
+        await this.list(container);
+      } catch (error) {
+        // Only a missing container means there is no folder. Taking any other failure for that
+        // would start a second, empty folder beside the one that holds the mail.
+        if (!(error instanceof RdfFetchError) || error.status === undefined) throw error;
+        if (error.status !== 404) throw failure(error.status);
+        this.olderFolders.delete(container);
+      }
+      const older = this.olderFolders.get(container)?.get(url);
+      const loaded = await this.present(older && !older.both ? older.url : url);
+      if (loaded) return loaded;
+    }
+    if (!create) throw failure(404);
+    return {
+      mailbox: new MailboxDataset(new Store(), DataFactory),
+      url,
+      etag: null,
+      exists: false,
+    };
+  }
+  private async present(url: string): Promise<LoadedMail | undefined> {
+    try {
+      return await this.read(url);
+    } catch (error) {
+      if (error instanceof MailError && error.code === "not-found") return undefined;
+      throw error;
+    }
+  }
+  /** One folder kept under both names: its mail is the two together, joined up at the next save. */
+  private async withOlder(loaded: LoadedMail, url: string): Promise<LoadedMail> {
+    const older = await this.present(url);
+    if (!older) return loaded;
+    for (const folder of older.mailbox.folders) {
+      const current = loaded.mailbox.findFolder(folder.value);
+      if (current) for (const message of folder.messageIris) current.addMessage(message);
+    }
+    if (older.etag) loaded.older = { url: older.url, etag: older.etag };
+    return loaded;
   }
   private async read(url: string): Promise<LoadedMail> {
     try {
@@ -146,7 +152,7 @@ export class MailStore {
         maxTermLength: MAIL_MAX_TERM_LENGTH,
       });
       return {
-        mailbox: new MailboxDataset(currentNames(result.dataset), DataFactory),
+        mailbox: new MailboxDataset(currentFolderNames(result.dataset), DataFactory),
         url: result.url,
         etag: result.etag,
         exists: true,
@@ -180,6 +186,18 @@ export class MailStore {
       loaded.exists,
     );
     loaded.exists = true;
+    if (loaded.older) {
+      // Its mail is now saved under the current name; left behind, it would undo later removals.
+      const { url, etag } = loaded.older;
+      const response = await this.writeFetch(url, {
+        method: "DELETE",
+        headers: { "if-match": etag },
+      });
+      // 412: another client changed it, so the next load joins what it added.
+      if (!response.ok && ![404, 410, 412].includes(response.status))
+        throw failure(response.status);
+      delete loaded.older;
+    }
   }
   async list(url: string): Promise<string[]> {
     const { dataset } = await fetchRdf(url, { fetch: this.fetch });
@@ -187,10 +205,10 @@ export class MailStore {
     const children = [...(container?.contains ?? [])].map((resource) => resource.value);
     if (!url.endsWith("/folders/")) return children;
     const listed = new Set(children);
-    const older = new Map<string, string>();
+    const older = new Map<string, { url: string; both: boolean }>();
     for (const child of children) {
       const current = currentFolderIri(child);
-      if (current !== child && !listed.has(current)) older.set(current, child);
+      if (current !== child) older.set(current, { url: child, both: listed.has(current) });
     }
     this.olderFolders.set(url, older);
     return [...new Set(children.map(currentFolderIri))];

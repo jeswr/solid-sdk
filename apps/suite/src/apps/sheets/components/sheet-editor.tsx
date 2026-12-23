@@ -101,6 +101,12 @@ const statusText: Record<SaveStatus, string> = {
 
 export { SheetNotFound } from "./sheets-states";
 
+/** Whether a key would change a cell, rather than move around or reach the browser. */
+function editsCell({ key, ctrlKey, metaKey }: KeyboardEvent): boolean {
+  if (ctrlKey || metaKey) return /^[vxzybiu]$/i.test(key);
+  return key.length === 1 || ["Enter", "Backspace", "Delete", "F2", "Process"].includes(key);
+}
+
 /** Access read-only locks the engine and collaboration; a history lock locks only the engine. */
 function applyLock(engine: SheetEngine, readOnly: boolean, locked: boolean) {
   if (locked && !readOnly) engine.setReadOnly(true, false);
@@ -198,7 +204,7 @@ function Grid({
     if (!preparing) return;
     const hold = (event: KeyboardEvent) => {
       const target = event.target instanceof Element ? event.target : undefined;
-      if (event.key === "Tab" || !target?.closest('[data-u-comp="editor"], .sht-univer')) return;
+      if (!target?.closest('[data-u-comp="editor"], .sht-univer') || !editsCell(event)) return;
       event.preventDefault();
       event.stopPropagation();
     };
