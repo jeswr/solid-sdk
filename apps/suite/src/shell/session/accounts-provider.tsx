@@ -472,7 +472,8 @@ export function AccountsProvider({
     let signedOut = signedOutAccounts();
     /** Those that another tab signed out while this one was open. */
     const elsewhere = new Set<string>();
-    /** Those that this tab finished signing out as it opened, with the last check begun by then. */
+    /** Sign-outs this tab found as it opened that have since finished, here or in another tab, with
+     * the last check begun by then. */
     const finished = new Map<string, number>();
     let checks = 0;
     const without = (value: AccountsState, gone: readonly SuiteAccount[]) =>
@@ -712,6 +713,11 @@ export function AccountsProvider({
     const onSignedOut = ({ key, newValue }: StorageEvent) => {
       if (key !== SIGNED_OUT_KEY) return;
       const named = parseSignedOut(newValue);
+      // No longer recorded: another tab finished that sign-out, or signed the account in again. The
+      // first such event counts; a later one must not cover the checks begun in between.
+      for (const { id } of signedOut)
+        if (!finished.has(id) && !named.some((account) => account.id === id))
+          finished.set(id, checks);
       const listed = opened ? current.current.accounts : [...landed, ...remembered.accounts];
       const gone = listed.filter(
         ({ id }, index) =>
