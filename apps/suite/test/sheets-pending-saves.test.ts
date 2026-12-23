@@ -460,6 +460,12 @@ it("retains edits after a nested forbidden save while stopping every automatic r
   entry.schedule(() => local);
   await entry.flush();
   expect(entry.workbook.readOnly).toBe(true);
+  // Reopening through a new session does not send them either.
+  const reopened = { ...h.service, save: vi.fn() };
+  expect(registry.acquire(reopened, book)).toBe(entry);
+  await entry.flush();
+  expect(reopened.save).not.toHaveBeenCalled();
+  registry.acquire(h.service, book);
   expect(entry.workbook.snapshot).toEqual(local);
   expect(entry.dirty).toBe(true);
   setOnline(false);
@@ -470,5 +476,15 @@ it("retains edits after a nested forbidden save while stopping every automatic r
   await entry.flush();
   expect(save).toHaveBeenCalledOnce();
   detach();
+  registry.drop(book.container, WEBID);
+});
+
+it("keeps the edits of a session with no account apart from an account's", async () => {
+  const { h, book, registry, entry } = await setup(false);
+  const { webId: _, ...signedOut } = h.service;
+  const other = registry.acquire(signedOut, book);
+  expect(other).not.toBe(entry);
+  expect(registry.get(book.container, undefined)).toBe(other);
+  registry.drop(book.container, undefined);
   registry.drop(book.container, WEBID);
 });
