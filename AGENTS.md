@@ -69,10 +69,11 @@ package plan or explicit maintainer direction.
    and address findings.
 
 The CI gate also requires the live jobs selected by `scripts/gate-plan.mjs`. Suite changes
-run browser smoke tests against the production fixture build and the local CSS sign-in
-server, plus the Tasks integration on a separate writable CSS root. Changes limited to
+run browser smoke tests against the production fixture build, the live journeys
+(`apps/suite/e2e/live`: sign-up, every app and sharing, on a production build beside a real
+Community Solid Server over HTTPS), and the Tasks integration on a separate writable CSS root. Changes limited to
 the Tasks CSS harness select only `tasks-css` for delivery. Scheduled and manual runs
-cover all six width/theme combinations, visual checks in the pinned Playwright image
+cover all six width/theme combinations, the `next dev` CSS scenarios, visual checks in the pinned Playwright image
 and Home request capabilities. Relay changes run `test:redis-live` and `test:e2e` on
 separate CI runners. Local `pnpm run gate` and `pnpm run gate:full` omit both jobs.
 Run the [relay checks](apps/notification-relay/README.md#testing) separately.

@@ -319,6 +319,10 @@ jobs:
           if [[ "$CONFIG" == playwright.css.config.ts ]]; then
             # CSS owns its Next dev server and issuer. Never retain login traces.
             args+=(--trace=off)
+          elif [[ "$CONFIG" == playwright.live.config.ts ]]; then
+            # The config starts the build beside a Solid server. Never retain login traces.
+            pnpm run build:live
+            args+=(--trace=off)
           else
             # A cold production build alone can consume the config's five-minute
             # webServer startup budget. Build once, with the config's fixture env.

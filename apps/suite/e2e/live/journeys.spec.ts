@@ -4,7 +4,16 @@ import { randomUUID } from "node:crypto";
 import { type Locator, type Page, test } from "@playwright/test";
 import { encodeRef } from "../../src/lib/refs";
 import { POD_ORIGIN } from "./origins";
-import { expect, logIn, newContext, type Person, type SignedIn, signedIn, signIn } from "./people";
+import {
+  expect,
+  logIn,
+  newContext,
+  type Person,
+  type SignedIn,
+  settled,
+  signedIn,
+  signIn,
+} from "./people";
 
 test("sign up, first run, make something, sign out and come back to it", async ({ browser }) => {
   const context = await newContext(browser);
@@ -80,7 +89,7 @@ test.describe("two people", () => {
     await bob?.context.close();
   });
 
-  /** Give Bob a role in an open share dialog and return the link it hands out. */
+  /** Give Bob a role in an open share dialog, where he then appears by name. */
   async function shareWithBob(page: Page, dialog: Locator, role: "Viewer" | "Editor") {
     const picker = dialog.getByRole("combobox", { name: "Add people", exact: true });
     await picker.fill(bob.person.webId);
@@ -90,6 +99,13 @@ test.describe("two people", () => {
     await dialog.getByRole("button", { name: "Add", exact: true }).click();
     const row = dialog.getByRole("listitem").filter({ hasText: bob.person.name });
     await expect(row.getByRole("combobox")).toContainText(role);
+  }
+  /** The link a person would paste into a message, once sharing has finished saving. */
+  async function copiedLink(page: Page, dialog: Locator): Promise<string> {
+    await dialog.getByRole("button", { name: "Copy link", exact: true }).click();
+    const link = await page.evaluate(() => navigator.clipboard.readText());
+    await dialog.getByRole("button", { name: "Done", exact: true }).click();
+    return link;
   }
 
   test("a document shared for editing carries both people's words", async () => {
@@ -101,9 +117,8 @@ test.describe("two people", () => {
     await page.getByRole("button", { name: "Share", exact: true }).click();
     const dialog = page.getByRole("dialog");
     await shareWithBob(page, dialog, "Editor");
-    await dialog.getByRole("button", { name: "Done", exact: true }).click();
     const theirs = await bob.context.newPage();
-    await theirs.goto(page.url());
+    await theirs.goto(await copiedLink(page, dialog));
     const body = theirs.getByRole("textbox", { name: "Document body" });
     await expect(body).toContainText("Alice: Mondays");
     await body.press("Control+End");
@@ -149,6 +164,41 @@ test.describe("two people", () => {
     await expect(person).toHaveCount(0);
     await theirs.reload();
     await expect(theirs.getByText("The gate code is 4412")).toHaveCount(0);
+    await theirs.close();
+    await page.close();
+  });
+
+  test("a shared Tasks project takes tasks from both people", async () => {
+    const page = await alice.context.newPage();
+    await page.goto("/tasks/inbox");
+    await expect(page.getByText("Your Inbox is empty")).toBeVisible({ timeout: 20_000 });
+    await page.getByRole("button", { name: "New project", exact: true }).click();
+    await page.getByLabel("New project name", { exact: true }).fill("Plot 12");
+    await page.getByLabel("New project name", { exact: true }).press("Enter");
+    await page
+      .getByRole("link", { name: /Plot 12/ })
+      .first()
+      .click();
+    await expect(page.getByRole("heading", { level: 1, name: "Plot 12" })).toBeVisible();
+    const add = async (on: Page, title: string) => {
+      await on.keyboard.press("q");
+      const input = on.getByPlaceholder(/^Add a task…/);
+      await input.fill(title);
+      await input.press("Enter");
+      await input.press("Escape");
+      await expect(on.getByRole("main").getByText(title).first()).toBeVisible();
+    };
+    await add(page, "Mend the fence");
+    await page.getByRole("button", { name: "Share", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "Share Plot 12", exact: true });
+    await shareWithBob(page, dialog, "Editor");
+    const theirs = await bob.context.newPage();
+    await theirs.goto(await copiedLink(page, dialog));
+    await expect(theirs.getByRole("main").getByText("Mend the fence").first()).toBeVisible();
+    await add(theirs, "Order gravel");
+    await settled(theirs);
+    await page.reload();
+    await expect(page.getByRole("main").getByText("Order gravel").first()).toBeVisible();
     await theirs.close();
     await page.close();
   });

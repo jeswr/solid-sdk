@@ -20,13 +20,29 @@ export interface Person {
   storage: string;
 }
 
-export const newContext = (browser: Browser, options: { width?: number } = {}) =>
-  browser.newContext({
+const pending = new WeakMap<Page, Set<Request>>();
+/** Count each page's unfinished pod requests, for `settled`. */
+const track = (page: Page) => {
+  const active = new Set<Request>();
+  pending.set(page, active);
+  page.on("request", (request) => {
+    if (request.url().startsWith(`${POD_ORIGIN}/`)) active.add(request);
+  });
+  for (const event of ["requestfinished", "requestfailed"] as const)
+    page.on(event as "requestfinished", (request) => active.delete(request));
+};
+
+export async function newContext(browser: Browser, options: { width?: number } = {}) {
+  const context = await browser.newContext({
     baseURL: SUITE_ORIGIN,
+    permissions: ["clipboard-read", "clipboard-write"],
     ignoreHTTPSErrors: true,
     reducedMotion: "reduce",
     viewport: { width: options.width ?? 1280, height: 900 },
   });
+  context.on("page", track);
+  return context;
+}
 
 /** Create an account and a pod through the server's account API, in a throwaway browser context. */
 export async function createPerson(browser: Browser, label = "Robin"): Promise<Person> {
@@ -111,17 +127,6 @@ export async function signedIn(browser: Browser, label?: string): Promise<Signed
   return { person, context };
 }
 
-const pending = new WeakMap<Page, Set<Request>>();
-const track = (page: Page) => {
-  const active = new Set<Request>();
-  pending.set(page, active);
-  page.on("request", (request) => {
-    if (request.url().startsWith(`${POD_ORIGIN}/`)) active.add(request);
-  });
-  for (const event of ["requestfinished", "requestfailed"] as const)
-    page.on(event as "requestfinished", (request) => active.delete(request));
-};
-
 /**
  * Wait until the page has stopped talking to the pod. Apps show a change before it is saved, so a
  * test that reloads straight away would be asking whether an unfinished save survives.
@@ -155,7 +160,6 @@ export const test = base.extend<{ page: Page }, { me: SignedIn }>({
   ],
   page: async ({ me }, use) => {
     const page = await me.context.newPage();
-    track(page);
     const problems: string[] = [];
     page.on("pageerror", (error) => problems.push(`${error.name}: ${error.message}`));
     page.on("response", (response) => {
