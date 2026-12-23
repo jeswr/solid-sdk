@@ -38,15 +38,30 @@ it("gives every stored kind a card of its own and still reads cards saved with a
   expect(cardType(card({ kind: "certificate", credential: "https://x/c" })).id).toBe("credential");
   expect(cardType(card({ kind: "unknown" as WalletItemData["kind"] })).id).toBe("other");
 });
-it("moves an old card to its own kind without its marker, and keeps the person's own tags", () => {
-  const old = card({ kind: "membership", tags: ["Books", " ", " merewick ", "Library card"] });
-  const stored = storedTags(cardType(old), old.tags ?? []);
+it("reads an old card's own tags without its marker, and keeps every tag of other cards", () => {
+  const old = card({ kind: "membership", tags: ["Books", "merewick", " Library card"] });
   expect(cardType(old).kind).toBe("library-card");
-  expect(stored).toEqual(["Books", "merewick"]);
-  expect(cardType(card({ kind: "library-card", tags: stored })).id).toBe("library");
-  expect(ownTags(type("library"))).toEqual([]);
-  expect(storedTags(type("library"), stored)).toEqual(stored);
-  expect(storedTags(type("passport"), ["home"])).toEqual(["home"]);
+  expect(ownTags(old)).toEqual(["Books", "merewick"]);
+  // Somebody may well tag a card with the words that used to mark it.
+  for (const kind of ["library-card", "passport"] as const)
+    expect(ownTags(card({ kind, tags: ["Library card", "mine"] }))).toEqual([
+      "Library card",
+      "mine",
+    ]);
+  const credential = card({
+    kind: "membership",
+    credential: "https://x/c",
+    tags: ["library card"],
+  });
+  expect(cardType(credential).id).toBe("credential");
+  expect(ownTags(credential)).toEqual(["library card"]);
+  expect(ownTags(card({}))).toEqual([]);
+  expect(storedTags("Books, , merewick , library card")).toEqual([
+    "Books",
+    "merewick",
+    "library card",
+  ]);
+  expect(storedTags("")).toEqual([]);
 });
 it("names an unnamed card from who issued it, without repeating a word", () => {
   expect(defaultName(type("membership"), " Willow Leisure Club ")).toBe(

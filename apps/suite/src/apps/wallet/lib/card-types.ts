@@ -266,24 +266,32 @@ export const CARD_TYPES: readonly CardType[] = [
 ];
 
 const tagOf = (tag: string) => tag.trim().toLowerCase();
+type StoredCard = Pick<WalletItemData, "kind" | "tags" | "credential">;
+const isFormer = (type: CardType, item: StoredCard): boolean =>
+  !item.credential &&
+  item.kind === type.formerly?.kind &&
+  !!item.tags?.some((tag) => tagOf(tag) === type.formerly?.tag);
 /** The type of a stored card: by its kind, or by the marker tag of a card saved before its type had one. */
-export function cardType(item: Pick<WalletItemData, "kind" | "tags" | "credential">): CardType {
-  const tags = new Set(item.tags?.map(tagOf));
+export function cardType(item: StoredCard): CardType {
   const kind = item.credential ? "verifiable-credential" : item.kind;
   return (
-    CARD_TYPES.find((type) => type.formerly?.kind === kind && tags.has(type.formerly.tag)) ??
+    CARD_TYPES.find((type) => isFormer(type, item)) ??
     CARD_TYPES.find((type) => type.kind === kind) ??
     OTHER
   );
 }
-/** The tags a person wrote, without the marker that used to say which type of card it is. */
-export function ownTags(type: CardType, tags: readonly string[] = []): string[] {
-  return tags.filter((tag) => tagOf(tag) !== type.formerly?.tag);
+/** The tags a person wrote, without the marker an older card still carries for its type. */
+export function ownTags(item: StoredCard): string[] {
+  const type = cardType(item);
+  const tags = item.tags ?? [];
+  return isFormer(type, item) ? tags.filter((tag) => tagOf(tag) !== type.formerly?.tag) : [...tags];
 }
-/** The tags to store. A card saved again moves to its own kind, so its old marker goes. */
-export function storedTags(type: CardType, tags: readonly string[]): string[] {
-  return ownTags(type, tags.map((tag) => tag.trim()).filter(Boolean));
-}
+/** The tags to store, from what was typed between commas. */
+export const storedTags = (typed: string): string[] =>
+  typed
+    .split(",")
+    .map((tag) => tag.trim())
+    .filter(Boolean);
 /** What to call a card its owner left unnamed: "Willow Leisure Club membership". */
 export function defaultName(type: CardType, issuer: string): string {
   const from = issuer.trim();

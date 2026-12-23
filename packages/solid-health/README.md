@@ -128,7 +128,9 @@ record. As an optional value, an unusable `medication` is left out and the dose 
 
 As the app does, `parseDoses` leaves out a dose without a time: a taken one needs `startTime`, a skipped
 one `created`, or either `scheduledTime`. Times need a timezone. `buildDose` refuses all of these, and a
-`startTime` on a skipped dose. `parseDoses` has the limits of `parseObservations`.
+`startTime` on a skipped dose. `parseDoses` has the limits of `parseObservations`. It is stricter than
+the Health app, which also reads a dose with a repeated value, a time without a timezone or no patient,
+so that a dose already taken is never shown as due.
 
 Older addresses of the vocabularies (`https://w3id.org/jeswr/…`, `http://schema.org/`) are not read, for
 doses or observations. Replace them first with `canonicalize` from `@jeswr/suite-vocab`, as the Health

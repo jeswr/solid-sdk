@@ -8,8 +8,9 @@
 // the statement whose schedule it answers. The model is @jeswr/solid-health's, made in Concord.
 import { safeHttpIri } from "@jeswr/rdf-serialize";
 import { DOSE_STATUS, HEALTH, HealthDose } from "@jeswr/solid-health";
+import { NS } from "@jeswr/suite-vocab";
 import type { Term } from "@rdfjs/types";
-import { DatasetWrapper, TermWrapper } from "@rdfjs/wrapper";
+import { DatasetWrapper, SetFrom, TermAs, TermFrom, TermWrapper } from "@rdfjs/wrapper";
 import { DataFactory } from "n3";
 import { validDate } from "./metrics.js";
 import type { HealthDocument } from "./model.js";
@@ -31,11 +32,8 @@ export interface DoseInput extends DoseRecord {
   medication?: string | undefined;
 }
 class DoseDocument extends DatasetWrapper {
-  /** Named doses only: a dose without an address can't be undone. */
-  get doses(): HealthDose[] {
-    return [...this.instancesOf(HEALTH.Dose, TermWrapper)]
-      .filter((term) => (term as Term).termType === "NamedNode")
-      .map((term) => new HealthDose(term.value, this, DataFactory));
+  get acts(): Iterable<TermWrapper> {
+    return this.instancesOf(HEALTH.Dose, TermWrapper);
   }
 }
 type Field =
@@ -80,20 +78,39 @@ export function dropDose(document: HealthDocument, iri: string): boolean {
   });
   return true;
 }
-/** Doses with a medication record, a clear outcome and a time; anything else isn't a dose log. */
+const objects = (act: TermWrapper, predicate: string): Term[] => [
+  ...SetFrom.subjectPredicate(act, predicate, TermAs.term, TermFrom.itself),
+];
+const links = (act: TermWrapper, predicate: string): string[] =>
+  objects(act, predicate).flatMap((term) => (term.termType === "NamedNode" ? [term.value] : []));
+function firstTime(act: TermWrapper, predicate: string): Date | undefined {
+  return objects(act, predicate)
+    .filter((term) => term.termType === "Literal")
+    .map((term) => new Date(term.value))
+    .find((date) => !Number.isNaN(date.getTime()));
+}
+/**
+ * Doses with a medication record, a clear outcome and a time; anything else isn't a dose log.
+ * The model reads a repeated or loosely written value as missing. Here that would show a dose
+ * somebody has taken as still due, so another app's values are read as far as they make sense.
+ */
 export function doses(document: HealthDocument): DoseRecord[] {
   const result: DoseRecord[] = [];
-  for (const dose of new DoseDocument(document, DataFactory).doses) {
-    const outcome =
-      dose.status === DOSE_STATUS.taken
-        ? "taken"
-        : dose.status === DOSE_STATUS.skipped
-          ? "skipped"
-          : undefined;
-    const scheduledAt = dose.scheduledTime ?? null;
-    const at = (outcome === "taken" ? dose.startTime : dose.created) ?? scheduledAt;
-    if (!outcome || !dose.statement || !at) continue;
-    result.push({ iri: dose.id, statement: dose.statement, outcome, scheduledAt, at });
+  for (const act of new DoseDocument(document, DataFactory).acts) {
+    if ((act as Term).termType !== "NamedNode" || !safeHttpIri(act.value)) continue;
+    const status = links(act, `${NS.SCHEMA}actionStatus`);
+    const outcome = status.includes(DOSE_STATUS.taken)
+      ? "taken"
+      : status.includes(DOSE_STATUS.skipped)
+        ? "skipped"
+        : undefined;
+    const [statement] = links(act, `${NS.DCT}references`);
+    const scheduledAt = firstTime(act, `${NS.SCHEMA}scheduledTime`) ?? null;
+    const at =
+      firstTime(act, outcome === "taken" ? `${NS.SCHEMA}startTime` : `${NS.DCT}created`) ??
+      scheduledAt;
+    if (!outcome || !statement || !at) continue;
+    result.push({ iri: act.value, statement, outcome, scheduledAt, at });
   }
   return result.sort((a, b) => a.at.getTime() - b.at.getTime() || a.iri.localeCompare(b.iri));
 }

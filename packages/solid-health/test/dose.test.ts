@@ -159,7 +159,7 @@ describe("doses", () => {
     const twice = taken.replace(triple, `${predicate} ${object}, ${second} ;`);
     expect(parseDoses(new Store(new Parser({ baseIRI: id }).parse(twice)))).toEqual([]);
   });
-  it("leaves out what the app doesn't take for a dose either", () => {
+  it("leaves out a dose without a time, a timezone or an address of its own", () => {
     const undated = taken
       .replace(`schema:scheduledTime "${due}"^^xsd:dateTime ;`, "")
       .replace(`; schema:startTime "${at}"^^xsd:dateTime`, "")
