@@ -1,6 +1,11 @@
 // AUTHORED-BY Claude Opus 5.6
 export const counted = (count: number, noun: string): string =>
-  `${count.toLocaleString("en")} ${noun}${count === 1 ? "" : "s"}`;
+  `${count.toLocaleString()} ${noun}${count === 1 ? "" : "s"}`;
+/** The reader's own calendar day, not the day in Greenwich, as `yyyy-mm-dd`. */
+export const localDay = (date: Date): string =>
+  [date.getFullYear(), date.getMonth() + 1, date.getDate()]
+    .map((part) => String(part).padStart(2, "0"))
+    .join("-");
 export const songs = (count: number): string => counted(count, "song");
 
 /** How long a collection plays, rounded the way people say it. Unknown lengths say nothing. */

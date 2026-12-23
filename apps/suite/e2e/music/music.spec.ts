@@ -71,7 +71,7 @@ test("home periods, library, likes, search, albums, artists and history", async 
     if (request.resourceType() === "image" && !request.url().startsWith("http://127.0.0.1"))
       remote.push(request.url());
   });
-  await ready(page, "/music", "Your music");
+  await ready(page, "/music", "Music");
   await expect(
     page.getByRole("list", { name: "Recently played", exact: true }).getByRole("listitem"),
   ).not.toHaveCount(0);
@@ -267,6 +267,15 @@ test("create playlist, add three songs, reorder by keyboard and persist", async 
     page.getByRole("heading", { name: "This playlist is empty", exact: true }),
   ).toBeVisible();
   await accessible(page);
+  // A playlist goes at once and can be brought back; only songs and their files ask first.
+  await more.click();
+  await page.getByRole("menuitem", { name: "Delete", exact: true }).click();
+  await expect(page).toHaveURL(/\/music\/playlists$/u);
+  const mine = page.getByRole("list", { name: "Your playlists", exact: true });
+  await expect(mine.getByRole("link", { name: /Sunday focus/ })).toHaveCount(0);
+  await expect(page.getByText("Deleted “Sunday focus”").first()).toBeVisible();
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(mine.getByRole("link", { name: /Sunday focus/ })).toBeVisible();
 });
 
 // AUTHORED-BY Claude Opus 5.5
@@ -377,7 +386,7 @@ test("upload owned WAV, play, pause, keep playback between routes and manage que
 }, info) => {
   await ready(page, "/music/tracks", "Songs");
   const phone = (page.viewportSize()?.width ?? 0) < 768;
-  await page.getByRole("button", { name: "Add", exact: true }).click();
+  await page.getByRole("button", { name: "Add music", exact: true }).click();
   await page.getByRole("menuitem", { name: "Music files…", exact: true }).click();
   const upload = page.getByRole("dialog", { name: "Add music files", exact: true });
   await upload.getByLabel("Choose audio files and lyrics").setInputFiles([

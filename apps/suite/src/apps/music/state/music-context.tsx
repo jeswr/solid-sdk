@@ -12,6 +12,7 @@ import {
   useState,
 } from "react";
 import type { PodSession } from "@/lib/session/pod-session";
+import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
 import { ensureSample } from "../demo/sample";
 import {
   type AlbumDetails,
@@ -41,14 +42,17 @@ import {
 } from "../lib/data/owned";
 import {
   createPlaylist,
+  type DeletedPlaylist,
   deletePlaylist,
   editPlaylist,
   listPlaylists,
   type MusicPlaylist,
   type PlaylistEdit,
+  restorePlaylist,
 } from "../lib/data/playlists";
 import { type PreferencesSnapshot, preferencesStore } from "../lib/data/preferences";
 import { type ScrobblePlan, saveScrobbles } from "../lib/data/scrobbles";
+import { ShownError } from "../lib/errors";
 import { type MusicDocument, MusicWriteError, type Playback } from "../lib/model";
 import { type SavedSmartPlaylist, type SmartSnapshot, smartStore } from "../lib/smart/saved";
 
@@ -75,8 +79,10 @@ interface MusicContextValue extends State {
   refresh(): Promise<void>;
   like(id: string, loved: boolean): void;
   create(name: string, description: string): Promise<string | undefined>;
-  edit(playlist: MusicPlaylist, edit: PlaylistEdit): void;
-  remove(playlist: MusicPlaylist): Promise<boolean>;
+  /** Whether the change was saved. A failure has already been shown. */
+  edit(playlist: MusicPlaylist, edit: PlaylistEdit): Promise<boolean>;
+  /** Deletes at once; the answer puts the playlist back. */
+  remove(playlist: MusicPlaylist): Promise<Undo | undefined>;
   artwork(enabled: boolean): void;
   /** Replace, add or (with only an id) delete a smart playlist. */
   saveSmart(playlist: SavedSmartPlaylist | { id: string }): Promise<boolean>;
@@ -98,6 +104,8 @@ interface MusicContextValue extends State {
   olderLoading: boolean;
   olderError: boolean;
 }
+/** Takes a change back. It rejects when that could not be saved. */
+export type Undo = () => Promise<void>;
 const Context = createContext<MusicContextValue | undefined>(undefined);
 export function optimisticPlaylist(
   snapshot: MusicSnapshot,
@@ -295,6 +303,15 @@ export function MusicProvider({ session, children }: { session: PodSession; chil
     };
   }, [session, refresh]);
 
+  /** Closing the page would break off work that takes a while, and leave it half done. */
+  async function uninterrupted<T>(work: () => Promise<T>): Promise<T> {
+    const release = warnBeforeLeaving();
+    try {
+      return await work();
+    } finally {
+      release();
+    }
+  }
   function confirm({ apply, document }: ConfirmedWrite) {
     // Every writer installs its returned snapshot/ETag before any fallible refresh.
     // Queued writes always start from this confirmed baseline.
@@ -345,7 +362,7 @@ export function MusicProvider({ session, children }: { session: PodSession; chil
           message = "Liked songs are saved. Playlist synchronization is pending; refresh to retry.";
         } else {
           message =
-            error instanceof OwnedRecordingConflictError
+            error instanceof OwnedRecordingConflictError || error instanceof ShownError
               ? error.message
               : error instanceof MusicWriteError && error.status === 412
                 ? "This item changed elsewhere. We refreshed it; try your change again."
@@ -450,8 +467,8 @@ export function MusicProvider({ session, children }: { session: PodSession; chil
         (edit.kind === "add" && !edit.tracks.length) ||
         (edit.kind === "rename" && edit.name === undefined && edit.description === undefined)
       )
-        return;
-      void mutate(
+        return Promise.resolve(true);
+      return mutate(
         (snapshot) => optimisticPlaylist(snapshot, playlist.id, edit),
         async (snapshot) => {
           const current = snapshot.playlists.find((p) => p.id === playlist.id) ?? playlist;
@@ -483,21 +500,38 @@ export function MusicProvider({ session, children }: { session: PodSession; chil
         edit.kind === "move" || edit.kind === "remove",
       );
     },
-    remove(playlist) {
-      return mutate(
+    async remove(playlist) {
+      let deleted: DeletedPlaylist | undefined;
+      const ok = await mutate(
         (snapshot) => ({
           ...snapshot,
           playlists: snapshot.playlists.filter((p) => p.id !== playlist.id),
         }),
-        (snapshot) =>
-          deletePlaylist(
+        async (snapshot) => {
+          deleted = await deletePlaylist(
             session.fetch,
             session.storageUrl,
             snapshot.playlists.find((p) => p.id === playlist.id) ?? playlist,
-          ),
-        "Playlist deleted",
+          );
+        },
+        `Deleted “${playlist.name}”`,
         playlist.id,
       );
+      if (!ok || !deleted) return undefined;
+      const kept = deleted;
+      return async () => {
+        const restored = await mutate(
+          (snapshot) => snapshot,
+          async () => {
+            const back = await restorePlaylist(session.fetch, session.storageUrl, kept);
+            return {
+              apply: (snapshot) => ({ ...snapshot, playlists: [...snapshot.playlists, back] }),
+            };
+          },
+          `Restored “${playlist.name}”`,
+        );
+        if (!restored) throw new Error("The playlist was not restored");
+      };
     },
     artwork(enabled) {
       const preference = { artwork: enabled ? ("hot-link" as const) : ("none" as const) };
@@ -541,7 +575,7 @@ export function MusicProvider({ session, children }: { session: PodSession; chil
           );
           return { apply: (current) => ({ ...current, smart }) };
         },
-        saving ? "Smart playlist saved" : "Smart playlist deleted",
+        saving ? "Smart playlist saved" : "Deleted the smart playlist",
       );
     },
     editTrack(id, details) {
@@ -575,21 +609,23 @@ export function MusicProvider({ session, children }: { session: PodSession; chil
             tracks: snapshot.library.tracks.filter((track) => !removed.has(track.id)),
           },
         }),
-        (snapshot) => removeTracks(session.fetch, session.storageUrl, snapshot.library, removed),
-        removed.size === 1 ? "Song removed" : `${removed.size} songs removed`,
+        () => removeTracks(session.fetch, session.storageUrl, removed),
+        removed.size === 1 ? "Deleted the song" : `Deleted ${removed.size} songs`,
       );
     },
     async importFile(file) {
       let result: OwnedUploadResult | false = false;
-      const ok = await mutate(
-        (snapshot) => snapshot,
-        async () => {
-          result = await uploadMusicFile(session.fetch, session.storageUrl, file, session);
-        },
-        () =>
-          result && result.status === "already-owned"
-            ? "Already in your library"
-            : "Music file added",
+      const ok = await uninterrupted(() =>
+        mutate(
+          (snapshot) => snapshot,
+          async () => {
+            result = await uploadMusicFile(session.fetch, session.storageUrl, file, session);
+          },
+          () =>
+            result && result.status === "already-owned"
+              ? "Already in your library"
+              : "Music file added",
+        ),
       );
       return ok ? result : false;
     },
@@ -608,8 +644,10 @@ export function MusicProvider({ session, children }: { session: PodSession; chil
     storage: session.storageUrl,
     async importListens(plan, onProgress) {
       try {
-        await provision(session.fetch, session.storageUrl, session);
-        return await saveScrobbles(session.fetch, session.storageUrl, plan, onProgress);
+        return await uninterrupted(async () => {
+          await provision(session.fetch, session.storageUrl, session);
+          return saveScrobbles(session.fetch, session.storageUrl, plan, onProgress);
+        });
       } finally {
         // Months saved before a failure are kept, so show them either way.
         await refresh();

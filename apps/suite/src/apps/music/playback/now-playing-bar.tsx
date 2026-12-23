@@ -6,6 +6,7 @@ import { Pause, Play, SkipForward, X } from "lucide-react";
 import Link from "next/link";
 import { useLayoutEffect, useSyncExternalStore } from "react";
 import { albumHref } from "../lib/navigation";
+import { atQueueEnd } from "../lib/queue";
 import { Cover } from "./cover";
 import type { Player } from "./player";
 import type { PlaybackStore } from "./store";
@@ -37,7 +38,6 @@ function PlayerBar({ player }: { player: Player }) {
     };
   }, [shown]);
   if (!current || !shown) return null;
-  const last = queue.repeat === "off" && queue.entries.at(-1)?.id === queue.currentId;
   return (
     <section className="mus-bar" aria-label="Now playing">
       <Progress player={player} duration={audio.duration || current.durationSeconds || 0} />
@@ -62,7 +62,12 @@ function PlayerBar({ player }: { player: Player }) {
         <IconButton label={active ? "Pause" : "Play"} variant="ghost" onClick={player.toggle}>
           {active ? <Pause size={20} aria-hidden="true" /> : <Play size={20} aria-hidden="true" />}
         </IconButton>
-        <IconButton label="Next song" variant="ghost" disabled={last} onClick={player.next}>
+        <IconButton
+          label="Next song"
+          variant="ghost"
+          disabled={atQueueEnd(queue)}
+          onClick={player.next}
+        >
           <SkipForward size={20} aria-hidden="true" />
         </IconButton>
         <Button asChild variant="ghost" className="mus-bar-open">

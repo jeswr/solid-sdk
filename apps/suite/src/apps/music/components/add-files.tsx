@@ -26,8 +26,9 @@ import { audioType } from "../lib/data/owned";
 import { useMusic } from "../state/music-context";
 import { returnTo } from "./track-dialogs";
 
-/** Everything that brings music in, behind one button. */
-export function AddMenu() {
+/** Everything that brings music in: atop the sidebar, and floating where a phone hides that. */
+export function AddMenu({ floating = false }: { floating?: boolean }) {
+  const { snapshot } = useMusic();
   const [open, setOpen] = useState<"files" | "drive">();
   const trigger = useRef<HTMLButtonElement>(null);
   const choose = (dialog: "files" | "drive") => () => setTimeout(() => setOpen(dialog), 0);
@@ -41,12 +42,17 @@ export function AddMenu() {
     <>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <Button ref={trigger} variant="outline">
-            <Plus size={16} aria-hidden="true" />
-            Add
+          <Button
+            ref={trigger}
+            className={floating ? "mus-fab" : "mus-add"}
+            disabled={!snapshot}
+            {...(floating ? { "aria-label": "Add music" } : {})}
+          >
+            <Plus size={floating ? 24 : 16} aria-hidden="true" />
+            {!floating && "Add music"}
           </Button>
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="end">
+        <DropdownMenuContent align={floating ? "end" : "start"}>
           <DropdownMenuItem onSelect={choose("files")}>
             <Upload size={16} aria-hidden="true" />
             Music files…

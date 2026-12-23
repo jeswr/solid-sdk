@@ -11,7 +11,11 @@ export interface PlaybackStore {
   readonly player: Player | undefined;
   /** Whether the player should be running at all. */
   readonly wanted: boolean;
+  /** The player could not be downloaded; `retry` asks for it again. */
+  readonly failed: boolean;
   subscribe(listener: () => void): () => void;
+  fail(): void;
+  retry(): void;
   want(): void;
   /** Music has closed: the player stays only while it has a song to play. */
   release(): void;
@@ -29,6 +33,7 @@ export function createPlaybackStore(): PlaybackStore {
   let waiting: ((player: Player) => void)[] = [];
   let player: Player | undefined;
   let wanted = false;
+  let failed = false;
   let open = 0;
   const notify = () => {
     for (const listener of [...listeners]) listener();
@@ -39,6 +44,18 @@ export function createPlaybackStore(): PlaybackStore {
     },
     get wanted() {
       return wanted;
+    },
+    get failed() {
+      return failed;
+    },
+    fail() {
+      failed = true;
+      notify();
+    },
+    retry() {
+      if (!failed) return;
+      failed = false;
+      notify();
     },
     subscribe(listener) {
       listeners.add(listener);
@@ -54,6 +71,7 @@ export function createPlaybackStore(): PlaybackStore {
       open = Math.max(0, open - 1);
       if (open || !wanted || player?.getState().started) return;
       wanted = false;
+      failed = false;
       waiting = [];
       notify();
     },
@@ -73,7 +91,11 @@ export function createPlaybackStore(): PlaybackStore {
     },
     run(work) {
       if (player) work(player);
-      else if (wanted) waiting.push(work);
+      else if (wanted) {
+        waiting.push(work);
+        // Pressing Play is as good a reason to try again as pressing Retry.
+        store.retry();
+      }
     },
     onListen(listener) {
       historians.add(listener);

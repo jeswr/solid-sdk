@@ -44,9 +44,11 @@ import type { MusicTrack } from "../lib/data/library";
 import { formatDuration } from "../lib/library";
 import { currentLineAt } from "../lib/lyrics";
 import { albumHref, artistHref } from "../lib/navigation";
+import { atQueueEnd } from "../lib/queue";
 import type { SleepTimer } from "../playback/player";
-import { useElapsed, usePlayer } from "../state/player-context";
+import { useElapsed, usePlayer, usePlayerFailure } from "../state/player-context";
 import { Artwork } from "./artwork";
+import { useDrawnAround } from "./drawn";
 import { Like } from "./like";
 
 const time = (seconds: number) => formatDuration(Math.floor(Math.max(0, seconds)));
@@ -75,8 +77,9 @@ export function usePlayingHere(tracks: readonly MusicTrack[]) {
   // The usual answer, without looking through the queue for every card on a page.
   if (!current || !tracks.some((track) => track.id === current.id)) return false;
   const queued = new Set(queue.entries.map((entry) => entry.track.id));
-  const playable = tracks.filter((track) => track.contentUrl);
-  return playable.length === queued.size && playable.every((track) => queued.has(track.id));
+  // Songs, not places: a playlist can hold the same song twice.
+  const playable = new Set(tracks.filter((track) => track.contentUrl).map((track) => track.id));
+  return playable.size === queued.size && [...playable].every((id) => queued.has(id));
 }
 export function PlayCollection({
   tracks,
@@ -164,9 +167,9 @@ function PlayPause({ size = 21 }: { size?: number }) {
   );
 }
 function NextSong() {
-  const { next } = usePlayer();
+  const { next, queue } = usePlayer();
   return (
-    <IconButton label="Next song" variant="ghost" onClick={next}>
+    <IconButton label="Next song" variant="ghost" disabled={atQueueEnd(queue)} onClick={next}>
       <SkipForward size={19} aria-hidden="true" />
     </IconButton>
   );
@@ -297,7 +300,6 @@ function sleepLabel(sleep: SleepTimer, now: number): string {
 function Sleep() {
   const { sleep, setSleep } = usePlayer();
   const [now, setNow] = useState(() => Date.now());
-  const [minutes, setMinutes] = useState(0);
   const timed = sleep.kind === "time";
   useEffect(() => {
     if (!timed) return;
@@ -317,13 +319,13 @@ function Sleep() {
         <DropdownMenuLabel>{sleep.kind === "off" ? "Stop playing after" : label}</DropdownMenuLabel>
         <DropdownMenuSeparator />
         <DropdownMenuRadioGroup
-          value={timed ? String(minutes) : sleep.kind}
+          value={sleep.kind === "time" ? String(sleep.minutes) : sleep.kind}
           onValueChange={(choice) => {
             if (choice === "off" || choice === "song") setSleep({ kind: choice });
             else {
-              setMinutes(Number(choice));
+              const minutes = Number(choice);
               setNow(Date.now());
-              setSleep({ kind: "time", until: Date.now() + Number(choice) * 60_000 });
+              setSleep({ kind: "time", until: Date.now() + minutes * 60_000, minutes });
             }
           }}
         >
@@ -367,6 +369,7 @@ function QueueList() {
     focus(id);
   }
   const playing = entries.findIndex((entry) => entry.id === currentId);
+  const { from, to, end, earlier } = useDrawnAround(entries.length, playing);
   const left = entries.slice(playing + 1).reduce((s, e) => s + (e.track.durationSeconds ?? 0), 0);
   return (
     <>
@@ -392,13 +395,21 @@ function QueueList() {
               Clear queue
             </Button>
           </div>
+          {from > 0 && (
+            <Button variant="ghost" onClick={earlier}>
+              Show earlier songs
+            </Button>
+          )}
           <ol className="mus-queue" ref={list} aria-label="Songs in the queue">
-            {entries.map((entry, i) => {
+            {entries.slice(from, to).map((entry, index) => {
+              const i = from + index;
               const { track } = entry;
               const current = entry.id === currentId;
               return (
                 <li
                   key={entry.id}
+                  aria-posinset={i + 1}
+                  aria-setsize={entries.length}
                   aria-current={current ? "true" : undefined}
                   data-played={i < playing ? "" : undefined}
                   data-over={over === i ? "" : undefined}
@@ -514,6 +525,7 @@ function QueueList() {
                 </li>
               );
             })}
+            {to < entries.length && <li ref={end} className="mus-rows-end" aria-hidden="true" />}
           </ol>
         </>
       ) : (
@@ -690,8 +702,19 @@ function PlayerMessage() {
 export function MusicPlayer() {
   const player = usePlayer();
   const { current } = player;
+  const { failed, retry } = usePlayerFailure();
   return (
     <>
+      {failed && (
+        <section className="mus-player" aria-label="Music player">
+          <p className="mus-player-message" role="alert">
+            Couldn’t load the music player. Check your connection.{" "}
+            <Button variant="outline" onClick={retry}>
+              Retry
+            </Button>
+          </p>
+        </section>
+      )}
       <p role="status" className="mus-sr-only">
         {current && player.active ? `Now playing: ${current.title}, ${current.artist}` : ""}
       </p>

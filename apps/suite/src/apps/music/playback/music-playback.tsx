@@ -12,7 +12,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { onBeforeSignOut } from "@/shell/session/sign-out-cleanup";
-import { queueMemory } from "./memory";
+import { announceSignOut, queueMemory } from "./memory";
 import { createPlaybackStore, PlaybackContext, type PlaybackStore } from "./store";
 
 type Host = ComponentType<{ store: PlaybackStore }>;
@@ -25,26 +25,34 @@ export function MusicPlayback({ children }: { children: ReactNode }) {
     () => store.wanted,
     () => false,
   );
+  const failed = useSyncExternalStore(
+    store.subscribe,
+    () => store.failed,
+    () => false,
+  );
   useEffect(() => {
-    if (!wanted || Host) return;
+    if (!wanted || failed || Host) return;
     let live = true;
     import("./playback-host").then(
       (module) => {
         if (live) setHost(() => module.PlaybackHost);
       },
-      // Offline before the first song: Music still opens, and tries again next time.
-      () => {},
+      // Offline before the first song: Music still opens, says so and offers to try again.
+      () => {
+        if (live) store.fail();
+      },
     );
     return () => {
       live = false;
     };
-  }, [wanted, Host]);
+  }, [wanted, failed, Host, store]);
   useEffect(
     () =>
       onBeforeSignOut(async (account) => {
         // Stopping first, or the player would write the queue down again as it closes.
         if (store.player?.session.webId === account.webId) store.player.clear();
         queueMemory(account).clear();
+        announceSignOut(account);
       }),
     [store],
   );

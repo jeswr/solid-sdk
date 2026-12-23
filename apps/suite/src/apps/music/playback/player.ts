@@ -15,7 +15,7 @@ import {
 } from "../lib/browser/audio";
 import { acquireCoverUrl } from "../lib/browser/object-url";
 import { coverImage } from "../lib/cover";
-import { type MusicTrack, musicRoot } from "../lib/data/library";
+import { type Library, type MusicTrack, musicRoot } from "../lib/data/library";
 import { recordOwnedPlay, shouldRecordPlay } from "../lib/data/playback";
 import { type Lyrics, parseLrc } from "../lib/lyrics";
 import { artworkUrl, historyShard, type MusicPreferences } from "../lib/model";
@@ -25,8 +25,9 @@ import {
   type QueueAction,
   type RepeatMode,
   reducePlayQueue,
+  withoutEntries,
 } from "../lib/queue";
-import type { QueueMemory, SavedQueue } from "./memory";
+import { onSignOutElsewhere, type QueueMemory, type SavedQueue } from "./memory";
 
 export interface QueueItem {
   /** One place in the queue: the same song can be queued twice. */
@@ -35,7 +36,7 @@ export interface QueueItem {
 }
 export type SleepTimer =
   | { readonly kind: "off" }
-  | { readonly kind: "time"; readonly until: number }
+  | { readonly kind: "time"; readonly until: number; readonly minutes: number }
   | { readonly kind: "song" };
 export type PlayerAudio = Omit<AudioStatus, "elapsed" | "listened">;
 export interface PlayerState {
@@ -84,6 +85,8 @@ export interface Player extends PlayerActions {
   getElapsed(): number;
   subscribeElapsed(listener: () => void): () => void;
   setArtworkPolicy(preferences: MusicPreferences | undefined): void;
+  /** Follow the library: songs it no longer holds leave the queue, the rest get its details. */
+  follow(library: Pick<Library, "tracks" | "albums">): void;
   dispose(): void;
 }
 
@@ -112,6 +115,20 @@ const item = (track: MusicTrack): QueueItem => ({ id: crypto.randomUUID(), track
 /** The timer lowers the sound over this long instead of cutting it off. */
 const SLEEP_FADE_MS = 8_000;
 const REMEMBER_EVERY_MS = 5_000;
+
+/** What the player uses of a song; its heart is always read from the library. */
+const USED = [
+  "title",
+  "artist",
+  "artistId",
+  "albumId",
+  "albumTitle",
+  "durationSeconds",
+  "contentUrl",
+  "imageUrl",
+  "lyricsUrl",
+] as const satisfies readonly (keyof MusicTrack)[];
+const same = (a: MusicTrack, b: MusicTrack) => USED.every((key) => a[key] === b[key]);
 
 export function createPlayer({
   session,
@@ -198,7 +215,7 @@ export function createPlayer({
     },
     () => {
       if (state.sleep.kind === "song") {
-        waiting = { at: 0 };
+        rest();
         update({ sleep: { kind: "off" } });
         remember();
       } else apply({ type: "ended" });
@@ -229,20 +246,52 @@ export function createPlayer({
     else void engine.load(track.contentUrl);
     loadedUrl = track.contentUrl;
   }
+  /** The current song has finished: it stays, and Play begins it again. */
+  function rest(): void {
+    waiting = { at: 0 };
+    for (const listener of clocks) listener();
+  }
   function show(queue: PlayQueue<QueueItem>): void {
+    const former = state.current;
     const current = queue.entries.find((entry) => entry.id === queue.currentId)?.track;
-    const changed = current?.id !== state.current?.id;
     update({ queue, current });
-    if (changed) {
-      readLyrics();
-      announce();
-    }
+    if (current?.id !== former?.id || current?.lyricsUrl !== former?.lyricsUrl) readLyrics();
+    if (current !== former) announce();
   }
   function apply(action: QueueAction<QueueItem>): void {
-    const before = state.queue.currentId;
+    if (action.type === "remove") {
+      if (state.queue.entries.some((entry) => entry.id === action.id))
+        leaveOut(withoutEntries(state.queue, new Set([action.id])));
+      return;
+    }
+    const moves = ["skip", "previous", "ended"].includes(action.type);
     const queue = reducePlayQueue(state.queue, action);
+    if (moves && !queue.currentId) {
+      // Nothing follows. The last song stays, so the player and its queue can still be used.
+      if (action.type === "ended") rest();
+    } else {
+      show(queue);
+      if (moves) start();
+    }
+    remember();
+  }
+  /** Go on with a shorter queue. Only music that was playing carries on by itself. */
+  function leaveOut(queue: PlayQueue<QueueItem>): void {
+    const { queue: before, active } = state;
+    const place = (id: string | null) => before.entries.findIndex((entry) => entry.id === id);
+    const goesOn =
+      active && (before.repeat === "all" || place(queue.currentId) > place(before.currentId));
     show(queue);
-    if (["skip", "previous", "ended"].includes(action.type) || queue.currentId !== before) start();
+    if (queue.currentId !== before.currentId) {
+      if (goesOn) start();
+      else {
+        occurrence = undefined;
+        loadedUrl = undefined;
+        engine.stop();
+        if (queue.currentId) rest();
+        else waiting = undefined;
+      }
+    }
     remember();
   }
   function begin(queue: PlayQueue<QueueItem>): void {
@@ -329,8 +378,12 @@ export function createPlayer({
     lower();
   }
 
-  const leave = () => remember();
-  if (typeof window !== "undefined") window.addEventListener("pagehide", leave);
+  const leave = () => {
+    // Before a song is back in the queue there is nothing newer than what is remembered.
+    if (state.current) remember();
+  };
+  window.addEventListener("pagehide", leave);
+  const endSignOut = onSignOutElsewhere({ webId, storageUrl }, () => player.clear());
 
   const player: Player = {
     session: { webId, storageUrl, fetch },
@@ -377,7 +430,7 @@ export function createPlayer({
     enqueue(tracks, next) {
       const added = [tracks].flat().filter((track) => track.contentUrl);
       if (!added.length) return;
-      if (!state.queue.currentId) {
+      if (!state.current) {
         player.playTracks(added);
         return;
       }
@@ -396,10 +449,9 @@ export function createPlayer({
         return;
       }
       engine.prime();
-      if (!state.current) {
-        if (state.queue.entries.length) apply({ type: "skip" });
-      } else if (waiting) start(waiting.at);
-      else if (state.audio.error) start();
+      if (waiting) start(waiting.at);
+      // A song that could not be read is tried again from where it was to begin.
+      else if (state.audio.error) start(elapsed);
       else void engine.play();
     },
     next: () => apply({ type: "skip" }),
@@ -462,11 +514,39 @@ export function createPlayer({
       show({ entries, currentId, repeat: saved.repeat as RepeatMode, unshuffledOrder: null });
       for (const listener of clocks) listener();
     },
+    follow({ tracks, albums }) {
+      const { entries } = state.queue;
+      if (!entries.length) return;
+      const known = new Map(tracks.map((track) => [track.id, track]));
+      // A song on several albums was queued from one of them, which it keeps while it is on it.
+      const place = (track: MusicTrack) => `${track.albumId} ${track.id}`;
+      const placed = new Map(
+        albums.flatMap((album) =>
+          (album.tracks as MusicTrack[]).map((track) => [place(track), track] as const),
+        ),
+      );
+      const gone = new Set<string>();
+      let changed = false;
+      const next = entries.map((entry) => {
+        const fresh = known.has(entry.track.id)
+          ? (placed.get(place(entry.track)) ?? known.get(entry.track.id))
+          : undefined;
+        if (!fresh?.contentUrl) gone.add(entry.id);
+        else if (!same(fresh, entry.track)) {
+          changed = true;
+          return { ...entry, track: fresh };
+        }
+        return entry;
+      });
+      if (changed) show({ ...state.queue, entries: next });
+      if (gone.size) leaveOut(withoutEntries(state.queue, gone));
+    },
     dispose() {
       if (disposed) return;
       // Without a song there is nothing to keep, and `clear` has already forgotten the old one.
       if (state.current) remember();
       window.removeEventListener("pagehide", leave);
+      endSignOut();
       clearTimeout(sleeping);
       endLyrics?.();
       endMedia?.();

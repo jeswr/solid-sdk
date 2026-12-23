@@ -30,11 +30,12 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 import { useRoutePathname } from "@/lib/route-params";
 import { PodSessionProvider, usePodSessionState } from "@/lib/session/pod-session";
-import { AppFrame, AppSessionGuard } from "@/shell/app-frame";
+import { AppFrame, AppHeading, AppSessionGuard } from "@/shell/app-frame";
 import { playlistHref } from "../lib/navigation";
 import { smartId } from "../lib/smart/saved";
 import { MusicProvider, useMusic } from "../state/music-context";
 import { PlayerProvider } from "../state/player-context";
+import { AddMenu } from "./add-files";
 import { MusicPlayer } from "./player";
 import { CreatePlaylist } from "./playlist-dialogs";
 
@@ -60,6 +61,7 @@ function Sidebar() {
   ];
   return (
     <nav className="mus-sidebar" aria-label="Music">
+      <AddMenu />
       <ul>
         {navigation.map(([name, href, Icon]) => (
           <li key={href}>
@@ -134,6 +136,7 @@ function Settings() {
   );
 }
 function Chrome({ children }: { children: ReactNode }) {
+  const pathname = useRoutePathname();
   const music = useMusic();
   return (
     <AppFrame
@@ -149,6 +152,11 @@ function Chrome({ children }: { children: ReactNode }) {
             {music.saving ? "Saving…" : music.notice}
           </p>
         </div>
+        {pathname === "/music/import" ? null : (
+          <div className="mus-fab-slot">
+            <AddMenu floating />
+          </div>
+        )}
         <MusicPlayer />
       </div>
     </AppFrame>
@@ -159,7 +167,7 @@ function SessionGate({ children }: { children: ReactNode }) {
   if (state.status === "loading")
     return (
       <div className="mus-content">
-        <h1>Music</h1>
+        <AppHeading>Music</AppHeading>
         <LoadingSkeleton label="Opening Music" preset="grid" />
       </div>
     );
@@ -167,14 +175,14 @@ function SessionGate({ children }: { children: ReactNode }) {
   if (state.status === "signed-out")
     return (
       <div className="mus-content">
-        <h1>Music</h1>
+        <AppHeading>Music</AppHeading>
         <p role="status">Sign in to open your Music</p>
       </div>
     );
   if (state.status === "error")
     return (
       <div className="mus-content">
-        <h1>Can’t open Music</h1>
+        <AppHeading>Can’t open Music</AppHeading>
         <ErrorState error="unreachable" actions={{ retry: () => location.reload() }} />
       </div>
     );

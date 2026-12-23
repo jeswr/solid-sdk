@@ -96,6 +96,12 @@
   min-height: 100%;
   gap: var(--space-2);
 }
+.mus-add {
+  width: 100%;
+}
+.mus-fab-slot {
+  display: none;
+}
 .mus-sidebar ul {
   list-style: none;
   margin: 0;
@@ -374,13 +380,6 @@
   display: grid;
   gap: var(--space-1);
 }
-.mus-hero-text h1 {
-  font-size: clamp(1.75rem, 1.2rem + 1.8vw, 2.5rem);
-}
-.mus-kind {
-  color: var(--foreground-muted);
-  font-size: var(--text-sm);
-}
 .mus-hero-about {
   overflow-wrap: anywhere;
   max-width: 65ch;
@@ -621,7 +620,8 @@ li:hover > .mus-track-heading .mus-cover-play button,
 }
 .mus-timeline li {
   display: grid;
-  grid-template-columns: 48px minmax(0, 1fr) auto;
+  /* Wide enough for "12:59 PM". */
+  grid-template-columns: 64px minmax(0, 1fr) auto;
   align-items: center;
   gap: var(--space-2);
   min-height: 52px;
@@ -703,6 +703,15 @@ a.mus-menu-link {
 }
 .mus-song-picker :is(strong, small) {
   display: block;
+}
+/* One line each, so a long list keeps its place while it is drawn. */
+.mus-song-picker label > span {
+  min-width: 0;
+}
+.mus-song-picker :is(strong, small) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .mus-song-picker small {
   color: var(--foreground-muted);
@@ -1217,6 +1226,31 @@ a.mus-menu-link {
   }
 }
 @media (max-width: 767px) {
+  /* A line of no height between the page and the player, so the button is always above both. */
+  .mus-add {
+    display: none;
+  }
+  .mus-fab-slot {
+    display: block;
+    position: relative;
+    flex: none;
+    height: 0;
+    z-index: 10;
+  }
+  .mus-fab.mus-fab {
+    position: absolute;
+    inset-block-end: var(--space-4);
+    inset-inline-end: var(--space-4);
+    width: 56px;
+    height: 56px;
+    padding: 0;
+    border-radius: var(--radius-lg);
+    box-shadow: var(--shadow-3);
+  }
+  .mus-content.mus-content {
+    /* The last row can be scrolled clear of the button. */
+    padding-bottom: 88px;
+  }
   .mus-player {
     grid-template-columns: minmax(0, 1fr) auto;
     padding: var(--space-2) var(--space-3);

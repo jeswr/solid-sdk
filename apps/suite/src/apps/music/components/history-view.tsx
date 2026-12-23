@@ -5,9 +5,11 @@ import { Button, EmptyState, IconButton } from "@jeswr/suite-ui";
 import { Music2, X } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
+import { formatDay } from "@/lib/dates";
 import { SOLID_SUITE_AGENT } from "../lib/data/playback";
 import { SCROBBLE_AGENTS } from "../lib/data/scrobbles";
 import type { Playback } from "../lib/model";
+import { localDay } from "../lib/words";
 import { useMusic } from "../state/music-context";
 import { TrackName } from "./track-list";
 
@@ -21,18 +23,16 @@ const playSource = (agent: string | undefined) =>
   agent && agent !== SOLID_SUITE_AGENT ? SOURCES[agent] : undefined;
 const HISTORY_PAGE = 300;
 
-/** The person's own calendar day, not the day in Greenwich. */
-const dayKey = (date: Date) => `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`;
+/** Near days by name, then the date, in the reader's own format. */
 function dayName(date: Date, now: Date): string {
-  if (dayKey(date) === dayKey(now)) return "Today";
-  const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
-  if (dayKey(date) === dayKey(yesterday)) return "Yesterday";
-  return date.toLocaleDateString("en-GB", {
-    weekday: "long",
-    day: "numeric",
-    month: "long",
-    ...(date.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }),
-  });
+  const day = localDay(date);
+  const ago = (days: number) =>
+    localDay(new Date(now.getFullYear(), now.getMonth(), now.getDate() - days));
+  if (day === ago(0)) return "Today";
+  if (day === ago(1)) return "Yesterday";
+  return day < ago(0) && day > ago(7)
+    ? date.toLocaleDateString(undefined, { weekday: "long" })
+    : formatDay(day);
 }
 
 export function HistoryView() {
@@ -58,7 +58,7 @@ export function HistoryView() {
   const order = new Map<string, number>();
   for (const play of snapshot.history.slice(0, shown)) {
     order.set(play.iri, order.size);
-    const key = dayKey(play.startTime);
+    const key = localDay(play.startTime);
     const group = groups.get(key);
     if (group) group.push(play);
     else groups.set(key, [play]);
@@ -78,8 +78,8 @@ export function HistoryView() {
                   return (
                     <li key={play.iri} data-play-index={order.get(play.iri)} tabIndex={-1}>
                       <time className="mus-number" dateTime={play.startTime.toISOString()}>
-                        {play.startTime.toLocaleTimeString("en-GB", {
-                          hour: "2-digit",
+                        {play.startTime.toLocaleTimeString(undefined, {
+                          hour: "numeric",
                           minute: "2-digit",
                         })}
                       </time>
@@ -125,8 +125,7 @@ export function HistoryView() {
             Show more plays
           </Button>
           <p className="mus-muted">
-            Showing {shown.toLocaleString("en")} of {snapshot.history.length.toLocaleString("en")}{" "}
-            plays
+            Showing {shown.toLocaleString()} of {snapshot.history.length.toLocaleString()} plays
           </p>
         </div>
       )}

@@ -87,7 +87,7 @@ async function emptyMusic(page: Page) {
 }
 
 const empties = [
-  ["/music", "Your music", "No music yet", "Add music files"],
+  ["/music", "Music", "No music yet", "Add music files"],
   ["/music/tracks", "Songs", "No songs yet", "Add music files"],
   ["/music/albums", "Albums", "No albums yet", "Add music files"],
   ["/music/artists", "Artists", "No artists yet", "Add music files"],

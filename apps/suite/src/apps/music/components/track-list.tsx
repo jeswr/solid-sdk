@@ -31,6 +31,7 @@ import { useMusic } from "../state/music-context";
 import { usePlayer } from "../state/player-context";
 import { AddMusicFiles } from "./add-files";
 import { Artwork } from "./artwork";
+import { useDrawn } from "./drawn";
 import { Like } from "./like";
 import { PlayTrack } from "./player";
 import { AddToPlaylist } from "./playlist-dialogs";
@@ -177,7 +178,7 @@ function TrackMenu({
         )}
         <DropdownMenuSeparator />
         <DropdownMenuItem onSelect={open("edit")}>Edit details…</DropdownMenuItem>
-        <DropdownMenuItem onSelect={open("remove")}>Remove from library…</DropdownMenuItem>
+        <DropdownMenuItem onSelect={open("remove")}>Delete</DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
   );
@@ -286,27 +287,6 @@ const Row = memo(function Row({
     </li>
   );
 });
-
-const PAGE = 150;
-/** Long lists are drawn a page at a time, as the end of what is drawn comes near. */
-function useDrawn(count: number): [number, RefObject<HTMLLIElement | null>] {
-  const [drawn, setDrawn] = useState(PAGE);
-  const end = useRef<HTMLLIElement>(null);
-  const all = typeof IntersectionObserver === "undefined";
-  useEffect(() => {
-    const node = end.current;
-    if (!node || drawn >= count || all) return;
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) setDrawn((value) => value + PAGE);
-      },
-      { rootMargin: "1200px" },
-    );
-    observer.observe(node);
-    return () => observer.disconnect();
-  }, [drawn, count, all]);
-  return [all ? count : Math.min(drawn, count), end];
-}
 
 type Dialogs = { kind: "playlist" | "edit" | "remove"; track: MusicTrack } | undefined;
 /** The dialogs a row can open, once for the whole list. */

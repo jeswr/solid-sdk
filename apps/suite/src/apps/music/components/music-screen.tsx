@@ -16,6 +16,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { type ReactNode, useMemo, useRef, useState } from "react";
 import { decodeRef } from "@/lib/refs";
+import { AppHeading } from "@/shell/app-frame";
 import { playlistSongs, type SmartList, smartLists } from "../lib/collections";
 import { computeTopArtists, mostPlayedTracks, recentlyPlayed } from "../lib/data/history";
 import { type Library, type MusicTrack, matcher, search } from "../lib/data/library";
@@ -27,7 +28,7 @@ import { smartId } from "../lib/smart/saved";
 import { counted, facts, playingTime, songs } from "../lib/words";
 import { type MusicSnapshot, useMusic } from "../state/music-context";
 import { usePlayer } from "../state/player-context";
-import { AddMenu, AddMusicFiles } from "./add-files";
+import { AddMusicFiles } from "./add-files";
 import { Artwork, PlaylistArtwork } from "./artwork";
 import {
   AlbumCards,
@@ -37,19 +38,14 @@ import {
   type Listed,
   PlaylistCards,
 } from "./cards";
+import { useDeletePlaylist } from "./deleting";
 import { HistoryView } from "./history-view";
 import { MusicSurface } from "./music-states";
 import { PlayCollection } from "./player";
-import {
-  AddSongs,
-  AddToPlaylist,
-  CreatePlaylist,
-  DeletePlaylist,
-  EditPlaylistDetails,
-} from "./playlist-dialogs";
+import { AddSongs, AddToPlaylist, CreatePlaylist, EditPlaylistDetails } from "./playlist-dialogs";
 import { Segmented } from "./segmented";
 import { SmartPlaylistDialog } from "./smart-playlist-dialog";
-import { ConfirmRemoval, EditAlbum, RemoveTracks, RenameArtist } from "./track-dialogs";
+import { EditAlbum, RemoveTracks, RenameArtist } from "./track-dialogs";
 import { PlaylistTracks, TrackList } from "./track-list";
 
 export type MusicView =
@@ -65,7 +61,7 @@ export type MusicView =
   | "playlist"
   | "search";
 const titles: Record<MusicView, string> = {
-  home: "Your music",
+  home: "Music",
   tracks: "Songs",
   albums: "Albums",
   artists: "Artists",
@@ -433,7 +429,8 @@ function CollectionMenu({
   name: string;
   tracks: readonly MusicTrack[];
   edit?: string | undefined;
-  remove?: string | undefined;
+  /** Songs and their files can't be brought back, so deleting them asks first, in a dialog. */
+  remove?: "ask" | (() => void) | undefined;
   dialogs: (
     open: MenuDialog,
     props: {
@@ -475,7 +472,11 @@ function CollectionMenu({
           </DropdownMenuItem>
           {(edit || remove) && <DropdownMenuSeparator />}
           {edit && <DropdownMenuItem onSelect={choose("edit")}>{edit}</DropdownMenuItem>}
-          {remove && <DropdownMenuItem onSelect={choose("remove")}>{remove}</DropdownMenuItem>}
+          {remove && (
+            <DropdownMenuItem onSelect={remove === "ask" ? choose("remove") : remove}>
+              Delete
+            </DropdownMenuItem>
+          )}
         </DropdownMenuContent>
       </DropdownMenu>
       {open === "add" ? (
@@ -489,7 +490,6 @@ function CollectionMenu({
 
 /** An album, artist or playlist: its picture, its facts and what can be done with it. */
 interface Detail {
-  kind: string;
   title: string;
   picture: ReactNode;
   about?: ReactNode;
@@ -502,18 +502,17 @@ function albumDetail(snapshot: MusicSnapshot, album: LibraryAlbum): Detail {
   const described = snapshot.library.models.albums.some((node) => node.value === album.id);
   const artist = snapshot.library.artists.find((artist) => artist.name === album.artist);
   return {
-    kind: "Album",
     title: album.title,
     picture: <Artwork identity={album.id} name={album.title} image={album.imageUrl} />,
     about: artist ? <Link href={artistHref(artist.id)}>{album.artist}</Link> : album.artist,
-    line: facts(album.year, songs(tracks.length), total(tracks)),
+    line: facts("Album", album.year, songs(tracks.length), total(tracks)),
     actions: (
       <PlayCollection tracks={tracks}>
         <CollectionMenu
           name={album.title}
           tracks={tracks}
           edit={described ? "Edit album…" : undefined}
-          remove={tracks.length ? "Remove from library…" : undefined}
+          remove={tracks.length ? "ask" : undefined}
           dialogs={(open, props) =>
             open === "edit" ? (
               <EditAlbum album={album} {...props} />
@@ -559,7 +558,6 @@ function artistDetail(snapshot: MusicSnapshot, artist: Library["artists"][number
     .map((entry) => entry.track);
   const described = library.models.artists.some((node) => node.value === artist.id);
   return {
-    kind: "Artist",
     title: artist.name,
     picture: (
       <Artwork
@@ -569,7 +567,12 @@ function artistDetail(snapshot: MusicSnapshot, artist: Library["artists"][number
         image={artistImage(library, artist.id)}
       />
     ),
-    line: facts(counted(albums.length, "album"), songs(artist.tracks.length), total(artist.tracks)),
+    line: facts(
+      "Artist",
+      counted(albums.length, "album"),
+      songs(artist.tracks.length),
+      total(artist.tracks),
+    ),
     actions: (
       <PlayCollection tracks={artist.tracks}>
         <CollectionMenu
@@ -601,25 +604,21 @@ function artistDetail(snapshot: MusicSnapshot, artist: Library["artists"][number
     ),
   };
 }
-function PlaylistDialogs({
-  open,
+function PlaylistMenu({
   playlist,
-  ...props
+  tracks,
 }: {
-  open: MenuDialog;
   playlist: MusicPlaylist;
-  onOpenChange: (open: boolean) => void;
-  returnFocus: () => HTMLElement | null;
+  tracks: readonly MusicTrack[];
 }) {
-  const router = useRouter();
-  return open === "edit" ? (
-    <EditPlaylistDetails open playlist={playlist} {...props} />
-  ) : (
-    <DeletePlaylist
-      open
-      playlist={playlist}
-      onDeleted={() => router.push("/music/playlists")}
-      {...props}
+  const remove = useDeletePlaylist();
+  return (
+    <CollectionMenu
+      name={playlist.name}
+      tracks={tracks}
+      edit="Edit details…"
+      remove={() => void remove.playlist(playlist)}
+      dialogs={(_open, props) => <EditPlaylistDetails playlist={playlist} {...props} />}
     />
   );
 }
@@ -652,73 +651,40 @@ function PlaylistContent({ playlist }: { playlist: MusicPlaylist }) {
 function playlistDetail(snapshot: MusicSnapshot, playlist: MusicPlaylist): Detail {
   const tracks = playlistSongs(snapshot, playlist.tracks);
   return {
-    kind: "Playlist",
     title: playlist.name,
     picture: <PlaylistArtwork id={playlist.id} covers={coversOf(tracks)} />,
     about: playlist.description || undefined,
-    line: facts(songs(playlist.tracks.length), total(tracks)),
+    line: facts("Playlist", songs(playlist.tracks.length), total(tracks)),
     actions: (
       <PlayCollection tracks={tracks} total={playlist.tracks.length}>
-        <CollectionMenu
-          name={playlist.name}
-          tracks={tracks}
-          edit="Edit details…"
-          remove="Delete playlist…"
-          dialogs={(open, props) => <PlaylistDialogs {...props} open={open} playlist={playlist} />}
-        />
+        <PlaylistMenu playlist={playlist} tracks={tracks} />
       </PlayCollection>
     ),
     content: <PlaylistContent key={playlist.id} playlist={playlist} />,
   };
 }
-function SmartDialogs({
-  open,
-  list,
-  ...props
-}: {
-  open: MenuDialog;
-  list: SmartList;
-  onOpenChange: (open: boolean) => void;
-  returnFocus: () => HTMLElement | null;
-}) {
-  const music = useMusic();
-  const router = useRouter();
-  const { saved } = list;
-  if (!saved) return null;
-  return open === "edit" ? (
-    <SmartPlaylistDialog open playlist={saved} {...props} />
-  ) : (
-    <ConfirmRemoval
-      open
-      title={`Delete ${saved.name}?`}
-      description="The smart playlist will be deleted. Its songs stay in your library."
-      action="Delete playlist"
-      remove={async () => {
-        const deleted = await music.saveSmart({ id: saved.id });
-        if (deleted) router.push("/music/playlists");
-        return deleted;
-      }}
-      {...props}
+function SmartMenu({ list: { name, tracks, saved } }: { list: SmartList }) {
+  const remove = useDeletePlaylist();
+  return (
+    <CollectionMenu
+      name={name}
+      tracks={tracks}
+      edit={saved && "Edit conditions…"}
+      remove={saved && (() => void remove.smart(saved))}
+      dialogs={(_open, props) => saved && <SmartPlaylistDialog playlist={saved} {...props} />}
     />
   );
 }
 function smartDetail(list: SmartList): Detail {
-  const { tracks, saved } = list;
+  const { tracks } = list;
   return {
-    kind: "Smart playlist",
     title: list.name,
     picture: <PlaylistArtwork id={list.id} covers={coversOf(tracks)} />,
     about: list.description || undefined,
-    line: facts(songs(tracks.length), total(tracks)),
+    line: facts("Smart playlist", songs(tracks.length), total(tracks)),
     actions: (
       <PlayCollection tracks={tracks}>
-        <CollectionMenu
-          name={list.name}
-          tracks={tracks}
-          edit={saved && "Edit conditions…"}
-          remove={saved && "Delete playlist…"}
-          dialogs={(open, props) => <SmartDialogs {...props} open={open} list={list} />}
-        />
+        <SmartMenu list={list} />
       </PlayCollection>
     ),
     content: tracks.length ? (
@@ -890,15 +856,13 @@ export function MusicScreen({
                   : snapshot.library.tracks.length),
   );
   const line = pageLine(view, snapshot);
-  const adds = ["home", "tracks", "albums", "artists"].includes(view);
   return (
     <>
       {detail ? (
         <header className="mus-hero">
           <div className="mus-hero-picture">{detail.picture}</div>
           <div className="mus-hero-text">
-            <p className="mus-kind">{detail.kind}</p>
-            <h1 tabIndex={-1}>{detail.title}</h1>
+            <AppHeading tabIndex={-1}>{detail.title}</AppHeading>
             {detail.about && <p className="mus-hero-about">{detail.about}</p>}
             <p className="mus-muted">{detail.line}</p>
             {detail.actions}
@@ -907,10 +871,9 @@ export function MusicScreen({
       ) : (
         <header className="mus-page-header">
           <div>
-            <h1 tabIndex={-1}>{titles[view]}</h1>
+            <AppHeading tabIndex={-1}>{titles[view]}</AppHeading>
             {line && <p className="mus-muted">{line}</p>}
           </div>
-          {adds && snapshot && <AddMenu />}
           {view === "playlists" && <CreatePlaylist />}
           {view === "history" && (
             <Button asChild variant="outline">

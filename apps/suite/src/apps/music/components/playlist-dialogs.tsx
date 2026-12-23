@@ -21,12 +21,15 @@ import {
 import { Plus } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { type Ref, useId, useState } from "react";
+import { type MusicTrack, matcher } from "../lib/data/library";
 import type { MusicPlaylist } from "../lib/data/playlists";
 import { playlistHref } from "../lib/navigation";
 import { songs } from "../lib/words";
 import { useMusic } from "../state/music-context";
 import { AddMusicFiles } from "./add-files";
-import { ConfirmRemoval, type ControlledDialog, returnTo } from "./track-dialogs";
+import { useDrawn } from "./drawn";
+import { type ControlledDialog, returnTo } from "./track-dialogs";
+import { useUnsaved } from "./unsaved";
 
 export function CreatePlaylist({ compact = false }: { compact?: boolean }) {
   const music = useMusic();
@@ -37,6 +40,7 @@ export function CreatePlaylist({ compact = false }: { compact?: boolean }) {
   const [description, setDescription] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  useUnsaved(open && Boolean(name.trim() || description.trim()));
   return (
     <Dialog
       open={open}
@@ -132,8 +136,10 @@ export function EditPlaylistDetails({
   // What was on screen when editing began, so another device's change is not overwritten.
   const [opening] = useState(playlist);
   const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  useUnsaved(name.trim() !== opening.name || description.trim() !== opening.description);
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
+    <Dialog open={open} onOpenChange={(next) => !busy && setOpen(next)}>
       <DialogContent className="mus-dialog" onCloseAutoFocus={returnTo(returnFocus)}>
         <DialogHeader>
           <DialogTitle>Edit playlist details</DialogTitle>
@@ -141,18 +147,22 @@ export function EditPlaylistDetails({
         </DialogHeader>
         <form
           className="mus-form"
-          onSubmit={(event) => {
+          onSubmit={async (event) => {
             event.preventDefault();
             if (!name.trim()) {
               setError("Enter a playlist name.");
               return;
             }
-            music.edit(opening, {
+            setBusy(true);
+            const saved = await music.edit(opening, {
               kind: "rename",
               ...(name.trim() !== opening.name ? { name } : {}),
               ...(description.trim() !== opening.description ? { description } : {}),
             });
-            setOpen(false);
+            setBusy(false);
+            // What was typed stays here until it has been saved.
+            if (saved) setOpen(false);
+            else setError("Couldn’t save your changes. Try again.");
           }}
         >
           <Label htmlFor={`${id}-name`}>Name</Label>
@@ -177,10 +187,12 @@ export function EditPlaylistDetails({
             </p>
           )}
           <DialogFooter>
-            <Button type="button" variant="outline" onClick={() => setOpen(false)}>
+            <Button type="button" variant="outline" disabled={busy} onClick={() => setOpen(false)}>
               Cancel
             </Button>
-            <Button type="submit">Save details</Button>
+            <Button type="submit" disabled={busy}>
+              {busy ? "Saving…" : "Save details"}
+            </Button>
           </DialogFooter>
         </form>
       </DialogContent>
@@ -188,6 +200,79 @@ export function EditPlaylistDetails({
   );
 }
 
+function SongPicker({
+  selected,
+  onChange,
+}: {
+  selected: readonly string[];
+  onChange: (change: (ids: string[]) => string[]) => void;
+}) {
+  const library = useMusic().snapshot?.library.tracks ?? [];
+  const [query, setQuery] = useState("");
+  const matches = matcher(query);
+  const tracks = library.filter((track) =>
+    matches(`${track.title} ${track.artist} ${track.albumTitle}`),
+  );
+  return (
+    <>
+      <Input
+        type="search"
+        aria-label="Find songs"
+        placeholder="Search your library"
+        value={query}
+        onChange={(event) => setQuery(event.target.value)}
+      />
+      <div className="mus-song-picker">
+        {/* Each search starts again at the top, with its first page. */}
+        <PickerRows key={query} tracks={tracks} selected={selected} onChange={onChange} />
+        {tracks.length === 0 &&
+          (library.length ? (
+            <EmptyState variant="no-results" query={query} onClearFilters={() => setQuery("")} />
+          ) : (
+            <EmptyState
+              title="No songs to add yet"
+              body="Add music files to your library, then choose songs for this playlist."
+              primaryAction={<AddMusicFiles />}
+            />
+          ))}
+      </div>
+    </>
+  );
+}
+function PickerRows({
+  tracks,
+  selected,
+  onChange,
+}: {
+  tracks: readonly MusicTrack[];
+} & Parameters<typeof SongPicker>[0]) {
+  const id = useId();
+  const [drawn, end] = useDrawn(tracks.length);
+  return (
+    <ul>
+      {tracks.slice(0, drawn).map((track) => (
+        <li key={track.id}>
+          <label htmlFor={`${id}-${encodeURIComponent(track.id)}`}>
+            <Checkbox
+              id={`${id}-${encodeURIComponent(track.id)}`}
+              checked={selected.includes(track.id)}
+              onCheckedChange={(checked) =>
+                onChange((ids) =>
+                  checked ? [...ids, track.id] : ids.filter((id) => id !== track.id),
+                )
+              }
+            />
+            <span>
+              <strong>{track.title}</strong>
+              <small>{track.artist}</small>
+            </span>
+          </label>
+        </li>
+      ))}
+      {drawn < tracks.length && <li ref={end} className="mus-rows-end" aria-hidden="true" />}
+    </ul>
+  );
+}
 export function AddSongs({
   playlist,
   triggerRef,
@@ -197,24 +282,13 @@ export function AddSongs({
 }) {
   const music = useMusic();
   const [open, setOpen] = useState(false);
-  const [query, setQuery] = useState("");
   const [selected, setSelected] = useState<string[]>([]);
-  const pickerId = useId();
-  const tracks =
-    music.snapshot?.library.tracks.filter((track) =>
-      `${track.title} ${track.artist} ${track.albumTitle}`
-        .toLowerCase()
-        .includes(query.toLowerCase()),
-    ) ?? [];
   return (
     <Dialog
       open={open}
       onOpenChange={(next) => {
         setOpen(next);
-        if (!next) {
-          setSelected([]);
-          setQuery("");
-        }
+        if (!next) setSelected([]);
       }}
     >
       <DialogTrigger asChild>
@@ -230,46 +304,7 @@ export function AddSongs({
             Choose songs for {playlist.name}. Songs can appear more than once.
           </DialogDescription>
         </DialogHeader>
-        <Input
-          type="search"
-          aria-label="Find songs"
-          placeholder="Search your library"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-        />
-        <div className="mus-song-picker">
-          <ul>
-            {tracks.map((track) => (
-              <li key={track.id}>
-                <label htmlFor={`${pickerId}-${encodeURIComponent(track.id)}`}>
-                  <Checkbox
-                    id={`${pickerId}-${encodeURIComponent(track.id)}`}
-                    checked={selected.includes(track.id)}
-                    onCheckedChange={(checked) =>
-                      setSelected((ids) =>
-                        checked ? [...ids, track.id] : ids.filter((id) => id !== track.id),
-                      )
-                    }
-                  />
-                  <span>
-                    <strong>{track.title}</strong>
-                    <small>{track.artist}</small>
-                  </span>
-                </label>
-              </li>
-            ))}
-          </ul>
-          {tracks.length === 0 &&
-            (music.snapshot?.library.tracks.length ? (
-              <EmptyState variant="no-results" query={query} onClearFilters={() => setQuery("")} />
-            ) : (
-              <EmptyState
-                title="No songs to add yet"
-                body="Add music files to your library, then choose songs for this playlist."
-                primaryAction={<AddMusicFiles />}
-              />
-            ))}
-        </div>
+        <SongPicker selected={selected} onChange={setSelected} />
         <p role="status">{songs(selected.length)} selected</p>
         <DialogFooter>
           <Button variant="outline" onClick={() => setOpen(false)}>
@@ -278,10 +313,9 @@ export function AddSongs({
           <Button
             disabled={selected.length === 0}
             onClick={() => {
-              music.edit(playlist, { kind: "add", tracks: selected });
+              void music.edit(playlist, { kind: "add", tracks: selected });
               setOpen(false);
               setSelected([]);
-              setQuery("");
             }}
           >
             Add selected songs
@@ -289,26 +323,6 @@ export function AddSongs({
         </DialogFooter>
       </DialogContent>
     </Dialog>
-  );
-}
-export function DeletePlaylist({
-  playlist,
-  onDeleted,
-  ...dialog
-}: ControlledDialog & { playlist: MusicPlaylist; onDeleted: () => void }) {
-  const music = useMusic();
-  return (
-    <ConfirmRemoval
-      {...dialog}
-      title={`Delete ${playlist.name}?`}
-      description="The playlist will be deleted. Its songs stay in your library."
-      action="Delete playlist"
-      remove={async () => {
-        const deleted = await music.remove(playlist);
-        if (deleted) onDeleted();
-        return deleted;
-      }}
-    />
   );
 }
 export function AddToPlaylist({
@@ -333,10 +347,11 @@ export function AddToPlaylist({
             <Button
               variant="outline"
               key={playlist.id}
-              onClick={() => {
-                music.edit(playlist, { kind: "add", tracks: [...trackIds] });
+              onClick={async () => {
                 setOpen(false);
-                toast.success(`Added to ${playlist.name}`);
+                // A failure has a message of its own.
+                if (await music.edit(playlist, { kind: "add", tracks: [...trackIds] }))
+                  toast.success(`Added to ${playlist.name}`);
               }}
             >
               {playlist.name}

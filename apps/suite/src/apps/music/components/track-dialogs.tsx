@@ -15,6 +15,7 @@ import { type ReactNode, useId, useState } from "react";
 import type { Library, MusicTrack } from "../lib/data/library";
 import type { LibraryAlbum } from "../lib/library";
 import { useMusic } from "../state/music-context";
+import { useUnsaved } from "./unsaved";
 
 export interface ControlledDialog {
   open: boolean;
@@ -49,6 +50,8 @@ function EditForm({
   const id = useId();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [dirty, setDirty] = useState(false);
+  useUnsaved(dirty);
   return (
     <Dialog open={open} onOpenChange={(next) => !busy && onOpenChange(next)}>
       <DialogContent className="mus-dialog" onCloseAutoFocus={returnTo(returnFocus)}>
@@ -58,6 +61,7 @@ function EditForm({
         </DialogHeader>
         <form
           className="mus-form"
+          onChange={() => setDirty(true)}
           onSubmit={async (event) => {
             event.preventDefault();
             const form = new FormData(event.currentTarget);
@@ -218,7 +222,7 @@ export function RenameArtist({
   );
 }
 
-export function ConfirmRemoval({
+function ConfirmRemoval({
   title,
   description,
   action,
@@ -268,7 +272,7 @@ export function RemoveTracks({
   ...dialog
 }: ControlledDialog & {
   tracks: readonly MusicTrack[];
-  /** What is being removed, when it is not one song. */
+  /** What is being deleted, when it is not one song. */
   name?: string;
   onRemoved?: () => void;
 }) {
@@ -276,9 +280,9 @@ export function RemoveTracks({
   return (
     <ConfirmRemoval
       {...dialog}
-      title={`Remove ${name ?? tracks[0]?.title}?`}
+      title={`Delete ${name ?? tracks[0]?.title}?`}
       description={`${tracks.length === 1 ? "This song" : `All ${tracks.length} songs`} will leave your library and playlists, and any files you added to Music will be deleted. Files in Drive stay where they are. You can’t undo this.`}
-      action="Remove"
+      action="Delete"
       remove={async () => {
         const removed = await music.removeTracks(tracks.map((track) => track.id));
         if (removed) onRemoved?.();

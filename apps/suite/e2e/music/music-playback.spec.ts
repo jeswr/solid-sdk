@@ -101,7 +101,7 @@ test("closing the bar stops the music and gives the page its room back", async (
   expect((await playhead(page)).playing).toBe(false);
   await expect(page.locator("html")).not.toHaveAttribute("data-music-bar");
   await page.goto("/music");
-  await expect(page.getByRole("heading", { level: 1, name: "Your music" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "Music" })).toBeVisible();
   await expect(page.getByRole("region", { name: "Music player" })).toHaveCount(0);
 });
 
@@ -193,4 +193,61 @@ test("the sleep timer and the full-screen player", async ({ page }) => {
       timeout: 1500,
     });
   }).toPass();
+});
+
+test("the last song stays, paused, when the queue ends", async ({ page }) => {
+  await openAlbum(page, "Soft Horizons");
+  await playRow(page, "Wildflower");
+  await hears(page);
+  const player = page.getByRole("region", { name: "Music player", exact: true });
+  await expect(
+    player.getByRole("button", { name: "Next song", exact: true }).filter({ visible: true }),
+  ).toHaveAttribute("aria-disabled", "true");
+  await player.getByRole("button", { name: "Expand player", exact: true }).click();
+  const now = page.getByRole("dialog", { name: "Now playing", exact: true });
+  await now.getByRole("slider", { name: "Seek" }).focus();
+  await page.keyboard.press("End");
+  // The view stays open on the same song; it used to close, and the queue was forgotten.
+  await expect(now.getByRole("button", { name: "Play", exact: true })).toBeVisible();
+  await expect(now.getByRole("link", { name: "Wildflower" })).toBeVisible();
+  await now.getByRole("button", { name: "Queue", exact: true }).click();
+  await expect(
+    now.getByRole("list", { name: "Songs in the queue" }).getByRole("listitem"),
+  ).toHaveCount(5);
+  await now.getByRole("button", { name: "Play", exact: true }).click();
+  await hears(page);
+});
+
+test("removing the current song while paused stays quiet, and a deleted song leaves the queue", async ({
+  page,
+}) => {
+  await openAlbum(page, "Soft Horizons");
+  await playRow(page, "Morning Glass");
+  await hears(page);
+  const player = page.getByRole("region", { name: "Music player", exact: true });
+  await player
+    .getByRole("button", { name: "Pause", exact: true })
+    .filter({ visible: true })
+    .click();
+  const queue = page.getByRole("list", { name: "Songs in the queue" });
+  await player.getByRole("button", { name: "Expand player", exact: true }).click();
+  const now = page.getByRole("dialog", { name: "Now playing", exact: true });
+  await now.getByRole("button", { name: "Queue", exact: true }).click();
+  await queue.getByRole("button", { name: "More actions for Morning Glass", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Remove from queue", exact: true }).click();
+  await expect(queue.getByRole("listitem")).toHaveCount(4);
+  await expect(now.getByRole("link", { name: "The Long Way Home" })).toBeVisible();
+  expect((await playhead(page)).playing).toBe(false);
+  await now.getByRole("button", { name: "Close", exact: true }).click();
+
+  const row = page.locator(".mus-row", { hasText: "The Long Way Home" }).first();
+  await row.hover();
+  await row.getByRole("button", { name: "More actions for The Long Way Home" }).click();
+  await page.getByRole("menuitem", { name: "Delete", exact: true }).click();
+  await page
+    .getByRole("dialog", { name: "Delete The Long Way Home?", exact: true })
+    .getByRole("button", { name: "Delete", exact: true })
+    .click();
+  await expect(player).toContainText("Quiet Current");
+  expect((await playhead(page)).playing).toBe(false);
 });

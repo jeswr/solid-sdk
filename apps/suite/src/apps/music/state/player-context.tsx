@@ -71,6 +71,17 @@ export function useElapsed(): number {
   );
 }
 
+/** Whether the player could not be downloaded, and a way to try again. */
+export function usePlayerFailure(): { failed: boolean; retry: () => void } {
+  const store = usePlayback();
+  const failed = useSyncExternalStore(
+    store.subscribe,
+    () => store.failed,
+    () => false,
+  );
+  return { failed, retry: store.retry };
+}
+
 /** Keeps the player and this open library in step. */
 function PlayerLink() {
   const store = usePlayback();
@@ -84,6 +95,15 @@ function PlayerLink() {
     if (preferences) player?.setArtworkPolicy(preferences);
   }, [player, preferences]);
   const tracks = music.snapshot?.library.tracks;
+  const library = music.snapshot?.library;
+  // Only a library that was read in full, with no change still on its way, can say a song is gone.
+  const settled =
+    !music.saving &&
+    !music.error &&
+    !music.snapshot?.failures?.some((failure) => failure.area === "library");
+  useEffect(() => {
+    if (settled && library) player?.follow(library);
+  }, [player, library, settled]);
   const restored = useRef<Player | undefined>(undefined);
   useEffect(() => {
     if (!player || !tracks?.length || restored.current === player) return;

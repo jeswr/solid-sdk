@@ -27,6 +27,7 @@ import {
 import { songs } from "../lib/words";
 import { useMusic } from "../state/music-context";
 import { type ControlledDialog, returnTo } from "./track-dialogs";
+import { useUnsaved } from "./unsaved";
 
 type Draft = SmartCondition & { key: number };
 const FIRST: SmartCondition = { field: "genre", test: "is", value: "" };
@@ -81,6 +82,8 @@ export function SmartPlaylistDialog({
   );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [dirty, setDirty] = useState(false);
+  useUnsaved(dirty);
   const { snapshot } = music;
   const draft = {
     match,
@@ -114,6 +117,7 @@ export function SmartPlaylistDialog({
         </DialogHeader>
         <form
           className="mus-form"
+          onChange={() => setDirty(true)}
           onSubmit={async (event) => {
             event.preventDefault();
             if (!name.trim()) return setError("Enter a name.");

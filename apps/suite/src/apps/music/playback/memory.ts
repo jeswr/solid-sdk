@@ -54,6 +54,23 @@ function attempt<T>(work: (storage: Storage) => T): T | undefined {
   }
 }
 
+const signOutKey = (account: Account) => `music:signed-out:${JSON.stringify(account.webId)}`;
+/** Tell this browser's other tabs, whose players would otherwise write the queue down again. */
+export function announceSignOut(account: Account): void {
+  attempt((storage) => {
+    storage.setItem(signOutKey(account), "");
+    storage.removeItem(signOutKey(account));
+  });
+}
+/** The account signed out in another tab, or the browser's saved data was cleared there. */
+export function onSignOutElsewhere(account: Account, listener: () => void): () => void {
+  const heard = ({ key }: StorageEvent) => {
+    if (key === null || key === signOutKey(account)) listener();
+  };
+  window.addEventListener("storage", heard);
+  return () => window.removeEventListener("storage", heard);
+}
+
 export function queueMemory(account: Account): QueueMemory {
   const key = queueKey(account);
   return {
