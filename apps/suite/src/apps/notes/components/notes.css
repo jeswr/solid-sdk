@@ -579,6 +579,7 @@
   pointer-events: auto;
 }
 /* An action's tooltip sits over its card, so clicks go through it to the note. */
+body:has(.notes-workspace) [data-radix-popper-content-wrapper]:has(> [data-slot="tooltip-content"]),
 body:has(.notes-workspace) [data-slot="tooltip-content"] {
   pointer-events: none;
 }

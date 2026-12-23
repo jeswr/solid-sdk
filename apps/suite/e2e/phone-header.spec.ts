@@ -26,8 +26,16 @@ for (const [path, action] of [
   });
 
 test("three actions keep their own line on a phone", async ({ page }) => {
-  await page.goto("/tasks/inbox");
-  await expect(header(page).getByRole("button", { name: "From template…" })).toBeVisible();
+  await page.goto("/trips");
+  const action = header(page).getByRole("button", { name: "New trip", exact: true });
+  await expect(action).toBeVisible();
+  expect(await height(page)).toBeLessThan(56);
+  // No app has three header actions on a phone today, so copies of this one make up the number.
+  await action.evaluate((button) => {
+    const actions = button.closest(".suite-topbar-actions") as HTMLElement;
+    const copy = [...actions.children].find((child) => child.contains(button)) as HTMLElement;
+    while (actions.children.length < 3) actions.append(copy.cloneNode(true));
+  });
   expect(await height(page)).toBeGreaterThan(80);
 });
 
