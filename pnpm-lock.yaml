@@ -818,6 +818,42 @@ importers:
       '@biomejs/biome':
         specifier: ^2.5.1
         version: 2.5.3
+      '@jeswr/ldp-container':
+        specifier: workspace:*
+        version: link:../../packages/ldp-container
+      '@jeswr/pod-access':
+        specifier: workspace:*
+        version: link:../../packages/pod-access
+      '@jeswr/rdf-serialize':
+        specifier: workspace:*
+        version: link:../../packages/rdf-serialize
+      '@jeswr/solid-bookmark':
+        specifier: workspace:*
+        version: link:../../packages/solid-bookmark
+      '@jeswr/solid-docs':
+        specifier: workspace:*
+        version: link:../../packages/solid-docs
+      '@jeswr/solid-scheduling':
+        specifier: workspace:*
+        version: link:../../packages/solid-scheduling
+      '@jeswr/solid-task-model':
+        specifier: workspace:*
+        version: link:../../packages/solid-task-model
+      '@jeswr/storage-client':
+        specifier: workspace:*
+        version: link:../../packages/storage-client
+      '@jeswr/suite-groups':
+        specifier: workspace:*
+        version: link:../../packages/suite-groups
+      '@jeswr/suite-sdk':
+        specifier: workspace:*
+        version: link:../../packages/suite-sdk
+      '@jeswr/suite-ui':
+        specifier: workspace:*
+        version: link:../../packages/suite-ui
+      '@jeswr/suite-vocab':
+        specifier: workspace:*
+        version: link:../../packages/suite-vocab
       '@modelcontextprotocol/sdk':
         specifier: ^1.31.0
         version: 1.32.2(zod@4.6.6)
