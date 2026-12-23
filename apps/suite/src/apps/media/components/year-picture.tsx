@@ -16,21 +16,28 @@ import { CoverArt } from "./cover-art";
 
 const WIDTH = 1080;
 const HEIGHT = 1350;
-/** The largest grid of covers that fits beneath the heading. */
-export function coverGrid(count: number, width: number, height: number, gap: number) {
-  for (let columns = 1; ; columns++) {
-    const cover = (width - gap * (columns - 1)) / columns;
+const GAP = 16;
+/** The grid beneath the heading in which the covers are largest. */
+function coverGrid(count: number, width: number, height: number) {
+  let best = { columns: 1, cover: 0 };
+  for (let columns = 1; columns <= count; columns++) {
     const rows = Math.ceil(count / columns);
-    if (rows * cover * 1.5 + (rows - 1) * gap <= height) return { columns, cover };
+    const cover = Math.min(
+      (width - GAP * (columns - 1)) / columns,
+      (height - GAP * (rows - 1)) / rows / 1.5,
+    );
+    if (cover > best.cover) best = { columns, cover };
   }
+  return best;
 }
 /** One square-ish poster of the year. Every cover is drawn, so no private picture is in it. */
 function YearPicture({ review }: { review: YearReview }) {
   const records = review.months.flat().slice(-48);
   const area = { x: 70, y: 330, width: WIDTH - 140, height: HEIGHT - 330 - 70 };
-  const { columns, cover } = coverGrid(records.length, area.width, area.height, 16);
-  const used = Math.min(records.length, columns) * (cover + 16) - 16;
-  const left = area.x + (area.width - used) / 2;
+  const { columns, cover } = coverGrid(records.length, area.width, area.height);
+  // Any width that is left over goes between the covers, up to a point, and then to both sides.
+  const across = Math.min(60, (area.width - columns * cover) / Math.max(1, columns - 1));
+  const left = area.x + (area.width - columns * cover - (columns - 1) * across) / 2;
   return (
     <svg
       xmlns="http://www.w3.org/2000/svg"
@@ -54,8 +61,8 @@ function YearPicture({ review }: { review: YearReview }) {
           title={data.title}
           kind={data.kind}
           creator={data.creator}
-          x={left + (index % columns) * (cover + 16)}
-          y={area.y + Math.floor(index / columns) * (cover * 1.5 + 16)}
+          x={left + (index % columns) * (cover + across)}
+          y={area.y + Math.floor(index / columns) * (cover * 1.5 + GAP)}
           width={cover}
           height={cover * 1.5}
         />

@@ -15,6 +15,14 @@ async function open(page: Page, path = "/media") {
   await expect(page.getByRole("heading", { level: 1 })).toBeAttached(opened);
   await expect(page.getByLabel("Loading your shelf")).toHaveCount(0, opened);
 }
+/** Search is behind a button on phones. */
+async function searchFor(page: Page, text: string) {
+  const box = page.getByRole("searchbox", { name: "Search Media" });
+  if (!(await box.isVisible()))
+    await page.getByRole("button", { name: "Search Media" }).first().click();
+  await box.fill(text);
+  await box.press("Enter");
+}
 async function accessible(page: Page) {
   const { violations } = await new AxeBuilder({ page })
     .withTags(["wcag2a", "wcag2aa", "wcag21aa"])
@@ -27,7 +35,7 @@ test("the front page carries on, finishes, sorts and searches", async ({ page })
   await open(page);
   await expect(shelf(page).getByRole("listitem")).toHaveCount(26, opened);
   await page.getByRole("button", { name: "Read 10 more pages of Letters from the Moon" }).click();
-  await expect(page.getByText("Page 106")).toBeVisible();
+  await expect(page.getByText("Page 106 since")).toBeVisible();
   await page.getByRole("button", { name: "Finished Night Ferry" }).click();
   const dialog = page.getByRole("dialog", { name: "Finished Night Ferry" });
   await dialog.getByRole("slider", { name: "Rating" }).press("4");
@@ -44,9 +52,7 @@ test("the front page carries on, finishes, sorts and searches", async ({ page })
   await page.getByRole("button", { name: "Show as a list" }).click();
   await expect(shelf(page).getByRole("listitem").first()).toContainText("Finley Moss");
   await expect(page).toHaveURL(/sort=title.*view=list|view=list.*sort=title/);
-  const search = page.getByRole("searchbox").or(page.getByRole("combobox", { name: /Search/ }));
-  await search.first().fill("harbour wall");
-  await search.first().press("Enter");
+  await searchFor(page, "harbour wall");
   await expect(shelf(page).getByRole("listitem")).toHaveCount(1);
   await accessible(page);
 });
@@ -69,7 +75,9 @@ test("adds by keyboard, then rates, reviews, dates, deletes and undoes on the it
   ).toBeVisible(opened);
   await page.getByRole("radio", { name: "Finished" }).check();
   const rating = page.getByRole("slider", { name: "Your rating of Lanterns over the Estuary" });
-  await rating.click({ position: { x: 190, y: 20 } });
+  const stars = await rating.boundingBox();
+  if (!stars) throw new Error("No stars to tap");
+  await rating.click({ position: { x: stars.width * 0.87, y: stars.height / 2 } });
   await expect(rating).toHaveAttribute("aria-valuenow", "4.5");
   await page.getByLabel("Review and notes").fill("A beautiful fictional journey.");
   await page
@@ -132,8 +140,7 @@ test("gives an item a cover from a file and takes it away again", async ({ page 
 });
 
 test("imports a list once, and exports the shelf", async ({ page }) => {
-  await open(page);
-  await page.getByRole("link", { name: "Import and export" }).click();
+  await open(page, "/media?do=import");
   const dialog = page.getByRole("dialog", { name: "Import and export" });
   await dialog.getByLabel("CSV files").setInputFiles({
     name: "watched.csv",
@@ -147,7 +154,7 @@ test("imports a list once, and exports the shelf", async ({ page }) => {
   await expect(shelf(page).getByRole("link", { name: "The Copper Shore" })).toBeVisible();
   await saved(page);
 
-  await page.getByRole("link", { name: "Import and export" }).click();
+  await page.goto("/media?do=import");
   await dialog.getByLabel("CSV files").setInputFiles({
     name: "diary.csv",
     mimeType: "text/csv",
