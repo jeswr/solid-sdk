@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import {
   type AuditSource,
@@ -26,7 +27,7 @@ import { useSuiteEnvironment } from "@/shell/environment";
 import { dpvPurposeLabel } from "@/shell/lib/dpv-labels";
 import { useOnline } from "@/shell/lib/use-online";
 import { ConnectedAssistants } from "./connected";
-import { assistantCopy } from "./copy";
+import { assistantSetup, CHANGES, hardToReach, LOOK_UPS } from "./copy";
 import { auditRead } from "./read";
 import "./assistants.css";
 
@@ -45,58 +46,158 @@ function clientLabel(client: string | undefined, serverUrl: string | undefined) 
     : `${url.host}${url.pathname.length > 32 ? `${url.pathname.slice(0, 31)}…` : url.pathname}`;
 }
 
-export function ConnectAssistant({ url }: { url: string | undefined }) {
+function OutsideLink({ href, children }: { href: string; children: string }) {
+  return (
+    <a href={href} target="_blank" rel="noopener noreferrer">
+      {children}
+    </a>
+  );
+}
+
+function CopyField({ id, label, value }: { id: string; label: string; value: string }) {
+  return (
+    <div className="assistant-field">
+      <label htmlFor={id}>{label}</label>
+      <div className="assistant-address">
+        <Input id={id} readOnly value={value} />
+        <CopyButton value={value} label={`Copy ${label.toLowerCase().replace(" id", " ID")}`} />
+      </div>
+    </div>
+  );
+}
+
+function Abilities() {
+  return (
+    <div className="assistant-abilities">
+      <h3>What you can ask</h3>
+      <p>Ask in your own words. The assistant looks these up in your pod:</p>
+      <ul>
+        {LOOK_UPS.map((example) => (
+          <li key={example}>“{example}”</li>
+        ))}
+      </ul>
+      <p>
+        If your assistant server allows changes, it can also save things where your apps show them:
+      </p>
+      <ul>
+        {CHANGES.map((example) => (
+          <li key={example}>“{example}”</li>
+        ))}
+      </ul>
+      <h3>What it can and can't do</h3>
+      <ul>
+        <li>
+          It can read your calendar, tasks, contacts, notes, saved links and most other files in
+          your pod. What it reads is sent to the company that runs the assistant.
+        </li>
+        <li>
+          It can read your profile, address, health details and the facts it remembers about you
+          only where your pod's rules allow it.
+        </li>
+        <li>
+          It can add or change things only if your assistant server allows changes. The page where
+          you choose Allow says whether it does.
+        </li>
+        <li>It can't delete your files, change who can see them, or invite anyone.</li>
+      </ul>
+    </div>
+  );
+}
+
+export function ConnectAssistant({
+  url,
+  account,
+}: {
+  url: string | undefined;
+  /** The signed-in account; a demo pod lives in this browser, where no assistant can reach it. */
+  account?: Pick<PodSession, "webId" | "mode"> | undefined;
+}) {
+  if (!url)
+    return (
+      <section aria-labelledby="connect-assistant">
+        <h2 id="connect-assistant">Connect your assistant</h2>
+        <p>
+          You can't connect an assistant yet. Claude, ChatGPT and Codex reach your pod through an
+          assistant server, and this suite doesn't have one.
+        </p>
+        <p>
+          If someone else runs your suite, ask them to set one up. If you run it yourself, follow
+          the guide.
+        </p>
+        <OutsideLink href="https://github.com/jeswr/solid-sdk/tree/main/apps/mcp-server#readme">
+          How to run an assistant server
+        </OutsideLink>
+      </section>
+    );
   return (
     <section aria-labelledby="connect-assistant">
       <h2 id="connect-assistant">Connect your assistant</h2>
-      {url ? (
-        <>
-          <label htmlFor="assistant-server">Assistant server address</label>
-          <div className="assistant-address">
-            <Input id="assistant-server" readOnly value={url} />
-            <CopyButton value={url} label="Copy assistant server address" />
-          </div>
-          <Tabs defaultValue="claude">
-            <TabsList aria-label="Assistant setup" variant="line">
-              {Object.entries(assistantCopy).map(([id, copy]) => (
-                <TabsTrigger key={id} value={id}>
-                  {copy.label}
-                </TabsTrigger>
-              ))}
-            </TabsList>
-            {Object.entries(assistantCopy).map(([id, copy]) => (
-              <TabsContent key={id} value={id}>
-                <ol className="assistant-steps">
-                  {copy.steps.map((step) => (
-                    <li key={step}>{step.replace("{url}", url)}</li>
-                  ))}
-                </ol>
-                <p>{copy.footer}</p>
-              </TabsContent>
-            ))}
-          </Tabs>
-          <p>Other MCP apps: use this address with OAuth.</p>
-        </>
-      ) : (
-        <>
-          <p>
-            This suite has no assistant server set up. Ask whoever runs your suite for its MCP
-            address.
-          </p>
-          <a
-            href="https://github.com/jeswr/solid-sdk/tree/main/apps/mcp-server#readme"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            How to run an assistant server
-          </a>
-        </>
+      <p>
+        Let Claude, ChatGPT or Codex answer questions from your pod, such as what's on tomorrow or
+        what's left to do.
+      </p>
+      {account?.mode === "demo" && (
+        <p role="note" className="assistant-warning">
+          You're in the demo, which exists only in this browser, so an assistant can't reach it.
+          Sign in to your own pod first.
+        </p>
       )}
+      {hardToReach(url) && (
+        <p role="note" className="assistant-warning">
+          Claude and ChatGPT may not reach this server address. They need one that is open to the
+          internet with no port number in it. Codex on this computer can still use it.
+        </p>
+      )}
+      <CopyField id="assistant-server" label="Assistant server address" value={url} />
+      {account && account.mode !== "demo" && (
+        <CopyField id="assistant-account" label="Your account ID" value={account.webId} />
+      )}
+      <Tabs defaultValue="claude">
+        <TabsList aria-label="Assistant setup" variant="line">
+          {Object.entries(assistantSetup(url)).map(([id, setup]) => (
+            <TabsTrigger key={id} value={id}>
+              {setup.label}
+            </TabsTrigger>
+          ))}
+        </TabsList>
+        {Object.entries(assistantSetup(url)).map(([id, setup]) => (
+          <TabsContent key={id} value={id}>
+            <ol className="assistant-steps">
+              {setup.steps.map((step) => (
+                <li key={step.text}>
+                  {step.text}
+                  {step.link && (
+                    <>
+                      {" "}
+                      <OutsideLink href={step.link.href}>{step.link.label}</OutsideLink>
+                    </>
+                  )}
+                  {step.values?.map(({ label, value }) => (
+                    <div key={value} className="assistant-command">
+                      <code>{value}</code>
+                      <CopyButton value={value} label={label} />
+                    </div>
+                  ))}
+                </li>
+              ))}
+            </ol>
+            <p>{setup.use}</p>
+            <p className="assistant-note">
+              Menus change. If a step doesn't match, see{" "}
+              <OutsideLink href={setup.help.href}>{setup.help.label}</OutsideLink>.
+            </p>
+          </TabsContent>
+        ))}
+      </Tabs>
+      <p>
+        Another assistant that supports MCP servers can use the same address; choose OAuth to sign
+        in.
+      </p>
+      <Abilities />
       <p className="assistant-note">
-        To disconnect an assistant, choose Disconnect under Connected assistants; its access ends on
-        its next request. Assistants connected before connection records existed, or through a
-        single-user server, aren't listed there: ask whoever runs your assistant server to revoke
-        them.
+        To disconnect an assistant, choose Disconnect under Connected assistants. Its access ends
+        the next time it tries to use your pod. If one you connected isn't listed there, ask whoever
+        runs your assistant server to disconnect it.
       </p>
     </section>
   );
@@ -148,8 +249,8 @@ export function PersonalDataReads({
       <h2 id="personal-data-reads">Sensitive data reads</h2>
       <p>
         Each time a connected assistant reads sensitive personal data, such as health, biometric or
-        financial details, your pod records it and it's listed here. Other reads, such as your name
-        or address, aren't recorded yet. The data itself is never shown.
+        financial details, your pod records it and it's listed here. Other reads, such as your
+        calendar, name or address, aren't recorded yet. The data itself is never shown.
       </p>
       {!online ? (
         <EmptyState
@@ -214,7 +315,10 @@ function AssistantSettingsContent({ retrySession }: { retrySession: () => void }
   const [named, setNamed] = useState<{ session: PodSession; names: Record<string, string> }>();
   return (
     <>
-      <ConnectAssistant url={env.NEXT_PUBLIC_SUITE_MCP_URL} />
+      <ConnectAssistant
+        url={env.NEXT_PUBLIC_SUITE_MCP_URL}
+        account={state.status === "ready" ? state.session : undefined}
+      />
       {state.status === "ready" ? (
         <>
           <ConnectedAssistants
