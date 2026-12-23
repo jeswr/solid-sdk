@@ -11,9 +11,17 @@ import { audio, DOC, fullImage, mesh, splat, video } from "./fixtures.js";
 const engine = createRdfEngine();
 afterAll(() => engine.dispose());
 
-const shapes = readFileSync(new URL("../creative-assets.shacl.ttl", import.meta.url), "utf8");
+const shapes = readFileSync(
+  new URL(import.meta.resolve("@jeswr/solid-creative-assets/creative-assets.shacl.ttl")),
+  "utf8",
+);
 const generatedShapes = readFileSync(
   new URL("../src/generated/shapes.ttl", import.meta.url),
+  "utf8",
+);
+/** As released: without the link and older-class rules that codegen/concord.json adds. */
+const releaseShapes = readFileSync(
+  new URL("../codegen/concord/ontology.shacl.ttl", import.meta.url),
   "utf8",
 );
 const PREFIXES = `@prefix schema: <https://schema.org/> . @prefix prov: <http://www.w3.org/ns/prov#> .
@@ -30,10 +38,11 @@ async function builtConforms(store: Parameters<typeof documentToTurtle>[0], prof
 
 describe("every written shape validates against the SHACL profile", () => {
   for (const [name, description] of Object.entries({ fullImage, video, audio, mesh, splat })) {
-    it(`${name}: the written document conforms to the profile and to the generated shapes`, async () => {
+    it(`${name}: the written document conforms to the profile, the generated shapes and the Concord release`, async () => {
       const store = buildAssetDocument(DOC, description);
       expect(await builtConforms(store)).toBe(true);
       expect(await builtConforms(store, generatedShapes)).toBe(true);
+      expect(await builtConforms(store, releaseShapes)).toBe(true);
     });
   }
 
@@ -47,12 +56,23 @@ describe("every written shape validates against the SHACL profile", () => {
       dateCreated: new Date("2026-01-01T00:00:00Z"),
       dateModified: new Date("2026-01-02T00:00:00Z"),
     });
-    expect(await builtConforms(project)).toBe(true);
-    expect(
-      await builtConforms(
-        buildCollection(DOC, { name: "c", hasPart: ["https://pod.example/a#it"] }),
-      ),
-    ).toBe(true);
+    const collection = buildCollection(DOC, { name: "c", hasPart: ["https://pod.example/a#it"] });
+    for (const profile of [shapes, generatedShapes, releaseShapes]) {
+      expect(await builtConforms(project, profile)).toBe(true);
+      expect(await builtConforms(collection, profile)).toBe(true);
+    }
+  });
+});
+
+describe("the Concord release's own SHACL", () => {
+  it("checks required values, datatypes and counts", async () => {
+    const image = `<${DOC}#it> a schema:ImageObject ;`;
+    const file = "schema:contentUrl <https://pod.example/f.png>";
+    const ok = (body: string) => conforms(`${image} ${body} .`, releaseShapes);
+    expect(await ok(`${file} ; schema:width 10`)).toBe(true);
+    expect(await ok('schema:name "a"')).toBe(false);
+    expect(await ok(`${file} ; schema:width 0`)).toBe(false);
+    expect(await ok(`${file} ; schema:name "a", "b"`)).toBe(false);
   });
 });
 

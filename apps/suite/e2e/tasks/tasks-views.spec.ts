@@ -1,16 +1,18 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Fable 5.2
 // AUTHORED-BY Claude Opus 5.5
+
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
 import { DataFactory, NS, parse } from "../../src/apps/tasks/lib/model/rdf";
 import { type StoredProject, TaskStore } from "../../src/apps/tasks/lib/model/store";
 import { TaskItem } from "../../src/apps/tasks/lib/model/task";
 import { TaskTracker } from "../../src/apps/tasks/lib/model/tracker";
-import { createDemoPod, type DemoPod, type DemoPodSnapshot } from "../../src/lib/demo-pod/pod";
+import { createDemoPod, type DemoPod } from "../../src/lib/demo-pod/pod";
 import { buildDemoSeed, DEMO_ROOT, DEMO_WEBID } from "../../src/lib/demo-pod/seed";
 import { encodeRef } from "../../src/lib/refs";
 import { seedDemoSession } from "../demo-session";
+import { savedPod } from "../demo-storage";
 
 const now = new Date("2026-11-02T10:00:00Z");
 test.use({ locale: "en-GB", timezoneId: "Europe/London" });
@@ -98,44 +100,8 @@ async function seed(
     },
   );
 }
-async function durablePod(page: Page) {
-  const snapshot = await page.evaluate(async (root) => {
-    const snapshot = await new Promise<DemoPodSnapshot>((resolve, reject) => {
-      const request = indexedDB.open("solid-suite-demo", 1);
-      request.onerror = () => reject(request.error);
-      request.onsuccess = () => {
-        const db = request.result;
-        const read = db.transaction("pods").objectStore("pods").get(root);
-        read.onsuccess = () => {
-          resolve(read.result.snapshot);
-          db.close();
-        };
-        read.onerror = () => {
-          reject(read.error);
-          db.close();
-        };
-      };
-    });
-    return {
-      ...snapshot,
-      resources: snapshot.resources.map(
-        ([url, resource]) => [url, { ...resource, body: Array.from(resource.body) }] as const,
-      ),
-    };
-  }, DEMO_ROOT);
-  return createDemoPod({
-    root: DEMO_ROOT,
-    snapshot: {
-      ...snapshot,
-      resources: snapshot.resources.map(([url, resource]) => [
-        url,
-        { ...resource, body: new Uint8Array(resource.body) },
-      ]),
-    },
-  });
-}
 async function readTask(page: Page, url: string) {
-  const pod = await durablePod(page);
+  const pod = await savedPod(page);
   const response = await pod.fetch(url);
   expect(response.ok).toBe(true);
   return new TaskItem(`${url}#it`, await parse(url, await response.text()), DataFactory);
@@ -430,7 +396,7 @@ test("scenario 7: one union label with count 2; groups and confirmed rename in b
   ).toBeVisible();
   await expect
     .poll(async () => {
-      const pod = await durablePod(page);
+      const pod = await savedPod(page);
       return Promise.all(
         projectUrls.map(async (url) =>
           new TaskTracker(
@@ -484,7 +450,7 @@ test("scenario 14: a task another app wrote shows its title and due; an edit kee
   await title.fill("Renew passport soon");
   await title.press("Enter");
   const stored = async () => {
-    const pod = await durablePod(page);
+    const pod = await savedPod(page);
     const dataset = await parse(taskUrl, await (await pod.fetch(taskUrl)).text());
     const text = (predicate: string) =>
       dataset.getObjects(`${taskUrl}#it`, predicate, null).map((term) => term.value);

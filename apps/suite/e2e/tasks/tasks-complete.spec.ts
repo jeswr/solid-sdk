@@ -1,13 +1,15 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Fable 5.2
+
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
 import { DataFactory, parse } from "../../src/apps/tasks/lib/model/rdf";
 import { type StoredProject, TaskStore } from "../../src/apps/tasks/lib/model/store";
 import { TaskItem } from "../../src/apps/tasks/lib/model/task";
-import { createDemoPod, type DemoPodSnapshot } from "../../src/lib/demo-pod/pod";
+import { createDemoPod } from "../../src/lib/demo-pod/pod";
 import { buildDemoSeed, DEMO_ROOT, DEMO_WEBID } from "../../src/lib/demo-pod/seed";
 import { seedDemoSession } from "../demo-session";
+import { savedPod } from "../demo-storage";
 
 const now = new Date("2026-11-02T10:00:00Z");
 test.use({ locale: "en-GB", timezoneId: "Europe/London" });
@@ -96,44 +98,8 @@ async function seed(
     },
   );
 }
-async function durablePod(page: Page) {
-  const snapshot = await page.evaluate(async (root) => {
-    const snapshot = await new Promise<DemoPodSnapshot>((resolve, reject) => {
-      const request = indexedDB.open("solid-suite-demo", 1);
-      request.onerror = () => reject(request.error);
-      request.onsuccess = () => {
-        const db = request.result;
-        const read = db.transaction("pods").objectStore("pods").get(root);
-        read.onsuccess = () => {
-          resolve(read.result.snapshot);
-          db.close();
-        };
-        read.onerror = () => {
-          reject(read.error);
-          db.close();
-        };
-      };
-    });
-    return {
-      ...snapshot,
-      resources: snapshot.resources.map(
-        ([url, resource]) => [url, { ...resource, body: Array.from(resource.body) }] as const,
-      ),
-    };
-  }, DEMO_ROOT);
-  return createDemoPod({
-    root: DEMO_ROOT,
-    snapshot: {
-      ...snapshot,
-      resources: snapshot.resources.map(([url, resource]) => [
-        url,
-        { ...resource, body: new Uint8Array(resource.body) },
-      ]),
-    },
-  });
-}
 async function readTask(page: Page, url: string) {
-  const pod = await durablePod(page);
+  const pod = await savedPod(page);
   const response = await pod.fetch(url);
   expect(response.ok).toBe(true);
   return new TaskItem(`${url}#it`, await parse(url, await response.text()), DataFactory);
@@ -221,7 +187,7 @@ test("scenario 4: recurring completion advances in place, Undo removes its copy,
   await expect(undoToast(page, "Completed · next: Wed 4 Nov")).toBeVisible();
   await expect.poll(async () => (await readTask(page, url)).allDay).toBe("2026-11-04");
   const occurrence = async () => {
-    const pod = await durablePod(page);
+    const pod = await savedPod(page);
     const store = new TaskStore({
       storage: DEMO_ROOT,
       webId: DEMO_WEBID,
@@ -237,7 +203,7 @@ test("scenario 4: recurring completion advances in place, Undo removes its copy,
     .getByRole("button", { name: "Undo", exact: true })
     .click();
   await expect.poll(async () => (await readTask(page, url)).allDay).toBe("2026-11-02");
-  await expect.poll(async () => (await (await durablePod(page)).fetch(copy.url)).status).toBe(404);
+  await expect.poll(async () => (await (await savedPod(page)).fetch(copy.url)).status).toBe(404);
   await row.focus();
   await row.press("Shift+F10");
   await page.getByRole("menuitem", { name: "Complete forever", exact: true }).click();
@@ -293,7 +259,7 @@ test("monthly ordinal editing, row skip and detail skip preserve history and sup
   await page.getByRole("menuitem", { name: "Skip this occurrence", exact: true }).click();
   await expect.poll(async () => (await readTask(page, url)).allDay).toBe("2026-11-30");
   expect((await readTask(page, url)).recurrence?.count).toBe(3);
-  const pod = await durablePod(page);
+  const pod = await savedPod(page);
   const store = new TaskStore({
     storage: DEMO_ROOT,
     webId: DEMO_WEBID,
@@ -376,7 +342,7 @@ test("delayed Delete supports Undo, expires after eight seconds, and flushes on 
   await row.focus();
   await row.press("Delete");
   await expect(row).toBeHidden();
-  expect((await (await durablePod(page)).fetch(url)).status).toBe(200);
+  expect((await (await savedPod(page)).fetch(url)).status).toBe(200);
   await undoToast(page, "Deleted 'Remove me'")
     .getByRole("button", { name: "Undo", exact: true })
     .click();
@@ -389,12 +355,12 @@ test("delayed Delete supports Undo, expires after eight seconds, and flushes on 
   await expect(undoToast(page, "Deleted 'Remove me'")).toHaveCount(1);
   await expect(undoToast(page, "Deleted 'Remove me'")).toBeVisible();
   await page.clock.fastForward(8100);
-  await expect.poll(async () => (await (await durablePod(page)).fetch(url)).status).toBe(404);
+  await expect.poll(async () => (await (await savedPod(page)).fetch(url)).status).toBe(404);
   const flushing = rowFor(page, "Flush me");
   await flushing.focus();
   await flushing.press("Delete");
   await page.evaluate(() => window.dispatchEvent(new Event("pagehide")));
-  await expect.poll(async () => (await (await durablePod(page)).fetch(flushUrl)).status).toBe(404);
+  await expect.poll(async () => (await (await savedPod(page)).fetch(flushUrl)).status).toBe(404);
   await accessible(page);
 });
 
@@ -445,7 +411,7 @@ test("Delete completed tasks confirms, undoes the batch, and keeps open sub-task
   await expect(notice).toContainText("Kept 1 open sub-task");
   await expect(rowFor(page, "Done parent")).toBeHidden();
   await expect(rowFor(page, "Done child")).toBeHidden();
-  expect((await (await durablePod(page)).fetch(doneUrl)).status).toBe(200);
+  expect((await (await savedPod(page)).fetch(doneUrl)).status).toBe(200);
   await notice.getByRole("button", { name: "Undo", exact: true }).click();
   await expect(rowFor(page, "Done parent")).toBeVisible();
   await expect(rowFor(page, "Done child")).toBeVisible();
@@ -454,9 +420,9 @@ test("Delete completed tasks confirms, undoes the batch, and keeps open sub-task
   await expect(notice).toBeVisible();
   await page.mouse.move(0, 0);
   await page.clock.fastForward(8100);
-  await expect.poll(async () => (await (await durablePod(page)).fetch(doneUrl)).status).toBe(404);
-  expect((await (await durablePod(page)).fetch(childUrl)).status).toBe(404);
-  expect((await (await durablePod(page)).fetch(keptUrl)).status).toBe(200);
+  await expect.poll(async () => (await (await savedPod(page)).fetch(doneUrl)).status).toBe(404);
+  expect((await (await savedPod(page)).fetch(childUrl)).status).toBe(404);
+  expect((await (await savedPod(page)).fetch(keptUrl)).status).toBe(200);
   await expect(rowFor(page, "Keep parent")).toBeVisible();
   await accessible(page);
 });
@@ -475,7 +441,7 @@ test("a hovered delete toast keeps Undo usable beyond eight seconds", async ({ p
   await toast.hover();
   await page.clock.fastForward(12_000);
   await expect(toast.getByRole("button", { name: "Undo", exact: true })).toBeVisible();
-  expect((await (await durablePod(page)).fetch(url)).status).toBe(200);
+  expect((await (await savedPod(page)).fetch(url)).status).toBe(200);
   await toast.getByRole("button", { name: "Undo", exact: true }).click();
   await expect(row).toBeVisible();
   expect((await readTask(page, url)).state).toBe("open");
@@ -499,12 +465,12 @@ test("navigating to Drive and closing the tab flushes a pending delete", async (
   await row.focus();
   await row.press("Delete");
   await expect(undoToast(page, "Deleted 'Delete on navigation'")).toBeVisible();
-  expect((await (await durablePod(observer)).fetch(url)).status).toBe(200);
+  expect((await (await savedPod(observer)).fetch(url)).status).toBe(200);
   await page.getByRole("link", { name: "Drive", exact: true }).first().click();
   await expect(page).toHaveURL(/\/drive(?:\/my)?$/);
   await expect(page.getByRole("heading", { name: "My Drive", exact: true })).toBeVisible();
   await page.close();
-  await expect.poll(async () => (await (await durablePod(observer)).fetch(url)).status).toBe(404);
+  await expect.poll(async () => (await (await savedPod(observer)).fetch(url)).status).toBe(404);
   await observer.close();
 });
 

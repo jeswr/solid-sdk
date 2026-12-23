@@ -1,0 +1,9 @@
+{
+  "kind": "model3d",
+  "asset": {
+    "name": "Fox mesh",
+    "contentUrl": "https://pod.example/creative/files/fox.glb",
+    "encodingFormat": "model/gltf-binary",
+    "contentSize": "3 MB"
+  }
+}

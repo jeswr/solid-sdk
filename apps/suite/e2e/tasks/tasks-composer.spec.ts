@@ -1,14 +1,14 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Fable 5.2
+
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
 import { DataFactory, parse } from "../../src/apps/tasks/lib/model/rdf";
 import { TaskItem } from "../../src/apps/tasks/lib/model/task";
 import { TaskTracker } from "../../src/apps/tasks/lib/model/tracker";
-import type { DemoPodSnapshot } from "../../src/lib/demo-pod/pod";
-import { createDemoPod } from "../../src/lib/demo-pod/pod";
 import { encodeRef } from "../../src/lib/refs";
 import { seedDemoSession } from "../demo-session";
+import { savedPod } from "../demo-storage";
 
 const root = "https://alice.demo.pod/";
 const inbox = `${root}tasks/projects/inbox.ttl`;
@@ -43,45 +43,8 @@ async function accessible(page: Page) {
   ).toEqual([]);
   expect(await page.locator("body").evaluate((body) => body.scrollWidth <= innerWidth)).toBe(true);
 }
-/** Inspect the durable demo pod through its own fetch implementation and the app's RDF model. */
-async function podSnapshot(page: Page) {
-  const snapshot = await page.evaluate(async (storageRoot) => {
-    const snapshot = await new Promise<DemoPodSnapshot>((resolve, reject) => {
-      const request = indexedDB.open("solid-suite-demo", 1);
-      request.onerror = () => reject(request.error);
-      request.onsuccess = () => {
-        const db = request.result;
-        const read = db.transaction("pods").objectStore("pods").get(storageRoot);
-        read.onsuccess = () => {
-          resolve(read.result.snapshot);
-          db.close();
-        };
-        read.onerror = () => {
-          reject(read.error);
-          db.close();
-        };
-      };
-    });
-    return {
-      ...snapshot,
-      resources: snapshot.resources.map(
-        ([url, resource]) => [url, { ...resource, body: Array.from(resource.body) }] as const,
-      ),
-    };
-  }, root);
-  return createDemoPod({
-    root,
-    snapshot: {
-      ...snapshot,
-      resources: snapshot.resources.map(([url, resource]) => [
-        url,
-        { ...resource, body: new Uint8Array(resource.body) },
-      ]),
-    },
-  });
-}
 async function readTasks(page: Page, project = inbox) {
-  const pod = await podSnapshot(page);
+  const pod = await savedPod(page);
   const container = project.replace(/\.ttl$/, "/");
   const resources = pod
     .snapshot()
@@ -140,7 +103,7 @@ test("scenario 1: parses quick add, creates Home and its label before saving, th
   expect(task?.project).toBe(`${home}#this`);
   expect(task?.allDay).toBeUndefined();
   expect(task?.dueDate?.getUTCHours()).toBe(17);
-  const pod = await podSnapshot(page);
+  const pod = await savedPod(page);
   const response = await pod.fetch(home);
   const tracker = new TaskTracker(
     `${home}#this`,

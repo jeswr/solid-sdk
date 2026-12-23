@@ -1,11 +1,13 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Fable 5.2
+
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
 import { Parser, Store } from "n3";
 import { NS, SCHED, SCHEMA } from "../../src/apps/tasks/lib/model/rdf";
 import { encodeRef } from "../../src/lib/refs";
 import { seedDemoSession } from "../demo-session";
+import { savedSnapshot } from "../demo-storage";
 
 test.use({ locale: "en-GB" });
 test.beforeEach(async ({ page }) => {
@@ -28,29 +30,12 @@ test.beforeEach(async ({ page }) => {
   await seedDemoSession(page);
 });
 
-/** Inspect the durable demo pod cache, without adding a production window hook. */
+/** The Tasks documents in the durable demo pod. */
 async function resources(page: Page) {
-  return page.evaluate(async () => {
-    const db = await new Promise<IDBDatabase>((resolve, reject) => {
-      const request = indexedDB.open("solid-suite-demo", 1);
-      request.onsuccess = () => resolve(request.result);
-      request.onerror = () => reject(request.error);
-    });
-    try {
-      return await new Promise<{ url: string; text: string }[]>((resolve, reject) => {
-        const request = db.transaction("pods").objectStore("pods").get("https://alice.demo.pod/");
-        request.onsuccess = () =>
-          resolve(
-            (request.result.snapshot.resources as [string, { body: Uint8Array }][])
-              .filter(([url]) => url.includes("/tasks/"))
-              .map(([url, resource]) => ({ url, text: new TextDecoder().decode(resource.body) })),
-          );
-        request.onerror = () => reject(request.error);
-      });
-    } finally {
-      db.close();
-    }
-  });
+  const { resources } = await savedSnapshot(page);
+  return resources
+    .filter(([url]) => url.includes("/tasks/"))
+    .map(([url, resource]) => ({ url, text: new TextDecoder().decode(resource.body) }));
 }
 async function taskData(page: Page, url: string) {
   const resource = (await resources(page)).find((item) => item.url === url);
