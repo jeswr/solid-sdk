@@ -1,6 +1,6 @@
 // AUTHORED-BY GPT-6.1-Sol (Codex)
 import * as jose from 'jose';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { initiateLogin, refreshSession } from '../src/background/auth-flow';
 import { profileCredentials } from './profile-fixtures';
 
@@ -8,13 +8,26 @@ const WEBID = 'https://pod.example/alice/profile#me';
 const ISSUER = 'https://issuer.example/';
 const TOKEN = `${ISSUER}token`;
 const CLIENT = 'https://app.example/clientid';
+const JWKS = `${ISSUER}jwks`;
+let signingKeys: Awaited<ReturnType<typeof jose.generateKeyPair>>;
+let claims: Record<string, unknown>;
+let mintIdToken: () => Promise<string>;
+let discovery: Record<string, unknown>;
 let storage: Map<string, unknown>;
 let fetchMock: ReturnType<typeof vi.fn<typeof fetch>>;
 let exchangeSucceeds: boolean;
 
+beforeAll(async () => {
+  signingKeys = await jose.generateKeyPair('ES256');
+});
+
 beforeEach(() => {
+  claims = {};
   storage = new Map([['solid:session', { accessToken: 'fixture-legacy-unchanged' }]]);
   exchangeSucceeds = true;
+  discovery = {};
+  mintIdToken = () =>
+    new jose.SignJWT(claims).setProtectedHeader({ alg: 'ES256', kid: 'k1' }).sign(signingKeys.privateKey);
   vi.stubGlobal('chrome', {
     runtime: { lastError: undefined },
     storage: {
@@ -31,7 +44,19 @@ beforeEach(() => {
     identity: {
       getRedirectURL: () => 'https://fixture.chromiumapp.org/callback',
       launchWebAuthFlow: ({ url }: { url: string }, callback: (url: string) => void) => {
-        const state = new URL(url).searchParams.get('state')!;
+        const query = new URL(url).searchParams;
+        const state = query.get('state')!;
+        const now = Math.floor(Date.now() / 1000);
+        claims = {
+          iss: ISSUER,
+          aud: CLIENT,
+          nonce: query.get('nonce'),
+          sub: 'fixture-user',
+          webid: WEBID,
+          iat: now,
+          exp: now + 3600,
+          ...claims,
+        };
         callback(
           `https://fixture.chromiumapp.org/callback?code=fixture-code&state=${state}&iss=${encodeURIComponent(ISSUER)}`,
         );
@@ -47,6 +72,12 @@ beforeEach(() => {
         issuer: ISSUER,
         authorization_endpoint: `${ISSUER}authorize`,
         token_endpoint: TOKEN,
+        jwks_uri: JWKS,
+        ...discovery,
+      });
+    if (url === JWKS)
+      return Response.json({
+        keys: [{ ...(await jose.exportJWK(signingKeys.publicKey)), kid: 'k1', alg: 'ES256' }],
       });
     if (url === TOKEN) {
       expect(new URLSearchParams(init?.body as URLSearchParams).get('grant_type')).toBe(
@@ -59,7 +90,7 @@ beforeEach(() => {
       return Response.json({
         access_token: 'fixture-access',
         refresh_token: 'fixture-refresh',
-        id_token: new jose.UnsecuredJWT({ webid: WEBID }).encode(),
+        id_token: await mintIdToken(),
         expires_in: 3600,
       });
     }
@@ -89,7 +120,7 @@ describe('profile-owned auth credentials', () => {
     ).resolves.toBeDefined();
     expect(storage.get('solid:session')).toEqual({ accessToken: 'fixture-legacy-unchanged' });
     expect(storage.has('solid:auth-params')).toBe(false);
-    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(fetchMock).toHaveBeenCalledTimes(4);
   });
 
   it('leaves the existing credentials untouched after a failed exchange', async () => {
@@ -98,6 +129,54 @@ describe('profile-owned auth credentials', () => {
       'Token exchange failed',
     );
     expect(storage.get('solid:session')).toEqual({ accessToken: 'fixture-legacy-unchanged' });
+  });
+
+  it('signs in with the token shapes of other providers', async () => {
+    // One provider names the account in `sub`; another adds the shared Solid audience.
+    claims = { webid: undefined, sub: WEBID, iss: ISSUER.slice(0, -1) };
+    await expect(initiateLogin({ webId: WEBID, clientId: CLIENT })).resolves.toMatchObject({
+      session: { webId: WEBID },
+    });
+    claims = { aud: [CLIENT, 'solid'], azp: CLIENT };
+    await expect(initiateLogin({ webId: WEBID, clientId: CLIENT })).resolves.toMatchObject({
+      session: { webId: WEBID },
+    });
+  });
+
+  it.each([
+    ['names an account whose profile was not checked', { webid: 'https://pod.example/bob#me' }],
+    ['belongs to another sign-in', { nonce: 'fixture-other' }],
+  ])('rejects an ID token that %s and keeps the stored credentials', async (_name, changed) => {
+    claims = changed;
+    await expect(initiateLogin({ webId: WEBID, clientId: CLIENT })).rejects.toThrow(/ID token|account/);
+    expect(storage.get('solid:session')).toEqual({ accessToken: 'fixture-legacy-unchanged' });
+  });
+
+  it('rejects an unsigned ID token', async () => {
+    mintIdToken = async () => new jose.UnsecuredJWT(claims).encode();
+    await expect(initiateLogin({ webId: WEBID, clientId: CLIENT })).rejects.toThrow('not signed');
+  });
+
+  it.each([
+    'authorization_endpoint',
+    'token_endpoint',
+    'jwks_uri',
+  ])('needs a secure %s before opening the provider', async (endpoint) => {
+    const launch = vi.spyOn(chrome.identity, 'launchWebAuthFlow');
+    for (const value of ['http://issuer.example/x', undefined]) {
+      discovery = { [endpoint]: value };
+      await expect(initiateLogin({ webId: WEBID, clientId: CLIENT })).rejects.toThrow(
+        'insecure transport',
+      );
+    }
+    expect(launch).not.toHaveBeenCalled();
+  });
+
+  it('refuses a cleartext account address without requesting it', async () => {
+    await expect(initiateLogin({ webId: 'http://pod.example/alice#me' })).rejects.toThrow(
+      'insecure transport',
+    );
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it('refuses refresh with another profile key before any token egress', async () => {

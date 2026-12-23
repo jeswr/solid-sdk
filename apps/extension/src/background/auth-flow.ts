@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 4.8
+// AUTHORED-BY Claude Opus 5.6
 /**
  * The Solid-OIDC authorization-code + PKCE + DPoP login, adapted for the MV3 service
  * worker (no `window`): the interactive redirect is driven by
@@ -22,6 +23,7 @@ import {
   PUBLISHED_CLIENT_ID_URL,
 } from './client-id';
 import { createDpopProof, dpopThumbprint, generateDpopKeyPair } from './core/dpop';
+import { sameIssuer, verifyIdToken } from './core/id-token';
 import { isLoopbackHost } from './core/origin-policy';
 import { parseWebIdProfile, selectIssuer } from './core/webid';
 import {
@@ -38,20 +40,24 @@ const SCOPE = CLIENT_ID_SCOPE;
 interface OidcConfig {
   authorization_endpoint: string;
   token_endpoint: string;
+  jwks_uri: string;
   registration_endpoint?: string;
   issuer: string;
 }
 
 /** The `https:` everywhere / `http:` loopback-only transport guard (RFC 8252 §8.3). */
-function assertIssuerTransport(issuer: string): void {
-  const url = new URL(issuer);
-  if (url.protocol === 'https:') return;
-  if (url.protocol === 'http:' && isLoopbackHost(url.hostname)) return;
-  throw new Error(`Refusing to use insecure issuer transport: ${issuer}`);
+export function isSecureTransport(value: unknown): value is string {
+  if (typeof value !== 'string' || !URL.canParse(value)) return false;
+  const url = new URL(value);
+  return url.protocol === 'https:' || (url.protocol === 'http:' && isLoopbackHost(url.hostname));
+}
+
+function assertSecureTransport(value: unknown): asserts value is string {
+  if (!isSecureTransport(value)) throw new Error(`Refusing to use insecure transport: ${value}`);
 }
 
 async function fetchOidcConfig(issuer: string): Promise<OidcConfig> {
-  assertIssuerTransport(issuer);
+  assertSecureTransport(issuer);
   const wellKnown = `${issuer.replace(/\/$/, '')}/.well-known/openid-configuration`;
   const response = await fetch(wellKnown);
   if (!response.ok) {
@@ -59,10 +65,19 @@ async function fetchOidcConfig(issuer: string): Promise<OidcConfig> {
   }
   const config = (await response.json()) as OidcConfig;
   // OIDC Discovery §4.3: the returned issuer must equal the requested one.
-  if (config.issuer.replace(/\/$/, '') !== issuer.replace(/\/$/, '')) {
+  if (!sameIssuer(String(config.issuer), issuer)) {
     throw new Error(`Issuer mismatch: requested ${issuer}, discovery returned ${config.issuer}`);
   }
+  assertSecureTransport(config.authorization_endpoint);
+  assertSecureTransport(config.token_endpoint);
+  assertSecureTransport(config.jwks_uri);
   return config;
+}
+
+async function fetchKeys(jwksUri: string): Promise<jose.JSONWebKeySet> {
+  const response = await fetch(jwksUri);
+  if (!response.ok) throw new Error(`Failed to fetch the provider's keys (${response.status}).`);
+  return (await response.json()) as jose.JSONWebKeySet;
 }
 
 /** The fixed redirect URI this extension is registered with (chrome.identity). */
@@ -71,7 +86,10 @@ function getRedirectUri(): string {
 }
 
 async function fetchProfile(webId: string): Promise<string> {
+  assertSecureTransport(webId);
   const response = await fetch(webId, { headers: { Accept: 'text/turtle' } });
+  // The profile decides which provider is trusted, so a redirect may not weaken its transport.
+  if (response.url) assertSecureTransport(response.url);
   if (!response.ok) {
     throw new Error(`Failed to fetch WebID profile (${response.status}) from ${webId}`);
   }
@@ -82,6 +100,7 @@ async function dynamicClientRegistration(
   registrationEndpoint: string,
   redirectUri: string,
 ): Promise<string> {
+  assertSecureTransport(registrationEndpoint);
   const response = await fetch(registrationEndpoint, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -164,13 +183,17 @@ export async function initiateLogin(options: InitiateLoginOptions): Promise<{
   const codeVerifier = randomB64Url(32);
   const codeChallenge = await pkceChallenge(codeVerifier);
   const state = randomB64Url(16);
+  const nonce = randomB64Url(16);
 
   const params: AuthParams = {
     codeVerifier,
     state,
+    nonce,
+    webId,
     clientId,
     issuer: config.issuer,
     tokenEndpoint: config.token_endpoint,
+    jwksUri: config.jwks_uri,
     redirectUri,
   };
   await saveAuthParams(params);
@@ -182,6 +205,7 @@ export async function initiateLogin(options: InitiateLoginOptions): Promise<{
     redirect_uri: redirectUri,
     scope: SCOPE,
     state,
+    nonce,
     code_challenge: codeChallenge,
     code_challenge_method: 'S256',
     prompt: 'consent',
@@ -220,7 +244,7 @@ async function completeLogin(
   }
   // RFC 9207 authorization-server issuer identification — defends against IdP mix-up: if the
   // AS returned an `iss`, it MUST equal the issuer we started the flow with.
-  if (returnedIss !== null && returnedIss.replace(/\/$/, '') !== params.issuer.replace(/\/$/, '')) {
+  if (returnedIss !== null && !sameIssuer(returnedIss, params.issuer)) {
     throw new Error('Issuer mismatch in the authorization response — aborting login.');
   }
 
@@ -256,9 +280,15 @@ async function completeLogin(
     expires_in?: number;
   };
 
-  const idToken = jose.decodeJwt(tokens.id_token);
-  const webId = (idToken.webid as string) || (idToken.sub as string);
-  if (!webId) throw new Error('No WebID in the ID token.');
+  // The requested account's profile named this provider, so the account is confirmed only if
+  // the provider vouches for exactly that account.
+  const webId = await verifyIdToken(tokens.id_token, {
+    keys: await fetchKeys(params.jwksUri),
+    issuer: params.issuer,
+    clientId: params.clientId,
+    nonce: params.nonce,
+    webId: params.webId,
+  });
 
   // The worker persists this key and its token set atomically under the owning profile id.
   const session: StoredSession = {
