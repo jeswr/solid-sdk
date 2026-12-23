@@ -6,7 +6,7 @@
   "type": "module",
   "scripts": {
     "dev": "pnpm --filter @jeswr/suite-ui run build && next dev --webpack -p 3210",
-    "build": "next build --webpack && node scripts/check-web.mjs",
+    "build": "NODE_OPTIONS=--max-old-space-size=6144 next build --webpack && node scripts/check-web.mjs",
     "start": "next start -p 3210",
     "lint": "biome check src test e2e scripts *.ts *.mjs",
     "typecheck": "node --max-old-space-size=6144 node_modules/typescript/bin/tsc --noEmit",
