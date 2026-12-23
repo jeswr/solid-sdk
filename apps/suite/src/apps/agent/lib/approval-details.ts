@@ -1,8 +1,10 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.6
 import type { Mandate } from "@jeswr/agent-mandate";
 import { type Approval, readApprovalClaims } from "@jeswr/agent-mandate/approval";
 import { AGENT, evaluateIntent, solidOdrlEngine } from "@jeswr/agent-mandate/verify";
-import type { ActionProposal, Transmission } from "@jeswr/agent-model";
+import type { Account, ActionProposal, Transmission } from "@jeswr/agent-model";
+import { accountBinding, providerName } from "./accounts";
 import type { AgentClient } from "./client";
 import { actionNames, proposalIntent } from "./mandate-rules";
 import type { ProfileSession } from "./profile";
@@ -24,6 +26,8 @@ export function approvalKind(action: string): string {
       ["remember", "remember"],
       ["Connect", "connect"],
       ["connect", "connect"],
+      ["Sign", "sign"],
+      ["sign", "sign"],
     ]).get(name) ?? "Another action"
   );
 }
@@ -31,8 +35,8 @@ export function approvalKind(action: string): string {
 /** What an approved proposal shows until the agent acts on it, in the queue and in chat alike. */
 export function approvedLabel(action: string): string {
   return approvalKind(action) === "send"
-    ? "Approved — the agent will send within a minute"
-    : "Approved — the agent will act within a minute";
+    ? "Approved. Your agent will send it within a minute."
+    : "Approved. Your agent will do it within a minute.";
 }
 
 /** Split styling from the stored preview without reconstructing or trimming any text. */
@@ -47,21 +51,189 @@ export function previewParts(preview: string) {
   return { text: preview.slice(0, start), footer: preview.slice(start) };
 }
 
+/** The fixed headings the agent's computer puts in a preview (agent-channels, agent-executor). */
+const GATE_HEADING = "What the gate decided:\n";
+const DESTINATION_HEADING = "Where it is sent:\n";
+const SIGNED_HEADING = "Signed message sent to the recipient's agent:\n";
+const HUMAN_HEADING = "\n\nWhat the recipient sees:\n";
+
+export interface ReadablePreview {
+  /** Email headers, only when the message goes by email. */
+  to?: string;
+  subject?: string;
+  /** Where a chat message is delivered, as `label: value` lines. */
+  destination: string[];
+  /** The words the recipient reads. */
+  text: string;
+  footer: string;
+  /** Part of the stored preview isn't in the fields above, so the exact text must be offered. */
+  partial: boolean;
+}
+/**
+ * Lay a stored preview out the way a person reads a message. Any shape this doesn't recognise is
+ * returned whole as `text`. Headers are read for email only, so the first line of a chat message
+ * can never pose as its recipient.
+ */
+export function readablePreview(preview: string, email: boolean): ReadablePreview {
+  const whole = { ...previewParts(preview), destination: [], partial: false };
+  let rest = preview;
+  let partial = false;
+  if (rest.startsWith(GATE_HEADING)) {
+    const end = rest.indexOf("\n\n");
+    if (end < 0) return whole;
+    rest = rest.slice(end + 2);
+    partial = true;
+  }
+  let destination: string[] = [];
+  if (rest.startsWith(DESTINATION_HEADING)) {
+    const end = rest.indexOf("\n\n");
+    if (end < 0) return whole;
+    destination = rest.slice(DESTINATION_HEADING.length, end).split("\n");
+    rest = rest.slice(end + 2);
+  }
+  if (rest.startsWith(SIGNED_HEADING)) {
+    const end = rest.indexOf(HUMAN_HEADING);
+    if (end < 0) return whole;
+    rest = rest.slice(end + HUMAN_HEADING.length);
+    partial = true;
+  }
+  const headers: { to?: string; subject?: string } = {};
+  const block = email ? /^(?:(?:To|Subject): .*\r?\n)+(?:\r?\n|$)/.exec(rest)?.[0] : undefined;
+  if (block) {
+    for (const line of block.trimEnd().split(/\r?\n/)) {
+      const key = line.startsWith("To: ") ? "to" : "subject";
+      // Two recipients or subjects are ambiguous: show the text as it was stored.
+      if (headers[key] !== undefined) return whole;
+      headers[key] = line.slice(line.indexOf(": ") + 2);
+    }
+    rest = rest.slice(block.length);
+  }
+  return { ...headers, destination, ...previewParts(rest), partial };
+}
+
+const EMAIL_BINDINGS = ["gmail", "graph-mail", "email"];
+/** Whether a proposal goes out as an email rather than a chat message. */
+export function isEmailProposal(proposal: ActionProposal, accounts: readonly Account[]): boolean {
+  const { binding } = proposal.intent;
+  return (
+    EMAIL_BINDINGS.includes(binding) ||
+    accounts.some((a) => a.channel === "email" && accountBinding(a) === binding)
+  );
+}
+export function formatMoney(value: number, currency: string): string {
+  return new Intl.NumberFormat("en-GB", { style: "currency", currency }).format(value);
+}
+const shorten = (text: string, limit = 90) =>
+  [...text].length > limit
+    ? `${[...text]
+        .slice(0, limit - 1)
+        .join("")
+        .trimEnd()}…`
+    : text;
+/** "I prefer afternoons" as the owner reads it back: "you prefer afternoons". */
+function toSecondPerson(text: string): string {
+  const words: Record<string, string> = {
+    "i am": "you are",
+    "i'm": "you're",
+    "i was": "you were",
+    i: "you",
+    me: "you",
+    my: "your",
+    mine: "yours",
+    myself: "yourself",
+  };
+  return text.replace(/\b(?:i am|i'm|i was|i|me|my|mine|myself)\b/gi, (match) =>
+    // A lower-case "i" is more likely an initial or a list marker than the owner.
+    match === "i" ? match : (words[match.toLowerCase()] as string),
+  );
+}
+export interface ProposalSentence {
+  /** What will happen, as an instruction: "Send an email to Dana Finch". */
+  title: string;
+  /** The line beneath it: the subject, the account used and any cost. May be empty. */
+  detail: string;
+}
+/**
+ * Say what approving a proposal would do. The recipient is one of the owner's accounts only when
+ * its recorded address matches the signed terms; otherwise it is read from the email's own To
+ * line, never from the agent's summary of the request.
+ */
+export function proposalSentence(
+  proposal: ActionProposal,
+  accounts: readonly Account[] = [],
+): ProposalSentence {
+  const { action, amount, binding, parameters, recipientHash } = proposal.intent;
+  const kind = approvalKind(action);
+  const email = isEmailProposal(proposal, accounts);
+  const preview = readablePreview(proposal.renderedPreview, email);
+  const own = accounts.find((a) => a.channelHandleHash === recipientHash);
+  const name = preview.to && (/^"?([^"<]+?)"?\s*<[^<>]+>$/.exec(preview.to)?.[1] ?? preview.to);
+  const recipient = own
+    ? `your own ${own.label ?? `${providerName(own.provider)} account`}`
+    : name
+      ? shorten(name, 60)
+      : undefined;
+  const summary =
+    typeof parameters.summary === "string" ? shorten(parameters.summary.trim()) : undefined;
+  const money = formatMoney(amount.value, amount.currency);
+  const senders = accounts.filter((a) => accountBinding(a) === binding);
+  const sender = (senders.length === 1 && senders[0]?.label) || providerName(binding);
+  const cost = amount.value > 0 ? `Costs ${money}` : undefined;
+  const join = (...parts: (string | undefined)[]) => parts.filter(Boolean).join(" · ");
+  switch (kind) {
+    case "send":
+      return {
+        title: `Send ${email ? "an email" : "a message"} to ${recipient ?? "someone outside your accounts"}`,
+        detail: join(shorten(preview.subject ?? summary ?? ""), `From ${sender}`, cost),
+      };
+    case "remember": {
+      const fact = proposal.renderedPreview
+        .replace(/^Remember:\s*/i, "")
+        .trim()
+        .replace(/\.$/, "");
+      const personal = /^(?:I|My|I'm)\b/.test(fact) && !/["“\n]/.test(fact) && fact.length <= 120;
+      return {
+        title: personal ? `Remember that ${toSecondPerson(fact)}` : "Remember something about you",
+        detail: join(personal ? "Saved to your agent's memory" : shorten(fact), cost),
+      };
+    }
+    case "book":
+      return {
+        title: `Book an appointment${recipient ? ` with ${recipient}` : ""}`,
+        detail: join(summary, cost),
+      };
+    case "pay":
+      return {
+        title: `Pay ${money} to ${recipient ?? "someone outside your accounts"}`,
+        detail: summary ?? "",
+      };
+    case "connect":
+      return { title: `Connect ${own?.label ?? "an account"}`, detail: join(summary, cost) };
+    case "sign":
+      return { title: "Sign a document for you", detail: join(summary, cost) };
+    default:
+      return {
+        title: "Do something this app doesn't recognise",
+        detail: join(summary, cost),
+      };
+  }
+}
+
 export interface ApprovalExplanation {
   reason: string;
   rule: string;
   ruleDetails?: string;
 }
 const REASONS = {
-  "mandate-invalid": "Your agent has no verified permissions",
+  "mandate-invalid": "Your agent has no permissions it can use",
   "mandate-expired": "Your agent's permissions have expired",
-  "mandate-not-yet-valid": "Your agent's permissions have not started yet",
+  "mandate-not-yet-valid": "Your agent's permissions haven't started yet",
   "wrong-agent": "These permissions belong to another agent",
   prohibition: "Your permissions never allow this",
-  indeterminate: "Your permissions could not confirm this action",
-  autonomous: "This request still needs your approval",
-  "owner-approval": "Your permissions require approval for this action",
-  "no-matching-rule": "No permission allows this action without asking",
+  indeterminate: "Your permissions don't clearly cover this",
+  autonomous: "Your agent still asked you about this one",
+  "owner-approval": "You asked to approve this kind of thing first",
+  "no-matching-rule": "Your permissions don't mention this, so your agent asks",
 };
 
 /** Explain the verified policy, never a rule label supplied by the proposal's author. */

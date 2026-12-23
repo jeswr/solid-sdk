@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.6
 import type { Mandate } from "@jeswr/agent-mandate";
 import { defaultMandate } from "@jeswr/agent-mandate/issue";
 import { AGENT, solidOdrlEngine } from "@jeswr/agent-mandate/verify";
@@ -9,7 +10,10 @@ import {
   approvalKind,
   approvedLabel,
   expiredApprovals,
+  isEmailProposal,
   previewParts,
+  proposalSentence,
+  readablePreview,
 } from "../src/apps/agent/lib/approval-details";
 import type { DisplayApproval } from "../src/apps/agent/lib/readers";
 
@@ -41,6 +45,7 @@ it.each([
   ["Transfer", "pay"],
   ["Remember", "remember"],
   ["Connect", "connect"],
+  ["Sign", "sign"],
 ])("displays the canonical %s kind as %s without rewriting its signed action", (action, kind) => {
   expect(approvalKind(`${AGENT}${action}`)).toBe(kind);
   expect(approvalKind(kind)).toBe(kind);
@@ -52,11 +57,11 @@ it.each([
 ])("gives unknown action %s a plain label", (action) =>
   expect(approvalKind(action)).toBe("Another action"));
 it.each([
-  [`${AGENT}SendMessage`, "Approved — the agent will send within a minute"],
-  ["send", "Approved — the agent will send within a minute"],
-  [`${AGENT}Remember`, "Approved — the agent will act within a minute"],
-  [`${AGENT}BookAppointment`, "Approved — the agent will act within a minute"],
-  ["urn:unknown:action", "Approved — the agent will act within a minute"],
+  [`${AGENT}SendMessage`, "Approved. Your agent will send it within a minute."],
+  ["send", "Approved. Your agent will send it within a minute."],
+  [`${AGENT}Remember`, "Approved. Your agent will do it within a minute."],
+  [`${AGENT}BookAppointment`, "Approved. Your agent will do it within a minute."],
+  ["urn:unknown:action", "Approved. Your agent will do it within a minute."],
 ])("says only a send will be sent once %s is approved", (action, label) =>
   expect(approvedLabel(action)).toBe(label));
 it.each([
@@ -94,7 +99,7 @@ describe("verified permission explanations", () => {
       now,
     );
     expect(explained).toMatchObject({
-      reason: "Your permissions require approval for this action",
+      reason: "You asked to approve this kind of thing first",
       rule: "Asks you first: remember information",
     });
     expect(JSON.parse(explained.ruleDetails as string)).toEqual({
@@ -136,8 +141,8 @@ describe("verified permission explanations", () => {
       return evaluate(policy, intent);
     });
     expect(await approvalExplanation(m, proposal, now)).toEqual({
-      reason: "Your permissions could not confirm this action",
-      rule: "Your permissions could not confirm this action",
+      reason: "Your permissions don't clearly cover this",
+      rule: "Your permissions don't clearly cover this",
     });
   });
   it("uses the shared fallback wording for an action outside the editor", async () => {
@@ -163,11 +168,11 @@ describe("verified permission explanations", () => {
     const m = mandate();
     const allow = { type: "permission" as const, action: `${AGENT}Remember` };
     const cases: [Mandate | undefined, string][] = [
-      [undefined, "Your agent has no verified permissions"],
+      [undefined, "Your agent has no permissions it can use"],
       [{ ...m, validUntil: now.toISOString() }, "Your agent's permissions have expired"],
       [
         { ...m, validFrom: new Date(now.getTime() + 1).toISOString() },
-        "Your agent's permissions have not started yet",
+        "Your agent's permissions haven't started yet",
       ],
       [
         { ...m, prohibitions: [{ ...allow, type: "prohibition" }] },
@@ -175,15 +180,15 @@ describe("verified permission explanations", () => {
       ],
       [
         { ...m, withApproval: { ...m.withApproval, obligations: [{ action: "attribute" }] } },
-        "Your permissions could not confirm this action",
+        "Your permissions don't clearly cover this",
       ],
       [
         { ...m, autonomous: { ...m.autonomous, permissions: [allow] } },
-        "This request still needs your approval",
+        "Your agent still asked you about this one",
       ],
       [
         { ...m, withApproval: { id: "urn:ask" } },
-        "No permission allows this action without asking",
+        "Your permissions don't mention this, so your agent asks",
       ],
     ];
     for (const [policy, reason] of cases)
@@ -234,4 +239,205 @@ it("keeps a verified denial out of expired requests after its approval expires",
     { ...denial, decision: "approve" as const },
   ])
     expect(expiredApprovals([expired], [], [approval], at)).toEqual([expired]);
+});
+
+const HASHES = { gmail: `sha256:${"1".repeat(64)}`, dana: `sha256:${"9".repeat(64)}` };
+const gmail = {
+  ...exampleRecords.account,
+  id: "https://pod.example/agent/accounts/gmail.ttl",
+  provider: "gmail",
+  channel: "email",
+  label: "Personal Gmail",
+  channelHandleHash: HASHES.gmail,
+};
+const request = (
+  action: string,
+  renderedPreview: string,
+  intent: Partial<(typeof proposal)["intent"]> = {},
+) => ({
+  ...proposal,
+  renderedPreview,
+  intent: {
+    ...proposal.intent,
+    action: `${AGENT}${action}`,
+    binding: "gmail",
+    recipientHash: HASHES.dana,
+    amount: { value: 0, currency: "GBP" },
+    parameters: {},
+    ...intent,
+  },
+});
+describe("the sentence for a request", () => {
+  const email = "To: Dana Finch <dana@example.test>\nSubject: Re: Catch-up\n\nTuesday works.";
+  it.each([
+    [
+      "an email names its To line and the account it leaves from",
+      request("SendMessage", email),
+      { title: "Send an email to Dana Finch", detail: "Re: Catch-up · From Personal Gmail" },
+    ],
+    [
+      "a bare address is shown as it is",
+      request("SendMessage", "Subject: Hello\nTo: dana@example.test\n\nHi"),
+      { title: "Send an email to dana@example.test", detail: "Hello · From Personal Gmail" },
+    ],
+    [
+      "the owner's own account is matched on the signed recipient, not on the text",
+      request("SendMessage", email, { recipientHash: HASHES.gmail }),
+      {
+        title: "Send an email to your own Personal Gmail",
+        detail: "Re: Catch-up · From Personal Gmail",
+      },
+    ],
+    [
+      "an email without a readable recipient says so",
+      request("SendMessage", "Hello", { parameters: { summary: " Weekly notes " } }),
+      {
+        title: "Send an email to someone outside your accounts",
+        detail: "Weekly notes · From Personal Gmail",
+      },
+    ],
+    [
+      "a chat message can't name its own recipient",
+      request("SendMessage", "To: Dana Finch\n\nHi", { binding: "matrix" }),
+      { title: "Send a message to someone outside your accounts", detail: "From Matrix" },
+    ],
+    [
+      "a chat message with a cost shows it",
+      request("SendMessage", "Hi", {
+        binding: "matrix",
+        amount: { value: 0.05, currency: "GBP" },
+      }),
+      {
+        title: "Send a message to someone outside your accounts",
+        detail: "From Matrix · Costs £0.05",
+      },
+    ],
+    [
+      "a preference reads back to the owner",
+      request("Remember", "Remember: I prefer afternoon meetings, and my mornings are mine."),
+      {
+        title: "Remember that you prefer afternoon meetings, and your mornings are yours",
+        detail: "Saved to your agent's memory",
+      },
+    ],
+    [
+      "a state of being reads back to the owner",
+      request("Remember", "Remember: I am vegetarian and I'm away in May (see i. below)"),
+      {
+        title: "Remember that you are vegetarian and you're away in May (see i. below)",
+        detail: "Saved to your agent's memory",
+      },
+    ],
+    [
+      "a quoted or impersonal fact is never reworded",
+      request("Remember", 'Remember: Dana said "I love my job".'),
+      { title: "Remember something about you", detail: 'Dana said "I love my job"' },
+    ],
+    [
+      "a payment leads with the amount",
+      request("Transfer", "", {
+        amount: { value: 12.4, currency: "GBP" },
+        parameters: { summary: "Lunch" },
+      }),
+      { title: "Pay £12.40 to someone outside your accounts", detail: "Lunch" },
+    ],
+    [
+      "a payment without a summary has no second line",
+      request("Transfer", "", {
+        recipientHash: HASHES.gmail,
+        amount: { value: 5, currency: "GBP" },
+      }),
+      { title: "Pay £5.00 to your own Personal Gmail", detail: "" },
+    ],
+    [
+      "an appointment",
+      request("BookAppointment", "", {
+        amount: { value: 45, currency: "GBP" },
+        parameters: { summary: "Dentist, Tue 12 Jan, 09:40" },
+      }),
+      { title: "Book an appointment", detail: "Dentist, Tue 12 Jan, 09:40 · Costs £45.00" },
+    ],
+    [
+      "an appointment with a named person",
+      request("BookAppointment", email),
+      { title: "Book an appointment with Dana Finch", detail: "" },
+    ],
+    [
+      "a connection to one of the owner's accounts",
+      request("Connect", "", { recipientHash: HASHES.gmail }),
+      { title: "Connect Personal Gmail", detail: "" },
+    ],
+    ["an unnamed connection", request("Connect", ""), { title: "Connect an account", detail: "" }],
+    [
+      "a signature",
+      request("Sign", "", { parameters: { summary: "Tenancy agreement" } }),
+      { title: "Sign a document for you", detail: "Tenancy agreement" },
+    ],
+    [
+      "an unknown action",
+      request("Unfamiliar", "", { parameters: { summary: "x".repeat(200) } }),
+      { title: "Do something this app doesn't recognise", detail: `${"x".repeat(89)}…` },
+    ],
+  ])("%s", (_name, value, sentence) => expect(proposalSentence(value, [gmail])).toEqual(sentence));
+  it("works without account records, and names an unlabelled account by its provider", () => {
+    expect(proposalSentence(request("SendMessage", "Hello", { binding: "graph-mail" }))).toEqual({
+      title: "Send an email to someone outside your accounts",
+      detail: "From Microsoft Mail",
+    });
+    const { label: _label, ...unlabelled } = gmail;
+    expect(
+      proposalSentence(request("SendMessage", "Hello", { recipientHash: HASHES.gmail }), [
+        unlabelled,
+      ]).title,
+    ).toBe("Send an email to your own Gmail account");
+  });
+  it("recognises an account-specific email channel", () => {
+    const work = { ...gmail, provider: "fastmail" };
+    const sent = request("SendMessage", "Hi", { binding: "fastmail" });
+    expect(isEmailProposal(sent, [work])).toBe(true);
+    expect(isEmailProposal(sent, [{ ...work, channel: "chat" }])).toBe(false);
+    expect(isEmailProposal(sent, [gmail])).toBe(false);
+  });
+});
+describe("laying out a stored preview", () => {
+  const footer = "— Sent by an agent · https://jeswr.org/agent";
+  it("separates the message from the machine-readable parts and says some text is not shown", () => {
+    expect(
+      readablePreview(
+        `What the gate decided:\n{"kind":"deliver"}\n\nSigned message sent to the recipient's agent:\n{"text":"Hi"}\n\nWhat the recipient sees:\nTo: Dana <dana@example.test>\nSubject: Hi\n\nHello\n\nDana\n${footer}`,
+        true,
+      ),
+    ).toEqual({
+      to: "Dana <dana@example.test>",
+      subject: "Hi",
+      destination: [],
+      text: "Hello\n\nDana\n",
+      footer,
+      partial: true,
+    });
+  });
+  it("lists where a chat message is delivered", () => {
+    expect(
+      readablePreview("Where it is sent:\nRoom: !abc\nServer: example\n\nTo: me\n\nHi", false),
+    ).toEqual({
+      destination: ["Room: !abc", "Server: example"],
+      text: "To: me\n\nHi",
+      footer: "",
+      partial: false,
+    });
+  });
+  it.each([
+    "What the gate decided:\nno end",
+    "Where it is sent:\nno end",
+    "Signed message sent to the recipient's agent:\nno end",
+    "To: a@example.test\nTo: b@example.test\n\nTwo recipients",
+    "Just some words",
+    "",
+  ])("keeps an unfamiliar preview whole: %s", (preview) =>
+    expect(readablePreview(preview, true)).toEqual({
+      destination: [],
+      text: preview,
+      footer: "",
+      partial: false,
+    }));
 });
