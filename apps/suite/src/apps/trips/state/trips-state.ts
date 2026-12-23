@@ -3,9 +3,9 @@
 // AUTHORED-BY Claude Opus 5.6
 import {
   BookingChangedError,
-  bookingKey,
   type Reservation,
   type ReservationInput,
+  standsFor,
   type Trip,
   type TripSnapshot,
   TripsPrivacyError,
@@ -202,7 +202,7 @@ export function createTripsState(
     const same = view.reservations.filter(
       (item) =>
         selected &&
-        bookingKey(item) === bookingKey(selected) &&
+        standsFor(selected, item) &&
         (item === selected || trip?.reservations.includes(item.id)),
     );
     const without = (entry: Trip) => {
@@ -349,7 +349,7 @@ export function createTripsState(
       const equivalents = new Set([
         reservationId,
         ...view.reservations
-          .filter((item) => selected && bookingKey(item) === bookingKey(selected))
+          .filter((item) => selected && standsFor(selected, item))
           .map((item) => item.id),
       ]);
       const equivalent = (id: string) => equivalents.has(id) || id === actual(reservationId);

@@ -9,10 +9,15 @@ const DAY = 86_400_000;
 /** Three clear days between bookings starts a new suggestion. */
 export const DEFAULT_GAP_DAYS = 3;
 const key = (value: string) => value.trim().toLocaleLowerCase("en-GB");
-export function bookingKey(item: Reservation): string {
-  return item.reservationNumber?.trim() && item.provider?.trim()
-    ? JSON.stringify([key(item.reservationNumber), key(item.provider)])
+const referenceKey = (item: Reservation, ...leg: string[]) =>
+  item.reservationNumber?.trim() && item.provider?.trim()
+    ? JSON.stringify([key(item.reservationNumber), key(item.provider), ...leg])
     : item.id;
+/** One reference often covers the way out and the way back: each leg is a booking of its own. */
+export function bookingKey(item: Reservation): string {
+  const from = item.fromCode ?? item.from;
+  const to = item.toCode ?? item.to;
+  return from?.trim() && to?.trim() ? referenceKey(item, key(from), key(to)) : referenceKey(item);
 }
 /**
  * Trusted means a verified email markup sender, or the user's own manual record that
@@ -21,20 +26,27 @@ export function bookingKey(item: Reservation): string {
 export function isTrusted(item: Pick<Reservation, "trust" | "origin">): boolean {
   return item.trust === "verified" || (item.origin === "manual" && item.trust !== "unverified");
 }
+/** Whether `shown` is what {@link deduplicate} shows in place of `item` (or is the item itself). */
+export function standsFor(shown: Reservation, item: Reservation): boolean {
+  return (
+    bookingKey(shown) === bookingKey(item) ||
+    (isTrusted(shown) && !isTrusted(item) && referenceKey(shown) === referenceKey(item))
+  );
+}
 /**
  * A trusted copy always beats an untrusted one, whatever its timestamp, so a spoofed
  * later email cannot replace a verified booking. Within a trust rank the newest
  * `modified` wins; equal timestamps use the lexical identifier for stable results.
+ * Under a trusted booking's reference an untrusted one is left out even for another journey:
+ * otherwise a spoofed "change of route" would show up beside it.
  */
 export function deduplicate(reservations: readonly Reservation[]): Reservation[] {
+  const vouched = new Set(reservations.filter(isTrusted).map((item) => referenceKey(item)));
   const byKey = new Map<string, Reservation>();
   for (const item of reservations) {
+    if (!isTrusted(item) && vouched.has(referenceKey(item))) continue;
     const k = bookingKey(item);
     const old = byKey.get(k);
-    if (old && isTrusted(old) !== isTrusted(item)) {
-      if (isTrusted(item)) byKey.set(k, item);
-      continue;
-    }
     const parsedTime = Date.parse(item.modified ?? "");
     const parsedPrevious = Date.parse(old?.modified ?? "");
     const time = Number.isFinite(parsedTime) ? parsedTime : Number.NEGATIVE_INFINITY;
@@ -56,8 +68,8 @@ export function tripBookings(
   reservations: readonly Reservation[],
 ): Reservation[] {
   const ids = new Set(trip.reservations);
-  const keys = new Set(reservations.filter((item) => ids.has(item.id)).map(bookingKey));
-  return deduplicate(reservations).filter((entry) => keys.has(bookingKey(entry)));
+  const linked = reservations.filter((item) => ids.has(item.id));
+  return deduplicate(reservations).filter((entry) => linked.some((item) => standsFor(entry, item)));
 }
 /** Keep calendar dates and local clock spelling; never infer a zone from a place. */
 export function itinerary(trip: Pick<Trip, "reservations">, reservations: readonly Reservation[]) {
@@ -259,14 +271,19 @@ export function groupIntoTrips(
   return groups.map((members) => {
     const first = members[0] as Reservation;
     const end = Math.max(...members.map(lastDay));
+    // A hotel read from a confirmation may say only its dates: the flight after it says where.
+    const placed = members.find((item) => item.toCode ?? item.to ?? item.location ?? item.address);
     // The code stays the thing compared above; people read the city.
     const where =
-      airport(first.toCode)?.city ??
-      (first.toCode || first.to || first.location ? undefined : placeIn(first.address)?.name) ??
-      destination(first);
+      placed &&
+      (airport(placed.toCode)?.city ??
+        (placed.toCode || placed.to || placed.location
+          ? undefined
+          : placeIn(placed.address)?.name) ??
+        destination(placed));
     return {
       id: `suggestion:${encodeURIComponent(first.id)}`,
-      name: `Trip to ${where}`,
+      name: where ? `Trip to ${where}` : bookingName(first),
       destination: where,
       startDate: first.start?.slice(0, 10) as string,
       endDate: new Date(end).toISOString().slice(0, 10),

@@ -1,10 +1,13 @@
 // AUTHORED-BY Claude Opus 5.6
 import { describe, expect, it } from "vitest";
 import {
+  bookingKey,
   bookingMinutes,
   bookingName,
+  deduplicate,
   groupIntoTrips,
   type Reservation,
+  standsFor,
   tripDays,
 } from "../src/index.js";
 
@@ -125,4 +128,24 @@ describe("naming and measuring bookings", () => {
       "Trip to The old mill",
     );
   });
+});
+
+it("keeps the way out and the way back apart when they share one reference", () => {
+  const out = {
+    id: "out",
+    kind: "FlightReservation" as const,
+    provider: "Example Air",
+    reservationNumber: "ABC123",
+    fromCode: "LHR",
+    toCode: "LIS",
+  };
+  const back = { ...out, id: "back", fromCode: "LIS", toCode: "LHR" };
+  const again = { ...out, id: "again", fromCode: "lhr" };
+  expect(deduplicate([out, back, again]).map(({ id }) => id)).toHaveLength(2);
+  expect(bookingKey(out)).toBe(bookingKey(again));
+  expect(bookingKey(out)).not.toBe(bookingKey(back));
+  // An unverified change of route never appears beside the trusted booking it claims to be.
+  expect(deduplicate([{ ...out, trust: "verified" }, back]).map(({ id }) => id)).toEqual(["out"]);
+  expect(standsFor({ ...out, trust: "verified" }, back)).toBe(true);
+  expect(standsFor(out, back)).toBe(false);
 });

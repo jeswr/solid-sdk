@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 // @vitest-environment jsdom
 import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
@@ -9,8 +10,9 @@ import { BookingEditor } from "../src/apps/trips/components/editors";
 import { ReadNotice } from "../src/apps/trips/components/read-notice";
 
 const addBooking = vi.fn();
+const editBooking = vi.fn();
 vi.mock("../src/apps/trips/state/trips-context", () => ({
-  useTrips: () => ({ state: { addBooking } }),
+  useTrips: () => ({ state: { addBooking, editBooking } }),
 }));
 vi.mock("@jeswr/suite-ui", () => {
   const Wrapper = ({ children }: { children?: ReactNode }) => <div>{children}</div>;
@@ -49,14 +51,24 @@ afterEach(async () => {
   root = undefined;
   vi.clearAllMocks();
 });
-async function mount() {
+async function mount(booking?: React.ComponentProps<typeof BookingEditor>["booking"]) {
   root = createRoot(host);
   const close = vi.fn();
-  await act(() => root?.render(<BookingEditor trip={trip} close={close} />));
+  await act(() => root?.render(<BookingEditor trip={trip} booking={booking} close={close} />));
   return close;
 }
 function field(name: string) {
-  return host.querySelector<HTMLInputElement>(`input[name="${name}"]`) as HTMLInputElement;
+  const label = [...host.querySelectorAll("label")].find((entry) => entry.textContent === name);
+  return (host.querySelector(`[aria-label="${name}"]`) ??
+    host.querySelector(`[id="${label?.htmlFor}"]`)) as HTMLInputElement;
+}
+/** React listens for the native event, so the value has to go in through the native setter. */
+async function type(name: string, value: string) {
+  const input = field(name);
+  await act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, value);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
 }
 async function submit() {
   await act(() =>
@@ -65,21 +77,26 @@ async function submit() {
       ?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })),
   );
 }
-it("uses datetime-local controls and preserves a separately entered optional offset", async () => {
+it("works out each offset from the airports, and never asks for one", async () => {
   const close = await mount();
-  expect(field("start").type).toBe("datetime-local");
-  expect(field("end").type).toBe("datetime-local");
-  field("start").value = "2026-12-01T09:30";
-  field("startOffset").value = "+02:00";
-  field("end").value = "2026-12-01T12:30";
-  field("endOffset").value = "+01:00";
-  field("title").value = "My onward flight";
+  expect(host.textContent).not.toMatch(/UTC|offset/i);
+  await type("Flight number", "EX 123");
+  await type("From", "London Heathrow (LHR)");
+  await type("To", "Lisbon Humberto Delgado (LIS)");
+  await type("Departs: time", "09:30");
+  await type("Arrives: time", "12:30");
+  expect(host.textContent).toContain("London time");
+  expect(host.textContent).toContain("Lisbon time");
+  await type("To", "Paris Charles de Gaulle (CDG)");
   await submit();
   expect(addBooking).toHaveBeenCalledWith(
     trip.id,
     expect.objectContaining({
-      title: "My onward flight",
-      start: "2026-12-01T09:30:00+02:00",
+      number: "EX 123",
+      title: undefined,
+      fromCode: "LHR",
+      toCode: "CDG",
+      start: "2026-12-01T09:30:00+00:00",
       end: "2026-12-01T12:30:00+01:00",
     }),
   );
@@ -87,24 +104,46 @@ it("uses datetime-local controls and preserves a separately entered optional off
   expect(addBooking.mock.calls[0]?.[1]).not.toHaveProperty("trust");
   expect(close).toHaveBeenCalledOnce();
 });
-it("leaves the time zone unspecified when the confirmation has no offset", async () => {
+it("saves the day alone when the time isn't known yet", async () => {
   await mount();
   await submit();
   expect(addBooking).toHaveBeenCalledWith(
     trip.id,
-    expect.objectContaining({ start: "2026-12-01T12:00:00", end: undefined }),
+    expect.objectContaining({ start: "2026-12-01", end: undefined }),
   );
 });
-it("explains invalid offsets and backwards times without creating bookings", async () => {
+it("explains a missing date and backwards times without creating bookings", async () => {
   const close = await mount();
-  field("startOffset").value = "+25:00";
+  await type("Departs: date", "");
   await submit();
-  expect(host.querySelector('[role="alert"]')?.textContent).toContain("Optional UTC offsets");
-  field("startOffset").value = "";
-  field("end").value = "2026-11-30T12:00";
+  expect(host.querySelector('[role="alert"]')?.textContent).toBe("Choose the date for “Departs”.");
+  await type("Departs: date", "2026-12-01");
+  await type("Arrives: date", "2026-11-30");
+  await type("Arrives: time", "12:00");
   await submit();
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain("must be after");
   expect(addBooking).not.toHaveBeenCalled();
   expect(close).not.toHaveBeenCalled();
+});
+it("edits a stored booking through the store's own path, and keeps its type", async () => {
+  const stay = {
+    id: "https://pod.example/trips/reservations/one.ttl#it",
+    etag: '"1"',
+    origin: "manual" as const,
+    kind: "LodgingReservation" as const,
+    title: "Casa",
+    start: "2026-12-01T15:00:00+00:00",
+    end: "2026-12-02T11:00:00+00:00",
+  };
+  await mount(stay);
+  expect(host.querySelector('input[type="radio"]')).toBeNull();
+  await type("Name of the place", "Casa da Aurora");
+  await submit();
+  expect(addBooking).not.toHaveBeenCalled();
+  expect(editBooking).toHaveBeenCalledWith(
+    stay.id,
+    expect.objectContaining({ title: "Casa da Aurora", start: stay.start, end: stay.end }),
+  );
 });
 it("shows skipped counts and distinguishes capped partial scans from ordinary load failures", () => {
   expect(renderToString(<ReadNotice notice={{ skipped: 0, capped: false }} />)).toBe("");

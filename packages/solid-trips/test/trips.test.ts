@@ -397,7 +397,11 @@ describe("scan boundaries and recovery", () => {
       toCode: undefined,
       title: undefined,
     });
-    expect(groupIntoTrips([stay], [])[0]?.destination).toBe("Travel");
+    // Nothing says where: the trip is named after the booking, not after a made-up place.
+    expect(groupIntoTrips([stay], [])[0]).toMatchObject({
+      name: "Example Air",
+      destination: undefined,
+    });
     expect(itinerary({ reservations: [undated.id] }, [undated])[0]?.date).toBe("Undated");
   });
 });

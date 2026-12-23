@@ -1,0 +1,184 @@
+// AUTHORED-BY Claude Opus 5.6
+import { describe, expect, it, vi } from "vitest";
+import {
+  ImportError,
+  MAX_FILE_BYTES,
+  newTripFor,
+  readImport,
+  readImportFile,
+} from "../src/apps/trips/lib/read-import";
+
+vi.mock("../src/apps/calendar/state/time-zone", async (load) => ({
+  ...(await load<object>()),
+  localZone: () => "Europe/London",
+}));
+const today = "2026-12-23";
+const markup = JSON.stringify({
+  "@context": "http://schema.org",
+  "@type": "FlightReservation",
+  reservationNumber: "ABC123",
+  reservationStatus: "http://schema.org/ReservationConfirmed",
+  underName: { "@type": "Person", name: "Sam Example" },
+  reservationFor: {
+    "@type": "Flight",
+    flightNumber: "123",
+    airline: { "@type": "Airline", name: "Example Air", iataCode: "EX" },
+    departureAirport: { "@type": "Airport", name: "Heathrow", iataCode: "LHR" },
+    arrivalAirport: { "@type": "Airport", name: "Lisbon", iataCode: "LIS" },
+    departureTime: "2027-01-08T09:30:00+00:00",
+    arrivalTime: "2027-01-08T12:15:00+00:00",
+  },
+});
+const html = `<html><body><script type="application/ld+json">${markup}</script><p>Thanks</p></body></html>`;
+const event = (summary: string, more = "") =>
+  `BEGIN:VEVENT\r\nUID:${summary}\r\nDTSTAMP:20261201T000000Z\r\nDTSTART:20270108T190000Z\r\nDTEND:20270108T210000Z\r\nSUMMARY:${summary}\r\n${more}END:VEVENT\r\n`;
+const calendar = (...events: string[]) =>
+  `BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:x\r\n${events.join("")}END:VCALENDAR\r\n`;
+const words =
+  "Your hotel booking is confirmed.\nCheck in: 8 January 2027\nCheck out: 10 January 2027\nConfirmation number: HTL998";
+const message = (type: string, body: string) =>
+  `From: bookings@example.com\r\nSubject: Your booking\r\nMIME-Version: 1.0\r\nContent-Type: ${type}\r\n\r\n${body}`;
+const flight = {
+  kind: "FlightReservation",
+  reservationNumber: "ABC123",
+  fromCode: "LHR",
+  toCode: "LIS",
+  trust: "unverified",
+};
+
+describe("reading a confirmation", () => {
+  it("reads the markup of an email's source, a saved page and the markup by itself", async () => {
+    for (const source of [html, markup, message("text/html; charset=utf-8", html)]) {
+      const { bookings, guess, skipped } = await readImport(source, today);
+      expect(bookings).toHaveLength(1);
+      expect(bookings[0]).toMatchObject(flight);
+      expect(guess).toBeUndefined();
+      expect(skipped).toBe(0);
+    }
+  });
+  it("reads each calendar event it can, and counts the others", async () => {
+    const broken = "BEGIN:VEVENT\r\nSUMMARY:No date\r\nEND:VEVENT\r\n";
+    const { bookings, skipped } = await readImport(calendar(event("Dinner"), broken), today);
+    expect(bookings).toHaveLength(1);
+    expect(bookings[0]).toMatchObject({ title: "Dinner", trust: "unverified" });
+    expect(skipped).toBe(1);
+  });
+  it("stops at a hundred events", async () => {
+    const many = Array.from({ length: 102 }, (_, at) => event(`Event ${at}`));
+    const { bookings, skipped } = await readImport(calendar(...many), today);
+    expect([bookings.length, skipped]).toEqual([100, 2]);
+  });
+  it("reads a calendar file attached to a message", async () => {
+    const part = (headers: string, body: string) => `--x\r\n${headers}\r\n\r\n${body}\r\n`;
+    const source = message(
+      'multipart/mixed; boundary="x"',
+      part("Content-Type: text/plain", "See attached.") +
+        part(
+          'Content-Type: application/pdf; name="a.pdf"\r\nContent-Disposition: attachment; filename="a.pdf"',
+          "nothing",
+        ) +
+        part(
+          'Content-Type: text/calendar; name="b.ics"\r\nContent-Disposition: attachment; filename="b.ics"',
+          calendar(),
+        ) +
+        part(
+          'Content-Type: application/octet-stream; name="c.ics"\r\nContent-Disposition: attachment; filename="c.ics"',
+          calendar(event("Concert")),
+        ) +
+        "--x--\r\n",
+    );
+    expect((await readImport(source, today)).bookings[0]).toMatchObject({ title: "Concert" });
+  });
+  it("falls back to the words, for the person to check", async () => {
+    const page = `<html><body>${words
+      .split("\n")
+      .map((line) => `<p>${line}</p>`)
+      .join("")}</body></html>`;
+    for (const source of [
+      words,
+      page,
+      message("text/plain", words),
+      message("text/html", page),
+      `[Reference] ${words}`,
+    ]) {
+      const { bookings, guess } = await readImport(source, today);
+      expect(bookings).toEqual([]);
+      expect(guess).toMatchObject({ kind: "LodgingReservation", trust: "unverified" });
+      expect(guess?.start).toContain("2027-01-08");
+    }
+  });
+  it("finds nothing in nothing, or in words about something else", async () => {
+    expect(await readImport("  ", today)).toEqual({ bookings: [], skipped: 0 });
+    for (const source of ["Hello there", message("text/html", "<p>Hello there</p>")])
+      expect((await readImport(source, today)).guess).toBeUndefined();
+  });
+  it("skips the markup of a page too long to be worth the wait", async () => {
+    const long = `${html}<p>${"x".repeat(1024 * 1024)}</p>`;
+    expect((await readImport(long, today)).bookings).toEqual([]);
+  });
+  it("reads a message its parser refuses as words", async () => {
+    vi.resetModules();
+    vi.doMock("@jeswr/pod-connectors/mail/parse", () => ({
+      parseMail: async () => {
+        throw new Error("too large");
+      },
+    }));
+    const { readImport: read } = await import("../src/apps/trips/lib/read-import");
+    expect((await read(message("text/plain", words), today)).guess).toMatchObject({
+      kind: "LodgingReservation",
+    });
+    vi.doUnmock("@jeswr/pod-connectors/mail/parse");
+  });
+});
+
+describe("reading a file", () => {
+  it("reads text, and says what to use instead of anything else", async () => {
+    expect((await readImportFile(new Blob([html]), today)).bookings[0]).toMatchObject(flight);
+    for (const start of ["%PDF-1.7", "PK\u0003\u0004", "a\u0000b"])
+      await expect(readImportFile(new Blob([start]), today)).rejects.toThrow(
+        /can't read this kind of file/,
+      );
+    const large = { size: MAX_FILE_BYTES + 1 } as Blob;
+    await expect(readImportFile(large, today)).rejects.toBeInstanceOf(ImportError);
+  });
+});
+
+describe("a trip for imported bookings", () => {
+  it("spans every booking and is named after the place", () => {
+    const [name, bookings] = [
+      "Trip to Lisbon",
+      [
+        {
+          kind: "FlightReservation" as const,
+          to: "Lisbon",
+          toCode: "LIS",
+          start: "2027-01-08T09:30:00Z",
+          end: "2027-01-08T12:15:00Z",
+        },
+        { kind: "LodgingReservation" as const, start: "2027-01-08", end: "2027-01-11" },
+      ],
+    ];
+    expect(newTripFor(bookings, today)).toMatchObject({
+      name,
+      startDate: "2027-01-08",
+      endDate: "2027-01-11",
+    });
+    const apart = [
+      { kind: "EventReservation" as const, title: "A", start: "1990-01-01" },
+      { kind: "EventReservation" as const, title: "B", start: "2027-01-08" },
+    ];
+    expect(newTripFor(apart, today)).toMatchObject({
+      startDate: "1990-01-01",
+      endDate: "2027-01-08",
+    });
+  });
+  it("starts today when the bookings have no dates", () => {
+    expect(newTripFor([{ kind: "EventReservation", title: "Concert" }], today)).toEqual({
+      name: "Concert",
+      startDate: today,
+      endDate: today,
+      destination: undefined,
+    });
+    expect(newTripFor([], today).name).toBe("New trip");
+  });
+});

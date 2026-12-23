@@ -1,10 +1,11 @@
 <!-- AUTHORED-BY Codex (GPT-6.1 Sol) -->
 <!-- AUTHORED-BY Claude Sonnet 5.5 -->
 <!-- AUTHORED-BY Claude Fable 5.2 -->
+<!-- AUTHORED-BY Claude Opus 5.6 -->
 # @jeswr/solid-trips
 
 Generated schema.org travel records and shared trip planning for Solid Suite. Browser-safe ESM;
-no external services or email parser. All I/O uses an injected account transport.
+no external services. All I/O uses an injected account transport.
 
 The model sources are `codegen.config.json` and a release of the Trips ontology made in [Concord](https://github.com/standards-concord/standards-concord), copied into `codegen/concord/` and pinned in `codegen/concord.json` through [`@jeswr/concord-models`](../../tools/concord-models/README.md).
 `pnpm run codegen --update-lock` regenerates `src/generated/`; do not edit it. The drift test
@@ -65,14 +66,28 @@ kept as given, sorts first on its day and is written back as xsd:date. A timezon
 original lexical offset (the generator's Date projection loses it). Booking names live on
 the reservation itself, including transport bookings. Supplying a fetched document URL to
 `parseReservations(dataset, url)` excludes subjects asserted about other documents. `itinerary()` orders original calendar
-spelling and clocks without guessing a time zone. A hotel appears on its check-in day with
-its check-out date shown on the card.
+spelling and clocks without guessing a time zone. `tripDays(trip, reservations)` lays the same
+bookings out for a page: one entry for every day of the trip, free days included, with the
+`moments` that happen on it. A stay or a hire has a `start` and an `end` moment, and `staying`
+names the hotel on the nights between. Bookings outside the trip's dates get days of their own
+(`outside`), those without a date are `undated`, and no more than `MAX_LISTED_DAYS` empty days
+are listed. `bookingName` names a booking from its route, venue or provider when it has no name of
+its own; `bookingMinutes` is a journey's length, compared as wall-clock times when an end has no
+zone.
+
+`places.ts` is a small local table of airports, their cities and time zones (nothing is looked up
+online). `placeIn(text)` finds a city or country in an address, `zoneOfPlace` its IANA zone, and
+`zonedTime(local, zone)` writes a wall-clock time with the offset that zone has on that date.
 
 `groupIntoTrips` suggests unclaimed clusters with a default three-day gap. The first flight's
 departure airport (or an explicit homeAirport option) determines a return-home boundary.
 Existing membership, including duplicate confirmation keys, wins. Destination changes between
 separated stays also split clusters; transport links can bridge destinations. Undated items
-stay out of suggestions. `deduplicate` uses trimmed, case-insensitive confirmation/provider;
+stay out of suggestions. A suggestion is named after the first booking that says where it is, and
+after the booking itself when none does. `deduplicate` uses trimmed, case-insensitive
+confirmation/provider, plus the two ends of a journey when both are known, because one reference
+often covers the way out and the way back (an untrusted leg under a trusted booking's reference is
+still left out);
 a trusted copy always beats an untrusted one (a later spoofed unverified email never replaces a
 verified booking from an owner-only container, or a manual booking); within a trust rank the latest valid dateModified wins, with
 stable lexical identifier ties.
@@ -114,6 +129,16 @@ configuration, never from what the pod reports about itself.
 Editing an existing trip re-verifies the trip document's own access as well as `trips/`, so a trip
 shared individually is refused.
 
+**Changing and deleting.** `updateReservation(current, input)`, `removeReservation(current)` and
+`deleteTrip(trip)` make the same privacy checks as a save, on the document and its folder. Bookings
+are read again first and compared with the version the person saw: if someone changed one since,
+the call throws `BookingChangedError` and writes nothing. The write itself is conditional on the
+strong ETag of that read, and an outcome nobody can confirm throws `UnconfirmedWriteError`. A
+booking that is already gone counts as removed. Only direct children of `trips/reservations/` can
+be changed: `store.owns(booking)` says so, and a booking the mail connector wrote is refused before
+any request. Callers take such a booking off the trip by saving the trip without its link. An
+edited booking keeps the trust it states: an unverified import stays unverified.
+
 **Type Index registration is non-fatal.** A missing or non-private Type Index, a profile
 outside the storage or a registration error does not stop the store opening. `store.registration`
 is `registered`, `skipped` (shared folder), or `failed` with a user-facing `message` and the
@@ -144,9 +169,14 @@ Repeated cursors stop with a notice. A trip PUT that fails without a definite re
 timeout, 408, 5xx, malformed response) throws `UnconfirmedWriteError`: callers reload rather
 than compensate, because the write may have committed.
 Failed creation steps conditionally delete the new resource best effort; booking-link
-compensation can delete only a new manual booking with its observed response validator. The connector API
-is not present in this worktree; `importEmail(html, extract)` is the injected seam. Without
-it, import reports "Coming soon". Email imports always start unverified.
+compensation can delete only a new manual booking with its observed response validator.
+
+**Imports.** `importEmail(html, extract)` takes the caller's markup reader and marks whatever it
+returns `"unverified"`. The app passes `@jeswr/pod-connectors/mail/markup` through
+`bookingsFromMarkup(nodes)`, which maps schema.org JSON-LD and microdata to bookings.
+`bookingFromEvent(event)` reads a calendar event, and `bookingFromText(raw, { today })` makes a
+first guess from plain words for the person to check. None of them fetches anything, and none
+claims trust: someone who forwards a confirmation has not verified its sender.
 
 Known generator/profile gaps:
 
@@ -161,8 +191,7 @@ Known generator/profile gaps:
   original times, without changing the generator or runtime.
 - The facade preserves both start and end times on Event nodes.
 
-The app has no calendar exporter: needs extraction: calendar ics writer. Deferred features:
-flight status; maps; sharing with companions; calendar sync; automatic email extraction.
+Deferred features: flight status, an embedded map and sharing with companions.
 
 Exact divergences pinned in regression tests:
 

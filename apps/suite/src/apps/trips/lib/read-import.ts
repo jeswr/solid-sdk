@@ -46,7 +46,7 @@ async function fromCalendar(text: string, today: string): Promise<ImportResult> 
   const bookings: ReservationInput[] = [];
   let skipped = 0;
   // One at a time, so an event this reader does not support costs only itself.
-  for (const [block] of text.matchAll(/^BEGIN:VEVENT\r?$[\s\S]*?^END:VEVENT\r?$/gim)) {
+  for (const [block] of text.matchAll(/^BEGIN:VEVENT$[\s\S]*?^END:VEVENT$/gim)) {
     if (bookings.length >= MAX_IMPORTED) {
       skipped++;
       continue;
