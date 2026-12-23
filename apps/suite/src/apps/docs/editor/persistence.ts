@@ -393,11 +393,35 @@ export class DocumentPersistence {
       this.state = "saving";
     }
   }
+  /**
+   * Let go of a previous mirror whose database was deleted ("Clear saved copies" closes it). It
+   * held nothing unsaved, and this document has all it held, so it is not made again.
+   */
+  private async dropDeletedMirrors() {
+    let dropped = false;
+    for (const mirror of [...this.previousMirrors]) {
+      try {
+        await mirror.get("previousMirrors");
+      } catch (error) {
+        if (!(error instanceof DOMException && error.name === "InvalidStateError")) throw error;
+        this.previousMirrors.delete(mirror);
+        if (this.draftMirror === mirror) this.draftMirror = undefined;
+        await mirror.destroy();
+        dropped = true;
+      }
+    }
+    if (dropped) await this.recordPreviousMirrors();
+  }
   private async loadPreviousMirrors() {
+    await this.dropDeletedMirrors();
     const mirrors = [this.local, ...this.previousMirrors];
     const seen = new Set(mirrors.map((mirror) => mirror?.name));
     for (const parent of mirrors) {
-      const names = this.parseMetadata<unknown>(await parent?.get("previousMirrors"));
+      const names = this.parseMetadata<unknown>(
+        await (parent === this.local
+          ? this.withMirror((mirror) => mirror.get("previousMirrors"))
+          : parent?.get("previousMirrors")),
+      );
       if (!Array.isArray(names)) continue;
       for (const name of names) {
         if (typeof name !== "string" || seen.has(name)) continue;
@@ -411,6 +435,9 @@ export class DocumentPersistence {
   }
   private async rememberPreviousMirrors() {
     await this.loadPreviousMirrors();
+    await this.recordPreviousMirrors();
+  }
+  private async recordPreviousMirrors() {
     await this.withMirror((mirror) =>
       mirror.set(
         "previousMirrors",
