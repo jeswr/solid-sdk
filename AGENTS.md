@@ -39,7 +39,7 @@ package plan or explicit maintainer direction.
    (`pnpm-lock.yaml`); workspace guards reject app-local locks, non-private apps, naming drift,
    non-workspace SDK edges, `git+ssh://` and scp-style GitHub lockfile entries.
    `check:app-workspace` compares `suite.json` with manifest names and paths in both
-   directions. The package inventory also includes the storage-conformance and
+   directions. The package inventory also includes the concord-models, storage-conformance and
    fetch-rdf-engine-tests tools. The counts above exclude tools and nested web projects.
 2. **`dist/` is never committed here.** It is gitignored and built fresh. The committed-dist
    convention lives in the **mirrors** (rule 3). Biome, Vitest, and Turbo come from the root.
@@ -197,6 +197,10 @@ domain policy SHACL cannot express (bead sst-ild.7.6; design of record
   header or the package README (see `packages/solid-listening/codegen/media.shapes.ttl`).
 - When closed admission rejects a construct the model needs, file a bead against the
   generator (or extend it under review) instead of hand-writing accessors around it.
+- `packages/solid-journal` takes its ontology and shapes from a release published in
+  [Concord](https://github.com/standards-concord/standards-concord), pinned by version and
+  hash through `@jeswr/concord-models` (`tools/concord-models/README.md`). Change such a
+  model in Concord and pull the release; never edit `codegen/concord/` or `codegen/shapes.ttl`.
 - Every generated project carries a `codegen` script and a byte-for-byte drift test;
   `pnpm run check:codegen` (part of `lint:root`) enforces both. Never edit
   `src/generated/` by hand.
