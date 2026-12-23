@@ -76,11 +76,12 @@ export interface OwnerOnlyOptions extends Pick<AccessClientOptions, "storage" | 
 }
 
 /**
- * Let several `checkOwnerOnly` or `checkOwnerOnlyAuto` calls that belong to one observation, such as checking every item
- * of a listing, read each shared ancestor and access document once instead of once per item. The
- * verdicts are the ones a single walk at the time of the first read would give, so make a new
- * sweep for each listing, use it only with the same storage, and never keep one for a later
- * check or a write. Failed reads are not shared: the next check asks again.
+ * Let several `checkOwnerOnly` or `checkOwnerOnlyAuto` calls that belong to one observation, such
+ * as checking every item of a listing, read each shared ancestor and access document once instead
+ * of once per item. A verdict can then rest on a policy as old as the sweep's first read, so make
+ * a new sweep for each listing, use it only with the same storage, and never keep one for a later
+ * check or a write. Failed reads are not kept: the next check asks again. Checks already waiting
+ * for the same read share its failure, including another check's abort, as a refusal.
  */
 export function createOwnerOnlySweep(): OwnerOnlySweep {
   return { heads: new Map(), documents: new Map() };

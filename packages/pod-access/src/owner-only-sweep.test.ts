@@ -89,6 +89,21 @@ test("a sweep shares what detection reads too, and gives the same verdicts", asy
   expect(storage.read).toHaveBeenCalledTimes(2);
 });
 
+test("checks waiting for the same failed read are all refused, never private", async () => {
+  const { storage, head } = await fixture();
+  const sweep = createOwnerOnlySweep();
+  const answer = head.getMockImplementation() as typeof head;
+  head.mockImplementation(async (url: string) => {
+    if (url === FOLDER) throw new StorageError("network", { url, method: "HEAD" });
+    return answer(url);
+  });
+  const all = () =>
+    Promise.all(items.map((url) => checkOwnerOnlyAuto({ storage, url, ownerWebId: OWNER, sweep })));
+  expect((await all()).map((result) => result.private)).toEqual([false, false, false]);
+  head.mockImplementation(answer);
+  expect((await all()).map((result) => result.private)).toEqual([true, true, true]);
+});
+
 test("a check without the sweep sees a policy that changed after it", async () => {
   const { storage, grant } = await fixture();
   const url = items[0] as string;

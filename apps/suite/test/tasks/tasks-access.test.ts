@@ -239,17 +239,20 @@ describe("reopening the Inbox of a signed-in pod", () => {
     const { asked, visit } = await ready();
     expect((await visit().bootstrapInbox()).tracker.title).toBe("Inbox");
     expect(asked.filter((request) => !/^(GET|HEAD|OPTIONS) /.test(request))).toEqual([]);
-    // Only the storage discovery of a new visit asks about the root and its rules once more.
-    const repeated = asked.filter((request, at) => asked.indexOf(request) !== at);
-    expect(repeated).toEqual([`HEAD ${storageUrl}`, `HEAD ${storageUrl}.acl`]);
+    // Checked apart from the rest: tasks are written into this folder next.
+    const own = asked.filter((request) => request.includes("/inbox/")).length;
+    expect(own).toBeGreaterThan(2);
+    expect(asked.length).toBeLessThanOrEqual(45);
   });
   it.each([
     "tasks/",
     "tasks/projects/",
+    "tasks/projects/inbox.ttl",
     "tasks/projects/inbox/",
+    "settings/",
   ])("still refuses when others can read %s", async (path) => {
     const { rules, visit } = await ready();
-    await rules(storageUrl + path, "default");
+    await rules(storageUrl + path, path.endsWith("/") ? "default" : "accessTo");
     await expect(visit().bootstrapInbox()).rejects.toMatchObject({ status: 403 });
   });
   it("does not carry a passed check over to the next visit", async () => {

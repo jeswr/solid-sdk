@@ -187,7 +187,7 @@ export class TaskStore {
   private async openInbox(): Promise<StoredProject | undefined> {
     const url = `${this.projects}inbox.ttl`;
     const stateStore = `${this.projects}inbox/`;
-    // One observation that writes nothing. Whatever has to write checks again without it.
+    // One observation that writes nothing: creating, adopting or repairing checks again without it.
     const sweep = createOwnerOnlySweep();
     const registering =
       this.options.typeIndex === false
@@ -210,8 +210,9 @@ export class TaskStore {
       return undefined;
     const root = new URL("tasks/", this.options.storage).href;
     // Every policy is confirmed before the Inbox is returned; the first refusal is reported.
+    // Tasks are written into the stateStore next, so its check shares nothing with the others.
     for (const check of await readEach([root, this.projects, url, stateStore], (target) =>
-      this.protectTasks(target, sweep),
+      this.protectTasks(target, target === stateStore ? undefined : sweep),
     ))
       if (check.status === "rejected") throw check.reason;
     return (await registering) ? { ...existing, tracker } : undefined;

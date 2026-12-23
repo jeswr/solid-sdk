@@ -84,9 +84,10 @@ rejects with its reason, even if a request ignores it. Without one the walk is b
 
 To check many items at once, such as everything in a listing, pass each call (`checkOwnerOnlyAuto` too) the same
 `sweep: createOwnerOnlySweep()`. The checks then read each shared ancestor and access document
-once, and give the verdicts of a single walk at the time of the first read. Make a new sweep for
+once. A verdict can rest on a policy as old as the sweep's first read, so make a new sweep for
 each listing and use it with one storage only. Never keep one for a later check, and never use
 one before a write: that check must see the policy as it is now. A failed read is not kept: a later check asks again.
+Checks waiting for the same read share its failure, including another check's abort, as a refusal.
 
 Use `createOwnerOnlyDestinationVerifier({ podRoot, ownerWebId, openStorage, signal?, acpDialect? })`
 when a Solid document's parent containers may need provisioning. The factory returns

@@ -186,11 +186,47 @@ describe("project discovery and first use", () => {
     const verify = vi.fn(async (url: string) => url !== denied);
     const tasks = store(pod, { ensurePrivateTasksAccess: verify, typeIndex: false });
     await expect(tasks.bootstrapInbox()).rejects.toMatchObject({ status: 403, url: denied });
-    // Reopening only reads, so its checks may share reads; those before a write never do.
-    expect(verify).toHaveBeenCalledWith(denied, webId, expect.anything());
+    // Reopening shares reads, except for the folder that tasks are written into next.
+    expect(verify).toHaveBeenCalledWith(
+      denied,
+      webId,
+      ...(denied.endsWith("inbox/") ? [] : [expect.anything()]),
+    );
     expect(pod.mutations()).toHaveLength(writes);
     expect(pod.files.get(inbox.url)).toEqual(tracker);
     expect(pod.files.get(inbox.tracker.stateStore as string)).toEqual(container);
+  });
+  it.each([
+    "create",
+    "adopt",
+  ])("shares no privacy reads between the checks that %s an Inbox", async (mode) => {
+    const pod = new Pod();
+    if (mode === "adopt") {
+      await store(pod).bootstrapInbox();
+      // Finished except for its registration, which has to be written again.
+      pod.seed(indexUrl, "");
+    }
+    const calls: unknown[][] = [];
+    const verify = async (...target: [string, string, unknown?]) => {
+      calls.push([...target, pod.mutations().length]);
+      return true;
+    };
+    const before = pod.mutations().length;
+    await store(pod, {
+      ensurePrivateTasksAccess: verify,
+      ensurePrivateIndexAccess: verify,
+    }).bootstrapInbox();
+    expect(pod.mutations().length).toBeGreaterThan(before);
+    // Shared reads belong to the first look alone: none once a check has gone without them.
+    const alone = (target: string) => calls.some((call) => call[0] === target && call.length === 3);
+    for (const target of [
+      `${storage}tasks/`,
+      projects,
+      `${projects}inbox.ttl`,
+      `${projects}inbox/`,
+      indexUrl,
+    ])
+      expect(alone(target), target).toBe(true);
   });
   it.each(["create", "adopt"])("awaits stateStore privacy before %s writes", async (mode) => {
     const pod = new Pod();
