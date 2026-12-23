@@ -2,8 +2,8 @@
 "use client";
 import { ErrorState, LoadingSkeleton } from "@jeswr/suite-ui";
 import type { ReactNode } from "react";
-import { AppFrame, AppSessionGuard } from "@/shell/app-frame";
 import { PodSessionProvider, usePodSessionState } from "../../../lib/session/pod-session";
+import { AppFrame, AppSessionGuard } from "../../../shell/app-frame";
 import { AgentWorkspaceProvider } from "../lib/hooks";
 import { ApprovalDeviceProvider } from "./approval-key-setup-sheet";
 import { AgentSidebar } from "./sidebar";

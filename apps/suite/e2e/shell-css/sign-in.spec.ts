@@ -9,7 +9,9 @@ for (const keyboardOnly of [false, true]) {
     await signIn(page, "alice", { keyboardOnly });
     await accessible(page);
     await page.reload();
-    await page.getByRole("heading", { level: 1, name: "Home", exact: true }).waitFor();
+    await page
+      .getByRole("heading", { level: 1, name: /^Good (morning|afternoon|evening)/ })
+      .waitFor();
     await expect(page).toHaveURL(/\/home\/?$/);
     await expect(
       page
@@ -21,7 +23,9 @@ for (const keyboardOnly of [false, true]) {
     // A committed popup session must also resume if its opener reloads on /signin.
     await page.goto("/signin");
     await page.waitForURL(/\/home\/?$/);
-    await page.getByRole("heading", { level: 1, name: "Home", exact: true }).waitFor();
+    await page
+      .getByRole("heading", { level: 1, name: /^Good (morning|afternoon|evening)/ })
+      .waitFor();
     await expect(page).toHaveURL(/\/home\/?$/);
     await expect(
       page

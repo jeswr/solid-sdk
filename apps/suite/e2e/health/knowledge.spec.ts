@@ -64,7 +64,7 @@ test("sample hashes match Node, every tab is accessible and captured, and tabs s
     await page.screenshot({
       path: `${directory}/${info.project.name}-${tab?.toLowerCase()}.png`,
       fullPage: true,
-      style: ".ish-frame { height: auto; overflow: visible; } .ish-main { overflow: visible; }",
+      style: ".suite-shell { height: auto; overflow: visible; } .suite-main { overflow: visible; }",
     });
   }
   await page.getByRole("tab", { name: "Overview", exact: true }).focus();

@@ -249,7 +249,9 @@ test("palette Enter navigates to Drive", async ({ page }) => {
   await accessible(page);
   await dialog.getByRole("combobox").press("Enter");
   await expect(page).toHaveURL(/\/drive(?:\/my)?$/);
-  await expect(page.getByRole("heading", { level: 1, name: "Drive", exact: true })).toBeVisible();
+  await expect(
+    page.getByRole("heading", { level: 1, name: "My Drive", exact: true }),
+  ).toBeVisible();
 });
 
 test("help groups and filters shortcuts, lists frame keys and restores focus", async ({
@@ -288,7 +290,9 @@ test("single keys stay in editable controls and g d navigates after blur", async
   await page.keyboard.press("g");
   await page.keyboard.press("d");
   await expect(page).toHaveURL(/\/drive(?:\/my)?$/);
-  await expect(page.getByRole("heading", { level: 1, name: "Drive", exact: true })).toBeVisible();
+  await expect(
+    page.getByRole("heading", { level: 1, name: "My Drive", exact: true }),
+  ).toBeVisible();
 });
 
 test("slash focuses responsive search and Shift+D toggles theme", async ({ page }) => {

@@ -33,7 +33,7 @@ const waitingRows = (page: Page) =>
 /** Open My Drive online so Drive provisions its root and mounts its outbox delegates. */
 async function openDrive(page: Page) {
   await page.goto("/drive");
-  await expect(page.getByRole("heading", { level: 2, name: "My Drive", exact: true })).toBeVisible({
+  await expect(page.getByRole("heading", { level: 1, name: "My Drive", exact: true })).toBeVisible({
     timeout: 30_000,
   });
   await expect(

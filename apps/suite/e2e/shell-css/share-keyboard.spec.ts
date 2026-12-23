@@ -113,7 +113,7 @@ test("scenario 7: keyboard-only file share and revoke keep visible focus and res
       page.getByRole("link", { name: "Drive", exact: true }).filter({ visible: true }),
     );
     await expect(
-      page.getByRole("heading", { level: 2, name: "My Drive", exact: true }),
+      page.getByRole("heading", { level: 1, name: "My Drive", exact: true }),
     ).toBeVisible();
     const row = page.locator("tr[data-url]").filter({ has: page.getByText(name, { exact: true }) });
     await expect(row).toBeVisible({ timeout: 30_000 });

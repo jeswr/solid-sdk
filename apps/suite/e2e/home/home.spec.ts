@@ -235,7 +235,7 @@ test("live changes from another app update cards without skeletons", async ({ pa
   const drive = await context.newPage();
   await drive.goto("/drive");
   await expect(
-    drive.getByRole("heading", { level: 2, name: "My Drive", exact: true }),
+    drive.getByRole("heading", { level: 1, name: "My Drive", exact: true }),
   ).toBeVisible();
   await drive.getByTestId("drive-upload-input").setInputFiles({
     name: "Live update.txt",

@@ -75,7 +75,7 @@ test("Tasks redirects to Inbox, adds a task, creates a project and section, and 
   await expect(page).toHaveURL(
     `/tasks/p/${encodeRef("https://alice.demo.pod/tasks/projects/home.ttl")}`,
   );
-  await expect(page.getByRole("heading", { level: 1 })).toContainText("Home");
+  await expect(page.getByRole("heading", { level: 1 })).toContainText(/^Good /);
   await expect(page).toHaveTitle("Home · Tasks · Solid Suite");
   await page.getByRole("button", { name: "Add section", exact: true }).click();
   await page.getByRole("textbox", { name: "Section name", exact: true }).fill("Doing");
