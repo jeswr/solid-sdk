@@ -1,30 +1,62 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import { FilterChips } from "@jeswr/suite-ui";
+import { ChevronRight } from "lucide-react";
 import Link from "next/link";
-import { useSearchParams } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { AppHeading } from "@/shell/app-frame";
 import { useOnline } from "@/shell/lib/use-online";
-import { filterCatalogue } from "../../lib/connect/catalogue";
+import { appLinkFor } from "../../lib/connect/app-links";
+import {
+  type ConnectorEntry,
+  type ConnectorStatus,
+  filterCatalogue,
+  worksNow,
+} from "../../lib/connect/catalogue";
+import {
+  type ConnectorConnection,
+  demoResources,
+  isConnected,
+} from "../../lib/connect/connection-state";
 import { relativeSync } from "../../lib/connect/copy";
+import { setPendingFile } from "../../lib/connect/pending-file";
 import { DOMAINS, UNCATEGORISED } from "../../lib/model/domains";
 import { useConnectors } from "../../state/connectors";
 import { useHomeSession } from "../home-app";
 import { entries } from "./config";
-import { ConnectorLogo, StatusBadge } from "./shared";
+import { DropFile } from "./drop-file";
+import { placesFor, Recognised } from "./recognised";
+import { ConnectorLogo } from "./shared";
+import { useFileCheck } from "./use-file-check";
 
-const domains = [...DOMAINS, UNCATEGORISED];
+// Only kinds of data that some service here adds: a filter with no results helps nobody.
+const domains = [...DOMAINS, UNCATEGORISED].filter(({ id }) =>
+  entries.some((entry) => entry.domains.includes(id)),
+);
+const ACTIONS: Readonly<Record<ConnectorStatus, string>> = {
+  connect: "Sign in",
+  import: "Add a file",
+  token: "Use an access key",
+  setup: "Not set up",
+  soon: "Coming soon",
+  elsewhere: "Not in a browser",
+};
+
 export function ConnectCatalogue() {
   const session = useHomeSession();
   const [connections] = useConnectors(session.webId);
   const online = useOnline();
+  const router = useRouter();
   const params = useSearchParams();
   const selected = (params.get("domain") ?? "")
     .split(",")
     .filter((id) => domains.some((domain) => domain.id === id));
   const [search, setSearch] = useState("");
   const input = useRef<HTMLInputElement>(null);
+  const checkHeading = useRef<HTMLHeadingElement>(null);
+  const { check, look, clear } = useFileCheck();
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const refresh = setInterval(() => setNow(Date.now()), 60000);
@@ -60,7 +92,28 @@ export function ConnectCatalogue() {
       window.removeEventListener("keydown", onKey);
     };
   }, []);
+  useEffect(() => {
+    // The control that chose the file has just been replaced by the answer.
+    if (check.state !== "none" && check.state !== "checking") checkHeading.current?.focus();
+  }, [check.state]);
   const visible = filterCatalogue(entries, selected, search);
+  const narrowed = selected.length > 0 || search.trim() !== "";
+  const connected = visible.filter((entry) => {
+    const connection = connections[entry.id];
+    return !!connection && isConnected(connection);
+  });
+  const others = visible.filter((entry) => !connected.includes(entry));
+  const ready = others.filter(worksNow);
+  const waiting = others.filter((entry) => !worksNow(entry));
+  const card = (entry: ConnectorEntry) => (
+    <ServiceCard
+      key={entry.id}
+      entry={entry}
+      connection={connections[entry.id]}
+      online={online}
+      now={now}
+    />
+  );
   return (
     <div className="hm-connect hm-connect-page">
       <header>
@@ -73,6 +126,27 @@ export function ConnectCatalogue() {
           <p className="hm-connect-offline">You're offline. Reconnect to connect services.</p>
         )}
       </div>
+      <section className="hm-connect-add" aria-label="Add a file">
+        {check.state === "none" ? (
+          <DropFile
+            title="Drop a file you downloaded from another service"
+            hint="We'll work out what it is. Nothing is added until you say so."
+            disabled={!online}
+            onFiles={(files) => void look(files)}
+          />
+        ) : (
+          <Recognised
+            check={check}
+            headingRef={checkHeading}
+            disabled={!online}
+            onAdd={(file, match) => {
+              setPendingFile({ file, match });
+              router.push(`/connect/${match.adapterId}`);
+            }}
+            onCancel={clear}
+          />
+        )}
+      </section>
       <div className="hm-connect-search">
         <label htmlFor="connector-search">Search services</label>
         <input
@@ -85,7 +159,7 @@ export function ConnectCatalogue() {
         />
       </div>
       <FilterChips
-        label="Filter services by domain"
+        label="Show services by kind of data"
         options={domains}
         value={selected}
         resultCount={visible.length}
@@ -98,75 +172,108 @@ export function ConnectCatalogue() {
           window.history.replaceState(null, "", `/connect${next.size ? `?${next}` : ""}`);
         }}
       />
-      <div className="hm-connect-grid">
-        {visible.map((entry) => {
-          const connection = connections[entry.id];
-          const disabled = !online || entry.status === "soon" || entry.status === "cli-only";
-          const action =
-            entry.status === "cli-only"
-              ? "CLI only"
-              : connection?.lastSync
-                ? "Sync now"
-                : entry.status === "demo"
-                  ? "Try with demo data"
-                  : entry.status === "import"
-                    ? "Import a file"
-                    : entry.status === "soon"
-                      ? "Coming soon"
-                      : "Connect";
-          return (
-            <article
-              className="hm-connect-card"
-              key={entry.id}
-              aria-labelledby={`service-${entry.id}`}
-            >
-              <div className="hm-connect-card-heading">
-                <ConnectorLogo entry={entry} />
-                <h2 id={`service-${entry.id}`}>{entry.name}</h2>
-              </div>
-              <p className="hm-connect-description">{entry.whatYouGet}</p>
-              <ul className="hm-connect-tags" aria-label="Domains">
-                {entry.domains.map((id) => (
-                  <li key={id}>{domains.find((domain) => domain.id === id)?.label}</li>
-                ))}
-              </ul>
-              <div>
-                <StatusBadge status={entry.status} />
-                {entry.howTo && <p>{entry.howTo}</p>}
-              </div>
-              {connection?.lastSync && (
-                <p className="hm-connect-sync">
-                  <span aria-hidden="true" className="hm-connect-dot" />
-                  {relativeSync(connection.lastSync, now)}
-                </p>
-              )}
-              {connection && connection.lastOutcome !== "ok" && (
-                <p className="hm-connect-incomplete">Last sync incomplete</p>
-              )}
-              <div
-                className="hm-connect-card-action"
-                title={!online ? "Reconnect to connect services" : undefined}
-              >
-                {disabled ? (
-                  <button type="button" className="hm-connect-button" disabled>
-                    {action}
-                  </button>
-                ) : (
-                  <Link className="hm-connect-button" href={`/connect/${entry.id}`}>
-                    {action}
-                    <span className="hm-connect-sr-only"> — {entry.name}</span>
-                  </Link>
-                )}
-              </div>
-            </article>
-          );
-        })}
-      </div>
+      <Services heading="Connected" entries={connected} card={card} />
+      <Services heading="Add your data" entries={ready} card={card} />
+      {waiting.length > 0 && (
+        // A search that only matches services in here has to show them.
+        <details key={String(narrowed)} open={narrowed} className="hm-connect-waiting">
+          <summary>Not available here yet ({waiting.length})</summary>
+          <p>
+            This site has not been set up to sign in to these services. You can still see what they
+            would add.
+          </p>
+          <div className="hm-connect-grid">{waiting.map(card)}</div>
+        </details>
+      )}
       {!visible.length && (
         <p role="status">
           No services match your search. Try another search or clear your filters.
         </p>
       )}
     </div>
+  );
+}
+
+function Services({
+  heading,
+  entries,
+  card,
+}: {
+  heading: string;
+  entries: readonly ConnectorEntry[];
+  card: (entry: ConnectorEntry) => ReactNode;
+}) {
+  if (!entries.length) return null;
+  return (
+    <section className="hm-connect-section">
+      <h2>{heading}</h2>
+      <div className="hm-connect-grid">{entries.map(card)}</div>
+    </section>
+  );
+}
+
+function ServiceCard({
+  entry,
+  connection,
+  online,
+  now,
+}: {
+  entry: ConnectorEntry;
+  connection: ConnectorConnection | undefined;
+  online: boolean;
+  now: number;
+}) {
+  const connected = !!connection && isConnected(connection);
+  const sample = connected && connection.mode === "demo" && demoResources(connection).length > 0;
+  const app = connected ? appLinkFor(entry.id) : undefined;
+  const action = !connected
+    ? ACTIONS[entry.status]
+    : entry.status === "import"
+      ? "Add another file"
+      : "Sync again";
+  return (
+    <article
+      className="hm-connect-card"
+      data-connected={connected || undefined}
+      aria-labelledby={`service-${entry.id}`}
+    >
+      <ConnectorLogo entry={entry} />
+      <div className="hm-connect-card-text">
+        <h3 id={`service-${entry.id}`}>{entry.name}</h3>
+        {connected ? (
+          <p className="hm-connect-sync">
+            <span aria-hidden="true" className="hm-connect-dot" />
+            {relativeSync(connection.lastSync, now)}
+            {sample && " with sample data"}
+          </p>
+        ) : (
+          <p className="hm-connect-description">{entry.whatYouGet}</p>
+        )}
+        <p className="hm-connect-places">In {placesFor(entry.id)}</p>
+        {connection && connection.lastOutcome !== "ok" && (
+          <p className="hm-connect-incomplete">Last sync incomplete</p>
+        )}
+      </div>
+      <div className="hm-connect-card-action">
+        {app && (
+          <Link className="hm-connect-open" href={app.href}>
+            Open {app.label}
+            <span className="hm-connect-sr-only"> for {entry.name}</span>
+          </Link>
+        )}
+        {online ? (
+          <Link className="hm-connect-card-link" href={`/connect/${entry.id}`}>
+            <span className="hm-connect-action-label">{action}</span>
+            <span className="hm-connect-sr-only"> — {entry.name}</span>
+            <ChevronRight aria-hidden="true" size={18} />
+          </Link>
+        ) : (
+          <button type="button" className="hm-connect-card-link" disabled>
+            <span className="hm-connect-action-label">{action}</span>
+            <span className="hm-connect-sr-only"> — {entry.name}</span>
+          </button>
+        )}
+      </div>
+    </article>
   );
 }

@@ -103,6 +103,15 @@ describe("the Strava export", () => {
     expect(report.written.map(({ url }) => url)).toEqual([RIDES]);
   });
 
+  it("skips a row that ends before the activity's number", async () => {
+    const { report } = await fileImport(
+      stravaFileAdapter,
+      file("Activity Date,Activity Type,Activity ID\n,Run\n,Run,7\n"),
+    );
+    expect(report.skipped).toBe(1);
+    expect(report.written.map(({ url }) => url)).toEqual([WORKOUTS]);
+  });
+
   it("explains a file or ZIP that is not the export", async () => {
     await expect(fileImport(stravaFileAdapter, file("ID,Date\n1,2\n"))).rejects.toThrow(
       "English column names",
