@@ -184,6 +184,8 @@ describe("reading again", () => {
     const again = await store.load(last);
     expect(again.trips).toEqual(last.trips);
     expect(again).not.toHaveProperty("incomplete");
+    expect(again.outdated).toBe(true);
+    expect(last).not.toHaveProperty("outdated");
   });
   it("compares bookings by their details alone", async () => {
     const { booking } = await opened();

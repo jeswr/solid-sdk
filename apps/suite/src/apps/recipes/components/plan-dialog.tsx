@@ -13,8 +13,8 @@ import {
   toast,
 } from "@jeswr/suite-ui";
 import { useState } from "react";
+import { HOME } from "../lib/address";
 import { filterRecipes, isoDay, longDay, shortDay, totalTime, weekDays } from "../lib/recipes";
-import { HOME } from "../lib/route";
 import { subjectOf } from "../lib/shopping";
 import { useRecipes } from "../state/recipes-context";
 import { RecipeImage } from "./recipe-image";

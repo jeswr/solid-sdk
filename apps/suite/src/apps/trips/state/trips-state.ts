@@ -20,6 +20,8 @@ class PartialMoveError extends Error {}
 class ChangedSinceOpenedError extends Error {}
 /** A deleted booking has no trip to go back to. */
 class NoTripError extends Error {}
+/** What an earlier try of an undo put back can't be read just now. */
+class UncheckedError extends Error {}
 export interface TripsView extends TripSnapshot {
   saving: number;
   error?: string | undefined;
@@ -54,6 +56,8 @@ function explain(cause: unknown, restores: boolean, latest: boolean): string {
     return "Couldn't put this booking back because its trip has been deleted. Put the trip back first.";
   if (cause instanceof TripsPrivacyError)
     return "Couldn't save this change because your Trips folder is shared or its sharing couldn't be checked. Look at its sharing in Drive, then try again.";
+  if (cause instanceof UncheckedError)
+    return "Couldn't put everything back yet, because some of your trips can't be read just now. Try again in a moment.";
   if (restores) return "Couldn't put everything back. Check your connection, then try again.";
   if (cause instanceof UnconfirmedWriteError)
     return "We couldn't confirm this change reached your pod. Check your itinerary before trying again.";
@@ -61,7 +65,7 @@ function explain(cause: unknown, restores: boolean, latest: boolean): string {
     return `Couldn't save this change because it was edited somewhere else. ${
       latest
         ? "The latest version is shown now."
-        : "The latest version couldn't be loaded. Check your connection, then reload the page."
+        : "The latest version couldn't be loaded. Reload the page to try again."
     }`;
   return "Couldn't save this change. Your itinerary has been restored.";
 }
@@ -148,7 +152,7 @@ export function createTripsState(
       ) {
         try {
           await reload(next.apply(confirmed));
-          latest = !confirmed.incomplete;
+          latest = !(confirmed.incomplete || confirmed.outdated);
         } catch {
           // Keep the last confirmed view until a reload succeeds.
           latest = false;
@@ -320,7 +324,7 @@ export function createTripsState(
           if (deletion.unsure) {
             await reload();
             // Adding now could make a second copy of what this read missed.
-            if (confirmed.incomplete) throw new Error("Could not check what is back already");
+            if (confirmed.incomplete) throw new UncheckedError();
           }
           const create: Reservation[] = [];
           const link: Reservation[] = [];

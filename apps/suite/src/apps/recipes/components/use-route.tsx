@@ -2,7 +2,7 @@
 "use client";
 import { useSearchParams } from "next/navigation";
 import { type ComponentProps, useCallback, useMemo } from "react";
-import { parseRoute, type RecipesRoute, routeHref } from "../lib/route";
+import { parseRoute, type RecipesRoute, routeHref } from "../lib/address";
 
 export type Go = (change: Partial<RecipesRoute>, options?: { replace?: boolean }) => void;
 /**

@@ -37,10 +37,10 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 import { AppHeading } from "@/shell/app-frame";
+import type { RecipesRoute } from "../lib/address";
 import { progressOf, toggleIngredient } from "../lib/kitchen";
 import { methodSteps } from "../lib/method";
 import { listDays, plannedDays, totalTime } from "../lib/recipes";
-import type { RecipesRoute } from "../lib/route";
 import { useDevice } from "../state/device";
 import { useRecipes } from "../state/recipes-context";
 import { Servings, Stars } from "./bits";

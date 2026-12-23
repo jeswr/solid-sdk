@@ -22,6 +22,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { useDiscardQuestion } from "@/components/discard-question";
 import { formatDays } from "@/lib/dates";
 import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
+import { tripFor } from "../lib/address";
 import { draftOf, kindLabels } from "../lib/booking-form";
 import {
   ImportError,
@@ -30,7 +31,6 @@ import {
   readImportFile,
   readPasted,
 } from "../lib/read-import";
-import { tripFor } from "../lib/route";
 import { clock, localDay, shortDay } from "../lib/when";
 import { useTrips } from "../state/trips-context";
 import { kindIcons } from "./booking-card";

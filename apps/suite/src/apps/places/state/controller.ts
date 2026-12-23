@@ -22,6 +22,8 @@ import { readTimeline } from "../lib/import-worker";
 
 /** What the edit form shows. A star given elsewhere does not stop its changes. */
 const FORM_FIELDS = ["name", "category", "address", "notes", "latitude", "longitude"] as const;
+const holds = (place: { data: PlaceData }, patch: Partial<PlaceData>) =>
+  Object.entries(patch).every(([key, value]) => place.data[key as keyof PlaceData] === value);
 /** The storage could not be asked, which says nothing about the places or who may see them. */
 const unreachable = (error: unknown) =>
   error instanceof StorageError && (error.retryable || error.code === "server");
@@ -165,8 +167,7 @@ export function placesController(
     patch: PlacePatch,
     { form = false }: { form?: boolean } = {},
   ): Promise<boolean> {
-    if (Object.entries(patch).every(([key, value]) => place.data[key as keyof PlaceData] === value))
-      return Promise.resolve(true);
+    if (holds(place, patch)) return Promise.resolve(true);
     const id = ++nextEdit;
     edits.set(id, { url: place.url, patch });
     ++generation;
@@ -176,6 +177,8 @@ export function placesController(
       if (!alive) return;
       const known = confirmed.places.find((item) => item.url === place.url);
       if (!known && !form) throw new Error("Place no longer exists");
+      // Another device, or an attempt whose answer was lost, has saved the same already.
+      if (known && form && holds(known, patch)) return;
       if (known && form && FORM_FIELDS.some((key) => known.data[key] !== place.data[key]))
         throw new PlacesChangedError("Place");
       // A refresh can miss a place that a form is open on; the repository checks its version.

@@ -19,7 +19,7 @@ import {
   Label,
   Textarea,
 } from "@jeswr/suite-ui";
-import { type ReactNode, useEffect, useId, useState } from "react";
+import { type ReactNode, useEffect, useId, useLayoutEffect, useState } from "react";
 import { zoneChoices, zoneLabel } from "@/apps/calendar/state/time-zone";
 import { useDiscardQuestion } from "@/components/discard-question";
 import { formatDays } from "@/lib/dates";
@@ -290,7 +290,8 @@ export function BookingForm({
   const [draft, setDraft] = useState(first);
   const dirty = draft !== first;
   useEffect(() => warnBeforeLeaving(() => dirty), [dirty]);
-  useEffect(() => onDirty?.(dirty), [dirty, onDirty]);
+  // Before the next key press: an effect came too late for a quick Escape, which lost the text.
+  useLayoutEffect(() => onDirty?.(dirty), [dirty, onDirty]);
   const [error, setError] = useState("");
   const list = useId();
   const layout = layouts[draft.kind];

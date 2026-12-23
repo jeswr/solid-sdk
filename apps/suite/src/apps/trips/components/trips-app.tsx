@@ -23,7 +23,7 @@ import { PodSessionProvider, usePodSessionState } from "@/lib/session/pod-sessio
 import { AppFrame, AppHeading, AppSessionGuard } from "@/shell/app-frame";
 import { useConnectionState } from "@/shell/sync/connection-state";
 import { useNeedsConnection } from "@/shell/sync/requires-online";
-import { findTrip, readView, tripHref, tripsIn, viewHref, viewLabels, views } from "../lib/route";
+import { findTrip, readView, tripHref, tripsIn, viewHref, viewLabels, views } from "../lib/address";
 import { localDay } from "../lib/when";
 import { TripsProvider, useTrips } from "../state/trips-context";
 import { BookingEditor, TripEditor } from "./editors";

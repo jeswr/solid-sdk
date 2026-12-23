@@ -175,6 +175,7 @@ test("closing a form asks before it throws work away, and not otherwise", async 
     // Outside the form.
     await page.mouse.click(4, 4);
     await expect(question).toBeVisible();
+    await expect(question.getByRole("button", { name: "Keep editing", exact: true })).toBeFocused();
     await page.keyboard.press("Escape");
     await expect(question).toBeHidden();
     await form.getByRole("button", { name: "Close", exact: true }).click();

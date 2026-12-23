@@ -5,7 +5,7 @@ import { Button, ErrorState, IconButton, LoadingSkeleton, toast } from "@jeswr/s
 import { X } from "lucide-react";
 import { useState } from "react";
 import { formatDays } from "@/lib/dates";
-import { tripFor } from "../lib/route";
+import { tripFor } from "../lib/address";
 import { useTrips } from "../state/trips-context";
 import { ReadNotice } from "./read-notice";
 

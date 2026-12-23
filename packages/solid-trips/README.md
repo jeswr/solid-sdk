@@ -45,7 +45,7 @@ keeps the last verified state. `load()` verifies `reservations/` once whether or
 not it holds a document, so `sharedFolders` follows a folder shared (or made private) after
 opening even while it is empty. `load(last)` keeps a record from `last` that can't be read now,
 unless the server says it is gone, and sets `incomplete` when a failed request may be hiding
-something. `scan()` reads and verifies up to four documents at a time
+something, and `outdated` when a record it kept is shown as it was. `scan()` reads and verifies up to four documents at a time
 inside its 30 s budget, making the same requests as a serial pass (each container is still
 verified once). A document read in time whose check did not finish is returned `"unverified"`
 with `notice.capped` set; a document not read in time is counted in `notice.skipped`.

@@ -418,6 +418,7 @@ export function createTripsStore(ports: StorePorts) {
       documents(base, notice, signal, Infinity, budget.maxPages),
     ]);
     let incomplete = notice.skipped > 0;
+    let outdated = false as boolean;
     /** What is left of `known` when a read fails: all of it, unless the document is gone. */
     const kept = <T>(error: unknown, listed: boolean, known: T[]): T[] => {
       const gone = error instanceof StorageError && error.code === "not-found";
@@ -425,7 +426,9 @@ export function createTripsStore(ports: StorePorts) {
         incomplete = true;
       notice.capped ||= signal.aborted;
       if (gone ? listed : !known.length) notice.skipped++;
-      return gone ? [] : known;
+      if (gone || !known.length) return [];
+      outdated = true;
+      return known;
     };
     // The lists may have failed too, so what was known is asked for by its address.
     const tripsBefore = last?.trips ?? [];
@@ -482,7 +485,13 @@ export function createTripsStore(ports: StorePorts) {
     });
     reservations.push(...booked.flat());
     await refreshed;
-    return { trips, reservations, notice, ...(incomplete && { incomplete }) };
+    return {
+      trips,
+      reservations,
+      notice,
+      ...(incomplete && { incomplete }),
+      ...(outdated && { outdated }),
+    };
   }
   async function saveTrip(trip: Trip): Promise<Trip> {
     if (trip.etag === null) throw new Error("A version is required to edit this trip safely");

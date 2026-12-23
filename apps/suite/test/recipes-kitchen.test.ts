@@ -1,6 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 import type { RecipeData, RecipeRecord } from "@jeswr/solid-recipe";
 import { describe, expect, it, vi } from "vitest";
+import { HOME, parseRoute, type RecipesRoute, routeHref } from "../src/apps/recipes/lib/address";
 import {
   clearProgress,
   clock,
@@ -17,7 +18,6 @@ import {
   toggleIngredient,
 } from "../src/apps/recipes/lib/kitchen";
 import { methodSteps } from "../src/apps/recipes/lib/method";
-import { HOME, parseRoute, type RecipesRoute, routeHref } from "../src/apps/recipes/lib/route";
 import {
   changeList,
   EMPTY_LIST,

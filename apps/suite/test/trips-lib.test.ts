@@ -2,7 +2,6 @@
 import type { Reservation, Trip } from "@jeswr/solid-trips";
 import { tripDays } from "@jeswr/solid-trips";
 import { describe, expect, it } from "vitest";
-import { bookingEntry, tripEntries } from "../src/apps/trips/lib/calendar-entries";
 import {
   findTrip,
   readView,
@@ -10,7 +9,8 @@ import {
   tripHref,
   tripsIn,
   viewHref,
-} from "../src/apps/trips/lib/route";
+} from "../src/apps/trips/lib/address";
+import { bookingEntry, tripEntries } from "../src/apps/trips/lib/calendar-entries";
 import {
   changesClocks,
   clock,

@@ -13,7 +13,7 @@ import {
   Textarea,
 } from "@jeswr/suite-ui";
 import { LocateFixed, MapPinned, Search } from "lucide-react";
-import { useEffect, useId, useMemo, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useState } from "react";
 import { useDiscardQuestion } from "@/components/discard-question";
 import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
 import { currentPosition } from "../lib/locate";
@@ -71,7 +71,8 @@ export function PlaceForm({
   // Every change makes another object.
   const [opened] = useState(fields);
   const dirty = fields !== opened || !!pasted;
-  useEffect(() => {
+  // Before the next key press: an effect comes too late for a quick Escape, which loses the text.
+  useLayoutEffect(() => {
     if (!dirty) return;
     onUnsaved(true);
     const release = warnBeforeLeaving();

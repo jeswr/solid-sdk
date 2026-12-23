@@ -6,6 +6,7 @@ import {
   type VisitData,
 } from "@jeswr/solid-places";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { placeKey, readRoute, routeHref } from "../src/apps/places/lib/address";
 import {
   addDays,
   capital,
@@ -25,7 +26,6 @@ import {
 import { currentPosition } from "../src/apps/places/lib/locate";
 import { addressLookup, lookup } from "../src/apps/places/lib/lookup";
 import { formatPosition, nearestPlaces, parsePosition } from "../src/apps/places/lib/position";
-import { placeKey, readRoute, routeHref } from "../src/apps/places/lib/route";
 import { shiftPeriod, summarise } from "../src/apps/places/lib/stats";
 
 afterEach(() => vi.unstubAllGlobals());

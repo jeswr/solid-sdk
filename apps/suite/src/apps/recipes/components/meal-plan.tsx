@@ -26,8 +26,8 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 import { AppHeading } from "@/shell/app-frame";
+import type { RecipesRoute } from "../lib/address";
 import { dayAndMonth, isoDay, longDay, totalTime, weekDays, weekdayName } from "../lib/recipes";
-import type { RecipesRoute } from "../lib/route";
 import { subjectOf } from "../lib/shopping";
 import { useRecipes } from "../state/recipes-context";
 import { WeekNav } from "./bits";

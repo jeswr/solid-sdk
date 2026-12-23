@@ -364,3 +364,40 @@ it("keeps what is on screen when the pod can't be read again", async () => {
     expect.stringContaining("The latest version couldn't be loaded"),
   );
 });
+
+// The old trip stayed on screen under "The latest version is shown now".
+it("doesn't call a trip the latest when it may no longer be read", async () => {
+  const { other, storage, state, failure, trip } = await setup();
+  await other.saveTrip({ ...((await other.load()).trips[0] as Trip), name: "Porto" });
+  storage.read = async (url) => {
+    throw new StorageError("forbidden", { status: 403, method: "GET", url });
+  };
+  state.edit(trip().id, { notes: "Pack a coat" });
+  await settle();
+  expect(trip().name).toBe("Lisbon");
+  expect(failure).toHaveBeenCalledExactlyOnceWith(
+    expect.stringContaining("The latest version couldn't be loaded"),
+  );
+});
+it("says that an undo waits for trips that can't be read, and finishes it later", async () => {
+  const { pod, storage, state, failure, trip, stored } = await setup();
+  const undo = state.removeTrip(trip().id);
+  await settle();
+  storage.write = async (...args) => {
+    await pod.write(...args);
+    throw lost;
+  };
+  undo();
+  await settle();
+  storage.write = pod.write;
+  storage.list = async (url) => {
+    throw unavailable("GET", url);
+  };
+  undo();
+  await settle();
+  expect(failure).toHaveBeenLastCalledWith(expect.stringContaining("can't be read just now"));
+  storage.list = pod.list;
+  undo();
+  await settle();
+  expect(await stored()).toEqual(whole);
+});

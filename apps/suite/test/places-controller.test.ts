@@ -193,6 +193,18 @@ it("refuses a form's changes when the place changed since it was opened", async 
   expect(await controller.save(newer, { notes: "From the desk" }, { form: true })).toBe(true);
   expect(repo.savePlace).toHaveBeenCalledExactlyOnceWith(starred, { notes: "From the desk" });
 });
+// Saving again after an answer was lost used to be refused as someone else's change.
+it("takes a form's changes as saved when the storage has them already", async () => {
+  const { controller, repo, failed } = setup();
+  await controller.open();
+  const saved = { ...place, etag: '"2"', data: { ...place.data, notes: "From the desk" } };
+  repo.load.mockResolvedValue({ ...initial(), places: [saved] });
+  await controller.refresh();
+  expect(await controller.save(place, { notes: "From the desk" }, { form: true })).toBe(true);
+  expect(repo.savePlace).not.toHaveBeenCalled();
+  expect(failed).not.toHaveBeenCalled();
+  expect(controller.getSnapshot().snapshot.places).toEqual([saved]);
+});
 it("reads the places again when the storage holds another version", async () => {
   const { controller, repo, failed } = setup();
   await controller.open();

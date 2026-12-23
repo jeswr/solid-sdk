@@ -11,7 +11,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@jeswr/suite-ui";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 
 /**
  * Use `close` for Cancel, Escape and a dialog's `onOpenChange(false)`, and render `question`
@@ -23,6 +23,10 @@ export function useDiscardQuestion(
   onClose: () => void,
 ): { close: () => void; question: ReactNode } {
   const [asking, setAsking] = useState(false);
+  // Saved or closed in the meantime: the next form must not open with the question.
+  useEffect(() => {
+    if (!unsaved) setAsking(false);
+  }, [unsaved]);
   return {
     close: () => (unsaved ? setAsking(true) : onClose()),
     question: (

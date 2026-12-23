@@ -4,7 +4,7 @@ import { bookingName, type Trip, tripBookings, tripDays } from "@jeswr/solid-tri
 import { MapPin } from "lucide-react";
 import Link from "next/link";
 import { formatDays } from "@/lib/dates";
-import { tripHref } from "../lib/route";
+import { tripHref } from "../lib/address";
 import { clock, countdown, localDay, shortDay, upcoming } from "../lib/when";
 import { useTrips } from "../state/trips-context";
 import { TripCover } from "./trip-cover";

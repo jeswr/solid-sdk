@@ -8,8 +8,8 @@ import { useState } from "react";
 import { encodeRef } from "@/lib/refs";
 import type { PodSession } from "@/lib/session/pod-session";
 import { AppHeading } from "@/shell/app-frame";
+import type { RecipesRoute } from "../lib/address";
 import { isoDay, shortDay, weekDays } from "../lib/recipes";
-import type { RecipesRoute } from "../lib/route";
 import {
   changeList,
   EMPTY_LIST,

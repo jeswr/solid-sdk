@@ -10,7 +10,7 @@ pod uses.
 
 ## Where things are
 
-- `lib/route.ts`: the address is the state. The view, open recipe, cook mode, servings, week,
+- `lib/address.ts`: the address is the state. The view, open recipe, cook mode, servings, week,
   filters and sort are query parameters, changed through the history API so that moving about
   needs no request and works without a connection.
 - `state/recipe-state.ts`: paints changes at once and saves them one at a time. A failed change
