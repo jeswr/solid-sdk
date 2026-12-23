@@ -53,6 +53,7 @@ import { AddToCalendar } from "@/apps/calendar/components/add-to-calendar";
 import { calendarEntry } from "../lib/calendar";
 import { count, moment } from "../lib/format";
 import { guestPage, invitationEmail } from "../lib/links";
+import { EventDeletionError, explain } from "../state/controller";
 import { useEvents } from "../state/events-context";
 import { useReplies } from "../state/replies";
 import { ownEventFetch } from "../state/transport";
@@ -165,7 +166,8 @@ export function OrganiserDetail({
   const answered = new Set(replies.state.replies.map(({ agent }) => agent));
   const waiting = reachable.filter(({ webId }) => !answered.has(webId));
 
-  /** The form waits for this. What it rejects with is explained there. */
+  /** The form waits for this. What it rejects with is explained there. Resolves to what was
+   * saved, or to nothing when that has already been explained here. */
   async function save(data: EventData, changes: GuestChanges, opened: Invitation) {
     const reread = () => setAttempt((n) => n + 1);
     let saved: Invitation;
@@ -176,14 +178,15 @@ export function OrganiserDetail({
       if (!(error instanceof PublicationError)) throw error;
       // The changes are saved; only sharing them failed, which this page can repeat.
       toast.error(error.message);
-      return;
+      return undefined;
     }
     if (changes.added.length || changes.removed.length) reread();
-    if (!changes.send || saved.publication !== "published") return;
+    if (!changes.send || saved.publication !== "published") return saved;
     // Publishing tells everyone on the list; an edit tells only the people it added.
     void (
       opened.publication === "draft" ? latest(saved, guests) : Promise.resolve(changes.added)
     ).then((people) => sendInvitations(controller, saved, people));
+    return saved;
   }
   /** The stored guest list, which another tab may have changed before this one published. */
   const latest = (saved: Invitation, otherwise: readonly InviteeData[]) =>
@@ -204,18 +207,14 @@ export function OrganiserDetail({
     try {
       const { total } = await readReplies(fetch, event.url);
       if (total !== 0) return setConfirm("delete");
-      guestList = await controller.repository.invitees(event);
+      guestList = await controller.guestsToKeep(event);
     } catch {
       return setConfirm("delete");
     }
-    if (!(await controller.remove(event))) {
-      // Only the answer may have been lost: then it is gone, and can still be put back.
-      await controller.refresh();
-      if (controller.saved(event.url)) {
-        setAttempt((n) => n + 1);
-        return;
-      }
-    }
+    let failure: unknown;
+    const gone = await controller.remove(event, guestList, (error) => {
+      failure = error;
+    });
     // Offered again after a failure, for as long as putting it back hasn't worked.
     const undo = {
       duration: 10_000,
@@ -232,6 +231,18 @@ export function OrganiserDetail({
           }),
       },
     };
+    if (!gone) {
+      // Only the answer may have been lost: then it is gone, and can still be put back.
+      await controller.refresh();
+      if (controller.saved(event.url)) {
+        setAttempt((n) => n + 1);
+        // Its guest list may have gone already, so Undo is offered for what is left too.
+        if (failure instanceof EventDeletionError)
+          toast.error(`${failure.message} Undo keeps it, with all its guests.`, undo);
+        else toast.error(explain(failure));
+        return;
+      }
+    }
     toast.success(`Deleted '${event.name}'`, undo);
     onDeleted();
   }
@@ -249,7 +260,7 @@ export function OrganiserDetail({
       );
     },
     delete: () =>
-      void controller.remove(event).then((done) => {
+      void controller.remove(event, guests).then((done) => {
         if (!done) return;
         toast.success(`Deleted '${event.name}'`);
         onDeleted();

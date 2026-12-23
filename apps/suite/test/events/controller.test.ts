@@ -4,7 +4,9 @@
 // AUTHORED-BY Claude Sonnet 5.5
 
 import {
+  AddressTakenError,
   EVENT_STATUS,
+  type EventData,
   type Invitation,
   InviteesError,
   PublicationError,
@@ -56,6 +58,7 @@ function fixture() {
     addInvitees: vi.fn(),
     removeInvitee: vi.fn(),
     remove: vi.fn(),
+    read: vi.fn().mockRejectedValue(new Error("offline")),
   };
   const failure = vi.fn();
   return { repository, failure, controller: new EventsController(repository, failure) };
@@ -493,8 +496,120 @@ it("explains what went wrong in its own words where it can", () => {
     new InviteesError("add", true, cause),
     new EventDeletionError(cause),
     new EventChangedError(),
+    new AddressTakenError(),
   ])
     expect(explain(error)).toBe(error.message);
   for (const error of [cause, undefined])
     expect(explain(error)).toBe("Couldn't save the event. Check your connection and try again.");
+});
+
+/** A pod that saves what it is sent: a new version each time, and at first without an answer. */
+function forgetful(repository: ReturnType<typeof fixture>["repository"], lost: number) {
+  const pod = { stored: event as Invitation, version: 1 };
+  repository.list.mockImplementation(async () => [pod.stored]);
+  repository.read.mockImplementation(async () => pod.stored);
+  const save = (data: EventData) => {
+    pod.stored = { ...pod.stored, ...data, etag: `"v${++pod.version}"` };
+    if (lost-- > 0) throw new Error("offline");
+    return pod.stored;
+  };
+  repository.update.mockImplementation(async (current: Invitation, data: EventData) => {
+    if (current.etag !== pod.stored.etag) throw Object.assign(new Error("no"), { status: 412 });
+    return save(data);
+  });
+  repository.unshare.mockImplementation(async () => save({ ...pod.stored, publication: "draft" }));
+  repository.reshare.mockImplementation(async (current: Invitation) => current);
+  return pod;
+}
+const nobody = { added: [], removed: [] };
+const at = (minute: number) => new Date(Date.UTC(2026, 11, 1, 12, minute));
+// A save whose answer was lost was taken for somebody else's change by every save after it.
+it("takes an edit for saved when only the answer was lost", async () => {
+  const { repository, controller } = fixture();
+  const pod = forgetful(repository, 1);
+  await controller.refresh();
+  const dinner = { ...event, name: "Dinner", modified: at(1) };
+  expect(await controller.submit(dinner, nobody, event)).toBe(pod.stored);
+  expect(pod.stored.name).toBe("Dinner");
+  expect(repository.update).toHaveBeenCalledOnce();
+  expect(repository.reshare).not.toHaveBeenCalled();
+});
+it("saves again over its own lost save, once it can be read, and over nobody else's", async () => {
+  const { repository, controller } = fixture();
+  const pod = forgetful(repository, 1);
+  await controller.refresh();
+  repository.list.mockRejectedValue(new Error("offline"));
+  const read = vi.fn(async () => pod.stored);
+  repository.read.mockRejectedValue(new Error("offline"));
+  const dinner = { ...event, name: "Dinner", modified: at(1) };
+  await expect(controller.submit(dinner, nobody, event)).rejects.toThrow("offline");
+  repository.read.mockImplementation(read);
+  const lunch = { ...event, name: "Lunch", modified: at(2) };
+  await expect(controller.submit(lunch, nobody, event)).resolves.toMatchObject({ name: "Lunch" });
+  expect(pod.stored.name).toBe("Lunch");
+  // It has been answered since, so the same words are somebody else's now.
+  pod.stored = { ...pod.stored, ...dinner, etag: '"theirs"' };
+  await expect(
+    controller.submit({ ...lunch, modified: at(3) }, nobody, event),
+  ).rejects.toBeInstanceOf(EventChangedError);
+  expect(pod.stored.name).toBe("Dinner");
+});
+it("lets the guests in when the answer to publishing was lost, or closes it again as a draft", async () => {
+  const draft = { ...event, publication: "draft" as const };
+  const published = { ...event, modified: at(1) };
+  const landed = fixture();
+  forgetful(landed.repository, 1).stored = draft;
+  await landed.controller.refresh();
+  await expect(landed.controller.submit(published, nobody, draft)).resolves.toMatchObject({
+    publication: "published",
+    modified: at(1),
+  });
+  expect(landed.repository.reshare).toHaveBeenCalledOnce();
+  const changed = fixture();
+  const pod = forgetful(changed.repository, 1);
+  pod.stored = draft;
+  await changed.controller.refresh();
+  changed.repository.read.mockRejectedValueOnce(new Error("offline"));
+  await expect(changed.controller.submit(published, nobody, draft)).rejects.toThrow("offline");
+  const again = { ...draft, name: "Dinner", modified: at(2) };
+  await changed.controller.submit(again, nobody, draft);
+  expect(changed.repository.unshare).toHaveBeenCalledOnce();
+  expect(pod.stored).toMatchObject({ name: "Dinner", publication: "draft" });
+  expect(changed.repository.reshare).not.toHaveBeenCalled();
+});
+it("doesn't take an event for saved when the failure says what is wrong with it", async () => {
+  const { repository, controller } = fixture();
+  await controller.refresh();
+  const half = new PublicationError(false, new Error("offline"));
+  repository.update.mockRejectedValueOnce(half);
+  repository.read.mockResolvedValue(event);
+  await expect(controller.submit(event, nobody, event)).rejects.toBe(half);
+  expect(repository.read).not.toHaveBeenCalled();
+});
+// Deleting again after a deletion that stopped half way read a guest list that was gone, and Undo
+// then brought the event back without its guests.
+it("remembers the guests that a deletion took before it stopped, until they are back", async () => {
+  const { repository, controller, failure } = fixture();
+  await controller.refresh();
+  const [cleo, tavi, maya] = [guestOf("cleo"), guestOf("tavi"), guestOf("maya")];
+  repository.invitees.mockResolvedValue([cleo, tavi]);
+  expect(await controller.guestsToKeep(event)).toEqual([cleo, tavi]);
+  repository.remove.mockRejectedValue(new Error("offline"));
+  const told = vi.fn();
+  await expect(controller.remove(event, [cleo, tavi], told)).resolves.toBe(false);
+  expect(told).toHaveBeenCalledWith(expect.any(EventDeletionError));
+  expect(failure).not.toHaveBeenCalled();
+  const { webId: _, ...rest } = guestOf("ann");
+  const ann = { ...rest, displayName: "Ann" };
+  repository.invitees.mockResolvedValue([maya, tavi, ann]);
+  await controller.remove(event, [maya, tavi, ann]);
+  expect(await controller.guestsToKeep(event)).toEqual([cleo, tavi, maya, ann]);
+  // Somebody taken off on purpose stays off.
+  repository.removeInvitee.mockResolvedValue([tavi]);
+  await controller.uninvite(event, maya.webId);
+  await controller.submit(event, { added: [], removed: [cleo.webId] }, event);
+  repository.invitees.mockResolvedValue([]);
+  expect(await controller.guestsToKeep(event)).toEqual([tavi, ann]);
+  await controller.restore(event, [tavi, ann]);
+  expect(await controller.guestsToKeep(event)).toEqual([]);
 });

@@ -3,6 +3,7 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
 import {
+  AddressTakenError,
   type createEventsRepository,
   type EventData,
   type Invitation,
@@ -10,6 +11,7 @@ import {
   InviteesError,
   PublicationError,
   RepliesClosedError,
+  sameEvent,
   UnshareError,
 } from "@jeswr/solid-events";
 
@@ -17,7 +19,7 @@ import {
 export class EventDeletionError extends Error {
   constructor(cause: unknown) {
     super(
-      "Couldn't delete the event, or only part of it. Check your connection and delete it again.",
+      "Couldn't delete the event, or only part of it. Check your connection, then delete it again.",
       { cause },
     );
     this.name = "EventDeletionError";
@@ -37,17 +39,29 @@ const isChange = (error: unknown) => {
   const { code, status } = Object(error) as { code?: unknown; status?: unknown };
   return code === "precondition-failed" || status === 412 || status === 404;
 };
+const EXPLAINED = [
+  AddressTakenError,
+  PublicationError,
+  RepliesClosedError,
+  UnshareError,
+  InviteesError,
+  EventDeletionError,
+  EventChangedError,
+];
+const isExplained = (error: unknown): error is Error =>
+  EXPLAINED.some((kind) => error instanceof kind);
 /** What to tell the person about a change that failed. */
 export function explain(error: unknown): string {
-  return error instanceof PublicationError ||
-    error instanceof RepliesClosedError ||
-    error instanceof UnshareError ||
-    error instanceof InviteesError ||
-    error instanceof EventDeletionError ||
-    error instanceof EventChangedError
+  return isExplained(error)
     ? error.message
     : "Couldn't save the event. Check your connection and try again.";
 }
+/** Two guest lists as one, naming nobody twice. */
+const together = (...lists: (readonly InviteeData[] | undefined)[]): InviteeData[] => [
+  ...new Map(
+    lists.flatMap((list) => list ?? []).map((guest) => [guest.webId ?? guest.displayName, guest]),
+  ).values(),
+];
 /** Changes to a guest list that go with an event's details. */
 export interface GuestListChanges {
   added: readonly InviteeData[];
@@ -71,6 +85,10 @@ export class EventsController {
   private edits = new Map<symbol, Invitation>();
   /** Which version each save made here started from, and what it became. */
   private successors = new Map<string, Invitation>();
+  /** What was sent for an event without an answer that it was saved. The pod may hold any of it. */
+  private unanswered = new Map<string, EventData[]>();
+  /** Guest lists from before a deletion that stopped half way: the pod may have lost them. */
+  private kept = new Map<string, readonly InviteeData[]>();
   private listeners = new Set<() => void>();
   private generation = 0;
   private queue: Promise<unknown> = Promise.resolve();
@@ -161,7 +179,7 @@ export class EventsController {
   }
   private start(
     data: EventData,
-    { added, removed }: GuestListChanges,
+    guests: GuestListChanges,
     existing: Invitation | undefined,
     id: string,
     onFailure = this.onFailure,
@@ -176,24 +194,67 @@ export class EventsController {
       token,
       async () => {
         let result: Invitation;
-        let from: string | null = null;
         if (existing) {
-          result = await this.changing(existing, async (current) => {
-            from = current.etag;
-            for (const webId of removed) await this.repository.removeInvitee(current, webId);
-            if (added.length) await this.repository.addInvitees(current, added);
-            return this.repository.update(current, data);
-          });
+          result = await this.revise(existing, data, guests);
         } else {
-          result = await this.repository.create(data, added, id);
+          result = await this.repository.create(data, guests.added, id);
+          this.succeed(null, result);
         }
-        this.succeed(from, result);
         if ("registrationWarning" in result && typeof result.registrationWarning === "string")
           this.onWarning(result.registrationWarning);
         onSaved(result);
       },
       onFailure,
     );
+  }
+  /** Save an edit. One that was saved although its answer got lost is found again here, so that
+   * neither this save nor the next takes it for somebody else's change. */
+  private async revise(
+    existing: Invitation,
+    data: EventData,
+    { added, removed }: GuestListChanges,
+  ): Promise<Invitation> {
+    const { url } = existing;
+    let from: string | null = null;
+    let found = false;
+    const attempt = () =>
+      this.changing(existing, async (current) => {
+        from = current.etag;
+        for (const webId of removed) {
+          await this.repository.removeInvitee(current, webId);
+          this.unkeep(url, webId);
+        }
+        if (added.length) await this.repository.addInvitees(current, added);
+        if (!found) return this.repository.update(current, data);
+        const published = current.publication === "published";
+        // Published by an earlier attempt, and wanted as a draft since.
+        if (published && data.publication === "draft")
+          current = await this.repository.unshare(current);
+        const saved = sameEvent(current, data)
+          ? current
+          : await this.repository.update(current, data);
+        // It was marked published, but the answer was lost before the guests were let in.
+        return published && existing.publication === "draft" && data.publication === "published"
+          ? this.repository.reshare(saved)
+          : saved;
+      });
+    let result: Invitation;
+    try {
+      result = await attempt();
+    } catch (error) {
+      const sent = [...(this.unanswered.get(url) ?? []), data];
+      this.unanswered.set(url, sent);
+      // The others say what was saved and what wasn't.
+      if (isExplained(error) && !(error instanceof EventChangedError)) throw error;
+      const stored = await this.repository.read(url).catch(() => undefined);
+      if (!stored || !sent.some((one) => sameEvent(stored, one))) throw error;
+      this.succeed(this.latest(existing).etag, stored);
+      found = true;
+      result = await attempt();
+    }
+    this.unanswered.delete(url);
+    this.succeed(from, result);
+    return result;
   }
   private succeed(from: string | null, result: Invitation) {
     this.confirmed.set(result.url, result);
@@ -258,32 +319,64 @@ export class EventsController {
     return this.queued(existing, (current) => this.repository.addInvitees(current, guests));
   }
   uninvite(existing: Invitation, webId: string) {
-    return this.queued(existing, (current) => this.repository.removeInvitee(current, webId));
-  }
-  /** Delete a draft or a cancelled event with everything in it. */
-  async remove(existing: Invitation): Promise<boolean> {
-    const done = await this.queued(existing, async (current) => {
-      try {
-        await this.repository.remove(current);
-      } catch (error) {
-        throw error instanceof UnshareError || isChange(error)
-          ? error
-          : new EventDeletionError(error);
-      }
-      this.confirmed.delete(current.url);
-      return true;
+    return this.queued(existing, async (current) => {
+      const list = await this.repository.removeInvitee(current, webId);
+      this.unkeep(existing.url, webId);
+      return list;
     });
+  }
+  /** Somebody taken off on purpose doesn't come back with Undo. */
+  private unkeep(url: string, webId: string) {
+    const guests = this.kept.get(url);
+    if (guests)
+      this.kept.set(
+        url,
+        guests.filter((guest) => guest.webId !== webId),
+      );
+  }
+  /** Everyone to invite again when deleting an event is undone: who is on its list now, and who
+   * was before an earlier deletion that stopped half way. */
+  async guestsToKeep(event: Invitation): Promise<InviteeData[]> {
+    const now = await this.repository.invitees(event);
+    return together(this.kept.get(event.url), now);
+  }
+  /** Delete a draft or a cancelled event with everything in it. `guests`: its guest list, to
+   * remember in case only part of it goes. A failure is reported to `onFailure`. */
+  async remove(
+    existing: Invitation,
+    guests: readonly InviteeData[] = [],
+    onFailure = this.onFailure,
+  ): Promise<boolean> {
+    const done = await this.queued(
+      existing,
+      async (current) => {
+        try {
+          await this.repository.remove(current);
+        } catch (error) {
+          if (error instanceof UnshareError || isChange(error)) throw error;
+          this.kept.set(current.url, together(this.kept.get(current.url), guests));
+          throw new EventDeletionError(error);
+        }
+        this.confirmed.delete(current.url);
+        this.kept.delete(current.url);
+        return true;
+      },
+      onFailure,
+    );
     return done ?? false;
   }
-  /** Put a deleted draft back where it was, with its whole guest list: false when that failed, and
-   * then it can be tried again. */
+  /** Put a draft that was deleted, or only in part, back where it was with its whole guest list:
+   * false when that failed, and then it can be tried again. */
   async restore(
     { url, etag: _etag, ...data }: Invitation,
     invitees: readonly InviteeData[],
   ): Promise<boolean> {
     const id = new URL(".", url).pathname.split("/").at(-2);
     return this.submit(data, { added: invitees, removed: [] }, undefined, id).then(
-      () => true,
+      () => {
+        this.kept.delete(url);
+        return true;
+      },
       () => false,
     );
   }
@@ -291,15 +384,20 @@ export class EventsController {
   private queued<T>(
     existing: Invitation,
     work: (current: Invitation) => Promise<T>,
+    onFailure = this.onFailure,
   ): Promise<T | undefined> {
     const token = Symbol();
     ++this.generation;
     this.edits.set(token, this.confirmed.get(existing.url) ?? existing);
     this.emit();
     let result: T | undefined;
-    this.enqueue(token, async () => {
-      result = await this.changing(existing, work);
-    });
+    this.enqueue(
+      token,
+      async () => {
+        result = await this.changing(existing, work);
+      },
+      onFailure,
+    );
     return this.queue.then(() => result);
   }
   private enqueue(token: symbol, work: () => Promise<void>, onFailure = this.onFailure) {

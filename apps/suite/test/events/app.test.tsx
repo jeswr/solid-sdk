@@ -7,7 +7,7 @@ import {
 } from "@jeswr/solid-events";
 import type { ReactNode } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
-import type { GuestChanges } from "../../src/apps/events/components/event-form";
+import type { EventForm, GuestChanges } from "../../src/apps/events/components/event-form";
 import { EventsApp } from "../../src/apps/events/components/events-app";
 import { eventsHref, readPlace } from "../../src/apps/events/lib/links";
 import { act, h, mount } from "../drive-ui-dom";
@@ -103,7 +103,9 @@ async function form() {
     button.textContent?.includes("New event"),
   );
   await act(async () => create?.click());
-  return (mocks.form as { onSave(data: EventData, guests: GuestChanges): Promise<void> }).onSave;
+  const { onSave } = mocks.form as Parameters<typeof EventForm>[0];
+  return (data: EventData, guests: GuestChanges, isOpen = () => true) =>
+    onSave(data, guests, isOpen);
 }
 const opened = () => {
   const [href] = mocks.push.mock.lastCall as [string];
@@ -118,6 +120,26 @@ it("opens a new event once it is saved, and leaves a failure to the form", async
   await save(event, changes);
   expect(opened().event).toBe(event.url);
   expect(mocks.send).toHaveBeenCalledWith(controller, event, []);
+});
+// Each press made an address of its own, so saving again after a lost answer made a second event.
+it("saves to one address for as long as the form is open, and to another from the next form", async () => {
+  const save = await form();
+  controller.submit.mockRejectedValue(new Error("offline"));
+  for (const data of [event, { ...event, name: "Dinner" }])
+    await expect(save(data, changes)).rejects.toThrow("offline");
+  const [first, second] = controller.submit.mock.calls.map((call) => call[3]);
+  expect(first).toMatch(/^[\da-f-]{36}$/);
+  expect(second).toBe(first);
+  await expect((await form())(event, changes)).rejects.toThrow("offline");
+  expect(controller.submit.mock.lastCall?.[3]).not.toBe(first);
+});
+it("stays where the person went after closing the form while it saved", async () => {
+  const save = await form();
+  controller.submit.mockResolvedValueOnce(event);
+  await expect(save(event, changes, () => false)).resolves.toBe(event);
+  controller.submit.mockRejectedValueOnce(new PublicationError(true, new Error("offline")));
+  await expect(save(event, changes, () => false)).resolves.toBeUndefined();
+  expect(mocks.push).not.toHaveBeenCalled();
 });
 it("opens the draft that a failed publication left, instead of offering to make it twice", async () => {
   const save = await form();

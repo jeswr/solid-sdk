@@ -1,5 +1,8 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Sonnet 5.5
+import { setGrants } from "@jeswr/pod-access/roles";
+import { EVENT_STATUS } from "@jeswr/solid-events";
+import { toast } from "@jeswr/suite-ui";
 import { expect, it, vi } from "vitest";
 import { ensureEventsSample } from "../../src/apps/events/demo/sample";
 import { EventsProvider, useEvents } from "../../src/apps/events/state/events-context";
@@ -48,6 +51,59 @@ it("owns an account controller, refreshes on online/subscription and fences it a
   const before = controller.snapshot();
   await controller.refresh();
   expect(controller.snapshot()).toBe(before);
+});
+// The access that an organiser had given to a draft in another app went without a word.
+it("says so when an edit takes away access that somebody had to a draft", async () => {
+  vi.mocked(ensureEventsSample).mockResolvedValue(undefined);
+  const warn = vi.spyOn(toast, "warning");
+  const session = fixture();
+  const view = await mount(h(EventsProvider, { session, children: h(Probe) }));
+  await vi.waitFor(() => expect(view.host.textContent).toBe("Ready"));
+  const nobody = { added: [], removed: [] };
+  const data = {
+    name: "Supper",
+    startDate: new Date("2099-02-01T18:00:00Z"),
+    organizer: session.webId,
+    eventStatus: EVENT_STATUS.scheduled,
+    visibility: "invitees" as const,
+    guestListVisible: false,
+    publication: "draft" as const,
+    created: new Date(),
+    modified: new Date(),
+  };
+  const { controller } = value;
+  const save = async (...args: Parameters<typeof controller.submit>) => {
+    const saving = controller.submit(...args);
+    await act(() => saving);
+    return saving;
+  };
+  const removed = expect.stringContaining("their access was removed");
+  const draft = await save(data, nobody);
+  const edited = await save({ ...draft, name: "Dinner" }, nobody, draft);
+  expect(warn).not.toHaveBeenCalledWith(removed);
+  const grant = (id: string, role: "manager" | "viewer") => ({
+    agent: { type: "webid" as const, id },
+    role,
+    inherited: false,
+    source: draft.url,
+  });
+  const shared = await setGrants(
+    [draft.url],
+    [grant(session.webId, "manager"), grant("https://cleo.example/me", "viewer")],
+    {
+      fetch: session.fetch,
+      root,
+      webId: session.webId,
+      kind: "resource",
+      ownOnly: true,
+      model: "wac",
+    },
+  );
+  expect(shared.failed).toEqual([]);
+  await save({ ...edited, name: "Lunch" }, nobody, edited);
+  expect(warn).toHaveBeenCalledWith(removed);
+  expect(await controller.repository.isShared(edited)).toBe(false);
+  warn.mockRestore();
 });
 it("reads the invitations again when the reading beside the sample check fails", async () => {
   vi.mocked(ensureEventsSample).mockResolvedValue(undefined);

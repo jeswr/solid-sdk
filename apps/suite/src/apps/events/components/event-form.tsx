@@ -13,6 +13,7 @@ import {
   Label,
   type SharingPerson,
   Textarea,
+  toast,
 } from "@jeswr/suite-ui";
 import { useEffect, useRef, useState } from "react";
 import { useDiscardQuestion } from "@/components/discard-question";
@@ -96,8 +97,14 @@ export function EventForm({
   template?: Partial<Invitation> | undefined;
   /** Who is invited now, or to start with; undefined when an event's guest list is not known. */
   invitees?: readonly InviteeData[] | undefined;
-  /** The form stays open, with everything in it, until this resolves, and explains a rejection. */
-  onSave(data: EventData, guests: GuestChanges): Promise<void>;
+  /** The form stays open, with everything in it, until this resolves, and explains a rejection.
+   * Resolves to what was saved, or to nothing when it has told the person itself. It can be closed
+   * meanwhile, which `isOpen` tells: saving carries on, and a message says how it ended. */
+  onSave(
+    data: EventData,
+    guests: GuestChanges,
+    isOpen: () => boolean,
+  ): Promise<Invitation | undefined>;
 }) {
   const from = existing ?? template;
   const [initial] = useState(() => {
@@ -131,20 +138,48 @@ export function EventForm({
     if (error) failure.current?.focus();
   }, [error]);
   const touch = () => setDirty(true);
+  const busy = useRef(false);
+  const open = useRef(false);
+  useEffect(() => {
+    open.current = true;
+    return () => {
+      open.current = false;
+    };
+  }, []);
+  // While it saves there is nothing to discard: closing it only stops waiting.
   const { close, question } = useDiscardQuestion(
-    dirty,
+    dirty && !saving,
     existing ? "Discard your changes?" : "Discard this event?",
     onClose,
   );
   async function finish({ data, guests }: { data: EventData; guests: GuestChanges }) {
+    if (busy.current) return;
+    busy.current = true;
     setPending(undefined);
     setSaving(draft && data.publication === "published" ? "Publishing…" : "Saving…");
+    const release = warnBeforeLeaving();
     try {
-      await onSave(data, guests);
-      onClose();
+      const saved = await onSave(data, guests, () => open.current);
+      if (open.current) onClose();
+      else if (saved)
+        toast.success(
+          `'${saved.name}' is ${draft && saved.publication === "published" ? "published" : "saved"}`,
+        );
     } catch (reason) {
-      setError(explain(reason));
-      setSaving(undefined);
+      if (open.current) {
+        setError(explain(reason));
+        setSaving(undefined);
+      }
+      // What was typed lives on only here.
+      else
+        toast.error(explain(reason), {
+          description: data.name,
+          duration: 30_000,
+          action: { label: "Try again", onClick: () => void finish({ data, guests }) },
+        });
+    } finally {
+      busy.current = false;
+      release();
     }
   }
   function submit(form: FormData) {
@@ -172,7 +207,7 @@ export function EventForm({
     };
   }
   return (
-    <Dialog open onOpenChange={(open) => !open && !saving && close()}>
+    <Dialog open onOpenChange={(show) => !show && close()}>
       <DialogContent className="ev-dialog ev-form-dialog">
         <DialogHeader>
           <DialogTitle>
@@ -202,7 +237,6 @@ export function EventForm({
         )}
         <form
           hidden={!!pending}
-          inert={!!saving}
           aria-busy={!!saving}
           className="ev-form"
           onChange={touch}
@@ -220,208 +254,210 @@ export function EventForm({
             }
           }}
         >
-          <div>
-            <Label htmlFor="ev-name">Name</Label>
-            <Input
-              id="ev-name"
-              name="name"
-              required
-              maxLength={200}
-              defaultValue={from?.name}
-              placeholder="Board games evening"
-            />
-          </div>
-          <div>
-            <Label htmlFor="ev-description">Description (optional)</Label>
-            <Textarea
-              id="ev-description"
-              name="description"
-              rows={3}
-              maxLength={20000}
-              defaultValue={from?.description}
-              placeholder="What's planned, and what to bring"
-            />
-          </div>
-          <fieldset className="ev-section">
-            <legend>When</legend>
-            <WhenRow
-              label="Starts"
-              name="Start"
-              required
-              value={start}
-              onChange={(next) => {
-                const moved = moveStart(next, end, lastStart.current);
-                lastStart.current = moved.last;
-                setStart(next);
-                setEnd(moved.end);
-              }}
-            />
-            <WhenRow label="Ends" name="End" value={end} onChange={setEnd} />
-          </fieldset>
-          <fieldset className="ev-section">
-            <legend>Where</legend>
-            <div className="ev-form-grid">
-              <div>
-                <Label htmlFor="ev-location">Place</Label>
-                <Input
-                  id="ev-location"
-                  name="location"
-                  maxLength={500}
-                  defaultValue={from?.location}
-                  placeholder="The Blue Door"
-                />
-              </div>
-              <div>
-                <Label htmlFor="ev-address">Address</Label>
-                <Input
-                  id="ev-address"
-                  name="address"
-                  maxLength={1000}
-                  defaultValue={from?.address}
-                  autoComplete="off"
-                />
-              </div>
-            </div>
+          <div className="ev-form" inert={!!saving}>
             <div>
-              <Label htmlFor="ev-online">Online link</Label>
+              <Label htmlFor="ev-name">Name</Label>
               <Input
-                id="ev-online"
-                name="onlineUrl"
-                type="url"
-                defaultValue={from?.onlineUrl}
-                placeholder="https://"
+                id="ev-name"
+                name="name"
+                required
+                maxLength={200}
+                defaultValue={from?.name}
+                placeholder="Board games evening"
               />
             </div>
-          </fieldset>
-          <fieldset className="ev-section">
-            <legend>Who can open it</legend>
-            {existing ? (
-              <p className="ev-muted">
-                {visibility === "link"
-                  ? "Anyone with the link."
-                  : `Only people you invite.${existing.guestListVisible ? " Guests can see who is coming." : ""}`}{" "}
-                To change this, duplicate the event.
-              </p>
-            ) : (
-              <div className="ev-choices">
-                <Label className="ev-choice">
-                  <input
-                    type="radio"
-                    name="visibility"
-                    value="invitees"
-                    checked={visibility === "invitees"}
-                    onChange={() => setVisibility("invitees")}
+            <div>
+              <Label htmlFor="ev-description">Description (optional)</Label>
+              <Textarea
+                id="ev-description"
+                name="description"
+                rows={3}
+                maxLength={20000}
+                defaultValue={from?.description}
+                placeholder="What's planned, and what to bring"
+              />
+            </div>
+            <fieldset className="ev-section">
+              <legend>When</legend>
+              <WhenRow
+                label="Starts"
+                name="Start"
+                required
+                value={start}
+                onChange={(next) => {
+                  const moved = moveStart(next, end, lastStart.current);
+                  lastStart.current = moved.last;
+                  setStart(next);
+                  setEnd(moved.end);
+                }}
+              />
+              <WhenRow label="Ends" name="End" value={end} onChange={setEnd} />
+            </fieldset>
+            <fieldset className="ev-section">
+              <legend>Where</legend>
+              <div className="ev-form-grid">
+                <div>
+                  <Label htmlFor="ev-location">Place</Label>
+                  <Input
+                    id="ev-location"
+                    name="location"
+                    maxLength={500}
+                    defaultValue={from?.location}
+                    placeholder="The Blue Door"
                   />
-                  <span>
-                    <strong>Only people I invite</strong>
-                    <small>
-                      Choose guests by name. Each signs in with their own Solid account to open it
-                      and reply.
-                    </small>
-                  </span>
-                </Label>
-                <Label className="ev-choice">
-                  <input
-                    type="radio"
-                    name="visibility"
-                    value="link"
-                    checked={visibility === "link"}
-                    onChange={() => setVisibility("link")}
+                </div>
+                <div>
+                  <Label htmlFor="ev-address">Address</Label>
+                  <Input
+                    id="ev-address"
+                    name="address"
+                    maxLength={1000}
+                    defaultValue={from?.address}
+                    autoComplete="off"
                   />
-                  <span>
-                    <strong>Anyone with the link</strong>
-                    <small>
-                      Share it by email or in a group chat. Nobody needs an account, and whoever has
-                      the link can open it and reply.
-                    </small>
-                  </span>
-                </Label>
-              </div>
-            )}
-            {unknown && (
-              <p className="ev-muted">
-                Your guest list couldn't be loaded, so you can't change it here just now.
-              </p>
-            )}
-            {visibility === "invitees" && !unknown && (
-              <>
-                <GuestPicker
-                  session={session}
-                  value={people}
-                  onChange={(next) => {
-                    touch();
-                    setPeople(next);
-                  }}
-                />
-                {existing && !draft && (
-                  <p className="ev-muted">
-                    Anyone you remove here loses access when you save. Their replies are kept.
-                  </p>
-                )}
-                {!existing && (
-                  <Label className="ev-check">
-                    <input
-                      type="checkbox"
-                      name="guestListVisible"
-                      defaultChecked={from?.guestListVisible}
-                    />
-                    Guests can see who else is coming
-                  </Label>
-                )}
-                <Label className="ev-check">
-                  <input
-                    type="checkbox"
-                    checked={send}
-                    onChange={(change) => setSend(change.target.checked)}
-                  />
-                  {draft
-                    ? "Send it to their Solid inbox when I publish"
-                    : "Send it to new guests' Solid inbox"}
-                </Label>
-              </>
-            )}
-          </fieldset>
-          <details
-            ref={more}
-            className="ev-more"
-            open={!!(from?.capacity !== undefined || from?.rsvpDeadline || from?.image)}
-          >
-            <summary>More options</summary>
-            <div className="ev-form">
-              <WhenRow label="Reply by" name="Reply" value={deadline} onChange={setDeadline} />
-              <div>
-                <Label htmlFor="ev-capacity">Number of places</Label>
-                <Input
-                  id="ev-capacity"
-                  name="capacity"
-                  type="number"
-                  inputMode="numeric"
-                  min={0}
-                  max={1000000}
-                  step={1}
-                  defaultValue={from?.capacity}
-                />
+                </div>
               </div>
               <div>
-                <Label htmlFor="ev-image">Cover image address</Label>
+                <Label htmlFor="ev-online">Online link</Label>
                 <Input
-                  id="ev-image"
-                  name="image"
+                  id="ev-online"
+                  name="onlineUrl"
                   type="url"
-                  defaultValue={from?.image}
+                  defaultValue={from?.onlineUrl}
                   placeholder="https://"
                 />
               </div>
-            </div>
-          </details>
+            </fieldset>
+            <fieldset className="ev-section">
+              <legend>Who can open it</legend>
+              {existing ? (
+                <p className="ev-muted">
+                  {visibility === "link"
+                    ? "Anyone with the link."
+                    : `Only people you invite.${existing.guestListVisible ? " Guests can see who is coming." : ""}`}{" "}
+                  To change this, duplicate the event.
+                </p>
+              ) : (
+                <div className="ev-choices">
+                  <Label className="ev-choice">
+                    <input
+                      type="radio"
+                      name="visibility"
+                      value="invitees"
+                      checked={visibility === "invitees"}
+                      onChange={() => setVisibility("invitees")}
+                    />
+                    <span>
+                      <strong>Only people I invite</strong>
+                      <small>
+                        Choose guests by name. Each signs in with their own Solid account to open it
+                        and reply.
+                      </small>
+                    </span>
+                  </Label>
+                  <Label className="ev-choice">
+                    <input
+                      type="radio"
+                      name="visibility"
+                      value="link"
+                      checked={visibility === "link"}
+                      onChange={() => setVisibility("link")}
+                    />
+                    <span>
+                      <strong>Anyone with the link</strong>
+                      <small>
+                        Share it by email or in a group chat. Nobody needs an account, and whoever
+                        has the link can open it and reply.
+                      </small>
+                    </span>
+                  </Label>
+                </div>
+              )}
+              {unknown && (
+                <p className="ev-muted">
+                  Your guest list couldn't be loaded, so you can't change it here just now.
+                </p>
+              )}
+              {visibility === "invitees" && !unknown && (
+                <>
+                  <GuestPicker
+                    session={session}
+                    value={people}
+                    onChange={(next) => {
+                      touch();
+                      setPeople(next);
+                    }}
+                  />
+                  {existing && !draft && (
+                    <p className="ev-muted">
+                      Anyone you remove here loses access when you save. Their replies are kept.
+                    </p>
+                  )}
+                  {!existing && (
+                    <Label className="ev-check">
+                      <input
+                        type="checkbox"
+                        name="guestListVisible"
+                        defaultChecked={from?.guestListVisible}
+                      />
+                      Guests can see who else is coming
+                    </Label>
+                  )}
+                  <Label className="ev-check">
+                    <input
+                      type="checkbox"
+                      checked={send}
+                      onChange={(change) => setSend(change.target.checked)}
+                    />
+                    {draft
+                      ? "Send it to their Solid inbox when I publish"
+                      : "Send it to new guests' Solid inbox"}
+                  </Label>
+                </>
+              )}
+            </fieldset>
+            <details
+              ref={more}
+              className="ev-more"
+              open={!!(from?.capacity !== undefined || from?.rsvpDeadline || from?.image)}
+            >
+              <summary>More options</summary>
+              <div className="ev-form">
+                <WhenRow label="Reply by" name="Reply" value={deadline} onChange={setDeadline} />
+                <div>
+                  <Label htmlFor="ev-capacity">Number of places</Label>
+                  <Input
+                    id="ev-capacity"
+                    name="capacity"
+                    type="number"
+                    inputMode="numeric"
+                    min={0}
+                    max={1000000}
+                    step={1}
+                    defaultValue={from?.capacity}
+                  />
+                </div>
+                <div>
+                  <Label htmlFor="ev-image">Cover image address</Label>
+                  <Input
+                    id="ev-image"
+                    name="image"
+                    type="url"
+                    defaultValue={from?.image}
+                    placeholder="https://"
+                  />
+                </div>
+              </div>
+            </details>
+          </div>
           {error && (
             <p ref={failure} role="alert" tabIndex={-1} className="ev-error">
               {error}
             </p>
           )}
           <div className="ev-form-buttons">
-            <Button variant="ghost" disabled={!!saving} onClick={close}>
-              Cancel
+            <Button variant="ghost" onClick={close}>
+              {saving ? "Close" : "Cancel"}
             </Button>
             {draft ? (
               <>
@@ -454,7 +490,7 @@ export function EventForm({
           </div>
         </form>
         <p role="status" className="sr-only">
-          {saving}
+          {saving && `${saving} You can close this: saving carries on.`}
         </p>
         {question}
       </DialogContent>

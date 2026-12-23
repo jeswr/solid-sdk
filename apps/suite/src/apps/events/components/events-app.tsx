@@ -87,9 +87,14 @@ function EventsWorkspace() {
   const router = useRouter();
   const place = readPlace(query);
   const [creating, setCreating] = useState<{
+    /** The new event's own for as long as its form is open, so that saving it again after a lost
+     * answer never makes a second one. */
+    id: string;
     template?: Partial<Invitation>;
     invitees?: readonly InviteeData[];
   }>();
+  const create = (from: Omit<NonNullable<typeof creating>, "id"> = {}) =>
+    setCreating({ ...from, id: crypto.randomUUID() });
   const [offline, setOffline] = useState(false);
   const [now, setNow] = useState(() => new Date());
   useEffect(() => {
@@ -160,7 +165,7 @@ function EventsWorkspace() {
       app="events"
       sidebar={
         <div className="ev-sidebar">
-          <CreateButton label="New event" place="sidebar" onClick={() => setCreating({})} />
+          <CreateButton label="New event" place="sidebar" onClick={() => create()} />
           <Views place={place.view} counts={counts} className="ev-links" />
         </div>
       }
@@ -193,7 +198,7 @@ function EventsWorkspace() {
             back={back(filterOf(event, now), labelOf(filterOf(event, now)))}
             focus={arrived.current}
             onDuplicate={(source, invitees) =>
-              setCreating({ template: duplicateOf(source, now), invitees })
+              create({ template: duplicateOf(source, now), invitees })
             }
             onEditing={setEditing}
             onDeleted={() => router.replace(eventsHref({ view: place.view }))}
@@ -220,7 +225,7 @@ function EventsWorkspace() {
             <div className="ev-list-heading">
               <AppHeading>{VIEWS.find(({ view }) => view === place.view)?.heading}</AppHeading>
               {/* For a window too narrow for the sidebar, or with it closed. */}
-              <Button className="ev-new suite-in-sidebar" onClick={() => setCreating({})}>
+              <Button className="ev-new suite-in-sidebar" onClick={() => create()}>
                 <Plus size={16} aria-hidden="true" />
                 New event
               </Button>
@@ -266,7 +271,7 @@ function EventsWorkspace() {
                       icon={<CalendarDays aria-hidden="true" />}
                       primaryAction={
                         place.view === "upcoming" || place.view === "drafts" ? (
-                          <Button onClick={() => setCreating({})}>New event</Button>
+                          <Button onClick={() => create()}>New event</Button>
                         ) : undefined
                       }
                     />
@@ -278,7 +283,7 @@ function EventsWorkspace() {
         )}
       </div>
       {!open && !creating && (
-        <CreateButton label="New event" place="phone" onClick={() => setCreating({})} />
+        <CreateButton label="New event" place="phone" onClick={() => create()} />
       )}
       {creating && (
         <EventForm
@@ -286,8 +291,8 @@ function EventsWorkspace() {
           onClose={() => setCreating(undefined)}
           template={creating.template}
           invitees={creating.invitees}
-          onSave={async (data, { added, send }) => {
-            const id = crypto.randomUUID();
+          onSave={async (data, { added, send }, isOpen) => {
+            const { id } = creating;
             let saved: Invitation;
             try {
               saved = await controller.submit(data, { added, removed: [] }, undefined, id);
@@ -296,15 +301,17 @@ function EventsWorkspace() {
               // The event is in the pod: only sharing it failed, which its own page can repeat.
               toast.error(error.message);
               await controller.refresh();
-              go({
-                view: error.draftRestored ? "drafts" : "upcoming",
-                event: controller.addressOf(id),
-              });
-              return;
+              if (isOpen())
+                go({
+                  view: error.draftRestored ? "drafts" : "upcoming",
+                  event: controller.addressOf(id),
+                });
+              return undefined;
             }
             const draft = saved.publication === "draft";
-            go({ view: draft ? "drafts" : "upcoming", event: saved.url });
+            if (isOpen()) go({ view: draft ? "drafts" : "upcoming", event: saved.url });
             if (send && !draft) void sendInvitations(controller, saved, added);
+            return saved;
           }}
         />
       )}

@@ -18,6 +18,7 @@ import { EventForm, type GuestChanges } from "../../src/apps/events/components/e
 import { EventHeader } from "../../src/apps/events/components/event-view";
 import { GuestInvitation } from "../../src/apps/events/components/guest-invitation";
 import { RepliesPanel } from "../../src/apps/events/components/replies-panel";
+import { EventDeletionError } from "../../src/apps/events/state/controller";
 import { useReplies } from "../../src/apps/events/state/replies";
 import type { PodSession } from "../../src/lib/session/pod-session";
 import { act, click, deferred, h, mount } from "../drive-ui-dom";
@@ -375,6 +376,7 @@ const organise = (patch: Record<string, unknown> = {}, invitees: InviteeData[] =
         ids.map(() => ({ delivered: true })),
       ),
     },
+    guestsToKeep: vi.fn().mockResolvedValue(invitees),
     settled: vi.fn().mockResolvedValue(undefined),
     save: vi.fn(),
     saved: vi.fn(),
@@ -556,7 +558,11 @@ it("changes no guests in a form that opened without the list, even if it loads m
   expect(view.host.textContent).toContain("Your guest list couldn't be loaded");
   await view.render(form([guest("cleo", "Cleo")]));
   await submitForm(view.host, "Save changes");
-  expect(save).toHaveBeenCalledWith(expect.anything(), { added: [], removed: [], send: true });
+  expect(save).toHaveBeenCalledWith(
+    expect.anything(),
+    { added: [], removed: [], send: true },
+    expect.any(Function),
+  );
 });
 it("says when the guest list couldn't be loaded, won't publish blind, and tries again", async () => {
   const controller = organise({}, [guest("cleo", "Cleo")]);
@@ -598,12 +604,13 @@ it("keeps the form and says why when taking a guest off a draft failed, publishi
     draft,
   );
   const status = () => form.parentElement?.querySelector(':scope > [role="status"]')?.textContent;
-  expect(status()).toBe("Publishing…");
-  expect(form.hasAttribute("inert")).toBe(true);
-  expect(buttonIn(form, "Cancel")?.disabled).toBe(true);
+  expect(status()).toContain("Publishing…");
+  expect(form.querySelector("[inert] #ev-name")).not.toBeNull();
+  for (const button of form.querySelectorAll<HTMLButtonElement>('button[type="submit"]'))
+    expect(button.disabled).toBe(true);
   await act(async () => saving.reject(refused));
   expect(status()).toBe("");
-  expect(form.hasAttribute("inert")).toBe(false);
+  expect(form.querySelector("[inert]")).toBeNull();
   const alert = form.querySelector('[role="alert"]');
   expect(alert?.textContent).toBe(refused.message);
   expect(document.activeElement).toBe(alert);
@@ -621,6 +628,51 @@ it("keeps the form and says why when taking a guest off a draft failed, publishi
     draft,
   ]);
   expect(view.host.querySelector("form.ev-form")).toBeNull();
+});
+// Cancel, the X and Escape did nothing while it saved, so a request that never answered kept the
+// person there for good.
+it("can be closed while it saves, and says afterwards how that ended", async () => {
+  const controller = organise();
+  const saving = deferred<Invitation>();
+  controller.submit.mockReturnValueOnce(saving.promise);
+  const view = await mount(detail());
+  const leaving = () => {
+    const event = new window.Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+  await press(view.host, "Edit");
+  await change(view.host.querySelector("#ev-name"), "Dinner");
+  await submitForm(view.host, "Save changes");
+  await press(view.host, "Close");
+  expect(view.host.querySelector("#ev-name")).toBeNull();
+  expect(view.host.textContent).not.toContain("Discard");
+  // The page must stay until it has been saved.
+  expect(leaving()).toBe(true);
+  await act(async () => saving.reject(new Error("offline")));
+  expect(leaving()).toBe(false);
+  const [message, offer] = notices.error.mock.lastCall as [string, Undo & { description: string }];
+  expect(message).toContain("Couldn't save the event");
+  expect(offer).toMatchObject({ description: "Dinner", action: { label: "Try again" } });
+  await act(async () => offer.action.onClick());
+  expect(controller.submit.mock.calls[1]?.[0]).toMatchObject({ name: "Dinner" });
+  expect(notices.success).toHaveBeenCalledWith("'Dinner' is saved");
+});
+it("doesn't close the next form when an earlier one has finished saving", async () => {
+  const onClose = vi.fn();
+  const saving = deferred<Invitation>();
+  const session = solid({ webId: event.organizer });
+  const template = { name: "Supper", visibility: "link" as const };
+  const view = await mount(
+    h(EventForm, { session, template, onClose, onSave: () => saving.promise }),
+  );
+  await submitForm(view.host, "Publish");
+  await press(view.host, "Close");
+  expect(onClose).toHaveBeenCalledOnce();
+  await view.unmount();
+  await act(async () => saving.resolve(event));
+  expect(onClose).toHaveBeenCalledOnce();
+  expect(notices.success).toHaveBeenCalledWith("'Supper' is published");
 });
 it("saves an edit against the version its form opened with, whatever is read meanwhile", async () => {
   const controller = organise();
@@ -737,6 +789,38 @@ it("deletes a draft at once, and offers Undo until it has worked", async () => {
     [draft, guests],
   ]);
 });
+// Nothing offered to bring back the guests that a deletion had taken before it failed.
+it("offers Undo for an event that was deleted only in part, with the guests it had", async () => {
+  const guests = [guest("cleo", "Cleo")];
+  const failure = new EventDeletionError(new Error("offline"));
+  const remove = vi.fn(async (_event, _guests, onFailure: (error: unknown) => void) => {
+    onFailure(failure);
+    return false;
+  });
+  const restore = vi.fn().mockResolvedValue(true);
+  const controller = organise({ remove, restore }, guests);
+  const draft = { ...event, publication: "draft" as const };
+  controller.saved.mockReturnValue(draft);
+  const onDeleted = vi.fn();
+  const view = await mount(detail(draft, { onDeleted }));
+  await press(view.host, "Delete");
+  await vi.waitFor(() => expect(notices.error).toHaveBeenCalledOnce());
+  expect(remove).toHaveBeenCalledWith(draft, guests, expect.any(Function));
+  const [message, offer] = notices.error.mock.lastCall as [string, Undo];
+  expect(message).toContain("or only part of it");
+  await act(async () => offer.action.onClick());
+  expect(restore).toHaveBeenCalledWith(draft, guests);
+  expect(notices.success).toHaveBeenCalledWith("'Supper' is back");
+  expect(onDeleted).not.toHaveBeenCalled();
+  // A refusal took nothing, so there is nothing to undo.
+  remove.mockImplementationOnce(async (_event, _guests, onFailure) => {
+    onFailure(new Error("changed"));
+    return false;
+  });
+  await press(view.host, "Delete");
+  await vi.waitFor(() => expect(notices.error).toHaveBeenCalledTimes(2));
+  expect(notices.error.mock.lastCall).toHaveLength(1);
+});
 it("offers Undo when only the answer to a deletion was lost", async () => {
   const controller = organise({ remove: vi.fn().mockResolvedValue(false) });
   const onDeleted = vi.fn();
@@ -829,11 +913,11 @@ it("requires confirmation to publish a saved private draft", async () => {
   expect(host.textContent).toContain("Publish this event?");
   const ask = host.querySelector('[aria-labelledby="ev-publish-title"]') as Element;
   await press(ask, "Publish");
-  expect(save).toHaveBeenCalledWith(expect.objectContaining({ publication: "published" }), {
-    added: [],
-    removed: [],
-    send: true,
-  });
+  expect(save).toHaveBeenCalledWith(
+    expect.objectContaining({ publication: "published" }),
+    { added: [], removed: [], send: true },
+    expect.any(Function),
+  );
 });
 it("needs a guest before it publishes to invited people, but not to save a draft", async () => {
   const save = vi.fn();
@@ -852,5 +936,6 @@ it("needs a guest before it publishes to invited people, but not to save a draft
   expect(save).toHaveBeenCalledWith(
     expect.objectContaining({ name: "Supper", publication: "draft", visibility: "invitees" }),
     expect.objectContaining({ added: [] }),
+    expect.any(Function),
   );
 });

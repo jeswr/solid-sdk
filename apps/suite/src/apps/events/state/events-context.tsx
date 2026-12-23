@@ -33,6 +33,10 @@ export function EventsProvider({
           storageRoot: session.storageUrl,
           owner: session.webId,
           demo: session.mode === "demo",
+          onAccessRemoved: () =>
+            toast.warning(
+              "Other people had access to this draft. Drafts are private, so their access was removed.",
+            ),
           onInvalidInvitation: () =>
             toast.error(
               "Some events couldn't be read just now, so they may be missing or out of date.",
