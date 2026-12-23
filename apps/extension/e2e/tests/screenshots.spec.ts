@@ -6,8 +6,9 @@ import {
   addDemoProfiles,
   clickClosingControl,
   grantOrigin,
+  openAccounts,
   openOriginConsent,
-  signInAccountId,
+  signInAddress,
   TEST_WEBID,
   WORK_WEBID,
 } from './helpers';
@@ -59,7 +60,7 @@ test.describe('store listing', () => {
     const popup = await context.newPage();
     await popup.setViewportSize(viewport);
     await popup.goto(`chrome-extension://${extensionId}/popup/popup.html`);
-    await expect(signInAccountId(popup)).toBeInViewport();
+    await expect(signInAddress(popup)).toBeInViewport();
     await expect(popup.getByRole('button', { name: 'Sign in', exact: true })).toBeInViewport();
     await expect(popup.locator('#pin-nudge')).toBeInViewport();
     await capture(popup, '01-sign-in.png');
@@ -68,6 +69,7 @@ test.describe('store listing', () => {
     await addDemoProfiles(context, popup);
     await popup.reload();
     await expect(popup.locator('#signed-in')).toBeVisible();
+    await openAccounts(popup);
     await expect(
       popup.locator('#profile-list').getByText('Signed in', { exact: true }),
     ).toHaveCount(2);

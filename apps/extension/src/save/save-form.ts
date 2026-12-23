@@ -86,7 +86,7 @@ export function mountSaveForm(root: HTMLElement, options: SaveFormOptions): Save
     return element;
   }
   const heading = (text: string) =>
-    h('h2', { id: 'save-title', className: 'save-heading', tabIndex: -1 }, text);
+    h('h2', { id: 'save-heading', className: 'save-heading', tabIndex: -1 }, text);
   const show = (...children: Node[]) => root.replaceChildren(...children);
   const say = (title: string, message: string, ...more: Node[]) =>
     show(heading(title), h('p', { className: 'save-message' }, message), ...more);
@@ -435,7 +435,7 @@ export function mountSaveForm(root: HTMLElement, options: SaveFormOptions): Save
 
     const form = h(
       'form',
-      { id: 'save-form', noValidate: true, 'aria-labelledby': 'save-title' },
+      { id: 'save-form', noValidate: true, 'aria-labelledby': 'save-heading' },
       title,
       h('p', { className: 'save-address', title: draft.url }, readable(draft.url)),
     );

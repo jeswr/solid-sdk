@@ -4,8 +4,9 @@ import { expect, test } from '../fixtures';
 import {
   addDemoProfiles,
   clickClosingControl,
+  openAccounts,
   openOriginConsent,
-  signInAccountId,
+  signInAddress,
 } from './helpers';
 import {
   checkPermissionAccessibility,
@@ -14,7 +15,7 @@ import {
 } from './permission-a11y';
 
 const containers =
-  '.container, .topbar, #pin-nudge, #content, #login-panel, [part="panel"], ' +
+  '.container, .topbar, #pin-nudge, #content, #login-form, .choice, .field-row, ' +
   '.account-card, #profiles, #profile-list li, .profile-identity, .profile-text, .profile-actions, #profiles button, ' +
   '.surface-footer, #open-settings';
 
@@ -30,19 +31,19 @@ for (const surface of ['popup', 'sidepanel']) {
     const page = await context.newPage();
     await page.goto(`chrome-extension://${extensionId}/${surface}/${surface}.html`);
     if (surface === 'popup') await expect(page.locator('#pin-nudge')).toBeVisible();
-    await expect(page.locator('#profiles-empty')).toBeVisible();
-    const panel = page.locator('jeswr-login-panel');
-    const input = signInAccountId(page);
+    // One way to add the first account: no empty account list repeats the sign-in form.
+    await expect(page.locator('#signed-out')).toBeVisible();
+    await expect(page.locator('#profiles')).toBeHidden();
+    const panel = page.locator('#login-form');
+    const input = signInAddress(page);
     const signIn = panel.getByRole('button', { name: 'Sign in', exact: true });
     for (const { width, theme } of permissionViewports) {
       await test.step(`${width}px in ${theme}`, async () => {
         await setPermissionViewport(page, width, theme);
-        await expect(panel.getByText('Account ID', { exact: true })).toBeVisible();
-        await expect(panel.getByText('Your account ID is a URL.', { exact: true })).toBeVisible();
-        await expect(panel.getByText(/\bWebID\b/i)).toHaveCount(0);
+        await expect(panel.getByRole('button', { name: /^solidcommunity\.net/ })).toBeInViewport();
+        await expect(panel.getByText(/\bWebID\b|\bURL\b/i)).toHaveCount(0);
         await expect(input).toBeEditable();
         await expect(input).toBeInViewport();
-        await expect(signIn).toBeDisabled();
         await checkPermissionAccessibility(
           page,
           'body',
@@ -51,8 +52,9 @@ for (const surface of ['popup', 'sidepanel']) {
         );
       });
     }
-    await input.fill('https://example.test/profile#me');
-    await expect(signIn).toBeEnabled();
+    await signIn.click();
+    await expect(panel.getByRole('alert')).toHaveText('Enter your provider or account address.');
+    await expect(input).toBeFocused();
   });
 }
 
@@ -122,6 +124,7 @@ test('the populated profile switcher reflows and passes axe in both themes', asy
   await context.route('**/profile/photo.jpg', (route) => route.abort());
   await popup.reload();
   await expect(popup.locator('#signed-in')).toBeVisible();
+  await openAccounts(popup);
   await expect(avatars).toHaveText(['AW', 'MC']);
   await expect(popup.locator('.profile-avatar img')).toHaveCount(0);
   await checkPopup('two-accounts-initials');

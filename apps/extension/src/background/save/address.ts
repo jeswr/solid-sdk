@@ -51,6 +51,8 @@ export function savableAddress(value: unknown): string | null {
 
 /** Why an address is refused, for the person looking at the page. */
 export function refusalMessage(value: unknown): string {
+  // Chrome hides the addresses of its own pages, the web store and other extensions.
+  if (!value) return 'Chrome keeps this page private from extensions. Only web pages can be saved.';
   let url: URL | undefined;
   try {
     url = new URL(String(value));

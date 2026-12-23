@@ -87,6 +87,8 @@ const account = (pod: SavePod): CalendarAccount => ({
   webId: pod.webId,
   storageUrl: pod.storageUrl,
   fetch: pod.fetch,
+  // A profile on another host is public; this fetch reads it without the token.
+  publicFetch: pod.fetch,
 });
 
 /** The person's calendars, in the order the Suite lists them. */
@@ -328,6 +330,38 @@ async function saveRecipe(
   };
 }
 
+/**
+ * Make the person's first calendar as the Suite does. The Suite's check also asks for the pod's
+ * root to be private before it will create the `calendar/` folder, and most pods let anyone
+ * read their root listing. So the empty folder is made first; the Suite then checks that
+ * folder's own access, and nothing is stored in it unless only the person can see it.
+ */
+async function createFirstCalendar(pod: SavePod): Promise<void> {
+  const storage = await client(pod);
+  const folder = new URL('calendar/', storage.root).href;
+  let created = false;
+  if (storage.protocol === 'solid') {
+    try {
+      await storage.create(storage.root, null, { exactUrl: folder, kind: 'container' });
+      created = true;
+    } catch (error) {
+      // It exists already.
+      if (!(error instanceof StorageError && error.code === 'precondition-failed')) throw error;
+    }
+  }
+  try {
+    await createCalendar(account(pod), FIRST_CALENDAR, PALETTE[0]);
+  } catch (error) {
+    if (created) {
+      // Take back only our own folder, and only while it is still empty.
+      const listing = await storage.list(folder).catch(() => undefined);
+      if (listing?.etag && listing.items.length === 0)
+        await storage.delete(folder, { ifMatch: listing.etag }).catch(() => {});
+    }
+    throw error;
+  }
+}
+
 async function saveEvent(
   pod: SavePod,
   item: Extract<SaveItem, { kind: 'event' }>,
@@ -335,7 +369,7 @@ async function saveEvent(
   const data = calendarEvent(item);
   let calendars = await listCalendars(pod);
   if (!item.calendarUrl && calendars.length === 0) {
-    await createCalendar(account(pod), FIRST_CALENDAR, PALETTE[0]);
+    await createFirstCalendar(pod);
     calendars = await listCalendars(pod);
   }
   const calendar = item.calendarUrl

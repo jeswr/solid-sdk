@@ -35,7 +35,7 @@ launch.addEventListener('click', async () => {
   launch.hidden = true;
   saveRoot.hidden = false;
   await save.load({ tabId: tab.id });
-  (saveRoot.querySelector('#save-title') as HTMLElement | null)?.focus();
+  (saveRoot.querySelector('#save-heading') as HTMLElement | null)?.focus();
 });
 const { cleanup } = mountAccountSurface(resolveAccountSurfaceElements(), {
   onAccount: (webId) => {
