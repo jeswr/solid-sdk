@@ -22,15 +22,14 @@ async function trashNotes(page: Page) {
   ).toBeVisible();
 }
 
-test("PodMeter reports usage with no limit once measured (scenario 14, quota=false)", async ({
+test("the sidebar says how much My Drive uses once measured (scenario 14, quota=false)", async ({
   page,
 }) => {
   await page.goto("/drive");
-  const meter = page.getByRole("region", { name: "Storage", exact: true });
+  const meter = page.locator(".drv-usage");
   // "Calculating…" first; the walk never blocks the listing.
-  await expect(meter.getByRole("status")).toHaveText(/^[\d.,]+ \w+ used \(no limit reported\)$/, {
-    timeout: 30_000,
-  });
+  await expect(meter.locator("p")).toHaveText(/^[\d.,]+ \w+ in My Drive$/, { timeout: 30_000 });
+  await expect(meter.getByRole("link", { name: "See all your storage" })).toBeVisible();
   // No storage reports a quota yet, so there is no meter element with a maximum.
   await expect(meter.getByRole("meter")).toHaveCount(0);
 });
@@ -60,7 +59,7 @@ test("offline, Share and Empty trash are disabled with the reconnect reason (sce
   await context.setOffline(true);
   try {
     await expect(empty).toBeDisabled();
-    await expect(page.getByRole("group", { name: OFFLINE, exact: true })).toBeVisible();
+    await expect(page.getByRole("group", { name: OFFLINE, exact: true }).first()).toBeVisible();
   } finally {
     await context.setOffline(false);
   }

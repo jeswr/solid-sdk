@@ -475,7 +475,7 @@ describe("Keyboard and clipboard (DRV-05/06)", () => {
       [`${ROOT}A.txt`, `${ROOT}Copy%20of%20A.txt`],
       [`${ROOT}B.txt`, `${ROOT}Copy%20of%20B.txt`],
     ]);
-    expect(mocks.toast.success).toHaveBeenCalledWith("Created Copy of A.txt");
+    expect(mocks.toast.success).toHaveBeenCalledWith("Pasted 2 items");
     expect(drive.uploads.enqueue).not.toHaveBeenCalled();
   });
 

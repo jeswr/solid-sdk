@@ -54,7 +54,7 @@ async function root(page: Page) {
 async function openFolder(page: Page, name: string) {
   await row(page, name).focus();
   await page.keyboard.press("Enter");
-  await expect(page.getByRole("heading", { level: 2, name, exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name, exact: true })).toBeVisible();
   await expect(page.getByRole("status", { name: "Loading", exact: true })).toBeHidden();
 }
 
@@ -74,7 +74,7 @@ async function navigate(page: Page, name: string) {
       .getByRole("link", { name, exact: true })
       .click();
   }
-  await expect(page.getByRole("heading", { level: 2, name, exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name, exact: true })).toBeVisible();
 }
 
 async function accessible(page: Page) {
@@ -376,12 +376,12 @@ test("preview arrows change images and Escape restores row focus", async ({ page
 test("direct preview URL renders a page and links back to its folder", async ({ page }) => {
   await page.goto(`/drive/p/${encodeRef(`${DRIVE}Photos/sunset.png`)}`);
   await expect(
-    page.getByRole("heading", { level: 2, name: "sunset.png", exact: true }),
+    page.getByRole("heading", { level: 1, name: "sunset.png", exact: true }),
   ).toBeAttached();
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(page.getByRole("img", { name: "sunset.png", exact: true })).toBeVisible();
   await page.getByRole("link", { name: "Back to folder", exact: true }).click();
-  await expect(page.getByRole("heading", { level: 2, name: "Photos", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "Photos", exact: true })).toBeVisible();
   await expect(row(page, "sunset.png")).toBeVisible();
 });
 
@@ -400,7 +400,7 @@ test("Recent includes notes and the top search box finds Report.pdf", async ({ p
   await signInDemo(page);
   await expect(page.locator("tbody .drv-name")).toHaveText(rootNames);
   await page.goto("/drive/recent");
-  await expect(page.getByRole("heading", { level: 2, name: "Recent", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "Recent", exact: true })).toBeVisible();
   await expect(page).toHaveURL("/drive/recent");
   await expect(row(page, "notes.md")).toBeVisible();
   const search = page.getByRole("searchbox", { name: "Search in Drive", exact: true });
@@ -408,7 +408,7 @@ test("Recent includes notes and the top search box finds Report.pdf", async ({ p
   await search.press("Enter");
   await expect(page).toHaveURL("/drive/search?q=report");
   await expect(
-    page.getByRole("heading", { level: 2, name: 'Results for "report"', exact: true }),
+    page.getByRole("heading", { level: 1, name: 'Results for "report"', exact: true }),
   ).toBeVisible();
   await expect(page.locator("tbody .drv-name")).toHaveText(["Report.pdf"]);
   await expect(row(page, "Report.pdf")).toHaveAttribute("data-url", `${DRIVE}Work/Report.pdf`);

@@ -31,7 +31,6 @@ export function RecentTiles() {
                 <button
                   type="button"
                   className="drv-quick-tile"
-                  aria-label={`Open ${item.name}, changed ${formatModified(item.modified)}`}
                   onClick={() => actions.open(item, recent, ui.setPreview)}
                 >
                   <Thumbnail item={item} place="card" />

@@ -1053,6 +1053,8 @@ export function FileBrowser(props: FileBrowserProps) {
           <li
             className="drv-card"
             data-kind={isTile(item) ? "folder" : "file"}
+            // Files start a new row under the folders.
+            data-first-file={(tiles > 0 && item === visible[tiles]) || undefined}
             data-drive-row={item.url}
             data-selected={selection.selected.includes(item.url) || undefined}
             data-drop={dropTarget === item.url || undefined}
@@ -1636,6 +1638,7 @@ function SelectionBar({
   onBlurCapture: React.FocusEventHandler<HTMLDivElement>;
 }) {
   const actions = useDriveActions();
+  const phone = useMedia(PHONE);
   const entries = useItemMenu(actions, selected, visible).filter(
     (entry) => entry === "separator" || entry.id !== "open",
   );
@@ -1643,7 +1646,11 @@ function SelectionBar({
     (entry): entry is MenuItemEntry =>
       entry !== "separator" &&
       !("submenu" in entry) &&
-      ["share", "download", "move", "star", "trash"].includes(entry.id),
+      // A phone has room for three; the menu beside them has the rest.
+      (phone
+        ? ["share", "move", "trash"]
+        : ["share", "download", "move", "star", "trash"]
+      ).includes(entry.id),
   );
   return (
     <div

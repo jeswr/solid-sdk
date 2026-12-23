@@ -179,6 +179,7 @@
   padding-inline: var(--space-1) var(--space-2);
 }
 .drv-selection-count {
+  white-space: nowrap;
   font-size: var(--text-sm);
   font-weight: 600;
 }
@@ -513,6 +514,7 @@ tr:focus .drv-star {
 .drv-thumb-table {
   display: grid;
   grid-template-columns: repeat(var(--drv-columns), minmax(0, 1fr));
+  grid-auto-rows: max-content;
   align-content: start;
   padding: 0;
 }
@@ -561,7 +563,7 @@ tr:focus .drv-star {
   top: 50%;
   transform: translateY(-50%);
 }
-.drv-card[data-kind="folder"] + .drv-card[data-kind="file"] {
+.drv-card[data-first-file] {
   grid-column-start: 1;
 }
 .drv-card-name {
@@ -843,6 +845,10 @@ tr:focus .drv-star {
   gap: var(--space-2);
   margin: 0;
 }
+/* The app frame puts its own heading and close button above this pane; the preview does not. */
+.drv-details:not(.drv-preview-details .drv-details) > .drv-details-head > button {
+  display: none;
+}
 .drv-access-people {
   display: grid;
   gap: var(--space-2);
@@ -928,15 +934,17 @@ tr:focus .drv-star {
   align-items: center;
   gap: var(--space-1);
 }
-/* Keep the conversion label visible on phones, with actions on their own row. */
+/* Keep the conversion label visible on phones: actions take their own row only if they must. */
 @media (max-width: 479px) {
   .drv-preview-header {
     flex-wrap: wrap;
     padding-block: var(--space-2);
   }
+  .drv-preview-title {
+    flex-basis: 96px;
+  }
   .drv-preview-actions {
-    flex-basis: 100%;
-    justify-content: flex-end;
+    margin-left: auto;
   }
 }
 .drv-preview-content {
@@ -961,6 +969,12 @@ tr:focus .drv-star {
   padding: var(--space-4);
   background: var(--surface-2);
   overflow: auto;
+}
+/* Room for the arrows beside anything with text or controls of its own. */
+@media (min-width: 768px) {
+  .drv-preview-body:has(> .drv-preview-nav):not(:has(.drv-stage)) {
+    padding-inline: 60px;
+  }
 }
 .drv-preview-nav {
   position: absolute;
@@ -1059,7 +1073,7 @@ tr:focus .drv-star {
   aspect-ratio: 1;
   border-radius: var(--radius-lg);
 }
-.drv-preview-sheet {
+.drv-preview-scroll.drv-preview-sheet {
   justify-self: center;
   width: min(760px, 100%);
 }
@@ -1096,6 +1110,9 @@ tr:focus .drv-star {
   font-size: var(--text-md);
   line-height: 1.6;
   white-space: normal;
+}
+.drv-markdown :is(th, td) {
+  overflow-wrap: break-word;
 }
 .drv-markdown h1,
 .drv-markdown h2,
@@ -1461,8 +1478,14 @@ tr:focus .drv-star {
   .drv-name-meta {
     display: block;
   }
-  .drv-star {
+  .drv-star:not([data-on]) {
     display: none;
+  }
+  .drv-selectionbar {
+    flex-wrap: nowrap;
+  }
+  .drv-selectionbar .drv-toolbar-end {
+    gap: 0;
   }
   .drv-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1480,8 +1503,12 @@ tr:focus .drv-star {
     bottom: calc(64px + var(--space-4) + 64px);
   }
   .drv-preview-dialog {
+    inset: 0;
+    translate: none;
+    transform: none;
     width: 100vw;
     height: 100dvh;
+    max-height: none;
     border: 0;
     border-radius: 0;
   }
@@ -1498,6 +1525,14 @@ tr:focus .drv-star {
   }
   .drv-preview-content {
     position: relative;
+  }
+  .drv-preview-nav {
+    top: auto;
+    bottom: var(--space-3);
+    transform: none;
+  }
+  .drv-preview-body:has(> .drv-preview-nav) .drv-preview-scroll {
+    padding-bottom: 72px;
   }
   /* A swipe goes to the next file, so the arrows need not cover the picture. */
   .drv-preview-body:has(.drv-stage) .drv-preview-nav {
@@ -1542,4 +1577,10 @@ tr:focus .drv-star {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
+}
+/* Keys mean nothing to a finger. */
+@media (pointer: coarse) {
+  .drv-menu [data-slot$="menu-shortcut"] {
+    display: none;
+  }
 }

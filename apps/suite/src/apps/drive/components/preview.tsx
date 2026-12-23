@@ -503,7 +503,7 @@ function ZipContents({ entries, total }: { entries: readonly ZipEntry[]; total: 
       <ul className="drv-zip" aria-label="Files in this ZIP">
         {entries.map(({ path, size }) => {
           const name = path.split("/").pop() ?? path;
-          const folder = path.slice(0, path.length - name.length - 1);
+          const folder = path.slice(0, Math.max(0, path.length - name.length - 1));
           return (
             <li key={path}>
               <ItemIcon item={{ kind: "file", name }} size={24} />

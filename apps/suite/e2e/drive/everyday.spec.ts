@@ -1,0 +1,195 @@
+// AUTHORED-BY Claude Opus 5.6
+// Drive as a person uses it, on the demo's story: pictures of files, previews, everyday file
+// work, documents from the other apps, and the same on a phone.
+import AxeBuilder from "@axe-core/playwright";
+import { expect, type Locator, type Page, test } from "@playwright/test";
+import { seedDemoSession } from "../demo-session";
+
+test.beforeEach(({ page }) => seedDemoSession(page, { story: true }));
+
+const phone = (page: Page) => (page.viewportSize()?.width ?? 0) < 768;
+const row = (page: Page, name: string): Locator =>
+  page.locator("tr[data-url]").filter({ has: page.getByText(name, { exact: true }) });
+const myDrive = (page: Page) =>
+  page.locator(".drv-sidebar").getByRole("link", { name: "My Drive", exact: true });
+const listing = (page: Page) => page.locator("[data-drive-listing]");
+
+async function openFolder(page: Page, name: string) {
+  await page.goto("/drive/my");
+  if (phone(page)) await row(page, name).click();
+  else await row(page, name).dblclick();
+  await expect(page.getByRole("heading", { name, exact: true })).toBeVisible();
+  await expect(page.locator("[data-url]").first()).toBeVisible();
+}
+async function openFile(page: Page, name: string) {
+  if (phone(page)) await row(page, name).click();
+  else await row(page, name).dblclick();
+  await expect(page.getByRole("dialog", { name })).toBeVisible();
+}
+
+test("the first page offers recent files, and the grid shows what is in them", async ({ page }) => {
+  await page.goto("/drive/my");
+  await expect(
+    page.getByRole("region", { name: "Recently changed" }).getByRole("button").first(),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Grid view" }).click();
+  const cat = page.locator(".drv-card").filter({ hasText: "Cat on the bed.jpg" });
+  await cat.scrollIntoViewIfNeeded();
+  await expect(cat.locator("img")).toBeVisible();
+  // Folders are tiles of their own above the files.
+  const folder = await page.locator('.drv-card[data-kind="folder"]').last().boundingBox();
+  const file = await page.locator('.drv-card[data-kind="file"]').first().boundingBox();
+  expect(file?.y).toBeGreaterThanOrEqual((folder?.y ?? 0) + (folder?.height ?? 0));
+  const results = await new AxeBuilder({ page }).analyze();
+  expect(
+    results.violations.filter((item) => item.impact === "serious" || item.impact === "critical"),
+  ).toEqual([]);
+});
+
+test("previews zoom pictures, format Markdown and list a ZIP", async ({ page }) => {
+  await openFolder(page, "Harbour Map");
+  await openFile(page, "Map sketch.svg");
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByText("100%")).toBeVisible();
+  await page.keyboard.press("+");
+  await expect(dialog.getByText("100%")).toHaveCount(0);
+  await page.keyboard.press("0");
+  await expect(dialog.getByText("100%")).toBeVisible();
+  // The next file, by key.
+  await page.keyboard.press("ArrowRight");
+  await expect(dialog.locator(".drv-preview-title")).toHaveText("Places on the map.csv");
+  await expect(dialog.getByRole("columnheader", { name: "Step free" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await openFile(page, "Interview notes.md");
+  await expect(dialog.getByRole("heading", { name: "What they said" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await openFolder(page, "Little Lantern");
+  await openFile(page, "Poster print files.zip");
+  await expect(dialog.getByText("Read me.txt")).toBeVisible();
+});
+
+test("a phone's preview fills the screen", async ({ page }) => {
+  test.skip(!phone(page), "The full-screen preview is the phone layout.");
+  await openFolder(page, "Harbour Map");
+  await openFile(page, "Map sketch.svg");
+  const size = page.viewportSize();
+  await expect
+    .poll(async () => page.getByRole("dialog").boundingBox())
+    .toEqual({ x: 0, y: 0, width: size?.width, height: size?.height });
+});
+
+test("a box selects files, and they paste into another folder", async ({ page }) => {
+  test.skip(phone(page), "Drawing a box and right-clicking need a mouse.");
+  await openFolder(page, "Receipts");
+  const area = await listing(page).boundingBox();
+  const first = await page.locator("tr[data-url]").nth(0).boundingBox();
+  if (!area || !first) throw new Error("No listing");
+  const count = await page.locator("tr[data-url]").count();
+  const below = area.y + area.height - 6;
+  await page.mouse.move(area.x + 200, below);
+  await page.mouse.down();
+  await page.mouse.move(area.x + 100, first.y + first.height * 1.5, { steps: 5 });
+  await page.mouse.up();
+  await expect(page.getByText(`${count - 1} selected`)).toBeVisible();
+  // A press on empty space lets go of them.
+  await page.mouse.click(area.x + 200, below);
+  await expect(page.getByText(/\d selected/)).toHaveCount(0);
+
+  await row(page, "Receipts.csv").click();
+  await page.keyboard.press("ControlOrMeta+c");
+  await expect(page.getByText("Copied Receipts.csv")).toBeVisible();
+  await myDrive(page).click();
+  await row(page, "Home").dblclick();
+  await expect(page.getByRole("heading", { name: "Home", exact: true })).toBeVisible();
+  // The right-hand edge is clear of the messages at the bottom of the page.
+  const home = await listing(page).boundingBox();
+  await page.mouse.click(
+    (home?.x ?? 0) + (home?.width ?? 0) - 30,
+    (home?.y ?? 0) + (home?.height ?? 0) - 6,
+    {
+      button: "right",
+    },
+  );
+  await page.getByRole("menuitem", { name: "Paste" }).click();
+  // Elsewhere a copy keeps its name.
+  await expect(row(page, "Receipts.csv")).toBeVisible();
+});
+
+test("a rename can be undone, and a taken name is kept beside the other", async ({ page }) => {
+  test.skip(phone(page), "Dragging needs a mouse.");
+  await page.goto("/drive/my");
+  await row(page, "notes.md").click();
+  await page.keyboard.press("F2");
+  await page.getByRole("textbox", { name: "Name" }).fill("ideas.md");
+  await page.keyboard.press("Enter");
+  await expect(row(page, "ideas.md")).toBeVisible();
+  await page.getByRole("button", { name: "Undo" }).click();
+  await expect(row(page, "notes.md")).toBeVisible();
+  await expect(row(page, "ideas.md")).toHaveCount(0);
+
+  // The same name again in another folder.
+  await row(page, "notes.md").click();
+  await page.keyboard.press("ControlOrMeta+c");
+  await row(page, "Home").dblclick();
+  await expect(page.getByRole("heading", { name: "Home", exact: true })).toBeVisible();
+  await listing(page).focus();
+  await page.keyboard.press("ControlOrMeta+v");
+  await expect(row(page, "notes.md")).toBeVisible();
+  await row(page, "notes.md").dragTo(myDrive(page));
+  await expect(page.getByText("My Drive already has notes.md")).toBeVisible();
+  await page.getByRole("button", { name: "Keep both" }).click();
+  await myDrive(page).click();
+  await expect(row(page, "notes (1).md")).toBeVisible();
+  await expect(row(page, "notes.md")).toBeVisible();
+});
+
+test("column headings sort, and details name who has access", async ({ page }) => {
+  test.skip(phone(page), "A phone's list has no column headings.");
+  await openFolder(page, "Harbour Map");
+  await page.getByRole("button", { name: "Size", exact: true }).click();
+  await expect(page.getByRole("columnheader", { name: "Size" })).toHaveAttribute(
+    "aria-sort",
+    "descending",
+  );
+  await page.goto("/drive/my");
+  await row(page, "Harbour Map").click();
+  await page.keyboard.press("d");
+  const people = page.getByRole("list", { name: "People with access" });
+  await expect(people.getByText("Bob Meadow")).toBeVisible();
+  await expect(page.getByText(/\d+ files, 1 folder/)).toBeVisible();
+});
+
+test("documents from other apps are listed by title, and the whole pod can be browsed", async ({
+  page,
+}) => {
+  await page.goto("/drive/documents");
+  const brief = row(page, "Harbour Map brief");
+  await expect(brief).toBeVisible();
+  await page.getByRole("button", { name: "Sheets", exact: true }).click();
+  await expect(brief).toHaveCount(0);
+  await expect(row(page, "Lisbon costs")).toBeVisible();
+  await page.goto("/drive/search?q=harbour");
+  await expect(row(page, "Harbour Map brief")).toBeVisible();
+  await expect(
+    page.getByRole("link", { name: "Search inside files and other apps" }),
+  ).toBeVisible();
+});
+
+test("a finger selects from the menu, then by tapping", async ({ browser, page: _page }, info) => {
+  const context = await browser.newContext({
+    ...info.project.use,
+    hasTouch: true,
+    isMobile: true,
+    viewport: { width: 390, height: 844 },
+  });
+  const page = await context.newPage();
+  await seedDemoSession(page, { story: true });
+  await openFolder(page, "Harbour Map");
+  await page.getByRole("button", { name: "More actions for Interview notes.md" }).tap();
+  await page.getByRole("menuitem", { name: "Select", exact: true }).tap();
+  await row(page, "Map sketch.svg").tap();
+  await expect(page.getByText("2 selected")).toBeVisible();
+  await row(page, "Interview notes.md").tap();
+  await expect(page.getByText("1 selected")).toBeVisible();
+  await context.close();
+});

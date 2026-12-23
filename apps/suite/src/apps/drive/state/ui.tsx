@@ -932,7 +932,7 @@ export function useDriveActions() {
   );
 
   const makeCopy = useCallback(
-    async (item: DriveItem, folder?: string) => {
+    async (item: DriveItem, folder?: string, { quiet = false } = {}) => {
       if (isWorkbookLike(item) || !isOwnStorage(item.url, session.storageUrl)) return;
       // A folder is copied file by file, which can take a while.
       const pending = item.kind === "folder" ? toast.loading(`Copying ${item.name}…`) : undefined;
@@ -940,7 +940,7 @@ export function useDriveActions() {
         const url = await refreshAfter(client, invalidate, [item.url], (tracked) =>
           folder ? copyItem(tracked, item, folder) : copyItem(tracked, item),
         );
-        toast.success(`Created ${nameOf(url)}`);
+        if (!quiet) toast.success(`Created ${nameOf(url)}`);
         return url;
       } catch (error) {
         reportFailure(error, "Couldn't make a copy", client, invalidate);
@@ -967,9 +967,11 @@ export function useDriveActions() {
       );
       const created: string[] = [];
       for (const item of copyable) {
-        const url = await makeCopy(item, folder);
+        const url = await makeCopy(item, folder, { quiet: copyable.length > 1 });
         if (url) created.push(url);
       }
+      if (copyable.length > 1 && created.length > 0)
+        toast.success(created.length === 1 ? "Pasted 1 item" : `Pasted ${created.length} items`);
       const skipped = items.length - copyable.length;
       if (skipped > 0)
         toast(skipped === 1 ? "1 item wasn't pasted" : `${skipped} items weren't pasted`, {
