@@ -129,7 +129,7 @@ async function readDocuments(
   onProgress: ReadPodOptions["onProgress"],
 ): Promise<{ documents: PodDocument[]; limited: boolean }> {
   const documents: PodDocument[] = [];
-  const queues: Job[][] = [];
+  const queues: Job[][] = [...FIRST, "the rest"].map(() => []);
   const perFolder = new Map<number, number>();
   const seen = new Set([storage.root]);
   let requests = 0;
@@ -143,16 +143,12 @@ async function readDocuments(
     requests++;
     return true;
   };
-  const add = (job: Job) => {
-    queues[job.rank] ??= [];
-    queues[job.rank]?.push(job);
-  };
   const open = (entry: Entry, parent: Job) => {
     if (!storage.isWithinStorage(entry.url) || seen.has(entry.url)) return;
     seen.add(entry.url);
     const path = entry.url.slice(storage.root.length);
-    const [folder = "", ...inside] = path.split("/");
-    if (SKIPPED.has(folder) && inside.length) return;
+    const folder = path.split("/", 1).join();
+    if (SKIPPED.has(folder) && path !== folder) return;
     if (SKIPPED_PATHS.test(path) || inInbox(entry.url, inboxes)) return;
     const kind = entry.kind === "container" ? "container" : readable(entry);
     if (!kind) return;
@@ -171,7 +167,7 @@ async function readDocuments(
     }
     perFolder.set(rank, count);
     progress.found++;
-    add({
+    (queues[rank] as Job[]).push({
       url: entry.url,
       kind,
       depth: parent.depth + 1,
@@ -201,7 +197,7 @@ async function readDocuments(
     let active = 0;
     const take = () => {
       if (signal.aborted) return undefined;
-      const queue = queues.find((jobs) => jobs?.length);
+      const queue = queues.find((jobs) => jobs.length);
       return queue && spend() ? queue.shift() : undefined;
     };
     const next = () => {

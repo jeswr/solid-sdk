@@ -59,7 +59,7 @@ const tableText = (body: string) => {
     return body;
   }
 };
-export const workbook: ItemReader = ({ url, dataset, modified }, source) => {
+export const workbook: ItemReader = ({ url, dataset }, source) => {
   const container = new URL("./", url).href;
   const book = readWorkbookDataset(container, dataset);
   const text = book.sheets.map(({ number, name }) => {
@@ -76,7 +76,7 @@ export const workbook: ItemReader = ({ url, dataset, modified }, source) => {
       href: `/sheets/s/${encodeRef(container)}`,
       title: book.title,
       text: text.join("\n"),
-      modified: isoOf(new Date(book.modified)) ?? modified,
+      modified: isoOf(book.modified),
     }),
   ];
 };
@@ -145,8 +145,8 @@ export const recipe: ItemReader = async ({ url, dataset, modified }) => {
       title: recipe.name,
       text: [
         recipe.description,
-        recipe.ingredients?.length ? `Ingredients: ${recipe.ingredients.join(", ")}` : undefined,
-        ...(recipe.instructions ?? []),
+        recipe.ingredients.length ? `Ingredients: ${recipe.ingredients.join(", ")}` : undefined,
+        ...recipe.instructions,
       ]
         .filter(Boolean)
         .join("\n"),

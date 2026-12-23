@@ -115,7 +115,7 @@ export async function chats(source: PodSource): Promise<PodItem[]> {
         ? readMessages(memberDocument(dataset, url, member.owner).dataset)
         : readMessages(dataset, { solidOs: layout.solidOs === true });
       for (const message of messages) {
-        if (message.tombstone || message.deletedAt || message.replacedBy) continue;
+        if (message.tombstone || message.deletedAt) continue;
         const author = member?.owner ?? message.author;
         found.push(
           item({

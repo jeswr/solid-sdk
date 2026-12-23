@@ -63,7 +63,7 @@ export function item(fields: Loose<PodItem> & Pick<PodItem, "url" | "kind" | "ap
   return {
     ...result,
     title: (fields.title ?? "").trim().slice(0, 300) || "Untitled",
-    ...(result.text ? { text: plain(result.text).slice(0, MAX_TEXT) } : {}),
+    ...(result.text ? { text: plain(result.text).trim().slice(0, MAX_TEXT) } : {}),
   };
 }
 
@@ -105,8 +105,8 @@ export class PodSource {
   }
 
   /** The document that describes something, when it was read. */
-  dataset(iri: string | undefined): DatasetCore | undefined {
-    return iri === undefined ? undefined : this.#documents.get(documentOf(iri))?.dataset;
+  dataset(iri: string): DatasetCore | undefined {
+    return this.#documents.get(documentOf(iri))?.dataset;
   }
   /** Work that many items ask for again, such as the title of the calendar they are in. */
   once<T>(kind: string, key: string, work: () => T): T {
@@ -127,6 +127,5 @@ export class PodSource {
   }
 }
 
-/** Drive shows any file or folder of the pod. */
-export const driveHref = (url: string) =>
-  `/drive/${url.endsWith("/") ? "f" : "p"}/${encodeRef(documentOf(url))}`;
+/** Drive shows any file of the pod. */
+export const driveHref = (url: string) => `/drive/p/${encodeRef(documentOf(url))}`;
