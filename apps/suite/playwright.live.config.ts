@@ -1,0 +1,33 @@
+// AUTHORED-BY Claude Opus 5.6
+// The suite's production build against a real Solid server, over HTTPS (e2e/live/stack.mjs):
+//   pnpm build:live && pnpm test:live
+// SUITE_LIVE_REUSE=1 uses a stack already running (node e2e/live/stack.mjs), to iterate on a test.
+import { defineConfig } from "@playwright/test";
+import base from "./playwright.config";
+import { BROWSER_ARGS, LIVE_PORT, SUITE_ORIGIN } from "./e2e/live/origins";
+
+export default defineConfig({
+  ...base,
+  testDir: "./e2e/live",
+  testIgnore: [],
+  outputDir: "../../artifacts/playwright/live",
+  // Each worker is a different person with their own pod, so files never share data.
+  workers: 3,
+  timeout: 90_000,
+  expect: { ...base.expect, timeout: 20_000 },
+  projects: [{ name: "desktop", use: { viewport: { width: 1280, height: 900 } } }],
+  use: {
+    ...base.use,
+    baseURL: SUITE_ORIGIN,
+    ignoreHTTPSErrors: true,
+    launchOptions: { ...base.use?.launchOptions, args: BROWSER_ARGS },
+  },
+  webServer: {
+    command: "node e2e/live/stack.mjs",
+    url: `https://127.0.0.1:${LIVE_PORT}/ready`,
+    ignoreHTTPSErrors: true,
+    reuseExistingServer: process.env.SUITE_LIVE_REUSE === "1",
+    timeout: 120_000,
+    gracefulShutdown: { signal: "SIGTERM", timeout: 10_000 },
+  },
+});

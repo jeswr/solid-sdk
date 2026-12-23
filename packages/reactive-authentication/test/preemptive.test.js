@@ -178,3 +178,28 @@ test("a logout during the pre-emptive upgrade ends the request instead of sendin
   await assert.rejects(client.fetch(`${pod}a`), SessionSupersededError);
   assert.deepEqual(sent, []);
 });
+
+test("a rejected early token is renewed through the server's challenge, and later requests stay early", async () => {
+  let token = "stale";
+  const { client, sent } = setup(
+    ({ auth }) => (auth && token === "fresh" ? new Response("mine") : challenged()),
+    {
+      provider: {
+        invalidate: async () => {
+          token = "fresh";
+        },
+      },
+    },
+  );
+  assert.equal(await (await client.fetch(`${pod}x`)).text(), "mine");
+  assert.deepEqual(
+    sent.splice(0).map(({ auth }) => auth),
+    // Early and rejected, then the challenge, then rejected again and renewed.
+    [true, false, true, true],
+  );
+  await client.fetch(`${pod}y`);
+  assert.deepEqual(
+    sent.map(({ auth }) => auth),
+    [true],
+  );
+});

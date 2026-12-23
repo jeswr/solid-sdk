@@ -2,8 +2,7 @@
 // The live harness: the suite's PRODUCTION build and a Community Solid Server, each on its own
 // HTTPS hostname behind one TLS terminator, as they would be deployed. Nothing is stubbed: the
 // server dereferences the suite's Client Identifier Document and the browser runs real OIDC,
-// DPoP, WAC and notification sockets. Run it by hand to click through the suite:
-//   node e2e/live/build.mjs && node e2e/live/stack.mjs
+// DPoP, WAC and notification sockets. playwright.live.config.ts runs the journeys against it.
 import { execFileSync, spawn } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { request as httpRequest } from "node:http";
@@ -12,7 +11,7 @@ import { createServer as createNetServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { LIVE_PORT, POD_ORIGIN, PUBLIC_ENV, SUITE_ORIGIN } from "./origins.mjs";
+import { LIVE_PORT, POD_ORIGIN, PUBLIC_ENV, SUITE_ORIGIN } from "./origins.ts";
 
 const app = fileURLToPath(new URL("../..", import.meta.url));
 const scratch = mkdtempSync(join(tmpdir(), "suite-live-"));
@@ -52,6 +51,25 @@ const upstream = new Map([
   [new URL(POD_ORIGIN).host, podPort],
 ]);
 
+/** `/ready` on the listening address: 200 once the suite serves and both seeded pods exist. */
+async function ready(response) {
+  const answers = await Promise.all(
+    [
+      [suitePort, SUITE_ORIGIN, "/signin"],
+      [podPort, POD_ORIGIN, "/bob/profile/card"],
+    ].map(([port, origin, path]) =>
+      fetch(`http://127.0.0.1:${port}${path}`, {
+        headers: { "x-forwarded-host": new URL(origin).host, "x-forwarded-proto": "https" },
+        signal: AbortSignal.timeout(60_000),
+      }).then(
+        ({ ok }) => ok,
+        () => false,
+      ),
+    ),
+  );
+  response.writeHead(answers.every(Boolean) ? 200 : 503).end();
+}
+
 function forward(request) {
   const port = upstream.get(request.headers.host);
   return (
@@ -72,6 +90,8 @@ function forward(request) {
 const proxy = createServer(
   { key: readFileSync(tls.key), cert: readFileSync(tls.cert) },
   (request, response) => {
+    if (request.url === "/ready" && request.headers.host === `127.0.0.1:${LIVE_PORT}`)
+      return void ready(response);
     const target = forward(request);
     if (!target) return response.writeHead(421).end();
     const out = httpRequest(target, (answer) => {

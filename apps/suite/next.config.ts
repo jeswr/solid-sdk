@@ -52,6 +52,8 @@ const config: NextConfig = {
           return [{ source: "/drive", destination: "/drive/my", permanent: false }];
         },
       }),
+  // The live harness's build (e2e/live) skips the type check that every other gate already runs.
+  ...(process.env.SUITE_LIVE_BUILD === "1" ? { typescript: { ignoreBuildErrors: true } } : {}),
   transpilePackages: ["@jeswr/suite-ui"],
   devIndicators: false,
   // Yjs must be a singleton across the app, TipTap, IndexedDB and the workspace provider.
