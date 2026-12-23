@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Sonnet 5.5
+// AUTHORED-BY Claude Opus 5.6
 import { parseRdf } from "@jeswr/fetch-rdf";
 import type { DatasetCore } from "@rdfjs/types";
 import { DataFactory, Store } from "n3";
@@ -163,11 +164,12 @@ describe("reserved fragments and copied keys", () => {
 
   it("throws on an unknown kind, even with a thumbnail or generation", () => {
     const bad = {
-      kind: "audio",
-      asset: { contentUrl: "https://pod.example/a.mp3" },
+      kind: "hologram",
+      asset: { contentUrl: "https://pod.example/a.holo" },
       generation: { prompt: "x" },
     };
     expect(() => buildAssetDocument(DOC, bad as never)).toThrow(TypeError);
+    expect(() => buildAssetDocument(DOC, { ...bad, kind: "toString" } as never)).toThrow(TypeError);
   });
 
   it("copies only known keys: smuggled links and text are not written", () => {
