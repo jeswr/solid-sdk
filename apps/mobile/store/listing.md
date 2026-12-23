@@ -46,7 +46,7 @@ ON YOUR PHONE
 • Light and dark appearance, following your phone
 
 BEFORE YOU START
-You need an account with a Solid provider. You can create one from the app, or sign in with one you already have. The provider's own terms and privacy notice cover how it stores your pod.
+Try it straight away with a demo pod that stays on your phone. To keep your own things, you need an account with a Solid provider: create one from the app, or sign in with one you already have. The provider's own terms and privacy notice cover how it stores your pod.
 
 Solid Suite has no adverts and doesn't track you. Its source code is public.
 ```
@@ -71,7 +71,7 @@ The first release of Solid Suite for phones and tablets.
 | Price | Free, no in-app purchases |
 | Contains adverts | No |
 | Website | https://solid-suite.vercel.app |
-| Privacy policy | https://solid-suite.vercel.app/privacy (needs more detail first; see [RELEASING.md](RELEASING.md)) |
+| Privacy policy | https://solid-suite.vercel.app/privacy (needs a contact address first; see [RELEASING.md](RELEASING.md)) |
 | Support page and contact email | Owner to choose |
 | Icon | `ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon.png`; Google Play wants it resized to 512 × 512 |
 | Google Play feature graphic (1024 × 500) and screenshots | Not made yet; see [RELEASING.md](RELEASING.md) |
@@ -79,7 +79,7 @@ The first release of Solid Suite for phones and tablets.
 ## Notes for App Review
 
 ```text review max=4000
-Solid Suite reads and writes a person's own Solid pod, so it needs an account with a Solid provider. Sign in with the test account given above: choose the provider named there, then enter its email and password on the provider's page.
+Solid Suite reads and writes a person's own Solid pod, so it needs an account with a Solid provider. To look around without one, choose "Try it with a demo pod" on the first screen: it holds made-up data and stays on the phone. For a real account, sign in with the test account given above: choose the provider named there, then enter its email and password on the provider's page.
 
 Accounts belong to the provider, not to this app. Settings > Account links to the provider's own page for deleting one.
 

@@ -9,11 +9,13 @@ import { isNativeApp, platform } from "@jeswr/suite-native";
 import { usePathname } from "next/navigation";
 import { useTheme } from "next-themes";
 import { useEffect, useRef } from "react";
+import { leaveBy } from "@/shell/lib/leave-warning";
 import { useAccounts } from "@/shell/session/accounts-provider";
 import { startPageFor } from "@/shell/settings/start-page";
 import { useShellNavigate } from "@/shell/shell-link";
-import { backStep, closeTopLayer, stillOpen } from "./back";
+import { backStep, closeTopLayer, topLayer } from "./back";
 import { trackKeyboard } from "./keyboard";
+import { LeaveDialog } from "./leave-dialog";
 
 declare global {
   interface Window {
@@ -67,16 +69,17 @@ export function PhoneChrome() {
           const layer = closeTopLayer();
           if (layer) {
             // A question that Escape cannot dismiss would swallow every press: leave instead.
-            if (layer.getAttribute("role") === "alertdialog")
-              setTimeout(() => stillOpen(layer) && leave(), 400);
+            setTimeout(() => topLayer() === layer && leave(), 400);
             return;
           }
           const { pathname, navigate, accountId } = latest.current;
           const startPage = startPageFor(accountId);
           const step = backStep({ pathname, startPage, canGoBack, signedIn: !!accountId });
           if (step === "leave") leave();
-          else if (step === "back") window.history.back();
-          else navigate(startPage);
+          else if (step === "back") {
+            const go = () => window.history.back();
+            leaveBy(go, go);
+          } else navigate(startPage);
         });
         stop = () => listener.remove();
         if (!live) await stop();
@@ -101,5 +104,5 @@ export function PhoneChrome() {
       window.suiteOpenPath = undefined;
     };
   }, []);
-  return null;
+  return <LeaveDialog />;
 }

@@ -1,9 +1,8 @@
 // AUTHORED-BY Claude Opus 5.6
 // The bundled app as a phone shows it: under the system bars, with a back button and a keyboard.
 import { test as base, expect, type Locator } from "@playwright/test";
-import { APP, openPhone } from "./phone.mjs";
+import { APP, openPhone, type Phone } from "../../test/phone/phone.mjs";
 
-type Phone = Awaited<ReturnType<typeof openPhone>>;
 const test = base.extend<{ phone: Phone }>({
   phone: async ({ browser }, use) => {
     const phone = await openPhone(browser);
@@ -94,6 +93,24 @@ test("the back button closes what is open, then goes back, then leaves", async (
   expect(await page.evaluate(() => "kept" in window)).toBe(true);
 });
 
+test("going back asks before it loses unsaved work", async ({ phone }) => {
+  await openDemo(phone);
+  const { page } = phone;
+  await page.evaluate(() => window.suiteOpenPath?.("/drive/my"));
+  await page.getByText("notes.md").first().click();
+  await page.getByRole("button", { name: "Edit", exact: true }).click();
+  const editor = page.getByRole("textbox").first();
+  await editor.fill("Not saved yet");
+  const file = page.url();
+  await phone.back();
+  await page.getByRole("button", { name: "Stay" }).click();
+  await expect(editor).toHaveValue("Not saved yet");
+  expect(page.url()).toBe(file);
+  await phone.back();
+  await page.getByRole("button", { name: "Leave", exact: true }).click();
+  await page.waitForURL(`${APP}/drive/my/`);
+});
+
 test("a shortcut moves the running app without reloading it", async ({ phone }) => {
   await openDemo(phone);
   const { page } = phone;
@@ -107,8 +124,8 @@ test("a shortcut moves the running app without reloading it", async ({ phone }) 
 test("the tab bar makes room for the keyboard", async ({ phone }) => {
   await openDemo(phone);
   const { page } = phone;
-  await page.evaluate(() => window.suiteOpenPath?.("/search"));
-  const field = page.getByRole("main").getByRole("combobox").first();
+  await page.evaluate(() => window.suiteOpenPath?.("/bookmarks"));
+  const field = page.getByPlaceholder("Search your bookmarks");
   await field.tap();
   const tabs = page.locator(".suite-bottom-tabs");
   await expect(tabs).toBeVisible();
@@ -147,10 +164,13 @@ test("opened without a network, the app says so instead of asking for a new sign
   await phone.context.setOffline(true);
   await phone.launch();
   await expect(page.getByRole("heading", { name: "You're offline" })).toBeVisible();
+  await page.evaluate(() => Object.assign(window, { before: true }));
   await expect(page.getByRole("button", { name: "Sign in again" })).toHaveCount(0);
   await phone.back();
   await expect.poll(() => called(phone, "App", "minimizeApp").length).toBe(1);
   // Connected again, it tries the account once more by itself. This one's sign-in is gone.
+  await phone.context.route("https://pod.example/**", (route) => route.fulfill({ status: 401 }));
   await phone.context.setOffline(false);
+  await page.waitForFunction(() => !("before" in window), undefined, { timeout: 30_000 });
   await expect(page.getByRole("heading", { name: /^Your session ended/ })).toBeVisible();
 });

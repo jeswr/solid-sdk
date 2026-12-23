@@ -8,12 +8,12 @@ import { useAccounts } from "./accounts-provider";
 import { ReauthDialog } from "./reauth-dialog";
 
 export function SessionGuard({ children }: { children: ReactNode }) {
-  const { status } = useAccounts();
+  const { status, active } = useAccounts();
   const pathname = usePathname();
   const search = useSearchParams().toString();
   const router = useRouter();
-  const opened = useRef(false);
-  if (status === "ready") opened.current = true;
+  const opened = useRef<string | undefined>(undefined);
+  if (status === "ready") opened.current = active?.id;
   useEffect(() => {
     if (status === "signed-out")
       router.replace(`/signin?next=${encodeURIComponent(pathname + (search ? `?${search}` : ""))}`);
@@ -27,7 +27,7 @@ export function SessionGuard({ children }: { children: ReactNode }) {
   return (
     <>
       <div inert={status === "expired"}>{children}</div>
-      {status === "expired" && <ReauthDialog opened={opened.current} />}
+      {status === "expired" && <ReauthDialog opened={!!active && opened.current === active.id} />}
     </>
   );
 }

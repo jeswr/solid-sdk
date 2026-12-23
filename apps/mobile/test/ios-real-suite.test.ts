@@ -78,7 +78,7 @@ function passing() {
       pending: 0,
       staleRefused: true,
     },
-    empty: { ...phase("empty"), drive: true, pending: 0 },
+    empty: { ...phase("empty"), home: true, pending: 0 },
     browser: { passwordSubmitted: true, consentSubmitted: true },
   };
 }
@@ -451,6 +451,51 @@ test("the document-start script records real policy events across the cold Drive
   expect(checkIOSRealSuite({ ...passing(), offline: data }, seed, server)).toEqual([
     "Missing policy or runtime CSP violation: offline",
   ]);
+});
+
+test("the injected script waits for Home when the signed-in app opens with nothing shared", async () => {
+  const location = { protocol: "capacitor:", host: "localhost", pathname: "/", assign: vi.fn() };
+  let greeting = "";
+  let output = "";
+  const run = runInNewContext(`(${realSuiteScript(seed)})("empty",0)`, {
+    location,
+    setTimeout: (callback: () => void) => {
+      // The entry moves on by itself, and Home greets the account once its session is ready.
+      if (location.pathname === "/") location.pathname = "/home/";
+      else greeting = "Good evening, Mobile";
+      setTimeout(callback, 0);
+    },
+    window: {
+      isSecureContext: true,
+      crypto: { subtle: {} },
+      indexedDB: { open: vi.fn() },
+      Capacitor: { nativePromise: async () => ({ batches: [] }) },
+    },
+    navigator: { locks: { request: vi.fn() } },
+    document: {
+      readyState: "complete",
+      addEventListener: vi.fn(),
+      querySelector: (selector: string) =>
+        selector.startsWith("meta")
+          ? {
+              content:
+                "frame-src 'none'; object-src 'none'; script-src 'none'; worker-src 'none'; style-src 'none'",
+            }
+          : selector === ".hm-header h1"
+            ? { textContent: greeting }
+            : null,
+      querySelectorAll: () => [],
+      createElement: () => ({ setAttribute: vi.fn(), scrollIntoView: vi.fn() }),
+      body: {
+        append: (area: { value: string }) => {
+          output = area.value;
+        },
+      },
+    },
+    sessionStorage: { getItem: () => null, setItem: vi.fn() },
+  });
+  await run;
+  expect(JSON.parse(output)).toEqual(passing().empty);
 });
 
 test("the injected script follows the Drive link, restores the same preview and clicks Open PDF", async () => {

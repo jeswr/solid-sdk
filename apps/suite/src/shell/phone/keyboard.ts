@@ -31,9 +31,10 @@ export function trackKeyboard(): () => void {
   let tallest = window.innerHeight;
   const update = () => {
     if (window.innerWidth !== width) {
-      // Rotation or a split screen: heights at the old width say nothing about this one.
+      // Heights at the old width say nothing about this one. Turned while typing, the page is
+      // already short; its full height is about what its width was.
+      tallest = root.hasAttribute("data-phone-keyboard") ? width : 0;
       width = window.innerWidth;
-      tallest = 0;
     }
     tallest = Math.max(tallest, window.innerHeight);
     const height = Math.min(viewport?.height ?? window.innerHeight, window.innerHeight);

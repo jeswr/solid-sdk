@@ -26,10 +26,14 @@ export default function Page() {
       </p>
       <h2>What leaves your pod and device</h2>
       <p>
-        Solid Suite has no advertising and no usage tracking. Something goes elsewhere only when you
-        use one of these:
+        Solid Suite has no advertising and no usage tracking. Besides your provider, it talks to
+        others when you use one of these:
       </p>
       <ul>
+        <li>
+          Other people: when you share, chat, invite someone or open what they shared, your device
+          talks to their provider, and they see your account's address.
+        </li>
         <li>
           Feedback: your answers and any voice recording, the app version, your browser type, and a
           name and email address if you give them, go to the Solid Suite team when you press Submit.

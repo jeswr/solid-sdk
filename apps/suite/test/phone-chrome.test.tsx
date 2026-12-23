@@ -4,6 +4,7 @@ import { act, h, mount } from "./drive-ui-dom";
 
 const fixture = vi.hoisted(() => ({
   native: true,
+  batches: [] as unknown[],
   platform: "android" as "android" | "ios" | "web",
   pathname: "/home/",
   theme: "dark" as string | undefined,
@@ -36,8 +37,12 @@ vi.mock("@jeswr/suite-native/capacitor", () => ({
     minimizeApp: fixture.minimizeApp,
   },
 }));
+vi.mock("../src/shell/share/intake", () => ({
+  nativeShareIntake: { getSnapshot: () => ({ batches: fixture.batches }) },
+}));
 vi.mock("../src/shell/session/accounts-provider", () => ({ useAccounts: () => fixture.accounts }));
 
+import { warnBeforeLeaving } from "../src/shell/lib/leave-warning";
 import { preferencesKey } from "../src/shell/lib/settings-preferences";
 import { backStep, closeTopLayer } from "../src/shell/phone/back";
 import { PhoneEntry } from "../src/shell/phone/entry";
@@ -142,6 +147,28 @@ it("answers the Android back button", async () => {
   expect(fixture.remove).toHaveBeenCalledTimes(2);
 });
 
+it("asks before going back would lose unsaved work", async () => {
+  fixture.pathname = "/drive/p/note/";
+  const view = await mount(h(PhoneChrome));
+  await settle(() => fixture.back);
+  const back = vi.spyOn(window.history, "back").mockImplementation(() => {});
+  const release = warnBeforeLeaving();
+  const press = (name: string) =>
+    act(() =>
+      [...document.querySelectorAll("button")].find((item) => item.textContent === name)?.click(),
+    );
+  await act(() => fixture.back?.({ canGoBack: true }));
+  expect(document.querySelector('[role="alertdialog"]')?.textContent).toContain("Leave without");
+  await press("Stay");
+  expect(document.querySelector('[role="alertdialog"]')).toBeNull();
+  expect(back).not.toHaveBeenCalled();
+  await act(() => fixture.back?.({ canGoBack: true }));
+  await press("Leave");
+  expect(back).toHaveBeenCalledOnce();
+  release();
+  await view.unmount();
+});
+
 it("matches the status bar to the app's theme, not the system's", async () => {
   const view = await mount(h(PhoneChrome));
   await settle(() => fixture.setStyle.mock.calls.length);
@@ -195,6 +222,17 @@ it("marks the page while the keyboard is up", async () => {
   expect(typing()).toBe(true);
   resize(height);
   expect(typing()).toBe(false);
+
+  // Turned while typing: the page is already short at its new width.
+  resize(height - 300);
+  const width = window.innerWidth;
+  Object.defineProperty(window, "innerWidth", { configurable: true, value: height });
+  resize(200);
+  expect(typing()).toBe(true);
+  resize(width - 40);
+  expect(typing()).toBe(false);
+  Object.defineProperty(window, "innerWidth", { configurable: true, value: width });
+  resize(height);
   await view.unmount();
 });
 
@@ -219,4 +257,10 @@ it("opens at the account's start page, or at sign-in", async () => {
   const chosen = await mount(h(PhoneEntry));
   expect(fixture.router.replace).toHaveBeenLastCalledWith("/docs");
   await chosen.unmount();
+
+  fixture.batches = [{}];
+  const shared = await mount(h(PhoneEntry));
+  expect(fixture.router.replace).toHaveBeenLastCalledWith("/share");
+  await shared.unmount();
+  fixture.batches = [];
 });

@@ -78,6 +78,8 @@ async function observeSuite(config, page, sourcesRefused, checkPolicy, chunks) {
     }
     throw new Error("timeout");
   };
+  const greeted = () =>
+    /^Good (morning|afternoon|evening), Mobile$/.test(query(".hm-header h1")?.textContent);
   const navigate = (next) => {
     save();
     location.assign(`${origin + next}/`);
@@ -139,9 +141,9 @@ async function observeSuite(config, page, sourcesRefused, checkPolicy, chunks) {
       return publish();
     }
     if (page === "empty") {
-      await wait(() => path() === "/drive/my" && query("[data-drive-listing]"));
+      await wait(() => path() === "/home" && greeted());
       state.pending = (await pending()).length;
-      state.drive = !query('[aria-label="Shared items"]');
+      state.home = !query('[aria-label="Shared items"]');
       return publish();
     }
     // With no account the app opens sign-in by itself.
@@ -171,11 +173,7 @@ async function observeSuite(config, page, sourcesRefused, checkPolicy, chunks) {
       (await wait(() => button("Continue", input.form))).click();
     }
     if (path() === "/signin" || path() === "/home") {
-      await wait(
-        () =>
-          path() === "/home" &&
-          /^Good (morning|afternoon|evening), Mobile$/.test(query(".hm-header h1")?.textContent),
-      );
+      await wait(() => path() === "/home" && greeted());
       state.signedIn = true;
       return navigate(config.textPath);
     }

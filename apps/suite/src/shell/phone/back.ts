@@ -10,15 +10,20 @@ const LAYERS = [
   '[role="listbox"][data-state="open"]',
 ].join(",");
 
+/** The open dialog, sheet or menu in front of everything else. */
+export function topLayer(root: Document = document): HTMLElement | undefined {
+  const open = [...root.querySelectorAll<HTMLElement>(LAYERS)].filter(
+    (layer) => layer.dataset.state !== "closed" && layer.getClientRects().length > 0,
+  );
+  return open.at(-1);
+}
+
 /**
  * Asks the topmost open dialog, sheet or menu to close, as Escape does, and returns it. The page
  * behind it must not move, even if it stays (a question that needs an answer).
  */
 export function closeTopLayer(root: Document = document): HTMLElement | undefined {
-  const open = [...root.querySelectorAll<HTMLElement>(LAYERS)].filter(
-    (layer) => layer.dataset.state !== "closed" && layer.getClientRects().length > 0,
-  );
-  const top = open.at(-1);
+  const top = topLayer(root);
   if (!top) return undefined;
   const focused = root.activeElement;
   const target = focused && top.contains(focused) ? focused : top;
@@ -32,10 +37,6 @@ export function closeTopLayer(root: Document = document): HTMLElement | undefine
   );
   return top;
 }
-
-/** Whether a layer that was asked to close is still on the screen. */
-export const stillOpen = (layer: HTMLElement) =>
-  layer.isConnected && layer.dataset.state !== "closed";
 
 const withoutSlash = (path: string) => path.replace(/\/+$/, "") || "/";
 /** Start pages that move straight on to one of their own pages. */

@@ -117,7 +117,7 @@ export function checkIOSRealSuite(evidence, seed, server) {
     share?.discarded !== true ||
     share.pending !== 0 ||
     share.staleRefused !== true ||
-    empty?.drive !== true ||
+    empty?.home !== true ||
     empty.pending !== 0
   )
     failures.push("Staged share was not consumed exactly once");

@@ -6,6 +6,8 @@ const executablePath = process.env.SUITE_E2E_CHROMIUM;
 
 export default defineConfig({
   testDir: "./e2e/phone",
+  // Needs a bundle built for the local Solid server (mobile-real-suite.yml builds one).
+  testIgnore: process.env.SUITE_PHONE_POD === "1" ? [] : ["**/real-server.spec.ts"],
   outputDir: "../../artifacts/playwright/phone",
   fullyParallel: true,
   workers: 2,

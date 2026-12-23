@@ -123,6 +123,12 @@ jobs:
         # Inside the job timeout, so a hang still reaches the logcat step below.
         timeout-minutes: 50
         run: node apps/mobile/e2e/android-real-suite.mjs
+      # The bundle built above signs in to the local Solid server; Chrome comes with the runner.
+      - name: Sign in to a real Solid server on the phone test bench
+        env:
+          SUITE_PHONE_POD: "1"
+          SUITE_E2E_CHROMIUM: /usr/bin/google-chrome
+        run: pnpm --filter @jeswr/app-suite test:phone real-server
       - name: Collect sanitized emulator logcat
         if: failure() || cancelled()
         timeout-minutes: 1

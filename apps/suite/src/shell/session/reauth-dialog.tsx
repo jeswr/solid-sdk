@@ -13,7 +13,39 @@ import {
 } from "@jeswr/suite-ui";
 import { useEffect, useRef, useState } from "react";
 import { useConnectionState } from "@/shell/sync/connection-state";
+import { probeReachable, probeTarget } from "../lib/connectivity";
 import { useAccounts } from "./accounts-provider";
+
+const RETRY_MS = 15_000;
+
+/**
+ * A network is not enough to check a session: its storage may not answer (a captive portal, a
+ * server that is down). Undefined until known; asks again while there is no answer.
+ */
+function useStorageAnswers(account: { kind: string; storageUrl: string } | null) {
+  const target = account ? probeTarget(account, location.origin) : undefined;
+  const [answers, setAnswers] = useState<{ target: string; value: boolean }>();
+  useEffect(() => {
+    if (!target) return;
+    let timer: number | undefined;
+    let live = true;
+    const ask = async () => {
+      const value = await probeReachable(fetch.bind(window), target, {
+        setTimeout: (callback, ms) => window.setTimeout(callback, ms),
+        clearTimeout: (handle) => window.clearTimeout(handle as number),
+      });
+      if (!live) return;
+      setAnswers({ target, value });
+      if (!value) timer = window.setTimeout(ask, RETRY_MS);
+    };
+    void ask();
+    return () => {
+      live = false;
+      window.clearTimeout(timer);
+    };
+  }, [target]);
+  return answers?.target === target ? answers?.value : undefined;
+}
 
 /**
  * Scoped to the active account whose session ended; other signed-in accounts stay usable.
@@ -22,13 +54,16 @@ import { useAccounts } from "./accounts-provider";
  * nothing on it can be lost by loading it afresh.
  */
 export function ReauthDialog({ opened = true }: { opened?: boolean }) {
-  const offline = useConnectionState() === "offline";
+  const { active, accounts, reauth, signOut, switchTo, isSignedInAccount } = useAccounts();
+  // "reconnecting" has a network but no answer from the storage yet.
+  const network = useConnectionState() === "online";
+  const storage = useStorageAnswers(network && !opened ? active : null);
+  const offline = !network || storage === false;
   const waited = useRef(false);
   useEffect(() => {
     if (offline) waited.current = true;
-    else if (waited.current && !opened) window.location.reload();
+    else if (waited.current && !opened) location.reload();
   }, [offline, opened]);
-  const { active, accounts, reauth, signOut, switchTo, isSignedInAccount } = useAccounts();
   const others = accounts.filter(
     (account) => account.id !== active?.id && isSignedInAccount?.(account.id),
   );
@@ -50,12 +85,16 @@ export function ReauthDialog({ opened = true }: { opened?: boolean }) {
       <AlertDialogContent onEscapeKeyDown={(event) => event.preventDefault()}>
         <AlertDialogHeader>
           <AlertDialogTitle>
-            {offline ? "You're offline" : "Your session ended — sign in again to continue"}
+            {!network
+              ? "You're offline"
+              : offline
+                ? "Can't reach your storage"
+                : "Your session ended — sign in again to continue"}
           </AlertDialogTitle>
           <AlertDialogDescription>
             {active ? `${active.name}: ` : ""}
             {offline
-              ? "Your account opens again when you're connected."
+              ? "Your account opens again when it can be reached."
               : "Your work will stay here while you sign in."}
           </AlertDialogDescription>
         </AlertDialogHeader>
@@ -71,19 +110,19 @@ export function ReauthDialog({ opened = true }: { opened?: boolean }) {
               Use {account.name}
             </Button>
           ))}
-          {!offline && (
-            <>
-              <Button
-                variant="outline"
-                disabled={busy}
-                onClick={() => void act(() => signOut(active?.id))}
-              >
-                Sign out
-              </Button>
-              <Button disabled={busy} onClick={() => void act(reauth)}>
-                Sign in again
-              </Button>
-            </>
+          <Button
+            variant="outline"
+            disabled={busy}
+            onClick={() => void act(() => signOut(active?.id))}
+          >
+            Sign out
+          </Button>
+          {offline && !opened ? (
+            <Button onClick={() => location.reload()}>Try again</Button>
+          ) : (
+            <Button disabled={busy} onClick={() => void act(reauth)}>
+              {offline ? "Try again" : "Sign in again"}
+            </Button>
           )}
         </AlertDialogFooter>
       </AlertDialogContent>

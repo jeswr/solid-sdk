@@ -4,7 +4,7 @@
 // a separate browser, as the platform's own does, and comes back through the app's redirect.
 // It covers what the page does with the phone; the Android and iOS code has its own suites.
 import { fileURLToPath } from "node:url";
-import { serveExport } from "../../test/native-browser/server.mjs";
+import { serveExport } from "../native-browser/server.mjs";
 
 export const APP = "https://localhost";
 const REDIRECT = "org.jeswr.suite:/oauth/callback";

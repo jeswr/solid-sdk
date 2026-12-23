@@ -452,7 +452,7 @@ async function trustedRun(tlsDir) {
     assert.equal(endpoint.port, String(port));
     return Devtools.connect(endpoint.href);
   }
-  // Native Home keeps the interim frame. Its greeting requires a ready PodSession.
+  // The greeting requires a ready PodSession.
   const accountVisible = () =>
     app.evaluate(`location.pathname.replace(/\\/$/, '') === '/home' &&
       /^Good (morning|afternoon|evening), Mobile$/.test(document.querySelector('.hm-header h1')?.textContent ?? '')`);
