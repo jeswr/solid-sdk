@@ -111,7 +111,10 @@ as a setting. Sign-out, "Sign out of all accounts", accounts that ended elsewher
 Offline > "Clear saved copies" all follow that list. `test/device-storage.test.ts` fails when the
 source builds a storage name from an account that is not listed. Docs and Sheets copies are
 deleted when everything in them reached the pod; one that cannot be read to tell counts as
-unsaved. Sign-out closes open documents first (`open-copies.ts`).
+unsaved. Unsaved whiteboards, presentations and Publish pages are kept and counted like notes.
+Sign-out first closes open documents and saves open boards and presentations (`open-copies.ts`),
+while the session still works. Discard does nothing for an account that has signed in again, in
+any tab.
 
 ## Several tabs
 

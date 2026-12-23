@@ -28,7 +28,14 @@ export type DeviceAccount = Pick<SuiteAccount, "id" | "webId" | "storageUrl" | "
 export type DeviceStorage = Pick<Storage, "length" | "key" | "getItem" | "setItem" | "removeItem">;
 
 /** The kinds of unsaved work counted from this list (see `KeptChanges`). */
-export type UnsavedKind = "noteDrafts" | "calendar" | "contacts" | "deletions";
+export type UnsavedKind =
+  | "noteDrafts"
+  | "calendar"
+  | "contacts"
+  | "deletions"
+  | "boards"
+  | "presentations"
+  | "pages";
 export type UnsavedCount = Partial<Record<UnsavedKind, number>>;
 
 /** Whether the rest of a key (after the entry's prefix) names this account. */
@@ -79,6 +86,9 @@ const byJson: Owns = (rest, { webId }) => {
   const parts = parsed(rest);
   return Array.isArray(parts) && parts[0] === webId;
 };
+/** Slides: `<kind>:<webId>:<storage>` */
+const byKindAndWebId: Owns = (rest, account, value) =>
+  byWebId(rest.slice(rest.indexOf(":") + 1), account, value);
 /** Publish: `[webId, "<kind>:<storage>", …]` */
 const byJsonStorage: Owns = (rest, account) =>
   byJson(rest, account, () => null) &&
@@ -89,6 +99,22 @@ const listItems = (rest: string, value: string | null, field?: string): string[]
   const stored = parsed(value);
   const list = field ? (stored as Record<string, unknown> | null | undefined)?.[field] : stored;
   return Array.isArray(list) ? list.map((_, index) => `${rest}\u0000${index}`) : [];
+};
+
+/** The addresses of the presentations in a Slides record (`slides/state/draft-storage.ts`). */
+const presentations = (value: string | null): string[] => {
+  const stored = parsed(value) as { windows?: Record<string, { value?: string }> } | null;
+  const records = stored?.windows
+    ? Object.values(stored.windows).map((entry) => parsed(entry?.value ?? null))
+    : [stored];
+  return records.flatMap((record) => {
+    const { drafts, conflicts, conflict, trash } = (
+      Array.isArray(record) ? { drafts: record } : (record ?? {})
+    ) as Record<string, unknown>;
+    return [drafts, conflicts, trash, conflict ? [conflict] : []].flatMap((entries) =>
+      Array.isArray(entries) ? entries.map((entry) => String(entry?.url)) : [],
+    );
+  });
 };
 
 /** Longest prefix first where one begins another: the first match decides. */
@@ -144,24 +170,39 @@ export const DEVICE_KEYS: readonly DeviceEntry[] = [
       rest.startsWith(`${JSON.stringify([storageUrl, webId])}.`),
     atSignOut: "delete",
   },
-  // Drafts of these apps have always ended with the session (sst-j25j).
-  { prefix: "publish:editor:1:", owns: byJsonStorage, atSignOut: "delete" },
   { prefix: "publish:outdated:1:", owns: byJsonStorage, atSignOut: "delete" },
-  {
-    prefix: "solid-slides:drafts:",
-    owns: (rest, { kind, webId, storageUrl }) =>
-      rest === `${kind}:${webId}:${storageUrl}` ||
-      rest.startsWith(`${kind}:${webId}:${storageUrl}:`),
-    atSignOut: "delete",
-  },
   {
     prefix: "events:reply:",
     owns: byWebId,
     signedOut: (rest) => rest.startsWith("anonymous:"),
     atSignOut: "delete",
   },
-  { prefix: "whiteboard.drafts.v1:", owns: byEncodedWebId, shared: true, atSignOut: "delete" },
 
+  {
+    prefix: "whiteboard.drafts.v1:",
+    owns: byEncodedWebId,
+    shared: true,
+    atSignOut: "unsaved",
+    counts: "boards",
+    items: (rest, value) => listItems(rest, value, "boards"),
+  },
+  {
+    prefix: "solid-slides:drafts:",
+    owns: byKindAndWebId,
+    shared: true,
+    atSignOut: "unsaved",
+    counts: "presentations",
+    items: (_rest, value) => presentations(value),
+  },
+  {
+    prefix: "publish:editor:1:",
+    owns: byJson,
+    shared: true,
+    atSignOut: "unsaved",
+    counts: "pages",
+    items: (rest, value) =>
+      (parsed(value) as { draft?: unknown } | null | undefined)?.draft ? [rest] : [],
+  },
   { prefix: CAPTURE_QUEUE_PREFIX, owns: byWebId, shared: true, atSignOut: "unsaved" },
   { prefix: CHANGE_QUEUE_PREFIX, owns: byWebId, shared: true, atSignOut: "unsaved" },
   { prefix: CONTACTS_OUTBOX_PREFIX, owns: byWebId, shared: true, atSignOut: "unsaved" },
@@ -265,6 +306,7 @@ export const DEVICE_KEYS: readonly DeviceEntry[] = [
       ["suite:calendar:show-tasks:", byWebId, "a Calendar setting"],
       ["suite:calendar:", byWebId, "Calendar view settings"],
       ["suite.connectors.v2:", byJson, "what was imported, so an import never repeats it"],
+      ["suite.app-folder.kept:", byJson, "folders the person chose to keep sharing"],
       ["suite.private-container.seal-pending:", byJson, "folders still to be made private"],
       ["agent.lastRead:", byWebId, "how far each conversation was read"],
       ["agent.archived:", byWebId, "messages archived"],
@@ -339,7 +381,7 @@ export function purgeDeviceKeys(
       },
     );
     try {
-      // Whiteboard writes drafts for the owner named here only; a late save must find none.
+      // Whiteboard writes drafts for the owner named here only, and this names a person.
       const owner = storage.getItem("whiteboard.drafts.owner");
       if (owner && !inUse && (!account || owner === account.webId))
         storage.setItem("whiteboard.drafts.owner", "");
@@ -420,23 +462,18 @@ export function discardUnsavedKeys(
       if (entry.owns(rest, account, () => storage?.getItem(key) ?? null)) storage?.removeItem(key);
     },
   );
+  discarded.add(webId);
   for (const listener of [...discardListeners]) listener(webId);
 }
 
 /* ---------------------------------------------------------------- writes that finish late */
 
-const ended = new Set<string>();
-type Writer = Pick<DeviceAccount, "webId" | "storageUrl"> & { kind: string };
-const writerKey = ({ kind, webId, storageUrl }: Writer) =>
-  JSON.stringify([kind, webId, storageUrl]);
+const discarded = new Set<string>();
 /**
- * An account that is signing out writes no more drafts to this device: a save that fails after
- * the drafts went must not put them back. Signing in again allows them.
+ * Whether this WebID's unsaved work was discarded since it last signed in: a save that fails
+ * afterwards must not put a draft back. Signing in again allows drafts.
  */
-export function endDeviceWrites(account: Writer): void {
-  ended.add(writerKey(account));
-}
-export function allowDeviceWrites(account: Writer): void {
-  ended.delete(writerKey(account));
-}
-export const deviceWritesEnded = (account: Writer): boolean => ended.has(writerKey(account));
+export const deviceWritesEnded = ({ webId }: Pick<DeviceAccount, "webId">): boolean =>
+  discarded.has(webId);
+export const allowDeviceWrites = ({ webId }: Pick<DeviceAccount, "webId">): void =>
+  void discarded.delete(webId);

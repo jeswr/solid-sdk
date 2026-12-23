@@ -12,6 +12,7 @@ import { WhiteboardApp } from "../src/apps/whiteboard/components/whiteboard-app"
 import { activateDraftOwner, readDrafts, writeDrafts } from "../src/apps/whiteboard/lib/drafts";
 import type { Board } from "../src/apps/whiteboard/lib/repository";
 import { BoardAutosave } from "../src/apps/whiteboard/state/autosave";
+import { closeOpenCopies } from "../src/lib/session/open-copies";
 
 // Exercise app callbacks and effects without a browser dependency. Each driver owns its hooks.
 const runtime = vi.hoisted(() => ({
@@ -452,14 +453,12 @@ it("keeps a writer registered when Strict Mode re-registers it before the first 
   second?.();
 });
 
-it("purges drafts of accounts that signed out while Whiteboard was closed", () => {
+it("keeps unsaved boards of accounts that signed out while Whiteboard was closed", () => {
   vi.stubGlobal("localStorage", storage());
   activateDraftOwner(localStorage, "carol");
   writeDrafts(localStorage, "carol", pod.storageUrl, [board]);
   activateDraftOwner(localStorage, "bob:x");
   writeDrafts(localStorage, "bob:x", pod.storageUrl, [board]);
-  localStorage.setItem("whiteboard.drafts.v1:%E0%A4%A:root", "malformed");
-  localStorage.setItem("whiteboard.drafts.v1::root", "no owner");
   runtime.accounts = { status: "loading", accounts: [], active: null };
   const driver = new Driver();
   driver.render(WhiteboardApp, {});
@@ -470,8 +469,8 @@ it("purges drafts of accounts that signed out while Whiteboard was closed", () =
   };
   driver.render(WhiteboardApp, {});
   expect(readDrafts(localStorage, "bob:x", pod.storageUrl)).toEqual([board]);
-  expect(readDrafts(localStorage, "carol", pod.storageUrl)).toEqual([]);
-  expect(localStorage.getItem("whiteboard.drafts.v1:%E0%A4%A:root")).toBe("malformed");
+  // The sign-out notice counted them and offered to discard them.
+  expect(readDrafts(localStorage, "carol", pod.storageUrl)).toEqual([board]);
 });
 
 it("keeps copying available when the remote version cannot be read", async () => {
@@ -523,7 +522,7 @@ it("does not call a stale writer or show quota errors after account fencing", as
   );
 });
 
-it("keeps both signed-in accounts' drafts on switch, then purges only the account signing out", () => {
+it("keeps both signed-in accounts' drafts on switch, and when one signs out", () => {
   vi.stubGlobal("localStorage", storage());
   const alice = { webId: "alice" },
     bob = { webId: "bob" };
@@ -541,7 +540,19 @@ it("keeps both signed-in accounts' drafts on switch, then purges only the accoun
   runtime.accounts = { status: "ready", accounts: [bob], active: bob };
   driver.render(WhiteboardApp, {});
   expect(readDrafts(localStorage, "bob", pod.storageUrl)).toEqual([board]);
-  expect(readDrafts(localStorage, "alice", pod.storageUrl)).toEqual([]);
+  expect(readDrafts(localStorage, "alice", pod.storageUrl)).toEqual([board]);
+});
+
+it("saves the open board before its account signs out", async () => {
+  const { render } = await mount();
+  (find(render(), BoardList).props.onOpen as (b: Board) => void)(board);
+  const editor = find(render(), BoardEditor).props as unknown as ComponentProps<typeof BoardEditor>;
+  const writer = new BoardAutosave(repo, board, vi.fn());
+  const flush = vi.spyOn(writer, "flush");
+  const release = editor.onWriter?.(board.id, writer);
+  await closeOpenCopies(pod.webId);
+  release?.();
+  expect(flush).toHaveBeenCalledOnce();
 });
 
 it("memoises thumbnail SVGs across unrelated list rerenders and regenerates edited scenes", async () => {

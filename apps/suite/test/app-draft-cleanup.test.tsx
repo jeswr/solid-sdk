@@ -1,13 +1,13 @@
 // AUTHORED-BY Claude Opus 5.5
 // @vitest-environment jsdom
-// sst-j25j: unsaved Publish/Slides drafts and Events reply receipts are removed on sign-out.
+// sst-j25j: Publish's site notes and Events reply receipts are removed on sign-out.
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 import {
   AppDraftCleanup,
-  isAccountDraftKey,
-  purgeAccountDrafts,
+  isAccountRecordKey,
+  purgeAccountRecords,
 } from "../src/lib/session/app-draft-cleanup";
 import { beforeSignOut } from "../src/shell/session/sign-out-cleanup";
 import type { SuiteAccount } from "../src/shell/session/types";
@@ -20,35 +20,32 @@ const account: SuiteAccount = {
   kind: "solid",
 };
 const mine = [
-  `publish:editor:1:${JSON.stringify([account.webId, "solid:https://alice.example/", "p"])}`,
   `publish:outdated:1:${JSON.stringify([account.webId, "solid:https://alice.example/"])}`,
-  `solid-slides:drafts:solid:${account.webId}:${account.storageUrl}`,
-  `solid-slides:drafts:solid:${account.webId}:${account.storageUrl}:window:1`,
   `events:reply:${account.webId}:https://host.example/events/e/index.ttl`,
 ];
-const theirs = [
-  `publish:editor:1:${JSON.stringify([account.webId, "demo:https://alice.example/", "p"])}`,
-  `publish:editor:1:${JSON.stringify(["https://bob.example/#me", "solid:https://alice.example/", "p"])}`,
-  "publish:editor:1:not json",
+const others = [
+  // Unsaved work, which sign-out keeps, counts and offers to discard.
+  `publish:editor:1:${JSON.stringify([account.webId, "solid:https://alice.example/", "p"])}`,
+  `solid-slides:drafts:solid:${account.webId}:${account.storageUrl}`,
+  `publish:outdated:1:${JSON.stringify(["https://bob.example/#me", "solid:https://alice.example/"])}`,
+  "publish:outdated:1:not json",
   `publish:outdated:1:${JSON.stringify([account.webId, "demo:https://alice.example/"])}`,
-  `solid-slides:drafts:solid:${account.webId}:${account.storageUrl}x`,
-  `solid-slides:drafts:demo:${account.webId}:${account.storageUrl}`,
   "events:reply:anonymous:https://host.example/events/e/index.ttl",
   "events:reply:https://bob.example/#me:https://host.example/events/e/index.ttl",
   "unrelated",
 ];
 afterEach(() => localStorage.clear());
 
-it("recognises only this account's draft and receipt keys", () => {
-  for (const key of mine) expect(isAccountDraftKey(key, account), key).toBe(true);
-  for (const key of theirs) expect(isAccountDraftKey(key, account), key).toBe(false);
+it("recognises only this account's site notes and receipts", () => {
+  for (const key of mine) expect(isAccountRecordKey(key, account), key).toBe(true);
+  for (const key of others) expect(isAccountRecordKey(key, account), key).toBe(false);
 });
 
 it("purges this account's keys and keeps every other key", () => {
-  for (const key of [...mine, ...theirs]) localStorage.setItem(key, "{}");
-  purgeAccountDrafts(localStorage, account);
-  expect(Object.keys(localStorage).sort()).toEqual([...theirs].sort());
-  expect(() => purgeAccountDrafts(undefined, account)).not.toThrow();
+  for (const key of [...mine, ...others]) localStorage.setItem(key, "{}");
+  purgeAccountRecords(localStorage, account);
+  expect(Object.keys(localStorage).sort()).toEqual([...others].sort());
+  expect(() => purgeAccountRecords(undefined, account)).not.toThrow();
 });
 
 it("runs on sign-out once mounted, and not after unmounting", async () => {

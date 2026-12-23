@@ -5,9 +5,10 @@ import { type DeckRepository, newDeck } from "@jeswr/solid-slides";
 import { afterEach, expect, it, vi } from "vitest";
 import {
   allowDeviceWrites,
-  endDeviceWrites,
+  discardUnsavedKeys,
   purgeDeviceKeys,
 } from "../../src/lib/session/device-storage";
+import { closeOpenCopies } from "../../src/lib/session/open-copies";
 import type { PodSession } from "../../src/lib/session/pod-session";
 import { act, h, mount } from "../drive-ui-dom";
 
@@ -185,6 +186,18 @@ it("lists broken files beside the decks, and flushes hidden tabs without a teard
   visibility.mockRestore();
   await view.unmount();
 });
+it("saves edits before the account signs out", async () => {
+  const repo = repository();
+  fixtures.connect.mockResolvedValue(repo);
+  const view = await mount(node());
+  await act(async () => {
+    current.store.add(newDeck("Leaving soon"));
+  });
+  await act(() => closeOpenCopies(session.webId));
+  expect(repo.create).toHaveBeenCalledOnce();
+  expect(current.store.getSnapshot().pending).toBe(0);
+  await view.unmount();
+});
 it("keeps another window's crash-recovery drafts when this window saves its own", async () => {
   const repo = repository();
   fixtures.connect.mockResolvedValue(repo);
@@ -284,8 +297,8 @@ it("holds the draft lock after closing until the last save settles", async () =>
 
 it.each([
   ["keeps the draft of a save that fails after a switch", false],
-  ["does not store the draft of a save that fails after sign-out", true],
-])("%s", async (_name, signedOut) => {
+  ["does not store the draft of a save that fails after the drafts were discarded", true],
+])("%s", async (_name, discarded) => {
   const repo = repository();
   let fail = (_error: Error) => {};
   vi.mocked(repo.save).mockImplementation(
@@ -312,9 +325,11 @@ it.each([
       .join("");
   expect(drafts()).toContain("Unsaved plan");
   const account = { id: "a", ...session, kind: "demo" as const };
-  if (signedOut) {
-    endDeviceWrites(account);
-    purgeDeviceKeys(account);
+  // Sign-out alone keeps the draft.
+  purgeDeviceKeys(account);
+  expect(drafts()).toContain("Unsaved plan");
+  if (discarded) {
+    discardUnsavedKeys(account.webId);
     expect(drafts()).toBe("");
   }
   await view.unmount();
@@ -323,6 +338,6 @@ it.each([
     await new Promise((resolve) => setTimeout(resolve, 20));
   });
   allowDeviceWrites(account);
-  if (signedOut) expect(drafts()).toBe("");
+  if (discarded) expect(drafts()).toBe("");
   else expect(drafts()).toContain("Unsaved plan");
 });

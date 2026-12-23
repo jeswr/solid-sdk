@@ -8,6 +8,7 @@ import {
   DEVICE_DATABASES,
   discardCopies,
   KEPT_DATABASES,
+  SHARED_DATABASES,
   settleCopies,
 } from "../src/lib/session/device-databases";
 import {
@@ -99,6 +100,19 @@ describe("the list of per-account storage", () => {
     ).toEqual([]);
   });
 
+  it("covers every database with one name for all accounts", () => {
+    const opened = sources("src").flatMap((path) => {
+      const source = readFileSync(path, "utf8");
+      const constants = new Map(
+        [...source.matchAll(constant)].map(([, name, value]) => [name, value]),
+      );
+      return [
+        ...source.matchAll(/\b(?:indexedDB|factory)\.open\(\s*(?:"([^"]+)"|([A-Z_]+)\b)/g),
+      ].map(([, text, name = ""]) => text ?? constants.get(name) ?? `${path}: ${name}`);
+    });
+    expect([...new Set(opened)].sort()).toEqual(Object.keys(SHARED_DATABASES).sort());
+  });
+
   it("recognises a new name, one behind a constant and a lock", () => {
     expect(accountNames("`suite.new.v1.${account.id}`")).toEqual(["suite.new.v1."]);
     expect(accountNames('const KEY = "suite.other.v1.";\n`${KEY}${webId}`')).toEqual([
@@ -120,15 +134,17 @@ describe("purging and counting", () => {
     const keys = ({ webId }: typeof alice) => [
       `suite.notes.labels.${webId}`,
       `events:reply:${webId}:https://host.example/e.ttl`,
-      `whiteboard.drafts.v1:${encodeURIComponent(webId)}:x`,
     ];
+    // The only copy of unsaved boards stays.
+    const board = `whiteboard.drafts.v1:${encodeURIComponent(alice.webId)}:x`;
+    localStorage.setItem(board, "{}");
     for (const key of [...keys(alice), ...keys(bob)]) localStorage.setItem(key, "[]");
     localStorage.setItem("whiteboard.drafts.owner", alice.webId);
     const upload = `suite.drive.upload-job.${JSON.stringify([alice.storageUrl, alice.webId])}.x`;
     sessionStorage.setItem(upload, "{}");
     purgeDeviceKeys(alice);
     expect(Object.keys(localStorage).sort()).toEqual(
-      [...keys(bob), "whiteboard.drafts.owner"].sort(),
+      [...keys(bob), board, "whiteboard.drafts.owner"].sort(),
     );
     expect(localStorage.getItem("whiteboard.drafts.owner")).toBe("");
     expect(sessionStorage.getItem(upload)).toBeNull();
@@ -179,6 +195,23 @@ describe("purging and counting", () => {
       deletions: 2,
     });
     expect(countUnsavedKeys([bob.webId], localStorage)).toEqual({});
+    const slides = `solid-slides:drafts:solid:${alice.webId}:${alice.storageUrl}`;
+    const deck = (url: string) => ({ url });
+    const entry = (value: object) => ({ at: 1, value: JSON.stringify(value) });
+    localStorage.setItem(
+      slides,
+      JSON.stringify({
+        version: 2,
+        windows: {
+          a: entry({ drafts: [deck("1"), deck("2")], conflicts: [deck("1")], trash: [] }),
+          b: entry({ drafts: [deck("2")], conflict: deck("3") }),
+          c: { at: 1, value: "not json" },
+        },
+      }),
+    );
+    expect(countUnsavedKeys([alice.webId], localStorage).presentations).toBe(3);
+    localStorage.setItem(slides, JSON.stringify([deck("1")]));
+    expect(countUnsavedKeys([alice.webId], localStorage).presentations).toBe(1);
     const told = vi.fn();
     const stop = onDiscardUnsaved(told);
     discardUnsavedKeys(alice.webId, localStorage);
