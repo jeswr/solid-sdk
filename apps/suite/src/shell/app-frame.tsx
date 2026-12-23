@@ -3,10 +3,10 @@
 "use client";
 import { useT } from "@jeswr/suite-i18n/react";
 import { type AppSlug, LoadingSkeleton } from "@jeswr/suite-ui";
-import { type ComponentProps, lazy, type ReactNode, Suspense } from "react";
+import { type ComponentProps, type ReactNode, Suspense } from "react";
 import { SuiteFrame, type SuiteFrameProps } from "@/components/interim-shell/suite-frame";
 import { type PodSession, usePodSessionState } from "@/lib/session/pod-session";
-import { loadGuard, loadShell } from "./app-frame-loaders";
+import { LazyGuard, LazyShell } from "./app-frame-loaders";
 import { AppSearch } from "./search/app-search";
 import { useOptionalAccounts } from "./session/accounts-context";
 
@@ -28,17 +28,12 @@ type AppFrameProps = Omit<SuiteFrameProps, "app"> & {
   editor?: boolean;
 };
 
-const Shell = lazy(async () => ({ default: (await loadShell()).SuiteShell }));
-const Guard = lazy(async () => ({
-  default: (await loadGuard()).SessionGuard,
-}));
-
 /** Preserve standalone previews while real app routes share shell authentication. */
 export function AppSessionGuard({ children }: { children: React.ReactNode }) {
   const accounts = useOptionalAccounts();
   return accounts && (accounts.status === "loading" || accounts.status === "signed-out") ? (
     <Suspense>
-      <Guard>{children}</Guard>
+      <LazyGuard>{children}</LazyGuard>
     </Suspense>
   ) : (
     children
@@ -89,7 +84,7 @@ export function AppFrame({
   return (
     // A cold load paints a placeholder while the shell chunk arrives (#620 F14).
     <Suspense fallback={<LoadingSkeleton preset="list" label={t("common.loading")} />}>
-      <Shell
+      <LazyShell
         app={props.app}
         pageTitle={title}
         sidebar={
@@ -122,7 +117,7 @@ export function AppFrame({
           : {})}
       >
         {props.children}
-      </Shell>
+      </LazyShell>
     </Suspense>
   );
 }

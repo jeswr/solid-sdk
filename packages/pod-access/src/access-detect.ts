@@ -139,21 +139,61 @@ export interface OwnerOnlySweep {
   readonly heads: Map<string, Promise<Head>>;
   /** @internal */
   readonly documents: Map<string, Promise<Awaited<ReturnType<typeof loadAccessDocument>>>>;
+  /** Headers asked for ahead of the document, a 404 included. @internal */
+  readonly documentHeads: Map<string, Promise<Head>>;
 }
 
-/** Read `url` once per sweep; without one, or after a failure, read it again. */
+/** Read `url` once per sweep; after a failure, read it again. */
 export function shared<T>(
-  known: Map<string, Promise<T>> | undefined,
+  known: Map<string, Promise<T>>,
   url: string,
   load: () => Promise<T>,
 ): Promise<T> {
-  if (!known) return load();
   const existing = known.get(url);
   if (existing) return existing;
   const loading = load();
   known.set(url, loading);
   loading.catch(() => known.delete(url));
   return loading;
+}
+
+/** Reads for one walk alone. It is never handed to another check, or to a check's second walk. */
+export const walkReads = (): OwnerOnlySweep => ({
+  heads: new Map(),
+  documents: new Map(),
+  documentHeads: new Map(),
+});
+
+/**
+ * Ask for the headers of `urls` and of their access documents at once, for a walk that is about
+ * to need them one after another. It decides nothing and reads no policy: the walk still takes
+ * each answer in its own order, through the same checks, and reads only the document it reaches.
+ */
+export function readAhead(storage: Storage, urls: Iterable<string>, reads: OwnerOnlySweep): void {
+  for (const url of urls)
+    void shared(reads.heads, url, () => storage.head(url, { revalidate: true }))
+      .then(async (head) => {
+        const found = locate(head, storage, storage.root);
+        if ("problem" in found || reads.documents.has(found.endpoint)) return;
+        const { endpoint } = found;
+        const asked =
+          reads.documentHeads.get(endpoint) ?? storage.head(endpoint, { revalidate: true });
+        reads.documentHeads.set(endpoint, asked);
+        await asked;
+      })
+      .catch(() => {
+        // An absent access document, or a failure the walk refuses if it gets here.
+      });
+}
+
+/** The containers above `url`, nearest first, that a walk starting there can still reach. */
+export function containersAbove(url: string, root: string): string[] {
+  const urls: string[] = [];
+  for (let at = parent(url, root); at !== undefined; at = parent(at, root)) {
+    if (urls.length === MAX_ANCESTORS - 1) break;
+    urls.push(at);
+  }
+  return urls;
 }
 
 /** The one access document a resource advertises, or why none can be used. */
@@ -192,10 +232,14 @@ export function locate(
 export async function loadAccessDocument(
   storage: Storage,
   endpoint: string,
+  ahead?: OwnerOnlySweep["documentHeads"],
 ): Promise<{ dataset: DatasetCore; head: Head } | undefined> {
   let head: Head;
   try {
-    head = await storage.head(endpoint, { revalidate: true });
+    // Taken once: a later attempt to load this document asks for its headers again.
+    const asked = ahead?.get(endpoint);
+    ahead?.delete(endpoint);
+    head = await (asked ?? storage.head(endpoint, { revalidate: true }));
   } catch (error) {
     if (error instanceof StorageError && error.status === 404) return undefined;
     throw error;
@@ -284,11 +328,15 @@ export async function detectAccessControl(options: {
   return withSignal(options.storage, options.signal, (storage) => detect(storage, options.url));
 }
 
-/** {@link detectAccessControl} without a signal, sharing its reads with the rest of a sweep. */
+/**
+ * {@link detectAccessControl} without a signal, sharing its reads with the rest of a sweep.
+ * `walked` receives each resource it examined.
+ */
 export async function detect(
   storage: Storage,
   url: string,
-  sweep?: OwnerOnlySweep,
+  sweep: OwnerOnlySweep = walkReads(),
+  walked: string[] = [],
 ): Promise<DetectedAccessControl> {
   let evidence = false;
   const undecided = (reason: UndecidedReason): DetectedAccessControl => ({
@@ -307,18 +355,21 @@ export async function detect(
     let current: string | undefined = url;
     for (let depth = 0; current !== undefined && depth < MAX_ANCESTORS; depth++) {
       const target: string = current;
-      const head = await shared(sweep?.heads, target, () =>
+      walked.push(target);
+      const head = await shared(sweep.heads, target, () =>
         storage.head(target, { revalidate: true }),
       );
       if (head.url !== current || head.status !== 200) return undecided("unreadable");
       if (current === url) evidence = hasWacEvidence(head);
       const found = locate(head, storage, root);
       if ("problem" in found) return undecided(found.problem);
-      const document = await shared(sweep?.documents, found.endpoint, () =>
-        loadAccessDocument(storage, found.endpoint),
+      const document = await shared(sweep.documents, found.endpoint, () =>
+        loadAccessDocument(storage, found.endpoint, sweep.documentHeads),
       );
       if (!document) {
         if (found.acpLink) return undecided("no-access-document");
+        // Nothing of its own: whatever decides is above, so ask for all of that together.
+        if (depth === 0) readAhead(storage, containersAbove(current, root), sweep);
         current = parent(current, root);
         continue;
       }

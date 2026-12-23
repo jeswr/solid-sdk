@@ -126,3 +126,67 @@ test("a failed read refuses that check and is asked again by the next one", asyn
   expect((await check()).private).toBe(false);
   expect((await check()).private).toBe(true);
 });
+
+/** How many requests in a row, each waiting for the one before, `run` needs. */
+async function rounds(storage: StorageClient, head: ReturnType<typeof vi.fn>, run: () => unknown) {
+  let last = 0;
+  const turn = async () => {
+    const mine = last + 1;
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    last = Math.max(last, mine);
+  };
+  const answer = head.getMockImplementation() as (url: string) => Promise<unknown>;
+  head.mockImplementation(async (url: string) => {
+    await turn();
+    return answer(url);
+  });
+  const read = vi.mocked(storage.read).getMockImplementation() as typeof storage.read;
+  vi.mocked(storage.read).mockImplementation(async (...args) => {
+    await turn();
+    return read(...args);
+  });
+  await run();
+  return last;
+}
+
+test("a deep folder is judged in as few rounds as a shallow one, reading everything afresh", async () => {
+  // The first visit to an app checks folders four levels down before each write. Asking for one
+  // folder at a time, twice over, took 20 requests in a row here and seconds on a real server.
+  const deep = `${FOLDER}a/b/c/item.ttl`;
+  const { storage, head } = await fixture();
+  const result = { private: false };
+  const chain = await rounds(storage, head, async () => {
+    result.private = (await checkOwnerOnlyAuto({ storage, url: deep, ownerWebId: OWNER })).private;
+  });
+  expect(result.private).toBe(true);
+  // Detection: item, its document, the folders, their documents, the policy. Then the judgement:
+  // all of those headers, their documents, the policy.
+  expect(chain).toBeLessThanOrEqual(8);
+  // Judging asks again for everything it rests on, and reads only the policy that decides.
+  for (const url of [deep, `${FOLDER}a/`, FOLDER])
+    expect(head.mock.calls.filter(([seen]) => seen === url)).toHaveLength(2);
+  expect(storage.read).toHaveBeenCalledTimes(2);
+});
+
+test("a folder above that cannot be reached does not matter below the policy that decides", async () => {
+  const { storage, head } = await fixture();
+  const answer = head.getMockImplementation() as typeof head;
+  head.mockImplementation(async (url: string) => {
+    if (url === ROOT) throw new StorageError("network", { url, method: "HEAD" });
+    return answer(url);
+  });
+  const url = `${FOLDER}a/item.ttl`;
+  expect((await checkOwnerOnlyAuto({ storage, url, ownerWebId: OWNER })).private).toBe(true);
+});
+
+test("a folder that cannot be reached before a policy decides refuses", async () => {
+  const { storage, head } = await fixture();
+  const answer = head.getMockImplementation() as typeof head;
+  head.mockImplementation(async (url: string) => {
+    if (url === `${FOLDER}a/`) throw new StorageError("network", { url, method: "HEAD" });
+    return answer(url);
+  });
+  const url = `${FOLDER}a/item.ttl`;
+  expect((await checkOwnerOnlyAuto({ storage, url, ownerWebId: OWNER })).private).toBe(false);
+  expect((await checkOwnerOnly({ storage, url, ownerWebId: OWNER })).private).toBe(false);
+});

@@ -292,8 +292,9 @@ export class TaskStore {
           continue candidates;
         }
       }
-      await this.protectTasks(url);
-      await this.protectTasks(stateStore);
+      // Whole checks of their own, sharing nothing, run together. The first refusal is reported.
+      for (const check of await readEach([url, stateStore], (target) => this.protectTasks(target)))
+        if (check.status === "rejected") throw check.reason;
       let intended = reservation;
       if (!intended) {
         const { dataset } = createTracker(url, title, stateStore, [this.options.webId], this.now());

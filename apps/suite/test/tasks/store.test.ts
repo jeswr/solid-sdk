@@ -234,6 +234,27 @@ describe("project discovery and first use", () => {
     ])
       expect(alone(target), target).toBe(true);
   });
+  it("checks a new project's tracker and folder side by side, and writes only after both", async () => {
+    // One after another, these two walks made the first ever visit to Tasks half a second slower.
+    const pod = new Pod();
+    const targets = [`${projects}private.ttl`, `${projects}private/`];
+    const waiting = new Map<string, () => void>();
+    const verify = vi.fn((url: string) =>
+      targets.includes(url)
+        ? new Promise<boolean>((resolve) => waiting.set(url, () => resolve(true)))
+        : Promise.resolve(true),
+    );
+    const tasks = store(pod, { ensurePrivateTasksAccess: verify, typeIndex: false });
+    const creating = tasks.createProject("Private");
+    await vi.waitFor(() => expect([...waiting.keys()]).toEqual(targets));
+    for (const target of targets) {
+      expect(pod.files.has(`${projects}private.ttl`)).toBe(false);
+      expect(pod.files.has(`${projects}private/`)).toBe(false);
+      waiting.get(target)?.();
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    await expect(creating).resolves.toMatchObject({ url: targets[0] });
+  });
   it.each(["create", "adopt"])("awaits stateStore privacy before %s writes", async (mode) => {
     const pod = new Pod();
     if (mode === "adopt") await store(pod, { typeIndex: false }).bootstrapInbox();
