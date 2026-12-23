@@ -2,9 +2,11 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-80d)
+// AUTHORED-BY Claude Opus 5.6
 import type { ProposalContext } from "@jeswr/agent-channels/provider/send";
 import type { Approval, Mandate, MandateVerifier, PolicyEngine } from "@jeswr/agent-mandate";
 import type {
+  Account,
   ActionProposal,
   AnyMessage,
   ControlStatement,
@@ -128,7 +130,11 @@ export interface ApprovalContext {
 export interface ApprovalStore {
   findVerified(context: ApprovalContext): Promise<readonly Approval[]>;
 }
-/** listVerified must verify owner proofs before returning any control statement. */
+/**
+ * listVerified must verify owner proofs before returning any control statement. Verify with
+ * `lapsedLimits`, so an account limit past its expiry is returned too; the executor ignores
+ * everything else that has expired. It must reject when any control can't be read.
+ */
 export interface ControlStore {
   listVerified(ownerWebId: string): Promise<readonly ControlStatement[]>;
   /** Check the local HALT file on EVERY gate pass; errors fail closed. */
@@ -199,6 +205,13 @@ export interface ExecutorOptions {
   readonly mandates: MandateVerifier & { load(): Promise<AccountingMandate | undefined> };
   readonly policy: PolicyEngine;
   readonly controls: ControlStore;
+  /**
+   * The owner's account record for a host account: its IRI is the target of the owner's
+   * SetBindingState controls and its settings are their starting point. Reject when the record
+   * can't be read. Without a record (no lookup, or undefined) a limit on any account of the same
+   * binding applies.
+   */
+  readonly accountRecord?: (account: AccountRef) => Promise<Account | undefined>;
   readonly clock: Clock;
   readonly tokens: TokenProvider;
   readonly bindings: Readonly<Record<string, SendBinding>>;

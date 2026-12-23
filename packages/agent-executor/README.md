@@ -90,12 +90,21 @@ lookup and before handing over send credentials, closing asynchronous revocation
 - `ControlStore.listVerified(ownerWebId)` must return only owner-proof-verified controls.
   Future, expired and wrong-owner records are ignored. An active Halt wins timestamp
   ties; a later verified Resume clears it only when the local HALT file is absent.
+  Verify with agent-mandate's `lapsedLimits: true`: an owner's SetBindingState that disconnects an
+  account or turns an action off stands after its expiry, until a later one permits it again.
   Unreadable controls or HALT state fail closed. `createHaltFileCheck(io, path)` checks
   the real file on every pass, including dangling symlinks; only ENOENT means absent.
   Supply `ControlStore.assertNotHalted` using a synchronous filesystem check as well
   (`createLocalState(...).assertNotHalted` in the daemon). It runs inside the final
   `io.assertAuthority()` dispatch fence, after transport waits, so a new HALT blocks
   delivery immediately without waiting for the daemon's next control poll.
+- `accountRecord(account)` maps a host account to the owner's account record. Its IRI is the target
+  of the owner's account controls, and its settings are their starting point. Beside the mandate
+  check and again after credentials are fetched, the executor refuses with `account-send-off` when
+  the account is disconnected, Send is off, or the record can't be read. Without a record it can't
+  tell which account a control names, so a limit on any account of the same binding applies.
+  `accountAccess(account, binding)` gives a daemon the same answer for read, triage and draft, and
+  rejects when the settings can't be read. `appliedControls()` names the newest one read for each account.
 - `ProposalStore` writes executor-owned outbox dispositions and idempotently upserts local
   `TransmissionSettlement` conversation events through `emitTransmission()`, keyed by
   proposal + status. Apply these events with `agent-model.transition`; they record delivery
