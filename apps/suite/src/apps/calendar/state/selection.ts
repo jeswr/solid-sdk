@@ -1,8 +1,8 @@
 // AUTHORED-BY Claude Opus 5.6
 import { podScopedUrl } from "@jeswr/guarded-fetch";
 import { encodeRef } from "../../../lib/refs";
-import { type CalendarDate, calendarIO, expandEvent } from "../lib/model";
-import { decodeEventRef } from "./editing";
+import { type CalendarDate, expandEvent } from "../lib/model";
+import { decodeEventRef, storedEvent } from "./editing";
 import type { CalendarAccount } from "./repository";
 import type { CalendarInfo, Occurrence } from "./view";
 
@@ -45,7 +45,7 @@ export async function loadSelection(
   const calendar = calendars.find((c) =>
     podScopedUrl(c.container, url, { allowRoot: false }),
   ) as CalendarInfo;
-  const item = await calendarIO(account.fetch, account.storageUrl).loadEvent(url);
+  const item = await storedEvent(account, url);
   if (!item) return undefined;
   let data: Occurrence["data"] | undefined = item.data;
   if (at && item.data.recurrence) {

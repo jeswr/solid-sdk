@@ -187,9 +187,7 @@ function SessionCalendarProvider({
     } catch {
       /* Private browsing can disable preferences. */
     }
-    updatePrefs(
-      readPreferences(raw, browserWeekStart(navigator.languages ?? [navigator.language])),
-    );
+    updatePrefs(readPreferences(raw, browserWeekStart(navigator.languages)));
   }, [session.webId]);
   const setPrefs = useCallback(
     (update: (value: Preferences) => Preferences) => {

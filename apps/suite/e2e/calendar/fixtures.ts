@@ -1,7 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Fable 5.2
 import AxeBuilder from "@axe-core/playwright";
-import { expect, type Page } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
 import type { DemoPodSnapshot } from "../../src/lib/demo-pod/pod";
 import { seedDemoSession } from "../demo-session";
 
@@ -115,6 +115,12 @@ export function eventEditor(page: Page) {
   return (page.viewportSize()?.width ?? 1280) >= 1024
     ? page.getByRole("dialog", { name: /^(New|Edit) event$/ })
     : page.getByRole("region", { name: /^(New|Edit) event$/ });
+}
+
+/** Time zone, repeat and reminders are behind one summary line in the editor. */
+export async function openOptions(form: Locator) {
+  await form.locator(".cal-options > summary").click();
+  await expect(form.getByRole("combobox", { name: "Frequency", exact: true })).toBeVisible();
 }
 
 export async function prepareCalendar(page: Page) {

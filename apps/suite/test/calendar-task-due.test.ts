@@ -196,12 +196,16 @@ describe("loadDueTasks", () => {
   });
 });
 
-describe("tasks lane", () => {
+describe("tasks in the calendar", () => {
   let notify: (url: string) => void = () => {};
   beforeEach(async () => {
     mocks.date = "2026-11-02";
     localStorage.clear();
     Object.defineProperty(window.navigator, "language", { value: "en-GB", configurable: true });
+    Object.defineProperty(window.navigator, "languages", {
+      value: ["en-GB"],
+      configurable: true,
+    });
     const pod = createDemoPod({ root: DEMO_ROOT, seed: await buildDemoSeed(NOW), now: () => NOW });
     const listeners = new Set<(url: string) => void>();
     notify = (url) => {
@@ -235,42 +239,41 @@ describe("tasks lane", () => {
     });
   }
   const screen = () => h(CalendarApp, { children: h(CalendarScreen, { view: "week" }) });
-  const lane = () => document.querySelector('[aria-label="Tasks due"]');
+  const chips = () => [...document.querySelectorAll("a.cal-task")];
+  const notice = () => document.querySelector(".cal-warning")?.textContent;
 
-  it("shows open dated tasks above the week, links into Tasks and can be switched off", async () => {
+  it("shows open dated tasks on their day, links into Tasks and can be switched off", async () => {
     const mounted = await mount(screen());
     await settle();
     expect(mocks.store?.options).toMatchObject({ storage: DEMO_ROOT, webId: DEMO_WEBID });
-    const links = [...(lane()?.querySelectorAll("a") ?? [])];
+    const links = chips();
     expect(links.map((a) => a.textContent)).toEqual([
-      "Tue 3 Nov Pay rent in Home",
-      "Tue 3 Nov, 09:30 Call plumber in Home",
-      "Tue 3 Nov, 09:30 Untitled task in Home",
+      "Task: Pay rent in Home",
+      "Task: 09:30 Call plumber in Home",
+      "Task: 09:30 Untitled task in Home",
     ]);
     expect(links[0]?.getAttribute("href")).toBe(taskHref(P1, `${S1}Pay rent.ttl`));
-    expect(lane()?.textContent).toContain("Some task lists couldn't be read.");
+    expect(notice()).toBe("Some task lists couldn't be read, so some tasks may be missing.");
     // Stepping to another week and back filters the same load instead of re-reading tasks.
     const listed = vi.spyOn(mocks.store as NonNullable<typeof mocks.store>, "listProjects");
     mocks.date = "2026-11-09";
     await mounted.render(screen());
     await settle();
-    expect([...(lane()?.querySelectorAll("a") ?? [])].map((a) => a.textContent)).toEqual([
-      "Mon 9 Nov, 09:00 After in Home",
-    ]);
+    expect(chips().map((a) => a.textContent)).toEqual(["Task: 09:00 After in Home"]);
     mocks.date = "2026-11-02";
     await mounted.render(screen());
     await settle();
-    expect(lane()?.querySelectorAll("a")).toHaveLength(3);
+    expect(chips()).toHaveLength(3);
     expect(listed).not.toHaveBeenCalled();
-    // A pod change reloads the lane without blanking it first.
+    // A pod change reloads the tasks without blanking them first.
     mocks.store = {
       listProjects: async () => [project(P1, S1, "Home")],
       listTasks: async () => [],
     };
     await act(() => notify(S1));
-    expect(lane()).not.toBeNull();
+    expect(chips()).toHaveLength(3);
     await settle();
-    expect(lane()).toBeNull();
+    expect(chips()).toHaveLength(0);
     const toggle = document.querySelector(
       '[aria-label="Show tasks with due dates"]',
     ) as HTMLElement;
@@ -287,7 +290,7 @@ describe("tasks lane", () => {
     mocks.store = { listProjects: () => late.promise, listTasks: async () => [] };
     const mounted = await mount(screen());
     await settle();
-    expect(lane()).toBeNull();
+    expect(chips()).toHaveLength(0);
     const toggle = document.querySelector(
       '[aria-label="Show tasks with due dates"]',
     ) as HTMLElement;
@@ -304,7 +307,7 @@ describe("tasks lane", () => {
       slow.resolve([]);
       await slow.promise;
     });
-    expect(lane()).toBeNull();
+    expect(chips()).toHaveLength(0);
     // After a pod change the next load fails and says so.
     mocks.store = {
       listProjects: async () => {
@@ -316,9 +319,7 @@ describe("tasks lane", () => {
     await settle();
     await click(toggle);
     await settle();
-    expect(document.querySelector(".cal-task-lane")?.textContent).toBe(
-      "Couldn't load tasks with due dates.",
-    );
+    expect(notice()).toBe("Couldn't load your tasks, so the ones due are not shown.");
     await mounted.unmount();
   });
 

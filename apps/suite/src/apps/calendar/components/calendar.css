@@ -844,6 +844,25 @@
 .cal-editor-background {
   display: none;
 }
+.cal-import-list {
+  display: grid;
+  gap: 4px;
+  max-height: 14rem;
+  margin: 0;
+  padding: 8px 12px;
+  overflow-y: auto;
+  list-style: none;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+.cal-import-list li {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+.cal-import-list .cal-muted {
+  flex: none;
+}
 .cal-import-dialog {
   max-height: calc(100dvh - 32px);
   overflow: auto;

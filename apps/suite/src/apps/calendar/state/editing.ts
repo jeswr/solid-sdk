@@ -369,6 +369,19 @@ export function withSourceCalendar(
     },
   };
 }
+/** The stored event, or undefined when there is none there any more. */
+export async function storedEvent(
+  account: CalendarAccount,
+  url: string,
+): Promise<StoredItem<CalendarEvent> | undefined> {
+  try {
+    return await calendarIO(account.fetch, account.storageUrl).loadEvent(url);
+  } catch (error) {
+    const { status } = error as { status?: number };
+    if (status === 404 || status === 410) return undefined;
+    throw error;
+  }
+}
 /** What a change to an occurrence is planned against: the event itself, or its series' master. */
 export async function occurrenceSource(
   account: CalendarAccount,
@@ -378,10 +391,7 @@ export async function occurrenceSource(
 ): Promise<StoredItem<CalendarEvent>> {
   if (!data.recurrence) return withSourceCalendar({ url, etag, data }, calendars);
   const local = localEventItem(url, writes);
-  const item =
-    local === undefined
-      ? await calendarIO(account.fetch, account.storageUrl).loadEvent(url)
-      : local;
+  const item = local === undefined ? await storedEvent(account, url) : local;
   if (!item) throw new Error("This event is no longer here.");
   return withSourceCalendar(item, calendars);
 }

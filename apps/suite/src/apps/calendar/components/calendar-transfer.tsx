@@ -18,13 +18,19 @@ import { MoreHorizontal } from "lucide-react";
 import { createContext, type ReactNode, useContext, useRef, useState } from "react";
 import { useCalendarState, useEventMutations } from "../state/calendar-context";
 import { exportCalendar, importCalendar, importEvents } from "../state/transfer";
-import type { CalendarInfo } from "../state/view";
+import { type CalendarInfo, dateKey, localDate } from "../state/view";
 import { CalendarSelect, useCalendarEditing } from "./event-editor";
 
 const Transfer = createContext<
   | { choose: (calendar: string) => void; read: (files: File[], target?: string) => Promise<void> }
   | undefined
 >(undefined);
+const startDay = new Intl.DateTimeFormat("en-GB", {
+  day: "numeric",
+  month: "short",
+  year: "numeric",
+});
+const events = (count: number) => `${count} ${count === 1 ? "event" : "events"}`;
 export function CalendarTransferProvider({ children }: { children: ReactNode }) {
   const { calendars, prefs } = useCalendarState();
   const editing = useCalendarEditing();
@@ -102,12 +108,26 @@ export function CalendarTransferProvider({ children }: { children: ReactNode }) 
       >
         <DialogContent className="cal-import-dialog">
           <DialogTitle>Import calendar events</DialogTitle>
-          <DialogDescription>
-            Review the events and choose their calendar before importing.
-          </DialogDescription>
-          <p>
-            {parsed?.events.length ?? 0} events · {parsed?.skipped ?? 0} skipped
-          </p>
+          <DialogDescription>Check the events and choose their calendar.</DialogDescription>
+          {parsed && (
+            <p>
+              {events(parsed.events.length)}
+              {parsed.skipped > 0 && ` · ${parsed.skipped} left out`}
+            </p>
+          )}
+          {!!parsed?.events.length && (
+            // biome-ignore lint/a11y/noNoninteractiveTabindex: a list that scrolls must take focus to be scrolled by keyboard
+            <ul className="cal-import-list" aria-label="Events to import" tabIndex={0}>
+              {parsed.events.map((event, i) => (
+                <li key={String(i)}>
+                  <span>{event.name}</span>
+                  <span className="cal-muted">
+                    {startDay.format(localDate(dateKey(event.start)))}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
           {!!parsed?.warnings.length && (
             <ul aria-label="Import warnings">
               {parsed.warnings.map((w, i) => (
@@ -120,7 +140,7 @@ export function CalendarTransferProvider({ children }: { children: ReactNode }) 
           {progress !== undefined && (
             <p role="status" aria-live="polite">
               {result
-                ? `${result.imported} imported, ${result.failed.length} failed`
+                ? `${events(result.imported)} imported${result.failed.length ? `, ${result.failed.length} failed` : ""}`
                 : `Importing ${progress} of ${parsed?.events.length ?? 0}…`}
             </p>
           )}

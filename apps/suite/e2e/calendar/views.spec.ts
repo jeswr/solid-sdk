@@ -154,7 +154,7 @@ test("moves through month days with the keyboard and opens quick-create", async 
   // The month re-renders before focus returns to the day; Enter must reach the focused cell.
   await expect(page.locator('.cal-month [data-day="2026-11-09"]')).toBeFocused();
   await page.keyboard.press("Enter");
-  await expect(page.getByRole("dialog", { name: "Create event", exact: true })).toBeVisible();
+  await expect(page.getByRole("dialog", { name: "New event", exact: true })).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(page.locator('.cal-month [data-day="2026-11-09"]')).toBeFocused();
 });
@@ -190,7 +190,7 @@ test("moves across week slots, enters events with Tab, opens and closes details 
   await expect(event).toBeFocused();
   await monday.focus();
   await page.keyboard.press("Enter");
-  await expect(page.getByRole("dialog", { name: "Create event", exact: true })).toBeVisible();
+  await expect(page.getByRole("dialog", { name: "New event", exact: true })).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(monday).toBeFocused();
 });

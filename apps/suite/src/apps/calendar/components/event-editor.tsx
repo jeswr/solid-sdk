@@ -53,6 +53,7 @@ import {
   quickDraft,
   type SeriesMode,
   type SeriesReplacement,
+  storedEvent,
   withSourceCalendar,
 } from "../state/editing";
 import { editedInstant, fieldDay, localZone, zoneFieldDate } from "../state/time-zone";
@@ -458,16 +459,14 @@ export function CalendarEditorRoute({ eventRef }: { eventRef: string }) {
         const local = localEventItem(url, writes);
         if (local) setLoaded(prepare(local));
         else
-          void calendarIO(session.fetch, session.storageUrl)
-            .loadEvent(url)
-            .then(
-              (item) => {
-                if (!live) return;
-                if (item) setLoaded(prepare(item));
-                else setError("This event is no longer here.");
-              },
-              () => live && setError("Couldn't load this event. Return to the calendar and retry."),
-            );
+          void storedEvent(session, url).then(
+            (item) => {
+              if (!live) return;
+              if (item) setLoaded(prepare(item));
+              else setError("This event is no longer here.");
+            },
+            () => live && setError("Couldn't load this event. Return to the calendar and retry."),
+          );
       }
     } catch {
       setError("This event reference or its dates are invalid.");

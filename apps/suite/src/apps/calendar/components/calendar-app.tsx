@@ -250,16 +250,18 @@ function useSelectionFromAddress() {
     }
     if (!list || isSelected(latest.current, ref, at)) return;
     let live = true;
-    void loadSelection(session, list, ref, at, localZone())
-      .catch(() => undefined)
-      .then((occurrence) => {
+    void loadSelection(session, list, ref, at, localZone()).then(
+      (occurrence) => {
         if (!live) return;
         showEvent(occurrence);
         if (!occurrence) {
           window.history.replaceState(null, "", selectionHref(window.location.href, undefined));
           toast.error("That event is no longer in your calendar.");
         }
-      });
+      },
+      // The address stays as it is, so a reload tries again.
+      () => live && toast.error("Couldn't open that event. Check your connection and reload."),
+    );
     return () => {
       live = false;
     };

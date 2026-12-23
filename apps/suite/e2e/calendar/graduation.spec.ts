@@ -53,7 +53,7 @@ test("quick-create saves an event and its details survive reload", async ({ page
   const slot = page.locator('[data-slot="2027-01-04:26"]');
   await slot.focus();
   await slot.press("Enter");
-  const quick = page.getByRole("dialog", { name: "Create event", exact: true });
+  const quick = page.getByRole("dialog", { name: "New event", exact: true });
   await quick.getByLabel("Title", { exact: true }).fill("Launch review");
   await accessible(page);
   await quick.getByRole("button", { name: "Save", exact: true }).click();
@@ -110,7 +110,7 @@ test("first-run Import .ics creates a calendar and imports the fixture", async (
   await page.getByRole("button", { name: "Import .ics", exact: true }).click();
   await (await chooser).setFiles(new URL("./fixtures/five-events.ics", import.meta.url).pathname);
   const dialog = page.getByRole("dialog", { name: "Import calendar events", exact: true });
-  await expect(dialog.getByText("5 events · 0 skipped", { exact: true })).toBeVisible();
+  await expect(dialog.getByText("5 events", { exact: true })).toBeVisible();
   await accessible(page);
   await createCalendar(page, "Imported");
   await expect(dialog.getByLabel("Target calendar", { exact: true })).toHaveValue(
@@ -118,7 +118,7 @@ test("first-run Import .ics creates a calendar and imports the fixture", async (
   );
   await accessible(page);
   await dialog.getByRole("button", { name: "Import", exact: true }).click();
-  await expect(dialog.getByRole("status")).toHaveText("5 imported, 0 failed");
+  await expect(dialog.getByRole("status")).toHaveText("5 events imported");
   await dialog.getByRole("button", { name: "Done", exact: true }).click();
   await chooseView(page, "agenda");
   for (const name of ["breakfast", "lunch", "walk", "concert", "holiday"])
