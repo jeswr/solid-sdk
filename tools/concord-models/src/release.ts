@@ -30,8 +30,14 @@ const paths = (dir: string) => ({
   release: join(dir, "codegen/concord"),
   shapes: join(dir, "codegen/shapes.ttl"),
 });
-const readConfig = (dir: string) =>
-  JSON.parse(readFileSync(paths(dir).config, "utf8")) as Partial<Concord>;
+function readConfig(dir: string): Partial<Concord> {
+  const config = JSON.parse(readFileSync(paths(dir).config, "utf8")) as Partial<Concord>;
+  const unknown = Object.keys(config).filter(
+    (key) => !["release", "olderTypes", "fields"].includes(key),
+  );
+  if (unknown.length) throw new Error(`concord.json has an unknown entry: ${unknown.join(", ")}`);
+  return config;
+}
 
 function identify(turtle: string): Pick<Pin, "ontology" | "version"> {
   const store = new Store(new Parser().parse(turtle));

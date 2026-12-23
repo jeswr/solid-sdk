@@ -153,7 +153,7 @@
     "ontology": "https://jeswr.org/ns/trips",
     "version": "0.1.0",
     "sha256": {
-      "ontology.ttl": "56862a954659a621e36ac6b1d031001f6562238de7b88dbf3f9f046131794c36",
+      "ontology.ttl": "5a9101ba57eb12490c9fa735a4906df91c1034308678031a6c2073ea6726367c",
       "ontology.shacl.ttl": "5b4a9cc1526a0f52b7fe9aae8582878b449dd8ab19e0a08579acb871582fcab8"
     }
   }

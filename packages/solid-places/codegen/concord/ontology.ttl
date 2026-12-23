@@ -238,7 +238,7 @@ places:endLongitude a owl:DatatypeProperty , owl:FunctionalProperty ;
 
 places:saved a owl:DatatypeProperty , owl:FunctionalProperty ;
     rdfs:label "saved"@en ;
-    skos:definition "Whether the person keeps this place in their list."@en ;
+    skos:definition "Whether the person has marked this place as saved."@en ;
     rdfs:domain schema:Place ;
     rdfs:range xsd:boolean ;
     rdfs:isDefinedBy <https://jeswr.org/ns/places> ;

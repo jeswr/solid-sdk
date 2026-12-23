@@ -92,7 +92,9 @@ const NOT_BLANK = "^([\\s\\S]*\\S[\\s\\S]*)$";
 const WHOLE_NUMBER = "^[+-]?([0-9]+(\\.0*)?|\\.0+)$";
 
 const isAddresses = (value: unknown): value is string[] =>
-  Array.isArray(value) && value.length > 0 && value.every((iri) => URL.canParse(iri));
+  Array.isArray(value) &&
+  value.length > 0 &&
+  value.every((iri) => typeof iri === "string" && /^https?:\/\/[^\s<>"]+$/.test(iri));
 
 /** A misspelt binding would quietly lose what it asks for. */
 function fieldOf(bound: string | FieldBinding | undefined, where: string): Partial<FieldBinding> {
@@ -204,6 +206,8 @@ export function toCodegenShapes(
         throw new Error(`${where} uses ${predicate.value}, which the code generator can't take`);
       }
     }
+    if (out.filter((q) => q.predicate.value === `${SH}datatype`).length > 1)
+      throw new Error(`${where} asks for a datatype twice`);
     if (field.separate) {
       if (!one(shape, "class")) throw new Error(`${where} is bound as separate but has no class`);
       if (!one(shape, "nodeKind")) say("nodeKind", namedNode(`${SH}IRI`));

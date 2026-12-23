@@ -50,7 +50,7 @@
     "ontology": "https://jeswr.org/ns/places",
     "version": "0.1.0",
     "sha256": {
-      "ontology.ttl": "b1036d7ed96ee30c64d3a9fff6217ad7f4bf0efe0b57c68ad5dc9d8f946e686c",
+      "ontology.ttl": "05d49b4aec755923be43b1dc5438a8e38fb58994ee08df12f358e39fde7dbbc7",
       "ontology.shacl.ttl": "9f1b36875457f47fcfd4f82175eee3924d3057576f58b5469358c922c9b2c88a"
     }
   }

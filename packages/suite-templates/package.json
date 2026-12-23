@@ -18,6 +18,7 @@
     "dist",
     "codegen/concord/ontology.ttl",
     "codegen/concord/ontology.shacl.ttl",
+    "codegen/shapes.ttl",
     "README.md",
     "LICENSE"
   ],

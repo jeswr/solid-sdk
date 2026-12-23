@@ -34,6 +34,7 @@ describe("shapes", () => {
     ["unknown rule", "sh:not [ sh:datatype xsd:string ]", /can't take/],
     ["literal node kind", "sh:nodeKind sh:Literal", /not a link/],
     ["empty", "sh:in ()", /empty sh:in/],
+    ["repeated", "sh:datatype xsd:string ; sh:or ( [ sh:datatype xsd:date ] )", /a datatype twice/],
   ])("refuses %s alternatives instead of dropping them", (_, rules, message) => {
     expect(() => convert(rules)).toThrow(message);
   });
@@ -99,6 +100,10 @@ describe("shapes", () => {
     { name: "p", link: "http" },
     { name: "p", links: "https" },
     { links: "http" },
+    { name: "p", separate: false },
+    { name: "p", also: [] },
+    { name: "p", also: "https://example.org/old#p" },
+    { name: "p", also: ["sdo:name"] },
   ])("refuses the misspelt binding %j", (bound) => {
     const fields = { [`${X}A`]: { [`${X}p`]: bound } } as unknown as Bindings;
     expect(() => convert("sh:nodeKind sh:IRI", fields)).toThrow(/The binding of/);
@@ -153,6 +158,24 @@ describe("release", () => {
     await pull(dir, release("1.1.0", "sh:maxCount 3"));
     expect(readFileSync(file("shapes.ttl"), "utf8")).toMatch(/sh:name "title";[^\]]*sh:maxCount 3/);
     check(dir);
+  });
+
+  it("keeps older types through a pull, and refuses a misspelt entry", async () => {
+    const old = "https://example.org/old#A";
+    const config = (value: object) => writeFileSync(file("concord.json"), JSON.stringify(value));
+    config({ olderTypes: { [`${X}A`]: [old] }, fields: {} });
+    await pull(dir, release("1.0.0"));
+    await pull(dir, release("1.1.0", "sh:maxCount 3"));
+    expect(JSON.parse(readFileSync(file("concord.json"), "utf8")).olderTypes).toEqual({
+      [`${X}A`]: [old],
+    });
+    expect(readFileSync(file("shapes.ttl"), "utf8")).toContain(`<${old}>`);
+    check(dir);
+
+    config({ ...JSON.parse(readFileSync(file("concord.json"), "utf8")), olderType: {} });
+    expect(() => check(dir)).toThrow(/unknown entry: olderType/);
+    config({ olderTypes: { [`${X}A`]: [] } });
+    await expect(pull(dir, release("1.2.0"))).rejects.toThrow(/should be addresses/);
   });
 
   it("refuses other files under a pinned version, another ontology, or a release that doesn't fit", async () => {

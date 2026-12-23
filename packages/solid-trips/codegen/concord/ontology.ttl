@@ -907,7 +907,7 @@ skos:definition a owl:AnnotationProperty .
 
 trips:EmailMarkupTrustValue a rdfs:Datatype ;
     rdfs:label "email trust"@en ;
-    skos:definition "Whether the email a booking came from was shown to be from the sender it names."@en ;
+    skos:definition "Whether the email a booking came from was shown to come from the domain it names."@en ;
     owl:equivalentClass [ a rdfs:Datatype ;
             owl:oneOf ( "verified" "unverified" ) ] ;
     rdfs:isDefinedBy <https://jeswr.org/ns/trips> ;
