@@ -11,8 +11,20 @@ import { type FormEvent, useCallback, useEffect, useId, useRef, useState } from 
 import { decodeRef, encodeRef } from "@/lib/refs";
 import { AppHeading } from "@/shell/app-frame";
 import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
-import { isReplyMode, mailErrorMessage, type ReplyMode, replyPrefill } from "../lib/client";
-import { type DraftAttachment, isDraftAddress, MailError, type SavedDraft } from "../lib/model";
+import {
+  isReplyMode,
+  mailErrorMessage,
+  oneLine,
+  type ReplyMode,
+  replyPrefill,
+} from "../lib/client";
+import {
+  type DraftAttachment,
+  type DraftCreation,
+  isDraftAddress,
+  MailError,
+  type SavedDraft,
+} from "../lib/model";
 import { useMail } from "../state/mail-context";
 import { usePeople } from "../state/people";
 import { ConfirmDelete } from "./filing";
@@ -78,8 +90,8 @@ const startOf = (params: URLSearchParams): Start => {
     draft,
     reply: draft ? null : params.get("reply"),
     mode: params.get("mode") ?? "reply",
-    to: params.get("to") ?? "",
-    subject: params.get("subject") ?? "",
+    to: oneLine(params.get("to") ?? ""),
+    subject: oneLine(params.get("subject") ?? ""),
   };
 };
 /**
@@ -154,7 +166,14 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
   /** Sent or discarded: nothing in the form is worth saving any more. */
   const finished = useRef(false);
   const mounted = useRef(true);
-  /** Saved on the way to Sent; it needs its URL after all when sending fails. */
+  /** A link was followed and its page is still loading. */
+  const leaving = useRef(false);
+  /** Repeated first saves finish one draft instead of leaving a copy each. */
+  const creation = useRef<DraftCreation>(undefined);
+  /**
+   * Saved without showing its URL: on the way to Sent, or while a link was loading. It gets its
+   * URL after all when sending fails, or at the next save if the person is still here.
+   */
   const unaddressed = useRef<SavedDraft | null>(null);
   const queue = useRef<Promise<unknown>>(Promise.resolve());
   /** The newest values, for a save that starts after they were typed. */
@@ -249,6 +268,13 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
   const canSend = sendAvailable && !busy;
   /** Shows the draft's own URL, so that a reload opens it instead of a second new message. */
   const adopt = (draft: SavedDraft) => {
+    // Replacing the URL now would cancel the page that is loading.
+    if (leaving.current) {
+      leaving.current = false;
+      unaddressed.current = draft;
+      return;
+    }
+    unaddressed.current = null;
     const ref = encodeRef(draft.iri);
     onCreated(ref);
     // A save that finishes after the person has gone elsewhere must not bring them back.
@@ -262,17 +288,17 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
     // Someone can start typing before the pod's accounts are read. The draft then stays in the
     // account of its first save, whichever is chosen later.
     const target = home.current ?? { account: await settledAccount() };
-    const next = await client.saveDraft(
-      target.account,
-      {
-        to: list(fields.to),
-        cc: list(fields.cc),
-        subject: fields.subject,
-        text: fields.text,
-        ...(!saved && target.inReplyTo ? { inReplyTo: target.inReplyTo } : {}),
-      },
-      saved ?? undefined,
-    );
+    const input = {
+      to: list(fields.to),
+      cc: list(fields.cc),
+      subject: fields.subject,
+      text: fields.text,
+      ...(!saved && target.inReplyTo ? { inReplyTo: target.inReplyTo } : {}),
+    };
+    creation.current ??= { id: crypto.randomUUID() };
+    const next = saved
+      ? await client.saveDraft(target.account, input, saved)
+      : await client.saveDraft(target.account, input, undefined, creation.current);
     home.current = target;
     setTarget(target);
     // The next save in the queue can start before React has drawn this one.
@@ -284,6 +310,7 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
       if (sending.current && session.mode === "demo") unaddressed.current = next;
       else adopt(next);
     }
+    if (saved && unaddressed.current && !sending.current) adopt(next);
     if (!saved && carry) {
       // The draft exists now; a file that can't be copied is reported, not fatal.
       latest.current.carry = undefined;
@@ -362,7 +389,10 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
           ...(typing ? { note: `“${typing}” isn't an email address yet, so it isn't saved.` } : {}),
         });
       } catch (failure) {
-        setSaving({ state: "failed", note: mailErrorMessage(failure) });
+        const note = mailErrorMessage(failure);
+        setSaving({ state: "failed", note });
+        // The form that shows this is gone once the person has left it.
+        if (!mounted.current) toast.error(`Your last changes to a draft weren't saved. ${note}`);
       }
     });
   const saveNow = useRef(autosave);
@@ -381,8 +411,15 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
       !finished.current &&
       !same(latest.current.fields, latest.current.savedFields);
     const release = warnBeforeLeaving(unsaved);
+    // A followed link has had its default action replaced by the time the click gets here.
+    const follow = (event: MouseEvent) => {
+      if (event.defaultPrevented && (event.target as Element | null)?.closest?.("a[href]"))
+        leaving.current = true;
+    };
+    window.addEventListener("click", follow);
     return () => {
       mounted.current = false;
+      window.removeEventListener("click", follow);
       release();
       // Going to another page keeps what was typed in the last moments.
       if (unsaved()) void saveNow.current();
@@ -437,7 +474,6 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
     } catch (failure) {
       setError(mailErrorMessage(failure));
       if (unaddressed.current) adopt(unaddressed.current);
-      unaddressed.current = null;
       invalidate();
     } finally {
       sending.current = false;
@@ -468,19 +504,25 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
     setError("");
     let next: SavedDraft | null = null;
     try {
-      next = await enqueue(async () => latest.current.saved ?? (await persist(true)));
-      for (const file of list) {
-        next = await client.attachToDraft(next, file);
-        latest.current.saved = next;
-        setSaved(next);
-      }
+      // All in one turn of the queue: a save in between would change the version being attached to.
+      await enqueue(async () => {
+        let current = latest.current.saved ?? (await persist(true));
+        next = current;
+        for (const file of list) {
+          current = await client.attachToDraft(current, file);
+          next = current;
+          latest.current.saved = current;
+          setSaved(current);
+        }
+      });
       toast(list.length === 1 ? "File attached" : `${list.length} files attached`);
     } catch (failure) {
       setError(mailErrorMessage(failure));
+      if (!mounted.current)
+        toast.error(`Not every file was attached to your draft. ${mailErrorMessage(failure)}`);
     } finally {
       if (next) {
-        const current = next;
-        await client.draft(current.iri).then(
+        await client.draft((next as SavedDraft).iri).then(
           (draft) => setFiles(draft.attachments),
           () => undefined,
         );

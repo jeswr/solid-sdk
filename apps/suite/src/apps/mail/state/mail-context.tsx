@@ -26,6 +26,7 @@ import { useOptionalAccounts } from "@/shell/session/accounts-context";
 import {
   folderIriFromKey,
   folderKey,
+  leavesFolder,
   MailClient,
   type MessageView,
   mailErrorMessage,
@@ -286,11 +287,7 @@ function patched(row: ThreadRow, patches: Patch[], loadedVersion: number): Patch
 }
 /** Whether a row still belongs in the open folder (or, with no key, in search) after a move. */
 function stays({ place, deleted }: PatchedRow, key?: string): boolean {
-  if (deleted) return false;
-  if (place === undefined || place === key) return true;
-  return (
-    !(key === "inbox" || key === "archive" || key === "spam" || key === "trash") && !away(place)
-  );
+  return !deleted && (place === undefined || !leavesFolder(place, key));
 }
 const away = (place: Place) => place === "trash" || place === "spam";
 
@@ -355,19 +352,26 @@ const MOVED: Record<Place, string> = {
   spam: "Moved to Spam",
   trash: "Moved to Trash",
 };
-/** Where each message of a conversation goes, leaving out those that stay as they are. */
-function placement(messages: readonly MessageView[], place: Place): Placement {
+/**
+ * Where each message of a conversation goes, leaving out those that stay as they are. One that is
+ * `placed` already is still filed again: an interrupted move may have left it on another list.
+ */
+function placement(
+  messages: readonly MessageView[],
+  place: Place,
+  from?: string,
+): (Placement[number] & { placed: boolean })[] {
   return messages.flatMap(({ iri, draft, labels }) => {
     const now = placesOf(labels);
-    const isAway = now.some(away);
-    // Mail already deleted stays deleted when the rest of its conversation is archived or spam.
-    const stay = draft || (place === "inbox" ? !now.length : place !== "trash" && isAway);
     // Back from Trash, something the reader sent belongs in Sent alone.
     const sent = labels.some((label) => folderKey(label) === "sent");
     const places: Place[] = place === "inbox" && sent ? [] : [place];
-    return stay || (now.length === places.length && places.every((p) => now.includes(p)))
-      ? []
-      : [{ iri, places }];
+    const placed = now.length === places.length && places.every((p) => now.includes(p));
+    // Only the mail in the folder it is taken from goes back to the Inbox, and mail already
+    // deleted stays deleted when the rest of its conversation is archived or spam.
+    const stay =
+      place === "inbox" ? !now.some((p) => p === from) : place !== "trash" && now.some(away);
+    return draft || (stay && !placed) ? [] : [{ iri, places, placed }];
   });
 }
 export function useMailActions() {
@@ -380,23 +384,26 @@ export function useMailActions() {
     mutate(thread, { starred: on }, async () => {
       for (const iri of iris) await client.star(iri, on);
     });
-  /** Moves whole conversations at once, with one message and one Undo for all of them. */
-  const move = async (conversations: readonly Conversation[], place: Place) => {
+  /**
+   * Moves conversations at once, with one message and one Undo for all of them. `from` is the
+   * folder they are taken from: only its messages go back to the Inbox.
+   */
+  const move = async (conversations: readonly Conversation[], place: Place, from?: string) => {
     const before = new Map<string, Placement>();
     const results = await Promise.all(
       conversations.map(({ iri }) =>
         mutate(iri, { place }, async () => {
           const { messages } = await client.thread(iri);
-          const change = placement(messages, place);
-          if (!change.length) return;
-          const moving = new Set(change.map((item) => item.iri));
+          const change = placement(messages, place, from);
+          const moving = new Set(change.filter((item) => !item.placed).map((item) => item.iri));
           // Kept even when the move fails part way, so Undo can repair either outcome.
-          before.set(
-            iri,
-            messages
-              .filter((message) => moving.has(message.iri))
-              .map((message) => ({ iri: message.iri, places: placesOf(message.labels) })),
-          );
+          if (moving.size)
+            before.set(
+              iri,
+              messages
+                .filter((message) => moving.has(message.iri))
+                .map((message) => ({ iri: message.iri, places: placesOf(message.labels) })),
+            );
           checkBatch(await client.file(change));
         }),
       ),
@@ -423,33 +430,41 @@ export function useMailActions() {
       );
     return results.every(Boolean);
   };
-  /** Deletes what these conversations have in Trash or Spam. Can't be undone. */
-  const deleteForever = async (conversations: readonly Conversation[]) => {
+  /** Deletes what these conversations have in this place, and nothing else. Can't be undone. */
+  const deleteForever = async (conversations: readonly Conversation[], place: "trash" | "spam") => {
+    let gone = 0;
     const results = await Promise.all(
       conversations.map(({ iri }) =>
         mutate(iri, { deleted: true }, async () => {
           const { messages } = await client.thread(iri);
-          checkBatch(
-            await client.deleteForever(
-              messages.filter((m) => placesOf(m.labels).some(away)).map((m) => m.iri),
-            ),
+          // Also what the folder still lists after an interrupted move out of it.
+          const listed = new Set(await client.messagesIn(client.accountOf(iri), place));
+          const result = await client.deleteForever(
+            messages
+              .filter((m) => placesOf(m.labels).includes(place) || listed.has(m.iri))
+              .map((m) => m.iri),
+            place,
           );
+          if (result.deleted) gone++;
+          checkBatch(result);
         }),
       ),
     );
     const done = results.every(Boolean);
     if (done)
       toast(
-        results.length === 1
-          ? "Deleted for good"
-          : `${results.length} conversations deleted for good`,
+        gone === 0
+          ? `Nothing was deleted. This mail isn't in ${place === "trash" ? "Trash" : "Spam"} any more.`
+          : gone === 1
+            ? "Deleted for good"
+            : `${gone} conversations deleted for good`,
       );
     return done;
   };
   /** Deletes everything in Trash or Spam, also what the list hasn't loaded. Can't be undone. */
   const empty = async (account: string, place: "trash" | "spam") => {
     const done = await mutate("", {}, async () => {
-      checkBatch(await client.deleteForever(await client.messagesIn(account, place)));
+      checkBatch(await client.deleteForever(await client.messagesIn(account, place), place));
     });
     if (done) toast(place === "trash" ? "Trash emptied" : "Spam emptied");
     return done;

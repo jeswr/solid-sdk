@@ -21,7 +21,7 @@ import { useEffect, useRef, useState } from "react";
 import { encodeRef } from "@/lib/refs";
 import { AppHeading } from "@/shell/app-frame";
 import { type MessageView, mailErrorMessage, placesOf } from "../lib/client";
-import type { Place } from "../lib/model";
+import { PLACES, type Place } from "../lib/model";
 import { useFolders, useMail, useMailActions, useThread } from "../state/mail-context";
 import { MailAsync } from "./async";
 import { MailAttachment } from "./attachment";
@@ -220,16 +220,32 @@ function MessageCard({
 const replyTargets = (message: MessageView) =>
   [message.from, ...message.to, ...message.cc].filter((value) => person(value).name !== "me")
     .length;
-const PLACE_KEYS = ["trash", "spam", "inbox", "archive"] as const;
+/**
+ * The place whose actions a conversation offers: the open folder, when it has mail there. Otherwise
+ * Spam or Trash only when all of it is there, so newer mail keeps the usual actions.
+ */
+function placeOf(messages: readonly MessageView[], folder?: string): Place | "" {
+  const each = messages.map((message) => placesOf(message.labels));
+  const places = new Set(each.flat());
+  const open = PLACES.find((place) => place === folder);
+  if (open && places.has(open)) return open;
+  const usual = (["inbox", "archive"] as const).find((place) => places.has(place));
+  if (usual) return usual;
+  const allAway = each.every((kept) => kept.some((place) => place === "spam" || place === "trash"));
+  return (allAway && (["spam", "trash"] as const).find((place) => places.has(place))) || "";
+}
 /** Shown on a label that only an unsent draft carries: it cannot be changed from the thread. */
 const DRAFT_LABEL_NOTE = "Applies when the draft is sent";
 export function ThreadView({
   iri,
   back = "/mail/inbox",
+  folder,
   headingLevel = 1,
 }: {
   iri: string;
   back?: string;
+  /** The key of the folder it was opened from, when known. */
+  folder?: string | undefined;
   headingLevel?: 1 | 2;
 }) {
   const state = useThread(iri);
@@ -260,12 +276,11 @@ export function ThreadView({
           // Only a sent message's labels can change here: one another app put on an unsent
           // draft shows, but applies (and can be removed) once the message is sent.
           const sentLabels = new Set(sent.flatMap((m) => m.labels));
-          const places = new Set(sent.flatMap((m) => placesOf(m.labels)));
-          const from = PLACE_KEYS.find((place) => places.has(place)) ?? "";
+          const from = placeOf(sent, folder);
           const conversation = [{ iri, subject: thread.subject }];
           // The conversation leaves the open folder, so the reader goes back to its list.
           const move = (place: Place) => {
-            void actions.move(conversation, place);
+            void actions.move(conversation, place, from);
             router.push(back);
           };
           const latest = sent.at(-1);
@@ -323,12 +338,13 @@ export function ThreadView({
                       })}
                 />
               )}
-              {deleting && (
+              {deleting && (from === "trash" || from === "spam") && (
                 <ConfirmDeleteForever
                   count={1}
+                  from={from}
                   onClose={() => setDeleting(false)}
                   onConfirm={() => {
-                    void actions.deleteForever(conversation);
+                    void actions.deleteForever(conversation, from);
                     router.push(back);
                   }}
                 />

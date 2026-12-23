@@ -43,6 +43,14 @@ export interface SavedDraft {
   iri: string;
   etag: string | null;
 }
+/** One form's first save. Kept by the form, so that a repeat after a failure finishes that draft. */
+export interface DraftCreation {
+  id: string;
+  /** The version the last attempt wrote before it failed. */
+  etag?: string | null;
+  /** The last attempt got no clear answer, so it may have written the draft. */
+  unsure?: boolean;
+}
 export interface SentDemoDraft {
   iri: string;
   thread: string;
@@ -151,16 +159,18 @@ async function fileUnderFolder(
 
 /**
  * Creates a draft: its own message and thread documents (If-None-Match) and a Drafts folder
- * membership. The message is written first so the folder never lists a missing document.
+ * membership. The message is written first so the folder never lists a missing document. A repeat
+ * with the same `creation` rewrites and finishes the draft that a failed attempt left behind.
  */
 export async function createDraft(
   store: MailStore,
   root: string,
   sender: string,
   input: DraftInput,
-  id: string,
+  creation: DraftCreation,
   at: Date,
 ): Promise<SavedDraft> {
+  const { id } = creation;
   const fields = draftFields(input);
   const url = mailDocument(root, "messages", `draft-${id}`);
   const threadUrl = mailDocument(root, "threads", `draft-${id}`);
@@ -172,7 +182,8 @@ export async function createDraft(
       : await answeredThread(store, root, fields.inReplyTo);
   const thread = joined ?? `${threadUrl}#it`;
   const loaded = await store.load(url, true);
-  if (loaded.exists) throw new MailError("conflict", 412);
+  if (loaded.exists && !creation.unsure && creation.etag !== loaded.etag)
+    throw new MailError("conflict", 412);
   const message = loaded.mailbox.createMessage(iri);
   message.identifier = `draft-${id}`;
   message.sender = sender;
@@ -181,11 +192,19 @@ export async function createDraft(
   message.folderIris.add(draftsFolder(root));
   if (fields.inReplyTo !== undefined) message.inReplyTo = fields.inReplyTo;
   write(message, fields, at);
-  await store.save(loaded);
+  const resuming = loaded.exists;
+  try {
+    await store.save(loaded);
+  } catch (error) {
+    creation.unsure = !(error instanceof MailError && error.code === "conflict");
+    throw error;
+  }
+  creation.etag = loaded.etag;
+  creation.unsure = false;
   if (joined) await joinThread(store, joined, iri, true);
   else {
     const threadDoc = await store.load(threadUrl, true);
-    if (threadDoc.exists) throw new MailError("conflict", 412);
+    if (threadDoc.exists && !resuming) throw new MailError("conflict", 412);
     const created = threadDoc.mailbox.createThread(thread);
     created.title = fields.subject || "(No subject)";
     created.addMessage(iri);
@@ -235,7 +254,11 @@ export async function readDraft(store: MailStore, root: string, iri: string): Pr
     etag: loaded.etag,
   };
 }
-/** Rewrites the draft's fields under the caller's ETag, refiles it, then retitles its thread. */
+/**
+ * Rewrites the draft's fields under the caller's ETag, refiles it, then retitles its thread. The
+ * new version is returned even when one of the last two fails: without it every later save would
+ * look like a conflict, and the next save repeats both.
+ */
 export async function updateDraft(
   store: MailStore,
   root: string,
@@ -248,13 +271,15 @@ export async function updateDraft(
   write(message, fields, at);
   await store.save(loaded);
   // Repairs a Drafts entry lost to an earlier partial create.
-  await fileUnderFolder(store, root, "drafts", draft.iri, true);
+  await fileUnderFolder(store, root, "drafts", draft.iri, true).catch(() => undefined);
   const thread = message.partOfThread;
   if (thread && isAppDraft(root, thread, "threads"))
-    await store.mutate(documentOf(thread), (mailbox) => {
-      const found = mailbox.findThread(thread);
-      if (found) found.title = fields.subject || "(No subject)";
-    });
+    await store
+      .mutate(documentOf(thread), (mailbox) => {
+        const found = mailbox.findThread(thread);
+        if (found) found.title = fields.subject || "(No subject)";
+      })
+      .catch(() => undefined);
   return { iri: draft.iri, etag: loaded.etag };
 }
 /**

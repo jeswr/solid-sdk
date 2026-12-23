@@ -8,7 +8,7 @@ import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { type KeyboardEvent, type MouseEvent, useEffect, useRef, useState } from "react";
 import { encodeRef } from "@/lib/refs";
-import { fileChunks, mailErrorMessage, type ThreadRow } from "../lib/client";
+import { fileChunks, leavesFolder, mailErrorMessage, type ThreadRow } from "../lib/client";
 import type { Place } from "../lib/model";
 import { useFolders, useMail, useMailActions } from "../state/mail-context";
 import { MailEmptyState } from "./async";
@@ -132,7 +132,7 @@ export function ThreadList({
   const params = useSearchParams();
   const [deleting, setDeleting] = useState<ThreadRow[] | "all">();
   const [emptying, setEmptying] = useState(false);
-  const away = folder === "trash" || folder === "spam";
+  const away = folder === "trash" || folder === "spam" ? folder : undefined;
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [focused, setFocused] = useState<string>();
   const refs = useRef(new Map<string, HTMLTableRowElement>());
@@ -144,9 +144,40 @@ export function ThreadList({
       else next.add(iri);
       return next;
     });
+  const list = useRef<HTMLDivElement>(null);
+  /** Where the focus goes once a confirmation has closed. */
+  const afterDialog = useRef<() => void>(undefined);
+  /**
+   * What to focus when these rows go: the row that takes their place, or the page's heading when
+   * none is left. Without it the focus falls to the page and the keys stop working.
+   */
+  const focusWithout = (going: readonly ThreadRow[]) => {
+    const gone = new Set(going.map((row) => row.iri));
+    const current = document.activeElement?.closest("tr")?.dataset.thread;
+    const start = Math.max(
+      0,
+      rows.findIndex((row) => (current ? row.iri === current : gone.has(row.iri))),
+    );
+    const next =
+      rows.slice(start).find((row) => !gone.has(row.iri)) ??
+      rows.slice(0, start).findLast((row) => !gone.has(row.iri));
+    const heading = list.current
+      ?.closest(".mail-page")
+      ?.querySelector<HTMLElement>(".mail-page-title");
+    return () => (next ? refs.current.get(next.iri) : heading)?.focus();
+  };
   const move = (moving: ThreadRow[], place: Place) => {
+    const inRow = document.activeElement?.closest("tr");
+    // In a label's list, archived mail keeps its row; only the toolbar's buttons go.
+    if (leavesFolder(place, folder || undefined)) focusWithout(moving)();
+    else if (!inRow) refs.current.get(moving[0]?.iri as string)?.focus();
     setSelected(new Set());
-    void actions.move(moving, place);
+    void actions.move(moving, place, folder);
+  };
+  const askDelete = (what: ThreadRow[] | "all") => {
+    const opener = document.activeElement as HTMLElement | null;
+    afterDialog.current = () => opener?.focus();
+    setDeleting(what);
   };
   const href = (row: ThreadRow) =>
     `/mail/t/${encodeRef(row.iri)}?back=${encodeURIComponent(pathname + (params.toString() ? `?${params}` : ""))}`;
@@ -207,7 +238,7 @@ export function ThreadList({
     if (key === "e" && !away) move(targets, "archive");
     if (key === "!" && !away) move(targets, "spam");
     if (key === "#" || key === "Delete") {
-      if (away) setDeleting(targets);
+      if (away) askDelete(targets);
       else move(targets, "trash");
     }
     if (event.shiftKey && (key === "I" || key === "U"))
@@ -215,7 +246,7 @@ export function ThreadList({
   };
   const active = rows.some((row) => row.iri === focused) ? focused : rows[0]?.iri;
   return (
-    <div className="mail-list">
+    <div className="mail-list" ref={list}>
       <div className="mail-toolbar" role="toolbar" aria-label="Mail actions">
         <input
           type="checkbox"
@@ -230,7 +261,7 @@ export function ThreadList({
             <FilingButtons
               from={folder}
               onMove={(place) => move(selectedRows, place)}
-              onDeleteForever={() => setDeleting(selectedRows)}
+              onDeleteForever={() => askDelete(selectedRows)}
             />
             <IconButton
               label="Mark read"
@@ -267,7 +298,7 @@ export function ThreadList({
                 variant="ghost"
                 size="sm"
                 disabled={emptying}
-                onClick={() => setDeleting("all")}
+                onClick={() => askDelete("all")}
               >
                 {emptying ? "Emptying…" : `Empty ${title}`}
               </Button>
@@ -347,27 +378,32 @@ export function ThreadList({
           ))}
         </tbody>
       </table>
-      {deleting === "all" ? (
+      {away && deleting === "all" ? (
         <ConfirmDelete
           title={`Empty ${title}?`}
           body={`Everything in ${title} is removed from your pod. This can't be undone.`}
           action={`Empty ${title}`}
           onClose={() => setDeleting(undefined)}
+          onClosed={() => afterDialog.current?.()}
           onConfirm={() => {
+            afterDialog.current = focusWithout(rows);
             setEmptying(true);
-            void actions
-              .empty(account, folder === "spam" ? "spam" : "trash")
-              .finally(() => setEmptying(false));
+            void actions.empty(account, away).finally(() => setEmptying(false));
           }}
         />
       ) : (
-        deleting && (
+        away &&
+        deleting &&
+        deleting !== "all" && (
           <ConfirmDeleteForever
             count={deleting.length}
+            from={away}
             onClose={() => setDeleting(undefined)}
+            onClosed={() => afterDialog.current?.()}
             onConfirm={() => {
+              afterDialog.current = focusWithout(deleting);
               setSelected(new Set());
-              void actions.deleteForever(deleting);
+              void actions.deleteForever(deleting, away);
             }}
           />
         )

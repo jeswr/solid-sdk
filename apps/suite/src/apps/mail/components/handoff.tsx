@@ -9,8 +9,31 @@ import {
   toast,
 } from "@jeswr/suite-ui";
 import { useState } from "react";
-import { emailAppLink } from "../lib/client";
+import { emailAppLink, type HandoffPart } from "../lib/client";
 import type { DraftInput } from "../lib/model";
+
+const TOO_LONG: Record<HandoffPart, string> = {
+  text: "The text is too long to hand over. Copy it, then paste it into the new email.",
+  addresses:
+    "There are too many addresses to hand over. Copy them, then paste them into the new email.",
+  subject: "The subject is too long to hand over. Copy it, then paste it into the new email.",
+};
+function CopyButton({ name, value }: { name: string; value: string }) {
+  return (
+    <Button
+      variant="outline"
+      size="sm"
+      onClick={() =>
+        void navigator.clipboard.writeText(value).then(
+          () => toast("Copied"),
+          () => toast.error("Couldn't copy. Select it in the message instead."),
+        )
+      }
+    >
+      Copy {name}
+    </Button>
+  );
+}
 
 /**
  * Sending from a pod: a Solid server stores mail but doesn't deliver it, so the person's own
@@ -28,6 +51,14 @@ export function Handoff({
   onClose: () => void;
 }) {
   const { href, paste } = emailAppLink(message);
+  const copies: Record<HandoffPart, [name: string, value: string][]> = {
+    text: [["text", message.text]],
+    addresses: [
+      ["To addresses", message.to.join(", ")],
+      ["Cc addresses", message.cc.join(", ")],
+    ],
+    subject: [["subject", message.subject]],
+  };
   const [opened, setOpened] = useState(false);
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
@@ -37,23 +68,14 @@ export function Handoff({
           Your pod keeps this message but can't deliver it. Open it in your email app, send it
           there, then mark it as sent.
         </DialogDescription>
-        {paste && (
-          <p>
-            The text is too long to hand over. Copy it, then paste it into the new email.{" "}
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() =>
-                void navigator.clipboard.writeText(message.text).then(
-                  () => toast("Text copied"),
-                  () => toast.error("Couldn't copy. Select the text in the message instead."),
-                )
-              }
-            >
-              Copy text
-            </Button>
+        {paste.map((part) => (
+          <p key={part}>
+            {TOO_LONG[part]}{" "}
+            {copies[part].map(
+              ([name, value]) => value && <CopyButton key={name} name={name} value={value} />,
+            )}
           </p>
-        )}
+        ))}
         {files.length > 0 && <p>Add the attached files there too: {files.join(", ")}.</p>}
         <div className="mail-handoff">
           <Button asChild variant={opened ? "outline" : "default"}>

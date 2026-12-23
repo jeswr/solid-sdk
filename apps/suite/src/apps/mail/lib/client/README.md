@@ -54,7 +54,9 @@ remain visible until a sufficiently recent request completes; failure removes on
 that mutation's patch, so it cannot undo a later change. Requests are fenced by
 generation, and mail change events are coalesced before refreshing subscribers.
 `file(placement)` moves messages; the state layer remembers each one's earlier places, so
-Undo restores exactly those. Messages already in place produce no write or Undo action. Import
+Undo restores exactly those. Messages already in place are filed again too, which finishes an
+interrupted move and otherwise writes nothing; they get no Undo action. Going back to the Inbox and
+deleting for good act only on the messages in the folder the person is in. Import
 callbacks are fenced by wizard lifetime and import generation.
 
 <!-- AUTHORED-BY Claude Opus 5.5 -->
@@ -75,6 +77,7 @@ callbacks are fenced by wizard lifetime and import generation.
   `rankRecipients`; Compose reads it, and Contacts (`state/people.ts`), only once an address is
   typed.
 - `emailAppLink` (`handoff.ts`) hands a message to the device's email app, since a pod can't
-  deliver mail; `fileInSent` then files the draft in Sent once the person says it went.
+  deliver mail; `paste` names what was too long for the link. `fileInSent` then files the draft in
+  Sent once the person says it went.
 - `attachToDraft` / `detachFromDraft` store files under `mail/attachments/<account>/` and list
   them on the draft; discarding a draft deletes its files. Nothing is sent from here.

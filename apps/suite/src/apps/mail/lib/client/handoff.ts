@@ -4,28 +4,40 @@ import type { DraftInput } from "../model";
 /** Email apps and browsers cut or refuse longer links. */
 export const MAILTO_LIMIT = 1900;
 
+export type HandoffPart = "text" | "addresses" | "subject";
 export interface Handoff {
   /** Opens the message in the person's own email app. */
   href: string;
-  /** The text didn't fit in the link, so the person has to paste it. */
-  paste: boolean;
+  /** What didn't fit in the link, so the person has to paste it. */
+  paste: HandoffPart[];
 }
+/** For an address or subject from outside: a line break in a mail header would start another one. */
+export const oneLine = (value: string) => value.replace(/\p{Cc}+/gu, " ");
 
 /** The link that opens a message in the device's email app, which delivers it. */
 export function emailAppLink({ to, cc, subject, text }: DraftInput): Handoff {
   const people = (list: readonly string[]) => list.map(encodeURIComponent).join(",");
-  const link = (body: string) => {
-    const query = [
-      cc.length ? `cc=${people(cc)}` : "",
-      subject ? `subject=${encodeURIComponent(subject.toWellFormed())}` : "",
-      body ? `body=${encodeURIComponent(body.toWellFormed().replace(/\r?\n/g, "\r\n"))}` : "",
-    ].filter(Boolean);
-    return `mailto:${people(to)}${query.length ? `?${query.join("&")}` : ""}`;
+  const content: Record<HandoffPart, boolean> = {
+    text: text !== "",
+    addresses: to.length + cc.length > 0,
+    subject: subject !== "",
   };
-  const whole = link(text);
-  return whole.length <= MAILTO_LIMIT
-    ? { href: whole, paste: false }
-    : { href: link(""), paste: true };
+  const paste: HandoffPart[] = [];
+  const link = () => {
+    const has = (part: HandoffPart) => content[part] && !paste.includes(part);
+    const query = [
+      has("addresses") && cc.length ? `cc=${people(cc)}` : "",
+      has("subject") ? `subject=${encodeURIComponent(oneLine(subject).toWellFormed())}` : "",
+      has("text")
+        ? `body=${encodeURIComponent(text.toWellFormed().replace(/\r?\n/g, "\r\n"))}`
+        : "",
+    ].filter(Boolean);
+    return `mailto:${has("addresses") ? people(to) : ""}${query.length ? `?${query.join("&")}` : ""}`;
+  };
+  // The text goes first, then the addresses; what is left out is named, never dropped silently.
+  for (const part of ["text", "addresses", "subject"] as const)
+    if (content[part] && link().length > MAILTO_LIMIT) paste.push(part);
+  return { href: link(), paste };
 }
 
 /** Compose, addressed as a `mailto:` link asks; undefined for any other link. */
@@ -34,7 +46,7 @@ export function composeHref(link: string): string | undefined {
   const [people = "", query = ""] = link.slice("mailto:".length).split("?", 2);
   const decode = (value: string) => {
     try {
-      return decodeURIComponent(value);
+      return oneLine(decodeURIComponent(value));
     } catch {
       return "";
     }

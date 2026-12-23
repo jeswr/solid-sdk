@@ -13,6 +13,7 @@ import {
   attachToDraft,
   createDraft,
   type Draft,
+  type DraftCreation,
   type DraftInput,
   deleteForever,
   detachFromDraft,
@@ -35,6 +36,7 @@ import {
   readDraft,
   readOwnerAddresses,
   recordOwnerAddresses,
+  reportingLostConnection,
   type SavedDraft,
   type SentDemoDraft,
   sendDemoDraft,
@@ -171,7 +173,7 @@ export class MailClient {
   ) {
     this.storageUrl = new URL(".", storageUrl.endsWith("/") ? storageUrl : `${storageUrl}/`).href;
     this.store = new MailStore(fetch, this.storageUrl);
-    this.binaryFetch = createPodScopedFetch(this.storageUrl, { fetch });
+    this.binaryFetch = reportingLostConnection(createPodScopedFetch(this.storageUrl, { fetch }));
     this.webId = webId ?? new URL("profile/card#me", this.storageUrl).href;
   }
   root(account: string): string {
@@ -385,11 +387,21 @@ export class MailClient {
       setPlaces(this.store, this.rootOf(iri), iri, places.get(iri) as Place[]),
     );
   }
-  /** Deletes messages in Trash or Spam from the pod. This can't be undone. */
-  deleteForever(iris: string[]): Promise<BatchResult> {
-    return this.batch(iris, (iri) => deleteForever(this.store, this.rootOf(iri), iri, this.remove));
+  /**
+   * Deletes the messages kept in this place from the pod; the others only leave its list.
+   * `deleted` counts what went. This can't be undone.
+   */
+  async deleteForever(
+    iris: string[],
+    place: "trash" | "spam",
+  ): Promise<BatchResult & { deleted: number }> {
+    let deleted = 0;
+    const result = await this.batch(iris, async (iri) => {
+      if (await deleteForever(this.store, this.rootOf(iri), iri, place, this.remove)) deleted++;
+    });
+    return { ...result, deleted };
   }
-  /** Every message kept in Trash or Spam, for emptying it. */
+  /** Every message listed in Trash or Spam, for emptying it. */
   async messagesIn(account: string, place: "trash" | "spam"): Promise<string[]> {
     const iri = folderIriFromKey(this.root(account), place);
     const folder = await this.store.load(documentOf(iri), true);
@@ -404,11 +416,17 @@ export class MailClient {
   /**
    * Saves a new draft (no `draft`) or rewrites the version the caller read (its ETag); returns
    * the draft and its new validator. A newer version saved elsewhere fails with `conflict`.
+   * Repeating a failed first save with the same `creation` finishes it instead of adding a copy.
    */
-  async saveDraft(account: string, input: DraftInput, draft?: SavedDraft): Promise<SavedDraft> {
+  async saveDraft(
+    account: string,
+    input: DraftInput,
+    draft?: SavedDraft,
+    creation: DraftCreation = { id: crypto.randomUUID() },
+  ): Promise<SavedDraft> {
     const root = this.root(account);
     if (draft === undefined)
-      return createDraft(this.store, root, this.webId, input, crypto.randomUUID(), new Date());
+      return createDraft(this.store, root, this.webId, input, creation, new Date());
     if (this.rootOf(draft.iri) !== root)
       throw new TypeError("Drafts must belong to the same account");
     return updateDraft(this.store, root, draft, input, new Date());

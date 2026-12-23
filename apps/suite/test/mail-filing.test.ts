@@ -6,6 +6,7 @@ import {
   folderIriFromKey,
   MAILTO_LIMIT,
   MailClient,
+  mailErrorMessage,
   type Placement,
   placesOf,
 } from "../src/apps/mail/lib/client";
@@ -171,12 +172,21 @@ it("deletes mail in Trash for good with its own files, and nothing else", async 
     stored.folderIris.add(`${root}elsewhere/folder.ttl#it`);
   });
   const status = async (url: string) => (await pod.fetch(url)).status;
-  expect((await client.deleteForever([message.iri])).failed[0]?.error).toBeInstanceOf(TypeError);
-  expect(await status(documentOf(message.iri))).toBe(200);
+  // Mail that isn't in the place being emptied is never deleted.
+  expect(await client.deleteForever([message.iri], "trash")).toMatchObject({
+    failed: [],
+    deleted: 0,
+  });
+  for (const url of [message.iri, file, eml].map(documentOf)) expect(await status(url)).toBe(200);
   await client.file(all([message.iri], "trash"));
   expect(await client.messagesIn(account, "trash")).toEqual([message.iri]);
   expect(await client.messagesIn(account, "spam")).toEqual([]);
-  expect((await client.deleteForever([message.iri])).failed).toEqual([]);
+  expect(await client.deleteForever([message.iri], "spam")).toMatchObject({ deleted: 0 });
+  expect(await status(documentOf(message.iri))).toBe(200);
+  expect(await client.deleteForever([message.iri], "trash")).toMatchObject({
+    failed: [],
+    deleted: 1,
+  });
   for (const url of [message.iri, file, eml, row.iri].map(documentOf))
     expect(await status(url)).toBe(404);
   expect(await status(elsewhere)).toBe(200);
@@ -184,10 +194,10 @@ it("deletes mail in Trash for good with its own files, and nothing else", async 
   const label = await client.store.load(documentOf(folder("label:Garden")));
   expect([...label.mailbox.folder(folder("label:Garden")).messageIris]).toEqual([]);
   // Deleting again after a failure part way is harmless.
-  expect((await client.deleteForever([message.iri])).failed).toEqual([]);
-  await expect(deleteForever(client.store, client.root(account), row.iri, vi.fn())).rejects.toThrow(
-    "Invalid mail resource",
-  );
+  expect((await client.deleteForever([message.iri], "trash")).failed).toEqual([]);
+  await expect(
+    deleteForever(client.store, client.root(account), row.iri, "trash", vi.fn()),
+  ).rejects.toThrow("Invalid mail resource");
 });
 
 it("takes one message out of a conversation that has others, through a concurrent change", async () => {
@@ -207,7 +217,7 @@ it("takes one message out of a conversation that has others, through a concurren
         ? Promise.reject(new MailError("conflict", 412))
         : save(doc, dataset),
     );
-  expect((await client.deleteForever([first as string])).failed).toEqual([]);
+  expect((await client.deleteForever([first as string], "spam")).failed).toEqual([]);
   expect((await client.thread(row.iri)).messages.map((message) => message.iri)).toEqual([second]);
   await client.file(all([second as string], "trash"));
   conflicts = 99;
@@ -217,17 +227,20 @@ it("takes one message out of a conversation that has others, through a concurren
   await client.store.mutate(documentOf(second as string), (box) => {
     box.message(second as string).partOfThread = `${client.root(account)}threads/gone.ttl#it`;
   });
-  expect((await client.deleteForever([second as string])).failed).toEqual([]);
+  expect((await client.deleteForever([second as string], "trash")).failed).toEqual([]);
 });
 
-it("keeps a message whose conversation keeps changing, and one with no conversation goes", async () => {
+it("says when a conversation keeps changing, and clears everything else of the message", async () => {
   const { client, list } = await setup(
     source("a", "Rota", "X-Gmail-Labels: Inbox"),
     source("b", "Re: Rota", "In-Reply-To: <a@example.org>\nX-Gmail-Labels: Inbox"),
   );
   const row = (await list("inbox"))[0]!;
-  const iri = (await client.thread(row.iri)).messages[0]!.iri;
-  await client.file(all([iri], "trash"));
+  const [iri, other] = (await client.thread(row.iri)).messages.map((message) => message.iri) as [
+    string,
+    string,
+  ];
+  await client.file(all([iri, other], "trash"));
   const save = client.store.save.bind(client.store);
   const change = vi
     .spyOn(client.store, "save")
@@ -236,13 +249,85 @@ it("keeps a message whose conversation keeps changing, and one with no conversat
         ? Promise.reject(new MailError("conflict", 412))
         : save(doc, dataset),
     );
-  expect((await client.deleteForever([iri])).failed).toHaveLength(1);
-  expect((await list("trash")).length).toBe(1);
+  expect((await client.deleteForever([iri], "trash")).failed).toHaveLength(1);
+  expect(await client.messagesIn(account, "trash")).toEqual([other]);
   change.mockRestore();
-  await client.store.mutate(documentOf(iri), (box) => {
-    box.message(iri).partOfThread = undefined;
+  await client.store.mutate(documentOf(other), (box) => {
+    box.message(other).partOfThread = undefined;
   });
-  expect((await client.deleteForever([iri])).failed).toEqual([]);
+  expect((await client.deleteForever([other], "trash")).failed).toEqual([]);
+  expect(await client.messagesIn(account, "trash")).toEqual([]);
+});
+
+it("keeps the files of a message that is put back while it is being deleted", async () => {
+  const { pod, client, folder, list } = await setup(ATTACHED);
+  const row = (await list("inbox"))[0]!;
+  const message = (await client.thread(row.iri)).messages[0]!;
+  await client.file(all([message.iri], "trash"));
+  const elsewhere = new MailClient(pod.fetch, root);
+  const load = client.store.load.bind(client.store);
+  let restored = false;
+  vi.spyOn(client.store, "load").mockImplementation(async (url, create) => {
+    const loaded = await load(url, create);
+    if (url === documentOf(message.iri) && !restored) {
+      restored = true;
+      await elsewhere.file(all([message.iri], "inbox"));
+    }
+    return loaded;
+  });
+  expect((await client.deleteForever([message.iri], "trash")).failed).toMatchObject([
+    { error: { code: "conflict" } },
+  ]);
+  expect((await elsewhere.threads(account, folder("inbox"))).total).toBe(1);
+  // These used to go before the message's own document was even tried.
+  for (const url of [message.attachments[0]!.url, message.originalUrl as string])
+    expect((await pod.fetch(url)).status).toBe(200);
+  expect((await elsewhere.thread(row.iri)).messages).toHaveLength(1);
+});
+
+it("files a Gmail export's spam in Spam, and shows a Spam label of older imports there too", async () => {
+  const { pod, client, folder, count, list } = await setup(
+    source("a", "Prize", "X-Gmail-Labels: Spam"),
+  );
+  const spamFolders = async (reader: MailClient) =>
+    (await reader.folders(account)).filter((entry) => entry.title === "Spam");
+  expect(await spamFolders(client)).toMatchObject([{ key: "spam", total: 1 }]);
+  expect(await client.search(account, "Thursday")).toEqual([]);
+  // The same mailbox as an older import wrote it: spam under a label of that name.
+  const spam = documentOf(folder("spam"));
+  const label = spam.replace("system%3Aspam", "Spam");
+  const iri = (await client.messagesIn(account, "spam"))[0]!;
+  for (const [from, to] of [
+    [documentOf(iri), documentOf(iri)],
+    [spam, label],
+  ] as const) {
+    const body = (await (await pod.fetch(from)).text()).replaceAll("system%3Aspam", "Spam");
+    const headers = { "content-type": "text/turtle" };
+    expect((await pod.fetch(to, { method: "PUT", headers, body })).ok).toBe(true);
+  }
+  await pod.fetch(spam, { method: "DELETE" });
+  const later = new MailClient(pod.fetch, root);
+  expect(await spamFolders(later)).toMatchObject([{ key: "spam", total: 1 }]);
+  expect((await later.threads(account, folder("spam"))).total).toBe(1);
+  expect(await later.search(account, "Thursday")).toEqual([]);
+  expect((await later.file(all([iri], "inbox"))).failed).toEqual([]);
+  expect(await later.messagesIn(account, "spam")).toEqual([]);
+  expect((await list("inbox")).map((row) => row.subject)).toEqual(["Prize"]);
+  expect(await count("spam")).toBe(0);
+});
+
+it("says the storage can't be reached when the connection drops during a change", async () => {
+  const pod = createDemoPod({ root });
+  const client = new MailClient(async (input, init) => {
+    if (init?.method && init.method !== "GET") throw new TypeError("Failed to fetch");
+    return pod.fetch(input, init);
+  }, root);
+  const fields = { to: [], cc: [], subject: "Later", text: "" };
+  const failure = await client.saveDraft(account, fields).catch((error: unknown) => error);
+  expect(mailErrorMessage(failure)).toBe("Can't reach your storage. Try again.");
+  const abort = new DOMException("Stopped", "AbortError");
+  const stopped = new MailClient(() => Promise.reject(abort), root);
+  await expect(stopped.binaryFetch(`${root}mail/x`)).rejects.toBe(abort);
 });
 
 it("reads places from folder addresses", () => {
@@ -261,14 +346,37 @@ it("builds a link for the email app, and one without the text when it is too lon
   };
   expect(emailAppLink(message)).toEqual({
     href: "mailto:bob%40example.org,o%26k%40example.org?cc=cara%40example.org&subject=Rota%20%26%20keys&body=Line%20one%0D%0ALine%20two",
-    paste: false,
+    paste: [],
   });
   expect(emailAppLink({ to: ["bob@example.org"], cc: [], subject: "", text: "" }).href).toBe(
     "mailto:bob%40example.org",
   );
   const long = emailAppLink({ ...message, text: "é".repeat(MAILTO_LIMIT) });
-  expect(long.paste).toBe(true);
+  expect(long.paste).toEqual(["text"]);
   expect(long.href).not.toContain("body=");
+  expect(long.href).toContain("bob%40example.org");
+});
+
+it("names what else doesn't fit in the email app's link", () => {
+  const to = Array.from({ length: 100 }, (_, index) => `person-${index}@example.org`);
+  const crowd = emailAppLink({ to, cc: [], subject: "Rota", text: "" });
+  expect(crowd).toEqual({ href: "mailto:?subject=Rota", paste: ["addresses"] });
+  expect(emailAppLink({ to, cc: to, subject: "Rota", text: "Hi" }).paste).toEqual([
+    "text",
+    "addresses",
+  ]);
+  const wide = emailAppLink({ to: [], cc: ["a@example.org"], subject: "é".repeat(900), text: "" });
+  expect(wide).toEqual({ href: "mailto:", paste: ["addresses", "subject"] });
+});
+
+it("never lets a mail link add a header to the message", () => {
+  const link =
+    "mailto:friend@example.org%0Aeve@example.net?subject=Hello%0D%0ABcc:%20eve@example.net";
+  const params = new URLSearchParams(composeHref(link)?.split("?")[1]);
+  expect(params.get("subject")).toBe("Hello Bcc: eve@example.net");
+  expect(params.get("to")).toBe("friend@example.org eve@example.net");
+  const message = { to: [], cc: [], subject: "Hello\r\nBcc: eve@example.net", text: "" };
+  expect(emailAppLink(message).href).toBe("mailto:?subject=Hello%20Bcc%3A%20eve%40example.net");
 });
 
 it("opens a mail link in Compose and leaves other links alone", () => {

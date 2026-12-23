@@ -34,7 +34,9 @@ function FolderContent({ folderKey }: { folderKey: string }) {
         if (!folder) return <MissingFolder />;
         return (
           <div className="mail-page">
-            <AppHeading className="mail-page-title">{folder.title}</AppHeading>
+            <AppHeading className="mail-page-title" tabIndex={-1}>
+              {folder.title}
+            </AppHeading>
             <div className="mail-split" data-reading={!!selected}>
               <div className="mail-list-panel">
                 <MailAsync state={threads}>
@@ -60,6 +62,7 @@ function FolderContent({ folderKey }: { folderKey: string }) {
                     key={selected}
                     headingLevel={2}
                     iri={selected}
+                    folder={folderKey}
                     back={`/mail/${encodeURIComponent(folderKey)}`}
                   />
                 ) : (
@@ -105,7 +108,9 @@ export function SearchPage() {
   const selected = selectedThread(params.get("t"));
   return (
     <div className="mail-page">
-      <AppHeading className="mail-page-title">Search mail</AppHeading>
+      <AppHeading className="mail-page-title" tabIndex={-1}>
+        Search mail
+      </AppHeading>
       <p className="mail-muted">
         Results for “{query}”. Searches the newest 5,000 messages in this account.
       </p>
@@ -150,7 +155,7 @@ export function ThreadPage({ reference }: { reference: string }) {
   return (
     <div className="mail-page">
       {iri ? (
-        <ThreadView key={iri} iri={iri} back={back} />
+        <ThreadView key={iri} iri={iri} back={back} folder={/^\/mail\/([^/?#]+)/.exec(back)?.[1]} />
       ) : (
         <>
           <AppHeading>This conversation doesn't exist</AppHeading>

@@ -48,6 +48,13 @@ function failure(status: number): MailError {
     status,
   );
 }
+/** Says that the storage can't be reached, instead of the browser's own "Failed to fetch". */
+export function reportingLostConnection(fetch: typeof globalThis.fetch): typeof globalThis.fetch {
+  return (input, init) =>
+    fetch(input, init).catch((error: unknown) => {
+      throw error instanceof TypeError ? new MailError("http", 0) : error;
+    });
+}
 /** fetch-rdf cannot inject its transport into JSON-LD's context loader. */
 function assertLocalContexts(value: unknown, context = false): void {
   if (context && typeof value === "string")
@@ -90,7 +97,9 @@ export class MailStore {
       }
       return response;
     };
-    this.writeFetch = createPodScopedFetch(storage, { fetch, maxRedirects: 0 });
+    this.writeFetch = reportingLostConnection(
+      createPodScopedFetch(storage, { fetch, maxRedirects: 0 }),
+    );
   }
   async load(url: string, create = false): Promise<LoadedMail> {
     const container = new URL(".", url).href;

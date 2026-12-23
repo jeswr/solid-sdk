@@ -91,37 +91,46 @@ export async function setPlaces(
 }
 
 /**
- * Deletes a message in Trash or Spam from the pod, with the files stored for it. It is taken off
- * Trash's own list last, so after a failure it can still be found there and deleted again.
+ * Deletes a message kept in this place (Trash or Spam) from the pod, with the files stored for it.
+ * A message that is no longer there, such as one an interrupted move left listed, only leaves the
+ * place's list; answers whether anything was deleted.
+ *
+ * The message's own document goes first, under its validator: one that was put back meanwhile stays
+ * whole. After that everything else is tried, so a failure leaves as little as possible behind.
  */
 export async function deleteForever(
   store: MailStore,
   root: string,
   iri: string,
+  place: "trash" | "spam",
   remove: (url: string, etag: string | null) => Promise<void>,
-): Promise<void> {
-  const away = [folderOf(root, "trash"), folderOf(root, "spam")];
+): Promise<boolean> {
   if (!iri.startsWith(`${root}messages/`)) throw new TypeError("Invalid mail resource");
   const url = documentOf(iri);
   const loaded = await store.load(url, true);
   const message = loaded.mailbox.findMessage(iri);
-  if (message) {
-    if (!away.some((folder) => message.folderIris.has(folder)))
-      throw new TypeError("Only mail in Trash or Spam can be deleted for good");
-    for (const folder of message.folderIris)
-      if (folder.startsWith(`${root}folders/`) && !away.includes(folder))
-        await listIn(store, folder, iri, false);
-    await leaveConversation(store, root, message, iri, remove);
-    const original = url.replace(/\.ttl$/, ".eml");
-    if (message.encoding === original) await remove(original, null);
-    // Only files stored for this message: a document could list any address.
-    const prefix = draftAttachmentPrefix(root, iri);
-    for (const file of message.attachments)
-      if (file.startsWith(prefix) && /^\d+$/.test(file.slice(prefix.length)))
-        await remove(file, null);
-    await remove(url, loaded.etag);
+  if (!message?.folderIris.has(folderOf(root, place))) {
+    await listIn(store, folderOf(root, place), iri, false);
+    return false;
   }
-  for (const folder of away) await listIn(store, folder, iri, false);
+  await remove(url, loaded.etag);
+  const original = url.replace(/\.ttl$/, ".eml");
+  // Only files stored for this message: a document could list any address.
+  const prefix = draftAttachmentPrefix(root, iri);
+  const files = [...message.attachments].filter(
+    (file) => file.startsWith(prefix) && /^\d+$/.test(file.slice(prefix.length)),
+  );
+  if (message.encoding === original) files.push(original);
+  const folders = [...message.folderIris].filter((folder) => folder.startsWith(`${root}folders/`));
+  const steps = [
+    ...files.map((file) => () => remove(file, null)),
+    () => leaveConversation(store, root, message, iri, remove),
+    ...folders.map((folder) => () => listIn(store, folder, iri, false)),
+  ];
+  const failures: unknown[] = [];
+  for (const step of steps) await step().catch((error: unknown) => failures.push(error));
+  if (failures.length) throw failures[0];
+  return true;
 }
 
 async function leaveConversation(

@@ -4,8 +4,13 @@
 // AUTHORED-BY Claude Opus 5.5
 // biome-ignore-all lint/style/noNonNullAssertion: Fixture assertions establish thread identities.
 import { expect, it, vi } from "vitest";
-import { folderIriFromKey, MailClient, type ThreadPage } from "../src/apps/mail/lib/client";
-import { documentOf, MailError } from "../src/apps/mail/lib/model";
+import {
+  folderIriFromKey,
+  MailClient,
+  placesOf,
+  type ThreadPage,
+} from "../src/apps/mail/lib/client";
+import { documentOf, MailError, type Place } from "../src/apps/mail/lib/model";
 import {
   MailProvider,
   mailAccountKey,
@@ -338,21 +343,108 @@ it("Archive Undo preserves every original membership in a mixed thread", async (
   await view.unmount();
 });
 
-it("suppresses Undo and archive writes for already archived mail", async () => {
+it("suppresses Undo and changes nothing for already archived mail", async () => {
   const { view, writer } = await setup();
   const row = threads.data!.items[0]!;
   const ids = (await writer.thread(row.iri)).messages.map((message) => message.iri);
   await writer.file(inArchive(ids));
-  const archive = vi.spyOn(context.client, "file");
+  const writes = vi.spyOn(context.client.store, "save");
   notices.toast.mockClear();
   await act(async () => {
     await actions.move([row], "archive");
   });
-  expect(archive).not.toHaveBeenCalled();
+  expect(writes).not.toHaveBeenCalled();
   expect(notices.toast).not.toHaveBeenCalled();
   expect((await writer.thread(row.iri)).messages[0]?.labels).not.toContain(
     folderIriFromKey(writer.root("imported"), "inbox"),
   );
   await view.unmount();
   vi.restoreAllMocks();
+});
+
+/** Leaves the message listed where it was, as a tab closed half way through a move does. */
+async function interrupted(client: MailClient, iri: string, from: Place, to: Place) {
+  const save = client.store.save.bind(client.store);
+  const old = documentOf(folderIriFromKey(client.root("imported"), from));
+  const spy = vi
+    .spyOn(client.store, "save")
+    .mockImplementation((doc, dataset) =>
+      doc.url === old ? Promise.reject(new MailError("http", 500)) : save(doc, dataset),
+    );
+  expect((await client.file([{ iri, places: [to] }])).failed).toHaveLength(1);
+  spy.mockRestore();
+  expect(await client.messagesIn("imported", from as "trash")).toContain(iri);
+}
+const conversationIn = async (client: MailClient, iri: string) =>
+  (await client.thread(iri)).messages.map((message) => placesOf(message.labels).join());
+
+it("finishes an interrupted move when the person repeats it", async () => {
+  const { view, writer } = await setup();
+  const row = threads.data!.items[0]!;
+  const iri = (await writer.thread(row.iri)).messages[0]!.iri;
+  await interrupted(writer, iri, "inbox", "archive");
+  notices.toast.mockClear();
+  await act(async () => {
+    expect(await actions.move([row], "archive", "inbox")).toBe(true);
+  });
+  expect(await writer.messagesIn("imported", "inbox" as "trash")).toEqual([]);
+  // There was nothing to undo: the message itself had moved already.
+  expect(notices.toast).not.toHaveBeenCalled();
+  await writer.file([{ iri, places: ["trash"] }]);
+  await interrupted(writer, iri, "trash", "inbox");
+  await act(async () => {
+    expect(await actions.move([row], "inbox", "trash")).toBe(true);
+  });
+  expect(await writer.messagesIn("imported", "trash")).toEqual([]);
+  expect(await conversationIn(writer, row.iri)).toEqual(["inbox"]);
+  await view.unmount();
+});
+
+it("empties Trash past mail that has left it, and says when nothing was deleted", async () => {
+  const { view, writer } = await setup(4);
+  const row = threads.data!.items[0]!;
+  const [back, gone] = (await writer.thread(row.iri)).messages.map((message) => message.iri);
+  await writer.file([
+    { iri: back!, places: ["trash"] },
+    { iri: gone!, places: ["trash"] },
+  ]);
+  await interrupted(writer, back!, "trash", "inbox");
+  await act(async () => {
+    expect(await actions.empty("imported", "trash")).toBe(true);
+  });
+  expect(notices.toast).toHaveBeenLastCalledWith("Trash emptied");
+  expect(await writer.messagesIn("imported", "trash")).toEqual([]);
+  const left = (await writer.thread(row.iri)).messages.map((message) => message.iri);
+  expect(left).toContain(back);
+  expect(left).not.toContain(gone);
+  await writer.file([{ iri: back!, places: ["trash"] }]);
+  await interrupted(writer, back!, "trash", "inbox");
+  await act(async () => {
+    expect(await actions.deleteForever([row], "trash")).toBe(true);
+  });
+  expect(notices.toast).toHaveBeenLastCalledWith(
+    "Nothing was deleted. This mail isn't in Trash any more.",
+  );
+  expect(await writer.messagesIn("imported", "trash")).toEqual([]);
+  expect((await writer.thread(row.iri)).messages.map((message) => message.iri)).toEqual(left);
+  await view.unmount();
+});
+
+it("puts back and deletes only what is in the folder the person is in", async () => {
+  const { view, writer } = await setup(4);
+  const row = threads.data!.items[0]!;
+  const iris = (await writer.thread(row.iri)).messages.map((message) => message.iri);
+  const places: Place[] = ["spam", "archive", "trash", "inbox"];
+  await writer.file(iris.map((iri, index) => ({ iri, places: [places[index]!] })));
+  await act(async () => {
+    await actions.move([row], "inbox", "spam");
+  });
+  expect(await conversationIn(writer, row.iri)).toEqual(["inbox", "archive", "trash", "inbox"]);
+  await writer.file([{ iri: iris[0]!, places: ["spam"] }]);
+  await act(async () => {
+    await actions.deleteForever([row], "spam");
+  });
+  expect(notices.toast).toHaveBeenLastCalledWith("Deleted for good");
+  expect(await conversationIn(writer, row.iri)).toEqual(["archive", "trash", "inbox"]);
+  await view.unmount();
 });

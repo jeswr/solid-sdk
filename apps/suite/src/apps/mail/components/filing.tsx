@@ -102,16 +102,25 @@ export function ConfirmDelete({
   action,
   onConfirm,
   onClose,
+  onClosed,
 }: {
   title: string;
   body: string;
   action: string;
   onConfirm: () => void;
   onClose: () => void;
+  /** Gives the focus a new place; what opened the dialog may be gone. */
+  onClosed?: (() => void) | undefined;
 }) {
   return (
     <AlertDialog open onOpenChange={(open) => !open && onClose()}>
-      <AlertDialogContent>
+      <AlertDialogContent
+        onCloseAutoFocus={(event) => {
+          if (!onClosed) return;
+          event.preventDefault();
+          onClosed();
+        }}
+      >
         <AlertDialogHeader>
           <AlertDialogTitle>{title}</AlertDialogTitle>
           <AlertDialogDescription>{body}</AlertDialogDescription>
@@ -128,13 +137,18 @@ export function ConfirmDelete({
 }
 export function ConfirmDeleteForever({
   count,
+  from,
   onConfirm,
   onClose,
+  onClosed,
 }: {
   count: number;
+  from: string;
   onConfirm: () => void;
   onClose: () => void;
+  onClosed?: () => void;
 }) {
+  const place = from === "spam" ? "Spam" : "Trash";
   return (
     <ConfirmDelete
       title={
@@ -142,10 +156,11 @@ export function ConfirmDeleteForever({
           ? "Delete this conversation for good?"
           : `Delete ${count} conversations for good?`
       }
-      body="The messages and their files are removed from your pod. This can't be undone."
+      body={`${count === 1 ? "Its" : "Their"} messages in ${place}, and their files, are removed from your pod. This can't be undone.`}
       action="Delete for good"
       onConfirm={onConfirm}
       onClose={onClose}
+      onClosed={onClosed}
     />
   );
 }

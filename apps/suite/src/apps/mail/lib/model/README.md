@@ -49,9 +49,15 @@ A message is kept in at most one *place*: Inbox, Archive, Spam or Trash (`filing
 lists it in the new place before it leaves the old one, so an interrupted move shows it twice and
 never nowhere; repeating the move finishes it. Sent, Starred and labels are not places: they stay
 on a message in Trash or Spam, but paging, counts, search and suggestions show such mail only in
-Trash or Spam itself. `deleteForever` accepts only mail in Trash or Spam. It deletes the message
-document, its own `.eml` and the files stored under its own name, never another address the
-document lists, and takes it off Trash's list last so that a failed deletion can be repeated.
+Trash or Spam itself. `deleteForever` deletes only a message kept in the place it is given, Trash
+or Spam; any other message only leaves that place's list. The message document goes first, under
+its validator, so a message put back meanwhile keeps its files. Its own `.eml` and the files stored
+under its own name follow, never another address the document lists, then its conversation and
+folder entries; one failure does not stop the rest.
+
+`createDraft` takes the form's `DraftCreation`, so repeating a failed first save finishes that draft
+instead of adding a copy. `updateDraft` returns the new version even when refiling or retitling
+fails; the next save repeats both.
 
 `importMbox(chunks, storageRoot, account, mintId)` is an async generator over mboxrd bytes,
 including extracted Gmail Takeout mbox files. It decodes MIME with postal-mime, honors
