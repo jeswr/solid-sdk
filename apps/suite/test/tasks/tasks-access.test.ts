@@ -208,6 +208,59 @@ describe("owner access verification in a signed-in pod", () => {
   });
 });
 
+describe("reopening the Inbox of a signed-in pod", () => {
+  async function ready() {
+    const real = await realPod();
+    await real.put(`${storageUrl}profile`);
+    const asked: string[] = [];
+    // A new visit: nothing is remembered from the last one.
+    const visit = () => {
+      asked.length = 0;
+      const session = make(
+        (async (input, init) => {
+          asked.push(`${init?.method ?? "GET"} ${String(input)}`);
+          return real.pod.fetch(input, init);
+        }) satisfies typeof globalThis.fetch,
+        "solid",
+      );
+      return new TaskStore({
+        storage: storageUrl,
+        webId,
+        fetch: session.fetch,
+        ensurePrivateTasksAccess: (...target) => ensurePrivateTasksAccess(session, ...target),
+        ensurePrivateIndexAccess: (...target) => ensurePrivateIndexAccess(session, ...target),
+      });
+    };
+    await visit().bootstrapInbox();
+    return { ...real, asked, visit };
+  }
+  // Its five privacy checks each walked the same folders and rules: 82 requests, now 23.
+  it("reads each folder and access document once for all its privacy checks", async () => {
+    const { asked, visit } = await ready();
+    expect((await visit().bootstrapInbox()).tracker.title).toBe("Inbox");
+    expect(asked.filter((request) => !/^(GET|HEAD|OPTIONS) /.test(request))).toEqual([]);
+    // Only the storage discovery of a new visit asks about the root and its rules once more.
+    const repeated = asked.filter((request, at) => asked.indexOf(request) !== at);
+    expect(repeated).toEqual([`HEAD ${storageUrl}`, `HEAD ${storageUrl}.acl`]);
+  });
+  it.each([
+    "tasks/",
+    "tasks/projects/",
+    "tasks/projects/inbox/",
+  ])("still refuses when others can read %s", async (path) => {
+    const { rules, visit } = await ready();
+    await rules(storageUrl + path, "default");
+    await expect(visit().bootstrapInbox()).rejects.toMatchObject({ status: 403 });
+  });
+  it("does not carry a passed check over to the next visit", async () => {
+    const { rules, visit } = await ready();
+    const store = visit();
+    await store.bootstrapInbox();
+    await rules(`${storageUrl}tasks/`, "default");
+    await expect(store.bootstrapInbox()).rejects.toMatchObject({ status: 403 });
+  });
+});
+
 it("offers sharing for signed-in pods and the demo only", () => {
   for (const mode of ["demo", "solid", "extension"])
     expect(supportsTasksSharing({ mode })).toBe(true);

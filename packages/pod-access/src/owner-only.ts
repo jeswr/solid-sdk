@@ -8,16 +8,22 @@ import { Policy } from "@solid/object";
 import { DataFactory } from "n3";
 import {
   type DetectedAccessControl,
+  detect,
   detectAccessControl,
   hasWacEvidence,
   isOwnerOnlyConflictError,
   loadAccessDocument,
   locate,
+  type OwnerOnlySweep,
   ownerOnlyConflict,
+  shared,
   shownDialect,
   shownModel,
   withSignal,
 } from "./access-detect.js";
+
+export type { OwnerOnlySweep } from "./access-detect.js";
+
 import { assertNotWider } from "./policy.js";
 import { ACL, ACP, modeIri, parent, RDF, RdfNode, safeIri } from "./rdf.js";
 import { scoped } from "./roles/http.js";
@@ -69,19 +75,8 @@ export interface OwnerOnlyOptions extends Pick<AccessClientOptions, "storage" | 
   sweep?: OwnerOnlySweep | undefined;
 }
 
-type Loaded = Awaited<ReturnType<typeof loadAccessDocument>>;
-type Head = Awaited<ReturnType<AccessClientOptions["storage"]["head"]>>;
-
-/** What the checks of one sweep have already read. Opaque: create it, pass it, drop it. */
-export interface OwnerOnlySweep {
-  /** @internal */
-  readonly heads: Map<string, Promise<Head>>;
-  /** @internal */
-  readonly documents: Map<string, Promise<Loaded>>;
-}
-
 /**
- * Let several `checkOwnerOnly` calls that belong to one observation, such as checking every item
+ * Let several `checkOwnerOnly` or `checkOwnerOnlyAuto` calls that belong to one observation, such as checking every item
  * of a listing, read each shared ancestor and access document once instead of once per item. The
  * verdicts are the ones a single walk at the time of the first read would give, so make a new
  * sweep for each listing, use it only with the same storage, and never keep one for a later
@@ -89,20 +84,6 @@ export interface OwnerOnlySweep {
  */
 export function createOwnerOnlySweep(): OwnerOnlySweep {
   return { heads: new Map(), documents: new Map() };
-}
-
-function shared<T>(
-  known: Map<string, Promise<T>> | undefined,
-  url: string,
-  load: () => Promise<T>,
-): Promise<T> {
-  if (!known) return load();
-  const existing = known.get(url);
-  if (existing) return existing;
-  const loading = load();
-  known.set(url, loading);
-  loading.catch(() => known.delete(url));
-  return loading;
 }
 
 /** Deliberately excludes policy text, identifiers and transport error messages. */
@@ -452,19 +433,22 @@ export async function checkOwnerOnly(options: OwnerOnlyOptions): Promise<OwnerOn
  * result carries extra fields and it needs no `features` or `acpDialect` from the caller.
  * Anything undecided is a refusal with reason `"undecided"`, never private. It does not throw
  * for a document that changed between detection and the check: that is a refusal too. An
- * optional `signal` behaves as for `checkOwnerOnly`: every request carries it, and once it aborts
+ * optional `sweep` shares detection's reads as well. An optional `signal` behaves as for `checkOwnerOnly`: every request carries it, and once it aborts
  * the check rejects with its reason.
  */
 export async function checkOwnerOnlyAuto(
-  options: Pick<OwnerOnlyOptions, "storage" | "url" | "ownerWebId" | "signal" | "forNewMember">,
+  options: Pick<
+    OwnerOnlyOptions,
+    "storage" | "url" | "ownerWebId" | "signal" | "forNewMember" | "sweep"
+  >,
 ): Promise<OwnerOnlyAutoResult> {
   return withSignal(options.storage, options.signal, (storage) => auto({ ...options, storage }));
 }
 
 async function auto(
-  options: Pick<OwnerOnlyOptions, "storage" | "url" | "ownerWebId" | "forNewMember">,
+  options: Pick<OwnerOnlyOptions, "storage" | "url" | "ownerWebId" | "forNewMember" | "sweep">,
 ): Promise<OwnerOnlyAutoResult> {
-  const detected = await detectAccessControl(options);
+  const detected = await detect(options.storage, options.url, options.sweep);
   const reported = ({ result, decidedBy, evaluated }: Inspection): OwnerOnlyAutoResult => ({
     ...result,
     detected,

@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.6
 
+import { createOwnerOnlySweep, type OwnerOnlySweep } from "@jeswr/pod-access";
 import { Authorization } from "@solid/object";
 import { isDirectChild } from "../../../docs/lib/model/layout";
 import { projectMoveData } from "../detail/task-data";
@@ -61,7 +62,7 @@ export interface StoreOptions {
    * privacy across its descendants or remove deliberate grants on other projects.
    * Return true only when confirmed; unreadable/unsupported policy fails closed.
    */
-  ensurePrivateTasksAccess?: (url: string, owner: string) => Promise<boolean>;
+  ensurePrivateTasksAccess?: PrivateIndexAccess;
   /** Required for registration; verify/establish effective owner-only ACL/ACP access. */
   ensurePrivateIndexAccess?: PrivateIndexAccess;
 }
@@ -168,13 +169,14 @@ export class TaskStore {
     if (this.options.typeIndex === false) return;
     await this.index.register(this.registrations(stateStore));
   }
-  private async protectTasks(url?: string): Promise<void> {
+  private async protectTasks(url?: string, sweep?: OwnerOnlySweep): Promise<void> {
     const verify = this.options.ensurePrivateTasksAccess;
     if (!verify) throw new TypeError("A Tasks ACL/ACP access verifier is required.");
     const target = url ?? new URL("tasks/", this.options.storage).href;
     // Only an empty app root may be created before protection is established.
     if (url === undefined) await this.io.container(target);
-    if ((await verify(target, this.options.webId)) !== true) throw new ModelError(403, target);
+    if ((await verify(target, this.options.webId, sweep)) !== true)
+      throw new ModelError(403, target);
   }
   /**
    * Reopen an Inbox whose creation finished, with reads and access checks alone. Only a tracker
@@ -184,10 +186,12 @@ export class TaskStore {
   private async openInbox(): Promise<StoredProject | undefined> {
     const url = `${this.projects}inbox.ttl`;
     const stateStore = `${this.projects}inbox/`;
+    // One observation that writes nothing. Whatever has to write checks again without it.
+    const sweep = createOwnerOnlySweep();
     const registering =
       this.options.typeIndex === false
         ? Promise.resolve(true)
-        : this.index.registered(this.registrations(stateStore));
+        : this.index.registered(this.registrations(stateStore), sweep);
     registering.catch(() => {});
     const [existing, members] = await Promise.all([
       this.io.optional(url),
@@ -206,7 +210,7 @@ export class TaskStore {
     const root = new URL("tasks/", this.options.storage).href;
     // Every policy is confirmed before the Inbox is returned; the first refusal is reported.
     for (const check of await readEach([root, this.projects, url, stateStore], (target) =>
-      this.protectTasks(target),
+      this.protectTasks(target, sweep),
     ))
       if (check.status === "rejected") throw check.reason;
     return (await registering) ? { ...existing, tracker } : undefined;

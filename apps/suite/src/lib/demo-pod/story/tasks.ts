@@ -56,8 +56,8 @@ export async function seedTasks(story: StoryContext): Promise<void> {
     webId: session.webId,
     fetch: session.fetch,
     now: story.clock,
-    ensurePrivateTasksAccess: (url, owner) => ensurePrivateTasksAccess(session, url, owner),
-    ensurePrivateIndexAccess: (url, owner) => ensurePrivateIndexAccess(session, url, owner),
+    ensurePrivateTasksAccess: (...target) => ensurePrivateTasksAccess(session, ...target),
+    ensurePrivateIndexAccess: (...target) => ensurePrivateIndexAccess(session, ...target),
   });
   const projects: StoryProject[] = [
     {
