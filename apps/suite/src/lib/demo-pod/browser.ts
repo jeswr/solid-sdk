@@ -40,8 +40,7 @@ function offline(pod: DemoPod): DemoPod {
     fetch: async (input, init) => {
       if (navigator.onLine === false) throw new TypeError("Demo pod is offline");
       const url = input instanceof Request ? input.url : String(input);
-      if (url.startsWith(FRIENDS_ROOT))
-        return friendsFetch(input instanceof Request ? input.method : (init?.method ?? "GET"), url);
+      if (url.startsWith(FRIENDS_ROOT)) return friendsFetch(input, init);
       if (isDemoAddress(url) && !url.startsWith(DEMO_ROOT))
         return profileFetch(input instanceof Request ? input.method : (init?.method ?? "GET"), url);
       return pod.fetch(input, init);
@@ -51,16 +50,25 @@ function offline(pod: DemoPod): DemoPod {
 
 /**
  * The fictional friends' pod holds what the demo inbox announces as shared with the demo user.
- * It is read-only, never persisted, and built on first use.
+ * It is never persisted, and built on first use. The task list is shared for editing, so it
+ * accepts changes for this visit; everything else is read-only, and says so.
  */
+const FRIENDS_EDITABLE = `${FRIENDS_ROOT}tasks/`;
 let friends: Promise<DemoPod> | undefined;
-async function friendsFetch(method: string, url: string): Promise<Response> {
-  if (!["GET", "HEAD", "OPTIONS"].includes(method.toUpperCase()))
+async function friendsFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+  const request = input instanceof Request ? input : undefined;
+  const url = request?.url ?? String(input);
+  const method = (init?.method ?? request?.method ?? "GET").toUpperCase();
+  const editable = url.startsWith(FRIENDS_EDITABLE);
+  if (!editable && !["GET", "HEAD", "OPTIONS"].includes(method))
     return new Response(null, { status: 405, headers: { allow: "GET, HEAD, OPTIONS" } });
   friends ??= import("./seed-friends").then(async ({ seedFriendsPod }) =>
     createDemoPod({ root: FRIENDS_ROOT, seed: await seedFriendsPod(Date.now()) }),
   );
-  return (await friends).fetch(url, { method });
+  const response = await (await friends).fetch(input, init);
+  if (!editable && response.headers.has("wac-allow"))
+    response.headers.set("wac-allow", 'user="read",public=""');
+  return response;
 }
 
 /** The public profiles of the people in the demo's story, so their names show in every app. */

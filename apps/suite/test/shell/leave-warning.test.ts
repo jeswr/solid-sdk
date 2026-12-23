@@ -131,3 +131,16 @@ it("asks once for a move that loads no page, and only while something is unsaved
   release();
   expect(leavingNeedsWarning()).toBe(false);
 });
+
+it("closing the page asks only while something is unsaved", () => {
+  let unsaved = false;
+  guard(() => unsaved);
+  const close = () => {
+    const event = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+  expect(close()).toBe(false);
+  unsaved = true;
+  expect(close()).toBe(true);
+});

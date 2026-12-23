@@ -37,7 +37,9 @@ it("only notifies the demo about things that are in its pod, and links to each o
       expect(url.pathname).toBe("/permissions/requests");
       const request = requests.find((entry) => entry.id === url.searchParams.get("request"));
       expect(request).toMatchObject({ status: "pending", requester: item.actor?.webId });
-      expect(Date.parse(request?.created ?? "")).toBe(item.createdAt.getTime());
+      expect(Date.parse(request && "created" in request ? (request.created ?? "") : "")).toBe(
+        item.createdAt.getTime(),
+      );
       continue;
     }
     if (item.actor) expect(known, item.title).toContain(item.actor.webId);

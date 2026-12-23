@@ -106,9 +106,13 @@ export function useSharedItems(session: PodSession) {
       remove(url, sharedHiddenAt(merged.find((item) => item.url === url)));
       return true;
     },
-    /** Undo a local hide (a Tasks project's removal is Tasks' own flow and is not undone here). */
+    /**
+     * Undo a local hide (a Tasks project's removal is Tasks' own flow and is not undone here).
+     * It still works once the page is left, but not after switching to another account.
+     */
     restore: (url: string) => {
-      if (active.current === session) clearHiddenSharedForAccount(session.webId, url);
+      if (active.current === null || active.current === session)
+        clearHiddenSharedForAccount(session.webId, url);
     },
     refresh: () => {
       void store.refresh();

@@ -706,3 +706,41 @@ it("serves the story's people read-only", async () => {
   for (const method of ["PUT", "DELETE"])
     expect((await demo.fetch(bob, { method })).status).toBe(405);
 });
+
+it("serves the friends' shares without the network, letting only the shared task list change", async () => {
+  storage();
+  const network = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("network"));
+  const demo = await (await tab()).getDemoPod();
+  const friends = "https://friends.demo.pod/";
+  const doc = await demo.fetch(`${friends}docs/launch.ttl`, { method: "HEAD" });
+  expect(doc.status).toBe(200);
+  expect(doc.headers.get("wac-allow")).toBe('user="read",public=""');
+  const put = (url: string) =>
+    demo.fetch(new Request(url, { method: "PUT", body: "<#it> a <x:y>.", headers }));
+  const headers = { "content-type": "text/turtle" };
+  expect((await put(`${friends}docs/launch.ttl`)).status).toBe(405);
+  const task = `${friends}tasks/projects/weekend-plans/picnic.ttl`;
+  expect((await put(task)).ok).toBe(true);
+  const saved = await demo.fetch(task);
+  expect(await saved.text()).toContain("<x:y>");
+  expect(saved.headers.get("wac-allow")).toContain("write");
+  expect(network).not.toHaveBeenCalled();
+  network.mockRestore();
+});
+
+it("opens the shared task list in Tasks, which can add a task to it for the visit", async () => {
+  storage();
+  const network = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("network"));
+  const demo = await (await tab()).getDemoPod();
+  const { TaskStore } = await import("../src/apps/tasks/lib/model/store");
+  const tasks = new TaskStore({ storage: DEMO_ROOT, webId: DEMO_WEBID, fetch: demo.fetch });
+  const project = await tasks.readProject(
+    "https://friends.demo.pod/tasks/projects/weekend-plans.ttl",
+  );
+  expect(project.tracker.title).toBe("Weekend plans");
+  await tasks.createTask(project, { title: "Pack a picnic", state: "open" });
+  const listed = await tasks.listTasks(project.tracker.stateStore as string);
+  expect(listed.map((item) => item.task.title)).toEqual(["Pack a picnic"]);
+  expect(network).not.toHaveBeenCalled();
+  network.mockRestore();
+});
