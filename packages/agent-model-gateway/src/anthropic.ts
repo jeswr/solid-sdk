@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.6
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare builtin specifiers
 import { mkdtemp, rm } from "fs/promises";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare builtin specifiers
@@ -14,7 +15,18 @@ import {
   type Usage,
   usageSchema,
 } from "./transport.js";
-import type { GatewayOptions, ModelCall } from "./types.js";
+import { GatewayError, type GatewayFailure, type GatewayOptions, type ModelCall } from "./types.js";
+
+/** SDK error categories the owner can act on; every other one is `unavailable`. */
+const failures = new Map<unknown, GatewayFailure>([
+  ["authentication_failed", "key-refused"],
+  ["oauth_org_not_allowed", "key-refused"],
+  ["account_on_hold", "billing"],
+  ["billing_error", "billing"],
+  ["model_not_found", "model-not-found"],
+  ["rate_limit", "rate-limited"],
+]);
+const providerFailure = (error: unknown) => new GatewayError([], failures.get(error));
 
 const assistant = z.object({
   id: z.string(),
@@ -148,6 +160,7 @@ export async function anthropicPropose(
           cwd: directory,
           mcpServers: { gateway: server },
           maxTurns: config.maxTurns,
+          ...(config.effort && { effort: config.effort }),
           abortController: controller,
           env: {
             PATH: process.env.PATH,
@@ -173,7 +186,7 @@ export async function anthropicPropose(
           retries++;
           if (retries > config.maxRetries) {
             controller.abort();
-            throw new Error("Provider retry budget exceeded");
+            throw providerFailure(event.error);
           }
         }
         if (event.type === "stream_event") {
@@ -197,7 +210,7 @@ export async function anthropicPropose(
         }
         if (event.type === "assistant") {
           unrecordedAssistant = true;
-          if (event.error) throw new Error("Provider failed");
+          if (event.error) throw providerFailure(event.error);
           const message = assistant.parse(event.message);
           const entry = entryFor(message.id, message.usage);
           unrecordedAssistant = false;

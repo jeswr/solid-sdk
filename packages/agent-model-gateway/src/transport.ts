@@ -1,7 +1,8 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.6
 import { guardedFetch } from "@jeswr/guarded-fetch";
 import { z } from "zod";
-import { GatewayError, type GatewayOptions, type ModelCall } from "./types.js";
+import { GatewayError, type GatewayFailure, type GatewayOptions, type ModelCall } from "./types.js";
 
 const origins = {
   anthropic: "https://api.anthropic.com",
@@ -31,6 +32,7 @@ export const limitsSchema = z.object({
   maxRetries: z.number().int().min(0).max(3).default(0),
   maxTurns: z.number().int().min(1).max(32).default(8),
   timeoutMs: z.number().int().min(1).max(300000).default(60000),
+  effort: z.enum(["low", "medium", "high"]).optional(),
 });
 export function configuration(options: GatewayOptions) {
   const limits = limitsSchema.parse(options);
@@ -78,6 +80,18 @@ export function record(
   };
 }
 
+/** The reason an inner gateway failure already carries; anything else is `unavailable`. */
+export function failureOf(error: unknown): GatewayFailure {
+  return error instanceof GatewayError ? error.reason : "unavailable";
+}
+/** Only the status is used: provider error text can echo prompts or credentials. */
+function failure(status: number): GatewayFailure {
+  if (status === 401 || status === 403) return "key-refused";
+  if (status === 402) return "billing";
+  if (status === 404) return "model-not-found";
+  return status === 429 ? "rate-limited" : "unavailable";
+}
+
 export function transport(options: GatewayOptions, config: Configuration) {
   const fetcher =
     options.fetch ??
@@ -118,7 +132,7 @@ export function transport(options: GatewayOptions, config: Configuration) {
         if (!response.ok) {
           await response.body?.cancel();
           if (retries >= config.maxRetries || (response.status !== 429 && response.status < 500))
-            throw new GatewayError();
+            throw new GatewayError([], failure(response.status));
           retries++;
           continue;
         }
@@ -134,9 +148,9 @@ export function transport(options: GatewayOptions, config: Configuration) {
           .filter((block) => block.type === "function_call" || block.type === "tool_use").length;
         return value;
       }
-    } catch {
+    } catch (error) {
       failed = true;
-      throw new GatewayError(calls);
+      throw new GatewayError(calls, failureOf(error));
     } finally {
       calls.push(record(config, context, usage, toolCalls, now() - start, retries, failed));
     }

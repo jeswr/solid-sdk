@@ -1,11 +1,13 @@
 // biome-ignore-all lint/style/useNodejsImportProtocol: agent layer requires bare module specifiers
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 /**
  * The credential helper's private store: ONE dedicated, operator-chosen directory.
  *
  *   <dir>/                 0700, owned by the current user (refused otherwise; never widened)
  *     clients/<provider>.json   OAuth client registration (Google: id + installed-app secret)
+ *     clients/pod.json          the owner's Solid server client credentials (token id + secret)
  *     profiles/<name>.json      which account a profile is for (no secrets)
  *     grants/<name>.json        the account grant: refresh token, cached access token
  *     locks/<name>.lock         per-profile refresh/login lock (O_EXCL)
@@ -99,6 +101,25 @@ export const microsoftClientSchema = z.strictObject({
   clientId: z.uuid(),
   addedAt: iso,
 });
+const podUrl = z
+  .string()
+  .max(2048)
+  .refine((value) => {
+    if (!URL.canParse(value)) return false;
+    const url = new URL(value);
+    return /^https?:$/.test(url.protocol) && !url.username && !url.password && !url.search;
+  }, "not a web address");
+/** Solid client credentials for one WebID, as a Solid server's account page issues them. */
+export const podClientSchema = z.strictObject({
+  version: z.literal(1),
+  provider: z.literal("solid"),
+  webId: podUrl,
+  issuer: podUrl,
+  clientId: z.string().regex(/^[\x21-\x7e]{1,2048}$/),
+  clientSecret: z.string().regex(/^[\x21-\x7e]{8,8192}$/),
+  addedAt: iso,
+});
+export type PodClient = z.infer<typeof podClientSchema>;
 export type GoogleClient = z.infer<typeof googleClientSchema>;
 export type MicrosoftClient = z.infer<typeof microsoftClientSchema>;
 
@@ -247,10 +268,14 @@ export const tokenFileSchema = z.strictObject({
   purpose: z.enum(["read", "send"]),
   token: secret,
   expiresAt: iso.optional(),
-  credentialRef: z
-    .string()
-    .max(1000)
-    .regex(/^op:\/\/[^\s/]+\/[^\s/]+\/[^\s]+$/),
+  /** Where the token came from: a password-manager reference, or typed at a private prompt. */
+  credentialRef: z.union([
+    z
+      .string()
+      .max(1000)
+      .regex(/^op:\/\/[^\s/]+\/[^\s/]+\/[^\s]+$/),
+    z.literal("prompt"),
+  ]),
 });
 export type TokenFile = z.infer<typeof tokenFileSchema>;
 
@@ -369,6 +394,13 @@ export class CredentialStore {
   }
   microsoftClient(): MicrosoftClient | undefined {
     return this.read(join(this.dir, "clients", "microsoft.json"), microsoftClientSchema);
+  }
+  podClient(): PodClient | undefined {
+    return this.read(join(this.dir, "clients", "pod.json"), podClientSchema);
+  }
+  putPodClient(client: PodClient): void {
+    validFor(podClientSchema, client);
+    this.write(join(this.dir, "clients", "pod.json"), client);
   }
   putClient(client: GoogleClient | MicrosoftClient): void {
     validFor(client.provider === "google" ? googleClientSchema : microsoftClientSchema, client);

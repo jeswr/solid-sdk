@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5 (L2 S1)
+// AUTHORED-BY Claude Opus 5.6
 import { type ActionProposal, podRecordSchema } from "@jeswr/agent-model";
 import { createPodToolRegistry } from "@jeswr/solid-mcp";
 import { z } from "zod";
@@ -54,7 +55,7 @@ export function proposerTools(ctx: ProposerContext, proposals: ProposalDraft[]):
       },
     }));
   const recall = z.strictObject({ query: z.string().min(1).max(4096) });
-  return [
+  const tools: Tool[] = [
     ...podTools,
     {
       name: "memory_recall",
@@ -76,6 +77,7 @@ export function proposerTools(ctx: ProposerContext, proposals: ProposalDraft[]):
       },
     },
   ];
+  return ctx.proposals === false ? tools.filter((tool) => tool.name !== "propose") : tools;
 }
 const replyInput = z.strictObject({ text: z.string().trim().min(1).max(REPLY_TEXT_LIMIT) });
 /** The conversation-only reply tool. The first reply is kept; a second one fails the tool. */
