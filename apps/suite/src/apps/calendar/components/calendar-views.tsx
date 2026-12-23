@@ -33,6 +33,7 @@ import {
   monthEventRange,
   monthRangeLabel,
 } from "../state/month-layout";
+import { type SearchDay, searchEvents } from "../state/search";
 import { secondZoneColumn, useSecondZone } from "../state/second-zone";
 import { type DueTask, useDueTasks } from "../state/task-due";
 import { localZone } from "../state/time-zone";
@@ -49,6 +50,7 @@ import {
   occursOn,
   openingMinute,
   projectTimed,
+  recurrenceSummary,
   spansDays,
   stepDate,
   visibleRange,
@@ -75,6 +77,7 @@ export function EventButton({
   day,
   drag,
   resizable = false,
+  note,
 }: {
   event: Occurrence;
   style?: CSSProperties;
@@ -87,6 +90,8 @@ export function EventButton({
   drag?: DragSourceProps | undefined;
   /** Show the bottom-edge resize grip (the final segment of a timed event). */
   resizable?: boolean;
+  /** Said after the time, such as how a series in search results repeats. */
+  note?: string;
 }) {
   const { openEvent } = useCalendarState();
   return (
@@ -99,7 +104,8 @@ export function EventButton({
       tabIndex={tabIndex}
       title={`${event.data.name} · ${eventTime(event.data)} · ${event.calendar.title}`}
       aria-label={
-        accessibleName ?? `${event.data.name}, ${eventTime(event.data)}, ${event.calendar.title}`
+        accessibleName ??
+        `${event.data.name}, ${eventTime(event.data)}, ${event.calendar.title}${note ? `, ${note}` : ""}`
       }
       onClick={(e) => openEvent(event, e.currentTarget, day?.())}
     >
@@ -112,6 +118,7 @@ export function EventButton({
       {!compact && (
         <span className="cal-event-time">
           {eventTime(event.data)} · {event.calendar.title}
+          {note && ` · ${note}`}
         </span>
       )}
       {resizable && <span className="cal-resize-handle" aria-hidden="true" />}
@@ -1078,6 +1085,7 @@ function Agenda({
   );
 }
 const NO_TASKS: DueTask[] = [];
+const NO_EVENTS: Occurrence[] = [];
 export function CalendarScreen({ view }: { view: CalendarView }) {
   const { date, weekStart } = useCalendarNavigation();
   const [agendaDays, setAgendaDays] = useState(30);
@@ -1168,48 +1176,74 @@ function CalendarWarnings({ state }: { state: ReturnType<typeof useEventsInRange
 export function CalendarSearch() {
   const params = useSearchParams();
   const { date } = useCalendarNavigation();
-  const q = params.get("q")?.trim().toLocaleLowerCase() ?? "";
+  const q = params.get("q")?.trim() ?? "";
   const from = addMonths(date, -6);
   const to = addMonths(date, 6);
   const state = useEventsInRange(from, to);
   const format = new Intl.DateTimeFormat("en-GB", { dateStyle: "medium" });
-  const matches =
-    state.status === "ready"
-      ? state.events.filter((e) =>
-          [e.data.name, e.data.location, e.data.description].some((v) =>
-            v?.toLocaleLowerCase().includes(q),
-          ),
-        )
-      : [];
+  const dayFormat = new Intl.DateTimeFormat("en-GB", {
+    weekday: "short",
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+  });
+  const events = state.status === "ready" ? state.events : NO_EVENTS;
+  const found = useMemo(() => searchEvents(events, q, new Date()), [events, q]);
+  const days = (heading: string, groups: SearchDay[]) =>
+    groups.length > 0 && (
+      <section>
+        <h2>{heading}</h2>
+        {groups.map(({ day, events }) => (
+          <div className="cal-search-day" key={day}>
+            <h3>{dayFormat.format(localDate(day)).replace(",", "")}</h3>
+            <div>
+              {events.map((event) => (
+                <EventButton
+                  key={event.id}
+                  event={event}
+                  {...(event.data.recurrence
+                    ? { note: recurrenceSummary(event.data.recurrence) }
+                    : {})}
+                />
+              ))}
+            </div>
+          </div>
+        ))}
+      </section>
+    );
+  if (!q)
+    return (
+      <p className="cal-search-results">
+        Search for an event by its name, its place or what its description says.
+      </p>
+    );
   return (
     <div className="cal-search-results">
-      <p>
-        Searching events from {format.format(localDate(from))} to {format.format(localDate(to))}
-      </p>
       <CalendarWarnings state={state} />
       {renderAsync({
         loading: state.status === "loading" && <LoadingSkeleton />,
         error: state.status === "error" && (
           <CalendarLoadError error={state.error} retry={state.reload} />
         ),
-        empty: state.status === "ready" && !state.warnings.length && !matches.length && (
+        empty: state.status === "ready" && !state.warnings.length && !found.count && (
           <EmptyState variant="no-results" query={q} headingLevel={2} />
         ),
         children: (
           <>
-            <p role="status">{matches.length} results loaded</p>
+            <p role="status">
+              {found.count} {found.count === 1 ? "event" : "events"} found
+            </p>
             {state.status === "ready" && Boolean(state.warnings.length) && (
               <p>Search results may be incomplete.</p>
             )}
-            {matches.map((event) => (
-              <div key={event.id}>
-                <p>{format.format(localDate(dateKey(event.data.start)))}</p>
-                <EventButton event={event} />
-              </div>
-            ))}
+            {days("Coming up", found.upcoming)}
+            {days("Earlier", found.earlier)}
           </>
         ),
       })}
+      <p className="cal-muted">
+        Searching events from {format.format(localDate(from))} to {format.format(localDate(to))}
+      </p>
     </div>
   );
 }

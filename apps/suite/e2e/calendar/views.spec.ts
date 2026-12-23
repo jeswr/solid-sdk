@@ -33,7 +33,7 @@ function dayList(page: Page) {
 }
 function moreEvents(page: Page) {
   const cell = page.locator('.cal-month [data-day="2026-11-01"]');
-  return cell.getByRole("button", { name: /more events/ });
+  return cell.getByRole("button", { name: phoneMonth(page) ? /^Show events on/ : /more events/ });
 }
 
 test("month bars span weeks and the phone day target opens its full agenda without page overflow", async ({
@@ -41,24 +41,13 @@ test("month bars span weeks and the phone day target opens its full agenda witho
 }) => {
   await open(page, "month");
   const grid = page.getByRole("grid", { name: "Month calendar" });
-  const bars = grid.getByRole(phoneMonth(page) ? "img" : "button", { name: /^Three-day trip,/ });
-  await expect(bars).toHaveCount(2);
-  await expect(bars.first()).toHaveClass(/cal-continues-after/);
-  await expect(bars.last()).toHaveClass(/cal-continues-before/);
-  await expect(bars.last()).toHaveAccessibleName(
-    "Three-day trip, Sun 1 Nov 2026 – Tue 3 Nov 2026, Personal",
-  );
   const monday = grid.locator('[data-day="2026-11-02"]');
-  const dayBox = await monday.boundingBox();
-  const barBox = await bars.last().boundingBox();
-  expect(barBox?.width).toBeGreaterThan((dayBox?.width ?? Infinity) * 1.8);
-  expect(barBox?.width).toBeLessThanOrEqual((dayBox?.width ?? 0) * 2);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
     page.viewportSize()?.width ?? 0,
   );
   if (phoneMonth(page)) {
     await expect(grid.locator("button.cal-event")).toHaveCount(0);
-    await expect(grid.locator('[data-day="2026-11-01"] .cal-phone-more')).toHaveText("+9");
+    await expect(grid.locator('[data-day="2026-11-01"] .cal-month-dot')).toHaveCount(3);
     for (const button of await grid.locator(".cal-month-open").all()) {
       const box = await button.boundingBox();
       expect(box?.width).toBeGreaterThanOrEqual(44);
@@ -76,6 +65,17 @@ test("month bars span weeks and the phone day target opens its full agenda witho
       [],
     );
   } else {
+    const bars = grid.getByRole("button", { name: /^Three-day trip,/ });
+    await expect(bars).toHaveCount(2);
+    await expect(bars.first()).toHaveClass(/cal-continues-after/);
+    await expect(bars.last()).toHaveClass(/cal-continues-before/);
+    await expect(bars.last()).toHaveAccessibleName(
+      "Three-day trip, Sun 1 Nov 2026 – Tue 3 Nov 2026, Personal",
+    );
+    const dayBox = await monday.boundingBox();
+    const barBox = await bars.last().boundingBox();
+    expect(barBox?.width).toBeGreaterThan((dayBox?.width ?? Infinity) * 1.8);
+    expect(barBox?.width).toBeLessThanOrEqual((dayBox?.width ?? 0) * 2);
     await monday.focus();
     await monday.press("ArrowRight");
     await page.keyboard.press("Tab");
@@ -412,10 +412,7 @@ test("the Sunday seed shows the trip in the default week and month", async ({ pa
   await open(page);
   await expect(page.getByRole("button", { name: /^Three-day trip,/ })).toBeVisible();
   await chooseView(page, "month");
-  const today = page
-    .getByRole("grid", { name: "Month calendar" })
-    .locator('[data-day="2026-11-01"]');
-  await today.getByRole("button", { name: /more events/ }).click();
+  await moreEvents(page).click();
   await expect(dayList(page).getByRole("button", { name: /^Three-day trip,/ })).toBeVisible();
 });
 

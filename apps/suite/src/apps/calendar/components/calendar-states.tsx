@@ -11,8 +11,7 @@ import { CalendarImportButton } from "./calendar-transfer";
 
 export function CalendarFirstRun({ date, view }: { date: string; view: CalendarView }) {
   const query = new URLSearchParams({
-    start: date,
-    end: addDays(date, 1),
+    d: date,
     return: calendarHref(view, date),
   });
   return (

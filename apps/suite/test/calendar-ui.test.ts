@@ -409,6 +409,15 @@ it("shows month overflow and searches loaded event fields", async () => {
   await settle();
   expect(search.host.textContent).toContain("Searching events from");
   expect(buttons(search.host, "Dinner with friends,")).toHaveLength(1);
+  // A series is listed once, with how it repeats; no words ask for some.
+  mocks.query = "stand-up";
+  await search.render(h(CalendarApp, { children: h(CalendarSearch) }));
+  expect(buttons(search.host, "Team stand-up,").map((b) => b.getAttribute("aria-label"))).toEqual([
+    "Team stand-up, 09:30–09:45, Work, Weekly on Mon, Wed, Fri",
+  ]);
+  mocks.query = " ";
+  await search.render(h(CalendarApp, { children: h(CalendarSearch) }));
+  expect(search.host.textContent).toContain("Search for an event by its name");
 });
 
 it("renders an untrusted calendar colour with a safe swatch in navigation, events and Details", async () => {
@@ -547,8 +556,9 @@ it("renders first-run explanation with New event and Import .ics actions", async
   const action = mounted.host.querySelector<HTMLAnchorElement>(".cal-screen a");
   expect(action?.textContent).toBe("New event");
   const query = new URL(action?.href as string).searchParams;
-  expect(query.get("start")).toBe("2026-11-01");
-  expect(query.get("end")).toBe("2026-11-02");
+  // The day only: the editor picks the usual time, as New event does everywhere.
+  expect(query.get("d")).toBe("2026-11-01");
+  expect(query.get("start")).toBeNull();
   expect(query.get("return")).toBe("/calendar/week?d=2026-11-01");
   const input = document.querySelector('[aria-label="Import ICS file"]') as HTMLInputElement;
   const choose = vi.spyOn(input, "click").mockImplementation(() => undefined);
@@ -933,6 +943,7 @@ it.each([
   "settings/privateTypeIndex.ttl",
 ])("shows discovery failures and Retry in search for %s", async (path) => {
   mocks.path = "/calendar/search";
+  mocks.query = "stand";
   const session = mocks.session as PodSession;
   let broken = true;
   mocks.session = {
