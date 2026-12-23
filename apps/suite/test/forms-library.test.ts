@@ -23,7 +23,12 @@ import {
   type StoredForm,
 } from "../src/apps/forms/lib/data/store";
 import { answersFolder, formDocument } from "../src/apps/forms/lib/form-url";
-import { asked, type FormModel, type FormValues } from "../src/apps/forms/lib/questions";
+import {
+  asked,
+  type FormModel,
+  type FormValues,
+  unfinished,
+} from "../src/apps/forms/lib/questions";
 import { buildForm, templates } from "../src/apps/forms/lib/templates";
 import { DEMO_ROOT } from "../src/lib/demo-pod/constants";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
@@ -92,6 +97,14 @@ describe("keeping forms", () => {
     }
     expect((await store.list()).forms).toHaveLength(templates.length);
     expect((await as()(store.formsFolder)).status).toBe(401);
+  });
+  it("never shows a question's own id in place of the words it still lacks", async () => {
+    const { store } = await setup();
+    const blank = templates.find(({ id }) => id === "blank") ?? templates[0];
+    if (!blank) throw new Error("No template");
+    const { model } = await store.create(blank.build("https://x.example/new.ttl#form"));
+    expect(asked(model)[0]).not.toHaveProperty("label");
+    expect(unfinished(model)).toHaveLength(1);
   });
   it("opens once for a session, and again after a failure", async () => {
     const wac = createWacPod();

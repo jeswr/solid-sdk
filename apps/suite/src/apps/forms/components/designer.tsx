@@ -485,20 +485,30 @@ function Question({
           </div>
         </div>
       ) : (
-        <button
-          ref={shown}
-          type="button"
-          className="fm-shown"
-          aria-label={`Edit question ${number}: ${name}`}
-          onClick={() => activate(field.key)}
-        >
-          <span className="fm-question-title">
-            {field.label?.trim() || <span className="fm-muted">Question without words</span>}
-            {field.minCount > 0 && <span className="fm-required"> *</span>}
-          </span>
+        <div className="fm-shown">
+          {/* The button covers the card, so a click anywhere on it starts editing. */}
+          <p className="fm-question-title">
+            <button
+              ref={shown}
+              type="button"
+              aria-label={`Edit question ${number}: ${field.label?.trim() || "Question without words"}`}
+              onClick={() => activate(field.key)}
+            >
+              {field.label?.trim() || <span className="fm-muted">Question without words</span>}
+            </button>
+            {field.minCount > 0 && (
+              <>
+                {" "}
+                <span aria-hidden="true" className="fm-required">
+                  *
+                </span>
+                <span className="sr-only">Required</span>
+              </>
+            )}
+          </p>
           {field.description && <span className="fm-muted">{field.description}</span>}
           <Sketch field={field} />
-        </button>
+        </div>
       )}
     </li>
   );

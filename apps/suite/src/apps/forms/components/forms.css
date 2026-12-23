@@ -276,6 +276,7 @@
   box-shadow: var(--shadow-lg, 0 8px 24px rgb(0 0 0 / 0.2));
 }
 .fm-grip {
+  z-index: 1;
   position: absolute;
   inset-block-start: var(--space-2);
   inset-inline-end: var(--space-2);
@@ -289,8 +290,18 @@
   width: 100%;
   padding: var(--space-4) var(--space-5);
   padding-inline-end: calc(var(--space-5) + 40px);
+  position: relative;
+  border-radius: inherit;
+}
+.fm-shown button {
   text-align: start;
+  overflow-wrap: anywhere;
   cursor: pointer;
+}
+.fm-shown button::after {
+  content: "";
+  position: absolute;
+  inset: 0;
   border-radius: inherit;
 }
 .fm-shown:hover {

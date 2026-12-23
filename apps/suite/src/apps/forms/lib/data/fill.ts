@@ -1,10 +1,9 @@
 // AUTHORED-BY Claude Opus 5.6
 import { parseRdf } from "@jeswr/fetch-rdf";
 import { createGuardedFetch, readBoundedText, refuseRedirects } from "@jeswr/guarded-fetch";
-import { compileForm } from "@jeswr/shacl-forms";
 import type { PodSession } from "@/lib/session/pod-session";
 import { answersFolder, formDocument } from "../form-url";
-import type { FormModel, FormValues } from "../questions";
+import { type FormModel, type FormValues, formFrom } from "../questions";
 import { MAX_ANSWER_BYTES, writeAnswer } from "./store";
 
 /**
@@ -48,6 +47,7 @@ function visitorFetch(session: PodSession | undefined): typeof fetch {
     allowLoopback: process.env.NODE_ENV === "development",
     // This runs in the browser, which looks names up itself and offers no way to pin an address.
     requireDnsPinning: false,
+    timeoutMs: TIMEOUT_MS,
   });
   return (input, init) => guarded(input, { ...init, credentials: "omit", redirect: "error" });
 }
@@ -92,7 +92,7 @@ export async function openForm(
   try {
     answersFolder(shape);
     const dataset = await parseRdf(text, response.headers.get("content-type"), { baseIRI: url });
-    return { model: compileForm(dataset, shape), route };
+    return { model: formFrom(dataset, shape), route };
   } catch {
     throw new FillError("unreadable");
   }

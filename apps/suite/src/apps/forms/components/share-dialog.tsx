@@ -17,7 +17,7 @@ import {
   type SharingPerson,
   toast,
 } from "@jeswr/suite-ui";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useDisplayNames } from "@/lib/profile/use-display-names";
 import { type Audience, type FormAccess, FormAccessError, MAX_PEOPLE } from "../lib/data/access";
 import { fillLink } from "../lib/form-url";
@@ -74,6 +74,7 @@ export function ShareDialog({
   const [query, setQuery] = useState("");
   const [busy, setBusy] = useState(true);
   const [problem, setProblem] = useState<FormAccessError>();
+  const content = useRef<HTMLDivElement>(null);
   const nameOf = useDisplayNames(people.map(({ webId }) => webId));
   const useProfile = (webId: string) => ({ displayName: nameOf(webId), loading: false });
   const show = (next: FormAccess) => {
@@ -116,7 +117,17 @@ export function ShareDialog({
   const link = fillLink(window.location.origin, shape);
   return (
     <Dialog open onOpenChange={(value) => !value && !busy && close()}>
-      <DialogContent className="fm-share" aria-busy={busy}>
+      <DialogContent
+        ref={content}
+        tabIndex={-1}
+        className="fm-share"
+        aria-busy={busy}
+        onOpenAutoFocus={(event) => {
+          // Start at the title: what can be done is still being checked.
+          event.preventDefault();
+          content.current?.focus();
+        }}
+      >
         <DialogHeader>
           <DialogTitle>Who can answer</DialogTitle>
           <DialogDescription>

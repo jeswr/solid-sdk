@@ -374,12 +374,13 @@ describe("answers", () => {
       issues: [
         ...model.fields.map((field) => ({
           key: field.key,
+          path: field.path,
           severity: "violation" as const,
           message: "",
         })),
-        { key: "q_1", severity: "violation" as const, message: "again" },
-        { key: "elsewhere", severity: "violation" as const, message: "" },
-        { key: "q_4", severity: "info" as const, message: "" },
+        { key: "q_1", path: "", severity: "violation" as const, message: "again" },
+        { key: "elsewhere", path: "", severity: "violation" as const, message: "" },
+        { key: "q_4", path: "", severity: "info" as const, message: "" },
       ],
     });
     expect(problems(limits, { q_1: "1", q_2: "3", q_4: "x" }, refuse)).toEqual({

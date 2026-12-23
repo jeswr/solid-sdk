@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.6
-import type { FieldDescriptor, FormModel } from "@jeswr/shacl-forms";
+import type { DatasetCore } from "@jeswr/fetch-rdf";
+import { compileForm, type FieldDescriptor, type FormModel } from "@jeswr/shacl-forms";
 
 export type { FieldDescriptor, FormModel, FormValue, FormValues } from "@jeswr/shacl-forms";
 
@@ -79,6 +80,23 @@ export function newQuestion(id: string, type: QuestionType = "text"): FieldDescr
       ? { options: [{ value: "Option 1", termType: "Literal" as const }] }
       : {}),
     ...(type === "scale" ? { minInclusive: 1, maxInclusive: 5 } : {}),
+  };
+}
+
+/**
+ * A form as stored. A question still without words is stored under its own id, and that id comes
+ * back as its label: nobody should be shown it, and the question must still count as unfinished.
+ */
+export function formFrom(dataset: DatasetCore, shape: string): FormModel {
+  const form = compileForm(dataset, shape);
+  return {
+    ...form,
+    fields: form.fields.map((field) => {
+      const { label, ...wordless } = field;
+      return label === newQuestion(field.path.slice(field.path.lastIndexOf("/") + 1)).key
+        ? wordless
+        : field;
+    }),
   };
 }
 

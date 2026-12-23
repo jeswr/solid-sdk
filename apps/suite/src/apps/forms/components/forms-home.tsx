@@ -229,8 +229,9 @@ function Card({
       {model.description && <p className="fm-muted fm-clamp">{model.description}</p>}
       <div className="fm-card-foot">
         <Badge variant={open ? "default" : "outline"}>{accessText(access)}</Badge>
-        <Link href={href("answers")} aria-label={`Answers to ${label}`}>
+        <Link href={href("answers")}>
           {answers === undefined ? "Answers" : `${answers} ${answers === 1 ? "answer" : "answers"}`}
+          <span className="sr-only"> to {label}</span>
         </Link>
         {modified && (
           <span className="fm-muted">

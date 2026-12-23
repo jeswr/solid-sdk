@@ -8,7 +8,7 @@ import { isomorphic } from "rdf-isomorphic";
 import { mapConcurrent } from "@/lib/parallel";
 import type { Answer } from "../answers";
 import { answersFolder } from "../form-url";
-import { atAddress, type FormModel, type FormValues, storable } from "../questions";
+import { atAddress, type FormModel, type FormValues, formFrom, storable } from "../questions";
 import { addEnvelope, readEnvelope } from "./envelope";
 
 export { validate };
@@ -134,7 +134,7 @@ export function createFormsStore(options: {
 
   const readForm = async (url: string) => {
     const result = await storage.readRdf(url, { maxBytes: MAX_FORM_BYTES, revalidate: true });
-    const model = compileForm(result.dataset, `${url}#form`);
+    const model = formFrom(result.dataset, `${url}#form`);
     return { stored: { url, etag: result.etag, modified: null, model }, dataset: result.dataset };
   };
   const put = async (url: string, etag: string | null, body: string, keepalive: boolean) => {
