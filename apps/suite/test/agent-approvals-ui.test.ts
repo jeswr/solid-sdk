@@ -18,7 +18,7 @@ const signing = vi.hoisted(() => ({ signApproval: vi.fn() }));
 vi.mock("../src/apps/agent/lib/sign", () => ({ createAgentSigner: () => signing }));
 
 import { ApprovalsScreen } from "../src/apps/agent/components/approvals";
-import { ExpiredApprovalRequests } from "../src/apps/agent/components/expired-approvals";
+import { EarlierRequests } from "../src/apps/agent/components/earlier-requests";
 import * as approvalDetails from "../src/apps/agent/lib/approval-details";
 import { createAgentClient } from "../src/apps/agent/lib/client";
 import { demoApprovalKey } from "../src/apps/agent/lib/seed";
@@ -168,7 +168,7 @@ it("moves an expired request to Activity on the clock without writing audit reco
     previous.etag as string,
   );
   const writes = vi.spyOn(f.session, "fetch");
-  const view = await mount(f.tree(h("div", null, h(ApprovalsScreen), h(ExpiredApprovalRequests))));
+  const view = await mount(f.tree(h("div", null, h(ApprovalsScreen), h(EarlierRequests))));
   await until(() => Boolean(view.host.querySelector("[data-agent-approval-id]")));
   expect(view.host.querySelector('[aria-label="Expired approvals"]')).toBeNull();
   // The demo agent writes its startup heartbeat before the proposal expires.
@@ -381,7 +381,7 @@ it("shows a verified denial as refused after expiry, even without an outbox reco
     ),
     "application/trig",
   );
-  const view = await mount(f.tree(h(ExpiredApprovalRequests)));
+  const view = await mount(f.tree(h(EarlierRequests)));
   await until(() => Boolean(view.host.querySelector('[aria-label="Refused approvals"]')));
   await act(() => vi.advanceTimersByTime(5000));
   expect(view.host.querySelector('[aria-label="Refused approvals"]')?.textContent).toContain(
@@ -392,7 +392,7 @@ it("shows a verified denial as refused after expiry, even without an outbox reco
     (await f.client.list(f.client.paths.outbox)).some((row) => row.url.includes("send-reply")),
   ).toBe(false);
   await view.unmount();
-  const reopened = await mount(f.tree(h(ExpiredApprovalRequests)));
+  const reopened = await mount(f.tree(h(EarlierRequests)));
   await until(() => Boolean(reopened.host.querySelector('[aria-label="Refused approvals"]')));
   expect(reopened.host.querySelector('[aria-label="Expired approvals"]')).toBeNull();
 });
@@ -417,7 +417,7 @@ it("does not show an expired denial from an unregistered key as a refusal", asyn
     ),
     "application/trig",
   );
-  const view = await mount(f.tree(h(ExpiredApprovalRequests)));
+  const view = await mount(f.tree(h(EarlierRequests)));
   await until(() => Boolean(view.host.querySelector('[aria-label="Expired approvals"]')));
   expect(view.host.querySelector('[aria-label="Expired approvals"]')?.textContent).toContain(
     "Reply to Dana about the helpers' meeting",

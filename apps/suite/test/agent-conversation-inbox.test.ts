@@ -28,8 +28,8 @@ import {
   saveTabState,
   tabState,
 } from "../src/apps/agent/lib/device-state";
-import { structuredCards, triageLabel } from "../src/apps/agent/lib/inbox";
-import { loadedRecords, readInbox, readTurns } from "../src/apps/agent/lib/readers";
+import { messageSender, structuredCards, triageLabel } from "../src/apps/agent/lib/inbox";
+import { loadedRecords, readInbox, readInboxes, readTurns } from "../src/apps/agent/lib/readers";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import { buildDemoSeed, DEMO_ROOT, DEMO_WEBID } from "../src/lib/demo-pod/seed";
 
@@ -386,4 +386,48 @@ describe("message parts", () => {
     ])
       expect(triageLabel(text)).toBe(text);
   });
+});
+
+describe("who a message is from", () => {
+  const account = { ...exampleRecords.account, label: "Work Gmail", channelHandleHash: "h:own" };
+  const from = (value: string | null, hash = "h:else") =>
+    messageSender(
+      { channelHandleHash: hash, structuredPart: [null, [], { "@type": "x" }, { from: value }] },
+      [account],
+    );
+  it("reads the sender the message claims, on one bounded line", () => {
+    expect(from("Dana Finch <dana@example.test>")).toEqual({
+      name: "Dana Finch",
+      address: "dana@example.test",
+      own: false,
+    });
+    expect(from('"Finch, Dana"\n <dana@example.test>').name).toBe("Finch, Dana");
+    expect(from("dana@example.test")).toEqual({ name: "dana@example.test", own: false });
+    expect(from("x".repeat(500)).name).toHaveLength(200);
+  });
+  it("says so when there is nothing to go on", () => {
+    expect(from(null)).toEqual({ name: "Unknown sender", own: false });
+    expect(from("  ")).toEqual({ name: "Unknown sender", own: false });
+  });
+  it("only calls a message the person's own when the recorded address matches", () => {
+    expect(from("Someone Else <x@example.test>", "h:own")).toEqual({
+      name: "Work Gmail",
+      own: true,
+    });
+    expect(from("Work Gmail <x@example.test>").own).toBe(false);
+    const { label: _label, ...unnamed } = account;
+    expect(messageSender({ channelHandleHash: "h:own", structuredPart: [] }, [unnamed]).name).toBe(
+      "Your own account",
+    );
+  });
+});
+it("reads several accounts as one list, newest first", async () => {
+  const pod = createDemoPod({ root: DEMO_ROOT, seed: await buildDemoSeed(Date.now()) });
+  const client = clientFor(pod.fetch);
+  const each = await Promise.all(["gmail", "matrix"].map((b) => readInbox(client, b)));
+  const all = await readInboxes(client, ["gmail", "matrix"]);
+  expect(all.total).toBe((each[0]?.total ?? 0) + (each[1]?.total ?? 0));
+  const times = loadedRecords(all).map((m) => Date.parse(m.receivedAt));
+  expect(times).toEqual(times.toSorted((a, b) => b - a));
+  expect(times).toHaveLength(each.reduce((n, rows) => n + loadedRecords(rows).length, 0));
 });

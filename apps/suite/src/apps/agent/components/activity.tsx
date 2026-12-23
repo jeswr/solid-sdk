@@ -1,11 +1,18 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import {
-  Badge,
   Button,
-  FilterChips,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
   Input,
+  Label,
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
   Sheet,
   SheetContent,
   SheetDescription,
@@ -16,10 +23,12 @@ import {
   Brain,
   CheckCheck,
   CircleAlert,
+  Ellipsis,
   FileCheck,
   FileInput,
   FileText,
   KeyRound,
+  ListFilter,
   Mail,
   Shield,
   Square,
@@ -28,12 +37,23 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ShareDialog } from "../../../shell/share";
+import { providerName } from "../lib/accounts";
 import {
-  AUDIT_KINDS,
+  ACTIVITY_GROUPS,
+  type ActivityContext,
+  type ActivityFilter,
+  type ActivityGroup,
+  activityGroup,
+  activitySentence,
+  filterActivity,
+  filterCount,
+  NO_FILTER,
+  withDays,
+} from "../lib/activity";
+import {
   AUDIT_SCOPE,
   type AuditEntry,
   auditJsonLd,
-  GATE_AUDIT_LABELS,
   HEAD_MISSING,
   type RangeCheck,
   readAuditHead,
@@ -41,7 +61,7 @@ import {
 } from "../lib/audit";
 import { isLoaded } from "../lib/client";
 import { saveTabState, tabState } from "../lib/device-state";
-import { formatRelativeTime } from "../lib/format";
+import { formatTime, formatWhen } from "../lib/format";
 import { useAgentQuery, useAgentWorkspace } from "../lib/hooks";
 import { resourceSlug } from "../lib/paths";
 import {
@@ -54,26 +74,9 @@ import {
 } from "../lib/readers";
 import { AUDIT_SHARE_ROLES, auditShareCapabilities, auditSharingAdapter } from "../lib/share-audit";
 import { createAgentVerifier } from "../lib/verify";
-import { ExpiredApprovalRequests } from "./expired-approvals";
 import { useMobileSheet } from "./responsive-sheet";
 import { QueryRows, Screen } from "./states";
 
-const KINDS = {
-  ingest: "Message received",
-  proposal: "Proposal prepared",
-  decision: "Permissions checked",
-  "approval-seen": "Approval read",
-  transmission: "Message sent",
-  receipt: "Receipt received",
-  control: "Agent control changed",
-  "mandate-change": "Permissions changed",
-  "model-call": "Model consulted",
-  "tool-call": "Tool used",
-  conversation: "Conversation recorded",
-  ...GATE_AUDIT_LABELS,
-  "tamper-suspected": "Record mismatch suspected",
-  "personal-data-read": "Personal data read",
-};
 const ICONS = {
   ingest: FileInput,
   proposal: FileText,
@@ -92,120 +95,128 @@ const ICONS = {
   "personal-data-read": Shield,
   "ledger-checkpoint": Activity,
 };
-function Summary({ entry }: { entry: AuditEntry }) {
-  const r = entry.record;
-  if (r.type === "ledger-checkpoint")
-    return <>Earlier records were removed under the retention policy</>;
-  if (r.reason === "expired") return <>Approval request expired</>;
-  if (r.type !== "transmission") return <>{KINDS[r.type]}</>;
-  if (r.status === "uncertain")
-    return <>The agent couldn't confirm whether this message was sent</>;
-  if (r.status === "attempting") return <>The agent is trying to send this message</>;
-  if (r.status === "not-sent" || r.status === "refused")
-    return <>The agent did not send this message</>;
-  if (r.status !== "sent") return <>A message transmission was recorded</>;
+function verdictText(check: RangeCheck): string {
+  if (check.ok)
+    return "Everything shown here checks out. Nothing has been changed or taken out since your agent wrote it.";
+  if (check.problem === HEAD_MISSING)
+    return "This can't be checked, because your agent's index of its history is missing.";
+  return `Entry ${check.firstBadSeq ?? "shown here"} doesn't match what your agent wrote. It may have been changed since.`;
+}
+function Verdict({ check }: { check: RangeCheck }) {
   return (
-    <>
-      Sent email to{" "}
-      <Badge variant="outline" title={(r.recipientHashes ?? r.terms?.recipientHashes)?.[0]}>
-        {(r.recipientHashes ?? r.terms?.recipientHashes)?.[0]?.slice(-8) ?? "a recorded recipient"}
-      </Badge>
-      {r.mandate ? " under your permissions" : ""}
-      {r.approval ? ", with your approval" : ""}
-    </>
+    <div role="status" className="agent-notice" data-tone={check.ok ? "good" : "bad"}>
+      <p>{verdictText(check)}</p>
+      <p className="agent-muted">
+        This only covers what is shown here. It can't tell whether something was never written down.
+      </p>
+    </div>
   );
 }
-function verdictText(check: RangeCheck): string {
-  if (check.ok) return "Records check out";
-  if (check.problem === HEAD_MISSING)
-    return "These records can't be checked because the record index is missing.";
-  return `Record ${check.firstBadSeq ?? "shown here"} doesn't match`;
-}
-const ROW_HEIGHT = 88;
+const ROW_HEIGHT = 56;
+const DAY_HEIGHT = 48;
 const OVERSCAN = 10;
-const VISIBLE_ROWS = 5;
+const VISIBLE_ROWS = 9;
+/** Short histories are part of the page; long ones scroll in their own window. */
+const WINDOW_FROM = 80;
 const FOCUS_KEY = "agent.activity.returnFocus";
 interface TimelineRow {
   seq: number;
   at: string;
   kind: AuditEntry["record"]["type"];
+  group: ActivityGroup;
   line: string;
   time: string;
-  title: string;
-}
-function activityLine(entry: AuditEntry): string {
-  const r = entry.record;
-  if (r.type === "ledger-checkpoint")
-    return "Earlier records were removed under the retention policy";
-  if (r.reason === "expired") return "Approval request expired";
-  if (r.type !== "transmission") return KINDS[r.type];
-  if (r.status === "uncertain") return "The agent couldn't confirm whether this message was sent";
-  if (r.status === "attempting") return "The agent is trying to send this message";
-  if (r.status === "not-sent" || r.status === "refused")
-    return "The agent did not send this message";
-  if (r.status !== "sent") return "A message transmission was recorded";
-  const recipient =
-    (r.recipientHashes ?? r.terms?.recipientHashes)?.[0]?.slice(-8) ?? "a recorded recipient";
-  return `Sent email to ${recipient}${r.mandate ? " under your permissions" : ""}${r.approval ? ", with your approval" : ""}`;
+  day?: string | undefined;
+  top: number;
+  height: number;
 }
 const ActivityRow = memo(function ActivityRow({
   row,
   index,
   count,
+  windowed,
 }: {
   row: TimelineRow;
   index: number;
   count: number;
+  windowed: boolean;
 }) {
   const Icon = ICONS[row.kind];
   return (
     <li
       aria-posinset={index + 1}
       aria-setsize={count}
-      style={{ position: "absolute", top: index * ROW_HEIGHT, height: ROW_HEIGHT, width: "100%" }}
+      style={
+        windowed
+          ? { position: "absolute", top: row.top, height: row.height, width: "100%" }
+          : undefined
+      }
     >
+      {row.day && <h3 className="agent-timeline-day">{row.day}</h3>}
       <Link
         className="agent-timeline-row"
         data-seq={row.seq}
+        data-group={row.group}
         href={`/agent/activity/${row.seq}`}
         prefetch={false}
       >
         <Icon size={18} aria-hidden="true" />
-        <span>
-          <span className="agent-timeline-summary">{row.line}</span>
-          <small>
-            <time dateTime={row.at} title={row.title}>
-              {row.time}
-            </time>{" "}
-            · Record {row.seq}
-          </small>
-        </span>
+        <span className="agent-timeline-summary">{row.line}</span>
+        <time dateTime={row.at}>{row.time}</time>
       </Link>
     </li>
   );
 });
-/** Fixed rows and bounded DOM keep scrolling independent of the number of loaded entries. */
+const NO_CONTEXT: ActivityContext = { proposals: new Map(), accounts: [] };
+/** Known row heights and a bounded DOM keep scrolling independent of how much is loaded. */
 export const ActivityTimeline = memo(function ActivityTimeline({
   entries,
+  context = NO_CONTEXT,
   restoreFocus,
   onRestored,
 }: {
   entries: readonly AuditEntry[];
+  /** The requests and accounts that let a line say who and what it was about. */
+  context?: ActivityContext;
   /** Bring this record's row into the window and focus it (after the drawer closes). */
   restoreFocus?: number | undefined;
   onRestored?: () => void;
 }) {
-  const rows = useMemo(
-    () =>
-      entries.map((entry) => ({
+  const windowed = entries.length > WINDOW_FROM;
+  const { rows, height } = useMemo(() => {
+    let top = 0;
+    const rows = withDays(entries).map(({ entry, day }): TimelineRow => {
+      const height = ROW_HEIGHT + (day ? DAY_HEIGHT : 0);
+      const row = {
         seq: entry.seq,
         at: entry.at,
         kind: entry.record.type,
-        line: activityLine(entry),
-        time: formatRelativeTime(entry.at),
-        title: new Date(entry.at).toLocaleString(),
-      })),
-    [entries],
+        group: activityGroup(entry),
+        line: activitySentence(entry, context),
+        time: formatTime(entry.at),
+        day,
+        top,
+        height,
+      };
+      top += height;
+      return row;
+    });
+    return { rows, height: top };
+  }, [entries, context]);
+  /** The first row at or below a scroll position, a few rows early. */
+  const firstRow = useCallback(
+    (offset: number) => {
+      let low = 0;
+      let high = rows.length;
+      while (low < high) {
+        const middle = (low + high) >> 1;
+        const row = rows[middle] as TimelineRow;
+        if (row.top + row.height <= offset) low = middle + 1;
+        else high = middle;
+      }
+      return Math.max(0, low - OVERSCAN);
+    },
+    [rows],
   );
   const [start, setStart] = useState(0);
   const scrollTop = useRef(0);
@@ -223,10 +234,10 @@ export const ActivityTimeline = memo(function ActivityTimeline({
     const scroller = section.current;
     if (index >= 0 && scroller) {
       // The list remounts at the top: scroll the row into the virtual window first.
-      const top = Math.max(0, (index - 1) * ROW_HEIGHT);
+      const top = rows[Math.max(0, index - 1)]?.top ?? 0;
       scroller.scrollTop = top;
       scrollTop.current = top;
-      setStart(Math.max(0, Math.floor(top / ROW_HEIGHT) - OVERSCAN));
+      setStart(firstRow(top));
     }
     // The drawer's exit animation keeps its focus trap mounted for a few frames, so retry
     // until no dialog remains and focus has held on the row for consecutive frames.
@@ -242,7 +253,8 @@ export const ActivityTimeline = memo(function ActivityTimeline({
             )
           : null) ?? (index < 0 || last ? document.getElementById("agent-timeline-heading") : null);
       if (target && !document.querySelector('[role="dialog"]') && document.activeElement !== target)
-        target.focus({ preventScroll: true });
+        // Only a windowed list has already been scrolled to the row.
+        target.focus({ preventScroll: windowed });
       held = target && document.activeElement === target ? held + 1 : 0;
       if (held >= 3 || last) {
         onRestored?.();
@@ -252,30 +264,37 @@ export const ActivityTimeline = memo(function ActivityTimeline({
     };
     handle = requestAnimationFrame(attempt);
     return () => cancelAnimationFrame(handle);
-  }, [restoreFocus, rows, onRestored]);
-  const visible = rows.slice(start, start + VISIBLE_ROWS + 2 * OVERSCAN);
+  }, [restoreFocus, rows, onRestored, firstRow, windowed]);
+  const visible = windowed ? rows.slice(start, start + VISIBLE_ROWS + 2 * OVERSCAN) : rows;
+  const first = windowed ? start : 0;
   return (
     <section
       ref={section}
       className="agent-timeline"
       aria-label="Activity timeline"
-      // biome-ignore lint/a11y/noNoninteractiveTabindex: keyboard access to a scrollable timeline
-      tabIndex={0}
+      data-windowed={windowed || undefined}
+      tabIndex={windowed ? 0 : undefined}
       onScroll={(event) => {
         scrollTop.current = event.currentTarget.scrollTop;
         if (frame.current === undefined)
           frame.current = requestAnimationFrame(() => {
             frame.current = undefined;
-            setStart(Math.max(0, Math.floor(scrollTop.current / ROW_HEIGHT) - OVERSCAN));
+            setStart(firstRow(scrollTop.current));
           });
       }}
     >
       <ol
-        aria-label="Activity records"
-        style={{ height: entries.length * ROW_HEIGHT, position: "relative" }}
+        aria-label="What your agent did, newest first"
+        style={windowed ? { height, position: "relative" } : undefined}
       >
         {visible.map((row, index) => (
-          <ActivityRow key={row.seq} row={row} index={start + index} count={rows.length} />
+          <ActivityRow
+            key={row.seq}
+            row={row}
+            index={first + index}
+            count={rows.length}
+            windowed={windowed}
+          />
         ))}
       </ol>
     </section>
@@ -312,7 +331,14 @@ function ProvenanceChain({
     r.transmission ?? (r.type === "transmission" ? r.id : undefined),
     r.receipt ?? find("receipt"),
   ];
-  const labels = ["Proposal", "Decision", "Permission", "Approval", "Transmission", "Receipt"];
+  const labels = [
+    "What it asked to do",
+    "The permission check",
+    "The permissions you gave it",
+    "Your approval",
+    "What it did",
+    "Confirmation it went through",
+  ];
   const href = (ref: string | undefined, index: number): string | undefined => {
     if (!ref) return undefined;
     if (index === 2)
@@ -347,47 +373,22 @@ function ProvenanceChain({
     return linked ? `/agent/activity/${linked.seq}` : undefined;
   };
   return (
-    // biome-ignore lint/a11y/useSemanticElements: an SVG can't be a fieldset; it groups linked nodes
-    <svg
-      className="agent-prov"
-      viewBox="0 0 300 430"
-      role="group"
-      aria-label="Record chain: proposal, decision, permission, approval, transmission, receipt"
-    >
-      <title>Authority and delivery chain</title>
+    <ol className="agent-prov" aria-label="How this came about, step by step">
       {labels.map((label, index) => {
-        const y = index * 70 + 5;
         const target = href(refs[index], index);
-        const content = (
-          <>
-            <rect
-              x="30"
-              y={y}
-              width="240"
-              height="48"
-              rx="8"
-              className={target ? "" : "agent-prov-missing"}
-            />
-            <text x="150" y={y + 29} textAnchor="middle">
-              {label}
-              {target ? "" : " · Not recorded here"}
-            </text>
-          </>
-        );
         return (
-          <g key={label}>
-            {index > 0 && <path d={`M150 ${y - 22} V${y - 3} m-4 -5 l4 5 4 -5`} />}
+          <li key={label} data-missing={!target || undefined}>
             {target ? (
-              <a href={target} aria-label={`View ${label.toLowerCase()}`}>
-                {content}
-              </a>
+              <Link href={target}>{label}</Link>
             ) : (
-              content
+              <>
+                {label} <span className="agent-muted">Not recorded here</span>
+              </>
             )}
-          </g>
+          </li>
         );
       })}
-    </svg>
+    </ol>
   );
 }
 function RecordDetail({ entry, entries }: { entry: AuditEntry; entries: AuditEntry[] }) {
@@ -401,32 +402,31 @@ function RecordDetail({ entry, entries }: { entry: AuditEntry; entries: AuditEnt
     approvals.status === "ready"
       ? loadedRecords(approvals.data).find((a) => a.id === approval)?.signingKeyFragment
       : undefined;
+  const settled =
+    record.type !== "ledger-checkpoint" && record.reason !== undefined ? record.reason : undefined;
   return (
     <>
-      <p>
-        <Summary entry={entry} />
-      </p>
-      <dl>
-        <dt>Record</dt>
-        <dd>{entry.seq}</dd>
-        <dt>Time</dt>
-        <dd>{new Date(entry.at).toLocaleString()}</dd>
-        {!gateRecord && (
-          <>
-            <dt>Approval key</dt>
-            <dd>{key ?? "Not recorded"}</dd>
-          </>
+      <dl className="agent-facts">
+        <div>
+          <dt>When</dt>
+          <dd>{formatWhen(entry.at)}</dd>
+        </div>
+        {settled === "expired" && (
+          <div>
+            <dt>Why it ended</dt>
+            <dd>Nobody answered in time</dd>
+          </div>
         )}
-        {entry.record.type !== "ledger-checkpoint" && entry.record.reason === "expired" && (
-          <>
-            <dt>Reason</dt>
-            <dd>expired</dd>
-          </>
+        {key && (
+          <div>
+            <dt>Approved with key</dt>
+            <dd>{key}</dd>
+          </div>
         )}
       </dl>
-      {!gateRecord && (
+      {!gateRecord && record.type !== "ledger-checkpoint" && record.proposal && (
         <>
-          <h2>How this action is connected</h2>
+          <h2>How this came about</h2>
           <ProvenanceChain
             entry={entry}
             entries={entries}
@@ -437,16 +437,102 @@ function RecordDetail({ entry, entries }: { entry: AuditEntry; entries: AuditEnt
         </>
       )}
       <details>
-        <summary>{gateRecord ? "Advanced" : "Technical details"}</summary>
-        <dl>
-          <dt>Previous hash</dt>
-          <dd>{entry.prev}</dd>
-          <dt>Entry hash</dt>
-          <dd>{entry.hash}</dd>
+        <summary>Technical details</summary>
+        <dl className="agent-facts">
+          <div>
+            <dt>Entry</dt>
+            <dd>{entry.seq}</dd>
+          </div>
+          <div>
+            <dt>Previous hash</dt>
+            <dd>{entry.prev}</dd>
+          </div>
+          <div>
+            <dt>Entry hash</dt>
+            <dd>{entry.hash}</dd>
+          </div>
         </dl>
         <pre>{JSON.stringify(entry.record, null, 2)}</pre>
       </details>
     </>
+  );
+}
+/** One control for everything that narrows the history. */
+function FilterControl({
+  value,
+  onChange,
+  accounts,
+}: {
+  value: ActivityFilter;
+  onChange(next: ActivityFilter): void;
+  accounts: readonly { id: string; label: string }[];
+}) {
+  const count = filterCount(value);
+  const toggle = <T,>(items: readonly T[], item: T) =>
+    items.includes(item) ? items.filter((other) => other !== item) : [...items, item];
+  return (
+    <Popover>
+      <PopoverTrigger asChild>
+        <Button variant="outline">
+          <ListFilter size={16} aria-hidden="true" />
+          {count ? `Filter (${count})` : "Filter"}
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent align="end" className="agent-app agent-filter" aria-label="Filter activity">
+        <fieldset>
+          <legend>Show only</legend>
+          {ACTIVITY_GROUPS.map(({ id, label }) => (
+            <label className="agent-check" key={id}>
+              <input
+                type="checkbox"
+                checked={value.groups.includes(id)}
+                onChange={() => onChange({ ...value, groups: toggle(value.groups, id) })}
+              />
+              {label}
+            </label>
+          ))}
+        </fieldset>
+        {accounts.length > 1 && (
+          <fieldset>
+            <legend>Account</legend>
+            {accounts.map(({ id, label }) => (
+              <label className="agent-check" key={id}>
+                <input
+                  type="checkbox"
+                  checked={value.accounts.includes(id)}
+                  onChange={() => onChange({ ...value, accounts: toggle(value.accounts, id) })}
+                />
+                {label}
+              </label>
+            ))}
+          </fieldset>
+        )}
+        <fieldset className="agent-fields">
+          <legend className="sr-only">Dates</legend>
+          <div>
+            <Label htmlFor="activity-from">From</Label>
+            <Input
+              id="activity-from"
+              type="date"
+              value={value.from}
+              onChange={(e) => onChange({ ...value, from: e.target.value })}
+            />
+          </div>
+          <div>
+            <Label htmlFor="activity-until">Until</Label>
+            <Input
+              id="activity-until"
+              type="date"
+              value={value.until}
+              onChange={(e) => onChange({ ...value, until: e.target.value })}
+            />
+          </div>
+        </fieldset>
+        <Button variant="outline" disabled={!count} onClick={() => onChange(NO_FILTER)}>
+          Clear filter
+        </Button>
+      </PopoverContent>
+    </Popover>
   );
 }
 /**
@@ -492,22 +578,33 @@ export function ActivityScreen({ seq }: { seq?: string }) {
   const { client, session } = useAgentWorkspace();
   const router = useRouter();
   const mobile = useMobileSheet();
-  const [kinds, setKinds] = useState<string[]>([]);
-  const [accounts, setAccounts] = useState<string[]>([]);
-  const [from, setFrom] = useState("");
-  const [until, setUntil] = useState("");
+  const [filter, setFilter] = useState(NO_FILTER);
   const [limit, setLimit] = useState(500);
   const [share, setShare] = useState(false);
+  const more = useRef<HTMLButtonElement>(null);
   const [check, setCheck] = useState<{ rows: unknown; result: RangeCheck }>();
   const query = useAgentQuery(client.paths.audit, async (c) =>
     readAudit(c, {
       limit,
-      ...(seq && /^[1-9]\d{0,5}$/.test(seq) ? { before: Number(seq) + 1 } : {}),
+      // With what followed soon after: a confirmation always comes after the thing it confirms.
+      ...(seq && /^[1-9]\d{0,5}$/.test(seq) ? { before: Number(seq) + 51 } : {}),
     }),
   );
   // Watch the actual container as well as local range changes.
   const head = useAgentQuery(client.paths.audit, readAuditHead);
   const allAccounts = useAgentQuery(client.paths.accounts, readAccounts);
+  const allProposals = useAgentQuery(client.paths.proposals, readProposals);
+  const context = useMemo(
+    (): ActivityContext => ({
+      proposals: new Map(
+        allProposals.status === "ready"
+          ? loadedRecords(allProposals.data).map((p) => [p.id, p])
+          : [],
+      ),
+      accounts: allAccounts.status === "ready" ? loadedRecords(allAccounts.data) : [],
+    }),
+    [allProposals, allAccounts],
+  );
   const controls = useAgentQuery(session.storageUrl, (c) =>
     readControl(c, createAgentVerifier(session)),
   );
@@ -526,21 +623,7 @@ export function ActivityScreen({ seq }: { seq?: string }) {
     saveTabState(FOCUS_KEY, undefined);
     setReturnTo(undefined);
   }, []);
-  const shown = useMemo(
-    () =>
-      entries.filter((entry) => {
-        const r = entry.record;
-        return (
-          (!kinds.length || kinds.includes(r.type)) &&
-          (!accounts.length ||
-            (r.type !== "ledger-checkpoint" &&
-              accounts.includes(r.accountId ?? r.terms?.accountId ?? ""))) &&
-          (!from || entry.at >= `${from}T00:00:00.000Z`) &&
-          (!until || entry.at <= `${until}T23:59:59.999Z`)
-        );
-      }),
-    [entries, kinds, accounts, from, until],
-  );
+  const shown = useMemo(() => filterActivity(entries, filter), [entries, filter]);
   const selected = entries.find((e) => String(e.seq) === seq);
   const runCheck = () => {
     const failed = query.status === "ready" ? query.data.find((row) => !isLoaded(row)) : undefined;
@@ -571,80 +654,85 @@ export function ActivityScreen({ seq }: { seq?: string }) {
   };
   const validCheck =
     check && query.status === "ready" && check.rows === query.data ? check.result : undefined;
+  const ready = query.status === "ready" && head.status === "ready";
+  const unverified =
+    controls.status === "ready"
+      ? controls.data.filter((row) => !isLoaded(row) || row.verified !== "verified").length
+      : 0;
+  const accounts = context.accounts.flatMap((a) => {
+    const id = resourceSlug(a.id);
+    return id ? [{ id, label: a.label ?? providerName(a.provider) }] : [];
+  });
   return (
-    <Screen title={seq ? `Activity record ${seq}` : "Activity"}>
-      {!seq && <ExpiredApprovalRequests />}
-      <p>{AUDIT_SCOPE}</p>
-      <div className="agent-row">
-        <Button disabled={query.status !== "ready" || head.status !== "ready"} onClick={runCheck}>
-          Check records
-        </Button>
-        <Button variant="outline" disabled={!entries.length} onClick={exportRange}>
-          Export records
-        </Button>
-        <Button variant="outline" onClick={() => setShare(true)}>
-          Share with an auditor
-        </Button>
-      </div>
-      {validCheck && (
-        <p role="status" className={validCheck.ok ? "agent-check-ok" : "agent-check-bad"}>
-          {verdictText(validCheck)}
+    <Screen
+      title="Activity"
+      lead="What your agent has done, newest first."
+      actions={
+        <>
+          <FilterControl value={filter} onChange={setFilter} accounts={accounts} />
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button ref={more} variant="outline" aria-label="More">
+                <Ellipsis size={16} aria-hidden="true" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              <DropdownMenuItem disabled={!ready} onSelect={runCheck}>
+                Check these are complete
+              </DropdownMenuItem>
+              <DropdownMenuItem disabled={!entries.length} onSelect={exportRange}>
+                Export
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => setShare(true)}>
+                Share with an auditor
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </>
+      }
+    >
+      {!seq && validCheck && <Verdict check={validCheck} />}
+      {unverified > 0 && (
+        <p className="agent-notice" data-tone="warn">
+          {unverified === 1
+            ? "One instruction to your agent couldn't be checked as yours, so it has no effect."
+            : `${unverified} instructions to your agent couldn't be checked as yours, so they have no effect.`}
         </p>
       )}
-      <FilterChips
-        label="Activity kind"
-        options={AUDIT_KINDS.map((kind) => ({ id: kind, label: KINDS[kind] }))}
-        value={kinds}
-        onChange={setKinds}
-        resultCount={shown.length}
-      />
-      {allAccounts.status === "ready" && (
-        <FilterChips
-          label="Account"
-          options={loadedRecords(allAccounts.data).flatMap((a) => {
-            const id = resourceSlug(a.id);
-            return id ? [{ id, label: a.label ?? "Connected account" }] : [];
-          })}
-          value={accounts}
-          onChange={setAccounts}
-          resultCount={shown.length}
-        />
-      )}
-      <div className="agent-row">
-        <label htmlFor="activity-from">
-          From date
-          <Input
-            id="activity-from"
-            type="date"
-            value={from}
-            onChange={(e) => setFrom(e.target.value)}
-          />
-        </label>
-        <label htmlFor="activity-until">
-          Until date
-          <Input
-            id="activity-until"
-            type="date"
-            value={until}
-            onChange={(e) => setUntil(e.target.value)}
-          />
-        </label>
-      </div>
-      <h2 id="agent-timeline-heading" tabIndex={-1}>
-        Activity timeline
+      <h2 id="agent-timeline-heading" tabIndex={-1} className="sr-only">
+        What your agent did
       </h2>
-      <QueryRows query={query} empty="No activity yet">
+      <p role="status" className={filterCount(filter) ? "agent-muted" : "sr-only"}>
+        {filterCount(filter) > 0 &&
+          query.status === "ready" &&
+          `Showing ${shown.length} of ${entries.length}`}
+      </p>
+      <QueryRows
+        query={query}
+        empty={{
+          title: "Nothing yet",
+          body: "Everything your agent does is written down here, with what let it do it.",
+        }}
+      >
         {() => (
           <>
             {shown.length ? (
               <ActivityTimeline
-                key={`${kinds}:${accounts}:${from}:${until}`}
+                key={JSON.stringify(filter)}
                 entries={shown}
+                context={context}
                 restoreFocus={returnTo}
                 onRestored={restored}
               />
             ) : (
-              <p>No records match these filters.</p>
+              entries.length > 0 && (
+                <div className="agent-empty">
+                  <h3>Nothing matches this filter</h3>
+                  <Button variant="outline" onClick={() => setFilter(NO_FILTER)}>
+                    Clear filter
+                  </Button>
+                </div>
+              )
             )}
             {entries.length === limit && limit < 5000 && (
               <Button
@@ -654,21 +742,12 @@ export function ActivityScreen({ seq }: { seq?: string }) {
                   query.reload();
                 }}
               >
-                Load earlier records
+                Show earlier activity
               </Button>
             )}
           </>
         )}
       </QueryRows>
-      {controls.status === "ready" &&
-        controls.data
-          .filter((row) => !isLoaded(row) || row.verified !== "verified")
-          .map((row) => (
-            <article className="agent-card" key={row.url}>
-              <h2>Unverified record</h2>
-              <p>This record could not be verified and has no effect on your agent's status.</p>
-            </article>
-          ))}
       <Sheet
         open={seq !== undefined}
         onOpenChange={(open) => {
@@ -684,32 +763,35 @@ export function ActivityScreen({ seq }: { seq?: string }) {
           onCloseAutoFocus={(event) => event.preventDefault()}
         >
           <SheetTitle asChild>
-            <h1>Activity record {seq}</h1>
+            <h1>{selected ? activitySentence(selected, context) : `Entry ${seq}`}</h1>
           </SheetTitle>
-          <SheetDescription>
-            Read this record and its connected permissions and approval.
+          <SheetDescription className="sr-only">
+            What your agent did, what let it, and the details it wrote down
           </SheetDescription>
-          <p>{AUDIT_SCOPE}</p>
-          <Button disabled={query.status !== "ready" || head.status !== "ready"} onClick={runCheck}>
-            Check records
-          </Button>
-          {validCheck && (
-            <p role="status" className={validCheck.ok ? "agent-check-ok" : "agent-check-bad"}>
-              {verdictText(validCheck)}
-            </p>
-          )}
           {selected ? (
             <RecordDetail entry={selected} entries={entries} />
           ) : (
             <p>
               {query.status === "loading"
-                ? "Loading record…"
-                : "This record is outside the loaded range or couldn't be read."}
+                ? "Loading…"
+                : "This entry couldn't be read, or is older than what is loaded here."}
             </p>
           )}
+          <Button variant="outline" disabled={!ready} onClick={runCheck}>
+            Check this is unchanged
+          </Button>
+          {validCheck && <Verdict check={validCheck} />}
         </SheetContent>
       </Sheet>
-      {share && <AuditorShare onClose={() => setShare(false)} />}
+      {share && (
+        <AuditorShare
+          onClose={() => {
+            setShare(false);
+            // The menu item that opened this is gone, so go back to its menu.
+            requestAnimationFrame(() => more.current?.focus());
+          }}
+        />
+      )}
     </Screen>
   );
 }

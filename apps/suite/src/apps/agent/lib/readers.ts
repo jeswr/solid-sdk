@@ -312,6 +312,19 @@ export async function readInbox(
     newest: false,
   });
 }
+/** Every account's messages together, newest first, keeping what is known about completeness. */
+export async function readInboxes(
+  client: AgentClient,
+  bindings: readonly string[],
+): Promise<Collection<InboxMessage>> {
+  const inboxes = await Promise.all(bindings.map((binding) => readInbox(client, binding)));
+  return collection(newest(inboxes.flat()), {
+    total: inboxes.reduce((sum, inbox) => sum + inbox.total, 0),
+    truncated: inboxes.some((inbox) => inbox.truncated),
+    totalIsLowerBound: inboxes.some((inbox) => inbox.totalIsLowerBound === true),
+  });
+}
+
 export interface Conversation {
   id: string;
   title: string;

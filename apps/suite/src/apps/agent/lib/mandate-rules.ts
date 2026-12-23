@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 import type { Mandate } from "@jeswr/agent-mandate";
 import {
   defaultMandate,
@@ -31,8 +32,8 @@ export const actionNames = {
 };
 export const editorSchema = z
   .object({
-    bindings: z.array(z.string()).min(1, "Choose at least one channel"),
-    recipients: z.array(z.string()).min(1, "Choose at least one account"),
+    bindings: z.array(z.string()).min(1, "Choose at least one account it may use"),
+    recipients: z.array(z.string()).min(1, "Choose at least one account it may write to"),
     SendMessage: z.enum(["ask", "auto"]),
     BookAppointment: z.enum(["ask", "auto"]),
     Remember: z.enum(["ask", "auto"]),
@@ -41,7 +42,7 @@ export const editorSchema = z
     perRecipient: z.number().int().min(0).max(1000),
     spend: z.number().finite().min(0).max(1000000),
     currency: z.string().regex(/^[A-Z]{3}$/, "Use a three-letter currency"),
-    until: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Choose an expiry date"),
+    until: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Choose an end date"),
     confirm: z.string(),
     memoryScope: z.array(z.enum(MEMORY_CATEGORIES.map((category) => category.id))),
   })
@@ -190,98 +191,85 @@ export function buildEditorMandate(
     ],
   };
 }
-/** Signed policy values pass through unchanged; only the evaluator decides authority. */
-export async function describeMandate(
-  m: Mandate,
-  accounts: readonly Account[] = [],
-  fallbackCurrency = "GBP",
-  now = new Date(),
-): Promise<string[]> {
-  const currency = m.currency ?? fallbackCurrency;
-  const rules: string[] = [];
-  const own = accounts.filter((account) => account.channelHandleHash).slice(0, 32);
-  const bindings = [...new Set(own.map(accountBinding))];
-  if (
-    m.prohibitions.some(
-      (rule) =>
-        rule.action === `${AGENT}BookAppointment` &&
-        !rule.target &&
-        !rule.assignee &&
-        rule.constraints?.length === 1 &&
-        rule.constraints.some(
-          (constraint) =>
-            constraint.leftOperand === `${AGENT}costExceeds` &&
-            constraint.operator === "gt" &&
-            constraint.rightOperand === 0,
-        ),
-    ) &&
-    (
-      await evaluateIntent(m, {
-        agent: m.subject,
-        action: `${AGENT}BookAppointment`,
-        target: m.subject,
-        at: now.toISOString(),
-        attributes: { [`${AGENT}costExceeds`]: 1 },
-      })
-    ).decision === "prohibited"
-  )
-    rules.push("Never: book anything that costs money");
-  for (const [action, label] of Object.entries(actionNames)) {
-    let confirmed = false;
-    for (const binding of bindings) {
-      for (const recipient of own) {
-        const decision = await evaluateIntent(
-          m,
-          accountIntent(m, binding, recipient, `${AGENT}${action}`, now),
-        );
-        const scope = ` for ${recipient.label ?? "another account"} on ${binding}`;
-        if (decision.decision === "permit") {
-          rules.push(`May ${label} without asking${scope} (at zero cost)`);
-          confirmed = true;
-        } else if (decision.decision === "prohibited") {
-          rules.push(`Never: ${label}${scope} (at zero cost)`);
-          confirmed = true;
-        } else {
-          rules.push(`Asks you first: ${label}${scope}`);
-        }
-      }
-    }
-    if (!confirmed && !own.length) rules.push(`Asks you first: ${label}`);
-  }
-  // Unknown actions and unprobed rule contexts cannot support a permission claim.
-  const allRules = [
-    ...(m.autonomous.permissions ?? []),
-    ...(m.withApproval.permissions ?? []),
-    ...m.prohibitions,
-  ];
-  if (
-    allRules.some(
-      (rule) => !Object.keys(actionNames).some((action) => rule.action === `${AGENT}${action}`),
-    )
-  )
-    rules.push("Asks you first: another action");
-  for (const l of m.limits) {
-    if (l.leftOperand === `${AGENT}spendPerDay`)
-      rules.push(
-        m.currency
-          ? `Daily limit: ${new Intl.NumberFormat("en-GB", { style: "currency", currency }).format(l.rightOperand)}`
-          : // The executor can't count spend without a signed currency, so it refuses these actions.
-            "Daily spend limit has no signed currency, so your agent won't act under it. Save these permissions again to fix this.",
-      );
-    if (l.leftOperand === `${AGENT}sendsPerDay`) rules.push(`Daily send limit: ${l.rightOperand}`);
-    if (l.leftOperand === `${AGENT}perRecipientPerDay`)
-      rules.push(`Contact the same person at most ${l.rightOperand} times a day`);
-  }
-  if (!m.limits.some((limit) => limit.leftOperand === `${AGENT}spendPerDay`))
-    rules.push("Daily spend limit: not set");
-  if (!m.limits.some((limit) => limit.leftOperand === `${AGENT}perRecipientPerDay`))
-    rules.push("Per-person limit: not set");
-  rules.push("Must ask me before: anything else. Bans still apply.");
-  rules.push(
-    `Valid until ${new Date(m.validUntil).toLocaleDateString("en-GB", { timeZone: "UTC" })}`,
-    `Memory it may use: ${memoryScope(m).map(memoryCategoryLabel).join(", ") || "none"}`,
-  );
-  return [...new Set(rules)];
+/**
+ * The form's answers for permissions it made. Undefined when the current permissions hold anything
+ * the form can't show, so that editing never drops a rule without saying so.
+ */
+export function editorValues(m: Mandate, now = new Date()): EditorValues | undefined {
+  const auto = m.autonomous.permissions ?? [];
+  const rules = [...auto, ...(m.withApproval.permissions ?? [])];
+  const named = (operand: string) => {
+    const value = rules[0]?.constraints?.find((c) => c.leftOperand === `${AGENT}${operand}`);
+    return [value?.rightOperand ?? []].flat().map(String);
+  };
+  const limit = (operand: string) =>
+    m.limits.find((l) => l.leftOperand === `${AGENT}${operand}`)?.rightOperand;
+  const sends = limit("sendsPerDay");
+  const perRecipient = limit("perRecipientPerDay");
+  const spend = limit("spendPerDay");
+  if (sends === undefined || perRecipient === undefined || spend === undefined) return undefined;
+  const mode = (action: string) =>
+    auto.some((rule) => rule.action === `${AGENT}${action}`) ? "auto" : "ask";
+  const values: EditorValues = {
+    ...editorDefaults(now, m),
+    bindings: named("binding"),
+    recipients: named("recipientSet"),
+    SendMessage: mode("SendMessage"),
+    BookAppointment: mode("BookAppointment"),
+    Remember: mode("Remember"),
+    transfer: rules.some((rule) => rule.action === `${AGENT}Transfer`),
+    sends,
+    perRecipient,
+    spend,
+    currency: m.currency ?? "",
+    until: new Date(m.validUntil).toISOString().slice(0, 10),
+  };
+  const again = buildEditorMandate(values, {
+    id: m.id,
+    ownerWebId: m.subject,
+    agentWebId: m.subject,
+    // The form's own recipient conditions are what is compared; this only satisfies the template.
+    recipientHashes: ["0".repeat(64)],
+    now,
+  });
+  // A single value and a list of one are the same rule, as are no duties and an empty list.
+  const rest = (rule: object) =>
+    JSON.stringify(rule, (_key, value) =>
+      Array.isArray(value) && value.length === 0 ? undefined : value,
+    );
+  const comparable = (held: Mandate) =>
+    [
+      held.autonomous.permissions,
+      held.autonomous.prohibitions,
+      held.autonomous.obligations,
+      held.withApproval.permissions,
+      held.withApproval.prohibitions,
+      held.withApproval.obligations,
+      held.prohibitions,
+    ]
+      .map((set) =>
+        ((set ?? []) as Partial<Mandate["prohibitions"][number]>[])
+          .map(({ type: _type, constraints = [], ...rule }) =>
+            JSON.stringify([
+              rest(rule),
+              constraints
+                .map((c) => {
+                  const value = [c.rightOperand].flat().map(String).sort();
+                  const operator = { isAnyOf: "eq", isNoneOf: "neq" }[c.operator as string];
+                  return JSON.stringify([
+                    c.leftOperand,
+                    value.length === 1 ? (operator ?? c.operator) : c.operator,
+                    value,
+                  ]);
+                })
+                .sort(),
+            ]),
+          )
+          .sort()
+          .join("|"),
+      )
+      .concat(held.limits.map((l) => JSON.stringify([l.leftOperand, l.rightOperand])).sort());
+  return JSON.stringify(comparable(m)) === JSON.stringify(comparable(again)) ? values : undefined;
 }
 
 export { reissueMandate } from "@jeswr/agent-mandate/issue";

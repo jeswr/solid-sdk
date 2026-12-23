@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
-import type { InboundMessage } from "@jeswr/agent-model";
+// AUTHORED-BY Claude Opus 5.6
+import type { Account, InboundMessage } from "@jeswr/agent-model";
 import { parseRdf } from "@jeswr/fetch-rdf";
 import { isLoaded, type Row } from "./client";
 import { isComplete } from "./collections";
@@ -144,4 +145,34 @@ export function archiveView(
   // Truncated listings and unreadable archive documents both leave archives unchecked.
   const partial = !isComplete(rows) || rows.some((row) => !isLoaded(row));
   return { status: partial ? "partial" : "ready", targets };
+}
+
+export interface Sender {
+  name: string;
+  address?: string;
+  /** One of the person's own accounts, matched by its recorded address rather than by a claim. */
+  own: boolean;
+}
+/**
+ * Who a message says it is from. Anyone can put any name on a message, so only a match with the
+ * person's own account is more than a claim, and callers must say so where it is opened.
+ */
+export function messageSender(
+  message: Pick<InboundMessage, "channelHandleHash" | "structuredPart">,
+  accounts: readonly Account[],
+): Sender {
+  const own = accounts.find((a) => a.channelHandleHash === message.channelHandleHash);
+  if (own) return { name: own.label ?? "Your own account", own: true };
+  for (const part of message.structuredPart) {
+    if (!part || typeof part !== "object" || Array.isArray(part)) continue;
+    // One line, bounded: a header can't push the rest of the list around.
+    const claimed =
+      typeof part.from === "string" ? part.from.replace(/\s+/g, " ").trim().slice(0, 200) : "";
+    if (!claimed) continue;
+    const named = /^"?([^"<>]+?)"?\s*<([^<>]+)>$/.exec(claimed);
+    return named
+      ? { name: named[1] as string, address: named[2] as string, own: false }
+      : { name: claimed, own: false };
+  }
+  return { name: "Unknown sender", own: false };
 }

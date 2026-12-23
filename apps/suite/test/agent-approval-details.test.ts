@@ -3,13 +3,14 @@
 import type { Mandate } from "@jeswr/agent-mandate";
 import { defaultMandate } from "@jeswr/agent-mandate/issue";
 import { AGENT, solidOdrlEngine } from "@jeswr/agent-mandate/verify";
+import type { ActionProposal } from "@jeswr/agent-model";
 import { exampleRecords } from "@jeswr/agent-model/testing";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   approvalExplanation,
   approvalKind,
   approvedLabel,
-  expiredApprovals,
+  earlierRequests,
   isEmailProposal,
   previewParts,
   proposalSentence,
@@ -188,7 +189,7 @@ describe("verified permission explanations", () => {
       ],
       [
         { ...m, withApproval: { id: "urn:ask" } },
-        "Your permissions don't mention this, so your agent asks",
+        "Your permissions don't let your agent do this by itself",
       ],
     ];
     for (const [policy, reason] of cases)
@@ -196,49 +197,82 @@ describe("verified permission explanations", () => {
   });
 });
 
-it("moves unresolved expired proposals to Activity, newest expiry first, without inventing audit entries", () => {
+describe("earlier requests", () => {
   const at = (offset: number) => new Date(now.getTime() + offset).toISOString();
-  const expired = { ...proposal, validUntil: at(-1) };
-  const older = { ...expired, id: "urn:older", state: "expired" as const, validUntil: at(-100) };
-  expect(
-    expiredApprovals(
-      [
-        older,
-        expired,
-        { ...expired, id: "urn:approved", state: "approved" },
-        { ...expired, id: "urn:sent", state: "sent" },
-        { ...expired, id: "urn:denied", state: "denied" },
-        { ...expired, id: "urn:failed", state: "failed" },
-        { ...expired, id: "urn:future", validUntil: at(1) },
-        { ...expired, id: "urn:outbox" },
-      ],
-      [
-        { ...exampleRecords.transmission, proposal: "urn:outbox" },
-        { ...exampleRecords.transmission, proposal: "urn:unrelated" },
-      ],
-      [],
-      now.getTime(),
-    ).map((p) => p.id),
-  ).toEqual([expired.id, "urn:approved", older.id]);
-});
-
-it("keeps a verified denial out of expired requests after its approval expires", () => {
-  const expired = { ...proposal, state: "proposed" as const, validUntil: now.toISOString() };
+  const open = { ...proposal, state: "proposed" as const, validUntil: at(1000) };
+  const lapsed = { ...open, validUntil: at(-1) };
+  const attempt = {
+    ...exampleRecords.transmission,
+    proposal: proposal.id,
+    startedAt: at(-50),
+    endedAt: at(-40),
+  };
   const denial: DisplayApproval = {
     ...exampleRecords.approval,
     approves: proposal.id,
+    termsDigest: proposal.intent.termsDigest,
     decision: "deny",
     verification: "verified",
-    expires: now.toISOString(),
+    createdAt: at(-60),
+    expires: at(-1),
   };
-  const at = now.getTime() + 1;
-  expect(expiredApprovals([expired], [], [denial], at)).toEqual([]);
-  for (const approval of [
-    { ...denial, approves: "urn:another-request" },
-    { ...denial, verification: { invalid: "Invalid signature" } },
-    { ...denial, decision: "approve" as const },
-  ])
-    expect(expiredApprovals([expired], [], [approval], at)).toEqual([expired]);
+  const outcomes = (
+    proposals: Parameters<typeof earlierRequests>[0],
+    outbox: Parameters<typeof earlierRequests>[1] = [],
+    approvals: Parameters<typeof earlierRequests>[2] = [],
+    complete = true,
+  ) =>
+    earlierRequests(proposals, outbox, approvals, now.getTime(), complete).map(
+      ({ proposal, outcome, at }) => [proposal.id, outcome, at],
+    );
+  it("leaves out anything still waiting", () => expect(outcomes([open])).toEqual([]));
+  it("lists lapsed requests, newest first", () =>
+    expect(outcomes([{ ...lapsed, id: "urn:older", validUntil: at(-100) }, lapsed])).toEqual([
+      [proposal.id, "lapsed", at(-1)],
+      ["urn:older", "lapsed", at(-100)],
+    ]));
+  it("only says nothing happened when everything could be read, and nothing was tried", () => {
+    expect(outcomes([lapsed], [], [], false)).toEqual([]);
+    expect(outcomes([lapsed], [{ ...attempt, status: "attempting" }])).toEqual([]);
+  });
+  it("says what was sent, even after the request lapsed or was declined", () => {
+    expect(outcomes([lapsed], [{ ...attempt, status: "sent" }], [denial])).toEqual([
+      [proposal.id, "done", at(-40)],
+    ]);
+    const { endedAt: _endedAt, ...unended } = attempt;
+    expect(outcomes([open], [{ ...unended, status: "sent" }])).toEqual([
+      [proposal.id, "done", at(-50)],
+    ]);
+  });
+  it("tells a failure from an attempt that may have gone through, by the latest attempt", () => {
+    const failed = { ...attempt, id: "urn:first", status: "not-sent" as const };
+    const uncertain = { ...attempt, status: "uncertain" as const, startedAt: at(-20) };
+    expect(outcomes([open], [failed])).toEqual([[proposal.id, "not-done", at(-50)]]);
+    expect(outcomes([open], [failed, uncertain])).toEqual([[proposal.id, "unsure", at(-20)]]);
+    expect(outcomes([{ ...open, state: "sent" }])).toEqual([
+      [proposal.id, "done", proposal.createdAt],
+    ]);
+    // Declined by its own account, with no signed decision to show for it.
+    expect(outcomes([{ ...open, state: "denied" }])).toEqual([
+      [proposal.id, "not-done", proposal.createdAt],
+    ]);
+    expect(outcomes([{ ...open, state: "failed" }])).toEqual([
+      [proposal.id, "not-done", proposal.createdAt],
+    ]);
+  });
+  it("keeps a verified denial after both the denial and the request expire", () =>
+    expect(outcomes([lapsed], [], [{ ...denial, createdAt: at(-90) }, denial])).toEqual([
+      [proposal.id, "declined", at(-60)],
+    ]));
+  it.each([
+    ["another request", { approves: "urn:another-request" }],
+    ["a signature that can't be checked", { verification: { invalid: "Invalid signature" } }],
+    ["an approval", { decision: "approve" as const }],
+    ["earlier terms", { termsDigest: `sha256:${"e".repeat(64)}` }],
+  ])("doesn't take %s for a denial", (_name, change) =>
+    expect(outcomes([lapsed], [], [{ ...denial, ...change }])).toEqual([
+      [proposal.id, "lapsed", at(-1)],
+    ]));
 });
 
 const HASHES = { gmail: `sha256:${"1".repeat(64)}`, dana: `sha256:${"9".repeat(64)}` };
@@ -253,7 +287,7 @@ const gmail = {
 const request = (
   action: string,
   renderedPreview: string,
-  intent: Partial<(typeof proposal)["intent"]> = {},
+  intent: Partial<ActionProposal["intent"]> = {},
 ) => ({
   ...proposal,
   renderedPreview,
