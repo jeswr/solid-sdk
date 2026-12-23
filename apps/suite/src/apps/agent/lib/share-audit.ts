@@ -229,7 +229,7 @@ export class AuditSharingAdapter implements SharingAdapter {
   }
   async clearInside(url: string, agent: AgentRef, opts?: InsideOptions): Promise<InsideAccess> {
     this.assertUrl(url);
-    if (!this.session) return { changed: [], remaining: [], unchecked: [] };
+    if (!this.session) throw new ShareError("unsupported");
     const urls = this.targets.map((target) => target.url);
     return clearInside(urls, agent, this.session, opts);
   }

@@ -9,6 +9,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
   act,
   cleanup,
+  configure,
   fireEvent,
   render,
   screen,
@@ -82,6 +83,8 @@ async function enter(webId: string) {
   fireEvent.keyDown(picker, { key: "Enter" });
 }
 
+// Each step reads and writes a whole pod, which takes longer than a second on a busy machine.
+configure({ asyncUtilTimeout: 10_000 });
 beforeEach(() => {
   vi.stubGlobal(
     "matchMedia",

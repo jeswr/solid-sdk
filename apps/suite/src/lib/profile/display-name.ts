@@ -4,6 +4,7 @@
 // AUTHORED-BY Claude Opus 5.6
 import { fetchRdf } from "@jeswr/fetch-rdf";
 import { assertWithinPodScope, createPodScopedFetch } from "@jeswr/guarded-fetch";
+import type { Term } from "@rdfjs/types";
 import { SetFrom, TermAs, TermFrom } from "@rdfjs/wrapper";
 import { Agent } from "@solid/object";
 import { DataFactory } from "n3";
@@ -47,7 +48,7 @@ export class Profile extends Agent {
   }
   /** Whether the document says anything about this WebID, not only about another one. */
   get described(): boolean {
-    return this.dataset.match(this).size > 0;
+    return this.dataset.match(this as unknown as Term).size > 0;
   }
 }
 

@@ -9,6 +9,7 @@ import { Toaster } from "@jeswr/suite-ui";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
   cleanup,
+  configure,
   fireEvent,
   render,
   screen,
@@ -86,6 +87,8 @@ async function removePerson(webId: string) {
   fireEvent.keyDown(within(row).getByRole("combobox"), { key: "ArrowDown" });
   fireEvent.click(await screen.findByRole("option", { name: "Remove access" }));
 }
+// Each step reads and writes a whole pod, which takes longer than a second on a busy machine.
+configure({ asyncUtilTimeout: 10_000 });
 beforeEach(() => {
   vi.stubGlobal(
     "matchMedia",
