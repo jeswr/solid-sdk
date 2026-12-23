@@ -32,7 +32,7 @@ function Card({
       <div className="ev-date" aria-hidden="true">
         {date ? (
           <>
-            <span>{date.toLocaleDateString("en-GB", { month: "short" })}</span>
+            <span>{date.toLocaleDateString(undefined, { month: "short" })}</span>
             <strong>{date.getDate()}</strong>
           </>
         ) : (

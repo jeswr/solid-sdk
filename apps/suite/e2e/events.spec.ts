@@ -4,6 +4,9 @@ import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
 import { seedDemoSession } from "./demo-session";
 
+// Dates follow the browser's language; these tests read them in British English.
+test.use({ locale: "en-GB" });
+
 const OPEN_DAY = "Little Lantern open day";
 const DRINKS = "Harbour Map launch drinks";
 const card = (page: Page, name: string) => page.getByRole("article", { name, exact: true });
@@ -44,11 +47,11 @@ test.describe("organising and being invited", () => {
     await page.getByRole("button", { name: "New event", exact: true }).click();
     const form = page.getByRole("dialog", { name: "New event" });
     await form.getByLabel("Name", { exact: true }).fill("Lanterns in the garden");
-    await form.getByLabel("Starts", { exact: true }).fill("10 December 2027 6:30pm");
+    await form.getByLabel("Start date", { exact: true }).fill("2027-12-10");
+    await form.getByLabel("Start time", { exact: true }).fill("18:30");
     // The end keeps the evening's length.
-    await expect(form.getByLabel("Ends (optional)", { exact: true })).toHaveValue(
-      /10 December 2027.*21:30/,
-    );
+    await expect(form.getByLabel("End date", { exact: true })).toHaveValue("2027-12-10");
+    await expect(form.getByLabel("End time", { exact: true })).toHaveValue("21:30");
     await form.getByLabel("Place", { exact: true }).fill("The Glasshouse");
     await form.getByLabel(/^Anyone with the link/).check();
     await form.getByRole("button", { name: "Publish", exact: true }).click();
@@ -79,11 +82,54 @@ test.describe("organising and being invited", () => {
     await saved(page);
     await more(page, "Delete");
     await page.getByRole("alertdialog").getByRole("button", { name: "Delete" }).click();
-    await expect(page.getByText("Lanterns & supper deleted", { exact: true })).toBeVisible();
+    await expect(page.getByText("Deleted 'Lanterns & supper'", { exact: true })).toBeVisible();
     await list(page, "Cancelled").click();
     await expect(page).toHaveURL(/show=cancelled/);
     await expect(page.getByRole("article")).toHaveCount(1);
     await expect(card(page, "Lanterns & supper")).toHaveCount(0);
+  });
+
+  test("a draft is deleted at once and brought back with Undo", async ({ page }) => {
+    await page.goto("/events?show=drafts");
+    await card(page, "Seed swap").getByRole("link").click({ timeout: 60_000 });
+    await expect(page.getByRole("heading", { name: "2 people invited" })).toBeVisible();
+    await more(page, "Delete");
+    await expect(page.getByText("Deleted 'Seed swap'", { exact: true })).toBeVisible();
+    await expect(page).not.toHaveURL(/[?&]event=/);
+    await expect(card(page, "Seed swap")).toHaveCount(0);
+    await page.getByRole("button", { name: "Undo", exact: true }).click();
+    await expect(card(page, "Seed swap")).toBeVisible();
+    await saved(page);
+    await page.reload();
+    await card(page, "Seed swap").getByRole("link").click();
+    await expect(page.getByRole("heading", { name: "2 people invited" })).toBeVisible();
+  });
+
+  test("a form with unsaved work asks before it closes, and keeps to the window's left edge", async ({
+    page,
+  }) => {
+    await page.goto("/events");
+    await expect(card(page, OPEN_DAY)).toBeVisible({ timeout: 60_000 });
+    await page.getByRole("button", { name: "New event", exact: true }).click();
+    const form = page.getByRole("dialog", { name: "New event" });
+    const title = form.getByRole("heading", { name: "New event" });
+    expect(await title.evaluate((node) => getComputedStyle(node).textAlign)).toBe("start");
+    // Each date and its time share a line, with nothing written under them.
+    const [day, time] = await Promise.all(
+      ["Start date", "Start time"].map((name) =>
+        form.getByLabel(name, { exact: true }).boundingBox(),
+      ),
+    );
+    expect(day?.y).toBe(time?.y);
+    await expect(form.getByText(/Try tomorrow/)).toHaveCount(0);
+    await form.getByLabel("Name", { exact: true }).fill("Half written");
+    await form.getByRole("button", { name: "Cancel", exact: true }).click();
+    const ask = page.getByRole("alertdialog", { name: "Discard this event?" });
+    await ask.getByRole("button", { name: "Keep editing" }).click();
+    await expect(form.getByLabel("Name", { exact: true })).toHaveValue("Half written");
+    await form.getByRole("button", { name: "Cancel", exact: true }).click();
+    await ask.getByRole("button", { name: "Discard" }).click();
+    await expect(form).toHaveCount(0);
   });
 
   test("guests are added and taken off an event that already exists", async ({ page }) => {
@@ -161,6 +207,10 @@ test.describe("organising and being invited", () => {
       await card(page, OPEN_DAY).getByRole("link").click();
       await expect(page.getByRole("region", { name: "Replies" })).toContainText("Carol Wilder");
       await check();
+      // One way to make an event at every width: the sidebar's, the page's, or a phone's +.
+      await page.getByRole("link", { name: "Upcoming", exact: true }).last().click();
+      await expect(card(page, OPEN_DAY)).toBeVisible();
+      await expect(page.getByRole("button", { name: "New event", exact: true })).toHaveCount(1);
       await page.getByRole("button", { name: "New event", exact: true }).click();
       await expect(page.getByRole("dialog", { name: "New event" })).toBeVisible();
       await check();

@@ -9,11 +9,17 @@
 }
 .ev-page h1,
 .ev-public h1 {
-  font-size: var(--text-2xl);
-  line-height: 1.2;
+  font-size: var(--text-xl);
+  line-height: var(--lh-xl);
   font-weight: 600;
+  letter-spacing: var(--tracking-xl);
 }
-.ev-page > h1 {
+.ev-list-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  min-height: var(--control-h);
   margin-bottom: var(--space-4);
 }
 .ev-title:focus-visible {
@@ -48,10 +54,14 @@
 /* Lists: in the sidebar where there is one, otherwise a row that scrolls above the page. */
 .ev-sidebar {
   display: grid;
+  gap: var(--space-4);
+}
+.ev-links {
+  display: grid;
   gap: var(--space-1);
 }
-.ev-sidebar > a {
-  justify-content: space-between;
+.ev-links > a {
+  justify-content: start;
   width: 100%;
 }
 .ev-tabs {
@@ -69,6 +79,9 @@
   color: var(--foreground-muted);
   font-size: var(--text-xs);
   font-variant-numeric: tabular-nums;
+}
+.ev-links .ev-count {
+  margin-inline-start: auto;
 }
 @media (min-width: 1024px) {
   .ev-tabs {
@@ -366,6 +379,11 @@
   max-height: calc(100dvh - var(--space-8));
   overflow-y: auto;
 }
+/* The dialog is left aligned throughout; its heading used to be centred on phones. */
+.ev-dialog > [data-slot="dialog-header"] {
+  padding-inline-end: var(--space-8);
+  text-align: start;
+}
 /* Suggestions lie over what follows. Were they in the flow, pressing a control below would
    close them, move the control, and lose the click. */
 .ev-picker {
@@ -392,6 +410,12 @@
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--space-4);
   align-items: start;
+}
+.ev-when {
+  display: grid;
+  grid-template-columns: 4.25rem minmax(0, 1fr) minmax(7.375rem, 0.7fr);
+  align-items: center;
+  gap: var(--space-2);
 }
 .ev-section {
   display: grid;
@@ -481,6 +505,18 @@
 }
 
 @media (max-width: 767px) {
+  .ev-page h1,
+  .ev-public h1 {
+    font-size: var(--text-lg);
+    line-height: var(--lh-lg);
+  }
+  /* The floating + makes a new event here, and the last row scrolls clear of it. */
+  .ev-list-heading .ev-new {
+    display: none;
+  }
+  .ev-list {
+    padding-bottom: 5.5rem;
+  }
   .ev-detail-grid {
     grid-template-columns: minmax(0, 1fr);
   }

@@ -17,7 +17,7 @@ import { GuestInvitation } from "../../src/apps/events/components/guest-invitati
 import { RepliesPanel } from "../../src/apps/events/components/replies-panel";
 import { useReplies } from "../../src/apps/events/state/replies";
 import type { PodSession } from "../../src/lib/session/pod-session";
-import { act, click, h, mount } from "../drive-ui-dom";
+import { act, click, deferred, h, mount } from "../drive-ui-dom";
 
 const page = {
   replies: [],
@@ -494,6 +494,168 @@ it("takes a guest off only after asking, and adds the ones chosen", async () => 
   await vi.waitFor(() =>
     expect(view.host.querySelector('button[aria-label="Remove Cleo"]')).toBeNull(),
   );
+});
+
+const editButton = (host: ParentNode) => buttonIn(host, "Edit") as HTMLButtonElement;
+const change = async (input: Element | null, value: string) => {
+  if (!(input instanceof window.HTMLInputElement)) throw new Error("Missing field");
+  await act(() => {
+    Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")?.set?.call(
+      input,
+      value,
+    );
+    input.dispatchEvent(new window.Event("input", { bubbles: true }));
+  });
+};
+// The picker was set from a list that had not arrived, and the save then compared it with the one
+// that had: every guest looked taken off, and lost access.
+it("keeps every guest when their list arrives late, and lets nobody edit before it does", async () => {
+  const uninvite = vi.fn();
+  const controller = organise({ uninvite });
+  const list = deferred<InviteeData[]>();
+  controller.repository.invitees.mockReturnValueOnce(list.promise);
+  const view = await mount(detail());
+  expect(editButton(view.host).disabled).toBe(true);
+  await act(async () => list.resolve([guest("cleo", "Cleo")]));
+  expect(editButton(view.host).disabled).toBe(false);
+  await press(view.host, "Edit");
+  await change(view.host.querySelector("#ev-name"), "Dinner");
+  await submitForm(view.host, "Save changes");
+  await vi.waitFor(() => expect(controller.save).toHaveBeenCalled());
+  expect(controller.save.mock.lastCall?.[0]).toMatchObject({ name: "Dinner" });
+  expect(uninvite).not.toHaveBeenCalled();
+});
+it("changes no guests in a form that opened without the list, even if it loads meanwhile", async () => {
+  const save = vi.fn();
+  const form = (invitees?: InviteeData[]) =>
+    h(EventForm, {
+      session: solid({ webId: event.organizer }),
+      onClose: vi.fn(),
+      existing: event,
+      invitees,
+      onSave: save,
+    });
+  const view = await mount(form());
+  expect(view.host.textContent).toContain("Your guest list couldn't be loaded");
+  await view.render(form([guest("cleo", "Cleo")]));
+  await submitForm(view.host, "Save changes");
+  expect(save).toHaveBeenCalledWith(expect.anything(), { added: [], removed: [], send: true });
+});
+it("says when the guest list couldn't be loaded, won't publish blind, and tries again", async () => {
+  const controller = organise({}, [guest("cleo", "Cleo")]);
+  controller.repository.invitees.mockRejectedValueOnce(new Error("offline"));
+  const view = await mount(detail({ ...event, publication: "draft" }));
+  expect(view.host.textContent).toContain("Couldn't load the guest list.");
+  // Its confirmation would say that nobody is invited.
+  expect(buttonIn(view.host, "Publish")?.disabled).toBe(true);
+  expect(editButton(view.host).disabled).toBe(false);
+  await press(view.host, "Try again");
+  expect(view.host.textContent).toContain("1 person invited");
+  expect(buttonIn(view.host, "Publish")?.disabled).toBe(false);
+});
+// A failed removal used to be ignored: publishing read the stored list, which still had the guest.
+it("doesn't publish a draft when taking a guest off it failed", async () => {
+  const uninvite = vi.fn().mockResolvedValue(undefined);
+  const controller = organise({ uninvite }, [guest("cleo", "Cleo"), guest("tavi", "Tavi")]);
+  const draft = { ...event, publication: "draft" as const };
+  controller.saved.mockReturnValue(draft);
+  const view = await mount(detail(draft));
+  await press(view.host, "Edit");
+  const remove = view.host.querySelector<HTMLButtonElement>('button[aria-label^="Remove Cleo"]');
+  if (!remove) throw new Error("Missing guest");
+  await click(remove);
+  await submitForm(view.host.querySelector(".ev-form")?.parentElement as Element, "Publish");
+  const ask = view.host.querySelector('[aria-labelledby="ev-publish-title"]') as Element;
+  await press(ask, "Publish");
+  await vi.waitFor(() => expect(controller.save).toHaveBeenCalled());
+  expect(uninvite).toHaveBeenCalledWith(draft, "https://cleo.example/me");
+  expect(controller.save.mock.lastCall?.[0]).toMatchObject({ publication: "draft" });
+  expect(notices.warning.mock.lastCall?.[0]).toContain("Not published");
+  expect(controller.repository.notify).not.toHaveBeenCalled();
+});
+it("sends invitations to the stored list, not to someone removed in another tab", async () => {
+  const controller = organise({}, [guest("cleo", "Cleo"), guest("maya", "Maya")]);
+  controller.saved.mockReturnValue(event);
+  const view = await mount(detail({ ...event, publication: "draft" }));
+  controller.repository.invitees.mockResolvedValueOnce([guest("maya", "Maya")]);
+  await press(view.host, "Publish");
+  await press(view.host.querySelector('[role="dialog"]') as Element, "Publish");
+  await vi.waitFor(() =>
+    expect(controller.repository.notify).toHaveBeenCalledWith(event, ["https://maya.example/me"]),
+  );
+});
+it("deletes a draft at once with Undo, and asks first when replies would be lost", async () => {
+  const guests = [guest("cleo", "Cleo")];
+  const remove = vi.fn().mockResolvedValue(true);
+  const restore = vi.fn();
+  organise({ remove, restore }, guests);
+  const onDeleted = vi.fn();
+  const draft = { ...event, publication: "draft" as const };
+  const view = await mount(detail(draft, { onDeleted }));
+  const dialog = () => view.host.querySelector('[role="dialog"]');
+  await press(view.host, "Delete");
+  expect(dialog()).toBeNull();
+  await vi.waitFor(() => expect(onDeleted).toHaveBeenCalledOnce());
+  const [message, options] = notices.success.mock.lastCall as [
+    string,
+    { action: { label: string; onClick: () => void } },
+  ];
+  expect(message).toBe("Deleted 'Supper'");
+  expect(options.action.label).toBe("Undo");
+  options.action.onClick();
+  expect(restore).toHaveBeenCalledWith(draft, guests);
+});
+it.each([
+  ["somebody replied to it", () => Promise.resolve({ ...page, total: 1 })],
+  ["its replies can't be read", () => Promise.reject(new Error("offline"))],
+])("asks before deleting a draft when %s", async (_why, reading) => {
+  const remove = vi.fn().mockResolvedValue(true);
+  organise({ remove });
+  const view = await mount(detail({ ...event, publication: "draft" }));
+  vi.mocked(readReplies).mockImplementationOnce(reading);
+  await press(view.host, "Delete");
+  const ask = view.host.querySelector('[role="dialog"]') as Element;
+  expect(ask.textContent).toContain("can't be undone");
+  expect(remove).not.toHaveBeenCalled();
+  await press(ask, "Delete");
+  expect(remove).toHaveBeenCalledOnce();
+});
+it("holds a date and time pair for each end, with nothing repeated under them", async () => {
+  const save = vi.fn();
+  const view = await mount(
+    h(EventForm, {
+      session: solid({ webId: event.organizer }),
+      onClose: vi.fn(),
+      existing: { ...event, visibility: "link", endDate: new Date("2099-02-01T21:00:00Z") },
+      invitees: [],
+      onSave: save,
+    }),
+  );
+  const field = (label: string) =>
+    view.host.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`);
+  expect(
+    ["Start date", "Start time", "End date", "End time"].map((label) => field(label)?.value),
+  ).toEqual(["2099-02-01", "18:00", "2099-02-01", "21:00"]);
+  expect(view.host.textContent).not.toContain("tomorrow 5pm");
+  const leave = () => {
+    const leaving = new window.Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(leaving);
+    return leaving.defaultPrevented;
+  };
+  expect(leave()).toBe(false);
+  await change(field("Start date"), "2099-02-03");
+  expect(field("End date")?.value).toBe("2099-02-03");
+  // Unsaved work asks before the page closes, and only until the form is gone.
+  expect(leave()).toBe(true);
+  await change(field("End time"), "");
+  await submitForm(view.host, "Save changes");
+  expect(view.host.querySelector('[role="alert"]')?.textContent).toBe("Add a time to the end.");
+  await change(field("End date"), "");
+  await submitForm(view.host, "Save changes");
+  expect(save.mock.lastCall?.[0]).toMatchObject({ startDate: new Date("2099-02-03T18:00:00Z") });
+  expect(save.mock.lastCall?.[0]).not.toHaveProperty("endDate");
+  await view.unmount();
+  expect(leave()).toBe(false);
 });
 
 async function submitForm(host: ParentNode, label: string) {

@@ -34,20 +34,26 @@ const event: Invitation = {
   created: now,
   modified: now,
 };
-it("writes dates the way people say them", () => {
+it("writes dates the way people say them, in the reader's own format", () => {
   const at = (day: number, hour: number, minute = 0) => new Date(2027, 0, day, hour, minute);
-  expect(moment(at(9, 9, 5), now)).toBe("Saturday 9 January, 09:05");
-  expect(moment(at(9, 9, 5), new Date(2026, 0, 1), false)).toBe("Sat 9 Jan 2027, 09:05");
-  expect(period({ startDate: at(9, 19) }, now)).toBe("Saturday 9 January, 19:00");
-  expect(period({ startDate: at(9, 19), endDate: at(9, 22) }, now)).toBe(
+  const [gb, us] = ["en-GB", "en-US"];
+  expect(moment(at(9, 9, 5), now, true, gb)).toBe("Saturday 9 January, 09:05");
+  expect(moment(at(9, 9, 5), new Date(2026, 0, 1), false, gb)).toBe("Sat 9 Jan 2027, 09:05");
+  expect(period({ startDate: at(9, 19) }, now, true, gb)).toBe("Saturday 9 January, 19:00");
+  expect(period({ startDate: at(9, 19), endDate: at(9, 22) }, now, true, gb)).toBe(
     "Saturday 9 January, 19:00 to 22:00",
   );
-  expect(period({ startDate: at(9, 19), endDate: at(10, 1) }, now, false)).toBe(
+  expect(period({ startDate: at(9, 19), endDate: at(10, 1) }, now, false, gb)).toBe(
     "Sat 9 Jan, 19:00 to 01:00",
   );
-  expect(period({ startDate: at(8, 18), endDate: at(10, 12) }, now, false)).toBe(
+  expect(period({ startDate: at(8, 18), endDate: at(10, 12) }, now, false, gb)).toBe(
     "Fri 8 Jan, 18:00 to Sun 10 Jan, 12:00",
   );
+  expect(
+    period({ startDate: at(9, 19), endDate: at(9, 22) }, now, true, us).replace(/\s/g, " "),
+  ).toBe("Saturday January 9, 7:00 PM to 10:00 PM");
+  // Without a locale it is whatever the browser uses.
+  expect(period({ startDate: at(9, 19) })).toBe(moment(at(9, 19), new Date(), true, undefined));
 });
 it("counts and lists in plain words", () => {
   expect([count(1, "reply", "replies"), count(2, "reply", "replies"), count(0, "guest")]).toEqual([

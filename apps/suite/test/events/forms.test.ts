@@ -3,12 +3,14 @@
 import { EVENT_STATUS, type Invitation } from "@jeswr/solid-events";
 import { expect, it } from "vitest";
 import {
+  dateFields,
   defaultTimes,
   duplicateOf,
   filterInvitations,
-  followStart,
   invitationForm,
   inviteesFrom,
+  moveStart,
+  readDate,
 } from "../../src/apps/events/lib/forms";
 
 function form() {
@@ -97,14 +99,36 @@ it("starts a new event on a Saturday evening at least two days away, for three h
     expect(+end - +start).toBe(3 * 3600000);
   }
 });
-it("moves the end with the start, and mends an end that is no longer after it", () => {
-  const at = (hour: number, day = 1) => new Date(2027, 1, day, hour);
-  expect(followStart(at(21), at(19), at(18, 3))).toEqual(at(20, 3));
-  expect(followStart(null, at(19), at(18))).toBeNull();
-  // The start had been cleared: a later end stays, an earlier one becomes three hours.
-  expect(followStart(at(21), null, at(18))).toEqual(at(21));
-  expect(followStart(at(12), null, at(18))).toEqual(at(21));
-  expect(followStart(at(12), at(13), at(18))).toEqual(at(21));
+it("moves the end with the start, also when the start is cleared to type another", () => {
+  const at = (hour: number, day = 1) => dateFields(new Date(2027, 1, day, hour));
+  const seven = new Date(2027, 1, 1, 19);
+  expect(moveStart(at(18, 3), at(21), seven)).toEqual({
+    end: at(20, 3),
+    last: new Date(2027, 1, 3, 18),
+  });
+  // No end stays no end, and a half-filled one is left for the person to finish.
+  const none = dateFields(undefined);
+  expect(moveStart(at(18), none, seven).end).toEqual(none);
+  expect(moveStart(at(18), { ...none, day: "2027-02-01" }, seven).end.time).toBe("");
+  const cleared = moveStart({ ...at(19), day: "" }, at(21), seven);
+  expect(cleared).toEqual({ end: at(21), last: seven });
+  expect(moveStart(at(19, 9), cleared.end, cleared.last).end).toEqual(at(21, 9));
+  // An end that was not after the start stays if it now is, and becomes three hours if not.
+  expect(moveStart(at(10), at(12), seven).end).toEqual(at(12));
+  expect(moveStart(at(18), at(12), seven).end).toEqual(at(21));
+});
+it("reads a date and time pair, and keeps an untouched one to the second", () => {
+  const stored = new Date(2027, 1, 1, 9, 5, 42);
+  const fields = dateFields(stored);
+  expect(fields).toEqual({ day: "2027-02-01", time: "09:05" });
+  expect(readDate(fields, "the start", stored)).toBe(stored);
+  expect(readDate({ ...fields, time: "09:06" }, "the start", stored)).toEqual(
+    new Date(2027, 1, 1, 9, 6),
+  );
+  expect(readDate(fields, "the start")).toEqual(new Date(2027, 1, 1, 9, 5));
+  expect(readDate({ day: "", time: "" }, "the end", stored)).toBeUndefined();
+  expect(() => readDate({ ...fields, time: "" }, "the end")).toThrow("Add a time to the end.");
+  expect(() => readDate({ ...fields, day: "" }, "the end")).toThrow("Add a date to the end.");
 });
 it("duplicates an event onto the same weekday and time in the future, moving its other dates", () => {
   const now = new Date(2026, 10, 11, 12);

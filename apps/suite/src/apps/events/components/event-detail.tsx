@@ -3,7 +3,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 "use client";
-import { EVENT_STATUS, type Invitation, type InviteeData } from "@jeswr/solid-events";
+import { EVENT_STATUS, type Invitation, type InviteeData, readReplies } from "@jeswr/solid-events";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -98,33 +98,37 @@ export function OrganiserDetail({
   const stored = event.etag !== null;
   const replies = useReplies(fetch, event.url, stored && !draft);
   const [invitees, setInvitees] = useState<InviteeData[]>();
+  const [listFailed, setListFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   const [open, setOpen] = useState<"edit" | "guests" | "self">();
   const [confirm, setConfirm] = useState<Confirm>();
   const sheet = useShareSheet();
   // The guest list is its own set of records, so an edit of the event does not change it.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: read once per stored event
+  // biome-ignore lint/correctness/useExhaustiveDependencies: read once per stored event and retry
   useEffect(() => {
     if (!stored) return;
     let live = true;
+    setListFailed(false);
     void controller.repository.invitees(event).then(
       (rows) => {
         if (live) setInvitees(rows);
       },
       () => {
-        if (live) toast.error("Couldn't load the guest list. Reopen the event to try again.");
+        if (live) setListFailed(true);
       },
     );
     return () => {
       live = false;
     };
-  }, [controller, event.url, stored]);
+  }, [controller, event.url, stored, attempt]);
   const guests = invitees ?? [];
   const reachable = guests.filter(({ webId }) => webId);
   const busy = saving > 0 || !stored;
   const answered = new Set(replies.state.replies.map(({ agent }) => agent));
   const waiting = reachable.filter(({ webId }) => !answered.has(webId));
 
-  /** Guests first: publishing then covers them, and a failure to add them publishes nothing. */
+  /** Guests first: publishing then covers exactly them, and it waits when the list could not be
+   * changed. Someone who is still on it would otherwise be let in. */
   async function save(data: Parameters<typeof controller.save>[0], changes: GuestChanges) {
     let failed = false;
     let current = guests;
@@ -133,7 +137,7 @@ export function OrganiserDetail({
       if (list) {
         current = list;
         setInvitees(list);
-      }
+      } else failed = true;
     }
     if (changes.added.length) {
       const list = await controller.invite(event, changes.added);
@@ -142,22 +146,46 @@ export function OrganiserDetail({
         setInvitees(list);
       } else failed = true;
     }
-    if (failed && draft && data.publication === "published")
+    if (failed && draft && data.publication === "published") {
       data = { ...data, publication: "draft" };
+      toast.warning("Not published, because the guest list couldn't be changed. Try again.");
+    }
     controller.save(data, [], event);
     await controller.settled();
     const saved = controller.saved(event.url);
     if (failed || !changes.send || saved?.publication !== "published") return;
     // Publishing tells everyone on the list; an edit tells only the people it added.
-    await sendInvitations(controller, saved, draft ? current : changes.added);
+    await sendInvitations(controller, saved, draft ? await latest(saved, current) : changes.added);
   }
+  /** The stored guest list, which another tab may have changed before this one published. */
+  const latest = (saved: Invitation, otherwise: readonly InviteeData[]) =>
+    controller.repository.invitees(saved).catch(() => otherwise);
   async function publish(send: boolean) {
     controller.save({ ...event, publication: "published", modified: new Date() }, [], event);
     await controller.settled();
     const saved = controller.saved(event.url);
     if (saved?.publication !== "published") return;
     toast.success("Event published");
-    if (send) await sendInvitations(controller, saved, guests);
+    if (send) await sendInvitations(controller, saved, await latest(saved, guests));
+  }
+  /** A draft nobody has replied to can be put back exactly, so it goes at once. Replies can't be:
+   * their authors wrote them. Then, or when that isn't certain, the person is asked first. */
+  async function removeEvent() {
+    if (!draft) return setConfirm("delete");
+    let guestList: InviteeData[];
+    try {
+      const { total } = await readReplies(fetch, event.url);
+      if (total !== 0) return setConfirm("delete");
+      guestList = await controller.repository.invitees(event);
+    } catch {
+      return setConfirm("delete");
+    }
+    if (!(await controller.remove(event))) return;
+    toast.success(`Deleted '${event.name}'`, {
+      duration: 10_000,
+      action: { label: "Undo", onClick: () => void controller.restore(event, guestList) },
+    });
+    onDeleted();
   }
   const act: Record<Confirm, () => void> = {
     publish: () => void publish(event.visibility === "invitees"),
@@ -175,12 +203,15 @@ export function OrganiserDetail({
     delete: () =>
       void controller.remove(event).then((done) => {
         if (!done) return;
-        toast.success(`${event.name} deleted`);
+        toast.success(`Deleted '${event.name}'`);
         onDeleted();
       }),
   };
   const primary = draft ? (
-    <Button disabled={busy} onClick={() => setConfirm("publish")}>
+    <Button
+      disabled={busy || (event.visibility === "invitees" && !invitees)}
+      onClick={() => setConfirm("publish")}
+    >
       <Send size={16} aria-hidden="true" />
       Publish
     </Button>
@@ -211,7 +242,11 @@ export function OrganiserDetail({
           <>
             {primary}
             {!cancelled && (
-              <Button variant="outline" disabled={busy} onClick={() => setOpen("edit")}>
+              <Button
+                variant="outline"
+                disabled={busy || (!invitees && !listFailed)}
+                onClick={() => setOpen("edit")}
+              >
                 <Pencil size={16} aria-hidden="true" />
                 Edit
               </Button>
@@ -275,7 +310,10 @@ export function OrganiserDetail({
                     Send to guests' inboxes
                   </DropdownMenuItem>
                 )}
-                <DropdownMenuItem onSelect={() => onDuplicate(event, guests)}>
+                <DropdownMenuItem
+                  disabled={!invitees && !listFailed}
+                  onSelect={() => onDuplicate(event, guests)}
+                >
                   <CopyPlus aria-hidden="true" />
                   Duplicate
                 </DropdownMenuItem>
@@ -306,7 +344,7 @@ export function OrganiserDetail({
                 {!live && (
                   <>
                     <DropdownMenuSeparator />
-                    <DropdownMenuItem variant="destructive" onSelect={() => setConfirm("delete")}>
+                    <DropdownMenuItem variant="destructive" onSelect={() => void removeEvent()}>
                       <Trash2 aria-hidden="true" />
                       Delete
                     </DropdownMenuItem>
@@ -325,9 +363,11 @@ export function OrganiserDetail({
               <p className="ev-muted">
                 {event.visibility === "link"
                   ? "Publish it to get a link you can share."
-                  : guests.length
-                    ? `Publish it to let ${guests.length === 1 ? "your guest" : `your ${guests.length} guests`} open it and reply.`
-                    : "Choose your guests, then publish it so that they can open it and reply."}
+                  : !invitees
+                    ? "Publish it to let your guests open it and reply."
+                    : guests.length
+                      ? `Publish it to let ${guests.length === 1 ? "your guest" : `your ${guests.length} guests`} open it and reply.`
+                      : "Choose your guests, then publish it so that they can open it and reply."}
               </p>
             </section>
           ) : (
@@ -393,21 +433,27 @@ export function OrganiserDetail({
               )}
             </dl>
           </section>
-          {(event.visibility === "invitees" || guests.length > 0) && (
+          {(event.visibility === "invitees" || guests.length > 0 || listFailed) && (
             <section className="ev-panel" aria-labelledby="ev-invited-panel">
               <div className="ev-panel-heading">
                 <h2 id="ev-invited-panel">
                   {guests.length ? `${count(guests.length, "person", "people")} invited` : "Guests"}
                 </h2>
-                {!cancelled && (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    disabled={busy || !invitees}
-                    onClick={() => setOpen("guests")}
-                  >
-                    {guests.length ? "Change" : "Choose guests"}
+                {listFailed ? (
+                  <Button variant="ghost" size="sm" onClick={() => setAttempt((n) => n + 1)}>
+                    Try again
                   </Button>
+                ) : (
+                  !cancelled && (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      disabled={busy || !invitees}
+                      onClick={() => setOpen("guests")}
+                    >
+                      {guests.length ? "Change" : "Choose guests"}
+                    </Button>
+                  )
                 )}
               </div>
               <p className={guests.length ? undefined : "ev-muted"}>
@@ -415,7 +461,9 @@ export function OrganiserDetail({
                   ? guests.map(guestName).join(", ")
                   : invitees
                     ? "Nobody is invited yet."
-                    : "Loading…"}
+                    : listFailed
+                      ? "Couldn't load the guest list."
+                      : "Loading…"}
               </p>
             </section>
           )}

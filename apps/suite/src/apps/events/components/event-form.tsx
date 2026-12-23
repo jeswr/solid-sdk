@@ -22,10 +22,18 @@ import {
   type SharingPerson,
   Textarea,
 } from "@jeswr/suite-ui";
-import { DateTimeField, type DateTimeValue } from "@jeswr/suite-ui/date-time";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { PodSession } from "@/lib/session/pod-session";
-import { defaultTimes, followStart, invitationForm, inviteesFrom } from "../lib/forms";
+import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
+import {
+  type DateFields,
+  dateFields,
+  defaultTimes,
+  invitationForm,
+  inviteesFrom,
+  moveStart,
+  readDate,
+} from "../lib/forms";
 import { GuestPicker } from "./guest-picker";
 import { guestName } from "./guests-dialog";
 
@@ -36,15 +44,48 @@ export interface GuestChanges {
   /** Tell the new guests through their inboxes once the event is published. */
   send: boolean;
 }
-const LOCALE = "en-GB";
-const instant = (date: Date | undefined): DateTimeValue | null =>
-  date ? { kind: "dateTime", dateTime: date.toISOString() } : null;
-const dateOf = (value: DateTimeValue | null) =>
-  value?.kind === "dateTime" ? new Date(value.dateTime) : null;
 const asPeople = (invitees: readonly InviteeData[]): SharingPerson[] =>
   invitees.flatMap((guest) =>
     guest.webId ? [{ webId: guest.webId, displayName: guestName(guest) }] : [],
   );
+
+/** One date and time on a line, as the browser's own pickers. */
+function WhenRow({
+  label,
+  name,
+  value,
+  required = false,
+  onChange,
+}: {
+  label: string;
+  /** What screen readers call the pair, as in "Start date" and "Start time". */
+  name: string;
+  value: DateFields;
+  required?: boolean;
+  onChange(value: DateFields): void;
+}) {
+  return (
+    <div className="ev-when">
+      <span aria-hidden="true">{label}</span>
+      <Input
+        type="date"
+        aria-label={`${name} date`}
+        required={required}
+        min="0001-01-01"
+        max="9999-12-31"
+        value={value.day}
+        onChange={(event) => onChange({ ...value, day: event.target.value })}
+      />
+      <Input
+        type="time"
+        aria-label={`${name} time`}
+        required={required}
+        value={value.time}
+        onChange={(event) => onChange({ ...value, time: event.target.value })}
+      />
+    </div>
+  );
+}
 
 export function EventForm({
   session,
@@ -64,13 +105,20 @@ export function EventForm({
   onSave(data: EventData, guests: GuestChanges): void;
 }) {
   const from = existing ?? template;
-  const [initial] = useState(() => defaultTimes(new Date()));
-  const [start, setStart] = useState(() => instant(from?.startDate ?? initial.start));
-  const [end, setEnd] = useState(() => instant(from ? from.endDate : initial.end));
-  const [deadline, setDeadline] = useState(() => instant(from?.rsvpDeadline));
+  const [initial] = useState(() => {
+    const usual = defaultTimes(new Date());
+    return { start: from?.startDate ?? usual.start, end: from ? from.endDate : usual.end };
+  });
+  const [start, setStart] = useState(() => dateFields(initial.start));
+  const [end, setEnd] = useState(() => dateFields(initial.end));
+  const lastStart = useRef(initial.start);
+  const [deadline, setDeadline] = useState(() => dateFields(from?.rsvpDeadline));
   const [visibility, setVisibility] = useState(from?.visibility ?? "invitees");
-  const invited = invitees ?? [];
-  const unknown = !!existing && !invitees;
+  // What the picker started from. The list can arrive or change while the form is open; compared
+  // with that one, everyone the picker never showed would count as taken off.
+  const [known] = useState(invitees);
+  const invited = known ?? [];
+  const unknown = !!existing && !known;
   const [people, setPeople] = useState(() => asPeople(invited));
   const [send, setSend] = useState(true);
   const [error, setError] = useState("");
@@ -80,6 +128,7 @@ export function EventForm({
   const publication = useRef<"draft" | "published">("draft");
   const more = useRef<HTMLDetailsElement>(null);
   const draft = !existing || existing.publication === "draft";
+  useEffect(() => (dirty ? warnBeforeLeaving() : undefined), [dirty]);
   const touch = () => setDirty(true);
   const close = () => (dirty ? setLeaving(true) : onClose());
   const finish = (data: EventData, guests: GuestChanges) => {
@@ -87,14 +136,12 @@ export function EventForm({
     onClose();
   };
   function submit(form: FormData) {
-    for (const [value, what] of [
-      [start, "the start"],
-      [end, "the end"],
-      [deadline, "the reply date"],
-    ] as const)
-      if (value?.kind === "date")
-        throw new Error(`Add a time to ${what}, for example "Saturday 7pm".`);
-    if (!start) throw new Error("Choose when the event starts.");
+    const starts = readDate(start, "the start", initial.start);
+    if (!starts) throw new Error("Choose when the event starts.");
+    form.set("startDate", starts.toISOString());
+    form.set("endDate", readDate(end, "the end", initial.end)?.toISOString() ?? "");
+    const replyBy = readDate(deadline, "the reply date", from?.rsvpDeadline);
+    form.set("rsvpDeadline", replyBy?.toISOString() ?? "");
     form.set("publication", existing && !draft ? existing.publication : publication.current);
     const data = invitationForm(form, session.webId, existing);
     const chosen = inviteesFrom(data.visibility === "invitees" || existing ? people : []);
@@ -183,30 +230,19 @@ export function EventForm({
           </div>
           <fieldset className="ev-section">
             <legend>When</legend>
-            <div className="ev-form-grid">
-              <DateTimeField
-                label="Starts"
-                locale={LOCALE}
-                value={start}
-                onChange={(value) => {
-                  const next = dateOf(value);
-                  if (next)
-                    setEnd((was) =>
-                      instant(followStart(dateOf(was), dateOf(start), next) ?? undefined),
-                    );
-                  setStart(value);
-                }}
-              />
-              <DateTimeField
-                label="Ends (optional)"
-                locale={LOCALE}
-                value={end}
-                onChange={setEnd}
-                referenceDate={dateOf(start) ?? initial.start}
-              />
-            </div>
-            <input type="hidden" name="startDate" value={dateOf(start)?.toISOString() ?? ""} />
-            <input type="hidden" name="endDate" value={dateOf(end)?.toISOString() ?? ""} />
+            <WhenRow
+              label="Starts"
+              name="Start"
+              required
+              value={start}
+              onChange={(next) => {
+                const moved = moveStart(next, end, lastStart.current);
+                lastStart.current = moved.last;
+                setStart(next);
+                setEnd(moved.end);
+              }}
+            />
+            <WhenRow label="Ends" name="End" value={end} onChange={setEnd} />
           </fieldset>
           <fieldset className="ev-section">
             <legend>Where</legend>
@@ -338,32 +374,20 @@ export function EventForm({
           >
             <summary>More options</summary>
             <div className="ev-form">
-              <div className="ev-form-grid">
-                <DateTimeField
-                  label="Reply by"
-                  locale={LOCALE}
-                  value={deadline}
-                  onChange={setDeadline}
+              <WhenRow label="Reply by" name="Reply" value={deadline} onChange={setDeadline} />
+              <div>
+                <Label htmlFor="ev-capacity">Number of places</Label>
+                <Input
+                  id="ev-capacity"
+                  name="capacity"
+                  type="number"
+                  inputMode="numeric"
+                  min={0}
+                  max={1000000}
+                  step={1}
+                  defaultValue={from?.capacity}
                 />
-                <div>
-                  <Label htmlFor="ev-capacity">Number of places</Label>
-                  <Input
-                    id="ev-capacity"
-                    name="capacity"
-                    type="number"
-                    inputMode="numeric"
-                    min={0}
-                    max={1000000}
-                    step={1}
-                    defaultValue={from?.capacity}
-                  />
-                </div>
               </div>
-              <input
-                type="hidden"
-                name="rsvpDeadline"
-                value={dateOf(deadline)?.toISOString() ?? ""}
-              />
               <div>
                 <Label htmlFor="ev-image">Cover image address</Label>
                 <Input

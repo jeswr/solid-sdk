@@ -92,9 +92,48 @@ export function defaultTimes(now: Date): { start: Date; end: Date } {
   return { start, end: new Date(+start + 3 * HOUR) };
 }
 /** The end that keeps an event's length when its start moves. */
-export function followStart(end: Date | null, from: Date | null, to: Date): Date | null {
-  if (!end || !from || end <= from) return end && end <= to ? new Date(+to + 3 * HOUR) : end;
+function followStart(end: Date, from: Date, to: Date): Date {
+  if (end <= from) return end <= to ? new Date(+to + 3 * HOUR) : end;
   return new Date(+end + (+to - +from));
+}
+/** A date and time input's values, in local time. Either is empty until it is filled in. */
+export interface DateFields {
+  day: string;
+  time: string;
+}
+const two = (value: number) => String(value).padStart(2, "0");
+export function dateFields(date: Date | undefined | null): DateFields {
+  if (!date) return { day: "", time: "" };
+  return {
+    day: `${String(date.getFullYear()).padStart(4, "0")}-${two(date.getMonth() + 1)}-${two(date.getDate())}`,
+    time: `${two(date.getHours())}:${two(date.getMinutes())}`,
+  };
+}
+/** What two inputs mean; undefined while they are empty. `original` is what they started from:
+ * untouched, they keep it exactly, with any seconds and the second of two equal clock times. */
+export function readDate(
+  { day, time }: DateFields,
+  what: string,
+  original?: Date,
+): Date | undefined {
+  if (!day && !time) return undefined;
+  if (!time) throw new TypeError(`Add a time to ${what}.`);
+  if (!day) throw new TypeError(`Add a date to ${what}.`);
+  const first = dateFields(original);
+  if (original && first.day === day && first.time === time) return original;
+  return new Date(`${day}T${time}`);
+}
+/** Change the start. The end moves with it, by `last`, the start before it was cleared to type
+ * another, so that the event keeps its length. */
+export function moveStart(
+  start: DateFields,
+  end: DateFields,
+  last: Date,
+): { end: DateFields; last: Date } {
+  if (!start.day || !start.time) return { end, last };
+  const next = new Date(`${start.day}T${start.time}`);
+  const until = end.day && end.time ? new Date(`${end.day}T${end.time}`) : null;
+  return { end: until ? dateFields(followStart(until, last, next)) : end, last: next };
 }
 /** The details of another event to start a new one from: same weekday and time, in the future. */
 export function duplicateOf(event: Invitation, now: Date): Partial<Invitation> {

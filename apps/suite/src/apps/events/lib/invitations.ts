@@ -16,6 +16,8 @@ import {
 } from "@jeswr/solid-events";
 
 const MAX_ADDRESS = 2000;
+/** Where an event's document is in its pod: `events/<id>/<document>`. */
+const EVENT_PATH = /\/events\/[^/]+\/[^/]+$/;
 /** Most invitations remembered for one account. */
 export const MAX_KNOWN = 200;
 
@@ -24,8 +26,7 @@ export function offeredEvent(object: string | undefined, storage: string): strin
   if (!object || object.length > MAX_ADDRESS) return undefined;
   try {
     const url = eventDocumentUrl(object);
-    if (!/\/events\/[^/]+\/[^/]+$/.test(new URL(url).pathname) || isWithinPodScope(storage, url))
-      return undefined;
+    if (!EVENT_PATH.test(new URL(url).pathname) || isWithinPodScope(storage, url)) return undefined;
     return url;
   } catch {
     return undefined;
@@ -35,10 +36,18 @@ export function offeredEvent(object: string | undefined, storage: string): strin
 /**
  * Whether the pod the event is in is its organiser's own. Then the organiser wrote the event;
  * otherwise the event only says who its host is. Comparing hosts would not do: many pods can
- * share one.
+ * share one, each under its own path. So the event must be where this app keeps events, which
+ * says where its pod starts, and the organiser's profile must be where a pod keeps its owner's:
+ * at its top or in `profile/`. Deeper down it can belong to another pod, when somebody has a pod
+ * called "events" on a host whose pods are paths. When in doubt the host is only a claim.
  */
 export function inOrganisersPod({ url, organizer }: Pick<Invitation, "url" | "organizer">) {
-  return isWithinPodScope(new URL("../../", url).href, organizer);
+  if (!EVENT_PATH.test(new URL(url).pathname)) return false;
+  const pod = new URL("../../", url).href;
+  return (
+    isWithinPodScope(pod, organizer) &&
+    /^(?:profile\/)?[^/]*$/.test(new URL(organizer).href.slice(pod.length).replace(/[?#].*$/, ""))
+  );
 }
 
 /** One claim that an event was offered. */

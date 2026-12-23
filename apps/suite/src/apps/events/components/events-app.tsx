@@ -3,10 +3,19 @@
 "use client";
 import type { Invitation, InviteeData } from "@jeswr/solid-events";
 import { Button, EmptyState, ErrorState, LoadingSkeleton, Toaster, toast } from "@jeswr/suite-ui";
-import { ArrowLeft, CalendarDays, Plus } from "lucide-react";
+import {
+  ArrowLeft,
+  CalendarDays,
+  CalendarX2,
+  FilePenLine,
+  History,
+  Mail,
+  Plus,
+} from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { CreateButton } from "@/components/create-button";
 import { PodSessionProvider, usePodSessionState } from "@/lib/session/pod-session";
 import { AppFrame, AppHeading, AppSessionGuard } from "@/shell/app-frame";
 import { count } from "../lib/format";
@@ -37,6 +46,13 @@ const EMPTY: Record<EventsView, { title: string; body: string }> = {
   cancelled: { title: "No cancelled events", body: "Events you call off are kept here." },
 };
 
+const ICONS = {
+  upcoming: CalendarDays,
+  invited: Mail,
+  past: History,
+  drafts: FilePenLine,
+  cancelled: CalendarX2,
+} satisfies Record<EventsView, unknown>;
 /** The lists, with how many events each holds once that is known. */
 function Views({
   place,
@@ -49,14 +65,18 @@ function Views({
 }) {
   return (
     <nav aria-label="Event lists" className={className}>
-      {VIEWS.map(({ view, label }) => (
-        <Button key={view} variant={view === place ? "secondary" : "ghost"} asChild>
-          <Link href={eventsHref({ view })} aria-current={view === place ? "page" : undefined}>
-            <span>{label}</span>
-            {!!counts?.[view] && <span className="ev-count">{counts[view]}</span>}
-          </Link>
-        </Button>
-      ))}
+      {VIEWS.map(({ view, label }) => {
+        const Icon = ICONS[view];
+        return (
+          <Button key={view} variant={view === place ? "secondary" : "ghost"} asChild>
+            <Link href={eventsHref({ view })} aria-current={view === place ? "page" : undefined}>
+              <Icon size={16} aria-hidden="true" />
+              <span>{label}</span>
+              {!!counts?.[view] && <span className="ev-count">{counts[view]}</span>}
+            </Link>
+          </Button>
+        );
+      })}
     </nav>
   );
 }
@@ -133,15 +153,14 @@ function EventsWorkspace() {
   return (
     <AppFrame
       app="events"
-      sidebar={<Views place={place.view} counts={counts} className="ev-sidebar" />}
-      actions={
-        <Button onClick={() => setCreating({})}>
-          <Plus size={16} aria-hidden="true" />
-          New event
-        </Button>
+      sidebar={
+        <div className="ev-sidebar">
+          <CreateButton label="New event" place="sidebar" onClick={() => setCreating({})} />
+          <Views place={place.view} counts={counts} className="ev-links" />
+        </div>
       }
     >
-      <div className="ev-page">
+      <div className={open ? "ev-page" : "ev-page ev-list"}>
         {offline && session.mode !== "demo" && (
           <p className="ev-notice" role="status">
             You're offline. Reconnect before you make changes.
@@ -192,7 +211,14 @@ function EventsWorkspace() {
         ) : (
           <>
             <Views place={place.view} counts={counts} className="ev-tabs" />
-            <AppHeading>{VIEWS.find(({ view }) => view === place.view)?.heading}</AppHeading>
+            <div className="ev-list-heading">
+              <AppHeading>{VIEWS.find(({ view }) => view === place.view)?.heading}</AppHeading>
+              {/* For a window too narrow for the sidebar, or with it closed. */}
+              <Button className="ev-new suite-in-sidebar" onClick={() => setCreating({})}>
+                <Plus size={16} aria-hidden="true" />
+                New event
+              </Button>
+            </div>
             {place.view === "upcoming" && waiting > 0 && (
               <p className="ev-notice">
                 <Link href={eventsHref({ view: "invited" })}>
@@ -245,6 +271,9 @@ function EventsWorkspace() {
           </>
         )}
       </div>
+      {!open && !creating && (
+        <CreateButton label="New event" place="phone" onClick={() => setCreating({})} />
+      )}
       {creating && (
         <EventForm
           session={session}

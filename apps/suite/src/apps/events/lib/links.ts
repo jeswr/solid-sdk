@@ -7,7 +7,7 @@ import type { EventFilter } from "./forms";
 export type EventsView = EventFilter | "invited";
 export const VIEWS: readonly { view: EventsView; label: string; heading: string }[] = [
   { view: "upcoming", label: "Upcoming", heading: "Upcoming events" },
-  { view: "invited", label: "Invited", heading: "Invitations to you" },
+  { view: "invited", label: "Invited", heading: "Invitations" },
   { view: "past", label: "Past", heading: "Past events" },
   { view: "drafts", label: "Drafts", heading: "Drafts" },
   { view: "cancelled", label: "Cancelled", heading: "Cancelled events" },

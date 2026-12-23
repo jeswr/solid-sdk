@@ -350,3 +350,18 @@ it("deletes an event from the list only once the pod has, and explains a failure
   expect(controller.saved(event.url)).toBeUndefined();
   expect(controller.snapshot().events).toEqual([]);
 });
+it("puts a deleted draft back at its own address with its guests", async () => {
+  const { repository, controller } = fixture();
+  await controller.refresh();
+  const guest = { webId: "https://g.example/me", event: `${event.url}#it`, invitedAt: new Date() };
+  const draft = { ...event, publication: "draft" as const };
+  repository.create.mockResolvedValueOnce(draft);
+  expect(controller.restore(draft, [guest])).toBe(event.url);
+  await controller.settled();
+  const { url: _url, etag: _etag, ...data } = draft;
+  expect(repository.create).toHaveBeenCalledWith(
+    data,
+    [guest],
+    new URL(event.url).pathname.split("/").at(-2),
+  );
+});

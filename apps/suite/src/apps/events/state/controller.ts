@@ -75,8 +75,12 @@ export class EventsController {
       if (this.active && generation === this.generation) this.emit({ loading: false, error: true });
     }
   }
-  save(data: EventData, invitees: InviteeData[] = [], existing?: Invitation): string {
-    const id = crypto.randomUUID();
+  save(
+    data: EventData,
+    invitees: InviteeData[] = [],
+    existing?: Invitation,
+    id: string = crypto.randomUUID(),
+  ): string {
     const url = existing?.url ?? new URL(`${id}/index.ttl`, this.repository.base).href;
     const token = Symbol();
     ++this.generation;
@@ -135,6 +139,10 @@ export class EventsController {
       return true;
     });
     return done ?? false;
+  }
+  /** Put a deleted draft back where it was, with its guest list. */
+  restore({ url, etag: _etag, ...data }: Invitation, invitees: InviteeData[]): string {
+    return this.save(data, invitees, undefined, new URL(".", url).pathname.split("/").at(-2));
   }
   /** Runs behind earlier edits, on the version they left; undefined when it failed. */
   private queued<T>(

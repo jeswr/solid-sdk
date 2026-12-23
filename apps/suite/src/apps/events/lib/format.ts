@@ -1,34 +1,35 @@
 // AUTHORED-BY Claude Opus 5.6
-/** Dates and counts as the Events app writes them. */
+/** Dates, in the reader's own format, and counts as the Events app writes them. */
 
-const day = (date: Date, now: Date, long: boolean) =>
+const day = (date: Date, now: Date, long: boolean, locale?: string) =>
   date
-    .toLocaleDateString("en-GB", {
+    .toLocaleDateString(locale, {
       weekday: long ? "long" : "short",
       day: "numeric",
       month: long ? "long" : "short",
       ...(date.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }),
     })
     .replace(",", "");
-const time = (date: Date) =>
-  date.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+const time = (date: Date, locale?: string) =>
+  date.toLocaleTimeString(locale, { timeStyle: "short" });
 
 /** "Saturday 9 January, 10:00", or "Sat 9 Jan, 10:00" when short. */
-export function moment(date: Date, now = new Date(), long = true): string {
-  return `${day(date, now, long)}, ${time(date)}`;
+export function moment(date: Date, now = new Date(), long = true, locale?: string): string {
+  return `${day(date, now, long, locale)}, ${time(date, locale)}`;
 }
 /** "Saturday 9 January, 10:00 to 15:00"; the second day is named unless it ends the same night. */
 export function period(
   { startDate, endDate }: { startDate: Date; endDate?: Date | undefined },
   now = new Date(),
   long = true,
+  locale?: string,
 ): string {
-  const start = moment(startDate, now, long);
+  const start = moment(startDate, now, long, locale);
   if (!endDate) return start;
   const night = +endDate - +startDate < 18 * 3_600_000 && endDate.getHours() < 6;
   return startDate.toDateString() === endDate.toDateString() || night
-    ? `${start} to ${time(endDate)}`
-    : `${start} to ${moment(endDate, now, long)}`;
+    ? `${start} to ${time(endDate, locale)}`
+    : `${start} to ${moment(endDate, now, long, locale)}`;
 }
 /** "1 reply", "2 replies". */
 export function count(value: number, one: string, many = `${one}s`): string {

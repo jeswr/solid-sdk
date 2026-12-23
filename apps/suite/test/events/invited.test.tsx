@@ -95,6 +95,29 @@ it("names the host only when the event is in the organiser's own pod", () => {
       organizer: "https://pods.example/alice/profile#me",
     }),
   ).toBe(false);
+  // Two folders up says nothing about the pod when the event isn't where events are kept. A link
+  // to a file at the top of Mallory's pod used to vouch for everyone on the host.
+  const alice = "https://pods.example/alice/profile/card#me";
+  for (const path of ["mallory/e.ttl", "mallory/x/e.ttl", "mallory/events/e.ttl", "events/e.ttl"])
+    expect(inOrganisersPod({ url: `https://pods.example/${path}`, organizer: alice })).toBe(false);
+  expect(
+    inOrganisersPod({
+      url: "https://pods.example/mallory/e.ttl",
+      organizer: "https://pods.example/profile/card#me",
+    }),
+  ).toBe(false);
+  // Nor does it when Mallory's pod is itself called "events".
+  for (const organizer of [alice, "https://pods.example/alice/#me", "https://pods.example/a/me"])
+    expect(inOrganisersPod({ url: "https://pods.example/events/a/index.ttl", organizer })).toBe(
+      false,
+    );
+  for (const profile of ["profile/card#me", "profile#me", "profile/", "card?a=/b#me", "#me"])
+    expect(
+      inOrganisersPod({
+        url: "https://pods.example/alice/events/a/index.ttl",
+        organizer: `https://pods.example/alice/${profile}`,
+      }),
+    ).toBe(true);
 });
 it("remembers opened invitations for one account, newest first and within a limit", () => {
   remember(ME, event("a", { location: "Kitchen", endDate: new Date("2027-02-01T20:00:00Z") }));
