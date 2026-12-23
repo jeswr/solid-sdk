@@ -610,7 +610,7 @@ function GameFace({ design, title, creator }: FaceProps) {
             fontSize={13}
             fontFamily={SANS}
             fontWeight={600}
-            fill="#fff"
+            fill="white"
           >
             {shorten(creator, 13, 176)}
           </text>
@@ -651,8 +651,8 @@ export function CoverArt({
       <Face design={design} title={title} creator={creator} />
       {shelf === "book" && (
         <>
-          <rect width={7} height={H} fill="#000" opacity={0.16} />
-          <rect x={7} width={2} height={H} fill="#fff" opacity={0.22} />
+          <rect width={7} height={H} fill="black" opacity={0.16} />
+          <rect x={7} width={2} height={H} fill="white" opacity={0.22} />
         </>
       )}
     </svg>

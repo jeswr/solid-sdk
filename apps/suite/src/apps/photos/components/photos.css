@@ -313,9 +313,9 @@
   padding: 0;
   margin: 0;
   border-radius: var(--radius-full);
-  border: 2px solid #fff;
-  background: rgb(0 0 0 / 30%);
-  box-shadow: 0 0 2px rgb(0 0 0 / 60%);
+  border: 2px solid white;
+  background: color-mix(in srgb, black 30%, transparent);
+  box-shadow: 0 0 2px color-mix(in srgb, black 60%, transparent);
   display: grid;
   place-items: center;
   cursor: pointer;
@@ -350,8 +350,8 @@
   align-items: center;
   gap: var(--space-2);
   padding: var(--space-6) var(--space-8) var(--space-2) var(--space-2);
-  background: linear-gradient(transparent, rgb(0 0 0 / 65%));
-  color: #fff;
+  background: linear-gradient(transparent, color-mix(in srgb, black 65%, transparent));
+  color: white;
   font-size: var(--text-xs);
   opacity: 0;
   pointer-events: none;
@@ -371,9 +371,9 @@
   position: absolute;
   bottom: var(--space-2);
   right: var(--space-2);
-  color: #fff;
+  color: white;
   display: flex;
-  filter: drop-shadow(0 0 2px rgb(0 0 0 / 70%));
+  filter: drop-shadow(0 0 2px color-mix(in srgb, black 70%, transparent));
   pointer-events: none;
 }
 .pho-video-badge {
@@ -385,8 +385,8 @@
   gap: var(--space-1);
   padding: 2px 6px;
   border-radius: var(--radius-full);
-  background: rgb(0 0 0 / 60%);
-  color: #fff;
+  background: color-mix(in srgb, black 60%, transparent);
+  color: white;
   font-size: var(--text-xs);
   line-height: 1.4;
   font-variant-numeric: tabular-nums;
@@ -401,10 +401,11 @@
 .pho-tile-menu button {
   border: 0;
   background: none;
-  color: #fff;
+  color: white;
 }
 .pho-tile-menu svg {
-  filter: drop-shadow(0 0 2px rgb(0 0 0 / 80%)) drop-shadow(0 0 1px rgb(0 0 0 / 80%));
+  filter: drop-shadow(0 0 2px color-mix(in srgb, black 80%, transparent))
+    drop-shadow(0 0 1px color-mix(in srgb, black 80%, transparent));
 }
 .pho-tile:hover .pho-tile-menu,
 .pho-tile:focus-within .pho-tile-menu,
@@ -528,7 +529,7 @@
   height: 136px;
   border-radius: var(--radius-lg);
   overflow: hidden;
-  color: #fff;
+  color: white;
   text-decoration: none;
 }
 .pho-memories a > span:last-child {
@@ -536,7 +537,7 @@
   inset: auto 0 0;
   display: grid;
   padding: var(--space-8) var(--space-3) var(--space-2);
-  background: linear-gradient(transparent, rgb(0 0 0 / 70%));
+  background: linear-gradient(transparent, color-mix(in srgb, black 70%, transparent));
   font-size: var(--text-xs);
 }
 .pho-memories strong {
@@ -816,8 +817,8 @@
   padding: 0;
   border: 0;
   border-radius: 0;
-  background: #0b0b0c;
-  color: #fff;
+  background: color-mix(in srgb, black 96%, white);
+  color: white;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr);
@@ -894,7 +895,7 @@ body:has(.pho-lightbox) [data-sonner-toast] {
   position: absolute;
   inset: 50% 0 auto;
   text-align: center;
-  color: rgb(255 255 255 / 75%);
+  color: color-mix(in srgb, white 75%, transparent);
 }
 .pho-slide-error {
   position: absolute;
@@ -913,10 +914,10 @@ body:has(.pho-lightbox) [data-sonner-toast] {
   pointer-events: none;
 }
 .pho-lightbox .pho-stage-area button {
-  color: #fff;
+  color: white;
 }
 .pho-lightbox .pho-stage-area button:hover {
-  background: rgb(255 255 255 / 15%);
+  background: color-mix(in srgb, white 15%, transparent);
 }
 .pho-bar {
   position: absolute;
@@ -925,7 +926,7 @@ body:has(.pho-lightbox) [data-sonner-toast] {
   align-items: center;
   gap: var(--space-3);
   padding: var(--space-3) var(--space-4) var(--space-8);
-  background: linear-gradient(rgb(0 0 0 / 65%), transparent);
+  background: linear-gradient(color-mix(in srgb, black 65%, transparent), transparent);
   pointer-events: none;
 }
 .pho-bar > * {
@@ -946,7 +947,7 @@ body:has(.pho-lightbox) [data-sonner-toast] {
 .pho-bar p {
   margin: 0;
   font-size: var(--text-xs);
-  color: rgb(255 255 255 / 80%);
+  color: color-mix(in srgb, white 80%, transparent);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -954,7 +955,7 @@ body:has(.pho-lightbox) [data-sonner-toast] {
 .pho-position {
   white-space: nowrap;
   font-size: var(--text-sm);
-  color: rgb(255 255 255 / 80%);
+  color: color-mix(in srgb, white 80%, transparent);
   font-variant-numeric: tabular-nums;
 }
 .pho-bar-actions {
@@ -977,7 +978,7 @@ body:has(.pho-lightbox) [data-sonner-toast] {
   width: 48px;
   height: 48px;
   border-radius: var(--radius-full);
-  background: rgb(0 0 0 / 40%);
+  background: color-mix(in srgb, black 40%, transparent);
 }
 .pho-zoom {
   position: absolute;
@@ -986,7 +987,7 @@ body:has(.pho-lightbox) [data-sonner-toast] {
   display: flex;
   align-items: center;
   border-radius: var(--radius-full);
-  background: rgb(0 0 0 / 55%);
+  background: color-mix(in srgb, black 55%, transparent);
 }
 .pho-zoom > button {
   border-radius: var(--radius-full);
@@ -1010,7 +1011,7 @@ body:has(.pho-lightbox) [data-sonner-toast] {
   margin: 0;
   padding: var(--space-2) var(--space-4);
   border-radius: var(--radius-lg);
-  background: rgb(0 0 0 / 55%);
+  background: color-mix(in srgb, black 55%, transparent);
   font-size: var(--text-sm);
   text-align: center;
   pointer-events: none;
@@ -1043,7 +1044,7 @@ body:has(.pho-lightbox) [data-sonner-toast] {
   text-align: center;
 }
 .pho-video-stage a {
-  color: #fff;
+  color: white;
   text-decoration: underline;
 }
 .pho-stage-area:has(video) .pho-stage-caption {
@@ -1124,7 +1125,7 @@ form.pho-date {
   margin-top: var(--space-2);
 }
 .pho-lightbox .pho-stage-area :focus-visible {
-  outline-color: #fff;
+  outline-color: white;
 }
 
 @media (max-width: 767px) {

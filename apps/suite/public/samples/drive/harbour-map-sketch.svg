@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 600" font-family="Helvetica, Arial, sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 600" font-family="Helvetica, Arial, sans-serif"><title>Harbour map sketch</title>
 <rect width="960" height="600" fill="#f3ead7"/>
 <path d="M0 490C240 350 300 230 520 240s250-120 440-150v510H0z" fill="#cfe6ec"/>
 <g fill="none" stroke="#b7d6de" stroke-width="3"><path d="M90 540q40-18 80 0t80 0"/><path d="M620 470q40-18 80 0t80 0"/><path d="M420 520q30-14 60 0t60 0"/><path d="M760 330q30-14 60 0t60 0"/></g>

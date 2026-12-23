@@ -19,10 +19,10 @@ export const DRIVE_REPLACED =
 /** Files in public/samples/drive, with their sizes. */
 export const DRIVE_SAMPLES = {
   "flight-ex4q8r.pdf": 2390,
-  "floor-plan.svg": 1126,
+  "floor-plan.svg": 1151,
   "harbour-clip.webm": 41292,
   "harbour-map-proposal.pdf": 8256,
-  "harbour-map-sketch.svg": 2121,
+  "harbour-map-sketch.svg": 2154,
   "home-insurance.pdf": 3562,
   "letter-to-volunteers.docx": 36910,
   "lisbon-on-foot.pdf": 4756,

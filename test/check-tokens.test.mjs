@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test } from "vitest";
-import { scanColours, scanDirectory } from "../scripts/check-tokens.mjs";
+import { isPicture, scanColours, scanDirectory } from "../scripts/check-tokens.mjs";
 
 const fixture = (name) =>
   readFileSync(new URL(`./fixtures/token-scanner/${name}`, import.meta.url), "utf8");
@@ -79,4 +79,12 @@ test("native staging and export output are excluded while suite source remains c
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test("only sample files and the listed cover palettes may hold their own colours", () => {
+  expect(isPicture("public/samples/drive/floor-plan.svg")).toBe(true);
+  expect(isPicture("src/apps/music/lib/cover.ts")).toBe(true);
+  expect(isPicture("src/apps/music/lib/cover.ts.css")).toBe(false);
+  expect(isPicture("src/apps/music/components/music.css")).toBe(false);
+  expect(isPicture("src/public/samples/a.css")).toBe(false);
 });
